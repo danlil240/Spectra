@@ -321,6 +321,7 @@ file(GLOB SPECTRA_DAEMON_SOURCES
     src/daemon/session_graph.cpp
     src/daemon/process_manager.cpp
     src/daemon/figure_model.cpp
+    src/daemon/figure_model_documents.cpp
     src/daemon/topic_registry.cpp
     src/daemon/bridges/field_path.cpp
     src/daemon/bridges/text_message.cpp
@@ -1281,6 +1282,7 @@ if(SPECTRA_BUILD_APPS AND SPECTRA_RUNTIME_MODE STREQUAL "multiproc")
             src/daemon/session_graph.cpp
             src/daemon/process_manager.cpp
             src/daemon/figure_model.cpp
+            src/daemon/figure_model_documents.cpp
             src/daemon/figure_export.cpp
         )
         target_link_libraries(spectra-backend PRIVATE ${_app_runtime})
@@ -1288,7 +1290,11 @@ if(SPECTRA_BUILD_APPS AND SPECTRA_RUNTIME_MODE STREQUAL "multiproc")
         target_include_directories(spectra-backend PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/src
             ${CMAKE_CURRENT_BINARY_DIR}/generated
+            ${CMAKE_CURRENT_BINARY_DIR}/generated/flatbuffers   # document state (src/doc)
         )
+        # The model sets properties through the document state (src/doc).
+        target_include_directories(spectra-backend SYSTEM PRIVATE ${SPECTRA_FLATBUFFERS_INCLUDE_DIRS})
+        add_dependencies(spectra-backend spectra_flatbuffers_gen)
     endif()
 
     # spectra-window agent — uses the SAME UI stack as inproc

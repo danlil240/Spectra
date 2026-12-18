@@ -3,9 +3,11 @@
 use std::sync::{Arc, Mutex};
 
 use crate::axes::Axes;
-use crate::codec::PropertyUpdate;
+use crate::codec;
 use crate::color::{Color, IntoColor};
+use crate::doc_state::{self, NodeChange};
 use crate::error::{Error, Result};
+use crate::generated::{doc, fb};
 use crate::protocol as p;
 use crate::session::lock;
 use crate::style::{HAlign, VAlign};
@@ -105,41 +107,90 @@ pub(crate) struct AnnotationState {
     pub visible: bool,
 }
 
-fn rgba(c: Option<Color>) -> [f32; 5] {
-    match c {
-        Some(c) => [1.0, c.r, c.g, c.b, c.a],
-        None => [0.0, 0.0, 0.0, 0.0, 1.0],
+/// `v` when finite and within [lo, hi], else `fallback`: the clamp applied
+/// to every style number sent to the backend.
+fn num(v: f32, fallback: f32, lo: f32, hi: f32) -> f32 {
+    if v.is_finite() && v >= lo && v <= hi {
+        v
+    } else {
+        fallback
     }
 }
 
+/// A box or halo colour, channels clamped to the wire range.
+fn style_color(c: Color) -> doc::Color {
+    let k = |v, fallback| num(v, fallback, 0.0, 1.0);
+    doc::Color::new(k(c.r, 0.0), k(c.g, 0.0), k(c.b, 0.0), k(c.a, 1.0))
+}
+
 impl AnnotationState {
-    /// Packed like `spectra::ipc::pack_annotation()` (src/ipc/annotation_state.hpp).
-    pub fn packed(&self) -> Vec<f32> {
+    /// The annotation as a `NodeChange`: every property, but the colour and
+    /// halo colour only when set (an unset one kept the one set before).
+    pub fn doc_change(&self) -> NodeChange {
+        type S<'a> = doc::AnnotationState<'a>;
         let o = &self.opts;
-        let (ax, ay) = self.arrow.unwrap_or((0.0, 0.0));
-        let mut v = vec![self.x as f32, self.y as f32];
-        v.extend_from_slice(&rgba(o.color));
-        v.extend_from_slice(&[
-            o.font_size,
-            o.halign.wire() as f32,
-            o.valign.wire() as f32,
-            if self.arrow.is_some() { 1.0 } else { 0.0 },
-            ax as f32,
-            ay as f32,
-            if self.visible { 1.0 } else { 0.0 },
-        ]);
-        if o.bbox.is_none() && o.halo.is_none() && o.rotation == 0.0 {
-            return v;
+        let mut fbb = flatbuffers::FlatBufferBuilder::with_capacity(160 + self.text.len());
+        let text = Some(fbb.create_string(&self.text));
+        let box_ = o.bbox.map(|b| {
+            let fill = b.face.map(style_color);
+            let edge = b.edge.map(style_color);
+            doc::TextBox::create(
+                &mut fbb,
+                &doc::TextBoxArgs {
+                    pad: num(b.pad, 4.0, 0.0, 1000.0),
+                    fill: fill.as_ref(),
+                    edge: edge.as_ref(),
+                    edge_width: num(b.edge_width, 1.0, 0.0, 1000.0),
+                },
+            )
+        });
+        let color = o.color.map(|c| doc::Color::new(c.r, c.g, c.b, c.a));
+        let halo = o.halo.unwrap_or_default();
+        let halo_color = halo.color.map(style_color);
+        let arrow = self.arrow.map(|(x, y)| doc::Vec2::new(x as f32, y as f32));
+        let root = S::create(
+            &mut fbb,
+            &doc::AnnotationStateArgs {
+                x: self.x as f32,
+                y: self.y as f32,
+                text,
+                color: color.as_ref(),
+                font_size: if o.font_size > 0.0 { o.font_size } else { 0.0 },
+                halign: doc::HAlign(o.halign.wire()),
+                valign: doc::VAlign(o.valign.wire()),
+                arrow_to: arrow.as_ref(),
+                visible: self.visible,
+                box_,
+                halo: o.halo.is_some(),
+                halo_color: halo_color.as_ref(),
+                halo_width: num(halo.width, 2.0, 0.0, 1000.0),
+                rotation: num(o.rotation, 0.0, -1.0e6, 1.0e6),
+            },
+        );
+        let mut vts = vec![
+            S::VT_X,
+            S::VT_Y,
+            S::VT_TEXT,
+            S::VT_FONT_SIZE,
+            S::VT_HALIGN,
+            S::VT_VALIGN,
+            S::VT_ARROW_TO,
+            S::VT_VISIBLE,
+            S::VT_BOX_,
+            S::VT_HALO,
+            S::VT_HALO_WIDTH,
+            S::VT_ROTATION,
+        ];
+        if color.is_some() {
+            vts.push(S::VT_COLOR);
         }
-        let b = o.bbox.unwrap_or_default();
-        v.extend_from_slice(&[if o.bbox.is_some() { 1.0 } else { 0.0 }, b.pad]);
-        v.extend_from_slice(&rgba(b.face));
-        v.extend_from_slice(&rgba(b.edge));
-        let h = o.halo.unwrap_or_default();
-        v.extend_from_slice(&[b.edge_width, if o.halo.is_some() { 1.0 } else { 0.0 }]);
-        v.extend_from_slice(&rgba(h.color));
-        v.extend_from_slice(&[h.width, o.rotation]);
-        v
+        if halo_color.is_some() {
+            vts.push(S::VT_HALO_COLOR);
+        }
+        let props = vts.into_iter().map(doc_state::prop).collect();
+        let mut change = doc_state::change(fb::PropertyNode::ANNOTATION, props, fbb, root);
+        change.annotation = self.index.max(0) as u32;
+        change
     }
 }
 
@@ -170,18 +221,16 @@ impl TextAnnotation {
                 "annotation was removed by clear_annotations()",
             ));
         }
-        let idx = if append {
-            p::ANNOTATION_APPEND
+        let session = self.axes.session();
+        let (figure_id, axes_index) = (self.axes.figure_id(), self.axes.index());
+        let change = s.doc_change();
+        if append {
+            let payload = codec::encode_add_annotation(figure_id, axes_index, &change);
+            session.request(p::REQ_ADD_ANNOTATION, &payload)?;
         } else {
-            s.index as u32
-        };
-        self.axes.session().update(
-            PropertyUpdate::new(self.axes.figure_id(), "annotation")
-                .axes(self.axes.index())
-                .series(idx)
-                .s(s.text.clone())
-                .data(s.packed()),
-        )
+            session.set_properties(figure_id, axes_index, &change)?;
+        }
+        Ok(())
     }
 
     fn modify(&self, f: impl FnOnce(&mut AnnotationState)) -> Result<&Self> {
@@ -261,44 +310,5 @@ impl TextAnnotation {
     /// Rotation in degrees, counter-clockwise about the anchor.
     pub fn set_rotation(&self, degrees: f32) -> Result<&Self> {
         self.modify(|s| s.opts.rotation = degrees)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn state(opts: TextOptions) -> AnnotationState {
-        AnnotationState {
-            index: 0,
-            x: 1.0,
-            y: 2.0,
-            text: "t".into(),
-            opts,
-            arrow: None,
-            visible: true,
-        }
-    }
-
-    #[test]
-    fn packed_base_layout() {
-        let v = state(TextOptions::default()).packed();
-        assert_eq!(v.len(), 14);
-        assert_eq!(&v[..3], &[1.0, 2.0, 0.0]);
-        assert_eq!(v[9], 2.0); // valign bottom
-        assert_eq!(v[13], 1.0); // visible
-    }
-
-    #[test]
-    fn packed_style_tail() {
-        let o = TextOptions {
-            bbox: Some(TextBox::default()),
-            rotation: 30.0,
-            ..Default::default()
-        };
-        let v = state(o).packed();
-        // 14 base + box(2) + face(5) + edge(5) + edge_w + halo flag + halo colour(5) + width + rotation
-        assert_eq!(v.len(), 14 + 2 + 5 + 5 + 1 + 1 + 5 + 1 + 1);
-        assert_eq!(*v.last().unwrap(), 30.0);
     }
 }

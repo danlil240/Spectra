@@ -53,6 +53,9 @@ std::vector<uint8_t> encode_fb_cmd_close_window(const CmdCloseWindowPayload& p);
 std::vector<uint8_t> encode_fb_state_snapshot(const StateSnapshotPayload& p);
 std::vector<uint8_t> encode_fb_state_diff(const StateDiffPayload& p);
 std::vector<uint8_t> encode_fb_ack_state(const AckStatePayload& p);
+std::vector<uint8_t> encode_fb_state_document(const StateDocumentPayload& p);
+std::vector<uint8_t> encode_fb_state_samples(const StateSamplesPayload& p);
+std::vector<uint8_t> encode_fb_state_document_end(const StateDocumentEndPayload& p);
 
 std::vector<uint8_t> encode_fb_evt_input(const EvtInputPayload& p);
 
@@ -62,12 +65,19 @@ std::vector<uint8_t> encode_fb_req_create_axes(const ReqCreateAxesPayload& p);
 std::vector<uint8_t> encode_fb_req_add_series(const ReqAddSeriesPayload& p);
 std::vector<uint8_t> encode_fb_req_remove_series(const ReqRemoveSeriesPayload& p);
 std::vector<uint8_t> encode_fb_req_set_data(const ReqSetDataPayload& p);
-std::vector<uint8_t> encode_fb_req_update_property(const ReqUpdatePropertyPayload& p);
 std::vector<uint8_t> encode_fb_req_show(const ReqShowPayload& p);
 std::vector<uint8_t> encode_fb_req_close_figure(const ReqCloseFigurePayload& p);
 std::vector<uint8_t> encode_fb_req_export_figure(const ReqExportFigurePayload& p);
 std::vector<uint8_t> encode_fb_req_append_data(const ReqAppendDataPayload& p);
-std::vector<uint8_t> encode_fb_req_update_batch(const ReqUpdateBatchPayload& p);
+std::vector<uint8_t> encode_fb_req_set_properties(const ReqSetPropertiesPayload& p);
+std::vector<uint8_t> encode_fb_req_set_color_values(const ReqSetColorValuesPayload& p);
+std::vector<uint8_t> encode_fb_req_set_data_origin(const ReqSetDataOriginPayload& p);
+std::vector<uint8_t> encode_fb_req_get_document(const ReqGetDocumentPayload& p);
+std::vector<uint8_t> encode_fb_resp_document(const RespDocumentPayload& p);
+std::vector<uint8_t> encode_fb_req_apply_style(const ReqApplyStylePayload& p);
+std::vector<uint8_t> encode_fb_req_add_annotation(const ReqAddAnnotationPayload& p);
+std::vector<uint8_t> encode_fb_req_clear_annotations(const ReqClearAnnotationsPayload& p);
+std::vector<uint8_t> encode_fb_req_add_knob(const ReqAddKnobPayload& p);
 std::vector<uint8_t> encode_fb_req_reconnect(const ReqReconnectPayload& p);
 
 std::vector<uint8_t> encode_fb_resp_figure_created(const RespFigureCreatedPayload& p);
@@ -95,9 +105,12 @@ std::optional<CmdRemoveFigurePayload>  decode_fb_cmd_remove_figure(std::span<con
 std::optional<CmdSetActivePayload>     decode_fb_cmd_set_active(std::span<const uint8_t> data);
 std::optional<CmdCloseWindowPayload>   decode_fb_cmd_close_window(std::span<const uint8_t> data);
 
-std::optional<StateSnapshotPayload> decode_fb_state_snapshot(std::span<const uint8_t> data);
-std::optional<StateDiffPayload>     decode_fb_state_diff(std::span<const uint8_t> data);
-std::optional<AckStatePayload>      decode_fb_ack_state(std::span<const uint8_t> data);
+std::optional<StateSnapshotPayload>    decode_fb_state_snapshot(std::span<const uint8_t> data);
+std::optional<StateDiffPayload>        decode_fb_state_diff(std::span<const uint8_t> data);
+std::optional<AckStatePayload>         decode_fb_ack_state(std::span<const uint8_t> data);
+std::optional<StateDocumentPayload>    decode_fb_state_document(std::span<const uint8_t> data);
+std::optional<StateSamplesPayload>     decode_fb_state_samples(std::span<const uint8_t> data);
+std::optional<StateDocumentEndPayload> decode_fb_state_document_end(std::span<const uint8_t> data);
 
 std::optional<EvtInputPayload> decode_fb_evt_input(std::span<const uint8_t> data);
 
@@ -107,14 +120,22 @@ std::optional<ReqCreateAxesPayload>     decode_fb_req_create_axes(std::span<cons
 std::optional<ReqAddSeriesPayload>      decode_fb_req_add_series(std::span<const uint8_t> data);
 std::optional<ReqRemoveSeriesPayload>   decode_fb_req_remove_series(std::span<const uint8_t> data);
 std::optional<ReqSetDataPayload>        decode_fb_req_set_data(std::span<const uint8_t> data);
-std::optional<ReqUpdatePropertyPayload> decode_fb_req_update_property(
+std::optional<ReqShowPayload>           decode_fb_req_show(std::span<const uint8_t> data);
+std::optional<ReqCloseFigurePayload>    decode_fb_req_close_figure(std::span<const uint8_t> data);
+std::optional<ReqExportFigurePayload>   decode_fb_req_export_figure(std::span<const uint8_t> data);
+std::optional<ReqAppendDataPayload>     decode_fb_req_append_data(std::span<const uint8_t> data);
+std::optional<ReqSetPropertiesPayload>  decode_fb_req_set_properties(std::span<const uint8_t> data);
+std::optional<ReqSetColorValuesPayload> decode_fb_req_set_color_values(
     std::span<const uint8_t> data);
-std::optional<ReqShowPayload>         decode_fb_req_show(std::span<const uint8_t> data);
-std::optional<ReqCloseFigurePayload>  decode_fb_req_close_figure(std::span<const uint8_t> data);
-std::optional<ReqExportFigurePayload> decode_fb_req_export_figure(std::span<const uint8_t> data);
-std::optional<ReqAppendDataPayload>   decode_fb_req_append_data(std::span<const uint8_t> data);
-std::optional<ReqUpdateBatchPayload>  decode_fb_req_update_batch(std::span<const uint8_t> data);
-std::optional<ReqReconnectPayload>    decode_fb_req_reconnect(std::span<const uint8_t> data);
+std::optional<ReqSetDataOriginPayload> decode_fb_req_set_data_origin(std::span<const uint8_t> data);
+std::optional<ReqGetDocumentPayload>   decode_fb_req_get_document(std::span<const uint8_t> data);
+std::optional<RespDocumentPayload>     decode_fb_resp_document(std::span<const uint8_t> data);
+std::optional<ReqApplyStylePayload>    decode_fb_req_apply_style(std::span<const uint8_t> data);
+std::optional<ReqAddAnnotationPayload> decode_fb_req_add_annotation(std::span<const uint8_t> data);
+std::optional<ReqClearAnnotationsPayload> decode_fb_req_clear_annotations(
+    std::span<const uint8_t> data);
+std::optional<ReqAddKnobPayload>   decode_fb_req_add_knob(std::span<const uint8_t> data);
+std::optional<ReqReconnectPayload> decode_fb_req_reconnect(std::span<const uint8_t> data);
 
 std::optional<RespFigureCreatedPayload> decode_fb_resp_figure_created(
     std::span<const uint8_t> data);

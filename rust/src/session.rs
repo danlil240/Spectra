@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::codec::{self, Message, PropertyUpdate, TopicInfo};
+use crate::codec::{self, Message, TopicInfo};
 use crate::error::{Error, Result};
 use crate::figure::{Figure, FigureState};
 use std::collections::HashSet;
@@ -98,6 +98,9 @@ pub(crate) struct Inner {
     closed: AtomicBool,
     default_style: Mutex<Option<PlotStyle>>,
     client_name: String,
+    // Tests: the request types sent while Some.
+    #[cfg(test)]
+    sent: Mutex<Option<Vec<u16>>>,
 }
 
 impl Drop for Inner {
@@ -190,16 +193,17 @@ fn base_timeout() -> f64 {
 /// ([`p::CLIENT_SCRIPT`] or [`p::CLIENT_PUBLISHER`]); `name` only labels the
 /// build string shown in backend logs.
 pub(crate) fn handshake(path: &str, role: &str, name: &str) -> Result<(Transport, u64)> {
-    handshake_with_mode(path, role, name).map(|(t, sid, _)| (t, sid))
+    handshake_with_mode(path, role, name).map(|(t, w)| (t, w.session_id))
 }
 
-/// [`handshake`], also returning the WELCOME mode ("multiproc" for the
-/// daemon, "inproc" for an in-process app's topic broker).
+/// [`handshake`], also returning the WELCOME: its mode ("multiproc" for the
+/// daemon, "inproc" for an in-process app's topic broker) and the backend's
+/// protocol version.
 pub(crate) fn handshake_with_mode(
     path: &str,
     role: &str,
     name: &str,
-) -> Result<(Transport, u64, String)> {
+) -> Result<(Transport, codec::Welcome)> {
     let mut t = Transport::connect(path)?;
     let build = format!("spectra-plot-rust/{} ({name})", env!("CARGO_PKG_VERSION"));
     let hello = codec::encode_hello(role, &build);
@@ -207,7 +211,7 @@ pub(crate) fn handshake_with_mode(
     match t.poll(Duration::from_secs_f64(base_timeout()))? {
         Polled::Message(m) if m.header.msg_type == p::WELCOME => {
             let w = codec::decode_welcome(&m.payload)?;
-            Ok((t, w.session_id, w.mode))
+            Ok((t, w))
         }
         Polled::Message(m) if m.header.msg_type == p::RESP_ERR => Err(refused(&m.payload)),
         Polled::Message(m) => Err(Error::protocol(format!(
@@ -236,7 +240,7 @@ pub(crate) fn connect_with_retry(
     explicit: Option<&str>,
     auto_launch: bool,
     client_name: &str,
-) -> Result<(Transport, u64, String)> {
+) -> Result<(Transport, codec::Welcome, String)> {
     let attempts = if auto_launch { 3 } else { 1 };
     let pinned = explicit.is_some_and(|p| !p.is_empty())
         || std::env::var("SPECTRA_SOCKET").is_ok_and(|p| !p.is_empty());
@@ -258,9 +262,9 @@ pub(crate) fn connect_with_retry(
                     "no running Spectra backend found (auto_launch is off and SPECTRA_SOCKET is unset)",
                 ));
             }
-            let (t, sid, mode) = handshake_with_mode(&path, p::CLIENT_SCRIPT, client_name)?;
-            if mode != "inproc" || pinned {
-                return Ok((t, sid, path));
+            let (t, w) = handshake_with_mode(&path, p::CLIENT_SCRIPT, client_name)?;
+            if w.mode != "inproc" || pinned {
+                return Ok((t, w, path));
             }
             drop(t);
             if !auto_launch {
@@ -300,12 +304,12 @@ impl Session {
 
     /// Connect with explicit options.
     pub fn with_options(opts: SessionOptions) -> Result<Session> {
-        let (transport, sid, path) =
+        let (transport, welcome, path) =
             connect_with_retry(opts.socket.as_deref(), opts.auto_launch, &opts.client_name)?;
         Ok(Session {
             inner: Arc::new(Inner {
                 transport: Mutex::new(Some(transport)),
-                session_id: AtomicU64::new(sid),
+                session_id: AtomicU64::new(welcome.session_id),
                 next_request_id: AtomicU64::new(0),
                 socket_path: Mutex::new(path),
                 figures: Mutex::new(Vec::new()),
@@ -316,6 +320,8 @@ impl Session {
                 closed: AtomicBool::new(false),
                 default_style: Mutex::new(None),
                 client_name: opts.client_name.clone(),
+                #[cfg(test)]
+                sent: Mutex::new(None),
             }),
         })
     }
@@ -600,6 +606,10 @@ impl Session {
         if self.inner.closed.load(Ordering::SeqCst) {
             return Err(Error::connection("session is closed"));
         }
+        #[cfg(test)]
+        if let Some(sent) = lock(&self.inner.sent).as_mut() {
+            sent.push(msg_type);
+        }
         let timeout = self.reply_timeout(msg_type, payload.len());
         let mut guard = lock(&self.inner.transport);
         let Some(t) = guard.as_mut() else {
@@ -666,19 +676,45 @@ impl Session {
         }
     }
 
-    pub(crate) fn update(&self, u: PropertyUpdate) -> Result<()> {
-        self.request(p::REQ_UPDATE_PROPERTY, &codec::encode_update_property(&u))
-            .map(|_| ())
+    /// Tests: record the types of the requests sent from now on.
+    #[cfg(test)]
+    pub(crate) fn record_requests(&self) {
+        *lock(&self.inner.sent) = Some(Vec::new());
     }
 
-    pub(crate) fn update_batch(&self, updates: &[PropertyUpdate]) -> Result<()> {
-        match updates.len() {
-            0 => Ok(()),
-            1 => self.update(updates[0].clone()),
-            _ => self
-                .request(p::REQ_UPDATE_BATCH, &codec::encode_update_batch(updates))
-                .map(|_| ()),
+    /// Tests: the types of the requests sent since `record_requests()`.
+    #[cfg(test)]
+    pub(crate) fn recorded_requests(&self) -> Vec<u16> {
+        lock(&self.inner.sent).take().unwrap_or_default()
+    }
+
+    /// `REQ_SET_PROPERTIES` on node `index` of a figure.
+    pub(crate) fn set_properties(
+        &self,
+        figure_id: u64,
+        index: u32,
+        change: &crate::doc_state::NodeChange,
+    ) -> Result<()> {
+        self.request(
+            p::REQ_SET_PROPERTIES,
+            &codec::encode_set_properties(figure_id, index, change),
+        )
+        .map(|_| ())
+    }
+
+    /// Several `REQ_SET_PROPERTIES` changes in one message, applied in order:
+    /// each is (figure, axes or series index, change).
+    pub(crate) fn set_properties_batch(
+        &self,
+        changes: &[(u64, u32, &crate::doc_state::NodeChange)],
+    ) -> Result<()> {
+        if !changes.is_empty() {
+            self.request(
+                p::REQ_SET_PROPERTIES,
+                &codec::encode_set_properties_batch(changes),
+            )?;
         }
+        Ok(())
     }
 
     pub(crate) fn register_animator(&self, figure_id: u64, entry: AnimEntry) {
@@ -727,9 +763,9 @@ impl Session {
             let mut guard = lock(&self.inner.transport);
             if guard.is_none() {
                 let path = self.socket_path();
-                let (t, sid) = handshake(&path, p::CLIENT_SCRIPT, &self.inner.client_name)?;
+                let (t, w) = handshake_with_mode(&path, p::CLIENT_SCRIPT, &self.inner.client_name)?;
                 *guard = Some(t);
-                self.inner.session_id.store(sid, Ordering::SeqCst);
+                self.inner.session_id.store(w.session_id, Ordering::SeqCst);
             }
         }
         self.inner.closed.store(false, Ordering::SeqCst);

@@ -234,26 +234,3 @@ TEST(FormatLetterColors, ThemeBackgroundDetection)
         EXPECT_FALSE(spectra::ui::is_light_plot_background(tm.colors())) << name;
     }
 }
-
-// ─── IPC: letter travels to the window ──────────────────────────────────────
-
-TEST(FormatLetterColors, SnapshotColorLetterRoundTrips)
-{
-    spectra::ipc::StateSnapshotPayload p;
-    spectra::ipc::SnapshotFigureState  fig;
-    fig.figure_id = 1;
-    spectra::ipc::SnapshotSeriesState lettered;
-    lettered.type         = "line";
-    lettered.color_letter = 'k';
-    spectra::ipc::SnapshotSeriesState plain;
-    plain.type = "line";
-    fig.series = {lettered, plain};
-    p.figures.push_back(fig);
-
-    auto buf = spectra::ipc::encode_fb_state_snapshot(p);
-    auto dec = spectra::ipc::decode_fb_state_snapshot(spectra::ipc::strip_fb_prefix(buf));
-    ASSERT_TRUE(dec.has_value());
-    ASSERT_EQ(dec->figures[0].series.size(), 2u);
-    EXPECT_EQ(dec->figures[0].series[0].color_letter, 'k');
-    EXPECT_EQ(dec->figures[0].series[1].color_letter, 0);
-}

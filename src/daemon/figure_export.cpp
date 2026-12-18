@@ -13,8 +13,6 @@
 #include <system_error>
 #include <utility>
 
-#include "agent/snapshot_figure_builder.hpp"
-
 #ifdef _WIN32
     #include <io.h>
 #else
@@ -106,8 +104,8 @@ FigureExportResult validate_export_request(const ipc::ReqExportFigurePayload& re
     return {};
 }
 
-FigureExportResult export_figure_snapshot(const ipc::SnapshotFigureState&    figure,
-                                          const ipc::ReqExportFigurePayload& req)
+FigureExportResult export_figure(const ipc::FigureDocument&         document,
+                                 const ipc::ReqExportFigurePayload& req)
 {
     FigureExportResult valid = validate_export_request(req);
     if (!valid.ok())
@@ -127,7 +125,9 @@ FigureExportResult export_figure_snapshot(const ipc::SnapshotFigureState&    fig
         if (!app.ok())
             return fail(503, "export: no render backend available (Vulkan failed to initialize)");
 
-        std::unique_ptr<Figure> fig = agent::build_figure_from_snapshot(figure);
+        std::unique_ptr<Figure> fig = ipc::build_figure(document);
+        if (!fig)
+            return fail(500, "export: the figure's document does not build");
         // A file is one frame: never let a live-streaming figure keep the
         // headless runtime spinning.
         fig->anim_ = FigureAnimState{};
@@ -165,7 +165,7 @@ FigureExportResult export_figure_snapshot(const ipc::SnapshotFigureState&    fig
         fs::remove(tmp, ignore);
         return fail(500, "export: cannot move the image to '" + req.path + "': " + ec.message());
     }
-    SPECTRA_LOG_INFO("daemon", "Exported figure {} to {}", figure.figure_id, req.path);
+    SPECTRA_LOG_INFO("daemon", "Exported figure {} to {}", document.figure_id, req.path);
     return {};
 }
 

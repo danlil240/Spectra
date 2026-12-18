@@ -212,6 +212,36 @@ TEST(IpcCodec, WelcomeRoundTrip)
     EXPECT_EQ(decoded->process_id, 12345u);
     EXPECT_EQ(decoded->heartbeat_ms, 3000u);
     EXPECT_EQ(decoded->mode, "inproc");
+    // A struct left at its defaults writes no version: the WELCOME of an
+    // older backend.
+    EXPECT_EQ(decoded->protocol_major, 0u);
+    EXPECT_EQ(decoded->protocol_minor, 0u);
+}
+
+// The backend names its version in WELCOME; an app sends figures as
+// documents only to a backend that takes them (protocol 1.2 and later).
+TEST(IpcCodec, WelcomeNamesTheBackendVersion)
+{
+    WelcomePayload welcome;
+    welcome.protocol_major = PROTOCOL_MAJOR;
+    welcome.protocol_minor = PROTOCOL_MINOR;
+    auto decoded           = decode_welcome(encode_welcome(welcome));
+    ASSERT_TRUE(decoded.has_value());
+    EXPECT_EQ(decoded->protocol_major, PROTOCOL_MAJOR);
+    EXPECT_EQ(decoded->protocol_minor, PROTOCOL_MINOR);
+    EXPECT_TRUE(backend_takes_documents(*decoded));
+
+    // A WELCOME without the fields (an older backend) and 1.1 do not.
+    auto old = decode_welcome(encode_welcome(WelcomePayload{}));
+    ASSERT_TRUE(old.has_value());
+    EXPECT_FALSE(backend_takes_documents(*old));
+    WelcomePayload v11;
+    v11.protocol_major = 1;
+    v11.protocol_minor = 1;
+    EXPECT_FALSE(backend_takes_documents(v11));
+    WelcomePayload v20;
+    v20.protocol_major = 2;
+    EXPECT_TRUE(backend_takes_documents(v20));
 }
 
 TEST(IpcCodec, RespOkRoundTrip)
@@ -282,8 +312,8 @@ TEST(IpcMessage, InvalidConstants)
 
 TEST(IpcMessage, ProtocolVersion)
 {
-    EXPECT_EQ(PROTOCOL_MAJOR, 1u);
-    EXPECT_EQ(PROTOCOL_MINOR, 1u);   // bumped for FlatBuffers payload support
+    EXPECT_EQ(PROTOCOL_MAJOR, 2u);   // 2.0: properties by ID only
+    EXPECT_EQ(PROTOCOL_MINOR, 0u);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -776,39 +806,13 @@ TEST(IpcCodec, StateSnapshotSingleFigure)
     p.session_id = 1;
 
     SnapshotFigureState fig;
-    fig.figure_id = 10;
-    fig.title     = "Test Figure";
-    fig.width     = 800;
-    fig.height    = 600;
-    fig.grid_rows = 2;
-    fig.grid_cols = 3;
-
-    SnapshotAxisState ax;
-    ax.x_min        = -5.0f;
-    ax.x_max        = 5.0f;
-    ax.y_min        = -10.0f;
-    ax.y_max        = 10.0f;
-    ax.grid_visible = false;
-    ax.x_label      = "Time (s)";
-    ax.y_label      = "Voltage (V)";
-    ax.title        = "Channel 1";
-    fig.axes.push_back(ax);
-
-    SnapshotSeriesState s;
-    s.name        = "Signal A";
-    s.type        = "line";
-    s.color_r     = 0.2f;
-    s.color_g     = 0.4f;
-    s.color_b     = 0.6f;
-    s.color_a     = 0.8f;
-    s.line_width  = 3.0f;
-    s.marker_size = 8.0f;
-    s.visible     = true;
-    s.opacity     = 0.9f;
-    s.point_count = 3;
-    s.data        = {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f};
-    fig.series.push_back(s);
-
+    fig.figure_id    = 10;
+    fig.title        = "Test Figure";
+    fig.window_group = 4;
+    fig.live_fps     = 30.0f;
+    fig.width        = 800;   // the document carries the rest
+    fig.axes.emplace_back();
+    fig.series.emplace_back();
     p.figures.push_back(fig);
 
     auto buf     = encode_state_snapshot(p);
@@ -820,36 +824,11 @@ TEST(IpcCodec, StateSnapshotSingleFigure)
     const auto& df = decoded->figures[0];
     EXPECT_EQ(df.figure_id, 10u);
     EXPECT_EQ(df.title, "Test Figure");
-    EXPECT_EQ(df.width, 800u);
-    EXPECT_EQ(df.height, 600u);
-    EXPECT_EQ(df.grid_rows, 2);
-    EXPECT_EQ(df.grid_cols, 3);
-
-    ASSERT_EQ(df.axes.size(), 1u);
-    EXPECT_FLOAT_EQ(df.axes[0].x_min, -5.0f);
-    EXPECT_FLOAT_EQ(df.axes[0].x_max, 5.0f);
-    EXPECT_FLOAT_EQ(df.axes[0].y_min, -10.0f);
-    EXPECT_FLOAT_EQ(df.axes[0].y_max, 10.0f);
-    EXPECT_FALSE(df.axes[0].grid_visible);
-    EXPECT_EQ(df.axes[0].x_label, "Time (s)");
-    EXPECT_EQ(df.axes[0].y_label, "Voltage (V)");
-    EXPECT_EQ(df.axes[0].title, "Channel 1");
-
-    ASSERT_EQ(df.series.size(), 1u);
-    EXPECT_EQ(df.series[0].name, "Signal A");
-    EXPECT_EQ(df.series[0].type, "line");
-    EXPECT_FLOAT_EQ(df.series[0].color_r, 0.2f);
-    EXPECT_FLOAT_EQ(df.series[0].color_g, 0.4f);
-    EXPECT_FLOAT_EQ(df.series[0].color_b, 0.6f);
-    EXPECT_FLOAT_EQ(df.series[0].color_a, 0.8f);
-    EXPECT_FLOAT_EQ(df.series[0].line_width, 3.0f);
-    EXPECT_FLOAT_EQ(df.series[0].marker_size, 8.0f);
-    EXPECT_TRUE(df.series[0].visible);
-    EXPECT_FLOAT_EQ(df.series[0].opacity, 0.9f);
-    EXPECT_EQ(df.series[0].point_count, 3u);
-    ASSERT_EQ(df.series[0].data.size(), 6u);
-    EXPECT_FLOAT_EQ(df.series[0].data[0], 1.0f);
-    EXPECT_FLOAT_EQ(df.series[0].data[5], 6.0f);
+    EXPECT_EQ(df.window_group, 4u);
+    EXPECT_FLOAT_EQ(df.live_fps, 30.0f);
+    EXPECT_EQ(df.width, SnapshotFigureState{}.width);
+    EXPECT_TRUE(df.axes.empty());
+    EXPECT_TRUE(df.series.empty());
 }
 
 TEST(IpcCodec, StateSnapshotMultipleFigures)

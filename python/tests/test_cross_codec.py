@@ -23,7 +23,6 @@ from spectra._codec import (
     encode_req_create_axes,
     encode_req_add_series,
     encode_req_set_data,
-    encode_req_update_property,
     encode_req_show,
     encode_req_destroy_figure,
     encode_req_append_data,
@@ -67,14 +66,6 @@ def write_payloads(out_dir: str) -> None:
     points = [1.0, 10.0, 2.0, 20.0, 3.0, 30.0, 4.0, 40.0, 5.0, 50.0]
     data = encode_req_set_data(figure_id=42, series_index=0, data=points)
     with open(os.path.join(out_dir, "req_set_data.bin"), "wb") as f:
-        f.write(data)
-
-    # req_update_property.bin
-    data = encode_req_update_property(
-        figure_id=42, axes_index=0, series_index=1,
-        prop="color", f1=1.0, f2=0.5, f3=0.25, f4=0.75,
-    )
-    with open(os.path.join(out_dir, "req_update_property.bin"), "wb") as f:
         f.write(data)
 
     # req_show.bin
@@ -284,7 +275,7 @@ class TestCrossCodecTagParity:
         # Python requests: 0x0500-0x053F
         for mt in [P.REQ_CREATE_FIGURE, P.REQ_DESTROY_FIGURE, P.REQ_CREATE_AXES,
                     P.REQ_ADD_SERIES, P.REQ_REMOVE_SERIES, P.REQ_SET_DATA,
-                    P.REQ_UPDATE_PROPERTY, P.REQ_SHOW, P.REQ_CLOSE_FIGURE,
+                    P.REQ_SHOW, P.REQ_CLOSE_FIGURE, P.REQ_SET_PROPERTIES,
                     P.REQ_GET_SNAPSHOT, P.REQ_LIST_FIGURES, P.REQ_RECONNECT,
                     P.REQ_DISCONNECT]:
             assert 0x0500 <= mt <= 0x053F, f"0x{mt:04X} out of request range"

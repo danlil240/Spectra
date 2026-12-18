@@ -197,6 +197,60 @@ class Session:
         self._next_request_id += 1
         return self._next_request_id
 
+    def _set_properties(
+        self, figure_id: int, node: int, index: int, table: str, values: dict, annotation: int = 0
+    ) -> None:
+        """Set properties of one node with REQ_SET_PROPERTIES.
+
+        @p table is the node's state table in src/doc/schema/doc_state.fbs
+        ("SeriesState", "AxesState", ...), @p values its field values.
+        """
+        from . import _doc_encode
+
+        props, state = _doc_encode.state_and_ids(table, values)
+        payload = codec.encode_req_set_properties(
+            figure_id, node, index, props, state, annotation=annotation
+        )
+        self._request(P.REQ_SET_PROPERTIES, payload)
+
+    def _get_document(self, figure_id: int, samples: bool = False) -> dict:
+        """Figure @p figure_id as the backend holds it (REQ_GET_DOCUMENT).
+
+        Returns {"figure_id", "doc", "samples", "window_group", "live_fps"}:
+        doc is a FigureDoc buffer (src/doc/schema/doc_state.fbs), the bytes
+        windows and .spectra files get; samples, when asked for, are
+        (series_index, append, SeriesData buffer) in the order they apply.
+        Raises BackendError 404 for an unknown figure, 413 when the samples do
+        not fit in one message.
+        """
+        from . import _codec_fb
+
+        resp = self._request(P.REQ_GET_DOCUMENT, _codec_fb.encode_fb_req_get_document(figure_id, samples))
+        return _codec_fb.decode_fb_resp_document(resp["payload"])
+
+    def _add_knob(self, figure_id: int, name: str, value: float, lower: float, upper: float) -> None:
+        """An interactive knob (REQ_ADD_KNOB); a name already used is ignored."""
+        payload = codec.encode_req_add_knob(figure_id, name, value, lower, upper)
+        self._request(P.REQ_ADD_KNOB, payload)
+
+    def _set_properties_batch(self, changes: list) -> None:
+        """Several REQ_SET_PROPERTIES changes in one message, applied in order.
+
+        Each change is (figure_id, node, index, table, values) or
+        (figure_id, node, index, table, values, annotation).
+        """
+        if not changes:
+            return
+        from . import _doc_encode
+
+        encoded = []
+        for change in changes:
+            figure_id, node, index, table, values = change[:5]
+            annotation = change[5] if len(change) > 5 else 0
+            props, state = _doc_encode.state_and_ids(table, values)
+            encoded.append((figure_id, node, index, annotation, props, state))
+        self._request(P.REQ_SET_PROPERTIES, codec.encode_req_set_properties_batch(encoded))
+
     def _request(self, msg_type: int, payload: bytes = b"") -> dict:
         """Send a request and wait for the matching response.
 
@@ -386,17 +440,6 @@ class Session:
 
         self._closed = False
         return {"session_id": self._session_id, "figure_ids": figure_ids}
-
-    def batch_update(self, updates: list) -> None:
-        """Send multiple property updates in a single IPC message.
-
-        Each item in `updates` is a dict with keys:
-            figure_id, axes_index, series_index, prop, f1..f4, bool_val, str_val
-        """
-        if not updates:
-            return
-        payload = codec.encode_req_update_batch(updates)
-        self._request(P.REQ_UPDATE_BATCH, payload)
 
     def list_figures(self) -> List[int]:
         """Query the backend for all figure IDs in this session."""

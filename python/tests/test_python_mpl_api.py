@@ -24,6 +24,7 @@ from spectra import _codec as codec  # noqa: E402
 from spectra import _codec_fb as fb  # noqa: E402
 from spectra import _protocol as P  # noqa: E402
 from spectra._axes import Axes  # noqa: E402
+from tests.doc_decode import RecordingSession  # noqa: E402
 
 
 # ─── Fakes ────────────────────────────────────────────────────────────────────
@@ -321,13 +322,8 @@ def test_pyplot_bar_sequence_bottom_stacks(fake_plt):
 
 
 def test_axes_set_bar_mode_sends_property():
-    sent = []
-
-    class _Session:
-        def _request(self, kind, payload):
-            sent.append((kind, payload))
-
-    a = Axes(_Session(), 1, 0)
+    sess = RecordingSession()
+    a = Axes(sess, 1, 0)
     assert a.bar_mode == "grouped"
     calls = []
     orig = easy._refit_bars
@@ -338,7 +334,10 @@ def test_axes_set_bar_mode_sends_property():
     finally:
         easy._refit_bars = orig
     assert calls == [a]
-    assert a.bar_mode == "overlay" and len(sent) == 2 and sent[0][0] == P.REQ_UPDATE_PROPERTY
+    assert a.bar_mode == "overlay" and len(sess.requests) == 2
+    assert sess.requests[0][0] == P.REQ_SET_PROPERTIES
+    assert [(c["node"], c["index"], c["table"], c["values"]) for c in sess.changes] == [
+        (P.NODE_AXES, 0, "AxesState", {"bar_mode": "Overlay"})] * 2
     with pytest.raises(ValueError):
         a.set_bar_mode("sideways")
 
@@ -447,15 +446,14 @@ def test_savefig_without_figure(monkeypatch):
 
 # ─── Proxy payloads (fake session) ────────────────────────────────────────────
 
-class _CaptureSession:
+class _CaptureSession(RecordingSession):
     """Records requests; answers REQ_ADD_SERIES with increasing indices."""
 
     def __init__(self):
-        self.requests = []
+        super().__init__()
         self.next_index = 0
 
-    def _request(self, msg_type, payload=b""):
-        self.requests.append((msg_type, payload))
+    def reply(self, msg_type, payload):
         if msg_type == P.REQ_ADD_SERIES:
             import flatbuffers
             from spectra._fb_generated.spectra.ipc.fb import RespSeriesAddedPayload as R
@@ -468,9 +466,6 @@ class _CaptureSession:
             self.next_index += 1
             return {"payload": fb.FB_PREFIX + bytes(b.Output()), "header": {}}
         return {"payload": b"", "header": {}}
-
-    def of_type(self, t):
-        return [p for mt, p in self.requests if mt == t]
 
 
 def _set_data_floats(payload):
@@ -511,10 +506,10 @@ def test_axes_stats_payload_layout():
     assert data[2] == pytest.approx([0.3, 1.0, 0.0, 0.0, 2.0, 0.0, 1.0, 0.0, -1.0, 1.0, 2.0])
     assert data[3] == [0.5, 2.0, 1.0, 0.0, 2.0, 0.0, 1.0, 5.0, 6.0]
 
-    props = [codec.decode_req_update_property(p) for p in sess.of_type(P.REQ_UPDATE_PROPERTY)]
-    (cats,) = [p for p in props if p["prop"] == "categories"]
-    assert cats["series_index"] == bar.index
-    assert cats["str_val"].split("\x1f") == ["x", "y"] and cats["f1"] == 2.0
+    (cats,) = [c for c in sess.changes if "categories" in c["values"]]
+    assert (cats["node"], cats["index"], cats["table"]) == (
+        P.NODE_SERIES_KIND, bar.index, "BarState")
+    assert cats["values"]["categories"] == ["x", "y"]  # the length is the count
 
     with pytest.raises(TypeError):
         bar.append([1.0], [1.0])
@@ -528,10 +523,9 @@ def test_axes_scale_properties():
     ax.set_xscale("log")
     ax.set_yscale("sqrt")
     ax.set_xaxis_datetime(True)
-    props = [codec.decode_req_update_property(p) for p in sess.of_type(P.REQ_UPDATE_PROPERTY)]
-    assert [(p["prop"], p["axes_index"]) for p in props] == [
-        ("xscale", 2), ("yscale", 2), ("xaxis_datetime", 2)]
-    assert props[0]["f1"] == 1.0 and props[1]["f1"] == 3.0 and props[2]["bool_val"] is True
+    assert [(c["index"], name, value) for c in sess.changes
+            for name, value in c["values"].items()] == [
+        (2, "xscale", "Log10"), (2, "yscale", "Sqrt"), (2, "x_datetime", True)]
     with pytest.raises(ValueError):
         ax.set_xscale("logit")
     assert len(sess.requests) == 3
@@ -1108,8 +1102,8 @@ def test_colorbar_label(fake_plt):
 
     from spectra._axes import Axes
 
-    sess = _CaptureSession()
+    sess = RecordingSession()
     native = Axes(sess, 4, 1)
     native.colorbar(label="K")
-    props = [codec.decode_req_update_property(p) for _, p in sess.requests]
-    assert [(d["prop"], d["str_val"]) for d in props] == [("colorbar", ""), ("colorbar_label", "K")]
+    assert [(name, value) for c in sess.changes for name, value in c["values"].items()] == [
+        ("colorbar_visible", True), ("colorbar_label", "K")]

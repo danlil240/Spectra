@@ -49,6 +49,11 @@ enum class MessageType : uint16_t
     STATE_SNAPSHOT = 0x0300,
     STATE_DIFF     = 0x0301,
     ACK_STATE      = 0x0302,
+    // A figure as its document state (src/doc): STATE_DOCUMENT, then for a
+    // full one its samples (STATE_SAMPLES) and STATE_DOCUMENT_END.
+    STATE_DOCUMENT     = 0x0303,
+    STATE_SAMPLES      = 0x0304,
+    STATE_DOCUMENT_END = 0x0305,
 
     // Events (Agent → Backend)
     EVT_INPUT     = 0x0400,
@@ -57,22 +62,28 @@ enum class MessageType : uint16_t
     EVT_HEARTBEAT = 0x0403,
 
     // Python → Backend: figure/series lifecycle
-    REQ_CREATE_FIGURE   = 0x0500,
-    REQ_DESTROY_FIGURE  = 0x0501,
-    REQ_CREATE_AXES     = 0x0502,
-    REQ_ADD_SERIES      = 0x0503,
-    REQ_REMOVE_SERIES   = 0x0504,
-    REQ_SET_DATA        = 0x0505,
-    REQ_UPDATE_PROPERTY = 0x0506,
-    REQ_SHOW            = 0x0507,
-    REQ_CLOSE_FIGURE    = 0x0508,
-    REQ_APPEND_DATA     = 0x0509,
-    REQ_UPDATE_BATCH    = 0x050A,   // Multiple property changes in one message
+    REQ_CREATE_FIGURE     = 0x0500,
+    REQ_DESTROY_FIGURE    = 0x0501,
+    REQ_CREATE_AXES       = 0x0502,
+    REQ_ADD_SERIES        = 0x0503,
+    REQ_REMOVE_SERIES     = 0x0504,
+    REQ_SET_DATA          = 0x0505,
+    REQ_SHOW              = 0x0507,
+    REQ_CLOSE_FIGURE      = 0x0508,
+    REQ_APPEND_DATA       = 0x0509,
+    REQ_SET_PROPERTIES    = 0x050B,   // Properties of one node by ID (protocol 1.2)
+    REQ_SET_COLOR_VALUES  = 0x050C,   // A scatter's per-point colormap values (protocol 1.2)
+    REQ_APPLY_STYLE       = 0x050D,   // A built-in plot style on a whole figure (protocol 1.2)
+    REQ_ADD_ANNOTATION    = 0x050E,   // A new text annotation of a 2D axes (protocol 1.2)
+    REQ_CLEAR_ANNOTATIONS = 0x050F,   // Remove an axes' annotations (protocol 1.2)
 
     // Python → Backend: queries
-    REQ_GET_SNAPSHOT  = 0x0510,
-    REQ_LIST_FIGURES  = 0x0511,
-    REQ_EXPORT_FIGURE = 0x0512,   // render a figure to a PNG/SVG file (RESP_OK / RESP_ERR)
+    REQ_GET_SNAPSHOT    = 0x0510,
+    REQ_LIST_FIGURES    = 0x0511,
+    REQ_EXPORT_FIGURE   = 0x0512,   // render a figure to a PNG/SVG file (RESP_OK / RESP_ERR)
+    REQ_ADD_KNOB        = 0x0513,   // An interactive parameter knob (protocol 1.2)
+    REQ_SET_DATA_ORIGIN = 0x0514,   // A 2D series' double-precision data origins (protocol 1.2)
+    REQ_GET_DOCUMENT    = 0x0515,   // One figure's document (RESP_DOCUMENT; protocol 2.0)
 
     // Python → Backend: animation
     REQ_ANIM_START = 0x0520,
@@ -88,6 +99,7 @@ enum class MessageType : uint16_t
     RESP_SERIES_ADDED   = 0x0542,
     RESP_SNAPSHOT       = 0x0543,
     RESP_FIGURE_LIST    = 0x0544,
+    RESP_DOCUMENT       = 0x0545,
 
     // Backend → Python: events
     EVT_WINDOW_CLOSED    = 0x0550,
@@ -139,8 +151,12 @@ struct Message
 
 // ─── Handshake payloads ──────────────────────────────────────────────────────
 
-static constexpr uint16_t PROTOCOL_MAJOR = 1;
-static constexpr uint16_t PROTOCOL_MINOR = 1;
+// 2.0: properties are set by ID (REQ_SET_PROPERTIES and the requests next to
+// it); REQ_UPDATE_PROPERTY and REQ_UPDATE_BATCH are gone.
+// 1.2: STATE_DOCUMENT, STATE_SAMPLES, STATE_DOCUMENT_END; WELCOME names the
+// backend's version.
+static constexpr uint16_t PROTOCOL_MAJOR = 2;
+static constexpr uint16_t PROTOCOL_MINOR = 0;
 
 // Capability bits for HELLO handshake
 static constexpr uint32_t CAPABILITY_FLATBUFFERS = 0x0001;
@@ -177,7 +193,19 @@ struct WelcomePayload
     ProcessId   process_id   = 0;
     uint32_t    heartbeat_ms = 5000;
     std::string mode;   // "inproc" or "multiproc"
+    // The backend's protocol version; 0.0 from a backend older than 1.2,
+    // whose WELCOME does not carry it.
+    uint16_t protocol_major = 0;
+    uint16_t protocol_minor = 0;
 };
+
+// True when the backend that sent @p welcome takes figures as documents
+// (STATE_DOCUMENT and its samples, protocol 1.2 and later).
+inline bool backend_takes_documents(const WelcomePayload& welcome)
+{
+    return welcome.protocol_major > 1
+           || (welcome.protocol_major == 1 && welcome.protocol_minor >= 2);
+}
 
 // ─── Response payloads ───────────────────────────────────────────────────────
 
@@ -412,7 +440,9 @@ struct SnapshotSeriesState
     std::vector<float> color_values;
 };
 
-// A single figure's full state.
+// A single figure's full state.  On the wire (STATE_SNAPSHOT) only figure_id,
+// title, window_group and live_fps travel: the rest goes as the figure's
+// document.  The backend's FigureModel keeps the whole state.
 struct SnapshotFigureState
 {
     uint64_t    figure_id = 0;
@@ -447,7 +477,7 @@ struct SnapshotKnobState
     std::vector<std::string> choices;   // only for type==Choice
 };
 
-// Backend → Agent: full state snapshot (sent on connect or resync).
+// The figure list and the knobs (sent on connect or resync).
 struct StateSnapshotPayload
 {
     Revision                         revision   = 0;
@@ -553,6 +583,12 @@ struct DiffOp
         // Text along the colorbar of an axes (AxesBase::colorbar_label):
         // str_val=label (empty removes it).  51-58 are left to other branches.
         SET_COLORBAR_LABEL = 59,
+        // Points appended to a series (FigureModel::append_series_data):
+        // data=the appended floats, f1=x origin, f2=y origin, f3=the rolling
+        // window in points (0 = none), f4=the series' point count after it.
+        // The backend sends it to the windows as STATE_SAMPLES, never as a
+        // STATE_DIFF op.
+        APPEND_SERIES_DATA = 60,
     };
 
     Type     type         = Type::SET_AXIS_LIMITS;
@@ -579,6 +615,41 @@ struct StateDiffPayload
 struct AckStatePayload
 {
     Revision revision = 0;
+};
+
+// One figure's document (a doc::fb::FigureDoc buffer).  A full document is a
+// new figure or a structure change: its samples and a STATE_DOCUMENT_END
+// follow.  Otherwise it carries changed properties for a figure the receiver
+// has (doc::update_document()).
+struct StateDocumentPayload
+{
+    uint64_t             figure_id    = 0;
+    Revision             revision     = 0;
+    uint32_t             window_group = 0;      // as SnapshotFigureState::window_group
+    float                live_fps     = 0.0f;   // as SnapshotFigureState::live_fps
+    bool                 full         = false;
+    std::vector<uint8_t> doc;
+    // full only: the receiver's samples are kept, moved by series_from
+    // (series i takes those of its previous series series_from[i]; -1 = a
+    // new series).  The samples that follow are the new and changed ones.
+    bool                 keep_samples = false;
+    std::vector<int32_t> series_from;
+};
+
+// One samples buffer (doc::encode_samples()) of series @p series_index, in
+// the order of FigureDoc.series.  append: add to what the series has.
+struct StateSamplesPayload
+{
+    uint64_t             figure_id    = 0;
+    uint32_t             series_index = 0;
+    bool                 append       = false;
+    uint32_t             keep_points  = 0;   // after an append, keep the newest (0 = all)
+    std::vector<uint8_t> data;
+};
+
+struct StateDocumentEndPayload
+{
+    uint64_t figure_id = 0;
 };
 
 // ─── Input event payloads ───────────────────────────────────────────────────
@@ -673,20 +744,6 @@ struct ReqSetDataPayload
     bool is_chunked() const { return chunk_count > 1; }
 };
 
-// Python → Backend: update a property on figure/axes/series.
-struct ReqUpdatePropertyPayload
-{
-    uint64_t    figure_id    = 0;
-    uint32_t    axes_index   = 0;
-    uint32_t    series_index = 0;
-    std::string property;   // e.g. "color", "xlim", "title", "grid", "width", "opacity"
-    double      f1 = 0.0, f2 = 0.0, f3 = 0.0, f4 = 0.0;
-    bool        bool_val = false;
-    std::string str_val;
-    // Bulk float payload ("annotation": pack_annotation() layout).
-    std::vector<float> data;
-};
-
 // Python → Backend: show a figure (spawn agent window).
 // If window_id is non-zero/valid, the figure is added as a tab to the existing window
 // instead of spawning a new agent.
@@ -710,10 +767,103 @@ struct ReqAppendDataPayload
     std::vector<float> data;   // interleaved x,y pairs to append
 };
 
-// Python → Backend: batch property updates (multiple REQ_UPDATE_PROPERTY in one message).
-struct ReqUpdateBatchPayload
+// The node of a figure a REQ_SET_PROPERTIES names (spectra_ipc.fbs).
+enum class PropertyNode : uint8_t
 {
-    std::vector<ReqUpdatePropertyPayload> updates;
+    Figure     = 0,   // doc::fb::FigureState
+    Axes       = 1,   // AxesState, or Axes3DState for a 3D axes
+    Series     = 2,   // SeriesState
+    SeriesKind = 3,   // the series type's own table (LineState, BarState, ...)
+    Annotation = 4,   // AnnotationState of a 2D axes' annotation
+};
+
+// Set properties @p props (property IDs of the node's table,
+// doc_state_props.hpp) of one node to their values in @p state, a buffer of
+// that table which may hold only them.
+struct PropertyChange
+{
+    uint64_t              figure_id  = 0;
+    PropertyNode          node       = PropertyNode::Figure;
+    uint32_t              index      = 0;   // the axes or series, client numbering
+    uint32_t              annotation = 0;   // Annotation: its index in the axes
+    std::vector<uint16_t> props;
+    std::vector<uint8_t>  state;
+};
+
+// Client → Backend: property changes, applied in order (spectra_ipc.fbs).
+struct ReqSetPropertiesPayload
+{
+    std::vector<PropertyChange> changes;
+};
+
+// Client → Backend: set a scatter's per-point colormap values.
+struct ReqSetColorValuesPayload
+{
+    uint64_t           figure_id    = 0;
+    uint32_t           series_index = 0;
+    std::vector<float> values;   // one per point; empty clears them
+};
+
+// Client → Backend: set a 2D series' double-precision data origins.
+struct ReqSetDataOriginPayload
+{
+    uint64_t figure_id    = 0;
+    uint32_t series_index = 0;
+    double   x            = 0.0;   // the data's x values are offsets from this
+    double   y            = 0.0;
+};
+
+// Client to backend: one figure's document.  Any client may read any figure.
+// The backend answers RESP_DOCUMENT, or RESP_ERR: 400 bad request, 404
+// unknown figure, 413 when the samples do not fit in one message (ask
+// without them).
+struct ReqGetDocumentPayload
+{
+    uint64_t figure_id = 0;
+    bool     samples   = false;   // with every series' samples
+};
+
+// Backend to client: the answer to REQ_GET_DOCUMENT.
+struct RespDocumentPayload
+{
+    uint64_t                         figure_id = 0;
+    std::vector<uint8_t>             doc;                // a doc::fb::FigureDoc buffer
+    std::vector<StateSamplesPayload> samples;            // when asked for, in the order they apply
+    uint32_t                         window_group = 0;   // as StateDocumentPayload
+    float                            live_fps     = 0.0f;   // as StateDocumentPayload
+};
+
+// Client → Backend: apply a built-in plot style to a whole figure.
+struct ReqApplyStylePayload
+{
+    uint64_t    figure_id = 0;
+    std::string style;   // a StyleSheet name: "paper", "dark", ...
+};
+
+// Client → Backend: add a text annotation to a 2D axes.
+struct ReqAddAnnotationPayload
+{
+    uint64_t              figure_id  = 0;
+    uint32_t              axes_index = 0;
+    std::vector<uint16_t> props;   // AnnotationState property IDs, as PropertyChange
+    std::vector<uint8_t>  state;   // an AnnotationState buffer holding their values
+};
+
+// Client → Backend: remove a 2D axes' annotations.
+struct ReqClearAnnotationsPayload
+{
+    uint64_t figure_id  = 0;
+    uint32_t axes_index = 0;
+};
+
+// Client → Backend: add an interactive parameter knob.
+struct ReqAddKnobPayload
+{
+    uint64_t    figure_id = 0;
+    std::string name;
+    float       value = 0.0f;
+    float       lower = 0.0f;   // the knob's range
+    float       upper = 1.0f;
 };
 
 // Python → Backend: reconnect to existing session.

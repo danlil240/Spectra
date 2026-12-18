@@ -405,13 +405,8 @@ TEST(DoubleDataApi, SnapshotRoundTripKeepsOrigins)
     ASSERT_NE(line.x_offset(), 0.0);
     ASSERT_NE(line.y_offset(), 0.0);
 
-    ipc::StateSnapshotPayload payload;
-    payload.figures.push_back(figure_to_snapshot(fig, 1));
-    const auto bytes   = ipc::encode_state_snapshot(payload);
-    const auto decoded = ipc::decode_state_snapshot(bytes);
-    ASSERT_TRUE(decoded.has_value());
-    ASSERT_EQ(decoded->figures.size(), 1u);
-    const auto& series = decoded->figures[0].series;
+    const auto  snap   = figure_to_snapshot(fig, 1);
+    const auto& series = snap.series;
     ASSERT_EQ(series.size(), 2u);
 
     const Series* originals[] = {&line, &sc};
@@ -461,13 +456,10 @@ TEST(DoubleDataApi, SnapshotDefaultsOriginsToZero)
     auto&              ax = fig.subplot(1, 1, 1);
     std::vector<float> x  = {1.0f, 2.0f};
     ax.line(x, x);
-    ipc::StateSnapshotPayload payload;
-    payload.figures.push_back(figure_to_snapshot(fig, 1));
-    const auto decoded = ipc::decode_state_snapshot(ipc::encode_state_snapshot(payload));
-    ASSERT_TRUE(decoded.has_value());
-    ASSERT_EQ(decoded->figures[0].series.size(), 1u);
-    EXPECT_EQ(decoded->figures[0].series[0].x_origin, 0.0);
-    EXPECT_EQ(decoded->figures[0].series[0].y_origin, 0.0);
+    const auto snap = figure_to_snapshot(fig, 1);
+    ASSERT_EQ(snap.series.size(), 1u);
+    EXPECT_EQ(snap.series[0].x_origin, 0.0);
+    EXPECT_EQ(snap.series[0].y_origin, 0.0);
 }
 
 TEST(DoubleDataApi, SerializerRoundTripKeepsOriginsAndLimits)

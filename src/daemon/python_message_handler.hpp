@@ -80,9 +80,9 @@ class SetDataChunkAssembler
 };
 
 // Handles Python client requests (REQ_CREATE_FIGURE, REQ_ADD_SERIES, REQ_SET_DATA,
-// REQ_UPDATE_PROPERTY, REQ_SHOW, REQ_APPEND_DATA, REQ_REMOVE_SERIES, REQ_CLOSE_FIGURE,
-// REQ_UPDATE_BATCH, REQ_DESTROY_FIGURE, REQ_LIST_FIGURES, REQ_RECONNECT, REQ_DISCONNECT,
-// REQ_GET_SNAPSHOT, REQ_CREATE_AXES, REQ_EXPORT_FIGURE).
+// REQ_SET_PROPERTIES, REQ_SHOW, REQ_APPEND_DATA, REQ_REMOVE_SERIES, REQ_CLOSE_FIGURE,
+// REQ_DESTROY_FIGURE, REQ_LIST_FIGURES, REQ_RECONNECT, REQ_DISCONNECT,
+// REQ_GET_SNAPSHOT, REQ_CREATE_AXES, REQ_EXPORT_FIGURE, ...).
 
 // ─── SetDataChunkAssembler (inline: header-only so unit tests can use it) ───
 
@@ -213,10 +213,6 @@ HandleResult handle_req_add_series(DaemonContext& ctx, ClientSlot& slot, const i
 
 HandleResult handle_req_set_data(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg);
 
-HandleResult handle_req_update_property(DaemonContext&      ctx,
-                                        ClientSlot&         slot,
-                                        const ipc::Message& msg);
-
 HandleResult handle_req_show(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg);
 
 HandleResult handle_req_append_data(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg);
@@ -227,7 +223,26 @@ HandleResult handle_req_remove_series(DaemonContext&      ctx,
 
 HandleResult handle_req_close_figure(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg);
 
-HandleResult handle_req_update_batch(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg);
+HandleResult handle_req_set_properties(DaemonContext&      ctx,
+                                       ClientSlot&         slot,
+                                       const ipc::Message& msg);
+
+// Changes that are not a property of the document (samples beside it, a
+// style sheet over everything, annotations added or removed, knobs).
+HandleResult handle_req_set_color_values(DaemonContext&      ctx,
+                                         ClientSlot&         slot,
+                                         const ipc::Message& msg);
+HandleResult handle_req_set_data_origin(DaemonContext&      ctx,
+                                        ClientSlot&         slot,
+                                        const ipc::Message& msg);
+HandleResult handle_req_apply_style(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg);
+HandleResult handle_req_add_annotation(DaemonContext&      ctx,
+                                       ClientSlot&         slot,
+                                       const ipc::Message& msg);
+HandleResult handle_req_clear_annotations(DaemonContext&      ctx,
+                                          ClientSlot&         slot,
+                                          const ipc::Message& msg);
+HandleResult handle_req_add_knob(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg);
 
 HandleResult handle_req_destroy_figure(DaemonContext&      ctx,
                                        ClientSlot&         slot,
@@ -240,6 +255,10 @@ HandleResult handle_req_reconnect(DaemonContext& ctx, ClientSlot& slot, const ip
 HandleResult handle_req_disconnect(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg);
 
 HandleResult handle_req_get_snapshot(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg);
+
+// One figure's document (ipc::ReqGetDocumentPayload): RESP_DOCUMENT, or
+// RESP_ERR 400 / 404 / 413.
+HandleResult handle_req_get_document(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg);
 
 HandleResult handle_req_anim_start(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg);
 // Turn continuous redraw back off; replies RESP_OK (404 for an unknown figure).

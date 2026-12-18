@@ -1,0 +1,967 @@
+FigureDoc {
+    figure: Some(
+        FigureState {
+            width: 1500,
+            height: 900,
+            tab_title: Some(
+                "tab",
+            ),
+            suptitle: Some(
+                "sup",
+            ),
+            share_x: Col,
+            share_y: None,
+            style_name: None,
+            palette: None,
+            background: None,
+            margin_top: 40.0,
+            margin_bottom: 60.0,
+            margin_left: 70.0,
+            margin_right: 20.0,
+            subplot_hgap: 40.0,
+            subplot_vgap: 50.0,
+            min_subplot_height: 150.0,
+            constrained_layout: false,
+            legend_position: Best,
+            legend_visible: true,
+            legend_font_size: 0.0,
+            legend_padding: 8.0,
+            legend_fill: None,
+            legend_border: None,
+        },
+    ),
+    grid_rows: 1,
+    grid_cols: 2,
+    axes: Some(
+        [
+            AxesEntry {
+                axes_type: AxesState,
+                axes: AxesState {
+                    title: None,
+                    xlabel: None,
+                    ylabel: None,
+                    x_limits: Some(
+                        Limits {
+                            lower: 0.13202024817068952,
+                            upper: 5150725060.907515,
+                        },
+                    ),
+                    y_limits: Some(
+                        Limits {
+                            lower: 0.0,
+                            upper: 2.1,
+                        },
+                    ),
+                    autoscale_mode: Padded,
+                    xscale: Log10,
+                    yscale: Sqrt,
+                    x_datetime: true,
+                    y_datetime: false,
+                    x_time_origin: 0.0,
+                    grid: true,
+                    minor_grid: true,
+                    minor_ticks: false,
+                    border: true,
+                    despine: false,
+                    tick_direction: Out,
+                    x_tick_labels_visible: true,
+                    y_tick_labels_visible: true,
+                    xticks: Some(
+                        Ticks {
+                            positions: Some(
+                                [
+                                    0.0,
+                                    2.5,
+                                    5.0,
+                                ],
+                            ),
+                            labels: Some(
+                                [
+                                    "lo",
+                                    "mid",
+                                    " ",
+                                ],
+                            ),
+                        },
+                    ),
+                    yticks: Some(
+                        Ticks {
+                            positions: None,
+                            labels: None,
+                        },
+                    ),
+                    bar_mode: Stacked,
+                    colorbar_visible: true,
+                    colorbar_label: Some(
+                        "cb",
+                    ),
+                    tick_color: Some(
+                        Color {
+                            r: 0.0,
+                            g: 0.0,
+                            b: 0.0,
+                            a: 0.0,
+                        },
+                    ),
+                    label_color: Some(
+                        Color {
+                            r: 0.0,
+                            g: 0.0,
+                            b: 0.0,
+                            a: 0.0,
+                        },
+                    ),
+                    grid_color: Some(
+                        Color {
+                            r: 0.0,
+                            g: 0.0,
+                            b: 0.0,
+                            a: 0.0,
+                        },
+                    ),
+                    tick_length: 5.0,
+                    label_size: 15.0,
+                    title_size: 18.0,
+                    grid_width: 1.0,
+                    tick_size: 0.0,
+                    default_line_width: 2.0,
+                    default_marker_size: 6.0,
+                    readout_x_name: None,
+                    readout_y_name: None,
+                    readout_slope: true,
+                    live_window: 0.0,
+                    live_window_edge: None,
+                },
+                cell: 0,
+                twin_of: -1,
+                annotations: Some(
+                    [
+                        AnnotationState {
+                            x: 1.0,
+                            y: 2.0,
+                            text: Some(
+                                "edited",
+                            ),
+                            color: Some(
+                                Color {
+                                    r: 0.1,
+                                    g: 0.2,
+                                    b: 0.3,
+                                    a: 1.0,
+                                },
+                            ),
+                            font_size: 0.0,
+                            halign: Center,
+                            valign: Bottom,
+                            arrow_to: Some(
+                                Vec2 {
+                                    x: 1.5,
+                                    y: 0.5,
+                                },
+                            ),
+                            visible: true,
+                            box_: Some(
+                                TextBox {
+                                    pad: 6.0,
+                                    fill: None,
+                                    edge: Some(
+                                        Color {
+                                            r: 1.0,
+                                            g: 0.0,
+                                            b: 0.0,
+                                            a: 1.0,
+                                        },
+                                    ),
+                                    edge_width: 1.0,
+                                },
+                            ),
+                            halo: true,
+                            halo_color: Some(
+                                Color {
+                                    r: 0.0,
+                                    g: 0.0,
+                                    b: 0.0,
+                                    a: 1.0,
+                                },
+                            ),
+                            halo_width: 3.0,
+                            rotation: 30.0,
+                        },
+                        AnnotationState {
+                            x: 0.5,
+                            y: 0.5,
+                            text: Some(
+                                "plain",
+                            ),
+                            color: None,
+                            font_size: 14.0,
+                            halign: Left,
+                            valign: Bottom,
+                            arrow_to: None,
+                            visible: false,
+                            box_: None,
+                            halo: true,
+                            halo_color: None,
+                            halo_width: 2.0,
+                            rotation: 0.0,
+                        },
+                    ],
+                ),
+            },
+            AxesEntry {
+                axes_type: AxesState,
+                axes: AxesState {
+                    title: Some(
+                        "bt",
+                    ),
+                    xlabel: Some(
+                        "bx",
+                    ),
+                    ylabel: Some(
+                        "by",
+                    ),
+                    x_limits: Some(
+                        Limits {
+                            lower: -1.0,
+                            upper: 3.0,
+                        },
+                    ),
+                    y_limits: Some(
+                        Limits {
+                            lower: 0.0,
+                            upper: 2.0,
+                        },
+                    ),
+                    autoscale_mode: Padded,
+                    xscale: Linear,
+                    yscale: Linear,
+                    x_datetime: false,
+                    y_datetime: false,
+                    x_time_origin: 0.0,
+                    grid: true,
+                    minor_grid: true,
+                    minor_ticks: false,
+                    border: true,
+                    despine: false,
+                    tick_direction: Out,
+                    x_tick_labels_visible: true,
+                    y_tick_labels_visible: true,
+                    xticks: None,
+                    yticks: None,
+                    bar_mode: Grouped,
+                    colorbar_visible: false,
+                    colorbar_label: None,
+                    tick_color: Some(
+                        Color {
+                            r: 0.0,
+                            g: 0.0,
+                            b: 0.0,
+                            a: 0.0,
+                        },
+                    ),
+                    label_color: Some(
+                        Color {
+                            r: 0.0,
+                            g: 0.0,
+                            b: 0.0,
+                            a: 0.0,
+                        },
+                    ),
+                    grid_color: Some(
+                        Color {
+                            r: 0.0,
+                            g: 0.0,
+                            b: 0.0,
+                            a: 0.0,
+                        },
+                    ),
+                    tick_length: 5.0,
+                    label_size: 15.0,
+                    title_size: 18.0,
+                    grid_width: 1.0,
+                    tick_size: 0.0,
+                    default_line_width: 2.0,
+                    default_marker_size: 6.0,
+                    readout_x_name: None,
+                    readout_y_name: None,
+                    readout_slope: true,
+                    live_window: 0.0,
+                    live_window_edge: None,
+                },
+                cell: 1,
+                twin_of: -1,
+                annotations: Some(
+                    [
+                        AnnotationState {
+                            x: 0.2,
+                            y: 0.3,
+                            text: Some(
+                                "after clear",
+                            ),
+                            color: None,
+                            font_size: 0.0,
+                            halign: Left,
+                            valign: Bottom,
+                            arrow_to: None,
+                            visible: true,
+                            box_: None,
+                            halo: false,
+                            halo_color: None,
+                            halo_width: 2.0,
+                            rotation: 0.0,
+                        },
+                    ],
+                ),
+            },
+        ],
+    ),
+    series: Some(
+        [
+            SeriesEntry {
+                axes: 0,
+                series: Some(
+                    SeriesState {
+                        label: None,
+                        color_type: PaletteColor,
+                        color: PaletteColor {
+                            slot: 0,
+                        },
+                        visible: true,
+                        line_style: Dashed,
+                        marker_style: Circle,
+                        marker_size: 7.5,
+                        opacity: 1.0,
+                        excluded_from_autoscale: false,
+                        show_in_legend: true,
+                        reference_line: false,
+                        data_binding: None,
+                    },
+                ),
+                kind_type: LineState,
+                kind: LineState {
+                    width: 2.0,
+                    draw_style: StepsMid,
+                    dense_mode: Exact,
+                },
+                plugin_type: None,
+            },
+            SeriesEntry {
+                axes: 0,
+                series: Some(
+                    SeriesState {
+                        label: None,
+                        color_type: LetterColor,
+                        color: LetterColor {
+                            letter: 114,
+                        },
+                        visible: true,
+                        line_style: Dotted,
+                        marker_style: TriangleUp,
+                        marker_size: 6.0,
+                        opacity: 1.0,
+                        excluded_from_autoscale: false,
+                        show_in_legend: true,
+                        reference_line: false,
+                        data_binding: None,
+                    },
+                ),
+                kind_type: LineState,
+                kind: LineState {
+                    width: 2.0,
+                    draw_style: Default,
+                    dense_mode: Auto,
+                },
+                plugin_type: None,
+            },
+            SeriesEntry {
+                axes: 0,
+                series: Some(
+                    SeriesState {
+                        label: None,
+                        color_type: PaletteColor,
+                        color: PaletteColor {
+                            slot: 2,
+                        },
+                        visible: true,
+                        line_style: Solid,
+                        marker_style: None,
+                        marker_size: 6.0,
+                        opacity: 1.0,
+                        excluded_from_autoscale: false,
+                        show_in_legend: true,
+                        reference_line: false,
+                        data_binding: None,
+                    },
+                ),
+                kind_type: ScatterState,
+                kind: ScatterState {
+                    size: 3.0,
+                    colormap_type: CustomColormap,
+                    colormap: CustomColormap {
+                        colors: Some(
+                            [
+                                Color {
+                                    r: 1.0,
+                                    g: 0.2,
+                                    b: 0.2,
+                                    a: 1.0,
+                                },
+                                Color {
+                                    r: 0.2,
+                                    g: 0.4,
+                                    b: 1.0,
+                                    a: 1.0,
+                                },
+                            ],
+                        ),
+                    },
+                    colormap_reversed: false,
+                    colormap_range: Some(
+                        Range {
+                            lower: 0.0,
+                            upper: 2.0,
+                        },
+                    ),
+                },
+                plugin_type: None,
+            },
+            SeriesEntry {
+                axes: 0,
+                series: Some(
+                    SeriesState {
+                        label: None,
+                        color_type: PaletteColor,
+                        color: PaletteColor {
+                            slot: 3,
+                        },
+                        visible: true,
+                        line_style: Dotted,
+                        marker_style: None,
+                        marker_size: 6.0,
+                        opacity: 1.0,
+                        excluded_from_autoscale: false,
+                        show_in_legend: true,
+                        reference_line: false,
+                        data_binding: None,
+                    },
+                ),
+                kind_type: BarState,
+                kind: BarState {
+                    bar_width: 0.8,
+                    baseline: 0.0,
+                    orientation: Vertical,
+                    gradient: false,
+                    fill_alpha: 0.88,
+                    edge_width: 1.0,
+                    edge_color: None,
+                    categories: Some(
+                        [
+                            "a",
+                            "b",
+                        ],
+                    ),
+                },
+                plugin_type: None,
+            },
+            SeriesEntry {
+                axes: 1,
+                series: Some(
+                    SeriesState {
+                        label: None,
+                        color_type: PaletteColor,
+                        color: PaletteColor {
+                            slot: 0,
+                        },
+                        visible: true,
+                        line_style: Solid,
+                        marker_style: None,
+                        marker_size: 6.0,
+                        opacity: 1.0,
+                        excluded_from_autoscale: false,
+                        show_in_legend: true,
+                        reference_line: false,
+                        data_binding: None,
+                    },
+                ),
+                kind_type: ImageState,
+                kind: ImageState {
+                    extent: None,
+                    colormap_type: BuiltinColormap,
+                    colormap: BuiltinColormap {
+                        type_: Grayscale,
+                    },
+                    colormap_reversed: false,
+                    colormap_range: None,
+                    interpolation: Nearest,
+                    origin: Upper,
+                    node_aligned: false,
+                    levels: None,
+                    show_values: true,
+                    value_decimals: 2,
+                    x_categories: Some(
+                        [
+                            "c1",
+                            "c2",
+                        ],
+                    ),
+                    y_categories: Some(
+                        [
+                            "r1",
+                            "r2",
+                        ],
+                    ),
+                },
+                plugin_type: None,
+            },
+        ],
+    ),
+}
+samples 0 append false: SeriesData {
+    x_offset: 1700000001.0,
+    y_offset: 0.0,
+    samples_type: LineData,
+    samples: LineData {
+        x: Some(
+            [
+                -1.0,
+                0.0,
+                1.0,
+            ],
+        ),
+        y: Some(
+            [
+                0.0,
+                1.0,
+                0.5,
+            ],
+        ),
+    },
+}
+samples 1 append false: SeriesData {
+    x_offset: 0.0,
+    y_offset: 0.0,
+    samples_type: LineData,
+    samples: LineData {
+        x: Some(
+            [
+                0.0,
+                1.0,
+                2.0,
+            ],
+        ),
+        y: Some(
+            [
+                1.0,
+                0.0,
+                1.0,
+            ],
+        ),
+    },
+}
+samples 2 append false: SeriesData {
+    x_offset: 0.0,
+    y_offset: 0.0,
+    samples_type: ScatterData,
+    samples: ScatterData {
+        x: Some(
+            [
+                0.0,
+                1.0,
+                2.0,
+            ],
+        ),
+        y: Some(
+            [
+                1.0,
+                2.0,
+                0.0,
+            ],
+        ),
+        color_values: Some(
+            [
+                0.5,
+                1.5,
+                1.0,
+            ],
+        ),
+    },
+}
+samples 3 append false: SeriesData {
+    x_offset: 0.0,
+    y_offset: 0.0,
+    samples_type: BarData,
+    samples: BarData {
+        positions: Some(
+            [
+                0.0,
+                1.0,
+            ],
+        ),
+        heights: Some(
+            [
+                1.0,
+                2.0,
+            ],
+        ),
+    },
+}
+samples 4 append false: SeriesData {
+    x_offset: 0.0,
+    y_offset: 0.0,
+    samples_type: ImageData,
+    samples: ImageData {
+        cols: 2,
+        rows: 2,
+        channels: 1,
+        values: Some(
+            [
+                1.0,
+                2.0,
+                3.0,
+                4.0,
+            ],
+        ),
+    },
+}
+---
+FigureDoc {
+    figure: Some(
+        FigureState {
+            width: 1500,
+            height: 900,
+            tab_title: Some(
+                "more 3D",
+            ),
+            suptitle: None,
+            share_x: None,
+            share_y: None,
+            style_name: Some(
+                "paper",
+            ),
+            palette: Some(
+                "colorblind",
+            ),
+            background: Some(
+                Color {
+                    r: 1.0,
+                    g: 1.0,
+                    b: 1.0,
+                    a: 1.0,
+                },
+            ),
+            margin_top: 40.0,
+            margin_bottom: 60.0,
+            margin_left: 70.0,
+            margin_right: 20.0,
+            subplot_hgap: 40.0,
+            subplot_vgap: 50.0,
+            min_subplot_height: 150.0,
+            constrained_layout: true,
+            legend_position: Best,
+            legend_visible: true,
+            legend_font_size: 11.0,
+            legend_padding: 8.0,
+            legend_fill: None,
+            legend_border: None,
+        },
+    ),
+    grid_rows: 1,
+    grid_cols: 1,
+    axes: Some(
+        [
+            AxesEntry {
+                axes_type: Axes3DState,
+                axes: Axes3DState {
+                    title: None,
+                    xlabel: None,
+                    ylabel: None,
+                    zlabel: None,
+                    x_limits: Some(
+                        Limits {
+                            lower: -0.05,
+                            upper: 1.05,
+                        },
+                    ),
+                    y_limits: Some(
+                        Limits {
+                            lower: -0.05,
+                            upper: 1.05,
+                        },
+                    ),
+                    z_limits: Some(
+                        Limits {
+                            lower: -1.0,
+                            upper: 1.0,
+                        },
+                    ),
+                    equal_aspect: false,
+                    grid: false,
+                    grid_planes: 7,
+                    box_style: Back,
+                    colorbar_visible: true,
+                    colorbar_label: Some(
+                        "height",
+                    ),
+                    lighting: true,
+                    light_mode: Headlight,
+                    light_dir: Some(
+                        Vec3 {
+                            x: 0.6123724356957946,
+                            y: 0.35355339059327373,
+                            z: 0.7071067811865475,
+                        },
+                    ),
+                    fog: 0.4,
+                    camera_projection: Perspective,
+                    camera_up_axis: Z,
+                    camera_target: Some(
+                        Vec3 {
+                            x: 0.0,
+                            y: 0.0,
+                            z: 0.0,
+                        },
+                    ),
+                    camera_azimuth: 45.0,
+                    camera_elevation: 30.0,
+                    camera_distance: 13.200001,
+                    camera_fov: 45.0,
+                    camera_near_clip: 0.01,
+                    camera_far_clip: 1000.0,
+                    camera_ortho_size: 10.0,
+                    tick_color: Some(
+                        Color {
+                            r: 0.0,
+                            g: 0.0,
+                            b: 0.0,
+                            a: 0.0,
+                        },
+                    ),
+                    label_color: Some(
+                        Color {
+                            r: 0.0,
+                            g: 0.0,
+                            b: 0.0,
+                            a: 0.0,
+                        },
+                    ),
+                    grid_color: Some(
+                        Color {
+                            r: 0.0,
+                            g: 0.0,
+                            b: 0.0,
+                            a: 0.0,
+                        },
+                    ),
+                    label_size: 12.0,
+                    title_size: 14.0,
+                    tick_size: 0.0,
+                    default_line_width: 1.25,
+                    default_marker_size: 5.0,
+                },
+                cell: 0,
+                twin_of: -1,
+                annotations: None,
+            },
+        ],
+    ),
+    series: Some(
+        [
+            SeriesEntry {
+                axes: 0,
+                series: Some(
+                    SeriesState {
+                        label: None,
+                        color_type: PaletteColor,
+                        color: PaletteColor {
+                            slot: 0,
+                        },
+                        visible: true,
+                        line_style: Solid,
+                        marker_style: None,
+                        marker_size: 6.0,
+                        opacity: 1.0,
+                        excluded_from_autoscale: false,
+                        show_in_legend: true,
+                        reference_line: false,
+                        data_binding: None,
+                    },
+                ),
+                kind_type: Line3DState,
+                kind: Line3DState {
+                    width: 2.0,
+                    blend_mode: Alpha,
+                    depth_shade: true,
+                },
+                plugin_type: None,
+            },
+            SeriesEntry {
+                axes: 0,
+                series: Some(
+                    SeriesState {
+                        label: None,
+                        color_type: PaletteColor,
+                        color: PaletteColor {
+                            slot: 1,
+                        },
+                        visible: true,
+                        line_style: Solid,
+                        marker_style: None,
+                        marker_size: 6.0,
+                        opacity: 1.0,
+                        excluded_from_autoscale: false,
+                        show_in_legend: true,
+                        reference_line: false,
+                        data_binding: None,
+                    },
+                ),
+                kind_type: Scatter3DState,
+                kind: Scatter3DState {
+                    size: 2.0,
+                    blend_mode: Alpha,
+                    colormap_type: NONE,
+                    colormap: None,
+                    colormap_reversed: false,
+                    colormap_range: None,
+                    depth_shade: false,
+                },
+                plugin_type: None,
+            },
+            SeriesEntry {
+                axes: 0,
+                series: Some(
+                    SeriesState {
+                        label: Some(
+                            "surface",
+                        ),
+                        color_type: PaletteColor,
+                        color: PaletteColor {
+                            slot: 2,
+                        },
+                        visible: true,
+                        line_style: Solid,
+                        marker_style: None,
+                        marker_size: 6.0,
+                        opacity: 1.0,
+                        excluded_from_autoscale: false,
+                        show_in_legend: true,
+                        reference_line: false,
+                        data_binding: None,
+                    },
+                ),
+                kind_type: SurfaceState,
+                kind: SurfaceState {
+                    colormap_type: BuiltinColormap,
+                    colormap: BuiltinColormap {
+                        type_: Plasma,
+                    },
+                    colormap_reversed: false,
+                    colormap_range: None,
+                    ambient: 0.0,
+                    specular: 0.0,
+                    shininess: 0.0,
+                    blend_mode: Alpha,
+                    double_sided: true,
+                    wireframe: false,
+                    colormap_alpha: false,
+                    colormap_alpha_min: 0.1,
+                    colormap_alpha_max: 1.0,
+                    show_edges: true,
+                    edge_color: Some(
+                        Color {
+                            r: 1.0,
+                            g: 0.0,
+                            b: 0.0,
+                            a: 1.0,
+                        },
+                    ),
+                    contour_projection: true,
+                    contour_levels: 12,
+                },
+                plugin_type: None,
+            },
+        ],
+    ),
+}
+samples 0 append false: SeriesData {
+    x_offset: 0.0,
+    y_offset: 0.0,
+    samples_type: Line3DData,
+    samples: Line3DData {
+        x: Some(
+            [
+                0.0,
+                1.0,
+            ],
+        ),
+        y: Some(
+            [
+                0.0,
+                1.0,
+            ],
+        ),
+        z: Some(
+            [
+                0.0,
+                1.0,
+            ],
+        ),
+    },
+}
+samples 1 append false: SeriesData {
+    x_offset: 0.0,
+    y_offset: 0.0,
+    samples_type: Scatter3DData,
+    samples: Scatter3DData {
+        x: Some(
+            [
+                0.0,
+                1.0,
+            ],
+        ),
+        y: Some(
+            [
+                1.0,
+                0.0,
+            ],
+        ),
+        z: Some(
+            [
+                0.5,
+                0.5,
+            ],
+        ),
+        color_values: Some(
+            [],
+        ),
+        sizes: Some(
+            [],
+        ),
+    },
+}
+samples 2 append false: SeriesData {
+    x_offset: 0.0,
+    y_offset: 0.0,
+    samples_type: SurfaceData,
+    samples: SurfaceData {
+        x_grid: Some(
+            [
+                0.0,
+                1.0,
+            ],
+        ),
+        y_grid: Some(
+            [
+                0.0,
+                1.0,
+            ],
+        ),
+        z: Some(
+            [
+                0.0,
+                1.0,
+                1.0,
+                2.0,
+            ],
+        ),
+    },
+}

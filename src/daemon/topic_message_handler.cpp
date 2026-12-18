@@ -90,7 +90,7 @@ void append_topic_samples_to_subscribers(DaemonContext&                        c
     if (subs.empty() || samples.empty())
         return;
     // Subscribed series keep a rolling window the size of the topic ring so
-    // memory and the per-publish SET_SERIES_DATA diff stay bounded.
+    // their memory stays bounded; the windows get the new samples only.
     const size_t max_points = ctx.topics.ring_capacity_of(name).value_or(4096u);
     const auto   fdata      = to_float_vector(samples);
     for (const auto& s : subs)
@@ -252,8 +252,7 @@ HandleResult handle_req_subscribe_topic(DaemonContext&      ctx,
 
         auto assigned = ctx.graph.figures_for_window(slot.window_id);
         send_assign_figures(*slot.conn, slot.window_id, ctx.graph.session_id(), assigned, fid);
-        auto snap = ctx.fig_model.snapshot(assigned);
-        send_state_snapshot(*slot.conn, slot.window_id, ctx.graph.session_id(), snap);
+        send_figures(*slot.conn, slot.window_id, ctx.graph.session_id(), ctx.fig_model, assigned);
 
         req->figure_id  = fid;
         req->axes_index = 0;
@@ -262,13 +261,14 @@ HandleResult handle_req_subscribe_topic(DaemonContext&      ctx,
                   << " for topic drag-drop: " << req->name << "\n";
     }
 
-    if (!ctx.fig_model.has_figure(req->figure_id))
+    if (std::string why; !ctx.fig_model.accepts_requests(req->figure_id, &why))
     {
+        // An unknown figure, or one its app draws.
         send_resp_err(*slot.conn,
                       ctx.graph.session_id(),
                       msg.header.request_id,
-                      404,
-                      "Figure not found");
+                      ctx.fig_model.has_figure(req->figure_id) ? 403 : 404,
+                      why);
         return HandleResult::Continue;
     }
     if (!ctx.topics.exists(req->name))

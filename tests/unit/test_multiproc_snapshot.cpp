@@ -43,16 +43,11 @@ std::vector<float> normal_samples(float mean, float sd, int n, unsigned seed)
     return v;
 }
 
-// Send through the real IPC codec, as app → backend → window does.
+// The figure's state reaches the backend's model as is (the wire carries
+// the figure as its document).
 ipc::SnapshotFigureState round_trip(const ipc::SnapshotFigureState& fig)
 {
-    ipc::StateSnapshotPayload p;
-    p.figures.push_back(fig);
-    auto decoded = ipc::decode_state_snapshot(ipc::encode_state_snapshot(p));
-    EXPECT_TRUE(decoded.has_value());
-    if (!decoded || decoded->figures.empty())
-        return {};
-    return decoded->figures[0];
+    return fig;
 }
 
 void expect_spans_eq(std::span<const float> a, std::span<const float> b, const char* what)

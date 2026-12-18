@@ -62,53 +62,6 @@ TEST(TextAnnotationIpc, UnpackRejectsShortPayload)
     EXPECT_EQ(out.text, "unchanged");
 }
 
-TEST(TextAnnotationIpc, SnapshotCodecCarriesAnnotations)
-{
-    ipc::StateSnapshotPayload snap;
-    ipc::SnapshotFigureState  fig;
-    fig.figure_id = 7;
-    ipc::SnapshotAxisState ax;
-    ax.annotations.push_back(make_state(1.0f, "first"));
-    ipc::SnapshotAnnotationState plain;   // all defaults (theme colour, no arrow)
-    plain.text = "second {with} [braces] \"quotes\"";
-    ax.annotations.push_back(plain);
-    fig.axes.push_back(ax);
-    fig.axes.push_back(ipc::SnapshotAxisState{});   // axes without annotations
-    snap.figures.push_back(fig);
-
-    auto bytes   = ipc::encode_state_snapshot(snap);
-    auto decoded = ipc::decode_state_snapshot(bytes);
-    ASSERT_TRUE(decoded.has_value());
-    ASSERT_EQ(decoded->figures.size(), 1u);
-    ASSERT_EQ(decoded->figures[0].axes.size(), 2u);
-    EXPECT_EQ(decoded->figures[0].axes[0].annotations, ax.annotations);
-    EXPECT_TRUE(decoded->figures[0].axes[1].annotations.empty());
-}
-
-TEST(TextAnnotationIpc, UpdatePropertyCarriesData)
-{
-    ipc::ReqUpdatePropertyPayload p;
-    p.figure_id    = 3;
-    p.axes_index   = 1;
-    p.series_index = 0xFFFFFFFFu;
-    p.property     = "annotation";
-    p.str_val      = "label";
-    p.data         = ipc::pack_annotation(make_state(2.0f, "label"));
-
-    auto decoded = ipc::decode_req_update_property(ipc::encode_req_update_property(p));
-    ASSERT_TRUE(decoded.has_value());
-    EXPECT_EQ(decoded->property, "annotation");
-    EXPECT_EQ(decoded->series_index, 0xFFFFFFFFu);
-    EXPECT_EQ(decoded->data, p.data);
-
-    ipc::ReqUpdateBatchPayload batch;
-    batch.updates.push_back(p);
-    auto db = ipc::decode_req_update_batch(ipc::encode_req_update_batch(batch));
-    ASSERT_TRUE(db.has_value());
-    ASSERT_EQ(db->updates.size(), 1u);
-    EXPECT_EQ(db->updates[0].data, p.data);
-}
-
 TEST(TextAnnotationIpc, DiffOpCodecCarriesAnnotationOps)
 {
     ipc::StateDiffPayload diff;

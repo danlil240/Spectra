@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use crate::animation::Animator;
 use crate::axes::{Axes, AxesState};
-use crate::codec::{self, PropertyUpdate};
+use crate::codec;
+use crate::doc_state;
 use crate::error::{Error, Result};
 use crate::protocol as p;
 use crate::session::{lock, AnimEntry, AnimFrame, Session};
@@ -119,20 +120,23 @@ impl Figure {
         self.state.size
     }
 
-    fn prop(&self, name: &str) -> PropertyUpdate {
-        PropertyUpdate::new(self.state.id, name)
+    /// Send `change` to the backend by property ID.
+    fn set_change(&self, change: doc_state::NodeChange) -> Result<()> {
+        self.session.set_properties(self.state.id, 0, &change)?;
+        Ok(())
     }
 
     /// Change the window title.
     pub fn set_title(&self, title: &str) -> Result<&Self> {
-        self.session.update(self.prop("title").s(title))?;
+        // The window tab's title.
+        self.set_change(doc_state::figure_text(false, title))?;
         *lock(&self.state.title) = title.to_string();
         Ok(self)
     }
 
     /// Title drawn centred above the subplot grid (`""` removes it).
     pub fn suptitle(&self, text: &str) -> Result<&Self> {
-        self.session.update(self.prop("suptitle").s(text))?;
+        self.set_change(doc_state::figure_text(true, text))?;
         *lock(&self.state.suptitle) = text.to_string();
         Ok(self)
     }
@@ -144,7 +148,8 @@ impl Figure {
 
     /// Apply a built-in plot style; existing and later axes and series follow it.
     pub fn apply_style(&self, style: PlotStyle) -> Result<&Self> {
-        self.session.update(self.prop("style").s(style.name()))?;
+        let payload = codec::encode_apply_style(self.state.id, style.name());
+        self.session.request(p::REQ_APPLY_STYLE, &payload)?;
         *lock(&self.state.style) = Some(style);
         Ok(self)
     }
@@ -176,11 +181,8 @@ impl Figure {
             }
             *l
         };
-        self.session.update(self.prop("figure_layout").f3(
-            if c { 1.0 } else { 0.0 },
-            sx.wire() as f64,
-            sy.wire() as f64,
-        ))?;
+        // Share is in ShareAxes' order.
+        self.set_change(doc_state::figure_layout(c, sx.wire(), sy.wire()))?;
         Ok(self)
     }
 
@@ -425,11 +427,8 @@ impl Figure {
                 "knob range needs min < max and a finite value",
             ));
         }
-        self.session.update(
-            self.prop("add_knob")
-                .f3(value as f64, min as f64, max as f64)
-                .s(name),
-        )?;
+        let payload = codec::encode_add_knob(self.state.id, name, value, min, max);
+        self.session.request(p::REQ_ADD_KNOB, &payload)?;
         Ok(self)
     }
 

@@ -4,7 +4,9 @@
 
 #include <gtest/gtest.h>
 #include <limits>
+#include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <spectra/annotation.hpp>
 #include <spectra/axes.hpp>
@@ -150,6 +152,11 @@ void check_property(const S& s, P prop)
     // round trips below would prove nothing about it.
     ASSERT_EQ(diff(S{}, s), std::vector<P>{prop});
     check_state(s);
+
+    // copy_props() moves this property alone (what IPC updates send).
+    S copied;
+    copy_props(copied, s, {prop});
+    expect_same(copied, s, "copy_props()");
 }
 
 }   // namespace
@@ -164,6 +171,63 @@ TEST(DocState, EncodeWritesDefaults)
     EXPECT_TRUE(root->CheckField(fb::FigureState::VT_CONSTRAINED_LAYOUT));
     // An absent table or struct stays absent: it means "automatic".
     EXPECT_FALSE(root->CheckField(fb::FigureState::VT_BACKGROUND));
+}
+
+TEST(DocState, EncodeLeavesOutTheTypeOfAnEmptyUnion)
+{
+    fb::ScatterStateT         s;   // no colormap: the type's default map
+    std::vector<uint8_t>      bytes = encode(s);
+    const flatbuffers::Table* root  = reinterpret_cast<const flatbuffers::Table*>(
+        flatbuffers::GetRoot<fb::ScatterState>(bytes.data()));
+    EXPECT_FALSE(root->CheckField(fb::ScatterState::VT_COLORMAP_TYPE));
+    EXPECT_FALSE(root->CheckField(fb::ScatterState::VT_COLORMAP));
+    EXPECT_TRUE(root->CheckField(fb::ScatterState::VT_COLORMAP_REVERSED));
+
+    fb::BuiltinColormapT builtin;
+    builtin.type = fb::ColormapType::Plasma;
+    s.colormap.Set(std::move(builtin));
+    bytes = encode(s);
+    root  = reinterpret_cast<const flatbuffers::Table*>(
+        flatbuffers::GetRoot<fb::ScatterState>(bytes.data()));
+    EXPECT_TRUE(root->CheckField(fb::ScatterState::VT_COLORMAP_TYPE));
+    EXPECT_TRUE(root->CheckField(fb::ScatterState::VT_COLORMAP));
+    const std::optional<fb::ScatterStateT> back = decode<fb::ScatterStateT>(bytes);
+    ASSERT_TRUE(back.has_value());
+    EXPECT_EQ(*back, s);
+}
+
+TEST(DocDocument, EncodeLeavesOutTheTypeOfEveryEmptyUnionInside)
+{
+    Figure             fig({640, 480});
+    auto&              axes = fig.subplot(1, 1, 1);
+    std::vector<float> x    = {0.0f, 1.0f, 2.0f};
+    std::vector<float> y    = {2.0f, 3.0f, 4.0f};
+    axes.scatter(x, y).colormap(ColormapType::Plasma);
+    axes.scatter(x, y);
+    const fb::FigureDocT want = capture_document(fig);
+
+    const std::vector<uint8_t>    bytes = encode(want);
+    std::optional<fb::FigureDocT> back  = decode<fb::FigureDocT>(bytes);
+    ASSERT_TRUE(back.has_value());
+    test::expect_same_doc(*back, want);
+
+    // Through the vectors and unions: series -> SeriesEntry -> ScatterState.
+    const auto* doc = flatbuffers::GetRoot<fb::FigureDoc>(bytes.data());
+    ASSERT_EQ(doc->series()->size(), 2u);
+    for (flatbuffers::uoffset_t i = 0; i < 2; ++i)
+    {
+        const fb::ScatterState* s = doc->series()->Get(i)->kind_as_ScatterState();
+        ASSERT_NE(s, nullptr);
+        const auto* t = reinterpret_cast<const flatbuffers::Table*>(s);
+        EXPECT_EQ(t->CheckField(fb::ScatterState::VT_COLORMAP_TYPE), i == 0) << "series " << i;
+    }
+}
+
+TEST(DocState, DropEmptyUnionTypesRejectsAnUnknownRoot)
+{
+    std::vector<uint8_t> bytes = encode(fb::ScatterStateT{});
+    EXPECT_THROW(drop_empty_union_types(bytes, "spectra.doc.fb.NoSuchTable"),
+                 std::invalid_argument);
 }
 
 TEST(DocState, DecodeRejectsGarbage)

@@ -280,6 +280,31 @@ std::optional<AckStatePayload> decode_ack_state(std::span<const uint8_t> data)
     IPC_DECODE_FB_ONLY(ack_state, data);
 }
 
+std::vector<uint8_t> encode_state_document(const StateDocumentPayload& p)
+{
+    IPC_ENCODE_FB(state_document, p);
+}
+std::optional<StateDocumentPayload> decode_state_document(std::span<const uint8_t> data)
+{
+    IPC_DECODE_FB_ONLY(state_document, data);
+}
+std::vector<uint8_t> encode_state_samples(const StateSamplesPayload& p)
+{
+    IPC_ENCODE_FB(state_samples, p);
+}
+std::optional<StateSamplesPayload> decode_state_samples(std::span<const uint8_t> data)
+{
+    IPC_DECODE_FB_ONLY(state_samples, data);
+}
+std::vector<uint8_t> encode_state_document_end(const StateDocumentEndPayload& p)
+{
+    IPC_ENCODE_FB(state_document_end, p);
+}
+std::optional<StateDocumentEndPayload> decode_state_document_end(std::span<const uint8_t> data)
+{
+    IPC_DECODE_FB_ONLY(state_document_end, data);
+}
+
 std::vector<uint8_t> encode_evt_input(const EvtInputPayload& p)
 {
     IPC_ENCODE_FB(evt_input, p);
@@ -352,15 +377,6 @@ std::optional<ReqAppendDataPayload> decode_req_append_data(std::span<const uint8
     IPC_DECODE_FB_OR_TLV(req_append_data, tlv_decode_req_append_data, data);
 }
 
-std::vector<uint8_t> encode_req_update_property(const ReqUpdatePropertyPayload& p)
-{
-    IPC_ENCODE_FB(req_update_property, p);
-}
-std::optional<ReqUpdatePropertyPayload> decode_req_update_property(std::span<const uint8_t> data)
-{
-    IPC_DECODE_FB_OR_TLV(req_update_property, tlv_decode_req_update_property, data);
-}
-
 std::vector<uint8_t> encode_req_show(const ReqShowPayload& p)
 {
     IPC_ENCODE_FB(req_show, p);
@@ -388,13 +404,85 @@ std::optional<ReqCloseFigurePayload> decode_req_close_figure(std::span<const uin
     IPC_DECODE_FB_ONLY(req_close_figure, data);
 }
 
-std::vector<uint8_t> encode_req_update_batch(const ReqUpdateBatchPayload& p)
+std::vector<uint8_t> encode_req_set_properties(const ReqSetPropertiesPayload& p)
 {
-    IPC_ENCODE_FB(req_update_batch, p);
+    IPC_ENCODE_FB(req_set_properties, p);
 }
-std::optional<ReqUpdateBatchPayload> decode_req_update_batch(std::span<const uint8_t> data)
+std::optional<ReqSetPropertiesPayload> decode_req_set_properties(std::span<const uint8_t> data)
 {
-    IPC_DECODE_FB_OR_TLV(req_update_batch, tlv_decode_req_update_batch, data);
+    IPC_DECODE_FB_ONLY(req_set_properties, data);
+}
+
+std::vector<uint8_t> encode_req_set_color_values(const ReqSetColorValuesPayload& p)
+{
+    IPC_ENCODE_FB(req_set_color_values, p);
+}
+std::optional<ReqSetColorValuesPayload> decode_req_set_color_values(std::span<const uint8_t> data)
+{
+    IPC_DECODE_FB_ONLY(req_set_color_values, data);
+}
+
+std::vector<uint8_t> encode_req_set_data_origin(const ReqSetDataOriginPayload& p)
+{
+    IPC_ENCODE_FB(req_set_data_origin, p);
+}
+std::optional<ReqSetDataOriginPayload> decode_req_set_data_origin(std::span<const uint8_t> data)
+{
+    IPC_DECODE_FB_ONLY(req_set_data_origin, data);
+}
+
+std::vector<uint8_t> encode_req_get_document(const ReqGetDocumentPayload& p)
+{
+    IPC_ENCODE_FB(req_get_document, p);
+}
+std::optional<ReqGetDocumentPayload> decode_req_get_document(std::span<const uint8_t> data)
+{
+    IPC_DECODE_FB_ONLY(req_get_document, data);
+}
+std::vector<uint8_t> encode_resp_document(const RespDocumentPayload& p)
+{
+    IPC_ENCODE_FB(resp_document, p);
+}
+std::optional<RespDocumentPayload> decode_resp_document(std::span<const uint8_t> data)
+{
+    IPC_DECODE_FB_ONLY(resp_document, data);
+}
+
+std::vector<uint8_t> encode_req_apply_style(const ReqApplyStylePayload& p)
+{
+    IPC_ENCODE_FB(req_apply_style, p);
+}
+std::optional<ReqApplyStylePayload> decode_req_apply_style(std::span<const uint8_t> data)
+{
+    IPC_DECODE_FB_ONLY(req_apply_style, data);
+}
+
+std::vector<uint8_t> encode_req_add_annotation(const ReqAddAnnotationPayload& p)
+{
+    IPC_ENCODE_FB(req_add_annotation, p);
+}
+std::optional<ReqAddAnnotationPayload> decode_req_add_annotation(std::span<const uint8_t> data)
+{
+    IPC_DECODE_FB_ONLY(req_add_annotation, data);
+}
+
+std::vector<uint8_t> encode_req_clear_annotations(const ReqClearAnnotationsPayload& p)
+{
+    IPC_ENCODE_FB(req_clear_annotations, p);
+}
+std::optional<ReqClearAnnotationsPayload> decode_req_clear_annotations(
+    std::span<const uint8_t> data)
+{
+    IPC_DECODE_FB_ONLY(req_clear_annotations, data);
+}
+
+std::vector<uint8_t> encode_req_add_knob(const ReqAddKnobPayload& p)
+{
+    IPC_ENCODE_FB(req_add_knob, p);
+}
+std::optional<ReqAddKnobPayload> decode_req_add_knob(std::span<const uint8_t> data)
+{
+    IPC_DECODE_FB_ONLY(req_add_knob, data);
 }
 
 std::vector<uint8_t> encode_req_reconnect(const ReqReconnectPayload& p)

@@ -1,0 +1,393 @@
+// FigureModel: the documents that bring a window's copy of a figure up to
+// date (protocol 1.2).
+
+#include <algorithm>
+#include <optional>
+#include <span>
+#include <spectra/logger.hpp>
+#include <spectra/series.hpp>
+
+#include "figure_model.hpp"
+
+namespace spectra::daemon
+{
+
+namespace
+{
+
+// Ops that are not part of one figure's document: they still reach the
+// windows as STATE_DIFF.
+bool outside_document(ipc::DiffOp::Type t)
+{
+    switch (t)
+    {
+        case ipc::DiffOp::Type::SET_KNOB_VALUE:
+        case ipc::DiffOp::Type::ADD_FIGURE:
+        case ipc::DiffOp::Type::REMOVE_FIGURE:
+        case ipc::DiffOp::Type::SET_ANIM_PLAYBACK:
+        case ipc::DiffOp::Type::SET_LIVE_FPS:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// The series of @p fig in document order, by instance id.
+std::vector<uint64_t> series_ids(const Figure& fig)
+{
+    std::vector<uint64_t> ids;
+    for (const Series* s : ipc::figure_series(fig))
+        ids.push_back(s->instance_id());
+    return ids;
+}
+
+// The newest @p points points of a line or scatter series, as STATE_SAMPLES
+// blocks that append them; empty when the series has fewer (trimmed past
+// them) or is of another type.
+std::vector<ipc::FigureSamples> newest_points(const Series& s,
+                                              uint32_t      index,
+                                              size_t        points,
+                                              uint32_t      keep)
+{
+    std::span<const float> xs, ys;
+    if (auto* line = dynamic_cast<const LineSeries*>(&s))
+    {
+        xs = line->x_data();
+        ys = line->y_data();
+    }
+    else if (auto* sc = dynamic_cast<const ScatterSeries*>(&s))
+    {
+        xs = sc->x_data();
+        ys = sc->y_data();
+    }
+    if (points == 0 || points > xs.size() || xs.size() != ys.size())
+        return {};
+    const size_t first = xs.size() - points;
+    return ipc::appended_samples(s, index, xs.subspan(first), ys.subspan(first), keep);
+}
+
+}   // namespace
+
+std::optional<ipc::FigureDocument> FigureModel::capture(FigureData& fd)
+{
+    auto d = ipc::capture_figure_document(*fd.live, fd.id);
+    if (!d)
+        return std::nullopt;
+    d->window_group = fd.window_group;
+    d->live_fps     = fd.live_fps;
+    fd.sent_doc     = d->doc;
+    fd.sent_series  = series_ids(*fd.live);
+    fd.new_samples.clear();
+    fd.appended.clear();
+    return d;
+}
+
+std::optional<ipc::FigureDocument> FigureModel::restructure(FigureData&                  fd,
+                                                            const std::vector<uint64_t>& ids,
+                                                            std::vector<uint8_t>         doc,
+                                                            std::vector<int32_t>&        from)
+{
+    const auto all = ipc::figure_series(*fd.live);
+    from.assign(ids.size(), -1);
+    ipc::FigureDocument d;
+    d.figure_id    = fd.id;
+    d.window_group = fd.window_group;
+    d.live_fps     = fd.live_fps;
+    d.doc          = std::move(doc);
+    auto add       = [&](std::vector<ipc::FigureSamples> blocks)
+    {
+        for (auto& b : blocks)
+            d.samples.push_back(std::move(b));
+    };
+    for (uint32_t i = 0; i < ids.size(); ++i)
+    {
+        const auto was = std::find(fd.sent_series.begin(), fd.sent_series.end(), ids[i]);
+        const bool replaced =
+            std::find(fd.new_samples.begin(), fd.new_samples.end(), ids[i]) != fd.new_samples.end();
+        const auto appended = std::find_if(fd.appended.begin(),
+                                           fd.appended.end(),
+                                           [&](const auto& a) { return a.id == ids[i]; });
+        if (was != fd.sent_series.end() && !replaced)
+        {
+            // The windows have its samples: at most its new points follow.
+            from[i] = static_cast<int32_t>(was - fd.sent_series.begin());
+            if (appended == fd.appended.end())
+                continue;
+            auto tail = newest_points(*all[i], i, appended->points, appended->keep);
+            if (!tail.empty())
+            {
+                add(std::move(tail));
+                continue;
+            }
+        }
+        // A new series, or new samples: whole.
+        auto blocks = ipc::series_samples(*all[i], i);
+        if (blocks.empty())
+            return std::nullopt;
+        add(std::move(blocks));
+    }
+    fd.sent_doc    = d.doc;
+    fd.sent_series = ids;
+    fd.new_samples.clear();
+    fd.appended.clear();
+    return d;
+}
+
+bool FigureModel::attach_document(uint64_t figure_id, ipc::FigureDocument document)
+{
+    std::lock_guard lock(mu_);
+    auto            it = figures_.find(figure_id);
+    if (it == figures_.end())
+        return false;
+    document.figure_id = figure_id;
+    auto live          = ipc::build_figure(document);
+    if (!live)
+        return false;
+    FigureData& fd  = it->second;
+    fd.live         = std::move(live);
+    fd.sent_doc     = std::move(document.doc);
+    fd.sent_series  = series_ids(*fd.live);
+    fd.from_app     = true;
+    fd.window_group = document.window_group;
+    fd.live_fps     = document.live_fps;
+    fd.axes.clear();
+    fd.series.clear();
+    fd.follow_axes.clear();
+    fd.new_samples.clear();
+    fd.appended.clear();
+    bump_revision();
+    return true;
+}
+
+bool FigureModel::set_document_properties(uint64_t figure_id, std::vector<uint8_t> doc)
+{
+    std::lock_guard lock(mu_);
+    auto            it = figures_.find(figure_id);
+    if (it == figures_.end() || !it->second.from_app || !it->second.live)
+        return false;
+    FigureData& fd = it->second;
+    if (!ipc::update_figure(*fd.live, fd.sent_doc, doc))
+    {
+        SPECTRA_LOG_WARN("daemon",
+                         "figure {}: the app's properties do not apply to its figure",
+                         figure_id);
+        return false;
+    }
+    fd.sent_doc = std::move(doc);
+    bump_revision();
+    return true;
+}
+
+bool FigureModel::store_document_samples(uint64_t figure_id, ipc::FigureSamples samples)
+{
+    std::lock_guard lock(mu_);
+    auto            it = figures_.find(figure_id);
+    if (it == figures_.end() || !it->second.from_app || !it->second.live)
+        return false;
+    FigureData& fd = it->second;
+    if (!ipc::apply_figure_samples(*fd.live, samples))
+    {
+        // A series that takes no new samples in place (a box plot or violin
+        // that has data): the figure is built again from its document with
+        // them, as a window builds it from its cache.
+        auto d = ipc::capture_figure_document(*fd.live, figure_id);
+        if (!d)
+            return false;
+        d->store(std::move(samples));
+        auto rebuilt = ipc::build_figure(*d);
+        if (!rebuilt)
+            return false;
+        fd.live        = std::move(rebuilt);
+        fd.sent_series = series_ids(*fd.live);
+    }
+    bump_revision();
+    return true;
+}
+
+std::optional<ipc::FigureDocument> FigureModel::document(uint64_t figure_id, bool samples) const
+{
+    std::lock_guard lock(mu_);
+    auto            it = figures_.find(figure_id);
+    if (it == figures_.end() || !it->second.live)
+        return std::nullopt;
+    const FigureData&                  fd = it->second;
+    std::optional<ipc::FigureDocument> d;
+    if (samples)
+        d = ipc::capture_figure_document(*fd.live, fd.id);
+    else
+    {
+        d.emplace();
+        d->figure_id = fd.id;
+        d->doc       = ipc::encode_figure_doc(*fd.live);
+    }
+    if (d)
+    {
+        d->window_group = fd.window_group;
+        d->live_fps     = fd.live_fps;
+    }
+    return d;
+}
+
+bool FigureModel::is_document_figure(uint64_t figure_id) const
+{
+    std::lock_guard lock(mu_);
+    auto            it = figures_.find(figure_id);
+    return it != figures_.end() && it->second.from_app;
+}
+
+std::vector<ipc::FigureDocument> FigureModel::documents(const std::vector<uint64_t>& figure_ids)
+{
+    std::lock_guard                  lock(mu_);
+    std::vector<ipc::FigureDocument> out;
+    for (uint64_t id : figure_ids)
+    {
+        auto it = figures_.find(id);
+        if (it == figures_.end() || !it->second.live)
+            continue;
+        if (auto d = capture(it->second))
+            out.push_back(std::move(*d));
+        else
+            SPECTRA_LOG_WARN("daemon", "figure {} does not fit in a document", id);
+    }
+    return out;
+}
+
+const Figure* FigureModel::live_figure(uint64_t figure_id)
+{
+    std::lock_guard lock(mu_);
+    auto            it = figures_.find(figure_id);
+    return it == figures_.end() ? nullptr : it->second.live.get();
+}
+
+std::vector<FigureModel::WindowUpdate> FigureModel::window_updates(
+    const ipc::StateDiffPayload&         diff,
+    ipc::SessionId                       sid,
+    ipc::StateDiffPayload&               rest,
+    const std::function<bool(uint64_t)>& shown,
+    std::span<const uint64_t>            also)
+{
+    const auto ids = changed_figures(diff, rest, also);
+    return window_updates(ids, sid, shown);
+}
+
+std::vector<uint64_t> FigureModel::changed_figures(const ipc::StateDiffPayload& diff,
+                                                   ipc::StateDiffPayload&       rest,
+                                                   std::span<const uint64_t>    also) const
+{
+    std::lock_guard lock(mu_);
+
+    // The figures the ops changed (in their Figure already), in the order
+    // they first appear, then those a request changed without an op.
+    std::vector<uint64_t> changed;
+    for (const auto& op : diff.ops)
+    {
+        auto it = figures_.find(op.figure_id);
+        if (outside_document(op.type) || it == figures_.end())
+        {
+            // APPEND_SERIES_DATA is the backend's own: never a STATE_DIFF op.
+            if (op.type != ipc::DiffOp::Type::APPEND_SERIES_DATA)
+                rest.ops.push_back(op);
+            continue;
+        }
+        if (it->second.from_app)
+            continue;   // other clients' requests do not reach an app's figure
+        if (std::find(changed.begin(), changed.end(), op.figure_id) == changed.end())
+            changed.push_back(op.figure_id);
+    }
+    for (uint64_t id : also)
+    {
+        auto it = figures_.find(id);
+        if (it != figures_.end() && !it->second.from_app
+            && std::find(changed.begin(), changed.end(), id) == changed.end())
+            changed.push_back(id);
+    }
+    return changed;
+}
+
+std::vector<FigureModel::WindowUpdate> FigureModel::window_updates(
+    std::span<const uint64_t>            figure_ids,
+    ipc::SessionId                       sid,
+    const std::function<bool(uint64_t)>& shown)
+{
+    std::lock_guard lock(mu_);
+
+    std::vector<WindowUpdate> out;
+    for (uint64_t id : figure_ids)
+    {
+        auto it = figures_.find(id);
+        if (it == figures_.end() || it->second.from_app)
+            continue;   // destroyed while its update waited, or an app's
+        FigureData& fd = it->second;
+        if (!shown(id))
+        {
+            // No window has it: one that shows it later asks for its document.
+            fd.new_samples.clear();
+            fd.appended.clear();
+            continue;
+        }
+        WindowUpdate         u;
+        std::vector<int32_t> from;
+        u.figure_id                     = id;
+        std::vector<uint8_t>        doc = ipc::encode_figure_doc(*fd.live);
+        const std::vector<uint64_t> ids = series_ids(*fd.live);
+        if (ids != fd.sent_series || !ipc::same_document_structure(fd.sent_doc, doc))
+        {
+            // Axes or series added or removed: the document, which series
+            // keep the samples the windows have, and the samples of the new
+            // and changed ones.
+            if (auto d = restructure(fd, ids, doc, from))
+                u.messages = ipc::restructure_messages(*d, from, sid, 0, revision_);
+            else
+                SPECTRA_LOG_WARN("daemon", "figure {} does not fit in a document", fd.id);
+            if (!u.messages.empty())
+                out.push_back(std::move(u));
+            continue;
+        }
+
+        if (doc != fd.sent_doc)
+        {
+            ipc::FigureDocument d;
+            d.figure_id    = fd.id;
+            d.window_group = fd.window_group;
+            d.live_fps     = fd.live_fps;
+            d.doc          = doc;
+            u.messages.push_back(ipc::properties_message(d, sid, 0, revision_));
+            u.properties_first = true;
+            fd.sent_doc        = std::move(doc);
+        }
+        const auto all      = ipc::figure_series(*fd.live);
+        auto       index_of = [&](uint64_t series_id) -> std::optional<uint32_t>
+        {
+            const auto pos = std::find(ids.begin(), ids.end(), series_id);
+            if (pos == ids.end())
+                return std::nullopt;
+            return static_cast<uint32_t>(pos - ids.begin());
+        };
+        // Series whose samples were replaced go whole.
+        for (uint64_t series_id : fd.new_samples)
+            if (auto index = index_of(series_id))
+                for (const auto& block : ipc::series_samples(*all[*index], *index))
+                    u.messages.push_back(ipc::samples_message(fd.id, block, sid, 0));
+        // Appended points, unless the series went whole.
+        for (const auto& a : fd.appended)
+        {
+            auto index = index_of(a.id);
+            if (!index
+                || std::find(fd.new_samples.begin(), fd.new_samples.end(), a.id)
+                       != fd.new_samples.end())
+                continue;
+            auto blocks = newest_points(*all[*index], *index, a.points, a.keep);
+            if (blocks.empty())   // trimmed past the new points: the series whole
+                blocks = ipc::series_samples(*all[*index], *index);
+            for (const auto& block : blocks)
+                u.messages.push_back(ipc::samples_message(fd.id, block, sid, 0));
+        }
+        fd.new_samples.clear();
+        fd.appended.clear();
+        if (!u.messages.empty())
+            out.push_back(std::move(u));
+    }
+    return out;
+}
+
+}   // namespace spectra::daemon

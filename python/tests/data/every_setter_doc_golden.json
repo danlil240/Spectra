@@ -1,0 +1,749 @@
+[
+ {
+  "axes": [
+   {
+    "annotations": [
+     {
+      "arrow_to": {
+       "x": 1.5,
+       "y": 0.5
+      },
+      "box": {
+       "edge": {
+        "a": 1.0,
+        "b": 0.0,
+        "g": 0.0,
+        "r": 1.0
+       },
+       "edge_width": 1.0,
+       "pad": 6.0
+      },
+      "color": {
+       "a": 1.0,
+       "b": 0.30000001192092896,
+       "g": 0.20000000298023224,
+       "r": 0.10000000149011612
+      },
+      "font_size": 0.0,
+      "halign": "Center",
+      "halo": true,
+      "halo_color": {
+       "a": 0.5,
+       "b": 0.0,
+       "g": 0.0,
+       "r": 0.0
+      },
+      "halo_width": 3.0,
+      "rotation": 30.0,
+      "text": "edited",
+      "valign": "Bottom",
+      "visible": true,
+      "x": 1.0,
+      "y": 2.0
+     },
+     {
+      "font_size": 14.0,
+      "halign": "Left",
+      "halo": true,
+      "halo_width": 2.0,
+      "rotation": 0.0,
+      "text": "plain",
+      "valign": "Bottom",
+      "visible": false,
+      "x": 0.5,
+      "y": 0.5
+     }
+    ],
+    "axes": [
+     "AxesState",
+     {
+      "autoscale_mode": "Padded",
+      "bar_mode": "Stacked",
+      "border": true,
+      "colorbar_label": "cb",
+      "colorbar_visible": true,
+      "default_line_width": 2.0,
+      "default_marker_size": 6.0,
+      "despine": false,
+      "grid": true,
+      "grid_color": {
+       "a": 0.0,
+       "b": 0.0,
+       "g": 0.0,
+       "r": 0.0
+      },
+      "grid_width": 1.0,
+      "label_color": {
+       "a": 0.0,
+       "b": 0.0,
+       "g": 0.0,
+       "r": 0.0
+      },
+      "label_size": 15.0,
+      "live_window": 0.0,
+      "minor_grid": true,
+      "minor_ticks": false,
+      "readout_slope": true,
+      "tick_color": {
+       "a": 0.0,
+       "b": 0.0,
+       "g": 0.0,
+       "r": 0.0
+      },
+      "tick_direction": "Out",
+      "tick_length": 5.0,
+      "tick_size": 0.0,
+      "title_size": 18.0,
+      "x_datetime": true,
+      "x_limits": {
+       "lower": 0.0,
+       "upper": 1.0
+      },
+      "x_tick_labels_visible": true,
+      "x_time_origin": 0.0,
+      "xscale": "Log10",
+      "xticks": {
+       "labels": [
+        "lo",
+        "mid",
+        " "
+       ],
+       "positions": [
+        0.0,
+        2.5,
+        5.0
+       ]
+      },
+      "y_datetime": false,
+      "y_limits": {
+       "lower": 0.0,
+       "upper": 1.0
+      },
+      "y_tick_labels_visible": true,
+      "yscale": "Sqrt",
+      "yticks": {}
+     }
+    ],
+    "cell": 0,
+    "twin_of": -1
+   },
+   {
+    "annotations": [
+     {
+      "font_size": 0.0,
+      "halign": "Left",
+      "halo": false,
+      "halo_width": 2.0,
+      "rotation": 0.0,
+      "text": "after clear",
+      "valign": "Bottom",
+      "visible": true,
+      "x": 0.20000000298023224,
+      "y": 0.30000001192092896
+     }
+    ],
+    "axes": [
+     "AxesState",
+     {
+      "autoscale_mode": "Padded",
+      "bar_mode": "Grouped",
+      "border": true,
+      "colorbar_visible": false,
+      "default_line_width": 2.0,
+      "default_marker_size": 6.0,
+      "despine": false,
+      "grid": true,
+      "grid_color": {
+       "a": 0.0,
+       "b": 0.0,
+       "g": 0.0,
+       "r": 0.0
+      },
+      "grid_width": 1.0,
+      "label_color": {
+       "a": 0.0,
+       "b": 0.0,
+       "g": 0.0,
+       "r": 0.0
+      },
+      "label_size": 15.0,
+      "live_window": 0.0,
+      "minor_grid": true,
+      "minor_ticks": false,
+      "readout_slope": true,
+      "tick_color": {
+       "a": 0.0,
+       "b": 0.0,
+       "g": 0.0,
+       "r": 0.0
+      },
+      "tick_direction": "Out",
+      "tick_length": 5.0,
+      "tick_size": 0.0,
+      "title": "bt",
+      "title_size": 18.0,
+      "x_datetime": false,
+      "x_limits": {
+       "lower": -1.0,
+       "upper": 3.0
+      },
+      "x_tick_labels_visible": true,
+      "x_time_origin": 0.0,
+      "xlabel": "bx",
+      "xscale": "Linear",
+      "y_datetime": false,
+      "y_limits": {
+       "lower": 0.0,
+       "upper": 2.0
+      },
+      "y_tick_labels_visible": true,
+      "ylabel": "by",
+      "yscale": "Linear"
+     }
+    ],
+    "cell": 1,
+    "twin_of": -1
+   }
+  ],
+  "data": {
+   "0": {
+    "samples": [
+     "LineData",
+     {
+      "x": [
+       -1.0,
+       0.0,
+       1.0
+      ],
+      "y": [
+       0.0,
+       1.0,
+       0.5
+      ]
+     }
+    ],
+    "x_offset": 1700000001.0,
+    "y_offset": 0.0
+   },
+   "1": {
+    "samples": [
+     "ScatterData",
+     {
+      "color_values": [
+       0.5,
+       1.5
+      ],
+      "x": [
+       0.0,
+       1.0
+      ],
+      "y": [
+       1.0,
+       2.0
+      ]
+     }
+    ],
+    "x_offset": 0.0,
+    "y_offset": 0.0
+   },
+   "2": {
+    "samples": [
+     "BarData",
+     {
+      "heights": [
+       1.0,
+       2.0
+      ],
+      "positions": [
+       0.0,
+       1.0
+      ]
+     }
+    ],
+    "x_offset": 0.0,
+    "y_offset": 0.0
+   },
+   "3": {
+    "samples": [
+     "ImageData",
+     {
+      "channels": 1,
+      "cols": 2,
+      "rows": 2,
+      "values": [
+       1.0,
+       2.0,
+       3.0,
+       4.0
+      ]
+     }
+    ],
+    "x_offset": 0.0,
+    "y_offset": 0.0
+   }
+  },
+  "figure": {
+   "constrained_layout": false,
+   "height": 900,
+   "legend_font_size": 0.0,
+   "legend_padding": 8.0,
+   "legend_position": "Best",
+   "legend_visible": true,
+   "margin_bottom": 60.0,
+   "margin_left": 70.0,
+   "margin_right": 20.0,
+   "margin_top": 40.0,
+   "min_subplot_height": 150.0,
+   "share_x": "Col",
+   "share_y": "None",
+   "subplot_hgap": 40.0,
+   "subplot_vgap": 50.0,
+   "suptitle": "sup",
+   "tab_title": "tab",
+   "width": 1500
+  },
+  "grid_cols": 2,
+  "grid_rows": 1,
+  "live_fps": 0.0,
+  "series": [
+   {
+    "axes": 0,
+    "kind": [
+     "LineState",
+     {
+      "dense_mode": "Exact",
+      "draw_style": "StepsMid",
+      "width": 2.0
+     }
+    ],
+    "series": {
+     "color": [
+      "PaletteColor",
+      {
+       "slot": 0
+      }
+     ],
+     "excluded_from_autoscale": false,
+     "label": "line",
+     "line_style": "Dashed",
+     "marker_size": 7.5,
+     "marker_style": "Circle",
+     "opacity": 1.0,
+     "reference_line": false,
+     "show_in_legend": true,
+     "visible": true
+    }
+   },
+   {
+    "axes": 0,
+    "kind": [
+     "ScatterState",
+     {
+      "colormap": [
+       "CustomColormap",
+       {
+        "colors": [
+         {
+          "a": 1.0,
+          "b": 0.20000000298023224,
+          "g": 0.20000000298023224,
+          "r": 1.0
+         },
+         {
+          "a": 1.0,
+          "b": 1.0,
+          "g": 0.0,
+          "r": 0.0
+         }
+        ]
+       }
+      ],
+      "colormap_range": {
+       "lower": 0.0,
+       "upper": 2.0
+      },
+      "colormap_reversed": false,
+      "size": 3.0
+     }
+    ],
+    "series": {
+     "color": [
+      "PaletteColor",
+      {
+       "slot": 1
+      }
+     ],
+     "excluded_from_autoscale": false,
+     "label": "dots",
+     "line_style": "Solid",
+     "marker_size": 6.0,
+     "marker_style": "None",
+     "opacity": 1.0,
+     "reference_line": false,
+     "show_in_legend": true,
+     "visible": true
+    }
+   },
+   {
+    "axes": 0,
+    "kind": [
+     "BarState",
+     {
+      "bar_width": 0.800000011920929,
+      "baseline": 0.0,
+      "categories": [
+       "a",
+       "b"
+      ],
+      "edge_width": 1.0,
+      "fill_alpha": 0.8799999952316284,
+      "gradient": false,
+      "orientation": "Vertical"
+     }
+    ],
+    "series": {
+     "color": [
+      "PaletteColor",
+      {
+       "slot": 2
+      }
+     ],
+     "excluded_from_autoscale": false,
+     "line_style": "Dotted",
+     "marker_size": 6.0,
+     "marker_style": "None",
+     "opacity": 1.0,
+     "reference_line": false,
+     "show_in_legend": true,
+     "visible": true
+    }
+   },
+   {
+    "axes": 1,
+    "kind": [
+     "ImageState",
+     {
+      "colormap": [
+       "BuiltinColormap",
+       {
+        "type": "Grayscale"
+       }
+      ],
+      "colormap_reversed": false,
+      "interpolation": "Nearest",
+      "node_aligned": false,
+      "origin": "Upper",
+      "show_values": true,
+      "value_decimals": 2,
+      "x_categories": [
+       "c1",
+       "c2"
+      ],
+      "y_categories": [
+       "r1",
+       "r2"
+      ]
+     }
+    ],
+    "series": {
+     "color": [
+      "PaletteColor",
+      {
+       "slot": 0
+      }
+     ],
+     "excluded_from_autoscale": false,
+     "line_style": "Solid",
+     "marker_size": 6.0,
+     "marker_style": "None",
+     "opacity": 1.0,
+     "reference_line": false,
+     "show_in_legend": true,
+     "visible": true
+    }
+   }
+  ],
+  "window_group": 0
+ },
+ {
+  "axes": [
+   {
+    "axes": [
+     "Axes3DState",
+     {
+      "box_style": "Back",
+      "camera_azimuth": 45.0,
+      "camera_distance": 13.200000762939453,
+      "camera_elevation": 30.0,
+      "camera_far_clip": 1000.0,
+      "camera_fov": 45.0,
+      "camera_near_clip": 0.009999999776482582,
+      "camera_ortho_size": 10.0,
+      "camera_projection": "Perspective",
+      "camera_target": {
+       "x": 0.0,
+       "y": 0.0,
+       "z": 0.0
+      },
+      "camera_up_axis": "Z",
+      "colorbar_visible": true,
+      "default_line_width": 1.25,
+      "default_marker_size": 5.0,
+      "equal_aspect": false,
+      "fog": 0.4000000059604645,
+      "grid": false,
+      "grid_color": {
+       "a": 0.0,
+       "b": 0.0,
+       "g": 0.0,
+       "r": 0.0
+      },
+      "grid_planes": 7,
+      "label_color": {
+       "a": 0.0,
+       "b": 0.0,
+       "g": 0.0,
+       "r": 0.0
+      },
+      "label_size": 12.0,
+      "light_dir": {
+       "x": 0.6123724356957946,
+       "y": 0.35355339059327373,
+       "z": 0.7071067811865475
+      },
+      "light_mode": "Headlight",
+      "lighting": true,
+      "tick_color": {
+       "a": 0.0,
+       "b": 0.0,
+       "g": 0.0,
+       "r": 0.0
+      },
+      "tick_size": 0.0,
+      "title_size": 14.0,
+      "x_limits": {
+       "lower": 0.0,
+       "upper": 1.0
+      },
+      "y_limits": {
+       "lower": 0.0,
+       "upper": 1.0
+      },
+      "z_limits": {
+       "lower": -1.0,
+       "upper": 1.0
+      }
+     }
+    ],
+    "cell": 0,
+    "twin_of": -1
+   }
+  ],
+  "data": {
+   "0": {
+    "samples": [
+     "Line3DData",
+     {
+      "x": [
+       0.0,
+       1.0
+      ],
+      "y": [
+       0.0,
+       1.0
+      ],
+      "z": [
+       0.0,
+       1.0
+      ]
+     }
+    ],
+    "x_offset": 0.0,
+    "y_offset": 0.0
+   },
+   "1": {
+    "samples": [
+     "Scatter3DData",
+     {
+      "color_values": [],
+      "sizes": [],
+      "x": [
+       0.0,
+       1.0
+      ],
+      "y": [
+       1.0,
+       0.0
+      ],
+      "z": [
+       0.5,
+       0.5
+      ]
+     }
+    ],
+    "x_offset": 0.0,
+    "y_offset": 0.0
+   },
+   "2": {
+    "samples": [
+     "SurfaceData",
+     {
+      "x_grid": [
+       0.0,
+       1.0
+      ],
+      "y_grid": [
+       0.0,
+       1.0
+      ],
+      "z": [
+       0.0,
+       1.0,
+       1.0,
+       2.0
+      ]
+     }
+    ],
+    "x_offset": 0.0,
+    "y_offset": 0.0
+   }
+  },
+  "figure": {
+   "background": {
+    "a": 1.0,
+    "b": 1.0,
+    "g": 1.0,
+    "r": 1.0
+   },
+   "constrained_layout": true,
+   "height": 900,
+   "legend_font_size": 11.0,
+   "legend_padding": 8.0,
+   "legend_position": "Best",
+   "legend_visible": true,
+   "margin_bottom": 60.0,
+   "margin_left": 70.0,
+   "margin_right": 20.0,
+   "margin_top": 40.0,
+   "min_subplot_height": 150.0,
+   "palette": "colorblind",
+   "share_x": "None",
+   "share_y": "None",
+   "style_name": "paper",
+   "subplot_hgap": 40.0,
+   "subplot_vgap": 50.0,
+   "tab_title": "box",
+   "width": 1500
+  },
+  "grid_cols": 1,
+  "grid_rows": 1,
+  "live_fps": 0.0,
+  "series": [
+   {
+    "axes": 0,
+    "kind": [
+     "Line3DState",
+     {
+      "blend_mode": "Alpha",
+      "depth_shade": true,
+      "width": 2.0
+     }
+    ],
+    "series": {
+     "color": [
+      "PaletteColor",
+      {
+       "slot": 0
+      }
+     ],
+     "excluded_from_autoscale": false,
+     "line_style": "Solid",
+     "marker_size": 6.0,
+     "marker_style": "None",
+     "opacity": 1.0,
+     "reference_line": false,
+     "show_in_legend": true,
+     "visible": true
+    }
+   },
+   {
+    "axes": 0,
+    "kind": [
+     "Scatter3DState",
+     {
+      "blend_mode": "Alpha",
+      "colormap_reversed": false,
+      "depth_shade": false,
+      "size": 2.0
+     }
+    ],
+    "series": {
+     "color": [
+      "PaletteColor",
+      {
+       "slot": 1
+      }
+     ],
+     "excluded_from_autoscale": false,
+     "line_style": "Solid",
+     "marker_size": 6.0,
+     "marker_style": "None",
+     "opacity": 1.0,
+     "reference_line": false,
+     "show_in_legend": true,
+     "visible": true
+    }
+   },
+   {
+    "axes": 0,
+    "kind": [
+     "SurfaceState",
+     {
+      "ambient": 0.0,
+      "blend_mode": "Alpha",
+      "colormap": [
+       "BuiltinColormap",
+       {
+        "type": "Plasma"
+       }
+      ],
+      "colormap_alpha": false,
+      "colormap_alpha_max": 1.0,
+      "colormap_alpha_min": 0.10000000149011612,
+      "colormap_reversed": false,
+      "contour_levels": 12,
+      "contour_projection": true,
+      "double_sided": true,
+      "edge_color": {
+       "a": 1.0,
+       "b": 0.0,
+       "g": 0.0,
+       "r": 1.0
+      },
+      "shininess": 0.0,
+      "show_edges": true,
+      "specular": 0.0,
+      "wireframe": false
+     }
+    ],
+    "series": {
+     "color": [
+      "PaletteColor",
+      {
+       "slot": 2
+      }
+     ],
+     "excluded_from_autoscale": false,
+     "line_style": "Solid",
+     "marker_size": 6.0,
+     "marker_style": "None",
+     "opacity": 1.0,
+     "reference_line": false,
+     "show_in_legend": true,
+     "visible": true
+    }
+   }
+  ],
+  "window_group": 0
+ }
+]

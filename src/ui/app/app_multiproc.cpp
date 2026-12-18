@@ -21,13 +21,13 @@
 #include <vector>
 
 #include "anim/frame_scheduler.hpp"
-#include "ipc/axes_format_state.hpp"
+#include "doc/doc_state.hpp"
 #include "ipc/codec.hpp"
+#include "ipc/figure_document.hpp"
 #include "ipc/message.hpp"
 #include "ipc/transport.hpp"
 #include "render/renderer.hpp"
 #include "render/vulkan/vk_backend.hpp"
-#include "ui/app/figure_snapshot.hpp"
 #include "ui/app/remote_playback_clock.hpp"
 #include "ui/app/window_png_export.hpp"
 #include "ui/overlay/knob_manager.hpp"
@@ -406,8 +406,8 @@ void App::run_multiproc()
         }
     }
 
-    // Serialize and push all figures as a STATE_SNAPSHOT.
-    // Assign window_group so the daemon groups sibling figures into one agent.
+    // Push all figures, then list them in a STATE_SNAPSHOT.  The window group
+    // lets the daemon put sibling figures in one window.
     ipc::StateSnapshotPayload snap;
     snap.revision   = 1;
     snap.session_id = session_id;
@@ -420,27 +420,58 @@ void App::run_multiproc()
     for (auto id : registry_.all_ids())
         reg_to_ipc[id] = fig_counter++;
 
-    fig_counter = 100;
+    // 1-based window group of each figure (0: none).
+    std::unordered_map<FigureId, uint32_t> group_of;
+    for (uint32_t gi = 0; gi < window_groups.size(); ++gi)
+        for (auto reg_id : window_groups[gi])
+            group_of[reg_id] = gi + 1;
+
+    // Each figure goes as its document state, with its samples; the snapshot
+    // lists the figures (title, window group, live rate) and the knobs.
+    // sent_docs keeps the document the windows have, without the samples.
+    std::unordered_map<FigureId, ipc::FigureDocument> sent_docs;
+    auto send_document = [&](const ipc::FigureDocument& d)
+    {
+        for (const auto& m : ipc::document_messages(d, session_id, window_id, 1))
+            if (!conn->send(m))
+                return false;
+        return true;
+    };
+
     for (auto id : registry_.all_ids())
     {
         Figure* fig = registry_.get(id);
         if (!fig)
             continue;
         fig->compute_layout();
-        auto fig_snap = figure_to_snapshot(*fig, reg_to_ipc[id]);
-        // The snapshot carries the current data; only later edits need a
-        // SET_SERIES_DATA (a stats series update makes the window rebuild).
-        for_each_snapshot_series(*fig,
-                                 [](uint32_t, uint32_t, const Series& s)
-                                 { const_cast<Series&>(s).clear_dirty(); });
-        if (fig_snap.title.empty())   // tab_title() wins over "Figure N"
-            fig_snap.title = default_figure_title(reg_to_ipc[id] - 99);
+        ipc::SnapshotFigureState entry;
+        entry.figure_id    = reg_to_ipc[id];
+        entry.title        = fig->tab_title();
+        entry.window_group = group_of[id];
+        if (entry.title.empty())   // tab_title() wins over "Figure N"
+            entry.title = default_figure_title(reg_to_ipc[id] - 99);
         // Mark animated figures so the window's timeline treats them as
         // animated (auto-play, open-ended duration) and sends its transport
         // back as SET_ANIM_PLAYBACK.
-        if (fig->anim_.on_frame && fig_snap.live_fps <= 0.0f)
-            fig_snap.live_fps = fig->anim_fps() > 0.0f ? fig->anim_fps() : 60.0f;
-        snap.figures.push_back(std::move(fig_snap));
+        if (fig->anim_.on_frame)
+            entry.live_fps = fig->anim_fps() > 0.0f ? fig->anim_fps() : 60.0f;
+        if (auto d = ipc::capture_figure_document(*fig, entry.figure_id))
+        {
+            d->window_group = entry.window_group;
+            d->live_fps     = entry.live_fps;
+            send_document(*d);
+            d->samples.clear();
+            sent_docs[id] = std::move(*d);
+        }
+        else
+            SPECTRA_LOG_ERROR("app",
+                              "Figure '{}' has a series with more samples than a message "
+                              "holds: its window opens empty",
+                              entry.title);
+        // The document carries the current data: only later edits go.
+        for (const Series* s : doc::document_series(*fig))
+            const_cast<Series*>(s)->clear_dirty();
+        snap.figures.push_back(std::move(entry));
     }
 
     // Serialize knobs into the snapshot so the agent window can display them
@@ -457,24 +488,6 @@ void App::run_multiproc()
             ks.step    = k.step;
             ks.choices = k.choices;
             snap.knobs.push_back(std::move(ks));
-        }
-    }
-
-    // Assign window_group: figures in the same group get the same non-zero ID
-    for (uint32_t gi = 0; gi < window_groups.size(); ++gi)
-    {
-        uint32_t group_id = gi + 1;   // 1-based group IDs
-        for (auto reg_id : window_groups[gi])
-        {
-            uint64_t ipc_id = reg_to_ipc[reg_id];
-            for (auto& fs : snap.figures)
-            {
-                if (fs.figure_id == ipc_id)
-                {
-                    fs.window_group = group_id;
-                    break;
-                }
-            }
         }
     }
 
@@ -537,88 +550,53 @@ void App::run_multiproc()
         }
     };
 
+    // Sends what changed in a document figure since the last call: its
+    // properties (or, after a structure change, the whole figure again) and
+    // the samples of the series whose data changed.
+    auto sync_document = [&](Figure& fig, ipc::FigureDocument& sent)
+    {
+        auto now = ipc::encode_figure_doc(fig);
+        if (now != sent.doc)
+        {
+            const auto prev = doc::decode<doc::fb::FigureDocT>(sent.doc);
+            const auto next = doc::decode<doc::fb::FigureDocT>(now);
+            if (!prev || !next || !doc::same_structure(*prev, *next))
+            {
+                if (auto full = ipc::capture_figure_document(fig, sent.figure_id))
+                {
+                    full->window_group = sent.window_group;
+                    full->live_fps     = sent.live_fps;
+                    send_document(*full);
+                    for (const Series* s : doc::document_series(fig))
+                        const_cast<Series*>(s)->clear_dirty();
+                    sent.doc = std::move(full->doc);
+                    return;
+                }
+            }
+            sent.doc = std::move(now);
+            conn->send(ipc::properties_message(sent, session_id, window_id, 0));
+        }
+        uint32_t index = 0;
+        for (const Series* s : doc::document_series(fig))
+        {
+            if (s->is_dirty())
+            {
+                auto blocks = doc::encode_samples(*s, ipc::DOCUMENT_SAMPLE_BLOCK);
+                for (size_t b = 0; b < blocks.size(); ++b)
+                    conn->send(ipc::samples_message(sent.figure_id,
+                                                    {index, b > 0, std::move(blocks[b])},
+                                                    session_id,
+                                                    window_id));
+                const_cast<Series*>(s)->clear_dirty();
+            }
+            ++index;
+        }
+    };
+
     std::unique_ptr<FrameScheduler> scheduler;
     if (has_any_animation)
     {
         scheduler = std::make_unique<FrameScheduler>(max_fps);
-    }
-
-    // Track last-sent axis limits so we can emit SET_AXIS_LIMITS diffs
-    // when the user callback changes them (e.g. live_ax->xlim(t-10, t)).
-    struct AxisLimitsKey
-    {
-        uint64_t ipc_fig_id;
-        uint32_t axes_idx;
-    };
-    struct AxisLimitsKeyHash
-    {
-        size_t operator()(const AxisLimitsKey& k) const
-        {
-            return std::hash<uint64_t>{}(k.ipc_fig_id)
-                   ^ (static_cast<size_t>(std::hash<uint32_t>{}(k.axes_idx)) << 16);
-        }
-    };
-    struct AxisLimitsKeyEq
-    {
-        bool operator()(const AxisLimitsKey& a, const AxisLimitsKey& b) const
-        {
-            return a.ipc_fig_id == b.ipc_fig_id && a.axes_idx == b.axes_idx;
-        }
-    };
-    struct SentLimits
-    {
-        double xmin, xmax, ymin, ymax;
-    };
-    std::unordered_map<AxisLimitsKey, SentLimits, AxisLimitsKeyHash, AxisLimitsKeyEq> sent_limits;
-
-    // Last-sent text annotations per axes (seeded from the initial snapshot)
-    // so annotations added or edited by user callbacks reach the windows.
-    std::unordered_map<AxisLimitsKey,
-                       std::vector<ipc::SnapshotAnnotationState>,
-                       AxisLimitsKeyHash,
-                       AxisLimitsKeyEq>
-        sent_annotations;
-    // Last-sent axis scales / date-time modes per axes, legend position per
-    // figure and bar category names per (figure, figure-wide series index),
-    // so changes made by user callbacks reach the windows.
-    std::unordered_map<AxisLimitsKey, ipc::SnapshotAxisState, AxisLimitsKeyHash, AxisLimitsKeyEq>
-                                          sent_formats;
-    std::unordered_map<uint64_t, uint8_t> sent_legend_pos;
-    // Last-sent suptitle / layout (constrained, share modes) per figure.
-    std::unordered_map<uint64_t, ipc::SnapshotFigureState> sent_layout;
-    std::unordered_map<AxisLimitsKey, std::vector<std::string>, AxisLimitsKeyHash, AxisLimitsKeyEq>
-        sent_categories;
-    // Last-sent line draw style / dense mode per (figure, figure-wide series index).
-    std::unordered_map<AxisLimitsKey,
-                       std::pair<uint8_t, uint8_t>,
-                       AxisLimitsKeyHash,
-                       AxisLimitsKeyEq>
-        sent_draw_styles;
-    for (const auto& fs : snap.figures)
-    {
-        for (size_t ai = 0; ai < fs.axes.size(); ++ai)
-        {
-            const AxisLimitsKey key{fs.figure_id, static_cast<uint32_t>(ai)};
-            sent_annotations[key] = fs.axes[ai].annotations;
-            sent_formats[key]     = fs.axes[ai];
-        }
-        sent_legend_pos[fs.figure_id] = fs.legend_position;
-        {
-            ipc::SnapshotFigureState lay;
-            lay.suptitle              = fs.suptitle;
-            lay.constrained_layout    = fs.constrained_layout;
-            lay.share_x               = fs.share_x;
-            lay.share_y               = fs.share_y;
-            sent_layout[fs.figure_id] = std::move(lay);
-        }
-        for (size_t si = 0; si < fs.series.size(); ++si)
-        {
-            sent_categories[AxisLimitsKey{fs.figure_id, static_cast<uint32_t>(si)}] =
-                fs.series[si].categories;
-            sent_draw_styles[AxisLimitsKey{fs.figure_id, static_cast<uint32_t>(si)}] = {
-                fs.series[si].draw_style,
-                fs.series[si].dense_mode};
-        }
     }
 
     // Wait until all agent windows are closed (backend sends CMD_CLOSE_WINDOW or drops connection)
@@ -712,8 +690,7 @@ void App::run_multiproc()
 
         if (scheduler)
         {
-            Frame                 frame = scheduler->current_frame();
-            ipc::StateDiffPayload diff;
+            Frame frame = scheduler->current_frame();
 
             for (auto id : registry_.all_ids())
             {
@@ -740,213 +717,8 @@ void App::run_multiproc()
                 }
 
                 if (fig)
-                {
-                    uint32_t axes_idx = 0;
-                    for (const auto& ax_ptr : fig->axes())
-                    {
-                        if (!ax_ptr)
-                        {
-                            axes_idx++;
-                            continue;
-                        }
-
-                        // Emit SET_AXIS_LIMITS if limits changed since last frame
-                        {
-                            auto          xlim = ax_ptr->x_limits();
-                            auto          ylim = ax_ptr->y_limits();
-                            AxisLimitsKey key{reg_to_ipc[id], axes_idx};
-                            auto          it = sent_limits.find(key);
-                            bool changed = (it == sent_limits.end()) || it->second.xmin != xlim.min
-                                           || it->second.xmax != xlim.max
-                                           || it->second.ymin != ylim.min
-                                           || it->second.ymax != ylim.max;
-                            if (changed)
-                            {
-                                ipc::DiffOp op;
-                                op.type       = ipc::DiffOp::Type::SET_AXIS_LIMITS;
-                                op.figure_id  = reg_to_ipc[id];
-                                op.axes_index = axes_idx;
-                                op.f1         = xlim.min;
-                                op.f2         = xlim.max;
-                                op.f3         = ylim.min;
-                                op.f4         = ylim.max;
-                                diff.ops.push_back(std::move(op));
-                                sent_limits[key] = {xlim.min, xlim.max, ylim.min, ylim.max};
-                            }
-                        }
-
-                        axes_idx++;
-                    }
-                    // twinx() twins: their y limits, at their snapshot index
-                    // (after the grid slots, figure_to_snapshot()).
-                    {
-                        uint32_t tw_idx = static_cast<uint32_t>(snapshot_axes_slot_count(*fig));
-                        for (size_t host : snapshot_twin_hosts(*fig))
-                        {
-                            const Axes&   tw   = *fig->axes()[host]->twin();
-                            auto          xlim = tw.x_limits();
-                            auto          ylim = tw.y_limits();
-                            AxisLimitsKey key{reg_to_ipc[id], tw_idx};
-                            auto          it = sent_limits.find(key);
-                            if (it == sent_limits.end() || it->second.ymin != ylim.min
-                                || it->second.ymax != ylim.max || it->second.xmin != xlim.min
-                                || it->second.xmax != xlim.max)
-                            {
-                                ipc::DiffOp op;
-                                op.type       = ipc::DiffOp::Type::SET_AXIS_LIMITS;
-                                op.figure_id  = reg_to_ipc[id];
-                                op.axes_index = tw_idx;
-                                op.f1         = xlim.min;
-                                op.f2         = xlim.max;
-                                op.f3         = ylim.min;
-                                op.f4         = ylim.max;
-                                diff.ops.push_back(std::move(op));
-                                sent_limits[key] = {xlim.min, xlim.max, ylim.min, ylim.max};
-                            }
-                            ++tw_idx;
-                        }
-                    }
-
-                    // Text annotations: emit ops when Axes::text()/annotate()
-                    // changed, addressed by snapshot axes slot.
-                    const size_t slots = snapshot_axes_slot_count(*fig);
-                    for (size_t slot = 0; slot < slots; ++slot)
-                    {
-                        auto* ax2d = dynamic_cast<const Axes*>(snapshot_axes_at(*fig, slot));
-                        if (!ax2d)
-                            continue;
-                        const auto    slot_idx = static_cast<uint32_t>(slot);
-                        AxisLimitsKey key{reg_to_ipc[id], slot_idx};
-                        std::vector<ipc::SnapshotAnnotationState> now_ann;
-                        now_ann.reserve(ax2d->annotations().size());
-                        for (const auto& ann : ax2d->annotations())
-                        {
-                            if (ann)
-                                now_ann.push_back(ipc::annotation_to_state(*ann));
-                        }
-                        auto& sent = sent_annotations[key];
-                        if (now_ann != sent)
-                        {
-                            for (auto& op :
-                                 ipc::diff_annotations(sent, now_ann, reg_to_ipc[id], slot_idx))
-                                diff.ops.push_back(std::move(op));
-                            sent = std::move(now_ann);
-                        }
-                    }
-
-                    // Axis scales / date-time tick mode of the 2D axes.
-                    for (size_t slot = 0; slot < slots; ++slot)
-                    {
-                        auto* ax2d = dynamic_cast<const Axes*>(snapshot_axes_at(*fig, slot));
-                        if (!ax2d)
-                            continue;
-                        const auto             slot_idx = static_cast<uint32_t>(slot);
-                        ipc::SnapshotAxisState now;
-                        ipc::axis_format_to_state(*ax2d, now);
-                        auto& sent = sent_formats[AxisLimitsKey{reg_to_ipc[id], slot_idx}];
-                        if (!ipc::same_axis_format(now, sent))
-                        {
-                            diff.ops.push_back(
-                                ipc::make_axis_scale_op(reg_to_ipc[id], slot_idx, now));
-                            ipc::apply_axis_scale_op(
-                                sent,
-                                ipc::make_axis_scale_op(reg_to_ipc[id], slot_idx, now));
-                        }
-                    }
-
-                    // Legend position.
-                    {
-                        const uint8_t pos   = ipc::legend_position_to_wire(fig->legend().position);
-                        auto [lp, inserted] = sent_legend_pos.try_emplace(reg_to_ipc[id], pos);
-                        if (!inserted && lp->second != pos)
-                        {
-                            diff.ops.push_back(
-                                ipc::make_legend_position_op(reg_to_ipc[id],
-                                                             fig->legend().position));
-                            lp->second = pos;
-                        }
-                    }
-
-                    // Suptitle and layout (constrained layout, shared axes).
-                    {
-                        ipc::SnapshotFigureState now;
-                        ipc::figure_layout_to_state(*fig, now);
-                        auto [sl, inserted] = sent_layout.try_emplace(reg_to_ipc[id], now);
-                        if (!inserted)
-                        {
-                            if (sl->second.suptitle != now.suptitle)
-                                diff.ops.push_back(
-                                    ipc::make_figure_suptitle_op(reg_to_ipc[id], now.suptitle));
-                            if (!ipc::same_figure_layout(sl->second, now))
-                                diff.ops.push_back(ipc::make_figure_layout_op(reg_to_ipc[id], now));
-                            sl->second = std::move(now);
-                        }
-                    }
-
-                    // Series data: index the series figure-wide, in snapshot
-                    // order, as the daemon's FigureModel and the window do.
-                    for_each_snapshot_series(
-                        *fig,
-                        [&](uint32_t slot, uint32_t global_idx, const Series& s)
-                        {
-                            if (auto* bar = dynamic_cast<const BarSeries*>(&s))
-                            {
-                                auto& sent =
-                                    sent_categories[AxisLimitsKey{reg_to_ipc[id], global_idx}];
-                                if (sent != bar->categories())
-                                {
-                                    diff.ops.push_back(
-                                        ipc::make_series_categories_op(reg_to_ipc[id],
-                                                                       slot,
-                                                                       global_idx,
-                                                                       bar->categories()));
-                                    sent = bar->categories();
-                                }
-                            }
-                            if (auto* line = dynamic_cast<const LineSeries*>(&s))
-                            {
-                                const std::pair<uint8_t, uint8_t> now{
-                                    ipc::draw_style_to_wire(line->draw_style()),
-                                    ipc::dense_mode_to_wire(line->dense_mode())};
-                                auto& sent =
-                                    sent_draw_styles[AxisLimitsKey{reg_to_ipc[id], global_idx}];
-                                if (sent != now)
-                                {
-                                    diff.ops.push_back(
-                                        ipc::make_series_draw_style_op(reg_to_ipc[id],
-                                                                       slot,
-                                                                       global_idx,
-                                                                       line->draw_style(),
-                                                                       line->dense_mode()));
-                                    sent = now;
-                                }
-                            }
-                            if (!s.is_dirty())
-                                return;
-                            ipc::SnapshotSeriesState payload;
-                            encode_snapshot_series_data(s, payload);
-
-                            ipc::DiffOp op;
-                            op.type         = ipc::DiffOp::Type::SET_SERIES_DATA;
-                            op.figure_id    = reg_to_ipc[id];
-                            op.axes_index   = slot;
-                            op.series_index = global_idx;
-                            op.f1           = s.x_offset();   // data origins
-                            op.f2           = s.y_offset();
-                            op.data         = std::move(payload.data);
-                            diff.ops.push_back(std::move(op));
-                            const_cast<Series&>(s).clear_dirty();
-                        });
-                }
-            }
-
-            if (!diff.ops.empty())
-            {
-                send_msg(*conn,
-                         ipc::MessageType::STATE_DIFF,
-                         session_id,
-                         window_id,
-                         ipc::encode_state_diff(diff));
+                    if (auto sent = sent_docs.find(id); sent != sent_docs.end())
+                        sync_document(*fig, sent->second);
             }
 
             scheduler->end_frame();

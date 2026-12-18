@@ -1,5 +1,6 @@
 """Step draw styles, dense-line modes and annotation box / halo / rotation from
-Python: the request payloads (no backend needed).
+Python: the REQ_SET_PROPERTIES changes and REQ_ADD_ANNOTATION requests the
+setters send (no backend needed).
 
 Run: python -m pytest tests/test_plot_extras.py -v
 """
@@ -15,24 +16,14 @@ import spectra._easy as easy  # noqa: E402
 import spectra.pyplot as plt  # noqa: E402
 from spectra import _protocol as P  # noqa: E402
 from spectra._axes import Axes  # noqa: E402
-from spectra._codec_fb import decode_fb_req_update_property  # noqa: E402
 from spectra._series import Series, parse_dense_mode, parse_drawstyle  # noqa: E402
-
-PACKED = 14
-PACKED_WITH_STYLE = 35
+from tests.doc_decode import RecordingSession  # noqa: E402
 
 
-class _FakeSession:
-    def __init__(self):
-        self.sent = []
-
-    def _request(self, msg_type, payload):
-        if msg_type == P.REQ_UPDATE_PROPERTY:
-            self.sent.append(decode_fb_req_update_property(payload))
-        return {}
-
-    def props(self, name):
-        return [m for m in self.sent if m["prop"] == name]
+def _draw_styles(session):
+    """The draw_style of every LineState change, in order (enum names)."""
+    return [c["values"]["draw_style"] for c in session.changes
+            if c["table"] == "LineState" and "draw_style" in c["values"]]
 
 
 class _TestSeries(Series):
@@ -47,7 +38,7 @@ class _FakeAxes(Axes):
 
 @pytest.fixture
 def fake(monkeypatch):
-    session = _FakeSession()
+    session = RecordingSession()
     ax = _FakeAxes(session, 5, 0)
     ax.lines = []
 
@@ -85,17 +76,18 @@ def test_parse_drawstyle_and_dense_mode():
 def test_easy_plot_drawstyle_and_dense(fake):
     session, ax = fake
     easy.plot([0, 1, 2], [1, 2, 3], drawstyle="steps-post", dense="density")
-    (msg,) = session.props("draw_style")
-    assert msg["f1"] == 3.0 and msg["f2"] == 2.0
-    assert msg["series_index"] == 0
+    (change,) = [c for c in session.changes if "draw_style" in c["values"]]
+    assert change["node"] == P.NODE_SERIES_KIND
+    assert change["index"] == 0
+    assert change["table"] == "LineState"
+    assert change["values"] == {"draw_style": "StepsPost", "dense_mode": "Density"}
 
 
 def test_easy_step_defaults_to_pre_and_where(fake):
     session, _ = fake
     easy.step([0, 1, 2], [1, 2, 3])
     easy.step([0, 1, 2], [1, 2, 3], where="mid")
-    msgs = session.props("draw_style")
-    assert [m["f1"] for m in msgs] == [1.0, 2.0]
+    assert _draw_styles(session) == ["StepsPre", "StepsMid"]
 
 
 def test_easy_stairs_builds_post_steps(fake):
@@ -104,7 +96,7 @@ def test_easy_stairs_builds_post_steps(fake):
     line = ax.lines[-1]
     assert line.x == [0.0, 1.0, 2.0, 4.0]
     assert line.y == [3.0, 5.0, 2.0, 2.0]
-    assert session.props("draw_style")[-1]["f1"] == 3.0
+    assert _draw_styles(session)[-1] == "StepsPost"
     with pytest.raises(ValueError):
         easy.stairs([1, 2], [0, 1])
 
@@ -114,69 +106,74 @@ def test_pyplot_step_and_drawstyle(fake):
     plt.step([0, 1], [1, 2], where="post")
     plt.plot([0, 1], [1, 2], drawstyle="steps-mid")
     plt.plot([0, 1], [1, 2], ds="steps")
-    assert [m["f1"] for m in session.props("draw_style")] == [3.0, 2.0, 1.0]
+    assert _draw_styles(session) == ["StepsPost", "StepsMid", "StepsPre"]
 
 
 def test_series_setters_send_both_values():
-    session = _FakeSession()
+    session = RecordingSession()
     s = Series(session, 1, 4, "line")
     s.set_dense_mode("exact")
     s.set_draw_style("steps-mid")
-    first, second = session.props("draw_style")
-    assert (first["f1"], first["f2"]) == (0.0, 1.0)
-    assert (second["f1"], second["f2"]) == (2.0, 1.0)
+    first, second = session.changes
+    assert (first["values"]["draw_style"], first["values"]["dense_mode"]) == ("Default", "Exact")
+    assert (second["values"]["draw_style"], second["values"]["dense_mode"]) == ("StepsMid", "Exact")
     with pytest.raises(ValueError):
         Series(session, 1, 5, "scatter").set_draw_style("steps")
 
 
 def _annotation_axes():
-    session = _FakeSession()
+    session = RecordingSession()
     return session, Axes(session, 3, 1)
 
 
 def test_text_bbox_halo_rotation_pack_style_tail():
     session, ax = _annotation_axes()
     ax.text(1, 2, "plain")
-    assert len(session.sent[-1]["data"]) == PACKED
+    v = session.of_type(P.REQ_ADD_ANNOTATION)[-1]["values"]
+    # No style tail: no box, no halo, no rotation.
+    assert v["box"] is None and v["halo"] is False and v["rotation"] == 0.0
 
     ax.text(1, 2, "boxed", bbox={"pad": 6, "facecolor": (1, 1, 0.8, 0.7), "linewidth": 0},
             halo=(0, 0, 0, 1), rotation=30)
-    d = session.sent[-1]["data"]
-    assert len(d) == PACKED_WITH_STYLE
-    assert d[14] == 1.0 and d[15] == pytest.approx(6.0)
-    assert d[16] == 1.0 and d[20] == pytest.approx(0.7)
-    assert d[21] == 0.0  # theme edge colour
-    assert d[26] == 0.0  # no border
-    assert d[27] == 1.0 and d[28] == 1.0  # halo with explicit colour
-    assert d[33] == pytest.approx(2.0)
-    assert d[34] == pytest.approx(30.0)
+    v = session.of_type(P.REQ_ADD_ANNOTATION)[-1]["values"]
+    box = v["box"]
+    assert box is not None and box["pad"] == pytest.approx(6.0)
+    assert box["fill"]["r"] == 1.0 and box["fill"]["a"] == pytest.approx(0.7)
+    assert box.get("edge") is None  # theme edge colour: none sent
+    assert box["edge_width"] == pytest.approx(0.0)  # no border
+    assert v["halo"] is True  # halo with explicit colour
+    assert v["halo_color"] == {"r": 0.0, "g": 0.0, "b": 0.0, "a": 1.0}
+    assert v["halo_width"] == pytest.approx(2.0)
+    assert v["rotation"] == pytest.approx(30.0)
 
 
 def test_annotation_setters_and_defaults():
     session, ax = _annotation_axes()
     ann = ax.annotate("max", xy=(3, 1), xytext=(4, 2), bbox=True)
-    d = session.sent[-1]["data"]
-    assert d[14] == 1.0 and d[15] == pytest.approx(4.0) and d[16] == 0.0
+    v = session.of_type(P.REQ_ADD_ANNOTATION)[-1]["values"]
+    assert v["box"] is not None and v["box"]["pad"] == pytest.approx(4.0)
+    assert v["box"].get("fill") is None
     ann.set_rotation(90)
-    assert session.sent[-1]["data"][34] == pytest.approx(90.0)
+    assert session.changes[-1]["values"]["rotation"] == pytest.approx(90.0)
     ann.set_halo(True, width=3)
-    d = session.sent[-1]["data"]
-    assert d[14] == 1.0  # box kept
-    assert d[27] == 1.0 and d[28] == 0.0 and d[33] == pytest.approx(3.0)
+    v = session.changes[-1]["values"]
+    assert v["box"] is not None  # box kept
+    assert v["halo"] is True and v.get("halo_color") is None  # halo colour not sent
+    assert v["halo_width"] == pytest.approx(3.0)
     ann.set_bbox(False)
-    assert session.sent[-1]["data"][14] == 0.0
+    assert session.changes[-1]["values"]["box"] is None
 
 
 def test_pyplot_text_maps_matplotlib_kwargs(fake):
-    session = _FakeSession()
+    session = RecordingSession()
     ax = Axes(session, 1, 0)
     easy._state._ensure_axes = lambda: ax
     plt.text(1, 2, "hi", fontsize=20, rotation="vertical",
              bbox=dict(boxstyle="round", facecolor="white", pad=0.5))
-    d = session.sent[-1]["data"]
-    assert d[14] == 1.0
-    assert d[15] == pytest.approx(10.0)  # 0.5 x font size 20
-    assert d[16] == 1.0 and d[17] == pytest.approx(1.0)
-    assert d[34] == pytest.approx(90.0)
+    v = session.of_type(P.REQ_ADD_ANNOTATION)[-1]["values"]
+    assert v["box"] is not None
+    assert v["box"]["pad"] == pytest.approx(10.0)  # 0.5 x font size 20
+    assert v["box"]["fill"]["r"] == 1.0 and v["box"]["fill"]["g"] == pytest.approx(1.0)
+    assert v["rotation"] == pytest.approx(90.0)
     plt.annotate("pt", (1, 1), (2, 2), rotation=15)
-    assert session.sent[-1]["data"][34] == pytest.approx(15.0)
+    assert session.of_type(P.REQ_ADD_ANNOTATION)[-1]["values"]["rotation"] == pytest.approx(15.0)

@@ -170,11 +170,27 @@ add_custom_command(
             --cpp
             --gen-object-api
             --gen-compare
+            --gen-name-strings
             --scoped-enums
             -o "${SPECTRA_FBS_CPP_OUT}"
             "${SPECTRA_DOC_FBS}"
     DEPENDS ${SPECTRA_DOC_FBS} ${_spectra_flatc_dep}
     COMMENT "FlatBuffers: compiling doc_state.fbs -> C++"
+)
+# The schema itself, as bytes (doc_state_bfbs/doc_state_bfbs_generated.h), for
+# the code that walks document buffers (src/doc/union_types.cpp).  Its own
+# directory, so the main header above does not include 350 KB of it.
+set(_spectra_doc_bfbs_header "${SPECTRA_FBS_CPP_OUT}/doc_state_bfbs/doc_state_bfbs_generated.h")
+list(APPEND FLATBUFFERS_GENERATED_HEADERS ${_spectra_doc_bfbs_header})
+add_custom_command(
+    OUTPUT  ${_spectra_doc_bfbs_header}
+    COMMAND ${_spectra_flatc_cmd}
+            --cpp
+            --bfbs-gen-embed
+            -o "${SPECTRA_FBS_CPP_OUT}/doc_state_bfbs"
+            "${SPECTRA_DOC_FBS}"
+    DEPENDS ${SPECTRA_DOC_FBS} ${_spectra_flatc_dep}
+    COMMENT "FlatBuffers: embedding doc_state.fbs as a binary schema"
 )
 
 add_custom_target(spectra_flatbuffers_gen

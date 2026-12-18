@@ -245,31 +245,6 @@ TEST(PythonPayloads, ReqAppendDataSinglePoint)
     EXPECT_FLOAT_EQ(decoded->data[1], 10.0f);
 }
 
-TEST(PythonPayloads, ReqUpdateProperty)
-{
-    ReqUpdatePropertyPayload orig;
-    orig.figure_id    = 1;
-    orig.axes_index   = 0;
-    orig.series_index = 2;
-    orig.property     = "color";
-    orig.f1           = 1.0f;
-    orig.f2           = 0.5f;
-    orig.f3           = 0.0f;
-    orig.f4           = 1.0f;
-    orig.bool_val     = false;
-    orig.str_val      = "red";
-
-    auto encoded = encode_req_update_property(orig);
-    auto decoded = decode_req_update_property(encoded);
-    ASSERT_TRUE(decoded.has_value());
-    EXPECT_EQ(decoded->figure_id, 1u);
-    EXPECT_EQ(decoded->series_index, 2u);
-    EXPECT_EQ(decoded->property, "color");
-    EXPECT_FLOAT_EQ(decoded->f1, 1.0f);
-    EXPECT_FLOAT_EQ(decoded->f2, 0.5f);
-    EXPECT_EQ(decoded->str_val, "red");
-}
-
 TEST(PythonPayloads, ReqShow)
 {
     ReqShowPayload orig;
@@ -549,10 +524,15 @@ TEST(FigureModel, AppendSeriesData)
 
     model.set_series_data(fig_id, 0, {1.0f, 2.0f});
     auto op = model.append_series_data(fig_id, 0, {3.0f, 4.0f});
-    EXPECT_EQ(op.type, DiffOp::Type::SET_SERIES_DATA);
-    ASSERT_EQ(op.data.size(), 4u);
-    EXPECT_FLOAT_EQ(op.data[0], 1.0f);
-    EXPECT_FLOAT_EQ(op.data[2], 3.0f);
+    // The op carries the appended point; the model has both.
+    EXPECT_EQ(op.type, DiffOp::Type::APPEND_SERIES_DATA);
+    ASSERT_EQ(op.data.size(), 2u);
+    EXPECT_FLOAT_EQ(op.data[0], 3.0f);
+    EXPECT_EQ(op.f4, 2.0);
+    const auto data = model.snapshot().figures[0].series[0].data;
+    ASSERT_EQ(data.size(), 4u);
+    EXPECT_FLOAT_EQ(data[0], 1.0f);
+    EXPECT_FLOAT_EQ(data[2], 3.0f);
 }
 
 // Python sends epoch-sized values as float offsets plus a "data_origin"
@@ -601,7 +581,7 @@ TEST(FigureModel, AppendSeriesDataCarriesAxesIndexForSubplots)
     model.add_series_with_diff(fig_id, "line2", "line", 1, series_idx);
 
     auto op = model.append_series_data(fig_id, series_idx, {1.0f, 2.0f});
-    EXPECT_EQ(op.type, DiffOp::Type::SET_SERIES_DATA);
+    EXPECT_EQ(op.type, DiffOp::Type::APPEND_SERIES_DATA);
     EXPECT_EQ(op.axes_index, 1u);
 }
 
@@ -754,7 +734,6 @@ TEST(PythonMessageTypes, RangeCheck)
     EXPECT_TRUE(check(MessageType::REQ_ADD_SERIES));
     EXPECT_TRUE(check(MessageType::REQ_REMOVE_SERIES));
     EXPECT_TRUE(check(MessageType::REQ_SET_DATA));
-    EXPECT_TRUE(check(MessageType::REQ_UPDATE_PROPERTY));
     EXPECT_TRUE(check(MessageType::REQ_SHOW));
     EXPECT_TRUE(check(MessageType::REQ_CLOSE_FIGURE));
     EXPECT_TRUE(check(MessageType::REQ_APPEND_DATA));
@@ -767,6 +746,8 @@ TEST(PythonMessageTypes, RangeCheck)
     EXPECT_TRUE(check(MessageType::RESP_SERIES_ADDED));
     EXPECT_TRUE(check(MessageType::RESP_SNAPSHOT));
     EXPECT_TRUE(check(MessageType::RESP_FIGURE_LIST));
+    EXPECT_TRUE(check(MessageType::REQ_GET_DOCUMENT));
+    EXPECT_TRUE(check(MessageType::RESP_DOCUMENT));
     EXPECT_TRUE(check(MessageType::EVT_WINDOW_CLOSED));
     EXPECT_TRUE(check(MessageType::EVT_FIGURE_DESTROYED));
 }

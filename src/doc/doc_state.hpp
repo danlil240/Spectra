@@ -9,6 +9,7 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 #include "doc/generated/doc_state_props.hpp"
@@ -43,18 +44,42 @@ class ShapeSeries3D;
 namespace spectra::doc
 {
 
+// In @p buf, a finished buffer whose root is the doc_state.fbs table named
+// @p root_table ("spectra.doc.fb.FigureDoc"), marks the type of every union
+// that has no value as absent.  Returns false, changing nothing, when such a
+// type sits in a vtable that a table of another type shares (the builder
+// shares equal vtables): build without DedupVtables then.  Throws
+// std::invalid_argument for a @p root_table the schema does not have.
+bool drop_empty_union_types(std::span<uint8_t> buf, std::string_view root_table);
+
 // The FlatBuffers bytes of @p state: what files store and messages carry.
 // Every scalar is written, defaults too, so the bytes do not depend on the
 // schema's defaults: a default changed later cannot change what a saved file
-// means.  Only a field the writer did not know reads as its default.
+// means.  Only a field the writer did not know reads as its default.  The
+// type of a union without a value is left out (drop_empty_union_types): it
+// can only be NONE, and verifiers that check unions strictly (Rust's) refuse
+// a type without its value.
 template <class State>
 std::vector<uint8_t> encode(const State& state)
 {
-    flatbuffers::FlatBufferBuilder fbb;
-    fbb.ForceDefaults(true);
-    fbb.Finish(State::TableType::Pack(fbb, &state));
-    const uint8_t* p = fbb.GetBufferPointer();
-    return {p, p + fbb.GetSize()};
+    const auto pack = [&state](bool dedup_vtables)
+    {
+        flatbuffers::FlatBufferBuilder fbb;
+        fbb.ForceDefaults(true);
+        fbb.DedupVtables(dedup_vtables);
+        fbb.Finish(State::TableType::Pack(fbb, &state));
+        const uint8_t* p = fbb.GetBufferPointer();
+        return std::vector<uint8_t>(p, p + fbb.GetSize());
+    };
+    const char*          root = State::TableType::GetFullyQualifiedName();
+    std::vector<uint8_t> out  = pack(true);
+    if (!drop_empty_union_types(out, root))
+    {
+        // A vtable shared by tables of different types: each its own.
+        out = pack(false);
+        drop_empty_union_types(out, root);
+    }
+    return out;
 }
 
 // The state in @p bytes, or nothing when they are not a valid buffer of it.
@@ -115,6 +140,10 @@ std::vector<std::vector<uint8_t>> encode_samples(const Series& series,
 // already has data.
 bool apply_samples(std::span<const uint8_t> bytes, Series& series);
 
+// True when @p bytes are a well-formed samples buffer (they may still not fit
+// a given series).
+bool verify_samples(std::span<const uint8_t> bytes);
+
 // ─── Whole figure ────────────────────────────────────────────────────────────
 
 // The figure's state, its axes (by grid cell, each 2D axes followed by its
@@ -147,6 +176,40 @@ bool apply_document(const fb::FigureDocT& doc, Figure& figure, const SeriesFill&
 // then call finish_document() to set their properties again.
 std::optional<std::vector<Series*>> build_document(const fb::FigureDocT& doc, Figure& figure);
 void finish_document(const fb::FigureDocT& doc, std::span<Series* const> series);
+
+// Gives @p figure, built from @p previous, the properties that differ between
+// @p previous and @p next.  Every other property of the figure stays as it is
+// (a window's own pan or zoom).  False, with the figure unchanged, when the two
+// documents differ in structure (grid, axes, series or their types): build the
+// figure again from @p next.
+bool update_document(const fb::FigureDocT& previous, const fb::FigureDocT& next, Figure& figure);
+
+// True when the two documents have the same grid, axes and series (types and
+// order): update_document() can go from one to the other.
+bool same_structure(const fb::FigureDocT& a, const fb::FigureDocT& b);
+
+// ─── Properties by ID ───────────────────────────────────────────────────────
+// Set the properties @p props (property IDs of the node's table,
+// doc_state_props.hpp) of a node from @p state, a buffer of that table which
+// may hold only them; the node's other properties keep their values.  False,
+// with the node unchanged, when the buffer does not verify or an ID is not
+// one of the table's.  set_kind_properties() takes the series type's own
+// table (LineState, BarState, ...).
+
+bool set_properties(Figure&                   figure,
+                    std::span<const uint16_t> props,
+                    std::span<const uint8_t>  state);
+bool set_properties(Axes& axes, std::span<const uint16_t> props, std::span<const uint8_t> state);
+bool set_properties(Axes3D& axes, std::span<const uint16_t> props, std::span<const uint8_t> state);
+bool set_properties(TextAnnotation&           annotation,
+                    std::span<const uint16_t> props,
+                    std::span<const uint8_t>  state);
+bool set_properties(Series&                   series,
+                    std::span<const uint16_t> props,
+                    std::span<const uint8_t>  state);
+bool set_kind_properties(Series&                   series,
+                         std::span<const uint16_t> props,
+                         std::span<const uint8_t>  state);
 
 // encode_samples() one buffer at a time: @p write gets each buffer, which
 // lives only during the call.  False when a buffer cannot be made (as

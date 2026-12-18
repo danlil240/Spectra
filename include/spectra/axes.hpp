@@ -428,8 +428,14 @@ class Axes : public AxesBase
     /// @brief Pin the right edge of the presented buffer window.
     void set_presented_buffer_right_edge(double x);
 
-    /// Axis scale type (linear, log10, log2, sqrt)
-    void      xscale(ScaleType s) { xscale_ = s; }
+    /// Axis scale type (linear, log10, log2, sqrt).  A twinx() twin shares
+    /// its host's x axis: the host's x scale is the twin's too.
+    void xscale(ScaleType s)
+    {
+        xscale_ = s;
+        if (twin_)
+            twin_->xscale_ = s;
+    }
     ScaleType xscale() const { return xscale_; }
     void      yscale(ScaleType s) { yscale_ = s; }
     ScaleType yscale() const { return yscale_; }
@@ -451,7 +457,12 @@ class Axes : public AxesBase
     /// steps (seconds .. years) labelled as times and dates ("14:30", "Mar 05",
     /// "2024"), with the date or year context in the axis corner.  Only applies
     /// while the axis scale is ScaleType::Linear.
-    void xaxis_datetime(bool enabled) { x_datetime_ = enabled; }
+    void xaxis_datetime(bool enabled)
+    {
+        x_datetime_ = enabled;
+        if (twin_)
+            twin_->x_datetime_ = enabled;
+    }
     bool xaxis_datetime() const { return x_datetime_; }
     void yaxis_datetime(bool enabled) { y_datetime_ = enabled; }
     bool yaxis_datetime() const { return y_datetime_; }

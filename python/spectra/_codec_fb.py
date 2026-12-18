@@ -50,8 +50,14 @@ from ._fb_generated.spectra.ipc.fb import ReqCreateAxesPayload as FBReqCreateAxe
 from ._fb_generated.spectra.ipc.fb import ReqAddSeriesPayload as FBReqAddSeries
 from ._fb_generated.spectra.ipc.fb import ReqSetDataPayload as FBReqSetData
 from ._fb_generated.spectra.ipc.fb import ReqAppendDataPayload as FBReqAppendData
-from ._fb_generated.spectra.ipc.fb import ReqUpdatePropertyPayload as FBReqUpdProp
-from ._fb_generated.spectra.ipc.fb import ReqUpdateBatchPayload as FBReqUpdBatch
+from ._fb_generated.spectra.ipc.fb import PropertyChange as FBPropertyChange
+from ._fb_generated.spectra.ipc.fb import ReqSetPropertiesPayload as FBReqSetProperties
+from ._fb_generated.spectra.ipc.fb import ReqSetColorValuesPayload as FBReqSetColorValues
+from ._fb_generated.spectra.ipc.fb import ReqSetDataOriginPayload as FBReqSetDataOrigin
+from ._fb_generated.spectra.ipc.fb import ReqApplyStylePayload as FBReqApplyStyle
+from ._fb_generated.spectra.ipc.fb import ReqAddAnnotationPayload as FBReqAddAnnotation
+from ._fb_generated.spectra.ipc.fb import ReqClearAnnotationsPayload as FBReqClearAnnotations
+from ._fb_generated.spectra.ipc.fb import ReqAddKnobPayload as FBReqAddKnob
 from ._fb_generated.spectra.ipc.fb import ReqShowPayload as FBReqShow
 from ._fb_generated.spectra.ipc.fb import ReqDestroyFigurePayload as FBReqDestroyFig
 from ._fb_generated.spectra.ipc.fb import ReqRemoveSeriesPayload as FBReqRemSeries
@@ -224,75 +230,120 @@ def encode_fb_req_append_data(
     return _finalize(builder)
 
 
-def encode_fb_req_update_property(
-    figure_id: int,
-    axes_index: int = 0,
-    series_index: int = 0,
-    prop: str = "",
-    f1: float = 0.0,
-    f2: float = 0.0,
-    f3: float = 0.0,
-    f4: float = 0.0,
-    bool_val: bool = False,
-    str_val: str = "",
-    data: Optional[List[float]] = None,
-) -> bytes:
-    builder = flatbuffers.Builder(512)
-    prop_off = builder.CreateString(prop)
-    str_off = builder.CreateString(str_val) if str_val else None
-    data_off = _create_float_vector(builder, data) if data is not None and len(data) else None
-    FBReqUpdProp.Start(builder)
-    FBReqUpdProp.AddFigureId(builder, figure_id)
-    FBReqUpdProp.AddAxesIndex(builder, axes_index)
-    FBReqUpdProp.AddSeriesIndex(builder, series_index)
-    FBReqUpdProp.AddProperty(builder, prop_off)
-    FBReqUpdProp.AddF1(builder, f1)
-    FBReqUpdProp.AddF2(builder, f2)
-    FBReqUpdProp.AddF3(builder, f3)
-    FBReqUpdProp.AddF4(builder, f4)
-    FBReqUpdProp.AddBoolVal(builder, bool_val)
-    if str_off is not None:
-        FBReqUpdProp.AddStrVal(builder, str_off)
-    if data_off is not None:
-        FBReqUpdProp.AddData(builder, data_off)
-    root = builder.EndObject()
-    builder.Finish(root)
+def encode_fb_req_set_properties(changes: list) -> bytes:
+    """@p changes: (figure_id, node, index, annotation, props, state) tuples."""
+    size = 64 + sum(64 + len(c[5]) + 2 * len(c[4]) for c in changes)
+    builder = flatbuffers.Builder(size)
+    offsets = []
+    for figure_id, node, index, annotation, props, state in changes:
+        builder.StartVector(1, len(state), 1)
+        builder.head = builder.head - len(state)
+        builder.Bytes[builder.head:builder.head + len(state)] = state
+        builder.vectorNumElems = len(state)
+        state_off = builder.EndVector()
+        builder.StartVector(2, len(props), 2)
+        for p in reversed(props):
+            builder.PrependUint16(p)
+        props_off = builder.EndVector()
+        FBPropertyChange.Start(builder)
+        FBPropertyChange.AddFigureId(builder, figure_id)
+        FBPropertyChange.AddNode(builder, node)
+        FBPropertyChange.AddIndex(builder, index)
+        FBPropertyChange.AddAnnotation(builder, annotation)
+        FBPropertyChange.AddProps(builder, props_off)
+        FBPropertyChange.AddState(builder, state_off)
+        offsets.append(builder.EndObject())
+    FBReqSetProperties.StartChangesVector(builder, len(offsets))
+    for off in reversed(offsets):
+        builder.PrependUOffsetTRelative(off)
+    changes_off = builder.EndVector()
+    FBReqSetProperties.Start(builder)
+    FBReqSetProperties.AddChanges(builder, changes_off)
+    builder.Finish(builder.EndObject())
     return _finalize(builder)
 
 
-def encode_fb_req_update_batch(updates: List[dict]) -> bytes:
-    """Encode REQ_UPDATE_BATCH with nested property updates."""
-    builder = flatbuffers.Builder(1024)
-    offsets = []
-    for upd in updates:
-        prop_off = builder.CreateString(upd.get("prop", ""))
-        str_val = upd.get("str_val", "")
-        str_off = builder.CreateString(str_val) if str_val else None
-        data = upd.get("data")
-        data_off = _create_float_vector(builder, data) if data is not None and len(data) else None
-        FBReqUpdProp.Start(builder)
-        FBReqUpdProp.AddFigureId(builder, upd.get("figure_id", 0))
-        FBReqUpdProp.AddAxesIndex(builder, upd.get("axes_index", 0))
-        FBReqUpdProp.AddSeriesIndex(builder, upd.get("series_index", 0))
-        FBReqUpdProp.AddProperty(builder, prop_off)
-        FBReqUpdProp.AddF1(builder, upd.get("f1", 0.0))
-        FBReqUpdProp.AddF2(builder, upd.get("f2", 0.0))
-        FBReqUpdProp.AddF3(builder, upd.get("f3", 0.0))
-        FBReqUpdProp.AddF4(builder, upd.get("f4", 0.0))
-        FBReqUpdProp.AddBoolVal(builder, upd.get("bool_val", False))
-        if str_off is not None:
-            FBReqUpdProp.AddStrVal(builder, str_off)
-        if data_off is not None:
-            FBReqUpdProp.AddData(builder, data_off)
-        offsets.append(FBReqUpdProp.End(builder))
-    FBReqUpdBatch.StartUpdatesVector(builder, len(offsets))
-    for off in reversed(offsets):
-        builder.PrependUOffsetTRelative(off)
-    upds_off = builder.EndVector()
-    FBReqUpdBatch.Start(builder)
-    FBReqUpdBatch.AddUpdates(builder, upds_off)
-    root = builder.EndObject()
-    builder.Finish(root)
+def _ubyte_vector(builder, data: bytes) -> int:
+    builder.StartVector(1, len(data), 1)
+    builder.head = builder.head - len(data)
+    builder.Bytes[builder.head:builder.head + len(data)] = data
+    builder.vectorNumElems = len(data)
+    return builder.EndVector()
+
+
+def _ushort_vector(builder, values) -> int:
+    builder.StartVector(2, len(values), 2)
+    for v in reversed(values):
+        builder.PrependUint16(v)
+    return builder.EndVector()
+
+
+def encode_fb_req_set_color_values(figure_id: int, series_index: int, values: List[float]) -> bytes:
+    builder = flatbuffers.Builder(64 + 4 * len(values))
+    values_off = _create_float_vector(builder, values)
+    FBReqSetColorValues.Start(builder)
+    FBReqSetColorValues.AddFigureId(builder, figure_id)
+    FBReqSetColorValues.AddSeriesIndex(builder, series_index)
+    FBReqSetColorValues.AddValues(builder, values_off)
+    builder.Finish(builder.EndObject())
+    return _finalize(builder)
+
+
+def encode_fb_req_set_data_origin(figure_id: int, series_index: int, x: float, y: float) -> bytes:
+    builder = flatbuffers.Builder(64)
+    FBReqSetDataOrigin.Start(builder)
+    FBReqSetDataOrigin.AddFigureId(builder, figure_id)
+    FBReqSetDataOrigin.AddSeriesIndex(builder, series_index)
+    FBReqSetDataOrigin.AddX(builder, float(x))
+    FBReqSetDataOrigin.AddY(builder, float(y))
+    builder.Finish(builder.EndObject())
+    return _finalize(builder)
+
+
+def encode_fb_req_apply_style(figure_id: int, style: str) -> bytes:
+    builder = flatbuffers.Builder(64 + len(style))
+    style_off = builder.CreateString(style)
+    FBReqApplyStyle.Start(builder)
+    FBReqApplyStyle.AddFigureId(builder, figure_id)
+    FBReqApplyStyle.AddStyle(builder, style_off)
+    builder.Finish(builder.EndObject())
+    return _finalize(builder)
+
+
+def encode_fb_req_add_annotation(figure_id: int, axes_index: int, props, state: bytes) -> bytes:
+    builder = flatbuffers.Builder(64 + len(state) + 2 * len(props))
+    state_off = _ubyte_vector(builder, state)
+    props_off = _ushort_vector(builder, props)
+    FBReqAddAnnotation.Start(builder)
+    FBReqAddAnnotation.AddFigureId(builder, figure_id)
+    FBReqAddAnnotation.AddAxesIndex(builder, axes_index)
+    FBReqAddAnnotation.AddProps(builder, props_off)
+    FBReqAddAnnotation.AddState(builder, state_off)
+    builder.Finish(builder.EndObject())
+    return _finalize(builder)
+
+
+def encode_fb_req_clear_annotations(figure_id: int, axes_index: int) -> bytes:
+    builder = flatbuffers.Builder(64)
+    FBReqClearAnnotations.Start(builder)
+    FBReqClearAnnotations.AddFigureId(builder, figure_id)
+    FBReqClearAnnotations.AddAxesIndex(builder, axes_index)
+    builder.Finish(builder.EndObject())
+    return _finalize(builder)
+
+
+def encode_fb_req_add_knob(
+    figure_id: int, name: str, value: float, lower: float, upper: float
+) -> bytes:
+    builder = flatbuffers.Builder(64 + len(name))
+    name_off = builder.CreateString(name)
+    FBReqAddKnob.Start(builder)
+    FBReqAddKnob.AddFigureId(builder, figure_id)
+    FBReqAddKnob.AddName(builder, name_off)
+    FBReqAddKnob.AddValue(builder, float(value))
+    FBReqAddKnob.AddLower(builder, float(lower))
+    FBReqAddKnob.AddUpper(builder, float(upper))
+    builder.Finish(builder.EndObject())
     return _finalize(builder)
 
 
@@ -396,6 +447,9 @@ def decode_fb_welcome(data: bytes) -> dict:
         "process_id": fb.ProcessId(),
         "heartbeat_ms": fb.HeartbeatMs(),
         "mode": (fb.Mode() or b"").decode("utf-8", errors="replace"),
+        # 0.0 from a backend older than 1.2, which does not send it.
+        "protocol_major": fb.ProtocolMajor(),
+        "protocol_minor": fb.ProtocolMinor(),
     }
 
 
@@ -447,30 +501,6 @@ def decode_fb_evt_window_closed(data: bytes) -> Tuple[int, int, str]:
         fb.WindowId(),
         (fb.Reason() or b"").decode("utf-8", errors="replace"),
     )
-
-
-def decode_fb_req_update_batch(data: bytes) -> List[dict]:
-    buf = _strip(data) if _is_fb(data) else data
-    fb = FBReqUpdBatch.ReqUpdateBatchPayload.GetRootAs(buf, 0)
-    updates = []
-    if fb.UpdatesLength():
-        for i in range(fb.UpdatesLength()):
-            upd = fb.Updates(i)
-            updates.append(
-                {
-                    "figure_id": upd.FigureId(),
-                    "axes_index": upd.AxesIndex(),
-                    "series_index": upd.SeriesIndex(),
-                    "prop": (upd.Property() or b"").decode("utf-8", errors="replace"),
-                    "f1": upd.F1(),
-                    "f2": upd.F2(),
-                    "f3": upd.F3(),
-                    "f4": upd.F4(),
-                    "bool_val": upd.BoolVal(),
-                    "str_val": (upd.StrVal() or b"").decode("utf-8", errors="replace"),
-                }
-            )
-    return updates
 
 
 def decode_fb_evt_figure_destroyed(data: bytes) -> Tuple[int, str]:
@@ -627,26 +657,39 @@ def decode_fb_req_reconnect(data: bytes) -> dict:
     }
 
 
-def decode_fb_req_update_property(data: bytes) -> dict:
-    """Decode REQ_UPDATE_PROPERTY FlatBuffers payload → dict with all fields."""
+def encode_fb_req_get_document(figure_id: int, samples: bool = False) -> bytes:
+    from ._fb_generated.spectra.ipc.fb import ReqGetDocumentPayload as R
+
+    builder = flatbuffers.Builder(32)
+    R.Start(builder)
+    R.AddFigureId(builder, figure_id)
+    R.AddSamples(builder, bool(samples))
+    builder.Finish(R.End(builder))
+    return _finalize(builder)
+
+
+def decode_fb_resp_document(data: bytes) -> dict:
+    """RESP_DOCUMENT: {"figure_id", "doc" (a FigureDoc buffer), "samples"
+    ([(series_index, append, SeriesData buffer)]), "window_group", "live_fps"}."""
+    from ._fb_generated.spectra.ipc.fb.RespDocumentPayload import RespDocumentPayload
+
+    def ubytes(tab, voffset):
+        # A [ubyte] field as bytes, sliced in one go (no numpy needed).
+        o = tab.Offset(voffset)
+        if o == 0:
+            return b""
+        start = tab.Vector(o)
+        return bytes(tab.Bytes[start:start + tab.VectorLen(o)])
+
     raw = _strip(data)
-    buf = bytearray(raw)
-    fb = FBReqUpdProp.ReqUpdatePropertyPayload.GetRootAs(buf, 0)
-    prop_raw = fb.Property()
-    str_val_raw = fb.StrVal()
-    return {
-        "figure_id": fb.FigureId(),
-        "axes_index": fb.AxesIndex(),
-        "series_index": fb.SeriesIndex(),
-        "prop": prop_raw.decode("utf-8") if prop_raw else "",
-        "f1": fb.F1(),
-        "f2": fb.F2(),
-        "f3": fb.F3(),
-        "f4": fb.F4(),
-        "bool_val": fb.BoolVal(),
-        "str_val": str_val_raw.decode("utf-8") if str_val_raw else "",
-        "data": [fb.Data(i) for i in range(fb.DataLength())],
-    }
+    fb = RespDocumentPayload.GetRootAs(bytearray(raw), 0)
+    doc = ubytes(fb._tab, 6)  # doc: field 1
+    samples = []
+    for i in range(fb.SamplesLength()):
+        s = fb.Samples(i)
+        samples.append((s.SeriesIndex(), bool(s.Append()), ubytes(s._tab, 10)))  # data: field 3
+    return {"figure_id": fb.FigureId(), "doc": doc, "samples": samples,
+            "window_group": fb.WindowGroup(), "live_fps": fb.LiveFps()}
 
 
 def decode_fb_snapshot_knobs(data: bytes) -> dict:

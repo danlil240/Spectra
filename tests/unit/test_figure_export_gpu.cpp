@@ -57,7 +57,7 @@ class FigureExportGpu : public ::testing::Test
         fs::remove_all(dir_, ec);
     }
 
-    ipc::SnapshotFigureState figure() const { return model_.snapshot({fid_}).figures.at(0); }
+    ipc::FigureDocument document() const { return model_.document(fid_, true).value(); }
 
     static std::vector<unsigned char> head(const fs::path& p, size_t n)
     {
@@ -91,7 +91,7 @@ TEST_F(FigureExportGpu, WritesPngAtRequestedSize)
     req.path       = (dir_ / "out.png").string();
     req.width      = 320;
     req.height     = 200;
-    const auto res = daemon::export_figure_snapshot(figure(), req);
+    const auto res = daemon::export_figure(document(), req);
     if (res.code == 503)
         GTEST_SKIP() << "no Vulkan device: " << res.message;
     ASSERT_TRUE(res.ok()) << res.message;
@@ -116,7 +116,7 @@ TEST_F(FigureExportGpu, WritesSvgFromExtension)
     ipc::ReqExportFigurePayload req;
     req.figure_id  = fid_;
     req.path       = (dir_ / "out.svg").string();
-    const auto res = daemon::export_figure_snapshot(figure(), req);
+    const auto res = daemon::export_figure(document(), req);
     if (res.code == 503)
         GTEST_SKIP() << "no Vulkan device: " << res.message;
     ASSERT_TRUE(res.ok()) << res.message;
@@ -138,7 +138,7 @@ TEST_F(FigureExportGpu, InvalidRequestLeavesExistingFile)
     req.figure_id  = fid_;
     req.path       = existing.string();
     req.format     = "bmp";
-    const auto res = daemon::export_figure_snapshot(figure(), req);
+    const auto res = daemon::export_figure(document(), req);
     EXPECT_EQ(res.code, 400u);
     std::ifstream f(existing);
     std::string   content;

@@ -6,69 +6,69 @@ import flatbuffers
 from flatbuffers.compat import import_numpy
 np = import_numpy()
 
-class ReqUpdateBatchPayload(object):
+class ReqSetPropertiesPayload(object):
     __slots__ = ['_tab']
 
     @classmethod
     def GetRootAs(cls, buf, offset=0):
         n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
-        x = ReqUpdateBatchPayload()
+        x = ReqSetPropertiesPayload()
         x.Init(buf, n + offset)
         return x
 
     @classmethod
-    def GetRootAsReqUpdateBatchPayload(cls, buf, offset=0):
+    def GetRootAsReqSetPropertiesPayload(cls, buf, offset=0):
         """This method is deprecated. Please switch to GetRootAs."""
         return cls.GetRootAs(buf, offset)
-    # ReqUpdateBatchPayload
+    # ReqSetPropertiesPayload
     def Init(self, buf, pos):
         self._tab = flatbuffers.table.Table(buf, pos)
 
-    # ReqUpdateBatchPayload
-    def Updates(self, j):
+    # ReqSetPropertiesPayload
+    def Changes(self, j):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
         if o != 0:
             x = self._tab.Vector(o)
             x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
             x = self._tab.Indirect(x)
-            from spectra.ipc.fb.ReqUpdatePropertyPayload import ReqUpdatePropertyPayload
-            obj = ReqUpdatePropertyPayload()
+            from spectra.ipc.fb.PropertyChange import PropertyChange
+            obj = PropertyChange()
             obj.Init(self._tab.Bytes, x)
             return obj
         return None
 
-    # ReqUpdateBatchPayload
-    def UpdatesLength(self):
+    # ReqSetPropertiesPayload
+    def ChangesLength(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
         if o != 0:
             return self._tab.VectorLen(o)
         return 0
 
-    # ReqUpdateBatchPayload
-    def UpdatesIsNone(self):
+    # ReqSetPropertiesPayload
+    def ChangesIsNone(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
         return o == 0
 
-def ReqUpdateBatchPayloadStart(builder):
+def ReqSetPropertiesPayloadStart(builder):
     builder.StartObject(1)
 
 def Start(builder):
-    ReqUpdateBatchPayloadStart(builder)
+    ReqSetPropertiesPayloadStart(builder)
 
-def ReqUpdateBatchPayloadAddUpdates(builder, updates):
-    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(updates), 0)
+def ReqSetPropertiesPayloadAddChanges(builder, changes):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(changes), 0)
 
-def AddUpdates(builder, updates):
-    ReqUpdateBatchPayloadAddUpdates(builder, updates)
+def AddChanges(builder, changes):
+    ReqSetPropertiesPayloadAddChanges(builder, changes)
 
-def ReqUpdateBatchPayloadStartUpdatesVector(builder, numElems):
+def ReqSetPropertiesPayloadStartChangesVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
-def StartUpdatesVector(builder, numElems):
-    return ReqUpdateBatchPayloadStartUpdatesVector(builder, numElems)
+def StartChangesVector(builder, numElems):
+    return ReqSetPropertiesPayloadStartChangesVector(builder, numElems)
 
-def ReqUpdateBatchPayloadEnd(builder):
+def ReqSetPropertiesPayloadEnd(builder):
     return builder.EndObject()
 
 def End(builder):
-    return ReqUpdateBatchPayloadEnd(builder)
+    return ReqSetPropertiesPayloadEnd(builder)

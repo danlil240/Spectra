@@ -1,0 +1,433 @@
+// The backend's handlers refuse a request that names a figure an app draws
+// (403) or no figure at all (404), with a reason, and change nothing.  The
+// handlers run here as the backend runs them, on a DaemonContext, with the
+// clients on socket pairs: no window and no backend process.
+
+#include <gtest/gtest.h>
+
+#include <atomic>
+#include <functional>
+#include <memory>
+#include <spectra/axes.hpp>
+#include <spectra/figure.hpp>
+#include <string>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+#include <vector>
+
+#include "daemon/daemon_server.hpp"
+#include "daemon/figure_model.hpp"
+#include "daemon/process_manager.hpp"
+#include "daemon/python_message_handler.hpp"
+#include "daemon/session_graph.hpp"
+#include "daemon/topic_message_handler.hpp"
+#include "daemon/topic_registry.hpp"
+#include "doc/doc_state.hpp"
+#include "ipc/codec.hpp"
+#include "ipc/figure_document.hpp"
+#include "ipc/transport.hpp"
+#include "ui/app/figure_snapshot.hpp"
+
+using namespace spectra;
+
+namespace
+{
+
+// A socket pair for a backend end (fds[0]) and a peer this one thread reads
+// later: buffers large enough for the documents a test sends before it reads
+// (macOS starts at 8 KB), and a send timeout, so a send that would block
+// fails the test instead of hanging it.
+bool roomy_socketpair(int fds[2])
+{
+    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0)
+        return false;
+    const int big = 1 << 20;
+    for (int i = 0; i < 2; ++i)
+    {
+        ::setsockopt(fds[i], SOL_SOCKET, SO_SNDBUF, &big, sizeof(big));
+        ::setsockopt(fds[i], SOL_SOCKET, SO_RCVBUF, &big, sizeof(big));
+    }
+    timeval limit{10, 0};
+    return ::setsockopt(fds[0], SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof(limit)) == 0;
+}
+
+struct FakeBackend
+{
+    daemon::SessionGraph            graph;
+    daemon::FigureModel             model;
+    daemon::ProcessManager          processes;
+    std::vector<daemon::ClientSlot> clients;
+    std::atomic<bool>               running{true};
+    daemon::TopicRegistry           topics;
+    daemon::DaemonContext
+        ctx{graph, model, processes, clients, running, topics, false, nullptr, {}, nullptr};
+
+    // The Python client's end; the backend's end is clients[0].
+    std::unique_ptr<ipc::Connection> python;
+    ipc::RequestId                   next_request = 0;
+
+    uint64_t app_figure     = 0;   // drawn by its app
+    uint64_t backend_figure = 0;   // made by a client
+
+    FakeBackend()
+    {
+        int fds[2] = {-1, -1};
+        EXPECT_TRUE(roomy_socketpair(fds));
+        python = std::make_unique<ipc::Connection>(fds[1]);
+        daemon::ClientSlot slot;
+        slot.conn           = std::make_unique<ipc::Connection>(fds[0]);
+        slot.handshake_done = true;
+        slot.client_type    = daemon::ClientType::PYTHON;
+        clients.push_back(std::move(slot));
+
+        // An app's figure, as the backend takes one: its snapshot, then its document.
+        Figure app;
+        app.subplot(1, 1, 1).line(std::vector<float>{0.f, 1.f}, std::vector<float>{1.f, 2.f});
+        ipc::StateSnapshotPayload snap;
+        snap.figures.push_back(figure_to_snapshot(app, 0));
+        const auto ids = model.load_snapshot(snap);
+        EXPECT_EQ(ids.size(), 1u);
+        if (ids.empty())
+            return;
+        app_figure = ids[0];
+        auto doc   = ipc::capture_figure_document(app, app_figure);
+        EXPECT_TRUE(doc && model.attach_document(app_figure, *doc));
+        graph.register_figure(app_figure, "app");
+
+        backend_figure = model.create_figure("client");
+        model.add_axes(backend_figure);
+        uint32_t s = 0;
+        model.add_series_with_diff(backend_figure, "line", "line", 0, s);
+        graph.register_figure(backend_figure, "client");
+    }
+
+    ipc::Message request(ipc::MessageType type, std::vector<uint8_t> payload)
+    {
+        ipc::Message m;
+        m.header.type        = type;
+        m.header.request_id  = ++next_request;
+        m.header.payload_len = static_cast<uint32_t>(payload.size());
+        m.payload            = std::move(payload);
+        return m;
+    }
+
+    // The backend's answer to the last request: 0 for RESP_OK, else the error code.
+    uint32_t answer(std::string* why = nullptr)
+    {
+        auto m = python->recv();
+        EXPECT_TRUE(m);
+        if (!m)
+            return 0;
+        EXPECT_EQ(m->header.request_id, next_request);
+        if (m->header.type == ipc::MessageType::RESP_OK)
+            return 0;
+        EXPECT_EQ(m->header.type, ipc::MessageType::RESP_ERR);
+        const auto err = ipc::decode_resp_err(m->payload);
+        EXPECT_TRUE(err);
+        if (!err)
+            return 0;
+        if (why)
+            *why = err->message;
+        return err->code;
+    }
+
+    std::vector<uint8_t> document(uint64_t id)
+    {
+        const auto docs = model.documents({id});
+        return docs.empty() ? std::vector<uint8_t>{} : docs[0].doc;
+    }
+};
+
+constexpr uint64_t NO_FIGURE = 987654321;
+
+// A REQ_SET_PROPERTIES change: the title of axes @p axes.
+ipc::PropertyChange axes_title(uint64_t figure_id, const std::string& text, uint32_t axes = 0)
+{
+    doc::fb::AxesStateT st;
+    st.title = text;
+    ipc::PropertyChange c;
+    c.figure_id = figure_id;
+    c.node      = ipc::PropertyNode::Axes;
+    c.index     = axes;
+    c.props     = {static_cast<uint16_t>(doc::AxesProp::Title)};
+    c.state     = doc::encode(st);
+    return c;
+}
+
+// REQ_ADD_ANNOTATION: "note" at (1, 2) on axes @p axes.
+ipc::ReqAddAnnotationPayload note(uint64_t figure_id, uint32_t axes = 0)
+{
+    doc::fb::AnnotationStateT st;
+    st.x    = 1.0f;
+    st.y    = 2.0f;
+    st.text = "note";
+    ipc::ReqAddAnnotationPayload p;
+    p.figure_id  = figure_id;
+    p.axes_index = axes;
+    p.props      = {static_cast<uint16_t>(doc::AnnotationProp::X),
+                    static_cast<uint16_t>(doc::AnnotationProp::Y),
+                    static_cast<uint16_t>(doc::AnnotationProp::Text)};
+    p.state      = doc::encode(st);
+    return p;
+}
+
+std::string axes_title_of(daemon::FigureModel& model, uint64_t figure_id)
+{
+    const Figure* fig = model.live_figure(figure_id);
+    return fig && !fig->axes().empty() && fig->axes()[0] ? fig->axes()[0]->get_title() : "";
+}
+
+}   // namespace
+
+// Each kind of change a client asks for: refused for an app's figure (403) and
+// for an unknown one (404), with the reason, and the app's figure unchanged.
+TEST(DaemonRefusals, AnAppsFigureAndAnUnknownOne)
+{
+    FakeBackend b;
+    const auto  before = b.document(b.app_figure);
+    ASSERT_FALSE(before.empty());
+
+    using Handler =
+        daemon::HandleResult (*)(daemon::DaemonContext&, daemon::ClientSlot&, const ipc::Message&);
+    struct Case
+    {
+        const char*                                   what;
+        ipc::MessageType                              type;
+        Handler                                       handler;
+        std::function<std::vector<uint8_t>(uint64_t)> payload;
+    };
+    const std::vector<Case> cases{
+        {"REQ_SET_PROPERTIES",
+         ipc::MessageType::REQ_SET_PROPERTIES,
+         daemon::handle_req_set_properties,
+         [](uint64_t id)
+         {
+             ipc::ReqSetPropertiesPayload p;
+             p.changes.push_back(axes_title(id, "x"));
+             return ipc::encode_req_set_properties(p);
+         }},
+        {"REQ_ADD_SERIES",
+         ipc::MessageType::REQ_ADD_SERIES,
+         daemon::handle_req_add_series,
+         [](uint64_t id)
+         {
+             ipc::ReqAddSeriesPayload p;
+             p.figure_id   = id;
+             p.series_type = "line";
+             return ipc::encode_req_add_series(p);
+         }},
+        {"REQ_CREATE_AXES",
+         ipc::MessageType::REQ_CREATE_AXES,
+         daemon::handle_req_create_axes,
+         [](uint64_t id)
+         {
+             ipc::ReqCreateAxesPayload p;
+             p.figure_id  = id;
+             p.grid_rows  = 1;
+             p.grid_cols  = 2;
+             p.grid_index = 2;
+             return ipc::encode_req_create_axes(p);
+         }},
+        {"REQ_APPEND_DATA",
+         ipc::MessageType::REQ_APPEND_DATA,
+         daemon::handle_req_append_data,
+         [](uint64_t id)
+         {
+             ipc::ReqAppendDataPayload p;
+             p.figure_id = id;
+             p.data      = {2.f, 3.f};
+             return ipc::encode_req_append_data(p);
+         }},
+        {"REQ_SUBSCRIBE_TOPIC",
+         ipc::MessageType::REQ_SUBSCRIBE_TOPIC,
+         daemon::handle_req_subscribe_topic,
+         [](uint64_t id)
+         {
+             ipc::ReqSubscribeTopicPayload p;
+             p.name      = "sensor/x";
+             p.figure_id = id;
+             return ipc::encode_req_subscribe_topic(p);
+         }},
+        {"REQ_SET_COLOR_VALUES",
+         ipc::MessageType::REQ_SET_COLOR_VALUES,
+         daemon::handle_req_set_color_values,
+         [](uint64_t id)
+         {
+             ipc::ReqSetColorValuesPayload p;
+             p.figure_id = id;
+             p.values    = {0.f, 1.f};
+             return ipc::encode_req_set_color_values(p);
+         }},
+        {"REQ_SET_DATA_ORIGIN",
+         ipc::MessageType::REQ_SET_DATA_ORIGIN,
+         daemon::handle_req_set_data_origin,
+         [](uint64_t id)
+         {
+             ipc::ReqSetDataOriginPayload p;
+             p.figure_id = id;
+             p.x         = 1.0e9;
+             return ipc::encode_req_set_data_origin(p);
+         }},
+        {"REQ_APPLY_STYLE",
+         ipc::MessageType::REQ_APPLY_STYLE,
+         daemon::handle_req_apply_style,
+         [](uint64_t id)
+         {
+             ipc::ReqApplyStylePayload p;
+             p.figure_id = id;
+             p.style     = "paper";
+             return ipc::encode_req_apply_style(p);
+         }},
+        {"REQ_ADD_ANNOTATION",
+         ipc::MessageType::REQ_ADD_ANNOTATION,
+         daemon::handle_req_add_annotation,
+         [](uint64_t id) { return ipc::encode_req_add_annotation(note(id)); }},
+        {"REQ_CLEAR_ANNOTATIONS",
+         ipc::MessageType::REQ_CLEAR_ANNOTATIONS,
+         daemon::handle_req_clear_annotations,
+         [](uint64_t id)
+         {
+             ipc::ReqClearAnnotationsPayload p;
+             p.figure_id = id;
+             return ipc::encode_req_clear_annotations(p);
+         }},
+        {"REQ_ADD_KNOB",
+         ipc::MessageType::REQ_ADD_KNOB,
+         daemon::handle_req_add_knob,
+         [](uint64_t id)
+         {
+             ipc::ReqAddKnobPayload p;
+             p.figure_id = id;
+             p.name      = "gain";
+             p.value     = 0.5f;
+             return ipc::encode_req_add_knob(p);
+         }},
+    };
+
+    for (const auto& c : cases)
+    {
+        std::string why;
+        c.handler(b.ctx, b.clients[0], b.request(c.type, c.payload(b.app_figure)));
+        EXPECT_EQ(b.answer(&why), 403u) << c.what;
+        EXPECT_NE(why.find("drawn by the app"), std::string::npos) << c.what << ": " << why;
+
+        why.clear();
+        c.handler(b.ctx, b.clients[0], b.request(c.type, c.payload(NO_FIGURE)));
+        EXPECT_EQ(b.answer(&why), 404u) << c.what;
+        EXPECT_NE(why.find("not found"), std::string::npos) << c.what << ": " << why;
+    }
+    EXPECT_EQ(b.document(b.app_figure), before) << "a refused request changed the app's figure";
+
+    // The same requests on the client's own figure are applied: the refusals
+    // above are the handlers' own.
+    const auto                   own = b.document(b.backend_figure);
+    ipc::ReqSetPropertiesPayload p;
+    p.changes.push_back(axes_title(b.backend_figure, "applied"));
+    daemon::handle_req_set_properties(
+        b.ctx,
+        b.clients[0],
+        b.request(ipc::MessageType::REQ_SET_PROPERTIES, ipc::encode_req_set_properties(p)));
+    EXPECT_EQ(b.answer(), 0u);
+    EXPECT_NE(b.document(b.backend_figure), own);
+}
+
+// REQ_ADD_ANNOTATION adds the annotation whole or not at all: a state that
+// does not apply (a series' table, a property an annotation lacks) or a 3D
+// or missing axes adds nothing.
+TEST(DaemonRefusals, AnAnnotationIsAddedWholeOrNotAtAll)
+{
+    FakeBackend b;
+    auto        add = [&](const ipc::ReqAddAnnotationPayload& p)
+    {
+        daemon::handle_req_add_annotation(
+            b.ctx,
+            b.clients[0],
+            b.request(ipc::MessageType::REQ_ADD_ANNOTATION, ipc::encode_req_add_annotation(p)));
+        std::string why;
+        const auto  code = b.answer(&why);
+        return std::make_pair(code, why);
+    };
+
+    auto bad      = note(b.backend_figure);
+    bad.props     = {static_cast<uint16_t>(doc::AnnotationProp::Text), 200};
+    auto [c, why] = add(bad);
+    EXPECT_EQ(c, 400u);
+    EXPECT_NE(why.find("does not verify"), std::string::npos) << why;
+    auto no_axes = note(b.backend_figure, 3);
+    EXPECT_EQ(add(no_axes).first, 400u);
+    EXPECT_EQ(b.model.annotation_count(b.backend_figure, 0), 0u);
+
+    EXPECT_EQ(add(note(b.backend_figure)).first, 0u);
+    ASSERT_EQ(b.model.annotation_count(b.backend_figure, 0), 1u);
+    const Figure* fig = b.model.live_figure(b.backend_figure);
+    ASSERT_TRUE(fig);
+    const auto* ax = dynamic_cast<const Axes*>(fig->axes()[0].get());
+    ASSERT_TRUE(ax);
+    const auto& a = *ax->annotations()[0];
+    EXPECT_EQ(a.text(), "note");
+    EXPECT_EQ(a.x(), 1.0f);
+    EXPECT_EQ(a.y(), 2.0f);
+}
+
+// REQ_SET_PROPERTIES with several changes: one to an app's figure refuses
+// the whole request, as a batch does.
+TEST(DaemonRefusals, PropertyChangesWithAnAppsFigureAreRefusedWhole)
+{
+    FakeBackend b;
+    const auto  app_before     = b.document(b.app_figure);
+    const auto  backend_before = b.document(b.backend_figure);
+
+    ipc::ReqSetPropertiesPayload p;
+    p.changes = {axes_title(b.backend_figure, "applied?"), axes_title(b.app_figure, "refused")};
+    auto send = [&]
+    {
+        daemon::handle_req_set_properties(
+            b.ctx,
+            b.clients[0],
+            b.request(ipc::MessageType::REQ_SET_PROPERTIES, ipc::encode_req_set_properties(p)));
+    };
+    send();
+    std::string why;
+    EXPECT_EQ(b.answer(&why), 403u);
+    EXPECT_NE(why.find("drawn by the app"), std::string::npos) << why;
+    EXPECT_EQ(b.document(b.app_figure), app_before);
+    EXPECT_EQ(b.document(b.backend_figure), backend_before);
+
+    p.changes.pop_back();
+    send();
+    EXPECT_EQ(b.answer(), 0u);
+    EXPECT_EQ(axes_title_of(b.model, b.backend_figure), "applied?");
+}
+
+// Otherwise the changes apply in order up to the first one refused: the ones
+// before it stay, the error names it, and the ones after it are not applied.
+TEST(DaemonRefusals, PropertyChangesStopAtTheFirstOneRefused)
+{
+    FakeBackend                  b;
+    ipc::ReqSetPropertiesPayload p;
+    p.changes = {axes_title(b.backend_figure, "first"),
+                 axes_title(b.backend_figure, "no such axes", 5),
+                 axes_title(b.backend_figure, "third")};
+    daemon::handle_req_set_properties(
+        b.ctx,
+        b.clients[0],
+        b.request(ipc::MessageType::REQ_SET_PROPERTIES, ipc::encode_req_set_properties(p)));
+    std::string why;
+    EXPECT_EQ(b.answer(&why), 400u);
+    EXPECT_NE(why.find("Change 1 of 3"), std::string::npos) << why;
+    EXPECT_NE(why.find("no axes 5"), std::string::npos) << why;
+    EXPECT_EQ(axes_title_of(b.model, b.backend_figure), "first");
+
+    // An empty request, and a change without properties, are refused.
+    for (auto bad :
+         {ipc::ReqSetPropertiesPayload{}, ipc::ReqSetPropertiesPayload{{ipc::PropertyChange{}}}})
+    {
+        daemon::handle_req_set_properties(
+            b.ctx,
+            b.clients[0],
+            b.request(ipc::MessageType::REQ_SET_PROPERTIES, ipc::encode_req_set_properties(bad)));
+        EXPECT_EQ(b.answer(), 400u);
+    }
+    EXPECT_EQ(axes_title_of(b.model, b.backend_figure), "first");
+}

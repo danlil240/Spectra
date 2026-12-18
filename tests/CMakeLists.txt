@@ -121,6 +121,11 @@ set(SPECTRA_UNIT_TESTS
     test_bugfix_core_series
     test_bugfix_core_stats
     test_bugfix_daemon_agent
+    test_daemon_documents
+    test_set_properties
+    test_daemon_refusals
+    test_get_document
+    test_publish_pacer
     test_bugfix_data
     test_bugfix_embed
     test_bugfix_io_misc
@@ -180,6 +185,7 @@ set(SPECTRA_UNIT_TESTS
     test_figure_serializer
     test_doc_state
     test_doc_import
+    test_ipc_document
     test_native_dialog_policy
     test_file_dialog
     test_clipboard_image
@@ -630,6 +636,10 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
     if(_test STREQUAL "test_eigen_support" AND NOT SPECTRA_USE_EIGEN)
         continue()
     endif()
+    # The backend's message handlers on socket pairs (POSIX), built with spectra-backend.
+    if(_test MATCHES "^test_(daemon_refusals|publish_pacer|get_document)$" AND (WIN32 OR NOT TARGET spectra-backend))
+        continue()
+    endif()
     # test_multi_window provides its own main() to avoid multi-VkInstance teardown
     # crash on NVIDIA — handled in the dedicated block below this loop.
     if(_test STREQUAL "test_multi_window")
@@ -672,6 +682,21 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
         # The backend's REQ_EXPORT_FIGURE renderer lives with spectra-backend, not the library.
         if(_test MATCHES "^test_(python_mpl_api|figure_export_gpu)$")
             target_sources(unit_${_test} PRIVATE ${CMAKE_SOURCE_DIR}/src/daemon/figure_export.cpp)
+        endif()
+        # The backend's message handlers (spectra-backend without its main()).
+        if(_test MATCHES "^test_(daemon_refusals|publish_pacer|get_document)$")
+            # Single-threaded socket tests: a send that blocks fails, never hangs CI.
+            set_tests_properties(unit_${_test} PROPERTIES TIMEOUT 120)
+            target_sources(unit_${_test} PRIVATE
+                ${CMAKE_SOURCE_DIR}/src/daemon/daemon_server.cpp
+                ${CMAKE_SOURCE_DIR}/src/daemon/agent_message_handler.cpp
+                ${CMAKE_SOURCE_DIR}/src/daemon/python_message_handler.cpp
+                ${CMAKE_SOURCE_DIR}/src/daemon/topic_message_handler.cpp
+                ${CMAKE_SOURCE_DIR}/src/daemon/figure_export.cpp)
+            target_include_directories(unit_${_test} PRIVATE
+                ${CMAKE_BINARY_DIR}/generated ${CMAKE_BINARY_DIR}/generated/flatbuffers)
+            target_include_directories(unit_${_test} SYSTEM PRIVATE ${SPECTRA_FLATBUFFERS_INCLUDE_DIRS})
+            add_dependencies(unit_${_test} spectra_flatbuffers_gen)
         endif()
         # Link Eigen3 for Eigen-specific tests
         if(_test STREQUAL "test_eigen_support" AND SPECTRA_USE_EIGEN)

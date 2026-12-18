@@ -644,14 +644,7 @@ TEST(StylePresetsIpc, SnapshotCarriesStyleName)
     const ipc::SnapshotFigureState snap = figure_to_snapshot(fig, 7);
     EXPECT_EQ(snap.style, "minimal");
 
-    ipc::StateSnapshotPayload payload;
-    payload.figures.push_back(snap);
-    const auto decoded = ipc::decode_state_snapshot(ipc::encode_state_snapshot(payload));
-    ASSERT_TRUE(decoded.has_value());
-    ASSERT_EQ(decoded->figures.size(), 1u);
-    EXPECT_EQ(decoded->figures[0].style, "minimal");
-
-    auto built = agent::build_figure_from_snapshot(decoded->figures[0]);
+    auto built = agent::build_figure_from_snapshot(snap);
     ASSERT_TRUE(built);
     EXPECT_EQ(built->style_name(), "minimal");
     ASSERT_FALSE(built->axes().empty());

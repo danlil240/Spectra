@@ -218,6 +218,55 @@ inline void sync_live_annotations(Axes& ax, const std::vector<ipc::SnapshotAnnot
 }
 
 // ─── Build a real Figure from a SnapshotFigureState ──────────────────────────
+// ─── Give a new axes its snapshot state ──────────────────────────────────────
+inline void apply_axes_state(Axes& ax, const ipc::SnapshotAxisState& sa)
+{
+    ax.xlim(sa.x_min, sa.x_max);
+    ax.ylim(sa.y_min, sa.y_max);
+    ax.grid(sa.grid_visible);
+    ax.show_colorbar(sa.colorbar_visible);
+    ax.set_colorbar_label(sa.colorbar_label);
+    if (!sa.x_label.empty())
+        ax.xlabel(sa.x_label);
+    if (!sa.y_label.empty())
+        ax.ylabel(sa.y_label);
+    if (!sa.title.empty())
+        ax.title(sa.title);
+    ipc::apply_axis_format_state(ax, sa);
+    ipc::apply_axis_ticks_state(ax, sa);
+    sync_live_annotations(ax, sa.annotations);
+}
+
+inline void apply_axes_state(Axes3D& ax3d, const ipc::SnapshotAxisState& sa)
+{
+    ax3d.xlim(sa.x_min, sa.x_max);
+    ax3d.ylim(sa.y_min, sa.y_max);
+    ax3d.zlim(sa.z_min, sa.z_max);
+    ax3d.grid(sa.grid_visible);
+    ax3d.show_colorbar(sa.colorbar_visible);
+    ax3d.set_colorbar_label(sa.colorbar_label);
+    if (!sa.x_label.empty())
+        ax3d.xlabel(sa.x_label);
+    if (!sa.y_label.empty())
+        ax3d.ylabel(sa.y_label);
+    if (!sa.title.empty())
+        ax3d.title(sa.title);
+    ipc::apply_axes_light_3d(ax3d, sa);
+}
+
+// A twinx() twin: its own y state only (its x axis is its host's).
+inline void apply_twin_state(Axes& tw, const ipc::SnapshotAxisState& sa)
+{
+    tw.ylim(sa.y_min, sa.y_max);
+    if (!sa.y_label.empty())
+        tw.ylabel(sa.y_label);
+    tw.yscale(static_cast<ScaleType>(sa.y_scale));
+    tw.yaxis_datetime(sa.y_datetime);
+    ipc::apply_axis_ticks_state(tw, sa);
+    tw.clear_xticks();
+    sync_live_annotations(tw, sa.annotations);
+}
+
 inline std::unique_ptr<Figure> build_figure_from_snapshot(const ipc::SnapshotFigureState& snap,
                                                           uint32_t override_width  = 0,
                                                           uint32_t override_height = 0)
@@ -264,58 +313,15 @@ inline std::unique_ptr<Figure> build_figure_from_snapshot(const ipc::SnapshotFig
                           live_axes_at(*fig, static_cast<uint32_t>(snap.axes[i].twin_of), &snap))
                     : nullptr;
             if (host && !host->is_twin())
-            {
-                const auto& sa = snap.axes[i];
-                auto&       tw = host->twinx();
-                tw.ylim(sa.y_min, sa.y_max);
-                if (!sa.y_label.empty())
-                    tw.ylabel(sa.y_label);
-                tw.yscale(static_cast<ScaleType>(sa.y_scale));
-                tw.yaxis_datetime(sa.y_datetime);
-                ipc::apply_axis_ticks_state(tw, sa);
-                tw.clear_xticks();
-                sync_live_annotations(tw, sa.annotations);
-            }
+                apply_twin_state(host->twinx(), snap.axes[i]);
         }
         else if (built_axes_is_3d(snap, axes_index))
-        {
-            auto&       ax3d = fig->subplot3d(rows, cols, slot);
-            const auto& sa   = snap.axes[i];
-            ax3d.xlim(sa.x_min, sa.x_max);
-            ax3d.ylim(sa.y_min, sa.y_max);
-            ax3d.zlim(sa.z_min, sa.z_max);
-            ax3d.grid(sa.grid_visible);
-            ax3d.show_colorbar(sa.colorbar_visible);
-            ax3d.set_colorbar_label(sa.colorbar_label);
-            if (!sa.x_label.empty())
-                ax3d.xlabel(sa.x_label);
-            if (!sa.y_label.empty())
-                ax3d.ylabel(sa.y_label);
-            if (!sa.title.empty())
-                ax3d.title(sa.title);
-            ipc::apply_axes_light_3d(ax3d, sa);
-        }
+            apply_axes_state(fig->subplot3d(rows, cols, slot), snap.axes[i]);
         else
         {
             auto& ax = fig->subplot(rows, cols, slot);
             if (i < snap.axes.size())
-            {
-                const auto& sa = snap.axes[i];
-                ax.xlim(sa.x_min, sa.x_max);
-                ax.ylim(sa.y_min, sa.y_max);
-                ax.grid(sa.grid_visible);
-                ax.show_colorbar(sa.colorbar_visible);
-                ax.set_colorbar_label(sa.colorbar_label);
-                if (!sa.x_label.empty())
-                    ax.xlabel(sa.x_label);
-                if (!sa.y_label.empty())
-                    ax.ylabel(sa.y_label);
-                if (!sa.title.empty())
-                    ax.title(sa.title);
-                ipc::apply_axis_format_state(ax, sa);
-                ipc::apply_axis_ticks_state(ax, sa);
-                sync_live_annotations(ax, sa.annotations);
-            }
+                apply_axes_state(ax, snap.axes[i]);
         }
 
         // Add the series that belong to this axes, in snapshot order.  A series

@@ -110,35 +110,12 @@ TEST(IpcFlatBuffers, StateSnapshotRoundTrip)
     fig.grid_rows    = 2;
     fig.grid_cols    = 2;
     fig.window_group = 1;
-
-    SnapshotAxisState ax;
-    ax.x_min        = -1.0;
-    ax.x_max        = 10.0;
-    ax.y_min        = -5.0;
-    ax.y_max        = 5.0;
-    ax.grid_visible = true;
-    ax.x_label      = "Time";
-    ax.y_label      = "Amplitude";
-    ax.title        = "Signal";
-    fig.axes.push_back(ax);
-
-    SnapshotSeriesState s;
-    s.name        = "sine";
-    s.type        = "line";
-    s.color_r     = 1.0f;
-    s.color_g     = 0.0f;
-    s.color_b     = 0.0f;
-    s.color_a     = 1.0f;
-    s.line_width  = 2.0f;
-    s.marker_size = 0.0f;
-    s.visible     = true;
-    s.opacity     = 1.0f;
-    s.point_count = 3;
-    s.axes_index  = 0;
-    s.data        = {1.0f, 2.0f, 3.0f};
-    fig.series.push_back(s);
-
+    fig.axes.emplace_back();   // not sent: the figure's document carries it
     p.figures.push_back(fig);
+    SnapshotKnobState knob;
+    knob.name  = "gain";
+    knob.value = 0.5f;
+    p.knobs.push_back(knob);
 
     auto buf     = encode_fb_state_snapshot(p);
     auto decoded = decode_fb_state_snapshot(strip_fb_prefix(buf));
@@ -150,16 +127,11 @@ TEST(IpcFlatBuffers, StateSnapshotRoundTrip)
     const auto& df = decoded->figures[0];
     EXPECT_EQ(df.figure_id, 42u);
     EXPECT_EQ(df.title, "Figure 1");
-    EXPECT_EQ(df.width, 1280u);
-    EXPECT_EQ(df.height, 720u);
-    ASSERT_EQ(df.axes.size(), 1u);
-    EXPECT_EQ(df.axes[0].x_label, "Time");
-    EXPECT_TRUE(df.axes[0].grid_visible);
-    ASSERT_EQ(df.series.size(), 1u);
-    EXPECT_EQ(df.series[0].name, "sine");
-    EXPECT_EQ(df.series[0].point_count, 3u);
-    ASSERT_EQ(df.series[0].data.size(), 3u);
-    EXPECT_FLOAT_EQ(df.series[0].data[0], 1.0f);
+    EXPECT_EQ(df.window_group, 1u);
+    EXPECT_TRUE(df.axes.empty());
+    ASSERT_EQ(decoded->knobs.size(), 1u);
+    EXPECT_EQ(decoded->knobs[0].name, "gain");
+    EXPECT_FLOAT_EQ(decoded->knobs[0].value, 0.5f);
 }
 
 TEST(IpcFlatBuffers, StateDiffRoundTrip)
@@ -222,26 +194,119 @@ TEST(IpcFlatBuffers, ReqSetDataRoundTrip)
     EXPECT_FLOAT_EQ(decoded->data[2], 3.0f);
 }
 
-TEST(IpcFlatBuffers, ReqUpdatePropertyRoundTrip)
+TEST(IpcFlatBuffers, ReqSetColorValuesRoundTrip)
 {
-    ReqUpdatePropertyPayload p;
-    p.figure_id    = 10;
-    p.axes_index   = 1;
-    p.series_index = 2;
-    p.property     = "line_width";
-    p.f1           = 3.5;
-    p.bool_val     = true;
-    p.str_val      = "dashed";
+    ReqSetColorValuesPayload p;
+    p.figure_id    = 42;
+    p.series_index = 3;
+    p.values       = {0.5f, -1.0f, 2.0f};
 
-    auto buf     = encode_fb_req_update_property(p);
-    auto decoded = decode_fb_req_update_property(strip_fb_prefix(buf));
+    auto buf     = encode_req_set_color_values(p);
+    auto decoded = decode_req_set_color_values(buf);
     ASSERT_TRUE(decoded.has_value());
-    EXPECT_EQ(decoded->figure_id, 10u);
+    EXPECT_EQ(decoded->figure_id, 42u);
+    EXPECT_EQ(decoded->series_index, 3u);
+    ASSERT_EQ(decoded->values.size(), 3u);
+    EXPECT_FLOAT_EQ(decoded->values[0], 0.5f);
+    EXPECT_FLOAT_EQ(decoded->values[1], -1.0f);
+    EXPECT_FLOAT_EQ(decoded->values[2], 2.0f);
+}
+
+TEST(IpcFlatBuffers, ReqSetDataOriginRoundTrip)
+{
+    ReqSetDataOriginPayload p;
+    p.figure_id    = 42;
+    p.series_index = 3;
+    p.x            = 1.7e9;
+    p.y            = -3.25;
+
+    auto buf     = encode_req_set_data_origin(p);
+    auto decoded = decode_req_set_data_origin(buf);
+    ASSERT_TRUE(decoded.has_value());
+    EXPECT_EQ(decoded->figure_id, 42u);
+    EXPECT_EQ(decoded->series_index, 3u);
+    EXPECT_DOUBLE_EQ(decoded->x, 1.7e9);
+    EXPECT_DOUBLE_EQ(decoded->y, -3.25);
+}
+
+TEST(IpcFlatBuffers, ReqApplyStyleRoundTrip)
+{
+    ReqApplyStylePayload p;
+    p.figure_id = 42;
+    p.style     = "dark";
+
+    auto buf     = encode_req_apply_style(p);
+    auto decoded = decode_req_apply_style(buf);
+    ASSERT_TRUE(decoded.has_value());
+    EXPECT_EQ(decoded->figure_id, 42u);
+    EXPECT_EQ(decoded->style, "dark");
+}
+
+TEST(IpcFlatBuffers, ReqAddAnnotationRoundTrip)
+{
+    ReqAddAnnotationPayload p;
+    p.figure_id  = 42;
+    p.axes_index = 1;
+    p.props      = {0, 3, 8};
+    p.state      = {1, 2, 3, 4};
+
+    auto buf     = encode_req_add_annotation(p);
+    auto decoded = decode_req_add_annotation(buf);
+    ASSERT_TRUE(decoded.has_value());
+    EXPECT_EQ(decoded->figure_id, 42u);
     EXPECT_EQ(decoded->axes_index, 1u);
-    EXPECT_EQ(decoded->property, "line_width");
-    EXPECT_DOUBLE_EQ(decoded->f1, 3.5);
-    EXPECT_TRUE(decoded->bool_val);
-    EXPECT_EQ(decoded->str_val, "dashed");
+    ASSERT_EQ(decoded->props.size(), 3u);
+    EXPECT_EQ(decoded->props[0], 0);
+    EXPECT_EQ(decoded->props[1], 3);
+    EXPECT_EQ(decoded->props[2], 8);
+    ASSERT_EQ(decoded->state.size(), 4u);
+    EXPECT_EQ(decoded->state[0], 1);
+    EXPECT_EQ(decoded->state[1], 2);
+    EXPECT_EQ(decoded->state[2], 3);
+    EXPECT_EQ(decoded->state[3], 4);
+}
+
+TEST(IpcFlatBuffers, ReqClearAnnotationsRoundTrip)
+{
+    ReqClearAnnotationsPayload p;
+    p.figure_id  = 42;
+    p.axes_index = 1;
+
+    auto buf     = encode_req_clear_annotations(p);
+    auto decoded = decode_req_clear_annotations(buf);
+    ASSERT_TRUE(decoded.has_value());
+    EXPECT_EQ(decoded->figure_id, 42u);
+    EXPECT_EQ(decoded->axes_index, 1u);
+}
+
+TEST(IpcFlatBuffers, ReqAddKnobRoundTrip)
+{
+    ReqAddKnobPayload p;
+    p.figure_id = 42;
+    p.name      = "gain";
+    p.value     = 0.5f;
+    p.lower     = -1.0f;
+    p.upper     = 2.0f;
+
+    auto buf     = encode_req_add_knob(p);
+    auto decoded = decode_req_add_knob(buf);
+    ASSERT_TRUE(decoded.has_value());
+    EXPECT_EQ(decoded->figure_id, 42u);
+    EXPECT_EQ(decoded->name, "gain");
+    EXPECT_FLOAT_EQ(decoded->value, 0.5f);
+    EXPECT_FLOAT_EQ(decoded->lower, -1.0f);
+    EXPECT_FLOAT_EQ(decoded->upper, 2.0f);
+}
+
+TEST(IpcFlatBuffers, NewRequestsRefuseGarbage)
+{
+    const std::vector<uint8_t> garbage{1, 2, 3};
+    EXPECT_EQ(decode_req_set_color_values(garbage), std::nullopt);
+    EXPECT_EQ(decode_req_set_data_origin(garbage), std::nullopt);
+    EXPECT_EQ(decode_req_apply_style(garbage), std::nullopt);
+    EXPECT_EQ(decode_req_add_annotation(garbage), std::nullopt);
+    EXPECT_EQ(decode_req_clear_annotations(garbage), std::nullopt);
+    EXPECT_EQ(decode_req_add_knob(garbage), std::nullopt);
 }
 
 TEST(IpcFlatBuffers, EvtInputRoundTrip)

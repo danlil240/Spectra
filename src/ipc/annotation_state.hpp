@@ -1,6 +1,6 @@
 // annotation_state.hpp — Convert 2D text annotations between the core model
 // (spectra::TextAnnotation), the IPC snapshot struct and the flat float
-// layout carried by DiffOp::data / ReqUpdatePropertyPayload::data.
+// layout carried by DiffOp::data.
 //
 // Header-only so the app, daemon, window agent and unit tests share one copy.
 
@@ -29,7 +29,7 @@ namespace spectra::ipc
 //   14 has_bbox, 15 bbox_pad, 16 has_bbox_fill, 17-20 bbox_fill rgba,
 //   21 has_bbox_edge, 22-25 bbox_edge rgba, 26 bbox_edge_width, 27 halo,
 //   28 has_halo_color, 29-32 halo_color rgba, 33 halo_width, 34 rotation
-// The text travels separately (DiffOp::str_val / ReqUpdatePropertyPayload::str_val).
+// The text travels separately (DiffOp::str_val).
 // Python's _axes.py mirrors this layout.
 inline constexpr size_t ANNOTATION_PACKED_FLOATS = 14;
 inline constexpr size_t ANNOTATION_STYLE_FLOATS  = 21;

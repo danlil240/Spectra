@@ -369,29 +369,6 @@ TEST_F(ThemePaletteTest, PaletteSwitchRecolorsExistingFigure)
     }
 }
 
-// ─── IPC: palette slot travels to the window ────────────────────────────────
-
-TEST(PaletteResolution, SnapshotColorIndexRoundTrips)
-{
-    spectra::ipc::StateSnapshotPayload p;
-    spectra::ipc::SnapshotFigureState  fig;
-    fig.figure_id = 1;
-    spectra::ipc::SnapshotSeriesState auto_s;
-    auto_s.type        = "line";
-    auto_s.color_index = 3;
-    spectra::ipc::SnapshotSeriesState explicit_s;
-    explicit_s.type = "line";
-    fig.series      = {auto_s, explicit_s};
-    p.figures.push_back(fig);
-
-    auto buf = spectra::ipc::encode_fb_state_snapshot(p);
-    auto dec = spectra::ipc::decode_fb_state_snapshot(spectra::ipc::strip_fb_prefix(buf));
-    ASSERT_TRUE(dec.has_value());
-    ASSERT_EQ(dec->figures[0].series.size(), 2u);
-    EXPECT_EQ(dec->figures[0].series[0].color_index, 3);
-    EXPECT_EQ(dec->figures[0].series[1].color_index, -1);
-}
-
 TEST(PaletteResolution, FigureModelAssignsPerAxesSlotsAndExplicitColorClearsThem)
 {
     spectra::daemon::FigureModel model;

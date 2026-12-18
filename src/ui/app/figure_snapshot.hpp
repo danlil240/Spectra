@@ -804,7 +804,144 @@ inline void for_each_snapshot_series(const Figure& fig, Fn&& fn)
 }
 
 // ─── Serialize a Figure into a SnapshotFigureState ──────────────────────────
-inline ipc::SnapshotFigureState figure_to_snapshot(const Figure& fig, uint64_t figure_id)
+// The snapshot state of one grid-slot axes (2D or 3D; null = an empty slot,
+// a blank 2D axes).
+inline ipc::SnapshotAxisState axes_snapshot_state(const AxesBase* base)
+{
+    ipc::SnapshotAxisState sa;
+    if (auto* ax = dynamic_cast<const Axes*>(base))
+    {
+        sa.x_min   = ax->x_limits().min;
+        sa.x_max   = ax->x_limits().max;
+        sa.y_min   = ax->y_limits().min;
+        sa.y_max   = ax->y_limits().max;
+        sa.x_label = ax->xlabel();
+        sa.y_label = ax->ylabel();
+        ipc::axis_format_to_state(*ax, sa);
+        ipc::capture_axis_ticks(*ax, sa);
+        for (const auto& ann : ax->annotations())
+        {
+            if (ann)
+                sa.annotations.push_back(ipc::annotation_to_state(*ann));
+        }
+    }
+    else if (auto* ax3 = dynamic_cast<const Axes3D*>(base))
+    {
+        sa.is_3d            = true;
+        sa.x_min            = ax3->x_limits().min;
+        sa.x_max            = ax3->x_limits().max;
+        sa.y_min            = ax3->y_limits().min;
+        sa.y_max            = ax3->y_limits().max;
+        sa.z_min            = ax3->z_limits().min;
+        sa.z_max            = ax3->z_limits().max;
+        sa.x_label          = ax3->xlabel();
+        sa.y_label          = ax3->ylabel();
+        sa.light_mode       = static_cast<uint8_t>(ax3->light_mode());
+        sa.fog              = ax3->fog();
+        sa.light_angles_set = true;
+        sa.light_azimuth    = ax3->light_azimuth();
+        sa.light_elevation  = ax3->light_elevation();
+    }
+    if (base)
+    {
+        sa.grid_visible     = base->grid_enabled();
+        sa.title            = base->title();
+        sa.colorbar_visible = base->colorbar_visible();
+        sa.colorbar_label   = base->colorbar_label();
+    }
+    return sa;
+}
+
+// The snapshot state of the twinx() twin @p tw of axes @p host (its own y
+// axis; the x axis is the host's).
+inline ipc::SnapshotAxisState twin_snapshot_state(const Axes& tw, int32_t host)
+{
+    ipc::SnapshotAxisState sa;
+    sa.twin_of = host;
+    sa.x_min   = tw.x_limits().min;
+    sa.x_max   = tw.x_limits().max;
+    sa.y_min   = tw.y_limits().min;
+    sa.y_max   = tw.y_limits().max;
+    sa.y_label = tw.ylabel();
+    ipc::axis_format_to_state(tw, sa);
+    ipc::capture_axis_ticks(tw, sa);
+    for (const auto& ann : tw.annotations())
+    {
+        if (ann)
+            sa.annotations.push_back(ipc::annotation_to_state(*ann));
+    }
+    sa.grid_visible = false;
+    return sa;
+}
+
+// The snapshot state of one series (axes_index left 0).
+inline ipc::SnapshotSeriesState series_snapshot_state(const Series& s)
+{
+    ipc::SnapshotSeriesState ss;
+    ss.type         = snapshot_series_type(s);
+    ss.name         = s.label();
+    ss.color_r      = s.color().r;
+    ss.color_g      = s.color().g;
+    ss.color_b      = s.color().b;
+    ss.color_a      = s.color().a;
+    ss.color_index  = s.auto_color_index();                     // window resolves from its palette
+    ss.color_letter = static_cast<uint8_t>(s.color_letter());   // ... or letter shade
+    ss.visible      = s.visible();
+    ss.opacity      = s.opacity();
+    // x_data()/y_data() are relative to these double origins when the
+    // series was fed double data with large values (e.g. timestamps).
+    ss.x_origin     = s.x_offset();
+    ss.y_origin     = s.y_offset();
+    ss.marker_size  = s.marker_size();
+    ss.line_style   = static_cast<uint8_t>(s.line_style());
+    ss.marker_style = static_cast<uint8_t>(s.marker_style());
+
+    if (auto* line = dynamic_cast<const LineSeries*>(&s))
+    {
+        ss.line_width = line->width();
+        ss.draw_style = ipc::draw_style_to_wire(line->draw_style());
+        ss.dense_mode = ipc::dense_mode_to_wire(line->dense_mode());
+    }
+    else if (auto* chunked = dynamic_cast<const ChunkedLineSeries*>(&s))
+        ss.line_width = chunked->width();
+    else if (auto* scatter = dynamic_cast<const ScatterSeries*>(&s))
+        ss.marker_size = scatter->size();
+    else if (auto* l3 = dynamic_cast<const LineSeries3D*>(&s))
+    {
+        ss.line_width  = l3->width();
+        ss.depth_shade = l3->depth_shade() ? 1 : 0;
+    }
+    else if (auto* s3 = dynamic_cast<const ScatterSeries3D*>(&s))
+    {
+        ss.marker_size = s3->size();
+        ss.depth_shade = s3->depth_shade() ? 1 : 0;
+    }
+    else if (auto* surf = dynamic_cast<const SurfaceSeries*>(&s))
+    {
+        ss.show_edges     = surf->show_edges();
+        ss.contour_levels = surf->contour_projection() ? surf->contour_levels() : 0;
+        const Color& ec   = surf->edge_color();
+        ss.edge_color     = {ec.r, ec.g, ec.b, ec.a};
+    }
+
+    // Surface / colormapped scatter: colormap, range, per-point values.
+    ipc::series_colormap_to_state(s, ss);
+
+    encode_snapshot_series_data(s, ss);
+    if (auto* bar = dynamic_cast<const BarSeries*>(&s))
+        ss.categories = bar->categories();
+    else if (auto* img = dynamic_cast<const ImageSeries*>(&s))
+    {
+        ss.categories = img->x_categories();
+        ss.categories.insert(ss.categories.end(),
+                             img->y_categories().begin(),
+                             img->y_categories().end());
+    }
+    return ss;
+}
+
+// The figure-level snapshot state of @p fig (no axes, no series).
+inline ipc::SnapshotFigureState figure_snapshot_header(const Figure& fig, uint64_t figure_id)
 {
     ipc::SnapshotFigureState snap;
     snap.figure_id       = figure_id;
@@ -818,144 +955,29 @@ inline ipc::SnapshotFigureState figure_to_snapshot(const Figure& fig, uint64_t f
     if (fig.style_sheet() && style::find(fig.style_name()))
         snap.style = fig.style_name();
     ipc::figure_layout_to_state(fig, snap);
+    return snap;
+}
+
+inline ipc::SnapshotFigureState figure_to_snapshot(const Figure& fig, uint64_t figure_id)
+{
+    ipc::SnapshotFigureState snap = figure_snapshot_header(fig, figure_id);
 
     // One axes entry per grid slot so axes_index == subplot index - 1 on both
     // sides; an empty slot (gap in the grid) becomes a blank 2D axes.
     const size_t slots = snapshot_axes_slot_count(fig);
     for (size_t slot = 0; slot < slots; ++slot)
-    {
-        ipc::SnapshotAxisState sa;
-        const AxesBase*        base = snapshot_axes_at(fig, slot);
-        if (auto* ax = dynamic_cast<const Axes*>(base))
-        {
-            sa.x_min   = ax->x_limits().min;
-            sa.x_max   = ax->x_limits().max;
-            sa.y_min   = ax->y_limits().min;
-            sa.y_max   = ax->y_limits().max;
-            sa.x_label = ax->xlabel();
-            sa.y_label = ax->ylabel();
-            ipc::axis_format_to_state(*ax, sa);
-            ipc::capture_axis_ticks(*ax, sa);
-            for (const auto& ann : ax->annotations())
-            {
-                if (ann)
-                    sa.annotations.push_back(ipc::annotation_to_state(*ann));
-            }
-        }
-        else if (auto* ax3 = dynamic_cast<const Axes3D*>(base))
-        {
-            sa.is_3d            = true;
-            sa.x_min            = ax3->x_limits().min;
-            sa.x_max            = ax3->x_limits().max;
-            sa.y_min            = ax3->y_limits().min;
-            sa.y_max            = ax3->y_limits().max;
-            sa.z_min            = ax3->z_limits().min;
-            sa.z_max            = ax3->z_limits().max;
-            sa.x_label          = ax3->xlabel();
-            sa.y_label          = ax3->ylabel();
-            sa.light_mode       = static_cast<uint8_t>(ax3->light_mode());
-            sa.fog              = ax3->fog();
-            sa.light_angles_set = true;
-            sa.light_azimuth    = ax3->light_azimuth();
-            sa.light_elevation  = ax3->light_elevation();
-        }
-        if (base)
-        {
-            sa.grid_visible     = base->grid_enabled();
-            sa.title            = base->title();
-            sa.colorbar_visible = base->colorbar_visible();
-            sa.colorbar_label   = base->colorbar_label();
-        }
-        snap.axes.push_back(std::move(sa));
-    }
+        snap.axes.push_back(axes_snapshot_state(snapshot_axes_at(fig, slot)));
     for (size_t host : snapshot_twin_hosts(fig))
-    {
-        const Axes&            tw = *fig.axes()[host]->twin();
-        ipc::SnapshotAxisState sa;
-        sa.twin_of = static_cast<int32_t>(host);
-        sa.x_min   = tw.x_limits().min;
-        sa.x_max   = tw.x_limits().max;
-        sa.y_min   = tw.y_limits().min;
-        sa.y_max   = tw.y_limits().max;
-        sa.y_label = tw.ylabel();
-        ipc::axis_format_to_state(tw, sa);
-        ipc::capture_axis_ticks(tw, sa);
-        for (const auto& ann : tw.annotations())
-        {
-            if (ann)
-                sa.annotations.push_back(ipc::annotation_to_state(*ann));
-        }
-        sa.grid_visible = false;
-        snap.axes.push_back(std::move(sa));
-    }
+        snap.axes.push_back(
+            twin_snapshot_state(*fig.axes()[host]->twin(), static_cast<int32_t>(host)));
 
-    for_each_snapshot_series(
-        fig,
-        [&](uint32_t slot, uint32_t /*global*/, const Series& s)
-        {
-            ipc::SnapshotSeriesState ss;
-            ss.type         = snapshot_series_type(s);
-            ss.axes_index   = slot;
-            ss.name         = s.label();
-            ss.color_r      = s.color().r;
-            ss.color_g      = s.color().g;
-            ss.color_b      = s.color().b;
-            ss.color_a      = s.color().a;
-            ss.color_index  = s.auto_color_index();   // window resolves from its palette
-            ss.color_letter = static_cast<uint8_t>(s.color_letter());   // ... or letter shade
-            ss.visible      = s.visible();
-            ss.opacity      = s.opacity();
-            // x_data()/y_data() are relative to these double origins when the
-            // series was fed double data with large values (e.g. timestamps).
-            ss.x_origin     = s.x_offset();
-            ss.y_origin     = s.y_offset();
-            ss.marker_size  = s.marker_size();
-            ss.line_style   = static_cast<uint8_t>(s.line_style());
-            ss.marker_style = static_cast<uint8_t>(s.marker_style());
-
-            if (auto* line = dynamic_cast<const LineSeries*>(&s))
-            {
-                ss.line_width = line->width();
-                ss.draw_style = ipc::draw_style_to_wire(line->draw_style());
-                ss.dense_mode = ipc::dense_mode_to_wire(line->dense_mode());
-            }
-            else if (auto* chunked = dynamic_cast<const ChunkedLineSeries*>(&s))
-                ss.line_width = chunked->width();
-            else if (auto* scatter = dynamic_cast<const ScatterSeries*>(&s))
-                ss.marker_size = scatter->size();
-            else if (auto* l3 = dynamic_cast<const LineSeries3D*>(&s))
-            {
-                ss.line_width  = l3->width();
-                ss.depth_shade = l3->depth_shade() ? 1 : 0;
-            }
-            else if (auto* s3 = dynamic_cast<const ScatterSeries3D*>(&s))
-            {
-                ss.marker_size = s3->size();
-                ss.depth_shade = s3->depth_shade() ? 1 : 0;
-            }
-            else if (auto* surf = dynamic_cast<const SurfaceSeries*>(&s))
-            {
-                ss.show_edges     = surf->show_edges();
-                ss.contour_levels = surf->contour_projection() ? surf->contour_levels() : 0;
-                const Color& ec   = surf->edge_color();
-                ss.edge_color     = {ec.r, ec.g, ec.b, ec.a};
-            }
-
-            // Surface / colormapped scatter: colormap, range, per-point values.
-            ipc::series_colormap_to_state(s, ss);
-
-            encode_snapshot_series_data(s, ss);
-            if (auto* bar = dynamic_cast<const BarSeries*>(&s))
-                ss.categories = bar->categories();
-            else if (auto* img = dynamic_cast<const ImageSeries*>(&s))
-            {
-                ss.categories = img->x_categories();
-                ss.categories.insert(ss.categories.end(),
-                                     img->y_categories().begin(),
-                                     img->y_categories().end());
-            }
-            snap.series.push_back(std::move(ss));
-        });
+    for_each_snapshot_series(fig,
+                             [&](uint32_t slot, uint32_t /*global*/, const Series& s)
+                             {
+                                 ipc::SnapshotSeriesState ss = series_snapshot_state(s);
+                                 ss.axes_index               = slot;
+                                 snap.series.push_back(std::move(ss));
+                             });
 
     // Series the snapshot cannot carry are not shown by the window: name them.
     std::string not_sent;

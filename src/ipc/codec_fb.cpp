@@ -4,7 +4,6 @@
 
 #include <flatbuffers/flatbuffers.h>
 
-#include "annotation_state.hpp"
 #include "spectra_ipc_generated.h"
 
 namespace spectra::ipc
@@ -65,7 +64,9 @@ std::vector<uint8_t> encode_fb_welcome(const WelcomePayload& p)
                                                  p.window_id,
                                                  p.process_id,
                                                  p.heartbeat_ms,
-                                                 p.mode.c_str());
+                                                 p.mode.c_str(),
+                                                 p.protocol_major,
+                                                 p.protocol_minor);
     fbb.Finish(offset);
     return finalize(fbb);
 }
@@ -84,6 +85,8 @@ std::optional<WelcomePayload> decode_fb_welcome(std::span<const uint8_t> data)
     p.heartbeat_ms = fb->heartbeat_ms();
     if (fb->mode())
         p.mode = fb->mode()->str();
+    p.protocol_major = fb->protocol_major();
+    p.protocol_minor = fb->protocol_minor();
     return p;
 }
 
@@ -301,356 +304,28 @@ std::optional<CmdCloseWindowPayload> decode_fb_cmd_close_window(std::span<const 
 
 // ─── State sync ──────────────────────────────────────────────────────────────
 
-// Helper to build a FlatBuffers SnapshotAxisState from the C++ struct
-static flatbuffers::Offset<fb::SnapshotAxisState> build_fb_axis(flatbuffers::FlatBufferBuilder& fbb,
-                                                                const SnapshotAxisState&        ax)
-{
-    std::vector<flatbuffers::Offset<fb::SnapshotAnnotationState>> ann_offsets;
-    ann_offsets.reserve(ax.annotations.size());
-    for (const auto& a : ax.annotations)
-    {
-        std::vector<float>        style_vec;
-        const std::vector<float>* style = nullptr;
-        if (has_annotation_style(a))
-        {
-            style_vec = pack_annotation_style(a);
-            style     = &style_vec;
-        }
-        ann_offsets.push_back(fb::CreateSnapshotAnnotationStateDirect(fbb,
-                                                                      a.x,
-                                                                      a.y,
-                                                                      a.text.c_str(),
-                                                                      a.has_color,
-                                                                      a.color_r,
-                                                                      a.color_g,
-                                                                      a.color_b,
-                                                                      a.color_a,
-                                                                      a.font_size,
-                                                                      a.halign,
-                                                                      a.valign,
-                                                                      a.has_arrow,
-                                                                      a.arrow_x,
-                                                                      a.arrow_y,
-                                                                      a.visible,
-                                                                      style));
-    }
-    auto strings = [&](const std::vector<std::string>& v)
-    {
-        std::vector<flatbuffers::Offset<flatbuffers::String>> out;
-        out.reserve(v.size());
-        for (const auto& s : v)
-            out.push_back(fbb.CreateString(s));
-        return out;
-    };
-    const auto xtick_labels = strings(ax.xtick_labels);
-    const auto ytick_labels = strings(ax.ytick_labels);
-    return fb::CreateSnapshotAxisStateDirect(
-        fbb,
-        ax.x_min,
-        ax.x_max,
-        ax.y_min,
-        ax.y_max,
-        ax.z_min,
-        ax.z_max,
-        ax.grid_visible,
-        ax.is_3d,
-        ax.x_label.c_str(),
-        ax.y_label.c_str(),
-        ax.title.c_str(),
-        ann_offsets.empty() ? nullptr : &ann_offsets,
-        ax.x_scale,
-        ax.y_scale,
-        ax.x_datetime,
-        ax.y_datetime,
-        ax.bar_mode,
-        ax.light_mode,
-        ax.fog,
-        ax.light_angles_set,
-        ax.light_azimuth,
-        ax.light_elevation,
-        ax.colorbar_visible,
-        ax.xticks_set,
-        ax.yticks_set,
-        ax.xticks_set ? &ax.xtick_positions : nullptr,
-        ax.yticks_set ? &ax.ytick_positions : nullptr,
-        xtick_labels.empty() ? nullptr : &xtick_labels,
-        ytick_labels.empty() ? nullptr : &ytick_labels,
-        ax.twin_of,
-        ax.colorbar_label.empty() ? nullptr : ax.colorbar_label.c_str());
-}
-
-static SnapshotAxisState read_fb_axis(const fb::SnapshotAxisState* fb)
-{
-    SnapshotAxisState ax;
-    ax.x_min        = fb->x_min();
-    ax.x_max        = fb->x_max();
-    ax.y_min        = fb->y_min();
-    ax.y_max        = fb->y_max();
-    ax.z_min        = fb->z_min();
-    ax.z_max        = fb->z_max();
-    ax.grid_visible = fb->grid_visible();
-    ax.is_3d        = fb->is_3d();
-    if (fb->x_label())
-        ax.x_label = fb->x_label()->str();
-    if (fb->y_label())
-        ax.y_label = fb->y_label()->str();
-    if (fb->title())
-        ax.title = fb->title()->str();
-    ax.x_scale          = fb->x_scale();
-    ax.y_scale          = fb->y_scale();
-    ax.x_datetime       = fb->x_datetime();
-    ax.y_datetime       = fb->y_datetime();
-    ax.bar_mode         = fb->bar_mode();
-    ax.light_mode       = fb->light_mode();
-    ax.fog              = fb->fog();
-    ax.light_angles_set = fb->light_angles_set();
-    ax.light_azimuth    = fb->light_azimuth();
-    ax.light_elevation  = fb->light_elevation();
-    ax.colorbar_visible = fb->colorbar_visible();
-    if (fb->colorbar_label())
-        ax.colorbar_label = fb->colorbar_label()->str();
-    ax.xticks_set = fb->xticks_set();
-    ax.yticks_set = fb->yticks_set();
-    ax.twin_of    = fb->twin_of();
-    auto read_ticks =
-        [](const auto* pos, const auto* labels, std::vector<double>& p, std::vector<std::string>& l)
-    {
-        if (pos)
-            p.assign(pos->begin(), pos->end());
-        if (labels)
-            for (const auto* s : *labels)
-                l.push_back(s ? s->str() : std::string());
-    };
-    read_ticks(fb->xtick_positions(), fb->xtick_labels(), ax.xtick_positions, ax.xtick_labels);
-    read_ticks(fb->ytick_positions(), fb->ytick_labels(), ax.ytick_positions, ax.ytick_labels);
-    if (fb->annotations())
-    {
-        for (const auto* fa : *fb->annotations())
-        {
-            if (!fa)
-                continue;
-            SnapshotAnnotationState a;
-            a.x = fa->x();
-            a.y = fa->y();
-            if (fa->text())
-                a.text = fa->text()->str();
-            a.has_color = fa->has_color();
-            a.color_r   = fa->color_r();
-            a.color_g   = fa->color_g();
-            a.color_b   = fa->color_b();
-            a.color_a   = fa->color_a();
-            a.font_size = fa->font_size();
-            a.halign    = fa->halign();
-            a.valign    = fa->valign();
-            a.has_arrow = fa->has_arrow();
-            a.arrow_x   = fa->arrow_x();
-            a.arrow_y   = fa->arrow_y();
-            a.visible   = fa->visible();
-            if (const auto* st = fa->style())
-            {
-                const std::vector<float> tail(st->begin(), st->end());
-                unpack_annotation_style(tail, a);
-            }
-            ax.annotations.push_back(std::move(a));
-        }
-    }
-    return ax;
-}
-
-static flatbuffers::Offset<fb::SnapshotSeriesState> build_fb_series(
-    flatbuffers::FlatBufferBuilder& fbb,
-    const SnapshotSeriesState&      s)
-{
-    auto                                            name_off = fbb.CreateString(s.name);
-    auto                                            type_off = fbb.CreateString(s.type);
-    flatbuffers::Offset<flatbuffers::Vector<float>> data_off;
-    if (!s.data.empty())
-        data_off = fbb.CreateVector(s.data);
-    flatbuffers::Offset<flatbuffers::Vector<flatbuffers::Offset<flatbuffers::String>>> cat_off;
-    if (!s.categories.empty())
-        cat_off = fbb.CreateVectorOfStrings(s.categories);
-    const auto edge_off = fbb.CreateVector(s.edge_color.data(), s.edge_color.size());
-    flatbuffers::Offset<flatbuffers::Vector<float>> cmap_colors_off;
-    if (!s.colormap_colors.empty())
-        cmap_colors_off = fbb.CreateVector(s.colormap_colors);
-    flatbuffers::Offset<flatbuffers::Vector<float>> color_values_off;
-    if (!s.color_values.empty())
-        color_values_off = fbb.CreateVector(s.color_values);
-
-    fb::SnapshotSeriesStateBuilder b(fbb);
-    b.add_name(name_off);
-    b.add_series_type(type_off);
-    b.add_color_r(s.color_r);
-    b.add_color_g(s.color_g);
-    b.add_color_b(s.color_b);
-    b.add_color_a(s.color_a);
-    b.add_line_width(s.line_width);
-    b.add_marker_size(s.marker_size);
-    b.add_visible(s.visible);
-    b.add_opacity(s.opacity);
-    b.add_point_count(s.point_count);
-    b.add_axes_index(s.axes_index);
-    b.add_color_index(s.color_index);
-    b.add_color_letter(s.color_letter);
-    b.add_x_origin(s.x_origin);
-    b.add_y_origin(s.y_origin);
-    b.add_draw_style(s.draw_style);
-    b.add_dense_mode(s.dense_mode);
-    b.add_line_style(s.line_style);
-    b.add_marker_style(s.marker_style);
-    b.add_depth_shade(s.depth_shade);
-    b.add_show_edges(s.show_edges);
-    b.add_contour_levels(s.contour_levels);
-    b.add_edge_color(edge_off);
-    b.add_colormap(s.colormap);
-    b.add_colormap_reversed(s.colormap_reversed);
-    b.add_colormap_range_set(s.colormap_range_set);
-    b.add_colormap_min(s.colormap_min);
-    b.add_colormap_max(s.colormap_max);
-    if (!s.colormap_colors.empty())
-        b.add_colormap_colors(cmap_colors_off);
-    if (!s.color_values.empty())
-        b.add_color_values(color_values_off);
-    if (!s.data.empty())
-        b.add_data(data_off);
-    if (!s.categories.empty())
-        b.add_categories(cat_off);
-    return b.Finish();
-}
-
-static SnapshotSeriesState read_fb_series(const fb::SnapshotSeriesState* fb)
-{
-    SnapshotSeriesState s;
-    if (fb->name())
-        s.name = fb->name()->str();
-    if (fb->series_type())
-        s.type = fb->series_type()->str();
-    s.color_r        = fb->color_r();
-    s.color_g        = fb->color_g();
-    s.color_b        = fb->color_b();
-    s.color_a        = fb->color_a();
-    s.line_width     = fb->line_width();
-    s.marker_size    = fb->marker_size();
-    s.visible        = fb->visible();
-    s.opacity        = fb->opacity();
-    s.point_count    = fb->point_count();
-    s.axes_index     = fb->axes_index();
-    s.color_index    = fb->color_index();
-    s.color_letter   = fb->color_letter();
-    s.x_origin       = fb->x_origin();
-    s.y_origin       = fb->y_origin();
-    s.draw_style     = fb->draw_style();
-    s.dense_mode     = fb->dense_mode();
-    s.line_style     = fb->line_style();
-    s.marker_style   = fb->marker_style();
-    s.depth_shade    = fb->depth_shade();
-    s.show_edges     = fb->show_edges();
-    s.contour_levels = fb->contour_levels();
-    if (fb->edge_color() && fb->edge_color()->size() == 4)
-    {
-        for (flatbuffers::uoffset_t i = 0; i < 4; ++i)
-            s.edge_color[i] = fb->edge_color()->Get(i);
-    }
-    s.colormap           = fb->colormap();
-    s.colormap_reversed  = fb->colormap_reversed();
-    s.colormap_range_set = fb->colormap_range_set();
-    s.colormap_min       = fb->colormap_min();
-    s.colormap_max       = fb->colormap_max();
-    if (fb->colormap_colors())
-        s.colormap_colors.assign(fb->colormap_colors()->begin(), fb->colormap_colors()->end());
-    if (fb->color_values())
-        s.color_values.assign(fb->color_values()->begin(), fb->color_values()->end());
-    if (fb->data())
-    {
-        s.data.reserve(fb->data()->size());
-        for (auto v : *fb->data())
-            s.data.push_back(v);
-    }
-    if (fb->categories())
-    {
-        s.categories.reserve(fb->categories()->size());
-        for (const auto* c : *fb->categories())
-            s.categories.push_back(c ? c->str() : std::string());
-    }
-    return s;
-}
-
+// The snapshot lists the figures; their content travels as documents.
 static flatbuffers::Offset<fb::SnapshotFigureState> build_fb_figure(
     flatbuffers::FlatBufferBuilder& fbb,
     const SnapshotFigureState&      fig)
 {
-    auto       title_off    = fbb.CreateString(fig.title);
-    const auto suptitle_off = fig.suptitle.empty() ? flatbuffers::Offset<flatbuffers::String>()
-                                                   : fbb.CreateString(fig.suptitle);
-
-    flatbuffers::Offset<flatbuffers::String> style_off;
-    if (!fig.style.empty())
-        style_off = fbb.CreateString(fig.style);
-
-    std::vector<flatbuffers::Offset<fb::SnapshotAxisState>> axes_offsets;
-    axes_offsets.reserve(fig.axes.size());
-    for (const auto& ax : fig.axes)
-        axes_offsets.push_back(build_fb_axis(fbb, ax));
-    auto axes_off = fbb.CreateVector(axes_offsets);
-
-    std::vector<flatbuffers::Offset<fb::SnapshotSeriesState>> series_offsets;
-    series_offsets.reserve(fig.series.size());
-    for (const auto& s : fig.series)
-        series_offsets.push_back(build_fb_series(fbb, s));
-    auto series_off = fbb.CreateVector(series_offsets);
-
+    auto                           title_off = fbb.CreateString(fig.title);
     fb::SnapshotFigureStateBuilder b(fbb);
     b.add_figure_id(fig.figure_id);
     b.add_title(title_off);
-    b.add_width(fig.width);
-    b.add_height(fig.height);
-    b.add_grid_rows(fig.grid_rows);
-    b.add_grid_cols(fig.grid_cols);
     b.add_window_group(fig.window_group);
-    b.add_axes(axes_off);
-    b.add_series(series_off);
     b.add_live_fps(fig.live_fps);
-    b.add_legend_position(fig.legend_position);
-    if (!fig.suptitle.empty())
-        b.add_suptitle(suptitle_off);
-    b.add_constrained_layout(fig.constrained_layout);
-    b.add_share_x(fig.share_x);
-    b.add_share_y(fig.share_y);
-    if (!fig.style.empty())
-        b.add_style(style_off);
     return b.Finish();
 }
 
 static SnapshotFigureState read_fb_figure(const fb::SnapshotFigureState* fb)
 {
     SnapshotFigureState fig;
-    fig.figure_id          = fb->figure_id();
-    fig.width              = fb->width();
-    fig.height             = fb->height();
-    fig.grid_rows          = fb->grid_rows();
-    fig.grid_cols          = fb->grid_cols();
-    fig.window_group       = fb->window_group();
-    fig.live_fps           = fb->live_fps();
-    fig.legend_position    = fb->legend_position();
-    fig.constrained_layout = fb->constrained_layout();
-    fig.share_x            = fb->share_x();
-    fig.share_y            = fb->share_y();
-    if (fb->suptitle())
-        fig.suptitle = fb->suptitle()->str();
+    fig.figure_id    = fb->figure_id();
+    fig.window_group = fb->window_group();
+    fig.live_fps     = fb->live_fps();
     if (fb->title())
         fig.title = fb->title()->str();
-    if (fb->style())
-        fig.style = fb->style()->str();
-    if (fb->axes())
-    {
-        for (const auto* ax : *fb->axes())
-            fig.axes.push_back(read_fb_axis(ax));
-    }
-    if (fb->series())
-    {
-        for (const auto* s : *fb->series())
-            fig.series.push_back(read_fb_series(s));
-    }
     return fig;
 }
 
@@ -841,6 +516,91 @@ std::optional<AckStatePayload> decode_fb_ack_state(std::span<const uint8_t> data
     auto            fb = flatbuffers::GetRoot<fb::AckStatePayload>(data.data());
     AckStatePayload p;
     p.revision = fb->revision();
+    return p;
+}
+
+// ─── Document state ──────────────────────────────────────────────────────────
+
+std::vector<uint8_t> encode_fb_state_document(const StateDocumentPayload& p)
+{
+    flatbuffers::FlatBufferBuilder fbb(64 + p.doc.size());
+    const auto                     doc  = fbb.CreateVector(p.doc);
+    const auto                     from = p.keep_samples ? fbb.CreateVector(p.series_from) : 0;
+    fbb.Finish(fb::CreateStateDocumentPayload(fbb,
+                                              p.figure_id,
+                                              p.revision,
+                                              p.window_group,
+                                              p.live_fps,
+                                              p.full,
+                                              doc,
+                                              p.keep_samples,
+                                              from));
+    return finalize(fbb);
+}
+
+std::optional<StateDocumentPayload> decode_fb_state_document(std::span<const uint8_t> data)
+{
+    flatbuffers::Verifier v(data.data(), data.size());
+    if (!v.VerifyBuffer<fb::StateDocumentPayload>())
+        return std::nullopt;
+    const auto*          f = flatbuffers::GetRoot<fb::StateDocumentPayload>(data.data());
+    StateDocumentPayload p;
+    p.figure_id    = f->figure_id();
+    p.revision     = f->revision();
+    p.window_group = f->window_group();
+    p.live_fps     = f->live_fps();
+    p.full         = f->full();
+    if (f->doc())
+        p.doc.assign(f->doc()->begin(), f->doc()->end());
+    p.keep_samples = f->keep_samples();
+    if (f->series_from())
+        p.series_from.assign(f->series_from()->begin(), f->series_from()->end());
+    return p;
+}
+
+std::vector<uint8_t> encode_fb_state_samples(const StateSamplesPayload& p)
+{
+    flatbuffers::FlatBufferBuilder fbb(64 + p.data.size());
+    const auto                     data = fbb.CreateVector(p.data);
+    fbb.Finish(fb::CreateStateSamplesPayload(fbb,
+                                             p.figure_id,
+                                             p.series_index,
+                                             p.append,
+                                             data,
+                                             p.keep_points));
+    return finalize(fbb);
+}
+
+std::optional<StateSamplesPayload> decode_fb_state_samples(std::span<const uint8_t> data)
+{
+    flatbuffers::Verifier v(data.data(), data.size());
+    if (!v.VerifyBuffer<fb::StateSamplesPayload>())
+        return std::nullopt;
+    const auto*         f = flatbuffers::GetRoot<fb::StateSamplesPayload>(data.data());
+    StateSamplesPayload p;
+    p.figure_id    = f->figure_id();
+    p.series_index = f->series_index();
+    p.append       = f->append();
+    p.keep_points  = f->keep_points();
+    if (f->data())
+        p.data.assign(f->data()->begin(), f->data()->end());
+    return p;
+}
+
+std::vector<uint8_t> encode_fb_state_document_end(const StateDocumentEndPayload& p)
+{
+    flatbuffers::FlatBufferBuilder fbb(32);
+    fbb.Finish(fb::CreateStateDocumentEndPayload(fbb, p.figure_id));
+    return finalize(fbb);
+}
+
+std::optional<StateDocumentEndPayload> decode_fb_state_document_end(std::span<const uint8_t> data)
+{
+    flatbuffers::Verifier v(data.data(), data.size());
+    if (!v.VerifyBuffer<fb::StateDocumentEndPayload>())
+        return std::nullopt;
+    StateDocumentEndPayload p;
+    p.figure_id = flatbuffers::GetRoot<fb::StateDocumentEndPayload>(data.data())->figure_id();
     return p;
 }
 
@@ -1044,72 +804,6 @@ std::optional<ReqSetDataPayload> decode_fb_req_set_data(std::span<const uint8_t>
     return p;
 }
 
-// Shared by REQ_UPDATE_PROPERTY and each REQ_UPDATE_BATCH item.
-static flatbuffers::Offset<fb::ReqUpdatePropertyPayload> build_fb_update_property(
-    flatbuffers::FlatBufferBuilder& fbb,
-    const ReqUpdatePropertyPayload& p)
-{
-    auto                                     prop_off = fbb.CreateString(p.property);
-    flatbuffers::Offset<flatbuffers::String> str_off;
-    if (!p.str_val.empty())
-        str_off = fbb.CreateString(p.str_val);
-    flatbuffers::Offset<flatbuffers::Vector<float>> data_off;
-    if (!p.data.empty())
-        data_off = fbb.CreateVector(p.data);
-
-    fb::ReqUpdatePropertyPayloadBuilder b(fbb);
-    b.add_figure_id(p.figure_id);
-    b.add_axes_index(p.axes_index);
-    b.add_series_index(p.series_index);
-    b.add_property(prop_off);
-    b.add_f1(p.f1);
-    b.add_f2(p.f2);
-    b.add_f3(p.f3);
-    b.add_f4(p.f4);
-    b.add_bool_val(p.bool_val);
-    if (!p.str_val.empty())
-        b.add_str_val(str_off);
-    if (!p.data.empty())
-        b.add_data(data_off);
-    return b.Finish();
-}
-
-static ReqUpdatePropertyPayload read_fb_update_property(const fb::ReqUpdatePropertyPayload* fb)
-{
-    ReqUpdatePropertyPayload p;
-    p.figure_id    = fb->figure_id();
-    p.axes_index   = fb->axes_index();
-    p.series_index = fb->series_index();
-    if (fb->property())
-        p.property = fb->property()->str();
-    p.f1       = fb->f1();
-    p.f2       = fb->f2();
-    p.f3       = fb->f3();
-    p.f4       = fb->f4();
-    p.bool_val = fb->bool_val();
-    if (fb->str_val())
-        p.str_val = fb->str_val()->str();
-    if (fb->data())
-        p.data.assign(fb->data()->begin(), fb->data()->end());
-    return p;
-}
-
-std::vector<uint8_t> encode_fb_req_update_property(const ReqUpdatePropertyPayload& p)
-{
-    flatbuffers::FlatBufferBuilder fbb(512);
-    fbb.Finish(build_fb_update_property(fbb, p));
-    return finalize(fbb);
-}
-
-std::optional<ReqUpdatePropertyPayload> decode_fb_req_update_property(std::span<const uint8_t> data)
-{
-    flatbuffers::Verifier v(data.data(), data.size());
-    if (!v.VerifyBuffer<fb::ReqUpdatePropertyPayload>())
-        return std::nullopt;
-
-    return read_fb_update_property(flatbuffers::GetRoot<fb::ReqUpdatePropertyPayload>(data.data()));
-}
-
 std::vector<uint8_t> encode_fb_req_show(const ReqShowPayload& p)
 {
     flatbuffers::FlatBufferBuilder fbb(64);
@@ -1218,33 +912,265 @@ std::optional<ReqAppendDataPayload> decode_fb_req_append_data(std::span<const ui
     return p;
 }
 
-std::vector<uint8_t> encode_fb_req_update_batch(const ReqUpdateBatchPayload& p)
+std::vector<uint8_t> encode_fb_req_set_properties(const ReqSetPropertiesPayload& p)
 {
-    flatbuffers::FlatBufferBuilder fbb(1024);
-
-    std::vector<flatbuffers::Offset<fb::ReqUpdatePropertyPayload>> upd_offsets;
-    for (const auto& upd : p.updates)
-        upd_offsets.push_back(build_fb_update_property(fbb, upd));
-    auto upds_off = fbb.CreateVector(upd_offsets);
-
-    auto offset = fb::CreateReqUpdateBatchPayload(fbb, upds_off);
-    fbb.Finish(offset);
+    size_t bytes = 64;
+    for (const auto& c : p.changes)
+        bytes += 64 + c.state.size() + 2 * c.props.size();
+    flatbuffers::FlatBufferBuilder                       fbb(bytes);
+    std::vector<flatbuffers::Offset<fb::PropertyChange>> changes;
+    changes.reserve(p.changes.size());
+    for (const auto& c : p.changes)
+    {
+        const auto props = fbb.CreateVector(c.props);
+        const auto state = fbb.CreateVector(c.state);
+        changes.push_back(fb::CreatePropertyChange(fbb,
+                                                   c.figure_id,
+                                                   static_cast<fb::PropertyNode>(c.node),
+                                                   c.index,
+                                                   c.annotation,
+                                                   props,
+                                                   state));
+    }
+    fbb.Finish(fb::CreateReqSetPropertiesPayload(fbb, fbb.CreateVector(changes)));
     return finalize(fbb);
 }
 
-std::optional<ReqUpdateBatchPayload> decode_fb_req_update_batch(std::span<const uint8_t> data)
+std::optional<ReqSetPropertiesPayload> decode_fb_req_set_properties(std::span<const uint8_t> data)
 {
     flatbuffers::Verifier v(data.data(), data.size());
-    if (!v.VerifyBuffer<fb::ReqUpdateBatchPayload>())
+    if (!v.VerifyBuffer<fb::ReqSetPropertiesPayload>())
+        return std::nullopt;
+    const auto*             root = flatbuffers::GetRoot<fb::ReqSetPropertiesPayload>(data.data());
+    ReqSetPropertiesPayload p;
+    if (!root->changes())
+        return p;
+    p.changes.reserve(root->changes()->size());
+    for (const auto* f : *root->changes())
+    {
+        if (static_cast<uint8_t>(f->node()) > static_cast<uint8_t>(PropertyNode::Annotation))
+            return std::nullopt;
+        PropertyChange c;
+        c.figure_id  = f->figure_id();
+        c.node       = static_cast<PropertyNode>(f->node());
+        c.index      = f->index();
+        c.annotation = f->annotation();
+        if (f->props())
+            c.props.assign(f->props()->begin(), f->props()->end());
+        if (f->state())
+            c.state.assign(f->state()->begin(), f->state()->end());
+        p.changes.push_back(std::move(c));
+    }
+    return p;
+}
+
+std::vector<uint8_t> encode_fb_req_set_color_values(const ReqSetColorValuesPayload& p)
+{
+    flatbuffers::FlatBufferBuilder fbb(64 + p.values.size() * 4);
+    const auto                     values = fbb.CreateVector(p.values);
+    fbb.Finish(fb::CreateReqSetColorValuesPayload(fbb, p.figure_id, p.series_index, values));
+    return finalize(fbb);
+}
+
+std::optional<ReqSetColorValuesPayload> decode_fb_req_set_color_values(
+    std::span<const uint8_t> data)
+{
+    flatbuffers::Verifier v(data.data(), data.size());
+    if (!v.VerifyBuffer<fb::ReqSetColorValuesPayload>())
         return std::nullopt;
 
-    auto                  fb = flatbuffers::GetRoot<fb::ReqUpdateBatchPayload>(data.data());
-    ReqUpdateBatchPayload p;
-    if (fb->updates())
+    auto                     fb = flatbuffers::GetRoot<fb::ReqSetColorValuesPayload>(data.data());
+    ReqSetColorValuesPayload p;
+    p.figure_id    = fb->figure_id();
+    p.series_index = fb->series_index();
+    if (fb->values())
+        p.values.assign(fb->values()->begin(), fb->values()->end());
+    return p;
+}
+
+std::vector<uint8_t> encode_fb_req_set_data_origin(const ReqSetDataOriginPayload& p)
+{
+    flatbuffers::FlatBufferBuilder fbb(64);
+    fbb.Finish(fb::CreateReqSetDataOriginPayload(fbb, p.figure_id, p.series_index, p.x, p.y));
+    return finalize(fbb);
+}
+
+std::optional<ReqSetDataOriginPayload> decode_fb_req_set_data_origin(std::span<const uint8_t> data)
+{
+    flatbuffers::Verifier v(data.data(), data.size());
+    if (!v.VerifyBuffer<fb::ReqSetDataOriginPayload>())
+        return std::nullopt;
+
+    auto                    fb = flatbuffers::GetRoot<fb::ReqSetDataOriginPayload>(data.data());
+    ReqSetDataOriginPayload p;
+    p.figure_id    = fb->figure_id();
+    p.series_index = fb->series_index();
+    p.x            = fb->x();
+    p.y            = fb->y();
+    return p;
+}
+
+std::vector<uint8_t> encode_fb_req_get_document(const ReqGetDocumentPayload& p)
+{
+    flatbuffers::FlatBufferBuilder fbb(32);
+    fbb.Finish(fb::CreateReqGetDocumentPayload(fbb, p.figure_id, p.samples));
+    return finalize(fbb);
+}
+
+std::optional<ReqGetDocumentPayload> decode_fb_req_get_document(std::span<const uint8_t> data)
+{
+    flatbuffers::Verifier v(data.data(), data.size());
+    if (!v.VerifyBuffer<fb::ReqGetDocumentPayload>())
+        return std::nullopt;
+    const auto*           f = flatbuffers::GetRoot<fb::ReqGetDocumentPayload>(data.data());
+    ReqGetDocumentPayload p;
+    p.figure_id = f->figure_id();
+    p.samples   = f->samples();
+    return p;
+}
+
+std::vector<uint8_t> encode_fb_resp_document(const RespDocumentPayload& p)
+{
+    size_t size = 64 + p.doc.size();
+    for (const auto& s : p.samples)
+        size += 64 + s.data.size();
+    flatbuffers::FlatBufferBuilder                            fbb(size);
+    std::vector<flatbuffers::Offset<fb::StateSamplesPayload>> samples;
+    samples.reserve(p.samples.size());
+    for (const auto& s : p.samples)
+        samples.push_back(fb::CreateStateSamplesPayload(fbb,
+                                                        s.figure_id,
+                                                        s.series_index,
+                                                        s.append,
+                                                        fbb.CreateVector(s.data),
+                                                        s.keep_points));
+    const auto doc = fbb.CreateVector(p.doc);
+    const auto vec = fbb.CreateVector(samples);
+    fbb.Finish(
+        fb::CreateRespDocumentPayload(fbb, p.figure_id, doc, vec, p.window_group, p.live_fps));
+    return finalize(fbb);
+}
+
+std::optional<RespDocumentPayload> decode_fb_resp_document(std::span<const uint8_t> data)
+{
+    flatbuffers::Verifier v(data.data(), data.size());
+    if (!v.VerifyBuffer<fb::RespDocumentPayload>())
+        return std::nullopt;
+    const auto*         f = flatbuffers::GetRoot<fb::RespDocumentPayload>(data.data());
+    RespDocumentPayload p;
+    p.figure_id    = f->figure_id();
+    p.window_group = f->window_group();
+    p.live_fps     = f->live_fps();
+    if (f->doc())
+        p.doc.assign(f->doc()->begin(), f->doc()->end());
+    if (f->samples())
     {
-        for (const auto* upd : *fb->updates())
-            p.updates.push_back(read_fb_update_property(upd));
+        for (const auto* s : *f->samples())
+        {
+            StateSamplesPayload out;
+            out.figure_id    = s->figure_id();
+            out.series_index = s->series_index();
+            out.append       = s->append();
+            out.keep_points  = s->keep_points();
+            if (s->data())
+                out.data.assign(s->data()->begin(), s->data()->end());
+            p.samples.push_back(std::move(out));
+        }
     }
+    return p;
+}
+
+std::vector<uint8_t> encode_fb_req_apply_style(const ReqApplyStylePayload& p)
+{
+    flatbuffers::FlatBufferBuilder fbb(64 + p.style.size());
+    const auto                     style = fbb.CreateString(p.style);
+    fbb.Finish(fb::CreateReqApplyStylePayload(fbb, p.figure_id, style));
+    return finalize(fbb);
+}
+
+std::optional<ReqApplyStylePayload> decode_fb_req_apply_style(std::span<const uint8_t> data)
+{
+    flatbuffers::Verifier v(data.data(), data.size());
+    if (!v.VerifyBuffer<fb::ReqApplyStylePayload>())
+        return std::nullopt;
+
+    auto                 fb = flatbuffers::GetRoot<fb::ReqApplyStylePayload>(data.data());
+    ReqApplyStylePayload p;
+    p.figure_id = fb->figure_id();
+    if (fb->style())
+        p.style = fb->style()->str();
+    return p;
+}
+
+std::vector<uint8_t> encode_fb_req_add_annotation(const ReqAddAnnotationPayload& p)
+{
+    flatbuffers::FlatBufferBuilder fbb(64 + p.props.size() * 2 + p.state.size());
+    const auto                     props = fbb.CreateVector(p.props);
+    const auto                     state = fbb.CreateVector(p.state);
+    fbb.Finish(fb::CreateReqAddAnnotationPayload(fbb, p.figure_id, p.axes_index, props, state));
+    return finalize(fbb);
+}
+
+std::optional<ReqAddAnnotationPayload> decode_fb_req_add_annotation(std::span<const uint8_t> data)
+{
+    flatbuffers::Verifier v(data.data(), data.size());
+    if (!v.VerifyBuffer<fb::ReqAddAnnotationPayload>())
+        return std::nullopt;
+
+    auto                    fb = flatbuffers::GetRoot<fb::ReqAddAnnotationPayload>(data.data());
+    ReqAddAnnotationPayload p;
+    p.figure_id  = fb->figure_id();
+    p.axes_index = fb->axes_index();
+    if (fb->props())
+        p.props.assign(fb->props()->begin(), fb->props()->end());
+    if (fb->state())
+        p.state.assign(fb->state()->begin(), fb->state()->end());
+    return p;
+}
+
+std::vector<uint8_t> encode_fb_req_clear_annotations(const ReqClearAnnotationsPayload& p)
+{
+    flatbuffers::FlatBufferBuilder fbb(64);
+    fbb.Finish(fb::CreateReqClearAnnotationsPayload(fbb, p.figure_id, p.axes_index));
+    return finalize(fbb);
+}
+
+std::optional<ReqClearAnnotationsPayload> decode_fb_req_clear_annotations(
+    std::span<const uint8_t> data)
+{
+    flatbuffers::Verifier v(data.data(), data.size());
+    if (!v.VerifyBuffer<fb::ReqClearAnnotationsPayload>())
+        return std::nullopt;
+
+    auto fb = flatbuffers::GetRoot<fb::ReqClearAnnotationsPayload>(data.data());
+    ReqClearAnnotationsPayload p;
+    p.figure_id  = fb->figure_id();
+    p.axes_index = fb->axes_index();
+    return p;
+}
+
+std::vector<uint8_t> encode_fb_req_add_knob(const ReqAddKnobPayload& p)
+{
+    flatbuffers::FlatBufferBuilder fbb(64 + p.name.size());
+    const auto                     name = fbb.CreateString(p.name);
+    fbb.Finish(fb::CreateReqAddKnobPayload(fbb, p.figure_id, name, p.value, p.lower, p.upper));
+    return finalize(fbb);
+}
+
+std::optional<ReqAddKnobPayload> decode_fb_req_add_knob(std::span<const uint8_t> data)
+{
+    flatbuffers::Verifier v(data.data(), data.size());
+    if (!v.VerifyBuffer<fb::ReqAddKnobPayload>())
+        return std::nullopt;
+
+    auto              fb = flatbuffers::GetRoot<fb::ReqAddKnobPayload>(data.data());
+    ReqAddKnobPayload p;
+    p.figure_id = fb->figure_id();
+    if (fb->name())
+        p.name = fb->name()->str();
+    p.value = fb->value();
+    p.lower = fb->lower();
+    p.upper = fb->upper();
     return p;
 }
 

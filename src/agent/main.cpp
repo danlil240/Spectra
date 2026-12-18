@@ -16,15 +16,9 @@
 #include <spectra/window_defaults.hpp>
 
 #include "../anim/frame_scheduler.hpp"
-#include "../ipc/annotation_state.hpp"
-#include "../ipc/axes_format_state.hpp"
 #include "../ipc/codec.hpp"
-#include "../ipc/style_state.hpp"
-#include "figure_cache.hpp"
-#include "live_series_index.hpp"
-#include "snapshot_figure_builder.hpp"
+#include "../ipc/figure_document.hpp"
 #include "../ipc/message.hpp"
-#include "../ipc/style3d_state.hpp"
 #include "../ipc/transport.hpp"
 #include "../render/renderer.hpp"
 #include "../render/vulkan/vk_backend.hpp"
@@ -85,6 +79,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
@@ -155,334 +150,6 @@ void signal_handler(int /*sig*/)
     g_running.store(false, std::memory_order_relaxed);
 }
 
-using spectra::agent::build_figure_from_snapshot;
-using spectra::agent::is_3d_series_type;
-using spectra::agent::live_axes_at;
-
-using spectra::agent::apply_diff_op_to_cache;
-
-// ─── Apply a DiffOp directly to a live Figure object ─────────────────────────
-// `where` locates a series op's target in the live Figure (op.series_index is
-// figure-wide); without it op.axes_index / op.series_index are used as is.
-void apply_diff_op_to_figure(spectra::Figure&                         fig,
-                             const spectra::ipc::DiffOp&              op,
-                             const spectra::agent::LiveSeriesIndex*   where  = nullptr,
-                             const spectra::ipc::SnapshotFigureState* cached = nullptr)
-{
-    // Locate the live series addressed by a series-level op.
-    auto find_live_series = [&]() -> spectra::Series*
-    {
-        const uint32_t axes_index   = where ? where->axes_index : op.axes_index;
-        const uint32_t series_index = where ? where->series_index : op.series_index;
-        auto*          ax           = live_axes_at(fig, axes_index, cached);
-        if (!ax)
-            return nullptr;
-        auto& series_vec = ax->series_mut();
-        if (series_index >= series_vec.size() || !series_vec[series_index])
-            return nullptr;
-        return series_vec[series_index].get();
-    };
-
-    auto* base = live_axes_at(fig, op.axes_index, cached);
-    auto* ax2d = dynamic_cast<spectra::Axes*>(base);
-    auto* ax3d = dynamic_cast<spectra::Axes3D*>(base);
-
-    switch (op.type)
-    {
-        case spectra::ipc::DiffOp::Type::SET_AXIS_LIMITS:
-            if (ax2d)
-            {
-                if (!ax2d->is_twin())   // a twin's x axis is its host's
-                    ax2d->xlim(op.f1, op.f2);
-                ax2d->ylim(op.f3, op.f4);
-            }
-            else if (ax3d)
-            {
-                ax3d->xlim(op.f1, op.f2);
-                ax3d->ylim(op.f3, op.f4);
-            }
-            break;
-        case spectra::ipc::DiffOp::Type::SET_AXIS_TICKS:
-            if (ax2d)
-            {
-                spectra::ipc::SnapshotAxisState sa;
-                if (spectra::ipc::axis_ticks_from_op(op, sa))
-                {
-                    // Apply only the axis the op addresses.
-                    if (op.f1 == 0.0)
-                    {
-                        if (sa.xticks_set)
-                            ax2d->xticks(sa.xtick_positions, sa.xtick_labels);
-                        else
-                            ax2d->clear_xticks();
-                    }
-                    else if (sa.yticks_set)
-                        ax2d->yticks(sa.ytick_positions, sa.ytick_labels);
-                    else
-                        ax2d->clear_yticks();
-                }
-            }
-            break;
-        case spectra::ipc::DiffOp::Type::SET_COLORBAR_VISIBLE:
-            if (base)
-                base->show_colorbar(op.bool_val);
-            break;
-        case spectra::ipc::DiffOp::Type::SET_COLORBAR_LABEL:
-            if (base)
-                base->set_colorbar_label(op.str_val);
-            break;
-        case spectra::ipc::DiffOp::Type::SET_GRID_VISIBLE:
-            if (ax2d)
-                ax2d->grid(op.bool_val);
-            else if (base)
-                base->grid(op.bool_val);
-            break;
-        case spectra::ipc::DiffOp::Type::SET_AXIS_ZLIMITS:
-            if (ax3d)
-                ax3d->zlim(op.f1, op.f2);
-            break;
-        case spectra::ipc::DiffOp::Type::ADD_SERIES:
-            // Normally handled by a full rebuild from the cache. Add a placeholder
-            // so the slot exists; SET_SERIES_DATA fills it in.
-            if (ax3d)
-            {
-                if (op.str_val == "scatter3d")
-                    ax3d->scatter3d({}, {}, {});
-                else if (op.str_val == "surface")
-                    ax3d->surface({}, {}, {});
-                else
-                    ax3d->line3d({}, {}, {});
-            }
-            else if (ax2d)
-            {
-                if (op.str_val == "scatter")
-                    ax2d->scatter({}, {});
-                else
-                    ax2d->line({}, {});
-            }
-            break;
-        case spectra::ipc::DiffOp::Type::SET_SERIES_DATA:
-            if (auto* s = find_live_series())
-            {
-                if (auto* line3d = dynamic_cast<spectra::LineSeries3D*>(s))
-                {
-                    size_t             n = op.data.size() / 3;
-                    std::vector<float> xv(n);
-                    std::vector<float> yv(n);
-                    std::vector<float> zv(n);
-                    for (size_t i = 0; i < n; ++i)
-                    {
-                        xv[i] = op.data[i * 3];
-                        yv[i] = op.data[i * 3 + 1];
-                        zv[i] = op.data[i * 3 + 2];
-                    }
-                    line3d->set_x(xv);
-                    line3d->set_y(yv);
-                    line3d->set_z(zv);
-                }
-                else if (auto* scatter3d = dynamic_cast<spectra::ScatterSeries3D*>(s))
-                {
-                    size_t             n = op.data.size() / 3;
-                    std::vector<float> xv(n);
-                    std::vector<float> yv(n);
-                    std::vector<float> zv(n);
-                    for (size_t i = 0; i < n; ++i)
-                    {
-                        xv[i] = op.data[i * 3];
-                        yv[i] = op.data[i * 3 + 1];
-                        zv[i] = op.data[i * 3 + 2];
-                    }
-                    scatter3d->set_x(xv);
-                    scatter3d->set_y(yv);
-                    scatter3d->set_z(zv);
-                }
-                else if (auto* line = dynamic_cast<spectra::LineSeries*>(s))
-                {
-                    size_t             n = op.data.size() / 2;
-                    std::vector<float> xv(n);
-                    std::vector<float> yv(n);
-                    for (size_t i = 0; i < n; ++i)
-                    {
-                        xv[i] = op.data[i * 2];
-                        yv[i] = op.data[i * 2 + 1];
-                    }
-                    line->set_x(xv);
-                    line->set_y(yv);
-                    line->x_offset(op.f1).y_offset(op.f2);
-                }
-                else if (auto* scatter = dynamic_cast<spectra::ScatterSeries*>(s))
-                {
-                    size_t             n = op.data.size() / 2;
-                    std::vector<float> xv(n);
-                    std::vector<float> yv(n);
-                    for (size_t i = 0; i < n; ++i)
-                    {
-                        xv[i] = op.data[i * 2];
-                        yv[i] = op.data[i * 2 + 1];
-                    }
-                    scatter->set_x(xv);
-                    scatter->set_y(yv);
-                    scatter->x_offset(op.f1).y_offset(op.f2);
-                }
-            }
-            break;
-        case spectra::ipc::DiffOp::Type::SET_SERIES_LABEL:
-            if (auto* s = find_live_series())
-                s->label(op.str_val);
-            break;
-        case spectra::ipc::DiffOp::Type::SET_SERIES_COLOR:
-            if (auto* s = find_live_series())
-            {
-                // A format letter in str_val is re-resolved for this window's theme.
-                const int32_t slot = spectra::ipc::parse_palette_slot_tag(op.str_val);
-                if (slot >= 0)
-                    s->set_auto_color_index(slot);   // resolved from this window's palette
-                else if (op.str_val.size() == 1 && spectra::format_colors::is_letter(op.str_val[0]))
-                    s->set_color_letter(op.str_val[0]);
-                else
-                    s->color(spectra::Color(static_cast<float>(op.f1),
-                                            static_cast<float>(op.f2),
-                                            static_cast<float>(op.f3),
-                                            static_cast<float>(op.f4)));
-            }
-            break;
-        case spectra::ipc::DiffOp::Type::SET_SERIES_VISIBLE:
-            if (auto* s = find_live_series())
-                s->visible(op.bool_val);
-            break;
-        case spectra::ipc::DiffOp::Type::SET_OPACITY:
-            if (auto* s = find_live_series())
-                s->opacity(static_cast<float>(op.f1));
-            break;
-        case spectra::ipc::DiffOp::Type::SET_SERIES_DRAW_STYLE:
-            if (auto* line = dynamic_cast<spectra::LineSeries*>(find_live_series()))
-                spectra::ipc::apply_series_draw_style(
-                    *line,
-                    spectra::ipc::draw_style_to_wire(spectra::ipc::draw_style_from_wire(op.f1)),
-                    spectra::ipc::dense_mode_to_wire(spectra::ipc::dense_mode_from_wire(op.f2)));
-            break;
-        case spectra::ipc::DiffOp::Type::SET_LINE_WIDTH:
-            if (auto* s = find_live_series())
-            {
-                if (auto* line = dynamic_cast<spectra::LineSeries*>(s))
-                    line->width(static_cast<float>(op.f1));
-                else if (auto* line3d = dynamic_cast<spectra::LineSeries3D*>(s))
-                    line3d->width(static_cast<float>(op.f1));
-            }
-            break;
-        case spectra::ipc::DiffOp::Type::SET_MARKER_SIZE:
-            if (auto* s = find_live_series())
-            {
-                if (auto* scatter = dynamic_cast<spectra::ScatterSeries*>(s))
-                    scatter->size(static_cast<float>(op.f1));
-                else if (auto* scatter3d = dynamic_cast<spectra::ScatterSeries3D*>(s))
-                    scatter3d->size(static_cast<float>(op.f1));
-                else
-                    s->marker_size(static_cast<float>(op.f1));
-            }
-            break;
-        case spectra::ipc::DiffOp::Type::SET_SERIES_LINE_STYLE:
-        {
-            spectra::LineStyle ls{};
-            auto*              s = find_live_series();
-            if (s
-                && spectra::ipc::line_style_from_wire(
-                    spectra::ipc::style_wire_from_double(op.f1, spectra::ipc::LINE_STYLE_WIRE_MAX),
-                    ls))
-                s->line_style(ls);
-            break;
-        }
-        case spectra::ipc::DiffOp::Type::SET_SERIES_MARKER_STYLE:
-        {
-            spectra::MarkerStyle ms{};
-            auto*                s = find_live_series();
-            if (s
-                && spectra::ipc::marker_style_from_wire(
-                    spectra::ipc::style_wire_from_double(op.f1,
-                                                         spectra::ipc::MARKER_STYLE_WIRE_MAX),
-                    ms))
-                s->marker_style(ms);
-            break;
-        }
-        case spectra::ipc::DiffOp::Type::SET_SERIES_STYLE_3D:
-            if (auto* s = find_live_series())
-            {
-                spectra::ipc::SnapshotSeriesState ss;
-                spectra::ipc::series_style_3d_from_op(op, ss);
-                spectra::ipc::apply_series_style_3d(*s, ss);
-            }
-            break;
-        case spectra::ipc::DiffOp::Type::SET_SERIES_COLORMAP:
-            if (auto* s = find_live_series())
-            {
-                spectra::ipc::SnapshotSeriesState ss;
-                spectra::ipc::series_colormap_from_op(op, ss);
-                spectra::ipc::apply_series_colormap(*s, ss);
-            }
-            break;
-        case spectra::ipc::DiffOp::Type::SET_SERIES_COLOR_VALUES:
-            if (auto* s = find_live_series())
-                spectra::ipc::apply_series_color_values(*s, op.data);
-            break;
-        case spectra::ipc::DiffOp::Type::SET_AXES_LIGHT_3D:
-            if (ax3d)
-            {
-                spectra::ipc::SnapshotAxisState sa;
-                spectra::ipc::axes_light_3d_from_op(op, sa);
-                spectra::ipc::apply_axes_light_3d(*ax3d, sa);
-            }
-            break;
-        case spectra::ipc::DiffOp::Type::SET_AXIS_XLABEL:
-            if (ax2d)
-                ax2d->xlabel(op.str_val);
-            else if (ax3d)
-                ax3d->xlabel(op.str_val);
-            break;
-        case spectra::ipc::DiffOp::Type::SET_AXIS_YLABEL:
-            if (ax2d)
-                ax2d->ylabel(op.str_val);
-            else if (ax3d)
-                ax3d->ylabel(op.str_val);
-            break;
-        case spectra::ipc::DiffOp::Type::SET_AXIS_TITLE:
-            if (base)
-                base->title(op.str_val);
-            break;
-        case spectra::ipc::DiffOp::Type::SET_AXIS_SCALE:
-            if (ax2d)
-            {
-                spectra::ipc::SnapshotAxisState sa;
-                spectra::ipc::apply_axis_scale_op(sa, op);
-                spectra::ipc::apply_axis_format_state(*ax2d, sa);
-            }
-            break;
-        case spectra::ipc::DiffOp::Type::SET_LEGEND_POSITION:
-            fig.legend().position = spectra::ipc::legend_position_from_wire(op.f1);
-            break;
-        case spectra::ipc::DiffOp::Type::SET_FIGURE_SUPTITLE:
-            fig.suptitle(op.str_val);
-            break;
-        case spectra::ipc::DiffOp::Type::SET_FIGURE_LAYOUT:
-        {
-            spectra::ipc::SnapshotFigureState fs;
-            spectra::ipc::apply_figure_layout_op(fs, op);
-            fs.suptitle = fig.suptitle();
-            spectra::ipc::apply_figure_layout_state(fig, fs);
-            break;
-        }
-        case spectra::ipc::DiffOp::Type::SET_FIGURE_STYLE:
-            fig.apply_style(op.str_val);
-            break;
-        case spectra::ipc::DiffOp::Type::SET_LIVE_FPS:
-            fig.anim_.live_streaming = op.bool_val;
-            if (op.f1 > 0.0)
-                fig.anim_.fps = static_cast<float>(op.f1);
-            break;
-        default:
-            break;
-    }
-}
-
 // ─── Send an IPC message helper ──────────────────────────────────────────────
 bool send_ipc(spectra::ipc::Connection& conn,
               spectra::ipc::MessageType type,
@@ -499,12 +166,89 @@ bool send_ipc(spectra::ipc::Connection& conn,
     return conn.send(msg);
 }
 
+// The figures the backend sent as documents (protocol 2), by IPC figure id.
+using DocumentCache = std::unordered_map<uint64_t, spectra::ipc::FigureDocument>;
+
+// Takes a document event into @p cache and, where it can, into the built
+// figure @p live (nullptr when it is not built).  True when the figures must
+// be built again from the cache.
+bool apply_document_event(DocumentCache&                          cache,
+                          spectra::ipc::DocumentReceiver::Event&& e,
+                          spectra::Figure*                        live)
+{
+    using Kind        = spectra::ipc::DocumentReceiver::Event::Kind;
+    const uint64_t id = e.document.figure_id;
+    if (e.kind == Kind::Full)
+    {
+        if (e.series_from)
+        {
+            auto had = cache.find(id);
+            if (had == cache.end()
+                || !spectra::ipc::keep_samples(had->second, e.document, *e.series_from))
+                // Only the backend's own mistake gets here: the series that
+                // kept their samples are empty in this window.
+                SPECTRA_LOG_WARN("window",
+                                 "figure {}: the series map does not fit what this window has",
+                                 id);
+        }
+        cache[id] = std::move(e.document);
+        return true;
+    }
+    auto it = cache.find(id);
+    if (it == cache.end())
+        return false;   // a change for a figure this window does not have
+    if (e.kind == Kind::Properties)
+    {
+        const bool updated =
+            !live || spectra::ipc::update_figure(*live, it->second.doc, e.document.doc);
+        it->second.doc = std::move(e.document.doc);
+        return !updated;
+    }
+    const bool applied = !live || spectra::ipc::apply_figure_samples(*live, e.samples);
+    it->second.store(std::move(e.samples));
+    return !applied;
+}
+
+// SET_LIVE_FPS: whether figure op.figure_id streams live, and at what rate.
+// Takes it into the built figure @p live (nullptr when it is not built) and
+// into both caches, so that a rebuild keeps it (a disabling op turns it off).
+void apply_live_fps(std::vector<spectra::ipc::SnapshotFigureState>& figures,
+                    DocumentCache&                                  documents,
+                    spectra::Figure*                                live,
+                    const spectra::ipc::DiffOp&                     op)
+{
+    float fps = 0.0f;
+    for (auto& f : figures)
+    {
+        if (f.figure_id != op.figure_id)
+            continue;
+        if (!op.bool_val)
+            f.live_fps = 0.0f;
+        else if (op.f1 > 0.0 && std::isfinite(op.f1))
+            f.live_fps = static_cast<float>(op.f1);
+        else if (f.live_fps <= 0.0f)
+            f.live_fps = 60.0f;
+        fps = f.live_fps;
+    }
+    if (auto d = documents.find(op.figure_id); d != documents.end())
+        d->second.live_fps = fps;
+    if (live)
+    {
+        live->anim_.live_streaming = op.bool_val;
+        if (op.f1 > 0.0)
+            live->anim_.fps = static_cast<float>(op.f1);
+    }
+}
+
 // ─── Rebuild FigureRegistry from IPC cache ───────────────────────────────────
-// Re-creates Figure objects from snapshot cache and registers them.
+// Re-creates the Figure objects of the snapshot's figure list from their
+// documents and registers them, in that order.  A figure without a usable
+// document is registered empty, so the list keeps its positions.
 // Returns the list of new FigureId values.
 std::vector<spectra::FigureId> rebuild_registry_from_cache(
     spectra::FigureRegistry&                              registry,
     const std::vector<spectra::ipc::SnapshotFigureState>& cache,
+    const DocumentCache&                                  documents,
     uint32_t                                              width,
     uint32_t                                              height)
 {
@@ -515,8 +259,39 @@ std::vector<spectra::FigureId> rebuild_registry_from_cache(
     std::vector<spectra::FigureId> ids;
     for (const auto& snap : cache)
     {
-        auto fig = build_figure_from_snapshot(snap, width, height);
-        auto id  = registry.register_figure(std::move(fig));
+        std::unique_ptr<spectra::Figure> fig;
+        if (auto d = documents.find(snap.figure_id); d != documents.end())
+        {
+            fig = spectra::ipc::build_figure(d->second);
+            if (!fig)
+                SPECTRA_LOG_WARN("window",
+                                 "figure {} does not build from its document",
+                                 snap.figure_id);
+            else
+            {
+                if (width > 0 && height > 0)
+                    fig->set_size(width, height);
+                const float fps = std::max(snap.live_fps, d->second.live_fps);
+                if (fps > 0.0f)
+                {
+                    fig->anim_.live_streaming = true;
+                    fig->anim_.fps            = fps;
+                }
+            }
+        }
+        else
+            SPECTRA_LOG_WARN("window", "figure {} came without its document", snap.figure_id);
+        if (!fig)
+        {
+            spectra::FigureConfig cfg;
+            if (width > 0 && height > 0)
+            {
+                cfg.width  = width;
+                cfg.height = height;
+            }
+            fig = std::make_unique<spectra::Figure>(cfg);
+        }
+        auto id = registry.register_figure(std::move(fig));
         ids.push_back(id);
     }
     return ids;
@@ -676,6 +451,8 @@ int main(int argc, char* argv[])
     std::vector<spectra::ipc::SnapshotKnobState>   knob_cache;
     spectra::ipc::Revision                         current_revision = 0;
     bool                                           cache_dirty      = false;
+    DocumentCache                                  document_cache;
+    spectra::ipc::DocumentReceiver                 document_receiver;
 
     // Drain initial messages (CMD_ASSIGN_FIGURES + STATE_SNAPSHOT)
     {
@@ -697,7 +474,12 @@ int main(int argc, char* argv[])
             if (!msg_opt)
                 break;
             auto& msg = *msg_opt;
-            if (msg.header.type == spectra::ipc::MessageType::CMD_ASSIGN_FIGURES)
+            if (spectra::ipc::DocumentReceiver::handles(msg.header.type))
+            {
+                if (auto e = document_receiver.receive(msg))
+                    apply_document_event(document_cache, std::move(*e), nullptr);
+            }
+            else if (msg.header.type == spectra::ipc::MessageType::CMD_ASSIGN_FIGURES)
             {
                 auto payload = spectra::ipc::decode_cmd_assign_figures(msg.payload);
                 if (payload)
@@ -755,14 +537,14 @@ int main(int argc, char* argv[])
     // No size override: each figure keeps the size it was created with
     // (FigureConfig / REQ_CREATE_FIGURE), exactly like App::run_inproc.
     spectra::FigureRegistry registry;
-    auto                    all_ids = rebuild_registry_from_cache(registry, figure_cache, 0, 0);
-    cache_dirty                     = false;
+    auto all_ids = rebuild_registry_from_cache(registry, figure_cache, document_cache, 0, 0);
+    cache_dirty  = false;
 
     // If the daemon has no figures yet (e.g. a publisher launched it before
     // any UI was opened), we run with an empty registry and let the shared
     // window runtime render the branded welcome screen (build_empty_ui).
     // The user can drag a topic onto the canvas, or create a figure from the
-    // menu, and the daemon will push it back via STATE_DIFF.
+    // menu, and the daemon will push it back as a document.
     if (registry.count() == 0)
         SPECTRA_LOG_INFO("window", "Daemon has no figures yet — opening welcome window");
 
@@ -1192,6 +974,25 @@ int main(int argc, char* argv[])
                     session.request_exit();
                     break;
 
+                case spectra::ipc::MessageType::STATE_DOCUMENT:
+                case spectra::ipc::MessageType::STATE_SAMPLES:
+                case spectra::ipc::MessageType::STATE_DOCUMENT_END:
+                {
+                    auto e = document_receiver.receive(msg);
+                    if (!e)
+                        break;
+                    spectra::Figure* live = nullptr;
+                    for (size_t mi = 0; mi < assigned_figures.size() && mi < all_ids.size(); ++mi)
+                        if (assigned_figures[mi] == e->document.figure_id)
+                            live = registry.get(all_ids[mi]);
+                    if (apply_document_event(document_cache, std::move(*e), live))
+                        cache_dirty = true;
+                    // Wake the event loop to draw the change (an idle window
+                    // only redraws when something marks it dirty).
+                    session.redraw_tracker().mark_dirty("ipc_document");
+                    break;
+                }
+
                 case spectra::ipc::MessageType::STATE_SNAPSHOT:
                 {
                     auto snap = spectra::ipc::decode_state_snapshot(msg.payload);
@@ -1217,104 +1018,21 @@ int main(int argc, char* argv[])
                     auto diff = spectra::ipc::decode_state_diff(msg.payload);
                     if (diff)
                     {
-                        bool needs_rebuild = false;
+                        // Figures come as documents: of the ops that still
+                        // reach a window, only a figure's live rate changes
+                        // what it shows.
                         for (const auto& op : diff->ops)
                         {
-                            const spectra::ipc::SnapshotFigureState* cached = nullptr;
-                            for (auto& fig : figure_cache)
-                            {
-                                if (fig.figure_id == op.figure_id)
-                                {
-                                    apply_diff_op_to_cache(fig, op);
-                                    cached = &fig;
-                                    break;
-                                }
-                            }
-                            // Structural changes require a full rebuild (series
-                            // removal also shifts every later series index).
-                            // Bar category names are rebuilt from the cache too.
-                            if (op.type == spectra::ipc::DiffOp::Type::ADD_SERIES
-                                || op.type == spectra::ipc::DiffOp::Type::ADD_AXES
-                                || op.type == spectra::ipc::DiffOp::Type::REMOVE_SERIES
-                                || op.type == spectra::ipc::DiffOp::Type::SET_SERIES_CATEGORIES)
-                            {
-                                needs_rebuild = true;
-                            }
-                            else if (spectra::agent::is_annotation_op(op.type))
-                            {
-                                // Re-sync the live axes from the (already updated) cache.
-                                if (cached && op.axes_index < cached->axes.size())
-                                {
-                                    for (size_t mi = 0;
-                                         mi < assigned_figures.size() && mi < all_ids.size();
-                                         ++mi)
-                                    {
-                                        if (assigned_figures[mi] != op.figure_id)
-                                            continue;
-                                        auto* live_fig = registry.get(all_ids[mi]);
-                                        auto* live_ax  = live_fig ? dynamic_cast<spectra::Axes*>(
-                                                                       live_axes_at(*live_fig,
-                                                                                    op.axes_index,
-                                                                                    cached))
-                                                                  : nullptr;
-                                        if (live_ax)
-                                            spectra::agent::sync_live_annotations(
-                                                *live_ax,
-                                                cached->axes[op.axes_index].annotations);
-                                        break;
-                                    }
-                                }
-                            }
-                            else
-                            {
-                                // Apply directly to the matching live Figure object
-                                // (fast path for axis limits, grid toggle, series data
-                                // and style).  Series ops carry a figure-wide index;
-                                // the live Figure addresses series per axes.
-                                spectra::agent::LiveSeriesIndex        where;
-                                const spectra::agent::LiveSeriesIndex* where_ptr = nullptr;
-                                if (spectra::agent::is_series_property_op(op.type))
-                                {
-                                    // A series the window did not build (unknown
-                                    // figure, or a 3D type in a 2D axes or the
-                                    // reverse) must not fall back to the raw
-                                    // index, which names some other series.
-                                    if (!cached
-                                        || !spectra::agent::locate_live_series(*cached,
-                                                                               op.series_index,
-                                                                               where))
-                                        continue;
-                                    // Stats series are rebuilt from their source
-                                    // data rather than patched in place.
-                                    if (op.type == spectra::ipc::DiffOp::Type::SET_SERIES_DATA
-                                        && spectra::is_stats_series_type(
-                                            cached->series[op.series_index].type))
-                                    {
-                                        needs_rebuild = true;
-                                        continue;
-                                    }
-                                    where_ptr = &where;
-                                }
-                                for (size_t mi = 0;
-                                     mi < assigned_figures.size() && mi < all_ids.size();
-                                     ++mi)
-                                {
-                                    if (assigned_figures[mi] == op.figure_id)
-                                    {
-                                        auto* live_fig = registry.get(all_ids[mi]);
-                                        if (live_fig)
-                                            apply_diff_op_to_figure(*live_fig,
-                                                                    op,
-                                                                    where_ptr,
-                                                                    cached);
-                                        break;
-                                    }
-                                }
-                            }
+                            if (op.type != spectra::ipc::DiffOp::Type::SET_LIVE_FPS)
+                                continue;
+                            spectra::Figure* live = nullptr;
+                            for (size_t mi = 0; mi < assigned_figures.size() && mi < all_ids.size();
+                                 ++mi)
+                                if (assigned_figures[mi] == op.figure_id)
+                                    live = registry.get(all_ids[mi]);
+                            apply_live_fps(figure_cache, document_cache, live, op);
                         }
                         current_revision = diff->new_revision;
-                        if (needs_rebuild)
-                            cache_dirty = true;
 
                         // Signal the redraw tracker so the event loop wakes
                         // from glfwWaitEventsTimeout and renders the new data.
@@ -1421,7 +1139,7 @@ int main(int argc, char* argv[])
         {
             uint32_t sw = backend->swapchain_width();
             uint32_t sh = backend->swapchain_height();
-            all_ids     = rebuild_registry_from_cache(registry, figure_cache, sw, sh);
+            all_ids = rebuild_registry_from_cache(registry, figure_cache, document_cache, sw, sh);
             if (!all_ids.empty())
             {
                 // Use ipc_active_figure_id to find the correct figure.

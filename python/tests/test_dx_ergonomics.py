@@ -14,25 +14,16 @@ from spectra import _launcher as launcher
 from spectra._axes import Axes
 from spectra._figure import Figure
 from spectra._series import Series, _as_float64, _try_interleave_numpy
+from tests.doc_decode import RecordingSession
 
 
-class _FakeSession:
+class _FakeSession(RecordingSession):
+    """Records the session's requests; Figure.close() removes its figure from
+    _figures."""
+
     def __init__(self):
+        super().__init__()
         self._figures = []
-        self.requests = []
-        self._next_series = 0
-
-    def _request(self, msg_type, payload=b""):
-        self.requests.append((msg_type, payload))
-        # Return RESP_SERIES_ADDED with incrementing index when needed
-        from spectra import _codec as codec
-        from spectra import _protocol as P
-
-        if msg_type == P.REQ_ADD_SERIES:
-            idx = self._next_series
-            self._next_series += 1
-            return {"payload": codec.encode_resp_series_added(1, idx)}
-        return {"payload": b""}
 
 
 def test_append_auto_increments_x_on_series():
@@ -96,6 +87,7 @@ def test_figure_close_removes_from_session_figures():
 
 def test_figure_savefig_honors_dpi_and_validates():
     from spectra import _codec as codec
+    from spectra import _protocol as P
 
     session = _FakeSession()
     fig = Figure(session, figure_id=1, title="Test")
@@ -104,7 +96,8 @@ def test_figure_savefig_honors_dpi_and_validates():
     with tempfile.TemporaryDirectory() as tmp:
         out = os.path.join(tmp, "out.png")
         fig.savefig(out, dpi=192)
-        _, payload = session.requests[-1]
+        msg_type, payload = session.requests[-1]
+        assert msg_type == P.REQ_EXPORT_FIGURE
         decoded = codec.decode_req_export_figure(payload)
         assert decoded["width"] == 1600
         assert decoded["height"] == 1200

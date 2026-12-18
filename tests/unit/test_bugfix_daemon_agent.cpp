@@ -90,30 +90,38 @@ TEST(BugfixDaemonAgent, AppendSeriesDataUnboundedByDefault)
 {
     FigureModel model;
     auto        fid = model.create_figure("f");
-    uint32_t    si  = 0;
+    model.add_axes(fid);
+    uint32_t si = 0;
     model.add_series_with_diff(fid, "s", "line", 0, si);
 
     for (int i = 0; i < 10; ++i)
         model.append_series_data(fid, si, {float(i), float(i)});
     auto op = model.append_series_data(fid, si, {10.0f, 10.0f});
-    EXPECT_EQ(op.data.size(), 22u);
+    // The op carries the appended point; the model keeps all eleven.
+    EXPECT_EQ(op.type, ipc::DiffOp::Type::APPEND_SERIES_DATA);
+    EXPECT_EQ(op.data.size(), 2u);
+    EXPECT_EQ(op.f3, 0.0);
+    EXPECT_EQ(op.f4, 11.0);
+    EXPECT_EQ(model.snapshot().figures[0].series[0].data.size(), 22u);
 }
 
 TEST(BugfixDaemonAgent, AppendSeriesDataTrimsToMaxPoints2D)
 {
     FigureModel model;
     auto        fid = model.create_figure("f");
-    uint32_t    si  = 0;
+    model.add_axes(fid);
+    uint32_t si = 0;
     model.add_series_with_diff(fid, "s", "line", 0, si);
 
     ipc::DiffOp op;
     for (int i = 0; i < 10; ++i)
         op = model.append_series_data(fid, si, {float(i), float(i * 10)}, 4);
 
-    ASSERT_EQ(op.data.size(), 8u);
+    EXPECT_EQ(op.data, (std::vector<float>{9, 90}));
+    EXPECT_EQ(op.f3, 4.0);
+    EXPECT_EQ(op.f4, 4.0);
     // Newest four points, still x/y aligned.
     std::vector<float> expected = {6, 60, 7, 70, 8, 80, 9, 90};
-    EXPECT_EQ(op.data, expected);
 
     auto snap = model.snapshot();
     EXPECT_EQ(snap.figures[0].series[0].point_count, 4u);
@@ -124,13 +132,14 @@ TEST(BugfixDaemonAgent, AppendSeriesDataTrimsToMaxPoints3D)
 {
     FigureModel model;
     auto        fid = model.create_figure("f");
-    uint32_t    si  = 0;
+    model.add_axes(fid, 0, 1, 0, 1, true);
+    uint32_t si = 0;
     model.add_series_with_diff(fid, "s", "line3d", 0, si);
 
     // One call with 5 points, window of 2.
-    auto op = model.append_series_data(fid, si, {0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4}, 2);
+    model.append_series_data(fid, si, {0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4}, 2);
     std::vector<float> expected = {3, 3, 3, 4, 4, 4};
-    EXPECT_EQ(op.data, expected);
+    EXPECT_EQ(model.snapshot().figures[0].series[0].data, expected);
 }
 
 // ─── Topic-fed axes follow their data ───────────────────────────────────────

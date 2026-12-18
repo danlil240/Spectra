@@ -29,13 +29,11 @@ from spectra._codec import (
     encode_req_remove_series,
     encode_req_close_figure,
     encode_req_reconnect,
-    encode_req_update_property,
     encode_req_list_figures,
     decode_resp_figure_list,
     decode_req_remove_series,
     decode_req_close_figure,
     decode_req_reconnect,
-    decode_req_update_property,
 )
 from spectra import _protocol as P
 
@@ -140,27 +138,6 @@ class TestReconnectCodec:
 
     def test_message_type_value(self):
         assert P.REQ_RECONNECT == 0x0530
-
-
-# ─── Axes.legend() codec tests ──────────────────────────────────────────────
-
-class TestAxesLegend:
-    """Verify legend property encoding."""
-
-    def test_legend_visible_true(self):
-        data = encode_req_update_property(
-            figure_id=1, axes_index=0, prop="legend", bool_val=True,
-        )
-        found = decode_req_update_property(data)
-        assert found["prop"] == "legend"
-        assert found["bool_val"] is True
-
-    def test_legend_visible_false(self):
-        data = encode_req_update_property(
-            figure_id=1, axes_index=0, prop="legend", bool_val=False,
-        )
-        found = decode_req_update_property(data)
-        assert found["bool_val"] is False
 
 
 # ─── Axes.clear() and remove_series() proxy tests ───────────────────────────
@@ -399,7 +376,7 @@ class TestProtocolCompleteness:
         req_types = [
             P.REQ_CREATE_FIGURE, P.REQ_DESTROY_FIGURE, P.REQ_CREATE_AXES,
             P.REQ_ADD_SERIES, P.REQ_REMOVE_SERIES, P.REQ_SET_DATA,
-            P.REQ_UPDATE_PROPERTY, P.REQ_SHOW, P.REQ_CLOSE_FIGURE,
+            P.REQ_SET_PROPERTIES, P.REQ_SHOW, P.REQ_CLOSE_FIGURE,
             P.REQ_APPEND_DATA, P.REQ_GET_SNAPSHOT, P.REQ_LIST_FIGURES,
             P.REQ_RECONNECT, P.REQ_DISCONNECT,
         ]

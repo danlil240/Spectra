@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import struct
 from typing import TYPE_CHECKING, List, Optional, Sequence, Tuple, Union
 
 from . import _protocol as P
@@ -320,7 +321,7 @@ class Axes:
                 float(cols), float(rows), float(channels)]
         series = self._add_stats_series("image", data + flat, label)
         if x_names or y_names:
-            series._set_categories(list(x_names) + list(y_names))
+            series._set_categories(list(x_names) + list(y_names), len(x_names))
         if channels == 1:
             _apply_cmap(series, cmap, vmin, vmax, flat)
         if alpha is not None:
@@ -459,14 +460,7 @@ class Axes:
         if self._twin_host is not None:   # a twin's x axis is its host's
             self._twin_host.set_xlim(xmin, xmax)
             return
-        payload = codec.encode_req_update_property(
-            figure_id=self._figure_id,
-            axes_index=self._index,
-            prop="xlim",
-            f1=xmin,
-            f2=xmax,
-        )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        self._set_properties({"x_limits": (float(xmin), float(xmax))})
         self._xlim = (float(xmin), float(xmax))
 
     def get_xlim(self) -> Optional[Tuple[float, float]]:
@@ -481,25 +475,11 @@ class Axes:
         return self._ylim
 
     def set_ylim(self, ymin: float, ymax: float) -> None:
-        payload = codec.encode_req_update_property(
-            figure_id=self._figure_id,
-            axes_index=self._index,
-            prop="ylim",
-            f1=ymin,
-            f2=ymax,
-        )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        self._set_properties({"y_limits": (float(ymin), float(ymax))})
         self._ylim = (float(ymin), float(ymax))
 
     def set_zlim(self, zmin: float, zmax: float) -> None:
-        payload = codec.encode_req_update_property(
-            figure_id=self._figure_id,
-            axes_index=self._index,
-            prop="zlim",
-            f1=zmin,
-            f2=zmax,
-        )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        self._set_3d_or_update({"z_limits": (float(zmin), float(zmax))})
 
     def set_light_mode(self, mode: str) -> None:
         """3D axes light: ``"fixed"`` (a direction tied to the data axes) or
@@ -507,69 +487,69 @@ class Axes:
         mode = str(mode).lower()
         if mode not in ("fixed", "headlight"):
             raise ValueError("light mode must be 'fixed' or 'headlight'")
-        payload = codec.encode_req_update_property(
-            figure_id=self._figure_id,
-            axes_index=self._index,
-            prop="light_mode",
-            str_val=mode,
+        self._set_3d_or_update(
+            {"light_mode": "Headlight" if mode == "headlight" else "Fixed"}
         )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
 
     def set_light_angles(self, azimuth: float, elevation: float) -> None:
         """3D axes fixed light direction: azimuth (degrees from +X towards +Y)
         and elevation (degrees above the XY plane), like MATLAB's lightangle."""
-        payload = codec.encode_req_update_property(
-            figure_id=self._figure_id,
-            axes_index=self._index,
-            prop="light_angles",
-            f1=float(azimuth),
-            f2=float(elevation),
-        )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        azimuth, elevation = float(azimuth), float(elevation)
+        if not (math.isfinite(azimuth) and math.isfinite(elevation)):
+            raise ValueError("light angles must be finite")
+        # As Axes3D::light_angles(float, float) turns them into a direction.
+        az = math.radians(_float32(azimuth))
+        el = math.radians(_float32(elevation))
+        direction = (math.cos(el) * math.cos(az), math.cos(el) * math.sin(az), math.sin(el))
+        self._set_3d_or_update({"light_dir": direction})
 
     def set_fog(self, strength: float) -> None:
         """3D axes fog: fade every series towards the background with distance
         from the camera; 0 (off) to 1 (strongest)."""
-        payload = codec.encode_req_update_property(
-            figure_id=self._figure_id,
-            axes_index=self._index,
-            prop="fog",
-            f1=float(strength),
+        strength = float(strength)
+        if not math.isfinite(strength):
+            raise ValueError("fog strength must be finite")
+        self._set_3d_or_update({"fog": min(max(strength, 0.0), 1.0)})
+
+    def _set_properties(self, values: dict) -> None:
+        """REQ_SET_PROPERTIES on this axes' state table."""
+        table = "Axes3DState" if self._is_3d else "AxesState"
+        self._session._set_properties(
+            self._figure_id, P.NODE_AXES, self._index, table, values
         )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+
+    def _set_or_update(self, values: dict) -> None:
+        """REQ_SET_PROPERTIES on this axes with @p values."""
+        self._set_properties(values)
+
+    def _set_3d_or_update(self, values: dict) -> None:
+        """_set_or_update for a property only a 3D axes has: a 2D axes gets
+        nothing."""
+        if not self._is_3d:
+            return
+        self._set_or_update(values)
+
+    def _set_2d_or_update(self, values: dict) -> None:
+        """_set_or_update for a property only a 2D axes has (AxesState); a 3D
+        axes raises ValueError."""
+        if self._is_3d:
+            raise ValueError(f"{', '.join(values)} needs a 2D axes (this one is 3D)")
+        self._set_or_update(values)
 
     def set_xlabel(self, label: str) -> None:
         if self._twin_host is not None:   # the host draws the x axis and title
             self._twin_host.set_xlabel(label)
             return
-        payload = codec.encode_req_update_property(
-            figure_id=self._figure_id,
-            axes_index=self._index,
-            prop="xlabel",
-            str_val=label,
-        )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        self._set_properties({"xlabel": label})
 
     def set_ylabel(self, label: str) -> None:
-        payload = codec.encode_req_update_property(
-            figure_id=self._figure_id,
-            axes_index=self._index,
-            prop="ylabel",
-            str_val=label,
-        )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        self._set_properties({"ylabel": label})
 
     def set_title(self, title: str) -> None:
         if self._twin_host is not None:   # the host draws the x axis and title
             self._twin_host.set_title(title)
             return
-        payload = codec.encode_req_update_property(
-            figure_id=self._figure_id,
-            axes_index=self._index,
-            prop="axes_title",
-            str_val=title,
-        )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        self._set_properties({"title": title})
 
     def set_xscale(self, scale: str) -> None:
         """Set the x axis scale: "linear", "log" (log10), "log2" or "sqrt"."""
@@ -580,13 +560,8 @@ class Axes:
         self._send_scale("yscale", scale)
 
     def _send_scale(self, prop: str, scale: str) -> None:
-        payload = codec.encode_req_update_property(
-            figure_id=self._figure_id,
-            axes_index=self._index,
-            prop=prop,
-            f1=float(scale_to_wire(scale)),
-        )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        wire = scale_to_wire(scale)   # the ScaleType enum's order
+        self._set_2d_or_update({prop: wire})
 
     def set_bar_mode(self, mode: str) -> None:
         """How several bar series at the same positions are drawn.
@@ -597,13 +572,9 @@ class Axes:
         """
         if mode not in _BAR_MODES:
             raise ValueError(f"bar mode must be one of {sorted(_BAR_MODES)}, got {mode!r}")
-        payload = codec.encode_req_update_property(
-            figure_id=self._figure_id,
-            axes_index=self._index,
-            prop="bar_mode",
-            f1=float(_BAR_MODES[mode]),
+        self._set_2d_or_update(
+            {"bar_mode": _BAR_MODES[mode]},   # the BarMode enum's order
         )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
         changed = mode != self._bar_mode
         self._bar_mode = mode
         if changed:
@@ -619,32 +590,14 @@ class Axes:
 
     def set_xaxis_datetime(self, enabled: bool = True) -> None:
         """Show x tick labels as dates/times (x values are Unix epoch seconds, UTC)."""
-        payload = codec.encode_req_update_property(
-            figure_id=self._figure_id,
-            axes_index=self._index,
-            prop="xaxis_datetime",
-            bool_val=bool(enabled),
-        )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        self._set_2d_or_update({"x_datetime": bool(enabled)})
 
     def set_yaxis_datetime(self, enabled: bool = True) -> None:
         """Show y tick labels as dates/times (y values are Unix epoch seconds, UTC)."""
-        payload = codec.encode_req_update_property(
-            figure_id=self._figure_id,
-            axes_index=self._index,
-            prop="yaxis_datetime",
-            bool_val=bool(enabled),
-        )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        self._set_2d_or_update({"y_datetime": bool(enabled)})
 
     def grid(self, visible: bool = True) -> None:
-        payload = codec.encode_req_update_property(
-            figure_id=self._figure_id,
-            axes_index=self._index,
-            prop="grid",
-            bool_val=visible,
-        )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        self._set_properties({"grid": bool(visible)})
 
     def set_xticks(self, ticks=None, labels=None) -> None:
         """Fixed x ticks at ``ticks`` (inside the limits), labelled with
@@ -670,18 +623,9 @@ class Axes:
                 raise ValueError(f"{len(names)} labels for {len(pos)} ticks")
             # A label may not contain the separator; an empty one is drawn blank.
             names = [n.replace("\x1f", " ") or " " for n in names]
-        origin = pos[0] if pos else 0.0
-        payload = codec.encode_req_update_property(
-            figure_id=self._figure_id,
-            axes_index=self._index,
-            prop="ticks",
-            f1=float(axis),
-            f2=origin,
-            bool_val=ticks is not None,
-            data=[p - origin for p in pos],
-            str_val="\x1f".join(names),
-        )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        # Absent ticks are automatic; positions are sent whole.
+        value = None if ticks is None else {"positions": pos, "labels": names}
+        self._set_2d_or_update({"xticks" if axis == 0 else "yticks": value})
 
     # ── matplotlib-style plot calls (the same ones the easy API and the
     #    Rust client offer), on this axes ────────────────────────────────
@@ -749,35 +693,18 @@ class Axes:
         """Show (or hide) a colorbar for this axes' colormapped series
         (colormapped scatters, surfaces, images).  ``label`` is the text
         along the bar, e.g. ``ax.colorbar(label="Temperature (K)")``."""
-        payload = codec.encode_req_update_property(
-            figure_id=self._figure_id,
-            axes_index=self._index,
-            prop="colorbar",
-            bool_val=bool(visible),
-        )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        self._set_or_update({"colorbar_visible": bool(visible)})
         if label is not None:
             self.set_colorbar_label(label)
 
     def set_colorbar_label(self, label: str) -> None:
         """Text along the colorbar (``""`` removes it)."""
-        payload = codec.encode_req_update_property(
-            figure_id=self._figure_id,
-            axes_index=self._index,
-            prop="colorbar_label",
-            str_val=str(label),
-        )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        self._set_or_update({"colorbar_label": str(label)})
 
     def legend(self, visible: bool = True) -> None:
         """Toggle legend visibility on this axes."""
-        payload = codec.encode_req_update_property(
-            figure_id=self._figure_id,
-            axes_index=self._index,
-            prop="legend",
-            bool_val=visible,
-        )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        # The backend has always ignored it (a window's legend is its own).
+        return
 
     # ─── Text annotations ────────────────────────────────────────────────
 
@@ -853,12 +780,8 @@ class Axes:
 
     def clear_annotations(self) -> None:
         """Remove every text annotation from this axes."""
-        payload = codec.encode_req_update_property(
-            figure_id=self._figure_id,
-            axes_index=self._index,
-            prop="clear_annotations",
-        )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        payload = codec.encode_req_clear_annotations(self._figure_id, self._index)
+        self._session._request(P.REQ_CLEAR_ANNOTATIONS, payload)
         for ann in self._annotations:
             ann._index = -1
         self._annotations.clear()
@@ -948,6 +871,11 @@ class Axes:
 
 # spectra::ScaleType wire values (src/ipc/axes_format_state.hpp).
 _SCALES = {"linear": 0, "log": 1, "log10": 1, "log2": 2, "sqrt": 3}
+
+
+def _float32(value: float) -> float:
+    """@p value rounded to a C++ float, as the backend's float arguments are."""
+    return struct.unpack("f", struct.pack("f", value))[0]
 
 
 def scale_to_wire(scale: str) -> int:
@@ -1080,8 +1008,6 @@ def _category_names(x) -> Optional[List[str]]:
     return None
 
 
-# "annotation" property: series_index that appends (mirrors the daemon).
-_ANNOTATION_APPEND = 0xFFFFFFFF
 _HALIGN = {"left": 0, "center": 1, "centre": 1, "right": 2}
 # spectra::BarMode wire values.
 _BAR_MODES = {"grouped": 0, "stacked": 1, "overlay": 2}
@@ -1235,18 +1161,66 @@ class TextAnnotation:
             + [float(self._halo_width), float(self._rotation)]
         )
 
+    def _doc_values(self) -> dict:
+        """The AnnotationState for the backend, as
+        ipc::unpack_annotation() and apply_annotation_state() read its
+        floats: every property, but a colour or halo colour only when set
+        (an unset one kept the one set before)."""
+        packed = self._packed()
+        style = packed[14:]
+
+        def num(v, fallback, lo, hi):
+            return v if math.isfinite(v) and lo <= v <= hi else fallback
+
+        def rgba(i):
+            return tuple(num(style[i + k], 1.0 if k == 3 else 0.0, 0.0, 1.0) for k in range(4))
+
+        values = {
+            "x": packed[0],
+            "y": packed[1],
+            "text": self._text,
+            "font_size": packed[7] if packed[7] > 0.0 else 0.0,
+            "halign": self._halign,
+            "valign": self._valign,
+            "arrow_to": (packed[11], packed[12]) if packed[10] else None,
+            "visible": bool(packed[13]),
+            "box": None,
+            "halo": False,
+            "halo_width": 2.0,
+            "rotation": 0.0,
+        }
+        if packed[2]:
+            values["color"] = tuple(packed[3:7])
+        if style:
+            if style[0]:
+                values["box"] = {
+                    "pad": num(style[1], 4.0, 0.0, 1000.0),
+                    "fill": rgba(3) if style[2] else None,
+                    "edge": rgba(8) if style[7] else None,
+                    "edge_width": num(style[12], 1.0, 0.0, 1000.0),
+                }
+            values["halo"] = bool(style[13])
+            if style[14]:
+                values["halo_color"] = rgba(15)
+            values["halo_width"] = num(style[19], 2.0, 0.0, 1000.0)
+            values["rotation"] = num(style[20], 0.0, -1.0e6, 1.0e6)
+        return values
+
     def _send(self, append: bool = False) -> None:
         if self._index < 0:
             raise RuntimeError("annotation was removed by clear_annotations()")
-        payload = codec.encode_req_update_property(
-            figure_id=self._axes._figure_id,
-            axes_index=self._axes._index,
-            series_index=_ANNOTATION_APPEND if append else self._index,
-            prop="annotation",
-            str_val=self._text,
-            data=self._packed(),
-        )
-        self._axes._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        ax = self._axes
+        session = ax._session
+        values = self._doc_values()
+        if not append:
+            session._set_properties(ax._figure_id, P.NODE_ANNOTATION, ax._index,
+                                    "AnnotationState", values, annotation=self._index)
+            return
+        from . import _doc_encode
+
+        props, state = _doc_encode.state_and_ids("AnnotationState", values)
+        payload = codec.encode_req_add_annotation(ax._figure_id, ax._index, props, state)
+        session._request(P.REQ_ADD_ANNOTATION, payload)
 
     def set_text(self, text: str) -> "TextAnnotation":
         self._text = str(text)
@@ -1314,44 +1288,46 @@ class TextAnnotation:
 
 
 class _AxesBatchContext:
-    """Collects property updates and sends them as a single REQ_UPDATE_BATCH."""
+    """Collects property changes and sends them in one REQ_SET_PROPERTIES."""
 
-    __slots__ = ("_axes", "_updates")
+    __slots__ = ("_axes", "_changes")
 
     def __init__(self, axes: Axes) -> None:
         self._axes = axes
-        self._updates: list = []
+        self._changes: list = []    # REQ_SET_PROPERTIES changes
 
     def __enter__(self) -> "_AxesBatchContext":
         return self
 
     def __exit__(self, *args) -> None:
-        if self._updates:
-            self._axes._session.batch_update(self._updates)
-        self._updates.clear()
+        session = self._axes._session
+        session._set_properties_batch(self._changes)
+        self._changes.clear()
 
-    def _add(self, **kwargs) -> None:
-        kwargs.setdefault("figure_id", self._axes._figure_id)
-        kwargs.setdefault("axes_index", self._axes._index)
-        self._updates.append(kwargs)
+    def _add(self, values: Optional[dict]) -> None:
+        ax = self._axes
+        if values is not None:
+            table = "Axes3DState" if ax._is_3d else "AxesState"
+            self._changes.append((ax._figure_id, P.NODE_AXES, ax._index, table, values))
 
     def set_xlim(self, xmin: float, xmax: float) -> None:
-        self._add(prop="xlim", f1=xmin, f2=xmax)
+        self._add({"x_limits": (float(xmin), float(xmax))})
 
     def set_ylim(self, ymin: float, ymax: float) -> None:
-        self._add(prop="ylim", f1=ymin, f2=ymax)
+        self._add({"y_limits": (float(ymin), float(ymax))})
 
     def set_xlabel(self, label: str) -> None:
-        self._add(prop="xlabel", str_val=label)
+        self._add({"xlabel": label})
 
     def set_ylabel(self, label: str) -> None:
-        self._add(prop="ylabel", str_val=label)
+        self._add({"ylabel": label})
 
     def set_title(self, title: str) -> None:
-        self._add(prop="axes_title", str_val=title)
+        self._add({"title": title})
 
     def grid(self, visible: bool = True) -> None:
-        self._add(prop="grid", bool_val=visible)
+        self._add({"grid": bool(visible)})
 
     def legend(self, visible: bool = True) -> None:
-        self._add(prop="legend", bool_val=visible)
+        # The backend ignores it (a window's legend is its own).
+        return

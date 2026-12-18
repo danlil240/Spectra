@@ -74,8 +74,14 @@ std::optional<StateSnapshotPayload> decode_state_snapshot(std::span<const uint8_
 std::vector<uint8_t>            encode_state_diff(const StateDiffPayload& p);
 std::optional<StateDiffPayload> decode_state_diff(std::span<const uint8_t> data);
 
-std::vector<uint8_t>           encode_ack_state(const AckStatePayload& p);
-std::optional<AckStatePayload> decode_ack_state(std::span<const uint8_t> data);
+std::vector<uint8_t>                   encode_ack_state(const AckStatePayload& p);
+std::optional<AckStatePayload>         decode_ack_state(std::span<const uint8_t> data);
+std::vector<uint8_t>                   encode_state_document(const StateDocumentPayload& p);
+std::optional<StateDocumentPayload>    decode_state_document(std::span<const uint8_t> data);
+std::vector<uint8_t>                   encode_state_samples(const StateSamplesPayload& p);
+std::optional<StateSamplesPayload>     decode_state_samples(std::span<const uint8_t> data);
+std::vector<uint8_t>                   encode_state_document_end(const StateDocumentEndPayload& p);
+std::optional<StateDocumentEndPayload> decode_state_document_end(std::span<const uint8_t> data);
 
 std::vector<uint8_t>           encode_evt_input(const EvtInputPayload& p);
 std::optional<EvtInputPayload> decode_evt_input(std::span<const uint8_t> data);
@@ -98,9 +104,6 @@ std::optional<ReqRemoveSeriesPayload> decode_req_remove_series(std::span<const u
 std::vector<uint8_t>             encode_req_set_data(const ReqSetDataPayload& p);
 std::optional<ReqSetDataPayload> decode_req_set_data(std::span<const uint8_t> data);
 
-std::vector<uint8_t> encode_req_update_property(const ReqUpdatePropertyPayload& p);
-std::optional<ReqUpdatePropertyPayload> decode_req_update_property(std::span<const uint8_t> data);
-
 std::vector<uint8_t>          encode_req_show(const ReqShowPayload& p);
 std::optional<ReqShowPayload> decode_req_show(std::span<const uint8_t> data);
 
@@ -113,8 +116,32 @@ std::optional<ReqCloseFigurePayload> decode_req_close_figure(std::span<const uin
 std::vector<uint8_t>                  encode_req_export_figure(const ReqExportFigurePayload& p);
 std::optional<ReqExportFigurePayload> decode_req_export_figure(std::span<const uint8_t> data);
 
-std::vector<uint8_t>                 encode_req_update_batch(const ReqUpdateBatchPayload& p);
-std::optional<ReqUpdateBatchPayload> decode_req_update_batch(std::span<const uint8_t> data);
+std::vector<uint8_t>                   encode_req_set_properties(const ReqSetPropertiesPayload& p);
+std::optional<ReqSetPropertiesPayload> decode_req_set_properties(std::span<const uint8_t> data);
+
+std::vector<uint8_t> encode_req_set_color_values(const ReqSetColorValuesPayload& p);
+std::optional<ReqSetColorValuesPayload> decode_req_set_color_values(std::span<const uint8_t> data);
+
+std::vector<uint8_t>                   encode_req_set_data_origin(const ReqSetDataOriginPayload& p);
+std::optional<ReqSetDataOriginPayload> decode_req_set_data_origin(std::span<const uint8_t> data);
+
+std::vector<uint8_t>                 encode_req_get_document(const ReqGetDocumentPayload& p);
+std::optional<ReqGetDocumentPayload> decode_req_get_document(std::span<const uint8_t> data);
+std::vector<uint8_t>                 encode_resp_document(const RespDocumentPayload& p);
+std::optional<RespDocumentPayload>   decode_resp_document(std::span<const uint8_t> data);
+
+std::vector<uint8_t>                encode_req_apply_style(const ReqApplyStylePayload& p);
+std::optional<ReqApplyStylePayload> decode_req_apply_style(std::span<const uint8_t> data);
+
+std::vector<uint8_t>                   encode_req_add_annotation(const ReqAddAnnotationPayload& p);
+std::optional<ReqAddAnnotationPayload> decode_req_add_annotation(std::span<const uint8_t> data);
+
+std::vector<uint8_t> encode_req_clear_annotations(const ReqClearAnnotationsPayload& p);
+std::optional<ReqClearAnnotationsPayload> decode_req_clear_annotations(
+    std::span<const uint8_t> data);
+
+std::vector<uint8_t>             encode_req_add_knob(const ReqAddKnobPayload& p);
+std::optional<ReqAddKnobPayload> decode_req_add_knob(std::span<const uint8_t> data);
 
 std::vector<uint8_t>               encode_req_reconnect(const ReqReconnectPayload& p);
 std::optional<ReqReconnectPayload> decode_req_reconnect(std::span<const uint8_t> data);

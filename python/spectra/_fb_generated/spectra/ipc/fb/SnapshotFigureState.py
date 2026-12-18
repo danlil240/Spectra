@@ -39,141 +39,21 @@ class SnapshotFigureState(object):
         return None
 
     # SnapshotFigureState
-    def Width(self):
+    def WindowGroup(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
         if o != 0:
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
-        return 1280
-
-    # SnapshotFigureState
-    def Height(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
-        if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
-        return 720
-
-    # SnapshotFigureState
-    def GridRows(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
-        if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Int32Flags, o + self._tab.Pos)
-        return 1
-
-    # SnapshotFigureState
-    def GridCols(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
-        if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Int32Flags, o + self._tab.Pos)
-        return 1
-
-    # SnapshotFigureState
-    def WindowGroup(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
-        if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 0
-
-    # SnapshotFigureState
-    def Axes(self, j):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
-        if o != 0:
-            x = self._tab.Vector(o)
-            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
-            x = self._tab.Indirect(x)
-            from spectra.ipc.fb.SnapshotAxisState import SnapshotAxisState
-            obj = SnapshotAxisState()
-            obj.Init(self._tab.Bytes, x)
-            return obj
-        return None
-
-    # SnapshotFigureState
-    def AxesLength(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
-        if o != 0:
-            return self._tab.VectorLen(o)
-        return 0
-
-    # SnapshotFigureState
-    def AxesIsNone(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
-        return o == 0
-
-    # SnapshotFigureState
-    def Series(self, j):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
-        if o != 0:
-            x = self._tab.Vector(o)
-            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
-            x = self._tab.Indirect(x)
-            from spectra.ipc.fb.SnapshotSeriesState import SnapshotSeriesState
-            obj = SnapshotSeriesState()
-            obj.Init(self._tab.Bytes, x)
-            return obj
-        return None
-
-    # SnapshotFigureState
-    def SeriesLength(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
-        if o != 0:
-            return self._tab.VectorLen(o)
-        return 0
-
-    # SnapshotFigureState
-    def SeriesIsNone(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
-        return o == 0
 
     # SnapshotFigureState
     def LiveFps(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
         if o != 0:
             return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
         return 0.0
 
-    # SnapshotFigureState
-    def LegendPosition(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
-        if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
-        return 5
-
-    # SnapshotFigureState
-    def Suptitle(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
-        if o != 0:
-            return self._tab.String(o + self._tab.Pos)
-        return None
-
-    # SnapshotFigureState
-    def ConstrainedLayout(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
-        if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
-        return 1
-
-    # SnapshotFigureState
-    def ShareX(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
-        if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
-        return 0
-
-    # SnapshotFigureState
-    def ShareY(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
-        if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
-        return 0
-
-    # SnapshotFigureState
-    def Style(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(34))
-        if o != 0:
-            return self._tab.String(o + self._tab.Pos)
-        return None
-
 def SnapshotFigureStateStart(builder):
-    builder.StartObject(16)
+    builder.StartObject(4)
 
 def Start(builder):
     SnapshotFigureStateStart(builder)
@@ -190,101 +70,17 @@ def SnapshotFigureStateAddTitle(builder, title):
 def AddTitle(builder, title):
     SnapshotFigureStateAddTitle(builder, title)
 
-def SnapshotFigureStateAddWidth(builder, width):
-    builder.PrependUint32Slot(2, width, 1280)
-
-def AddWidth(builder, width):
-    SnapshotFigureStateAddWidth(builder, width)
-
-def SnapshotFigureStateAddHeight(builder, height):
-    builder.PrependUint32Slot(3, height, 720)
-
-def AddHeight(builder, height):
-    SnapshotFigureStateAddHeight(builder, height)
-
-def SnapshotFigureStateAddGridRows(builder, gridRows):
-    builder.PrependInt32Slot(4, gridRows, 1)
-
-def AddGridRows(builder, gridRows):
-    SnapshotFigureStateAddGridRows(builder, gridRows)
-
-def SnapshotFigureStateAddGridCols(builder, gridCols):
-    builder.PrependInt32Slot(5, gridCols, 1)
-
-def AddGridCols(builder, gridCols):
-    SnapshotFigureStateAddGridCols(builder, gridCols)
-
 def SnapshotFigureStateAddWindowGroup(builder, windowGroup):
-    builder.PrependUint32Slot(6, windowGroup, 0)
+    builder.PrependUint32Slot(2, windowGroup, 0)
 
 def AddWindowGroup(builder, windowGroup):
     SnapshotFigureStateAddWindowGroup(builder, windowGroup)
 
-def SnapshotFigureStateAddAxes(builder, axes):
-    builder.PrependUOffsetTRelativeSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(axes), 0)
-
-def AddAxes(builder, axes):
-    SnapshotFigureStateAddAxes(builder, axes)
-
-def SnapshotFigureStateStartAxesVector(builder, numElems):
-    return builder.StartVector(4, numElems, 4)
-
-def StartAxesVector(builder, numElems):
-    return SnapshotFigureStateStartAxesVector(builder, numElems)
-
-def SnapshotFigureStateAddSeries(builder, series):
-    builder.PrependUOffsetTRelativeSlot(8, flatbuffers.number_types.UOffsetTFlags.py_type(series), 0)
-
-def AddSeries(builder, series):
-    SnapshotFigureStateAddSeries(builder, series)
-
-def SnapshotFigureStateStartSeriesVector(builder, numElems):
-    return builder.StartVector(4, numElems, 4)
-
-def StartSeriesVector(builder, numElems):
-    return SnapshotFigureStateStartSeriesVector(builder, numElems)
-
 def SnapshotFigureStateAddLiveFps(builder, liveFps):
-    builder.PrependFloat32Slot(9, liveFps, 0.0)
+    builder.PrependFloat32Slot(3, liveFps, 0.0)
 
 def AddLiveFps(builder, liveFps):
     SnapshotFigureStateAddLiveFps(builder, liveFps)
-
-def SnapshotFigureStateAddLegendPosition(builder, legendPosition):
-    builder.PrependUint8Slot(10, legendPosition, 5)
-
-def AddLegendPosition(builder, legendPosition):
-    SnapshotFigureStateAddLegendPosition(builder, legendPosition)
-
-def SnapshotFigureStateAddSuptitle(builder, suptitle):
-    builder.PrependUOffsetTRelativeSlot(11, flatbuffers.number_types.UOffsetTFlags.py_type(suptitle), 0)
-
-def AddSuptitle(builder, suptitle):
-    SnapshotFigureStateAddSuptitle(builder, suptitle)
-
-def SnapshotFigureStateAddConstrainedLayout(builder, constrainedLayout):
-    builder.PrependUint8Slot(12, constrainedLayout, 1)
-
-def AddConstrainedLayout(builder, constrainedLayout):
-    SnapshotFigureStateAddConstrainedLayout(builder, constrainedLayout)
-
-def SnapshotFigureStateAddShareX(builder, shareX):
-    builder.PrependUint8Slot(13, shareX, 0)
-
-def AddShareX(builder, shareX):
-    SnapshotFigureStateAddShareX(builder, shareX)
-
-def SnapshotFigureStateAddShareY(builder, shareY):
-    builder.PrependUint8Slot(14, shareY, 0)
-
-def AddShareY(builder, shareY):
-    SnapshotFigureStateAddShareY(builder, shareY)
-
-def SnapshotFigureStateAddStyle(builder, style):
-    builder.PrependUOffsetTRelativeSlot(15, flatbuffers.number_types.UOffsetTFlags.py_type(style), 0)
-
-def AddStyle(builder, style):
-    SnapshotFigureStateAddStyle(builder, style)
 
 def SnapshotFigureStateEnd(builder):
     return builder.EndObject()

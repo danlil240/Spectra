@@ -3,7 +3,9 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -12,6 +14,7 @@
 #include "client_router.hpp"
 #include "figure_model.hpp"
 #include "process_manager.hpp"
+#include "publish_pacer.hpp"
 #include "session_graph.hpp"
 #include "topic_registry.hpp"
 
@@ -27,6 +30,10 @@ struct ClientSlot
     bool       is_source_client = false;   // true = app pushing figures (not a render agent)
     ClientType client_type      = ClientType::UNKNOWN;
     uint64_t   client_id        = 0;   // monotonic, set on accept
+    // Protocol 2 document messages from an app, and its full documents
+    // waiting for the STATE_SNAPSHOT that names their figures.
+    ipc::DocumentReceiver                             documents;
+    std::unordered_map<uint64_t, ipc::FigureDocument> unclaimed_documents;
 };
 
 // Return value from message handlers — tells the event loop how to advance.
@@ -54,6 +61,9 @@ struct DaemonContext
     // Windows a client asked to close before their agent process had connected;
     // the close is delivered as soon as the agent says HELLO.
     std::unordered_set<ipc::WindowId> closing_windows;
+    // Owned by the daemon main loop; paces client changes to the windows.
+    // Null: every change goes at once.
+    PublishPacer* pacer = nullptr;
 };
 
 // ─── Helper functions (shared across handlers) ─────────────────────────────
@@ -68,6 +78,14 @@ bool send_state_snapshot(ipc::Connection&                 conn,
                          ipc::WindowId                    wid,
                          ipc::SessionId                   sid,
                          const ipc::StateSnapshotPayload& snap);
+
+// Sends a window the figures @p figure_ids: their documents and samples, then
+// the snapshot that names them (without axes and series) and the knobs.
+bool send_figures(ipc::Connection&             conn,
+                  ipc::WindowId                wid,
+                  ipc::SessionId               sid,
+                  FigureModel&                 model,
+                  const std::vector<uint64_t>& figure_ids);
 
 bool send_state_diff(ipc::Connection&             conn,
                      ipc::WindowId                wid,
@@ -96,10 +114,49 @@ bool send_resp_ok(ipc::Connection& conn,
                   ipc::RequestId   req_id,
                   ipc::WindowId    wid = ipc::INVALID_WINDOW);
 
-// Broadcast STATE_DIFF to all agents.
+// Sends the windows the changes @p diff made to the model: each window that
+// shows a changed figure gets that figure's update (a document or samples,
+// FigureModel::window_updates()), and every window a STATE_DIFF with the ops
+// that are not part of a document.  @p skip_window (a window whose own change
+// this is) gets no properties-only document, but the samples and structure
+// changes all the same.  @p changed names figures changed without an op.
+void publish_to_windows(DaemonContext&               ctx,
+                        const ipc::StateDiffPayload& diff,
+                        ipc::WindowId                skip_window = ipc::INVALID_WINDOW,
+                        std::span<const uint64_t>    changed     = {});
+
+// Whether a message of type @p t is a client's change that the windows may
+// get later (PublishPacer).  Every other message first sends what waits.
+bool defers_publish(ipc::MessageType t);
+
+// While alive, publish_to_windows() may hold back the change a message of
+// type @p t makes (defers_publish()); a message of any other type first
+// sends everything that waits.  No-op without ctx.pacer.
+class PublishScope
+{
+   public:
+    PublishScope(DaemonContext& ctx, ipc::MessageType t);
+    ~PublishScope();
+    PublishScope(const PublishScope&)            = delete;
+    PublishScope& operator=(const PublishScope&) = delete;
+
+   private:
+    DaemonContext& ctx_;
+};
+
+// Sends every waiting figure's update now.
+void flush_waiting(DaemonContext& ctx);
+// Sends the waiting figures that are due and whose windows can take data
+// without blocking, and those past PublishPacer::CAP whatever their windows.
+void flush_due(DaemonContext& ctx);
+// How long the loop may sleep before flush_due() has work, in ms; -1 when
+// nothing waits.
+int publish_timeout_ms(const DaemonContext& ctx);
+
+// publish_to_windows().
 void broadcast_diff_to_agents(DaemonContext& ctx, const ipc::StateDiffPayload& diff);
 
-// Broadcast STATE_DIFF to all handshaked clients.
+// publish_to_windows(), and the STATE_DIFF to every other handshaked client.
 void broadcast_diff_to_all(DaemonContext& ctx, const ipc::StateDiffPayload& diff);
 
 // Notify all Python clients about a window closed event.

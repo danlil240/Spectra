@@ -59,8 +59,22 @@ class WelcomePayload(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # WelcomePayload
+    def ProtocolMajor(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint16Flags, o + self._tab.Pos)
+        return 0
+
+    # WelcomePayload
+    def ProtocolMinor(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint16Flags, o + self._tab.Pos)
+        return 0
+
 def WelcomePayloadStart(builder):
-    builder.StartObject(5)
+    builder.StartObject(7)
 
 def Start(builder):
     WelcomePayloadStart(builder)
@@ -94,6 +108,18 @@ def WelcomePayloadAddMode(builder, mode):
 
 def AddMode(builder, mode):
     WelcomePayloadAddMode(builder, mode)
+
+def WelcomePayloadAddProtocolMajor(builder, protocolMajor):
+    builder.PrependUint16Slot(5, protocolMajor, 0)
+
+def AddProtocolMajor(builder, protocolMajor):
+    WelcomePayloadAddProtocolMajor(builder, protocolMajor)
+
+def WelcomePayloadAddProtocolMinor(builder, protocolMinor):
+    builder.PrependUint16Slot(6, protocolMinor, 0)
+
+def AddProtocolMinor(builder, protocolMinor):
+    WelcomePayloadAddProtocolMinor(builder, protocolMinor)
 
 def WelcomePayloadEnd(builder):
     return builder.EndObject()

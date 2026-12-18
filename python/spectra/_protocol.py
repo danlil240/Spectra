@@ -8,8 +8,8 @@ MAGIC = b"\x53\x50"  # 'S' 'P'
 HEADER_SIZE = 40
 MAX_PAYLOAD_SIZE = 256 * 1024 * 1024  # 256 MiB
 
-PROTOCOL_MAJOR = 1
-PROTOCOL_MINOR = 1
+PROTOCOL_MAJOR = 2
+PROTOCOL_MINOR = 0
 
 # Default figure window size, mirroring include/spectra/window_defaults.hpp so
 # Python-created windows match the in-process C++ app.
@@ -42,6 +42,10 @@ RESP_ERR = 0x0011
 STATE_SNAPSHOT = 0x0300
 STATE_DIFF = 0x0301
 ACK_STATE = 0x0302
+# A figure as its document state (backend → windows; not sent by this client)
+STATE_DOCUMENT = 0x0303
+STATE_SAMPLES = 0x0304
+STATE_DOCUMENT_END = 0x0305
 
 # Python → Backend: figure/series lifecycle
 REQ_CREATE_FIGURE = 0x0500
@@ -50,16 +54,28 @@ REQ_CREATE_AXES = 0x0502
 REQ_ADD_SERIES = 0x0503
 REQ_REMOVE_SERIES = 0x0504
 REQ_SET_DATA = 0x0505
-REQ_UPDATE_PROPERTY = 0x0506
 REQ_SHOW = 0x0507
 REQ_CLOSE_FIGURE = 0x0508
 REQ_APPEND_DATA = 0x0509
-REQ_UPDATE_BATCH = 0x050A
+# Properties of one node by ID (protocol 1.2): see _doc_encode.py.
+REQ_SET_PROPERTIES = 0x050B
+REQ_SET_COLOR_VALUES = 0x050C   # protocol 1.2
+REQ_APPLY_STYLE = 0x050D        # protocol 1.2
+REQ_ADD_ANNOTATION = 0x050E     # protocol 1.2
+REQ_CLEAR_ANNOTATIONS = 0x050F  # protocol 1.2
+NODE_FIGURE = 0
+NODE_AXES = 1
+NODE_SERIES = 2
+NODE_SERIES_KIND = 3
+NODE_ANNOTATION = 4
 
 # Python → Backend: queries
 REQ_GET_SNAPSHOT = 0x0510
 REQ_LIST_FIGURES = 0x0511
 REQ_EXPORT_FIGURE = 0x0512
+REQ_ADD_KNOB = 0x0513           # protocol 1.2
+REQ_SET_DATA_ORIGIN = 0x0514    # protocol 1.2
+REQ_GET_DOCUMENT = 0x0515       # protocol 2.0
 
 # Python → Backend: animation
 REQ_ANIM_START = 0x0520
@@ -75,6 +91,7 @@ RESP_AXES_CREATED = 0x0541
 RESP_SERIES_ADDED = 0x0542
 RESP_SNAPSHOT = 0x0543
 RESP_FIGURE_LIST = 0x0544
+RESP_DOCUMENT = 0x0545          # protocol 2.0
 
 # Backend → Python: events
 EVT_WINDOW_CLOSED = 0x0550

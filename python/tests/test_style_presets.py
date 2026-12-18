@@ -1,5 +1,6 @@
-"""Plot style presets — spectra.style.use / style.context and Figure.apply_style
-send the figure "style" property (see src/ipc/style_state.hpp).
+"""Plot style presets — spectra.style.use / style.context and Figure.apply_style.
+A style goes to the backend as a dedicated REQ_APPLY_STYLE request
+({"figure_id", "style"}; see src/ipc/style_state.hpp).
 
 Run: python -m pytest tests/test_style_presets.py -v
 """
@@ -14,18 +15,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import spectra
 from spectra import _protocol as P
 from spectra import style
-from spectra._codec_fb import decode_fb_req_update_property
 from spectra._figure import Figure
-
-
-class _FakeSession:
-    def __init__(self):
-        self.sent = []
-
-    def _request(self, msg_type, payload):
-        assert msg_type == P.REQ_UPDATE_PROPERTY
-        self.sent.append(decode_fb_req_update_property(payload))
-        return {}
+from tests.doc_decode import RecordingSession
 
 
 @pytest.fixture(autouse=True)
@@ -41,25 +32,25 @@ def test_available_matches_the_backend_presets():
         assert name in style.available
 
 
-def test_apply_style_sends_the_style_property():
-    session = _FakeSession()
-    fig = Figure(session, 5)
+def test_apply_style_sends_the_style_request():
+    sess = RecordingSession()
+    fig = Figure(sess, 5)
     fig.apply_style("paper")
-    (msg,) = session.sent
-    assert msg["prop"] == "style"
+    (msg_type, msg) = sess.requests[0]
+    assert msg_type == P.REQ_APPLY_STYLE
     assert msg["figure_id"] == 5
-    assert msg["str_val"] == "paper"
+    assert msg["style"] == "paper"
     assert fig.style == "paper"
 
 
 def test_unknown_style_raises_and_sends_nothing():
-    session = _FakeSession()
-    fig = Figure(session, 1)
+    sess = RecordingSession()
+    fig = Figure(sess, 1)
     with pytest.raises(ValueError):
         fig.apply_style("comic-sans")
     with pytest.raises(ValueError):
         style.use("comic-sans")
-    assert session.sent == []
+    assert sess.requests == []
 
 
 def test_use_and_context_set_the_default_for_new_figures():

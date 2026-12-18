@@ -495,14 +495,10 @@ TEST(SubplotLayoutPersistence, WorkspaceJsonRoundTrip)
     std::filesystem::remove(path);
 }
 
-TEST(SubplotLayoutTransport, SnapshotRoundTripRebuildsTheWindowFigure)
+TEST(SubplotLayoutTransport, SnapshotRebuildsTheModelFigure)
 {
-    auto                      fig = layout_figure_fixture();
-    ipc::StateSnapshotPayload p;
-    p.figures.push_back(figure_to_snapshot(*fig, 3));
-    auto back = ipc::decode_state_snapshot(ipc::encode_state_snapshot(p));
-    ASSERT_TRUE(back.has_value());
-    const auto& s = back->figures.at(0);
+    auto       fig = layout_figure_fixture();
+    const auto s   = figure_to_snapshot(*fig, 3);
     EXPECT_EQ(s.suptitle, "Run 42");
     EXPECT_EQ(s.constrained_layout, 0);
     EXPECT_EQ(s.share_x, static_cast<uint8_t>(ShareAxes::Col));
@@ -510,17 +506,6 @@ TEST(SubplotLayoutTransport, SnapshotRoundTripRebuildsTheWindowFigure)
     auto live = agent::build_figure_from_snapshot(s);
     ASSERT_TRUE(live);
     expect_layout_restored(*live, false);
-}
-
-TEST(SubplotLayoutTransport, OlderSnapshotsKeepDefaults)
-{
-    ipc::StateSnapshotPayload p;
-    p.figures.emplace_back();
-    auto back = ipc::decode_state_snapshot(ipc::encode_state_snapshot(p));
-    ASSERT_TRUE(back.has_value());
-    EXPECT_TRUE(back->figures[0].suptitle.empty());
-    EXPECT_EQ(back->figures[0].constrained_layout, 1);
-    EXPECT_EQ(back->figures[0].share_x, 0);
 }
 
 TEST(SubplotLayoutTransport, DiffOpsUpdateTheDaemonModel)

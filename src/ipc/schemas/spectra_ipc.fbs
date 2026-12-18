@@ -29,6 +29,9 @@ table WelcomePayload {
     process_id: uint64 = 0;
     heartbeat_ms: uint32 = 5000;
     mode: string;
+    // The backend's protocol version (1.2 and later); absent from older ones.
+    protocol_major: uint16 = 0;
+    protocol_minor: uint16 = 0;
 }
 
 // ─── Response ────────────────────────────────────────────────────────────────
@@ -86,113 +89,13 @@ table CmdCloseWindowPayload {
 
 // ─── State sync ──────────────────────────────────────────────────────────────
 
-// 2D text annotation (spectra::TextAnnotation).
-table SnapshotAnnotationState {
-    x: float = 0.0;
-    y: float = 0.0;
-    text: string;
-    has_color: bool = false;
-    color_r: float = 0.0;
-    color_g: float = 0.0;
-    color_b: float = 0.0;
-    color_a: float = 1.0;
-    font_size: float = 0.0;
-    halign: uint8 = 0;
-    valign: uint8 = 2;
-    has_arrow: bool = false;
-    arrow_x: float = 0.0;
-    arrow_y: float = 0.0;
-    visible: bool = true;
-    style: [float];   // optional box / halo / rotation (ipc::pack_annotation_style)
-}
-
-table SnapshotAxisState {
-    x_min: double = 0.0;
-    x_max: double = 1.0;
-    y_min: double = 0.0;
-    y_max: double = 1.0;
-    z_min: double = 0.0;
-    z_max: double = 1.0;
-    grid_visible: bool = true;
-    is_3d: bool = false;
-    x_label: string;
-    y_label: string;
-    title: string;
-    annotations: [SnapshotAnnotationState];
-    x_scale: uint8 = 0;          // spectra::ScaleType
-    y_scale: uint8 = 0;
-    x_datetime: bool = false;    // date-time tick labels
-    y_datetime: bool = false;
-    bar_mode: uint8 = 0;         // spectra::BarMode
-    light_mode: uint8 = 0;       // spectra::LightMode (3D)
-    fog: float = 0.0;            // Axes3D::fog
-    light_angles_set: bool = false;
-    light_azimuth: float = 0.0;  // degrees, when light_angles_set
-    light_elevation: float = 0.0;
-    colorbar_visible: bool = false;  // AxesBase::show_colorbar
-    xticks_set: bool = false;        // fixed ticks (Axes::xticks / yticks)
-    yticks_set: bool = false;
-    xtick_positions: [double];
-    ytick_positions: [double];
-    xtick_labels: [string];          // empty = formatted values
-    ytick_labels: [string];
-    twin_of: int32 = -1;             // twinx(): index of the host axes, -1 = none
-    colorbar_label: string;          // AxesBase::colorbar_label, empty = none
-}
-
-table SnapshotSeriesState {
-    name: string;
-    series_type: string;
-    color_r: float = 1.0;
-    color_g: float = 1.0;
-    color_b: float = 1.0;
-    color_a: float = 1.0;
-    line_width: float = 2.0;
-    marker_size: float = 6.0;
-    visible: bool = true;
-    opacity: float = 1.0;
-    point_count: uint32 = 0;
-    axes_index: uint32 = 0;
-    data: [float];
-    color_index: int32 = -1;   // data-palette slot of an auto-coloured series, -1 = explicit
-    color_letter: ubyte = 0;   // format-string colour letter (r g b c m y k w), 0 = none
-    x_origin: double = 0.0;    // double-precision data origin: x = x_origin + data x
-    y_origin: double = 0.0;    // double-precision data origin: y = y_origin + data y
-    categories: [string];      // bar category names
-    line_style: ubyte = 255;   // spectra::LineStyle, 255 = series type default
-    marker_style: ubyte = 255; // spectra::MarkerStyle, 255 = series type default
-    draw_style: ubyte = 0;     // spectra::DrawStyle (line series)
-    dense_mode: ubyte = 0;     // spectra::DenseLineMode (line series)
-    depth_shade: ubyte = 255;  // 3D depth shade 0/1, 255 = series type default
-    show_edges: bool = false;  // surface edge lines over the faces
-    contour_levels: int32 = 0; // surface floor contour levels, 0 = off
-    edge_color: [float];       // surface edge RGBA (4 floats), absent = default
-    colormap: ubyte = 255;     // spectra::ColormapType, 255 = series type default
-    colormap_reversed: bool = false;
-    colormap_range_set: bool = false;  // explicit value range, else the data range
-    colormap_min: float = 0.0;
-    colormap_max: float = 1.0;
-    colormap_colors: [float];  // Custom colormap colours (RGBA), Colormap::from_colors
-    color_values: [float];     // per-point colormap values (colormapped scatter)
-}
-
+// A figure in the snapshot's list.  Its content travels as a document
+// (STATE_DOCUMENT, STATE_SAMPLES, STATE_DOCUMENT_END).
 table SnapshotFigureState {
     figure_id: uint64 = 0;
     title: string;
-    width: uint32 = 1280;
-    height: uint32 = 720;
-    grid_rows: int32 = 1;
-    grid_cols: int32 = 1;
-    window_group: uint32 = 0;
-    axes: [SnapshotAxisState];
-    series: [SnapshotSeriesState];
-    live_fps: float = 0.0;
-    legend_position: uint8 = 5;   // spectra::LegendPosition (5 = Best)
-    suptitle: string;             // Figure::suptitle()
-    constrained_layout: uint8 = 1;   // FigureStyle::constrained_layout
-    share_x: uint8 = 0;           // spectra::ShareAxes of Figure::share_x()
-    share_y: uint8 = 0;           // spectra::ShareAxes of Figure::share_y()
-    style: string;                // built-in plot style name, empty = none
+    window_group: uint32 = 0;   // figures with the same non-zero group share one window
+    live_fps: float = 0.0;      // >0 = live at this rate
 }
 
 table SnapshotKnobState {
@@ -280,6 +183,37 @@ table AckStatePayload {
     revision: uint64 = 0;
 }
 
+// A figure as its document state.  doc is a FigureDoc buffer
+// (src/doc/schema/doc_state.fbs), verified on its own by the receiver.
+table StateDocumentPayload {
+    figure_id: uint64 = 0;
+    revision: uint64 = 0;
+    window_group: uint32 = 0;
+    live_fps: float = 0.0;
+    full: bool = false;          // samples and STATE_DOCUMENT_END follow
+    doc: [ubyte];
+    // A full document of a figure the receiver has, whose series keep their
+    // samples: series_from[i] is the index, in the receiver's previous
+    // document, of the series whose samples series i keeps, or -1 for a new
+    // series.  Only the samples of new and changed series follow.
+    keep_samples: bool = false;
+    series_from: [int];
+}
+
+// One SeriesData buffer of series series_index (FigureDoc.series order).
+table StateSamplesPayload {
+    figure_id: uint64 = 0;
+    series_index: uint32 = 0;
+    append: bool = false;
+    data: [ubyte];
+    // After an append, keep only the newest keep_points points (0 = all).
+    keep_points: uint32 = 0;
+}
+
+table StateDocumentEndPayload {
+    figure_id: uint64 = 0;
+}
+
 // ─── Input events ────────────────────────────────────────────────────────────
 
 enum InputType : uint8 {
@@ -341,20 +275,6 @@ table ReqSetDataPayload {
     data: [float];
 }
 
-table ReqUpdatePropertyPayload {
-    figure_id: uint64 = 0;
-    axes_index: uint32 = 0;
-    series_index: uint32 = 0;
-    property: string;
-    f1: double = 0.0;
-    f2: double = 0.0;
-    f3: double = 0.0;
-    f4: double = 0.0;
-    bool_val: bool = false;
-    str_val: string;
-    data: [float];   // bulk payload ("annotation": packed annotation floats)
-}
-
 table ReqShowPayload {
     figure_id: uint64 = 0;
     window_id: uint64 = 0;
@@ -379,13 +299,103 @@ table ReqAppendDataPayload {
     data: [float];
 }
 
-table ReqUpdateBatchPayload {
-    updates: [ReqUpdatePropertyPayload];
-}
-
 table ReqReconnectPayload {
     session_id: uint64 = 0;
     session_token: string;
+}
+
+// The node of a figure a REQ_SET_PROPERTIES names, and its state table
+// (src/doc/schema/doc_state.fbs).
+enum PropertyNode : ubyte {
+    FIGURE      = 0,   // FigureState
+    AXES        = 1,   // AxesState, or Axes3DState for a 3D axes
+    SERIES      = 2,   // SeriesState
+    SERIES_KIND = 3,   // the series type's own table (LineState, BarState, ...)
+    ANNOTATION  = 4,   // AnnotationState of a 2D axes' annotation
+}
+
+// Sets the properties props (property IDs of the node's table,
+// src/doc/generated/doc_state_props.hpp) of one node to their values in
+// state, a buffer of that table which may hold only them.  The node's other
+// properties keep their values.  The buffers carry no type tag: a table of
+// another node that verifies and uses IDs this node has is taken as this
+// node's, so a client must send the node's own table.
+table PropertyChange {
+    figure_id: uint64 = 0;
+    node: PropertyNode = FIGURE;
+    index: uint32 = 0;        // the axes or series, as the client numbers them
+    annotation: uint32 = 0;   // ANNOTATION: its index among the axes' annotations
+    props: [ushort];
+    state: [ubyte];
+}
+
+// The changes are applied in order.  A request with a change to a figure the
+// client may not change is refused whole; otherwise the backend stops at the
+// first change it refuses, keeps the ones before it and names it in the error.
+table ReqSetPropertiesPayload {
+    changes: [PropertyChange];
+}
+
+// Client → Backend: set a scatter's per-point colormap values.
+table ReqSetColorValuesPayload {
+    figure_id: uint64 = 0;
+    series_index: uint32 = 0;
+    values: [float];
+}
+
+// Client → Backend: set a 2D series' double-precision data origins.
+table ReqSetDataOriginPayload {
+    figure_id: uint64 = 0;
+    series_index: uint32 = 0;
+    x: double = 0.0;
+    y: double = 0.0;
+}
+
+// Client to backend: one figure's document (protocol 2.0).
+table ReqGetDocumentPayload {
+    figure_id: uint64 = 0;
+    samples: bool = false;       // with every series' samples
+}
+
+// Backend to client: the answer to REQ_GET_DOCUMENT.  doc is a FigureDoc
+// buffer, as STATE_DOCUMENT and .spectra files hold it; samples, when asked
+// for, are what STATE_SAMPLES would carry, in the order they apply.
+// window_group and live_fps are as STATE_DOCUMENT gives them.
+table RespDocumentPayload {
+    figure_id: uint64 = 0;
+    doc: [ubyte];
+    samples: [StateSamplesPayload];
+    window_group: uint32 = 0;
+    live_fps: float = 0.0;
+}
+
+// Client → Backend: apply a built-in plot style to a whole figure.
+table ReqApplyStylePayload {
+    figure_id: uint64 = 0;
+    style: string;
+}
+
+// Client → Backend: add a text annotation to a 2D axes.
+table ReqAddAnnotationPayload {
+    figure_id: uint64 = 0;
+    axes_index: uint32 = 0;
+    props: [ushort];
+    state: [ubyte];
+}
+
+// Client → Backend: remove a 2D axes' annotations.
+table ReqClearAnnotationsPayload {
+    figure_id: uint64 = 0;
+    axes_index: uint32 = 0;
+}
+
+// Client → Backend: add an interactive parameter knob.
+table ReqAddKnobPayload {
+    figure_id: uint64 = 0;
+    name: string;
+    value: float = 0.0;
+    lower: float = 0.0;   // not min / max: see Limits in doc_state.fbs
+    upper: float = 1.0;
 }
 
 // ─── Python responses ────────────────────────────────────────────────────────

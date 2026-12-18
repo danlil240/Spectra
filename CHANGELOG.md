@@ -11,6 +11,11 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-18
+
+Figures are saved as version 8 files, which keep every property and series type; 0.5.3 and older
+cannot open them. `spectra-backend` refuses clients of another IPC protocol version and says why.
+
 ### Added
 
 - Scatter, bar and histogram plots from the GUI: "Plot as" in the CSV column picker, the Plot
@@ -116,6 +121,9 @@ summarise the main changes rather than listing every commit.
   They are saved now; older Spectra versions open the new files and skip what they do not know.
 - A saved figure with 2D and 3D subplots reloaded them into the same grid cell, and an empty
   cell before a subplot was dropped; each subplot now loads back into its own cell.
+- Duplicate Figure (and Split with a copy) dropped image, contour, stem, 2D shape, 3D shape,
+  chunked line and plugin series, twin axes, the colorbar and fixed axis limits. The copy now
+  goes through the figure file format, so it keeps everything a saved figure keeps.
 - A C++ program in multi-process mode sends chunked line series to the window. Mesh, shape and
   plugin series are still not shown there; a warning names them.
 - About 150 findings from the round-2 UI/UX QA (IDs in each commit), among them: large Copy Data
@@ -129,7 +137,12 @@ summarise the main changes rather than listing every commit.
   longer zooms the plot; one right-click on a line selects it and opens its menu, also while
   another menu is open.
 - Stacked plots line up when one has a right Y axis, colour bar or outside legend.
+- The hover tooltip and status-bar readout show as soon as the pointer moves from a window
+  (a dialog, menu or panel) onto the plot, instead of after a second move.
 - ROS 2: closing a window could hang the app when the parameter editor was closed right after it opened.
+- "Failed to create Vulkan instance" names the VkResult. The App documentation describes why, on
+  Linux with the NVIDIA driver, a process can create only about 26 Apps one after another (about
+  10 before falling back to llvmpipe when Mesa's Vulkan drivers are installed too).
 
 ## [0.5.3] - 2026-12-13
 
@@ -679,7 +692,8 @@ First tagged release.
 - Packaging: `.deb`, `.rpm`, AppImage, macOS and Windows installers, man page and shell
   completions.
 
-[Unreleased]: https://github.com/danlil240/Spectra/compare/v0.5.3...HEAD
+[Unreleased]: https://github.com/danlil240/Spectra/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/danlil240/Spectra/compare/v0.5.3...v0.6.0
 [0.5.3]: https://github.com/danlil240/Spectra/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/danlil240/Spectra/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/danlil240/Spectra/compare/v0.5.0...v0.5.1

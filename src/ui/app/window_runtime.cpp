@@ -12,6 +12,7 @@
 #include "series_removal_wiring.hpp"
 #include "render/vulkan/vk_backend.hpp"
 #include <spectra/figure_registry.hpp>
+#include "pointer_move_replay.hpp"
 #include "window_ui_context.hpp"
 #include "zoom_level.hpp"
 #include "ui/input/view_history.hpp"
@@ -636,6 +637,30 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
         // keys all go through set_interaction_mode); keep the input handler in
         // step with it.
         input_handler.set_tool_mode(imgui_ui->get_interaction_mode());
+
+        // A pointer move that went to a window because ImGui still saw the
+        // pointer over it reaches the plot now that ImGui has let go, so the
+        // hover tooltip shows without another move.
+        if (ui_ctx.event_cursor_valid)
+            replay_pending_pointer_move(
+                ui_ctx.pointer_move_pending,
+                ui_ctx.event_cursor_x,
+                ui_ctx.event_cursor_y,
+                ui_ctx.cmd_palette.is_open(),
+                *imgui_ui,
+                input_handler,
+                [&](double px, double py)
+                {
+                    if (!dock_system.is_split())
+                        return;
+                    SplitPane* root = dock_system.split_view().root();
+                    SplitPane* pane =
+                        root ? root->find_at_point(static_cast<float>(px), static_cast<float>(py))
+                             : nullptr;
+                    if (pane && pane->is_leaf())
+                        if (Figure* pfig = registry_.get(pane->figure_index()))
+                            input_handler.set_figure(pfig);
+                });
 
         // Feed cursor data to status bar (current limits: live data scrolls
         // under a still pointer)

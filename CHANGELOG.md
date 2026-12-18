@@ -56,6 +56,9 @@ summarise the main changes rather than listing every commit.
 - A client can ask the backend for one figure as it holds it (`REQ_GET_DOCUMENT`): the reply is
   the figure's document, the bytes its windows and a `.spectra` file get, with the samples when
   asked for (error 404 for an unknown figure, 413 when the samples do not fit in one message).
+- A state snapshot (`STATE_SNAPSHOT`, and the reply to `REQ_GET_SNAPSHOT`) lists the figures (id,
+  title, window group and live rate) and the knobs. A figure's axes and series travel only as its
+  document: ask for it with `REQ_GET_DOCUMENT`.
 
 ### Fixed
 

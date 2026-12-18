@@ -73,89 +73,6 @@ def session():
         log.close()
 
 
-def _snapshot(session):
-    """The backend's figure model, decoded into plain dicts."""
-    from spectra._fb_generated.spectra.ipc.fb.StateSnapshotPayload import (
-        StateSnapshotPayload,
-    )
-
-    resp = session._request(P.REQ_GET_SNAPSHOT, b"")
-    assert resp["header"]["type"] == P.RESP_SNAPSHOT
-    payload = resp["payload"]
-    assert payload[0] == P.PAYLOAD_FORMAT_FLATBUFFERS
-    snap = StateSnapshotPayload.GetRootAs(bytearray(payload[1:]), 0)
-
-    def s(raw):
-        return raw.decode("utf-8") if raw else ""
-
-    figures = {}
-    for i in range(snap.FiguresLength()):
-        f = snap.Figures(i)
-        axes = []
-        for a in range(f.AxesLength()):
-            ax = f.Axes(a)
-            axes.append(
-                {
-                    "xlim": (ax.XMin(), ax.XMax()),
-                    "ylim": (ax.YMin(), ax.YMax()),
-                    "grid": ax.GridVisible(),
-                    "xlabel": s(ax.XLabel()),
-                    "ylabel": s(ax.YLabel()),
-                    "title": s(ax.Title()),
-                    "scale": (ax.XScale(), ax.YScale()),
-                    "datetime": (ax.XDatetime(), ax.YDatetime()),
-                    "colorbar": ax.ColorbarVisible(),
-                    "twin_of": ax.TwinOf(),
-                    "xticks": (ax.XticksSet(),
-                               [ax.XtickPositions(j) for j in range(ax.XtickPositionsLength())],
-                               [s(ax.XtickLabels(j)) for j in range(ax.XtickLabelsLength())]),
-                    "annotation_styles": [
-                        [ax.Annotations(n).Style(j)
-                         for j in range(ax.Annotations(n).StyleLength())]
-                        for n in range(ax.AnnotationsLength())
-                    ],
-                    "annotations": [
-                        (a.X(), a.Y(), s(a.Text()), a.HasColor(),
-                         (a.ColorR(), a.ColorG(), a.ColorB(), a.ColorA()), a.FontSize(),
-                         a.Halign(), a.Valign(), a.HasArrow(), (a.ArrowX(), a.ArrowY()),
-                         a.Visible())
-                        for a in (ax.Annotations(n) for n in range(ax.AnnotationsLength()))
-                    ],
-                }
-            )
-        series = []
-        for k in range(f.SeriesLength()):
-            se = f.Series(k)
-            series.append(
-                {
-                    "name": s(se.Name()),
-                    "type": s(se.SeriesType()),
-                    "axes": se.AxesIndex(),
-                    "points": se.PointCount(),
-                    # Logical values (the model may store data relative to an origin).
-                    "data": [se.Data(j) for j in range(se.DataLength())],
-                    "origin": (se.XOrigin(), se.YOrigin()),
-                    "color": (se.ColorR(), se.ColorG(), se.ColorB(), se.ColorA()),
-                    "line_width": se.LineWidth(),
-                    "visible": se.Visible(),
-                    "categories": [s(se.Categories(j)) for j in range(se.CategoriesLength())],
-                    "line_style": se.LineStyle(),
-                    "marker_style": se.MarkerStyle(),
-                    "draw_style": (se.DrawStyle(), se.DenseMode()),
-                    "colormap": se.Colormap(),
-                    "color_values": [se.ColorValues(j) for j in range(se.ColorValuesLength())],
-                }
-            )
-        figures[f.FigureId()] = {
-            "title": s(f.Title()),
-            "grid": (f.GridRows(), f.GridCols()),
-            "axes": axes,
-            "series": series,
-            "live_fps": f.LiveFps(),
-        }
-    return figures
-
-
 def _doc(session, figure_id):
     """Figure @p figure_id as the backend holds it: decode_document's keys plus
     "data" ({series index: the decoded SeriesData with the sample blocks applied
@@ -348,18 +265,13 @@ def test_set_properties_gives_the_recorded_figure(session):
         b.set_visible(False)
         c.set_opacity(0.5)
         ax.set_xlim(-2.0, 8.5)
-        x_only = _snapshot(session)[fig.id]["axes"]   # the y range as set_xlim left it
-        x_only_doc = _doc(session, fig.id)            # the same moment, as a document
+        x_only = _doc(session, fig.id)   # the y range as set_xlim left it
         ax.set_ylim(-1.0, 3.0)
         a.set_line_width(3.5)
         box.set_xlim(-4.0, 4.0)
         box.set_ylim(-3.0, 3.0)
-        kinds = set(sent) - {P.REQ_GET_SNAPSHOT, P.REQ_GET_DOCUMENT}
-        state = _snapshot(session)[fig.id]
-        doc = _doc(session, fig.id)
-        return (kinds, x_only, state["axes"], state["series"],
-                _snapshot(session)[box._figure_id]["axes"],
-                x_only_doc, doc, _doc(session, box._figure_id))
+        kinds = set(sent) - {P.REQ_GET_DOCUMENT}
+        return kinds, x_only, _doc(session, fig.id), _doc(session, box._figure_id)
 
     session._request = spy
     try:
@@ -367,15 +279,20 @@ def test_set_properties_gives_the_recorded_figure(session):
     finally:
         session._request = request
     assert kinds == {P.REQ_SET_PROPERTIES}
-    _check_golden("set_properties_golden.json", new[:4])
-    _check_golden("set_properties_doc_golden.json", new[4:])
-    x_only, axes, series, box = new[:4]
-    assert [s["name"] for s in series] == ["first", "b", "c"]
-    assert series[1]["visible"] is False
-    assert _close(x_only[0]["xlim"], (-2.0, 8.5))
-    assert _close(axes[0]["xlim"], (-2.0, 8.5)) and _close(axes[0]["ylim"], (-1.0, 3.0))
-    assert math.isclose(series[0]["line_width"], 3.5)
-    assert _close(box[0]["xlim"], (-4.0, 4.0)) and _close(box[0]["ylim"], (-3.0, 3.0))
+    _check_golden("set_properties_doc_golden.json", new)
+    x_only, doc, box = new
+    labels = [s["series"].get("label", "") for s in doc["series"]]
+    assert labels == ["first", "b", "c"]
+    assert doc["series"][1]["series"]["visible"] is False
+
+    def limits(f):
+        a = f["axes"][0]["axes"][1]
+        return [a[k][e] for k in ("x_limits", "y_limits") for e in ("lower", "upper")]
+
+    assert _close(limits(x_only)[:2], (-2.0, 8.5))
+    assert _close(limits(doc), (-2.0, 8.5, -1.0, 3.0))
+    assert math.isclose(doc["series"][0]["kind"][1].get("width", 2), 3.5)
+    assert _close(limits(box), (-4.0, 4.0, -3.0, 3.0))
 
 
 def test_set_line_width_without_a_width_sends_nothing(session):
@@ -395,8 +312,7 @@ def test_set_line_width_without_a_width_sends_nothing(session):
 def test_every_setter_by_id_gives_the_recorded_figures(session):
     """Every setter that sets a document property sends REQ_SET_PROPERTIES (or
     the request for what is not a property) and leaves the backend's figures
-    as the old requests did.  Properties the snapshot does not report are
-    covered by the message kinds only."""
+    as the old requests did."""
     sent = []
     request = session._request
 
@@ -486,9 +402,8 @@ def test_every_setter_by_id_gives_the_recorded_figures(session):
         dots.set_color_values([0.5, 1.5])
         line.set_data([1.7e9, 1.7e9 + 1.0, 1.7e9 + 2.0], [0.0, 1.0, 0.5])   # sends an origin
         session._add_knob(fig.id, "gain", 0.5, 0.0, 1.0)
-        kinds = set(sent) - {P.REQ_GET_SNAPSHOT, P.REQ_GET_DOCUMENT}
-        snap = _snapshot(session)
-        return kinds, snap[fig.id], snap[box_fig.id], _doc(session, fig.id), _doc(session, box_fig.id)
+        kinds = set(sent) - {P.REQ_GET_DOCUMENT}
+        return kinds, _doc(session, fig.id), _doc(session, box_fig.id)
 
     session._request = spy
     try:
@@ -501,23 +416,16 @@ def test_every_setter_by_id_gives_the_recorded_figures(session):
         P.REQ_SET_DATA_ORIGIN, P.REQ_ADD_KNOB,
     }
 
-    def without_ids(figure):
-        return {k: v for k, v in figure.items() if k not in ("id", "figure_id")}
-
-    _check_golden("every_setter_golden.json", [without_ids(f) for f in new[:2]])
     # Documents hold no figure ids, so there is nothing to strip.
-    _check_golden("every_setter_doc_golden.json", new[2:])
-    flat, box = new[:2]
-    a = flat["axes"]
-    assert (a[1]["xlabel"], a[1]["ylabel"], a[1]["title"]) == ("bx", "by", "bt")
-    assert _close(a[1]["xlim"], (-1.0, 3.0)) and _close(a[1]["ylim"], (0.0, 2.0))
-    assert a[0]["xticks"][1] == [0.0, 2.5, 5.0]
-    notes = a[0]["annotations"]
-    assert [n[2] for n in notes] == ["edited", "plain"]
-    assert notes[0][3] and notes[0][8] and notes[0][6] == 1   # colour, arrow, centred
-    assert not notes[1][10]                                      # hidden
-    assert [n[2] for n in a[1]["annotations"]] == ["after clear"]
-    assert flat["series"][0]["origin"][0] > 1.0e9
+    _check_golden("every_setter_doc_golden.json", new)
+    flat = new[0]
+    a0, a1 = (cell["axes"][1] for cell in flat["axes"])
+    assert (a1.get("xlabel"), a1.get("ylabel"), a1.get("title")) == ("bx", "by", "bt")
+    xl, yl = a1["x_limits"], a1["y_limits"]
+    assert _close((xl["lower"], xl["upper"]), (-1.0, 3.0))
+    assert _close((yl["lower"], yl["upper"]), (0.0, 2.0))
+    assert a0["xticks"]["positions"] == [0.0, 2.5, 5.0]
+    assert flat["data"][0].get("x_offset", 0.0) > 1.0e9   # the origin set_data sent
 
 
 def test_property_changes_in_one_request_stop_at_the_first_refused(session):

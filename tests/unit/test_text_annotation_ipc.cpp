@@ -62,29 +62,6 @@ TEST(TextAnnotationIpc, UnpackRejectsShortPayload)
     EXPECT_EQ(out.text, "unchanged");
 }
 
-TEST(TextAnnotationIpc, SnapshotCodecCarriesAnnotations)
-{
-    ipc::StateSnapshotPayload snap;
-    ipc::SnapshotFigureState  fig;
-    fig.figure_id = 7;
-    ipc::SnapshotAxisState ax;
-    ax.annotations.push_back(make_state(1.0f, "first"));
-    ipc::SnapshotAnnotationState plain;   // all defaults (theme colour, no arrow)
-    plain.text = "second {with} [braces] \"quotes\"";
-    ax.annotations.push_back(plain);
-    fig.axes.push_back(ax);
-    fig.axes.push_back(ipc::SnapshotAxisState{});   // axes without annotations
-    snap.figures.push_back(fig);
-
-    auto bytes   = ipc::encode_state_snapshot(snap);
-    auto decoded = ipc::decode_state_snapshot(bytes);
-    ASSERT_TRUE(decoded.has_value());
-    ASSERT_EQ(decoded->figures.size(), 1u);
-    ASSERT_EQ(decoded->figures[0].axes.size(), 2u);
-    EXPECT_EQ(decoded->figures[0].axes[0].annotations, ax.annotations);
-    EXPECT_TRUE(decoded->figures[0].axes[1].annotations.empty());
-}
-
 TEST(TextAnnotationIpc, DiffOpCodecCarriesAnnotationOps)
 {
     ipc::StateDiffPayload diff;

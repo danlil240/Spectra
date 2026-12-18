@@ -440,7 +440,9 @@ struct SnapshotSeriesState
     std::vector<float> color_values;
 };
 
-// A single figure's full state.
+// A single figure's full state.  On the wire (STATE_SNAPSHOT) only figure_id,
+// title, window_group and live_fps travel: the rest goes as the figure's
+// document.  The backend's FigureModel keeps the whole state.
 struct SnapshotFigureState
 {
     uint64_t    figure_id = 0;
@@ -475,7 +477,7 @@ struct SnapshotKnobState
     std::vector<std::string> choices;   // only for type==Choice
 };
 
-// Backend → Agent: full state snapshot (sent on connect or resync).
+// The figure list and the knobs (sent on connect or resync).
 struct StateSnapshotPayload
 {
     Revision                         revision   = 0;

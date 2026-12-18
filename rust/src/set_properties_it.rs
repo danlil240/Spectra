@@ -25,76 +25,6 @@ fn session(tag: &str) -> Option<Session> {
     )
 }
 
-#[derive(Debug, PartialEq)]
-struct AxesSeen {
-    limits: [f64; 4],
-    title: String,
-    xlabel: String,
-    ylabel: String,
-    grid: bool,
-}
-
-#[derive(Debug, PartialEq)]
-struct SeriesSeen {
-    name: String,
-    rgba: [f32; 4],
-    palette: i32,
-    letter: u8,
-    visible: bool,
-    opacity: f32,
-    width: f32,
-}
-
-/// The backend's snapshot reply.  Not verified: the old snapshot writes an
-/// empty `[double]` vector (hidden ticks) only 4-aligned, which the verifier
-/// refuses, and reading it is safe (scalars are read byte by byte).
-fn snapshot(payload: &[u8]) -> fb::StateSnapshotPayload<'_> {
-    assert_eq!(payload[0], p::PAYLOAD_FORMAT_FLATBUFFERS);
-    // SAFETY: the backend's own reply, a valid FlatBuffer but for that alignment.
-    unsafe { flatbuffers::root_unchecked::<fb::StateSnapshotPayload>(&payload[1..]) }
-}
-
-/// The backend's figure `id`, as its snapshot has it.
-fn seen(s: &Session, id: u64) -> (Vec<AxesSeen>, Vec<SeriesSeen>) {
-    let resp = s.request(p::REQ_GET_SNAPSHOT, &[]).unwrap();
-    let snap = snapshot(&resp.payload);
-    let fig = snap
-        .figures()
-        .unwrap()
-        .iter()
-        .find(|f| f.figure_id() == id)
-        .expect("the figure is in the snapshot");
-    let axes = fig
-        .axes()
-        .unwrap()
-        .iter()
-        .map(|a| AxesSeen {
-            limits: [a.x_min(), a.x_max(), a.y_min(), a.y_max()],
-            title: a.title().unwrap_or_default().into(),
-            xlabel: a.x_label().unwrap_or_default().into(),
-            ylabel: a.y_label().unwrap_or_default().into(),
-            grid: a.grid_visible(),
-        })
-        .collect();
-    let series = fig
-        .series()
-        .map(|v| {
-            v.iter()
-                .map(|s| SeriesSeen {
-                    name: s.name().unwrap_or_default().into(),
-                    rgba: [s.color_r(), s.color_g(), s.color_b(), s.color_a()],
-                    palette: s.color_index(),
-                    letter: s.color_letter(),
-                    visible: s.visible(),
-                    opacity: s.opacity(),
-                    width: s.line_width(),
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    (axes, series)
-}
-
 /// Figure `id` as the backend holds it (`REQ_GET_DOCUMENT` with samples):
 /// its `FigureDoc`, then each samples block, as Debug text.
 fn document(s: &Session, id: u64) -> String {
@@ -129,15 +59,10 @@ fn document(s: &Session, id: u64) -> String {
     out
 }
 
-type Seen = (
-    (Vec<AxesSeen>, Vec<SeriesSeen>),
-    (Vec<AxesSeen>, Vec<SeriesSeen>),
-);
-
 /// The same changes, on a 2D figure (two axes and a twin) and a figure with
 /// a 2D axes and a 3D box; the message types sent, and both figures'
 /// documents.
-fn make(s: &Session) -> (Vec<u16>, Seen, String) {
+fn make(s: &Session) -> (Vec<u16>, String) {
     let fig = s.figure("by id").unwrap();
     let ax = fig.subplot(1, 2, 1).unwrap();
     let right = fig.subplot(1, 2, 2).unwrap();
@@ -201,36 +126,12 @@ fn make(s: &Session) -> (Vec<u16>, Seen, String) {
     kinds.sort_unstable();
     kinds.dedup();
     let docs = document(s, fig.id()) + "---\n" + &document(s, fig3.id());
-    (kinds, (seen(s, fig.id()), seen(s, fig3.id())), docs)
-}
-
-/// All the snapshot holds of figure `id` but its id: the figure's own
-/// properties, then every axes and series, as Debug text.
-fn whole(s: &Session, id: u64) -> Vec<String> {
-    let resp = s.request(p::REQ_GET_SNAPSHOT, &[]).unwrap();
-    let snap = snapshot(&resp.payload);
-    let fig = snap
-        .figures()
-        .unwrap()
-        .iter()
-        .find(|f| f.figure_id() == id)
-        .expect("the figure is in the snapshot");
-    let own = (
-        fig.title(),
-        fig.suptitle(),
-        fig.constrained_layout(),
-        fig.share_x(),
-        fig.share_y(),
-    );
-    let mut out = vec![format!("{own:?}")];
-    out.extend(fig.axes().unwrap().iter().map(|a| format!("{a:?}")));
-    out.extend(fig.series().unwrap().iter().map(|x| format!("{x:?}")));
-    out
+    (kinds, docs)
 }
 
 /// Every other setter that sets a document property, on a 2D and a 3D
 /// figure; the message types sent, and both figures' documents.
-fn make_more(s: &Session) -> (Vec<u16>, (Vec<String>, Vec<String>), String) {
+fn make_more(s: &Session) -> (Vec<u16>, String) {
     use crate::annotation::{Halo, TextBox, TextOptions};
     use crate::axes::{BarOptions, HeatmapOptions};
     use crate::style::{BarMode, DenseMode, DrawStyle, LightMode, LineStyle, Marker, Scale, Share};
@@ -359,7 +260,7 @@ fn make_more(s: &Session) -> (Vec<u16>, (Vec<String>, Vec<String>), String) {
     kinds.sort_unstable();
     kinds.dedup();
     let docs = document(s, fig.id()) + "---\n" + &document(s, fig3.id());
-    (kinds, (whole(s, fig.id()), whole(s, fig3.id())), docs)
+    (kinds, docs)
 }
 
 /// `text` equals `rust/tests/data/<name>`, line by line.  The goldens hold
@@ -389,7 +290,7 @@ fn every_setter_by_id_gives_the_recorded_figures() {
         eprintln!("SPECTRA_BACKEND_PATH not set: skipping");
         return;
     };
-    let (kinds, new, docs) = make_more(&s);
+    let (kinds, docs) = make_more(&s);
     let mut expected = vec![
         p::REQ_SET_DATA,
         p::REQ_SET_PROPERTIES,
@@ -402,24 +303,18 @@ fn every_setter_by_id_gives_the_recorded_figures() {
     ];
     expected.sort_unstable();
     assert_eq!(kinds, expected);
-    check_golden(
-        "every_setter_golden.txt",
-        &format!("{}\n---\n{}\n", new.0.join("\n"), new.1.join("\n")),
-    );
     check_golden("every_setter_doc_golden.txt", &docs);
-    let flat = &new.0;
-    assert!(
-        flat[0].contains("\"tab\"") && flat[0].contains("\"sup\""),
-        "{}",
-        flat[0]
-    );
-    // The annotations, the origin and the colour values arrived.
-    assert!(
-        flat[1].contains("\"edited\"") && flat[1].contains("\"plain\""),
-        "{}",
-        flat[1]
-    );
-    assert!(flat[2].contains("\"after clear\"") && !flat[2].contains("\"gone\""));
+    // The titles and annotations arrived; the cleared annotation is gone.
+    for text in [
+        "\"tab\"",
+        "\"sup\"",
+        "\"edited\"",
+        "\"plain\"",
+        "\"after clear\"",
+    ] {
+        assert!(docs.contains(text), "{text} is missing");
+    }
+    assert!(!docs.contains("\"gone\""));
 }
 
 #[test]
@@ -428,43 +323,18 @@ fn set_properties_gives_the_recorded_figures() {
         eprintln!("SPECTRA_BACKEND_PATH not set: skipping");
         return;
     };
-    let (kinds, new, docs) = make(&s);
+    let (kinds, docs) = make(&s);
     assert_eq!(kinds, vec![p::REQ_SET_PROPERTIES]);
-    check_golden("set_properties_golden.txt", &format!("{new:#?}\n"));
     check_golden("set_properties_doc_golden.txt", &docs);
-
-    let ((axes, series), (axes3, series3)) = new;
-    assert_eq!(
-        (axes[0].xlabel.as_str(), axes[0].ylabel.as_str()),
-        ("x", "y")
-    );
-    assert!(!axes[0].grid);
-    assert_eq!(axes[0].limits, [-2.0, 8.5, -1.0, 3.0]);
-    assert_eq!(series[0].name, "first");
-    assert_eq!(series[0].rgba, [0.25, 0.5, 0.75, 1.0]);
-    assert_eq!(series[0].width, 3.5);
-    assert_eq!(series[1].letter, b'r');
-    assert!(!series[1].visible);
-    assert_eq!(series[2].palette, 3);
-    assert_eq!(series[2].opacity, 0.5);
-    // axes: [left, right, twin]; series in the order they were added.
-    assert_eq!(axes[1].title, "right");
-    assert_eq!(axes[1].limits, [0.5, 1.5, -5.0, 5.0]);
-    assert_eq!(axes[2].ylabel, "twin y");
-    assert_eq!(&axes[2].limits[2..], &[4.0, 7.0]);
-    assert_eq!(axes[0].title, "on the host");
-    assert_eq!(series[4].name, "on the twin");
-    assert_eq!(
-        (series[5].name.as_str(), series[5].letter),
-        ("right line", b'g')
-    );
-    assert_eq!(axes3[0].title, "flat");
-    assert_eq!(series3[0].name, "flat line");
-    assert_eq!(axes3[1].title, "box");
-    assert_eq!(axes3[1].limits, [-4.0, 4.0, -3.0, 3.0]);
-    assert!(!axes3[1].grid);
-    assert_eq!(
-        (series3[1].name.as_str(), series3[1].width),
-        ("in the box", 5.5)
-    );
+    for text in [
+        "\"first\"",
+        "\"on the host\"",
+        "\"on the twin\"",
+        "\"twin y\"",
+        "\"right line\"",
+        "\"flat line\"",
+        "\"in the box\"",
+    ] {
+        assert!(docs.contains(text), "{text} is missing");
+    }
 }

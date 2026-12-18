@@ -59,14 +59,8 @@ bool send_figures(ipc::Connection&             conn,
         for (const auto& m : ipc::document_messages(d, sid, wid, rev))
             if (!conn.send(m))
                 return false;
-    // The documents carry the axes and series: the snapshot only names them.
-    auto snap = model.snapshot(figure_ids);
-    for (auto& f : snap.figures)
-    {
-        f.axes.clear();
-        f.series.clear();
-    }
-    return send_state_snapshot(conn, wid, sid, snap);
+    // The documents carry the figures: the snapshot only lists them.
+    return send_state_snapshot(conn, wid, sid, model.snapshot(figure_ids));
 }
 
 bool send_state_diff(ipc::Connection&             conn,

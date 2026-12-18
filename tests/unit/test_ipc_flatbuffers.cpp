@@ -110,35 +110,12 @@ TEST(IpcFlatBuffers, StateSnapshotRoundTrip)
     fig.grid_rows    = 2;
     fig.grid_cols    = 2;
     fig.window_group = 1;
-
-    SnapshotAxisState ax;
-    ax.x_min        = -1.0;
-    ax.x_max        = 10.0;
-    ax.y_min        = -5.0;
-    ax.y_max        = 5.0;
-    ax.grid_visible = true;
-    ax.x_label      = "Time";
-    ax.y_label      = "Amplitude";
-    ax.title        = "Signal";
-    fig.axes.push_back(ax);
-
-    SnapshotSeriesState s;
-    s.name        = "sine";
-    s.type        = "line";
-    s.color_r     = 1.0f;
-    s.color_g     = 0.0f;
-    s.color_b     = 0.0f;
-    s.color_a     = 1.0f;
-    s.line_width  = 2.0f;
-    s.marker_size = 0.0f;
-    s.visible     = true;
-    s.opacity     = 1.0f;
-    s.point_count = 3;
-    s.axes_index  = 0;
-    s.data        = {1.0f, 2.0f, 3.0f};
-    fig.series.push_back(s);
-
+    fig.axes.emplace_back();   // not sent: the figure's document carries it
     p.figures.push_back(fig);
+    SnapshotKnobState knob;
+    knob.name  = "gain";
+    knob.value = 0.5f;
+    p.knobs.push_back(knob);
 
     auto buf     = encode_fb_state_snapshot(p);
     auto decoded = decode_fb_state_snapshot(strip_fb_prefix(buf));
@@ -150,16 +127,11 @@ TEST(IpcFlatBuffers, StateSnapshotRoundTrip)
     const auto& df = decoded->figures[0];
     EXPECT_EQ(df.figure_id, 42u);
     EXPECT_EQ(df.title, "Figure 1");
-    EXPECT_EQ(df.width, 1280u);
-    EXPECT_EQ(df.height, 720u);
-    ASSERT_EQ(df.axes.size(), 1u);
-    EXPECT_EQ(df.axes[0].x_label, "Time");
-    EXPECT_TRUE(df.axes[0].grid_visible);
-    ASSERT_EQ(df.series.size(), 1u);
-    EXPECT_EQ(df.series[0].name, "sine");
-    EXPECT_EQ(df.series[0].point_count, 3u);
-    ASSERT_EQ(df.series[0].data.size(), 3u);
-    EXPECT_FLOAT_EQ(df.series[0].data[0], 1.0f);
+    EXPECT_EQ(df.window_group, 1u);
+    EXPECT_TRUE(df.axes.empty());
+    ASSERT_EQ(decoded->knobs.size(), 1u);
+    EXPECT_EQ(decoded->knobs[0].name, "gain");
+    EXPECT_FLOAT_EQ(decoded->knobs[0].value, 0.5f);
 }
 
 TEST(IpcFlatBuffers, StateDiffRoundTrip)

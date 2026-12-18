@@ -675,32 +675,8 @@ TEST(DrawStyleIpc, OpAndWireValues)
     EXPECT_EQ(line.dense_mode(), DenseLineMode::Density);
 }
 
-TEST(DrawStyleIpc, SnapshotRoundTrip)
+TEST(DrawStyleIpc, DiffOpRoundTrip)
 {
-    ipc::StateSnapshotPayload snap;
-    ipc::SnapshotFigureState  fig;
-    fig.figure_id = 1;
-    ipc::SnapshotAxisState ax;
-    ax.annotations.push_back(ipc::annotation_to_state(styled_annotation()));
-    ax.annotations.push_back(ipc::annotation_to_state(TextAnnotation(0, 0, "plain")));
-    fig.axes.push_back(ax);
-    ipc::SnapshotSeriesState ss;
-    ss.type       = "line";
-    ss.draw_style = 3;
-    ss.dense_mode = 2;
-    fig.series.push_back(ss);
-    snap.figures.push_back(fig);
-
-    const auto decoded = ipc::decode_state_snapshot(ipc::encode_state_snapshot(snap));
-    ASSERT_TRUE(decoded);
-    ASSERT_EQ(decoded->figures.size(), 1u);
-    const auto& f = decoded->figures[0];
-    ASSERT_EQ(f.axes[0].annotations.size(), 2u);
-    EXPECT_EQ(f.axes[0].annotations[0], ax.annotations[0]);
-    EXPECT_EQ(f.axes[0].annotations[1], ax.annotations[1]);
-    EXPECT_EQ(f.series[0].draw_style, 3);
-    EXPECT_EQ(f.series[0].dense_mode, 2);
-
     ipc::StateDiffPayload diff;
     diff.ops.push_back(
         ipc::make_series_draw_style_op(1, 0, 0, DrawStyle::StepsPre, DenseLineMode::Exact));

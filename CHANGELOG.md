@@ -99,6 +99,9 @@ summarise the main changes rather than listing every commit.
 - The hover tooltip and status-bar readout show as soon as the pointer moves from a window
   (a dialog, menu or panel) onto the plot, instead of after a second move.
 - ROS 2: closing a window could hang the app when the parameter editor was closed right after it opened.
+- "Failed to create Vulkan instance" names the VkResult. The App documentation describes why, on
+  Linux with the NVIDIA driver, a process can create only about 26 Apps one after another (about
+  10 before falling back to llvmpipe when Mesa's Vulkan drivers are installed too).
 
 ## [0.5.3] - 2026-12-13
 

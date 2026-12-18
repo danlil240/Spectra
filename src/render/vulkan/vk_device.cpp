@@ -7,6 +7,7 @@
 #include <cstring>
 #include <set>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace spectra::vk
@@ -148,7 +149,8 @@ VkInstance create_instance(bool                         enable_validation,
     VkResult   result   = vkCreateInstance(&create_info, nullptr, &instance);
     if (result != VK_SUCCESS)
     {
-        throw std::runtime_error("Failed to create Vulkan instance");
+        throw std::runtime_error("Failed to create Vulkan instance (VkResult "
+                                 + std::to_string(static_cast<int>(result)) + ")");
     }
 
     return instance;

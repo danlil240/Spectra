@@ -109,19 +109,26 @@ pub(crate) fn axes_text(is_3d: bool, which: AxesText, text: &str) -> NodeChange 
     }
 }
 
-/// The x (`axis` 0) or y (1) limits of a 2D or 3D axes.
+/// The x (`axis` 0), y (1) or, on a 3D axes, z (2) limits of an axes.
 pub(crate) fn axes_limits(is_3d: bool, axis: usize, lo: f64, hi: f64) -> NodeChange {
     let mut fbb = FlatBufferBuilder::with_capacity(64);
     let lim = doc::Limits::new(lo, hi);
     let n = fb::PropertyNode::AXES;
     if is_3d {
         let mut args = doc::Axes3DStateArgs::default();
-        let vt = if axis == 0 {
-            args.x_limits = Some(&lim);
-            doc::Axes3DState::VT_X_LIMITS
-        } else {
-            args.y_limits = Some(&lim);
-            doc::Axes3DState::VT_Y_LIMITS
+        let vt = match axis {
+            0 => {
+                args.x_limits = Some(&lim);
+                doc::Axes3DState::VT_X_LIMITS
+            }
+            1 => {
+                args.y_limits = Some(&lim);
+                doc::Axes3DState::VT_Y_LIMITS
+            }
+            _ => {
+                args.z_limits = Some(&lim);
+                doc::Axes3DState::VT_Z_LIMITS
+            }
         };
         let root = doc::Axes3DState::create(&mut fbb, &args);
         change(n, vec![prop(vt)], fbb, root)
@@ -264,6 +271,435 @@ pub(crate) fn line_width(is_3d: bool, width: f32) -> NodeChange {
     }
 }
 
+// One function per node table: the change setting the fields `vts` of `args`.
+macro_rules! node_table {
+    ($name:ident, $node:ident, $table:ident, $args:ty) => {
+        fn $name(vts: &[VOffsetT], mut fbb: FlatBufferBuilder<'_>, args: &$args) -> NodeChange {
+            let root = doc::$table::create(&mut fbb, args);
+            let props = vts.iter().map(|&vt| prop(vt)).collect();
+            change(fb::PropertyNode::$node, props, fbb, root)
+        }
+    };
+}
+
+node_table!(figure_node, FIGURE, FigureState, doc::FigureStateArgs<'_>);
+node_table!(axes_node, AXES, AxesState, doc::AxesStateArgs<'_>);
+node_table!(axes3d_node, AXES, Axes3DState, doc::Axes3DStateArgs<'_>);
+node_table!(series_node, SERIES, SeriesState, doc::SeriesStateArgs<'_>);
+node_table!(line_node, SERIES_KIND, LineState, doc::LineStateArgs);
+node_table!(line3d_node, SERIES_KIND, Line3DState, doc::Line3DStateArgs);
+node_table!(
+    scatter_node,
+    SERIES_KIND,
+    ScatterState,
+    doc::ScatterStateArgs<'_>
+);
+node_table!(
+    scatter3d_node,
+    SERIES_KIND,
+    Scatter3DState,
+    doc::Scatter3DStateArgs<'_>
+);
+node_table!(
+    surface_node,
+    SERIES_KIND,
+    SurfaceState,
+    doc::SurfaceStateArgs<'_>
+);
+node_table!(bar_node, SERIES_KIND, BarState, doc::BarStateArgs<'_>);
+node_table!(image_node, SERIES_KIND, ImageState, doc::ImageStateArgs<'_>);
+
+fn builder() -> FlatBufferBuilder<'static> {
+    FlatBufferBuilder::with_capacity(64)
+}
+
+type Strings<'a> = WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<&'a str>>>;
+
+fn strings<'a>(fbb: &mut FlatBufferBuilder<'a>, items: &[String]) -> Strings<'a> {
+    let offsets: Vec<_> = items.iter().map(|s| fbb.create_string(s)).collect();
+    fbb.create_vector(&offsets)
+}
+
+/// The figure's tab title, or (`suptitle`) the title above its subplots.
+pub(crate) fn figure_text(suptitle: bool, text: &str) -> NodeChange {
+    let mut fbb = builder();
+    let s = Some(fbb.create_string(text));
+    if suptitle {
+        let args = doc::FigureStateArgs {
+            suptitle: s,
+            ..Default::default()
+        };
+        figure_node(&[doc::FigureState::VT_SUPTITLE], fbb, &args)
+    } else {
+        let args = doc::FigureStateArgs {
+            tab_title: s,
+            ..Default::default()
+        };
+        figure_node(&[doc::FigureState::VT_TAB_TITLE], fbb, &args)
+    }
+}
+
+/// Constrained layout and axis sharing (`ShareAxes` values).
+pub(crate) fn figure_layout(constrained: bool, share_x: u8, share_y: u8) -> NodeChange {
+    let args = doc::FigureStateArgs {
+        constrained_layout: constrained,
+        share_x: doc::ShareAxes(share_x),
+        share_y: doc::ShareAxes(share_y),
+        ..Default::default()
+    };
+    let vts = [
+        doc::FigureState::VT_CONSTRAINED_LAYOUT,
+        doc::FigureState::VT_SHARE_X,
+        doc::FigureState::VT_SHARE_Y,
+    ];
+    figure_node(&vts, builder(), &args)
+}
+
+/// A 2D axes' x (`axis` 0) or y (1) scale (`ScaleType` value).
+pub(crate) fn axes_scale(axis: usize, scale: u8) -> NodeChange {
+    let s = doc::ScaleType(scale);
+    if axis == 0 {
+        let args = doc::AxesStateArgs {
+            xscale: s,
+            ..Default::default()
+        };
+        axes_node(&[doc::AxesState::VT_XSCALE], builder(), &args)
+    } else {
+        let args = doc::AxesStateArgs {
+            yscale: s,
+            ..Default::default()
+        };
+        axes_node(&[doc::AxesState::VT_YSCALE], builder(), &args)
+    }
+}
+
+/// Date/time tick labels on a 2D axes' x (`axis` 0) or y (1) axis.
+pub(crate) fn axes_datetime(axis: usize, on: bool) -> NodeChange {
+    if axis == 0 {
+        let args = doc::AxesStateArgs {
+            x_datetime: on,
+            ..Default::default()
+        };
+        axes_node(&[doc::AxesState::VT_X_DATETIME], builder(), &args)
+    } else {
+        let args = doc::AxesStateArgs {
+            y_datetime: on,
+            ..Default::default()
+        };
+        axes_node(&[doc::AxesState::VT_Y_DATETIME], builder(), &args)
+    }
+}
+
+/// A 2D axes' bar mode (`BarMode` value).
+pub(crate) fn axes_bar_mode(mode: u8) -> NodeChange {
+    let args = doc::AxesStateArgs {
+        bar_mode: doc::BarMode(mode),
+        ..Default::default()
+    };
+    axes_node(&[doc::AxesState::VT_BAR_MODE], builder(), &args)
+}
+
+/// Fixed ticks on a 2D axes' x (`axis` 0) or y (1) axis: positions and their
+/// labels (empty: the formatted values); `None` = automatic ticks.
+pub(crate) fn axes_ticks(axis: usize, ticks: Option<(&[f64], &[String])>) -> NodeChange {
+    let mut fbb = builder();
+    let t = match ticks {
+        Some((positions, labels)) => {
+            let positions = Some(fbb.create_vector(positions));
+            let labels = Some(strings(&mut fbb, labels));
+            Some(doc::Ticks::create(
+                &mut fbb,
+                &doc::TicksArgs { positions, labels },
+            ))
+        }
+        None => None,
+    };
+    if axis == 0 {
+        let args = doc::AxesStateArgs {
+            xticks: t,
+            ..Default::default()
+        };
+        axes_node(&[doc::AxesState::VT_XTICKS], fbb, &args)
+    } else {
+        let args = doc::AxesStateArgs {
+            yticks: t,
+            ..Default::default()
+        };
+        axes_node(&[doc::AxesState::VT_YTICKS], fbb, &args)
+    }
+}
+
+/// The colorbar of a 2D or 3D axes shown or hidden.
+pub(crate) fn axes_colorbar(is_3d: bool, visible: bool) -> NodeChange {
+    if is_3d {
+        let args = doc::Axes3DStateArgs {
+            colorbar_visible: visible,
+            ..Default::default()
+        };
+        axes3d_node(&[doc::Axes3DState::VT_COLORBAR_VISIBLE], builder(), &args)
+    } else {
+        let args = doc::AxesStateArgs {
+            colorbar_visible: visible,
+            ..Default::default()
+        };
+        axes_node(&[doc::AxesState::VT_COLORBAR_VISIBLE], builder(), &args)
+    }
+}
+
+/// The text along the colorbar of a 2D or 3D axes.
+pub(crate) fn axes_colorbar_label(is_3d: bool, label: &str) -> NodeChange {
+    let mut fbb = builder();
+    let s = Some(fbb.create_string(label));
+    if is_3d {
+        let args = doc::Axes3DStateArgs {
+            colorbar_label: s,
+            ..Default::default()
+        };
+        axes3d_node(&[doc::Axes3DState::VT_COLORBAR_LABEL], fbb, &args)
+    } else {
+        let args = doc::AxesStateArgs {
+            colorbar_label: s,
+            ..Default::default()
+        };
+        axes_node(&[doc::AxesState::VT_COLORBAR_LABEL], fbb, &args)
+    }
+}
+
+/// A 3D axes' light: from the camera (`headlight`) or a fixed direction.
+pub(crate) fn axes3d_light_mode(headlight: bool) -> NodeChange {
+    let mode = if headlight {
+        doc::LightMode::Headlight
+    } else {
+        doc::LightMode::Fixed
+    };
+    let args = doc::Axes3DStateArgs {
+        light_mode: mode,
+        ..Default::default()
+    };
+    axes3d_node(&[doc::Axes3DState::VT_LIGHT_MODE], builder(), &args)
+}
+
+/// A 3D axes' fixed light direction.
+pub(crate) fn axes3d_light_dir(dir: [f64; 3]) -> NodeChange {
+    let v = doc::Vec3::new(dir[0], dir[1], dir[2]);
+    let args = doc::Axes3DStateArgs {
+        light_dir: Some(&v),
+        ..Default::default()
+    };
+    axes3d_node(&[doc::Axes3DState::VT_LIGHT_DIR], builder(), &args)
+}
+
+/// A 3D axes' fog strength.
+pub(crate) fn axes3d_fog(fog: f32) -> NodeChange {
+    let args = doc::Axes3DStateArgs {
+        fog,
+        ..Default::default()
+    };
+    axes3d_node(&[doc::Axes3DState::VT_FOG], builder(), &args)
+}
+
+/// A series' marker size (types other than scatter; see [`scatter_size`]).
+pub(crate) fn series_marker_size(size: f32) -> NodeChange {
+    let args = doc::SeriesStateArgs {
+        marker_size: size,
+        ..Default::default()
+    };
+    series_node(&[doc::SeriesState::VT_MARKER_SIZE], builder(), &args)
+}
+
+/// A series' line style (`LineStyle` value).
+pub(crate) fn series_line_style(style: u8) -> NodeChange {
+    let args = doc::SeriesStateArgs {
+        line_style: doc::LineStyle(style),
+        ..Default::default()
+    };
+    series_node(&[doc::SeriesState::VT_LINE_STYLE], builder(), &args)
+}
+
+/// A series' marker (`MarkerStyle` value).
+pub(crate) fn series_marker_style(marker: u8) -> NodeChange {
+    let args = doc::SeriesStateArgs {
+        marker_style: doc::MarkerStyle(marker),
+        ..Default::default()
+    };
+    series_node(&[doc::SeriesState::VT_MARKER_STYLE], builder(), &args)
+}
+
+/// The point size of a 2D or 3D scatter.
+pub(crate) fn scatter_size(is_3d: bool, size: f32) -> NodeChange {
+    if is_3d {
+        let args = doc::Scatter3DStateArgs {
+            size,
+            ..Default::default()
+        };
+        scatter3d_node(&[doc::Scatter3DState::VT_SIZE], builder(), &args)
+    } else {
+        let args = doc::ScatterStateArgs {
+            size,
+            ..Default::default()
+        };
+        scatter_node(&[doc::ScatterState::VT_SIZE], builder(), &args)
+    }
+}
+
+/// A 2D line's draw style and dense mode (`DrawStyle`, `DenseLineMode` values).
+pub(crate) fn line_draw(draw: u8, dense: u8) -> NodeChange {
+    let args = doc::LineStateArgs {
+        draw_style: doc::DrawStyle(draw),
+        dense_mode: doc::DenseLineMode(dense),
+        ..Default::default()
+    };
+    let vts = [doc::LineState::VT_DRAW_STYLE, doc::LineState::VT_DENSE_MODE];
+    line_node(&vts, builder(), &args)
+}
+
+/// Depth shading of a 3D scatter (`scatter`) or 3D line.
+pub(crate) fn depth_shade(scatter: bool, on: bool) -> NodeChange {
+    if scatter {
+        let args = doc::Scatter3DStateArgs {
+            depth_shade: on,
+            ..Default::default()
+        };
+        scatter3d_node(&[doc::Scatter3DState::VT_DEPTH_SHADE], builder(), &args)
+    } else {
+        let args = doc::Line3DStateArgs {
+            depth_shade: on,
+            ..Default::default()
+        };
+        line3d_node(&[doc::Line3DState::VT_DEPTH_SHADE], builder(), &args)
+    }
+}
+
+/// A surface's edge lines, and their colour when `color` is given.
+pub(crate) fn surface_edges(show: bool, color: Option<[f32; 4]>) -> NodeChange {
+    let c = color.map(|c| doc::Color::new(c[0], c[1], c[2], c[3]));
+    let args = doc::SurfaceStateArgs {
+        show_edges: show,
+        edge_color: c.as_ref(),
+        ..Default::default()
+    };
+    let mut vts = vec![doc::SurfaceState::VT_SHOW_EDGES];
+    if c.is_some() {
+        vts.push(doc::SurfaceState::VT_EDGE_COLOR);
+    }
+    surface_node(&vts, builder(), &args)
+}
+
+/// A surface's contour lines on the floor of the box, and their count when
+/// `levels` is given.
+pub(crate) fn surface_contours(on: bool, levels: Option<i32>) -> NodeChange {
+    let mut args = doc::SurfaceStateArgs {
+        contour_projection: on,
+        ..Default::default()
+    };
+    let mut vts = vec![doc::SurfaceState::VT_CONTOUR_PROJECTION];
+    if let Some(n) = levels {
+        args.contour_levels = n;
+        vts.push(doc::SurfaceState::VT_CONTOUR_LEVELS);
+    }
+    surface_node(&vts, builder(), &args)
+}
+
+/// A bar series' category names.
+pub(crate) fn bar_categories(names: &[String]) -> NodeChange {
+    let mut fbb = builder();
+    let args = doc::BarStateArgs {
+        categories: Some(strings(&mut fbb, names)),
+        ..Default::default()
+    };
+    bar_node(&[doc::BarState::VT_CATEGORIES], fbb, &args)
+}
+
+/// A heatmap's column (`x`) and row (`y`) names.
+pub(crate) fn image_categories(x: &[String], y: &[String]) -> NodeChange {
+    let mut fbb = builder();
+    let args = doc::ImageStateArgs {
+        x_categories: Some(strings(&mut fbb, x)),
+        y_categories: Some(strings(&mut fbb, y)),
+        ..Default::default()
+    };
+    let vts = [
+        doc::ImageState::VT_X_CATEGORIES,
+        doc::ImageState::VT_Y_CATEGORIES,
+    ];
+    image_node(&vts, fbb, &args)
+}
+
+/// The series types with a colormap: their own state tables.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CmapTable {
+    Scatter,
+    Scatter3d,
+    Surface,
+    Image,
+    Contour,
+}
+
+/// Where a colormap comes from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum CmapSource<'a> {
+    /// A `ColormapType` value.
+    Builtin(u8),
+    /// Colours spread evenly over the value range.
+    Custom(&'a [[f32; 4]]),
+}
+
+// The change setting `fields` (a colormap table's) of the table `table` names.
+macro_rules! cmap_change {
+    ($fbb:ident, $table:expr, [$($vt:ident),+], { $($field:ident: $value:expr),+ $(,)? }) => {{
+        macro_rules! one {
+            ($t:ident, $a:ident) => {{
+                let args = doc::$a { $($field: $value,)+ ..Default::default() };
+                let root = doc::$t::create(&mut $fbb, &args);
+                let props = vec![$(prop(doc::$t::$vt)),+];
+                change(fb::PropertyNode::SERIES_KIND, props, $fbb, root)
+            }};
+        }
+        match $table {
+            CmapTable::Scatter => one!(ScatterState, ScatterStateArgs),
+            CmapTable::Scatter3d => one!(Scatter3DState, Scatter3DStateArgs),
+            CmapTable::Surface => one!(SurfaceState, SurfaceStateArgs),
+            CmapTable::Image => one!(ImageState, ImageStateArgs),
+            CmapTable::Contour => one!(ContourState, ContourStateArgs),
+        }
+    }};
+}
+
+/// A series' colormap and whether it runs reversed.
+pub(crate) fn colormap(table: CmapTable, source: CmapSource<'_>, reversed: bool) -> NodeChange {
+    let mut fbb = builder();
+    let (ty, value) = match source {
+        CmapSource::Builtin(t) => {
+            let args = doc::BuiltinColormapArgs {
+                type_: doc::ColormapType(t),
+            };
+            let o = doc::BuiltinColormap::create(&mut fbb, &args);
+            (doc::ColormapSource::BuiltinColormap, o.as_union_value())
+        }
+        CmapSource::Custom(colors) => {
+            let c: Vec<doc::Color> = colors
+                .iter()
+                .map(|c| doc::Color::new(c[0], c[1], c[2], c[3]))
+                .collect();
+            let colors = Some(fbb.create_vector(&c));
+            let o = doc::CustomColormap::create(&mut fbb, &doc::CustomColormapArgs { colors });
+            (doc::ColormapSource::CustomColormap, o.as_union_value())
+        }
+    };
+    cmap_change!(fbb, table, [VT_COLORMAP, VT_COLORMAP_REVERSED], {
+        colormap_type: ty,
+        colormap: Some(value),
+        colormap_reversed: reversed,
+    })
+}
+
+/// The values a series' colormap spans; `None` = the data range.
+pub(crate) fn colormap_range(table: CmapTable, range: Option<(f32, f32)>) -> NodeChange {
+    let mut fbb = builder();
+    let r = range.map(|(lo, hi)| doc::Range::new(lo, hi));
+    cmap_change!(fbb, table, [VT_COLORMAP_RANGE], { colormap_range: r.as_ref() })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -340,5 +776,76 @@ mod tests {
         assert_eq!(root::<doc::SeriesState>(&c.state).unwrap().opacity(), 0.25);
         let c = series_visible(false);
         assert!(!root::<doc::SeriesState>(&c.state).unwrap().visible());
+    }
+
+    #[test]
+    fn more_properties() {
+        // Absent values: the ID is sent, the field is not written.
+        let c = axes_ticks(1, None);
+        assert_eq!(c.props, vec![prop(doc::AxesState::VT_YTICKS)]);
+        assert!(root::<doc::AxesState>(&c.state).unwrap().yticks().is_none());
+        let c = colormap_range(CmapTable::Surface, None);
+        assert_eq!(c.props, vec![prop(doc::SurfaceState::VT_COLORMAP_RANGE)]);
+        assert!(root::<doc::SurfaceState>(&c.state)
+            .unwrap()
+            .colormap_range()
+            .is_none());
+
+        let names = ["a".to_string(), " ".to_string()];
+        let c = axes_ticks(0, Some((&[0.0, 2.5], &names)));
+        let t = root::<doc::AxesState>(&c.state).unwrap().xticks().unwrap();
+        assert_eq!(
+            t.positions().unwrap().iter().collect::<Vec<_>>(),
+            vec![0.0, 2.5]
+        );
+        assert_eq!(
+            t.labels().unwrap().iter().collect::<Vec<_>>(),
+            vec!["a", " "]
+        );
+
+        let c = colormap(
+            CmapTable::Image,
+            CmapSource::Builtin(doc::ColormapType::RdBu.0),
+            true,
+        );
+        assert_eq!(c.node, fb::PropertyNode::SERIES_KIND);
+        assert_eq!(
+            c.props,
+            vec![
+                prop(doc::ImageState::VT_COLORMAP),
+                prop(doc::ImageState::VT_COLORMAP_REVERSED)
+            ]
+        );
+        let s = root::<doc::ImageState>(&c.state).unwrap();
+        assert_eq!(
+            s.colormap_as_builtin_colormap().unwrap().type_(),
+            doc::ColormapType::RdBu
+        );
+        assert!(s.colormap_reversed());
+        let colors = [[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]];
+        let c = colormap(CmapTable::Scatter, CmapSource::Custom(&colors), false);
+        let s = root::<doc::ScatterState>(&c.state).unwrap();
+        let v = s.colormap_as_custom_colormap().unwrap().colors().unwrap();
+        assert_eq!((v.len(), v.get(1).b()), (2, 1.0));
+
+        let c = figure_layout(false, 3, 0);
+        assert_eq!(c.node, fb::PropertyNode::FIGURE);
+        assert_eq!(c.props.len(), 3);
+        let f = root::<doc::FigureState>(&c.state).unwrap();
+        assert_eq!(
+            (f.constrained_layout(), f.share_x()),
+            (false, doc::ShareAxes::Col)
+        );
+
+        let c = surface_contours(false, None);
+        assert_eq!(
+            c.props,
+            vec![prop(doc::SurfaceState::VT_CONTOUR_PROJECTION)]
+        );
+        let c = image_categories(&names[..1], &names[1..]);
+        let s = root::<doc::ImageState>(&c.state).unwrap();
+        assert_eq!(s.y_categories().unwrap().get(0), " ");
+        let c = axes_limits(true, 2, -1.0, 1.0);
+        assert_eq!(c.props, vec![prop(doc::Axes3DState::VT_Z_LIMITS)]);
     }
 }

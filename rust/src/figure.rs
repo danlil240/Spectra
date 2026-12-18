@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use crate::animation::Animator;
 use crate::axes::{Axes, AxesState};
 use crate::codec::{self, PropertyUpdate};
+use crate::doc_state;
 use crate::error::{Error, Result};
 use crate::protocol as p;
 use crate::session::{lock, AnimEntry, AnimFrame, Session};
@@ -123,16 +124,32 @@ impl Figure {
         PropertyUpdate::new(self.state.id, name)
     }
 
+    /// `change` by property ID when the backend takes it (protocol 1.2),
+    /// otherwise the old request `old`.
+    fn set_or_send(&self, change: doc_state::NodeChange, old: PropertyUpdate) -> Result<()> {
+        if !self.session.set_properties(self.state.id, 0, &change)? {
+            self.session.update(old)?;
+        }
+        Ok(())
+    }
+
     /// Change the window title.
     pub fn set_title(&self, title: &str) -> Result<&Self> {
-        self.session.update(self.prop("title").s(title))?;
+        // The window tab's title.
+        self.set_or_send(
+            doc_state::figure_text(false, title),
+            self.prop("title").s(title),
+        )?;
         *lock(&self.state.title) = title.to_string();
         Ok(self)
     }
 
     /// Title drawn centred above the subplot grid (`""` removes it).
     pub fn suptitle(&self, text: &str) -> Result<&Self> {
-        self.session.update(self.prop("suptitle").s(text))?;
+        self.set_or_send(
+            doc_state::figure_text(true, text),
+            self.prop("suptitle").s(text),
+        )?;
         *lock(&self.state.suptitle) = text.to_string();
         Ok(self)
     }
@@ -176,11 +193,15 @@ impl Figure {
             }
             *l
         };
-        self.session.update(self.prop("figure_layout").f3(
-            if c { 1.0 } else { 0.0 },
-            sx.wire() as f64,
-            sy.wire() as f64,
-        ))?;
+        // Share is in ShareAxes' order.
+        self.set_or_send(
+            doc_state::figure_layout(c, sx.wire(), sy.wire()),
+            self.prop("figure_layout").f3(
+                if c { 1.0 } else { 0.0 },
+                sx.wire() as f64,
+                sy.wire() as f64,
+            ),
+        )?;
         Ok(self)
     }
 

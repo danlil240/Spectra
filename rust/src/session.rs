@@ -729,6 +729,25 @@ impl Session {
         Ok(true)
     }
 
+    /// Several `REQ_SET_PROPERTIES` changes in one message, applied in order:
+    /// each is (figure, axes or series index, change).  `Ok(false)`, with
+    /// nothing sent, when the backend is older than protocol 1.2.
+    pub(crate) fn set_properties_batch(
+        &self,
+        changes: &[(u64, u32, &crate::doc_state::NodeChange)],
+    ) -> Result<bool> {
+        if self.backend_protocol() < (1, 2) {
+            return Ok(false);
+        }
+        if !changes.is_empty() {
+            self.request(
+                p::REQ_SET_PROPERTIES,
+                &codec::encode_set_properties_batch(changes),
+            )?;
+        }
+        Ok(true)
+    }
+
     pub(crate) fn update(&self, u: PropertyUpdate) -> Result<()> {
         self.request(p::REQ_UPDATE_PROPERTY, &codec::encode_update_property(&u))
             .map(|_| ())

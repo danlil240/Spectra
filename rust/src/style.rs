@@ -34,6 +34,20 @@ impl LineStyle {
             LineStyle::None => "none",
         }
     }
+
+    /// The document's `LineStyle` value.
+    pub(crate) fn doc_id(self) -> u8 {
+        use crate::generated::doc::LineStyle as D;
+        match self {
+            LineStyle::Solid => D::Solid,
+            LineStyle::Dashed => D::Dashed,
+            LineStyle::Dotted => D::Dotted,
+            LineStyle::DashDot => D::DashDot,
+            LineStyle::DashDotDot => D::DashDotDot,
+            LineStyle::None => D::None,
+        }
+        .0
+    }
 }
 
 impl FromStr for LineStyle {
@@ -127,6 +141,32 @@ impl Marker {
             Marker::FilledTriangle => "A",
             Marker::None => "none",
         }
+    }
+
+    /// The document's `MarkerStyle` value.
+    pub(crate) fn doc_id(self) -> u8 {
+        use crate::generated::doc::MarkerStyle as D;
+        match self {
+            Marker::Point => D::Point,
+            Marker::Circle => D::Circle,
+            Marker::Plus => D::Plus,
+            Marker::Cross => D::Cross,
+            Marker::Star => D::Star,
+            Marker::Square => D::Square,
+            Marker::Diamond => D::Diamond,
+            Marker::FilledDiamond => D::FilledDiamond,
+            Marker::TriangleUp => D::TriangleUp,
+            Marker::TriangleDown => D::TriangleDown,
+            Marker::TriangleLeft => D::TriangleLeft,
+            Marker::TriangleRight => D::TriangleRight,
+            Marker::Pentagon => D::Pentagon,
+            Marker::Hexagon => D::Hexagon,
+            Marker::FilledCircle => D::FilledCircle,
+            Marker::FilledSquare => D::FilledSquare,
+            Marker::FilledTriangle => D::FilledTriangleUp,
+            Marker::None => D::None,
+        }
+        .0
     }
 
     fn from_symbol(c: char) -> Option<Marker> {

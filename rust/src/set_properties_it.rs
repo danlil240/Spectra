@@ -8,9 +8,13 @@ use crate::protocol as p;
 use crate::session::SessionOptions;
 use crate::Session;
 
-fn session() -> Option<Session> {
+/// A backend of its own for test `tag` (tests run in parallel).
+fn session(tag: &str) -> Option<Session> {
     std::env::var_os("SPECTRA_BACKEND_PATH")?;
-    let sock = std::env::temp_dir().join(format!("spectra-rust-unit-{}.sock", std::process::id()));
+    let sock = std::env::temp_dir().join(format!(
+        "spectra-rust-unit-{}-{tag}.sock",
+        std::process::id()
+    ));
     Some(
         Session::with_options(SessionOptions {
             socket: Some(sock.display().to_string()),
@@ -41,11 +45,19 @@ struct SeriesSeen {
     width: f32,
 }
 
+/// The backend's snapshot reply.  Not verified: the old snapshot writes an
+/// empty `[double]` vector (hidden ticks) only 4-aligned, which the verifier
+/// refuses, and reading it is safe (scalars are read byte by byte).
+fn snapshot(payload: &[u8]) -> fb::StateSnapshotPayload<'_> {
+    assert_eq!(payload[0], p::PAYLOAD_FORMAT_FLATBUFFERS);
+    // SAFETY: the backend's own reply, a valid FlatBuffer but for that alignment.
+    unsafe { flatbuffers::root_unchecked::<fb::StateSnapshotPayload>(&payload[1..]) }
+}
+
 /// The backend's figure `id`, as its snapshot has it.
 fn seen(s: &Session, id: u64) -> (Vec<AxesSeen>, Vec<SeriesSeen>) {
     let resp = s.request(p::REQ_GET_SNAPSHOT, &[]).unwrap();
-    assert_eq!(resp.payload[0], p::PAYLOAD_FORMAT_FLATBUFFERS);
-    let snap = flatbuffers::root::<fb::StateSnapshotPayload>(&resp.payload[1..]).unwrap();
+    let snap = snapshot(&resp.payload);
     let fig = snap
         .figures()
         .unwrap()
@@ -156,9 +168,158 @@ fn make(s: &Session) -> (Vec<u16>, Seen) {
     (kinds, (seen(s, fig.id()), seen(s, fig3.id())))
 }
 
+/// All the snapshot holds of figure `id` but its id: the figure's own
+/// properties, then every axes and series, as Debug text.
+fn whole(s: &Session, id: u64) -> Vec<String> {
+    let resp = s.request(p::REQ_GET_SNAPSHOT, &[]).unwrap();
+    let snap = snapshot(&resp.payload);
+    let fig = snap
+        .figures()
+        .unwrap()
+        .iter()
+        .find(|f| f.figure_id() == id)
+        .expect("the figure is in the snapshot");
+    let own = (
+        fig.title(),
+        fig.suptitle(),
+        fig.constrained_layout(),
+        fig.share_x(),
+        fig.share_y(),
+    );
+    let mut out = vec![format!("{own:?}")];
+    out.extend(fig.axes().unwrap().iter().map(|a| format!("{a:?}")));
+    out.extend(fig.series().unwrap().iter().map(|x| format!("{x:?}")));
+    out
+}
+
+/// Every other setter that sets a document property, on a 2D and a 3D
+/// figure; the message types sent.
+fn make_more(s: &Session) -> (Vec<u16>, (Vec<String>, Vec<String>)) {
+    use crate::axes::{BarOptions, HeatmapOptions};
+    use crate::style::{BarMode, DenseMode, DrawStyle, LightMode, LineStyle, Marker, Scale, Share};
+    use crate::Color;
+
+    let fig = s.figure("more").unwrap();
+    let ax = fig.subplot(1, 2, 1).unwrap();
+    let other = fig.subplot(1, 2, 2).unwrap();
+    let x = [0.0, 1.0, 2.0];
+    let line = ax.line(&x, &[0.0, 1.0, 0.5]).unwrap();
+    let fmt = ax.line(&x, &[1.0, 0.0, 1.0]).unwrap();
+    let dots = ax.scatter(&x, &[1.0, 2.0, 0.0]).unwrap();
+    let bars = ax
+        .bar_categories(&["a", "b"], &[1.0, 2.0], &BarOptions::default())
+        .unwrap();
+    let names = HeatmapOptions {
+        col_names: vec!["c1".into(), "c2".into()],
+        row_names: vec!["r1".into(), "r2".into()],
+        ..Default::default()
+    };
+    let heat = other
+        .heatmap_with(&[1.0, 2.0, 3.0, 4.0], 2, 2, &names)
+        .unwrap();
+    let fig3 = s.figure("more 3D").unwrap();
+    let box3 = fig3.subplot3d(1, 1, 1).unwrap();
+    let l3 = box3.line3d(&[0.0, 1.0], &[0.0, 1.0], &[0.0, 1.0]).unwrap();
+    let p3 = box3
+        .scatter3d(&[0.0, 1.0], &[1.0, 0.0], &[0.5, 0.5])
+        .unwrap();
+    let surf = box3
+        .surface(&[0.0, 1.0], &[0.0, 1.0], &[0.0, 1.0, 1.0, 2.0])
+        .unwrap();
+
+    s.record_requests();
+    fig.set_title("tab").unwrap();
+    fig.suptitle("sup").unwrap();
+    fig.set_layout(Some(false), Some(Share::Col), None).unwrap();
+    ax.set_xscale(Scale::Log).unwrap();
+    ax.set_yscale(Scale::Sqrt).unwrap();
+    ax.set_bar_mode(BarMode::Stacked).unwrap();
+    ax.set_xaxis_datetime(true).unwrap();
+    ax.set_yaxis_datetime(false).unwrap();
+    ax.set_xticks(Some(&[0.0, 2.5, 5.0]), Some(&["lo", "mid", ""]))
+        .unwrap();
+    ax.set_yticks(Some(&[]), None).unwrap();
+    other.set_yticks(Some(&[1.0]), None).unwrap();
+    other.set_yticks(None, None).unwrap();
+    ax.colorbar(true).unwrap();
+    ax.colorbar_label("cb").unwrap();
+    ax.legend(true).unwrap();
+    line.set_marker_size(7.5).unwrap();
+    line.set_line_style(LineStyle::Dashed).unwrap();
+    line.set_marker(Marker::Circle).unwrap();
+    line.set_draw_style(DrawStyle::StepsMid).unwrap();
+    line.set_dense_mode(DenseMode::Exact).unwrap();
+    fmt.set_format("r:^").unwrap();
+    dots.set_marker_size(3.0).unwrap();
+    dots.set_colormap("RdBu_r").unwrap();
+    dots.set_colormap_range(Some((0.0, 2.0))).unwrap();
+    dots.set_colormap_colors(&["red", "blue"]).unwrap();
+    bars.set_line_style(LineStyle::Dotted).unwrap();
+    heat.set_colormap("Grey").unwrap();
+    box3.set_zlim(-1.0, 1.0).unwrap();
+    box3.set_light_mode(LightMode::Headlight).unwrap();
+    box3.set_light_angles(30.0, 45.0).unwrap();
+    box3.set_fog(0.4).unwrap();
+    box3.colorbar(true).unwrap();
+    box3.colorbar_label("height").unwrap();
+    l3.set_depth_shade(true).unwrap();
+    p3.set_depth_shade(false).unwrap();
+    p3.set_marker_size(2.0).unwrap();
+    surf.set_show_edges(true, Some(Color::rgb(1.0, 0.0, 0.0)))
+        .unwrap();
+    surf.set_contour_projection(true, 12).unwrap();
+    surf.set_colormap("plasma").unwrap();
+    surf.set_colormap_range(Some((-1.0, 1.0))).unwrap();
+    surf.set_colormap_range(None).unwrap();
+    other
+        .batch(|b| {
+            b.xlim(-1.0, 3.0)
+                .ylim(0.0, 2.0)
+                .xlabel("bx")
+                .ylabel("by")
+                .title("bt")
+                .grid(true)
+                .legend(false);
+        })
+        .unwrap();
+    // A 2D axes' property on a 3D one is refused before anything is sent.
+    assert!(box3.set_xscale(Scale::Log).is_err());
+    let mut kinds = s.recorded_requests();
+    kinds.sort_unstable();
+    kinds.dedup();
+    (kinds, (whole(s, fig.id()), whole(s, fig3.id())))
+}
+
+#[test]
+fn every_setter_by_id_matches_the_old_requests() {
+    let Some(s) = session("every") else {
+        eprintln!("SPECTRA_BACKEND_PATH not set: skipping");
+        return;
+    };
+    assert!(s.backend_protocol() >= (1, 2));
+    let (kinds, new) = make_more(&s);
+    assert_eq!(kinds, vec![p::REQ_SET_PROPERTIES]);
+
+    s.set_backend_protocol((1, 1));
+    let (kinds, old) = make_more(&s);
+    let mut expected = vec![p::REQ_UPDATE_PROPERTY, p::REQ_UPDATE_BATCH];
+    expected.sort_unstable();
+    assert_eq!(kinds, expected);
+    assert_eq!(new.0.len(), old.0.len());
+    for (n, o) in new.0.iter().zip(&old.0).chain(new.1.iter().zip(&old.1)) {
+        assert_eq!(n, o);
+    }
+    let flat = &new.0;
+    assert!(
+        flat[0].contains("\"tab\"") && flat[0].contains("\"sup\""),
+        "{}",
+        flat[0]
+    );
+}
+
 #[test]
 fn set_properties_matches_the_old_requests() {
-    let Some(s) = session() else {
+    let Some(s) = session("some") else {
         eprintln!("SPECTRA_BACKEND_PATH not set: skipping");
         return;
     };

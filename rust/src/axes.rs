@@ -911,7 +911,7 @@ impl Axes {
         payload.extend(opts.fill.trailer()?);
         let s = self.stats_series(SeriesKind::Bar, &opts.label, &payload)?;
         if let Some(names) = names {
-            s.set_categories(names)?;
+            s.set_categories(names, 0)?;
         }
         lock(&self.state.fit).bars.push(BarRec {
             pos: x.to_vec(),
@@ -926,7 +926,10 @@ impl Axes {
 
     /// How several bar series at the same positions are drawn.
     pub fn set_bar_mode(&self, mode: BarMode) -> Result<&Self> {
-        self.send(self.prop("bar_mode").f(mode.wire() as f64))?;
+        self.need_2d("set_bar_mode")?;
+        // BarMode is in the document enum's order.
+        let change = doc_state::axes_bar_mode(mode.wire());
+        self.set_or_send(change, self.prop("bar_mode").f(mode.wire() as f64))?;
         let changed = std::mem::replace(&mut *lock(&self.state.bar_mode), mode) != mode;
         if changed {
             self.refit_bars()?;
@@ -1241,7 +1244,7 @@ impl Axes {
         let s = self.stats_series(SeriesKind::Image, &opts.label, &payload)?;
         if !col_names.is_empty() || !row_names.is_empty() {
             let names: Vec<&str> = col_names.iter().chain(row_names).copied().collect();
-            s.set_categories(&names)?;
+            s.set_categories(&names, col_names.len())?;
         }
         let [x0, x1, y0, y1] = match opts.extent {
             Some(e) => e,
@@ -1712,12 +1715,9 @@ impl Axes {
                 "{name} needs two different finite values"
             )));
         }
-        if axis < 2 {
-            let change = doc_state::axes_limits(self.is_3d(), axis, lo, hi);
-            self.set_or_send(change, self.prop(name).f2(lo, hi))?;
-        } else {
-            self.send(self.prop(name).f2(lo, hi))?;
-        }
+        // axis 2 only on a 3D axes (set_zlim checks).
+        let change = doc_state::axes_limits(self.is_3d(), axis, lo, hi);
+        self.set_or_send(change, self.prop(name).f2(lo, hi))?;
         let mut fit = lock(&self.state.fit);
         fit.auto[axis] = false;
         fit.sent[axis] = Some((lo, hi));
@@ -1835,28 +1835,36 @@ impl Axes {
 
     /// X axis scale.
     pub fn set_xscale(&self, scale: Scale) -> Result<&Self> {
-        self.send(self.prop("xscale").f(scale.wire() as f64))?;
-        lock(&self.state.fit).scales[0] = scale;
-        self.apply_fit()?;
-        Ok(self)
+        self.send_scale(0, "xscale", scale)
     }
 
     /// Y axis scale.
     pub fn set_yscale(&self, scale: Scale) -> Result<&Self> {
-        self.send(self.prop("yscale").f(scale.wire() as f64))?;
-        lock(&self.state.fit).scales[1] = scale;
+        self.send_scale(1, "yscale", scale)
+    }
+
+    fn send_scale(&self, axis: usize, name: &str, scale: Scale) -> Result<&Self> {
+        self.need_2d(name)?;
+        // Scale is in ScaleType's order.
+        let change = doc_state::axes_scale(axis, scale.wire());
+        self.set_or_send(change, self.prop(name).f(scale.wire() as f64))?;
+        lock(&self.state.fit).scales[axis] = scale;
         self.apply_fit()?;
         Ok(self)
     }
 
     /// Show x tick labels as dates/times (x values are Unix epoch seconds, UTC).
     pub fn set_xaxis_datetime(&self, enabled: bool) -> Result<&Self> {
-        self.send(self.prop("xaxis_datetime").b(enabled))
+        self.need_2d("set_xaxis_datetime")?;
+        let change = doc_state::axes_datetime(0, enabled);
+        self.set_or_send(change, self.prop("xaxis_datetime").b(enabled))
     }
 
     /// Show y tick labels as dates/times.
     pub fn set_yaxis_datetime(&self, enabled: bool) -> Result<&Self> {
-        self.send(self.prop("yaxis_datetime").b(enabled))
+        self.need_2d("set_yaxis_datetime")?;
+        let change = doc_state::axes_datetime(1, enabled);
+        self.set_or_send(change, self.prop("yaxis_datetime").b(enabled))
     }
 
     /// Show or hide the grid.
@@ -1888,12 +1896,12 @@ impl Axes {
         if pos.iter().any(|p| !p.is_finite()) {
             return Err(Error::invalid("tick positions must be finite"));
         }
-        let mut names = String::new();
+        let mut cleaned: Vec<String> = Vec::new();
         if let (Some(_), Some(labels)) = (ticks, labels) {
             if labels.len() != pos.len() {
                 return Err(Error::invalid("tick labels must match the tick positions"));
             }
-            let cleaned: Vec<String> = labels
+            cleaned = labels
                 .iter()
                 .map(|l| {
                     let l = l.replace('\u{1f}', " ");
@@ -1904,27 +1912,32 @@ impl Axes {
                     }
                 })
                 .collect();
-            names = cleaned.join("\u{1f}");
         }
+        // Absent ticks are automatic; positions go whole (the old request
+        // sent float offsets from the first one).
+        let change = doc_state::axes_ticks(axis as usize, ticks.map(|_| (pos, cleaned.as_slice())));
         let origin = pos.first().copied().unwrap_or(0.0);
         let data = pos.iter().map(|p| (p - origin) as f32).collect();
-        self.send(
+        self.set_or_send(
+            change,
             self.prop("ticks")
                 .f2(axis as f64, origin)
                 .b(ticks.is_some())
                 .data(data)
-                .s(names),
+                .s(cleaned.join("\u{1f}")),
         )
     }
 
     /// Show or hide a colorbar for the axes' colormapped series.
     pub fn colorbar(&self, visible: bool) -> Result<&Self> {
-        self.send(self.prop("colorbar").b(visible))
+        let change = doc_state::axes_colorbar(self.is_3d(), visible);
+        self.set_or_send(change, self.prop("colorbar").b(visible))
     }
 
     /// Text along the colorbar, e.g. `"Temperature (K)"` (empty removes it).
     pub fn colorbar_label(&self, label: &str) -> Result<&Self> {
-        self.send(self.prop("colorbar_label").s(label))
+        let change = doc_state::axes_colorbar_label(self.is_3d(), label);
+        self.set_or_send(change, self.prop("colorbar_label").s(label))
     }
 
     /// matplotlib-style name for [`Axes::violin`].
@@ -1934,20 +1947,35 @@ impl Axes {
 
     /// Show or hide the legend.
     pub fn legend(&self, visible: bool) -> Result<&Self> {
+        // The backend has always ignored it (a window's legend is its own).
+        if self.session().backend_protocol() >= (1, 2) {
+            return Ok(self);
+        }
         self.send(self.prop("legend").b(visible))
     }
 
     /// 3D light placement.
     pub fn set_light_mode(&self, mode: LightMode) -> Result<&Self> {
         self.need_3d("set_light_mode")?;
-        self.send(self.prop("light_mode").s(mode.token()))
+        let change = doc_state::axes3d_light_mode(mode == LightMode::Headlight);
+        self.set_or_send(change, self.prop("light_mode").s(mode.token()))
     }
 
     /// 3D fixed light direction: azimuth (degrees from +X towards +Y) and
     /// elevation (degrees above the XY plane).
     pub fn set_light_angles(&self, azimuth: f64, elevation: f64) -> Result<&Self> {
         self.need_3d("set_light_angles")?;
-        self.send(self.prop("light_angles").f2(azimuth, elevation))
+        if !(azimuth.is_finite() && elevation.is_finite()) {
+            return Err(Error::invalid("light angles must be finite"));
+        }
+        // As Axes3D::light_angles(float, float) turns them into a direction.
+        let az = (azimuth as f32 as f64).to_radians();
+        let el = (elevation as f32 as f64).to_radians();
+        let dir = [el.cos() * az.cos(), el.cos() * az.sin(), el.sin()];
+        self.set_or_send(
+            doc_state::axes3d_light_dir(dir),
+            self.prop("light_angles").f2(azimuth, elevation),
+        )
     }
 
     /// 3D fog: fade series towards the background with distance, 0 (off) to 1.
@@ -1956,7 +1984,8 @@ impl Axes {
         if !(0.0..=1.0).contains(&strength) {
             return Err(Error::invalid("fog strength must be in [0, 1]"));
         }
-        self.send(self.prop("fog").f(strength))
+        let change = doc_state::axes3d_fog(strength as f32);
+        self.set_or_send(change, self.prop("fog").f(strength))
     }
 
     /// Send several axes settings in one message.
@@ -1973,10 +2002,15 @@ impl Axes {
         let mut b = AxesBatch {
             axes: self.clone(),
             updates: Vec::new(),
+            changes: Vec::new(),
             lims: Vec::new(),
         };
         build(&mut b);
-        self.session().update_batch(&b.updates)?;
+        let (figure_id, index) = (self.figure_id(), self.index());
+        let changes: Vec<_> = b.changes.iter().map(|c| (figure_id, index, c)).collect();
+        if !self.session().set_properties_batch(&changes)? {
+            self.session().update_batch(&b.updates)?;
+        }
         let mut fit = lock(&self.state.fit);
         for (axis, lo, hi) in b.lims {
             fit.auto[axis] = false;
@@ -2161,9 +2195,10 @@ impl Axes {
         ) else {
             return Ok(());
         };
-        let ups = {
+        let (figure_id, index) = (self.state.figure_id, self.state.index);
+        let (ups, changes) = {
             let mut fit = lock(&self.state.fit);
-            let mut ups = Vec::new();
+            let (mut ups, mut changes) = (Vec::new(), Vec::new());
             for (axis, b, name) in [(0usize, bx, "xlim"), (1, by, "ylim"), (2, bz, "zlim")] {
                 let (lo, hi) = merge(fit.bounds[axis], b.0, b.1);
                 fit.bounds[axis] = Some((lo, hi));
@@ -2172,11 +2207,27 @@ impl Axes {
                 if fit.auto[axis] && fit.sent[axis] != Some(lim) {
                     fit.sent[axis] = Some(lim);
                     ups.push(self.prop(name).f2(lim.0, lim.1));
+                    let change = doc_state::axes_limits(true, axis, lim.0, lim.1);
+                    changes.push((figure_id, index, change));
                 }
             }
-            ups
+            (ups, changes)
         };
-        self.session().update_batch(&ups)
+        self.send_limits(&ups, &changes)
+    }
+
+    /// Limits in one message: `changes`, each on `(figure, axes)`, by
+    /// property ID, or the old requests `ups` to a backend older than 1.2.
+    fn send_limits(
+        &self,
+        ups: &[PropertyUpdate],
+        changes: &[(u64, u32, NodeChange)],
+    ) -> Result<()> {
+        let changes: Vec<_> = changes.iter().map(|(f, i, c)| (*f, *i, c)).collect();
+        if !self.session().set_properties_batch(&changes)? {
+            self.session().update_batch(ups)?;
+        }
+        Ok(())
     }
 
     /// Send automatic x/y limits for this axes and its share groups.
@@ -2184,7 +2235,7 @@ impl Axes {
         if self.is_3d() {
             return Ok(());
         }
-        let mut ups = Vec::new();
+        let (mut ups, mut changes) = (Vec::new(), Vec::new());
         for (axis, name) in [(0usize, "xlim"), (1usize, "ylim")] {
             let targets = self.state.group(axis);
             let (mut b, mut pos, mut sticky) = (None, None, None);
@@ -2216,67 +2267,78 @@ impl Axes {
                             .axes(t.index)
                             .f2(rng.0, rng.1),
                     );
+                    let change = doc_state::axes_limits(t.is_3d, axis, rng.0, rng.1);
+                    changes.push((t.figure_id, t.index, change));
                 }
             }
         }
-        self.session().update_batch(&ups)
+        self.send_limits(&ups, &changes)
     }
 }
 
 /// Collects axes settings for [`Axes::batch`].
 pub struct AxesBatch {
     axes: Axes,
-    updates: Vec<PropertyUpdate>,
+    updates: Vec<PropertyUpdate>, // old requests
+    changes: Vec<NodeChange>,     // REQ_SET_PROPERTIES changes
     lims: Vec<(usize, f64, f64)>,
 }
 
 impl AxesBatch {
-    fn push(&mut self, u: PropertyUpdate) -> &mut Self {
+    /// `change` (none: nothing for a 1.2 backend) and its old request `u`.
+    fn push(&mut self, change: Option<NodeChange>, u: PropertyUpdate) -> &mut Self {
+        self.changes.extend(change);
         self.updates.push(u);
         self
     }
+    fn lim(&mut self, axis: usize, name: &str, lo: f64, hi: f64) -> &mut Self {
+        self.lims.push((axis, lo, hi));
+        let is_3d = self.axes.is_3d();
+        // A 2D axes has no z limits (the old request did nothing there).
+        let change = (axis < 2 || is_3d).then(|| doc_state::axes_limits(is_3d, axis, lo, hi));
+        let u = self.axes.prop(name).f2(lo, hi);
+        self.push(change, u)
+    }
+    fn text(&mut self, which: AxesText, name: &str, s: &str) -> &mut Self {
+        let change = doc_state::axes_text(self.axes.is_3d(), which, s);
+        let u = self.axes.prop(name).s(s);
+        self.push(Some(change), u)
+    }
     /// See [`Axes::set_xlim`].
     pub fn xlim(&mut self, lo: f64, hi: f64) -> &mut Self {
-        self.lims.push((0, lo, hi));
-        let u = self.axes.prop("xlim").f2(lo, hi);
-        self.push(u)
+        self.lim(0, "xlim", lo, hi)
     }
     /// See [`Axes::set_ylim`].
     pub fn ylim(&mut self, lo: f64, hi: f64) -> &mut Self {
-        self.lims.push((1, lo, hi));
-        let u = self.axes.prop("ylim").f2(lo, hi);
-        self.push(u)
+        self.lim(1, "ylim", lo, hi)
     }
     /// See [`Axes::set_zlim`].
     pub fn zlim(&mut self, lo: f64, hi: f64) -> &mut Self {
-        self.lims.push((2, lo, hi));
-        let u = self.axes.prop("zlim").f2(lo, hi);
-        self.push(u)
+        self.lim(2, "zlim", lo, hi)
     }
     /// See [`Axes::set_xlabel`].
     pub fn xlabel(&mut self, s: &str) -> &mut Self {
-        let u = self.axes.prop("xlabel").s(s);
-        self.push(u)
+        self.text(AxesText::XLabel, "xlabel", s)
     }
     /// See [`Axes::set_ylabel`].
     pub fn ylabel(&mut self, s: &str) -> &mut Self {
-        let u = self.axes.prop("ylabel").s(s);
-        self.push(u)
+        self.text(AxesText::YLabel, "ylabel", s)
     }
     /// See [`Axes::set_title`].
     pub fn title(&mut self, s: &str) -> &mut Self {
-        let u = self.axes.prop("axes_title").s(s);
-        self.push(u)
+        self.text(AxesText::Title, "axes_title", s)
     }
     /// See [`Axes::grid`].
     pub fn grid(&mut self, visible: bool) -> &mut Self {
+        let change = doc_state::axes_grid(self.axes.is_3d(), visible);
         let u = self.axes.prop("grid").b(visible);
-        self.push(u)
+        self.push(Some(change), u)
     }
     /// See [`Axes::legend`].
     pub fn legend(&mut self, visible: bool) -> &mut Self {
+        // The backend ignores it; only the old batch carries it.
         let u = self.axes.prop("legend").b(visible);
-        self.push(u)
+        self.push(None, u)
     }
 }
 

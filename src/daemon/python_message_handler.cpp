@@ -1091,8 +1091,13 @@ HandleResult handle_req_set_properties(DaemonContext&      ctx,
                                        ClientSlot&         slot,
                                        const ipc::Message& msg)
 {
-    auto req = ipc::decode_req_set_properties(msg.payload);
-    if (!req || req->props.empty())
+    auto       req = ipc::decode_req_set_properties(msg.payload);
+    const bool empty_change =
+        req
+        && std::any_of(req->changes.begin(),
+                       req->changes.end(),
+                       [](const ipc::PropertyChange& c) { return c.props.empty(); });
+    if (!req || req->changes.empty() || empty_change)
     {
         send_resp_err(*slot.conn,
                       ctx.graph.session_id(),
@@ -1101,25 +1106,50 @@ HandleResult handle_req_set_properties(DaemonContext&      ctx,
                       "Bad REQ_SET_PROPERTIES payload");
         return HandleResult::Continue;
     }
-    if (!may_change(ctx, slot, msg, req->figure_id))
-        return HandleResult::Continue;
-    std::string why;
-    if (!ctx.fig_model.set_properties(req->figure_id,
-                                      req->node,
-                                      req->index,
-                                      req->annotation,
-                                      req->props,
-                                      req->state,
-                                      &why))
+    // A request with a change to a figure the client may not change is
+    // refused whole.
+    std::vector<uint64_t> figures;
+    for (const auto& c : req->changes)
+        if (std::find(figures.begin(), figures.end(), c.figure_id) == figures.end())
+            figures.push_back(c.figure_id);
+    for (uint64_t id : figures)
+        if (!may_change(ctx, slot, msg, id))
+            return HandleResult::Continue;
+
+    // Otherwise the changes apply in order up to the first one refused.
+    const uint64_t        base_rev = ctx.fig_model.revision();
+    std::vector<uint64_t> changed;
+    std::string           why;
+    size_t                applied = 0;
+    for (; applied < req->changes.size(); ++applied)
     {
+        const auto& c = req->changes[applied];
+        if (!ctx.fig_model.set_properties(c.figure_id,
+                                          c.node,
+                                          c.index,
+                                          c.annotation,
+                                          c.props,
+                                          c.state,
+                                          &why))
+            break;
+        if (std::find(changed.begin(), changed.end(), c.figure_id) == changed.end())
+            changed.push_back(c.figure_id);
+    }
+    if (!changed.empty())
+    {
+        ipc::StateDiffPayload none;
+        none.base_revision = base_rev;
+        none.new_revision  = ctx.fig_model.revision();
+        publish_to_windows(ctx, none, ipc::INVALID_WINDOW, changed);
+    }
+    if (applied < req->changes.size())
+    {
+        if (req->changes.size() > 1)
+            why = "Change " + std::to_string(applied) + " of " + std::to_string(req->changes.size())
+                  + " (the ones before it were applied): " + why;
         send_resp_err(*slot.conn, ctx.graph.session_id(), msg.header.request_id, 400, why);
         return HandleResult::Continue;
     }
-    ipc::StateDiffPayload none;
-    none.base_revision       = ctx.fig_model.revision() - 1;
-    none.new_revision        = ctx.fig_model.revision();
-    const uint64_t changed[] = {req->figure_id};
-    publish_to_windows(ctx, none, ipc::INVALID_WINDOW, changed);
     send_resp_ok(*slot.conn, ctx.graph.session_id(), msg.header.request_id);
     return HandleResult::Continue;
 }

@@ -317,18 +317,43 @@ pub(crate) fn encode_set_properties(
     index: u32,
     change: &crate::doc_state::NodeChange,
 ) -> Vec<u8> {
-    let mut fbb = FlatBufferBuilder::with_capacity(64 + change.state.len());
-    let props = fbb.create_vector(&change.props);
-    let state = fbb.create_vector(&change.state);
+    encode_set_properties_batch(&[(figure_id, index, change)])
+}
+
+/// `REQ_SET_PROPERTIES` with several changes, applied in order: each is
+/// (figure, axes or series index, change).
+pub(crate) fn encode_set_properties_batch(
+    changes: &[(u64, u32, &crate::doc_state::NodeChange)],
+) -> Vec<u8> {
+    let cap = 64
+        + changes
+            .iter()
+            .map(|(_, _, c)| 64 + c.state.len() + 2 * c.props.len())
+            .sum::<usize>();
+    let mut fbb = FlatBufferBuilder::with_capacity(cap);
+    let offsets: Vec<_> = changes
+        .iter()
+        .map(|&(figure_id, index, change)| {
+            let props = fbb.create_vector(&change.props);
+            let state = fbb.create_vector(&change.state);
+            fb::PropertyChange::create(
+                &mut fbb,
+                &fb::PropertyChangeArgs {
+                    figure_id,
+                    node: change.node,
+                    index,
+                    annotation: 0,
+                    props: Some(props),
+                    state: Some(state),
+                },
+            )
+        })
+        .collect();
+    let changes = fbb.create_vector(&offsets);
     let root = fb::ReqSetPropertiesPayload::create(
         &mut fbb,
         &fb::ReqSetPropertiesPayloadArgs {
-            figure_id,
-            node: change.node,
-            index,
-            annotation: 0,
-            props: Some(props),
-            state: Some(state),
+            changes: Some(changes),
         },
     );
     finish(fbb, root)
@@ -918,15 +943,31 @@ mod tests {
     #[test]
     fn set_properties_roundtrip() {
         let change = crate::doc_state::axes_limits(false, 1, -1.0, 4.0);
-        let bytes = encode_set_properties(42, 3, &change);
+        let other = crate::doc_state::axes_limits(true, 0, 2.0, 5.0);
+        let bytes = encode_set_properties_batch(&[(42, 3, &change), (7, 1, &other)]);
         assert_eq!(bytes[0], p::PAYLOAD_FORMAT_FLATBUFFERS);
         let r = root::<fb::ReqSetPropertiesPayload>(&bytes).unwrap();
-        assert_eq!(r.figure_id(), 42);
-        assert_eq!(r.node(), fb::PropertyNode::AXES);
-        assert_eq!(r.index(), 3);
-        assert_eq!(r.annotation(), 0);
-        assert_eq!(r.props().unwrap().iter().collect::<Vec<_>>(), change.props);
-        assert_eq!(r.state().unwrap().bytes(), &change.state[..]);
+        let all = r.changes().unwrap();
+        assert_eq!(all.len(), 2);
+        let c = all.get(0);
+        assert_eq!(c.figure_id(), 42);
+        assert_eq!(c.node(), fb::PropertyNode::AXES);
+        assert_eq!(c.index(), 3);
+        assert_eq!(c.annotation(), 0);
+        assert_eq!(c.props().unwrap().iter().collect::<Vec<_>>(), change.props);
+        assert_eq!(c.state().unwrap().bytes(), &change.state[..]);
+        let d = all.get(1);
+        assert_eq!(d.figure_id(), 7);
+        assert_eq!(d.index(), 1);
+        assert_eq!(d.state().unwrap().bytes(), &other.state[..]);
+
+        let one = encode_set_properties(42, 3, &change);
+        let single = root::<fb::ReqSetPropertiesPayload>(&one)
+            .unwrap()
+            .changes()
+            .unwrap();
+        assert_eq!(single.len(), 1);
+        assert_eq!(single.get(0).figure_id(), 42);
     }
 
     #[test]

@@ -25,140 +25,47 @@ class ReqSetPropertiesPayload(object):
         self._tab = flatbuffers.table.Table(buf, pos)
 
     # ReqSetPropertiesPayload
-    def FigureId(self):
+    def Changes(self, j):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
         if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Uint64Flags, o + self._tab.Pos)
-        return 0
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            from spectra.ipc.fb.PropertyChange import PropertyChange
+            obj = PropertyChange()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
 
     # ReqSetPropertiesPayload
-    def Node(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
-        if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
-        return 0
-
-    # ReqSetPropertiesPayload
-    def Index(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
-        if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
-        return 0
-
-    # ReqSetPropertiesPayload
-    def Annotation(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
-        if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
-        return 0
-
-    # ReqSetPropertiesPayload
-    def Props(self, j):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
-        if o != 0:
-            a = self._tab.Vector(o)
-            return self._tab.Get(flatbuffers.number_types.Uint16Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 2))
-        return 0
-
-    # ReqSetPropertiesPayload
-    def PropsAsNumpy(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
-        if o != 0:
-            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint16Flags, o)
-        return 0
-
-    # ReqSetPropertiesPayload
-    def PropsLength(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+    def ChangesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
         if o != 0:
             return self._tab.VectorLen(o)
         return 0
 
     # ReqSetPropertiesPayload
-    def PropsIsNone(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
-        return o == 0
-
-    # ReqSetPropertiesPayload
-    def State(self, j):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
-        if o != 0:
-            a = self._tab.Vector(o)
-            return self._tab.Get(flatbuffers.number_types.Uint8Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 1))
-        return 0
-
-    # ReqSetPropertiesPayload
-    def StateAsNumpy(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
-        if o != 0:
-            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint8Flags, o)
-        return 0
-
-    # ReqSetPropertiesPayload
-    def StateLength(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
-        if o != 0:
-            return self._tab.VectorLen(o)
-        return 0
-
-    # ReqSetPropertiesPayload
-    def StateIsNone(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+    def ChangesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
         return o == 0
 
 def ReqSetPropertiesPayloadStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(1)
 
 def Start(builder):
     ReqSetPropertiesPayloadStart(builder)
 
-def ReqSetPropertiesPayloadAddFigureId(builder, figureId):
-    builder.PrependUint64Slot(0, figureId, 0)
+def ReqSetPropertiesPayloadAddChanges(builder, changes):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(changes), 0)
 
-def AddFigureId(builder, figureId):
-    ReqSetPropertiesPayloadAddFigureId(builder, figureId)
+def AddChanges(builder, changes):
+    ReqSetPropertiesPayloadAddChanges(builder, changes)
 
-def ReqSetPropertiesPayloadAddNode(builder, node):
-    builder.PrependUint8Slot(1, node, 0)
+def ReqSetPropertiesPayloadStartChangesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
 
-def AddNode(builder, node):
-    ReqSetPropertiesPayloadAddNode(builder, node)
-
-def ReqSetPropertiesPayloadAddIndex(builder, index):
-    builder.PrependUint32Slot(2, index, 0)
-
-def AddIndex(builder, index):
-    ReqSetPropertiesPayloadAddIndex(builder, index)
-
-def ReqSetPropertiesPayloadAddAnnotation(builder, annotation):
-    builder.PrependUint32Slot(3, annotation, 0)
-
-def AddAnnotation(builder, annotation):
-    ReqSetPropertiesPayloadAddAnnotation(builder, annotation)
-
-def ReqSetPropertiesPayloadAddProps(builder, props):
-    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(props), 0)
-
-def AddProps(builder, props):
-    ReqSetPropertiesPayloadAddProps(builder, props)
-
-def ReqSetPropertiesPayloadStartPropsVector(builder, numElems):
-    return builder.StartVector(2, numElems, 2)
-
-def StartPropsVector(builder, numElems):
-    return ReqSetPropertiesPayloadStartPropsVector(builder, numElems)
-
-def ReqSetPropertiesPayloadAddState(builder, state):
-    builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(state), 0)
-
-def AddState(builder, state):
-    ReqSetPropertiesPayloadAddState(builder, state)
-
-def ReqSetPropertiesPayloadStartStateVector(builder, numElems):
-    return builder.StartVector(1, numElems, 1)
-
-def StartStateVector(builder, numElems):
-    return ReqSetPropertiesPayloadStartStateVector(builder, numElems)
+def StartChangesVector(builder, numElems):
+    return ReqSetPropertiesPayloadStartChangesVector(builder, numElems)
 
 def ReqSetPropertiesPayloadEnd(builder):
     return builder.EndObject()

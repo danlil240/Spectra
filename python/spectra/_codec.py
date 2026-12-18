@@ -347,7 +347,13 @@ def encode_req_set_properties(
     """Encode REQ_SET_PROPERTIES (protocol 1.2): set properties @p props (IDs
     of the node's state table) of one node to their values in @p state, a
     buffer of that table (_doc_encode.encode_state)."""
-    return fb_codec.encode_fb_req_set_properties(figure_id, node, index, annotation, props, state)
+    return fb_codec.encode_fb_req_set_properties([(figure_id, node, index, annotation, props, state)])
+
+
+def encode_req_set_properties_batch(changes: list) -> bytes:
+    """Encode REQ_SET_PROPERTIES with several changes, applied in order:
+    @p changes holds (figure_id, node, index, annotation, props, state)."""
+    return fb_codec.encode_fb_req_set_properties(changes)
 
 
 def encode_req_reconnect(session_id: int, session_token: str = "") -> bytes:

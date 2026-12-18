@@ -7237,22 +7237,22 @@ impl core::fmt::Debug for ReqReconnectPayload<'_> {
       ds.finish()
   }
 }
-pub enum ReqSetPropertiesPayloadOffset {}
+pub enum PropertyChangeOffset {}
 #[derive(Copy, Clone, PartialEq)]
 
-pub struct ReqSetPropertiesPayload<'a> {
+pub struct PropertyChange<'a> {
   pub _tab: flatbuffers::Table<'a>,
 }
 
-impl<'a> flatbuffers::Follow<'a> for ReqSetPropertiesPayload<'a> {
-  type Inner = ReqSetPropertiesPayload<'a>;
+impl<'a> flatbuffers::Follow<'a> for PropertyChange<'a> {
+  type Inner = PropertyChange<'a>;
   #[inline]
   unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
     Self { _tab: flatbuffers::Table::new(buf, loc) }
   }
 }
 
-impl<'a> ReqSetPropertiesPayload<'a> {
+impl<'a> PropertyChange<'a> {
   pub const VT_FIGURE_ID: flatbuffers::VOffsetT = 4;
   pub const VT_NODE: flatbuffers::VOffsetT = 6;
   pub const VT_INDEX: flatbuffers::VOffsetT = 8;
@@ -7262,14 +7262,14 @@ impl<'a> ReqSetPropertiesPayload<'a> {
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
-    ReqSetPropertiesPayload { _tab: table }
+    PropertyChange { _tab: table }
   }
   #[allow(unused_mut)]
   pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: flatbuffers::Allocator + 'bldr>(
     _fbb: &'mut_bldr mut flatbuffers::FlatBufferBuilder<'bldr, A>,
-    args: &'args ReqSetPropertiesPayloadArgs<'args>
-  ) -> flatbuffers::WIPOffset<ReqSetPropertiesPayload<'bldr>> {
-    let mut builder = ReqSetPropertiesPayloadBuilder::new(_fbb);
+    args: &'args PropertyChangeArgs<'args>
+  ) -> flatbuffers::WIPOffset<PropertyChange<'bldr>> {
+    let mut builder = PropertyChangeBuilder::new(_fbb);
     builder.add_figure_id(args.figure_id);
     if let Some(x) = args.state { builder.add_state(x); }
     if let Some(x) = args.props { builder.add_props(x); }
@@ -7285,46 +7285,46 @@ impl<'a> ReqSetPropertiesPayload<'a> {
     // Safety:
     // Created from valid Table for this object
     // which contains a valid value in this slot
-    unsafe { self._tab.get::<u64>(ReqSetPropertiesPayload::VT_FIGURE_ID, Some(0)).unwrap()}
+    unsafe { self._tab.get::<u64>(PropertyChange::VT_FIGURE_ID, Some(0)).unwrap()}
   }
   #[inline]
   pub fn node(&self) -> PropertyNode {
     // Safety:
     // Created from valid Table for this object
     // which contains a valid value in this slot
-    unsafe { self._tab.get::<PropertyNode>(ReqSetPropertiesPayload::VT_NODE, Some(PropertyNode::FIGURE)).unwrap()}
+    unsafe { self._tab.get::<PropertyNode>(PropertyChange::VT_NODE, Some(PropertyNode::FIGURE)).unwrap()}
   }
   #[inline]
   pub fn index(&self) -> u32 {
     // Safety:
     // Created from valid Table for this object
     // which contains a valid value in this slot
-    unsafe { self._tab.get::<u32>(ReqSetPropertiesPayload::VT_INDEX, Some(0)).unwrap()}
+    unsafe { self._tab.get::<u32>(PropertyChange::VT_INDEX, Some(0)).unwrap()}
   }
   #[inline]
   pub fn annotation(&self) -> u32 {
     // Safety:
     // Created from valid Table for this object
     // which contains a valid value in this slot
-    unsafe { self._tab.get::<u32>(ReqSetPropertiesPayload::VT_ANNOTATION, Some(0)).unwrap()}
+    unsafe { self._tab.get::<u32>(PropertyChange::VT_ANNOTATION, Some(0)).unwrap()}
   }
   #[inline]
   pub fn props(&self) -> Option<flatbuffers::Vector<'a, u16>> {
     // Safety:
     // Created from valid Table for this object
     // which contains a valid value in this slot
-    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u16>>>(ReqSetPropertiesPayload::VT_PROPS, None)}
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u16>>>(PropertyChange::VT_PROPS, None)}
   }
   #[inline]
   pub fn state(&self) -> Option<flatbuffers::Vector<'a, u8>> {
     // Safety:
     // Created from valid Table for this object
     // which contains a valid value in this slot
-    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u8>>>(ReqSetPropertiesPayload::VT_STATE, None)}
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u8>>>(PropertyChange::VT_STATE, None)}
   }
 }
 
-impl flatbuffers::Verifiable for ReqSetPropertiesPayload<'_> {
+impl flatbuffers::Verifiable for PropertyChange<'_> {
   #[inline]
   fn run_verifier(
     v: &mut flatbuffers::Verifier, pos: usize
@@ -7341,7 +7341,7 @@ impl flatbuffers::Verifiable for ReqSetPropertiesPayload<'_> {
     Ok(())
   }
 }
-pub struct ReqSetPropertiesPayloadArgs<'a> {
+pub struct PropertyChangeArgs<'a> {
     pub figure_id: u64,
     pub node: PropertyNode,
     pub index: u32,
@@ -7349,10 +7349,10 @@ pub struct ReqSetPropertiesPayloadArgs<'a> {
     pub props: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u16>>>,
     pub state: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
 }
-impl<'a> Default for ReqSetPropertiesPayloadArgs<'a> {
+impl<'a> Default for PropertyChangeArgs<'a> {
   #[inline]
   fn default() -> Self {
-    ReqSetPropertiesPayloadArgs {
+    PropertyChangeArgs {
       figure_id: 0,
       node: PropertyNode::FIGURE,
       index: 0,
@@ -7363,34 +7363,136 @@ impl<'a> Default for ReqSetPropertiesPayloadArgs<'a> {
   }
 }
 
+pub struct PropertyChangeBuilder<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> {
+  fbb_: &'b mut flatbuffers::FlatBufferBuilder<'a, A>,
+  start_: flatbuffers::WIPOffset<flatbuffers::TableUnfinishedWIPOffset>,
+}
+impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> PropertyChangeBuilder<'a, 'b, A> {
+  #[inline]
+  pub fn add_figure_id(&mut self, figure_id: u64) {
+    self.fbb_.push_slot::<u64>(PropertyChange::VT_FIGURE_ID, figure_id, 0);
+  }
+  #[inline]
+  pub fn add_node(&mut self, node: PropertyNode) {
+    self.fbb_.push_slot::<PropertyNode>(PropertyChange::VT_NODE, node, PropertyNode::FIGURE);
+  }
+  #[inline]
+  pub fn add_index(&mut self, index: u32) {
+    self.fbb_.push_slot::<u32>(PropertyChange::VT_INDEX, index, 0);
+  }
+  #[inline]
+  pub fn add_annotation(&mut self, annotation: u32) {
+    self.fbb_.push_slot::<u32>(PropertyChange::VT_ANNOTATION, annotation, 0);
+  }
+  #[inline]
+  pub fn add_props(&mut self, props: flatbuffers::WIPOffset<flatbuffers::Vector<'b , u16>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(PropertyChange::VT_PROPS, props);
+  }
+  #[inline]
+  pub fn add_state(&mut self, state: flatbuffers::WIPOffset<flatbuffers::Vector<'b , u8>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(PropertyChange::VT_STATE, state);
+  }
+  #[inline]
+  pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> PropertyChangeBuilder<'a, 'b, A> {
+    let start = _fbb.start_table();
+    PropertyChangeBuilder {
+      fbb_: _fbb,
+      start_: start,
+    }
+  }
+  #[inline]
+  pub fn finish(self) -> flatbuffers::WIPOffset<PropertyChange<'a>> {
+    let o = self.fbb_.end_table(self.start_);
+    flatbuffers::WIPOffset::new(o.value())
+  }
+}
+
+impl core::fmt::Debug for PropertyChange<'_> {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    let mut ds = f.debug_struct("PropertyChange");
+      ds.field("figure_id", &self.figure_id());
+      ds.field("node", &self.node());
+      ds.field("index", &self.index());
+      ds.field("annotation", &self.annotation());
+      ds.field("props", &self.props());
+      ds.field("state", &self.state());
+      ds.finish()
+  }
+}
+pub enum ReqSetPropertiesPayloadOffset {}
+#[derive(Copy, Clone, PartialEq)]
+
+pub struct ReqSetPropertiesPayload<'a> {
+  pub _tab: flatbuffers::Table<'a>,
+}
+
+impl<'a> flatbuffers::Follow<'a> for ReqSetPropertiesPayload<'a> {
+  type Inner = ReqSetPropertiesPayload<'a>;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    Self { _tab: flatbuffers::Table::new(buf, loc) }
+  }
+}
+
+impl<'a> ReqSetPropertiesPayload<'a> {
+  pub const VT_CHANGES: flatbuffers::VOffsetT = 4;
+
+  #[inline]
+  pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
+    ReqSetPropertiesPayload { _tab: table }
+  }
+  #[allow(unused_mut)]
+  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: flatbuffers::Allocator + 'bldr>(
+    _fbb: &'mut_bldr mut flatbuffers::FlatBufferBuilder<'bldr, A>,
+    args: &'args ReqSetPropertiesPayloadArgs<'args>
+  ) -> flatbuffers::WIPOffset<ReqSetPropertiesPayload<'bldr>> {
+    let mut builder = ReqSetPropertiesPayloadBuilder::new(_fbb);
+    if let Some(x) = args.changes { builder.add_changes(x); }
+    builder.finish()
+  }
+
+
+  #[inline]
+  pub fn changes(&self) -> Option<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<PropertyChange<'a>>>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<PropertyChange>>>>(ReqSetPropertiesPayload::VT_CHANGES, None)}
+  }
+}
+
+impl flatbuffers::Verifiable for ReqSetPropertiesPayload<'_> {
+  #[inline]
+  fn run_verifier(
+    v: &mut flatbuffers::Verifier, pos: usize
+  ) -> Result<(), flatbuffers::InvalidFlatbuffer> {
+    use self::flatbuffers::Verifiable;
+    v.visit_table(pos)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<PropertyChange>>>>("changes", Self::VT_CHANGES, false)?
+     .finish();
+    Ok(())
+  }
+}
+pub struct ReqSetPropertiesPayloadArgs<'a> {
+    pub changes: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<PropertyChange<'a>>>>>,
+}
+impl<'a> Default for ReqSetPropertiesPayloadArgs<'a> {
+  #[inline]
+  fn default() -> Self {
+    ReqSetPropertiesPayloadArgs {
+      changes: None,
+    }
+  }
+}
+
 pub struct ReqSetPropertiesPayloadBuilder<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> {
   fbb_: &'b mut flatbuffers::FlatBufferBuilder<'a, A>,
   start_: flatbuffers::WIPOffset<flatbuffers::TableUnfinishedWIPOffset>,
 }
 impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> ReqSetPropertiesPayloadBuilder<'a, 'b, A> {
   #[inline]
-  pub fn add_figure_id(&mut self, figure_id: u64) {
-    self.fbb_.push_slot::<u64>(ReqSetPropertiesPayload::VT_FIGURE_ID, figure_id, 0);
-  }
-  #[inline]
-  pub fn add_node(&mut self, node: PropertyNode) {
-    self.fbb_.push_slot::<PropertyNode>(ReqSetPropertiesPayload::VT_NODE, node, PropertyNode::FIGURE);
-  }
-  #[inline]
-  pub fn add_index(&mut self, index: u32) {
-    self.fbb_.push_slot::<u32>(ReqSetPropertiesPayload::VT_INDEX, index, 0);
-  }
-  #[inline]
-  pub fn add_annotation(&mut self, annotation: u32) {
-    self.fbb_.push_slot::<u32>(ReqSetPropertiesPayload::VT_ANNOTATION, annotation, 0);
-  }
-  #[inline]
-  pub fn add_props(&mut self, props: flatbuffers::WIPOffset<flatbuffers::Vector<'b , u16>>) {
-    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ReqSetPropertiesPayload::VT_PROPS, props);
-  }
-  #[inline]
-  pub fn add_state(&mut self, state: flatbuffers::WIPOffset<flatbuffers::Vector<'b , u8>>) {
-    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ReqSetPropertiesPayload::VT_STATE, state);
+  pub fn add_changes(&mut self, changes: flatbuffers::WIPOffset<flatbuffers::Vector<'b , flatbuffers::ForwardsUOffset<PropertyChange<'b >>>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ReqSetPropertiesPayload::VT_CHANGES, changes);
   }
   #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> ReqSetPropertiesPayloadBuilder<'a, 'b, A> {
@@ -7410,12 +7512,7 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> ReqSetPropertiesPayloadBuilder<
 impl core::fmt::Debug for ReqSetPropertiesPayload<'_> {
   fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     let mut ds = f.debug_struct("ReqSetPropertiesPayload");
-      ds.field("figure_id", &self.figure_id());
-      ds.field("node", &self.node());
-      ds.field("index", &self.index());
-      ds.field("annotation", &self.annotation());
-      ds.field("props", &self.props());
-      ds.field("state", &self.state());
+      ds.field("changes", &self.changes());
       ds.finish()
   }
 }

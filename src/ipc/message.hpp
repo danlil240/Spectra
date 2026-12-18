@@ -787,10 +787,10 @@ enum class PropertyNode : uint8_t
     Annotation = 4,   // AnnotationState of a 2D axes' annotation
 };
 
-// Client → Backend: set properties @p props (property IDs of the node's
-// table, doc_state_props.hpp) of one node to their values in @p state, a
-// buffer of that table which may hold only them.
-struct ReqSetPropertiesPayload
+// Set properties @p props (property IDs of the node's table,
+// doc_state_props.hpp) of one node to their values in @p state, a buffer of
+// that table which may hold only them.
+struct PropertyChange
 {
     uint64_t              figure_id  = 0;
     PropertyNode          node       = PropertyNode::Figure;
@@ -798,6 +798,12 @@ struct ReqSetPropertiesPayload
     uint32_t              annotation = 0;   // Annotation: its index in the axes
     std::vector<uint16_t> props;
     std::vector<uint8_t>  state;
+};
+
+// Client → Backend: property changes, applied in order (spectra_ipc.fbs).
+struct ReqSetPropertiesPayload
+{
+    std::vector<PropertyChange> changes;
 };
 
 // Python → Backend: reconnect to existing session.

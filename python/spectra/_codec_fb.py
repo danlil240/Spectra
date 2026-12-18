@@ -52,6 +52,7 @@ from ._fb_generated.spectra.ipc.fb import ReqSetDataPayload as FBReqSetData
 from ._fb_generated.spectra.ipc.fb import ReqAppendDataPayload as FBReqAppendData
 from ._fb_generated.spectra.ipc.fb import ReqUpdatePropertyPayload as FBReqUpdProp
 from ._fb_generated.spectra.ipc.fb import ReqUpdateBatchPayload as FBReqUpdBatch
+from ._fb_generated.spectra.ipc.fb import PropertyChange as FBPropertyChange
 from ._fb_generated.spectra.ipc.fb import ReqSetPropertiesPayload as FBReqSetProperties
 from ._fb_generated.spectra.ipc.fb import ReqShowPayload as FBReqShow
 from ._fb_generated.spectra.ipc.fb import ReqDestroyFigurePayload as FBReqDestroyFig
@@ -225,26 +226,35 @@ def encode_fb_req_append_data(
     return _finalize(builder)
 
 
-def encode_fb_req_set_properties(
-    figure_id: int, node: int, index: int, annotation: int, props: List[int], state: bytes
-) -> bytes:
-    builder = flatbuffers.Builder(128 + len(state) + 2 * len(props))
-    builder.StartVector(1, len(state), 1)
-    builder.head = builder.head - len(state)
-    builder.Bytes[builder.head:builder.head + len(state)] = state
-    builder.vectorNumElems = len(state)
-    state_off = builder.EndVector()
-    builder.StartVector(2, len(props), 2)
-    for p in reversed(props):
-        builder.PrependUint16(p)
-    props_off = builder.EndVector()
+def encode_fb_req_set_properties(changes: list) -> bytes:
+    """@p changes: (figure_id, node, index, annotation, props, state) tuples."""
+    size = 64 + sum(64 + len(c[5]) + 2 * len(c[4]) for c in changes)
+    builder = flatbuffers.Builder(size)
+    offsets = []
+    for figure_id, node, index, annotation, props, state in changes:
+        builder.StartVector(1, len(state), 1)
+        builder.head = builder.head - len(state)
+        builder.Bytes[builder.head:builder.head + len(state)] = state
+        builder.vectorNumElems = len(state)
+        state_off = builder.EndVector()
+        builder.StartVector(2, len(props), 2)
+        for p in reversed(props):
+            builder.PrependUint16(p)
+        props_off = builder.EndVector()
+        FBPropertyChange.Start(builder)
+        FBPropertyChange.AddFigureId(builder, figure_id)
+        FBPropertyChange.AddNode(builder, node)
+        FBPropertyChange.AddIndex(builder, index)
+        FBPropertyChange.AddAnnotation(builder, annotation)
+        FBPropertyChange.AddProps(builder, props_off)
+        FBPropertyChange.AddState(builder, state_off)
+        offsets.append(builder.EndObject())
+    FBReqSetProperties.StartChangesVector(builder, len(offsets))
+    for off in reversed(offsets):
+        builder.PrependUOffsetTRelative(off)
+    changes_off = builder.EndVector()
     FBReqSetProperties.Start(builder)
-    FBReqSetProperties.AddFigureId(builder, figure_id)
-    FBReqSetProperties.AddNode(builder, node)
-    FBReqSetProperties.AddIndex(builder, index)
-    FBReqSetProperties.AddAnnotation(builder, annotation)
-    FBReqSetProperties.AddProps(builder, props_off)
-    FBReqSetProperties.AddState(builder, state_off)
+    FBReqSetProperties.AddChanges(builder, changes_off)
     builder.Finish(builder.EndObject())
     return _finalize(builder)
 

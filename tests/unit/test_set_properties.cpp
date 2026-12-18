@@ -221,23 +221,27 @@ struct Harness
               const std::string&           what)
     {
         // Through the codec, as a client's message arrives.
+        ipc::PropertyChange c;
+        c.figure_id  = id;
+        c.node       = node;
+        c.index      = index;
+        c.annotation = annotation;
+        c.props      = props;
+        c.state      = state;
         ipc::ReqSetPropertiesPayload req;
-        req.figure_id  = id;
-        req.node       = node;
-        req.index      = index;
-        req.annotation = annotation;
-        req.props      = props;
-        req.state      = state;
+        req.changes.push_back(c);
         const auto got = ipc::decode_req_set_properties(ipc::encode_req_set_properties(req));
         ASSERT_TRUE(got) << what;
+        ASSERT_EQ(got->changes.size(), 1u) << what;
+        const auto& in = got->changes[0];
 
         std::string why;
-        ASSERT_TRUE(model.set_properties(got->figure_id,
-                                         got->node,
-                                         got->index,
-                                         got->annotation,
-                                         got->props,
-                                         got->state,
+        ASSERT_TRUE(model.set_properties(in.figure_id,
+                                         in.node,
+                                         in.index,
+                                         in.annotation,
+                                         in.props,
+                                         in.state,
                                          &why))
             << what << ": " << why;
         ipc::StateDiffPayload none, rest;
@@ -442,11 +446,11 @@ void check_property(const S& s, P prop)
 namespace
 {
 
-ipc::ReqSetPropertiesPayload label_request(uint64_t figure_id, uint32_t series, std::string label)
+ipc::PropertyChange label_request(uint64_t figure_id, uint32_t series, std::string label)
 {
     fb::SeriesStateT s;
     s.label = std::move(label);
-    ipc::ReqSetPropertiesPayload req;
+    ipc::PropertyChange req;
     req.figure_id = figure_id;
     req.node      = ipc::PropertyNode::Series;
     req.index     = series;
@@ -455,7 +459,7 @@ ipc::ReqSetPropertiesPayload label_request(uint64_t figure_id, uint32_t series, 
     return req;
 }
 
-bool send(daemon::FigureModel& model, const ipc::ReqSetPropertiesPayload& r, std::string* why)
+bool send(daemon::FigureModel& model, const ipc::PropertyChange& r, std::string* why)
 {
     return model.set_properties(r.figure_id, r.node, r.index, r.annotation, r.props, r.state, why);
 }
@@ -464,18 +468,32 @@ bool send(daemon::FigureModel& model, const ipc::ReqSetPropertiesPayload& r, std
 
 TEST(SetProperties, PayloadRoundTrips)
 {
-    auto req       = label_request(7, 3, "x");
-    req.node       = ipc::PropertyNode::Annotation;
-    req.annotation = 2;
+    auto first                          = label_request(7, 3, "x");
+    first.node                          = ipc::PropertyNode::Annotation;
+    first.annotation                    = 2;
+    const auto                   second = label_request(9, 1, "y");
+    ipc::ReqSetPropertiesPayload req;
+    req.changes    = {first, second};
     const auto got = ipc::decode_req_set_properties(ipc::encode_req_set_properties(req));
     ASSERT_TRUE(got);
-    EXPECT_EQ(got->figure_id, 7u);
-    EXPECT_EQ(got->node, ipc::PropertyNode::Annotation);
-    EXPECT_EQ(got->index, 3u);
-    EXPECT_EQ(got->annotation, 2u);
-    EXPECT_EQ(got->props, req.props);
-    EXPECT_EQ(got->state, req.state);
+    ASSERT_EQ(got->changes.size(), 2u);
+    const auto& a = got->changes[0];
+    EXPECT_EQ(a.figure_id, 7u);
+    EXPECT_EQ(a.node, ipc::PropertyNode::Annotation);
+    EXPECT_EQ(a.index, 3u);
+    EXPECT_EQ(a.annotation, 2u);
+    EXPECT_EQ(a.props, first.props);
+    EXPECT_EQ(a.state, first.state);
+    const auto& b = got->changes[1];
+    EXPECT_EQ(b.figure_id, 9u);
+    EXPECT_EQ(b.node, ipc::PropertyNode::Series);
+    EXPECT_EQ(b.index, 1u);
+    EXPECT_EQ(b.state, second.state);
     EXPECT_FALSE(ipc::decode_req_set_properties(std::vector<uint8_t>{1, 2, 3}));
+
+    // A node the enum lacks fails the whole request.
+    req.changes[1].node = static_cast<ipc::PropertyNode>(9);
+    EXPECT_FALSE(ipc::decode_req_set_properties(ipc::encode_req_set_properties(req)));
 }
 
 // Every refusal says why and leaves the figure as it was.
@@ -489,7 +507,7 @@ TEST(SetProperties, BadRequestsAreRefusedWithAReason)
     model.set_series_data(id, s, {0.f, 1.f, 1.f, 2.f});
     const auto before = state_of(*model.live_figure(id));
 
-    auto refused = [&](ipc::ReqSetPropertiesPayload r, const std::string& reason)
+    auto refused = [&](ipc::PropertyChange r, const std::string& reason)
     {
         std::string why;
         EXPECT_FALSE(send(model, r, &why)) << reason;
@@ -557,7 +575,7 @@ TEST(SetProperties, AStatisticsSeriesWithoutDataKeepsTheClientsValues)
     std::string   why;
     fb::BarStateT bar;
     bar.bar_width = 0.25f;
-    ipc::ReqSetPropertiesPayload k;
+    ipc::PropertyChange k;
     k.figure_id = id;
     k.node      = ipc::PropertyNode::SeriesKind;
     k.index     = s;
@@ -569,7 +587,7 @@ TEST(SetProperties, AStatisticsSeriesWithoutDataKeepsTheClientsValues)
     fb::SeriesStateT st;
     st.visible = false;
     st.label   = "hidden bars";
-    ipc::ReqSetPropertiesPayload v;
+    ipc::PropertyChange v;
     v.figure_id = id;
     v.node      = ipc::PropertyNode::Series;
     v.index     = s;
@@ -600,7 +618,7 @@ TEST(SetProperties, AStyleSetByIdIsTheClients)
 
     fb::SeriesStateT st;
     st.line_style = fb::LineStyle::Dotted;
-    ipc::ReqSetPropertiesPayload r;
+    ipc::PropertyChange r;
     r.figure_id = id;
     r.node      = ipc::PropertyNode::Series;
     r.index     = s;
@@ -626,12 +644,12 @@ std::vector<float> bar_data(std::vector<float> heights)
     return ss.data;
 }
 
-ipc::ReqSetPropertiesPayload series_request(uint64_t                figure_id,
-                                            uint32_t                series,
-                                            const fb::SeriesStateT& s,
-                                            std::vector<SeriesProp> props)
+ipc::PropertyChange series_request(uint64_t                figure_id,
+                                   uint32_t                series,
+                                   const fb::SeriesStateT& s,
+                                   std::vector<SeriesProp> props)
 {
-    ipc::ReqSetPropertiesPayload req;
+    ipc::PropertyChange req;
     req.figure_id = figure_id;
     req.node      = ipc::PropertyNode::Series;
     req.index     = series;

@@ -438,13 +438,20 @@ enum PropertyNode : ubyte {
 // properties keep their values.  The buffers carry no type tag: a table of
 // another node that verifies and uses IDs this node has is taken as this
 // node's, so a client must send the node's own table.
-table ReqSetPropertiesPayload {
+table PropertyChange {
     figure_id: uint64 = 0;
     node: PropertyNode = FIGURE;
     index: uint32 = 0;        // the axes or series, as the client numbers them
     annotation: uint32 = 0;   // ANNOTATION: its index among the axes' annotations
     props: [ushort];
     state: [ubyte];
+}
+
+// The changes are applied in order.  A request with a change to a figure the
+// client may not change is refused whole; otherwise the backend stops at the
+// first change it refuses, keeps the ones before it and names it in the error.
+table ReqSetPropertiesPayload {
+    changes: [PropertyChange];
 }
 
 // ─── Python responses ────────────────────────────────────────────────────────

@@ -150,6 +150,26 @@ ipc::ReqUpdatePropertyPayload title(uint64_t figure_id, const std::string& text)
     return p;
 }
 
+// A REQ_SET_PROPERTIES change: the title of axes @p axes.
+ipc::PropertyChange axes_title(uint64_t figure_id, const std::string& text, uint32_t axes = 0)
+{
+    doc::fb::AxesStateT st;
+    st.title = text;
+    ipc::PropertyChange c;
+    c.figure_id = figure_id;
+    c.node      = ipc::PropertyNode::Axes;
+    c.index     = axes;
+    c.props     = {static_cast<uint16_t>(doc::AxesProp::Title)};
+    c.state     = doc::encode(st);
+    return c;
+}
+
+std::string axes_title_of(daemon::FigureModel& model, uint64_t figure_id)
+{
+    const Figure* fig = model.live_figure(figure_id);
+    return fig && !fig->axes().empty() && fig->axes()[0] ? fig->axes()[0]->get_title() : "";
+}
+
 }   // namespace
 
 // Each kind of change a client asks for: refused for an app's figure (403) and
@@ -179,13 +199,8 @@ TEST(DaemonRefusals, AnAppsFigureAndAnUnknownOne)
          daemon::handle_req_set_properties,
          [](uint64_t id)
          {
-             doc::fb::AxesStateT st;
-             st.title = "x";
              ipc::ReqSetPropertiesPayload p;
-             p.figure_id = id;
-             p.node      = ipc::PropertyNode::Axes;
-             p.props     = {static_cast<uint16_t>(doc::AxesProp::Title)};
-             p.state     = doc::encode(st);
+             p.changes.push_back(axes_title(id, "x"));
              return ipc::encode_req_set_properties(p);
          }},
         {"REQ_ADD_SERIES",
@@ -287,4 +302,66 @@ TEST(DaemonRefusals, ABatchWithAnAppsFigureIsRefusedWhole)
         b.request(ipc::MessageType::REQ_UPDATE_BATCH, ipc::encode_req_update_batch(batch)));
     EXPECT_EQ(b.answer(), 0u);
     EXPECT_NE(b.document(b.backend_figure), backend_before);
+}
+
+// REQ_SET_PROPERTIES with several changes: one to an app's figure refuses
+// the whole request, as a batch does.
+TEST(DaemonRefusals, PropertyChangesWithAnAppsFigureAreRefusedWhole)
+{
+    FakeBackend b;
+    const auto  app_before     = b.document(b.app_figure);
+    const auto  backend_before = b.document(b.backend_figure);
+
+    ipc::ReqSetPropertiesPayload p;
+    p.changes = {axes_title(b.backend_figure, "applied?"), axes_title(b.app_figure, "refused")};
+    auto send = [&]
+    {
+        daemon::handle_req_set_properties(
+            b.ctx,
+            b.clients[0],
+            b.request(ipc::MessageType::REQ_SET_PROPERTIES, ipc::encode_req_set_properties(p)));
+    };
+    send();
+    std::string why;
+    EXPECT_EQ(b.answer(&why), 403u);
+    EXPECT_NE(why.find("drawn by the app"), std::string::npos) << why;
+    EXPECT_EQ(b.document(b.app_figure), app_before);
+    EXPECT_EQ(b.document(b.backend_figure), backend_before);
+
+    p.changes.pop_back();
+    send();
+    EXPECT_EQ(b.answer(), 0u);
+    EXPECT_EQ(axes_title_of(b.model, b.backend_figure), "applied?");
+}
+
+// Otherwise the changes apply in order up to the first one refused: the ones
+// before it stay, the error names it, and the ones after it are not applied.
+TEST(DaemonRefusals, PropertyChangesStopAtTheFirstOneRefused)
+{
+    FakeBackend                  b;
+    ipc::ReqSetPropertiesPayload p;
+    p.changes = {axes_title(b.backend_figure, "first"),
+                 axes_title(b.backend_figure, "no such axes", 5),
+                 axes_title(b.backend_figure, "third")};
+    daemon::handle_req_set_properties(
+        b.ctx,
+        b.clients[0],
+        b.request(ipc::MessageType::REQ_SET_PROPERTIES, ipc::encode_req_set_properties(p)));
+    std::string why;
+    EXPECT_EQ(b.answer(&why), 400u);
+    EXPECT_NE(why.find("Change 1 of 3"), std::string::npos) << why;
+    EXPECT_NE(why.find("no axes 5"), std::string::npos) << why;
+    EXPECT_EQ(axes_title_of(b.model, b.backend_figure), "first");
+
+    // An empty request, and a change without properties, are refused.
+    for (auto bad :
+         {ipc::ReqSetPropertiesPayload{}, ipc::ReqSetPropertiesPayload{{ipc::PropertyChange{}}}})
+    {
+        daemon::handle_req_set_properties(
+            b.ctx,
+            b.clients[0],
+            b.request(ipc::MessageType::REQ_SET_PROPERTIES, ipc::encode_req_set_properties(bad)));
+        EXPECT_EQ(b.answer(), 400u);
+    }
+    EXPECT_EQ(axes_title_of(b.model, b.backend_figure), "first");
 }

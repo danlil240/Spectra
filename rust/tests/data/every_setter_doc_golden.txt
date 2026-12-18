@@ -207,6 +207,7 @@ FigureDoc {
                         },
                     ],
                 ),
+                id: 1,
             },
             AxesEntry {
                 axes_type: AxesState,
@@ -312,6 +313,7 @@ FigureDoc {
                         },
                     ],
                 ),
+                id: 6,
             },
         ],
     ),
@@ -344,6 +346,7 @@ FigureDoc {
                     dense_mode: Exact,
                 },
                 plugin_type: None,
+                id: 2,
             },
             SeriesEntry {
                 axes: 0,
@@ -372,6 +375,7 @@ FigureDoc {
                     dense_mode: Auto,
                 },
                 plugin_type: None,
+                id: 3,
             },
             SeriesEntry {
                 axes: 0,
@@ -424,6 +428,7 @@ FigureDoc {
                     ),
                 },
                 plugin_type: None,
+                id: 4,
             },
             SeriesEntry {
                 axes: 0,
@@ -462,6 +467,7 @@ FigureDoc {
                     ),
                 },
                 plugin_type: None,
+                id: 5,
             },
             SeriesEntry {
                 axes: 1,
@@ -512,6 +518,7 @@ FigureDoc {
                     ),
                 },
                 plugin_type: None,
+                id: 7,
             },
         ],
     ),
@@ -761,6 +768,7 @@ FigureDoc {
                 cell: 0,
                 twin_of: -1,
                 annotations: None,
+                id: 1,
             },
         ],
     ),
@@ -793,6 +801,7 @@ FigureDoc {
                     depth_shade: true,
                 },
                 plugin_type: None,
+                id: 2,
             },
             SeriesEntry {
                 axes: 0,
@@ -825,6 +834,7 @@ FigureDoc {
                     depth_shade: false,
                 },
                 plugin_type: None,
+                id: 3,
             },
             SeriesEntry {
                 axes: 0,
@@ -878,6 +888,7 @@ FigureDoc {
                     contour_levels: 12,
                 },
                 plugin_type: None,
+                id: 4,
             },
         ],
     ),

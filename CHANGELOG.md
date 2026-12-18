@@ -13,6 +13,10 @@ summarise the main changes rather than listing every commit.
 
 ### Changed
 
+- Axes and series have IDs that last: `.spectra` files and the documents the backend sends keep
+  them (`node_id()` on `Series` and `AxesBase`), so later changes can name a series instead of
+  its position. Files stay at version 8 and open in older releases, which ignore the IDs; older
+  files get IDs when they are saved again.
 - The IPC protocol is 2.0. Clients set properties by ID (`REQ_SET_PROPERTIES` and the messages
   below); the old `REQ_UPDATE_PROPERTY` and `REQ_UPDATE_BATCH` requests are gone, and so is the
   Python `Session.batch_update()` that sent them (use `Axes.batch()`). A 0.6 backend refuses

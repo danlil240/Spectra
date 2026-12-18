@@ -69,6 +69,7 @@ OBJECTS = {
         ("cell", 2, 8, "Int", None, None),
         ("twin_of", 3, 10, "Int", None, None),
         ("annotations", 4, 12, "Vector", 'Obj', 'AnnotationState'),
+        ("id", 5, 14, "ULong", None, None),
     )),
     "AxesState": (False, 1, 0, (
         ("title", 0, 4, "String", None, None),
@@ -374,6 +375,7 @@ OBJECTS = {
         ("kind_type", 2, 8, "UType", None, 'SeriesKind'),
         ("kind", 3, 10, "Union", None, 'SeriesKind'),
         ("plugin_type", 4, 12, "String", None, None),
+        ("id", 5, 14, "ULong", None, None),
     )),
     "SeriesState": (False, 1, 0, (
         ("label", 0, 4, "String", None, None),

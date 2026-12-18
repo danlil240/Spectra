@@ -601,8 +601,9 @@ table Shapes3DState (node: "spectra::ShapeSeries3D")
 }
 
 // ─── The tree ────────────────────────────────────────────────────────────────
-// Not nodes: these hold the nodes and their places.  Positions in these lists
-// are the addresses until nodes get stable IDs.
+// Not nodes: these hold the nodes and their places.  Each axes and series has
+// an ID, unique among the figure's axes and series together and kept across
+// saves; 0 = none yet (older files), and a writer gives one to every node.
 
 union AxesKind { AxesState, Axes3DState }
 
@@ -619,6 +620,7 @@ table AxesEntry
     cell: int = -1;                      // grid slot, row-major; -1 for a twin
     twin_of: int = -1;                   // index of the host axes (twinx), -1 = none
     annotations: [AnnotationState];      // 2D only, in draw order
+    id: ulong;                           // node ID, see above
 }
 
 table SeriesEntry
@@ -627,6 +629,7 @@ table SeriesEntry
     series: SeriesState;
     kind: SeriesKind;
     plugin_type: string;                 // CustomSeries type name
+    id: ulong;                           // node ID, see above
 }
 
 table FigureDoc

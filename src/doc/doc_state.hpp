@@ -146,8 +146,16 @@ bool verify_samples(std::span<const uint8_t> bytes);
 
 // ─── Whole figure ────────────────────────────────────────────────────────────
 
+// A node ID's top bits name the client that made the node (0 = the figure's
+// owner: a file, the backend); the low NODE_COUNTER_BITS count.
+inline constexpr int NODE_COUNTER_BITS = 40;
+
 // The figure's state, its axes (by grid cell, each 2D axes followed by its
 // twin) with their annotations, and every series in draw order.  No samples.
+// First gives a node ID to every axes and series that has none or repeats one
+// met earlier in that order (client 0, after the largest such ID): the only
+// change it makes, so two captures racing on a figure with new nodes race.
+// The ID of a removed node may be given again.
 fb::FigureDocT capture_document(const Figure& figure);
 
 // The series of @p figure in the order of capture_document()'s

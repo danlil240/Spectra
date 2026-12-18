@@ -296,11 +296,24 @@ impl Series {
         self.send_floats(&flat)?;
         // The backend resets the origin on new data: send it afterwards.
         if origin != (0.0, 0.0) {
-            self.send(self.prop("data_origin").f2(origin.0, origin.1))?;
+            self.send_origin(origin)?;
         }
         *lock(&self.state.origin) = origin;
         self.state.has_data.store(!x.is_empty(), Ordering::SeqCst);
         Ok(())
+    }
+
+    /// The data origin of a 2D series: its data are offsets from it.
+    fn send_origin(&self, origin: (f64, f64)) -> Result<&Self> {
+        let session = self.axes.session();
+        if session.backend_protocol() < (1, 2) {
+            return self.send(self.prop("data_origin").f2(origin.0, origin.1));
+        }
+        self.check_alive()?;
+        let payload =
+            codec::encode_set_data_origin(self.axes.figure_id(), self.index(), origin.0, origin.1);
+        session.request(p::REQ_SET_DATA_ORIGIN, &payload)?;
+        Ok(self)
     }
 
     /// Send a full float payload, chunked when it exceeds the protocol limit.
@@ -353,7 +366,7 @@ impl Series {
                 data::choose_stream_origin(y[0]),
             );
             if origin != (0.0, 0.0) {
-                self.send(self.prop("data_origin").f2(origin.0, origin.1))?;
+                self.send_origin(origin)?;
             }
             *lock(&self.state.origin) = origin;
             self.state.has_data.store(true, Ordering::SeqCst);
@@ -695,8 +708,16 @@ impl Series {
     /// Scatter (2D / 3D): one value per point, coloured through the series
     /// colormap (see [`Series::set_colormap`]); an empty slice clears them.
     pub fn set_color_values(&self, values: &[f64]) -> Result<&Self> {
-        let data = values.iter().map(|&v| v as f32).collect();
-        self.send(self.prop("color_values").data(data))
+        let data: Vec<f32> = values.iter().map(|&v| v as f32).collect();
+        let session = self.axes.session();
+        if session.backend_protocol() < (1, 2) {
+            return self.send(self.prop("color_values").data(data));
+        }
+        // Colour values are samples beside the document, not a property.
+        self.check_alive()?;
+        let payload = codec::encode_set_color_values(self.axes.figure_id(), self.index(), &data);
+        session.request(p::REQ_SET_COLOR_VALUES, &payload)?;
+        Ok(self)
     }
 
     /// Values mapped onto the ends of the colormap (`None` = the data range).

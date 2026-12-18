@@ -3,9 +3,11 @@
 use std::sync::{Arc, Mutex};
 
 use crate::axes::Axes;
-use crate::codec::PropertyUpdate;
+use crate::codec::{self, PropertyUpdate};
 use crate::color::{Color, IntoColor};
+use crate::doc_state::{self, NodeChange};
 use crate::error::{Error, Result};
+use crate::generated::{doc, fb};
 use crate::protocol as p;
 use crate::session::lock;
 use crate::style::{HAlign, VAlign};
@@ -105,6 +107,22 @@ pub(crate) struct AnnotationState {
     pub visible: bool,
 }
 
+/// `v` when finite and within [lo, hi], else `fallback`: how the backend
+/// read a style number of the old packed annotation.
+fn num(v: f32, fallback: f32, lo: f32, hi: f32) -> f32 {
+    if v.is_finite() && v >= lo && v <= hi {
+        v
+    } else {
+        fallback
+    }
+}
+
+/// A box or halo colour, as the backend read one of the old packed annotation.
+fn style_color(c: Color) -> doc::Color {
+    let k = |v, fallback| num(v, fallback, 0.0, 1.0);
+    doc::Color::new(k(c.r, 0.0), k(c.g, 0.0), k(c.b, 0.0), k(c.a, 1.0))
+}
+
 fn rgba(c: Option<Color>) -> [f32; 5] {
     match c {
         Some(c) => [1.0, c.r, c.g, c.b, c.a],
@@ -113,6 +131,77 @@ fn rgba(c: Option<Color>) -> [f32; 5] {
 }
 
 impl AnnotationState {
+    /// The `AnnotationState` the old request gave the backend, as
+    /// `ipc::unpack_annotation()` and `apply_annotation_state()` read its
+    /// floats: every property, but the colour and halo colour only when set
+    /// (an unset one kept the one set before).
+    pub fn doc_change(&self) -> NodeChange {
+        type S<'a> = doc::AnnotationState<'a>;
+        let o = &self.opts;
+        let mut fbb = flatbuffers::FlatBufferBuilder::with_capacity(160 + self.text.len());
+        let text = Some(fbb.create_string(&self.text));
+        let box_ = o.bbox.map(|b| {
+            let fill = b.face.map(style_color);
+            let edge = b.edge.map(style_color);
+            doc::TextBox::create(
+                &mut fbb,
+                &doc::TextBoxArgs {
+                    pad: num(b.pad, 4.0, 0.0, 1000.0),
+                    fill: fill.as_ref(),
+                    edge: edge.as_ref(),
+                    edge_width: num(b.edge_width, 1.0, 0.0, 1000.0),
+                },
+            )
+        });
+        let color = o.color.map(|c| doc::Color::new(c.r, c.g, c.b, c.a));
+        let halo = o.halo.unwrap_or_default();
+        let halo_color = halo.color.map(style_color);
+        let arrow = self.arrow.map(|(x, y)| doc::Vec2::new(x as f32, y as f32));
+        let root = S::create(
+            &mut fbb,
+            &doc::AnnotationStateArgs {
+                x: self.x as f32,
+                y: self.y as f32,
+                text,
+                color: color.as_ref(),
+                font_size: if o.font_size > 0.0 { o.font_size } else { 0.0 },
+                halign: doc::HAlign(o.halign.wire()),
+                valign: doc::VAlign(o.valign.wire()),
+                arrow_to: arrow.as_ref(),
+                visible: self.visible,
+                box_,
+                halo: o.halo.is_some(),
+                halo_color: halo_color.as_ref(),
+                halo_width: num(halo.width, 2.0, 0.0, 1000.0),
+                rotation: num(o.rotation, 0.0, -1.0e6, 1.0e6),
+            },
+        );
+        let mut vts = vec![
+            S::VT_X,
+            S::VT_Y,
+            S::VT_TEXT,
+            S::VT_FONT_SIZE,
+            S::VT_HALIGN,
+            S::VT_VALIGN,
+            S::VT_ARROW_TO,
+            S::VT_VISIBLE,
+            S::VT_BOX_,
+            S::VT_HALO,
+            S::VT_HALO_WIDTH,
+            S::VT_ROTATION,
+        ];
+        if color.is_some() {
+            vts.push(S::VT_COLOR);
+        }
+        if halo_color.is_some() {
+            vts.push(S::VT_HALO_COLOR);
+        }
+        let props = vts.into_iter().map(doc_state::prop).collect();
+        let mut change = doc_state::change(fb::PropertyNode::ANNOTATION, props, fbb, root);
+        change.annotation = self.index.max(0) as u32;
+        change
+    }
+
     /// Packed like `spectra::ipc::pack_annotation()` (src/ipc/annotation_state.hpp).
     pub fn packed(&self) -> Vec<f32> {
         let o = &self.opts;
@@ -169,6 +258,18 @@ impl TextAnnotation {
             return Err(Error::invalid(
                 "annotation was removed by clear_annotations()",
             ));
+        }
+        let session = self.axes.session();
+        let (figure_id, axes_index) = (self.axes.figure_id(), self.axes.index());
+        if session.backend_protocol() >= (1, 2) {
+            let change = s.doc_change();
+            if append {
+                let payload = codec::encode_add_annotation(figure_id, axes_index, &change);
+                session.request(p::REQ_ADD_ANNOTATION, &payload)?;
+            } else {
+                session.set_properties(figure_id, axes_index, &change)?;
+            }
+            return Ok(());
         }
         let idx = if append {
             p::ANNOTATION_APPEND

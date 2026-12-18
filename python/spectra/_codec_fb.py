@@ -54,6 +54,12 @@ from ._fb_generated.spectra.ipc.fb import ReqUpdatePropertyPayload as FBReqUpdPr
 from ._fb_generated.spectra.ipc.fb import ReqUpdateBatchPayload as FBReqUpdBatch
 from ._fb_generated.spectra.ipc.fb import PropertyChange as FBPropertyChange
 from ._fb_generated.spectra.ipc.fb import ReqSetPropertiesPayload as FBReqSetProperties
+from ._fb_generated.spectra.ipc.fb import ReqSetColorValuesPayload as FBReqSetColorValues
+from ._fb_generated.spectra.ipc.fb import ReqSetDataOriginPayload as FBReqSetDataOrigin
+from ._fb_generated.spectra.ipc.fb import ReqApplyStylePayload as FBReqApplyStyle
+from ._fb_generated.spectra.ipc.fb import ReqAddAnnotationPayload as FBReqAddAnnotation
+from ._fb_generated.spectra.ipc.fb import ReqClearAnnotationsPayload as FBReqClearAnnotations
+from ._fb_generated.spectra.ipc.fb import ReqAddKnobPayload as FBReqAddKnob
 from ._fb_generated.spectra.ipc.fb import ReqShowPayload as FBReqShow
 from ._fb_generated.spectra.ipc.fb import ReqDestroyFigurePayload as FBReqDestroyFig
 from ._fb_generated.spectra.ipc.fb import ReqRemoveSeriesPayload as FBReqRemSeries
@@ -255,6 +261,90 @@ def encode_fb_req_set_properties(changes: list) -> bytes:
     changes_off = builder.EndVector()
     FBReqSetProperties.Start(builder)
     FBReqSetProperties.AddChanges(builder, changes_off)
+    builder.Finish(builder.EndObject())
+    return _finalize(builder)
+
+
+def _ubyte_vector(builder, data: bytes) -> int:
+    builder.StartVector(1, len(data), 1)
+    builder.head = builder.head - len(data)
+    builder.Bytes[builder.head:builder.head + len(data)] = data
+    builder.vectorNumElems = len(data)
+    return builder.EndVector()
+
+
+def _ushort_vector(builder, values) -> int:
+    builder.StartVector(2, len(values), 2)
+    for v in reversed(values):
+        builder.PrependUint16(v)
+    return builder.EndVector()
+
+
+def encode_fb_req_set_color_values(figure_id: int, series_index: int, values: List[float]) -> bytes:
+    builder = flatbuffers.Builder(64 + 4 * len(values))
+    values_off = _create_float_vector(builder, values)
+    FBReqSetColorValues.Start(builder)
+    FBReqSetColorValues.AddFigureId(builder, figure_id)
+    FBReqSetColorValues.AddSeriesIndex(builder, series_index)
+    FBReqSetColorValues.AddValues(builder, values_off)
+    builder.Finish(builder.EndObject())
+    return _finalize(builder)
+
+
+def encode_fb_req_set_data_origin(figure_id: int, series_index: int, x: float, y: float) -> bytes:
+    builder = flatbuffers.Builder(64)
+    FBReqSetDataOrigin.Start(builder)
+    FBReqSetDataOrigin.AddFigureId(builder, figure_id)
+    FBReqSetDataOrigin.AddSeriesIndex(builder, series_index)
+    FBReqSetDataOrigin.AddX(builder, float(x))
+    FBReqSetDataOrigin.AddY(builder, float(y))
+    builder.Finish(builder.EndObject())
+    return _finalize(builder)
+
+
+def encode_fb_req_apply_style(figure_id: int, style: str) -> bytes:
+    builder = flatbuffers.Builder(64 + len(style))
+    style_off = builder.CreateString(style)
+    FBReqApplyStyle.Start(builder)
+    FBReqApplyStyle.AddFigureId(builder, figure_id)
+    FBReqApplyStyle.AddStyle(builder, style_off)
+    builder.Finish(builder.EndObject())
+    return _finalize(builder)
+
+
+def encode_fb_req_add_annotation(figure_id: int, axes_index: int, props, state: bytes) -> bytes:
+    builder = flatbuffers.Builder(64 + len(state) + 2 * len(props))
+    state_off = _ubyte_vector(builder, state)
+    props_off = _ushort_vector(builder, props)
+    FBReqAddAnnotation.Start(builder)
+    FBReqAddAnnotation.AddFigureId(builder, figure_id)
+    FBReqAddAnnotation.AddAxesIndex(builder, axes_index)
+    FBReqAddAnnotation.AddProps(builder, props_off)
+    FBReqAddAnnotation.AddState(builder, state_off)
+    builder.Finish(builder.EndObject())
+    return _finalize(builder)
+
+
+def encode_fb_req_clear_annotations(figure_id: int, axes_index: int) -> bytes:
+    builder = flatbuffers.Builder(64)
+    FBReqClearAnnotations.Start(builder)
+    FBReqClearAnnotations.AddFigureId(builder, figure_id)
+    FBReqClearAnnotations.AddAxesIndex(builder, axes_index)
+    builder.Finish(builder.EndObject())
+    return _finalize(builder)
+
+
+def encode_fb_req_add_knob(
+    figure_id: int, name: str, value: float, lower: float, upper: float
+) -> bytes:
+    builder = flatbuffers.Builder(64 + len(name))
+    name_off = builder.CreateString(name)
+    FBReqAddKnob.Start(builder)
+    FBReqAddKnob.AddFigureId(builder, figure_id)
+    FBReqAddKnob.AddName(builder, name_off)
+    FBReqAddKnob.AddValue(builder, float(value))
+    FBReqAddKnob.AddLower(builder, float(lower))
+    FBReqAddKnob.AddUpper(builder, float(upper))
     builder.Finish(builder.EndObject())
     return _finalize(builder)
 

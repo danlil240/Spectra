@@ -463,6 +463,24 @@ int main(int argc, char* argv[])
                 case MessageType::REQ_SET_PROPERTIES:
                     result = handle_req_set_properties(ctx, *it, msg);
                     break;
+                case MessageType::REQ_SET_COLOR_VALUES:
+                    result = handle_req_set_color_values(ctx, *it, msg);
+                    break;
+                case MessageType::REQ_SET_DATA_ORIGIN:
+                    result = handle_req_set_data_origin(ctx, *it, msg);
+                    break;
+                case MessageType::REQ_APPLY_STYLE:
+                    result = handle_req_apply_style(ctx, *it, msg);
+                    break;
+                case MessageType::REQ_ADD_ANNOTATION:
+                    result = handle_req_add_annotation(ctx, *it, msg);
+                    break;
+                case MessageType::REQ_CLEAR_ANNOTATIONS:
+                    result = handle_req_clear_annotations(ctx, *it, msg);
+                    break;
+                case MessageType::REQ_ADD_KNOB:
+                    result = handle_req_add_knob(ctx, *it, msg);
+                    break;
                 case MessageType::REQ_DESTROY_FIGURE:
                     result = handle_req_destroy_figure(ctx, *it, msg);
                     break;

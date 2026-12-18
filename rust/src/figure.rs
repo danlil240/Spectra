@@ -161,7 +161,12 @@ impl Figure {
 
     /// Apply a built-in plot style; existing and later axes and series follow it.
     pub fn apply_style(&self, style: PlotStyle) -> Result<&Self> {
-        self.session.update(self.prop("style").s(style.name()))?;
+        if self.session.backend_protocol() >= (1, 2) {
+            let payload = codec::encode_apply_style(self.state.id, style.name());
+            self.session.request(p::REQ_APPLY_STYLE, &payload)?;
+        } else {
+            self.session.update(self.prop("style").s(style.name()))?;
+        }
         *lock(&self.state.style) = Some(style);
         Ok(self)
     }
@@ -446,11 +451,16 @@ impl Figure {
                 "knob range needs min < max and a finite value",
             ));
         }
-        self.session.update(
-            self.prop("add_knob")
-                .f3(value as f64, min as f64, max as f64)
-                .s(name),
-        )?;
+        if self.session.backend_protocol() >= (1, 2) {
+            let payload = codec::encode_add_knob(self.state.id, name, value, min, max);
+            self.session.request(p::REQ_ADD_KNOB, &payload)?;
+        } else {
+            self.session.update(
+                self.prop("add_knob")
+                    .f3(value as f64, min as f64, max as f64)
+                    .s(name),
+            )?;
+        }
         Ok(self)
     }
 

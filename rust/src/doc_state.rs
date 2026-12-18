@@ -23,11 +23,13 @@ pub(crate) const fn prop(vt: VOffsetT) -> u16 {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NodeChange {
     pub node: fb::PropertyNode,
+    /// The annotation of the axes, for node ANNOTATION.
+    pub annotation: u32,
     pub props: Vec<u16>,
     pub state: Vec<u8>,
 }
 
-fn change<T>(
+pub(crate) fn change<T>(
     node: fb::PropertyNode,
     props: Vec<u16>,
     mut fbb: FlatBufferBuilder<'_>,
@@ -36,6 +38,7 @@ fn change<T>(
     fbb.finish_minimal(root);
     NodeChange {
         node,
+        annotation: 0,
         props,
         state: fbb.finished_data().to_vec(),
     }

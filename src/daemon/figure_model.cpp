@@ -966,6 +966,39 @@ bool FigureModel::add_annotation(uint64_t                            figure_id,
     return true;
 }
 
+bool FigureModel::add_annotation(uint64_t                  figure_id,
+                                 uint32_t                  axes_index,
+                                 std::span<const uint16_t> props,
+                                 std::span<const uint8_t>  state,
+                                 std::string*              why)
+{
+    std::lock_guard lock(mu_);
+    auto            fail = [why](std::string reason)
+    {
+        if (why)
+            *why = std::move(reason);
+        return false;
+    };
+    FigureData* fd = owned(figure_id);
+    if (!fd)
+        return fail(figures_.count(figure_id) ? "Figure " + std::to_string(figure_id)
+                                                    + " is drawn by the app that owns it; "
+                                                      "other clients cannot change it"
+                                              : "Figure not found");
+    auto* ax = dynamic_cast<Axes*>(axes_at(*fd, axes_index));
+    if (!ax)
+        return fail("Figure " + std::to_string(figure_id) + " has no 2D axes "
+                    + std::to_string(axes_index));
+    // Applied to a scratch annotation first, so a change that does not apply
+    // adds nothing.
+    TextAnnotation scratch(0.0f, 0.0f, "");
+    if (!doc::set_properties(scratch, props, state))
+        return fail("The state does not verify, or a property ID is not an annotation's");
+    doc::set_properties(ax->text(0.0f, 0.0f, ""), props, state);
+    bump_revision();
+    return true;
+}
+
 bool FigureModel::set_annotation(uint64_t                            figure_id,
                                  uint32_t                            axes_index,
                                  uint32_t                            index,

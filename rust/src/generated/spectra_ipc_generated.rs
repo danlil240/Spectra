@@ -7516,6 +7516,826 @@ impl core::fmt::Debug for ReqSetPropertiesPayload<'_> {
       ds.finish()
   }
 }
+pub enum ReqSetColorValuesPayloadOffset {}
+#[derive(Copy, Clone, PartialEq)]
+
+pub struct ReqSetColorValuesPayload<'a> {
+  pub _tab: flatbuffers::Table<'a>,
+}
+
+impl<'a> flatbuffers::Follow<'a> for ReqSetColorValuesPayload<'a> {
+  type Inner = ReqSetColorValuesPayload<'a>;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    Self { _tab: flatbuffers::Table::new(buf, loc) }
+  }
+}
+
+impl<'a> ReqSetColorValuesPayload<'a> {
+  pub const VT_FIGURE_ID: flatbuffers::VOffsetT = 4;
+  pub const VT_SERIES_INDEX: flatbuffers::VOffsetT = 6;
+  pub const VT_VALUES: flatbuffers::VOffsetT = 8;
+
+  #[inline]
+  pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
+    ReqSetColorValuesPayload { _tab: table }
+  }
+  #[allow(unused_mut)]
+  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: flatbuffers::Allocator + 'bldr>(
+    _fbb: &'mut_bldr mut flatbuffers::FlatBufferBuilder<'bldr, A>,
+    args: &'args ReqSetColorValuesPayloadArgs<'args>
+  ) -> flatbuffers::WIPOffset<ReqSetColorValuesPayload<'bldr>> {
+    let mut builder = ReqSetColorValuesPayloadBuilder::new(_fbb);
+    builder.add_figure_id(args.figure_id);
+    if let Some(x) = args.values { builder.add_values(x); }
+    builder.add_series_index(args.series_index);
+    builder.finish()
+  }
+
+
+  #[inline]
+  pub fn figure_id(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(ReqSetColorValuesPayload::VT_FIGURE_ID, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn series_index(&self) -> u32 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u32>(ReqSetColorValuesPayload::VT_SERIES_INDEX, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn values(&self) -> Option<flatbuffers::Vector<'a, f32>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, f32>>>(ReqSetColorValuesPayload::VT_VALUES, None)}
+  }
+}
+
+impl flatbuffers::Verifiable for ReqSetColorValuesPayload<'_> {
+  #[inline]
+  fn run_verifier(
+    v: &mut flatbuffers::Verifier, pos: usize
+  ) -> Result<(), flatbuffers::InvalidFlatbuffer> {
+    use self::flatbuffers::Verifiable;
+    v.visit_table(pos)?
+     .visit_field::<u64>("figure_id", Self::VT_FIGURE_ID, false)?
+     .visit_field::<u32>("series_index", Self::VT_SERIES_INDEX, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f32>>>("values", Self::VT_VALUES, false)?
+     .finish();
+    Ok(())
+  }
+}
+pub struct ReqSetColorValuesPayloadArgs<'a> {
+    pub figure_id: u64,
+    pub series_index: u32,
+    pub values: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f32>>>,
+}
+impl<'a> Default for ReqSetColorValuesPayloadArgs<'a> {
+  #[inline]
+  fn default() -> Self {
+    ReqSetColorValuesPayloadArgs {
+      figure_id: 0,
+      series_index: 0,
+      values: None,
+    }
+  }
+}
+
+pub struct ReqSetColorValuesPayloadBuilder<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> {
+  fbb_: &'b mut flatbuffers::FlatBufferBuilder<'a, A>,
+  start_: flatbuffers::WIPOffset<flatbuffers::TableUnfinishedWIPOffset>,
+}
+impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> ReqSetColorValuesPayloadBuilder<'a, 'b, A> {
+  #[inline]
+  pub fn add_figure_id(&mut self, figure_id: u64) {
+    self.fbb_.push_slot::<u64>(ReqSetColorValuesPayload::VT_FIGURE_ID, figure_id, 0);
+  }
+  #[inline]
+  pub fn add_series_index(&mut self, series_index: u32) {
+    self.fbb_.push_slot::<u32>(ReqSetColorValuesPayload::VT_SERIES_INDEX, series_index, 0);
+  }
+  #[inline]
+  pub fn add_values(&mut self, values: flatbuffers::WIPOffset<flatbuffers::Vector<'b , f32>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ReqSetColorValuesPayload::VT_VALUES, values);
+  }
+  #[inline]
+  pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> ReqSetColorValuesPayloadBuilder<'a, 'b, A> {
+    let start = _fbb.start_table();
+    ReqSetColorValuesPayloadBuilder {
+      fbb_: _fbb,
+      start_: start,
+    }
+  }
+  #[inline]
+  pub fn finish(self) -> flatbuffers::WIPOffset<ReqSetColorValuesPayload<'a>> {
+    let o = self.fbb_.end_table(self.start_);
+    flatbuffers::WIPOffset::new(o.value())
+  }
+}
+
+impl core::fmt::Debug for ReqSetColorValuesPayload<'_> {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    let mut ds = f.debug_struct("ReqSetColorValuesPayload");
+      ds.field("figure_id", &self.figure_id());
+      ds.field("series_index", &self.series_index());
+      ds.field("values", &self.values());
+      ds.finish()
+  }
+}
+pub enum ReqSetDataOriginPayloadOffset {}
+#[derive(Copy, Clone, PartialEq)]
+
+pub struct ReqSetDataOriginPayload<'a> {
+  pub _tab: flatbuffers::Table<'a>,
+}
+
+impl<'a> flatbuffers::Follow<'a> for ReqSetDataOriginPayload<'a> {
+  type Inner = ReqSetDataOriginPayload<'a>;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    Self { _tab: flatbuffers::Table::new(buf, loc) }
+  }
+}
+
+impl<'a> ReqSetDataOriginPayload<'a> {
+  pub const VT_FIGURE_ID: flatbuffers::VOffsetT = 4;
+  pub const VT_SERIES_INDEX: flatbuffers::VOffsetT = 6;
+  pub const VT_X: flatbuffers::VOffsetT = 8;
+  pub const VT_Y: flatbuffers::VOffsetT = 10;
+
+  #[inline]
+  pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
+    ReqSetDataOriginPayload { _tab: table }
+  }
+  #[allow(unused_mut)]
+  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: flatbuffers::Allocator + 'bldr>(
+    _fbb: &'mut_bldr mut flatbuffers::FlatBufferBuilder<'bldr, A>,
+    args: &'args ReqSetDataOriginPayloadArgs
+  ) -> flatbuffers::WIPOffset<ReqSetDataOriginPayload<'bldr>> {
+    let mut builder = ReqSetDataOriginPayloadBuilder::new(_fbb);
+    builder.add_y(args.y);
+    builder.add_x(args.x);
+    builder.add_figure_id(args.figure_id);
+    builder.add_series_index(args.series_index);
+    builder.finish()
+  }
+
+
+  #[inline]
+  pub fn figure_id(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(ReqSetDataOriginPayload::VT_FIGURE_ID, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn series_index(&self) -> u32 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u32>(ReqSetDataOriginPayload::VT_SERIES_INDEX, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn x(&self) -> f64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<f64>(ReqSetDataOriginPayload::VT_X, Some(0.0)).unwrap()}
+  }
+  #[inline]
+  pub fn y(&self) -> f64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<f64>(ReqSetDataOriginPayload::VT_Y, Some(0.0)).unwrap()}
+  }
+}
+
+impl flatbuffers::Verifiable for ReqSetDataOriginPayload<'_> {
+  #[inline]
+  fn run_verifier(
+    v: &mut flatbuffers::Verifier, pos: usize
+  ) -> Result<(), flatbuffers::InvalidFlatbuffer> {
+    use self::flatbuffers::Verifiable;
+    v.visit_table(pos)?
+     .visit_field::<u64>("figure_id", Self::VT_FIGURE_ID, false)?
+     .visit_field::<u32>("series_index", Self::VT_SERIES_INDEX, false)?
+     .visit_field::<f64>("x", Self::VT_X, false)?
+     .visit_field::<f64>("y", Self::VT_Y, false)?
+     .finish();
+    Ok(())
+  }
+}
+pub struct ReqSetDataOriginPayloadArgs {
+    pub figure_id: u64,
+    pub series_index: u32,
+    pub x: f64,
+    pub y: f64,
+}
+impl<'a> Default for ReqSetDataOriginPayloadArgs {
+  #[inline]
+  fn default() -> Self {
+    ReqSetDataOriginPayloadArgs {
+      figure_id: 0,
+      series_index: 0,
+      x: 0.0,
+      y: 0.0,
+    }
+  }
+}
+
+pub struct ReqSetDataOriginPayloadBuilder<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> {
+  fbb_: &'b mut flatbuffers::FlatBufferBuilder<'a, A>,
+  start_: flatbuffers::WIPOffset<flatbuffers::TableUnfinishedWIPOffset>,
+}
+impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> ReqSetDataOriginPayloadBuilder<'a, 'b, A> {
+  #[inline]
+  pub fn add_figure_id(&mut self, figure_id: u64) {
+    self.fbb_.push_slot::<u64>(ReqSetDataOriginPayload::VT_FIGURE_ID, figure_id, 0);
+  }
+  #[inline]
+  pub fn add_series_index(&mut self, series_index: u32) {
+    self.fbb_.push_slot::<u32>(ReqSetDataOriginPayload::VT_SERIES_INDEX, series_index, 0);
+  }
+  #[inline]
+  pub fn add_x(&mut self, x: f64) {
+    self.fbb_.push_slot::<f64>(ReqSetDataOriginPayload::VT_X, x, 0.0);
+  }
+  #[inline]
+  pub fn add_y(&mut self, y: f64) {
+    self.fbb_.push_slot::<f64>(ReqSetDataOriginPayload::VT_Y, y, 0.0);
+  }
+  #[inline]
+  pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> ReqSetDataOriginPayloadBuilder<'a, 'b, A> {
+    let start = _fbb.start_table();
+    ReqSetDataOriginPayloadBuilder {
+      fbb_: _fbb,
+      start_: start,
+    }
+  }
+  #[inline]
+  pub fn finish(self) -> flatbuffers::WIPOffset<ReqSetDataOriginPayload<'a>> {
+    let o = self.fbb_.end_table(self.start_);
+    flatbuffers::WIPOffset::new(o.value())
+  }
+}
+
+impl core::fmt::Debug for ReqSetDataOriginPayload<'_> {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    let mut ds = f.debug_struct("ReqSetDataOriginPayload");
+      ds.field("figure_id", &self.figure_id());
+      ds.field("series_index", &self.series_index());
+      ds.field("x", &self.x());
+      ds.field("y", &self.y());
+      ds.finish()
+  }
+}
+pub enum ReqApplyStylePayloadOffset {}
+#[derive(Copy, Clone, PartialEq)]
+
+pub struct ReqApplyStylePayload<'a> {
+  pub _tab: flatbuffers::Table<'a>,
+}
+
+impl<'a> flatbuffers::Follow<'a> for ReqApplyStylePayload<'a> {
+  type Inner = ReqApplyStylePayload<'a>;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    Self { _tab: flatbuffers::Table::new(buf, loc) }
+  }
+}
+
+impl<'a> ReqApplyStylePayload<'a> {
+  pub const VT_FIGURE_ID: flatbuffers::VOffsetT = 4;
+  pub const VT_STYLE: flatbuffers::VOffsetT = 6;
+
+  #[inline]
+  pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
+    ReqApplyStylePayload { _tab: table }
+  }
+  #[allow(unused_mut)]
+  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: flatbuffers::Allocator + 'bldr>(
+    _fbb: &'mut_bldr mut flatbuffers::FlatBufferBuilder<'bldr, A>,
+    args: &'args ReqApplyStylePayloadArgs<'args>
+  ) -> flatbuffers::WIPOffset<ReqApplyStylePayload<'bldr>> {
+    let mut builder = ReqApplyStylePayloadBuilder::new(_fbb);
+    builder.add_figure_id(args.figure_id);
+    if let Some(x) = args.style { builder.add_style(x); }
+    builder.finish()
+  }
+
+
+  #[inline]
+  pub fn figure_id(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(ReqApplyStylePayload::VT_FIGURE_ID, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn style(&self) -> Option<&'a str> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<&str>>(ReqApplyStylePayload::VT_STYLE, None)}
+  }
+}
+
+impl flatbuffers::Verifiable for ReqApplyStylePayload<'_> {
+  #[inline]
+  fn run_verifier(
+    v: &mut flatbuffers::Verifier, pos: usize
+  ) -> Result<(), flatbuffers::InvalidFlatbuffer> {
+    use self::flatbuffers::Verifiable;
+    v.visit_table(pos)?
+     .visit_field::<u64>("figure_id", Self::VT_FIGURE_ID, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<&str>>("style", Self::VT_STYLE, false)?
+     .finish();
+    Ok(())
+  }
+}
+pub struct ReqApplyStylePayloadArgs<'a> {
+    pub figure_id: u64,
+    pub style: Option<flatbuffers::WIPOffset<&'a str>>,
+}
+impl<'a> Default for ReqApplyStylePayloadArgs<'a> {
+  #[inline]
+  fn default() -> Self {
+    ReqApplyStylePayloadArgs {
+      figure_id: 0,
+      style: None,
+    }
+  }
+}
+
+pub struct ReqApplyStylePayloadBuilder<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> {
+  fbb_: &'b mut flatbuffers::FlatBufferBuilder<'a, A>,
+  start_: flatbuffers::WIPOffset<flatbuffers::TableUnfinishedWIPOffset>,
+}
+impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> ReqApplyStylePayloadBuilder<'a, 'b, A> {
+  #[inline]
+  pub fn add_figure_id(&mut self, figure_id: u64) {
+    self.fbb_.push_slot::<u64>(ReqApplyStylePayload::VT_FIGURE_ID, figure_id, 0);
+  }
+  #[inline]
+  pub fn add_style(&mut self, style: flatbuffers::WIPOffset<&'b  str>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ReqApplyStylePayload::VT_STYLE, style);
+  }
+  #[inline]
+  pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> ReqApplyStylePayloadBuilder<'a, 'b, A> {
+    let start = _fbb.start_table();
+    ReqApplyStylePayloadBuilder {
+      fbb_: _fbb,
+      start_: start,
+    }
+  }
+  #[inline]
+  pub fn finish(self) -> flatbuffers::WIPOffset<ReqApplyStylePayload<'a>> {
+    let o = self.fbb_.end_table(self.start_);
+    flatbuffers::WIPOffset::new(o.value())
+  }
+}
+
+impl core::fmt::Debug for ReqApplyStylePayload<'_> {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    let mut ds = f.debug_struct("ReqApplyStylePayload");
+      ds.field("figure_id", &self.figure_id());
+      ds.field("style", &self.style());
+      ds.finish()
+  }
+}
+pub enum ReqAddAnnotationPayloadOffset {}
+#[derive(Copy, Clone, PartialEq)]
+
+pub struct ReqAddAnnotationPayload<'a> {
+  pub _tab: flatbuffers::Table<'a>,
+}
+
+impl<'a> flatbuffers::Follow<'a> for ReqAddAnnotationPayload<'a> {
+  type Inner = ReqAddAnnotationPayload<'a>;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    Self { _tab: flatbuffers::Table::new(buf, loc) }
+  }
+}
+
+impl<'a> ReqAddAnnotationPayload<'a> {
+  pub const VT_FIGURE_ID: flatbuffers::VOffsetT = 4;
+  pub const VT_AXES_INDEX: flatbuffers::VOffsetT = 6;
+  pub const VT_PROPS: flatbuffers::VOffsetT = 8;
+  pub const VT_STATE: flatbuffers::VOffsetT = 10;
+
+  #[inline]
+  pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
+    ReqAddAnnotationPayload { _tab: table }
+  }
+  #[allow(unused_mut)]
+  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: flatbuffers::Allocator + 'bldr>(
+    _fbb: &'mut_bldr mut flatbuffers::FlatBufferBuilder<'bldr, A>,
+    args: &'args ReqAddAnnotationPayloadArgs<'args>
+  ) -> flatbuffers::WIPOffset<ReqAddAnnotationPayload<'bldr>> {
+    let mut builder = ReqAddAnnotationPayloadBuilder::new(_fbb);
+    builder.add_figure_id(args.figure_id);
+    if let Some(x) = args.state { builder.add_state(x); }
+    if let Some(x) = args.props { builder.add_props(x); }
+    builder.add_axes_index(args.axes_index);
+    builder.finish()
+  }
+
+
+  #[inline]
+  pub fn figure_id(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(ReqAddAnnotationPayload::VT_FIGURE_ID, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn axes_index(&self) -> u32 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u32>(ReqAddAnnotationPayload::VT_AXES_INDEX, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn props(&self) -> Option<flatbuffers::Vector<'a, u16>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u16>>>(ReqAddAnnotationPayload::VT_PROPS, None)}
+  }
+  #[inline]
+  pub fn state(&self) -> Option<flatbuffers::Vector<'a, u8>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u8>>>(ReqAddAnnotationPayload::VT_STATE, None)}
+  }
+}
+
+impl flatbuffers::Verifiable for ReqAddAnnotationPayload<'_> {
+  #[inline]
+  fn run_verifier(
+    v: &mut flatbuffers::Verifier, pos: usize
+  ) -> Result<(), flatbuffers::InvalidFlatbuffer> {
+    use self::flatbuffers::Verifiable;
+    v.visit_table(pos)?
+     .visit_field::<u64>("figure_id", Self::VT_FIGURE_ID, false)?
+     .visit_field::<u32>("axes_index", Self::VT_AXES_INDEX, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u16>>>("props", Self::VT_PROPS, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("state", Self::VT_STATE, false)?
+     .finish();
+    Ok(())
+  }
+}
+pub struct ReqAddAnnotationPayloadArgs<'a> {
+    pub figure_id: u64,
+    pub axes_index: u32,
+    pub props: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u16>>>,
+    pub state: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
+}
+impl<'a> Default for ReqAddAnnotationPayloadArgs<'a> {
+  #[inline]
+  fn default() -> Self {
+    ReqAddAnnotationPayloadArgs {
+      figure_id: 0,
+      axes_index: 0,
+      props: None,
+      state: None,
+    }
+  }
+}
+
+pub struct ReqAddAnnotationPayloadBuilder<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> {
+  fbb_: &'b mut flatbuffers::FlatBufferBuilder<'a, A>,
+  start_: flatbuffers::WIPOffset<flatbuffers::TableUnfinishedWIPOffset>,
+}
+impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> ReqAddAnnotationPayloadBuilder<'a, 'b, A> {
+  #[inline]
+  pub fn add_figure_id(&mut self, figure_id: u64) {
+    self.fbb_.push_slot::<u64>(ReqAddAnnotationPayload::VT_FIGURE_ID, figure_id, 0);
+  }
+  #[inline]
+  pub fn add_axes_index(&mut self, axes_index: u32) {
+    self.fbb_.push_slot::<u32>(ReqAddAnnotationPayload::VT_AXES_INDEX, axes_index, 0);
+  }
+  #[inline]
+  pub fn add_props(&mut self, props: flatbuffers::WIPOffset<flatbuffers::Vector<'b , u16>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ReqAddAnnotationPayload::VT_PROPS, props);
+  }
+  #[inline]
+  pub fn add_state(&mut self, state: flatbuffers::WIPOffset<flatbuffers::Vector<'b , u8>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ReqAddAnnotationPayload::VT_STATE, state);
+  }
+  #[inline]
+  pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> ReqAddAnnotationPayloadBuilder<'a, 'b, A> {
+    let start = _fbb.start_table();
+    ReqAddAnnotationPayloadBuilder {
+      fbb_: _fbb,
+      start_: start,
+    }
+  }
+  #[inline]
+  pub fn finish(self) -> flatbuffers::WIPOffset<ReqAddAnnotationPayload<'a>> {
+    let o = self.fbb_.end_table(self.start_);
+    flatbuffers::WIPOffset::new(o.value())
+  }
+}
+
+impl core::fmt::Debug for ReqAddAnnotationPayload<'_> {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    let mut ds = f.debug_struct("ReqAddAnnotationPayload");
+      ds.field("figure_id", &self.figure_id());
+      ds.field("axes_index", &self.axes_index());
+      ds.field("props", &self.props());
+      ds.field("state", &self.state());
+      ds.finish()
+  }
+}
+pub enum ReqClearAnnotationsPayloadOffset {}
+#[derive(Copy, Clone, PartialEq)]
+
+pub struct ReqClearAnnotationsPayload<'a> {
+  pub _tab: flatbuffers::Table<'a>,
+}
+
+impl<'a> flatbuffers::Follow<'a> for ReqClearAnnotationsPayload<'a> {
+  type Inner = ReqClearAnnotationsPayload<'a>;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    Self { _tab: flatbuffers::Table::new(buf, loc) }
+  }
+}
+
+impl<'a> ReqClearAnnotationsPayload<'a> {
+  pub const VT_FIGURE_ID: flatbuffers::VOffsetT = 4;
+  pub const VT_AXES_INDEX: flatbuffers::VOffsetT = 6;
+
+  #[inline]
+  pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
+    ReqClearAnnotationsPayload { _tab: table }
+  }
+  #[allow(unused_mut)]
+  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: flatbuffers::Allocator + 'bldr>(
+    _fbb: &'mut_bldr mut flatbuffers::FlatBufferBuilder<'bldr, A>,
+    args: &'args ReqClearAnnotationsPayloadArgs
+  ) -> flatbuffers::WIPOffset<ReqClearAnnotationsPayload<'bldr>> {
+    let mut builder = ReqClearAnnotationsPayloadBuilder::new(_fbb);
+    builder.add_figure_id(args.figure_id);
+    builder.add_axes_index(args.axes_index);
+    builder.finish()
+  }
+
+
+  #[inline]
+  pub fn figure_id(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(ReqClearAnnotationsPayload::VT_FIGURE_ID, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn axes_index(&self) -> u32 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u32>(ReqClearAnnotationsPayload::VT_AXES_INDEX, Some(0)).unwrap()}
+  }
+}
+
+impl flatbuffers::Verifiable for ReqClearAnnotationsPayload<'_> {
+  #[inline]
+  fn run_verifier(
+    v: &mut flatbuffers::Verifier, pos: usize
+  ) -> Result<(), flatbuffers::InvalidFlatbuffer> {
+    use self::flatbuffers::Verifiable;
+    v.visit_table(pos)?
+     .visit_field::<u64>("figure_id", Self::VT_FIGURE_ID, false)?
+     .visit_field::<u32>("axes_index", Self::VT_AXES_INDEX, false)?
+     .finish();
+    Ok(())
+  }
+}
+pub struct ReqClearAnnotationsPayloadArgs {
+    pub figure_id: u64,
+    pub axes_index: u32,
+}
+impl<'a> Default for ReqClearAnnotationsPayloadArgs {
+  #[inline]
+  fn default() -> Self {
+    ReqClearAnnotationsPayloadArgs {
+      figure_id: 0,
+      axes_index: 0,
+    }
+  }
+}
+
+pub struct ReqClearAnnotationsPayloadBuilder<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> {
+  fbb_: &'b mut flatbuffers::FlatBufferBuilder<'a, A>,
+  start_: flatbuffers::WIPOffset<flatbuffers::TableUnfinishedWIPOffset>,
+}
+impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> ReqClearAnnotationsPayloadBuilder<'a, 'b, A> {
+  #[inline]
+  pub fn add_figure_id(&mut self, figure_id: u64) {
+    self.fbb_.push_slot::<u64>(ReqClearAnnotationsPayload::VT_FIGURE_ID, figure_id, 0);
+  }
+  #[inline]
+  pub fn add_axes_index(&mut self, axes_index: u32) {
+    self.fbb_.push_slot::<u32>(ReqClearAnnotationsPayload::VT_AXES_INDEX, axes_index, 0);
+  }
+  #[inline]
+  pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> ReqClearAnnotationsPayloadBuilder<'a, 'b, A> {
+    let start = _fbb.start_table();
+    ReqClearAnnotationsPayloadBuilder {
+      fbb_: _fbb,
+      start_: start,
+    }
+  }
+  #[inline]
+  pub fn finish(self) -> flatbuffers::WIPOffset<ReqClearAnnotationsPayload<'a>> {
+    let o = self.fbb_.end_table(self.start_);
+    flatbuffers::WIPOffset::new(o.value())
+  }
+}
+
+impl core::fmt::Debug for ReqClearAnnotationsPayload<'_> {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    let mut ds = f.debug_struct("ReqClearAnnotationsPayload");
+      ds.field("figure_id", &self.figure_id());
+      ds.field("axes_index", &self.axes_index());
+      ds.finish()
+  }
+}
+pub enum ReqAddKnobPayloadOffset {}
+#[derive(Copy, Clone, PartialEq)]
+
+pub struct ReqAddKnobPayload<'a> {
+  pub _tab: flatbuffers::Table<'a>,
+}
+
+impl<'a> flatbuffers::Follow<'a> for ReqAddKnobPayload<'a> {
+  type Inner = ReqAddKnobPayload<'a>;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    Self { _tab: flatbuffers::Table::new(buf, loc) }
+  }
+}
+
+impl<'a> ReqAddKnobPayload<'a> {
+  pub const VT_FIGURE_ID: flatbuffers::VOffsetT = 4;
+  pub const VT_NAME: flatbuffers::VOffsetT = 6;
+  pub const VT_VALUE: flatbuffers::VOffsetT = 8;
+  pub const VT_LOWER: flatbuffers::VOffsetT = 10;
+  pub const VT_UPPER: flatbuffers::VOffsetT = 12;
+
+  #[inline]
+  pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
+    ReqAddKnobPayload { _tab: table }
+  }
+  #[allow(unused_mut)]
+  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: flatbuffers::Allocator + 'bldr>(
+    _fbb: &'mut_bldr mut flatbuffers::FlatBufferBuilder<'bldr, A>,
+    args: &'args ReqAddKnobPayloadArgs<'args>
+  ) -> flatbuffers::WIPOffset<ReqAddKnobPayload<'bldr>> {
+    let mut builder = ReqAddKnobPayloadBuilder::new(_fbb);
+    builder.add_figure_id(args.figure_id);
+    builder.add_upper(args.upper);
+    builder.add_lower(args.lower);
+    builder.add_value(args.value);
+    if let Some(x) = args.name { builder.add_name(x); }
+    builder.finish()
+  }
+
+
+  #[inline]
+  pub fn figure_id(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(ReqAddKnobPayload::VT_FIGURE_ID, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn name(&self) -> Option<&'a str> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<&str>>(ReqAddKnobPayload::VT_NAME, None)}
+  }
+  #[inline]
+  pub fn value(&self) -> f32 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<f32>(ReqAddKnobPayload::VT_VALUE, Some(0.0)).unwrap()}
+  }
+  #[inline]
+  pub fn lower(&self) -> f32 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<f32>(ReqAddKnobPayload::VT_LOWER, Some(0.0)).unwrap()}
+  }
+  #[inline]
+  pub fn upper(&self) -> f32 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<f32>(ReqAddKnobPayload::VT_UPPER, Some(1.0)).unwrap()}
+  }
+}
+
+impl flatbuffers::Verifiable for ReqAddKnobPayload<'_> {
+  #[inline]
+  fn run_verifier(
+    v: &mut flatbuffers::Verifier, pos: usize
+  ) -> Result<(), flatbuffers::InvalidFlatbuffer> {
+    use self::flatbuffers::Verifiable;
+    v.visit_table(pos)?
+     .visit_field::<u64>("figure_id", Self::VT_FIGURE_ID, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<&str>>("name", Self::VT_NAME, false)?
+     .visit_field::<f32>("value", Self::VT_VALUE, false)?
+     .visit_field::<f32>("lower", Self::VT_LOWER, false)?
+     .visit_field::<f32>("upper", Self::VT_UPPER, false)?
+     .finish();
+    Ok(())
+  }
+}
+pub struct ReqAddKnobPayloadArgs<'a> {
+    pub figure_id: u64,
+    pub name: Option<flatbuffers::WIPOffset<&'a str>>,
+    pub value: f32,
+    pub lower: f32,
+    pub upper: f32,
+}
+impl<'a> Default for ReqAddKnobPayloadArgs<'a> {
+  #[inline]
+  fn default() -> Self {
+    ReqAddKnobPayloadArgs {
+      figure_id: 0,
+      name: None,
+      value: 0.0,
+      lower: 0.0,
+      upper: 1.0,
+    }
+  }
+}
+
+pub struct ReqAddKnobPayloadBuilder<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> {
+  fbb_: &'b mut flatbuffers::FlatBufferBuilder<'a, A>,
+  start_: flatbuffers::WIPOffset<flatbuffers::TableUnfinishedWIPOffset>,
+}
+impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> ReqAddKnobPayloadBuilder<'a, 'b, A> {
+  #[inline]
+  pub fn add_figure_id(&mut self, figure_id: u64) {
+    self.fbb_.push_slot::<u64>(ReqAddKnobPayload::VT_FIGURE_ID, figure_id, 0);
+  }
+  #[inline]
+  pub fn add_name(&mut self, name: flatbuffers::WIPOffset<&'b  str>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ReqAddKnobPayload::VT_NAME, name);
+  }
+  #[inline]
+  pub fn add_value(&mut self, value: f32) {
+    self.fbb_.push_slot::<f32>(ReqAddKnobPayload::VT_VALUE, value, 0.0);
+  }
+  #[inline]
+  pub fn add_lower(&mut self, lower: f32) {
+    self.fbb_.push_slot::<f32>(ReqAddKnobPayload::VT_LOWER, lower, 0.0);
+  }
+  #[inline]
+  pub fn add_upper(&mut self, upper: f32) {
+    self.fbb_.push_slot::<f32>(ReqAddKnobPayload::VT_UPPER, upper, 1.0);
+  }
+  #[inline]
+  pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> ReqAddKnobPayloadBuilder<'a, 'b, A> {
+    let start = _fbb.start_table();
+    ReqAddKnobPayloadBuilder {
+      fbb_: _fbb,
+      start_: start,
+    }
+  }
+  #[inline]
+  pub fn finish(self) -> flatbuffers::WIPOffset<ReqAddKnobPayload<'a>> {
+    let o = self.fbb_.end_table(self.start_);
+    flatbuffers::WIPOffset::new(o.value())
+  }
+}
+
+impl core::fmt::Debug for ReqAddKnobPayload<'_> {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    let mut ds = f.debug_struct("ReqAddKnobPayload");
+      ds.field("figure_id", &self.figure_id());
+      ds.field("name", &self.name());
+      ds.field("value", &self.value());
+      ds.field("lower", &self.lower());
+      ds.field("upper", &self.upper());
+      ds.finish()
+  }
+}
 pub enum RespFigureCreatedPayloadOffset {}
 #[derive(Copy, Clone, PartialEq)]
 

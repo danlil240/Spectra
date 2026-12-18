@@ -61,6 +61,10 @@ REQ_APPEND_DATA = 0x0509
 REQ_UPDATE_BATCH = 0x050A
 # Properties of one node by ID (protocol 1.2): see _doc_encode.py.
 REQ_SET_PROPERTIES = 0x050B
+REQ_SET_COLOR_VALUES = 0x050C   # protocol 1.2
+REQ_APPLY_STYLE = 0x050D        # protocol 1.2
+REQ_ADD_ANNOTATION = 0x050E     # protocol 1.2
+REQ_CLEAR_ANNOTATIONS = 0x050F  # protocol 1.2
 NODE_FIGURE = 0
 NODE_AXES = 1
 NODE_SERIES = 2
@@ -71,6 +75,8 @@ NODE_ANNOTATION = 4
 REQ_GET_SNAPSHOT = 0x0510
 REQ_LIST_FIGURES = 0x0511
 REQ_EXPORT_FIGURE = 0x0512
+REQ_ADD_KNOB = 0x0513           # protocol 1.2
+REQ_SET_DATA_ORIGIN = 0x0514    # protocol 1.2
 
 # Python → Backend: animation
 REQ_ANIM_START = 0x0520

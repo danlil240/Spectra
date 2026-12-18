@@ -1359,6 +1359,146 @@ std::optional<ReqSetPropertiesPayload> decode_fb_req_set_properties(std::span<co
     return p;
 }
 
+std::vector<uint8_t> encode_fb_req_set_color_values(const ReqSetColorValuesPayload& p)
+{
+    flatbuffers::FlatBufferBuilder fbb(64 + p.values.size() * 4);
+    const auto                     values = fbb.CreateVector(p.values);
+    fbb.Finish(fb::CreateReqSetColorValuesPayload(fbb, p.figure_id, p.series_index, values));
+    return finalize(fbb);
+}
+
+std::optional<ReqSetColorValuesPayload> decode_fb_req_set_color_values(
+    std::span<const uint8_t> data)
+{
+    flatbuffers::Verifier v(data.data(), data.size());
+    if (!v.VerifyBuffer<fb::ReqSetColorValuesPayload>())
+        return std::nullopt;
+
+    auto                     fb = flatbuffers::GetRoot<fb::ReqSetColorValuesPayload>(data.data());
+    ReqSetColorValuesPayload p;
+    p.figure_id    = fb->figure_id();
+    p.series_index = fb->series_index();
+    if (fb->values())
+        p.values.assign(fb->values()->begin(), fb->values()->end());
+    return p;
+}
+
+std::vector<uint8_t> encode_fb_req_set_data_origin(const ReqSetDataOriginPayload& p)
+{
+    flatbuffers::FlatBufferBuilder fbb(64);
+    fbb.Finish(fb::CreateReqSetDataOriginPayload(fbb, p.figure_id, p.series_index, p.x, p.y));
+    return finalize(fbb);
+}
+
+std::optional<ReqSetDataOriginPayload> decode_fb_req_set_data_origin(std::span<const uint8_t> data)
+{
+    flatbuffers::Verifier v(data.data(), data.size());
+    if (!v.VerifyBuffer<fb::ReqSetDataOriginPayload>())
+        return std::nullopt;
+
+    auto                    fb = flatbuffers::GetRoot<fb::ReqSetDataOriginPayload>(data.data());
+    ReqSetDataOriginPayload p;
+    p.figure_id    = fb->figure_id();
+    p.series_index = fb->series_index();
+    p.x            = fb->x();
+    p.y            = fb->y();
+    return p;
+}
+
+std::vector<uint8_t> encode_fb_req_apply_style(const ReqApplyStylePayload& p)
+{
+    flatbuffers::FlatBufferBuilder fbb(64 + p.style.size());
+    const auto                     style = fbb.CreateString(p.style);
+    fbb.Finish(fb::CreateReqApplyStylePayload(fbb, p.figure_id, style));
+    return finalize(fbb);
+}
+
+std::optional<ReqApplyStylePayload> decode_fb_req_apply_style(std::span<const uint8_t> data)
+{
+    flatbuffers::Verifier v(data.data(), data.size());
+    if (!v.VerifyBuffer<fb::ReqApplyStylePayload>())
+        return std::nullopt;
+
+    auto                 fb = flatbuffers::GetRoot<fb::ReqApplyStylePayload>(data.data());
+    ReqApplyStylePayload p;
+    p.figure_id = fb->figure_id();
+    if (fb->style())
+        p.style = fb->style()->str();
+    return p;
+}
+
+std::vector<uint8_t> encode_fb_req_add_annotation(const ReqAddAnnotationPayload& p)
+{
+    flatbuffers::FlatBufferBuilder fbb(64 + p.props.size() * 2 + p.state.size());
+    const auto                     props = fbb.CreateVector(p.props);
+    const auto                     state = fbb.CreateVector(p.state);
+    fbb.Finish(fb::CreateReqAddAnnotationPayload(fbb, p.figure_id, p.axes_index, props, state));
+    return finalize(fbb);
+}
+
+std::optional<ReqAddAnnotationPayload> decode_fb_req_add_annotation(std::span<const uint8_t> data)
+{
+    flatbuffers::Verifier v(data.data(), data.size());
+    if (!v.VerifyBuffer<fb::ReqAddAnnotationPayload>())
+        return std::nullopt;
+
+    auto                    fb = flatbuffers::GetRoot<fb::ReqAddAnnotationPayload>(data.data());
+    ReqAddAnnotationPayload p;
+    p.figure_id  = fb->figure_id();
+    p.axes_index = fb->axes_index();
+    if (fb->props())
+        p.props.assign(fb->props()->begin(), fb->props()->end());
+    if (fb->state())
+        p.state.assign(fb->state()->begin(), fb->state()->end());
+    return p;
+}
+
+std::vector<uint8_t> encode_fb_req_clear_annotations(const ReqClearAnnotationsPayload& p)
+{
+    flatbuffers::FlatBufferBuilder fbb(64);
+    fbb.Finish(fb::CreateReqClearAnnotationsPayload(fbb, p.figure_id, p.axes_index));
+    return finalize(fbb);
+}
+
+std::optional<ReqClearAnnotationsPayload> decode_fb_req_clear_annotations(
+    std::span<const uint8_t> data)
+{
+    flatbuffers::Verifier v(data.data(), data.size());
+    if (!v.VerifyBuffer<fb::ReqClearAnnotationsPayload>())
+        return std::nullopt;
+
+    auto fb = flatbuffers::GetRoot<fb::ReqClearAnnotationsPayload>(data.data());
+    ReqClearAnnotationsPayload p;
+    p.figure_id  = fb->figure_id();
+    p.axes_index = fb->axes_index();
+    return p;
+}
+
+std::vector<uint8_t> encode_fb_req_add_knob(const ReqAddKnobPayload& p)
+{
+    flatbuffers::FlatBufferBuilder fbb(64 + p.name.size());
+    const auto                     name = fbb.CreateString(p.name);
+    fbb.Finish(fb::CreateReqAddKnobPayload(fbb, p.figure_id, name, p.value, p.lower, p.upper));
+    return finalize(fbb);
+}
+
+std::optional<ReqAddKnobPayload> decode_fb_req_add_knob(std::span<const uint8_t> data)
+{
+    flatbuffers::Verifier v(data.data(), data.size());
+    if (!v.VerifyBuffer<fb::ReqAddKnobPayload>())
+        return std::nullopt;
+
+    auto              fb = flatbuffers::GetRoot<fb::ReqAddKnobPayload>(data.data());
+    ReqAddKnobPayload p;
+    p.figure_id = fb->figure_id();
+    if (fb->name())
+        p.name = fb->name()->str();
+    p.value = fb->value();
+    p.lower = fb->lower();
+    p.upper = fb->upper();
+    return p;
+}
+
 std::vector<uint8_t> encode_fb_req_update_batch(const ReqUpdateBatchPayload& p)
 {
     flatbuffers::FlatBufferBuilder fbb(1024);

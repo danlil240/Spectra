@@ -356,6 +356,38 @@ def encode_req_set_properties_batch(changes: list) -> bytes:
     return fb_codec.encode_fb_req_set_properties(changes)
 
 
+# Protocol 1.2, FlatBuffers only: what REQ_UPDATE_PROPERTY did that is not a
+# property of the document.
+
+def encode_req_set_color_values(figure_id: int, series_index: int, values: List[float]) -> bytes:
+    """A scatter's per-point colormap values (empty clears them)."""
+    return fb_codec.encode_fb_req_set_color_values(figure_id, series_index, values)
+
+
+def encode_req_set_data_origin(figure_id: int, series_index: int, x: float, y: float) -> bytes:
+    """A 2D series' double-precision origins: its data are offsets from them."""
+    return fb_codec.encode_fb_req_set_data_origin(figure_id, series_index, x, y)
+
+
+def encode_req_apply_style(figure_id: int, style: str) -> bytes:
+    """A built-in plot style over a whole figure."""
+    return fb_codec.encode_fb_req_apply_style(figure_id, style)
+
+
+def encode_req_add_annotation(figure_id: int, axes_index: int, props: List[int], state: bytes) -> bytes:
+    """A new annotation of a 2D axes: AnnotationState properties @p props
+    (IDs) with their values in @p state (_doc_encode.state_and_ids)."""
+    return fb_codec.encode_fb_req_add_annotation(figure_id, axes_index, props, state)
+
+
+def encode_req_clear_annotations(figure_id: int, axes_index: int) -> bytes:
+    return fb_codec.encode_fb_req_clear_annotations(figure_id, axes_index)
+
+
+def encode_req_add_knob(figure_id: int, name: str, value: float, lower: float, upper: float) -> bytes:
+    return fb_codec.encode_fb_req_add_knob(figure_id, name, value, lower, upper)
+
+
 def encode_req_reconnect(session_id: int, session_token: str = "") -> bytes:
     return fb_codec.encode_fb_req_reconnect(session_id=session_id, session_token=session_token)
 

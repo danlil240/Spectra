@@ -195,6 +195,7 @@ fn whole(s: &Session, id: u64) -> Vec<String> {
 /// Every other setter that sets a document property, on a 2D and a 3D
 /// figure; the message types sent.
 fn make_more(s: &Session) -> (Vec<u16>, (Vec<String>, Vec<String>)) {
+    use crate::annotation::{Halo, TextBox, TextOptions};
     use crate::axes::{BarOptions, HeatmapOptions};
     use crate::style::{BarMode, DenseMode, DrawStyle, LightMode, LineStyle, Marker, Scale, Share};
     use crate::Color;
@@ -282,6 +283,40 @@ fn make_more(s: &Session) -> (Vec<u16>, (Vec<String>, Vec<String>)) {
                 .legend(false);
         })
         .unwrap();
+    // Not properties: a style sheet, annotations, samples beside the
+    // document, a knob.
+    fig3.apply_style(crate::style::PlotStyle::Paper).unwrap();
+    let opts = TextOptions {
+        color: Some(Color::rgb(0.1, 0.2, 0.3)),
+        halign: crate::style::HAlign::Center,
+        ..Default::default()
+    };
+    let note = ax.text_with(1.0, 2.0, "note", &opts).unwrap();
+    note.set_arrow(Some((1.5, 0.5))).unwrap();
+    note.set_bbox(Some(TextBox {
+        pad: 6.0,
+        edge: Some(Color::rgb(1.0, 0.0, 0.0)),
+        ..Default::default()
+    }))
+    .unwrap();
+    note.set_halo(Some(Halo {
+        color: Some(Color::rgb(0.0, 0.0, 0.0)),
+        width: 3.0,
+    }))
+    .unwrap();
+    note.set_rotation(30.0).unwrap();
+    note.set_text("edited").unwrap();
+    let plain = ax.text(0.5, 0.5, "plain").unwrap();
+    plain.set_font_size(14.0).unwrap();
+    plain.set_halo(Some(Halo::default())).unwrap(); // no colour: the one set before stays
+    plain.set_visible(false).unwrap();
+    other.text(0.0, 0.0, "gone").unwrap();
+    other.clear_annotations().unwrap();
+    other.text(0.2, 0.3, "after clear").unwrap();
+    dots.set_color_values(&[0.5, 1.5, 1.0]).unwrap();
+    line.set_data(&[1.7e9, 1.7e9 + 1.0, 1.7e9 + 2.0], &[0.0, 1.0, 0.5])
+        .unwrap(); // sends an origin
+    fig.add_knob("gain", 0.5, 0.0, 1.0).unwrap();
     // A 2D axes' property on a 3D one is refused before anything is sent.
     assert!(box3.set_xscale(Scale::Log).is_err());
     let mut kinds = s.recorded_requests();
@@ -298,11 +333,22 @@ fn every_setter_by_id_matches_the_old_requests() {
     };
     assert!(s.backend_protocol() >= (1, 2));
     let (kinds, new) = make_more(&s);
-    assert_eq!(kinds, vec![p::REQ_SET_PROPERTIES]);
+    let mut expected = vec![
+        p::REQ_SET_DATA,
+        p::REQ_SET_PROPERTIES,
+        p::REQ_SET_COLOR_VALUES,
+        p::REQ_APPLY_STYLE,
+        p::REQ_ADD_ANNOTATION,
+        p::REQ_CLEAR_ANNOTATIONS,
+        p::REQ_ADD_KNOB,
+        p::REQ_SET_DATA_ORIGIN,
+    ];
+    expected.sort_unstable();
+    assert_eq!(kinds, expected);
 
     s.set_backend_protocol((1, 1));
     let (kinds, old) = make_more(&s);
-    let mut expected = vec![p::REQ_UPDATE_PROPERTY, p::REQ_UPDATE_BATCH];
+    let mut expected = vec![p::REQ_UPDATE_PROPERTY, p::REQ_UPDATE_BATCH, p::REQ_SET_DATA];
     expected.sort_unstable();
     assert_eq!(kinds, expected);
     assert_eq!(new.0.len(), old.0.len());
@@ -315,6 +361,13 @@ fn every_setter_by_id_matches_the_old_requests() {
         "{}",
         flat[0]
     );
+    // The annotations, the origin and the colour values arrived.
+    assert!(
+        flat[1].contains("\"edited\"") && flat[1].contains("\"plain\""),
+        "{}",
+        flat[1]
+    );
+    assert!(flat[2].contains("\"after clear\"") && !flat[2].contains("\"gone\""));
 }
 
 #[test]

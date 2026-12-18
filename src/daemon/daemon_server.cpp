@@ -260,6 +260,12 @@ bool defers_publish(ipc::MessageType t)
         case T::REQ_REMOVE_SERIES:
         case T::REQ_UPDATE_BATCH:
         case T::REQ_SET_PROPERTIES:
+        case T::REQ_SET_COLOR_VALUES:
+        case T::REQ_SET_DATA_ORIGIN:
+        case T::REQ_APPLY_STYLE:
+        case T::REQ_ADD_ANNOTATION:
+        case T::REQ_CLEAR_ANNOTATIONS:
+        case T::REQ_ADD_KNOB:
         case T::REQ_PUBLISH_TOPIC_SAMPLES:
             return true;
         default:

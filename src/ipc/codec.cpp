@@ -431,6 +431,61 @@ std::optional<ReqSetPropertiesPayload> decode_req_set_properties(std::span<const
     IPC_DECODE_FB_ONLY(req_set_properties, data);
 }
 
+std::vector<uint8_t> encode_req_set_color_values(const ReqSetColorValuesPayload& p)
+{
+    IPC_ENCODE_FB(req_set_color_values, p);
+}
+std::optional<ReqSetColorValuesPayload> decode_req_set_color_values(std::span<const uint8_t> data)
+{
+    IPC_DECODE_FB_ONLY(req_set_color_values, data);
+}
+
+std::vector<uint8_t> encode_req_set_data_origin(const ReqSetDataOriginPayload& p)
+{
+    IPC_ENCODE_FB(req_set_data_origin, p);
+}
+std::optional<ReqSetDataOriginPayload> decode_req_set_data_origin(std::span<const uint8_t> data)
+{
+    IPC_DECODE_FB_ONLY(req_set_data_origin, data);
+}
+
+std::vector<uint8_t> encode_req_apply_style(const ReqApplyStylePayload& p)
+{
+    IPC_ENCODE_FB(req_apply_style, p);
+}
+std::optional<ReqApplyStylePayload> decode_req_apply_style(std::span<const uint8_t> data)
+{
+    IPC_DECODE_FB_ONLY(req_apply_style, data);
+}
+
+std::vector<uint8_t> encode_req_add_annotation(const ReqAddAnnotationPayload& p)
+{
+    IPC_ENCODE_FB(req_add_annotation, p);
+}
+std::optional<ReqAddAnnotationPayload> decode_req_add_annotation(std::span<const uint8_t> data)
+{
+    IPC_DECODE_FB_ONLY(req_add_annotation, data);
+}
+
+std::vector<uint8_t> encode_req_clear_annotations(const ReqClearAnnotationsPayload& p)
+{
+    IPC_ENCODE_FB(req_clear_annotations, p);
+}
+std::optional<ReqClearAnnotationsPayload> decode_req_clear_annotations(
+    std::span<const uint8_t> data)
+{
+    IPC_DECODE_FB_ONLY(req_clear_annotations, data);
+}
+
+std::vector<uint8_t> encode_req_add_knob(const ReqAddKnobPayload& p)
+{
+    IPC_ENCODE_FB(req_add_knob, p);
+}
+std::optional<ReqAddKnobPayload> decode_req_add_knob(std::span<const uint8_t> data)
+{
+    IPC_DECODE_FB_ONLY(req_add_knob, data);
+}
+
 std::vector<uint8_t> encode_req_reconnect(const ReqReconnectPayload& p)
 {
     IPC_ENCODE_FB(req_reconnect, p);

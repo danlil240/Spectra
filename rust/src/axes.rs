@@ -2102,7 +2102,13 @@ impl Axes {
 
     /// Remove every text annotation.
     pub fn clear_annotations(&self) -> Result<&Self> {
-        self.send(self.prop("clear_annotations"))?;
+        let session = self.session();
+        if session.backend_protocol() >= (1, 2) {
+            let payload = codec::encode_clear_annotations(self.figure_id(), self.index());
+            session.request(p::REQ_CLEAR_ANNOTATIONS, &payload)?;
+        } else {
+            self.send(self.prop("clear_annotations"))?;
+        }
         for a in lock(&self.state.annotations).drain(..) {
             lock(&a).index = -1;
         }

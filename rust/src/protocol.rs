@@ -51,12 +51,24 @@ pub const REQ_SHOW: u16 = 0x0507;
 pub const REQ_CLOSE_FIGURE: u16 = 0x0508;
 pub const REQ_APPEND_DATA: u16 = 0x0509;
 pub const REQ_UPDATE_BATCH: u16 = 0x050A;
-/// Properties of one node by ID (protocol 1.2); the Rust client does not send it yet.
+/// Properties of one node by ID (protocol 1.2).
 pub const REQ_SET_PROPERTIES: u16 = 0x050B;
+/// A scatter's per-point colormap values (protocol 1.2).
+pub const REQ_SET_COLOR_VALUES: u16 = 0x050C;
+/// A built-in style over a whole figure (protocol 1.2).
+pub const REQ_APPLY_STYLE: u16 = 0x050D;
+/// A new annotation of a 2D axes (protocol 1.2).
+pub const REQ_ADD_ANNOTATION: u16 = 0x050E;
+/// Remove every annotation of an axes (protocol 1.2).
+pub const REQ_CLEAR_ANNOTATIONS: u16 = 0x050F;
 
 pub const REQ_GET_SNAPSHOT: u16 = 0x0510;
 pub const REQ_LIST_FIGURES: u16 = 0x0511;
 pub const REQ_EXPORT_FIGURE: u16 = 0x0512;
+/// An interactive knob (protocol 1.2).
+pub const REQ_ADD_KNOB: u16 = 0x0513;
+/// A 2D series' double-precision data origin (protocol 1.2).
+pub const REQ_SET_DATA_ORIGIN: u16 = 0x0514;
 
 pub const REQ_ANIM_START: u16 = 0x0520;
 pub const REQ_ANIM_STOP: u16 = 0x0521;
@@ -131,9 +143,15 @@ pub fn message_name(msg_type: u16) -> &'static str {
         REQ_APPEND_DATA => "REQ_APPEND_DATA",
         REQ_UPDATE_BATCH => "REQ_UPDATE_BATCH",
         REQ_SET_PROPERTIES => "REQ_SET_PROPERTIES",
+        REQ_SET_COLOR_VALUES => "REQ_SET_COLOR_VALUES",
+        REQ_APPLY_STYLE => "REQ_APPLY_STYLE",
+        REQ_ADD_ANNOTATION => "REQ_ADD_ANNOTATION",
+        REQ_CLEAR_ANNOTATIONS => "REQ_CLEAR_ANNOTATIONS",
         REQ_GET_SNAPSHOT => "REQ_GET_SNAPSHOT",
         REQ_LIST_FIGURES => "REQ_LIST_FIGURES",
         REQ_EXPORT_FIGURE => "REQ_EXPORT_FIGURE",
+        REQ_ADD_KNOB => "REQ_ADD_KNOB",
+        REQ_SET_DATA_ORIGIN => "REQ_SET_DATA_ORIGIN",
         REQ_ANIM_START => "REQ_ANIM_START",
         REQ_ANIM_STOP => "REQ_ANIM_STOP",
         REQ_RECONNECT => "REQ_RECONNECT",

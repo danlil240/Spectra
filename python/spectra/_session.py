@@ -224,6 +224,25 @@ class Session:
         self._request(P.REQ_SET_PROPERTIES, payload)
         return True
 
+    def _add_knob(self, figure_id: int, name: str, value: float, lower: float, upper: float) -> None:
+        """An interactive knob: REQ_ADD_KNOB, or the old request to a backend
+        older than protocol 1.2."""
+        if self._backend_protocol >= (1, 2):
+            payload = codec.encode_req_add_knob(figure_id, name, value, lower, upper)
+            self._request(P.REQ_ADD_KNOB, payload)
+            return
+        payload = codec.encode_req_update_property(
+            figure_id=figure_id,
+            axes_index=0,
+            series_index=0,
+            prop="add_knob",
+            f1=value,
+            f2=lower,
+            f3=upper,
+            str_val=name,
+        )
+        self._request(P.REQ_UPDATE_PROPERTY, payload)
+
     def _set_properties_batch(self, changes: list) -> bool:
         """Several REQ_SET_PROPERTIES changes in one message, applied in order.
 

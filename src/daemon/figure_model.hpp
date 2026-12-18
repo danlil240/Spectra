@@ -147,6 +147,17 @@ class FigureModel
                         const ipc::SnapshotAnnotationState& annotation,
                         ipc::DiffOp*                        op_out);
 
+    // REQ_ADD_ANNOTATION: append an annotation to a 2D axes with the
+    // AnnotationState properties @p props set from @p state (the others keep
+    // a new annotation's defaults).  Nothing is added when the change does
+    // not apply; @p why then says why.  Publish with window_updates(...,
+    // {figure_id}).
+    bool add_annotation(uint64_t                  figure_id,
+                        uint32_t                  axes_index,
+                        std::span<const uint16_t> props,
+                        std::span<const uint8_t>  state,
+                        std::string*              why);
+
     // Replace annotation @p index of an axes.
     bool set_annotation(uint64_t                            figure_id,
                         uint32_t                            axes_index,

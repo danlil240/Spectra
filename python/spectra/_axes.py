@@ -876,12 +876,16 @@ class Axes:
 
     def clear_annotations(self) -> None:
         """Remove every text annotation from this axes."""
-        payload = codec.encode_req_update_property(
-            figure_id=self._figure_id,
-            axes_index=self._index,
-            prop="clear_annotations",
-        )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        if self._session._backend_protocol >= (1, 2):
+            payload = codec.encode_req_clear_annotations(self._figure_id, self._index)
+            self._session._request(P.REQ_CLEAR_ANNOTATIONS, payload)
+        else:
+            payload = codec.encode_req_update_property(
+                figure_id=self._figure_id,
+                axes_index=self._index,
+                prop="clear_annotations",
+            )
+            self._session._request(P.REQ_UPDATE_PROPERTY, payload)
         for ann in self._annotations:
             ann._index = -1
         self._annotations.clear()
@@ -1263,9 +1267,68 @@ class TextAnnotation:
             + [float(self._halo_width), float(self._rotation)]
         )
 
+    def _doc_values(self) -> dict:
+        """The AnnotationState the old request gave the backend, as
+        ipc::unpack_annotation() and apply_annotation_state() read its
+        floats: every property, but a colour or halo colour only when set
+        (an unset one kept the one set before)."""
+        packed = self._packed()
+        style = packed[14:]
+
+        def num(v, fallback, lo, hi):
+            return v if math.isfinite(v) and lo <= v <= hi else fallback
+
+        def rgba(i):
+            return tuple(num(style[i + k], 1.0 if k == 3 else 0.0, 0.0, 1.0) for k in range(4))
+
+        values = {
+            "x": packed[0],
+            "y": packed[1],
+            "text": self._text,
+            "font_size": packed[7] if packed[7] > 0.0 else 0.0,
+            "halign": self._halign,
+            "valign": self._valign,
+            "arrow_to": (packed[11], packed[12]) if packed[10] else None,
+            "visible": bool(packed[13]),
+            "box": None,
+            "halo": False,
+            "halo_width": 2.0,
+            "rotation": 0.0,
+        }
+        if packed[2]:
+            values["color"] = tuple(packed[3:7])
+        if style:
+            if style[0]:
+                values["box"] = {
+                    "pad": num(style[1], 4.0, 0.0, 1000.0),
+                    "fill": rgba(3) if style[2] else None,
+                    "edge": rgba(8) if style[7] else None,
+                    "edge_width": num(style[12], 1.0, 0.0, 1000.0),
+                }
+            values["halo"] = bool(style[13])
+            if style[14]:
+                values["halo_color"] = rgba(15)
+            values["halo_width"] = num(style[19], 2.0, 0.0, 1000.0)
+            values["rotation"] = num(style[20], 0.0, -1.0e6, 1.0e6)
+        return values
+
     def _send(self, append: bool = False) -> None:
         if self._index < 0:
             raise RuntimeError("annotation was removed by clear_annotations()")
+        ax = self._axes
+        session = ax._session
+        if session._backend_protocol >= (1, 2):
+            values = self._doc_values()
+            if not append:
+                session._set_properties(ax._figure_id, P.NODE_ANNOTATION, ax._index,
+                                        "AnnotationState", values, annotation=self._index)
+                return
+            from . import _doc_encode
+
+            props, state = _doc_encode.state_and_ids("AnnotationState", values)
+            payload = codec.encode_req_add_annotation(ax._figure_id, ax._index, props, state)
+            session._request(P.REQ_ADD_ANNOTATION, payload)
+            return
         payload = codec.encode_req_update_property(
             figure_id=self._axes._figure_id,
             axes_index=self._axes._index,

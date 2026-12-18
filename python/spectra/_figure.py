@@ -88,12 +88,15 @@ class Figure:
         from . import style as _style
 
         _style._check(name)
-        payload = codec.encode_req_update_property(
-            figure_id=self._id,
-            prop="style",
-            str_val=name,
-        )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        if self._session._backend_protocol >= (1, 2):
+            self._session._request(P.REQ_APPLY_STYLE, codec.encode_req_apply_style(self._id, name))
+        else:
+            payload = codec.encode_req_update_property(
+                figure_id=self._id,
+                prop="style",
+                str_val=name,
+            )
+            self._session._request(P.REQ_UPDATE_PROPERTY, payload)
         self._style = name
 
     def suptitle(self, text: str) -> None:

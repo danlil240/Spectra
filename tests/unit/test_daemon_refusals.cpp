@@ -164,6 +164,23 @@ ipc::PropertyChange axes_title(uint64_t figure_id, const std::string& text, uint
     return c;
 }
 
+// REQ_ADD_ANNOTATION: "note" at (1, 2) on axes @p axes.
+ipc::ReqAddAnnotationPayload note(uint64_t figure_id, uint32_t axes = 0)
+{
+    doc::fb::AnnotationStateT st;
+    st.x    = 1.0f;
+    st.y    = 2.0f;
+    st.text = "note";
+    ipc::ReqAddAnnotationPayload p;
+    p.figure_id  = figure_id;
+    p.axes_index = axes;
+    p.props      = {static_cast<uint16_t>(doc::AnnotationProp::X),
+                    static_cast<uint16_t>(doc::AnnotationProp::Y),
+                    static_cast<uint16_t>(doc::AnnotationProp::Text)};
+    p.state      = doc::encode(st);
+    return p;
+}
+
 std::string axes_title_of(daemon::FigureModel& model, uint64_t figure_id)
 {
     const Figure* fig = model.live_figure(figure_id);
@@ -245,6 +262,60 @@ TEST(DaemonRefusals, AnAppsFigureAndAnUnknownOne)
              p.figure_id = id;
              return ipc::encode_req_subscribe_topic(p);
          }},
+        {"REQ_SET_COLOR_VALUES",
+         ipc::MessageType::REQ_SET_COLOR_VALUES,
+         daemon::handle_req_set_color_values,
+         [](uint64_t id)
+         {
+             ipc::ReqSetColorValuesPayload p;
+             p.figure_id = id;
+             p.values    = {0.f, 1.f};
+             return ipc::encode_req_set_color_values(p);
+         }},
+        {"REQ_SET_DATA_ORIGIN",
+         ipc::MessageType::REQ_SET_DATA_ORIGIN,
+         daemon::handle_req_set_data_origin,
+         [](uint64_t id)
+         {
+             ipc::ReqSetDataOriginPayload p;
+             p.figure_id = id;
+             p.x         = 1.0e9;
+             return ipc::encode_req_set_data_origin(p);
+         }},
+        {"REQ_APPLY_STYLE",
+         ipc::MessageType::REQ_APPLY_STYLE,
+         daemon::handle_req_apply_style,
+         [](uint64_t id)
+         {
+             ipc::ReqApplyStylePayload p;
+             p.figure_id = id;
+             p.style     = "paper";
+             return ipc::encode_req_apply_style(p);
+         }},
+        {"REQ_ADD_ANNOTATION",
+         ipc::MessageType::REQ_ADD_ANNOTATION,
+         daemon::handle_req_add_annotation,
+         [](uint64_t id) { return ipc::encode_req_add_annotation(note(id)); }},
+        {"REQ_CLEAR_ANNOTATIONS",
+         ipc::MessageType::REQ_CLEAR_ANNOTATIONS,
+         daemon::handle_req_clear_annotations,
+         [](uint64_t id)
+         {
+             ipc::ReqClearAnnotationsPayload p;
+             p.figure_id = id;
+             return ipc::encode_req_clear_annotations(p);
+         }},
+        {"REQ_ADD_KNOB",
+         ipc::MessageType::REQ_ADD_KNOB,
+         daemon::handle_req_add_knob,
+         [](uint64_t id)
+         {
+             ipc::ReqAddKnobPayload p;
+             p.figure_id = id;
+             p.name      = "gain";
+             p.value     = 0.5f;
+             return ipc::encode_req_add_knob(p);
+         }},
     };
 
     for (const auto& c : cases)
@@ -302,6 +373,44 @@ TEST(DaemonRefusals, ABatchWithAnAppsFigureIsRefusedWhole)
         b.request(ipc::MessageType::REQ_UPDATE_BATCH, ipc::encode_req_update_batch(batch)));
     EXPECT_EQ(b.answer(), 0u);
     EXPECT_NE(b.document(b.backend_figure), backend_before);
+}
+
+// REQ_ADD_ANNOTATION adds the annotation whole or not at all: a state that
+// does not apply (a series' table, a property an annotation lacks) or a 3D
+// or missing axes adds nothing.
+TEST(DaemonRefusals, AnAnnotationIsAddedWholeOrNotAtAll)
+{
+    FakeBackend b;
+    auto        add = [&](const ipc::ReqAddAnnotationPayload& p)
+    {
+        daemon::handle_req_add_annotation(
+            b.ctx,
+            b.clients[0],
+            b.request(ipc::MessageType::REQ_ADD_ANNOTATION, ipc::encode_req_add_annotation(p)));
+        std::string why;
+        const auto  code = b.answer(&why);
+        return std::make_pair(code, why);
+    };
+
+    auto bad      = note(b.backend_figure);
+    bad.props     = {static_cast<uint16_t>(doc::AnnotationProp::Text), 200};
+    auto [c, why] = add(bad);
+    EXPECT_EQ(c, 400u);
+    EXPECT_NE(why.find("does not verify"), std::string::npos) << why;
+    auto no_axes = note(b.backend_figure, 3);
+    EXPECT_EQ(add(no_axes).first, 400u);
+    EXPECT_EQ(b.model.annotation_count(b.backend_figure, 0), 0u);
+
+    EXPECT_EQ(add(note(b.backend_figure)).first, 0u);
+    ASSERT_EQ(b.model.annotation_count(b.backend_figure, 0), 1u);
+    const Figure* fig = b.model.live_figure(b.backend_figure);
+    ASSERT_TRUE(fig);
+    const auto* ax = dynamic_cast<const Axes*>(fig->axes()[0].get());
+    ASSERT_TRUE(ax);
+    const auto& a = *ax->annotations()[0];
+    EXPECT_EQ(a.text(), "note");
+    EXPECT_EQ(a.x(), 1.0f);
+    EXPECT_EQ(a.y(), 2.0f);
 }
 
 // REQ_SET_PROPERTIES with several changes: one to an app's figure refuses

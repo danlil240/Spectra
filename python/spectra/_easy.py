@@ -470,23 +470,12 @@ class _EasyState:
         """Push queued knob definitions to the backend before the window opens."""
         if not self._pending_knobs:
             return
-        from . import _protocol as P
-        from . import _codec as codec
-
         session = self._ensure_session()
         for spec in self._pending_knobs:
-            payload = codec.encode_req_update_property(
-                figure_id=spec["figure_id"],
-                axes_index=0,
-                series_index=0,
-                prop="add_knob",
-                f1=spec["value"],
-                f2=spec["min"],
-                f3=spec["max"],
-                str_val=spec["name"],
-            )
             try:
-                session._request(P.REQ_UPDATE_PROPERTY, payload)
+                session._add_knob(
+                    spec["figure_id"], spec["name"], spec["value"], spec["min"], spec["max"]
+                )
             except Exception:
                 pass
             self._knob_values[spec["name"]] = spec["value"]
@@ -1726,22 +1715,11 @@ def _queue_knob(ax, name: str, value: float, vmin: float, vmax: float) -> None:
     _state._knob_values[name] = float(value)
     fig = _state._current_fig
     if fig is not None and id(fig) not in _state._pending_show:
-        from . import _protocol as P
-        from . import _codec as codec
-
         session = _state._ensure_session()
-        payload = codec.encode_req_update_property(
-            figure_id=spec["figure_id"],
-            axes_index=0,
-            series_index=0,
-            prop="add_knob",
-            f1=spec["value"],
-            f2=spec["min"],
-            f3=spec["max"],
-            str_val=spec["name"],
-        )
         try:
-            session._request(P.REQ_UPDATE_PROPERTY, payload)
+            session._add_knob(
+                spec["figure_id"], spec["name"], spec["value"], spec["min"], spec["max"]
+            )
         except Exception:
             _state._pending_knobs.append(spec)
     else:

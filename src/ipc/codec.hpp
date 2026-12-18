@@ -125,6 +125,25 @@ std::optional<ReqUpdateBatchPayload> decode_req_update_batch(std::span<const uin
 std::vector<uint8_t>                   encode_req_set_properties(const ReqSetPropertiesPayload& p);
 std::optional<ReqSetPropertiesPayload> decode_req_set_properties(std::span<const uint8_t> data);
 
+std::vector<uint8_t> encode_req_set_color_values(const ReqSetColorValuesPayload& p);
+std::optional<ReqSetColorValuesPayload> decode_req_set_color_values(std::span<const uint8_t> data);
+
+std::vector<uint8_t>                   encode_req_set_data_origin(const ReqSetDataOriginPayload& p);
+std::optional<ReqSetDataOriginPayload> decode_req_set_data_origin(std::span<const uint8_t> data);
+
+std::vector<uint8_t>                encode_req_apply_style(const ReqApplyStylePayload& p);
+std::optional<ReqApplyStylePayload> decode_req_apply_style(std::span<const uint8_t> data);
+
+std::vector<uint8_t>                   encode_req_add_annotation(const ReqAddAnnotationPayload& p);
+std::optional<ReqAddAnnotationPayload> decode_req_add_annotation(std::span<const uint8_t> data);
+
+std::vector<uint8_t> encode_req_clear_annotations(const ReqClearAnnotationsPayload& p);
+std::optional<ReqClearAnnotationsPayload> decode_req_clear_annotations(
+    std::span<const uint8_t> data);
+
+std::vector<uint8_t>             encode_req_add_knob(const ReqAddKnobPayload& p);
+std::optional<ReqAddKnobPayload> decode_req_add_knob(std::span<const uint8_t> data);
+
 std::vector<uint8_t>               encode_req_reconnect(const ReqReconnectPayload& p);
 std::optional<ReqReconnectPayload> decode_req_reconnect(std::span<const uint8_t> data);
 

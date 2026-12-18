@@ -19,6 +19,9 @@ from spectra._figure import Figure
 
 
 class _FakeSession:
+    # An older backend: the old requests.
+    _backend_protocol = (1, 1)
+
     def __init__(self):
         self.sent = []
 

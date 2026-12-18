@@ -402,6 +402,12 @@ class Series:
             self.set_data(x, y)
 
     def _send_origin(self, origin) -> None:
+        if self._session._backend_protocol >= (1, 2):
+            payload = codec.encode_req_set_data_origin(
+                self._figure_id, self._index, origin[0], origin[1]
+            )
+            self._session._request(P.REQ_SET_DATA_ORIGIN, payload)
+            return
         payload = codec.encode_req_update_property(
             figure_id=self._figure_id,
             series_index=self._index,
@@ -870,6 +876,11 @@ class Series:
         series colormap (see :meth:`set_colormap`); ``None`` or an empty list
         clears them."""
         data = [] if values is None else [float(v) for v in values]
+        if self._session._backend_protocol >= (1, 2):
+            # Colour values are samples beside the document, not a property.
+            payload = codec.encode_req_set_color_values(self._figure_id, self._index, data)
+            self._session._request(P.REQ_SET_COLOR_VALUES, payload)
+            return
         payload = codec.encode_req_update_property(
             figure_id=self._figure_id,
             series_index=self._index,

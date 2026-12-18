@@ -232,6 +232,24 @@ HandleResult handle_req_set_properties(DaemonContext&      ctx,
                                        ClientSlot&         slot,
                                        const ipc::Message& msg);
 
+// Protocol 1.2: what REQ_UPDATE_PROPERTY did that is not a property of the
+// document (samples beside it, a style sheet over everything, annotations
+// added or removed, knobs).
+HandleResult handle_req_set_color_values(DaemonContext&      ctx,
+                                         ClientSlot&         slot,
+                                         const ipc::Message& msg);
+HandleResult handle_req_set_data_origin(DaemonContext&      ctx,
+                                        ClientSlot&         slot,
+                                        const ipc::Message& msg);
+HandleResult handle_req_apply_style(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg);
+HandleResult handle_req_add_annotation(DaemonContext&      ctx,
+                                       ClientSlot&         slot,
+                                       const ipc::Message& msg);
+HandleResult handle_req_clear_annotations(DaemonContext&      ctx,
+                                          ClientSlot&         slot,
+                                          const ipc::Message& msg);
+HandleResult handle_req_add_knob(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg);
+
 HandleResult handle_req_destroy_figure(DaemonContext&      ctx,
                                        ClientSlot&         slot,
                                        const ipc::Message& msg);

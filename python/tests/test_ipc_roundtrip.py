@@ -112,6 +112,13 @@ def _snapshot(session):
                          for j in range(ax.Annotations(n).StyleLength())]
                         for n in range(ax.AnnotationsLength())
                     ],
+                    "annotations": [
+                        (a.X(), a.Y(), s(a.Text()), a.HasColor(),
+                         (a.ColorR(), a.ColorG(), a.ColorB(), a.ColorA()), a.FontSize(),
+                         a.Halign(), a.Valign(), a.HasArrow(), (a.ArrowX(), a.ArrowY()),
+                         a.Visible())
+                        for a in (ax.Annotations(n) for n in range(ax.AnnotationsLength()))
+                    ],
                 }
             )
         series = []
@@ -415,6 +422,25 @@ def test_every_setter_by_id_matches_the_old_requests(session):
             b.set_title("bt")
             b.grid(True)
             b.legend(False)
+        # Not properties: a style sheet, annotations, samples beside the
+        # document, a knob.
+        box_fig.apply_style("paper")
+        note = ax.text(1.0, 2.0, "note", color=(0.1, 0.2, 0.3, 1.0), ha="center")
+        note.set_arrow(1.5, 0.5)
+        note.set_bbox({"pad": 6.0, "edgecolor": (1.0, 0.0, 0.0, 1.0)})
+        note.set_halo((0.0, 0.0, 0.0, 0.5), width=3.0)
+        note.set_rotation(30.0)
+        note.set_text("edited")
+        plain = ax.text(0.5, 0.5, "plain", fontsize=14.0)
+        plain.set_halo(True)   # no colour: the one set before stays
+        plain.set_visible(False)
+        gone = other.text(0.0, 0.0, "gone")
+        other.clear_annotations()
+        other.text(0.2, 0.3, "after clear")
+        del gone
+        dots.set_color_values([0.5, 1.5])
+        line.set_data([1.7e9, 1.7e9 + 1.0, 1.7e9 + 2.0], [0.0, 1.0, 0.5])   # sends an origin
+        session._add_knob(fig.id, "gain", 0.5, 0.0, 1.0)
         kinds = set(sent) - {P.REQ_GET_SNAPSHOT}
         snap = _snapshot(session)
         return kinds, snap[fig.id], snap[box_fig.id]
@@ -423,10 +449,14 @@ def test_every_setter_by_id_matches_the_old_requests(session):
     try:
         assert session._backend_protocol >= (1, 2)
         kinds, *new = make()
-        assert kinds == {P.REQ_SET_PROPERTIES}
+        assert kinds == {
+            P.REQ_SET_PROPERTIES, P.REQ_APPLY_STYLE, P.REQ_ADD_ANNOTATION,
+            P.REQ_CLEAR_ANNOTATIONS, P.REQ_SET_COLOR_VALUES, P.REQ_SET_DATA,
+            P.REQ_SET_DATA_ORIGIN, P.REQ_ADD_KNOB,
+        }
         session._backend_protocol = (1, 1)
         kinds, *old = make()
-        assert kinds == {P.REQ_UPDATE_PROPERTY, P.REQ_UPDATE_BATCH}
+        assert kinds == {P.REQ_UPDATE_PROPERTY, P.REQ_UPDATE_BATCH, P.REQ_SET_DATA}
     finally:
         session._request = request
         session._backend_protocol = (P.PROTOCOL_MAJOR, P.PROTOCOL_MINOR)
@@ -440,6 +470,12 @@ def test_every_setter_by_id_matches_the_old_requests(session):
     assert (a[1]["xlabel"], a[1]["ylabel"], a[1]["title"]) == ("bx", "by", "bt")
     assert _close(a[1]["xlim"], (-1.0, 3.0)) and _close(a[1]["ylim"], (0.0, 2.0))
     assert a[0]["xticks"][1] == [0.0, 2.5, 5.0]
+    notes = a[0]["annotations"]
+    assert [n[2] for n in notes] == ["edited", "plain"]
+    assert notes[0][3] and notes[0][8] and notes[0][6] == 1   # colour, arrow, centred
+    assert not notes[1][10]                                      # hidden
+    assert [n[2] for n in a[1]["annotations"]] == ["after clear"]
+    assert flat["series"][0]["origin"][0] > 1.0e9
 
 
 def test_property_changes_in_one_request_stop_at_the_first_refused(session):

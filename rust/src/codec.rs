@@ -320,6 +320,111 @@ pub(crate) fn encode_set_properties(
     encode_set_properties_batch(&[(figure_id, index, change)])
 }
 
+/// `REQ_SET_COLOR_VALUES`: a scatter's per-point colormap values (empty
+/// clears them).
+pub(crate) fn encode_set_color_values(
+    figure_id: u64,
+    series_index: u32,
+    values: &[f32],
+) -> Vec<u8> {
+    let mut fbb = FlatBufferBuilder::with_capacity(64 + 4 * values.len());
+    let values = Some(fbb.create_vector(values));
+    let root = fb::ReqSetColorValuesPayload::create(
+        &mut fbb,
+        &fb::ReqSetColorValuesPayloadArgs {
+            figure_id,
+            series_index,
+            values,
+        },
+    );
+    finish(fbb, root)
+}
+
+/// `REQ_SET_DATA_ORIGIN`: a 2D series' data are offsets from (x, y).
+pub(crate) fn encode_set_data_origin(figure_id: u64, series_index: u32, x: f64, y: f64) -> Vec<u8> {
+    let mut fbb = FlatBufferBuilder::with_capacity(64);
+    let root = fb::ReqSetDataOriginPayload::create(
+        &mut fbb,
+        &fb::ReqSetDataOriginPayloadArgs {
+            figure_id,
+            series_index,
+            x,
+            y,
+        },
+    );
+    finish(fbb, root)
+}
+
+/// `REQ_APPLY_STYLE`: a built-in style over a whole figure.
+pub(crate) fn encode_apply_style(figure_id: u64, style: &str) -> Vec<u8> {
+    let mut fbb = FlatBufferBuilder::with_capacity(64 + style.len());
+    let style = Some(fbb.create_string(style));
+    let root = fb::ReqApplyStylePayload::create(
+        &mut fbb,
+        &fb::ReqApplyStylePayloadArgs { figure_id, style },
+    );
+    finish(fbb, root)
+}
+
+/// `REQ_ADD_ANNOTATION`: a new annotation of a 2D axes, with the
+/// `AnnotationState` properties of `change`.
+pub(crate) fn encode_add_annotation(
+    figure_id: u64,
+    axes_index: u32,
+    change: &crate::doc_state::NodeChange,
+) -> Vec<u8> {
+    let mut fbb =
+        FlatBufferBuilder::with_capacity(64 + change.state.len() + 2 * change.props.len());
+    let props = Some(fbb.create_vector(&change.props));
+    let state = Some(fbb.create_vector(&change.state));
+    let root = fb::ReqAddAnnotationPayload::create(
+        &mut fbb,
+        &fb::ReqAddAnnotationPayloadArgs {
+            figure_id,
+            axes_index,
+            props,
+            state,
+        },
+    );
+    finish(fbb, root)
+}
+
+/// `REQ_CLEAR_ANNOTATIONS`: remove every annotation of an axes.
+pub(crate) fn encode_clear_annotations(figure_id: u64, axes_index: u32) -> Vec<u8> {
+    let mut fbb = FlatBufferBuilder::with_capacity(64);
+    let root = fb::ReqClearAnnotationsPayload::create(
+        &mut fbb,
+        &fb::ReqClearAnnotationsPayloadArgs {
+            figure_id,
+            axes_index,
+        },
+    );
+    finish(fbb, root)
+}
+
+/// `REQ_ADD_KNOB`: an interactive knob; a name already used is ignored.
+pub(crate) fn encode_add_knob(
+    figure_id: u64,
+    name: &str,
+    value: f32,
+    lower: f32,
+    upper: f32,
+) -> Vec<u8> {
+    let mut fbb = FlatBufferBuilder::with_capacity(64 + name.len());
+    let name = Some(fbb.create_string(name));
+    let root = fb::ReqAddKnobPayload::create(
+        &mut fbb,
+        &fb::ReqAddKnobPayloadArgs {
+            figure_id,
+            name,
+            value,
+            lower,
+            upper,
+        },
+    );
+    finish(fbb, root)
+}
+
 /// `REQ_SET_PROPERTIES` with several changes, applied in order: each is
 /// (figure, axes or series index, change).
 pub(crate) fn encode_set_properties_batch(
@@ -342,7 +447,7 @@ pub(crate) fn encode_set_properties_batch(
                     figure_id,
                     node: change.node,
                     index,
-                    annotation: 0,
+                    annotation: change.annotation,
                     props: Some(props),
                     state: Some(state),
                 },

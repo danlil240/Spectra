@@ -62,23 +62,29 @@ enum class MessageType : uint16_t
     EVT_HEARTBEAT = 0x0403,
 
     // Python → Backend: figure/series lifecycle
-    REQ_CREATE_FIGURE   = 0x0500,
-    REQ_DESTROY_FIGURE  = 0x0501,
-    REQ_CREATE_AXES     = 0x0502,
-    REQ_ADD_SERIES      = 0x0503,
-    REQ_REMOVE_SERIES   = 0x0504,
-    REQ_SET_DATA        = 0x0505,
-    REQ_UPDATE_PROPERTY = 0x0506,
-    REQ_SHOW            = 0x0507,
-    REQ_CLOSE_FIGURE    = 0x0508,
-    REQ_APPEND_DATA     = 0x0509,
-    REQ_UPDATE_BATCH    = 0x050A,   // Multiple property changes in one message
-    REQ_SET_PROPERTIES  = 0x050B,   // Properties of one node by ID (protocol 1.2)
+    REQ_CREATE_FIGURE     = 0x0500,
+    REQ_DESTROY_FIGURE    = 0x0501,
+    REQ_CREATE_AXES       = 0x0502,
+    REQ_ADD_SERIES        = 0x0503,
+    REQ_REMOVE_SERIES     = 0x0504,
+    REQ_SET_DATA          = 0x0505,
+    REQ_UPDATE_PROPERTY   = 0x0506,
+    REQ_SHOW              = 0x0507,
+    REQ_CLOSE_FIGURE      = 0x0508,
+    REQ_APPEND_DATA       = 0x0509,
+    REQ_UPDATE_BATCH      = 0x050A,   // Multiple property changes in one message
+    REQ_SET_PROPERTIES    = 0x050B,   // Properties of one node by ID (protocol 1.2)
+    REQ_SET_COLOR_VALUES  = 0x050C,   // A scatter's per-point colormap values (protocol 1.2)
+    REQ_APPLY_STYLE       = 0x050D,   // A built-in plot style on a whole figure (protocol 1.2)
+    REQ_ADD_ANNOTATION    = 0x050E,   // A new text annotation of a 2D axes (protocol 1.2)
+    REQ_CLEAR_ANNOTATIONS = 0x050F,   // Remove an axes' annotations (protocol 1.2)
 
     // Python → Backend: queries
-    REQ_GET_SNAPSHOT  = 0x0510,
-    REQ_LIST_FIGURES  = 0x0511,
-    REQ_EXPORT_FIGURE = 0x0512,   // render a figure to a PNG/SVG file (RESP_OK / RESP_ERR)
+    REQ_GET_SNAPSHOT    = 0x0510,
+    REQ_LIST_FIGURES    = 0x0511,
+    REQ_EXPORT_FIGURE   = 0x0512,   // render a figure to a PNG/SVG file (RESP_OK / RESP_ERR)
+    REQ_ADD_KNOB        = 0x0513,   // An interactive parameter knob (protocol 1.2)
+    REQ_SET_DATA_ORIGIN = 0x0514,   // A 2D series' double-precision data origins (protocol 1.2)
 
     // Python → Backend: animation
     REQ_ANIM_START = 0x0520,
@@ -804,6 +810,56 @@ struct PropertyChange
 struct ReqSetPropertiesPayload
 {
     std::vector<PropertyChange> changes;
+};
+
+// Client → Backend: set a scatter's per-point colormap values.
+struct ReqSetColorValuesPayload
+{
+    uint64_t           figure_id    = 0;
+    uint32_t           series_index = 0;
+    std::vector<float> values;   // one per point; empty clears them
+};
+
+// Client → Backend: set a 2D series' double-precision data origins.
+struct ReqSetDataOriginPayload
+{
+    uint64_t figure_id    = 0;
+    uint32_t series_index = 0;
+    double   x            = 0.0;   // the data's x values are offsets from this
+    double   y            = 0.0;
+};
+
+// Client → Backend: apply a built-in plot style to a whole figure.
+struct ReqApplyStylePayload
+{
+    uint64_t    figure_id = 0;
+    std::string style;   // a StyleSheet name: "paper", "dark", ...
+};
+
+// Client → Backend: add a text annotation to a 2D axes.
+struct ReqAddAnnotationPayload
+{
+    uint64_t              figure_id  = 0;
+    uint32_t              axes_index = 0;
+    std::vector<uint16_t> props;   // AnnotationState property IDs, as PropertyChange
+    std::vector<uint8_t>  state;   // an AnnotationState buffer holding their values
+};
+
+// Client → Backend: remove a 2D axes' annotations.
+struct ReqClearAnnotationsPayload
+{
+    uint64_t figure_id  = 0;
+    uint32_t axes_index = 0;
+};
+
+// Client → Backend: add an interactive parameter knob.
+struct ReqAddKnobPayload
+{
+    uint64_t    figure_id = 0;
+    std::string name;
+    float       value = 0.0f;
+    float       lower = 0.0f;   // the knob's range
+    float       upper = 1.0f;
 };
 
 // Python → Backend: reconnect to existing session.

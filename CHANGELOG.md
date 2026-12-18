@@ -40,6 +40,12 @@ summarise the main changes rather than listing every commit.
   state table that holds their values); with an older backend they send the old requests. The
   changes are applied in order: a request with a change to an app's figure is refused whole,
   otherwise the backend stops at the first change it refuses and names it.
+- The rest of what the clients sent with the old property requests has its own message (protocol
+  1.2): a scatter's colour values (`REQ_SET_COLOR_VALUES`), a series' data origin
+  (`REQ_SET_DATA_ORIGIN`), a figure style (`REQ_APPLY_STYLE`), a new annotation
+  (`REQ_ADD_ANNOTATION`, added whole or not at all), clearing an axes' annotations
+  (`REQ_CLEAR_ANNOTATIONS`) and a knob (`REQ_ADD_KNOB`). An edit of an annotation sets its
+  properties by ID. With an older backend the clients send the old requests.
 - The backend sends a client's changes to a figure's windows at most every 16 ms: a change goes at
   once, and what changes in the next 16 ms follows in one update (at the latest 250 ms later when a
   window is still drawing). A client that changes a figure faster than its window draws no longer

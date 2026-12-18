@@ -1154,6 +1154,177 @@ HandleResult handle_req_set_properties(DaemonContext&      ctx,
     return HandleResult::Continue;
 }
 
+namespace
+{
+
+HandleResult refuse(DaemonContext&      ctx,
+                    ClientSlot&         slot,
+                    const ipc::Message& msg,
+                    const std::string&  why)
+{
+    send_resp_err(*slot.conn, ctx.graph.session_id(), msg.header.request_id, 400, why);
+    return HandleResult::Continue;
+}
+
+// Answers a request a model call applied (@p ok) as @p op: the windows get
+// the change, the client OK; otherwise the client gets 400 with @p why.
+HandleResult answer_op(DaemonContext&      ctx,
+                       ClientSlot&         slot,
+                       const ipc::Message& msg,
+                       uint64_t            base_rev,
+                       bool                ok,
+                       ipc::DiffOp         op,
+                       const std::string&  why)
+{
+    if (!ok)
+        return refuse(ctx, slot, msg, why);
+    ipc::StateDiffPayload diff;
+    diff.ops.push_back(std::move(op));
+    diff.base_revision = base_rev;
+    diff.new_revision  = ctx.fig_model.revision();
+    broadcast_diff_to_agents(ctx, diff);
+    send_resp_ok(*slot.conn, ctx.graph.session_id(), msg.header.request_id);
+    return HandleResult::Continue;
+}
+
+}   // namespace
+
+HandleResult handle_req_set_color_values(DaemonContext&      ctx,
+                                         ClientSlot&         slot,
+                                         const ipc::Message& msg)
+{
+    auto req = ipc::decode_req_set_color_values(msg.payload);
+    if (!req)
+        return refuse(ctx, slot, msg, "Bad REQ_SET_COLOR_VALUES payload");
+    if (!may_change(ctx, slot, msg, req->figure_id))
+        return HandleResult::Continue;
+    if (req->values.size() > ipc::MAX_COLOR_VALUES)
+        return refuse(ctx,
+                      slot,
+                      msg,
+                      "At most " + std::to_string(ipc::MAX_COLOR_VALUES) + " colour values");
+    const uint64_t base_rev = ctx.fig_model.revision();
+    ipc::DiffOp    op;
+    const bool     ok =
+        ctx.fig_model.set_series_color_values(req->figure_id, req->series_index, req->values, &op);
+    return answer_op(ctx,
+                     slot,
+                     msg,
+                     base_rev,
+                     ok,
+                     std::move(op),
+                     "Series " + std::to_string(req->series_index)
+                         + " is not a scatter with as many points as values");
+}
+
+HandleResult handle_req_set_data_origin(DaemonContext&      ctx,
+                                        ClientSlot&         slot,
+                                        const ipc::Message& msg)
+{
+    auto req = ipc::decode_req_set_data_origin(msg.payload);
+    if (!req)
+        return refuse(ctx, slot, msg, "Bad REQ_SET_DATA_ORIGIN payload");
+    if (!may_change(ctx, slot, msg, req->figure_id))
+        return HandleResult::Continue;
+    if (!std::isfinite(req->x) || !std::isfinite(req->y))
+        return refuse(ctx, slot, msg, "Data origins must be finite");
+    const uint64_t base_rev = ctx.fig_model.revision();
+    bool           ok       = false;
+    auto           op =
+        ctx.fig_model.set_series_origin(req->figure_id, req->series_index, req->x, req->y, &ok);
+    return answer_op(
+        ctx,
+        slot,
+        msg,
+        base_rev,
+        ok,
+        std::move(op),
+        "Series " + std::to_string(req->series_index) + " is not a 2D line or scatter");
+}
+
+HandleResult handle_req_apply_style(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg)
+{
+    auto req = ipc::decode_req_apply_style(msg.payload);
+    if (!req)
+        return refuse(ctx, slot, msg, "Bad REQ_APPLY_STYLE payload");
+    if (!may_change(ctx, slot, msg, req->figure_id))
+        return HandleResult::Continue;
+    const uint64_t base_rev = ctx.fig_model.revision();
+    ipc::DiffOp    op;
+    const bool     ok = ctx.fig_model.set_figure_style(req->figure_id, req->style, &op);
+    return answer_op(ctx,
+                     slot,
+                     msg,
+                     base_rev,
+                     ok,
+                     std::move(op),
+                     "Unknown plot style: " + req->style);
+}
+
+HandleResult handle_req_add_annotation(DaemonContext&      ctx,
+                                       ClientSlot&         slot,
+                                       const ipc::Message& msg)
+{
+    auto req = ipc::decode_req_add_annotation(msg.payload);
+    if (!req)
+        return refuse(ctx, slot, msg, "Bad REQ_ADD_ANNOTATION payload");
+    if (!may_change(ctx, slot, msg, req->figure_id))
+        return HandleResult::Continue;
+    const uint64_t base_rev = ctx.fig_model.revision();
+    std::string    why;
+    if (!ctx.fig_model
+             .add_annotation(req->figure_id, req->axes_index, req->props, req->state, &why))
+        return refuse(ctx, slot, msg, why);
+    ipc::StateDiffPayload none;
+    none.base_revision       = base_rev;
+    none.new_revision        = ctx.fig_model.revision();
+    const uint64_t changed[] = {req->figure_id};
+    publish_to_windows(ctx, none, ipc::INVALID_WINDOW, changed);
+    send_resp_ok(*slot.conn, ctx.graph.session_id(), msg.header.request_id);
+    return HandleResult::Continue;
+}
+
+HandleResult handle_req_clear_annotations(DaemonContext&      ctx,
+                                          ClientSlot&         slot,
+                                          const ipc::Message& msg)
+{
+    auto req = ipc::decode_req_clear_annotations(msg.payload);
+    if (!req)
+        return refuse(ctx, slot, msg, "Bad REQ_CLEAR_ANNOTATIONS payload");
+    if (!may_change(ctx, slot, msg, req->figure_id))
+        return HandleResult::Continue;
+    const uint64_t base_rev = ctx.fig_model.revision();
+    ipc::DiffOp    op;
+    const bool     ok = ctx.fig_model.clear_annotations(req->figure_id, req->axes_index, &op);
+    return answer_op(ctx,
+                     slot,
+                     msg,
+                     base_rev,
+                     ok,
+                     std::move(op),
+                     "Figure " + std::to_string(req->figure_id) + " has no 2D axes "
+                         + std::to_string(req->axes_index));
+}
+
+HandleResult handle_req_add_knob(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg)
+{
+    auto req = ipc::decode_req_add_knob(msg.payload);
+    if (!req)
+        return refuse(ctx, slot, msg, "Bad REQ_ADD_KNOB payload");
+    if (!may_change(ctx, slot, msg, req->figure_id))
+        return HandleResult::Continue;
+    ipc::SnapshotKnobState ks;
+    ks.name    = req->name;
+    ks.type    = 0;
+    ks.value   = req->value;
+    ks.min_val = req->lower;
+    ks.max_val = req->upper;
+    // A knob of the same name stays as it was, as with the old request.
+    ctx.fig_model.add_knob(ks);
+    send_resp_ok(*slot.conn, ctx.graph.session_id(), msg.header.request_id);
+    return HandleResult::Continue;
+}
+
 HandleResult handle_req_update_batch(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg)
 {
     auto req = ipc::decode_req_update_batch(msg.payload);

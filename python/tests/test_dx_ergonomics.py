@@ -17,6 +17,9 @@ from spectra._series import Series, _as_float64, _try_interleave_numpy
 
 
 class _FakeSession:
+    # An older backend: the old requests.
+    _backend_protocol = (1, 1)
+
     def __init__(self):
         self._figures = []
         self.requests = []

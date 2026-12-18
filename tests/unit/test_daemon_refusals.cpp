@@ -321,7 +321,7 @@ TEST(DaemonRefusals, AnAppsFigureAndAnUnknownOne)
 
     // The same requests on the client's own figure are applied: the refusals
     // above are the handlers' own.
-    const auto own = b.document(b.backend_figure);
+    const auto                   own = b.document(b.backend_figure);
     ipc::ReqSetPropertiesPayload p;
     p.changes.push_back(axes_title(b.backend_figure, "applied"));
     daemon::handle_req_set_properties(

@@ -588,7 +588,7 @@ TEST(ColormapTransport, ColorbarVisibilityTravelsToTheWindow)
     daemon::FigureModel model;
     const auto          fid = model.create_figure("f");
     model.add_axes(fid, 0.0, 1.0, 0.0, 1.0, false);
-    const auto               op    = round_trip(model.set_colorbar_visible(fid, 0, true));
+    const auto op = round_trip(model.set_colorbar_visible(fid, 0, true));
     EXPECT_EQ(op.type, ipc::DiffOp::Type::SET_COLORBAR_VISIBLE);
     EXPECT_TRUE(model.snapshot().figures[0].axes[0].colorbar_visible);
     ipc::DiffOp off = op;
@@ -616,7 +616,7 @@ TEST(ColormapTransport, ColorbarLabelTravelsToTheWindow)
     daemon::FigureModel model;
     const auto          fid = model.create_figure("f");
     model.add_axes(fid, 0.0, 1.0, 0.0, 1.0, false);
-    const auto               op    = round_trip(model.set_colorbar_label(fid, 0, "Depth (m)"));
+    const auto op = round_trip(model.set_colorbar_label(fid, 0, "Depth (m)"));
     EXPECT_EQ(op.type, ipc::DiffOp::Type::SET_COLORBAR_LABEL);
     EXPECT_EQ(op.str_val, "Depth (m)");
     EXPECT_EQ(model.snapshot().figures[0].axes[0].colorbar_label, "Depth (m)");
@@ -650,7 +650,7 @@ TEST(AxisTicksTransport, FixedTicksTravelToTheWindow)
     daemon::FigureModel model;
     const auto          fid = model.create_figure("f");
     model.add_axes(fid, 0.0, 1.0, 0.0, 1.0, false);
-    ipc::DiffOp              op;
+    ipc::DiffOp op;
     EXPECT_FALSE(model.set_axis_ticks(fid, 7, 0, true, {1.0}, {}, &op));
     ASSERT_TRUE(
         model.set_axis_ticks(fid, 0, 0, true, {1.7e9, 1.7e9 + 0.5}, {"start", "half"}, &op));

@@ -120,11 +120,11 @@ std::optional<ReqCreateAxesPayload>     decode_fb_req_create_axes(std::span<cons
 std::optional<ReqAddSeriesPayload>      decode_fb_req_add_series(std::span<const uint8_t> data);
 std::optional<ReqRemoveSeriesPayload>   decode_fb_req_remove_series(std::span<const uint8_t> data);
 std::optional<ReqSetDataPayload>        decode_fb_req_set_data(std::span<const uint8_t> data);
-std::optional<ReqShowPayload>          decode_fb_req_show(std::span<const uint8_t> data);
-std::optional<ReqCloseFigurePayload>   decode_fb_req_close_figure(std::span<const uint8_t> data);
-std::optional<ReqExportFigurePayload>  decode_fb_req_export_figure(std::span<const uint8_t> data);
+std::optional<ReqShowPayload>           decode_fb_req_show(std::span<const uint8_t> data);
+std::optional<ReqCloseFigurePayload>    decode_fb_req_close_figure(std::span<const uint8_t> data);
+std::optional<ReqExportFigurePayload>   decode_fb_req_export_figure(std::span<const uint8_t> data);
 std::optional<ReqAppendDataPayload>     decode_fb_req_append_data(std::span<const uint8_t> data);
-std::optional<ReqSetPropertiesPayload> decode_fb_req_set_properties(std::span<const uint8_t> data);
+std::optional<ReqSetPropertiesPayload>  decode_fb_req_set_properties(std::span<const uint8_t> data);
 std::optional<ReqSetColorValuesPayload> decode_fb_req_set_color_values(
     std::span<const uint8_t> data);
 std::optional<ReqSetDataOriginPayload> decode_fb_req_set_data_origin(std::span<const uint8_t> data);
@@ -134,8 +134,8 @@ std::optional<ReqApplyStylePayload>    decode_fb_req_apply_style(std::span<const
 std::optional<ReqAddAnnotationPayload> decode_fb_req_add_annotation(std::span<const uint8_t> data);
 std::optional<ReqClearAnnotationsPayload> decode_fb_req_clear_annotations(
     std::span<const uint8_t> data);
-std::optional<ReqAddKnobPayload>       decode_fb_req_add_knob(std::span<const uint8_t> data);
-std::optional<ReqReconnectPayload>     decode_fb_req_reconnect(std::span<const uint8_t> data);
+std::optional<ReqAddKnobPayload>   decode_fb_req_add_knob(std::span<const uint8_t> data);
+std::optional<ReqReconnectPayload> decode_fb_req_reconnect(std::span<const uint8_t> data);
 
 std::optional<RespFigureCreatedPayload> decode_fb_resp_figure_created(
     std::span<const uint8_t> data);

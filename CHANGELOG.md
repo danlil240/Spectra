@@ -13,13 +13,16 @@ summarise the main changes rather than listing every commit.
 
 ### Changed
 
+- The IPC protocol is 2.0. Clients set properties by ID (`REQ_SET_PROPERTIES` and the messages
+  below); the old `REQ_UPDATE_PROPERTY` and `REQ_UPDATE_BATCH` requests are gone, and so is the
+  Python `Session.batch_update()` that sent them (use `Axes.batch()`). A 0.6 backend refuses
+  these clients with a reason, as it does any other protocol version.
 - A C++ app attached to a backend (`AppConfig::socket_path` or `SPECTRA_SOCKET`) sends its figures
   to the windows as their document state, the same one `.spectra` files hold. While it animates,
   a change to any property a `.spectra` file keeps reaches the windows (earlier only axis limits,
   annotations, a few formats and series data did), a series added or removed rebuilds the figure
   in the window, and a window keeps its own pan and zoom when an unrelated property changes.
-  WELCOME now names the backend's protocol version (1.2); with an older backend, which does not
-  take documents, the app sends its figures as before.
+  WELCOME now names the backend's protocol version.
 - The backend sends every figure to its windows as a document, Python's and Rust's too: it keeps
   a figure of its own and sends a window only what changed. A property change sends the
   properties without the samples; a figure style, or new data for a bar, sends no other series.
@@ -36,16 +39,16 @@ summarise the main changes rather than listing every commit.
   and the axes `batch()`: limits, scales, ticks, colorbars, light, styles, colormaps, categories,
   layout and the rest; in Rust also automatic limits and format strings) with one message for every
   property of the document state
-  (`REQ_SET_PROPERTIES`, protocol 1.2: one or more changes, each a node, the property IDs and a
-  state table that holds their values); with an older backend they send the old requests. The
+  (`REQ_SET_PROPERTIES`: one or more changes, each a node, the property IDs and a state table
+  that holds their values). The
   changes are applied in order: a request with a change to an app's figure is refused whole,
   otherwise the backend stops at the first change it refuses and names it.
-- The rest of what the clients sent with the old property requests has its own message (protocol
-  1.2): a scatter's colour values (`REQ_SET_COLOR_VALUES`), a series' data origin
+- The rest of what the clients sent with the old property requests has its own message: a
+  scatter's colour values (`REQ_SET_COLOR_VALUES`), a series' data origin
   (`REQ_SET_DATA_ORIGIN`), a figure style (`REQ_APPLY_STYLE`), a new annotation
   (`REQ_ADD_ANNOTATION`, added whole or not at all), clearing an axes' annotations
   (`REQ_CLEAR_ANNOTATIONS`) and a knob (`REQ_ADD_KNOB`). An edit of an annotation sets its
-  properties by ID. With an older backend the clients send the old requests.
+  properties by ID.
 - The backend sends a client's changes to a figure's windows at most every 16 ms: a change goes at
   once, and what changes in the next 16 ms follows in one update (at the latest 250 ms later when a
   window is still drawing). A client that changes a figure faster than its window draws no longer

@@ -1133,72 +1133,6 @@ std::optional<ReqSetDataPayload> decode_fb_req_set_data(std::span<const uint8_t>
     return p;
 }
 
-// Shared by REQ_UPDATE_PROPERTY and each REQ_UPDATE_BATCH item.
-static flatbuffers::Offset<fb::ReqUpdatePropertyPayload> build_fb_update_property(
-    flatbuffers::FlatBufferBuilder& fbb,
-    const ReqUpdatePropertyPayload& p)
-{
-    auto                                     prop_off = fbb.CreateString(p.property);
-    flatbuffers::Offset<flatbuffers::String> str_off;
-    if (!p.str_val.empty())
-        str_off = fbb.CreateString(p.str_val);
-    flatbuffers::Offset<flatbuffers::Vector<float>> data_off;
-    if (!p.data.empty())
-        data_off = fbb.CreateVector(p.data);
-
-    fb::ReqUpdatePropertyPayloadBuilder b(fbb);
-    b.add_figure_id(p.figure_id);
-    b.add_axes_index(p.axes_index);
-    b.add_series_index(p.series_index);
-    b.add_property(prop_off);
-    b.add_f1(p.f1);
-    b.add_f2(p.f2);
-    b.add_f3(p.f3);
-    b.add_f4(p.f4);
-    b.add_bool_val(p.bool_val);
-    if (!p.str_val.empty())
-        b.add_str_val(str_off);
-    if (!p.data.empty())
-        b.add_data(data_off);
-    return b.Finish();
-}
-
-static ReqUpdatePropertyPayload read_fb_update_property(const fb::ReqUpdatePropertyPayload* fb)
-{
-    ReqUpdatePropertyPayload p;
-    p.figure_id    = fb->figure_id();
-    p.axes_index   = fb->axes_index();
-    p.series_index = fb->series_index();
-    if (fb->property())
-        p.property = fb->property()->str();
-    p.f1       = fb->f1();
-    p.f2       = fb->f2();
-    p.f3       = fb->f3();
-    p.f4       = fb->f4();
-    p.bool_val = fb->bool_val();
-    if (fb->str_val())
-        p.str_val = fb->str_val()->str();
-    if (fb->data())
-        p.data.assign(fb->data()->begin(), fb->data()->end());
-    return p;
-}
-
-std::vector<uint8_t> encode_fb_req_update_property(const ReqUpdatePropertyPayload& p)
-{
-    flatbuffers::FlatBufferBuilder fbb(512);
-    fbb.Finish(build_fb_update_property(fbb, p));
-    return finalize(fbb);
-}
-
-std::optional<ReqUpdatePropertyPayload> decode_fb_req_update_property(std::span<const uint8_t> data)
-{
-    flatbuffers::Verifier v(data.data(), data.size());
-    if (!v.VerifyBuffer<fb::ReqUpdatePropertyPayload>())
-        return std::nullopt;
-
-    return read_fb_update_property(flatbuffers::GetRoot<fb::ReqUpdatePropertyPayload>(data.data()));
-}
-
 std::vector<uint8_t> encode_fb_req_show(const ReqShowPayload& p)
 {
     flatbuffers::FlatBufferBuilder fbb(64);
@@ -1496,36 +1430,6 @@ std::optional<ReqAddKnobPayload> decode_fb_req_add_knob(std::span<const uint8_t>
     p.value = fb->value();
     p.lower = fb->lower();
     p.upper = fb->upper();
-    return p;
-}
-
-std::vector<uint8_t> encode_fb_req_update_batch(const ReqUpdateBatchPayload& p)
-{
-    flatbuffers::FlatBufferBuilder fbb(1024);
-
-    std::vector<flatbuffers::Offset<fb::ReqUpdatePropertyPayload>> upd_offsets;
-    for (const auto& upd : p.updates)
-        upd_offsets.push_back(build_fb_update_property(fbb, upd));
-    auto upds_off = fbb.CreateVector(upd_offsets);
-
-    auto offset = fb::CreateReqUpdateBatchPayload(fbb, upds_off);
-    fbb.Finish(offset);
-    return finalize(fbb);
-}
-
-std::optional<ReqUpdateBatchPayload> decode_fb_req_update_batch(std::span<const uint8_t> data)
-{
-    flatbuffers::Verifier v(data.data(), data.size());
-    if (!v.VerifyBuffer<fb::ReqUpdateBatchPayload>())
-        return std::nullopt;
-
-    auto                  fb = flatbuffers::GetRoot<fb::ReqUpdateBatchPayload>(data.data());
-    ReqUpdateBatchPayload p;
-    if (fb->updates())
-    {
-        for (const auto* upd : *fb->updates())
-            p.updates.push_back(read_fb_update_property(upd));
-    }
     return p;
 }
 

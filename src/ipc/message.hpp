@@ -68,11 +68,9 @@ enum class MessageType : uint16_t
     REQ_ADD_SERIES        = 0x0503,
     REQ_REMOVE_SERIES     = 0x0504,
     REQ_SET_DATA          = 0x0505,
-    REQ_UPDATE_PROPERTY   = 0x0506,
     REQ_SHOW              = 0x0507,
     REQ_CLOSE_FIGURE      = 0x0508,
     REQ_APPEND_DATA       = 0x0509,
-    REQ_UPDATE_BATCH      = 0x050A,   // Multiple property changes in one message
     REQ_SET_PROPERTIES    = 0x050B,   // Properties of one node by ID (protocol 1.2)
     REQ_SET_COLOR_VALUES  = 0x050C,   // A scatter's per-point colormap values (protocol 1.2)
     REQ_APPLY_STYLE       = 0x050D,   // A built-in plot style on a whole figure (protocol 1.2)
@@ -151,10 +149,12 @@ struct Message
 
 // ─── Handshake payloads ──────────────────────────────────────────────────────
 
-static constexpr uint16_t PROTOCOL_MAJOR = 1;
+// 2.0: properties are set by ID (REQ_SET_PROPERTIES and the requests next to
+// it); REQ_UPDATE_PROPERTY and REQ_UPDATE_BATCH are gone.
 // 1.2: STATE_DOCUMENT, STATE_SAMPLES, STATE_DOCUMENT_END; WELCOME names the
 // backend's version.
-static constexpr uint16_t PROTOCOL_MINOR = 2;
+static constexpr uint16_t PROTOCOL_MAJOR = 2;
+static constexpr uint16_t PROTOCOL_MINOR = 0;
 
 // Capability bits for HELLO handshake
 static constexpr uint32_t CAPABILITY_FLATBUFFERS = 0x0001;
@@ -740,20 +740,6 @@ struct ReqSetDataPayload
     bool is_chunked() const { return chunk_count > 1; }
 };
 
-// Python → Backend: update a property on figure/axes/series.
-struct ReqUpdatePropertyPayload
-{
-    uint64_t    figure_id    = 0;
-    uint32_t    axes_index   = 0;
-    uint32_t    series_index = 0;
-    std::string property;   // e.g. "color", "xlim", "title", "grid", "width", "opacity"
-    double      f1 = 0.0, f2 = 0.0, f3 = 0.0, f4 = 0.0;
-    bool        bool_val = false;
-    std::string str_val;
-    // Bulk float payload ("annotation": pack_annotation() layout).
-    std::vector<float> data;
-};
-
 // Python → Backend: show a figure (spawn agent window).
 // If window_id is non-zero/valid, the figure is added as a tab to the existing window
 // instead of spawning a new agent.
@@ -775,12 +761,6 @@ struct ReqAppendDataPayload
     uint64_t           figure_id    = 0;
     uint32_t           series_index = 0;
     std::vector<float> data;   // interleaved x,y pairs to append
-};
-
-// Python → Backend: batch property updates (multiple REQ_UPDATE_PROPERTY in one message).
-struct ReqUpdateBatchPayload
-{
-    std::vector<ReqUpdatePropertyPayload> updates;
 };
 
 // The node of a figure a REQ_SET_PROPERTIES names (spectra_ipc.fbs).

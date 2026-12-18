@@ -1,0 +1,518 @@
+[
+ {
+  "axes": [
+   {
+    "annotation_styles": [
+     [
+      1.0,
+      6.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      1.0,
+      1.0,
+      0.0,
+      0.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      0.5,
+      3.0,
+      30.0
+     ],
+     [
+      0.0,
+      4.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      1.0,
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      2.0,
+      0.0
+     ]
+    ],
+    "annotations": [
+     [
+      1.0,
+      2.0,
+      "edited",
+      true,
+      [
+       0.10000000149011612,
+       0.20000000298023224,
+       0.30000001192092896,
+       1.0
+      ],
+      0.0,
+      1,
+      2,
+      true,
+      [
+       1.5,
+       0.5
+      ],
+      true
+     ],
+     [
+      0.5,
+      0.5,
+      "plain",
+      false,
+      [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ],
+      14.0,
+      0,
+      2,
+      false,
+      [
+       0.0,
+       0.0
+      ],
+      false
+     ]
+    ],
+    "colorbar": true,
+    "datetime": [
+     true,
+     false
+    ],
+    "grid": true,
+    "scale": [
+     1,
+     3
+    ],
+    "title": "",
+    "twin_of": -1,
+    "xlabel": "",
+    "xlim": [
+     0.4000000059604645,
+     1.0
+    ],
+    "xticks": [
+     true,
+     [
+      0.0,
+      2.5,
+      5.0
+     ],
+     [
+      "lo",
+      "mid",
+      " "
+     ]
+    ],
+    "ylabel": "",
+    "ylim": [
+     0.0,
+     1.0
+    ]
+   },
+   {
+    "annotation_styles": [
+     []
+    ],
+    "annotations": [
+     [
+      0.20000000298023224,
+      0.30000001192092896,
+      "after clear",
+      false,
+      [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ],
+      0.0,
+      0,
+      2,
+      false,
+      [
+       0.0,
+       0.0
+      ],
+      true
+     ]
+    ],
+    "colorbar": false,
+    "datetime": [
+     false,
+     false
+    ],
+    "grid": true,
+    "scale": [
+     0,
+     0
+    ],
+    "title": "bt",
+    "twin_of": -1,
+    "xlabel": "bx",
+    "xlim": [
+     -1.0,
+     3.0
+    ],
+    "xticks": [
+     false,
+     [],
+     []
+    ],
+    "ylabel": "by",
+    "ylim": [
+     0.0,
+     2.0
+    ]
+   }
+  ],
+  "grid": [
+   1,
+   2
+  ],
+  "live_fps": 0.0,
+  "series": [
+   {
+    "axes": 0,
+    "categories": [],
+    "color": [
+     0.13333334028720856,
+     0.8274509906768799,
+     0.9333333373069763,
+     1.0
+    ],
+    "color_values": [],
+    "colormap": 255,
+    "data": [
+     -1.0,
+     0.0,
+     0.0,
+     1.0,
+     1.0,
+     0.5
+    ],
+    "draw_style": [
+     2,
+     1
+    ],
+    "line_style": 2,
+    "line_width": 2.0,
+    "marker_style": 2,
+    "name": "line",
+    "origin": [
+     1700000001.0,
+     0.0
+    ],
+    "points": 3,
+    "type": "line",
+    "visible": true
+   },
+   {
+    "axes": 0,
+    "categories": [],
+    "color": [
+     0.9843137264251709,
+     0.572549045085907,
+     0.23529411852359772,
+     1.0
+    ],
+    "color_values": [
+     0.5,
+     1.5
+    ],
+    "colormap": 14,
+    "data": [
+     0.0,
+     1.0,
+     1.0,
+     2.0
+    ],
+    "draw_style": [
+     0,
+     0
+    ],
+    "line_style": 255,
+    "line_width": 2.0,
+    "marker_style": 255,
+    "name": "dots",
+    "origin": [
+     0.0,
+     0.0
+    ],
+    "points": 2,
+    "type": "scatter",
+    "visible": true
+   },
+   {
+    "axes": 0,
+    "categories": [
+     "a",
+     "b"
+    ],
+    "color": [
+     0.9098039269447327,
+     0.4745098054409027,
+     0.9764705896377563,
+     1.0
+    ],
+    "color_values": [],
+    "colormap": 255,
+    "data": [
+     0.800000011920929,
+     0.0,
+     0.0,
+     0.0,
+     2.0,
+     0.0,
+     1.0,
+     1.0,
+     2.0
+    ],
+    "draw_style": [
+     0,
+     0
+    ],
+    "line_style": 3,
+    "line_width": 2.0,
+    "marker_style": 255,
+    "name": "",
+    "origin": [
+     0.0,
+     0.0
+    ],
+    "points": 4,
+    "type": "bar",
+    "visible": true
+   },
+   {
+    "axes": 1,
+    "categories": [
+     "c1",
+     "c2",
+     "r1",
+     "r2"
+    ],
+    "color": [
+     0.13333334028720856,
+     0.8274509906768799,
+     0.9333333373069763,
+     1.0
+    ],
+    "color_values": [],
+    "colormap": 7,
+    "data": [
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     2.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     2.0,
+     2.0,
+     0.0,
+     2.0,
+     2.0,
+     1.0,
+     1.0,
+     2.0,
+     3.0,
+     4.0
+    ],
+    "draw_style": [
+     0,
+     0
+    ],
+    "line_style": 255,
+    "line_width": 2.0,
+    "marker_style": 255,
+    "name": "",
+    "origin": [
+     0.0,
+     0.0
+    ],
+    "points": 10,
+    "type": "image",
+    "visible": true
+   }
+  ],
+  "title": "tab"
+ },
+ {
+  "axes": [
+   {
+    "annotation_styles": [],
+    "annotations": [],
+    "colorbar": true,
+    "datetime": [
+     false,
+     false
+    ],
+    "grid": false,
+    "scale": [
+     0,
+     0
+    ],
+    "title": "",
+    "twin_of": -1,
+    "xlabel": "",
+    "xlim": [
+     0.0,
+     1.0
+    ],
+    "xticks": [
+     false,
+     [],
+     []
+    ],
+    "ylabel": "",
+    "ylim": [
+     0.0,
+     1.0
+    ]
+   }
+  ],
+  "grid": [
+   1,
+   1
+  ],
+  "live_fps": 0.0,
+  "series": [
+   {
+    "axes": 0,
+    "categories": [],
+    "color": [
+     0.13333334028720856,
+     0.8274509906768799,
+     0.9333333373069763,
+     1.0
+    ],
+    "color_values": [],
+    "colormap": 255,
+    "data": [
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "draw_style": [
+     0,
+     0
+    ],
+    "line_style": 255,
+    "line_width": 2.0,
+    "marker_style": 255,
+    "name": "",
+    "origin": [
+     0.0,
+     0.0
+    ],
+    "points": 2,
+    "type": "line3d",
+    "visible": true
+   },
+   {
+    "axes": 0,
+    "categories": [],
+    "color": [
+     0.9843137264251709,
+     0.572549045085907,
+     0.23529411852359772,
+     1.0
+    ],
+    "color_values": [],
+    "colormap": 0,
+    "data": [
+     0.0,
+     1.0,
+     0.5,
+     1.0,
+     0.0,
+     0.5
+    ],
+    "draw_style": [
+     0,
+     0
+    ],
+    "line_style": 255,
+    "line_width": 2.0,
+    "marker_style": 255,
+    "name": "",
+    "origin": [
+     0.0,
+     0.0
+    ],
+    "points": 2,
+    "type": "scatter3d",
+    "visible": true
+   },
+   {
+    "axes": 0,
+    "categories": [],
+    "color": [
+     0.9098039269447327,
+     0.4745098054409027,
+     0.9764705896377563,
+     1.0
+    ],
+    "color_values": [],
+    "colormap": 2,
+    "data": [
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     1.0,
+     0.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     2.0
+    ],
+    "draw_style": [
+     0,
+     0
+    ],
+    "line_style": 255,
+    "line_width": 2.0,
+    "marker_style": 255,
+    "name": "",
+    "origin": [
+     0.0,
+     0.0
+    ],
+    "points": 4,
+    "type": "surface",
+    "visible": true
+   }
+  ],
+  "title": "box"
+ }
+]

@@ -375,20 +375,6 @@ table ReqSetDataPayload {
     data: [float];
 }
 
-table ReqUpdatePropertyPayload {
-    figure_id: uint64 = 0;
-    axes_index: uint32 = 0;
-    series_index: uint32 = 0;
-    property: string;
-    f1: double = 0.0;
-    f2: double = 0.0;
-    f3: double = 0.0;
-    f4: double = 0.0;
-    bool_val: bool = false;
-    str_val: string;
-    data: [float];   // bulk payload ("annotation": packed annotation floats)
-}
-
 table ReqShowPayload {
     figure_id: uint64 = 0;
     window_id: uint64 = 0;
@@ -411,10 +397,6 @@ table ReqAppendDataPayload {
     figure_id: uint64 = 0;
     series_index: uint32 = 0;
     data: [float];
-}
-
-table ReqUpdateBatchPayload {
-    updates: [ReqUpdatePropertyPayload];
 }
 
 table ReqReconnectPayload {

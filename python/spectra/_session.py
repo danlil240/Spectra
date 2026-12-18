@@ -2,7 +2,7 @@
 
 import os
 import threading
-from typing import Optional, List, Tuple, TYPE_CHECKING
+from typing import Optional, List, TYPE_CHECKING
 
 from . import _protocol as P
 from . import _codec as codec
@@ -89,8 +89,6 @@ class Session:
         self._transport: Optional[Transport] = None
         self._session_id: int = 0
         self._backend_mode: str = ""
-        # The backend's protocol version from WELCOME ((0, 0) before 1.2).
-        self._backend_protocol: Tuple[int, int] = (0, 0)
         self._next_request_id: int = 0
         self._lock = threading.Lock()
         self._figures: List["Figure"] = []
@@ -174,10 +172,6 @@ class Session:
             welcome = welcome_or_raise(self._transport.recv())
             self._session_id = welcome["session_id"]
             self._backend_mode = welcome.get("mode", "") or ""
-            self._backend_protocol = (
-                welcome.get("protocol_major", 0),
-                welcome.get("protocol_minor", 0),
-            )
             log.info("connected, session_id=%d", self._session_id)
         except Exception:
             # Clean up failed transport so retry starts fresh
@@ -205,16 +199,12 @@ class Session:
 
     def _set_properties(
         self, figure_id: int, node: int, index: int, table: str, values: dict, annotation: int = 0
-    ) -> bool:
+    ) -> None:
         """Set properties of one node with REQ_SET_PROPERTIES.
 
         @p table is the node's state table in src/doc/schema/doc_state.fbs
-        ("SeriesState", "AxesState", ...), @p values its field values.  False,
-        with nothing sent, when the backend is older than protocol 1.2: the
-        caller then sends its REQ_UPDATE_PROPERTY.
+        ("SeriesState", "AxesState", ...), @p values its field values.
         """
-        if self._backend_protocol < (1, 2):
-            return False
         from . import _doc_encode
 
         props, state = _doc_encode.state_and_ids(table, values)
@@ -222,38 +212,20 @@ class Session:
             figure_id, node, index, props, state, annotation=annotation
         )
         self._request(P.REQ_SET_PROPERTIES, payload)
-        return True
 
     def _add_knob(self, figure_id: int, name: str, value: float, lower: float, upper: float) -> None:
-        """An interactive knob: REQ_ADD_KNOB, or the old request to a backend
-        older than protocol 1.2."""
-        if self._backend_protocol >= (1, 2):
-            payload = codec.encode_req_add_knob(figure_id, name, value, lower, upper)
-            self._request(P.REQ_ADD_KNOB, payload)
-            return
-        payload = codec.encode_req_update_property(
-            figure_id=figure_id,
-            axes_index=0,
-            series_index=0,
-            prop="add_knob",
-            f1=value,
-            f2=lower,
-            f3=upper,
-            str_val=name,
-        )
-        self._request(P.REQ_UPDATE_PROPERTY, payload)
+        """An interactive knob (REQ_ADD_KNOB); a name already used is ignored."""
+        payload = codec.encode_req_add_knob(figure_id, name, value, lower, upper)
+        self._request(P.REQ_ADD_KNOB, payload)
 
-    def _set_properties_batch(self, changes: list) -> bool:
+    def _set_properties_batch(self, changes: list) -> None:
         """Several REQ_SET_PROPERTIES changes in one message, applied in order.
 
         Each change is (figure_id, node, index, table, values) or
-        (figure_id, node, index, table, values, annotation).  False, with
-        nothing sent, when the backend is older than protocol 1.2.
+        (figure_id, node, index, table, values, annotation).
         """
-        if self._backend_protocol < (1, 2):
-            return False
         if not changes:
-            return True
+            return
         from . import _doc_encode
 
         encoded = []
@@ -263,7 +235,6 @@ class Session:
             props, state = _doc_encode.state_and_ids(table, values)
             encoded.append((figure_id, node, index, annotation, props, state))
         self._request(P.REQ_SET_PROPERTIES, codec.encode_req_set_properties_batch(encoded))
-        return True
 
     def _request(self, msg_type: int, payload: bytes = b"") -> dict:
         """Send a request and wait for the matching response.
@@ -429,10 +400,6 @@ class Session:
             self._transport.send(msg_type=P.HELLO, payload=hello_payload)
             welcome = welcome_or_raise(self._transport.recv(), "reconnect handshake")
             self._session_id = welcome["session_id"]
-            self._backend_protocol = (
-                welcome.get("protocol_major", 0),
-                welcome.get("protocol_minor", 0),
-            )
 
         sid = session_id if session_id != 0 else self._session_id
         payload = codec.encode_req_reconnect(session_id=sid, session_token=session_token)
@@ -458,17 +425,6 @@ class Session:
 
         self._closed = False
         return {"session_id": self._session_id, "figure_ids": figure_ids}
-
-    def batch_update(self, updates: list) -> None:
-        """Send multiple property updates in a single IPC message.
-
-        Each item in `updates` is a dict with keys:
-            figure_id, axes_index, series_index, prop, f1..f4, bool_val, str_val
-        """
-        if not updates:
-            return
-        payload = codec.encode_req_update_batch(updates)
-        self._request(P.REQ_UPDATE_BATCH, payload)
 
     def list_figures(self) -> List[int]:
         """Query the backend for all figure IDs in this session."""

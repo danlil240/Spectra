@@ -8,8 +8,8 @@ MAGIC = b"\x53\x50"  # 'S' 'P'
 HEADER_SIZE = 40
 MAX_PAYLOAD_SIZE = 256 * 1024 * 1024  # 256 MiB
 
-PROTOCOL_MAJOR = 1
-PROTOCOL_MINOR = 2
+PROTOCOL_MAJOR = 2
+PROTOCOL_MINOR = 0
 
 # Default figure window size, mirroring include/spectra/window_defaults.hpp so
 # Python-created windows match the in-process C++ app.
@@ -54,11 +54,9 @@ REQ_CREATE_AXES = 0x0502
 REQ_ADD_SERIES = 0x0503
 REQ_REMOVE_SERIES = 0x0504
 REQ_SET_DATA = 0x0505
-REQ_UPDATE_PROPERTY = 0x0506
 REQ_SHOW = 0x0507
 REQ_CLOSE_FIGURE = 0x0508
 REQ_APPEND_DATA = 0x0509
-REQ_UPDATE_BATCH = 0x050A
 # Properties of one node by ID (protocol 1.2): see _doc_encode.py.
 REQ_SET_PROPERTIES = 0x050B
 REQ_SET_COLOR_VALUES = 0x050C   # protocol 1.2

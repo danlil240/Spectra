@@ -2,12 +2,12 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::env;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::codec::{self, Message, PropertyUpdate, TopicInfo};
+use crate::codec::{self, Message, TopicInfo};
 use crate::error::{Error, Result};
 use crate::figure::{Figure, FigureState};
 use std::collections::HashSet;
@@ -88,8 +88,6 @@ type AnimHandle = Arc<Mutex<AnimEntry>>;
 pub(crate) struct Inner {
     transport: Mutex<Option<Transport>>,
     session_id: AtomicU64,
-    // The backend's protocol version, major << 16 | minor (0 before 1.2).
-    backend_protocol: AtomicU32,
     next_request_id: AtomicU64,
     socket_path: Mutex<String>,
     figures: Mutex<Vec<Arc<FigureState>>>,
@@ -227,11 +225,6 @@ pub(crate) fn handshake_with_mode(
     }
 }
 
-/// A protocol version as one number (major << 16 | minor).
-fn pack_protocol((major, minor): (u16, u16)) -> u32 {
-    (u32::from(major) << 16) | u32::from(minor)
-}
-
 /// The backend's answer to a HELLO it refused (another protocol version), with
 /// its reason.
 fn refused(payload: &[u8]) -> Error {
@@ -317,7 +310,6 @@ impl Session {
             inner: Arc::new(Inner {
                 transport: Mutex::new(Some(transport)),
                 session_id: AtomicU64::new(welcome.session_id),
-                backend_protocol: AtomicU32::new(pack_protocol(welcome.protocol)),
                 next_request_id: AtomicU64::new(0),
                 socket_path: Mutex::new(path),
                 figures: Mutex::new(Vec::new()),
@@ -696,71 +688,33 @@ impl Session {
         lock(&self.inner.sent).take().unwrap_or_default()
     }
 
-    /// Tests: act as if the backend spoke protocol `version`.
-    #[cfg(test)]
-    pub(crate) fn set_backend_protocol(&self, version: (u16, u16)) {
-        self.inner
-            .backend_protocol
-            .store(pack_protocol(version), Ordering::SeqCst);
-    }
-
-    /// The backend's protocol version, (0, 0) for one older than 1.2.
-    pub(crate) fn backend_protocol(&self) -> (u16, u16) {
-        let v = self.inner.backend_protocol.load(Ordering::SeqCst);
-        ((v >> 16) as u16, v as u16)
-    }
-
-    /// `REQ_SET_PROPERTIES` on node `index` of a figure. `Ok(false)`, with
-    /// nothing sent, when the backend is older than protocol 1.2: the caller
-    /// then sends its `REQ_UPDATE_PROPERTY`.
+    /// `REQ_SET_PROPERTIES` on node `index` of a figure.
     pub(crate) fn set_properties(
         &self,
         figure_id: u64,
         index: u32,
         change: &crate::doc_state::NodeChange,
-    ) -> Result<bool> {
-        if self.backend_protocol() < (1, 2) {
-            return Ok(false);
-        }
+    ) -> Result<()> {
         self.request(
             p::REQ_SET_PROPERTIES,
             &codec::encode_set_properties(figure_id, index, change),
-        )?;
-        Ok(true)
+        )
+        .map(|_| ())
     }
 
     /// Several `REQ_SET_PROPERTIES` changes in one message, applied in order:
-    /// each is (figure, axes or series index, change).  `Ok(false)`, with
-    /// nothing sent, when the backend is older than protocol 1.2.
+    /// each is (figure, axes or series index, change).
     pub(crate) fn set_properties_batch(
         &self,
         changes: &[(u64, u32, &crate::doc_state::NodeChange)],
-    ) -> Result<bool> {
-        if self.backend_protocol() < (1, 2) {
-            return Ok(false);
-        }
+    ) -> Result<()> {
         if !changes.is_empty() {
             self.request(
                 p::REQ_SET_PROPERTIES,
                 &codec::encode_set_properties_batch(changes),
             )?;
         }
-        Ok(true)
-    }
-
-    pub(crate) fn update(&self, u: PropertyUpdate) -> Result<()> {
-        self.request(p::REQ_UPDATE_PROPERTY, &codec::encode_update_property(&u))
-            .map(|_| ())
-    }
-
-    pub(crate) fn update_batch(&self, updates: &[PropertyUpdate]) -> Result<()> {
-        match updates.len() {
-            0 => Ok(()),
-            1 => self.update(updates[0].clone()),
-            _ => self
-                .request(p::REQ_UPDATE_BATCH, &codec::encode_update_batch(updates))
-                .map(|_| ()),
-        }
+        Ok(())
     }
 
     pub(crate) fn register_animator(&self, figure_id: u64, entry: AnimEntry) {
@@ -812,9 +766,6 @@ impl Session {
                 let (t, w) = handshake_with_mode(&path, p::CLIENT_SCRIPT, &self.inner.client_name)?;
                 *guard = Some(t);
                 self.inner.session_id.store(w.session_id, Ordering::SeqCst);
-                self.inner
-                    .backend_protocol
-                    .store(pack_protocol(w.protocol), Ordering::SeqCst);
             }
         }
         self.inner.closed.store(false, Ordering::SeqCst);

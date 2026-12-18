@@ -245,31 +245,6 @@ TEST(PythonPayloads, ReqAppendDataSinglePoint)
     EXPECT_FLOAT_EQ(decoded->data[1], 10.0f);
 }
 
-TEST(PythonPayloads, ReqUpdateProperty)
-{
-    ReqUpdatePropertyPayload orig;
-    orig.figure_id    = 1;
-    orig.axes_index   = 0;
-    orig.series_index = 2;
-    orig.property     = "color";
-    orig.f1           = 1.0f;
-    orig.f2           = 0.5f;
-    orig.f3           = 0.0f;
-    orig.f4           = 1.0f;
-    orig.bool_val     = false;
-    orig.str_val      = "red";
-
-    auto encoded = encode_req_update_property(orig);
-    auto decoded = decode_req_update_property(encoded);
-    ASSERT_TRUE(decoded.has_value());
-    EXPECT_EQ(decoded->figure_id, 1u);
-    EXPECT_EQ(decoded->series_index, 2u);
-    EXPECT_EQ(decoded->property, "color");
-    EXPECT_FLOAT_EQ(decoded->f1, 1.0f);
-    EXPECT_FLOAT_EQ(decoded->f2, 0.5f);
-    EXPECT_EQ(decoded->str_val, "red");
-}
-
 TEST(PythonPayloads, ReqShow)
 {
     ReqShowPayload orig;
@@ -759,7 +734,6 @@ TEST(PythonMessageTypes, RangeCheck)
     EXPECT_TRUE(check(MessageType::REQ_ADD_SERIES));
     EXPECT_TRUE(check(MessageType::REQ_REMOVE_SERIES));
     EXPECT_TRUE(check(MessageType::REQ_SET_DATA));
-    EXPECT_TRUE(check(MessageType::REQ_UPDATE_PROPERTY));
     EXPECT_TRUE(check(MessageType::REQ_SHOW));
     EXPECT_TRUE(check(MessageType::REQ_CLOSE_FIGURE));
     EXPECT_TRUE(check(MessageType::REQ_APPEND_DATA));

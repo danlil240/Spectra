@@ -417,15 +417,6 @@ pub enum LightMode {
     Headlight,
 }
 
-impl LightMode {
-    pub(crate) fn token(self) -> &'static str {
-        match self {
-            LightMode::Fixed => "fixed",
-            LightMode::Headlight => "headlight",
-        }
-    }
-}
-
 /// Built-in plot styles (`spectra::StyleSheet`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PlotStyle {

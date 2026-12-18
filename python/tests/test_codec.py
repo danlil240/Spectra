@@ -18,7 +18,6 @@ from spectra._codec import (
     encode_req_add_series,
     decode_resp_series_added,
     encode_req_set_data,
-    encode_req_update_property,
     decode_resp_err,
     decode_resp_figure_list,
     decode_resp_ok,
@@ -257,14 +256,6 @@ class TestPythonPayloads:
                 found_data = dec.as_float_array()
         assert found_data is not None
         assert len(found_data) == 4
-
-    def test_update_property(self):
-        data = encode_req_update_property(
-            figure_id=1, series_index=2, prop="color",
-            f1=1.0, f2=0.5, f3=0.0, f4=1.0,
-        )
-        assert len(data) > 1
-        assert data[0] == 0x01
 
     def test_show(self):
         data = encode_req_show(figure_id=7)

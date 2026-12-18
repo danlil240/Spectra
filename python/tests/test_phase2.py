@@ -29,10 +29,8 @@ from spectra._codec import (
     decode_header,
     encode_req_append_data,
     encode_req_append_data_raw,
-    encode_req_update_property,
     decode_evt_window_closed,
     decode_req_append_data,
-    decode_req_update_property,
 )
 from spectra import _protocol as P
 from spectra._series import _to_float_list, _interleave_xy, _try_interleave_numpy
@@ -158,7 +156,7 @@ class TestProtocolConstants:
         req_types = [
             P.REQ_CREATE_FIGURE, P.REQ_DESTROY_FIGURE, P.REQ_CREATE_AXES,
             P.REQ_ADD_SERIES, P.REQ_REMOVE_SERIES, P.REQ_SET_DATA,
-            P.REQ_UPDATE_PROPERTY, P.REQ_SHOW, P.REQ_CLOSE_FIGURE,
+            P.REQ_SET_PROPERTIES, P.REQ_SHOW, P.REQ_CLOSE_FIGURE,
             P.REQ_APPEND_DATA, P.REQ_GET_SNAPSHOT, P.REQ_LIST_FIGURES,
             P.REQ_RECONNECT, P.REQ_DISCONNECT,
         ]
@@ -643,77 +641,3 @@ class TestEvtWindowClosed:
         assert P.EVT_WINDOW_CLOSED == 0x0550
 
 
-# ─── Update property codec tests ─────────────────────────────────────────────
-
-class TestUpdatePropertyCodec:
-    """Verify encode_req_update_property for various property types."""
-
-    def test_color_property(self):
-        data = encode_req_update_property(
-            figure_id=1, series_index=0, prop="color",
-            f1=1.0, f2=0.5, f3=0.25, f4=0.75,
-        )
-        found = decode_req_update_property(data)
-        assert found["prop"] == "color"
-        assert abs(found["f1"] - 1.0) < 1e-6
-        assert abs(found["f2"] - 0.5) < 1e-6
-        assert abs(found["f3"] - 0.25) < 1e-6
-        assert abs(found["f4"] - 0.75) < 1e-6
-
-    def test_line_width_property(self):
-        data = encode_req_update_property(
-            figure_id=1, series_index=0, prop="line_width", f1=2.5,
-        )
-        found = decode_req_update_property(data)
-        assert found["prop"] == "line_width"
-        assert abs(found["f1"] - 2.5) < 1e-6
-
-    def test_visible_property(self):
-        data = encode_req_update_property(
-            figure_id=1, series_index=0, prop="visible", bool_val=True,
-        )
-        found = decode_req_update_property(data)
-        assert found["prop"] == "visible"
-        assert found["bool_val"] is True
-
-    def test_label_property_with_str_val(self):
-        data = encode_req_update_property(
-            figure_id=1, series_index=0, prop="label", str_val="my series",
-        )
-        found = decode_req_update_property(data)
-        assert found["prop"] == "label"
-        assert found["str_val"] == "my series"
-
-    def test_title_property(self):
-        data = encode_req_update_property(
-            figure_id=1, prop="title", str_val="My Figure",
-        )
-        found = decode_req_update_property(data)
-        assert found["prop"] == "title"
-        assert found["str_val"] == "My Figure"
-
-    def test_grid_property(self):
-        data = encode_req_update_property(
-            figure_id=1, axes_index=0, prop="grid", bool_val=True,
-        )
-        found = decode_req_update_property(data)
-        assert found["prop"] == "grid"
-        assert found["axes_index"] == 0
-        assert found["bool_val"] is True
-
-    def test_opacity_property(self):
-        data = encode_req_update_property(
-            figure_id=1, series_index=2, prop="opacity", f1=0.5,
-        )
-        found = decode_req_update_property(data)
-        assert found["prop"] == "opacity"
-        assert abs(found["f1"] - 0.5) < 1e-6
-
-    def test_xlim_property(self):
-        data = encode_req_update_property(
-            figure_id=1, axes_index=0, prop="xlim", f1=-10.0, f2=10.0,
-        )
-        found = decode_req_update_property(data)
-        assert found["prop"] == "xlim"
-        assert abs(found["f1"] - (-10.0)) < 1e-5
-        assert abs(found["f2"] - 10.0) < 1e-5

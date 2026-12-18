@@ -217,8 +217,8 @@ _DRAWSTYLES = {
 # spectra::DenseLineMode (Auto, Exact, Density).
 _DENSE_MODES = {"auto": 0, "minmax": 0, "exact": 1, "full": 1, "density": 2}
 
-# Document enum values (src/doc/schema/doc_state.fbs) of the old requests'
-# tokens, as the backend parsed them (src/ipc/series_style_state.hpp).
+# Document enum values (src/doc/schema/doc_state.fbs) of the style tokens,
+# as the backend parses them (src/ipc/series_style_state.hpp).
 _LINE_STYLE_IDS = {"": 0, "none": 0, "None": 0, "-": 1, "--": 2, ":": 3, "-.": 4, "-..": 5}
 _MARKER_STYLE_IDS = {
     "": 0, "none": 0, "None": 0, ".": 1, "o": 2, "+": 3, "x": 4, "*": 5, "s": 6, "d": 7,
@@ -402,20 +402,10 @@ class Series:
             self.set_data(x, y)
 
     def _send_origin(self, origin) -> None:
-        if self._session._backend_protocol >= (1, 2):
-            payload = codec.encode_req_set_data_origin(
-                self._figure_id, self._index, origin[0], origin[1]
-            )
-            self._session._request(P.REQ_SET_DATA_ORIGIN, payload)
-            return
-        payload = codec.encode_req_update_property(
-            figure_id=self._figure_id,
-            series_index=self._index,
-            prop="data_origin",
-            f1=origin[0],
-            f2=origin[1],
+        payload = codec.encode_req_set_data_origin(
+            self._figure_id, self._index, origin[0], origin[1]
         )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        self._session._request(P.REQ_SET_DATA_ORIGIN, payload)
 
     def _send_set_data(self, x, y) -> None:
         # Try numpy fast path
@@ -572,7 +562,7 @@ class Series:
     def _set_categories(self, names: List[str], x_count: int = 0) -> None:
         """Category names of a bar series (one tick label per bar), or a
         heatmap's @p x_count column names followed by its row names."""
-        # 0x1F separates names on the old request (ipc::CATEGORY_SEPARATOR).
+        # 0x1F (ipc::CATEGORY_SEPARATOR) becomes a space in a name.
         names = [str(n).replace("\x1f", " ") for n in names]
         if self._type == "image":
             values = {"x_categories": names[:x_count], "y_categories": names[x_count:]}
@@ -581,77 +571,35 @@ class Series:
         self._set_kind_or_update(
             {"bar": "BarState", "image": "ImageState"},
             values,
-            prop="categories",
-            f1=float(len(names)),
-            str_val="\x1f".join(names),
         )
 
-    def _set_properties(self, values: dict) -> bool:
-        """REQ_SET_PROPERTIES on this series' SeriesState; False when the
-        backend predates it (send the REQ_UPDATE_PROPERTY instead)."""
-        return self._session._set_properties(
+    def _set_properties(self, values: dict) -> None:
+        """REQ_SET_PROPERTIES on this series' SeriesState."""
+        self._session._set_properties(
             self._figure_id, P.NODE_SERIES, self._index, "SeriesState", values
         )
 
-    def _set_or_update(self, values: dict, **old) -> None:
-        """REQ_SET_PROPERTIES on SeriesState, or with an older backend the
-        REQ_UPDATE_PROPERTY @p old (encode_req_update_property arguments)."""
-        if self._set_properties(values):
-            return
-        self._session._request(
-            P.REQ_UPDATE_PROPERTY,
-            codec.encode_req_update_property(
-                figure_id=self._figure_id, series_index=self._index, **old
-            ),
-        )
+    def _set_or_update(self, values: dict) -> None:
+        """REQ_SET_PROPERTIES on SeriesState."""
+        self._set_properties(values)
 
-    def _set_kind_or_update(self, tables, values: dict, **old) -> None:
+    def _set_kind_or_update(self, tables, values: dict) -> None:
         """REQ_SET_PROPERTIES on this series type's own table when its type is
-        one of @p tables (type -> table name), or with an older backend the
-        REQ_UPDATE_PROPERTY @p old.  A 1.2 backend gets nothing for another
-        type: the old request did nothing there."""
+        one of @p tables (type -> table name); nothing for another type."""
         table = tables.get(self._type)
         if table is None:
-            if self._session._backend_protocol >= (1, 2):
-                return
-        elif self._session._set_properties(
-            self._figure_id, P.NODE_SERIES_KIND, self._index, table, values
-        ):
             return
-        self._session._request(
-            P.REQ_UPDATE_PROPERTY,
-            codec.encode_req_update_property(
-                figure_id=self._figure_id, series_index=self._index, **old
-            ),
+        self._session._set_properties(
+            self._figure_id, P.NODE_SERIES_KIND, self._index, table, values
         )
 
     def set_label(self, label: str) -> None:
         """Set the series label."""
-        if self._set_properties({"label": label}):
-            self._label = label
-            return
-        payload = codec.encode_req_update_property(
-            figure_id=self._figure_id,
-            series_index=self._index,
-            prop="label",
-            str_val=label,
-        )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        self._set_properties({"label": label})
         self._label = label
 
     def set_color(self, r: float, g: float, b: float, a: float = 1.0) -> None:
-        if self._set_properties({"color": ("ExplicitColor", {"rgba": (r, g, b, a)})}):
-            return
-        payload = codec.encode_req_update_property(
-            figure_id=self._figure_id,
-            series_index=self._index,
-            prop="color",
-            f1=r,
-            f2=g,
-            f3=b,
-            f4=a,
-        )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        self._set_properties({"color": ("ExplicitColor", {"rgba": (r, g, b, a)})})
 
     def set_color_letter(self, letter: str) -> None:
         """Colour the series with a MATLAB colour letter (r g b c m y k w).
@@ -662,15 +610,7 @@ class Series:
         """
         if len(letter) != 1 or letter not in "rgbcmykw":
             raise ValueError("color letter must be one of r g b c m y k w, got %r" % (letter,))
-        if self._set_properties({"color": ("LetterColor", {"letter": ord(letter)})}):
-            return
-        payload = codec.encode_req_update_property(
-            figure_id=self._figure_id,
-            series_index=self._index,
-            prop="color_letter",
-            str_val=letter,
-        )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        self._set_properties({"color": ("LetterColor", {"letter": ord(letter)})})
 
     def set_palette_index(self, index: int) -> None:
         """Colour the series with slot ``index`` of the data palette ("C<n>").
@@ -681,32 +621,18 @@ class Series:
         index = int(index)
         if index < 0:
             raise ValueError("palette index must be >= 0, got %d" % index)
-        if index < 1000000 and self._set_properties({"color": ("PaletteColor", {"slot": index})}):
+        if index < 1000000:
+            self._set_properties({"color": ("PaletteColor", {"slot": index})})
             return
-        payload = codec.encode_req_update_property(
-            figure_id=self._figure_id,
-            series_index=self._index,
-            prop="palette_index",
-            f1=float(index),
-        )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
 
     def set_line_width(self, width: float) -> None:
         # Lines have a width (LineState, Line3DState); other types ignore it.
         table = {"line": "LineState", "line3d": "Line3DState"}.get(self._type)
-        if table is not None and self._session._set_properties(
+        if table is None:
+            return
+        self._session._set_properties(
             self._figure_id, P.NODE_SERIES_KIND, self._index, table, {"width": float(width)}
-        ):
-            return
-        if table is None and self._session._backend_protocol >= (1, 2):
-            return
-        payload = codec.encode_req_update_property(
-            figure_id=self._figure_id,
-            series_index=self._index,
-            prop="line_width",
-            f1=width,
         )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
 
     def set_marker_size(self, size: float) -> None:
         # A scatter's point size is its own table's; other types have a marker size.
@@ -714,11 +640,9 @@ class Series:
             self._set_kind_or_update(
                 {"scatter": "ScatterState", "scatter3d": "Scatter3DState"},
                 {"size": float(size)},
-                prop="marker_size",
-                f1=size,
             )
             return
-        self._set_or_update({"marker_size": float(size)}, prop="marker_size", f1=size)
+        self._set_or_update({"marker_size": float(size)})
 
     def set_draw_style(self, drawstyle: str = "default") -> None:
         """How a line connects its points, like matplotlib's ``drawstyle``:
@@ -742,9 +666,6 @@ class Series:
         self._set_kind_or_update(
             {"line": "LineState"},
             {"draw_style": self._draw_style, "dense_mode": self._dense_mode},
-            prop="draw_style",
-            f1=float(self._draw_style),
-            f2=float(self._dense_mode),
         )
 
     def set_line_style(self, style) -> None:
@@ -755,9 +676,7 @@ class Series:
         token = normalize_linestyle(style)
         if token not in _LINE_STYLE_IDS:
             raise ValueError(f"unknown line style {style!r}")
-        self._set_or_update(
-            {"line_style": _LINE_STYLE_IDS[token]}, prop="line_style", str_val=token
-        )
+        self._set_or_update({"line_style": _LINE_STYLE_IDS[token]})
 
     def set_marker_style(self, marker) -> None:
         """Marker: "o", ".", "s", "d", "D", "^", "v", "<", ">", "+", "x", "*",
@@ -767,9 +686,7 @@ class Series:
         token = normalize_marker(marker)
         if token not in _MARKER_STYLE_IDS:
             raise ValueError(f"unknown marker {marker!r}")
-        self._set_or_update(
-            {"marker_style": _MARKER_STYLE_IDS[token]}, prop="marker_style", str_val=token
-        )
+        self._set_or_update({"marker_style": _MARKER_STYLE_IDS[token]})
 
     def set_depth_shade(self, enabled: bool = True) -> None:
         """3D scatter / line: fade the parts farther from the camera towards the
@@ -777,8 +694,6 @@ class Series:
         self._set_kind_or_update(
             {"line3d": "Line3DState", "scatter3d": "Scatter3DState"},
             {"depth_shade": bool(enabled)},
-            prop="depth_shade",
-            bool_val=bool(enabled),
         )
 
     def set_show_edges(self, enabled: bool = True, color=None) -> None:
@@ -786,7 +701,6 @@ class Series:
 
         ``color`` is an optional RGBA (or RGB) tuple of floats in [0, 1] for
         the edge lines; ``None`` keeps the current edge colour."""
-        data = None
         values = {"show_edges": bool(enabled)}
         if color is not None:
             rgba = [float(c) for c in color]
@@ -796,14 +710,10 @@ class Series:
                 raise ValueError("color must have 3 or 4 components")
             if not all(math.isfinite(c) for c in rgba):
                 raise ValueError("color components must be finite")
-            data = rgba
             values["edge_color"] = tuple(min(max(c, 0.0), 1.0) for c in rgba)
         self._set_kind_or_update(
             {"surface": "SurfaceState"},
             values,
-            prop="show_edges",
-            bool_val=bool(enabled),
-            data=data,
         )
 
     def set_contour_projection(self, enabled: bool = True, levels: int = 10) -> None:
@@ -817,9 +727,6 @@ class Series:
         self._set_kind_or_update(
             {"surface": "SurfaceState"},
             values,
-            prop="contour_projection",
-            f1=float(levels),
-            bool_val=bool(enabled),
         )
 
     def set_colormap(self, cmap) -> None:
@@ -866,9 +773,6 @@ class Series:
         self._set_kind_or_update(
             _COLORMAP_TABLES,
             {"colormap": source, "colormap_reversed": reversed_},
-            prop="colormap",
-            str_val=name,
-            data=data,
         )
 
     def set_color_values(self, values) -> None:
@@ -876,18 +780,9 @@ class Series:
         series colormap (see :meth:`set_colormap`); ``None`` or an empty list
         clears them."""
         data = [] if values is None else [float(v) for v in values]
-        if self._session._backend_protocol >= (1, 2):
-            # Colour values are samples beside the document, not a property.
-            payload = codec.encode_req_set_color_values(self._figure_id, self._index, data)
-            self._session._request(P.REQ_SET_COLOR_VALUES, payload)
-            return
-        payload = codec.encode_req_update_property(
-            figure_id=self._figure_id,
-            series_index=self._index,
-            prop="color_values",
-            data=data,
-        )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        # Colour values are samples beside the document, not a property.
+        payload = codec.encode_req_set_color_values(self._figure_id, self._index, data)
+        self._session._request(P.REQ_SET_COLOR_VALUES, payload)
 
     def set_colormap_range(self, vmin=None, vmax=None) -> None:
         """Values mapped onto the ends of the colormap (clamped outside).
@@ -904,10 +799,6 @@ class Series:
         self._set_kind_or_update(
             _COLORMAP_TABLES,
             {"colormap_range": (lo, hi) if enabled else None},
-            prop="colormap_range",
-            f1=lo,
-            f2=hi,
-            bool_val=enabled,
         )
 
     def set_format(self, fmt: str) -> None:
@@ -923,26 +814,10 @@ class Series:
             self.set_marker_style(marker)
 
     def set_visible(self, visible: bool) -> None:
-        if self._set_properties({"visible": bool(visible)}):
-            return
-        payload = codec.encode_req_update_property(
-            figure_id=self._figure_id,
-            series_index=self._index,
-            prop="visible",
-            bool_val=visible,
-        )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        self._set_properties({"visible": bool(visible)})
 
     def set_opacity(self, opacity: float) -> None:
-        if self._set_properties({"opacity": float(opacity)}):
-            return
-        payload = codec.encode_req_update_property(
-            figure_id=self._figure_id,
-            series_index=self._index,
-            prop="opacity",
-            f1=opacity,
-        )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        self._set_properties({"opacity": float(opacity)})
 
     def __repr__(self) -> str:
         return f"Series(figure_id={self._figure_id}, index={self._index}, type={self._type!r})"

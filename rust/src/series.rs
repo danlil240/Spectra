@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::axes::Axes;
-use crate::codec::{self, PropertyUpdate};
+use crate::codec;
 use crate::color::{Color, ColorSpec, IntoColor};
 use crate::data::{self, Values};
 use crate::doc_state::{self, CmapSource, CmapTable, NodeChange};
@@ -211,38 +211,24 @@ impl Series {
         }
     }
 
-    fn prop(&self, name: &str) -> PropertyUpdate {
-        PropertyUpdate::new(self.axes.figure_id(), name).series(self.index())
-    }
-
-    fn send(&self, u: PropertyUpdate) -> Result<&Self> {
+    /// Send `change` by property ID.
+    fn set_change(&self, change: NodeChange) -> Result<&Self> {
         self.check_alive()?;
-        self.axes.session().update(u)?;
+        self.axes
+            .session()
+            .set_properties(self.axes.figure_id(), self.index(), &change)?;
         Ok(self)
     }
 
-    /// `change` by property ID when the backend takes it (protocol 1.2),
-    /// otherwise the old request `old`.
-    fn set_or_send(&self, change: NodeChange, old: PropertyUpdate) -> Result<&Self> {
-        self.check_alive()?;
-        let session = self.axes.session();
-        if !session.set_properties(self.axes.figure_id(), self.index(), &change)? {
-            session.update(old)?;
-        }
-        Ok(self)
-    }
-
-    /// [`Series::set_or_send`] for a property of the series type's own table:
-    /// `None` when this type has no such property, and then a 1.2 backend
-    /// gets nothing (the old request did nothing there).
-    fn set_kind_or_send(&self, change: Option<NodeChange>, old: PropertyUpdate) -> Result<&Self> {
+    /// [`Series::set_change`] for a property of the series type's own table:
+    /// `None` when this type has no such property, and then nothing is sent.
+    fn set_kind_change(&self, change: Option<NodeChange>) -> Result<&Self> {
         match change {
-            Some(change) => self.set_or_send(change, old),
-            None if self.axes.session().backend_protocol() >= (1, 2) => {
+            Some(change) => self.set_change(change),
+            None => {
                 self.check_alive()?;
                 Ok(self)
             }
-            None => self.send(old),
         }
     }
 
@@ -306,9 +292,6 @@ impl Series {
     /// The data origin of a 2D series: its data are offsets from it.
     fn send_origin(&self, origin: (f64, f64)) -> Result<&Self> {
         let session = self.axes.session();
-        if session.backend_protocol() < (1, 2) {
-            return self.send(self.prop("data_origin").f2(origin.0, origin.1));
-        }
         self.check_alive()?;
         let payload =
             codec::encode_set_data_origin(self.axes.figure_id(), self.index(), origin.0, origin.1);
@@ -446,7 +429,6 @@ impl Series {
     /// Category names of a bar series (one per bar), or a heatmap's
     /// `x_count` column names followed by its row names.
     pub(crate) fn set_categories(&self, names: &[&str], x_count: usize) -> Result<()> {
-        // The old request separates them with CATEGORY_SEPARATOR.
         let names: Vec<String> = names
             .iter()
             .map(|n| n.replace(p::CATEGORY_SEPARATOR, " "))
@@ -459,11 +441,7 @@ impl Series {
             }
             _ => None,
         };
-        let joined = names.join(&p::CATEGORY_SEPARATOR.to_string());
-        self.set_kind_or_send(
-            change,
-            self.prop("categories").f(names.len() as f64).s(joined),
-        )?;
+        self.set_kind_change(change)?;
         Ok(())
     }
 
@@ -471,7 +449,7 @@ impl Series {
 
     /// Set the legend label.
     pub fn set_label(&self, label: &str) -> Result<&Self> {
-        self.set_or_send(doc_state::series_label(label), self.prop("label").s(label))?;
+        self.set_change(doc_state::series_label(label))?;
         *lock(&self.state.label) = label.to_string();
         Ok(self)
     }
@@ -482,14 +460,7 @@ impl Series {
     /// Letters and `"C<n>"` palette slots follow the window's theme.
     pub fn set_color(&self, color: impl IntoColor) -> Result<&Self> {
         let spec = color.into_color_spec()?;
-        let old = match spec {
-            ColorSpec::Letter(c) => self.prop("color_letter").s(c.to_string()),
-            ColorSpec::Palette(n) => self.prop("palette_index").f(n as f64),
-            ColorSpec::Rgba(c) => self
-                .prop("color")
-                .f4(c.r as f64, c.g as f64, c.b as f64, c.a as f64),
-        };
-        self.set_or_send(doc_state::series_color(&spec), old)
+        self.set_change(doc_state::series_color(&spec))
     }
 
     /// Colour from RGBA components in `0.0..=1.0`.
@@ -502,19 +473,16 @@ impl Series {
         if !(width >= 0.0 && width.is_finite()) {
             return Err(Error::invalid("line width must be >= 0"));
         }
-        let old = self.prop("line_width").f(width as f64);
         match self.kind() {
             SeriesKind::Line | SeriesKind::Line3d => {
                 let change = doc_state::line_width(self.kind() == SeriesKind::Line3d, width);
-                self.set_or_send(change, old)
+                self.set_change(change)
             }
-            // Other types have no width: a 1.2 backend gets nothing (the old
-            // request was ignored).
-            _ if self.axes.session().backend_protocol() >= (1, 2) => {
+            // Other types have no width: nothing is sent.
+            _ => {
                 self.check_alive()?;
                 Ok(self)
             }
-            _ => self.send(old),
         }
     }
 
@@ -523,31 +491,24 @@ impl Series {
         if !(size >= 0.0 && size.is_finite()) {
             return Err(Error::invalid("marker size must be >= 0"));
         }
-        let old = self.prop("marker_size").f(size as f64);
         // A scatter's point size is its own table's; other types have a marker size.
         match self.kind() {
             SeriesKind::Scatter | SeriesKind::Scatter3d => {
                 let is_3d = self.kind() == SeriesKind::Scatter3d;
-                self.set_or_send(doc_state::scatter_size(is_3d, size), old)
+                self.set_change(doc_state::scatter_size(is_3d, size))
             }
-            _ => self.set_or_send(doc_state::series_marker_size(size), old),
+            _ => self.set_change(doc_state::series_marker_size(size)),
         }
     }
 
     /// Line dash style.
     pub fn set_line_style(&self, style: LineStyle) -> Result<&Self> {
-        self.set_or_send(
-            doc_state::series_line_style(style.doc_id()),
-            self.prop("line_style").s(style.token()),
-        )
+        self.set_change(doc_state::series_line_style(style.doc_id()))
     }
 
     /// Marker shape.
     pub fn set_marker(&self, marker: Marker) -> Result<&Self> {
-        self.set_or_send(
-            doc_state::series_marker_style(marker.doc_id()),
-            self.prop("marker_style").s(marker.token()),
-        )
+        self.set_change(doc_state::series_marker_style(marker.doc_id()))
     }
 
     /// Apply a MATLAB / matplotlib format string such as `"r--o"` or `"g^"`.
@@ -557,26 +518,20 @@ impl Series {
     }
 
     pub(crate) fn apply_format(&self, f: &Format) -> Result<&Self> {
-        let (mut ups, mut changes) = (Vec::new(), Vec::new());
+        let mut changes = Vec::new();
         if let Some(c) = f.color {
-            ups.push(self.prop("color_letter").s(c.to_string()));
             changes.push(doc_state::series_color(&ColorSpec::Letter(c)));
         }
         if let Some(l) = f.line {
-            ups.push(self.prop("line_style").s(l.token()));
             changes.push(doc_state::series_line_style(l.doc_id()));
         }
         if let Some(m) = f.marker {
-            ups.push(self.prop("marker_style").s(m.token()));
             changes.push(doc_state::series_marker_style(m.doc_id()));
         }
         self.check_alive()?;
         let (figure_id, index) = (self.axes.figure_id(), self.index());
         let changes: Vec<_> = changes.iter().map(|c| (figure_id, index, c)).collect();
-        let session = self.axes.session();
-        if !session.set_properties_batch(&changes)? {
-            session.update_batch(&ups)?;
-        }
+        self.axes.session().set_properties_batch(&changes)?;
         Ok(self)
     }
 
@@ -598,18 +553,12 @@ impl Series {
         }
         let (d, m) = *lock(&self.state.draw);
         // DrawStyle and DenseMode are in the document enums' order.
-        self.set_or_send(
-            doc_state::line_draw(d.wire(), m.wire()),
-            self.prop("draw_style").f2(d.wire() as f64, m.wire() as f64),
-        )
+        self.set_change(doc_state::line_draw(d.wire(), m.wire()))
     }
 
     /// Show or hide the series.
     pub fn set_visible(&self, visible: bool) -> Result<&Self> {
-        self.set_or_send(
-            doc_state::series_visible(visible),
-            self.prop("visible").b(visible),
-        )
+        self.set_change(doc_state::series_visible(visible))
     }
 
     /// Overall opacity, `0.0..=1.0`.
@@ -617,10 +566,7 @@ impl Series {
         if !(0.0..=1.0).contains(&opacity) {
             return Err(Error::invalid("opacity must be in [0, 1]"));
         }
-        self.set_or_send(
-            doc_state::series_opacity(opacity),
-            self.prop("opacity").f(opacity as f64),
-        )
+        self.set_change(doc_state::series_opacity(opacity))
     }
 
     /// 3D scatter / line: fade parts farther from the camera (on by default for 3D scatter).
@@ -630,12 +576,11 @@ impl Series {
             SeriesKind::Scatter3d => Some(doc_state::depth_shade(true, enabled)),
             _ => None,
         };
-        self.set_kind_or_send(change, self.prop("depth_shade").b(enabled))
+        self.set_kind_change(change)
     }
 
     /// Surface: draw the grid edge lines over the faces, optionally in `color`.
     pub fn set_show_edges(&self, enabled: bool, color: Option<Color>) -> Result<&Self> {
-        let mut u = self.prop("show_edges").b(enabled);
         let mut rgba = None;
         if let Some(c) = color {
             let c = match c.into_color_spec()? {
@@ -646,13 +591,12 @@ impl Series {
             if a.iter().any(|v| !v.is_finite()) {
                 return Err(Error::invalid("edge colour components must be finite"));
             }
-            u = u.data(a.to_vec());
             // As the backend clamped it.
             rgba = Some(a.map(|v| v.clamp(0.0, 1.0)));
         }
         let change =
             (self.kind() == SeriesKind::Surface).then(|| doc_state::surface_edges(enabled, rgba));
-        self.set_kind_or_send(change, u)
+        self.set_kind_change(change)
     }
 
     /// Surface: project `levels` contour lines onto the floor of the 3D box (MATLAB `surfc`).
@@ -664,10 +608,7 @@ impl Series {
         let count = enabled.then(|| levels.min(1000) as i32);
         let change = (self.kind() == SeriesKind::Surface)
             .then(|| doc_state::surface_contours(enabled, count));
-        self.set_kind_or_send(
-            change,
-            self.prop("contour_projection").f(levels as f64).b(enabled),
-        )
+        self.set_kind_change(change)
     }
 
     /// Surface, image, contour or colormapped scatter: colour by value through a named
@@ -682,7 +623,7 @@ impl Series {
         let change = self
             .cmap_table()
             .map(|t| doc_state::colormap(t, CmapSource::Builtin(kind), reversed));
-        self.set_kind_or_send(change, self.prop("colormap").s(name))
+        self.set_kind_change(change)
     }
 
     /// Colormap from 1 to 256 colours spread evenly over the value range.
@@ -692,17 +633,14 @@ impl Series {
                 "a colour list colormap needs 1 to 256 colours",
             ));
         }
-        let mut data = Vec::with_capacity(colors.len() * 4);
         let mut rgba = Vec::with_capacity(colors.len());
         for c in colors {
-            let a = c.clone().into_color_spec()?.to_color().to_array();
-            data.extend_from_slice(&a);
-            rgba.push(a);
+            rgba.push(c.clone().into_color_spec()?.to_color().to_array());
         }
         let change = self
             .cmap_table()
             .map(|t| doc_state::colormap(t, CmapSource::Custom(&rgba), false));
-        self.set_kind_or_send(change, self.prop("colormap").s("custom").data(data))
+        self.set_kind_change(change)
     }
 
     /// Scatter (2D / 3D): one value per point, coloured through the series
@@ -710,9 +648,6 @@ impl Series {
     pub fn set_color_values(&self, values: &[f64]) -> Result<&Self> {
         let data: Vec<f32> = values.iter().map(|&v| v as f32).collect();
         let session = self.axes.session();
-        if session.backend_protocol() < (1, 2) {
-            return self.send(self.prop("color_values").data(data));
-        }
         // Colour values are samples beside the document, not a property.
         self.check_alive()?;
         let payload = codec::encode_set_color_values(self.axes.figure_id(), self.index(), &data);
@@ -722,21 +657,17 @@ impl Series {
 
     /// Values mapped onto the ends of the colormap (`None` = the data range).
     pub fn set_colormap_range(&self, range: Option<(f64, f64)>) -> Result<&Self> {
-        let old = match range {
-            None => self.prop("colormap_range").f2(0.0, 0.0).b(false),
-            Some((lo, hi)) => {
-                if !(lo.is_finite() && hi.is_finite() && lo < hi) {
-                    return Err(Error::invalid("colormap range needs finite vmin < vmax"));
-                }
-                self.prop("colormap_range").f2(lo, hi).b(true)
+        if let Some((lo, hi)) = range {
+            if !(lo.is_finite() && hi.is_finite() && lo < hi) {
+                return Err(Error::invalid("colormap range needs finite vmin < vmax"));
             }
-        };
+        }
         // Absent: the data range.
         let range = range.map(|(lo, hi)| (lo as f32, hi as f32));
         let change = self
             .cmap_table()
             .map(|t| doc_state::colormap_range(t, range));
-        self.set_kind_or_send(change, old)
+        self.set_kind_change(change)
     }
 
     /// Remove the series from its axes.

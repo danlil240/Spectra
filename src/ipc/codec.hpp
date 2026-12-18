@@ -104,9 +104,6 @@ std::optional<ReqRemoveSeriesPayload> decode_req_remove_series(std::span<const u
 std::vector<uint8_t>             encode_req_set_data(const ReqSetDataPayload& p);
 std::optional<ReqSetDataPayload> decode_req_set_data(std::span<const uint8_t> data);
 
-std::vector<uint8_t> encode_req_update_property(const ReqUpdatePropertyPayload& p);
-std::optional<ReqUpdatePropertyPayload> decode_req_update_property(std::span<const uint8_t> data);
-
 std::vector<uint8_t>          encode_req_show(const ReqShowPayload& p);
 std::optional<ReqShowPayload> decode_req_show(std::span<const uint8_t> data);
 
@@ -118,9 +115,6 @@ std::optional<ReqCloseFigurePayload> decode_req_close_figure(std::span<const uin
 
 std::vector<uint8_t>                  encode_req_export_figure(const ReqExportFigurePayload& p);
 std::optional<ReqExportFigurePayload> decode_req_export_figure(std::span<const uint8_t> data);
-
-std::vector<uint8_t>                 encode_req_update_batch(const ReqUpdateBatchPayload& p);
-std::optional<ReqUpdateBatchPayload> decode_req_update_batch(std::span<const uint8_t> data);
 
 std::vector<uint8_t>                   encode_req_set_properties(const ReqSetPropertiesPayload& p);
 std::optional<ReqSetPropertiesPayload> decode_req_set_properties(std::span<const uint8_t> data);

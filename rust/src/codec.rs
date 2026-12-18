@@ -207,109 +207,6 @@ pub(crate) fn encode_append_data(figure_id: u64, series_index: u32, data: &[f32]
     finish(fbb, root)
 }
 
-/// One `REQ_UPDATE_PROPERTY`: a named property plus generic arguments.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct PropertyUpdate {
-    pub figure_id: u64,
-    pub axes_index: u32,
-    pub series_index: u32,
-    pub prop: String,
-    pub f1: f64,
-    pub f2: f64,
-    pub f3: f64,
-    pub f4: f64,
-    pub bool_val: bool,
-    pub str_val: String,
-    pub data: Option<Vec<f32>>,
-}
-
-impl PropertyUpdate {
-    pub fn new(figure_id: u64, prop: &str) -> Self {
-        PropertyUpdate {
-            figure_id,
-            prop: prop.to_string(),
-            ..Default::default()
-        }
-    }
-    pub fn axes(mut self, axes_index: u32) -> Self {
-        self.axes_index = axes_index;
-        self
-    }
-    pub fn series(mut self, series_index: u32) -> Self {
-        self.series_index = series_index;
-        self
-    }
-    pub fn f(mut self, f1: f64) -> Self {
-        self.f1 = f1;
-        self
-    }
-    pub fn f2(mut self, f1: f64, f2: f64) -> Self {
-        self.f1 = f1;
-        self.f2 = f2;
-        self
-    }
-    pub fn f3(mut self, f1: f64, f2: f64, f3: f64) -> Self {
-        self.f1 = f1;
-        self.f2 = f2;
-        self.f3 = f3;
-        self
-    }
-    pub fn f4(mut self, f1: f64, f2: f64, f3: f64, f4: f64) -> Self {
-        self.f1 = f1;
-        self.f2 = f2;
-        self.f3 = f3;
-        self.f4 = f4;
-        self
-    }
-    pub fn b(mut self, v: bool) -> Self {
-        self.bool_val = v;
-        self
-    }
-    pub fn s(mut self, v: impl Into<String>) -> Self {
-        self.str_val = v.into();
-        self
-    }
-    pub fn data(mut self, d: Vec<f32>) -> Self {
-        self.data = Some(d);
-        self
-    }
-
-    fn build<'a>(
-        &self,
-        fbb: &mut FlatBufferBuilder<'a>,
-    ) -> flatbuffers::WIPOffset<fb::ReqUpdatePropertyPayload<'a>> {
-        let prop = fbb.create_string(&self.prop);
-        let str_val = (!self.str_val.is_empty()).then(|| fbb.create_string(&self.str_val));
-        let data = match &self.data {
-            Some(d) if !d.is_empty() => Some(fbb.create_vector(d)),
-            _ => None,
-        };
-        fb::ReqUpdatePropertyPayload::create(
-            fbb,
-            &fb::ReqUpdatePropertyPayloadArgs {
-                figure_id: self.figure_id,
-                axes_index: self.axes_index,
-                series_index: self.series_index,
-                property: Some(prop),
-                f1: self.f1,
-                f2: self.f2,
-                f3: self.f3,
-                f4: self.f4,
-                bool_val: self.bool_val,
-                str_val,
-                data,
-            },
-        )
-    }
-}
-
-pub(crate) fn encode_update_property(u: &PropertyUpdate) -> Vec<u8> {
-    let cap = 256 + u.data.as_ref().map_or(0, |d| d.len() * 4);
-    let mut fbb = FlatBufferBuilder::with_capacity(cap);
-    let root = u.build(&mut fbb);
-    finish(fbb, root)
-}
-
 /// `REQ_SET_PROPERTIES`: set the properties of one node of a figure
 /// (`index`: the axes or series, as the client numbers them).
 pub(crate) fn encode_set_properties(
@@ -460,17 +357,6 @@ pub(crate) fn encode_set_properties_batch(
         &fb::ReqSetPropertiesPayloadArgs {
             changes: Some(changes),
         },
-    );
-    finish(fbb, root)
-}
-
-pub(crate) fn encode_update_batch(updates: &[PropertyUpdate]) -> Vec<u8> {
-    let mut fbb = FlatBufferBuilder::with_capacity(256 * updates.len().max(1));
-    let offsets: Vec<_> = updates.iter().map(|u| u.build(&mut fbb)).collect();
-    let vec = fbb.create_vector(&offsets);
-    let root = fb::ReqUpdateBatchPayload::create(
-        &mut fbb,
-        &fb::ReqUpdateBatchPayloadArgs { updates: Some(vec) },
     );
     finish(fbb, root)
 }
@@ -764,9 +650,6 @@ pub(crate) struct Welcome {
     pub session_id: u64,
     pub window_id: u64,
     pub mode: String,
-    /// The backend's protocol version; (0, 0) from a backend older than 1.2,
-    /// which does not send it.
-    pub protocol: (u16, u16),
 }
 
 pub(crate) fn decode_welcome(data: &[u8]) -> Result<Welcome> {
@@ -776,7 +659,6 @@ pub(crate) fn decode_welcome(data: &[u8]) -> Result<Welcome> {
             session_id: w.session_id(),
             window_id: w.window_id(),
             mode: w.mode().unwrap_or_default().to_string(),
-            protocol: (w.protocol_major(), w.protocol_minor()),
         });
     }
     let mut out = Welcome::default();
@@ -1027,25 +909,6 @@ mod tests {
     }
 
     #[test]
-    fn update_property_roundtrip() {
-        let u = PropertyUpdate::new(42, "xlim")
-            .axes(2)
-            .f2(-1.5, 3.0)
-            .s("hi")
-            .data(vec![1.0, 2.0]);
-        let bytes = encode_update_property(&u);
-        assert_eq!(bytes[0], p::PAYLOAD_FORMAT_FLATBUFFERS);
-        let r = root::<fb::ReqUpdatePropertyPayload>(&bytes).unwrap();
-        assert_eq!(r.figure_id(), 42);
-        assert_eq!(r.axes_index(), 2);
-        assert_eq!(r.property(), Some("xlim"));
-        assert_eq!(r.f1(), -1.5);
-        assert_eq!(r.f2(), 3.0);
-        assert_eq!(r.str_val(), Some("hi"));
-        assert_eq!(r.data().unwrap().iter().collect::<Vec<_>>(), vec![1.0, 2.0]);
-    }
-
-    #[test]
     fn set_properties_roundtrip() {
         let change = crate::doc_state::axes_limits(false, 1, -1.0, 4.0);
         let other = crate::doc_state::axes_limits(true, 0, 2.0, 5.0);
@@ -1073,40 +936,6 @@ mod tests {
             .unwrap();
         assert_eq!(single.len(), 1);
         assert_eq!(single.get(0).figure_id(), 42);
-    }
-
-    #[test]
-    fn welcome_names_the_protocol() {
-        let mut fbb = FlatBufferBuilder::new();
-        let mode = fbb.create_string("multiproc");
-        let w = fb::WelcomePayload::create(
-            &mut fbb,
-            &fb::WelcomePayloadArgs {
-                session_id: 7,
-                mode: Some(mode),
-                protocol_major: 1,
-                protocol_minor: 2,
-                ..Default::default()
-            },
-        );
-        let w = decode_welcome(&finish(fbb, w)).unwrap();
-        assert_eq!((w.session_id, w.protocol), (7, (1, 2)));
-        // A backend before 1.2 does not say.
-        assert_eq!(decode_welcome(&[]).unwrap().protocol, (0, 0));
-    }
-
-    #[test]
-    fn batch_roundtrip() {
-        let ups = vec![
-            PropertyUpdate::new(1, "xlabel").s("t"),
-            PropertyUpdate::new(1, "grid").b(true),
-        ];
-        let bytes = encode_update_batch(&ups);
-        let r = root::<fb::ReqUpdateBatchPayload>(&bytes).unwrap();
-        let v = r.updates().unwrap();
-        assert_eq!(v.len(), 2);
-        assert_eq!(v.get(0).property(), Some("xlabel"));
-        assert!(v.get(1).bool_val());
     }
 
     #[test]

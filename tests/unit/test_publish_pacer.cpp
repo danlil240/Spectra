@@ -26,6 +26,7 @@
 #include "daemon/python_message_handler.hpp"
 #include "daemon/session_graph.hpp"
 #include "daemon/topic_registry.hpp"
+#include "doc/doc_state.hpp"
 #include "ipc/codec.hpp"
 #include "ipc/figure_document.hpp"
 #include "ipc/transport.hpp"
@@ -191,13 +192,18 @@ struct PacedBackend
 
     bool title(const std::string& text)
     {
-        ipc::ReqUpdatePropertyPayload p;
-        p.figure_id = figure;
-        p.property  = "axes_title";
-        p.str_val   = text;
-        return request(ipc::MessageType::REQ_UPDATE_PROPERTY,
-                       ipc::encode_req_update_property(p),
-                       daemon::handle_req_update_property);
+        doc::fb::AxesStateT st;
+        st.title = text;
+        ipc::PropertyChange c;
+        c.figure_id = figure;
+        c.node      = ipc::PropertyNode::Axes;
+        c.props     = {static_cast<uint16_t>(doc::AxesProp::Title)};
+        c.state     = doc::encode(st);
+        ipc::ReqSetPropertiesPayload p;
+        p.changes.push_back(std::move(c));
+        return request(ipc::MessageType::REQ_SET_PROPERTIES,
+                       ipc::encode_req_set_properties(p),
+                       daemon::handle_req_set_properties);
     }
 
     // Every message waiting for the window, fed to its copy; how many.

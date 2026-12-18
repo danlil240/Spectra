@@ -13,6 +13,7 @@ backend binary is found.
 Run: python -m pytest python/tests/test_ipc_roundtrip.py -v
 """
 
+import json
 import math
 import os
 import subprocess
@@ -272,9 +273,25 @@ def test_axes_and_series_properties_round_trip(session):
     assert s["visible"] is False
 
 
-def test_set_properties_matches_the_old_requests(session):
-    """A 1.2 backend gets REQ_SET_PROPERTIES; an older one REQ_UPDATE_PROPERTY.
-    Both leave the backend's figure the same."""
+def _check_golden(name, value):
+    """@p value (as JSON) equals tests/data/@p name.  The goldens hold what the
+    old REQ_UPDATE_PROPERTY / REQ_UPDATE_BATCH requests left in the backend,
+    recorded at protocol 1.2 when both kinds were sent and compared.  With
+    SPECTRA_UPDATE_GOLDEN=1 the file is rewritten instead."""
+    path = os.path.join(os.path.dirname(__file__), "data", name)
+    value = json.loads(json.dumps(value, sort_keys=True))
+    if os.environ.get("SPECTRA_UPDATE_GOLDEN"):
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(value, f, indent=1, sort_keys=True)
+            f.write("\n")
+        return
+    with open(path, encoding="utf-8") as f:
+        assert value == json.load(f), "differs from tests/data/" + name
+
+
+def test_set_properties_gives_the_recorded_figure(session):
+    """The setters send REQ_SET_PROPERTIES and leave the backend's figure as
+    the old requests did."""
     sent = []
     request = session._request
 
@@ -313,16 +330,11 @@ def test_set_properties_matches_the_old_requests(session):
 
     session._request = spy
     try:
-        assert session._backend_protocol >= (1, 2)
         kinds, *new = make()
-        assert kinds == {P.REQ_SET_PROPERTIES}
-        session._backend_protocol = (1, 1)
-        kinds, *old = make()
-        assert kinds == {P.REQ_UPDATE_PROPERTY}
     finally:
         session._request = request
-        session._backend_protocol = (P.PROTOCOL_MAJOR, P.PROTOCOL_MINOR)
-    assert new == old
+    assert kinds == {P.REQ_SET_PROPERTIES}
+    _check_golden("set_properties_golden.json", new)
     x_only, axes, series, box = new
     assert [s["name"] for s in series] == ["first", "b", "c"]
     assert series[1]["visible"] is False
@@ -333,8 +345,7 @@ def test_set_properties_matches_the_old_requests(session):
 
 
 def test_set_line_width_without_a_width_sends_nothing(session):
-    """Only line series have a width: on a scatter the setter sends nothing
-    (the backend's old request ignored it)."""
+    """Only line series have a width: on a scatter the setter sends nothing."""
     ax = session.figure().subplot(1, 1, 1)
     dots = ax.scatter([0.0, 1.0], [0.0, 1.0])
     sent = []
@@ -347,11 +358,11 @@ def test_set_line_width_without_a_width_sends_nothing(session):
     assert sent == []
 
 
-def test_every_setter_by_id_matches_the_old_requests(session):
-    """Every setter that sets a document property sends REQ_SET_PROPERTIES to a
-    1.2 backend and its old request to an older one; both leave the backend's
-    figures the same.  Properties the snapshot does not report are covered by
-    the message kinds only."""
+def test_every_setter_by_id_gives_the_recorded_figures(session):
+    """Every setter that sets a document property sends REQ_SET_PROPERTIES (or
+    the request for what is not a property) and leaves the backend's figures
+    as the old requests did.  Properties the snapshot does not report are
+    covered by the message kinds only."""
     sent = []
     request = session._request
 
@@ -376,7 +387,7 @@ def test_every_setter_by_id_matches_the_old_requests(session):
         del sent[:]
 
         fig.title = "tab"
-        box_fig.title = "box"   # else its default name differs between the two runs
+        box_fig.title = "box"   # else its default name depends on the figures before it
         fig.suptitle("sup")
         fig.set_layout(constrained=False, sharex="col")
         ax.set_xscale("log")
@@ -447,24 +458,19 @@ def test_every_setter_by_id_matches_the_old_requests(session):
 
     session._request = spy
     try:
-        assert session._backend_protocol >= (1, 2)
         kinds, *new = make()
-        assert kinds == {
-            P.REQ_SET_PROPERTIES, P.REQ_APPLY_STYLE, P.REQ_ADD_ANNOTATION,
-            P.REQ_CLEAR_ANNOTATIONS, P.REQ_SET_COLOR_VALUES, P.REQ_SET_DATA,
-            P.REQ_SET_DATA_ORIGIN, P.REQ_ADD_KNOB,
-        }
-        session._backend_protocol = (1, 1)
-        kinds, *old = make()
-        assert kinds == {P.REQ_UPDATE_PROPERTY, P.REQ_UPDATE_BATCH, P.REQ_SET_DATA}
     finally:
         session._request = request
-        session._backend_protocol = (P.PROTOCOL_MAJOR, P.PROTOCOL_MINOR)
+    assert kinds == {
+        P.REQ_SET_PROPERTIES, P.REQ_APPLY_STYLE, P.REQ_ADD_ANNOTATION,
+        P.REQ_CLEAR_ANNOTATIONS, P.REQ_SET_COLOR_VALUES, P.REQ_SET_DATA,
+        P.REQ_SET_DATA_ORIGIN, P.REQ_ADD_KNOB,
+    }
 
     def without_ids(figure):
         return {k: v for k, v in figure.items() if k not in ("id", "figure_id")}
 
-    assert [without_ids(f) for f in new] == [without_ids(f) for f in old]
+    _check_golden("every_setter_golden.json", [without_ids(f) for f in new])
     flat, box = new
     a = flat["axes"]
     assert (a[1]["xlabel"], a[1]["ylabel"], a[1]["title"]) == ("bx", "by", "bt")
@@ -502,7 +508,7 @@ def test_set_properties_sends_structs_tables_and_vectors(session):
     fig = session.figure()
     ax = fig.subplot(1, 1, 1)
     ax.line([0.0, 1.0], [1.0, 2.0])
-    assert session._set_properties(fig.id, P.NODE_AXES, 0, "AxesState", {
+    session._set_properties(fig.id, P.NODE_AXES, 0, "AxesState", {
         "x_limits": (-1.0, 5.0),                                   # struct
         "xticks": {"positions": [0.0, 2.5, 5.0],                  # table of vectors
                    "labels": ["lo", "mid", "hi"]},
@@ -700,9 +706,6 @@ _UNSET = 255
 
 
 def test_line_and_marker_style_round_trip(session):
-    from spectra import BackendError
-    from spectra import _codec as codec
-
     fig = session.figure()
     ax = fig.subplot(1, 1, 1)
     plain = ax.line([0.0, 1.0], [1.0, 2.0])
@@ -724,12 +727,6 @@ def test_line_and_marker_style_round_trip(session):
         (_UNSET, _MS_SQUARE),
         (_LS_DASHDOT, _UNSET),
     ]
-
-    # The backend validates the tokens too.
-    payload = codec.encode_req_update_property(
-        figure_id=fig.id, series_index=plain.index, prop="line_style", str_val="wavy")
-    with pytest.raises(BackendError):
-        session._request(P.REQ_UPDATE_PROPERTY, payload)
 
 
 def test_figure_renders_inline_png(session, tmp_path):
@@ -865,8 +862,6 @@ def test_scatter_color_values_round_trip_and_render(session, tmp_path):
 
 
 def test_fixed_ticks_round_trip_and_validate(session):
-    from spectra import BackendError
-
     fig = session.figure()
     ax = fig.subplot(1, 1, 1)
     t0 = 1.7e9
@@ -879,12 +874,6 @@ def test_fixed_ticks_round_trip_and_validate(session):
     assert _snapshot(session)[fig.id]["axes"][0]["xticks"] == (False, [], [])
     with pytest.raises(ValueError):
         ax.set_xticks([0, 1], ["only one"])
-    from spectra import _codec as codec
-
-    bad = codec.encode_req_update_property(
-        figure_id=fig.id, axes_index=0, prop="ticks", f1=5.0, bool_val=True, data=[0.0])
-    with pytest.raises(BackendError):
-        session._request(P.REQ_UPDATE_PROPERTY, bad)
 
 
 def test_twinx_round_trip(session):

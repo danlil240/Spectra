@@ -12,8 +12,9 @@ pub const HEADER_SIZE: usize = 40;
 /// Largest payload the backend accepts in one frame.
 pub const MAX_PAYLOAD_SIZE: usize = 256 * 1024 * 1024;
 
-pub const PROTOCOL_MAJOR: u16 = 1;
-pub const PROTOCOL_MINOR: u16 = 2;
+/// 2.0: properties are set by ID; REQ_UPDATE_PROPERTY and REQ_UPDATE_BATCH are gone.
+pub const PROTOCOL_MAJOR: u16 = 2;
+pub const PROTOCOL_MINOR: u16 = 0;
 
 /// Default window size (include/spectra/window_defaults.hpp).
 pub const DEFAULT_WINDOW_WIDTH: u32 = 1500;
@@ -46,11 +47,9 @@ pub const REQ_CREATE_AXES: u16 = 0x0502;
 pub const REQ_ADD_SERIES: u16 = 0x0503;
 pub const REQ_REMOVE_SERIES: u16 = 0x0504;
 pub const REQ_SET_DATA: u16 = 0x0505;
-pub const REQ_UPDATE_PROPERTY: u16 = 0x0506;
 pub const REQ_SHOW: u16 = 0x0507;
 pub const REQ_CLOSE_FIGURE: u16 = 0x0508;
 pub const REQ_APPEND_DATA: u16 = 0x0509;
-pub const REQ_UPDATE_BATCH: u16 = 0x050A;
 /// Properties of one node by ID (protocol 1.2).
 pub const REQ_SET_PROPERTIES: u16 = 0x050B;
 /// A scatter's per-point colormap values (protocol 1.2).
@@ -119,8 +118,6 @@ pub const TAG_TOTAL_COUNT: u8 = 0xB5;
 /// messages (128 MiB, as in the Python client).
 pub const CHUNK_SIZE: usize = 128 * 1024 * 1024;
 
-/// `series_index` of an "annotation" update that appends a new annotation.
-pub const ANNOTATION_APPEND: u32 = 0xFFFF_FFFF;
 /// `series_index` of a topic subscription that creates a new series.
 pub const SUBSCRIBE_NEW_SERIES: u32 = 0xFFFF_FFFF;
 /// Separator between bar category names (`ipc::CATEGORY_SEPARATOR`).
@@ -137,11 +134,9 @@ pub fn message_name(msg_type: u16) -> &'static str {
         REQ_ADD_SERIES => "REQ_ADD_SERIES",
         REQ_REMOVE_SERIES => "REQ_REMOVE_SERIES",
         REQ_SET_DATA => "REQ_SET_DATA",
-        REQ_UPDATE_PROPERTY => "REQ_UPDATE_PROPERTY",
         REQ_SHOW => "REQ_SHOW",
         REQ_CLOSE_FIGURE => "REQ_CLOSE_FIGURE",
         REQ_APPEND_DATA => "REQ_APPEND_DATA",
-        REQ_UPDATE_BATCH => "REQ_UPDATE_BATCH",
         REQ_SET_PROPERTIES => "REQ_SET_PROPERTIES",
         REQ_SET_COLOR_VALUES => "REQ_SET_COLOR_VALUES",
         REQ_APPLY_STYLE => "REQ_APPLY_STYLE",

@@ -1,17 +1,11 @@
-"""Phase 4 Python IPC tests — batch mutations, reconnect, protocol version, batch context.
+"""Phase 4 Python IPC tests - reconnect, protocol version, batch context.
 
 Tests are organized into suites:
-  - TestBatchCodec: encode/decode round-trips for REQ_UPDATE_BATCH
-  - TestBatchProtocol: protocol constant verification
   - TestReconnectCodec: extended reconnect codec tests
-  - TestSessionBatchAPI: Session.batch_update() API presence
   - TestSessionReconnectAPI: Session.reconnect() API presence
   - TestAxesBatchContext: Axes.batch() context manager
-  - TestBatchWireFormat: wire format verification
   - TestProtocolVersionConstants: version constants match C++
-  - TestBatchItemNesting: nested TLV batch item structure
   - TestReconnectSessionIdVariants: various session_id values
-  - TestBatchEdgeCases: empty batch, single item, many items
 
 Run: python -m pytest tests/test_phase4.py -v
 """
@@ -25,106 +19,10 @@ from spectra._codec import (
     PayloadDecoder,
     encode_header,
     decode_header,
-    encode_req_update_property,
     encode_req_reconnect,
-    encode_req_update_batch,
-    decode_req_update_batch,
-    decode_req_update_property,
     decode_req_reconnect,
 )
 from spectra import _protocol as P
-
-
-# ─── REQ_UPDATE_BATCH codec tests ────────────────────────────────────────────
-
-class TestBatchCodec:
-    """Verify encode/decode round-trips for REQ_UPDATE_BATCH."""
-
-    def test_encode_single_item(self):
-        updates = [
-            dict(figure_id=1, axes_index=0, prop="xlim", f1=0.0, f2=10.0),
-        ]
-        data = encode_req_update_batch(updates)
-        assert len(data) > 0
-        assert data[0] == P.PAYLOAD_FORMAT_FLATBUFFERS
-
-        decoded = decode_req_update_batch(data)
-        assert len(decoded) == 1
-        assert decoded[0]["prop"] == "xlim"
-
-    def test_encode_multiple_items(self):
-        updates = [
-            dict(figure_id=1, axes_index=0, prop="xlim", f1=0.0, f2=10.0),
-            dict(figure_id=1, axes_index=0, prop="ylim", f1=-1.0, f2=1.0),
-            dict(figure_id=1, axes_index=0, prop="grid", bool_val=True),
-        ]
-        data = encode_req_update_batch(updates)
-        assert decode_req_update_batch(data)[2]["prop"] == "grid"
-        assert len(decode_req_update_batch(data)) == 3
-
-    def test_encode_preserves_values(self):
-        updates = [
-            dict(figure_id=42, axes_index=2, prop="xlabel", str_val="Time (s)"),
-        ]
-        found = decode_req_update_batch(encode_req_update_batch(updates))[0]
-        assert found["figure_id"] == 42
-        assert found["axes_index"] == 2
-        assert found["prop"] == "xlabel"
-        assert found["str_val"] == "Time (s)"
-
-    def test_encode_empty_list(self):
-        data = encode_req_update_batch([])
-        assert data[0] == P.PAYLOAD_FORMAT_FLATBUFFERS
-        assert decode_req_update_batch(data) == []
-
-    def test_encode_float_properties(self):
-        updates = [
-            dict(figure_id=1, series_index=0, prop="color",
-                 f1=1.0, f2=0.0, f3=0.0, f4=1.0),
-        ]
-        assert decode_req_update_batch(encode_req_update_batch(updates))[0]["prop"] == "color"
-
-    def test_encode_bool_property(self):
-        updates = [
-            dict(figure_id=1, axes_index=0, prop="grid", bool_val=False),
-        ]
-        assert decode_req_update_batch(encode_req_update_batch(updates))[0]["bool_val"] is False
-
-
-# ─── Protocol constant tests ─────────────────────────────────────────────────
-
-class TestBatchProtocol:
-    """Verify REQ_UPDATE_BATCH protocol constants."""
-
-    def test_message_type_value(self):
-        assert P.REQ_UPDATE_BATCH == 0x050A
-
-    def test_in_python_request_range(self):
-        assert 0x0500 <= P.REQ_UPDATE_BATCH <= 0x053F
-
-    def test_tag_batch_item_value(self):
-        assert P.TAG_BATCH_ITEM == 0xB1
-
-    def test_unique_among_request_types(self):
-        req_types = [
-            P.REQ_CREATE_FIGURE, P.REQ_DESTROY_FIGURE, P.REQ_CREATE_AXES,
-            P.REQ_ADD_SERIES, P.REQ_REMOVE_SERIES, P.REQ_SET_DATA,
-            P.REQ_UPDATE_PROPERTY, P.REQ_SHOW, P.REQ_CLOSE_FIGURE,
-            P.REQ_APPEND_DATA, P.REQ_UPDATE_BATCH, P.REQ_GET_SNAPSHOT,
-            P.REQ_LIST_FIGURES, P.REQ_RECONNECT, P.REQ_DISCONNECT,
-        ]
-        assert len(req_types) == len(set(req_types))
-
-    def test_header_with_batch(self):
-        hdr = encode_header(
-            msg_type=P.REQ_UPDATE_BATCH,
-            payload_len=100,
-            seq=1,
-            request_id=5,
-        )
-        decoded = decode_header(hdr)
-        assert decoded is not None
-        assert decoded["type"] == P.REQ_UPDATE_BATCH
 
 
 # ─── Extended reconnect codec tests ──────────────────────────────────────────
@@ -154,20 +52,6 @@ class TestReconnectCodecExtended:
         data = encode_req_reconnect(session_id=1, session_token=token)
         found = decode_req_reconnect(data)
         assert found["session_token"] == token
-
-
-# ─── Session API presence tests ──────────────────────────────────────────────
-
-class TestSessionBatchAPI:
-    """Verify Session.batch_update() exists."""
-
-    def test_session_has_batch_update(self):
-        from spectra._session import Session
-        assert hasattr(Session, "batch_update")
-
-    def test_batch_update_is_callable(self):
-        from spectra._session import Session
-        assert callable(getattr(Session, "batch_update"))
 
 
 class TestSessionReconnectAPI:
@@ -239,10 +123,8 @@ class TestAxesBatchContext:
         ctx.set_ylim(-1, 1)
         ctx.set_xlabel("X")
 
-        assert len(ctx._updates) == 3
-        assert ctx._updates[0]["prop"] == "xlim"
-        assert ctx._updates[1]["prop"] == "ylim"
-        assert ctx._updates[2]["prop"] == "xlabel"
+        assert [c[4] for c in ctx._changes] == [
+            {"x_limits": (0.0, 10.0)}, {"y_limits": (-1.0, 1.0)}, {"xlabel": "X"}]
 
     def test_batch_context_sets_figure_id(self):
         from spectra._axes import _AxesBatchContext, Axes
@@ -257,42 +139,8 @@ class TestAxesBatchContext:
         ctx = _AxesBatchContext(ax)
         ctx.set_xlim(0, 10)
 
-        assert ctx._updates[0]["figure_id"] == 42
-        assert ctx._updates[0]["axes_index"] == 3
-
-
-# ─── Batch wire format tests ─────────────────────────────────────────────────
-
-class TestBatchWireFormat:
-    """Verify FlatBuffers wire format of REQ_UPDATE_BATCH matches C++ expectations."""
-
-    def test_batch_uses_flatbuffers_prefix(self):
-        updates = [
-            dict(figure_id=1, prop="xlim", f1=0.0, f2=10.0),
-            dict(figure_id=1, prop="ylim", f1=-1.0, f2=1.0),
-        ]
-        data = encode_req_update_batch(updates)
-        assert data[0] == P.PAYLOAD_FORMAT_FLATBUFFERS
-        assert len(decode_req_update_batch(data)) == 2
-
-    def test_each_item_round_trips(self):
-        updates = [
-            dict(figure_id=5, axes_index=1, prop="grid", bool_val=True),
-        ]
-        decoded = decode_req_update_batch(encode_req_update_batch(updates))[0]
-        assert decoded["figure_id"] == 5
-        assert decoded["axes_index"] == 1
-        assert decoded["prop"] == "grid"
-        assert decoded["bool_val"] is True
-
-    def test_item_order_preserved(self):
-        updates = [
-            dict(figure_id=1, prop="xlabel", str_val="A"),
-            dict(figure_id=1, prop="ylabel", str_val="B"),
-            dict(figure_id=1, prop="axes_title", str_val="C"),
-        ]
-        props = [u["prop"] for u in decode_req_update_batch(encode_req_update_batch(updates))]
-        assert props == ["xlabel", "ylabel", "axes_title"]
+        figure_id, node, index, table, _ = ctx._changes[0]
+        assert (figure_id, node, index, table) == (42, P.NODE_AXES, 3, "AxesState")
 
 
 # ─── Protocol version constants ──────────────────────────────────────────────
@@ -301,10 +149,10 @@ class TestProtocolVersionConstants:
     """Verify protocol version constants match C++ header."""
 
     def test_protocol_major(self):
-        assert P.PROTOCOL_MAJOR == 1
+        assert P.PROTOCOL_MAJOR == 2
 
     def test_protocol_minor(self):
-        assert P.PROTOCOL_MINOR == 2
+        assert P.PROTOCOL_MINOR == 0
 
     def test_header_size(self):
         assert P.HEADER_SIZE == 40
@@ -314,31 +162,6 @@ class TestProtocolVersionConstants:
 
     def test_max_payload_size(self):
         assert P.MAX_PAYLOAD_SIZE == 256 * 1024 * 1024
-
-
-# ─── Batch item nesting tests ────────────────────────────────────────────────
-
-class TestBatchItemNesting:
-    """Verify nested update entries inside REQ_UPDATE_BATCH."""
-
-    def test_nested_updates_decodable(self):
-        updates = [
-            dict(figure_id=99, axes_index=0, series_index=3,
-                 prop="opacity", f1=0.5),
-        ]
-        found = decode_req_update_batch(encode_req_update_batch(updates))[0]
-        assert found["figure_id"] == 99
-        assert found["series_index"] == 3
-        assert found["prop"] == "opacity"
-        assert abs(found["f1"] - 0.5) < 0.001
-
-    def test_multiple_figures_in_batch(self):
-        updates = [
-            dict(figure_id=1, prop="title", str_val="Fig 1"),
-            dict(figure_id=2, prop="title", str_val="Fig 2"),
-        ]
-        figure_ids = [u["figure_id"] for u in decode_req_update_batch(encode_req_update_batch(updates))]
-        assert figure_ids == [1, 2]
 
 
 # ─── Reconnect session ID variants ──────────────────────────────────────────
@@ -362,36 +185,3 @@ class TestReconnectSessionIdVariants:
         assert found["session_id"] == 0xFFFFFFFFFFFFFFFF
 
 
-# ─── Batch edge cases ────────────────────────────────────────────────────────
-
-class TestBatchEdgeCases:
-    """Edge cases for batch encoding."""
-
-    def test_single_item_batch(self):
-        updates = [dict(figure_id=1, prop="grid", bool_val=True)]
-        assert len(decode_req_update_batch(encode_req_update_batch(updates))) == 1
-
-    def test_many_items_batch(self):
-        updates = [
-            dict(figure_id=1, prop=f"prop_{i}", str_val=f"val_{i}")
-            for i in range(50)
-        ]
-        assert len(decode_req_update_batch(encode_req_update_batch(updates))) == 50
-
-    def test_batch_with_all_property_types(self):
-        """Batch containing float, bool, and string properties."""
-        updates = [
-            dict(figure_id=1, prop="xlim", f1=0.0, f2=10.0),
-            dict(figure_id=1, prop="grid", bool_val=True),
-            dict(figure_id=1, prop="xlabel", str_val="Time"),
-            dict(figure_id=1, prop="color", f1=1.0, f2=0.0, f3=0.0, f4=1.0),
-        ]
-        props = [u["prop"] for u in decode_req_update_batch(encode_req_update_batch(updates))]
-        assert props == ["xlim", "grid", "xlabel", "color"]
-
-    def test_empty_string_val_not_encoded(self):
-        """Empty str_val should produce an empty string in the decoded payload."""
-        updates = [
-            dict(figure_id=1, prop="xlim", f1=0.0, f2=1.0, str_val=""),
-        ]
-        assert decode_req_update_batch(encode_req_update_batch(updates))[0]["str_val"] == ""

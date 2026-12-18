@@ -1112,7 +1112,7 @@ bool FigureModel::set_properties(uint64_t                  figure_id,
             if (!ok)
                 return fail(bad_state);
             // Limits a client sets stop a topic-fed axes from following its
-            // data, as REQ_UPDATE_PROPERTY xlim / ylim do.
+            // data.
             const bool limits =
                 node == ipc::PropertyNode::Axes
                 && (a3 ? has(doc::Axes3DProp::XLimits) || has(doc::Axes3DProp::YLimits)
@@ -1134,7 +1134,7 @@ bool FigureModel::set_properties(uint64_t                  figure_id,
             Series*     s    = series_by_id(*fd, slot);
             if (!s)
             {
-                // Like REQ_UPDATE_PROPERTY label: the model keeps the name.
+                // The model keeps the name.
                 const auto st = doc::decode<doc::fb::SeriesStateT>(state);
                 const bool label_only =
                     node == ipc::PropertyNode::Series

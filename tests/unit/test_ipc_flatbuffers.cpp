@@ -337,28 +337,6 @@ TEST(IpcFlatBuffers, NewRequestsRefuseGarbage)
     EXPECT_EQ(decode_req_add_knob(garbage), std::nullopt);
 }
 
-TEST(IpcFlatBuffers, ReqUpdatePropertyRoundTrip)
-{
-    ReqUpdatePropertyPayload p;
-    p.figure_id    = 10;
-    p.axes_index   = 1;
-    p.series_index = 2;
-    p.property     = "line_width";
-    p.f1           = 3.5;
-    p.bool_val     = true;
-    p.str_val      = "dashed";
-
-    auto buf     = encode_fb_req_update_property(p);
-    auto decoded = decode_fb_req_update_property(strip_fb_prefix(buf));
-    ASSERT_TRUE(decoded.has_value());
-    EXPECT_EQ(decoded->figure_id, 10u);
-    EXPECT_EQ(decoded->axes_index, 1u);
-    EXPECT_EQ(decoded->property, "line_width");
-    EXPECT_DOUBLE_EQ(decoded->f1, 3.5);
-    EXPECT_TRUE(decoded->bool_val);
-    EXPECT_EQ(decoded->str_val, "dashed");
-}
-
 TEST(IpcFlatBuffers, EvtInputRoundTrip)
 {
     EvtInputPayload p;

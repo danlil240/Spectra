@@ -65,12 +65,10 @@ std::vector<uint8_t> encode_fb_req_create_axes(const ReqCreateAxesPayload& p);
 std::vector<uint8_t> encode_fb_req_add_series(const ReqAddSeriesPayload& p);
 std::vector<uint8_t> encode_fb_req_remove_series(const ReqRemoveSeriesPayload& p);
 std::vector<uint8_t> encode_fb_req_set_data(const ReqSetDataPayload& p);
-std::vector<uint8_t> encode_fb_req_update_property(const ReqUpdatePropertyPayload& p);
 std::vector<uint8_t> encode_fb_req_show(const ReqShowPayload& p);
 std::vector<uint8_t> encode_fb_req_close_figure(const ReqCloseFigurePayload& p);
 std::vector<uint8_t> encode_fb_req_export_figure(const ReqExportFigurePayload& p);
 std::vector<uint8_t> encode_fb_req_append_data(const ReqAppendDataPayload& p);
-std::vector<uint8_t> encode_fb_req_update_batch(const ReqUpdateBatchPayload& p);
 std::vector<uint8_t> encode_fb_req_set_properties(const ReqSetPropertiesPayload& p);
 std::vector<uint8_t> encode_fb_req_set_color_values(const ReqSetColorValuesPayload& p);
 std::vector<uint8_t> encode_fb_req_set_data_origin(const ReqSetDataOriginPayload& p);
@@ -120,13 +118,10 @@ std::optional<ReqCreateAxesPayload>     decode_fb_req_create_axes(std::span<cons
 std::optional<ReqAddSeriesPayload>      decode_fb_req_add_series(std::span<const uint8_t> data);
 std::optional<ReqRemoveSeriesPayload>   decode_fb_req_remove_series(std::span<const uint8_t> data);
 std::optional<ReqSetDataPayload>        decode_fb_req_set_data(std::span<const uint8_t> data);
-std::optional<ReqUpdatePropertyPayload> decode_fb_req_update_property(
-    std::span<const uint8_t> data);
 std::optional<ReqShowPayload>          decode_fb_req_show(std::span<const uint8_t> data);
 std::optional<ReqCloseFigurePayload>   decode_fb_req_close_figure(std::span<const uint8_t> data);
 std::optional<ReqExportFigurePayload>  decode_fb_req_export_figure(std::span<const uint8_t> data);
-std::optional<ReqAppendDataPayload>    decode_fb_req_append_data(std::span<const uint8_t> data);
-std::optional<ReqUpdateBatchPayload>   decode_fb_req_update_batch(std::span<const uint8_t> data);
+std::optional<ReqAppendDataPayload>     decode_fb_req_append_data(std::span<const uint8_t> data);
 std::optional<ReqSetPropertiesPayload> decode_fb_req_set_properties(std::span<const uint8_t> data);
 std::optional<ReqSetColorValuesPayload> decode_fb_req_set_color_values(
     std::span<const uint8_t> data);

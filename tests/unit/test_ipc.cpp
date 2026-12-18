@@ -312,8 +312,8 @@ TEST(IpcMessage, InvalidConstants)
 
 TEST(IpcMessage, ProtocolVersion)
 {
-    EXPECT_EQ(PROTOCOL_MAJOR, 1u);
-    EXPECT_EQ(PROTOCOL_MINOR, 2u);   // 2: document messages, version in WELCOME
+    EXPECT_EQ(PROTOCOL_MAJOR, 2u);   // 2.0: properties by ID only
+    EXPECT_EQ(PROTOCOL_MINOR, 0u);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════

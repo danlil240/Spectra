@@ -1,6 +1,6 @@
-//! The setters that send `REQ_SET_PROPERTIES` against a real backend: a 1.2
-//! backend gets the new message, an older one the old requests, and both
-//! leave the backend's figure the same.  Runs only when
+//! The setters that send `REQ_SET_PROPERTIES` against a real backend: they
+//! leave the backend's figures as the old requests did (`tests/data`).  Runs
+//! only when
 //! `SPECTRA_BACKEND_PATH` names a backend binary, like `tests/backend.rs`.
 
 use crate::generated::fb;
@@ -150,7 +150,7 @@ fn make(s: &Session) -> (Vec<u16>, Seen) {
     b.set_visible(false).unwrap();
     c.set_opacity(0.5).unwrap();
     a.set_line_width(3.5).unwrap();
-    // No width: a 1.2 backend gets nothing, an older one ignored it.
+    // No width: nothing is sent.
     for no_width in [&dots, &stem, &band, &bars, &iso, &p3, &surf] {
         no_width.set_line_width(4.0).unwrap();
     }
@@ -325,13 +325,33 @@ fn make_more(s: &Session) -> (Vec<u16>, (Vec<String>, Vec<String>)) {
     (kinds, (whole(s, fig.id()), whole(s, fig3.id())))
 }
 
+/// `text` equals `rust/tests/data/<name>`, line by line.  The goldens hold
+/// what the old `REQ_UPDATE_PROPERTY` / `REQ_UPDATE_BATCH` requests left in
+/// the backend, recorded at protocol 1.2 when both kinds were sent and
+/// compared.  With `SPECTRA_UPDATE_GOLDEN=1` the file is rewritten instead.
+fn check_golden(name: &str, text: &str) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/data")
+        .join(name);
+    if std::env::var_os("SPECTRA_UPDATE_GOLDEN").is_some() {
+        std::fs::write(&path, text).unwrap();
+        return;
+    }
+    let golden = std::fs::read_to_string(&path).unwrap();
+    let want: Vec<&str> = golden.lines().collect();
+    let got: Vec<&str> = text.lines().collect();
+    assert_eq!(got.len(), want.len(), "lines of tests/data/{name}");
+    for (g, w) in got.iter().zip(&want) {
+        assert_eq!(g, w, "differs from tests/data/{name}");
+    }
+}
+
 #[test]
-fn every_setter_by_id_matches_the_old_requests() {
+fn every_setter_by_id_gives_the_recorded_figures() {
     let Some(s) = session("every") else {
         eprintln!("SPECTRA_BACKEND_PATH not set: skipping");
         return;
     };
-    assert!(s.backend_protocol() >= (1, 2));
     let (kinds, new) = make_more(&s);
     let mut expected = vec![
         p::REQ_SET_DATA,
@@ -345,16 +365,10 @@ fn every_setter_by_id_matches_the_old_requests() {
     ];
     expected.sort_unstable();
     assert_eq!(kinds, expected);
-
-    s.set_backend_protocol((1, 1));
-    let (kinds, old) = make_more(&s);
-    let mut expected = vec![p::REQ_UPDATE_PROPERTY, p::REQ_UPDATE_BATCH, p::REQ_SET_DATA];
-    expected.sort_unstable();
-    assert_eq!(kinds, expected);
-    assert_eq!(new.0.len(), old.0.len());
-    for (n, o) in new.0.iter().zip(&old.0).chain(new.1.iter().zip(&old.1)) {
-        assert_eq!(n, o);
-    }
+    check_golden(
+        "every_setter_golden.txt",
+        &format!("{}\n---\n{}\n", new.0.join("\n"), new.1.join("\n")),
+    );
     let flat = &new.0;
     assert!(
         flat[0].contains("\"tab\"") && flat[0].contains("\"sup\""),
@@ -371,19 +385,14 @@ fn every_setter_by_id_matches_the_old_requests() {
 }
 
 #[test]
-fn set_properties_matches_the_old_requests() {
+fn set_properties_gives_the_recorded_figures() {
     let Some(s) = session("some") else {
         eprintln!("SPECTRA_BACKEND_PATH not set: skipping");
         return;
     };
-    assert!(s.backend_protocol() >= (1, 2));
     let (kinds, new) = make(&s);
     assert_eq!(kinds, vec![p::REQ_SET_PROPERTIES]);
-
-    s.set_backend_protocol((1, 1));
-    let (kinds, old) = make(&s);
-    assert_eq!(kinds, vec![p::REQ_UPDATE_PROPERTY]);
-    assert_eq!(new, old);
+    check_golden("set_properties_golden.txt", &format!("{new:#?}\n"));
 
     let ((axes, series), (axes3, series3)) = new;
     assert_eq!(

@@ -705,8 +705,8 @@ TEST(SetProperties, NewDataKeepsWhatWasSetById)
     }
 }
 
-// A series its axes cannot draw keeps the name a client gives it, as with
-// REQ_UPDATE_PROPERTY label; its other properties are refused.
+// A series its axes cannot draw keeps the name a client gives it; its other
+// properties are refused.
 TEST(SetProperties, ASeriesThatIsNotDrawnKeepsItsName)
 {
     daemon::FigureModel model;

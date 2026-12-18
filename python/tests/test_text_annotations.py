@@ -1,5 +1,6 @@
-"""Text annotations over IPC — Axes.text()/annotate() send the "annotation"
-property with the packed layout of src/ipc/annotation_state.hpp.
+"""Text annotations over IPC — Axes.text()/annotate() send REQ_ADD_ANNOTATION;
+edits send REQ_SET_PROPERTIES on the AnnotationState table; clearing sends
+REQ_CLEAR_ANNOTATIONS (see spectra._axes).
 
 Run: python -m pytest tests/test_text_annotations.py -v
 """
@@ -13,27 +14,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from spectra import _protocol as P
 from spectra._axes import Axes, TextAnnotation
-from spectra._codec_fb import decode_fb_req_update_property
-
-APPEND = 0xFFFFFFFF
-PACKED = 14
-
-
-class _FakeSession:
-    # An older backend: the old requests.
-    _backend_protocol = (1, 1)
-
-    def __init__(self):
-        self.sent = []
-
-    def _request(self, msg_type, payload):
-        assert msg_type == P.REQ_UPDATE_PROPERTY
-        self.sent.append(decode_fb_req_update_property(payload))
-        return {}
+from tests.doc_decode import RecordingSession  # noqa: E402
 
 
 def _axes():
-    session = _FakeSession()
+    session = RecordingSession()
     return session, Axes(session, 3, 1)
 
 
@@ -42,19 +27,16 @@ def test_text_appends_with_defaults():
     ann = ax.text(1.5, 2.0, "peak")
     assert isinstance(ann, TextAnnotation)
     assert ann.index == 0
-    (msg,) = session.sent
-    assert msg["prop"] == "annotation"
+    (msg,) = session.of_type(P.REQ_ADD_ANNOTATION)
     assert msg["figure_id"] == 3 and msg["axes_index"] == 1
-    assert msg["series_index"] == APPEND
-    assert msg["str_val"] == "peak"
-    d = msg["data"]
-    assert len(d) == PACKED
-    assert d[0] == pytest.approx(1.5) and d[1] == pytest.approx(2.0)
-    assert d[2] == 0.0  # theme colour
-    assert d[7] == 0.0  # default font size
-    assert d[8] == 0.0 and d[9] == 2.0  # left / bottom
-    assert d[10] == 0.0  # no arrow
-    assert d[13] == 1.0  # visible
+    v = msg["values"]
+    assert v["text"] == "peak"
+    assert v["x"] == pytest.approx(1.5) and v["y"] == pytest.approx(2.0)
+    assert v.get("color") is None  # theme colour (unset)
+    assert v["font_size"] == pytest.approx(0.0)  # default font size
+    assert v["halign"] == "Left" and v["valign"] == "Bottom"
+    assert v["arrow_to"] is None  # no arrow
+    assert v["visible"] is True
 
 
 def test_text_style_and_setters_address_index():
@@ -62,34 +44,39 @@ def test_text_style_and_setters_address_index():
     ax.text(0, 0, "a")
     ann = ax.text(1, 1, "b", color=(1.0, 0.0, 0.0, 0.5), fontsize=18, ha="right", va="top")
     assert ann.index == 1
-    d = session.sent[-1]["data"]
-    assert d[2] == 1.0 and d[3] == pytest.approx(1.0) and d[6] == pytest.approx(0.5)
-    assert d[7] == pytest.approx(18.0)
-    assert d[8] == 2.0 and d[9] == 0.0
+    v = session.of_type(P.REQ_ADD_ANNOTATION)[-1]["values"]
+    assert v["color"] == {"r": pytest.approx(1.0), "g": pytest.approx(0.0),
+                          "b": pytest.approx(0.0), "a": pytest.approx(0.5)}
+    assert v["font_size"] == pytest.approx(18.0)
+    assert v["halign"] == "Right" and v["valign"] == "Top"
 
     ann.set_text("b2").set_position(4, 5).set_visible(False)
-    last = session.sent[-1]
-    assert last["series_index"] == 1
-    assert last["str_val"] == "b2"
-    assert last["data"][0] == pytest.approx(4.0)
-    assert last["data"][13] == 0.0
+    last = session.changes[-1]
+    assert last["node"] == P.NODE_ANNOTATION and last["annotation"] == 1
+    assert last["table"] == "AnnotationState"
+    v = last["values"]
+    assert v["text"] == "b2"
+    assert v["x"] == pytest.approx(4.0)
+    assert v["visible"] is False
 
 
 def test_annotate_sets_arrow_and_centres_text():
     session, ax = _axes()
     ax.annotate("max", xy=(3.0, 0.9), xytext=(4.0, 1.2))
-    d = session.sent[-1]["data"]
-    assert d[0] == pytest.approx(4.0) and d[1] == pytest.approx(1.2)
-    assert d[8] == 1.0 and d[9] == 1.0
-    assert d[10] == 1.0
-    assert d[11] == pytest.approx(3.0) and d[12] == pytest.approx(0.9)
+    v = session.of_type(P.REQ_ADD_ANNOTATION)[-1]["values"]
+    assert v["x"] == pytest.approx(4.0) and v["y"] == pytest.approx(1.2)
+    assert v["halign"] == "Center" and v["valign"] == "Middle"
+    arrow = v["arrow_to"]
+    assert arrow["x"] == pytest.approx(3.0) and arrow["y"] == pytest.approx(0.9)
 
 
 def test_clear_annotations_invalidates_proxies():
     session, ax = _axes()
     ann = ax.text(0, 0, "x")
     ax.clear_annotations()
-    assert session.sent[-1]["prop"] == "clear_annotations"
+    msg_type, decoded = session.requests[-1]
+    assert msg_type == P.REQ_CLEAR_ANNOTATIONS
+    assert decoded == {"figure_id": 3, "axes_index": 1}
     assert ax.annotations == []
     with pytest.raises(RuntimeError):
         ann.set_text("gone")

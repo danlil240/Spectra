@@ -255,10 +255,8 @@ bool defers_publish(ipc::MessageType t)
         case T::REQ_CREATE_AXES:
         case T::REQ_ADD_SERIES:
         case T::REQ_SET_DATA:
-        case T::REQ_UPDATE_PROPERTY:
         case T::REQ_APPEND_DATA:
         case T::REQ_REMOVE_SERIES:
-        case T::REQ_UPDATE_BATCH:
         case T::REQ_SET_PROPERTIES:
         case T::REQ_SET_COLOR_VALUES:
         case T::REQ_SET_DATA_ORIGIN:

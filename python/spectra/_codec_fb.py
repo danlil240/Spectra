@@ -50,8 +50,6 @@ from ._fb_generated.spectra.ipc.fb import ReqCreateAxesPayload as FBReqCreateAxe
 from ._fb_generated.spectra.ipc.fb import ReqAddSeriesPayload as FBReqAddSeries
 from ._fb_generated.spectra.ipc.fb import ReqSetDataPayload as FBReqSetData
 from ._fb_generated.spectra.ipc.fb import ReqAppendDataPayload as FBReqAppendData
-from ._fb_generated.spectra.ipc.fb import ReqUpdatePropertyPayload as FBReqUpdProp
-from ._fb_generated.spectra.ipc.fb import ReqUpdateBatchPayload as FBReqUpdBatch
 from ._fb_generated.spectra.ipc.fb import PropertyChange as FBPropertyChange
 from ._fb_generated.spectra.ipc.fb import ReqSetPropertiesPayload as FBReqSetProperties
 from ._fb_generated.spectra.ipc.fb import ReqSetColorValuesPayload as FBReqSetColorValues
@@ -349,78 +347,6 @@ def encode_fb_req_add_knob(
     return _finalize(builder)
 
 
-def encode_fb_req_update_property(
-    figure_id: int,
-    axes_index: int = 0,
-    series_index: int = 0,
-    prop: str = "",
-    f1: float = 0.0,
-    f2: float = 0.0,
-    f3: float = 0.0,
-    f4: float = 0.0,
-    bool_val: bool = False,
-    str_val: str = "",
-    data: Optional[List[float]] = None,
-) -> bytes:
-    builder = flatbuffers.Builder(512)
-    prop_off = builder.CreateString(prop)
-    str_off = builder.CreateString(str_val) if str_val else None
-    data_off = _create_float_vector(builder, data) if data is not None and len(data) else None
-    FBReqUpdProp.Start(builder)
-    FBReqUpdProp.AddFigureId(builder, figure_id)
-    FBReqUpdProp.AddAxesIndex(builder, axes_index)
-    FBReqUpdProp.AddSeriesIndex(builder, series_index)
-    FBReqUpdProp.AddProperty(builder, prop_off)
-    FBReqUpdProp.AddF1(builder, f1)
-    FBReqUpdProp.AddF2(builder, f2)
-    FBReqUpdProp.AddF3(builder, f3)
-    FBReqUpdProp.AddF4(builder, f4)
-    FBReqUpdProp.AddBoolVal(builder, bool_val)
-    if str_off is not None:
-        FBReqUpdProp.AddStrVal(builder, str_off)
-    if data_off is not None:
-        FBReqUpdProp.AddData(builder, data_off)
-    root = builder.EndObject()
-    builder.Finish(root)
-    return _finalize(builder)
-
-
-def encode_fb_req_update_batch(updates: List[dict]) -> bytes:
-    """Encode REQ_UPDATE_BATCH with nested property updates."""
-    builder = flatbuffers.Builder(1024)
-    offsets = []
-    for upd in updates:
-        prop_off = builder.CreateString(upd.get("prop", ""))
-        str_val = upd.get("str_val", "")
-        str_off = builder.CreateString(str_val) if str_val else None
-        data = upd.get("data")
-        data_off = _create_float_vector(builder, data) if data is not None and len(data) else None
-        FBReqUpdProp.Start(builder)
-        FBReqUpdProp.AddFigureId(builder, upd.get("figure_id", 0))
-        FBReqUpdProp.AddAxesIndex(builder, upd.get("axes_index", 0))
-        FBReqUpdProp.AddSeriesIndex(builder, upd.get("series_index", 0))
-        FBReqUpdProp.AddProperty(builder, prop_off)
-        FBReqUpdProp.AddF1(builder, upd.get("f1", 0.0))
-        FBReqUpdProp.AddF2(builder, upd.get("f2", 0.0))
-        FBReqUpdProp.AddF3(builder, upd.get("f3", 0.0))
-        FBReqUpdProp.AddF4(builder, upd.get("f4", 0.0))
-        FBReqUpdProp.AddBoolVal(builder, upd.get("bool_val", False))
-        if str_off is not None:
-            FBReqUpdProp.AddStrVal(builder, str_off)
-        if data_off is not None:
-            FBReqUpdProp.AddData(builder, data_off)
-        offsets.append(FBReqUpdProp.End(builder))
-    FBReqUpdBatch.StartUpdatesVector(builder, len(offsets))
-    for off in reversed(offsets):
-        builder.PrependUOffsetTRelative(off)
-    upds_off = builder.EndVector()
-    FBReqUpdBatch.Start(builder)
-    FBReqUpdBatch.AddUpdates(builder, upds_off)
-    root = builder.EndObject()
-    builder.Finish(root)
-    return _finalize(builder)
-
-
 def encode_fb_req_show(figure_id: int, window_id: int = 0) -> bytes:
     builder = flatbuffers.Builder(64)
     FBReqShow.Start(builder)
@@ -577,30 +503,6 @@ def decode_fb_evt_window_closed(data: bytes) -> Tuple[int, int, str]:
     )
 
 
-def decode_fb_req_update_batch(data: bytes) -> List[dict]:
-    buf = _strip(data) if _is_fb(data) else data
-    fb = FBReqUpdBatch.ReqUpdateBatchPayload.GetRootAs(buf, 0)
-    updates = []
-    if fb.UpdatesLength():
-        for i in range(fb.UpdatesLength()):
-            upd = fb.Updates(i)
-            updates.append(
-                {
-                    "figure_id": upd.FigureId(),
-                    "axes_index": upd.AxesIndex(),
-                    "series_index": upd.SeriesIndex(),
-                    "prop": (upd.Property() or b"").decode("utf-8", errors="replace"),
-                    "f1": upd.F1(),
-                    "f2": upd.F2(),
-                    "f3": upd.F3(),
-                    "f4": upd.F4(),
-                    "bool_val": upd.BoolVal(),
-                    "str_val": (upd.StrVal() or b"").decode("utf-8", errors="replace"),
-                }
-            )
-    return updates
-
-
 def decode_fb_evt_figure_destroyed(data: bytes) -> Tuple[int, str]:
     buf = _strip(data) if _is_fb(data) else data
     fb = FBEvtFigDestroyed.EvtFigureDestroyedPayload.GetRootAs(buf, 0)
@@ -752,28 +654,6 @@ def decode_fb_req_reconnect(data: bytes) -> dict:
     return {
         "session_id": fb.SessionId(),
         "session_token": token_raw.decode("utf-8") if token_raw else "",
-    }
-
-
-def decode_fb_req_update_property(data: bytes) -> dict:
-    """Decode REQ_UPDATE_PROPERTY FlatBuffers payload → dict with all fields."""
-    raw = _strip(data)
-    buf = bytearray(raw)
-    fb = FBReqUpdProp.ReqUpdatePropertyPayload.GetRootAs(buf, 0)
-    prop_raw = fb.Property()
-    str_val_raw = fb.StrVal()
-    return {
-        "figure_id": fb.FigureId(),
-        "axes_index": fb.AxesIndex(),
-        "series_index": fb.SeriesIndex(),
-        "prop": prop_raw.decode("utf-8") if prop_raw else "",
-        "f1": fb.F1(),
-        "f2": fb.F2(),
-        "f3": fb.F3(),
-        "f4": fb.F4(),
-        "bool_val": fb.BoolVal(),
-        "str_val": str_val_raw.decode("utf-8") if str_val_raw else "",
-        "data": [fb.Data(i) for i in range(fb.DataLength())],
     }
 
 

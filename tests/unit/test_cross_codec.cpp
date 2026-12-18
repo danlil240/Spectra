@@ -205,22 +205,6 @@ TEST_F(CrossCodecCppRead, DecodeReqSetData)
     EXPECT_FLOAT_EQ(req->data[9], 50.0f);
 }
 
-TEST_F(CrossCodecCppRead, DecodeReqUpdateProperty)
-{
-    auto data = read_bin("req_update_property.bin");
-    ASSERT_FALSE(data.empty());
-    auto req = decode_req_update_property(data);
-    ASSERT_TRUE(req.has_value());
-    EXPECT_EQ(req->figure_id, 42u);
-    EXPECT_EQ(req->axes_index, 0u);
-    EXPECT_EQ(req->series_index, 1u);
-    EXPECT_EQ(req->property, "color");
-    EXPECT_FLOAT_EQ(req->f1, 1.0f);
-    EXPECT_FLOAT_EQ(req->f2, 0.5f);
-    EXPECT_FLOAT_EQ(req->f3, 0.25f);
-    EXPECT_FLOAT_EQ(req->f4, 0.75f);
-}
-
 TEST_F(CrossCodecCppRead, DecodeReqShow)
 {
     auto data = read_bin("req_show.bin");

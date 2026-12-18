@@ -85,30 +85,6 @@ TEST(TextAnnotationIpc, SnapshotCodecCarriesAnnotations)
     EXPECT_TRUE(decoded->figures[0].axes[1].annotations.empty());
 }
 
-TEST(TextAnnotationIpc, UpdatePropertyCarriesData)
-{
-    ipc::ReqUpdatePropertyPayload p;
-    p.figure_id    = 3;
-    p.axes_index   = 1;
-    p.series_index = 0xFFFFFFFFu;
-    p.property     = "annotation";
-    p.str_val      = "label";
-    p.data         = ipc::pack_annotation(make_state(2.0f, "label"));
-
-    auto decoded = ipc::decode_req_update_property(ipc::encode_req_update_property(p));
-    ASSERT_TRUE(decoded.has_value());
-    EXPECT_EQ(decoded->property, "annotation");
-    EXPECT_EQ(decoded->series_index, 0xFFFFFFFFu);
-    EXPECT_EQ(decoded->data, p.data);
-
-    ipc::ReqUpdateBatchPayload batch;
-    batch.updates.push_back(p);
-    auto db = ipc::decode_req_update_batch(ipc::encode_req_update_batch(batch));
-    ASSERT_TRUE(db.has_value());
-    ASSERT_EQ(db->updates.size(), 1u);
-    EXPECT_EQ(db->updates[0].data, p.data);
-}
-
 TEST(TextAnnotationIpc, DiffOpCodecCarriesAnnotationOps)
 {
     ipc::StateDiffPayload diff;

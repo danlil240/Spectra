@@ -442,9 +442,6 @@ int main(int argc, char* argv[])
                 case MessageType::REQ_SET_DATA:
                     result = handle_req_set_data(ctx, *it, msg);
                     break;
-                case MessageType::REQ_UPDATE_PROPERTY:
-                    result = handle_req_update_property(ctx, *it, msg);
-                    break;
                 case MessageType::REQ_SHOW:
                     result = handle_req_show(ctx, *it, msg);
                     break;
@@ -456,9 +453,6 @@ int main(int argc, char* argv[])
                     break;
                 case MessageType::REQ_CLOSE_FIGURE:
                     result = handle_req_close_figure(ctx, *it, msg);
-                    break;
-                case MessageType::REQ_UPDATE_BATCH:
-                    result = handle_req_update_batch(ctx, *it, msg);
                     break;
                 case MessageType::REQ_SET_PROPERTIES:
                     result = handle_req_set_properties(ctx, *it, msg);

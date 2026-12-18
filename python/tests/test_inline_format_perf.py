@@ -246,7 +246,7 @@ def test_reply_timeout_scales_with_payload(monkeypatch):
     s = _session.Session.__new__(_session.Session)
     s._busy_until = 0.0
     s._data_bytes = 0
-    small = s._reply_timeout(_session.P.REQ_UPDATE_PROPERTY, 100)
+    small = s._reply_timeout(_session.P.REQ_SET_PROPERTIES, 100)
     assert 5.0 <= small < 5.5
     big = s._reply_timeout(_session.P.REQ_SET_DATA, 40_000_000)
     assert big > small + 3.0
@@ -257,7 +257,7 @@ def test_reply_timeout_scales_with_payload(monkeypatch):
     assert export > 60.0
     monkeypatch.setenv("SPECTRA_IPC_TIMEOUT", "30")
     s._busy_until = 0.0
-    assert s._reply_timeout(_session.P.REQ_UPDATE_PROPERTY, 0) >= 30.0
+    assert s._reply_timeout(_session.P.REQ_SET_PROPERTIES, 0) >= 30.0
 
 
 def test_timeout_is_a_friendly_connection_error():

@@ -141,15 +141,6 @@ struct FakeBackend
 
 constexpr uint64_t NO_FIGURE = 987654321;
 
-ipc::ReqUpdatePropertyPayload title(uint64_t figure_id, const std::string& text)
-{
-    ipc::ReqUpdatePropertyPayload p;
-    p.figure_id = figure_id;
-    p.property  = "title";
-    p.str_val   = text;
-    return p;
-}
-
 // A REQ_SET_PROPERTIES change: the title of axes @p axes.
 ipc::PropertyChange axes_title(uint64_t figure_id, const std::string& text, uint32_t axes = 0)
 {
@@ -207,10 +198,6 @@ TEST(DaemonRefusals, AnAppsFigureAndAnUnknownOne)
         std::function<std::vector<uint8_t>(uint64_t)> payload;
     };
     const std::vector<Case> cases{
-        {"REQ_UPDATE_PROPERTY",
-         ipc::MessageType::REQ_UPDATE_PROPERTY,
-         daemon::handle_req_update_property,
-         [](uint64_t id) { return ipc::encode_req_update_property(title(id, "x")); }},
         {"REQ_SET_PROPERTIES",
          ipc::MessageType::REQ_SET_PROPERTIES,
          daemon::handle_req_set_properties,
@@ -335,44 +322,14 @@ TEST(DaemonRefusals, AnAppsFigureAndAnUnknownOne)
     // The same requests on the client's own figure are applied: the refusals
     // above are the handlers' own.
     const auto own = b.document(b.backend_figure);
-    daemon::handle_req_update_property(
+    ipc::ReqSetPropertiesPayload p;
+    p.changes.push_back(axes_title(b.backend_figure, "applied"));
+    daemon::handle_req_set_properties(
         b.ctx,
         b.clients[0],
-        b.request(ipc::MessageType::REQ_UPDATE_PROPERTY,
-                  ipc::encode_req_update_property(title(b.backend_figure, "applied"))));
+        b.request(ipc::MessageType::REQ_SET_PROPERTIES, ipc::encode_req_set_properties(p)));
     EXPECT_EQ(b.answer(), 0u);
     EXPECT_NE(b.document(b.backend_figure), own);
-}
-
-// A batch that names an app's figure is refused whole: the update it holds
-// for the client's own figure is not applied either.
-TEST(DaemonRefusals, ABatchWithAnAppsFigureIsRefusedWhole)
-{
-    FakeBackend b;
-    const auto  app_before     = b.document(b.app_figure);
-    const auto  backend_before = b.document(b.backend_figure);
-
-    ipc::ReqUpdateBatchPayload batch;
-    batch.updates.push_back(title(b.backend_figure, "applied?"));
-    batch.updates.push_back(title(b.app_figure, "refused"));
-    daemon::handle_req_update_batch(
-        b.ctx,
-        b.clients[0],
-        b.request(ipc::MessageType::REQ_UPDATE_BATCH, ipc::encode_req_update_batch(batch)));
-    std::string why;
-    EXPECT_EQ(b.answer(&why), 403u);
-    EXPECT_NE(why.find("drawn by the app"), std::string::npos) << why;
-    EXPECT_EQ(b.document(b.app_figure), app_before);
-    EXPECT_EQ(b.document(b.backend_figure), backend_before);
-
-    // Without the app's figure the batch is applied.
-    batch.updates.pop_back();
-    daemon::handle_req_update_batch(
-        b.ctx,
-        b.clients[0],
-        b.request(ipc::MessageType::REQ_UPDATE_BATCH, ipc::encode_req_update_batch(batch)));
-    EXPECT_EQ(b.answer(), 0u);
-    EXPECT_NE(b.document(b.backend_figure), backend_before);
 }
 
 // REQ_ADD_ANNOTATION adds the annotation whole or not at all: a state that

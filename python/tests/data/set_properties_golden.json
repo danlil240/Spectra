@@ -1,0 +1,202 @@
+[
+ [
+  {
+   "annotation_styles": [],
+   "annotations": [],
+   "colorbar": false,
+   "datetime": [
+    false,
+    false
+   ],
+   "grid": false,
+   "scale": [
+    0,
+    0
+   ],
+   "title": "t",
+   "twin_of": -1,
+   "xlabel": "x",
+   "xlim": [
+    -2.0,
+    8.5
+   ],
+   "xticks": [
+    false,
+    [],
+    []
+   ],
+   "ylabel": "y",
+   "ylim": [
+    0.0,
+    1.0
+   ]
+  }
+ ],
+ [
+  {
+   "annotation_styles": [],
+   "annotations": [],
+   "colorbar": false,
+   "datetime": [
+    false,
+    false
+   ],
+   "grid": false,
+   "scale": [
+    0,
+    0
+   ],
+   "title": "t",
+   "twin_of": -1,
+   "xlabel": "x",
+   "xlim": [
+    -2.0,
+    8.5
+   ],
+   "xticks": [
+    false,
+    [],
+    []
+   ],
+   "ylabel": "y",
+   "ylim": [
+    -1.0,
+    3.0
+   ]
+  }
+ ],
+ [
+  {
+   "axes": 0,
+   "categories": [],
+   "color": [
+    0.25,
+    0.5,
+    0.75,
+    1.0
+   ],
+   "color_values": [],
+   "colormap": 255,
+   "data": [
+    0.0,
+    0.0,
+    1.0,
+    1.0
+   ],
+   "draw_style": [
+    0,
+    0
+   ],
+   "line_style": 255,
+   "line_width": 3.5,
+   "marker_style": 255,
+   "name": "first",
+   "origin": [
+    0.0,
+    0.0
+   ],
+   "points": 2,
+   "type": "line",
+   "visible": true
+  },
+  {
+   "axes": 0,
+   "categories": [],
+   "color": [
+    1.0,
+    0.3607843220233917,
+    0.3607843220233917,
+    1.0
+   ],
+   "color_values": [],
+   "colormap": 255,
+   "data": [
+    0.0,
+    1.0,
+    1.0,
+    2.0
+   ],
+   "draw_style": [
+    0,
+    0
+   ],
+   "line_style": 255,
+   "line_width": 2.0,
+   "marker_style": 255,
+   "name": "b",
+   "origin": [
+    0.0,
+    0.0
+   ],
+   "points": 2,
+   "type": "line",
+   "visible": false
+  },
+  {
+   "axes": 0,
+   "categories": [],
+   "color": [
+    0.6392157077789307,
+    0.9019607901573181,
+    0.2078431397676468,
+    1.0
+   ],
+   "color_values": [],
+   "colormap": 255,
+   "data": [
+    0.0,
+    2.0,
+    1.0,
+    3.0
+   ],
+   "draw_style": [
+    0,
+    0
+   ],
+   "line_style": 255,
+   "line_width": 2.0,
+   "marker_style": 255,
+   "name": "c",
+   "origin": [
+    0.0,
+    0.0
+   ],
+   "points": 2,
+   "type": "line",
+   "visible": true
+  }
+ ],
+ [
+  {
+   "annotation_styles": [],
+   "annotations": [],
+   "colorbar": false,
+   "datetime": [
+    false,
+    false
+   ],
+   "grid": true,
+   "scale": [
+    0,
+    0
+   ],
+   "title": "",
+   "twin_of": -1,
+   "xlabel": "",
+   "xlim": [
+    -4.0,
+    4.0
+   ],
+   "xticks": [
+    false,
+    [],
+    []
+   ],
+   "ylabel": "",
+   "ylim": [
+    -3.0,
+    3.0
+   ]
+  }
+ ]
+]

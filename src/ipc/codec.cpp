@@ -377,15 +377,6 @@ std::optional<ReqAppendDataPayload> decode_req_append_data(std::span<const uint8
     IPC_DECODE_FB_OR_TLV(req_append_data, tlv_decode_req_append_data, data);
 }
 
-std::vector<uint8_t> encode_req_update_property(const ReqUpdatePropertyPayload& p)
-{
-    IPC_ENCODE_FB(req_update_property, p);
-}
-std::optional<ReqUpdatePropertyPayload> decode_req_update_property(std::span<const uint8_t> data)
-{
-    IPC_DECODE_FB_OR_TLV(req_update_property, tlv_decode_req_update_property, data);
-}
-
 std::vector<uint8_t> encode_req_show(const ReqShowPayload& p)
 {
     IPC_ENCODE_FB(req_show, p);
@@ -411,15 +402,6 @@ std::vector<uint8_t> encode_req_close_figure(const ReqCloseFigurePayload& p)
 std::optional<ReqCloseFigurePayload> decode_req_close_figure(std::span<const uint8_t> data)
 {
     IPC_DECODE_FB_ONLY(req_close_figure, data);
-}
-
-std::vector<uint8_t> encode_req_update_batch(const ReqUpdateBatchPayload& p)
-{
-    IPC_ENCODE_FB(req_update_batch, p);
-}
-std::optional<ReqUpdateBatchPayload> decode_req_update_batch(std::span<const uint8_t> data)
-{
-    IPC_DECODE_FB_OR_TLV(req_update_batch, tlv_decode_req_update_batch, data);
 }
 
 std::vector<uint8_t> encode_req_set_properties(const ReqSetPropertiesPayload& p)

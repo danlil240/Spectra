@@ -282,21 +282,6 @@ def encode_req_append_data_raw(figure_id: int, series_index: int, raw_bytes: byt
     return enc.take()
 
 
-def encode_req_update_property(
-    figure_id: int,
-    axes_index: int = 0,
-    series_index: int = 0,
-    prop: str = "",
-    f1: float = 0.0,
-    f2: float = 0.0,
-    f3: float = 0.0,
-    f4: float = 0.0,
-    bool_val: bool = False,
-    str_val: str = "",
-    data: Optional[List[float]] = None,
-) -> bytes:
-    return fb_codec.encode_fb_req_update_property(figure_id=figure_id, axes_index=axes_index, series_index=series_index, prop=prop, f1=f1, f2=f2, f3=f3, f4=f4, bool_val=bool_val, str_val=str_val, data=data)
-
 def encode_req_show(figure_id: int, window_id: int = 0) -> bytes:
     return fb_codec.encode_fb_req_show(figure_id=figure_id, window_id=window_id)
 
@@ -320,27 +305,6 @@ def encode_req_export_figure(
 def decode_req_export_figure(data: bytes) -> dict:
     return fb_codec.decode_fb_req_export_figure(data)
 
-def decode_req_update_batch(data: bytes) -> list:
-    """Decode REQ_UPDATE_BATCH. Returns a list of update dicts."""
-    if fb_codec._is_fb(data):
-        return fb_codec.decode_fb_req_update_batch(data)
-    updates = []
-    dec = PayloadDecoder(data)
-    while dec.next():
-        if dec.tag == P.TAG_BATCH_ITEM:
-            updates.append(decode_req_update_property(dec.as_blob()))
-    return updates
-
-
-def encode_req_update_batch(updates: list) -> bytes:
-    """Encode REQ_UPDATE_BATCH — multiple property updates in one message.
-
-    Each item in `updates` is a dict with keys matching encode_req_update_property kwargs:
-        figure_id, axes_index, series_index, prop, f1..f4, bool_val, str_val
-    """
-    return fb_codec.encode_fb_req_update_batch(updates)
-
-
 def encode_req_set_properties(
     figure_id: int, node: int, index: int, props: List[int], state: bytes, annotation: int = 0
 ) -> bytes:
@@ -356,8 +320,7 @@ def encode_req_set_properties_batch(changes: list) -> bytes:
     return fb_codec.encode_fb_req_set_properties(changes)
 
 
-# Protocol 1.2, FlatBuffers only: what REQ_UPDATE_PROPERTY did that is not a
-# property of the document.
+# FlatBuffers only: changes that are not a property of the document.
 
 def encode_req_set_color_values(figure_id: int, series_index: int, values: List[float]) -> bytes:
     """A scatter's per-point colormap values (empty clears them)."""
@@ -457,37 +420,6 @@ def decode_req_reconnect(data: bytes) -> dict:
             result["session_token"] = dec.as_string()
     return result
 
-
-def decode_req_update_property(data: bytes) -> dict:
-    """Decode REQ_UPDATE_PROPERTY payload. Returns dict with all fields."""
-    if fb_codec._is_fb(data):
-        return fb_codec.decode_fb_req_update_property(data)
-    result: dict = {"figure_id": 0, "axes_index": 0, "series_index": 0,
-                    "prop": "", "f1": 0.0, "f2": 0.0, "f3": 0.0, "f4": 0.0,
-                    "bool_val": False, "str_val": ""}
-    dec = PayloadDecoder(data)
-    while dec.next():
-        if dec.tag == P.TAG_FIGURE_ID:
-            result["figure_id"] = dec.as_u64()
-        elif dec.tag == P.TAG_AXES_INDEX:
-            result["axes_index"] = dec.as_u32()
-        elif dec.tag == P.TAG_SERIES_INDEX:
-            result["series_index"] = dec.as_u32()
-        elif dec.tag == P.TAG_PROPERTY_NAME:
-            result["prop"] = dec.as_string()
-        elif dec.tag == P.TAG_F1:
-            result["f1"] = dec.as_float()
-        elif dec.tag == P.TAG_F2:
-            result["f2"] = dec.as_float()
-        elif dec.tag == P.TAG_F3:
-            result["f3"] = dec.as_float()
-        elif dec.tag == P.TAG_F4:
-            result["f4"] = dec.as_float()
-        elif dec.tag == P.TAG_BOOL_VAL:
-            result["bool_val"] = dec.as_bool()
-        elif dec.tag == P.TAG_STR_VAL:
-            result["str_val"] = dec.as_string()
-    return result
 
 def encode_req_anim_start(figure_id: int, fps: float = 60.0, duration: float = 0.0) -> bytes:
     """Encode REQ_ANIM_START — start backend-driven animation.

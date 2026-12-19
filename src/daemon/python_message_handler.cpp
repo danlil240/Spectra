@@ -43,6 +43,25 @@ static bool may_change(DaemonContext&      ctx,
     return false;
 }
 
+// Whether series @p series_index of @p figure_id was deleted in a window
+// (FigureModel::apply_ops()); if so, the client gets 410 with the reason.
+static bool series_gone(DaemonContext&      ctx,
+                        ClientSlot&         slot,
+                        const ipc::Message& msg,
+                        uint64_t            figure_id,
+                        uint32_t            series_index)
+{
+    if (!ctx.fig_model.series_removed(figure_id, series_index))
+        return false;
+    send_resp_err(*slot.conn,
+                  ctx.graph.session_id(),
+                  msg.header.request_id,
+                  410,
+                  "Series " + std::to_string(series_index) + " of figure "
+                      + std::to_string(figure_id) + " was deleted in a window");
+    return true;
+}
+
 HandleResult handle_req_create_figure(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg)
 {
     auto req = ipc::decode_req_create_figure(msg.payload);
@@ -261,6 +280,9 @@ HandleResult handle_req_set_data(DaemonContext& ctx, ClientSlot& slot, const ipc
         return HandleResult::Continue;
     }
 
+    if (series_gone(ctx, slot, msg, req->figure_id, req->series_index))
+        return HandleResult::Continue;
+
     if (req->is_chunked() && !ctx.set_data_chunks)
     {
         send_resp_err(*slot.conn,
@@ -402,6 +424,8 @@ HandleResult handle_req_append_data(DaemonContext& ctx, ClientSlot& slot, const 
         return HandleResult::Continue;
     }
 
+    if (series_gone(ctx, slot, msg, req->figure_id, req->series_index))
+        return HandleResult::Continue;
     // Statistical series carry a structured payload: appending floats to it
     // would corrupt it.  Clients resend it with set_data.
     if (ctx.fig_model.has_structured_data(req->figure_id, req->series_index))
@@ -560,6 +584,10 @@ HandleResult handle_req_set_properties(DaemonContext&      ctx,
     for (uint64_t id : figures)
         if (!may_change(ctx, slot, msg, id))
             return HandleResult::Continue;
+    for (const auto& c : req->changes)
+        if ((c.node == ipc::PropertyNode::Series || c.node == ipc::PropertyNode::SeriesKind)
+            && series_gone(ctx, slot, msg, c.figure_id, c.index))
+            return HandleResult::Continue;
 
     // Otherwise the changes apply in order up to the first one refused.
     const uint64_t        base_rev = ctx.fig_model.revision();
@@ -641,7 +669,8 @@ HandleResult handle_req_set_color_values(DaemonContext&      ctx,
     auto req = ipc::decode_req_set_color_values(msg.payload);
     if (!req)
         return refuse(ctx, slot, msg, "Bad REQ_SET_COLOR_VALUES payload");
-    if (!may_change(ctx, slot, msg, req->figure_id))
+    if (!may_change(ctx, slot, msg, req->figure_id)
+        || series_gone(ctx, slot, msg, req->figure_id, req->series_index))
         return HandleResult::Continue;
     if (req->values.size() > ipc::MAX_COLOR_VALUES)
         return refuse(ctx,
@@ -669,7 +698,8 @@ HandleResult handle_req_set_data_origin(DaemonContext&      ctx,
     auto req = ipc::decode_req_set_data_origin(msg.payload);
     if (!req)
         return refuse(ctx, slot, msg, "Bad REQ_SET_DATA_ORIGIN payload");
-    if (!may_change(ctx, slot, msg, req->figure_id))
+    if (!may_change(ctx, slot, msg, req->figure_id)
+        || series_gone(ctx, slot, msg, req->figure_id, req->series_index))
         return HandleResult::Continue;
     if (!std::isfinite(req->x) || !std::isfinite(req->y))
         return refuse(ctx, slot, msg, "Data origins must be finite");

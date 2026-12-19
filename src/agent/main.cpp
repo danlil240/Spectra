@@ -18,6 +18,7 @@
 #include "../anim/frame_scheduler.hpp"
 #include "../ipc/codec.hpp"
 #include "../ipc/figure_document.hpp"
+#include "agent/window_ops.hpp"
 #include "../ipc/message.hpp"
 #include "../ipc/transport.hpp"
 #include "../render/renderer.hpp"
@@ -37,6 +38,8 @@
 #include "ui/theme/theme.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
+    #include "ui/commands/series_ops.hpp"
+    #include "ui/imgui/imgui_integration.hpp"
     #include "ui/topics/topics_panel.hpp"
 #endif
 
@@ -926,8 +929,63 @@ int main(int argc, char* argv[])
     }
 #endif
 
+    // Series the user deletes in this window, and undoes, go to the backend as
+    // operations (agent/window_ops.hpp).  Their request ids start above the
+    // topic requests' 32-bit ids.
+    spectra::agent::WindowOps window_ops;
+    spectra::ipc::RequestId   next_ops_req_id = spectra::ipc::RequestId{1} << 32;
+#ifdef SPECTRA_USE_IMGUI
+    if (ui_ctx_ptr && ui_ctx_ptr->imgui_ui)
+    {
+        // The IPC id and built figure of the figure that owns @p owner.
+        auto figure_of = [&assigned_figures, &all_ids, &registry](
+                             spectra::AxesBase& owner) -> std::pair<uint64_t, spectra::Figure*>
+        {
+            for (size_t mi = 0; mi < assigned_figures.size() && mi < all_ids.size(); ++mi)
+            {
+                spectra::Figure* fig = registry.get(all_ids[mi]);
+                if (fig && spectra::series_ops::figure_owns_axes(*fig, &owner))
+                    return {assigned_figures[mi], fig};
+            }
+            return {0, nullptr};
+        };
+        ui_ctx_ptr->imgui_ui->set_series_structure_hooks(
+            [figure_of, &window_ops, &document_cache](spectra::AxesBase& owner,
+                                                      spectra::Series&   series)
+            {
+                const auto [id, fig] = figure_of(owner);
+                if (!fig)
+                    return;
+                auto d = document_cache.find(id);
+                window_ops.deleted(id, series, d == document_cache.end() ? nullptr : &d->second);
+            },
+            [figure_of, &window_ops](spectra::AxesBase& owner, spectra::Series& series)
+            {
+                const auto [id, fig] = figure_of(owner);
+                if (fig)
+                    window_ops.restored(id, *fig, series);
+            });
+    }
+#endif
+
     while (!session.should_exit() && g_running.load(std::memory_order_relaxed))
     {
+        // Send the user's structure changes before taking the backend's.
+        for (auto& req : window_ops.take())
+        {
+            spectra::ipc::Message m;
+            m.header.type        = spectra::ipc::MessageType::REQ_APPLY_OPS;
+            m.header.session_id  = session_id;
+            m.header.window_id   = ipc_window_id;
+            m.header.request_id  = next_ops_req_id++;
+            m.payload            = spectra::ipc::encode_req_apply_ops(req);
+            m.header.payload_len = static_cast<uint32_t>(m.payload.size());
+            if (conn->send(m))
+                window_ops.sent(m.header.request_id, req);
+            else
+                cache_dirty = true;   // not sent: show the backend's state again
+        }
+
         // ── Drain all pending IPC messages (non-blocking) ────────────────
 #ifndef _WIN32
         for (;;)
@@ -1049,9 +1107,38 @@ int main(int argc, char* argv[])
                     break;
                 }
 
-                case spectra::ipc::MessageType::RESP_OK:
-                case spectra::ipc::MessageType::RESP_ERR:
+                case spectra::ipc::MessageType::STATE_OPS:
+                {
+                    auto p = spectra::ipc::decode_state_ops(msg.payload);
+                    if (!p)
+                    {
+                        SPECTRA_LOG_WARN("window", "STATE_OPS does not decode");
+                        break;
+                    }
+                    auto d = document_cache.find(p->figure_id);
+                    if (window_ops.receive(*p,
+                                           ipc_window_id,
+                                           d == document_cache.end() ? nullptr : &d->second))
+                        cache_dirty = true;
+                    session.redraw_tracker().mark_dirty("ipc_ops");
                     break;
+                }
+
+                case spectra::ipc::MessageType::RESP_OK:
+                    break;
+                case spectra::ipc::MessageType::RESP_ERR:
+                {
+                    if (window_ops.refused(msg.header.request_id))
+                    {
+                        auto err = spectra::ipc::decode_resp_err(msg.payload);
+                        SPECTRA_LOG_WARN("window",
+                                         "the backend refused this window's change ({}): {}",
+                                         err ? err->code : 0u,
+                                         err ? err->message : std::string());
+                        cache_dirty = true;
+                    }
+                    break;
+                }
 
     #ifdef SPECTRA_USE_IMGUI
                 case spectra::ipc::MessageType::RESP_TOPIC_LIST:
@@ -1140,6 +1227,7 @@ int main(int argc, char* argv[])
             uint32_t sw = backend->swapchain_width();
             uint32_t sh = backend->swapchain_height();
             all_ids = rebuild_registry_from_cache(registry, figure_cache, document_cache, sw, sh);
+            window_ops.rebuilt();
             if (!all_ids.empty())
             {
                 // Use ipc_active_figure_id to find the correct figure.

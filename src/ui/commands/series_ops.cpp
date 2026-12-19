@@ -124,6 +124,9 @@ struct Item
     // every item back at it.  NO_PLACE (a new series): appended.
     static constexpr size_t NO_PLACE = static_cast<size_t>(-1);
     size_t                  index    = NO_PLACE;
+    // The series' node ID, recorded when it is removed: the series created
+    // again takes it, so it is the same node to a backend and in a file.
+    uint64_t node_id = 0;
 };
 
 }   // namespace
@@ -168,6 +171,7 @@ struct Transaction
 {
     Host              host;
     std::vector<Item> items;
+    bool              deletion = false;   // the user's delete (Host::deleted, restored)
 };
 
 // Series a step has removed but that are still in their axes until the
@@ -254,8 +258,11 @@ void make_present(Transaction& t, const Pending& pending = {})
                 if (to < *at)
                     axes->move_series(*at, to);
             }
+            made->set_node_id(it.node_id);
             set_live(t.host, it.cell, made);
             fit_after_add(*axes, was_empty, before);
+            if (t.deletion && t.host.restored)
+                t.host.restored(*axes, *made);
         }
     }
 }
@@ -284,7 +291,10 @@ Pending make_absent(Transaction& t)
         set_live(t.host, it.cell, nullptr);
         if (!axes || !axes_owns_series(*axes, live))
             continue;
-        it.snap = SeriesClipboard::snapshot(*live);
+        it.snap    = SeriesClipboard::snapshot(*live);
+        it.node_id = live->node_id();
+        if (t.deletion && t.host.deleted)
+            t.host.deleted(*axes, *live);
         // Hidden first: an auto-fitted view re-fits to what remains even
         // though the removal itself is deferred to the end of the frame.
         ui::change_visibility_refit(axes, [&]() { live->visible(false); });
@@ -394,6 +404,7 @@ size_t remove_series(const Host&                   host,
     auto t = removal_of(host, series);
     if (t->items.empty())
         return 0;
+    t->deletion    = true;
     const size_t n = t->items.size();
     make_absent(*t);
     push(host, description, t, nullptr);
@@ -426,7 +437,11 @@ std::vector<Series*> replace_series(const Host&                     host,
         return created;
     const Pending pending = make_absent(*removed);
     for (size_t k = 0; k < added->items.size(); ++k)
-        added->items[k].index = removed->items[k].index;
+    {
+        // A replacement takes the place and node ID of the series it replaces.
+        added->items[k].index   = removed->items[k].index;
+        added->items[k].node_id = removed->items[k].node_id;
+    }
     make_present(*added, pending);
     for (const Item& it : added->items)
         if (it.cell->live)

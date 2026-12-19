@@ -323,6 +323,7 @@ file(GLOB SPECTRA_DAEMON_SOURCES
     src/daemon/figure_model.cpp
     src/daemon/figure_model_documents.cpp
     src/daemon/topic_registry.cpp
+    src/agent/window_ops.cpp
     src/daemon/bridges/field_path.cpp
     src/daemon/bridges/text_message.cpp
     src/daemon/bridges/topic_ingest.cpp

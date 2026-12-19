@@ -9,6 +9,9 @@
 
 #include "figure_model.hpp"
 
+#include "../doc/doc_state.hpp"
+#include "../ipc/figure_ops.hpp"
+
 namespace spectra::daemon
 {
 
@@ -388,6 +391,159 @@ std::vector<FigureModel::WindowUpdate> FigureModel::window_updates(
             out.push_back(std::move(u));
     }
     return out;
+}
+
+bool FigureModel::apply_ops(uint64_t                       figure_id,
+                            std::span<const ipc::SeriesOp> ops,
+                            std::string*                   why)
+{
+    std::lock_guard lock(mu_);
+    FigureData*     fd = owned(figure_id);
+    if (!fd)
+    {
+        if (why)
+            *why = "figure " + std::to_string(figure_id) + " is unknown or drawn by its app";
+        return false;
+    }
+
+    // Check every op against the slots, simulating in order: the slot each
+    // Remove would mark (by the instance id of the live series it names), and
+    // that every Create has a removed slot to take.  Nothing changes yet.
+    std::vector<bool>     sim_removed(fd->series.size());
+    std::vector<uint64_t> sim_node(fd->series.size());
+    for (size_t i = 0; i < fd->series.size(); ++i)
+    {
+        sim_removed[i] = fd->series[i].removed;
+        sim_node[i]    = fd->series[i].node_id;
+    }
+    std::vector<int> remove_slot(ops.size(), -1);   // the slot each Remove marks
+    for (size_t k = 0; k < ops.size(); ++k)
+    {
+        const ipc::SeriesOp& op = ops[k];
+        if (op.kind == ipc::SeriesOp::Kind::Remove)
+        {
+            for (const Series* s : ipc::figure_series(*fd->live))
+            {
+                if (op.series == 0 || s->node_id() != op.series)
+                    continue;
+                for (size_t i = 0; i < fd->series.size(); ++i)
+                {
+                    if (fd->series[i].id == s->instance_id())
+                    {
+                        remove_slot[k] = static_cast<int>(i);
+                        sim_removed[i] = true;
+                        sim_node[i]    = op.series;
+                    }
+                }
+                break;
+            }
+        }
+        else
+        {
+            bool has_slot = false;
+            for (size_t i = 0; i < fd->series.size(); ++i)
+                if (sim_removed[i] && sim_node[i] == op.series)
+                    has_slot = true;
+            if (has_slot)
+                continue;
+            if (why)
+                *why = "series " + std::to_string(op.series) + " was not removed by a window";
+            return false;
+        }
+    }
+
+    // What the windows were sent, then the Figure: all or none, each with
+    // the reason already in @p why.
+    std::vector<uint8_t> doc = fd->sent_doc;
+    if (!ipc::apply_ops(doc, nullptr, ops, why))
+        return false;
+    if (!ipc::apply_ops(*fd->live, ops, ipc::OpsMode::Strict, why))
+        return false;
+
+    // Commit, in op order.
+    for (size_t k = 0; k < ops.size(); ++k)
+    {
+        const ipc::SeriesOp& op = ops[k];
+        if (op.kind == ipc::SeriesOp::Kind::Remove)
+        {
+            if (remove_slot[k] < 0)
+                continue;   // no slot for it: nothing of the model's to change
+            SeriesSlot& slot = fd->series[static_cast<size_t>(remove_slot[k])];
+            if (slot.removed)
+                continue;   // an earlier op of these already removed it
+            const uint64_t gone = slot.id;
+            slot.removed        = true;
+            slot.node_id        = op.series;
+            slot.id             = 0;
+            fd->new_samples.erase(std::remove(fd->new_samples.begin(), fd->new_samples.end(), gone),
+                                  fd->new_samples.end());
+            fd->appended.erase(
+                std::remove_if(fd->appended.begin(),
+                               fd->appended.end(),
+                               [gone](const FigureData::Appended& a) { return a.id == gone; }),
+                fd->appended.end());
+        }
+        else
+        {
+            // Create: the slot a window removed the series from takes the
+            // series the Figure built for it.
+            SeriesSlot* slot = nullptr;
+            for (auto& s : fd->series)
+                if (s.removed && s.node_id == op.series)
+                    slot = &s;
+            const Series* made = nullptr;
+            for (const Series* s : ipc::figure_series(*fd->live))
+                if (s->node_id() == op.series)
+                    made = s;
+            if (!slot || !made)
+                continue;
+            slot->removed = false;
+            slot->id      = made->instance_id();
+            for (AxesBase* ax : fd->axes)
+            {
+                bool has = false;
+                for (const auto& sp : ax->series())
+                    if (sp && sp->node_id() == op.series)
+                        has = true;
+                if (!has)
+                    continue;
+                const int32_t ai = axes_index_of(*fd, ax);
+                if (ai >= 0)
+                    slot->axes_index = static_cast<uint32_t>(ai);
+                break;
+            }
+        }
+    }
+
+    // What the windows now have: the sent document, and its series by
+    // instance id in document order.  The document, not the Figure, decides:
+    // the live Figure may hold changes the windows were not sent yet.
+    fd->sent_doc = std::move(doc);
+    if (const auto value = doc::decode<doc::fb::FigureDocT>(fd->sent_doc))
+    {
+        fd->sent_series.clear();
+        for (const auto& entry : value->series)
+        {
+            uint64_t id = 0;
+            if (entry)
+                for (const Series* s : ipc::figure_series(*fd->live))
+                    if (s->node_id() == entry->id)
+                        id = s->instance_id();
+            fd->sent_series.push_back(id);
+        }
+    }
+    bump_revision();
+    return true;
+}
+
+bool FigureModel::series_removed(uint64_t figure_id, uint32_t series_index) const
+{
+    std::lock_guard lock(mu_);
+    auto            it = figures_.find(figure_id);
+    if (it == figures_.end())
+        return false;
+    const auto& series = it->second.series;
+    return series_index < series.size() && series[series_index].removed;
 }
 
 }   // namespace spectra::daemon

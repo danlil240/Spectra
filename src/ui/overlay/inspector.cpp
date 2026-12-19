@@ -1186,9 +1186,12 @@ void Inspector::draw_series_browser(Figure& fig)
                 // push (0 without an undo manager).
                 auto remove_row = [&](const char* description) -> size_t
                 {
-                    Series*      deleted = s.get();
-                    auto         snap    = SeriesClipboard::snapshot(*deleted);
-                    const size_t at      = static_cast<size_t>(s_idx);
+                    Series*        deleted = s.get();
+                    auto           snap    = SeriesClipboard::snapshot(*deleted);
+                    const size_t   at      = static_cast<size_t>(s_idx);
+                    const uint64_t node    = deleted->node_id();
+                    if (on_series_deleted_)
+                        on_series_deleted_(*ax_base, *deleted);
                     if (defer_removal_)
                         defer_removal_(ax_base, deleted);
                     else
@@ -1201,29 +1204,36 @@ void Inspector::draw_series_browser(Figure& fig)
                     if (!undo_mgr_)
                         return 0;
                     auto cur = std::make_shared<Series*>(nullptr);
-                    undo_mgr_->push(UndoAction{description,
-                                               [ax_base, snap, cur, at]()
-                                               {
-                                                   *cur = SeriesClipboard::paste_to(*ax_base, snap);
-                                                   const size_t last = ax_base->series().size() - 1;
-                                                   if (*cur && at < last)
-                                                       ax_base->move_series(last, at);
-                                               },
-                                               [ax_base, cur]()
-                                               {
-                                                   if (!*cur)
-                                                       return;
-                                                   const auto& sv = ax_base->series();
-                                                   for (size_t k = 0; k < sv.size(); ++k)
-                                                   {
-                                                       if (sv[k].get() == *cur)
-                                                       {
-                                                           ax_base->remove_series(k);
-                                                           *cur = nullptr;
-                                                           break;
-                                                       }
-                                                   }
-                                               }});
+                    undo_mgr_->push(
+                        UndoAction{description,
+                                   [ax_base, snap, cur, at, node, restored = on_series_restored_]()
+                                   {
+                                       *cur = SeriesClipboard::paste_to(*ax_base, snap);
+                                       const size_t last = ax_base->series().size() - 1;
+                                       if (*cur && at < last)
+                                           ax_base->move_series(last, at);
+                                       if (*cur)
+                                       {
+                                           (*cur)->set_node_id(node);
+                                           if (restored)
+                                               restored(*ax_base, **cur);
+                                       }
+                                   },
+                                   [ax_base, cur]()
+                                   {
+                                       if (!*cur)
+                                           return;
+                                       const auto& sv = ax_base->series();
+                                       for (size_t k = 0; k < sv.size(); ++k)
+                                       {
+                                           if (sv[k].get() == *cur)
+                                           {
+                                               ax_base->remove_series(k);
+                                               *cur = nullptr;
+                                               break;
+                                           }
+                                       }
+                                   }});
                     return undo_mgr_->undo_count();
                 };
 

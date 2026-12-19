@@ -241,6 +241,22 @@ void publish_to_windows(DaemonContext&               ctx,
     send_to_windows(ctx, rest, ids, skip_window);
 }
 
+void send_state_ops(DaemonContext& ctx, const ipc::StateOpsPayload& p)
+{
+    ipc::Message msg;
+    msg.header.type        = ipc::MessageType::STATE_OPS;
+    msg.header.session_id  = ctx.graph.session_id();
+    msg.payload            = ipc::encode_state_ops(p);
+    msg.header.payload_len = static_cast<uint32_t>(msg.payload.size());
+    for (auto& c : ctx.clients)
+    {
+        if (!is_window(c) || !shown_by(ctx, c, p.figure_id))
+            continue;
+        msg.header.window_id = c.window_id;
+        c.conn->send(msg);
+    }
+}
+
 bool defers_publish(ipc::MessageType t)
 {
     using T = ipc::MessageType;

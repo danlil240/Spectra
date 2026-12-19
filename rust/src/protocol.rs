@@ -40,6 +40,8 @@ pub const STATE_DIFF: u16 = 0x0301;
 pub const STATE_DOCUMENT: u16 = 0x0303;
 pub const STATE_SAMPLES: u16 = 0x0304;
 pub const STATE_DOCUMENT_END: u16 = 0x0305;
+/// Structure changes a window made, by node ID (backend to windows).
+pub const STATE_OPS: u16 = 0x0306;
 
 pub const REQ_CREATE_FIGURE: u16 = 0x0500;
 pub const REQ_DESTROY_FIGURE: u16 = 0x0501;

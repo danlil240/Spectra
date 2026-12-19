@@ -360,6 +360,7 @@ Series* convert_series_now(Axes& ax, Series& s, PlotKind kind)
         return nullptr;
     if (kind == PlotKind::Line || kind == PlotKind::Scatter)
         made->set_data_binding(s.data_binding());
+    made->set_node_id(s.node_id());   // the same node, drawn another way
     ax.move_series(ax.series().size() - 1, *at);
     ax.remove_series(*at + 1);
     return made;
@@ -380,9 +381,12 @@ Series* histogram_now(Figure& fig, Axes& ax, Series& s, const std::function<Axes
     if (!hax)
         return nullptr;
     const std::string label = s.label();
+    const uint64_t    node  = s.node_id();
     ax.remove_series(*at);
     const bool fresh = hax->series().empty();
     Series*    made  = SeriesClipboard::paste_to(*hax, *snap);
+    if (made)
+        made->set_node_id(node);
     if (fresh)
         prepare_histogram_axes(*hax, label);
     // A date/time x column may have turned the axes to dates since.

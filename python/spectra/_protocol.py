@@ -46,6 +46,8 @@ ACK_STATE = 0x0302
 STATE_DOCUMENT = 0x0303
 STATE_SAMPLES = 0x0304
 STATE_DOCUMENT_END = 0x0305
+# Structure changes a window made, by node ID (backend to windows)
+STATE_OPS = 0x0306
 
 # Python → Backend: figure/series lifecycle
 REQ_CREATE_FIGURE = 0x0500

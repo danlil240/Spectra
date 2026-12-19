@@ -125,6 +125,9 @@ void publish_to_windows(DaemonContext&               ctx,
                         ipc::WindowId                skip_window = ipc::INVALID_WINDOW,
                         std::span<const uint64_t>    changed     = {});
 
+// Sends STATE_OPS @p p to every window that shows figure p.figure_id.
+void send_state_ops(DaemonContext& ctx, const ipc::StateOpsPayload& p);
+
 // Whether a message of type @p t is a client's change that the windows may
 // get later (PublishPacer).  Every other message first sends what waits.
 bool defers_publish(ipc::MessageType t);

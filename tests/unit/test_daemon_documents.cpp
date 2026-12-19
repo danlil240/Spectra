@@ -23,6 +23,7 @@
 #include "ipc/annotation_state.hpp"
 #include "ipc/axes_format_state.hpp"
 #include "ipc/figure_document.hpp"
+#include "ipc/figure_ops.hpp"
 #include "ui/app/figure_snapshot.hpp"
 
 using namespace spectra;
@@ -1145,4 +1146,123 @@ TEST(AppFigures, NewBoxDataIsKept)
     EXPECT_TRUE(model.store_document_samples(id, blocks[0]));
     ASSERT_TRUE(model.live_figure(id));
     EXPECT_TRUE(state_of(*model.live_figure(id)) == state_of(fig));
+}
+
+// A window removes a series: the model marks the slot and bumps the revision;
+// the windows apply the op themselves, and the updates carry no whole document.
+TEST_F(DaemonDocuments, AWindowRemovesASeries)
+{
+    const uint32_t i    = h->index_of_type("line");
+    const uint64_t node = h->rs(i).node_id();
+    ASSERT_NE(node, 0u);
+
+    ipc::SeriesOp remove;
+    remove.kind   = ipc::SeriesOp::Kind::Remove;
+    remove.series = node;
+    const std::vector<ipc::SeriesOp> ops{remove};
+
+    // The windows apply the op themselves.
+    ASSERT_TRUE(ipc::apply_ops(h->window.cache, ops));
+    h->window.doc = h->window.cache.doc;
+    ASSERT_TRUE(ipc::apply_ops(*h->window.figure, ops, ipc::OpsMode::Lenient));
+    std::string why;
+    ASSERT_TRUE(ipc::apply_ops(*h->ref, ops, ipc::OpsMode::Strict)) << why;
+
+    const auto rev = h->model.revision();
+    ASSERT_TRUE(h->model.apply_ops(h->id, ops, &why)) << why;
+    EXPECT_TRUE(h->model.series_removed(h->id, i));
+    EXPECT_EQ(h->model.revision(), rev + 1);
+
+    const int full = h->window.full;
+    for (auto& u :
+         h->model.window_updates(std::vector<uint64_t>{h->id}, 1, [](uint64_t) { return true; }))
+        h->window.feed(u.messages);
+    EXPECT_EQ(h->window.full, full) << "the updates carried a whole document";
+    h->expect_same("after the removal");
+}
+
+// An undo: the Create op taken before the removal brings the series back
+// through the model, the windows and the reference.
+TEST_F(DaemonDocuments, AnUndoCreatesItAgain)
+{
+    const uint32_t i    = h->index_of_type("line");
+    Series&        s    = h->rs(i);
+    const uint64_t node = s.node_id();
+    ASSERT_NE(node, 0u);
+
+    ipc::SeriesOp create;
+    ASSERT_TRUE(ipc::create_op_for(*h->ref, s, create));
+    EXPECT_EQ(create.series, node);
+
+    ipc::SeriesOp remove;
+    remove.kind   = ipc::SeriesOp::Kind::Remove;
+    remove.series = node;
+    const std::vector<ipc::SeriesOp> removal{remove};
+    const std::vector<ipc::SeriesOp> undo{create};
+
+    ASSERT_TRUE(ipc::apply_ops(h->window.cache, removal));
+    h->window.doc = h->window.cache.doc;
+    ASSERT_TRUE(ipc::apply_ops(*h->window.figure, removal, ipc::OpsMode::Lenient));
+    std::string why;
+    ASSERT_TRUE(ipc::apply_ops(*h->ref, removal, ipc::OpsMode::Strict)) << why;
+    ASSERT_TRUE(h->model.apply_ops(h->id, removal, &why)) << why;
+    EXPECT_TRUE(h->model.series_removed(h->id, i));
+
+    // The undo: the same series back, through all three sides.
+    ASSERT_TRUE(ipc::apply_ops(h->window.cache, undo));
+    h->window.doc = h->window.cache.doc;
+    ASSERT_TRUE(ipc::apply_ops(*h->window.figure, undo, ipc::OpsMode::Lenient));
+    ASSERT_TRUE(ipc::apply_ops(*h->ref, undo, ipc::OpsMode::Strict)) << why;
+    ASSERT_TRUE(h->model.apply_ops(h->id, undo, &why)) << why;
+    EXPECT_FALSE(h->model.series_removed(h->id, i));
+
+    const int full = h->window.full;
+    for (auto& u :
+         h->model.window_updates(std::vector<uint64_t>{h->id}, 1, [](uint64_t) { return true; }))
+        h->window.feed(u.messages);
+    EXPECT_EQ(h->window.full, full) << "the updates carried a whole document";
+    h->expect_same("after the undo");
+}
+
+// The model refuses what does not apply: a removal of a series it does not
+// have, and a creation of one that was never removed.
+TEST_F(DaemonDocuments, TheModelRefusesWhatDoesNotApply)
+{
+    const auto  rev = h->model.revision();
+    std::string why;
+
+    ipc::SeriesOp remove;
+    remove.kind   = ipc::SeriesOp::Kind::Remove;
+    remove.series = 999999;
+    EXPECT_FALSE(h->model.apply_ops(h->id, std::vector<ipc::SeriesOp>{remove}, &why));
+    EXPECT_FALSE(why.empty());
+    EXPECT_EQ(h->model.revision(), rev);
+
+    // A creation of a series that was never removed: no slot to take.
+    const uint32_t i = h->index_of_type("line");
+    Series&        s = h->rs(i);
+    ipc::SeriesOp  create;
+    ASSERT_TRUE(ipc::create_op_for(*h->ref, s, create));
+    EXPECT_FALSE(h->model.apply_ops(h->id, std::vector<ipc::SeriesOp>{create}, &why));
+    EXPECT_NE(why.find("was not removed"), std::string::npos) << why;
+    EXPECT_EQ(h->model.revision(), rev);
+}
+
+// An app's figure refuses ops too: the model has no Figure of its own to change.
+TEST(DaemonFigures, AnAppsFigureRefusesOps)
+{
+    daemon::FigureModel model;
+    const uint64_t      id = model.create_figure("app");
+    Figure              fig;
+    fig.subplot(1, 1, 1).line(std::vector<float>{0.f, 1.f}, std::vector<float>{1.f, 0.f});
+    auto d = ipc::capture_figure_document(fig, id);
+    ASSERT_TRUE(d);
+    ASSERT_TRUE(model.attach_document(id, *d));
+
+    ipc::SeriesOp remove;
+    remove.kind   = ipc::SeriesOp::Kind::Remove;
+    remove.series = 1;
+    std::string why;
+    EXPECT_FALSE(model.apply_ops(id, std::vector<ipc::SeriesOp>{remove}, &why));
+    EXPECT_FALSE(why.empty());
 }

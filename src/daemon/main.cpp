@@ -409,6 +409,9 @@ int main(int argc, char* argv[])
                 case MessageType::REQ_DETACH_FIGURE:
                     result = handle_req_detach_figure(ctx, *it, msg);
                     break;
+                case MessageType::REQ_APPLY_OPS:
+                    result = handle_req_apply_ops(ctx, *it, msg);
+                    break;
                 case MessageType::EVT_WINDOW:
                     result = handle_evt_window(ctx, *it, msg);
                     break;

@@ -54,6 +54,14 @@ class Inspector
     // Deferred series removal callback (set by ImGuiIntegration)
     using DeferRemovalFn = std::function<void(AxesBase*, Series*)>;
     void set_defer_series_removal(DeferRemovalFn fn) { defer_removal_ = std::move(fn); }
+    // The user deleted a series with a row button, and an undo created it
+    // again (series_ops::Host::deleted / restored).
+    using SeriesHookFn = std::function<void(AxesBase&, Series&)>;
+    void set_series_structure_hooks(SeriesHookFn deleted, SeriesHookFn restored)
+    {
+        on_series_deleted_  = std::move(deleted);
+        on_series_restored_ = std::move(restored);
+    }
 
     // Add a dashed reference line to @p ax at y = @p value (horizontal) or
     // x = @p value, undoable through the undo manager when one is set.  The
@@ -196,6 +204,8 @@ class Inspector
     CommandRegistry* command_registry_ = nullptr;
     InputHandler*    input_handler_    = nullptr;
     DeferRemovalFn   defer_removal_;
+    SeriesHookFn     on_series_deleted_;
+    SeriesHookFn     on_series_restored_;
     AxesLimitsEditFn on_limits_edited_;
     SeriesYAxisFn    on_series_y_axis_;
     Figure*          drawn_figure_ = nullptr;   // the figure draw() is drawing

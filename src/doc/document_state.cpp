@@ -32,13 +32,8 @@ void add_series_entries(fb::FigureDocT& doc, const AxesBase& axes, uint32_t axes
     {
         if (!s)
             continue;
-        auto e    = std::make_unique<fb::SeriesEntryT>();
-        e->id     = s->node_id();
-        e->axes   = axes_index;
-        e->series = std::make_unique<fb::SeriesStateT>(capture(*s));
-        e->kind   = capture_kind(*s);
-        if (const auto* custom = dynamic_cast<const CustomSeries*>(s.get()))
-            e->plugin_type = custom->type_name();
+        auto e  = std::make_unique<fb::SeriesEntryT>(capture_series_entry(*s));
+        e->axes = axes_index;
         doc.series.push_back(std::move(e));
     }
 }
@@ -210,6 +205,30 @@ std::unique_ptr<Series> new_series(const fb::SeriesEntryT& e)
 }
 
 }   // namespace
+
+fb::SeriesEntryT capture_series_entry(const Series& series)
+{
+    fb::SeriesEntryT e;
+    e.id     = series.node_id();
+    e.series = std::make_unique<fb::SeriesStateT>(capture(series));
+    e.kind   = capture_kind(series);
+    if (const auto* custom = dynamic_cast<const CustomSeries*>(&series))
+        e.plugin_type = custom->type_name();
+    return e;
+}
+
+std::unique_ptr<Series> new_document_series(const fb::SeriesEntryT& entry)
+{
+    std::unique_ptr<Series> s = new_series(entry);
+    if (s)
+        s->set_node_id(entry.id);
+    return s;
+}
+
+void apply_series_entry(const fb::SeriesEntryT& entry, Series& series)
+{
+    set_series_properties(entry, series);
+}
 
 fb::FigureDocT capture_document(const Figure& figure)
 {

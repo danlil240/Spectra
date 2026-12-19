@@ -214,6 +214,47 @@ table StateDocumentEndPayload {
     figure_id: uint64 = 0;
 }
 
+// A structure change by node ID (doc_state.fbs AxesEntry.id, SeriesEntry.id).
+enum SeriesOpKind : uint8 {
+    REMOVE = 0,   // series `series`
+    CREATE = 1,   // series `series` from `entry` and `samples`, in `axes` at `index`
+}
+
+table SamplesBuffer {
+    data: [ubyte];
+}
+
+table SeriesOp {
+    kind: SeriesOpKind = REMOVE;
+    series: uint64 = 0;
+    // CREATE: the axes, and the series' place among that axes' series (past
+    // the end: last).
+    axes: uint64 = 0;
+    index: uint32 = 0;
+    // CREATE: a doc_state.fbs SeriesEntry buffer (its `axes` is not used) and
+    // samples buffers in the order they apply (the first replaces, the rest
+    // append).
+    entry: [ubyte];
+    samples: [SamplesBuffer];
+}
+
+// Window to backend (REQ_APPLY_OPS): operations on one figure, applied all
+// or none.  Refused with RESP_ERR and a reason; otherwise every window that
+// shows the figure gets STATE_OPS, the sender too.
+table ReqApplyOpsPayload {
+    figure_id: uint64 = 0;
+    ops: [SeriesOp];
+}
+
+// Backend to windows (STATE_OPS): operations the backend applied, from the
+// window and request named.
+table StateOpsPayload {
+    figure_id: uint64 = 0;
+    revision: uint64 = 0;
+    window_id: uint64 = 0;
+    request_id: uint64 = 0;
+    ops: [SeriesOp];
+}
 // ─── Input events ────────────────────────────────────────────────────────────
 
 enum InputType : uint8 {

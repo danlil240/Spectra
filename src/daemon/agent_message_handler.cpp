@@ -553,4 +553,43 @@ HandleResult handle_document_message(DaemonContext& ctx, ClientSlot& slot, const
     return HandleResult::Continue;
 }
 
+HandleResult handle_req_apply_ops(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg)
+{
+    const auto sid = ctx.graph.session_id();
+    auto       req = ipc::decode_req_apply_ops(msg.payload);
+    if (!req)
+    {
+        send_resp_err(*slot.conn, sid, msg.header.request_id, 400, "REQ_APPLY_OPS does not decode");
+        return HandleResult::Continue;
+    }
+    std::string why;
+    if (!ctx.fig_model.accepts_requests(req->figure_id, &why))
+    {
+        send_resp_err(*slot.conn,
+                      sid,
+                      msg.header.request_id,
+                      ctx.fig_model.has_figure(req->figure_id) ? 403 : 404,
+                      why);
+        return HandleResult::Continue;
+    }
+    if (!ctx.fig_model.apply_ops(req->figure_id, req->ops, &why))
+    {
+        SPECTRA_LOG_WARN("daemon",
+                         "window {}: change to figure {} refused: {}",
+                         slot.window_id,
+                         req->figure_id,
+                         why);
+        send_resp_err(*slot.conn, sid, msg.header.request_id, 409, why);
+        return HandleResult::Continue;
+    }
+    ipc::StateOpsPayload out;
+    out.figure_id  = req->figure_id;
+    out.revision   = ctx.fig_model.revision();
+    out.window_id  = slot.window_id;
+    out.request_id = msg.header.request_id;
+    out.ops        = std::move(req->ops);
+    send_state_ops(ctx, out);
+    return HandleResult::Continue;
+}
+
 }   // namespace spectra::daemon

@@ -70,6 +70,8 @@ std::vector<uint8_t> encode_fb_req_close_figure(const ReqCloseFigurePayload& p);
 std::vector<uint8_t> encode_fb_req_export_figure(const ReqExportFigurePayload& p);
 std::vector<uint8_t> encode_fb_req_append_data(const ReqAppendDataPayload& p);
 std::vector<uint8_t> encode_fb_req_set_properties(const ReqSetPropertiesPayload& p);
+std::vector<uint8_t> encode_fb_req_apply_ops(const ReqApplyOpsPayload& p);
+std::vector<uint8_t> encode_fb_state_ops(const StateOpsPayload& p);
 std::vector<uint8_t> encode_fb_req_set_color_values(const ReqSetColorValuesPayload& p);
 std::vector<uint8_t> encode_fb_req_set_data_origin(const ReqSetDataOriginPayload& p);
 std::vector<uint8_t> encode_fb_req_get_document(const ReqGetDocumentPayload& p);
@@ -125,6 +127,8 @@ std::optional<ReqCloseFigurePayload>    decode_fb_req_close_figure(std::span<con
 std::optional<ReqExportFigurePayload>   decode_fb_req_export_figure(std::span<const uint8_t> data);
 std::optional<ReqAppendDataPayload>     decode_fb_req_append_data(std::span<const uint8_t> data);
 std::optional<ReqSetPropertiesPayload>  decode_fb_req_set_properties(std::span<const uint8_t> data);
+std::optional<ReqApplyOpsPayload>       decode_fb_req_apply_ops(std::span<const uint8_t> data);
+std::optional<StateOpsPayload>          decode_fb_state_ops(std::span<const uint8_t> data);
 std::optional<ReqSetColorValuesPayload> decode_fb_req_set_color_values(
     std::span<const uint8_t> data);
 std::optional<ReqSetDataOriginPayload> decode_fb_req_set_data_origin(std::span<const uint8_t> data);

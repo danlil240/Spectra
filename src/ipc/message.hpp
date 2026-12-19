@@ -663,10 +663,11 @@ struct SeriesOp
     {
         Remove = 0,   // series `series`
         Create = 1,   // series `series` from `entry` and `samples`, in `axes` at `index`
+        Move   = 2,   // series `series` (its data and properties) to `axes` at `index`
     };
     Kind     kind   = Kind::Remove;
     uint64_t series = 0;
-    // Create: the axes, and the series' place among that axes' series (past
+    // Create, Move: the axes, and the series' place among that axes' series (past
     // the end: last).
     uint64_t axes  = 0;
     uint32_t index = 0;

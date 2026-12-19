@@ -6,6 +6,7 @@
 #include <span>
 #include <spectra/logger.hpp>
 #include <spectra/series.hpp>
+#include <unordered_map>
 
 #include "figure_model.hpp"
 
@@ -406,9 +407,11 @@ bool FigureModel::apply_ops(uint64_t                       figure_id,
         return false;
     }
 
-    // Check every op against the slots, simulating in order: the slot each
-    // Remove would mark (by the instance id of the live series it names), and
-    // that every Create has a removed slot to take.  Nothing changes yet.
+    // The slot each op touches, simulating in order (nothing changes yet):
+    // a Remove marks the slot of the live series it names; a Create takes
+    // the slot a window removed that series from, or a new slot past the
+    // end (a new series: pasted, plotted in a window); a Move keeps its
+    // series' slot.  -1: no slot (the op changes nothing of the model's).
     std::vector<bool>     sim_removed(fd->series.size());
     std::vector<uint64_t> sim_node(fd->series.size());
     for (size_t i = 0; i < fd->series.size(); ++i)
@@ -416,39 +419,47 @@ bool FigureModel::apply_ops(uint64_t                       figure_id,
         sim_removed[i] = fd->series[i].removed;
         sim_node[i]    = fd->series[i].node_id;
     }
-    std::vector<int> remove_slot(ops.size(), -1);   // the slot each Remove marks
+    std::unordered_map<uint64_t, size_t> live_slot;   // node ID -> slot, live series
+    for (const Series* s : ipc::figure_series(*fd->live))
+    {
+        if (s->node_id() == 0)
+            continue;
+        for (size_t i = 0; i < fd->series.size(); ++i)
+            if (!fd->series[i].removed && fd->series[i].id == s->instance_id())
+                live_slot[s->node_id()] = i;
+    }
+    std::vector<int> op_slot(ops.size(), -1);
+    size_t           slots = fd->series.size();   // with the new ones
     for (size_t k = 0; k < ops.size(); ++k)
     {
         const ipc::SeriesOp& op = ops[k];
+        if (op.series == 0)
+            continue;   // ipc::apply_ops() refuses it below
         if (op.kind == ipc::SeriesOp::Kind::Remove)
         {
-            for (const Series* s : ipc::figure_series(*fd->live))
-            {
-                if (op.series == 0 || s->node_id() != op.series)
-                    continue;
-                for (size_t i = 0; i < fd->series.size(); ++i)
-                {
-                    if (fd->series[i].id == s->instance_id())
-                    {
-                        remove_slot[k] = static_cast<int>(i);
-                        sim_removed[i] = true;
-                        sim_node[i]    = op.series;
-                    }
-                }
-                break;
-            }
+            auto it = live_slot.find(op.series);
+            if (it == live_slot.end())
+                continue;
+            op_slot[k]              = static_cast<int>(it->second);
+            sim_removed[it->second] = true;
+            sim_node[it->second]    = op.series;
+            live_slot.erase(it);
+        }
+        else if (op.kind == ipc::SeriesOp::Kind::Move)
+        {
+            if (auto it = live_slot.find(op.series); it != live_slot.end())
+                op_slot[k] = static_cast<int>(it->second);
         }
         else
         {
-            bool has_slot = false;
-            for (size_t i = 0; i < fd->series.size(); ++i)
+            for (size_t i = 0; i < sim_removed.size(); ++i)
                 if (sim_removed[i] && sim_node[i] == op.series)
-                    has_slot = true;
-            if (has_slot)
-                continue;
-            if (why)
-                *why = "series " + std::to_string(op.series) + " was not removed by a window";
-            return false;
+                    op_slot[k] = static_cast<int>(i);
+            if (op_slot[k] >= 0)
+                sim_removed[static_cast<size_t>(op_slot[k])] = false;
+            else
+                op_slot[k] = static_cast<int>(slots++);
+            live_slot[op.series] = static_cast<size_t>(op_slot[k]);
         }
     }
 
@@ -460,59 +471,88 @@ bool FigureModel::apply_ops(uint64_t                       figure_id,
     if (!ipc::apply_ops(*fd->live, ops, ipc::OpsMode::Strict, why))
         return false;
 
-    // Commit, in op order.
-    for (size_t k = 0; k < ops.size(); ++k)
+    // The live series with node ID @p node and its axes' client index (-1:
+    // none), after the ops.
+    auto live_series = [&](uint64_t node, int32_t& axes_index) -> const Series*
     {
-        const ipc::SeriesOp& op = ops[k];
-        if (op.kind == ipc::SeriesOp::Kind::Remove)
+        axes_index = -1;
+        for (AxesBase* ax : fd->axes)
+            for (const auto& sp : ax->series())
+                if (sp && sp->node_id() == node)
+                {
+                    axes_index = axes_index_of(*fd, ax);
+                    return sp.get();
+                }
+        for (const Series* s : ipc::figure_series(*fd->live))
+            if (s->node_id() == node)
+                return s;
+        return nullptr;
+    };
+    // Unsent points of a series that is now another instance (rebuilt by a
+    // Create or a Move to other axes) follow it; of a removed one (0) go.
+    auto retarget = [&](uint64_t from, uint64_t to)
+    {
+        if (from == 0 || from == to)
+            return;
+        if (to == 0)
         {
-            if (remove_slot[k] < 0)
-                continue;   // no slot for it: nothing of the model's to change
-            SeriesSlot& slot = fd->series[static_cast<size_t>(remove_slot[k])];
-            if (slot.removed)
-                continue;   // an earlier op of these already removed it
-            const uint64_t gone = slot.id;
-            slot.removed        = true;
-            slot.node_id        = op.series;
-            slot.id             = 0;
-            fd->new_samples.erase(std::remove(fd->new_samples.begin(), fd->new_samples.end(), gone),
+            fd->new_samples.erase(std::remove(fd->new_samples.begin(), fd->new_samples.end(), from),
                                   fd->new_samples.end());
             fd->appended.erase(
                 std::remove_if(fd->appended.begin(),
                                fd->appended.end(),
-                               [gone](const FigureData::Appended& a) { return a.id == gone; }),
+                               [from](const FigureData::Appended& a) { return a.id == from; }),
                 fd->appended.end());
+            return;
         }
-        else
+        std::replace(fd->new_samples.begin(), fd->new_samples.end(), from, to);
+        for (auto& a : fd->appended)
+            if (a.id == from)
+                a.id = to;
+    };
+
+    // Commit, in op order.
+    for (size_t k = 0; k < ops.size(); ++k)
+    {
+        const ipc::SeriesOp& op = ops[k];
+        if (op_slot[k] < 0)
+            continue;   // no slot for it: nothing of the model's to change
+        const size_t at = static_cast<size_t>(op_slot[k]);
+        if (op.kind == ipc::SeriesOp::Kind::Remove)
         {
-            // Create: the slot a window removed the series from takes the
-            // series the Figure built for it.
-            SeriesSlot* slot = nullptr;
-            for (auto& s : fd->series)
-                if (s.removed && s.node_id == op.series)
-                    slot = &s;
-            const Series* made = nullptr;
-            for (const Series* s : ipc::figure_series(*fd->live))
-                if (s->node_id() == op.series)
-                    made = s;
-            if (!slot || !made)
-                continue;
-            slot->removed = false;
-            slot->id      = made->instance_id();
-            for (AxesBase* ax : fd->axes)
-            {
-                bool has = false;
-                for (const auto& sp : ax->series())
-                    if (sp && sp->node_id() == op.series)
-                        has = true;
-                if (!has)
-                    continue;
-                const int32_t ai = axes_index_of(*fd, ax);
-                if (ai >= 0)
-                    slot->axes_index = static_cast<uint32_t>(ai);
-                break;
-            }
+            SeriesSlot& slot = fd->series[at];
+            if (slot.removed)
+                continue;   // an earlier op of these already removed it
+            retarget(slot.id, 0);
+            slot.removed = true;
+            slot.node_id = op.series;
+            slot.id      = 0;
+            continue;
         }
+
+        // Create, Move: the slot takes the series the Figure has now.
+        int32_t       axes_index = -1;
+        const Series* made       = live_series(op.series, axes_index);
+        if (at == fd->series.size())
+        {
+            // A new series (a window's paste, plot, copy): a new slot,
+            // typed and labelled as the series the window built.
+            SeriesSlot slot = made ? slot_for_window_series(*made) : SeriesSlot{};
+            slot.removed    = true;   // taken below
+            fd->series.push_back(std::move(slot));
+        }
+        if (at >= fd->series.size())
+            continue;   // cannot happen: new slots come in op order
+        SeriesSlot& slot = fd->series[at];
+        if (!made)
+            continue;
+        const uint64_t was = slot.id;
+        slot.removed       = false;
+        slot.id            = made->instance_id();
+        if (axes_index >= 0)
+            slot.axes_index = static_cast<uint32_t>(axes_index);
+        if (op.kind == ipc::SeriesOp::Kind::Move)
+            retarget(was, slot.id);
     }
 
     // What the windows now have: the sent document, and its series by

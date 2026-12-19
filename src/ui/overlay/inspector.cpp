@@ -750,7 +750,14 @@ void Inspector::draw_series_browser(Figure& fig)
                 }
             }
             if (target)
-                clipboard_->paste_all(*target);
+            {
+                // Through the series operations (one undo step, told to the
+                // structure hooks) when the integration set them up.
+                if (paste_series_)
+                    paste_series_(*target);
+                else
+                    clipboard_->paste_all(*target);
+            }
         }
         if (icf)
             ImGui::PopFont();
@@ -1191,7 +1198,7 @@ void Inspector::draw_series_browser(Figure& fig)
                     const size_t   at      = static_cast<size_t>(s_idx);
                     const uint64_t node    = deleted->node_id();
                     if (on_series_deleted_)
-                        on_series_deleted_(*ax_base, *deleted);
+                        on_series_deleted_(*ax_base, *deleted, false);
                     if (defer_removal_)
                         defer_removal_(ax_base, deleted);
                     else
@@ -1216,10 +1223,10 @@ void Inspector::draw_series_browser(Figure& fig)
                                        {
                                            (*cur)->set_node_id(node);
                                            if (restored)
-                                               restored(*ax_base, **cur);
+                                               restored(*ax_base, **cur, false, std::min(at, last));
                                        }
                                    },
-                                   [ax_base, cur]()
+                                   [ax_base, cur, removed = on_series_deleted_]()
                                    {
                                        if (!*cur)
                                            return;
@@ -1228,6 +1235,8 @@ void Inspector::draw_series_browser(Figure& fig)
                                        {
                                            if (sv[k].get() == *cur)
                                            {
+                                               if (removed)
+                                                   removed(*ax_base, **cur, false);
                                                ax_base->remove_series(k);
                                                *cur = nullptr;
                                                break;

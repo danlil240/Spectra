@@ -1238,14 +1238,134 @@ TEST_F(DaemonDocuments, TheModelRefusesWhatDoesNotApply)
     EXPECT_FALSE(why.empty());
     EXPECT_EQ(h->model.revision(), rev);
 
-    // A creation of a series that was never removed: no slot to take.
+    // A creation of a series the figure still has: its ID is taken.
     const uint32_t i = h->index_of_type("line");
     Series&        s = h->rs(i);
     ipc::SeriesOp  create;
     ASSERT_TRUE(ipc::create_op_for(*h->ref, s, create));
     EXPECT_FALSE(h->model.apply_ops(h->id, std::vector<ipc::SeriesOp>{create}, &why));
-    EXPECT_NE(why.find("was not removed"), std::string::npos) << why;
+    EXPECT_NE(why.find("is taken"), std::string::npos) << why;
     EXPECT_EQ(h->model.revision(), rev);
+
+    // A move of a series it does not have, or to axes it does not have.
+    ipc::SeriesOp move;
+    move.kind   = ipc::SeriesOp::Kind::Move;
+    move.series = 999999;
+    move.axes   = h->rax(0).node_id();
+    EXPECT_FALSE(h->model.apply_ops(h->id, std::vector<ipc::SeriesOp>{move}, &why));
+    move.series = s.node_id();
+    move.axes   = 999999;
+    EXPECT_FALSE(h->model.apply_ops(h->id, std::vector<ipc::SeriesOp>{move}, &why));
+    EXPECT_EQ(h->model.revision(), rev);
+}
+
+// A window moves a series to another axes (the legend's "Move to"): its slot
+// keeps its number, now in the new axes, and the series its data, through
+// the model, the windows and the reference.
+TEST_F(DaemonDocuments, AWindowMovesASeries)
+{
+    const uint32_t i      = h->index_of("line");
+    const uint32_t target = h->layout().series.at(h->index_of("late line")).axes_index;
+    ASSERT_NE(h->layout().series.at(i).axes_index, target);
+    const size_t   slots  = h->layout().series.size();
+    const uint32_t points = h->layout().series.at(i).point_count;
+
+    ipc::SeriesOp move;
+    move.kind   = ipc::SeriesOp::Kind::Move;
+    move.series = h->rs(i).node_id();
+    move.axes   = h->rax(target).node_id();
+    move.index  = 0;
+    ASSERT_NE(move.series, 0u);
+    ASSERT_NE(move.axes, 0u);
+    const std::vector<ipc::SeriesOp> ops{move};
+
+    ASSERT_TRUE(ipc::apply_ops(h->window.cache, ops));
+    h->window.doc = h->window.cache.doc;
+    ASSERT_TRUE(ipc::apply_ops(*h->window.figure, ops, ipc::OpsMode::Lenient));
+    std::string why;
+    ASSERT_TRUE(ipc::apply_ops(*h->ref, ops, ipc::OpsMode::Strict, &why)) << why;
+    ASSERT_TRUE(h->model.apply_ops(h->id, ops, &why)) << why;
+
+    const auto l = h->layout();
+    ASSERT_EQ(l.series.size(), slots);
+    EXPECT_EQ(l.series.at(i).axes_index, target);
+    EXPECT_EQ(l.series.at(i).name, "line");
+    EXPECT_EQ(l.series.at(i).type, "line");
+    EXPECT_EQ(l.series.at(i).point_count, points);
+    EXPECT_FALSE(h->model.series_removed(h->id, i));
+    EXPECT_EQ(h->rs(i).node_id(), move.series);
+
+    const int full = h->window.full;
+    for (auto& u :
+         h->model.window_updates(std::vector<uint64_t>{h->id}, 1, [](uint64_t) { return true; }))
+        h->window.feed(u.messages);
+    EXPECT_EQ(h->window.full, full) << "the updates carried a whole document";
+    h->expect_same("after the move");
+
+    // Its slot still names it.
+    h->step("colour after the move",
+            {h->model.set_series_color(h->id, i, 0.2f, 0.4f, 0.6f, 1.f)},
+            [&] { h->rs(i).color(Color(0.2f, 0.4f, 0.6f, 1.f)); });
+}
+
+// A window pastes a new series, with a node ID of its own: the model gives it
+// a new slot at the end, typed and labelled as the window built it.
+TEST_F(DaemonDocuments, AWindowsNewSeriesTakesANewSlot)
+{
+    const size_t             slots = h->layout().series.size();
+    const std::vector<float> x{0.f, 1.f, 2.f};
+    const std::vector<float> y{2.f, 1.f, 0.f};
+    auto&                    made = h->r2(0).line(x, y).label("pasted");
+    made.set_node_id((uint64_t{7} << doc::NODE_COUNTER_BITS) | 1);
+
+    ipc::SeriesOp create;
+    ASSERT_TRUE(ipc::create_op_for(*h->ref, made, create));
+    const std::vector<ipc::SeriesOp> ops{create};
+
+    ASSERT_TRUE(ipc::apply_ops(h->window.cache, ops));
+    h->window.doc = h->window.cache.doc;
+    ASSERT_TRUE(ipc::apply_ops(*h->window.figure, ops, ipc::OpsMode::Lenient));
+    std::string why;
+    ASSERT_TRUE(h->model.apply_ops(h->id, ops, &why)) << why;
+
+    const auto l = h->layout();
+    ASSERT_EQ(l.series.size(), slots + 1);
+    EXPECT_EQ(l.series.back().type, "line");
+    EXPECT_EQ(l.series.back().name, "pasted");
+    EXPECT_EQ(l.series.back().axes_index, 0u);
+    EXPECT_EQ(l.series.back().point_count, 3u);
+    EXPECT_FALSE(h->model.series_removed(h->id, static_cast<uint32_t>(slots)));
+
+    int full = h->window.full;
+    for (auto& u :
+         h->model.window_updates(std::vector<uint64_t>{h->id}, 1, [](uint64_t) { return true; }))
+        h->window.feed(u.messages);
+    EXPECT_EQ(h->window.full, full) << "the updates carried a whole document";
+    h->expect_same("after the paste");
+    const auto added = static_cast<uint32_t>(slots);
+    h->step("colour of the pasted series",
+            {h->model.set_series_color(h->id, added, 1.f, 0.f, 0.f, 1.f)},
+            [&] { made.color(Color(1.f, 0.f, 0.f, 1.f)); });
+
+    // Removed again (its undo): the slot is marked.
+    ipc::SeriesOp remove;
+    remove.kind   = ipc::SeriesOp::Kind::Remove;
+    remove.series = create.series;
+    const std::vector<ipc::SeriesOp> undo{remove};
+    ASSERT_TRUE(ipc::apply_ops(h->window.cache, undo));
+    h->window.doc = h->window.cache.doc;
+    ASSERT_TRUE(ipc::apply_ops(*h->window.figure, undo, ipc::OpsMode::Lenient));
+    ASSERT_TRUE(ipc::apply_ops(*h->ref, undo, ipc::OpsMode::Strict, &why)) << why;
+    ASSERT_TRUE(h->model.apply_ops(h->id, undo, &why)) << why;
+    EXPECT_TRUE(h->model.series_removed(h->id, static_cast<uint32_t>(slots)));
+    EXPECT_EQ(h->layout().series.size(), slots + 1);
+
+    full = h->window.full;
+    for (auto& u :
+         h->model.window_updates(std::vector<uint64_t>{h->id}, 1, [](uint64_t) { return true; }))
+        h->window.feed(u.messages);
+    EXPECT_EQ(h->window.full, full) << "the updates carried a whole document";
+    h->expect_same("after the paste and its undo");
 }
 
 // An app's figure refuses ops too: the model has no Figure of its own to change.

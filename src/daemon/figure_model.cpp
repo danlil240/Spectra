@@ -257,7 +257,8 @@ Series* FigureModel::replace_series(FigureData& fd, uint32_t index, ipc::Snapsho
         s->visible(false);   // still a hidden stand-in
     else if (was_standin)
         s->visible(client_visible);
-    // The new series takes the old one's place in its axes.
+    // The new series takes the old one's place in its axes, and its node ID.
+    s->set_node_id(old->node_id());
     std::swap(v[pos], v.back());
     ax->remove_series(v.size() - 1);
     // ... and in what the windows have: they get its samples, and a document

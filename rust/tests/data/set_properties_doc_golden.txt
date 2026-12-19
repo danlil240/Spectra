@@ -115,6 +115,7 @@ FigureDoc {
                 cell: 0,
                 twin_of: -1,
                 annotations: None,
+                id: 1,
             },
             AxesEntry {
                 axes_type: AxesState,
@@ -195,6 +196,7 @@ FigureDoc {
                 cell: -1,
                 twin_of: 0,
                 annotations: None,
+                id: 6,
             },
             AxesEntry {
                 axes_type: AxesState,
@@ -275,6 +277,7 @@ FigureDoc {
                 cell: 1,
                 twin_of: -1,
                 annotations: None,
+                id: 8,
             },
         ],
     ),
@@ -316,6 +319,7 @@ FigureDoc {
                     dense_mode: Auto,
                 },
                 plugin_type: None,
+                id: 2,
             },
             SeriesEntry {
                 axes: 0,
@@ -344,6 +348,7 @@ FigureDoc {
                     dense_mode: Auto,
                 },
                 plugin_type: None,
+                id: 3,
             },
             SeriesEntry {
                 axes: 0,
@@ -372,6 +377,7 @@ FigureDoc {
                     dense_mode: Auto,
                 },
                 plugin_type: None,
+                id: 4,
             },
             SeriesEntry {
                 axes: 0,
@@ -402,6 +408,7 @@ FigureDoc {
                     colormap_range: None,
                 },
                 plugin_type: None,
+                id: 5,
             },
             SeriesEntry {
                 axes: 1,
@@ -432,6 +439,7 @@ FigureDoc {
                     dense_mode: Auto,
                 },
                 plugin_type: None,
+                id: 7,
             },
             SeriesEntry {
                 axes: 2,
@@ -462,6 +470,7 @@ FigureDoc {
                     dense_mode: Auto,
                 },
                 plugin_type: None,
+                id: 9,
             },
             SeriesEntry {
                 axes: 2,
@@ -490,6 +499,7 @@ FigureDoc {
                     show_heads: true,
                 },
                 plugin_type: None,
+                id: 10,
             },
             SeriesEntry {
                 axes: 2,
@@ -518,6 +528,7 @@ FigureDoc {
                     show_edges: true,
                 },
                 plugin_type: None,
+                id: 11,
             },
             SeriesEntry {
                 axes: 2,
@@ -551,6 +562,7 @@ FigureDoc {
                     categories: None,
                 },
                 plugin_type: None,
+                id: 12,
             },
             SeriesEntry {
                 axes: 2,
@@ -584,6 +596,7 @@ FigureDoc {
                     width: 1.5,
                 },
                 plugin_type: None,
+                id: 13,
             },
         ],
     ),
@@ -906,6 +919,7 @@ FigureDoc {
                 cell: 0,
                 twin_of: -1,
                 annotations: None,
+                id: 1,
             },
             AxesEntry {
                 axes_type: Axes3DState,
@@ -993,6 +1007,7 @@ FigureDoc {
                 cell: 1,
                 twin_of: -1,
                 annotations: None,
+                id: 3,
             },
         ],
     ),
@@ -1027,6 +1042,7 @@ FigureDoc {
                     dense_mode: Auto,
                 },
                 plugin_type: None,
+                id: 2,
             },
             SeriesEntry {
                 axes: 1,
@@ -1057,6 +1073,7 @@ FigureDoc {
                     depth_shade: false,
                 },
                 plugin_type: None,
+                id: 4,
             },
             SeriesEntry {
                 axes: 1,
@@ -1089,6 +1106,7 @@ FigureDoc {
                     depth_shade: true,
                 },
                 plugin_type: None,
+                id: 5,
             },
             SeriesEntry {
                 axes: 1,
@@ -1133,6 +1151,7 @@ FigureDoc {
                     contour_levels: 10,
                 },
                 plugin_type: None,
+                id: 6,
             },
         ],
     ),

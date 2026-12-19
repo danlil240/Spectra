@@ -103,6 +103,12 @@ class AxesBase
     const std::vector<std::unique_ptr<Series>>& series() const { return series_; }
     std::vector<std::unique_ptr<Series>>&       series_mut() { return series_; }
 
+    /// ID of these axes in the figure's document, kept across saves and
+    /// between processes; unique among the figure's axes and series.  0 until
+    /// the document gives them one (capturing the figure does).
+    std::uint64_t node_id() const { return node_id_; }
+    void          set_node_id(std::uint64_t id) { node_id_ = id; }
+
     /// Safely remove all series, notifying the renderer to defer GPU cleanup.
     /// Always prefer this over series_mut().clear().
     void clear_series();
@@ -226,6 +232,7 @@ class AxesBase
 
    protected:
     std::vector<std::unique_ptr<Series>> series_;
+    std::uint64_t                        node_id_ = 0;
     std::string                          title_;
     std::string                          colorbar_label_;
     bool                                 grid_enabled_        = true;

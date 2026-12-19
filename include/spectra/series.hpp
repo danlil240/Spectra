@@ -237,6 +237,12 @@ class Series
     /// undo entries tell whether the series they captured still exists.
     std::uint64_t instance_id() const { return instance_id_; }
 
+    /// ID of this series in its figure's document, kept across saves and
+    /// between processes; unique among the figure's axes and series.  0 until
+    /// the document gives it one (capturing the figure does).  A copy has none.
+    std::uint64_t node_id() const { return node_id_; }
+    void          set_node_id(std::uint64_t id) { node_id_ = id; }
+
     // ── Thread-safe data access (opt-in) ──
     /// When enabled, set_x/set_y/append/erase_before route through a pending
     /// buffer that is committed atomically at frame boundary.  Default off
@@ -382,6 +388,7 @@ class Series
     SeriesDirtyFlag      dirty_{true};
     static std::uint64_t next_instance_id();
     std::uint64_t        instance_id_  = next_instance_id();   // not copied: see instance_id()
+    std::uint64_t        node_id_      = 0;                    // not copied: see node_id()
     EventSystem*         event_system_ = nullptr;
     AxesBase*            owning_axes_  = nullptr;
 

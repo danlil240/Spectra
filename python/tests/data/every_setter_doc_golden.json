@@ -125,6 +125,7 @@
      }
     ],
     "cell": 0,
+    "id": 1,
     "twin_of": -1
    },
    {
@@ -202,6 +203,7 @@
      }
     ],
     "cell": 1,
+    "id": 5,
     "twin_of": -1
    }
   ],
@@ -308,6 +310,7 @@
   "series": [
    {
     "axes": 0,
+    "id": 2,
     "kind": [
      "LineState",
      {
@@ -336,6 +339,7 @@
    },
    {
     "axes": 0,
+    "id": 3,
     "kind": [
      "ScatterState",
      {
@@ -386,6 +390,7 @@
    },
    {
     "axes": 0,
+    "id": 4,
     "kind": [
      "BarState",
      {
@@ -420,6 +425,7 @@
    },
    {
     "axes": 1,
+    "id": 6,
     "kind": [
      "ImageState",
      {
@@ -536,6 +542,7 @@
      }
     ],
     "cell": 0,
+    "id": 1,
     "twin_of": -1
    }
   ],
@@ -641,6 +648,7 @@
   "series": [
    {
     "axes": 0,
+    "id": 2,
     "kind": [
      "Line3DState",
      {
@@ -668,6 +676,7 @@
    },
    {
     "axes": 0,
+    "id": 3,
     "kind": [
      "Scatter3DState",
      {
@@ -696,6 +705,7 @@
    },
    {
     "axes": 0,
+    "id": 4,
     "kind": [
      "SurfaceState",
      {

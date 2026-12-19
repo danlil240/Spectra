@@ -2,6 +2,7 @@
 // (see doc_state.hpp).
 
 #include <algorithm>
+#include <unordered_set>
 #include <spectra/annotation.hpp>
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
@@ -32,6 +33,7 @@ void add_series_entries(fb::FigureDocT& doc, const AxesBase& axes, uint32_t axes
         if (!s)
             continue;
         auto e    = std::make_unique<fb::SeriesEntryT>();
+        e->id     = s->node_id();
         e->axes   = axes_index;
         e->series = std::make_unique<fb::SeriesStateT>(capture(*s));
         e->kind   = capture_kind(*s);
@@ -44,6 +46,7 @@ void add_series_entries(fb::FigureDocT& doc, const AxesBase& axes, uint32_t axes
 uint32_t add_axes_entry(fb::FigureDocT& doc, const AxesBase& axes, int cell, int twin_of)
 {
     auto e     = std::make_unique<fb::AxesEntryT>();
+    e->id      = axes.node_id();
     e->cell    = cell;
     e->twin_of = twin_of;
     if (const auto* a3 = dynamic_cast<const Axes3D*>(&axes))
@@ -122,6 +125,42 @@ std::vector<AxesBase*> document_axes(Figure& figure)
     return out;
 }
 
+// See capture_document().  The figure owns its axes and series as non-const
+// objects; only this view of them is const.
+void assign_node_ids(const Figure& figure)
+{
+    const std::vector<AxesBase*> axes    = document_axes(const_cast<Figure&>(figure));
+    uint64_t                     largest = 0;
+    auto                         note    = [&](uint64_t id)
+    {
+        if ((id >> NODE_COUNTER_BITS) == 0)
+            largest = std::max(largest, id);
+    };
+    for (const AxesBase* a : axes)
+    {
+        note(a->node_id());
+        for (const auto& s : a->series())
+            if (s)
+                note(s->node_id());
+    }
+    std::unordered_set<uint64_t> seen;
+    auto                         give = [&](auto& node)
+    {
+        if (node.node_id() == 0 || !seen.insert(node.node_id()).second)
+        {
+            node.set_node_id(++largest);
+            seen.insert(largest);
+        }
+    };
+    for (AxesBase* a : axes)
+    {
+        give(*a);
+        for (const auto& s : a->series())
+            if (s)
+                give(*s);
+    }
+}
+
 // Gives @p object the properties that differ between @p prev and @p next (an
 // absent state is the defaults); the rest of @p object stays.
 template <class S, class T>
@@ -145,7 +184,7 @@ bool structure_matches(const fb::FigureDocT& a, const fb::FigureDocT& b)
     {
         const auto& x = a.axes[i];
         const auto& y = b.axes[i];
-        if (!x || !y || x->cell != y->cell || x->twin_of != y->twin_of
+        if (!x || !y || x->id != y->id || x->cell != y->cell || x->twin_of != y->twin_of
             || x->axes.type != y->axes.type)
             return false;
     }
@@ -153,7 +192,7 @@ bool structure_matches(const fb::FigureDocT& a, const fb::FigureDocT& b)
     {
         const auto& x = a.series[i];
         const auto& y = b.series[i];
-        if (!x || !y || x->axes != y->axes || x->kind.type != y->kind.type
+        if (!x || !y || x->id != y->id || x->axes != y->axes || x->kind.type != y->kind.type
             || x->plugin_type != y->plugin_type)
             return false;
     }
@@ -174,6 +213,7 @@ std::unique_ptr<Series> new_series(const fb::SeriesEntryT& e)
 
 fb::FigureDocT capture_document(const Figure& figure)
 {
+    assign_node_ids(figure);
     fb::FigureDocT doc;
     doc.figure    = std::make_unique<fb::FigureStateT>(capture(figure));
     doc.grid_rows = figure.grid_rows();
@@ -206,6 +246,12 @@ std::optional<std::vector<Series*>> build_document(const fb::FigureDocT& doc, Fi
     const int rows  = std::max(1, doc.grid_rows);
     const int cols  = std::max(1, doc.grid_cols);
     const int cells = rows * cols;   // at most MAX_GRID_SIDE squared
+
+    // Nodes keep their IDs.  A repeated one is dropped: capture_document()
+    // then gives that node a new ID.
+    std::unordered_set<uint64_t> ids;
+    auto                         keep_id = [&](uint64_t id) -> uint64_t
+    { return id != 0 && ids.insert(id).second ? id : 0; };
 
     std::vector<AxesBase*> axes;
     for (const auto& e : doc.axes)
@@ -247,6 +293,7 @@ std::optional<std::vector<Series*>> build_document(const fb::FigureDocT& doc, Fi
         }
         else
             return std::nullopt;
+        made->set_node_id(keep_id(e->id));
         axes.push_back(made);
     }
 
@@ -260,6 +307,7 @@ std::optional<std::vector<Series*>> build_document(const fb::FigureDocT& doc, Fi
         if (!s)
             continue;   // a type this build does not know (a newer file)
         series[i] = &axes[e->axes]->adopt_series(std::move(s));
+        series[i]->set_node_id(keep_id(e->id));
         set_series_properties(*e, *series[i]);
     }
 

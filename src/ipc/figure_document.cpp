@@ -135,7 +135,7 @@ bool same_document_structure(std::span<const uint8_t> a, std::span<const uint8_t
     {
         const auto* p = xa->Get(i);
         const auto* q = ya->Get(i);
-        if (!p || !q || p->cell() != q->cell() || p->twin_of() != q->twin_of()
+        if (!p || !q || p->id() != q->id() || p->cell() != q->cell() || p->twin_of() != q->twin_of()
             || p->axes_type() != q->axes_type())
             return false;
     }
@@ -148,8 +148,8 @@ bool same_document_structure(std::span<const uint8_t> a, std::span<const uint8_t
     {
         const auto* p = xs->Get(i);
         const auto* q = ys->Get(i);
-        if (!p || !q || p->axes() != q->axes() || p->kind_type() != q->kind_type()
-            || !same_text(p->plugin_type(), q->plugin_type()))
+        if (!p || !q || p->id() != q->id() || p->axes() != q->axes()
+            || p->kind_type() != q->kind_type() || !same_text(p->plugin_type(), q->plugin_type()))
             return false;
     }
     return true;

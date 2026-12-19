@@ -715,6 +715,7 @@ TEST_F(DaemonDocuments, StyleAndStatsDataSendOnlyWhatChanged)
                auto& box = ax.box_plot();
                box.add_box(1.f, std::vector<float>{2.f, 3.f, 3.f, 8.f, 1.f});
                box.set_auto_color_index(old.auto_color_index());
+               box.set_node_id(old.node_id());
                auto& v = ax.series_mut();
                for (size_t k = 0; k < v.size(); ++k)
                    if (v[k].get() == &old)

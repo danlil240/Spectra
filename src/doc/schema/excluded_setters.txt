@@ -45,6 +45,7 @@ Figure::apply_style  applies a StyleSheet through setters that are saved; the sh
 
 # ─── Samples: saved by src/doc/series_data.cpp ───────────────────────────────
 Series::append  adds samples, saved as SeriesData
+Series::set_node_id  node identity, saved as SeriesEntry.id (not a property)
 LineSeries::append  adds samples, saved as SeriesData
 ScatterSeries::append  adds samples, saved as SeriesData
 LineSeries3D::append  adds samples, saved as SeriesData

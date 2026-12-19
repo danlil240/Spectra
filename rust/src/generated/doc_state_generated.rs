@@ -11769,6 +11769,7 @@ impl<'a> AxesEntry<'a> {
   pub const VT_CELL: flatbuffers::VOffsetT = 8;
   pub const VT_TWIN_OF: flatbuffers::VOffsetT = 10;
   pub const VT_ANNOTATIONS: flatbuffers::VOffsetT = 12;
+  pub const VT_ID: flatbuffers::VOffsetT = 14;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -11780,6 +11781,7 @@ impl<'a> AxesEntry<'a> {
     args: &'args AxesEntryArgs<'args>
   ) -> flatbuffers::WIPOffset<AxesEntry<'bldr>> {
     let mut builder = AxesEntryBuilder::new(_fbb);
+    builder.add_id(args.id);
     if let Some(x) = args.annotations { builder.add_annotations(x); }
     builder.add_twin_of(args.twin_of);
     builder.add_cell(args.cell);
@@ -11823,6 +11825,13 @@ impl<'a> AxesEntry<'a> {
     // Created from valid Table for this object
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<AnnotationState>>>>(AxesEntry::VT_ANNOTATIONS, None)}
+  }
+  #[inline]
+  pub fn id(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(AxesEntry::VT_ID, Some(0)).unwrap()}
   }
   #[inline]
   #[allow(non_snake_case)]
@@ -11873,6 +11882,7 @@ impl flatbuffers::Verifiable for AxesEntry<'_> {
      .visit_field::<i32>("cell", Self::VT_CELL, false)?
      .visit_field::<i32>("twin_of", Self::VT_TWIN_OF, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<AnnotationState>>>>("annotations", Self::VT_ANNOTATIONS, false)?
+     .visit_field::<u64>("id", Self::VT_ID, false)?
      .finish();
     Ok(())
   }
@@ -11883,6 +11893,7 @@ pub struct AxesEntryArgs<'a> {
     pub cell: i32,
     pub twin_of: i32,
     pub annotations: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<AnnotationState<'a>>>>>,
+    pub id: u64,
 }
 impl<'a> Default for AxesEntryArgs<'a> {
   #[inline]
@@ -11893,6 +11904,7 @@ impl<'a> Default for AxesEntryArgs<'a> {
       cell: -1,
       twin_of: -1,
       annotations: None,
+      id: 0,
     }
   }
 }
@@ -11921,6 +11933,10 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> AxesEntryBuilder<'a, 'b, A> {
   #[inline]
   pub fn add_annotations(&mut self, annotations: flatbuffers::WIPOffset<flatbuffers::Vector<'b , flatbuffers::ForwardsUOffset<AnnotationState<'b >>>>) {
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(AxesEntry::VT_ANNOTATIONS, annotations);
+  }
+  #[inline]
+  pub fn add_id(&mut self, id: u64) {
+    self.fbb_.push_slot::<u64>(AxesEntry::VT_ID, id, 0);
   }
   #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> AxesEntryBuilder<'a, 'b, A> {
@@ -11964,6 +11980,7 @@ impl core::fmt::Debug for AxesEntry<'_> {
       ds.field("cell", &self.cell());
       ds.field("twin_of", &self.twin_of());
       ds.field("annotations", &self.annotations());
+      ds.field("id", &self.id());
       ds.finish()
   }
 }
@@ -11988,6 +12005,7 @@ impl<'a> SeriesEntry<'a> {
   pub const VT_KIND_TYPE: flatbuffers::VOffsetT = 8;
   pub const VT_KIND: flatbuffers::VOffsetT = 10;
   pub const VT_PLUGIN_TYPE: flatbuffers::VOffsetT = 12;
+  pub const VT_ID: flatbuffers::VOffsetT = 14;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -11999,6 +12017,7 @@ impl<'a> SeriesEntry<'a> {
     args: &'args SeriesEntryArgs<'args>
   ) -> flatbuffers::WIPOffset<SeriesEntry<'bldr>> {
     let mut builder = SeriesEntryBuilder::new(_fbb);
+    builder.add_id(args.id);
     if let Some(x) = args.plugin_type { builder.add_plugin_type(x); }
     if let Some(x) = args.kind { builder.add_kind(x); }
     if let Some(x) = args.series { builder.add_series(x); }
@@ -12042,6 +12061,13 @@ impl<'a> SeriesEntry<'a> {
     // Created from valid Table for this object
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<&str>>(SeriesEntry::VT_PLUGIN_TYPE, None)}
+  }
+  #[inline]
+  pub fn id(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(SeriesEntry::VT_ID, Some(0)).unwrap()}
   }
   #[inline]
   #[allow(non_snake_case)]
@@ -12348,6 +12374,7 @@ impl flatbuffers::Verifiable for SeriesEntry<'_> {
         }
      })?
      .visit_field::<flatbuffers::ForwardsUOffset<&str>>("plugin_type", Self::VT_PLUGIN_TYPE, false)?
+     .visit_field::<u64>("id", Self::VT_ID, false)?
      .finish();
     Ok(())
   }
@@ -12358,6 +12385,7 @@ pub struct SeriesEntryArgs<'a> {
     pub kind_type: SeriesKind,
     pub kind: Option<flatbuffers::WIPOffset<flatbuffers::UnionWIPOffset>>,
     pub plugin_type: Option<flatbuffers::WIPOffset<&'a str>>,
+    pub id: u64,
 }
 impl<'a> Default for SeriesEntryArgs<'a> {
   #[inline]
@@ -12368,6 +12396,7 @@ impl<'a> Default for SeriesEntryArgs<'a> {
       kind_type: SeriesKind::NONE,
       kind: None,
       plugin_type: None,
+      id: 0,
     }
   }
 }
@@ -12396,6 +12425,10 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> SeriesEntryBuilder<'a, 'b, A> {
   #[inline]
   pub fn add_plugin_type(&mut self, plugin_type: flatbuffers::WIPOffset<&'b  str>) {
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(SeriesEntry::VT_PLUGIN_TYPE, plugin_type);
+  }
+  #[inline]
+  pub fn add_id(&mut self, id: u64) {
+    self.fbb_.push_slot::<u64>(SeriesEntry::VT_ID, id, 0);
   }
   #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> SeriesEntryBuilder<'a, 'b, A> {
@@ -12551,6 +12584,7 @@ impl core::fmt::Debug for SeriesEntry<'_> {
         },
       };
       ds.field("plugin_type", &self.plugin_type());
+      ds.field("id", &self.id());
       ds.finish()
   }
 }

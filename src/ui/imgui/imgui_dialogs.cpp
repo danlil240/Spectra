@@ -1544,7 +1544,7 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 if (series_ops::can_snapshot(*ref.series))
                     restorable.push_back(ref);
                 else
-                    defer_series_removal(ref.owner.axes, ref.series);
+                    delete_series(ref.owner.axes, ref.series);
             }
             series_ops::remove_series(series_ops_host_, restorable, std::string(verb) + " series");
         };
@@ -1846,7 +1846,7 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                         {{series_ops::find_axes(series_ops_host_, series_owner), target}},
                         "Remove series");
                 else
-                    defer_series_removal(series_owner, target);
+                    delete_series(series_owner, target);
                 context_menu_series_ = nullptr;
             }
             draw_separator();

@@ -185,6 +185,17 @@ bool apply_document(const fb::FigureDocT& doc, Figure& figure, const SeriesFill&
 std::optional<std::vector<Series*>> build_document(const fb::FigureDocT& doc, Figure& figure);
 void finish_document(const fb::FigureDocT& doc, std::span<Series* const> series);
 
+// One series, for an operation that creates it (src/ipc/figure_ops.hpp).
+// capture_series_entry() gives its entry as in FigureDoc.series, with axes 0
+// (the caller places it) and its node ID as it is.  new_document_series()
+// makes the series of @p entry, empty and without properties, with the
+// entry's node ID; nullptr for a type this build does not know.  Add it to
+// its axes, call apply_series_entry(), give it its samples, then call
+// apply_series_entry() again (as build_document() and finish_document()).
+fb::SeriesEntryT        capture_series_entry(const Series& series);
+std::unique_ptr<Series> new_document_series(const fb::SeriesEntryT& entry);
+void                    apply_series_entry(const fb::SeriesEntryT& entry, Series& series);
+
 // Gives @p figure, built from @p previous, the properties that differ between
 // @p previous and @p next.  Every other property of the figure stays as it is
 // (a window's own pan or zoom).  False, with the figure unchanged, when the two

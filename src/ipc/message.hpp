@@ -38,6 +38,7 @@ enum class MessageType : uint16_t
     REQ_DETACH_FIGURE = 0x0102,
     REQ_MOVE_FIGURE   = 0x0103,
     REQ_SNAPSHOT      = 0x0104,
+    REQ_APPLY_OPS     = 0x0105,   // A window's structure change by node ID (2.0)
 
     // Control (Backend → Agent)
     CMD_ASSIGN_FIGURES = 0x0200,
@@ -54,6 +55,8 @@ enum class MessageType : uint16_t
     STATE_DOCUMENT     = 0x0303,
     STATE_SAMPLES      = 0x0304,
     STATE_DOCUMENT_END = 0x0305,
+    // Operations the backend applied to a figure (REQ_APPLY_OPS).
+    STATE_OPS = 0x0306,
 
     // Events (Agent → Backend)
     EVT_INPUT     = 0x0400,
@@ -652,6 +655,50 @@ struct StateDocumentEndPayload
     uint64_t figure_id = 0;
 };
 
+// One structure change of a figure, naming its series and axes by node ID
+// (Series::node_id(), AxesBase::node_id(); spectra_ipc.fbs SeriesOp).
+struct SeriesOp
+{
+    enum class Kind : uint8_t
+    {
+        Remove = 0,   // series `series`
+        Create = 1,   // series `series` from `entry` and `samples`, in `axes` at `index`
+    };
+    Kind     kind   = Kind::Remove;
+    uint64_t series = 0;
+    // Create: the axes, and the series' place among that axes' series (past
+    // the end: last).
+    uint64_t axes  = 0;
+    uint32_t index = 0;
+    // Create: a doc::fb::SeriesEntry buffer (its `axes` field is not used) and
+    // doc::encode_samples() buffers in the order they apply (the first
+    // replaces, the rest append).
+    std::vector<uint8_t>              entry;
+    std::vector<std::vector<uint8_t>> samples;
+
+    bool operator==(const SeriesOp&) const = default;
+};
+
+// Window to backend: operations on one figure, applied all or none.  The
+// backend refuses with RESP_ERR (the request id, a reason) or sends
+// STATE_OPS to every window that shows the figure, this one too.
+struct ReqApplyOpsPayload
+{
+    uint64_t              figure_id = 0;
+    std::vector<SeriesOp> ops;
+};
+
+// Backend to windows: operations it applied to a figure, in order with the
+// figure's other messages.  window_id and request_id name the window and
+// request they came from.
+struct StateOpsPayload
+{
+    uint64_t              figure_id  = 0;
+    Revision              revision   = 0;   // the backend's revision after them
+    WindowId              window_id  = INVALID_WINDOW;
+    RequestId             request_id = 0;
+    std::vector<SeriesOp> ops;
+};
 // ─── Input event payloads ───────────────────────────────────────────────────
 
 // Agent → Backend: input event from the window.

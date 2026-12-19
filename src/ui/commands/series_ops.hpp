@@ -65,6 +65,11 @@ struct Host
     // Removes `series` from `owner`.  The app defers this to the end of the
     // frame (on_frame callbacks may hold the series); tests remove at once.
     std::function<void(AxesBase* owner, Series* series)> remove;
+    // The user deleted `series` (remove_series(), or its redo), before it is
+    // removed; and an undo created a deleted series again, with its node ID,
+    // at its place.  A window attached to a backend sends these to it.
+    std::function<void(AxesBase& owner, Series& series)> deleted;
+    std::function<void(AxesBase& owner, Series& series)> restored;
     UndoManager*                                         undo = nullptr;
     // Called when undo takes a subplot out of its figure (the subplot made
     // by transfer_to_new_subplot); drop links and selections that name it.

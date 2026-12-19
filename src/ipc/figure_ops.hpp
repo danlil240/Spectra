@@ -1,0 +1,75 @@
+#pragma once
+
+// Structure changes by node ID (SeriesOp, message.hpp) applied to the two
+// forms a figure takes: its document (a window's cache, the backend's record
+// of what the windows have) and a built Figure.
+//
+// The backend applies a window's REQ_APPLY_OPS to its Figure and to what it
+// sent the windows; every window applies the STATE_OPS that follows to its
+// cache and its Figure.  The same function on the same document gives every
+// side the same result.
+
+#include <span>
+#include <string>
+#include <vector>
+
+#include "ipc/figure_document.hpp"
+#include "ipc/message.hpp"
+
+namespace spectra
+{
+class Figure;
+}   // namespace spectra
+
+namespace spectra::ipc
+{
+
+// Applies @p ops in order to FigureDoc buffer @p doc and, when @p samples is
+// not null, to the samples kept with it (FigureSamples.series_index follows
+// the series; a created series' samples are added, the first one replacing).
+// All or none: false, with both unchanged and the reason in @p error, when
+// the buffer does not verify or an op does not apply to the document as the
+// ops before it left it:
+//  - Remove: no series has that ID.
+//  - Create: the ID is 0 or a series or axes has it, no axes has `axes`, or
+//    `entry` does not verify as a SeriesEntry of a known kind, or a samples
+//    buffer does not verify (doc::verify_samples()).
+bool apply_ops(std::vector<uint8_t>&       doc,
+               std::vector<FigureSamples>* samples,
+               std::span<const SeriesOp>   ops,
+               std::string*                error = nullptr);
+
+inline bool apply_ops(FigureDocument&           d,
+                      std::span<const SeriesOp> ops,
+                      std::string*              error = nullptr)
+{
+    return apply_ops(d.doc, &d.samples, ops, error);
+}
+
+enum class OpsMode
+{
+    // All or none, refused as apply_ops() on a document refuses.
+    Strict,
+    // For a window's own Figure, which may already show an op (its own
+    // change) or differ from the backend's (its local edits): an op already
+    // in effect (removing a series it does not have, creating one it has) is
+    // skipped; the others apply.  False when one of those does not (an axes
+    // it does not have, a bad entry or samples): build the figure again.
+    Lenient,
+};
+
+// Applies @p ops to @p figure.  A created series gets its entry's properties
+// and node ID, then its samples, then its properties again
+// (doc::new_document_series()), at its place among its axes' series.
+bool apply_ops(Figure&                   figure,
+               std::span<const SeriesOp> ops,
+               OpsMode                   mode,
+               std::string*              error = nullptr);
+
+// The op that creates @p series again where it is in @p figure, with its
+// node ID, properties and samples (the undo of a Remove).  False when the
+// series or its axes has no node ID, or its samples do not fit in one
+// message.
+bool create_op_for(const Figure& figure, const Series& series, SeriesOp& out);
+
+}   // namespace spectra::ipc

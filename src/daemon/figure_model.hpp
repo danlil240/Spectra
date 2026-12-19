@@ -410,6 +410,20 @@ class FigureModel
                         std::span<const uint16_t> props,
                         std::span<const uint8_t>  state,
                         std::string*              why);
+    // REQ_APPLY_OPS from a window: applies @p ops (by node ID) to the Figure
+    // of a figure this model draws, all or none, and to what the windows were
+    // sent (sent_doc, sent_series), as each window applies the STATE_OPS that
+    // follows to its cache.  A removed series keeps its slot, marked removed,
+    // so that clients' series numbers stay; a created series takes the slot
+    // a window removed it from (step 2 creates only those: an undo).  Bumps
+    // the revision.  False, with nothing changed and the reason in @p why,
+    // for an unknown or app figure, a Create with no such slot, or an op that
+    // does not apply to the Figure or to what the windows were sent
+    // (ipc::apply_ops()).
+    bool apply_ops(uint64_t figure_id, std::span<const ipc::SeriesOp> ops, std::string* why);
+    // Whether series @p series_index of @p figure_id was removed by a window
+    // (apply_ops()): requests that name it are refused.
+    bool series_removed(uint64_t figure_id, uint32_t series_index) const;
     // The Figure of @p figure_id, for export; null when there is no such
     // figure.  Valid until the next model call.
     const Figure* live_figure(uint64_t figure_id);
@@ -459,6 +473,10 @@ class FigureModel
         // visibility is kept here.
         bool placeholder = false;
         bool visible     = true;
+        // Removed by a window (apply_ops()): the slot keeps its number and the
+        // node ID of its series, which an undo creates again.
+        bool     removed = false;
+        uint64_t node_id = 0;
         // Whether a client set the line / marker style: the snapshot says
         // SERIES_STYLE_UNSET (the type's own) otherwise.
         bool line_style_set   = false;

@@ -466,6 +466,26 @@ class ImGuiIntegration
     }
     const series_ops::Host& series_ops_host() const { return series_ops_host_; }
 
+    // Told when the user deletes a series and when an undo creates a deleted
+    // one again: series_ops::Host::deleted / restored, the inspector's row
+    // buttons, and delete_series() (a window attached to a backend).
+    void set_series_structure_hooks(std::function<void(AxesBase&, Series&)> deleted,
+                                    std::function<void(AxesBase&, Series&)> restored)
+    {
+        series_ops_host_.deleted  = deleted;
+        series_ops_host_.restored = restored;
+        inspector_.set_series_structure_hooks(std::move(deleted), std::move(restored));
+    }
+
+    // The user deletes a series that cannot be restored (no undo): told to
+    // the deleted hook, then removed at the end of the frame.
+    void delete_series(AxesBase* owner, Series* series)
+    {
+        if (owner && series && series_ops_host_.deleted)
+            series_ops_host_.deleted(*owner, *series);
+        defer_series_removal(owner, series);
+    }
+
     // The figure and axes under a screen point, among the figures on screen:
     // with split panes the figure of the pane under the point (looked up with
     // the series ops host), else `active`.  Canvas drops land there.

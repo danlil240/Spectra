@@ -119,6 +119,12 @@ std::optional<ReqExportFigurePayload> decode_req_export_figure(std::span<const u
 std::vector<uint8_t>                   encode_req_set_properties(const ReqSetPropertiesPayload& p);
 std::optional<ReqSetPropertiesPayload> decode_req_set_properties(std::span<const uint8_t> data);
 
+std::vector<uint8_t>              encode_req_apply_ops(const ReqApplyOpsPayload& p);
+std::optional<ReqApplyOpsPayload> decode_req_apply_ops(std::span<const uint8_t> data);
+
+std::vector<uint8_t>           encode_state_ops(const StateOpsPayload& p);
+std::optional<StateOpsPayload> decode_state_ops(std::span<const uint8_t> data);
+
 std::vector<uint8_t> encode_req_set_color_values(const ReqSetColorValuesPayload& p);
 std::optional<ReqSetColorValuesPayload> decode_req_set_color_values(std::span<const uint8_t> data);
 

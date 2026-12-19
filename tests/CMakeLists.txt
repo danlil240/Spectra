@@ -125,6 +125,8 @@ set(SPECTRA_UNIT_TESTS
     test_set_properties
     test_daemon_refusals
     test_get_document
+    test_figure_ops
+    test_window_ops
     test_publish_pacer
     test_bugfix_data
     test_bugfix_embed

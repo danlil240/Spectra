@@ -496,6 +496,57 @@ TEST(SetProperties, PayloadRoundTrips)
     EXPECT_FALSE(ipc::decode_req_set_properties(ipc::encode_req_set_properties(req)));
 }
 
+TEST(SetProperties, ApplyOpsPayloadRoundTrips)
+{
+    ipc::SeriesOp remove;
+    remove.kind   = ipc::SeriesOp::Kind::Remove;
+    remove.series = 5;
+    ipc::SeriesOp create;
+    create.kind    = ipc::SeriesOp::Kind::Create;
+    create.series  = 6;
+    create.axes    = 7;
+    create.index   = 2;
+    create.entry   = {1, 2, 3};
+    create.samples = {{4, 5}, {6}};
+    ipc::ReqApplyOpsPayload req;
+    req.figure_id  = 9;
+    req.ops        = {remove, create};
+    const auto got = ipc::decode_req_apply_ops(ipc::encode_req_apply_ops(req));
+    ASSERT_TRUE(got);
+    EXPECT_EQ(got->figure_id, 9u);
+    ASSERT_EQ(got->ops.size(), 2u);
+    EXPECT_EQ(got->ops[0], remove);
+    EXPECT_EQ(got->ops[1], create);
+    EXPECT_FALSE(ipc::decode_req_apply_ops(std::vector<uint8_t>{1, 2, 3}));
+}
+
+TEST(SetProperties, StateOpsPayloadRoundTrips)
+{
+    ipc::SeriesOp op;
+    op.kind    = ipc::SeriesOp::Kind::Create;
+    op.series  = 4;
+    op.axes    = 3;
+    op.index   = 1;
+    op.entry   = {7};
+    op.samples = {{8, 9}};
+    ipc::StateOpsPayload req;
+    req.figure_id  = 9;
+    req.revision   = 12;
+    req.window_id  = 3;
+    req.request_id = 8;
+    req.ops        = {op, op};
+    const auto got = ipc::decode_state_ops(ipc::encode_state_ops(req));
+    ASSERT_TRUE(got);
+    EXPECT_EQ(got->figure_id, 9u);
+    EXPECT_EQ(got->revision, 12u);
+    EXPECT_EQ(got->window_id, 3u);
+    EXPECT_EQ(got->request_id, 8u);
+    ASSERT_EQ(got->ops.size(), 2u);
+    EXPECT_EQ(got->ops[0], op);
+    EXPECT_EQ(got->ops[1], op);
+    EXPECT_FALSE(ipc::decode_state_ops(std::vector<uint8_t>{1, 2, 3}));
+}
+
 // Every refusal says why and leaves the figure as it was.
 TEST(SetProperties, BadRequestsAreRefusedWithAReason)
 {

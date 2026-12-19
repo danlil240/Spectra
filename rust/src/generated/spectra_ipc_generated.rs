@@ -276,6 +276,91 @@ impl<'a> flatbuffers::Verifiable for DiffOpType {
 
 impl flatbuffers::SimpleToVerifyInSlice for DiffOpType {}
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
+pub const ENUM_MIN_SERIES_OP_KIND: u8 = 0;
+#[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
+pub const ENUM_MAX_SERIES_OP_KIND: u8 = 1;
+#[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
+#[allow(non_camel_case_types)]
+pub const ENUM_VALUES_SERIES_OP_KIND: [SeriesOpKind; 2] = [
+  SeriesOpKind::REMOVE,
+  SeriesOpKind::CREATE,
+];
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[repr(transparent)]
+pub struct SeriesOpKind(pub u8);
+#[allow(non_upper_case_globals)]
+impl SeriesOpKind {
+  pub const REMOVE: Self = Self(0);
+  pub const CREATE: Self = Self(1);
+
+  pub const ENUM_MIN: u8 = 0;
+  pub const ENUM_MAX: u8 = 1;
+  pub const ENUM_VALUES: &'static [Self] = &[
+    Self::REMOVE,
+    Self::CREATE,
+  ];
+  /// Returns the variant's name or "" if unknown.
+  pub fn variant_name(self) -> Option<&'static str> {
+    match self {
+      Self::REMOVE => Some("REMOVE"),
+      Self::CREATE => Some("CREATE"),
+      _ => None,
+    }
+  }
+}
+impl core::fmt::Debug for SeriesOpKind {
+  fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+    if let Some(name) = self.variant_name() {
+      f.write_str(name)
+    } else {
+      f.write_fmt(format_args!("<UNKNOWN {:?}>", self.0))
+    }
+  }
+}
+impl<'a> flatbuffers::Follow<'a> for SeriesOpKind {
+  type Inner = Self;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    let b = flatbuffers::read_scalar_at::<u8>(buf, loc);
+    Self(b)
+  }
+}
+
+impl flatbuffers::Push for SeriesOpKind {
+    type Output = SeriesOpKind;
+    #[inline]
+    unsafe fn push(&self, dst: &mut [u8], _written_len: usize) {
+        flatbuffers::emplace_scalar::<u8>(dst, self.0);
+    }
+}
+
+impl flatbuffers::EndianScalar for SeriesOpKind {
+  type Scalar = u8;
+  #[inline]
+  fn to_little_endian(self) -> u8 {
+    self.0.to_le()
+  }
+  #[inline]
+  #[allow(clippy::wrong_self_convention)]
+  fn from_little_endian(v: u8) -> Self {
+    let b = u8::from_le(v);
+    Self(b)
+  }
+}
+
+impl<'a> flatbuffers::Verifiable for SeriesOpKind {
+  #[inline]
+  fn run_verifier(
+    v: &mut flatbuffers::Verifier, pos: usize
+  ) -> Result<(), flatbuffers::InvalidFlatbuffer> {
+    use self::flatbuffers::Verifiable;
+    u8::run_verifier(v, pos)
+  }
+}
+
+impl flatbuffers::SimpleToVerifyInSlice for SeriesOpKind {}
+#[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MIN_INPUT_TYPE: u8 = 1;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MAX_INPUT_TYPE: u8 = 5;
@@ -3392,6 +3477,564 @@ impl core::fmt::Debug for StateDocumentEndPayload<'_> {
   fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     let mut ds = f.debug_struct("StateDocumentEndPayload");
       ds.field("figure_id", &self.figure_id());
+      ds.finish()
+  }
+}
+pub enum SamplesBufferOffset {}
+#[derive(Copy, Clone, PartialEq)]
+
+pub struct SamplesBuffer<'a> {
+  pub _tab: flatbuffers::Table<'a>,
+}
+
+impl<'a> flatbuffers::Follow<'a> for SamplesBuffer<'a> {
+  type Inner = SamplesBuffer<'a>;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    Self { _tab: flatbuffers::Table::new(buf, loc) }
+  }
+}
+
+impl<'a> SamplesBuffer<'a> {
+  pub const VT_DATA: flatbuffers::VOffsetT = 4;
+
+  #[inline]
+  pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
+    SamplesBuffer { _tab: table }
+  }
+  #[allow(unused_mut)]
+  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: flatbuffers::Allocator + 'bldr>(
+    _fbb: &'mut_bldr mut flatbuffers::FlatBufferBuilder<'bldr, A>,
+    args: &'args SamplesBufferArgs<'args>
+  ) -> flatbuffers::WIPOffset<SamplesBuffer<'bldr>> {
+    let mut builder = SamplesBufferBuilder::new(_fbb);
+    if let Some(x) = args.data { builder.add_data(x); }
+    builder.finish()
+  }
+
+
+  #[inline]
+  pub fn data(&self) -> Option<flatbuffers::Vector<'a, u8>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u8>>>(SamplesBuffer::VT_DATA, None)}
+  }
+}
+
+impl flatbuffers::Verifiable for SamplesBuffer<'_> {
+  #[inline]
+  fn run_verifier(
+    v: &mut flatbuffers::Verifier, pos: usize
+  ) -> Result<(), flatbuffers::InvalidFlatbuffer> {
+    use self::flatbuffers::Verifiable;
+    v.visit_table(pos)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("data", Self::VT_DATA, false)?
+     .finish();
+    Ok(())
+  }
+}
+pub struct SamplesBufferArgs<'a> {
+    pub data: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
+}
+impl<'a> Default for SamplesBufferArgs<'a> {
+  #[inline]
+  fn default() -> Self {
+    SamplesBufferArgs {
+      data: None,
+    }
+  }
+}
+
+pub struct SamplesBufferBuilder<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> {
+  fbb_: &'b mut flatbuffers::FlatBufferBuilder<'a, A>,
+  start_: flatbuffers::WIPOffset<flatbuffers::TableUnfinishedWIPOffset>,
+}
+impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> SamplesBufferBuilder<'a, 'b, A> {
+  #[inline]
+  pub fn add_data(&mut self, data: flatbuffers::WIPOffset<flatbuffers::Vector<'b , u8>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(SamplesBuffer::VT_DATA, data);
+  }
+  #[inline]
+  pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> SamplesBufferBuilder<'a, 'b, A> {
+    let start = _fbb.start_table();
+    SamplesBufferBuilder {
+      fbb_: _fbb,
+      start_: start,
+    }
+  }
+  #[inline]
+  pub fn finish(self) -> flatbuffers::WIPOffset<SamplesBuffer<'a>> {
+    let o = self.fbb_.end_table(self.start_);
+    flatbuffers::WIPOffset::new(o.value())
+  }
+}
+
+impl core::fmt::Debug for SamplesBuffer<'_> {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    let mut ds = f.debug_struct("SamplesBuffer");
+      ds.field("data", &self.data());
+      ds.finish()
+  }
+}
+pub enum SeriesOpOffset {}
+#[derive(Copy, Clone, PartialEq)]
+
+pub struct SeriesOp<'a> {
+  pub _tab: flatbuffers::Table<'a>,
+}
+
+impl<'a> flatbuffers::Follow<'a> for SeriesOp<'a> {
+  type Inner = SeriesOp<'a>;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    Self { _tab: flatbuffers::Table::new(buf, loc) }
+  }
+}
+
+impl<'a> SeriesOp<'a> {
+  pub const VT_KIND: flatbuffers::VOffsetT = 4;
+  pub const VT_SERIES: flatbuffers::VOffsetT = 6;
+  pub const VT_AXES: flatbuffers::VOffsetT = 8;
+  pub const VT_INDEX: flatbuffers::VOffsetT = 10;
+  pub const VT_ENTRY: flatbuffers::VOffsetT = 12;
+  pub const VT_SAMPLES: flatbuffers::VOffsetT = 14;
+
+  #[inline]
+  pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
+    SeriesOp { _tab: table }
+  }
+  #[allow(unused_mut)]
+  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: flatbuffers::Allocator + 'bldr>(
+    _fbb: &'mut_bldr mut flatbuffers::FlatBufferBuilder<'bldr, A>,
+    args: &'args SeriesOpArgs<'args>
+  ) -> flatbuffers::WIPOffset<SeriesOp<'bldr>> {
+    let mut builder = SeriesOpBuilder::new(_fbb);
+    builder.add_axes(args.axes);
+    builder.add_series(args.series);
+    if let Some(x) = args.samples { builder.add_samples(x); }
+    if let Some(x) = args.entry { builder.add_entry(x); }
+    builder.add_index(args.index);
+    builder.add_kind(args.kind);
+    builder.finish()
+  }
+
+
+  #[inline]
+  pub fn kind(&self) -> SeriesOpKind {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<SeriesOpKind>(SeriesOp::VT_KIND, Some(SeriesOpKind::REMOVE)).unwrap()}
+  }
+  #[inline]
+  pub fn series(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(SeriesOp::VT_SERIES, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn axes(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(SeriesOp::VT_AXES, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn index(&self) -> u32 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u32>(SeriesOp::VT_INDEX, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn entry(&self) -> Option<flatbuffers::Vector<'a, u8>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u8>>>(SeriesOp::VT_ENTRY, None)}
+  }
+  #[inline]
+  pub fn samples(&self) -> Option<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<SamplesBuffer<'a>>>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<SamplesBuffer>>>>(SeriesOp::VT_SAMPLES, None)}
+  }
+}
+
+impl flatbuffers::Verifiable for SeriesOp<'_> {
+  #[inline]
+  fn run_verifier(
+    v: &mut flatbuffers::Verifier, pos: usize
+  ) -> Result<(), flatbuffers::InvalidFlatbuffer> {
+    use self::flatbuffers::Verifiable;
+    v.visit_table(pos)?
+     .visit_field::<SeriesOpKind>("kind", Self::VT_KIND, false)?
+     .visit_field::<u64>("series", Self::VT_SERIES, false)?
+     .visit_field::<u64>("axes", Self::VT_AXES, false)?
+     .visit_field::<u32>("index", Self::VT_INDEX, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("entry", Self::VT_ENTRY, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<SamplesBuffer>>>>("samples", Self::VT_SAMPLES, false)?
+     .finish();
+    Ok(())
+  }
+}
+pub struct SeriesOpArgs<'a> {
+    pub kind: SeriesOpKind,
+    pub series: u64,
+    pub axes: u64,
+    pub index: u32,
+    pub entry: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
+    pub samples: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<SamplesBuffer<'a>>>>>,
+}
+impl<'a> Default for SeriesOpArgs<'a> {
+  #[inline]
+  fn default() -> Self {
+    SeriesOpArgs {
+      kind: SeriesOpKind::REMOVE,
+      series: 0,
+      axes: 0,
+      index: 0,
+      entry: None,
+      samples: None,
+    }
+  }
+}
+
+pub struct SeriesOpBuilder<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> {
+  fbb_: &'b mut flatbuffers::FlatBufferBuilder<'a, A>,
+  start_: flatbuffers::WIPOffset<flatbuffers::TableUnfinishedWIPOffset>,
+}
+impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> SeriesOpBuilder<'a, 'b, A> {
+  #[inline]
+  pub fn add_kind(&mut self, kind: SeriesOpKind) {
+    self.fbb_.push_slot::<SeriesOpKind>(SeriesOp::VT_KIND, kind, SeriesOpKind::REMOVE);
+  }
+  #[inline]
+  pub fn add_series(&mut self, series: u64) {
+    self.fbb_.push_slot::<u64>(SeriesOp::VT_SERIES, series, 0);
+  }
+  #[inline]
+  pub fn add_axes(&mut self, axes: u64) {
+    self.fbb_.push_slot::<u64>(SeriesOp::VT_AXES, axes, 0);
+  }
+  #[inline]
+  pub fn add_index(&mut self, index: u32) {
+    self.fbb_.push_slot::<u32>(SeriesOp::VT_INDEX, index, 0);
+  }
+  #[inline]
+  pub fn add_entry(&mut self, entry: flatbuffers::WIPOffset<flatbuffers::Vector<'b , u8>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(SeriesOp::VT_ENTRY, entry);
+  }
+  #[inline]
+  pub fn add_samples(&mut self, samples: flatbuffers::WIPOffset<flatbuffers::Vector<'b , flatbuffers::ForwardsUOffset<SamplesBuffer<'b >>>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(SeriesOp::VT_SAMPLES, samples);
+  }
+  #[inline]
+  pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> SeriesOpBuilder<'a, 'b, A> {
+    let start = _fbb.start_table();
+    SeriesOpBuilder {
+      fbb_: _fbb,
+      start_: start,
+    }
+  }
+  #[inline]
+  pub fn finish(self) -> flatbuffers::WIPOffset<SeriesOp<'a>> {
+    let o = self.fbb_.end_table(self.start_);
+    flatbuffers::WIPOffset::new(o.value())
+  }
+}
+
+impl core::fmt::Debug for SeriesOp<'_> {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    let mut ds = f.debug_struct("SeriesOp");
+      ds.field("kind", &self.kind());
+      ds.field("series", &self.series());
+      ds.field("axes", &self.axes());
+      ds.field("index", &self.index());
+      ds.field("entry", &self.entry());
+      ds.field("samples", &self.samples());
+      ds.finish()
+  }
+}
+pub enum ReqApplyOpsPayloadOffset {}
+#[derive(Copy, Clone, PartialEq)]
+
+pub struct ReqApplyOpsPayload<'a> {
+  pub _tab: flatbuffers::Table<'a>,
+}
+
+impl<'a> flatbuffers::Follow<'a> for ReqApplyOpsPayload<'a> {
+  type Inner = ReqApplyOpsPayload<'a>;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    Self { _tab: flatbuffers::Table::new(buf, loc) }
+  }
+}
+
+impl<'a> ReqApplyOpsPayload<'a> {
+  pub const VT_FIGURE_ID: flatbuffers::VOffsetT = 4;
+  pub const VT_OPS: flatbuffers::VOffsetT = 6;
+
+  #[inline]
+  pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
+    ReqApplyOpsPayload { _tab: table }
+  }
+  #[allow(unused_mut)]
+  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: flatbuffers::Allocator + 'bldr>(
+    _fbb: &'mut_bldr mut flatbuffers::FlatBufferBuilder<'bldr, A>,
+    args: &'args ReqApplyOpsPayloadArgs<'args>
+  ) -> flatbuffers::WIPOffset<ReqApplyOpsPayload<'bldr>> {
+    let mut builder = ReqApplyOpsPayloadBuilder::new(_fbb);
+    builder.add_figure_id(args.figure_id);
+    if let Some(x) = args.ops { builder.add_ops(x); }
+    builder.finish()
+  }
+
+
+  #[inline]
+  pub fn figure_id(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(ReqApplyOpsPayload::VT_FIGURE_ID, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn ops(&self) -> Option<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<SeriesOp<'a>>>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<SeriesOp>>>>(ReqApplyOpsPayload::VT_OPS, None)}
+  }
+}
+
+impl flatbuffers::Verifiable for ReqApplyOpsPayload<'_> {
+  #[inline]
+  fn run_verifier(
+    v: &mut flatbuffers::Verifier, pos: usize
+  ) -> Result<(), flatbuffers::InvalidFlatbuffer> {
+    use self::flatbuffers::Verifiable;
+    v.visit_table(pos)?
+     .visit_field::<u64>("figure_id", Self::VT_FIGURE_ID, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<SeriesOp>>>>("ops", Self::VT_OPS, false)?
+     .finish();
+    Ok(())
+  }
+}
+pub struct ReqApplyOpsPayloadArgs<'a> {
+    pub figure_id: u64,
+    pub ops: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<SeriesOp<'a>>>>>,
+}
+impl<'a> Default for ReqApplyOpsPayloadArgs<'a> {
+  #[inline]
+  fn default() -> Self {
+    ReqApplyOpsPayloadArgs {
+      figure_id: 0,
+      ops: None,
+    }
+  }
+}
+
+pub struct ReqApplyOpsPayloadBuilder<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> {
+  fbb_: &'b mut flatbuffers::FlatBufferBuilder<'a, A>,
+  start_: flatbuffers::WIPOffset<flatbuffers::TableUnfinishedWIPOffset>,
+}
+impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> ReqApplyOpsPayloadBuilder<'a, 'b, A> {
+  #[inline]
+  pub fn add_figure_id(&mut self, figure_id: u64) {
+    self.fbb_.push_slot::<u64>(ReqApplyOpsPayload::VT_FIGURE_ID, figure_id, 0);
+  }
+  #[inline]
+  pub fn add_ops(&mut self, ops: flatbuffers::WIPOffset<flatbuffers::Vector<'b , flatbuffers::ForwardsUOffset<SeriesOp<'b >>>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ReqApplyOpsPayload::VT_OPS, ops);
+  }
+  #[inline]
+  pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> ReqApplyOpsPayloadBuilder<'a, 'b, A> {
+    let start = _fbb.start_table();
+    ReqApplyOpsPayloadBuilder {
+      fbb_: _fbb,
+      start_: start,
+    }
+  }
+  #[inline]
+  pub fn finish(self) -> flatbuffers::WIPOffset<ReqApplyOpsPayload<'a>> {
+    let o = self.fbb_.end_table(self.start_);
+    flatbuffers::WIPOffset::new(o.value())
+  }
+}
+
+impl core::fmt::Debug for ReqApplyOpsPayload<'_> {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    let mut ds = f.debug_struct("ReqApplyOpsPayload");
+      ds.field("figure_id", &self.figure_id());
+      ds.field("ops", &self.ops());
+      ds.finish()
+  }
+}
+pub enum StateOpsPayloadOffset {}
+#[derive(Copy, Clone, PartialEq)]
+
+pub struct StateOpsPayload<'a> {
+  pub _tab: flatbuffers::Table<'a>,
+}
+
+impl<'a> flatbuffers::Follow<'a> for StateOpsPayload<'a> {
+  type Inner = StateOpsPayload<'a>;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    Self { _tab: flatbuffers::Table::new(buf, loc) }
+  }
+}
+
+impl<'a> StateOpsPayload<'a> {
+  pub const VT_FIGURE_ID: flatbuffers::VOffsetT = 4;
+  pub const VT_REVISION: flatbuffers::VOffsetT = 6;
+  pub const VT_WINDOW_ID: flatbuffers::VOffsetT = 8;
+  pub const VT_REQUEST_ID: flatbuffers::VOffsetT = 10;
+  pub const VT_OPS: flatbuffers::VOffsetT = 12;
+
+  #[inline]
+  pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
+    StateOpsPayload { _tab: table }
+  }
+  #[allow(unused_mut)]
+  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: flatbuffers::Allocator + 'bldr>(
+    _fbb: &'mut_bldr mut flatbuffers::FlatBufferBuilder<'bldr, A>,
+    args: &'args StateOpsPayloadArgs<'args>
+  ) -> flatbuffers::WIPOffset<StateOpsPayload<'bldr>> {
+    let mut builder = StateOpsPayloadBuilder::new(_fbb);
+    builder.add_request_id(args.request_id);
+    builder.add_window_id(args.window_id);
+    builder.add_revision(args.revision);
+    builder.add_figure_id(args.figure_id);
+    if let Some(x) = args.ops { builder.add_ops(x); }
+    builder.finish()
+  }
+
+
+  #[inline]
+  pub fn figure_id(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(StateOpsPayload::VT_FIGURE_ID, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn revision(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(StateOpsPayload::VT_REVISION, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn window_id(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(StateOpsPayload::VT_WINDOW_ID, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn request_id(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(StateOpsPayload::VT_REQUEST_ID, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn ops(&self) -> Option<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<SeriesOp<'a>>>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<SeriesOp>>>>(StateOpsPayload::VT_OPS, None)}
+  }
+}
+
+impl flatbuffers::Verifiable for StateOpsPayload<'_> {
+  #[inline]
+  fn run_verifier(
+    v: &mut flatbuffers::Verifier, pos: usize
+  ) -> Result<(), flatbuffers::InvalidFlatbuffer> {
+    use self::flatbuffers::Verifiable;
+    v.visit_table(pos)?
+     .visit_field::<u64>("figure_id", Self::VT_FIGURE_ID, false)?
+     .visit_field::<u64>("revision", Self::VT_REVISION, false)?
+     .visit_field::<u64>("window_id", Self::VT_WINDOW_ID, false)?
+     .visit_field::<u64>("request_id", Self::VT_REQUEST_ID, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<SeriesOp>>>>("ops", Self::VT_OPS, false)?
+     .finish();
+    Ok(())
+  }
+}
+pub struct StateOpsPayloadArgs<'a> {
+    pub figure_id: u64,
+    pub revision: u64,
+    pub window_id: u64,
+    pub request_id: u64,
+    pub ops: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<SeriesOp<'a>>>>>,
+}
+impl<'a> Default for StateOpsPayloadArgs<'a> {
+  #[inline]
+  fn default() -> Self {
+    StateOpsPayloadArgs {
+      figure_id: 0,
+      revision: 0,
+      window_id: 0,
+      request_id: 0,
+      ops: None,
+    }
+  }
+}
+
+pub struct StateOpsPayloadBuilder<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> {
+  fbb_: &'b mut flatbuffers::FlatBufferBuilder<'a, A>,
+  start_: flatbuffers::WIPOffset<flatbuffers::TableUnfinishedWIPOffset>,
+}
+impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> StateOpsPayloadBuilder<'a, 'b, A> {
+  #[inline]
+  pub fn add_figure_id(&mut self, figure_id: u64) {
+    self.fbb_.push_slot::<u64>(StateOpsPayload::VT_FIGURE_ID, figure_id, 0);
+  }
+  #[inline]
+  pub fn add_revision(&mut self, revision: u64) {
+    self.fbb_.push_slot::<u64>(StateOpsPayload::VT_REVISION, revision, 0);
+  }
+  #[inline]
+  pub fn add_window_id(&mut self, window_id: u64) {
+    self.fbb_.push_slot::<u64>(StateOpsPayload::VT_WINDOW_ID, window_id, 0);
+  }
+  #[inline]
+  pub fn add_request_id(&mut self, request_id: u64) {
+    self.fbb_.push_slot::<u64>(StateOpsPayload::VT_REQUEST_ID, request_id, 0);
+  }
+  #[inline]
+  pub fn add_ops(&mut self, ops: flatbuffers::WIPOffset<flatbuffers::Vector<'b , flatbuffers::ForwardsUOffset<SeriesOp<'b >>>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(StateOpsPayload::VT_OPS, ops);
+  }
+  #[inline]
+  pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> StateOpsPayloadBuilder<'a, 'b, A> {
+    let start = _fbb.start_table();
+    StateOpsPayloadBuilder {
+      fbb_: _fbb,
+      start_: start,
+    }
+  }
+  #[inline]
+  pub fn finish(self) -> flatbuffers::WIPOffset<StateOpsPayload<'a>> {
+    let o = self.fbb_.end_table(self.start_);
+    flatbuffers::WIPOffset::new(o.value())
+  }
+}
+
+impl core::fmt::Debug for StateOpsPayload<'_> {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    let mut ds = f.debug_struct("StateOpsPayload");
+      ds.field("figure_id", &self.figure_id());
+      ds.field("revision", &self.revision());
+      ds.field("window_id", &self.window_id());
+      ds.field("request_id", &self.request_id());
+      ds.field("ops", &self.ops());
       ds.finish()
   }
 }

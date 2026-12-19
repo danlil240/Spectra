@@ -262,7 +262,7 @@ std::vector<CommandDescriptor> make_series_commands(CommandContext& ctx)
                             if (series_ops::can_snapshot(*ref.series))
                                 restorable.push_back(ref);
                             else
-                                imgui_ui->defer_series_removal(ref.owner.axes, ref.series);
+                                imgui_ui->delete_series(ref.owner.axes, ref.series);
                         }
                         series_ops::remove_series(
                             host,

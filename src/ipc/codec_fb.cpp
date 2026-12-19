@@ -964,6 +964,134 @@ std::optional<ReqSetPropertiesPayload> decode_fb_req_set_properties(std::span<co
     return p;
 }
 
+// The ops of a REQ_APPLY_OPS / STATE_OPS payload, as fb::SeriesOp offsets.
+static std::vector<flatbuffers::Offset<fb::SeriesOp>> build_fb_series_ops(
+    flatbuffers::FlatBufferBuilder& fbb,
+    std::span<const SeriesOp>       ops)
+{
+    std::vector<flatbuffers::Offset<fb::SeriesOp>> out;
+    out.reserve(ops.size());
+    for (const auto& op : ops)
+    {
+        std::vector<flatbuffers::Offset<fb::SamplesBuffer>> samples;
+        samples.reserve(op.samples.size());
+        for (const auto& s : op.samples)
+            samples.push_back(fb::CreateSamplesBuffer(fbb, fbb.CreateVector(s)));
+        out.push_back(
+            fb::CreateSeriesOp(fbb,
+                               static_cast<fb::SeriesOpKind>(static_cast<uint8_t>(op.kind)),
+                               op.series,
+                               op.axes,
+                               op.index,
+                               fbb.CreateVector(op.entry),
+                               fbb.CreateVector(samples)));
+    }
+    return out;
+}
+
+// A flatbuffers vector of fb::SeriesOp back into std::vector<SeriesOp>.  A
+// null vector is empty; an op with a kind outside 0..1 refuses the payload.
+static std::optional<std::vector<SeriesOp>> read_fb_series_ops(
+    const flatbuffers::Vector<flatbuffers::Offset<fb::SeriesOp>>* ops)
+{
+    std::vector<SeriesOp> out;
+    if (!ops)
+        return out;
+    out.reserve(ops->size());
+    for (const auto* f : *ops)
+    {
+        if (static_cast<uint8_t>(f->kind()) > static_cast<uint8_t>(SeriesOp::Kind::Create))
+            return std::nullopt;
+        SeriesOp op;
+        op.kind   = static_cast<SeriesOp::Kind>(static_cast<uint8_t>(f->kind()));
+        op.series = f->series();
+        op.axes   = f->axes();
+        op.index  = f->index();
+        if (f->entry())
+            op.entry.assign(f->entry()->begin(), f->entry()->end());
+        if (f->samples())
+        {
+            for (const auto* s : *f->samples())
+            {
+                std::vector<uint8_t> b;
+                if (s && s->data())
+                    b.assign(s->data()->begin(), s->data()->end());
+                op.samples.push_back(std::move(b));
+            }
+        }
+        out.push_back(std::move(op));
+    }
+    return out;
+}
+
+std::vector<uint8_t> encode_fb_req_apply_ops(const ReqApplyOpsPayload& p)
+{
+    size_t bytes = 64;
+    for (const auto& op : p.ops)
+    {
+        bytes += 64 + op.entry.size();
+        for (const auto& s : op.samples)
+            bytes += 32 + s.size();
+    }
+    flatbuffers::FlatBufferBuilder fbb(bytes);
+    const auto                     ops = build_fb_series_ops(fbb, p.ops);
+    fbb.Finish(fb::CreateReqApplyOpsPayload(fbb, p.figure_id, fbb.CreateVector(ops)));
+    return finalize(fbb);
+}
+
+std::optional<ReqApplyOpsPayload> decode_fb_req_apply_ops(std::span<const uint8_t> data)
+{
+    flatbuffers::Verifier v(data.data(), data.size());
+    if (!v.VerifyBuffer<fb::ReqApplyOpsPayload>())
+        return std::nullopt;
+    const auto*        root = flatbuffers::GetRoot<fb::ReqApplyOpsPayload>(data.data());
+    ReqApplyOpsPayload p;
+    p.figure_id    = root->figure_id();
+    const auto ops = read_fb_series_ops(root->ops());
+    if (!ops)
+        return std::nullopt;
+    p.ops = std::move(*ops);
+    return p;
+}
+
+std::vector<uint8_t> encode_fb_state_ops(const StateOpsPayload& p)
+{
+    size_t bytes = 64;
+    for (const auto& op : p.ops)
+    {
+        bytes += 64 + op.entry.size();
+        for (const auto& s : op.samples)
+            bytes += 32 + s.size();
+    }
+    flatbuffers::FlatBufferBuilder fbb(bytes);
+    const auto                     ops = build_fb_series_ops(fbb, p.ops);
+    fbb.Finish(fb::CreateStateOpsPayload(fbb,
+                                         p.figure_id,
+                                         p.revision,
+                                         p.window_id,
+                                         p.request_id,
+                                         fbb.CreateVector(ops)));
+    return finalize(fbb);
+}
+
+std::optional<StateOpsPayload> decode_fb_state_ops(std::span<const uint8_t> data)
+{
+    flatbuffers::Verifier v(data.data(), data.size());
+    if (!v.VerifyBuffer<fb::StateOpsPayload>())
+        return std::nullopt;
+    const auto*     root = flatbuffers::GetRoot<fb::StateOpsPayload>(data.data());
+    StateOpsPayload p;
+    p.figure_id    = root->figure_id();
+    p.revision     = root->revision();
+    p.window_id    = root->window_id();
+    p.request_id   = root->request_id();
+    const auto ops = read_fb_series_ops(root->ops());
+    if (!ops)
+        return std::nullopt;
+    p.ops = std::move(*ops);
+    return p;
+}
+
 std::vector<uint8_t> encode_fb_req_set_color_values(const ReqSetColorValuesPayload& p)
 {
     flatbuffers::FlatBufferBuilder fbb(64 + p.values.size() * 4);

@@ -607,22 +607,33 @@ jobs:
       # Ninja + ccache instead of the Visual Studio generator: MSBuild compiled
       # each target's files one at a time (the spectra library alone took 13
       # minutes) and the VS generator cannot use a compiler launcher.
-      - name: Load the MSVC x64 environment
-        shell: pwsh
-        run: |
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" `
-            -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
-          cmd /c "`"$vcvars`" >nul && set" | ForEach-Object {
-            if ($_ -match '^([^=]+)=(.*)$') { "$($Matches[1])=$($Matches[2])" | Out-File -FilePath $env:GITHUB_ENV -Append }
-          }
-
       - name: ccache
         uses: hendrikmuhs/ccache-action@c8eb9d11a6190c4bad1cf7dbe822b648672895ae # v1.2.27
         with:
           key: build-windows-2022-msvc
           max-size: 1G
           save: ${{ github.event_name != 'pull_request' }}
+
+      # Exports what vcvars64 adds or changes. PATH is not overwritten (that
+      # dropped the runner's own tools, e.g. unzip); its new entries go to
+      # GITHUB_PATH instead.
+      - name: Load the MSVC x64 environment
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" `
+            -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
+          $old = @($env:PATH -split ';')
+          cmd /c "`"$vcvars`" >nul && set" | ForEach-Object {
+            if ($_ -notmatch '^([^=]+)=(.*)$') { return }
+            $name = $Matches[1]; $value = $Matches[2]
+            if ($name -ieq 'PATH') {
+              $value -split ';' | Where-Object { $_ -and ($old -notcontains $_) } |
+                Out-File -FilePath $env:GITHUB_PATH -Append
+            } elseif ([Environment]::GetEnvironmentVariable($name) -ne $value) {
+              "$name=$value" | Out-File -FilePath $env:GITHUB_ENV -Append
+            }
+          }
 
       - name: Configure CMake
         shell: pwsh

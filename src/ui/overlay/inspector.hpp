@@ -54,13 +54,20 @@ class Inspector
     // Deferred series removal callback (set by ImGuiIntegration)
     using DeferRemovalFn = std::function<void(AxesBase*, Series*)>;
     void set_defer_series_removal(DeferRemovalFn fn) { defer_removal_ = std::move(fn); }
-    // The user deleted a series with a row button, and an undo created it
-    // again (series_ops::Host::deleted / restored).
-    using SeriesHookFn = std::function<void(AxesBase&, Series&)>;
-    void set_series_structure_hooks(SeriesHookFn deleted, SeriesHookFn restored)
+    // The user deleted a series with a row button (or its redo), and an undo
+    // created it again (series_ops::Host::removed / added; never `moved`).
+    using SeriesRemovedFn = std::function<void(AxesBase&, Series&, bool moved)>;
+    using SeriesAddedFn   = std::function<void(AxesBase&, Series&, bool moved, size_t index)>;
+    void set_series_structure_hooks(SeriesRemovedFn removed, SeriesAddedFn added)
     {
-        on_series_deleted_  = std::move(deleted);
-        on_series_restored_ = std::move(restored);
+        on_series_deleted_  = std::move(removed);
+        on_series_restored_ = std::move(added);
+    }
+    // The Paste button: the clipboard into @p target as one undo step
+    // (series_ops::add_series()).  Unset, it pastes without undo.
+    void set_paste_series(std::function<void(AxesBase& target)> fn)
+    {
+        paste_series_ = std::move(fn);
     }
 
     // Add a dashed reference line to @p ax at y = @p value (horizontal) or
@@ -199,17 +206,18 @@ class Inspector
     void track_figure_edit(Figure& fig, const FigurePropsState& before);
     void commit_pending_edits(Figure& drawn);
     // "Scale" combo (Linear / Log) of the X AXIS / Y AXIS sections.
-    void             draw_scale_field(Axes& ax, bool x_axis);
-    SeriesClipboard* clipboard_        = nullptr;
-    CommandRegistry* command_registry_ = nullptr;
-    InputHandler*    input_handler_    = nullptr;
-    DeferRemovalFn   defer_removal_;
-    SeriesHookFn     on_series_deleted_;
-    SeriesHookFn     on_series_restored_;
-    AxesLimitsEditFn on_limits_edited_;
-    SeriesYAxisFn    on_series_y_axis_;
-    Figure*          drawn_figure_ = nullptr;   // the figure draw() is drawing
-    void             draw_series_y_axis_field(Series& s);
+    void                           draw_scale_field(Axes& ax, bool x_axis);
+    SeriesClipboard*               clipboard_        = nullptr;
+    CommandRegistry*               command_registry_ = nullptr;
+    InputHandler*                  input_handler_    = nullptr;
+    DeferRemovalFn                 defer_removal_;
+    SeriesRemovedFn                on_series_deleted_;
+    SeriesAddedFn                  on_series_restored_;
+    std::function<void(AxesBase&)> paste_series_;
+    AxesLimitsEditFn               on_limits_edited_;
+    SeriesYAxisFn                  on_series_y_axis_;
+    Figure*                        drawn_figure_ = nullptr;   // the figure draw() is drawing
+    void                           draw_series_y_axis_field(Series& s);
     // RIGHT Y AXIS section of a 2D axes with a twinx() twin.
     void draw_right_y_axis_section(Axes& host);
 

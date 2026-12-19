@@ -218,6 +218,7 @@ table StateDocumentEndPayload {
 enum SeriesOpKind : uint8 {
     REMOVE = 0,   // series `series`
     CREATE = 1,   // series `series` from `entry` and `samples`, in `axes` at `index`
+    MOVE = 2,     // series `series` (with its data and properties) to `axes` at `index`
 }
 
 table SamplesBuffer {
@@ -227,7 +228,7 @@ table SamplesBuffer {
 table SeriesOp {
     kind: SeriesOpKind = REMOVE;
     series: uint64 = 0;
-    // CREATE: the axes, and the series' place among that axes' series (past
+    // CREATE, MOVE: the axes, and the series' place among that axes' series (past
     // the end: last).
     axes: uint64 = 0;
     index: uint32 = 0;

@@ -169,6 +169,91 @@ bool apply_create(Figure& figure, const SeriesOp& op, std::string* why)
     return true;
 }
 
+// Applies a Move (checked before): within its axes the series changes place;
+// to another axes it is captured as a Create (its entry and samples), removed
+// and created there.  False with the reason in *why.
+bool apply_move(Figure& figure, const SeriesOp& op, std::string* why)
+{
+    const auto where  = find_series(figure, op.series);
+    AxesBase*  target = find_axes(figure, op.axes);
+    if (!where)
+    {
+        *why = "no series has ID " + std::to_string(op.series);
+        return false;
+    }
+    if (!target)
+    {
+        *why = "no axes has ID " + std::to_string(op.axes);
+        return false;
+    }
+    if (where->axes == target)
+    {
+        const size_t size = target->series().size();
+        const size_t to   = std::min<size_t>(op.index, size - 1);
+        if (to != where->index)
+            target->move_series(where->index, to);
+        return true;
+    }
+    const Series& series = *where->axes->series()[where->index];
+    SeriesOp      created;
+    created.kind    = SeriesOp::Kind::Create;
+    created.series  = op.series;
+    created.axes    = op.axes;
+    created.index   = op.index;
+    created.entry   = doc::encode(doc::capture_series_entry(series));
+    created.samples = doc::encode_samples(series);
+    // Refuse before removing what could not be created again.
+    const auto entry = doc::decode<doc::fb::SeriesEntryT>(created.entry);
+    if (!entry || !doc::new_document_series(*entry))
+    {
+        *why = "a series kind this build does not know";
+        return false;
+    }
+    where->axes->remove_series(where->index);
+    return apply_create(figure, created, why);
+}
+
+// The index in FigureDoc.series of the series with ID @p id (0 never matches).
+std::optional<size_t> doc_series_index(const doc::fb::FigureDocT& value, uint64_t id)
+{
+    if (id == 0)
+        return std::nullopt;
+    for (size_t i = 0; i < value.series.size(); ++i)
+        if (value.series[i] && value.series[i]->id == id)
+            return i;
+    return std::nullopt;
+}
+
+// The index in FigureDoc.axes of the axes with ID @p id (0 never matches).
+std::optional<size_t> doc_axes_index(const doc::fb::FigureDocT& value, uint64_t id)
+{
+    if (id == 0)
+        return std::nullopt;
+    for (size_t i = 0; i < value.axes.size(); ++i)
+        if (value.axes[i] && value.axes[i]->id == id)
+            return i;
+    return std::nullopt;
+}
+
+// Where in FigureDoc.series a series goes to be place @p index among the
+// series of axes @p a: before its series @p index, after its last one, or,
+// when it has none, before the first series of a later axes.
+size_t doc_series_place(const doc::fb::FigureDocT& value, size_t a, size_t index)
+{
+    std::vector<size_t> places;
+    for (size_t i = 0; i < value.series.size(); ++i)
+        if (value.series[i] && value.series[i]->axes == a)
+            places.push_back(i);
+    if (index < places.size())
+        return places[index];
+    if (!places.empty())
+        return places.back() + 1;
+    for (size_t i = 0; i < value.series.size(); ++i)
+        if (value.series[i] && value.series[i]->axes > a)
+            return i;
+    return value.series.size();
+}
+
 }   // namespace
 
 bool apply_ops(std::vector<uint8_t>&       doc,
@@ -184,19 +269,10 @@ bool apply_ops(std::vector<uint8_t>&       doc,
     {
         if (op.kind == SeriesOp::Kind::Remove)
         {
-            bool   found = false;
-            size_t index = 0;
-            for (size_t i = 0; op.series != 0 && i < value->series.size(); ++i)
-            {
-                if (value->series[i] && value->series[i]->id == op.series)
-                {
-                    found = true;
-                    index = i;
-                    break;
-                }
-            }
+            const auto found = doc_series_index(*value, op.series);
             if (!found)
                 return fail(error, "no series has ID " + std::to_string(op.series));
+            const size_t index = *found;
             value->series.erase(value->series.begin() + static_cast<std::ptrdiff_t>(index));
             kept.erase(
                 std::remove_if(kept.begin(),
@@ -208,6 +284,46 @@ bool apply_ops(std::vector<uint8_t>&       doc,
                     --s.series_index;
             continue;
         }
+        if (op.kind == SeriesOp::Kind::Move)
+        {
+            // Out at its place with its samples, in at its new place.
+            const auto found = doc_series_index(*value, op.series);
+            if (!found)
+                return fail(error, "no series has ID " + std::to_string(op.series));
+            const auto target = doc_axes_index(*value, op.axes);
+            if (!target)
+                return fail(error, "no axes has ID " + std::to_string(op.axes));
+            const size_t index = *found;
+            const size_t a     = *target;
+            auto         entry = std::move(value->series[index]);
+            value->series.erase(value->series.begin() + static_cast<std::ptrdiff_t>(index));
+            std::vector<FigureSamples> moved;
+            std::vector<FigureSamples> rest;
+            for (auto& s : kept)
+            {
+                if (s.series_index == index)
+                    moved.push_back(std::move(s));
+                else
+                    rest.push_back(std::move(s));
+            }
+            kept = std::move(rest);
+            for (auto& s : kept)
+                if (s.series_index > index)
+                    --s.series_index;
+            entry->axes      = static_cast<uint32_t>(a);
+            const size_t pos = doc_series_place(*value, a, op.index);
+            value->series.insert(value->series.begin() + static_cast<std::ptrdiff_t>(pos),
+                                 std::move(entry));
+            for (auto& s : kept)
+                if (s.series_index >= pos)
+                    ++s.series_index;
+            for (auto& s : moved)
+            {
+                s.series_index = static_cast<uint32_t>(pos);
+                kept.push_back(std::move(s));
+            }
+            continue;
+        }
         // Create: the ID, the axes, the entry and the samples, then the place.
         bool taken = op.series == 0;
         for (const auto& e : value->series)
@@ -216,19 +332,11 @@ bool apply_ops(std::vector<uint8_t>&       doc,
             taken = taken || (e && e->id == op.series);
         if (taken)
             return fail(error, "ID " + std::to_string(op.series) + " is taken");
-        size_t a        = 0;
-        bool   has_axes = false;
-        if (op.axes != 0)
-            for (size_t i = 0; i < value->axes.size(); ++i)
-                if (value->axes[i] && value->axes[i]->id == op.axes)
-                {
-                    a        = i;
-                    has_axes = true;
-                    break;
-                }
-        if (!has_axes)
+        const auto target = doc_axes_index(*value, op.axes);
+        if (!target)
             return fail(error, "no axes has ID " + std::to_string(op.axes));
-        auto entry = doc::decode<doc::fb::SeriesEntryT>(op.entry);
+        const size_t a     = *target;
+        auto         entry = doc::decode<doc::fb::SeriesEntryT>(op.entry);
         if (!entry)
             return fail(error, "the entry does not verify");
         if (!doc::new_document_series(*entry))
@@ -236,27 +344,9 @@ bool apply_ops(std::vector<uint8_t>&       doc,
         for (size_t k = 0; k < op.samples.size(); ++k)
             if (!doc::verify_samples(op.samples[k]))
                 return fail(error, "samples " + std::to_string(k) + " do not verify");
-        entry->id   = op.series;
-        entry->axes = static_cast<uint32_t>(a);
-        std::vector<size_t> places;
-        for (size_t i = 0; i < value->series.size(); ++i)
-            if (value->series[i] && value->series[i]->axes == a)
-                places.push_back(i);
-        size_t pos;
-        if (static_cast<size_t>(op.index) < places.size())
-            pos = places[op.index];
-        else if (!places.empty())
-            pos = places.back() + 1;
-        else
-        {
-            pos = value->series.size();
-            for (size_t i = 0; i < value->series.size(); ++i)
-                if (value->series[i] && value->series[i]->axes > a)
-                {
-                    pos = i;
-                    break;
-                }
-        }
+        entry->id        = op.series;
+        entry->axes      = static_cast<uint32_t>(a);
+        const size_t pos = doc_series_place(*value, a, op.index);
         value->series.insert(value->series.begin() + static_cast<std::ptrdiff_t>(pos),
                              std::make_unique<doc::fb::SeriesEntryT>(std::move(*entry)));
         for (auto& s : kept)
@@ -297,6 +387,21 @@ bool apply_ops(Figure& figure, std::span<const SeriesOp> ops, OpsMode mode, std:
                 }
                 present.erase(op.series);
             }
+            else if (op.kind == SeriesOp::Kind::Move)
+            {
+                if (op.series == 0 || present.count(op.series) == 0)
+                {
+                    why = "no series has ID " + std::to_string(op.series);
+                    ok  = false;
+                    break;
+                }
+                if (!find_axes(figure, op.axes))
+                {
+                    why = "no axes has ID " + std::to_string(op.axes);
+                    ok  = false;
+                    break;
+                }
+            }
             else
             {
                 if (!check_create(figure, op, present, &why))
@@ -316,6 +421,11 @@ bool apply_ops(Figure& figure, std::span<const SeriesOp> ops, OpsMode mode, std:
                 if (const auto where = find_series(figure, op.series))
                     where->axes->remove_series(where->index);
             }
+            else if (op.kind == SeriesOp::Kind::Move)
+            {
+                if (!apply_move(figure, op, &why))
+                    return fail(error, std::move(why));
+            }
             else if (!apply_create(figure, op, &why))
                 return fail(error, std::move(why));
         }
@@ -330,6 +440,25 @@ bool apply_ops(Figure& figure, std::span<const SeriesOp> ops, OpsMode mode, std:
         {
             if (const auto where = find_series(figure, op.series))
                 where->axes->remove_series(where->index);
+            continue;
+        }
+        if (op.kind == SeriesOp::Kind::Move)
+        {
+            const auto  where  = find_series(figure, op.series);
+            AxesBase*   target = find_axes(figure, op.axes);
+            std::string op_why;
+            if (!where)
+                op_why = "no series has ID " + std::to_string(op.series);
+            else if (!target)
+                op_why = "no axes has ID " + std::to_string(op.axes);
+            else if (where->axes == target
+                     && where->index == std::min<size_t>(op.index, target->series().size() - 1))
+                continue;   // already in effect
+            else if (apply_move(figure, op, &op_why))
+                continue;
+            failed = true;
+            if (why.empty())
+                why = std::move(op_why);
             continue;
         }
         const std::set<uint64_t> present = series_ids(figure);
@@ -389,6 +518,33 @@ bool create_op_for(const Figure& figure, const Series& series, SeriesOp& out)
     out.index   = static_cast<uint32_t>(index);
     out.entry   = entry;
     out.samples = std::move(buffers);
+    return true;
+}
+
+bool move_op_for(const Figure& figure, const Series& series, SeriesOp& out)
+{
+    AxesBase* axes  = nullptr;
+    size_t    index = 0;
+    for (AxesBase* a : figure_axes(figure))
+    {
+        const auto& list = a->series();
+        for (size_t i = 0; i < list.size(); ++i)
+            if (list[i].get() == &series)
+            {
+                axes  = a;
+                index = i;
+                break;
+            }
+        if (axes)
+            break;
+    }
+    if (!axes || series.node_id() == 0 || axes->node_id() == 0)
+        return false;
+    out        = SeriesOp{};
+    out.kind   = SeriesOp::Kind::Move;
+    out.series = series.node_id();
+    out.axes   = axes->node_id();
+    out.index  = static_cast<uint32_t>(index);
     return true;
 }
 

@@ -278,12 +278,13 @@ impl flatbuffers::SimpleToVerifyInSlice for DiffOpType {}
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MIN_SERIES_OP_KIND: u8 = 0;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-pub const ENUM_MAX_SERIES_OP_KIND: u8 = 1;
+pub const ENUM_MAX_SERIES_OP_KIND: u8 = 2;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 #[allow(non_camel_case_types)]
-pub const ENUM_VALUES_SERIES_OP_KIND: [SeriesOpKind; 2] = [
+pub const ENUM_VALUES_SERIES_OP_KIND: [SeriesOpKind; 3] = [
   SeriesOpKind::REMOVE,
   SeriesOpKind::CREATE,
+  SeriesOpKind::MOVE,
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -293,18 +294,21 @@ pub struct SeriesOpKind(pub u8);
 impl SeriesOpKind {
   pub const REMOVE: Self = Self(0);
   pub const CREATE: Self = Self(1);
+  pub const MOVE: Self = Self(2);
 
   pub const ENUM_MIN: u8 = 0;
-  pub const ENUM_MAX: u8 = 1;
+  pub const ENUM_MAX: u8 = 2;
   pub const ENUM_VALUES: &'static [Self] = &[
     Self::REMOVE,
     Self::CREATE,
+    Self::MOVE,
   ];
   /// Returns the variant's name or "" if unknown.
   pub fn variant_name(self) -> Option<&'static str> {
     match self {
       Self::REMOVE => Some("REMOVE"),
       Self::CREATE => Some("CREATE"),
+      Self::MOVE => Some("MOVE"),
       _ => None,
     }
   }

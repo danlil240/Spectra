@@ -8,8 +8,10 @@
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <string>
 #include <vector>
 
+#include "doc/doc_state.hpp"
 #include "ipc/figure_document.hpp"
 #include "ipc/figure_ops.hpp"
 
@@ -49,6 +51,27 @@ ipc::SeriesOp remove_op(uint64_t id)
     op.kind   = ipc::SeriesOp::Kind::Remove;
     op.series = id;
     return op;
+}
+
+// The Move op of series @p id to axes @p axes at @p index.
+ipc::SeriesOp move_op(uint64_t id, uint64_t axes, uint32_t index)
+{
+    ipc::SeriesOp op;
+    op.kind   = ipc::SeriesOp::Kind::Move;
+    op.series = id;
+    op.axes   = axes;
+    op.index  = index;
+    return op;
+}
+
+// The series IDs of each axes of document @p d, in order.
+std::vector<std::vector<uint64_t>> ids_per_axes(const doc::fb::FigureDocT& d)
+{
+    std::vector<std::vector<uint64_t>> out(d.axes.size());
+    for (const auto& e : d.series)
+        if (e && e->axes < out.size())
+            out[e->axes].push_back(e->id);
+    return out;
 }
 
 }   // namespace
@@ -233,4 +256,184 @@ TEST(FigureOps, CreateRefusals)
     op.series = 777777;
     op.entry  = {1, 2, 3};
     refused(op);
+}
+
+// Moving a series to another axes keeps its node ID, label and points; the
+// document's entry follows it with its samples, and the Figure's document
+// has the same series in each axes.
+TEST(FigureOps, MoveToAnotherAxesKeepsDataAndId)
+{
+    Figure             fig;
+    Axes&              top    = fig.subplot(2, 1, 1);
+    Axes&              bottom = fig.subplot(2, 1, 2);
+    std::vector<float> x{0.f, 1.f, 2.f};
+    std::vector<float> y_m{1.f, 2.f, 3.f};
+    std::vector<float> y_k{4.f, 5.f, 6.f};
+    top.line(x, y_m).label("m");
+    top.line(x, y_k).label("k");
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    ASSERT_EQ(d->samples.size(), 2u);
+    const uint64_t m_id = top.series()[0]->node_id();
+    const uint64_t k_id = top.series()[1]->node_id();
+    ASSERT_NE(m_id, 0u);
+    ASSERT_NE(k_id, 0u);
+    ASSERT_NE(bottom.node_id(), 0u);
+    std::vector<uint8_t> m_data;
+    std::vector<uint8_t> k_data;
+    for (const auto& s : d->samples)
+        (s.series_index == 0 ? m_data : k_data) = s.data;
+    ASSERT_FALSE(m_data.empty());
+    ASSERT_FALSE(k_data.empty());
+
+    const std::vector<ipc::SeriesOp> ops{move_op(m_id, bottom.node_id(), 0)};
+    std::string                      why;
+    ASSERT_TRUE(ipc::apply_ops(*d, ops, &why)) << why;
+    ASSERT_TRUE(ipc::apply_ops(fig, ops, ipc::OpsMode::Strict, &why)) << why;
+
+    // The Figure: "m" is in the bottom axes with its ID, label and points.
+    ASSERT_EQ(top.series().size(), 1u);
+    ASSERT_EQ(bottom.series().size(), 1u);
+    EXPECT_EQ(top.series()[0]->node_id(), k_id);
+    const Series& moved = *bottom.series()[0];
+    EXPECT_EQ(moved.node_id(), m_id);
+    EXPECT_EQ(moved.label(), "m");
+    const auto* line = dynamic_cast<const LineSeries*>(&moved);
+    ASSERT_NE(line, nullptr);
+    EXPECT_EQ(line->point_count(), 3u);
+    const auto on_figure = ipc::series_samples(moved, 1);
+    ASSERT_EQ(on_figure.size(), 1u);
+    EXPECT_EQ(on_figure[0].data, m_data);
+
+    // The document: "m" is the bottom axes' series, its samples with it.
+    auto value = doc::decode<doc::fb::FigureDocT>(d->doc);
+    ASSERT_TRUE(value);
+    ASSERT_EQ(value->axes.size(), 2u);
+    ASSERT_EQ(value->series.size(), 2u);
+    EXPECT_EQ(value->series[0]->id, k_id);
+    EXPECT_EQ(value->series[1]->id, m_id);
+    EXPECT_EQ(value->series[1]->axes, 1u);
+    EXPECT_EQ(value->axes[1]->id, bottom.node_id());
+    ASSERT_EQ(d->samples.size(), 2u);
+    for (const auto& s : d->samples)
+    {
+        if (s.series_index == 1)
+            EXPECT_EQ(s.data, m_data);
+        else
+        {
+            EXPECT_EQ(s.series_index, 0u);
+            EXPECT_EQ(s.data, k_data);
+        }
+    }
+
+    // The two forms list the same series in each axes.
+    EXPECT_EQ(ids_per_axes(doc::capture_document(fig)), ids_per_axes(*value));
+}
+
+// Moving a series within its axes changes its place, on the document and the
+// Figure alike.
+TEST(FigureOps, MoveWithinAxesReorders)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    AxesBase&      ax   = axes_of(fig);
+    const uint64_t a_id = id_of(fig, "a");
+    const uint64_t b_id = id_of(fig, "b");
+    const uint64_t c_id = id_of(fig, "c");
+    ASSERT_NE(a_id, 0u);
+    std::vector<uint8_t> a_data;
+    for (const auto& s : d->samples)
+        if (s.series_index == 0)
+            a_data = s.data;
+    ASSERT_FALSE(a_data.empty());
+
+    const std::vector<ipc::SeriesOp> ops{move_op(a_id, ax.node_id(), 2)};
+    std::string                      why;
+    ASSERT_TRUE(ipc::apply_ops(*d, ops, &why)) << why;
+    ASSERT_TRUE(ipc::apply_ops(fig, ops, ipc::OpsMode::Strict, &why)) << why;
+
+    const std::vector<uint64_t> want{b_id, c_id, a_id};
+    std::vector<uint64_t>       on_figure;
+    for (const auto& s : ax.series())
+        on_figure.push_back(s->node_id());
+    EXPECT_EQ(on_figure, want);
+
+    auto value = doc::decode<doc::fb::FigureDocT>(d->doc);
+    ASSERT_TRUE(value);
+    std::vector<uint64_t> in_doc;
+    for (const auto& e : value->series)
+        in_doc.push_back(e->id);
+    EXPECT_EQ(in_doc, want);
+    bool found = false;
+    for (const auto& s : d->samples)
+        if (s.series_index == 2)
+        {
+            found = true;
+            EXPECT_EQ(s.data, a_data);
+        }
+    EXPECT_TRUE(found);
+
+    auto after = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(after);
+    EXPECT_EQ(after->doc, d->doc);
+}
+
+// A Move of an unknown series or to an unknown axes is refused by the
+// document and by Strict, leaving both unchanged.
+TEST(FigureOps, MoveRefusals)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    const std::vector<uint8_t> doc_before = d->doc;
+    AxesBase&                  ax         = axes_of(fig);
+    const uint64_t             a_id       = id_of(fig, "a");
+    ASSERT_NE(a_id, 0u);
+    ASSERT_NE(ax.node_id(), 0u);
+
+    const std::vector<ipc::SeriesOp> cases{move_op(999999, ax.node_id(), 0),
+                                           move_op(a_id, 999999, 2)};
+    for (const ipc::SeriesOp& op : cases)
+    {
+        const std::vector<ipc::SeriesOp> ops{op};
+        auto                             copy = *d;
+        std::string                      why;
+        EXPECT_FALSE(ipc::apply_ops(copy, ops, &why));
+        EXPECT_FALSE(why.empty());
+        EXPECT_EQ(copy.doc, doc_before);
+        EXPECT_EQ(copy.samples.size(), 3u);
+
+        why.clear();
+        EXPECT_FALSE(ipc::apply_ops(fig, ops, ipc::OpsMode::Strict, &why));
+        EXPECT_FALSE(why.empty());
+        ASSERT_EQ(ax.series().size(), 3u);
+        EXPECT_EQ(ax.series()[0]->node_id(), a_id);
+    }
+}
+
+// move_op_for() names the series, its axes and its place; it refuses a
+// series of another figure.
+TEST(FigureOps, MoveOpFor)
+{
+    Figure fig;
+    build(fig);
+    ASSERT_TRUE(ipc::capture_figure_document(fig, 1));   // gives the node IDs
+    AxesBase& ax = axes_of(fig);
+
+    ipc::SeriesOp op;
+    ASSERT_TRUE(ipc::move_op_for(fig, *ax.series()[1], op));
+    EXPECT_TRUE(op.kind == ipc::SeriesOp::Kind::Move);
+    EXPECT_EQ(op.series, id_of(fig, "b"));
+    EXPECT_EQ(op.axes, ax.node_id());
+    EXPECT_EQ(op.index, 1u);
+    EXPECT_TRUE(op.entry.empty());
+    EXPECT_TRUE(op.samples.empty());
+
+    Figure other;
+    build(other);
+    ASSERT_TRUE(ipc::capture_figure_document(other, 2));
+    EXPECT_FALSE(ipc::move_op_for(fig, *axes_of(other).series()[0], op));
 }

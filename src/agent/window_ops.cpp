@@ -6,9 +6,11 @@
 #include <cstdint>
 #include <iterator>
 #include <string>
+#include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/logger.hpp>
 #include <spectra/series.hpp>
+#include <unordered_set>
 #include <utility>
 
 #include "doc/doc_state.hpp"
@@ -17,7 +19,7 @@
 namespace spectra::agent
 {
 
-void WindowOps::deleted(uint64_t figure_id, const Series& series, const ipc::FigureDocument* cache)
+void WindowOps::removed(uint64_t figure_id, const Series& series, const ipc::FigureDocument* cache)
 {
     const uint64_t id = series.node_id();
     if (id == 0)
@@ -47,19 +49,88 @@ void WindowOps::deleted(uint64_t figure_id, const Series& series, const ipc::Fig
     deleted_.insert(id);
 }
 
-void WindowOps::restored(uint64_t figure_id, const Figure& figure, const Series& series)
+uint64_t WindowOps::new_node_id(const Figure& figure)
 {
-    const uint64_t id = series.node_id();
-    if (!deleted_.count(id))
-        return;
-    ipc::SeriesOp op;
-    if (!ipc::create_op_for(figure, series, op))
+    constexpr uint64_t counter_mask = (uint64_t{1} << doc::NODE_COUNTER_BITS) - 1;
+    if (client_ == 0 || (client_ >> (64 - doc::NODE_COUNTER_BITS)) != 0)
+        return 0;
+    std::unordered_set<uint64_t> taken;
+    for (const Series* s : ipc::figure_series(figure))
+        if (s)
+            taken.insert(s->node_id());
+    for (const auto& a : figure.all_axes())
+        if (a)
+            taken.insert(a->node_id());
+    for (const auto& a : figure.axes())
+        if (a)
+        {
+            taken.insert(a->node_id());
+            if (const Axes* twin = a->twin())
+                taken.insert(twin->node_id());
+        }
+    const uint64_t prefix = static_cast<uint64_t>(client_) << doc::NODE_COUNTER_BITS;
+    for (;;)
     {
-        // The series stays local: no op to send.
-        SPECTRA_LOG_WARN("window", "series {} stays local: its create op does not fit", id);
+        counter_ = (counter_ + 1) & counter_mask;
+        if (counter_ == 0)
+            continue;
+        if (!taken.count(prefix | counter_))
+            return prefix | counter_;
+    }
+}
+
+void WindowOps::added(uint64_t      figure_id,
+                      const Figure& figure,
+                      Series&       series,
+                      bool          moved,
+                      size_t        index)
+{
+    uint64_t id = series.node_id();
+    // This step's Remove of the series, not sent yet: it came back (a move
+    // or a replacement).
+    auto remove = queued_.end();
+    if (id != 0)
+        remove = std::find_if(queued_.begin(),
+                              queued_.end(),
+                              [&](const std::pair<uint64_t, ipc::SeriesOp>& q)
+                              {
+                                  return q.first == figure_id
+                                         && q.second.kind == ipc::SeriesOp::Kind::Remove
+                                         && q.second.series == id;
+                              });
+    const bool paired = remove != queued_.end();
+    if (id == 0)
+    {
+        id = new_node_id(figure);
+        if (id == 0)
+            return;   // no client id: the series stays local
+        series.set_node_id(id);
+    }
+    else if (!paired && !deleted_.count(id))
+    {
+        return;   // the backend has it already, or never had it
+    }
+
+    ipc::SeriesOp op;
+    const bool    move = moved && paired;
+    if (!(move ? ipc::move_op_for(figure, series, op) : ipc::create_op_for(figure, series, op)))
+    {
+        // The series stays local; the backend keeps the one this replaces.
+        SPECTRA_LOG_WARN("window",
+                         "series {} stays local: no op for it (its axes has no node ID, "
+                         "or it does not fit in one message)",
+                         id);
+        if (paired)
+        {
+            queued_.erase(remove);
+            deleted_.erase(id);
+        }
         return;
     }
+    op.index = static_cast<uint32_t>(index);
     deleted_.erase(id);
+    if (move)
+        queued_.erase(remove);   // the Move takes its place, at the end
     queued_.emplace_back(figure_id, std::move(op));
 }
 
@@ -91,7 +162,7 @@ void WindowOps::sent(ipc::RequestId request, const ipc::ReqApplyOpsPayload& payl
     for (const auto& op : payload.ops)
         if (op.kind == ipc::SeriesOp::Kind::Remove)
             p.removed.push_back(op.series);
-        else
+        else if (op.kind == ipc::SeriesOp::Kind::Create)
             p.created.push_back(op.series);
     pending_[request] = std::move(p);
 }

@@ -171,7 +171,8 @@ struct Transaction
 {
     Host              host;
     std::vector<Item> items;
-    bool              deletion = false;   // the user's delete (Host::deleted, restored)
+    // Both halves of a move between axes of one figure (Host::removed, added).
+    bool move = false;
 };
 
 // Series a step has removed but that are still in their axes until the
@@ -224,6 +225,21 @@ size_t raw_position(const AxesBase& axes, size_t index, const Series* made, cons
     return list.size();
 }
 
+// The place of @p made among @p axes' series, not counting @p pending (the
+// series this step removes, still listed until the end of the frame).
+size_t place_without(const AxesBase& axes, const Series* made, const Pending& pending)
+{
+    size_t place = 0;
+    for (const auto& s : axes.series())
+    {
+        if (s.get() == made)
+            break;
+        if (std::find(pending.begin(), pending.end(), s.get()) == pending.end())
+            ++place;
+    }
+    return place;
+}
+
 // Create every item that is not there, each at its recorded place: lowest
 // place first, so every place counts the series restored before it.
 void make_present(Transaction& t, const Pending& pending = {})
@@ -261,8 +277,8 @@ void make_present(Transaction& t, const Pending& pending = {})
             made->set_node_id(it.node_id);
             set_live(t.host, it.cell, made);
             fit_after_add(*axes, was_empty, before);
-            if (t.deletion && t.host.restored)
-                t.host.restored(*axes, *made);
+            if (t.host.added)
+                t.host.added(*axes, *made, t.move, place_without(*axes, made, pending));
         }
     }
 }
@@ -293,8 +309,8 @@ Pending make_absent(Transaction& t)
             continue;
         it.snap    = SeriesClipboard::snapshot(*live);
         it.node_id = live->node_id();
-        if (t.deletion && t.host.deleted)
-            t.host.deleted(*axes, *live);
+        if (t.host.removed)
+            t.host.removed(*axes, *live, t.move);
         // Hidden first: an auto-fitted view re-fits to what remains even
         // though the removal itself is deferred to the end of the frame.
         ui::change_visibility_refit(axes, [&]() { live->visible(false); });
@@ -393,8 +409,12 @@ void record_added(const Host&                 host,
         it.cell  = cell_of(host, s);
         t->items.push_back(std::move(it));
     }
-    if (!t->items.empty())
-        push(host, description, nullptr, t);
+    if (t->items.empty())
+        return;
+    if (host.added)
+        for (const Item& it : t->items)
+            host.added(*axes, *it.cell->live, false, place_without(*axes, it.cell->live, {}));
+    push(host, description, nullptr, t);
 }
 
 size_t remove_series(const Host&                   host,
@@ -404,7 +424,6 @@ size_t remove_series(const Host&                   host,
     auto t = removal_of(host, series);
     if (t->items.empty())
         return 0;
-    t->deletion    = true;
     const size_t n = t->items.size();
     make_absent(*t);
     push(host, description, t, nullptr);
@@ -468,13 +487,25 @@ size_t transfer_series(const Host&                   host,
         Item it;
         it.owner = target;
         it.snap  = SeriesClipboard::snapshot(*src.cell->live);
+        // Moved within its figure, a series stays the same node; moved to
+        // another figure, or copied, it is a new one there.
+        if (!copy && src.owner.figure == target.figure)
+            it.node_id = src.cell->live->node_id();
         added->items.push_back(std::move(it));
     }
+    if (!copy)
+    {
+        bool one_figure = true;
+        for (const Item& src : source->items)
+            one_figure = one_figure && src.owner.figure == target.figure;
+        source->move = added->move = one_figure;
+    }
+    Pending pending;
     if (copy)
         source.reset();
     else
-        make_absent(*source);
-    make_present(*added);
+        pending = make_absent(*source);
+    make_present(*added, pending);
     push(host, description, source, added);
     return added->items.size();
 }

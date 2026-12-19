@@ -65,12 +65,21 @@ struct Host
     // Removes `series` from `owner`.  The app defers this to the end of the
     // frame (on_frame callbacks may hold the series); tests remove at once.
     std::function<void(AxesBase* owner, Series* series)> remove;
-    // The user deleted `series` (remove_series(), or its redo), before it is
-    // removed; and an undo created a deleted series again, with its node ID,
-    // at its place.  A window attached to a backend sends these to it.
-    std::function<void(AxesBase& owner, Series& series)> deleted;
-    std::function<void(AxesBase& owner, Series& series)> restored;
-    UndoManager*                                         undo = nullptr;
+    // Every series an operation takes out of an axes or puts into one, and
+    // their undo and redo; a window attached to a backend sends these to it.
+    // `removed`: `series` is about to leave `owner` (deleted, cut, moved
+    // out, replaced, or an undo of its adding); the host may still hold it
+    // until the end of the frame.  `added`: `series` was just put into
+    // `owner` (pasted, plotted, moved in, a replacement, or an undo or redo
+    // of its removal) with its node ID: the one it had, or 0 for a new
+    // series, which the hook may give one.  `index` is its place among
+    // `owner`'s series, not counting the series this step is removing.
+    // `moved` marks both halves of a move between axes of one figure
+    // (transfer_series() without copy, its undo and redo): the series keeps
+    // its node ID.
+    std::function<void(AxesBase& owner, Series& series, bool moved)>               removed;
+    std::function<void(AxesBase& owner, Series& series, bool moved, size_t index)> added;
+    UndoManager*                                                                   undo = nullptr;
     // Called when undo takes a subplot out of its figure (the subplot made
     // by transfer_to_new_subplot); drop links and selections that name it.
     std::function<void(AxesBase* axes)> axes_detached;

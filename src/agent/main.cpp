@@ -929,13 +929,14 @@ int main(int argc, char* argv[])
     }
 #endif
 
-    // Series the user deletes in this window, and undoes, go to the backend as
-    // operations (agent/window_ops.hpp).  Their request ids start above the
-    // topic requests' 32-bit ids.
+    // Series the user's operations take out of axes and put into them, in
+    // this process's every window (torn-off ones too), go to the backend as
+    // operations (agent/window_ops.hpp).  New series get node IDs of this
+    // window's.  Request ids start above the topic requests' 32-bit ids.
     spectra::agent::WindowOps window_ops;
-    spectra::ipc::RequestId   next_ops_req_id = spectra::ipc::RequestId{1} << 32;
+    window_ops.set_client(ipc_window_id);
+    spectra::ipc::RequestId next_ops_req_id = spectra::ipc::RequestId{1} << 32;
 #ifdef SPECTRA_USE_IMGUI
-    if (ui_ctx_ptr && ui_ctx_ptr->imgui_ui)
     {
         // The IPC id and built figure of the figure that owns @p owner.
         auto figure_of = [&assigned_figures, &all_ids, &registry](
@@ -949,22 +950,49 @@ int main(int argc, char* argv[])
             }
             return {0, nullptr};
         };
-        ui_ctx_ptr->imgui_ui->set_series_structure_hooks(
-            [figure_of, &window_ops, &document_cache](spectra::AxesBase& owner,
-                                                      spectra::Series&   series)
-            {
-                const auto [id, fig] = figure_of(owner);
-                if (!fig)
-                    return;
-                auto d = document_cache.find(id);
-                window_ops.deleted(id, series, d == document_cache.end() ? nullptr : &d->second);
-            },
-            [figure_of, &window_ops](spectra::AxesBase& owner, spectra::Series& series)
-            {
-                const auto [id, fig] = figure_of(owner);
-                if (fig)
-                    window_ops.restored(id, *fig, series);
-            });
+        auto removed = [figure_of, &window_ops, &document_cache](spectra::AxesBase& owner,
+                                                                 spectra::Series&   series,
+                                                                 bool /*moved*/)
+        {
+            const auto [id, fig] = figure_of(owner);
+            if (!fig)
+                return;
+            auto d = document_cache.find(id);
+            window_ops.removed(id, series, d == document_cache.end() ? nullptr : &d->second);
+        };
+        auto added = [figure_of, &window_ops](spectra::AxesBase& owner,
+                                              spectra::Series&   series,
+                                              bool               moved,
+                                              size_t             index)
+        {
+            const auto [id, fig] = figure_of(owner);
+            if (fig)
+                window_ops.added(id, *fig, series, moved, index);
+        };
+        auto install = [removed, added](spectra::WindowUIContext* ui)
+        {
+            if (ui && ui->imgui_ui)
+                ui->imgui_ui->set_series_structure_hooks(removed, added);
+        };
+        install(ui_ctx_ptr);
+    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+        if (window_mgr)
+        {
+            for (auto* wctx : window_mgr->windows())
+                if (wctx)
+                    install(wctx->ui_ctx.get());
+            // Windows made later (a torn-off tab): after the handler already
+            // set (built-in plugins).
+            window_mgr->set_window_ui_created_handler(
+                [install,
+                 before = window_mgr->window_ui_created_handler()](spectra::WindowContext& wctx)
+                {
+                    if (before)
+                        before(wctx);
+                    install(wctx.ui_ctx.get());
+                });
+        }
+    #endif
     }
 #endif
 

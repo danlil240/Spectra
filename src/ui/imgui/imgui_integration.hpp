@@ -463,26 +463,41 @@ class ImGuiIntegration
         inspector_.set_on_series_y_axis(
             [this](AxesBase* owner, Series& s, bool right)
             { move_series_y_axis({series_ops::find_axes(series_ops_host_, owner), &s}, right); });
+        inspector_.set_paste_series(
+            [this](AxesBase& target)
+            {
+                if (!series_clipboard_)
+                    return;
+                const auto& snaps = series_clipboard_->peek_all();
+                series_ops::add_series(series_ops_host_,
+                                       series_ops::find_axes(series_ops_host_, &target),
+                                       snaps,
+                                       snaps.size() > 1
+                                           ? "Paste " + std::to_string(snaps.size()) + " series"
+                                           : "Paste series");
+            });
     }
     const series_ops::Host& series_ops_host() const { return series_ops_host_; }
 
-    // Told when the user deletes a series and when an undo creates a deleted
-    // one again: series_ops::Host::deleted / restored, the inspector's row
-    // buttons, and delete_series() (a window attached to a backend).
-    void set_series_structure_hooks(std::function<void(AxesBase&, Series&)> deleted,
-                                    std::function<void(AxesBase&, Series&)> restored)
+    // Told of every series the user's operations take out of an axes or put
+    // into one, and their undo and redo: series_ops::Host::removed / added,
+    // the inspector's row buttons and paste, and delete_series() (a window
+    // attached to a backend sends them to it).
+    void set_series_structure_hooks(
+        std::function<void(AxesBase&, Series&, bool moved)>               removed,
+        std::function<void(AxesBase&, Series&, bool moved, size_t index)> added)
     {
-        series_ops_host_.deleted  = deleted;
-        series_ops_host_.restored = restored;
-        inspector_.set_series_structure_hooks(std::move(deleted), std::move(restored));
+        series_ops_host_.removed = removed;
+        series_ops_host_.added   = added;
+        inspector_.set_series_structure_hooks(std::move(removed), std::move(added));
     }
 
     // The user deletes a series that cannot be restored (no undo): told to
-    // the deleted hook, then removed at the end of the frame.
+    // the removed hook, then removed at the end of the frame.
     void delete_series(AxesBase* owner, Series* series)
     {
-        if (owner && series && series_ops_host_.deleted)
-            series_ops_host_.deleted(*owner, *series);
+        if (owner && series && series_ops_host_.removed)
+            series_ops_host_.removed(*owner, *series, false);
         defer_series_removal(owner, series);
     }
 

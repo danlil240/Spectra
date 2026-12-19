@@ -1308,6 +1308,109 @@ TEST_F(DaemonDocuments, AWindowMovesASeries)
             [&] { h->rs(i).color(Color(0.2f, 0.4f, 0.6f, 1.f)); });
 }
 
+// A window built from the model's document shows exactly what it was sent:
+// the bridge finds nothing to send (no edits the user did not make).
+TEST_F(DaemonDocuments, ABuiltWindowHasNoPropertyEdits)
+{
+    std::vector<ipc::SeriesOp> ops;
+    ASSERT_TRUE(ipc::property_ops(*h->window.figure, h->window.cache.doc, ops));
+    for (const auto& op : ops)
+        ADD_FAILURE() << "a Set on node kind " << int(op.node) << " (series " << op.series
+                      << ", axes " << op.axes << ") with " << op.props.size() << " properties";
+}
+
+// A window edits properties (a series' colour and label, an axes' limits, the
+// figure's title): the bridge sends them as Set ops by node ID, the model
+// applies them (the slot's name follows), and the windows take the result in
+// place.  The slot still names the series for a client afterwards.
+TEST_F(DaemonDocuments, AWindowsPropertyEditsReachTheModel)
+{
+    const uint32_t i  = h->index_of("line");
+    const uint32_t ai = h->layout().series.at(i).axes_index;
+    Series*        ws = nullptr;
+    for (const Series* s : ipc::figure_series(*h->window.figure))
+        if (s->node_id() == h->rs(i).node_id())
+            ws = const_cast<Series*>(s);
+    ASSERT_TRUE(ws);
+    AxesBase* wa = nullptr;
+    h->window.figure->for_each_axes(
+        [&](AxesBase* ax)
+        {
+            if (ax->node_id() == h->rax(ai).node_id())
+                wa = ax;
+        });
+    ASSERT_TRUE(wa);
+    auto* wa2 = dynamic_cast<Axes*>(wa);
+    ASSERT_TRUE(wa2);
+
+    // The user's edits in the window, and the same through the C++ API on
+    // the reference.
+    auto edit = [](Figure& f, Series& s, Axes& a)
+    {
+        s.color(Color(0.9f, 0.1f, 0.2f, 1.f));
+        s.label("renamed");
+        a.xlim(-3.0, 7.0);
+        f.suptitle("edited");
+    };
+    edit(*h->window.figure, *ws, *wa2);
+    edit(*h->ref, h->rs(i), h->r2(ai));
+
+    std::vector<ipc::SeriesOp> ops;
+    ASSERT_TRUE(ipc::property_ops(*h->window.figure, h->window.cache.doc, ops));
+    ASSERT_FALSE(ops.empty());
+    for (const auto& op : ops)
+        EXPECT_EQ(op.kind, ipc::SeriesOp::Kind::Set);
+    auto names = [&](ipc::PropertyNode node)
+    {
+        return std::any_of(ops.begin(),
+                           ops.end(),
+                           [&](const ipc::SeriesOp& op)
+                           { return op.node == static_cast<uint8_t>(node); });
+    };
+    EXPECT_TRUE(names(ipc::PropertyNode::Figure));
+    EXPECT_TRUE(names(ipc::PropertyNode::Axes));
+    EXPECT_TRUE(names(ipc::PropertyNode::Series));
+
+    // The window's cache takes its own answered ops; the model applies them.
+    ASSERT_TRUE(ipc::apply_ops(h->window.cache, ops));
+    h->window.doc = h->window.cache.doc;
+    std::string why;
+    ASSERT_TRUE(h->model.apply_ops(h->id, ops, &why)) << why;
+    EXPECT_EQ(h->layout().series.at(i).name, "renamed");
+
+    // Nothing more to send: the window shows what its cache has.
+    std::vector<ipc::SeriesOp> again;
+    ASSERT_TRUE(ipc::property_ops(*h->window.figure, h->window.cache.doc, again));
+    EXPECT_TRUE(again.empty()) << again.size() << " ops after the answer";
+
+    const int full = h->window.full;
+    for (auto& u :
+         h->model.window_updates(std::vector<uint64_t>{h->id}, 1, [](uint64_t) { return true; }))
+        h->window.feed(u.messages);
+    EXPECT_EQ(h->window.full, full) << "the updates carried a whole document";
+    h->expect_same("after the window's edits");
+
+    h->step("colour after the window's edits",
+            {h->model.set_series_color(h->id, i, 0.2f, 0.4f, 0.6f, 1.f)},
+            [&] { h->rs(i).color(Color(0.2f, 0.4f, 0.6f, 1.f)); });
+}
+
+// A Set the model cannot apply (a series it does not have) is refused, and
+// changes nothing.
+TEST_F(DaemonDocuments, AWindowsSetOfAnUnknownSeriesIsRefused)
+{
+    const uint32_t i = h->index_of("line");
+    Series&        s = h->rs(i);
+    s.color(Color(0.9f, 0.1f, 0.2f, 1.f));
+    std::vector<ipc::SeriesOp> ops;
+    ASSERT_TRUE(ipc::property_ops(*h->ref, h->window.cache.doc, ops));
+    ASSERT_EQ(ops.size(), 1u);
+    ops[0].series = 0xdead;
+    std::string why;
+    EXPECT_FALSE(h->model.apply_ops(h->id, ops, &why));
+    EXPECT_FALSE(why.empty());
+}
+
 // A window pastes a new series, with a node ID of its own: the model gives it
 // a new slot at the end, typed and labelled as the window built it.
 TEST_F(DaemonDocuments, AWindowsNewSeriesTakesANewSlot)

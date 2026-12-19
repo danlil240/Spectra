@@ -12,17 +12,23 @@
 //    this window removed comes back (undo, a replacement such as a plot-kind
 //    change) with a Create; one moved between axes of its figure turns its
 //    Remove of this step into a Move, which keeps its data in the backend.
+// Property edits are found, not named: bridge() compares each built figure
+// with its shadow() and queues a Set for every saved property that differs.
 // What does not fit in one message, a move into a new subplot (whose axes
-// the backend does not have) and the changes the UI does not name
-// (properties, new subplots) stay in this window, as before: the next
+// the backend does not have) and the structure changes the UI does not name
+// (new subplots, annotations) stay in this window, as before: the next
 // rebuild from the cache drops them.
 //
 // The window changes its own figure at once and keeps that change until the
 // backend answers.  Every STATE_OPS goes to the window's cache.  The built
-// figure is not changed in place (the UI holds pointers into it): its own
-// ops are there already; another window's ops, or its own after a rebuild
-// from the cache dropped them, build it again.  A refused request also
-// builds it again from the cache, the backend's state.
+// figure's structure is not changed in place (the UI holds pointers into
+// it): its own ops are there already; another window's structure ops, or its
+// own after a rebuild from the cache dropped them, build it again.  Property
+// changes from elsewhere (others' Set ops, a client's properties) are applied
+// in place by the caller, which moves the figure from the shadow before the
+// change to the shadow after it: this window's unanswered edits stay on top.
+// A refused request builds the figure again from the cache, the backend's
+// state.
 
 #include <cstdint>
 #include <optional>
@@ -72,6 +78,18 @@ class WindowOps
     // the series it replaces.
     void added(uint64_t figure_id, const Figure& figure, Series& series, bool moved, size_t index);
 
+    // The document figure @p figure_id shows as far as this window knows:
+    // its backend state @p cache with the ops of this window's unanswered
+    // requests (in the order sent; one that no longer applies is left out; of
+    // one sent before the last rebuild() only its Set ops, which the caller
+    // applies again to the rebuilt figure), then the queued ones.
+    std::vector<uint8_t> shadow(uint64_t figure_id, const ipc::FigureDocument& cache) const;
+
+    // Queues a Set op for every saved property built figure @p figure shows
+    // differently from its shadow() (ipc::property_ops()).  Call after the
+    // UI ran, before take().  Returns the number of ops queued.
+    size_t bridge(uint64_t figure_id, const Figure& figure, const ipc::FigureDocument& cache);
+
     // The queued operations as requests, one per figure in the order the
     // figures were first named, each with its ops in order; the queue empties.
     // Send each, then call sent() with its request id.
@@ -82,19 +100,24 @@ class WindowOps
     // the window does not have the figure: nothing to do; the request is
     // answered all the same) and answers this window's request when
     // p.window_id is @p self.  True when the figures must be built again from
-    // the cache: the ops came from another window or from a request sent
-    // before the last rebuild(), or the cache did not take them (logged; the
-    // backend's mistake).
+    // the cache: the ops change structure (not only Set) and came from
+    // another window or from a request sent before the last rebuild(), or the
+    // cache did not take them (logged; the backend's mistake).  Otherwise
+    // the caller moves the built figure from the shadow() before this call
+    // to the one after it.
     bool receive(const ipc::StateOpsPayload& p, ipc::WindowId self, ipc::FigureDocument* cache);
 
     // The window built its figures again from the cache: they no longer show
     // the changes of the requests not answered yet.
     void rebuilt();
 
-    // A RESP_ERR for @p request: true when the request was one of these (the
-    // figures must be built again from the cache; the series it removed are
-    // no longer this window's to create again).
-    bool refused(ipc::RequestId request);
+    // A RESP_ERR @p code for @p request: true when the request was one of
+    // these and the figures must be built again from the cache (the series it
+    // removed are no longer this window's to create again).  403 is a figure
+    // that takes no requests (drawn by its app): its property edits stay in
+    // this window from now on (bridge() skips it) and only a request that
+    // changed structure builds it again.
+    bool refused(ipc::RequestId request, uint32_t code);
 
     size_t queued() const { return queued_.size(); }
     size_t pending() const { return pending_.size(); }
@@ -108,13 +131,16 @@ class WindowOps
     std::vector<std::pair<uint64_t, ipc::SeriesOp>> queued_;        // figure, op
     // Series this window deleted: an undo of one sends a Create.
     std::unordered_set<uint64_t> deleted_;
+    // Figures the backend takes no requests for (refused with 403).
+    std::unordered_set<uint64_t> local_figures_;
     // Requests not answered yet, by request id.
     struct Pending
     {
-        uint64_t              figure = 0;
-        std::vector<uint64_t> removed;         // its Remove ops' series
-        std::vector<uint64_t> created;         // its Create ops' series
-        bool                  stale = false;   // a rebuild() came after it
+        uint64_t                   figure = 0;
+        std::vector<uint64_t>      removed;         // its Remove ops' series
+        std::vector<uint64_t>      created;         // its Create ops' series
+        std::vector<ipc::SeriesOp> ops;             // all of them, for shadow()
+        bool                       stale = false;   // a rebuild() came after it
     };
     std::unordered_map<ipc::RequestId, Pending> pending_;
 };

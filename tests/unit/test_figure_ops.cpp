@@ -437,3 +437,250 @@ TEST(FigureOps, MoveOpFor)
     ASSERT_TRUE(ipc::capture_figure_document(other, 2));
     EXPECT_FALSE(ipc::move_op_for(fig, *axes_of(other).series()[0], op));
 }
+
+// A Figure built from the document differs from it in nothing: no Set op.
+TEST(FigureOps, PropertyOpsEmptyForAFigureBuiltFromItsDocument)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    auto f2 = ipc::build_figure(*d);
+    ASSERT_TRUE(f2);
+    std::vector<ipc::SeriesOp> out;
+    ASSERT_TRUE(ipc::property_ops(*f2, d->doc, out));
+    EXPECT_TRUE(out.empty());
+    out.clear();
+    ASSERT_TRUE(ipc::property_ops(fig, d->doc, out));
+    EXPECT_TRUE(out.empty());
+}
+
+// The Figure's width and height are never compared: resizing is not an op.
+TEST(FigureOps, PropertyOpsSkipsTheFiguresSize)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    fig.set_size(321, 123);
+    std::vector<ipc::SeriesOp> out;
+    ASSERT_TRUE(ipc::property_ops(fig, d->doc, out));
+    EXPECT_TRUE(out.empty());
+}
+
+// One colour change is exactly one Set on that series, carrying SeriesProp::Color.
+TEST(FigureOps, AColourChangeIsOneSet)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    axes_of(fig).series()[1]->color(Color{0.25f, 0.5f, 0.75f});
+    std::vector<ipc::SeriesOp> out;
+    ASSERT_TRUE(ipc::property_ops(fig, d->doc, out));
+    ASSERT_EQ(out.size(), 1u);
+    EXPECT_TRUE(out[0].kind == ipc::SeriesOp::Kind::Set);
+    EXPECT_EQ(out[0].node, uint8_t(ipc::PropertyNode::Series));
+    EXPECT_EQ(out[0].series, id_of(fig, "b"));
+    bool has_color = false;
+    for (const uint16_t p : out[0].props)
+        if (p == uint16_t(doc::SeriesProp::Color))
+            has_color = true;
+    EXPECT_TRUE(has_color);
+}
+
+// The Set ops converge the document and a figure built from the original to
+// the changed figure: both end at the same bytes.
+TEST(FigureOps, SetOpsConverge)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    const std::vector<uint8_t> doc_before = d->doc;
+    Axes&                      ax         = *fig.axes()[0];
+
+    axes_of(fig).series()[0]->label("a2");
+    axes_of(fig).series()[2]->color(Color{0.1f, 0.2f, 0.3f});
+    ax.xlim(-5.0, 7.0);
+    fig.suptitle("t");
+
+    std::vector<ipc::SeriesOp> ops;
+    ASSERT_TRUE(ipc::property_ops(fig, d->doc, ops));
+    ASSERT_FALSE(ops.empty());
+
+    auto        copy = *d;
+    std::string why;
+    ASSERT_TRUE(ipc::apply_ops(copy, ops, &why)) << why;
+    EXPECT_NE(copy.doc, doc_before);
+
+    // The same ops on a figure built from the original document, with both
+    // figures at the same size so the bytes are comparable.
+    auto f2 = ipc::build_figure(*d);
+    ASSERT_TRUE(f2);
+    fig.set_size(321, 123);
+    f2->set_size(321, 123);
+    ASSERT_TRUE(ipc::apply_ops(*f2, ops, ipc::OpsMode::Strict, &why)) << why;
+
+    std::vector<ipc::SeriesOp> out;
+    ASSERT_TRUE(ipc::property_ops(fig, copy.doc, out));
+    EXPECT_TRUE(out.empty());
+    auto f2_doc  = ipc::capture_figure_document(*f2, 1);
+    auto fig_doc = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(f2_doc);
+    ASSERT_TRUE(fig_doc);
+    EXPECT_EQ(f2_doc->doc, fig_doc->doc);
+}
+
+// A bad Set (unknown series or axes ID, unknown node, unknown property ID, a
+// state that does not decode) is refused on both forms, all or none.
+TEST(FigureOps, SetRefusals)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    const std::vector<uint8_t> doc_before = d->doc;
+    Axes&                      ax         = *fig.axes()[0];
+    ASSERT_NE(ax.node_id(), 0u);
+    ax.xlim(-5.0, 7.0);
+    ax.series()[1]->color(Color{0.25f, 0.5f, 0.75f});
+
+    std::vector<ipc::SeriesOp> ops;
+    ASSERT_TRUE(ipc::property_ops(fig, d->doc, ops));
+    const ipc::SeriesOp* series_op = nullptr;
+    const ipc::SeriesOp* axes_op   = nullptr;
+    for (const ipc::SeriesOp& op : ops)
+    {
+        if (op.node == uint8_t(ipc::PropertyNode::Series))
+            series_op = &op;
+        if (op.node == uint8_t(ipc::PropertyNode::Axes))
+            axes_op = &op;
+    }
+    ASSERT_NE(series_op, nullptr);
+    ASSERT_NE(axes_op, nullptr);
+
+    auto refused = [&](ipc::SeriesOp op)
+    {
+        auto                             doc = *d;
+        std::string                      why;
+        const std::vector<ipc::SeriesOp> ops{op};
+        EXPECT_FALSE(ipc::apply_ops(doc, ops, &why));
+        EXPECT_FALSE(why.empty());
+        EXPECT_EQ(doc.doc, doc_before);
+        EXPECT_EQ(doc.samples.size(), 3u);
+
+        auto before = ipc::capture_figure_document(fig, 1);
+        ASSERT_TRUE(before);
+        why.clear();
+        EXPECT_FALSE(ipc::apply_ops(fig, ops, ipc::OpsMode::Strict, &why));
+        EXPECT_FALSE(why.empty());
+        auto after = ipc::capture_figure_document(fig, 1);
+        ASSERT_TRUE(after);
+        EXPECT_EQ(after->doc, before->doc);
+    };
+
+    ipc::SeriesOp op = *series_op;
+    op.series        = 0xdead;
+    refused(op);
+
+    op      = *axes_op;
+    op.axes = 0xbeef;
+    refused(op);
+
+    op      = *series_op;
+    op.node = 9;
+    refused(op);
+
+    op       = *series_op;
+    op.props = {60000};
+    refused(op);
+
+    op       = *series_op;
+    op.state = {1, 2, 3};
+    refused(op);
+
+    // All or none: a valid Remove of "a" plus a bad Set changes nothing.
+    std::vector<ipc::SeriesOp> batch{remove_op(id_of(fig, "a")), *series_op};
+    batch[1].series = 0xdead;
+    std::string why;
+    auto        doc = *d;
+    EXPECT_FALSE(ipc::apply_ops(doc, batch, &why));
+    EXPECT_EQ(doc.doc, doc_before);
+    EXPECT_FALSE(ipc::apply_ops(fig, batch, ipc::OpsMode::Strict, &why));
+    EXPECT_EQ(ax.series().size(), 3u);
+    EXPECT_EQ(ax.series()[0]->label(), "a");
+}
+
+// Lenient on a window's Figure: a Set naming a series it does not have fails.
+TEST(FigureOps, LenientSetOfAMissingSeriesFails)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    AxesBase& ax = axes_of(fig);
+    ax.series()[1]->color(Color{0.25f, 0.5f, 0.75f});
+    std::vector<ipc::SeriesOp> ops;
+    ASSERT_TRUE(ipc::property_ops(fig, d->doc, ops));
+    ASSERT_EQ(ops.size(), 1u);
+    ipc::SeriesOp op = ops[0];
+    op.series        = 0xdead;
+    const std::vector<ipc::SeriesOp> batch{op};
+    std::string                      why;
+    EXPECT_FALSE(ipc::apply_ops(fig, batch, ipc::OpsMode::Lenient, &why));
+}
+
+// A series added after the capture has no node ID: changing it yields no op.
+TEST(FigureOps, PropertyOpsSkipsNodesWithoutIds)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    Axes& ax = *fig.axes()[0];
+    ax.line(std::vector<float>{0.f, 1.f}, std::vector<float>{1.f, 2.f}).label("d");
+    ax.series()[3]->color(Color{0.9f, 0.1f, 0.2f});
+    std::vector<ipc::SeriesOp> out;
+    ASSERT_TRUE(ipc::property_ops(fig, d->doc, out));
+    EXPECT_TRUE(out.empty());
+}
+
+// A batch that replaces a series with one of another kind (Remove, Create)
+// then sets the new kind's properties: the Strict check takes the kind from
+// the Create, not from the series it replaces.
+TEST(FigureOps, SetAfterAKindChangeChecksTheNewKind)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    const uint64_t a_id = id_of(fig, "a");
+    ASSERT_NE(a_id, 0u);
+
+    // The scatter the window made of "a", with a size of its own.
+    Figure         other;
+    Axes&          oax = other.subplot(1, 1, 1);
+    ScatterSeries& sc  = oax.scatter(std::vector<float>{0.f, 1.f}, std::vector<float>{1.f, 2.f});
+    sc.set_node_id(a_id);
+    auto od = ipc::capture_figure_document(other, 1);
+    ASSERT_TRUE(od);
+    sc.size(9.f);
+    std::vector<ipc::SeriesOp> sets;
+    ASSERT_TRUE(ipc::property_ops(other, od->doc, sets));
+    ASSERT_EQ(sets.size(), 1u);
+    ASSERT_EQ(sets[0].node, static_cast<uint8_t>(ipc::PropertyNode::SeriesKind));
+
+    ipc::SeriesOp create;
+    ASSERT_TRUE(ipc::create_op_for(other, sc, create));
+    create.axes  = axes_of(fig).node_id();
+    create.index = 0;
+    const std::vector<ipc::SeriesOp> ops{remove_op(a_id), create, sets[0]};
+    std::string                      why;
+    ASSERT_TRUE(ipc::apply_ops(*d, ops, &why)) << why;
+    ASSERT_TRUE(ipc::apply_ops(fig, ops, ipc::OpsMode::Strict, &why)) << why;
+    const auto* now = dynamic_cast<const ScatterSeries*>(axes_of(fig).series()[0].get());
+    ASSERT_TRUE(now);
+    EXPECT_EQ(now->node_id(), a_id);
+    EXPECT_FLOAT_EQ(now->size(), 9.f);
+}

@@ -219,6 +219,7 @@ enum SeriesOpKind : uint8 {
     REMOVE = 0,   // series `series`
     CREATE = 1,   // series `series` from `entry` and `samples`, in `axes` at `index`
     MOVE = 2,     // series `series` (with its data and properties) to `axes` at `index`
+    SET = 3,      // properties `props` of a node to their values in `state`
 }
 
 table SamplesBuffer {
@@ -237,6 +238,14 @@ table SeriesOp {
     // append).
     entry: [ubyte];
     samples: [SamplesBuffer];
+    // SET: the node's table (a PropertyNode value): FIGURE; AXES the axes
+    // `axes`; ANNOTATION the annotation `annotation` of the axes `axes`;
+    // SERIES, SERIES_KIND the series `series`.  props and state as in
+    // PropertyChange.
+    node: ubyte = 0;
+    annotation: uint32 = 0;
+    props: [ushort];
+    state: [ubyte];
 }
 
 // Window to backend (REQ_APPLY_OPS): operations on one figure, applied all

@@ -547,6 +547,29 @@ TEST(SetProperties, StateOpsPayloadRoundTrips)
     EXPECT_FALSE(ipc::decode_state_ops(std::vector<uint8_t>{1, 2, 3}));
 }
 
+// A Set op carries its node, annotation, property IDs and state; a node past
+// Annotation does not decode.
+TEST(SetProperties, SetOpRoundTrips)
+{
+    ipc::SeriesOp op;
+    op.kind       = ipc::SeriesOp::Kind::Set;
+    op.node       = static_cast<uint8_t>(ipc::PropertyNode::Annotation);
+    op.axes       = 3;
+    op.annotation = 2;
+    op.props      = {1, 4, 7};
+    op.state      = {9, 8, 7, 6};
+    ipc::ReqApplyOpsPayload req;
+    req.figure_id  = 9;
+    req.ops        = {op};
+    const auto got = ipc::decode_req_apply_ops(ipc::encode_req_apply_ops(req));
+    ASSERT_TRUE(got);
+    ASSERT_EQ(got->ops.size(), 1u);
+    EXPECT_EQ(got->ops[0], op);
+
+    req.ops[0].node = static_cast<uint8_t>(ipc::PropertyNode::Annotation) + 1;
+    EXPECT_FALSE(ipc::decode_req_apply_ops(ipc::encode_req_apply_ops(req)));
+}
+
 // Every refusal says why and leaves the figure as it was.
 TEST(SetProperties, BadRequestsAreRefusedWithAReason)
 {

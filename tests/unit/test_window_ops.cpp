@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <spectra/axes.hpp>
+#include <spectra/color.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <vector>
@@ -154,12 +155,18 @@ TEST(WindowOps, ReceiveAnswersOwnRequestAndRebuildsOtherwise)
     p.ops        = reqs[0].ops;
     EXPECT_TRUE(ops.receive(p, SELF, &b.cache));
 
-    // Another window's ops rebuild.
+    // Another window's structure ops rebuild.
+    Built b2;
+    build(b2, 1);
     ipc::StateOpsPayload other;
     other.figure_id  = FIG;
     other.window_id  = OTHER;
     other.request_id = 9;
-    EXPECT_TRUE(ops.receive(other, SELF, &b.cache));
+    other.ops.resize(1);
+    other.ops[0].kind   = ipc::SeriesOp::Kind::Remove;
+    other.ops[0].series = b2.lines[0]->node_id();
+    EXPECT_TRUE(ops.receive(other, SELF, &b2.cache));
+    EXPECT_FALSE(cache_has(b2.cache, b2.lines[0]->node_id()));
 }
 
 // refused() of a sent request forgets its removal (added() then queues
@@ -174,12 +181,12 @@ TEST(WindowOps, RefusedForgetsTheRemoval)
     ASSERT_EQ(reqs.size(), 1u);
     ops.sent(7, reqs[0]);
 
-    EXPECT_TRUE(ops.refused(7));
+    EXPECT_TRUE(ops.refused(7, 409));
     EXPECT_EQ(ops.pending(), 0u);
     ops.added(FIG, b.fig, *b.lines[0], false, 0);
     EXPECT_EQ(ops.queued(), 0u);
 
-    EXPECT_FALSE(ops.refused(999));
+    EXPECT_FALSE(ops.refused(999, 409));
 }
 
 // A new series (node ID 0) gets an ID with this window's id in its top bits,
@@ -287,4 +294,158 @@ TEST(WindowOps, MoveIntoUnknownAxesStaysLocal)
     // Not this window's to create again either.
     ops.added(FIG, b.fig, moved, false, 0);
     EXPECT_EQ(ops.queued(), 0u);
+}
+// The series of @p fig with node ID @p id.
+static Series* series_with(const Figure& fig, uint64_t id)
+{
+    for (const Series* s : ipc::figure_series(fig))
+        if (s->node_id() == id)
+            return const_cast<Series*>(s);
+    return nullptr;
+}
+
+// bridge() queues a Set for each edited node and nothing for a figure that
+// shows its cache, nor for the figure's size (the window's).
+TEST(WindowOps, BridgeQueuesSetsForEdits)
+{
+    Built b;
+    build(b, 2);
+    agent::WindowOps ops;
+    EXPECT_EQ(ops.bridge(FIG, b.fig, b.cache), 0u);
+
+    b.fig.set_size(321, 123);
+    EXPECT_EQ(ops.bridge(FIG, b.fig, b.cache), 0u) << "the size is the window's";
+
+    b.lines[0]->color(Color(0.9f, 0.1f, 0.2f, 1.f));
+    b.fig.axes()[0]->xlim(-2.0, 5.0);
+    EXPECT_EQ(ops.bridge(FIG, b.fig, b.cache), 2u);
+    auto reqs = ops.take();
+    ASSERT_EQ(reqs.size(), 1u);
+    ASSERT_EQ(reqs[0].ops.size(), 2u);
+    for (const auto& op : reqs[0].ops)
+        EXPECT_EQ(op.kind, ipc::SeriesOp::Kind::Set);
+    EXPECT_EQ(reqs[0].ops[0].node, uint8_t(ipc::PropertyNode::Axes));
+    EXPECT_EQ(reqs[0].ops[0].axes, b.fig.axes()[0]->node_id());
+    EXPECT_EQ(reqs[0].ops[1].node, uint8_t(ipc::PropertyNode::Series));
+    EXPECT_EQ(reqs[0].ops[1].series, b.lines[0]->node_id());
+}
+
+// An unanswered edit stays in the shadow: the bridge does not send it again,
+// another window's property change applies under it in place (no rebuild),
+// and the answer leaves the shadow as the cache.
+TEST(WindowOps, UnansweredEditsStayOnTop)
+{
+    Built b;
+    build(b, 2);
+    agent::WindowOps ops;
+    const Color      mine(0.9f, 0.1f, 0.2f, 1.f);
+    b.lines[0]->color(mine);
+    ASSERT_EQ(ops.bridge(FIG, b.fig, b.cache), 1u);
+    auto reqs = ops.take();
+    ASSERT_EQ(reqs.size(), 1u);
+    ops.sent(7, reqs[0]);
+    EXPECT_NE(ops.shadow(FIG, b.cache), b.cache.doc);
+    EXPECT_EQ(ops.bridge(FIG, b.fig, b.cache), 0u) << "sent again";
+
+    // Another window renames the second series and recolours the first; its
+    // ops come first.
+    auto theirs = ipc::build_figure(b.cache);
+    ASSERT_TRUE(theirs);
+    series_with(*theirs, b.lines[1]->node_id())->label("theirs");
+    series_with(*theirs, b.lines[0]->node_id())->color(Color(0.f, 1.f, 0.f, 1.f));
+    ipc::StateOpsPayload other;
+    other.figure_id  = FIG;
+    other.window_id  = OTHER;
+    other.request_id = 3;
+    ASSERT_TRUE(ipc::property_ops(*theirs, b.cache.doc, other.ops));
+    ASSERT_EQ(other.ops.size(), 2u);
+
+    const auto before = ops.shadow(FIG, b.cache);
+    EXPECT_FALSE(ops.receive(other, SELF, &b.cache));
+    const auto after = ops.shadow(FIG, b.cache);
+    ASSERT_TRUE(ipc::update_figure(b.fig, before, after));
+    EXPECT_EQ(b.lines[1]->label(), "theirs");
+    EXPECT_FLOAT_EQ(b.lines[0]->color().r, mine.r) << "this window's unanswered colour stays";
+    EXPECT_FLOAT_EQ(b.lines[0]->color().g, mine.g);
+    EXPECT_EQ(ops.bridge(FIG, b.fig, b.cache), 0u);
+
+    // The answer: the backend applied this window's colour after theirs.
+    ipc::StateOpsPayload p;
+    p.figure_id  = FIG;
+    p.window_id  = SELF;
+    p.request_id = 7;
+    p.ops        = reqs[0].ops;
+    EXPECT_FALSE(ops.receive(p, SELF, &b.cache));
+    EXPECT_EQ(ops.pending(), 0u);
+    EXPECT_EQ(ops.shadow(FIG, b.cache), b.cache.doc);
+    EXPECT_EQ(ops.bridge(FIG, b.fig, b.cache), 0u);
+}
+
+// A Set-only request refused with 403 (a figure drawn by its app) builds
+// nothing again and keeps the figure's edits local from then on; another
+// refusal of a Set builds again from the cache.
+TEST(WindowOps, RefusedSetsOfAnAppsFigureStayLocal)
+{
+    Built b;
+    build(b, 1);
+    agent::WindowOps ops;
+    b.lines[0]->color(Color(0.9f, 0.1f, 0.2f, 1.f));
+    ASSERT_EQ(ops.bridge(FIG, b.fig, b.cache), 1u);
+    auto reqs = ops.take();
+    ops.sent(7, reqs[0]);
+    EXPECT_FALSE(ops.refused(7, 403));
+    b.lines[0]->label("later");
+    EXPECT_EQ(ops.bridge(FIG, b.fig, b.cache), 0u);
+
+    Built c;
+    build(c, 1);
+    agent::WindowOps ops2;
+    c.lines[0]->color(Color(0.9f, 0.1f, 0.2f, 1.f));
+    ASSERT_EQ(ops2.bridge(FIG, c.fig, c.cache), 1u);
+    reqs = ops2.take();
+    ops2.sent(8, reqs[0]);
+    EXPECT_TRUE(ops2.refused(8, 409));
+}
+
+// An edit sent before a rebuild stays in the shadow (the backend applies it
+// yet): the rebuilt figure takes it again from the shadow, the bridge does not
+// send it twice, and its answer changes nothing.
+TEST(WindowOps, AStaleEditStaysOnTopOfTheRebuild)
+{
+    Built b;
+    build(b, 1);
+    agent::WindowOps  ops;
+    const std::string original = b.lines[0]->label();
+    b.lines[0]->label("mine");
+    ASSERT_EQ(ops.bridge(FIG, b.fig, b.cache), 1u);
+    auto reqs = ops.take();
+    ASSERT_EQ(reqs.size(), 1u);
+    ops.sent(7, reqs[0]);
+    ops.rebuilt();
+
+    const auto shadow = ops.shadow(FIG, b.cache);
+    EXPECT_NE(shadow, b.cache.doc);
+    auto rebuilt = ipc::build_figure(b.cache);
+    ASSERT_TRUE(rebuilt);
+    ASSERT_TRUE(ipc::update_figure(*rebuilt, b.cache.doc, shadow));
+    EXPECT_EQ(series_with(*rebuilt, b.lines[0]->node_id())->label(), "mine");
+    EXPECT_EQ(ops.bridge(FIG, *rebuilt, b.cache), 0u) << "sent again";
+
+    // An undo after the rebuild is a new edit, sent after the stale one.
+    series_with(*rebuilt, b.lines[0]->node_id())->label(original);
+    EXPECT_EQ(ops.bridge(FIG, *rebuilt, b.cache), 1u);
+    auto undo = ops.take();
+    ASSERT_EQ(undo.size(), 1u);
+    ops.sent(8, undo[0]);
+
+    ipc::StateOpsPayload p;
+    p.figure_id       = FIG;
+    p.window_id       = SELF;
+    p.request_id      = 7;
+    p.ops             = reqs[0].ops;
+    const auto before = ops.shadow(FIG, b.cache);
+    EXPECT_FALSE(ops.receive(p, SELF, &b.cache)) << "a stale Set-only answer rebuilds";
+    EXPECT_EQ(ops.shadow(FIG, b.cache), before) << "the answer moved the figure";
+    EXPECT_EQ(ops.bridge(FIG, *rebuilt, b.cache), 0u);
+    EXPECT_EQ(series_with(*rebuilt, b.lines[0]->node_id())->label(), original);
 }

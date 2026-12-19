@@ -984,13 +984,18 @@ static std::vector<flatbuffers::Offset<fb::SeriesOp>> build_fb_series_ops(
                                op.axes,
                                op.index,
                                fbb.CreateVector(op.entry),
-                               fbb.CreateVector(samples)));
+                               fbb.CreateVector(samples),
+                               op.node,
+                               op.annotation,
+                               fbb.CreateVector(op.props),
+                               fbb.CreateVector(op.state)));
     }
     return out;
 }
 
 // A flatbuffers vector of fb::SeriesOp back into std::vector<SeriesOp>.  A
-// null vector is empty; an op with a kind outside 0..2 refuses the payload.
+// null vector is empty; an op with a kind outside 0..3, or a Set with a node
+// outside PropertyNode, refuses the payload.
 static std::optional<std::vector<SeriesOp>> read_fb_series_ops(
     const flatbuffers::Vector<flatbuffers::Offset<fb::SeriesOp>>* ops)
 {
@@ -1000,7 +1005,9 @@ static std::optional<std::vector<SeriesOp>> read_fb_series_ops(
     out.reserve(ops->size());
     for (const auto* f : *ops)
     {
-        if (static_cast<uint8_t>(f->kind()) > static_cast<uint8_t>(SeriesOp::Kind::Move))
+        if (static_cast<uint8_t>(f->kind()) > static_cast<uint8_t>(SeriesOp::Kind::Set))
+            return std::nullopt;
+        if (f->node() > static_cast<uint8_t>(PropertyNode::Annotation))
             return std::nullopt;
         SeriesOp op;
         op.kind   = static_cast<SeriesOp::Kind>(static_cast<uint8_t>(f->kind()));
@@ -1019,6 +1026,12 @@ static std::optional<std::vector<SeriesOp>> read_fb_series_ops(
                 op.samples.push_back(std::move(b));
             }
         }
+        op.node       = f->node();
+        op.annotation = f->annotation();
+        if (f->props())
+            op.props.assign(f->props()->begin(), f->props()->end());
+        if (f->state())
+            op.state.assign(f->state()->begin(), f->state()->end());
         out.push_back(std::move(op));
     }
     return out;

@@ -1368,6 +1368,91 @@ TEST_F(DaemonDocuments, AWindowsNewSeriesTakesANewSlot)
     h->expect_same("after the paste and its undo");
 }
 
+// One request creates a new series and removes it again: the new slot is
+// there, removed, with the series' node ID, so a later Create takes it.
+TEST_F(DaemonDocuments, ANewSeriesCreatedAndRemovedInOneRequest)
+{
+    const size_t             slots = h->layout().series.size();
+    const std::vector<float> x{0.f, 1.f, 2.f};
+    const std::vector<float> y{2.f, 1.f, 0.f};
+    auto&                    made = h->r2(0).scatter(x, y).label("brief");
+    made.set_node_id((uint64_t{7} << doc::NODE_COUNTER_BITS) | 2);
+    ipc::SeriesOp create;
+    ASSERT_TRUE(ipc::create_op_for(*h->ref, made, create));
+    ipc::SeriesOp remove;
+    remove.kind   = ipc::SeriesOp::Kind::Remove;
+    remove.series = create.series;
+    h->remove(made);
+
+    std::string why;
+    ASSERT_TRUE(h->model.apply_ops(h->id, std::vector<ipc::SeriesOp>{create, remove}, &why)) << why;
+    ASSERT_EQ(h->layout().series.size(), slots + 1);
+    EXPECT_TRUE(h->model.series_removed(h->id, static_cast<uint32_t>(slots)));
+
+    // Its undo brings it back into that slot, typed as it was.
+    ASSERT_TRUE(h->model.apply_ops(h->id, std::vector<ipc::SeriesOp>{create}, &why)) << why;
+    const auto l = h->layout();
+    ASSERT_EQ(l.series.size(), slots + 1);
+    EXPECT_FALSE(h->model.series_removed(h->id, static_cast<uint32_t>(slots)));
+    EXPECT_EQ(l.series.back().type, "scatter");
+    EXPECT_EQ(l.series.back().name, "brief");
+}
+
+// A plot-kind change in a window (Remove, then Create of another kind with
+// the same node ID): the slot keeps its number and takes the new kind.
+TEST_F(DaemonDocuments, APlotKindChangeRetypesTheSlot)
+{
+    const uint32_t i    = h->index_of("line");
+    Series&        old  = h->rs(i);
+    const uint64_t node = old.node_id();
+    const uint32_t ai   = h->layout().series.at(i).axes_index;
+    const size_t   n    = h->layout().series.size();
+    ASSERT_EQ(h->layout().series.at(i).type, "line");
+
+    // The reference: a scatter with the line's data, label and node ID in
+    // its place.
+    Axes&                    axes = h->r2(ai);
+    const std::vector<float> x{0.f, 1.f, 2.f, 3.f, 4.f};
+    const std::vector<float> y{1.f, 3.f, 2.f, 5.f, 4.f};
+    auto&                    sc = axes.scatter(x, y).label("line");
+    sc.set_node_id(node);
+    size_t place = 0;
+    for (size_t k = 0; k < axes.series().size(); ++k)
+        if (axes.series()[k].get() == &old)
+            place = k;
+    h->remove(old);
+    axes.move_series(axes.series().size() - 1, place);
+    ipc::SeriesOp create;
+    ASSERT_TRUE(ipc::create_op_for(*h->ref, sc, create));
+    ipc::SeriesOp remove;
+    remove.kind   = ipc::SeriesOp::Kind::Remove;
+    remove.series = node;
+    const std::vector<ipc::SeriesOp> ops{remove, create};
+
+    ASSERT_TRUE(ipc::apply_ops(h->window.cache, ops));
+    h->window.doc = h->window.cache.doc;
+    ASSERT_TRUE(ipc::apply_ops(*h->window.figure, ops, ipc::OpsMode::Lenient));
+    std::string why;
+    ASSERT_TRUE(h->model.apply_ops(h->id, ops, &why)) << why;
+
+    const auto l = h->layout();
+    ASSERT_EQ(l.series.size(), n);
+    EXPECT_EQ(l.series.at(i).type, "scatter");
+    EXPECT_EQ(l.series.at(i).name, "line");
+    EXPECT_EQ(l.series.at(i).axes_index, ai);
+    EXPECT_FALSE(h->model.series_removed(h->id, i));
+
+    const int full = h->window.full;
+    for (auto& u :
+         h->model.window_updates(std::vector<uint64_t>{h->id}, 1, [](uint64_t) { return true; }))
+        h->window.feed(u.messages);
+    EXPECT_EQ(h->window.full, full) << "the updates carried a whole document";
+    h->expect_same("after the kind change");
+    h->step("colour after the kind change",
+            {h->model.set_series_color(h->id, i, 0.2f, 0.4f, 0.6f, 1.f)},
+            [&] { sc.color(Color(0.2f, 0.4f, 0.6f, 1.f)); });
+}
+
 // An app's figure refuses ops too: the model has no Figure of its own to change.
 TEST(DaemonFigures, AnAppsFigureRefusesOps)
 {

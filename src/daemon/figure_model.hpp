@@ -478,6 +478,9 @@ class FigureModel
         // node ID of its series, which an undo creates again.
         bool     removed = false;
         uint64_t node_id = 0;
+        // The kind (series_kind()) of the series a window removed: a Create
+        // of another kind in its place (a plot-kind change) retypes the slot.
+        std::string removed_kind;
         // Whether a client set the line / marker style: the snapshot says
         // SERIES_STYLE_UNSET (the type's own) otherwise.
         bool line_style_set   = false;
@@ -496,6 +499,8 @@ class FigureModel
     // as @p s, its style its own, a statistics series' data as a client
     // would send it.  axes_index and id are left to the caller.
     static SeriesSlot slot_for_window_series(const Series& s);
+    // The kind of a built series, as a snapshot names it ("line", "box").
+    static std::string series_kind(const Series& s);
 
     struct FigureData
     {

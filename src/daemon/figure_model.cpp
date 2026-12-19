@@ -1206,6 +1206,11 @@ ipc::DiffOp FigureModel::set_series_label(uint64_t           figure_id,
     return op;
 }
 
+std::string FigureModel::series_kind(const Series& s)
+{
+    return snapshot_series_type(s);
+}
+
 FigureModel::SeriesSlot FigureModel::slot_for_window_series(const Series& s)
 {
     SeriesSlot slot;

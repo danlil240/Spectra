@@ -429,7 +429,10 @@ bool FigureModel::apply_ops(uint64_t                       figure_id,
                 live_slot[s->node_id()] = i;
     }
     std::vector<int> op_slot(ops.size(), -1);
-    size_t           slots = fd->series.size();   // with the new ones
+    // The kind of the series each Remove takes out of the Figure as it is
+    // now ("" for one a Create of these ops makes): a Create that brings
+    // back another kind (a plot-kind change) gives its slot the new one.
+    std::vector<std::string> removed_kind(ops.size());
     for (size_t k = 0; k < ops.size(); ++k)
     {
         const ipc::SeriesOp& op = ops[k];
@@ -444,6 +447,9 @@ bool FigureModel::apply_ops(uint64_t                       figure_id,
             sim_removed[it->second] = true;
             sim_node[it->second]    = op.series;
             live_slot.erase(it);
+            for (const Series* s : ipc::figure_series(*fd->live))
+                if (s->node_id() == op.series)
+                    removed_kind[k] = series_kind(*s);
         }
         else if (op.kind == ipc::SeriesOp::Kind::Move)
         {
@@ -458,7 +464,12 @@ bool FigureModel::apply_ops(uint64_t                       figure_id,
             if (op_slot[k] >= 0)
                 sim_removed[static_cast<size_t>(op_slot[k])] = false;
             else
-                op_slot[k] = static_cast<int>(slots++);
+            {
+                // A new slot past the end, which later ops may name.
+                op_slot[k] = static_cast<int>(sim_removed.size());
+                sim_removed.push_back(false);
+                sim_node.push_back(op.series);
+            }
             live_slot[op.series] = static_cast<size_t>(op_slot[k]);
         }
     }
@@ -527,18 +538,31 @@ bool FigureModel::apply_ops(uint64_t                       figure_id,
             slot.removed = true;
             slot.node_id = op.series;
             slot.id      = 0;
+            if (!removed_kind[k].empty())
+                slot.removed_kind = removed_kind[k];
             continue;
         }
 
-        // Create, Move: the slot takes the series the Figure has now.
+        // Create, Move: the slot takes the series the Figure has now (none
+        // when a later op of these removes it again).
         int32_t       axes_index = -1;
         const Series* made       = live_series(op.series, axes_index);
         if (at == fd->series.size())
         {
             // A new series (a window's paste, plot, copy): a new slot,
-            // typed and labelled as the series the window built.
-            SeriesSlot slot = made ? slot_for_window_series(*made) : SeriesSlot{};
-            slot.removed    = true;   // taken below
+            // typed and labelled as the series the window built, or as its
+            // entry says when a later op removes it again.
+            std::unique_ptr<Series> built;
+            const Series*           kind = made;
+            if (!kind)
+                if (const auto entry = doc::decode<doc::fb::SeriesEntryT>(op.entry))
+                    kind = (built = doc::new_document_series(*entry)).get();
+            SeriesSlot slot   = kind ? slot_for_window_series(*kind) : SeriesSlot{};
+            slot.removed      = true;   // taken below
+            slot.node_id      = op.series;
+            slot.removed_kind = kind ? series_kind(*kind) : std::string{};
+            if (axes_index >= 0)
+                slot.axes_index = static_cast<uint32_t>(axes_index);
             fd->series.push_back(std::move(slot));
         }
         if (at >= fd->series.size())
@@ -546,6 +570,16 @@ bool FigureModel::apply_ops(uint64_t                       figure_id,
         SeriesSlot& slot = fd->series[at];
         if (!made)
             continue;
+        if (op.kind == ipc::SeriesOp::Kind::Create && slot.removed && !slot.removed_kind.empty()
+            && slot.removed_kind != series_kind(*made))
+        {
+            // Another kind of series in its place (a plot-kind change): the
+            // slot keeps its number and axes, the rest is the new series'.
+            SeriesSlot fresh = slot_for_window_series(*made);
+            fresh.axes_index = slot.axes_index;
+            slot             = std::move(fresh);
+            slot.removed     = true;   // taken below
+        }
         const uint64_t was = slot.id;
         slot.removed       = false;
         slot.id            = made->instance_id();

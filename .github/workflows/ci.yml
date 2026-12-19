@@ -544,11 +544,20 @@ jobs:
           python -c "from PIL import Image; print(f'Pillow {Image.__version__} installed')"
           echo "PYTHON_VENV=$PWD/.venv/bin/python" >> "$GITHUB_ENV"
 
+      - name: ccache
+        uses: hendrikmuhs/ccache-action@c8eb9d11a6190c4bad1cf7dbe822b648672895ae # v1.2.27
+        with:
+          key: build-macos-${{ matrix.os }}
+          max-size: 1G
+          save: ${{ github.event_name != 'pull_request' }}
+
       - name: Configure CMake
         run: |
           source .venv/bin/activate
           cmake -B build \
             -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DPython3_EXECUTABLE:FILEPATH="$PYTHON_VENV" \
             -DSPECTRA_BUILD_TESTS=ON \
             -DSPECTRA_BUILD_EXAMPLES=ON \
@@ -595,12 +604,36 @@ jobs:
           & $pythonExe -c "from PIL import Image; print(f'Pillow {Image.__version__} installed')"
           "PYTHON_VENV=$pythonExe" | Out-File -FilePath $env:GITHUB_ENV -Append
 
+      # Ninja + ccache instead of the Visual Studio generator: MSBuild compiled
+      # each target's files one at a time (the spectra library alone took 13
+      # minutes) and the VS generator cannot use a compiler launcher.
+      - name: Load the MSVC x64 environment
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" `
+            -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
+          cmd /c "`"$vcvars`" >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') { "$($Matches[1])=$($Matches[2])" | Out-File -FilePath $env:GITHUB_ENV -Append }
+          }
+
+      - name: ccache
+        uses: hendrikmuhs/ccache-action@c8eb9d11a6190c4bad1cf7dbe822b648672895ae # v1.2.27
+        with:
+          key: build-windows-2022-msvc
+          max-size: 1G
+          save: ${{ github.event_name != 'pull_request' }}
+
       - name: Configure CMake
         shell: pwsh
         run: |
           $pythonExe = (Resolve-Path "${env:PYTHON_VENV}").Path
-          cmake -B build `
+          cmake -B build -G Ninja `
             "-DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }}" `
+            "-DCMAKE_C_COMPILER=cl" `
+            "-DCMAKE_CXX_COMPILER=cl" `
+            "-DCMAKE_C_COMPILER_LAUNCHER=ccache" `
+            "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache" `
             "-DPython3_EXECUTABLE:FILEPATH=$pythonExe" `
             "-DSPECTRA_BUILD_TESTS=ON" `
             "-DSPECTRA_BUILD_EXAMPLES=ON" `
@@ -630,9 +663,10 @@ jobs:
           & "$env:GITHUB_WORKSPACE\.github\scripts\find_and_test_installers.ps1"
 
   # ─── Golden Image Tests (lavapipe software Vulkan) ───────────────────────
+  # Builds its own tree, so it starts at once instead of waiting for every
+  # build-linux leg (that wait added about 13 minutes).
   golden-tests:
     runs-on: ubuntu-24.04
-    needs: build-linux
     timeout-minutes: 45
 
     steps:
@@ -823,7 +857,8 @@ jobs:
               python3-pillow \
               xvfb \
               mesa-vulkan-drivers \
-              vulkan-tools && break
+              vulkan-tools \
+              ccache && break
             if [ "$attempt" = 4 ]; then exit 1; fi
             echo "apt-get install failed (attempt $attempt), retrying in $((attempt * 60))s"
             sleep $((attempt * 60))
@@ -832,6 +867,15 @@ jobs:
       - name: Pin Vulkan ICD to lavapipe
         uses: ./.github/actions/pin-lavapipe
 
+      # ccache is installed above (the container has no sudo for the action to
+      # install it itself).
+      - name: ccache
+        uses: hendrikmuhs/ccache-action@c8eb9d11a6190c4bad1cf7dbe822b648672895ae # v1.2.27
+        with:
+          key: build-ros2-${{ matrix.ros_distro }}
+          max-size: 1G
+          save: ${{ github.event_name != 'pull_request' }}
+
       - name: Configure CMake with ROS2
         run: |
           . /opt/ros/${{ matrix.ros_distro }}/setup.sh
@@ -839,6 +883,8 @@ jobs:
             -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} \
             -DCMAKE_C_COMPILER=gcc-13 \
             -DCMAKE_CXX_COMPILER=g++-13 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DSPECTRA_USE_ROS2=ON \
             -DSPECTRA_ROS2_BAG=ON \
             -DSPECTRA_BUILD_TESTS=ON \

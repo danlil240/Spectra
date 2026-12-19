@@ -3,12 +3,19 @@
 // A window's structure changes sent to the backend as operations by node ID
 // (REQ_APPLY_OPS), and the backend's answers (STATE_OPS, RESP_ERR).
 //
-// Phase 2a step 2 sends two changes, both named by the UI as they happen:
-//  - the user deleted a series (delete, cut: series_ops::remove_series(),
-//    the inspector's row buttons): Remove;
-//  - an undo created such a series again, with its node ID: Create.
-// Everything else the user changes (paste, move, plot kind, properties)
-// stays in this window, as before: the next rebuild from the cache drops it.
+// The UI names every series its operations take out of an axes or put into
+// one (series_ops::Host::removed / added), as they happen:
+//  - a series leaves (delete, cut, moved out, replaced, an undo of a paste):
+//    Remove, when the backend has it;
+//  - a series comes in: a new one (paste, duplicate, plot, copy, moved in
+//    from another figure) gets a node ID of this window's and a Create; one
+//    this window removed comes back (undo, a replacement such as a plot-kind
+//    change) with a Create; one moved between axes of its figure turns its
+//    Remove of this step into a Move, which keeps its data in the backend.
+// What does not fit in one message, a move into a new subplot (whose axes
+// the backend does not have) and the changes the UI does not name
+// (properties, new subplots) stay in this window, as before: the next
+// rebuild from the cache drops them.
 //
 // The window changes its own figure at once and keeps that change until the
 // backend answers.  Every STATE_OPS goes to the window's cache.  The built
@@ -39,17 +46,31 @@ namespace spectra::agent
 class WindowOps
 {
    public:
-    // The user deleted @p series of figure @p figure_id (IPC id), whose
-    // backend state is @p cache.  Queues a Remove when the backend has the
-    // series (its node ID is in cache's document) or will have it (a Create
-    // this window queued or sent); a series only this window has (pasted,
-    // ID 0) stays local.  Call before the series is destroyed.
-    void deleted(uint64_t figure_id, const Series& series, const ipc::FigureDocument* cache);
+    // The backend's id of this window: the top bits of the node IDs it gives
+    // new series (doc::NODE_COUNTER_BITS).  0 (unset) or an id too large
+    // for those bits: new series stay local.
+    void set_client(ipc::WindowId self) { client_ = self; }
 
-    // An undo created @p series of @p figure again, with its node ID.  Queues
-    // a Create (ipc::create_op_for()) when this window deleted that series
-    // and the backend has not created it again since.
-    void restored(uint64_t figure_id, const Figure& figure, const Series& series);
+    // @p series of figure @p figure_id (IPC id), whose backend state is
+    // @p cache, is leaving its axes.  Queues a Remove when the backend has
+    // the series (its node ID is in cache's document) or will have it (a
+    // Create this window queued or sent); a series only this window has
+    // stays local.  Call before the series is destroyed.
+    void removed(uint64_t figure_id, const Series& series, const ipc::FigureDocument* cache);
+
+    // @p series was just put into its axes in @p figure, at place @p index
+    // among them (not counting series this step removes); @p moved for a
+    // move between axes of the figure (series_ops::Host::added).
+    //  - node ID 0 (new): gets one of this window's, and a Create;
+    //  - a Remove of it is queued (this step took it out): a Move when
+    //    @p moved, else a Create after the Remove (a replacement);
+    //  - this window removed it earlier and the backend has not created it
+    //    again (an undo): a Create;
+    //  - else nothing (the backend has it, or never will).
+    // An op that cannot be made (no axes ID, too large) leaves the series
+    // local and drops the queued Remove it pairs with, so the backend keeps
+    // the series it replaces.
+    void added(uint64_t figure_id, const Figure& figure, Series& series, bool moved, size_t index);
 
     // The queued operations as requests, one per figure in the order the
     // figures were first named, each with its ops in order; the queue empties.
@@ -79,7 +100,12 @@ class WindowOps
     size_t pending() const { return pending_.size(); }
 
    private:
-    std::vector<std::pair<uint64_t, ipc::SeriesOp>> queued_;   // figure, op
+    // A node ID of this window's free in @p figure, or 0 (no usable client).
+    uint64_t new_node_id(const Figure& figure);
+
+    ipc::WindowId                                   client_  = 0;
+    uint64_t                                        counter_ = 0;   // last given, low bits
+    std::vector<std::pair<uint64_t, ipc::SeriesOp>> queued_;        // figure, op
     // Series this window deleted: an undo of one sends a Create.
     std::unordered_set<uint64_t> deleted_;
     // Requests not answered yet, by request id.

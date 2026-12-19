@@ -415,11 +415,12 @@ class FigureModel
     // sent (sent_doc, sent_series), as each window applies the STATE_OPS that
     // follows to its cache.  A removed series keeps its slot, marked removed,
     // so that clients' series numbers stay; a created series takes the slot
-    // a window removed it from (step 2 creates only those: an undo).  Bumps
+    // a window removed it from (an undo, a replacement), or a new slot at the
+    // end (a new series: a window's paste or plot), typed as the series the
+    // window built; a moved series keeps its slot, with its new axes.  Bumps
     // the revision.  False, with nothing changed and the reason in @p why,
-    // for an unknown or app figure, a Create with no such slot, or an op that
-    // does not apply to the Figure or to what the windows were sent
-    // (ipc::apply_ops()).
+    // for an unknown or app figure, or an op that does not apply to the
+    // Figure or to what the windows were sent (ipc::apply_ops()).
     bool apply_ops(uint64_t figure_id, std::span<const ipc::SeriesOp> ops, std::string* why);
     // Whether series @p series_index of @p figure_id was removed by a window
     // (apply_ops()): requests that name it are refused.
@@ -477,6 +478,9 @@ class FigureModel
         // node ID of its series, which an undo creates again.
         bool     removed = false;
         uint64_t node_id = 0;
+        // The kind (series_kind()) of the series a window removed: a Create
+        // of another kind in its place (a plot-kind change) retypes the slot.
+        std::string removed_kind;
         // Whether a client set the line / marker style: the snapshot says
         // SERIES_STYLE_UNSET (the type's own) otherwise.
         bool line_style_set   = false;
@@ -491,6 +495,12 @@ class FigureModel
         // keeps only its label.
         std::string name;
     };
+    // The slot of a series a window made (apply_ops()): typed and labelled
+    // as @p s, its style its own, a statistics series' data as a client
+    // would send it.  axes_index and id are left to the caller.
+    static SeriesSlot slot_for_window_series(const Series& s);
+    // The kind of a built series, as a snapshot names it ("line", "box").
+    static std::string series_kind(const Series& s);
 
     struct FigureData
     {

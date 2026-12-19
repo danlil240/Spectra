@@ -363,6 +363,11 @@ class WindowManager
     {
         window_ui_created_handler_ = std::move(cb);
     }
+    // The handler set, so a later one can chain it.
+    const WindowUICreatedHandler& window_ui_created_handler() const
+    {
+        return window_ui_created_handler_;
+    }
 
     // Render one frame synchronously (Win32 size/move modal loop).
     void request_interactive_frame();

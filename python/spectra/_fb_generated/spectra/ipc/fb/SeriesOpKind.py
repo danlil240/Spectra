@@ -5,3 +5,4 @@
 class SeriesOpKind(object):
     REMOVE = 0
     CREATE = 1
+    MOVE = 2

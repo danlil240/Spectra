@@ -1228,10 +1228,18 @@ void ImGuiIntegration::draw_pane_tab_headers()
                         if (paste_fig)
                         {
                             // Prefer all_axes (unified 2D+3D), fall back to 2D-only
+                            AxesBase* target = nullptr;
                             if (!paste_fig->all_axes().empty())
-                                series_clipboard_->paste(*paste_fig->all_axes_mut()[0]);
+                                target = paste_fig->all_axes_mut()[0].get();
                             else if (!paste_fig->axes().empty())
-                                series_clipboard_->paste(*paste_fig->axes_mut()[0]);
+                                target = paste_fig->axes_mut()[0].get();
+                            // One undo step, told to the structure hooks.
+                            if (target && series_clipboard_->peek())
+                                series_ops::add_series(
+                                    series_ops_host_,
+                                    series_ops::find_axes(series_ops_host_, target),
+                                    {*series_clipboard_->peek()},
+                                    "Paste series");
                         }
                     }
                 }

@@ -26,11 +26,12 @@ namespace spectra::ipc
 
 // Applies @p ops in order to FigureDoc buffer @p doc and, when @p samples is
 // not null, to the samples kept with it (FigureSamples.series_index follows
-// the series; a created series' samples are added, the first one replacing).
-// All or none: false, with both unchanged and the reason in @p error, when
-// the buffer does not verify or an op does not apply to the document as the
-// ops before it left it:
+// the series; a created series' samples are added, the first one replacing;
+// a moved series keeps its samples).  All or none: false, with both unchanged
+// and the reason in @p error, when the buffer does not verify or an op does
+// not apply to the document as the ops before it left it:
 //  - Remove: no series has that ID.
+//  - Move: no series has that ID, or no axes has `axes`.
 //  - Create: the ID is 0 or a series or axes has it, no axes has `axes`, or
 //    `entry` does not verify as a SeriesEntry of a known kind, or a samples
 //    buffer does not verify (doc::verify_samples()).
@@ -52,15 +53,18 @@ enum class OpsMode
     Strict,
     // For a window's own Figure, which may already show an op (its own
     // change) or differ from the backend's (its local edits): an op already
-    // in effect (removing a series it does not have, creating one it has) is
-    // skipped; the others apply.  False when one of those does not (an axes
-    // it does not have, a bad entry or samples): build the figure again.
+    // in effect (removing a series it does not have, creating one it has,
+    // moving one to the axes and place it has) is skipped; the others apply.
+    // False when one of those does not (a series or an axes it does not
+    // have, a bad entry or samples): build the figure again.
     Lenient,
 };
 
 // Applies @p ops to @p figure.  A created series gets its entry's properties
 // and node ID, then its samples, then its properties again
-// (doc::new_document_series()), at its place among its axes' series.
+// (doc::new_document_series()), at its place among its axes' series.  A
+// series moved within its axes changes place; moved to another axes it is
+// created there again from its own entry and samples, keeping its node ID.
 bool apply_ops(Figure&                   figure,
                std::span<const SeriesOp> ops,
                OpsMode                   mode,
@@ -71,5 +75,10 @@ bool apply_ops(Figure&                   figure,
 // series or its axes has no node ID, or its samples do not fit in one
 // message.
 bool create_op_for(const Figure& figure, const Series& series, SeriesOp& out);
+
+// The op that moves @p series to where it is now in @p figure (its axes and
+// place), by node ID.  False when the series is not in the figure or it or its
+// axes has no node ID.
+bool move_op_for(const Figure& figure, const Series& series, SeriesOp& out);
 
 }   // namespace spectra::ipc

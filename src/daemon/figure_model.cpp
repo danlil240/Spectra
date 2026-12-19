@@ -1206,6 +1206,28 @@ ipc::DiffOp FigureModel::set_series_label(uint64_t           figure_id,
     return op;
 }
 
+std::string FigureModel::series_kind(const Series& s)
+{
+    return snapshot_series_type(s);
+}
+
+FigureModel::SeriesSlot FigureModel::slot_for_window_series(const Series& s)
+{
+    SeriesSlot slot;
+    slot.type             = snapshot_series_type(s);
+    slot.name             = s.label();
+    slot.line_style_set   = true;   // the window's style, not the type's
+    slot.marker_style_set = true;
+    if (is_stats_series_type(slot.type))
+    {
+        // As a client would send it, so the snapshot gives it back.
+        ipc::SnapshotSeriesState data;
+        if (encode_snapshot_series_data(s, data))
+            slot.source = std::move(data.data);
+    }
+    return slot;
+}
+
 uint32_t FigureModel::add_series(uint64_t           figure_id,
                                  const std::string& name,
                                  const std::string& type)

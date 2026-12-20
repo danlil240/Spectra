@@ -39,6 +39,7 @@ mod figure;
 mod generated;
 mod launcher;
 mod protocol;
+mod samples;
 mod series;
 mod session;
 #[cfg(test)]

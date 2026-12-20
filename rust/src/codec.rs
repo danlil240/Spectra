@@ -178,21 +178,6 @@ pub(crate) fn encode_add_series(
     finish(fbb, root)
 }
 
-pub(crate) fn encode_set_data(figure_id: u64, series_index: u32, data: &[f32]) -> Vec<u8> {
-    let mut fbb = FlatBufferBuilder::with_capacity(64 + data.len() * 4);
-    let data = fbb.create_vector(data);
-    let root = fb::ReqSetDataPayload::create(
-        &mut fbb,
-        &fb::ReqSetDataPayloadArgs {
-            figure_id,
-            series_index,
-            dtype: 0,
-            data: Some(data),
-        },
-    );
-    finish(fbb, root)
-}
-
 pub(crate) fn encode_append_data(figure_id: u64, series_index: u32, data: &[f32]) -> Vec<u8> {
     let mut fbb = FlatBufferBuilder::with_capacity(64 + data.len() * 4);
     let data = fbb.create_vector(data);
@@ -237,16 +222,28 @@ pub(crate) fn encode_set_color_values(
     finish(fbb, root)
 }
 
-/// `REQ_SET_DATA_ORIGIN`: a 2D series' data are offsets from (x, y).
-pub(crate) fn encode_set_data_origin(figure_id: u64, series_index: u32, x: f64, y: f64) -> Vec<u8> {
-    let mut fbb = FlatBufferBuilder::with_capacity(64);
-    let root = fb::ReqSetDataOriginPayload::create(
+/// `REQ_SET_SAMPLES`: one chunk of a series' samples — `samples` is one
+/// `SeriesData` buffer (`crate::samples`), split into `chunk_count` messages
+/// of `total_size` bytes in total.
+pub(crate) fn encode_set_samples(
+    figure_id: u64,
+    series_index: u32,
+    samples: &[u8],
+    chunk_index: u32,
+    chunk_count: u32,
+    total_size: u64,
+) -> Vec<u8> {
+    let mut fbb = FlatBufferBuilder::with_capacity(128 + samples.len());
+    let samples = fbb.create_vector(samples);
+    let root = fb::ReqSetSamplesPayload::create(
         &mut fbb,
-        &fb::ReqSetDataOriginPayloadArgs {
+        &fb::ReqSetSamplesPayloadArgs {
             figure_id,
             series_index,
-            x,
-            y,
+            samples: Some(samples),
+            chunk_index,
+            chunk_count,
+            total_size,
         },
     );
     finish(fbb, root)
@@ -535,9 +532,6 @@ impl TlvEncoder {
             .extend_from_slice(&(bytes.len() as u32).to_le_bytes());
         self.buf.extend_from_slice(bytes);
     }
-    pub fn put_u16(&mut self, tag: u8, v: u16) {
-        self.put_raw(tag, &v.to_le_bytes());
-    }
     pub fn put_u32(&mut self, tag: u8, v: u32) {
         self.put_raw(tag, &v.to_le_bytes());
     }
@@ -546,17 +540,6 @@ impl TlvEncoder {
     }
     pub fn put_f32(&mut self, tag: u8, v: f32) {
         self.put_u32(tag, v.to_bits());
-    }
-    /// `[count u32][f32 ...]` blob.
-    pub fn put_float_blob(&mut self, tag: u8, data: &[f32]) {
-        self.buf.push(tag);
-        self.buf
-            .extend_from_slice(&((4 + data.len() * 4) as u32).to_le_bytes());
-        self.buf
-            .extend_from_slice(&(data.len() as u32).to_le_bytes());
-        for v in data {
-            self.buf.extend_from_slice(&v.to_le_bytes());
-        }
     }
     pub fn take(self) -> Vec<u8> {
         self.buf
@@ -620,26 +603,6 @@ pub(crate) fn encode_anim_start(figure_id: u64, fps: f32, duration: f32) -> Vec<
 pub(crate) fn encode_anim_stop(figure_id: u64) -> Vec<u8> {
     let mut e = TlvEncoder::default();
     e.put_u64(p::TAG_FIGURE_ID, figure_id);
-    e.take()
-}
-
-/// One chunk of a chunked `REQ_SET_DATA` (TLV only).
-pub(crate) fn encode_set_data_chunk(
-    figure_id: u64,
-    series_index: u32,
-    chunk: &[f32],
-    chunk_index: u32,
-    chunk_count: u32,
-    total_count: u32,
-) -> Vec<u8> {
-    let mut e = TlvEncoder::default();
-    e.put_u64(p::TAG_FIGURE_ID, figure_id);
-    e.put_u32(p::TAG_SERIES_INDEX, series_index);
-    e.put_u16(p::TAG_DTYPE, 0);
-    e.put_u32(p::TAG_CHUNK_INDEX, chunk_index);
-    e.put_u32(p::TAG_CHUNK_COUNT, chunk_count);
-    e.put_u32(p::TAG_TOTAL_COUNT, total_count);
-    e.put_float_blob(p::TAG_BLOB_INLINE, chunk);
     e.take()
 }
 
@@ -889,7 +852,7 @@ mod tests {
     #[test]
     fn header_roundtrip() {
         let h = Header {
-            msg_type: p::REQ_SET_DATA,
+            msg_type: p::REQ_SET_SAMPLES,
             payload_len: 1234,
             seq: 7,
             request_id: 99,
@@ -939,25 +902,17 @@ mod tests {
     }
 
     #[test]
-    fn set_data_roundtrip() {
-        let bytes = encode_set_data(3, 4, &[0.5, 1.5, 2.5]);
-        let r = root::<fb::ReqSetDataPayload>(&bytes).unwrap();
+    fn set_samples_roundtrip() {
+        let buf = crate::samples::line(&[0.0, 1.0], &[2.0, 3.0], 0.0, 0.0);
+        let bytes = encode_set_samples(3, 4, &buf, 1, 2, buf.len() as u64);
+        assert_eq!(bytes[0], p::PAYLOAD_FORMAT_FLATBUFFERS);
+        let r = root::<fb::ReqSetSamplesPayload>(&bytes).unwrap();
         assert_eq!(r.figure_id(), 3);
         assert_eq!(r.series_index(), 4);
-        assert_eq!(
-            r.data().unwrap().iter().collect::<Vec<_>>(),
-            vec![0.5, 1.5, 2.5]
-        );
-    }
-
-    #[test]
-    fn tlv_chunk_layout() {
-        let bytes = encode_set_data_chunk(1, 2, &[1.0, 2.0], 0, 3, 6);
-        let fields: Vec<_> = TlvDecoder::new(&bytes).collect();
-        assert_eq!(fields.len(), 7);
-        let blob = fields[6].1;
-        assert_eq!(u32::from_le_bytes(blob[0..4].try_into().unwrap()), 2);
-        assert_eq!(blob.len(), 12);
+        assert_eq!(r.samples().unwrap().bytes(), &buf[..]);
+        assert_eq!(r.chunk_index(), 1);
+        assert_eq!(r.chunk_count(), 2);
+        assert_eq!(r.total_size(), buf.len() as u64);
     }
 
     #[test]

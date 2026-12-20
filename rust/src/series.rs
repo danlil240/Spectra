@@ -10,6 +10,7 @@ use crate::data::{self, Values};
 use crate::doc_state::{self, CmapSource, CmapTable, NodeChange};
 use crate::error::{Error, Result};
 use crate::protocol as p;
+use crate::samples;
 use crate::session::lock;
 use crate::style::{DenseMode, DrawStyle, Format, LineStyle, Marker};
 
@@ -118,6 +119,56 @@ impl SeriesKind {
     }
 }
 
+/// Split `len` bytes into pieces of at most `chunk` bytes, as `(start, end)`
+/// byte ranges; never empty (a zero-length buffer is one empty range).
+fn chunks(len: usize, chunk: usize) -> Vec<(usize, usize)> {
+    let n = len.div_ceil(chunk).max(1);
+    (0..n)
+        .map(|i| (i * chunk, ((i + 1) * chunk).min(len)))
+        .collect()
+}
+
+/// `values` as f32 offsets from `origin` (the `interleave` shift, uninterleaved).
+fn shifted(values: &[f64], origin: f64) -> Vec<f32> {
+    values.iter().map(|&v| (v - origin) as f32).collect()
+}
+
+/// `values` sorted ascending, with values within 1e-6 of the last kept one
+/// dropped (a meshgrid's repeated coordinate collapses to one).
+fn dedupe_sorted(values: &[f32]) -> Vec<f32> {
+    let mut sorted = values.to_vec();
+    sorted.sort_by(f32::total_cmp);
+    let mut out: Vec<f32> = Vec::with_capacity(sorted.len());
+    for &v in &sorted {
+        if out.last().map_or(true, |&last| (v - last).abs() >= 1e-6) {
+            out.push(v);
+        }
+    }
+    out
+}
+
+/// A raveled meshgrid (all x, all y, row-major z — the `surface_mesh` form)
+/// as the grids `samples::surface` sends: the unique x values ascending
+/// (`cols`), the unique y values ascending (`rows`), and z row-major. A point
+/// within 1e-6 of an already kept coordinate lands in that coordinate's cell;
+/// cells no point lands in stay 0.
+fn surface_grid(x: &[f32], y: &[f32], z: &[f32]) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+    let ux = dedupe_sorted(x);
+    let uy = dedupe_sorted(y);
+    let (ncols, nrows) = (ux.len(), uy.len());
+    let mut zg = vec![0.0f32; nrows * ncols];
+    for k in 0..z.len() {
+        let ci = ux
+            .partition_point(|&v| v < x[k] - 1e-6)
+            .min(ncols.saturating_sub(1));
+        let ri = uy
+            .partition_point(|&v| v < y[k] - 1e-6)
+            .min(nrows.saturating_sub(1));
+        zg[ri * ncols + ci] = z[k];
+    }
+    (ux, uy, zg)
+}
+
 pub(crate) struct SeriesState {
     /// Figure-wide index; shifts down when an earlier series is removed.
     pub index: AtomicU32,
@@ -125,6 +176,9 @@ pub(crate) struct SeriesState {
     pub label: Mutex<String>,
     /// Double-precision (x, y) origin; values are sent as f32 offsets from it.
     pub origin: Mutex<(f64, f64)>,
+    /// The per-point colour values `set_color_values` last sent, for the next
+    /// `set_data` whose point count matches (cleared with empty values).
+    pub colors: Mutex<Option<Vec<f32>>>,
     pub has_data: AtomicBool,
     pub draw: Mutex<(DrawStyle, DenseMode)>,
     pub removed: AtomicBool,
@@ -138,6 +192,7 @@ impl SeriesState {
             kind,
             label: Mutex::new(label.to_string()),
             origin: Mutex::new((0.0, 0.0)),
+            colors: Mutex::new(None),
             has_data: AtomicBool::new(false),
             draw: Mutex::new((DrawStyle::Default, DenseMode::Auto)),
             removed: AtomicBool::new(false),
@@ -222,7 +277,7 @@ impl Series {
 
     /// [`Series::set_change`] for a property of the series type's own table:
     /// `None` when this type has no such property, and then nothing is sent.
-    fn set_kind_change(&self, change: Option<NodeChange>) -> Result<&Self> {
+    pub(crate) fn set_kind_change(&self, change: Option<NodeChange>) -> Result<&Self> {
         match change {
             Some(change) => self.set_change(change),
             None => {
@@ -278,44 +333,38 @@ impl Series {
             )));
         }
         let origin = (data::choose_data_origin(x), data::choose_data_origin(y));
-        let flat = data::interleave(&[(x, origin.0), (y, origin.1)]);
-        self.send_floats(&flat)?;
-        // The backend resets the origin on new data: send it afterwards.
-        if origin != (0.0, 0.0) {
-            self.send_origin(origin)?;
-        }
+        let (xs, ys) = (shifted(x, origin.0), shifted(y, origin.1));
+        let colors = {
+            let cached = lock(&self.state.colors);
+            match cached.as_ref() {
+                Some(c) if c.len() == x.len() => Some(c.clone()),
+                _ => None,
+            }
+        };
+        let buf = match kind {
+            SeriesKind::Scatter => {
+                samples::scatter(&xs, &ys, colors.as_deref(), origin.0, origin.1)
+            }
+            _ => samples::line(&xs, &ys, origin.0, origin.1),
+        };
+        self.set_samples(&buf)?;
         *lock(&self.state.origin) = origin;
         self.state.has_data.store(!x.is_empty(), Ordering::SeqCst);
         Ok(())
     }
 
-    /// The data origin of a 2D series: its data are offsets from it.
-    fn send_origin(&self, origin: (f64, f64)) -> Result<&Self> {
-        let session = self.axes.session();
-        self.check_alive()?;
-        let payload =
-            codec::encode_set_data_origin(self.axes.figure_id(), self.index(), origin.0, origin.1);
-        session.request(p::REQ_SET_DATA_ORIGIN, &payload)?;
-        Ok(self)
-    }
-
-    /// Send a full float payload, chunked when it exceeds the protocol limit.
-    pub(crate) fn send_floats(&self, flat: &[f32]) -> Result<()> {
+    /// Send one finished `SeriesData` buffer ([`samples`]), chunked when it
+    /// exceeds the protocol limit.
+    pub(crate) fn set_samples(&self, buf: &[u8]) -> Result<()> {
         let session = self.axes.session();
         let fid = self.axes.figure_id();
         let idx = self.index();
-        let floats_per_chunk = p::CHUNK_SIZE / 4;
-        if flat.len() <= floats_per_chunk {
-            session.request(p::REQ_SET_DATA, &codec::encode_set_data(fid, idx, flat))?;
-            return Ok(());
-        }
-        let chunks: Vec<&[f32]> = flat.chunks(floats_per_chunk).collect();
-        let total = u32::try_from(flat.len())
-            .map_err(|_| Error::invalid("data has more than 4 billion values"))?;
-        for (i, c) in chunks.iter().enumerate() {
-            let payload =
-                codec::encode_set_data_chunk(fid, idx, c, i as u32, chunks.len() as u32, total);
-            session.request(p::REQ_SET_DATA, &payload)?;
+        let total = buf.len() as u64;
+        let plan = chunks(buf.len(), p::CHUNK_SIZE);
+        let count = plan.len() as u32;
+        for (i, (a, b)) in plan.into_iter().enumerate() {
+            let payload = codec::encode_set_samples(fid, idx, &buf[a..b], i as u32, count, total);
+            session.request(p::REQ_SET_SAMPLES, &payload)?;
         }
         Ok(())
     }
@@ -349,7 +398,13 @@ impl Series {
                 data::choose_stream_origin(y[0]),
             );
             if origin != (0.0, 0.0) {
-                self.send_origin(origin)?;
+                // The series starts empty: tell the backend the origin with
+                // one empty-sample buffer of the series' type.
+                let buf = match kind {
+                    SeriesKind::Scatter => samples::scatter(&[], &[], None, origin.0, origin.1),
+                    _ => samples::line(&[], &[], origin.0, origin.1),
+                };
+                self.set_samples(&buf)?;
             }
             *lock(&self.state.origin) = origin;
             self.state.has_data.store(true, Ordering::SeqCst);
@@ -384,8 +439,17 @@ impl Series {
                 z.len()
             )));
         }
-        let flat = data::interleave(&[(&x, 0.0), (&y, 0.0), (&z, 0.0)]);
-        self.send_floats(&flat)?;
+        let (xs, ys, zs) = (shifted(&x, 0.0), shifted(&y, 0.0), shifted(&z, 0.0));
+        let buf = match self.kind() {
+            SeriesKind::Scatter3d => samples::scatter3d(&xs, &ys, &zs, 0.0, 0.0),
+            SeriesKind::Surface => {
+                let (ux, uy, zg) = surface_grid(&xs, &ys, &zs);
+                samples::surface(&ux, &uy, &zg, 0.0, 0.0)
+            }
+            // A mesh builds a line3d, as the backend does.
+            _ => samples::line3d(&xs, &ys, &zs, 0.0, 0.0),
+        };
+        self.set_samples(&buf)?;
         self.state.has_data.store(!x.is_empty(), Ordering::SeqCst);
         self.axes.fit_points3(&x, &y, &z)?;
         Ok(self)
@@ -416,33 +480,6 @@ impl Series {
         self.state.has_data.store(true, Ordering::SeqCst);
         self.axes.fit_points3(&x, &y, &z)?;
         Ok(self)
-    }
-
-    pub(crate) fn set_payload(&self, data: &[f32]) -> Result<()> {
-        self.send_floats(data)?;
-        self.state
-            .has_data
-            .store(!data.is_empty(), Ordering::SeqCst);
-        Ok(())
-    }
-
-    /// Category names of a bar series (one per bar), or a heatmap's
-    /// `x_count` column names followed by its row names.
-    pub(crate) fn set_categories(&self, names: &[&str], x_count: usize) -> Result<()> {
-        let names: Vec<String> = names
-            .iter()
-            .map(|n| n.replace(p::CATEGORY_SEPARATOR, " "))
-            .collect();
-        let change = match self.kind() {
-            SeriesKind::Bar => Some(doc_state::bar_categories(&names)),
-            SeriesKind::Image => {
-                let (x, y) = names.split_at(x_count.min(names.len()));
-                Some(doc_state::image_categories(x, y))
-            }
-            _ => None,
-        };
-        self.set_kind_change(change)?;
-        Ok(())
     }
 
     // ─── Appearance ─────────────────────────────────────────────────────
@@ -652,6 +689,8 @@ impl Series {
         self.check_alive()?;
         let payload = codec::encode_set_color_values(self.axes.figure_id(), self.index(), &data);
         session.request(p::REQ_SET_COLOR_VALUES, &payload)?;
+        // Kept for the next set_data of the same point count (empty clears).
+        *lock(&self.state.colors) = (!data.is_empty()).then(|| data.clone());
         Ok(self)
     }
 
@@ -703,5 +742,59 @@ impl Series {
         )?;
         *lock(&self.state.topic) = None;
         Ok(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chunks_split_the_buffer() {
+        assert_eq!(chunks(10, 4), vec![(0, 4), (4, 8), (8, 10)]);
+        assert_eq!(chunks(8, 4), vec![(0, 4), (4, 8)]);
+        assert_eq!(chunks(3, 4), vec![(0, 3)]);
+        assert_eq!(chunks(0, 4), vec![(0, 0)]);
+    }
+
+    #[test]
+    fn surface_grid_from_a_meshgrid() {
+        // 3 rows (y) x 4 cols (x), raveled row by row, points in any order.
+        let xg = [0.0f32, 1.0, 2.0, 3.0];
+        let yg = [10.0f32, 20.0, 30.0];
+        let mut x = Vec::new();
+        let mut y = Vec::new();
+        let mut z = Vec::new();
+        for (r, &yr) in yg.iter().enumerate() {
+            for (c, &xc) in xg.iter().enumerate() {
+                x.push(xc);
+                y.push(yr);
+                z.push((r * 4 + c) as f32 + 1.0);
+            }
+        }
+        let order = [5, 0, 11, 2, 7, 1, 9, 3, 8, 4, 10, 6];
+        let (x, y, z) = (
+            order.iter().map(|&k| x[k]).collect::<Vec<_>>(),
+            order.iter().map(|&k| y[k]).collect::<Vec<_>>(),
+            order.iter().map(|&k| z[k]).collect::<Vec<_>>(),
+        );
+        let (ux, uy, zg) = surface_grid(&x, &y, &z);
+        assert_eq!(ux, xg);
+        assert_eq!(uy, yg);
+        assert_eq!(zg, (1..=12).map(|v| v as f32).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn surface_grid_dedupes_near_coordinates() {
+        // Five points; x's 1e-7 and 2.0000005 collapse into 0 and 2, and the
+        // cell no point lands in stays 0.
+        let (ux, uy, zg) = surface_grid(
+            &[0.0, 1e-7, 1.0, 2.0, 2.0 + 5e-7],
+            &[0.0, 1.0, 0.0, 1.0, 0.0],
+            &[7.0, 8.0, 9.0, 10.0, 11.0],
+        );
+        assert_eq!(ux, vec![0.0, 1.0, 2.0]);
+        assert_eq!(uy, vec![0.0, 1.0]);
+        assert_eq!(zg, vec![7.0, 9.0, 11.0, 8.0, 0.0, 10.0]);
     }
 }

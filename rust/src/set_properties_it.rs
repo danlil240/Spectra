@@ -252,7 +252,7 @@ fn make_more(s: &Session) -> (Vec<u16>, String) {
     other.text(0.2, 0.3, "after clear").unwrap();
     dots.set_color_values(&[0.5, 1.5, 1.0]).unwrap();
     line.set_data(&[1.7e9, 1.7e9 + 1.0, 1.7e9 + 2.0], &[0.0, 1.0, 0.5])
-        .unwrap(); // sends an origin
+        .unwrap(); // sends an origin, inside the samples buffer
     fig.add_knob("gain", 0.5, 0.0, 1.0).unwrap();
     // A 2D axes' property on a 3D one is refused before anything is sent.
     assert!(box3.set_xscale(Scale::Log).is_err());
@@ -292,14 +292,13 @@ fn every_setter_by_id_gives_the_recorded_figures() {
     };
     let (kinds, docs) = make_more(&s);
     let mut expected = vec![
-        p::REQ_SET_DATA,
+        p::REQ_SET_SAMPLES,
         p::REQ_SET_PROPERTIES,
         p::REQ_SET_COLOR_VALUES,
         p::REQ_APPLY_STYLE,
         p::REQ_ADD_ANNOTATION,
         p::REQ_CLEAR_ANNOTATIONS,
         p::REQ_ADD_KNOB,
-        p::REQ_SET_DATA_ORIGIN,
     ];
     expected.sort_unstable();
     assert_eq!(kinds, expected);

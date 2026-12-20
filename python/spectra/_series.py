@@ -265,8 +265,8 @@ _DRAWSTYLES = {
 # spectra::DenseLineMode (Auto, Exact, Density).
 _DENSE_MODES = {"auto": 0, "minmax": 0, "exact": 1, "full": 1, "density": 2}
 
-# Document enum values (src/doc/schema/doc_state.fbs) of the style tokens,
-# as the backend parses them (src/ipc/series_style_state.hpp).
+# Document enum values (LineStyle / MarkerStyle in src/doc/schema/doc_state.fbs)
+# of the style tokens; the client sends the values, not the tokens.
 _LINE_STYLE_IDS = {"": 0, "none": 0, "None": 0, "-": 1, "--": 2, ":": 3, "-.": 4, "-..": 5}
 _MARKER_STYLE_IDS = {
     "": 0, "none": 0, "None": 0, ".": 1, "o": 2, "+": 3, "x": 4, "*": 5, "s": 6, "d": 7,

@@ -235,8 +235,9 @@ def auto_levels(zmin: float, zmax: float, n: int, cover_range: bool) -> List[flo
     1000 values."""
     import numpy as np
 
-    zmin = float(zmin)
-    zmax = float(zmax)
+    # The C++ takes float bounds: round them the same way.
+    zmin = float(np.float32(zmin))
+    zmax = float(np.float32(zmax))
     out: List[float] = []
     if not math.isfinite(zmin) or not math.isfinite(zmax) or n < 1:
         return out

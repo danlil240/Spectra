@@ -613,7 +613,7 @@ TEST(SetSamples, EmptyLineDataSetsStreamOrigin)
     }
 }
 
-TEST(SetSamples, ScatterReplacesColorValues)
+TEST(SetSamples, ScatterKeepsOrReplacesColorValues)
 {
     FigureModel    model;
     const uint64_t fig = model.create_figure("f");
@@ -635,7 +635,8 @@ TEST(SetSamples, ScatterReplacesColorValues)
     ASSERT_NE(c1, nullptr);
     EXPECT_EQ(c1->color_values, (std::vector<float>{0.1f, 0.2f, 0.3f}));
 
-    // Without color_values they go away, in the document and the series.
+    // Without color_values the series keeps its own (a client sets them on
+    // their own, with REQ_SET_COLOR_VALUES).
     fb::SeriesDataT  second;
     fb::ScatterDataT sc2;
     sc2.x = {0.f, 1.f};
@@ -647,10 +648,72 @@ TEST(SetSamples, ScatterReplacesColorValues)
     ASSERT_TRUE(g2);
     const auto* c2 = g2->samples.AsScatterData();
     ASSERT_NE(c2, nullptr);
-    EXPECT_TRUE(c2->color_values.empty());
+    EXPECT_EQ(c2->x.size(), 2u);
+    EXPECT_EQ(c2->color_values, (std::vector<float>{0.1f, 0.2f, 0.3f}));
+
+    // With color_values they replace the old, in the document and the series.
+    fb::SeriesDataT  third;
+    fb::ScatterDataT sc3;
+    sc3.x            = {0.f, 1.f};
+    sc3.y            = {0.f, 1.f};
+    sc3.color_values = {0.7f, 0.8f};
+    third.samples.Set(sc3);
+    ASSERT_TRUE(model.set_series_samples(fig, idx, series_data(third), &why)) << why;
+
+    const auto g3 = samples_in(model, fig, idx);
+    ASSERT_TRUE(g3);
+    const auto* c3 = g3->samples.AsScatterData();
+    ASSERT_NE(c3, nullptr);
+    EXPECT_EQ(c3->color_values, (std::vector<float>{0.7f, 0.8f}));
 
     const auto* s = dynamic_cast<const spectra::ScatterSeries*>(
         model.live_figure(fig)->axes()[0]->series()[0].get());
     ASSERT_NE(s, nullptr);
-    EXPECT_TRUE(s->color_values_data().empty());
+    EXPECT_EQ(s->color_values_data().size(), 2u);
+}
+
+TEST(SetSamples, PointArraysOfDifferentLengthsRefused)
+{
+    FigureModel    model;
+    const uint64_t fig = model.create_figure("f");
+    model.add_axes(fig);
+    const uint32_t line = add_series(model, fig, "line");
+    const uint32_t sc   = add_series(model, fig, "scatter");
+
+    fb::SeriesDataT good;
+    fb::LineDataT   l;
+    l.x = {0.f, 1.f};
+    l.y = {2.f, 3.f};
+    good.samples.Set(l);
+    std::string why;
+    ASSERT_TRUE(model.set_series_samples(fig, line, series_data(good), &why)) << why;
+
+    fb::SeriesDataT bad_line;
+    fb::LineDataT   bl;
+    bl.x = {0.f, 1.f, 2.f};
+    bl.y = {0.f};
+    bad_line.samples.Set(bl);
+    int code = 0;
+    EXPECT_FALSE(model.set_series_samples(fig, line, series_data(bad_line), &why, &code));
+    EXPECT_EQ(code, 400);
+
+    fb::SeriesDataT  bad_sc;
+    fb::ScatterDataT bs;
+    bs.x = {0.f};
+    bs.y = {0.f, 1.f};
+    bad_sc.samples.Set(bs);
+    code = 0;
+    EXPECT_FALSE(model.set_series_samples(fig, sc, series_data(bad_sc), &why, &code));
+    EXPECT_EQ(code, 400);
+
+    // A buffer without samples is no client's: refused too.
+    code = 0;
+    EXPECT_FALSE(model.set_series_samples(fig, line, series_data(fb::SeriesDataT{}), &why, &code));
+    EXPECT_EQ(code, 400);
+
+    // The refused buffers changed nothing.
+    const auto g = samples_in(model, fig, line);
+    ASSERT_TRUE(g);
+    ASSERT_NE(g->samples.AsLineData(), nullptr);
+    EXPECT_EQ(g->samples.AsLineData()->y, (std::vector<float>{2.f, 3.f}));
 }

@@ -379,9 +379,11 @@ bool apply_one(const fb::SeriesData& d, Series& s)
             auto* v  = d.samples_as_ScatterData();
             if (!sc)
                 return false;
-            // Per-point values are samples too: absent ones clear the old.
+            // Per-point values: present ones (empty too) replace the old,
+            // absent ones keep them (a client sets them on their own).
             sc->set_x(span_of(v->x())).set_y(span_of(v->y()));
-            sc->color_values(span_of(v->color_values()));
+            if (v->color_values())
+                sc->color_values(span_of(v->color_values()));
             return true;
         }
         case fb::SeriesSamples::ChunkedLineData:
@@ -523,10 +525,13 @@ bool apply_one(const fb::SeriesData& d, Series& s)
             auto* v  = d.samples_as_Scatter3DData();
             if (!s3)
                 return false;
-            // Per-point values are samples too: absent ones clear the old.
+            // Per-point values: present ones (empty too) replace the old,
+            // absent ones keep them.
             s3->set_x(span_of(v->x())).set_y(span_of(v->y())).set_z(span_of(v->z()));
-            s3->color_values(span_of(v->color_values()));
-            s3->sizes(span_of(v->sizes()));
+            if (v->color_values())
+                s3->color_values(span_of(v->color_values()));
+            if (v->sizes())
+                s3->sizes(span_of(v->sizes()));
             return true;
         }
         case fb::SeriesSamples::SurfaceData:
@@ -566,6 +571,42 @@ bool verify_samples(std::span<const uint8_t> bytes)
 {
     flatbuffers::Verifier verifier(bytes.data(), bytes.size());
     return verifier.VerifyBuffer<fb::SeriesData>(nullptr);
+}
+
+bool client_samples_ok(std::span<const uint8_t> bytes)
+{
+    if (!verify_samples(bytes))
+        return false;
+    const fb::SeriesData* d = flatbuffers::GetRoot<fb::SeriesData>(bytes.data());
+    switch (d->samples_type())
+    {
+        case fb::SeriesSamples::NONE:
+            return false;
+        case fb::SeriesSamples::LineData:
+        {
+            auto* v = d->samples_as_LineData();
+            return span_of(v->x()).size() == span_of(v->y()).size();
+        }
+        case fb::SeriesSamples::ScatterData:
+        {
+            auto* v = d->samples_as_ScatterData();
+            return span_of(v->x()).size() == span_of(v->y()).size();
+        }
+        case fb::SeriesSamples::Line3DData:
+        {
+            auto* v = d->samples_as_Line3DData();
+            return same_size(span_of(v->x()).size(),
+                             {span_of(v->y()).size(), span_of(v->z()).size()});
+        }
+        case fb::SeriesSamples::Scatter3DData:
+        {
+            auto* v = d->samples_as_Scatter3DData();
+            return same_size(span_of(v->x()).size(),
+                             {span_of(v->y()).size(), span_of(v->z()).size()});
+        }
+        default:
+            return true;   // apply_samples() checks the other types' sizes
+    }
 }
 
 bool apply_samples(std::span<const uint8_t> bytes, Series& series)

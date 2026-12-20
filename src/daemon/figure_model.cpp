@@ -987,8 +987,10 @@ bool FigureModel::set_series_samples(uint64_t                 figure_id,
         return fail(404,
                     "Figure " + std::to_string(figure_id) + " has no series "
                         + std::to_string(series_index));
-    if (!doc::verify_samples(bytes))
-        return fail(400, "The samples are not a SeriesData buffer");
+    if (!doc::client_samples_ok(bytes))
+        return fail(400,
+                    "The samples are not a SeriesData buffer of some type, or their x, y "
+                    "(and z) differ in length");
     SeriesSlot& slot = fd->series[series_index];
     Series*     s    = series_by_id(*fd, slot);
     if (!s)

@@ -16,8 +16,10 @@
 
 #include "daemon/figure_export.hpp"
 #include "daemon/figure_model.hpp"
+#include "support/series_samples.hpp"
 
 using namespace spectra;
+using spectra::test::samples_of;
 namespace fs = std::filesystem;
 
 namespace
@@ -43,9 +45,14 @@ class FigureExportGpu : public ::testing::Test
         const auto ax = model_.add_axes(fid_, -0.5, 3.5, 0.0, 10.0);
         uint32_t   s  = 0;
         model_.add_series_with_diff(fid_, "bars", "bar", ax, s);
-        model_.set_series_data(fid_, s, {0.6f, 0.0f, 0.0f, 0.0f, 4.0f, 0, 1, 2, 3, 3, 8, 5, 6});
+        const auto bars = samples_of<spectra::BarSeries>([](auto& b) {
+            const std::vector<float> p{0.f, 1.f, 2.f}, h{2.f, 6.f, 4.f};
+            b.set_data(p, h);
+        });
+        std::string why;
+        ASSERT_TRUE(model_.set_series_samples(fid_, s, bars, &why)) << why;
         model_.add_series_with_diff(fid_, "line", "line", ax, s);
-        model_.set_series_data(fid_, s, {0, 2, 1, 4, 2, 3, 3, 9});
+        model_.set_series_points(fid_, s, {0.f, 2.f, 1.f, 4.f, 2.f, 3.f, 3.f, 9.f});
     }
 
     void TearDown() override

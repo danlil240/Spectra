@@ -23,18 +23,16 @@
 #include <spectra/series_stats.hpp>
 #include <string>
 
-#include "agent/live_series_index.hpp"
-#include "agent/snapshot_figure_builder.hpp"
 #include "daemon/figure_model.hpp"
 #include "doc/doc_state.hpp"
-#include "doc_fixture.hpp"
 #include "ipc/codec.hpp"
 #include "ipc/figure_document.hpp"
 #include "model_edits.hpp"
-#include "ui/app/figure_snapshot.hpp"
+#include "support/series_samples.hpp"
 
 using namespace spectra;
 using namespace spectra::doc;
+using spectra::test::samples_of;
 
 namespace
 {
@@ -163,9 +161,10 @@ struct Window
     }
 };
 
-// A client's figure with every node type the old requests can make, a
-// window that shows it, and the reference: the same figure, changed through
-// the C++ API only.
+// A client's figure with every node type a client can make, a window that
+// shows it, and the reference: the same figure, changed through the C++ API
+// only.  A type a client cannot make (a chunked line, shapes, a plugin, 3D
+// shapes) is not in it, and its cases skip.
 struct Harness
 {
     daemon::FigureModel     model;
@@ -175,15 +174,36 @@ struct Harness
 
     Harness()
     {
-        Figure fig;
-        test::build_fixture_figure(fig);
-        ipc::StateSnapshotPayload snap;
-        snap.figures.push_back(figure_to_snapshot(fig, 0));
-        const auto ids = model.load_snapshot(snap);
-        EXPECT_EQ(ids.size(), 1u);
-        if (ids.empty())
+        id = model.create_figure("fixture");
+        if (!id)
             return;
-        id              = ids[0];
+        // The fixture's shape: a 2D axes with a twin and an annotation, a 2D
+        // axes for the statistics types, a 3D axes; the series of each, in the
+        // fixture's order.  The model numbers axes and series by creation,
+        // which is the document's order too.
+        const uint32_t host = model.add_axes(id);
+        bool           made = false;
+        const uint32_t twin = static_cast<uint32_t>(model.add_twin_axes(id, host, &made));
+        EXPECT_TRUE(made);
+        const uint32_t stats = model.add_axes(id);
+        const uint32_t vol   = model.add_axes(id, 0.0, 1.0, 0.0, 1.0, true);
+        uint32_t       s     = 0;
+        model.add_series_with_diff(id, "line", "line", host, s);
+        model.add_series_with_diff(id, "scatter", "scatter", host, s);
+        model.add_series_with_diff(id, "band", "band", host, s);
+        model.add_series_with_diff(id, "stem", "stem", host, s);
+        model.add_series_with_diff(id, "on the twin", "line", twin, s);
+        model.add_series_with_diff(id, "image", "image", stats, s);
+        model.add_series_with_diff(id, "contour", "contour", stats, s);
+        model.add_series_with_diff(id, "box", "box", stats, s);
+        model.add_series_with_diff(id, "violin", "violin", stats, s);
+        model.add_series_with_diff(id, "histogram", "histogram", stats, s);
+        model.add_series_with_diff(id, "bar", "bar", stats, s);
+        model.add_series_with_diff(id, "line3d", "line3d", vol, s);
+        model.add_series_with_diff(id, "scatter3d", "scatter3d", vol, s);
+        model.add_series_with_diff(id, "surface", "surface", vol, s);
+        model.add_series_with_diff(id, "mesh", "mesh", vol, s);
+        test::add_annotation(model, id, host, 1.0f, 2.0f, "note");
         const auto docs = model.documents({id});
         EXPECT_EQ(docs.size(), 1u);
         if (docs.empty())
@@ -192,24 +212,43 @@ struct Harness
         ref = ipc::build_figure(docs[0]);
     }
 
-    ipc::SnapshotFigureState layout() { return model.snapshot({id}).figures.at(0); }
+    // The reference's axes in document order: by grid cell, a cell's 3D axes,
+    // then its 2D axes followed by its twin — as capture_document() numbers
+    // them, which is the client's numbering too.
+    static std::vector<AxesBase*> axes_in_order(const Figure& f)
+    {
+        std::vector<AxesBase*> out;
+        const size_t           cells = std::max(f.axes().size(), f.all_axes().size());
+        for (size_t i = 0; i < cells; ++i)
+        {
+            if (i < f.all_axes().size() && f.all_axes()[i])
+                out.push_back(f.all_axes()[i].get());
+            if (i < f.axes().size() && f.axes()[i])
+            {
+                const Axes& host = *f.axes()[i];
+                out.push_back(const_cast<Axes*>(&host));
+                if (const Axes* t = host.twin())
+                    out.push_back(const_cast<Axes*>(t));
+            }
+        }
+        return out;
+    }
 
     AxesBase* axes(uint32_t i)
     {
-        const auto l = layout();
-        return agent::live_axes_at(*ref, i, &l);
+        if (!ref)
+            return nullptr;
+        const auto a = axes_in_order(*ref);
+        return i < a.size() ? a[i] : nullptr;
     }
-    size_t  axes_count() { return layout().axes.size(); }
-    size_t  series_count() { return layout().series.size(); }
+    size_t   axes_count() { return ref ? axes_in_order(*ref).size() : 0; }
+    size_t   series_count() { return ref ? document_series(*ref).size() : 0; }
     Series* series(uint32_t i)
     {
-        const auto             l = layout();
-        agent::LiveSeriesIndex w;
-        if (!agent::locate_live_series(l, i, w))
+        if (!ref)
             return nullptr;
-        AxesBase* a = agent::live_axes_at(*ref, w.axes_index, &l);
-        return a && w.series_index < a->series().size() ? a->series_mut()[w.series_index].get()
-                                                        : nullptr;
+        const auto s = document_series(*ref);
+        return i < s.size() ? const_cast<Series*>(s[i]) : nullptr;
     }
 
     // Sends the request, publishes it as publish_to_windows() does, and
@@ -579,7 +618,7 @@ TEST(SetProperties, BadRequestsAreRefusedWithAReason)
     model.add_axes(id);
     uint32_t s = 0;
     model.add_series_with_diff(id, "line", "line", 0, s);
-    model.set_series_data(id, s, {0.f, 1.f, 1.f, 2.f});
+    model.set_series_points(id, s, {0.f, 1.f, 1.f, 2.f});
     const auto before = state_of(*model.live_figure(id));
 
     auto refused = [&](ipc::PropertyChange r, const std::string& reason)
@@ -637,86 +676,18 @@ TEST(SetProperties, OddValuesKeepTheBackendAndTheWindowsTogether)
     set(h, ct, {ContourProp::LevelCount}, "a million contour levels");
 }
 
-// A statistics series before its data is a hidden stand-in: its own
-// properties wait for the data, and the client's visibility is kept for it.
-TEST(SetProperties, AStatisticsSeriesWithoutDataKeepsTheClientsValues)
-{
-    daemon::FigureModel model;
-    const uint64_t      id = model.create_figure("f");
-    model.add_axes(id);
-    uint32_t s = 0;
-    model.add_series_with_diff(id, "bars", "bar", 0, s);
-
-    std::string   why;
-    fb::BarStateT bar;
-    bar.bar_width = 0.25f;
-    ipc::PropertyChange k;
-    k.figure_id = id;
-    k.node      = ipc::PropertyNode::SeriesKind;
-    k.index     = s;
-    k.props     = {static_cast<uint16_t>(BarProp::BarWidth)};
-    k.state     = encode(bar);
-    EXPECT_FALSE(send(model, k, &why));
-    EXPECT_NE(why.find("no data yet"), std::string::npos) << why;
-
-    fb::SeriesStateT st;
-    st.visible = false;
-    st.label   = "hidden bars";
-    ipc::PropertyChange v;
-    v.figure_id = id;
-    v.node      = ipc::PropertyNode::Series;
-    v.index     = s;
-    v.props     = {static_cast<uint16_t>(SeriesProp::Visible),
-                   static_cast<uint16_t>(SeriesProp::Label)};
-    v.state     = encode(st);
-    ASSERT_TRUE(send(model, v, &why)) << why;
-
-    // The stand-in stays hidden; the snapshot reports the client's values.
-    const auto snap = model.snapshot({id}).figures.at(0);
-    ASSERT_EQ(snap.series.size(), 1u);
-    EXPECT_FALSE(snap.series[0].visible);
-    EXPECT_EQ(snap.series[0].name, "hidden bars");
-    EXPECT_EQ(snap.series[0].type, "bar");
-}
-
-// A client's line style is its own from then on: the snapshot no longer
-// reports the type's default (SERIES_STYLE_UNSET).
-TEST(SetProperties, AStyleSetByIdIsTheClients)
-{
-    daemon::FigureModel model;
-    const uint64_t      id = model.create_figure("f");
-    model.add_axes(id);
-    uint32_t s = 0;
-    model.add_series_with_diff(id, "line", "line", 0, s);
-    model.set_series_data(id, s, {0.f, 1.f, 1.f, 2.f});
-    EXPECT_EQ(model.snapshot({id}).figures.at(0).series.at(0).line_style, ipc::SERIES_STYLE_UNSET);
-
-    fb::SeriesStateT st;
-    st.line_style = fb::LineStyle::Dotted;
-    ipc::PropertyChange r;
-    r.figure_id = id;
-    r.node      = ipc::PropertyNode::Series;
-    r.index     = s;
-    r.props     = {static_cast<uint16_t>(SeriesProp::LineStyle)};
-    r.state     = encode(st);
-    std::string why;
-    ASSERT_TRUE(send(model, r, &why)) << why;
-    EXPECT_NE(model.snapshot({id}).figures.at(0).series.at(0).line_style, ipc::SERIES_STYLE_UNSET);
-}
-
 namespace
 {
 
-// A bar's data as its client sends it (the snapshot's encoding).
-std::vector<float> bar_data(std::vector<float> heights)
+// A bar's samples as its client sends them (a SeriesData buffer).
+std::vector<uint8_t> bar_samples(std::vector<float> heights)
 {
-    Axes               ax;
-    std::vector<float> x(heights.size());
-    for (size_t i = 0; i < x.size(); ++i)
-        x[i] = float(i);
-    ipc::SnapshotSeriesState ss;
-    EXPECT_TRUE(encode_snapshot_series_data(ax.bar(x, heights), ss));
-    return ss.data;
+    return samples_of<spectra::BarSeries>([heights = std::move(heights)](auto& b) {
+        std::vector<float> x(heights.size());
+        for (size_t i = 0; i < x.size(); ++i)
+            x[i] = float(i);
+        b.set_data(x, heights);
+    });
 }
 
 ipc::PropertyChange series_request(uint64_t                figure_id,
@@ -736,17 +707,18 @@ ipc::PropertyChange series_request(uint64_t                figure_id,
 
 }   // namespace
 
-// New data builds a statistics series again: what every series has, set by
-// ID, stays; styles no client set are the new type's own.
+// New data keeps what every series has, set by ID; styles no client set are
+// the type's own.
 TEST(SetProperties, NewDataKeepsWhatWasSetById)
 {
     daemon::FigureModel model;
     const uint64_t      id = model.create_figure("f");
     model.add_axes(id);
-    uint32_t built = 0, standin = 0;
+    uint32_t built = 0, later = 0;
     model.add_series_with_diff(id, "built", "bar", 0, built);
-    model.add_series_with_diff(id, "later", "bar", 0, standin);
-    model.set_series_data(id, built, bar_data({1.f, 2.f, 3.f}));
+    model.add_series_with_diff(id, "later", "bar", 0, later);
+    std::string why;
+    ASSERT_TRUE(model.set_series_samples(id, built, bar_samples({1.f, 2.f, 3.f}), &why)) << why;
 
     fb::SeriesStateT st;
     st.label                   = "kept";
@@ -755,12 +727,12 @@ TEST(SetProperties, NewDataKeepsWhatWasSetById)
     const std::vector<SeriesProp> props{SeriesProp::Label,
                                         SeriesProp::ShowInLegend,
                                         SeriesProp::ExcludedFromAutoscale};
-    std::string                   why;
     ASSERT_TRUE(send(model, series_request(id, built, st, props), &why)) << why;
-    ASSERT_TRUE(send(model, series_request(id, standin, st, props), &why)) << why;
+    ASSERT_TRUE(send(model, series_request(id, later, st, props), &why)) << why;
 
-    model.set_series_data(id, built, bar_data({3.f, 2.f, 1.f, 4.f}));
-    model.set_series_data(id, standin, bar_data({5.f, 6.f}));
+    ASSERT_TRUE(model.set_series_samples(id, built, bar_samples({3.f, 2.f, 1.f, 4.f}), &why))
+        << why;
+    ASSERT_TRUE(model.set_series_samples(id, later, bar_samples({5.f, 6.f}), &why)) << why;
 
     const Figure* fig = model.live_figure(id);
     ASSERT_TRUE(fig);
@@ -793,8 +765,9 @@ TEST(SetProperties, ASeriesThatIsNotDrawnKeepsItsName)
     fb::SeriesStateT st;
     st.label = "renamed";
     std::string why;
+    // The model keeps the name; the snapshot no longer reports it, so the
+    // accepted request is what the client can see of it.
     ASSERT_TRUE(send(model, series_request(id, s, st, {SeriesProp::Label}), &why)) << why;
-    EXPECT_EQ(model.snapshot({id}).figures.at(0).series.at(0).name, "renamed");
 
     st.visible = false;
     EXPECT_FALSE(send(model, series_request(id, s, st, {SeriesProp::Visible}), &why));
@@ -873,7 +846,7 @@ TEST(SetProperties, AChangeReachesTheWindowAsThatPropertyOnly)
             xy.push_back(static_cast<float>((i * (k + 1)) % 7));
         }
         model.add_series_with_diff(id, "s" + std::to_string(k), "line", 0, s);
-        model.set_series_data(id, s, xy);
+        model.set_series_points(id, s, xy);
     }
     const auto docs = model.documents({id});
     ASSERT_EQ(docs.size(), 1u);

@@ -32,7 +32,6 @@
 #include "ipc/figure_document.hpp"
 #include "ipc/transport.hpp"
 #include "model_edits.hpp"
-#include "ui/app/figure_snapshot.hpp"
 
 using namespace spectra;
 
@@ -86,11 +85,12 @@ struct FakeBackend
         slot.client_type    = daemon::ClientType::PYTHON;
         clients.push_back(std::move(slot));
 
-        // An app's figure, as the backend takes one: its snapshot, then its document.
+        // An app's figure, as the backend takes one: the snapshot names it with
+        // a stub, then its document fills it.
         Figure app;
         app.subplot(1, 1, 1).line(std::vector<float>{0.f, 1.f}, std::vector<float>{1.f, 2.f});
         ipc::StateSnapshotPayload snap;
-        snap.figures.push_back(figure_to_snapshot(app, 0));
+        snap.figures.emplace_back();
         const auto ids = model.load_snapshot(snap);
         EXPECT_EQ(ids.size(), 1u);
         if (ids.empty())
@@ -213,7 +213,7 @@ TEST(GetDocument, TheDocWithoutSamples)
 {
     FakeBackend b;
     // The figure has data; the answer must still leave the samples out.
-    b.model.set_series_data(b.backend_figure, 0, {0.f, 1.f, 1.f, 2.f});
+    b.model.set_series_points(b.backend_figure, 0, {0.f, 1.f, 1.f, 2.f});
 
     daemon::handle_req_get_document(
         b.ctx,

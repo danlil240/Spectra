@@ -17,10 +17,12 @@
 #include <vector>
 
 #include "core/data_origin.hpp"
+#include "daemon/figure_model.hpp"
+#include "doc/doc_state.hpp"
 #include "ipc/codec.hpp"
 #include "render/backend.hpp"
 #include "render/renderer.hpp"
-#include "ui/app/figure_snapshot.hpp"
+#include "support/series_samples.hpp"
 #include "ui/theme/theme.hpp"
 #include "ui/data/clipboard_export.hpp"
 #include "ui/workspace/figure_serializer.hpp"
@@ -36,6 +38,11 @@
 #endif
 
 using namespace spectra;
+
+namespace fb = spectra::doc::fb;
+
+using spectra::daemon::FigureModel;
+using spectra::test::samples_of;
 
 namespace
 {
@@ -378,7 +385,7 @@ TEST(DoubleDataApi, PickedValueRoundTrip)
 }
 #endif
 
-// ─── Persistence: IPC snapshot and .spectra files keep the origins ──────────
+// ─── Persistence: IPC samples and .spectra files keep the origins ───────────
 
 namespace
 {
@@ -395,7 +402,7 @@ double abs_y(const Series& s, std::span<const float> ys, size_t i)
 
 }   // namespace
 
-TEST(DoubleDataApi, SnapshotRoundTripKeepsOrigins)
+TEST(DoubleDataApi, SeriesDataRoundTripKeepsOrigins)
 {
     const auto s = make_signal(101);
     Figure     fig({.width = 800, .height = 600});
@@ -405,33 +412,47 @@ TEST(DoubleDataApi, SnapshotRoundTripKeepsOrigins)
     ASSERT_NE(line.x_offset(), 0.0);
     ASSERT_NE(line.y_offset(), 0.0);
 
-    const auto  snap   = figure_to_snapshot(fig, 1);
-    const auto& series = snap.series;
-    ASSERT_EQ(series.size(), 2u);
-
-    const Series* originals[] = {&line, &sc};
-    for (size_t k = 0; k < series.size(); ++k)
+    // The origin travels inside the SeriesData: encode_samples() puts it there
+    // with the points as float offsets, and a series taking those samples keeps
+    // the absolute positions.
+    const Series*  originals[] = {&line, &sc};
+    FigureModel    model;
+    const uint64_t fid         = model.create_figure("f");
+    model.add_axes(fid);
+    for (size_t k = 0; k < 2; ++k)
     {
-        const auto& ss = series[k];
-        EXPECT_DOUBLE_EQ(ss.x_origin, originals[k]->x_offset());
-        EXPECT_DOUBLE_EQ(ss.y_origin, originals[k]->y_offset());
+        auto buffers = doc::encode_samples(*originals[k]);
+        ASSERT_EQ(buffers.size(), 1u);
+        const auto sd = doc::decode<fb::SeriesDataT>(buffers.front());
+        ASSERT_TRUE(sd);
+        EXPECT_DOUBLE_EQ(sd->x_offset, originals[k]->x_offset());
+        EXPECT_DOUBLE_EQ(sd->y_offset, originals[k]->y_offset());
 
-        // Rebuild the series the way the window agent does and compare the
-        // absolute positions with the source data.
-        std::vector<float> xs, ys;
-        for (size_t j = 0; j + 1 < ss.data.size(); j += 2)
+        uint32_t   idx  = 0;
+        const auto type = (k == 0) ? "line" : "scatter";
+        model.add_series_with_diff(fid, "", type, 0, idx);
+        std::string why;
+        ASSERT_TRUE(model.set_series_samples(fid, idx, buffers.front(), &why)) << why;
+
+        const Series* live = model.live_figure(fid)->axes()[0]->series()[idx].get();
+        std::span<const float> xs, ys;
+        if (auto* l = dynamic_cast<const LineSeries*>(live))
         {
-            xs.push_back(ss.data[j]);
-            ys.push_back(ss.data[j + 1]);
+            xs = l->x_data();
+            ys = l->y_data();
+        }
+        else
+        {
+            auto* c = dynamic_cast<const ScatterSeries*>(live);
+            ASSERT_NE(c, nullptr);
+            xs = c->x_data();
+            ys = c->y_data();
         }
         ASSERT_EQ(xs.size(), s.t.size());
-        Axes  rebuilt;
-        auto& r = rebuilt.line(xs, ys);
-        r.x_offset(ss.x_origin).y_offset(ss.y_origin);
         for (size_t i = 0; i < xs.size(); ++i)
         {
-            EXPECT_NEAR(abs_x(r, r.x_data(), i), s.t[i], 1e-3);
-            EXPECT_NEAR(abs_y(r, r.y_data(), i), s.y[i], 1e-8);
+            EXPECT_NEAR(abs_x(*live, xs, i), s.t[i], 1e-3);
+            EXPECT_NEAR(abs_y(*live, ys, i), s.y[i], 1e-8);
         }
     }
 
@@ -450,16 +471,25 @@ TEST(DoubleDataApi, SnapshotRoundTripKeepsOrigins)
     EXPECT_DOUBLE_EQ(dec_diff->ops[0].f2, line.y_offset());
 }
 
-TEST(DoubleDataApi, SnapshotDefaultsOriginsToZero)
+TEST(DoubleDataApi, OrdinarySamplesKeepZeroOrigins)
 {
-    Figure             fig({.width = 400, .height = 300});
-    auto&              ax = fig.subplot(1, 1, 1);
-    std::vector<float> x  = {1.0f, 2.0f};
-    ax.line(x, x);
-    const auto snap = figure_to_snapshot(fig, 1);
-    ASSERT_EQ(snap.series.size(), 1u);
-    EXPECT_EQ(snap.series[0].x_origin, 0.0);
-    EXPECT_EQ(snap.series[0].y_origin, 0.0);
+    FigureModel model;
+    const uint64_t fig = model.create_figure("f");
+    model.add_axes(fig);
+    uint32_t idx = 0;
+    model.add_series_with_diff(fig, "s", "line", 0, idx);
+
+    const auto buf = samples_of<LineSeries>([](LineSeries& s) {
+        const std::vector<float> x{1.0f, 2.0f};
+        s.set_x(x);
+        s.set_y(x);
+    });
+    std::string why;
+    ASSERT_TRUE(model.set_series_samples(fig, idx, buf, &why)) << why;
+
+    const auto* s = model.live_figure(fig)->axes()[0]->series()[idx].get();
+    EXPECT_EQ(s->x_offset(), 0.0);
+    EXPECT_EQ(s->y_offset(), 0.0);
 }
 
 TEST(DoubleDataApi, SerializerRoundTripKeepsOriginsAndLimits)

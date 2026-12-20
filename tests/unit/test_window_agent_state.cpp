@@ -3,9 +3,12 @@
 
 #include <gtest/gtest.h>
 
+#include <spectra/axes.hpp>
+#include <spectra/figure.hpp>
+#include <spectra/series.hpp>
+
 #include <vector>
 
-#include "agent/live_series_index.hpp"
 #include "daemon/figure_model.hpp"
 #include "ipc/codec.hpp"
 #include "ipc/message.hpp"
@@ -40,52 +43,9 @@ TEST(WindowAgentSettings, ApplyToFreshThemeManagerAppliesSavedTheme)
     }
 }
 
-// ─── Figure-wide series index → live (axes, position) ───────────────────────
-
-TEST(WindowAgentSeries, LocateLiveSeriesCountsWithinItsAxes)
-{
-    spectra::ipc::SnapshotFigureState fig;
-    fig.axes.resize(2);   // series only map to axes the window builds
-    fig.series.resize(4);
-    fig.series[0].axes_index = 0;
-    fig.series[1].axes_index = 1;
-    fig.series[2].axes_index = 0;
-    fig.series[3].axes_index = 1;
-
-    spectra::agent::LiveSeriesIndex where;
-    ASSERT_TRUE(spectra::agent::locate_live_series(fig, 2, where));
-    EXPECT_EQ(where.axes_index, 0u);
-    EXPECT_EQ(where.series_index, 1u);
-
-    ASSERT_TRUE(spectra::agent::locate_live_series(fig, 3, where));
-    EXPECT_EQ(where.axes_index, 1u);
-    EXPECT_EQ(where.series_index, 1u);
-
-    EXPECT_FALSE(spectra::agent::locate_live_series(fig, 4, where));
-}
-
-TEST(WindowAgentSeries, StyleOpsAreSeriesPropertyOps)
-{
-    using T = spectra::ipc::DiffOp::Type;
-    for (T t : {T::SET_SERIES_COLOR,
-                T::SET_SERIES_VISIBLE,
-                T::SET_LINE_WIDTH,
-                T::SET_MARKER_SIZE,
-                T::SET_OPACITY,
-                T::SET_SERIES_DATA,
-                T::SET_SERIES_LABEL})
-    {
-        EXPECT_TRUE(spectra::agent::is_series_property_op(t)) << static_cast<int>(t);
-    }
-    for (T t : {T::ADD_SERIES, T::REMOVE_SERIES, T::SET_AXIS_LIMITS, T::ADD_AXES})
-    {
-        EXPECT_FALSE(spectra::agent::is_series_property_op(t)) << static_cast<int>(t);
-    }
-}
-
 // ─── Explicit colour from Python reaches the window unchanged ───────────────
 
-TEST(WindowAgentSeries, ExplicitColorReachesTheSnapshot)
+TEST(WindowAgentSeries, ExplicitColorReachesTheWindow)
 {
     // python/spectra/_easy.py: color="blue" -> (0.2, 0.4, 1.0, 1.0)
     spectra::daemon::FigureModel model;
@@ -98,11 +58,16 @@ TEST(WindowAgentSeries, ExplicitColorReachesTheSnapshot)
 
     ASSERT_TRUE(spectra::test::set_series_color(model, fid, i1, 0.2f, 0.4f, 1.0f, 1.0f));
 
-    // The snapshot a late-joining window receives carries it as explicit.
-    auto snap = model.snapshot();
-    ASSERT_EQ(snap.figures.size(), 1u);
-    const auto& s = snap.figures[0].series[i1];
-    EXPECT_EQ(s.color_index, -1);
-    EXPECT_FLOAT_EQ(s.color_b, 1.0f);
-    EXPECT_EQ(snap.figures[0].series[i0].color_index, 0);
+    // The figure the window shows carries it as explicit; the other keeps its
+    // palette slot.
+    const auto* fig = model.live_figure(fid);
+    ASSERT_NE(fig, nullptr);
+    const auto& ser = fig->axes()[0]->series();
+    ASSERT_EQ(ser.size(), 2u);
+    EXPECT_FALSE(ser[i1]->has_auto_color());
+    const auto c = ser[i1]->color();
+    EXPECT_FLOAT_EQ(c.r, 0.2f);
+    EXPECT_FLOAT_EQ(c.g, 0.4f);
+    EXPECT_FLOAT_EQ(c.b, 1.0f);
+    EXPECT_EQ(ser[i0]->auto_color_index(), 0);
 }

@@ -24,23 +24,20 @@ TEST(WindowDefaults, SizeIsSharedByEveryRuntimePath)
     EXPECT_EQ(cfg.width, DEFAULT_WINDOW_WIDTH);
     EXPECT_EQ(cfg.height, DEFAULT_WINDOW_HEIGHT);
 
-    // Multi-process: IPC payload defaults (Python REQ_CREATE_FIGURE, snapshots).
+    // Multi-process: IPC payload defaults (Python REQ_CREATE_FIGURE).
     ipc::ReqCreateFigurePayload req;
     EXPECT_EQ(req.width, DEFAULT_WINDOW_WIDTH);
     EXPECT_EQ(req.height, DEFAULT_WINDOW_HEIGHT);
-    ipc::SnapshotFigureState snap;
-    EXPECT_EQ(snap.width, DEFAULT_WINDOW_WIDTH);
-    EXPECT_EQ(snap.height, DEFAULT_WINDOW_HEIGHT);
 }
 
 TEST(WindowDefaults, DaemonFigureModelUsesSharedSize)
 {
     daemon::FigureModel model;
-    const auto          id   = model.create_figure();
-    const auto          snap = model.snapshot({id});
-    ASSERT_EQ(snap.figures.size(), 1u);
-    EXPECT_EQ(snap.figures[0].width, DEFAULT_WINDOW_WIDTH);
-    EXPECT_EQ(snap.figures[0].height, DEFAULT_WINDOW_HEIGHT);
+    const auto          id = model.create_figure();
+    const auto*         fig = model.live_figure(id);
+    ASSERT_NE(fig, nullptr);
+    EXPECT_EQ(fig->width(), DEFAULT_WINDOW_WIDTH);
+    EXPECT_EQ(fig->height(), DEFAULT_WINDOW_HEIGHT);
 }
 
 TEST(WindowDefaults, FigureTitlesAreNumbered)

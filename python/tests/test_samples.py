@@ -158,6 +158,32 @@ def test_auto_levels():
     assert _samples.auto_levels(float("nan"), 1.0, 5, True) == []
 
 
+def _all_writers():
+    """Buffers of every writer from plain lists (2-D as nested lists)."""
+    return [
+        _samples.line([1.0, 2.5], [3.0, 1e39], 1e9, -2.0),
+        _samples.scatter([0.1, 0.2], [0.3, 0.4], color_values=[0.5, -1e40]),
+        _samples.line3d([0.0], [1.0], [2.0]),
+        _samples.scatter3d([0.0, 1.0], [1.0, 0.0], [0.5, 0.5]),
+        _samples.surface([0.0, 1.0], [0.0, 1.0], [[1.0, 2.0], [3.0, 4.0]]),
+        _samples.bar([1.0], [2.0]),
+        _samples.histogram([0.1, 0.7, 0.7]),
+        _samples.band([0.0, 1.0], [0.0, 0.1], [1.0, 1.1]),
+        _samples.stem([0.0], [1.0]),
+        _samples.image(2, 2, 1, [[0.1, 0.2], [0.3, 0.4]]),
+        _samples.contour(2, 2, [1.0, 2.0, 3.0, 4.0], [0.0, 1.0], [0.0, 3.0]),
+        _samples.auto_levels(0.1, 0.7, 5, True),
+        _samples.auto_levels(1e39, 1e39, 5, True),
+    ]
+
+
+def test_writers_without_numpy(monkeypatch):
+    """NumPy is optional: without it the writers give the same bytes."""
+    with_numpy = _all_writers()
+    monkeypatch.setitem(sys.modules, "numpy", None)   # `import numpy` raises
+    assert _all_writers() == with_numpy
+
+
 def test_encode_req_set_samples_roundtrip():
     buf = _samples.line([1.0, 2.0], [3.0, 4.0])
     payload = _codec_fb.encode_fb_req_set_samples(7, 2, buf, 1, 3, 99)

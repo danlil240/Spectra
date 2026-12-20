@@ -909,37 +909,52 @@ TEST_F(DaemonDocuments, EveryOtherOp)
             else if (axes[i].twin_of < 0)
                 last2d = i;   // a 2D axes with no twin yet
     }
-    auto applied = [&](ipc::DiffOp op)
-    {
-        EXPECT_TRUE(model.apply_diff_op(op)) << int(op.type);
-        return op;
-    };
     ipc::DiffOp op;
 
+    doc::fb::FigureStateT fst;
+    fst.legend_position = static_cast<doc::fb::LegendPosition>(LegendPosition::BottomLeft);
+    ASSERT_TRUE(test::set_props(model,
+                                id,
+                                ipc::PropertyNode::Figure,
+                                0,
+                                {static_cast<uint16_t>(doc::FigureProp::LegendPosition)},
+                                doc::encode(fst)));
     H.step("legend position",
-           {applied(ipc::make_legend_position_op(id, LegendPosition::BottomLeft))},
-           [&] { H.ref->legend().position = LegendPosition::BottomLeft; });
-    {
-        auto sa    = H.layout().axes.at(0);
-        sa.y_scale = 1;
-        H.step("axis scale",
-               {applied(ipc::make_axis_scale_op(id, 0, sa))},
-               [&] { H.r2(0).yscale(ScaleType::Log10); });
-    }
+           {},
+           [&] { H.ref->legend().position = LegendPosition::BottomLeft; },
+           {id});
+    ASSERT_TRUE(test::set_axis_format(model, id, 0, -1, 1, -1, -1));
+    H.step("axis scale", {}, [&] { H.r2(0).yscale(ScaleType::Log10); }, {id});
+    doc::fb::LineStateT lst;
+    lst.draw_style = static_cast<doc::fb::DrawStyle>(DrawStyle::StepsMid);
+    lst.dense_mode = static_cast<doc::fb::DenseLineMode>(DenseLineMode::Exact);
+    ASSERT_TRUE(test::set_props(model,
+                                id,
+                                ipc::PropertyNode::SeriesKind,
+                                LINE,
+                                {static_cast<uint16_t>(doc::LineProp::DrawStyle),
+                                 static_cast<uint16_t>(doc::LineProp::DenseMode)},
+                                doc::encode(lst)));
     H.step("draw style",
-           {applied(ipc::make_series_draw_style_op(id,
-                                                   0,
-                                                   LINE,
-                                                   DrawStyle::StepsMid,
-                                                   DenseLineMode::Exact))},
+           {},
            [&]
            {
                H.rs_as<LineSeries>(LINE).draw_style(DrawStyle::StepsMid);
                H.rs_as<LineSeries>(LINE).dense_mode(DenseLineMode::Exact);
-           });
+           },
+           {id});
+    doc::fb::BarStateT bst;
+    bst.categories = {"a", "b", "c", "d", "e"};
+    ASSERT_TRUE(test::set_props(model,
+                                id,
+                                ipc::PropertyNode::SeriesKind,
+                                BAR,
+                                {static_cast<uint16_t>(doc::BarProp::Categories)},
+                                doc::encode(bst)));
     H.step("categories",
-           {applied(ipc::make_series_categories_op(id, 0, BAR, {"a", "b", "c", "d", "e"}))},
-           [&] { H.rs_as<BarSeries>(BAR).categories({"a", "b", "c", "d", "e"}); });
+           {},
+           [&] { H.rs_as<BarSeries>(BAR).categories({"a", "b", "c", "d", "e"}); },
+           {id});
     ASSERT_TRUE(test::update_series_style_3d(model, id, LINE3D, false));
     H.step("3D style", {}, [&] { H.rs_as<LineSeries3D>(LINE3D).depth_shade(false); }, {id});
     ASSERT_TRUE(test::update_axes_light_3d(model, id, ax3d, 1, 0.25f));

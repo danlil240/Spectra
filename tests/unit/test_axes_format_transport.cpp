@@ -15,8 +15,9 @@
 
 #include "agent/snapshot_figure_builder.hpp"
 #include "daemon/figure_model.hpp"
+#include "doc/doc_state.hpp"
 #include "ipc/axes_format_state.hpp"
-#include "ipc/codec.hpp"
+#include "model_edits.hpp"
 #include "ui/app/figure_snapshot.hpp"
 #include "ui/workspace/figure_serializer.hpp"
 #include "ui/workspace/workspace.hpp"
@@ -49,15 +50,6 @@ std::unique_ptr<Figure> make_figure()
 ipc::SnapshotFigureState round_trip(const ipc::SnapshotFigureState& s)
 {
     return s;
-}
-
-ipc::DiffOp round_trip(const ipc::DiffOp& op)
-{
-    ipc::StateDiffPayload d;
-    d.ops.push_back(op);
-    auto back = ipc::decode_state_diff(ipc::encode_state_diff(d));
-    EXPECT_TRUE(back.has_value());
-    return back ? back->ops.at(0) : ipc::DiffOp{};
 }
 
 void expect_restored(const Figure& fig)
@@ -112,23 +104,40 @@ TEST(AxesFormatTransport, OlderSnapshotsKeepDefaults)
     EXPECT_EQ(back.axes[0].bar_mode, static_cast<uint8_t>(BarMode::Grouped));
 }
 
-TEST(AxesFormatTransport, DiffOpsUpdateTheDaemonModel)
+TEST(AxesFormatTransport, PropertyChangesUpdateTheDaemonModel)
 {
     daemon::FigureModel model;
     const auto          fid = model.create_figure("f");
     model.add_axes(fid);
     uint32_t idx = 0;
     model.add_series_with_diff(fid, "bars", "bar", 0, idx);
+    // The series needs its data before its kind properties (categories).
+    model.set_series_data(fid, 0, {0.5f, 0.0f, 0.0f, 0.0f, 3.0f, 0, 1, 2, 1, 1, 1});
 
-    ipc::SnapshotAxisState fmt;
-    fmt.x_scale    = static_cast<uint8_t>(ScaleType::Log2);
-    fmt.y_datetime = true;
-    fmt.bar_mode   = static_cast<uint8_t>(BarMode::Overlay);
-    ASSERT_TRUE(model.apply_diff_op(round_trip(ipc::make_axis_scale_op(fid, 0, fmt))));
-    ASSERT_TRUE(model.apply_diff_op(
-        round_trip(ipc::make_legend_position_op(fid, LegendPosition::TopLeft))));
-    ASSERT_TRUE(model.apply_diff_op(
-        round_trip(ipc::make_series_categories_op(fid, 0, idx, {"a", "", "c d"}))));
+    ASSERT_TRUE(test::set_axis_format(model,
+                                      fid,
+                                      0,
+                                      static_cast<int>(ScaleType::Log2),
+                                      -1,
+                                      -1,
+                                      1));
+    ASSERT_TRUE(test::set_bar_mode(model, fid, 0, static_cast<int>(BarMode::Overlay)));
+    doc::fb::FigureStateT fst;
+    fst.legend_position = static_cast<doc::fb::LegendPosition>(LegendPosition::TopLeft);
+    ASSERT_TRUE(test::set_props(model,
+                                fid,
+                                ipc::PropertyNode::Figure,
+                                0,
+                                {static_cast<uint16_t>(doc::FigureProp::LegendPosition)},
+                                doc::encode(fst)));
+    doc::fb::BarStateT bst;
+    bst.categories = {"a", "", "c d"};
+    ASSERT_TRUE(test::set_props(model,
+                                fid,
+                                ipc::PropertyNode::SeriesKind,
+                                idx,
+                                {static_cast<uint16_t>(doc::BarProp::Categories)},
+                                doc::encode(bst)));
 
     const auto snap = model.snapshot();
     ASSERT_EQ(snap.figures.size(), 1u);
@@ -153,26 +162,6 @@ TEST(AxesFormatTransport, MalformedOpsAreRejected)
     EXPECT_EQ(ipc::legend_position_from_wire(99), LegendPosition::Best);
     EXPECT_EQ(ipc::bar_mode_from_wire(7), BarMode::Grouped);
     EXPECT_EQ(ipc::bar_mode_from_wire(-1), BarMode::Grouped);
-}
-
-TEST(AxesFormatTransport, DaemonSetsBarMode)
-{
-    daemon::FigureModel model;
-    const auto          fid = model.create_figure("f");
-    model.add_axes(fid);
-    ipc::DiffOp op;
-    EXPECT_FALSE(model.set_bar_mode(fid, 0, 3, &op));
-    EXPECT_FALSE(model.set_bar_mode(fid, 5, 1, &op));
-    ASSERT_TRUE(model.set_bar_mode(fid, 0, 1, &op));
-    EXPECT_EQ(op.type, ipc::DiffOp::Type::SET_AXIS_SCALE);
-
-    // The op carries it to a live window axes.
-    Axes                   live;
-    ipc::SnapshotAxisState sa;
-    ipc::apply_axis_scale_op(sa, round_trip(op));
-    ipc::apply_axis_format_state(live, sa);
-    EXPECT_EQ(live.bar_mode(), BarMode::Stacked);
-    EXPECT_EQ(model.snapshot().figures[0].axes[0].bar_mode, static_cast<uint8_t>(BarMode::Stacked));
 }
 
 TEST(AxesFormatTransport, WorkspaceJsonRoundTrip)

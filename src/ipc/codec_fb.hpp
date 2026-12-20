@@ -74,6 +74,7 @@ std::vector<uint8_t> encode_fb_req_apply_ops(const ReqApplyOpsPayload& p);
 std::vector<uint8_t> encode_fb_state_ops(const StateOpsPayload& p);
 std::vector<uint8_t> encode_fb_req_set_color_values(const ReqSetColorValuesPayload& p);
 std::vector<uint8_t> encode_fb_req_set_data_origin(const ReqSetDataOriginPayload& p);
+std::vector<uint8_t> encode_fb_req_set_samples(const ReqSetSamplesPayload& p);
 std::vector<uint8_t> encode_fb_req_get_document(const ReqGetDocumentPayload& p);
 std::vector<uint8_t> encode_fb_resp_document(const RespDocumentPayload& p);
 std::vector<uint8_t> encode_fb_req_apply_style(const ReqApplyStylePayload& p);
@@ -132,6 +133,7 @@ std::optional<StateOpsPayload>          decode_fb_state_ops(std::span<const uint
 std::optional<ReqSetColorValuesPayload> decode_fb_req_set_color_values(
     std::span<const uint8_t> data);
 std::optional<ReqSetDataOriginPayload> decode_fb_req_set_data_origin(std::span<const uint8_t> data);
+std::optional<ReqSetSamplesPayload>    decode_fb_req_set_samples(std::span<const uint8_t> data);
 std::optional<ReqGetDocumentPayload>   decode_fb_req_get_document(std::span<const uint8_t> data);
 std::optional<RespDocumentPayload>     decode_fb_resp_document(std::span<const uint8_t> data);
 std::optional<ReqApplyStylePayload>    decode_fb_req_apply_style(std::span<const uint8_t> data);

@@ -403,6 +403,17 @@ table ReqSetDataOriginPayload {
     y: double = 0.0;
 }
 
+// Client to backend: a series' samples as one doc_state.fbs SeriesData buffer,
+// or chunk chunk_index of chunk_count of it (protocol 2.0; message.hpp).
+table ReqSetSamplesPayload {
+    figure_id: uint64 = 0;
+    series_index: uint32 = 0;
+    samples: [ubyte];
+    chunk_index: uint32 = 0;
+    chunk_count: uint32 = 1;
+    total_size: uint64 = 0;
+}
+
 // Client to backend: one figure's document (protocol 2.0).
 table ReqGetDocumentPayload {
     figure_id: uint64 = 0;

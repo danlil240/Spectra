@@ -6350,6 +6350,188 @@ impl core::fmt::Debug for ReqSetDataOriginPayload<'_> {
       ds.finish()
   }
 }
+pub enum ReqSetSamplesPayloadOffset {}
+#[derive(Copy, Clone, PartialEq)]
+
+pub struct ReqSetSamplesPayload<'a> {
+  pub _tab: flatbuffers::Table<'a>,
+}
+
+impl<'a> flatbuffers::Follow<'a> for ReqSetSamplesPayload<'a> {
+  type Inner = ReqSetSamplesPayload<'a>;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    Self { _tab: flatbuffers::Table::new(buf, loc) }
+  }
+}
+
+impl<'a> ReqSetSamplesPayload<'a> {
+  pub const VT_FIGURE_ID: flatbuffers::VOffsetT = 4;
+  pub const VT_SERIES_INDEX: flatbuffers::VOffsetT = 6;
+  pub const VT_SAMPLES: flatbuffers::VOffsetT = 8;
+  pub const VT_CHUNK_INDEX: flatbuffers::VOffsetT = 10;
+  pub const VT_CHUNK_COUNT: flatbuffers::VOffsetT = 12;
+  pub const VT_TOTAL_SIZE: flatbuffers::VOffsetT = 14;
+
+  #[inline]
+  pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
+    ReqSetSamplesPayload { _tab: table }
+  }
+  #[allow(unused_mut)]
+  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: flatbuffers::Allocator + 'bldr>(
+    _fbb: &'mut_bldr mut flatbuffers::FlatBufferBuilder<'bldr, A>,
+    args: &'args ReqSetSamplesPayloadArgs<'args>
+  ) -> flatbuffers::WIPOffset<ReqSetSamplesPayload<'bldr>> {
+    let mut builder = ReqSetSamplesPayloadBuilder::new(_fbb);
+    builder.add_total_size(args.total_size);
+    builder.add_figure_id(args.figure_id);
+    builder.add_chunk_count(args.chunk_count);
+    builder.add_chunk_index(args.chunk_index);
+    if let Some(x) = args.samples { builder.add_samples(x); }
+    builder.add_series_index(args.series_index);
+    builder.finish()
+  }
+
+
+  #[inline]
+  pub fn figure_id(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(ReqSetSamplesPayload::VT_FIGURE_ID, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn series_index(&self) -> u32 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u32>(ReqSetSamplesPayload::VT_SERIES_INDEX, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn samples(&self) -> Option<flatbuffers::Vector<'a, u8>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u8>>>(ReqSetSamplesPayload::VT_SAMPLES, None)}
+  }
+  #[inline]
+  pub fn chunk_index(&self) -> u32 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u32>(ReqSetSamplesPayload::VT_CHUNK_INDEX, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn chunk_count(&self) -> u32 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u32>(ReqSetSamplesPayload::VT_CHUNK_COUNT, Some(1)).unwrap()}
+  }
+  #[inline]
+  pub fn total_size(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(ReqSetSamplesPayload::VT_TOTAL_SIZE, Some(0)).unwrap()}
+  }
+}
+
+impl flatbuffers::Verifiable for ReqSetSamplesPayload<'_> {
+  #[inline]
+  fn run_verifier(
+    v: &mut flatbuffers::Verifier, pos: usize
+  ) -> Result<(), flatbuffers::InvalidFlatbuffer> {
+    use self::flatbuffers::Verifiable;
+    v.visit_table(pos)?
+     .visit_field::<u64>("figure_id", Self::VT_FIGURE_ID, false)?
+     .visit_field::<u32>("series_index", Self::VT_SERIES_INDEX, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("samples", Self::VT_SAMPLES, false)?
+     .visit_field::<u32>("chunk_index", Self::VT_CHUNK_INDEX, false)?
+     .visit_field::<u32>("chunk_count", Self::VT_CHUNK_COUNT, false)?
+     .visit_field::<u64>("total_size", Self::VT_TOTAL_SIZE, false)?
+     .finish();
+    Ok(())
+  }
+}
+pub struct ReqSetSamplesPayloadArgs<'a> {
+    pub figure_id: u64,
+    pub series_index: u32,
+    pub samples: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
+    pub chunk_index: u32,
+    pub chunk_count: u32,
+    pub total_size: u64,
+}
+impl<'a> Default for ReqSetSamplesPayloadArgs<'a> {
+  #[inline]
+  fn default() -> Self {
+    ReqSetSamplesPayloadArgs {
+      figure_id: 0,
+      series_index: 0,
+      samples: None,
+      chunk_index: 0,
+      chunk_count: 1,
+      total_size: 0,
+    }
+  }
+}
+
+pub struct ReqSetSamplesPayloadBuilder<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> {
+  fbb_: &'b mut flatbuffers::FlatBufferBuilder<'a, A>,
+  start_: flatbuffers::WIPOffset<flatbuffers::TableUnfinishedWIPOffset>,
+}
+impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> ReqSetSamplesPayloadBuilder<'a, 'b, A> {
+  #[inline]
+  pub fn add_figure_id(&mut self, figure_id: u64) {
+    self.fbb_.push_slot::<u64>(ReqSetSamplesPayload::VT_FIGURE_ID, figure_id, 0);
+  }
+  #[inline]
+  pub fn add_series_index(&mut self, series_index: u32) {
+    self.fbb_.push_slot::<u32>(ReqSetSamplesPayload::VT_SERIES_INDEX, series_index, 0);
+  }
+  #[inline]
+  pub fn add_samples(&mut self, samples: flatbuffers::WIPOffset<flatbuffers::Vector<'b , u8>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ReqSetSamplesPayload::VT_SAMPLES, samples);
+  }
+  #[inline]
+  pub fn add_chunk_index(&mut self, chunk_index: u32) {
+    self.fbb_.push_slot::<u32>(ReqSetSamplesPayload::VT_CHUNK_INDEX, chunk_index, 0);
+  }
+  #[inline]
+  pub fn add_chunk_count(&mut self, chunk_count: u32) {
+    self.fbb_.push_slot::<u32>(ReqSetSamplesPayload::VT_CHUNK_COUNT, chunk_count, 1);
+  }
+  #[inline]
+  pub fn add_total_size(&mut self, total_size: u64) {
+    self.fbb_.push_slot::<u64>(ReqSetSamplesPayload::VT_TOTAL_SIZE, total_size, 0);
+  }
+  #[inline]
+  pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> ReqSetSamplesPayloadBuilder<'a, 'b, A> {
+    let start = _fbb.start_table();
+    ReqSetSamplesPayloadBuilder {
+      fbb_: _fbb,
+      start_: start,
+    }
+  }
+  #[inline]
+  pub fn finish(self) -> flatbuffers::WIPOffset<ReqSetSamplesPayload<'a>> {
+    let o = self.fbb_.end_table(self.start_);
+    flatbuffers::WIPOffset::new(o.value())
+  }
+}
+
+impl core::fmt::Debug for ReqSetSamplesPayload<'_> {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    let mut ds = f.debug_struct("ReqSetSamplesPayload");
+      ds.field("figure_id", &self.figure_id());
+      ds.field("series_index", &self.series_index());
+      ds.field("samples", &self.samples());
+      ds.field("chunk_index", &self.chunk_index());
+      ds.field("chunk_count", &self.chunk_count());
+      ds.field("total_size", &self.total_size());
+      ds.finish()
+  }
+}
 pub enum ReqGetDocumentPayloadOffset {}
 #[derive(Copy, Clone, PartialEq)]
 

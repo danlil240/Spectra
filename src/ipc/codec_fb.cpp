@@ -1151,6 +1151,37 @@ std::optional<ReqSetDataOriginPayload> decode_fb_req_set_data_origin(std::span<c
     return p;
 }
 
+std::vector<uint8_t> encode_fb_req_set_samples(const ReqSetSamplesPayload& p)
+{
+    flatbuffers::FlatBufferBuilder fbb(p.samples.size() + 64);
+    const auto                     bytes = fbb.CreateVector(p.samples);
+    fbb.Finish(fb::CreateReqSetSamplesPayload(fbb,
+                                              p.figure_id,
+                                              p.series_index,
+                                              bytes,
+                                              p.chunk_index,
+                                              p.chunk_count,
+                                              p.total_size));
+    return finalize(fbb);
+}
+
+std::optional<ReqSetSamplesPayload> decode_fb_req_set_samples(std::span<const uint8_t> data)
+{
+    flatbuffers::Verifier v(data.data(), data.size());
+    if (!v.VerifyBuffer<fb::ReqSetSamplesPayload>())
+        return std::nullopt;
+    const auto*          f = flatbuffers::GetRoot<fb::ReqSetSamplesPayload>(data.data());
+    ReqSetSamplesPayload p;
+    p.figure_id    = f->figure_id();
+    p.series_index = f->series_index();
+    if (f->samples())
+        p.samples.assign(f->samples()->begin(), f->samples()->end());
+    p.chunk_index = f->chunk_index();
+    p.chunk_count = f->chunk_count();
+    p.total_size  = f->total_size();
+    return p;
+}
+
 std::vector<uint8_t> encode_fb_req_get_document(const ReqGetDocumentPayload& p)
 {
     flatbuffers::FlatBufferBuilder fbb(32);

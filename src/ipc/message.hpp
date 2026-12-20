@@ -87,6 +87,7 @@ enum class MessageType : uint16_t
     REQ_ADD_KNOB        = 0x0513,   // An interactive parameter knob (protocol 1.2)
     REQ_SET_DATA_ORIGIN = 0x0514,   // A 2D series' double-precision data origins (protocol 1.2)
     REQ_GET_DOCUMENT    = 0x0515,   // One figure's document (RESP_DOCUMENT; protocol 2.0)
+    REQ_SET_SAMPLES     = 0x0516,   // A series' samples as a SeriesData buffer (protocol 2.0)
 
     // Python → Backend: animation
     REQ_ANIM_START = 0x0520,
@@ -872,6 +873,24 @@ struct ReqSetDataOriginPayload
     uint32_t series_index = 0;
     double   x            = 0.0;   // the data's x values are offsets from this
     double   y            = 0.0;
+};
+
+// Client to backend: all of a series' samples, with its double origins, as
+// one doc::fb::SeriesData buffer (src/doc/schema/doc_state.fbs) of the
+// series' type.  They replace the samples it has.  A buffer larger than one
+// message goes in chunks: chunk_count > 1, chunk_index 0, 1, ... in order,
+// each with the next bytes of the buffer, and total_size the buffer's size.
+// A complete (unchunked) one drops a transfer not yet finished.
+struct ReqSetSamplesPayload
+{
+    uint64_t             figure_id    = 0;
+    uint32_t             series_index = 0;
+    std::vector<uint8_t> samples;   // the buffer, or chunk chunk_index of it
+    uint32_t             chunk_index = 0;
+    uint32_t             chunk_count = 1;
+    uint64_t             total_size  = 0;   // of the whole buffer, when chunked
+
+    bool is_chunked() const { return chunk_count > 1; }
 };
 
 // Client to backend: one figure's document.  Any client may read any figure.

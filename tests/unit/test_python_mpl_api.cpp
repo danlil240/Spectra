@@ -106,15 +106,19 @@ TEST(PythonMplApi, BandAndStemRebuildThroughDocument)
     std::string why;
     int         code = 0;
     ASSERT_TRUE(model.set_series_samples(
-        fid, 0, test::samples_of<BandSeries>([&](BandSeries& s) { s.set_data(x, lo, hi); }),
+        fid,
+        0,
+        test::samples_of<BandSeries>([&](BandSeries& s) { s.set_data(x, lo, hi); }),
         &why,
         &code));
     ASSERT_TRUE(model.set_series_samples(
-        fid, 1, test::samples_of<StemSeries>([&](StemSeries& s) { s.set_data(x, y); }),
+        fid,
+        1,
+        test::samples_of<StemSeries>([&](StemSeries& s) { s.set_data(x, y); }),
         &why,
         &code));
 
-    const Figure  live = rebuild(model, fid);
+    const Figure live = rebuild(model, fid);
     ASSERT_EQ(live.axes().size(), 1u);
     const auto& series = live.axes()[0]->series();
     ASSERT_EQ(series.size(), 2u);
@@ -154,11 +158,10 @@ TEST(PythonMplApi, MalformedBandPayloadKeepsSlot)
     const std::vector<float> bx = {0.0f, 1.0f, 2.0f};
     const std::vector<float> bl = {-1.0f, -1.0f, -1.0f};
     const std::vector<float> bh = {1.0f, 1.0f, 1.0f};
-    const auto               good
-        = test::samples_of<BandSeries>([&](BandSeries& s) { s.set_data(bx, bl, bh); });
+    const auto good = test::samples_of<BandSeries>([&](BandSeries& s) { s.set_data(bx, bl, bh); });
     ASSERT_FALSE(good.empty());
-    const std::vector<uint8_t> bad(
-        good.begin(), good.begin() + static_cast<ptrdiff_t>(good.size()) / 2);
+    const std::vector<uint8_t> bad(good.begin(),
+                                   good.begin() + static_cast<ptrdiff_t>(good.size()) / 2);
 
     std::string why;
     int         code = 0;
@@ -180,7 +183,9 @@ TEST(PythonMplApi, MalformedBandPayloadKeepsSlot)
     const std::vector<float> lx = {0.0f, 1.0f, 2.0f};
     const std::vector<float> ly = {0.5f, 1.5f, 0.5f};
     EXPECT_TRUE(model.set_series_samples(
-        fid, 1, test::samples_of<LineSeries>([&](LineSeries& s) { s.set_x(lx).set_y(ly); }),
+        fid,
+        1,
+        test::samples_of<LineSeries>([&](LineSeries& s) { s.set_x(lx).set_y(ly); }),
         &why,
         &code));
     EXPECT_TRUE(test::samples_in(model, fid, 1).has_value());
@@ -217,8 +222,7 @@ TEST(PythonMplApi, PythonBarSeriesThroughFigureModel)
     ASSERT_TRUE(model.set_series_samples(
         fid,
         0,
-        test::samples_of<BarSeries>(
-            [&](BarSeries& s) { s.set_data(positions, heights); }),
+        test::samples_of<BarSeries>([&](BarSeries& s) { s.set_data(positions, heights); }),
         &why,
         &code));
 

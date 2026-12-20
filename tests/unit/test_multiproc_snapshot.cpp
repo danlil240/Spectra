@@ -39,7 +39,7 @@ std::vector<float> normal_samples(float mean, float sd, int n, unsigned seed)
 // A window rebuilds the figure from its document and samples.
 Figure rebuild(const Figure& fig)
 {
-    const auto doc = doc::capture_document(fig);
+    const auto                                     doc = doc::capture_document(fig);
     std::vector<std::vector<std::vector<uint8_t>>> samples;
     for (const Series* s : doc::document_series(fig))
         samples.push_back(doc::encode_samples(*s));
@@ -136,10 +136,10 @@ TEST(MultiprocSnapshot, Mixed2DAnd3DSubplotsKeepTheirSlots)
     for (size_t k = 0; k < doc.series.size(); ++k)
         EXPECT_EQ(doc.series[k]->axes, static_cast<uint32_t>(k));
 
-    const Figure live = rebuild(fig);
-    bool         cloud = false;
-    bool         trace = false;
-    const SurfaceSeries* surf = nullptr;
+    const Figure         live  = rebuild(fig);
+    bool                 cloud = false;
+    bool                 trace = false;
+    const SurfaceSeries* surf  = nullptr;
     live.for_each_axes(
         [&](AxesBase* ax)
         {
@@ -295,16 +295,17 @@ TEST(MultiprocSnapshot, MalformedStatsPayloadKeepsSlot)
     // that stops early.  Both are refused.
     const std::vector<float> pos = {1.0f, 2.0f};
     const std::vector<float> h   = {3.0f, 4.0f};
-    const auto               good_bar
-        = test::samples_of<BarSeries>([&](BarSeries& s) { s.set_data(pos, h); });
+    const auto good_bar = test::samples_of<BarSeries>([&](BarSeries& s) { s.set_data(pos, h); });
     const auto good_box = test::samples_of<BoxPlotSeries>(
         [](BoxPlotSeries& s) { s.add_box(1.0f, std::vector<float>{1.0f, 2.0f, 3.0f}); });
     ASSERT_FALSE(good_bar.empty());
     ASSERT_FALSE(good_box.empty());
     const std::vector<uint8_t> bad_bar(
-        good_bar.begin(), good_bar.begin() + static_cast<ptrdiff_t>(good_bar.size()) / 2);
+        good_bar.begin(),
+        good_bar.begin() + static_cast<ptrdiff_t>(good_bar.size()) / 2);
     const std::vector<uint8_t> bad_box(
-        good_box.begin(), good_box.begin() + static_cast<ptrdiff_t>(good_box.size()) / 2);
+        good_box.begin(),
+        good_box.begin() + static_cast<ptrdiff_t>(good_box.size()) / 2);
 
     std::string why;
     int         code = 0;
@@ -333,7 +334,9 @@ TEST(MultiprocSnapshot, MalformedStatsPayloadKeepsSlot)
     const std::vector<float> lx = {0.0f, 1.0f, 2.0f};
     const std::vector<float> ly = {0.5f, 1.5f, 0.5f};
     EXPECT_TRUE(model.set_series_samples(
-        fid, 2, test::samples_of<LineSeries>([&](LineSeries& s) { s.set_x(lx).set_y(ly); }),
+        fid,
+        2,
+        test::samples_of<LineSeries>([&](LineSeries& s) { s.set_x(lx).set_y(ly); }),
         &why,
         &code));
     EXPECT_TRUE(test::samples_in(model, fid, 2).has_value());
@@ -351,16 +354,14 @@ TEST(MultiprocSnapshot, MismatchedDimensionSeriesDoNotShiftLiveIndices)
     uint32_t   sidx = 99;
 
     auto add = [&](const char* type, uint32_t axes, const char* name)
-    {
-        model.add_series_with_diff(fid, name, type, axes, sidx);
-    };
-    add("line3d", ax2d, "stray3d");       // 0: 3D type in a 2D axes
-    add("line", ax2d, "a");               // 1
-    add("scatter3d", ax3d, "cloud");      // 2
-    add("scatter", ax3d, "stray2d");      // 3: 2D type in a 3D axes
-    add("scatter", ax2d, "b");            // 4
-    add("line", 5, "no_axes");            // 5: axes does not exist
-    add("surface", ax3d, "surf");         // 6
+    { model.add_series_with_diff(fid, name, type, axes, sidx); };
+    add("line3d", ax2d, "stray3d");    // 0: 3D type in a 2D axes
+    add("line", ax2d, "a");            // 1
+    add("scatter3d", ax3d, "cloud");   // 2
+    add("scatter", ax3d, "stray2d");   // 3: 2D type in a 3D axes
+    add("scatter", ax2d, "b");         // 4
+    add("line", 5, "no_axes");         // 5: axes does not exist
+    add("surface", ax3d, "surf");      // 6
 
     // A series whose dimension does not match its axes keeps its slot: the
     // type stays, and no series is built for it.
@@ -370,9 +371,9 @@ TEST(MultiprocSnapshot, MismatchedDimensionSeriesDoNotShiftLiveIndices)
 
     const Figure* live = model.live_figure(fid);
     ASSERT_NE(live, nullptr);
-    size_t n_axes = 0;
-    const AxesBase* ax_2d = nullptr;
-    const AxesBase* ax_3d = nullptr;
+    size_t          n_axes = 0;
+    const AxesBase* ax_2d  = nullptr;
+    const AxesBase* ax_3d  = nullptr;
     live->for_each_axes(
         [&](AxesBase* ax)
         {
@@ -398,11 +399,13 @@ TEST(MultiprocSnapshot, MismatchedDimensionSeriesDoNotShiftLiveIndices)
 
     // Samples for a slot no window builds are accepted and go nowhere.
     std::string why;
-    int         code = 0;
-    const auto  line_buf = test::samples_of<LineSeries>([](LineSeries& s) {
-        const std::vector<float> x{0.0f, 1.0f}, y{0.0f, 1.0f};
-        s.set_x(x).set_y(y);
-    });
+    int         code     = 0;
+    const auto  line_buf = test::samples_of<LineSeries>(
+        [](LineSeries& s)
+        {
+            const std::vector<float> x{0.0f, 1.0f}, y{0.0f, 1.0f};
+            s.set_x(x).set_y(y);
+        });
     EXPECT_TRUE(model.set_series_samples(fid, 0, line_buf, &why, &code));
     EXPECT_EQ(model.series_type(fid, 0), "line3d");
     ASSERT_EQ(ax_2d->series().size(), 2u);

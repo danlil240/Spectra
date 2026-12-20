@@ -45,10 +45,12 @@ class FigureExportGpu : public ::testing::Test
         const auto ax = model_.add_axes(fid_, -0.5, 3.5, 0.0, 10.0);
         uint32_t   s  = 0;
         model_.add_series_with_diff(fid_, "bars", "bar", ax, s);
-        const auto bars = samples_of<spectra::BarSeries>([](auto& b) {
-            const std::vector<float> p{0.f, 1.f, 2.f}, h{2.f, 6.f, 4.f};
-            b.set_data(p, h);
-        });
+        const auto bars = samples_of<spectra::BarSeries>(
+            [](auto& b)
+            {
+                const std::vector<float> p{0.f, 1.f, 2.f}, h{2.f, 6.f, 4.f};
+                b.set_data(p, h);
+            });
         std::string why;
         ASSERT_TRUE(model_.set_series_samples(fid_, s, bars, &why)) << why;
         model_.add_series_with_diff(fid_, "line", "line", ax, s);

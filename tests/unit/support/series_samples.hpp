@@ -21,7 +21,7 @@ namespace spectra::test
 template <class S, class Fill>
 std::vector<uint8_t> samples_of(Fill&& fill)
 {
-    S           s;
+    S s;
     fill(s);
     auto buffers = doc::encode_samples(s);
     EXPECT_EQ(buffers.size(), 1u);
@@ -43,7 +43,7 @@ inline std::optional<doc::fb::SeriesDataT> samples_in(const daemon::FigureModel&
     if (!d)
         return std::nullopt;
     const ipc::FigureSamples* found = nullptr;
-    for (const auto&          s : d->samples)
+    for (const auto& s : d->samples)
         if (!s.append && s.series_index == series_index)
             found = &s;
     if (!found)

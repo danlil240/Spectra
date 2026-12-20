@@ -337,16 +337,18 @@ TEST(PublishPacer, AddRemoveAddAndAppendsBeforeOneSend)
     };
     auto set_data = [&](uint32_t index, std::vector<float> xy)
     {
-        const auto buf = samples_of<spectra::LineSeries>([xy](auto& s) {
-            std::vector<float> x, y;
-            for (size_t i = 0; i + 1 < xy.size(); i += 2)
+        const auto buf = samples_of<spectra::LineSeries>(
+            [xy](auto& s)
             {
-                x.push_back(xy[i]);
-                y.push_back(xy[i + 1]);
-            }
-            s.set_x(x);
-            s.set_y(y);
-        });
+                std::vector<float> x, y;
+                for (size_t i = 0; i + 1 < xy.size(); i += 2)
+                {
+                    x.push_back(xy[i]);
+                    y.push_back(xy[i + 1]);
+                }
+                s.set_x(x);
+                s.set_y(y);
+            });
         ipc::ReqSetSamplesPayload p;
         p.figure_id    = b.figure;
         p.series_index = index;

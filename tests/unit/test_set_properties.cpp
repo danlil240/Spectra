@@ -241,8 +241,8 @@ struct Harness
         const auto a = axes_in_order(*ref);
         return i < a.size() ? a[i] : nullptr;
     }
-    size_t   axes_count() { return ref ? axes_in_order(*ref).size() : 0; }
-    size_t   series_count() { return ref ? document_series(*ref).size() : 0; }
+    size_t  axes_count() { return ref ? axes_in_order(*ref).size() : 0; }
+    size_t  series_count() { return ref ? document_series(*ref).size() : 0; }
     Series* series(uint32_t i)
     {
         if (!ref)
@@ -682,12 +682,14 @@ namespace
 // A bar's samples as its client sends them (a SeriesData buffer).
 std::vector<uint8_t> bar_samples(std::vector<float> heights)
 {
-    return samples_of<spectra::BarSeries>([heights = std::move(heights)](auto& b) {
-        std::vector<float> x(heights.size());
-        for (size_t i = 0; i < x.size(); ++i)
-            x[i] = float(i);
-        b.set_data(x, heights);
-    });
+    return samples_of<spectra::BarSeries>(
+        [heights = std::move(heights)](auto& b)
+        {
+            std::vector<float> x(heights.size());
+            for (size_t i = 0; i < x.size(); ++i)
+                x[i] = float(i);
+            b.set_data(x, heights);
+        });
 }
 
 ipc::PropertyChange series_request(uint64_t                figure_id,

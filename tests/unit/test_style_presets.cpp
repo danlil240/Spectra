@@ -646,7 +646,7 @@ TEST(StylePresetsIpc, SnapshotCarriesStyleName)
     ASSERT_TRUE(model.set_figure_style(id, "minimal", &op));
 
     // The style name travels with the figure's document.
-    const auto d   = model.document(id, true);
+    const auto d = model.document(id, true);
     ASSERT_TRUE(d.has_value());
     const auto doc = doc::decode<doc::fb::FigureDocT>(d->doc);
     ASSERT_TRUE(doc.has_value());

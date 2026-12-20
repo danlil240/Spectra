@@ -209,8 +209,8 @@ int32_t FigureModel::axes_index_of(const FigureData& fd, const AxesBase* ax)
 }
 
 Series* FigureModel::rebuild_with_samples(FigureData&              fd,
-                                         SeriesSlot&              slot,
-                                         std::span<const uint8_t> bytes)
+                                          SeriesSlot&              slot,
+                                          std::span<const uint8_t> bytes)
 {
     AxesBase* ax  = axes_at(fd, slot.axes_index);
     Series*   old = series_by_id(fd, slot);
@@ -223,8 +223,8 @@ Series* FigureModel::rebuild_with_samples(FigureData&              fd,
     if (!fresh)
         return nullptr;
     // Built at the end of its axes (doc_state.hpp's order) ...
-    auto&      v   = ax->series_mut();
-    const auto pos = static_cast<size_t>(std::find_if(v.begin(),
+    auto&          v      = ax->series_mut();
+    const auto     pos    = static_cast<size_t>(std::find_if(v.begin(),
                                                       v.end(),
                                                       [old](const std::unique_ptr<Series>& p)
                                                       { return p.get() == old; })
@@ -998,9 +998,9 @@ bool FigureModel::set_series_samples(uint64_t                 figure_id,
     {
         const bool once = dynamic_cast<BoxPlotSeries*>(s) || dynamic_cast<ViolinSeries*>(s);
         if (!once || !(s = rebuild_with_samples(*fd, slot, bytes)))
-            return fail(400,
-                        "The samples are not for a " + slot.type
-                            + " series, or their sizes disagree");
+            return fail(
+                400,
+                "The samples are not for a " + slot.type + " series, or their sizes disagree");
     }
     note_samples(*fd, s);
     bump_revision();

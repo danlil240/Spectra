@@ -419,7 +419,7 @@ class FigureModel
     static Series*   series_at(FigureData& fd, uint32_t index);
     static Series*   series_by_id(FigureData& fd, const SeriesSlot& slot);
     // The client number of axes @p ax (twins included), or -1.
-    static int32_t axes_index_of(const FigureData& fd, const AxesBase* ax);
+    static int32_t            axes_index_of(const FigureData& fd, const AxesBase* ax);
     ipc::StateSnapshotPayload snapshot_locked(const std::vector<uint64_t>& figure_ids) const;
     // Applies @p op (client numbering) to the Figure.  False when it names
     // nothing there or is not an op a figure takes.

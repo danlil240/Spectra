@@ -61,7 +61,7 @@ TEST(SetSamples, AddSeriesBuildsItsType)
 {
     using KindCheck = std::function<bool(const fb::SeriesEntryT&)>;
 
-    FigureModel model;
+    FigureModel    model;
     const uint64_t fig = model.create_figure("f");
     model.add_axes(fig);
     const std::vector<std::pair<std::string, KindCheck>> kinds = {
@@ -85,7 +85,7 @@ TEST(SetSamples, AddSeriesBuildsItsType)
         EXPECT_TRUE(kinds[i].second(*d->series[i])) << kinds[i].first;
     }
 
-    FigureModel model3;
+    FigureModel    model3;
     const uint64_t fig3 = model3.create_figure("f");
     model3.add_axes(fig3, 0, 1, 0, 1, true);
     const std::vector<std::pair<std::string, KindCheck>> kinds3 = {
@@ -107,19 +107,21 @@ TEST(SetSamples, AddSeriesBuildsItsType)
 
     // A 3D type on a 2D axes: a slot with no series.  It has no document
     // entry, yet takes a valid buffer of its type.
-    FigureModel unbuilt;
+    FigureModel    unbuilt;
     const uint64_t fig_u = unbuilt.create_figure("f");
     unbuilt.add_axes(fig_u);
     const uint32_t idx = add_series(unbuilt, fig_u, "line3d");
     const auto     du  = doc_of(unbuilt, fig_u);
     ASSERT_TRUE(du);
     EXPECT_TRUE(du->series.empty());
-    const auto buf = samples_of<spectra::LineSeries3D>([](auto& s) {
-        const std::vector<float> v{0.f, 1.f};
-        s.set_x(v);
-        s.set_y(v);
-        s.set_z(v);
-    });
+    const auto buf = samples_of<spectra::LineSeries3D>(
+        [](auto& s)
+        {
+            const std::vector<float> v{0.f, 1.f};
+            s.set_x(v);
+            s.set_y(v);
+            s.set_z(v);
+        });
     std::string why;
     int         code = 0;
     EXPECT_TRUE(unbuilt.set_series_samples(fig_u, idx, buf, &why, &code)) << why;
@@ -127,7 +129,7 @@ TEST(SetSamples, AddSeriesBuildsItsType)
 
 TEST(SetSamples, LineTakesSamplesAndOffsets)
 {
-    FigureModel model;
+    FigureModel    model;
     const uint64_t fig = model.create_figure("f");
     model.add_axes(fig);
     const uint32_t idx = add_series(model, fig, "line");
@@ -135,9 +137,9 @@ TEST(SetSamples, LineTakesSamplesAndOffsets)
     fb::SeriesDataT sd;
     sd.x_offset = 1.7e9;
     sd.y_offset = -5.0;
-    fb::LineDataT  line;
-    line.x       = {0.f, 1.f, 2.f};
-    line.y       = {3.f, 4.f, 5.f};
+    fb::LineDataT line;
+    line.x = {0.f, 1.f, 2.f};
+    line.y = {3.f, 4.f, 5.f};
     sd.samples.Set(line);
 
     std::string why;
@@ -160,14 +162,16 @@ TEST(SetSamples, LineTakesSamplesAndOffsets)
 TEST(SetSamples, BarHistogramImageContourSurface)
 {
     {
-        FigureModel model;
+        FigureModel    model;
         const uint64_t fig = model.create_figure("f");
         model.add_axes(fig);
         const uint32_t idx = add_series(model, fig, "bar");
-        const auto buf = samples_of<spectra::BarSeries>([](auto& b) {
-            const std::vector<float> p{0.f, 1.f, 2.f}, h{3.f, 4.f, 5.f};
-            b.set_data(p, h);
-        });
+        const auto     buf = samples_of<spectra::BarSeries>(
+            [](auto& b)
+            {
+                const std::vector<float> p{0.f, 1.f, 2.f}, h{3.f, 4.f, 5.f};
+                b.set_data(p, h);
+            });
         std::string why;
         ASSERT_TRUE(model.set_series_samples(fig, idx, buf, &why)) << why;
         const auto got = samples_in(model, fig, idx);
@@ -178,14 +182,16 @@ TEST(SetSamples, BarHistogramImageContourSurface)
         EXPECT_EQ(d->heights, (std::vector<float>{3.f, 4.f, 5.f}));
     }
     {
-        FigureModel model;
+        FigureModel    model;
         const uint64_t fig = model.create_figure("f");
         model.add_axes(fig);
         const uint32_t idx = add_series(model, fig, "histogram");
-        const auto buf = samples_of<spectra::HistogramSeries>([](auto& h) {
-            const std::vector<float> v{1.f, 2.f, 3.f, 4.f};
-            h.set_data(v, 4);
-        });
+        const auto     buf = samples_of<spectra::HistogramSeries>(
+            [](auto& h)
+            {
+                const std::vector<float> v{1.f, 2.f, 3.f, 4.f};
+                h.set_data(v, 4);
+            });
         std::string why;
         ASSERT_TRUE(model.set_series_samples(fig, idx, buf, &why)) << why;
         const auto got = samples_in(model, fig, idx);
@@ -195,14 +201,16 @@ TEST(SetSamples, BarHistogramImageContourSurface)
         EXPECT_EQ(d->values, (std::vector<float>{1.f, 2.f, 3.f, 4.f}));
     }
     {
-        FigureModel model;
+        FigureModel    model;
         const uint64_t fig = model.create_figure("f");
         model.add_axes(fig);
         const uint32_t idx = add_series(model, fig, "image");
-        const auto buf = samples_of<spectra::ImageSeries>([](auto& im) {
-            const std::vector<float> v{1.f, 2.f, 3.f, 4.f, 5.f, 6.f};
-            im.set_data(v, 2, 3);
-        });
+        const auto     buf = samples_of<spectra::ImageSeries>(
+            [](auto& im)
+            {
+                const std::vector<float> v{1.f, 2.f, 3.f, 4.f, 5.f, 6.f};
+                im.set_data(v, 2, 3);
+            });
         std::string why;
         ASSERT_TRUE(model.set_series_samples(fig, idx, buf, &why)) << why;
         const auto got = samples_in(model, fig, idx);
@@ -214,14 +222,16 @@ TEST(SetSamples, BarHistogramImageContourSurface)
         EXPECT_EQ(d->values.size(), 6u);
     }
     {
-        FigureModel model;
+        FigureModel    model;
         const uint64_t fig = model.create_figure("f");
         model.add_axes(fig);
         const uint32_t idx = add_series(model, fig, "contour");
-        const auto buf = samples_of<spectra::ContourSeries>([](auto& c) {
-            const std::vector<float> v{1.f, 2.f, 3.f, 4.f, 5.f, 6.f};
-            c.set_data(v, 2, 3);
-        });
+        const auto     buf = samples_of<spectra::ContourSeries>(
+            [](auto& c)
+            {
+                const std::vector<float> v{1.f, 2.f, 3.f, 4.f, 5.f, 6.f};
+                c.set_data(v, 2, 3);
+            });
         std::string why;
         ASSERT_TRUE(model.set_series_samples(fig, idx, buf, &why)) << why;
         const auto got = samples_in(model, fig, idx);
@@ -233,14 +243,16 @@ TEST(SetSamples, BarHistogramImageContourSurface)
         EXPECT_EQ(d->z, (std::vector<float>{1.f, 2.f, 3.f, 4.f, 5.f, 6.f}));
     }
     {
-        FigureModel model;
+        FigureModel    model;
         const uint64_t fig = model.create_figure("f");
         model.add_axes(fig, 0, 1, 0, 1, true);
         const uint32_t idx = add_series(model, fig, "surface");
-        const auto buf = samples_of<spectra::SurfaceSeries>([](auto& s) {
-            const std::vector<float> x{0.f, 1.f}, y{0.f, 1.f}, z{1.f, 2.f, 3.f, 4.f};
-            s.set_data(x, y, z);
-        });
+        const auto     buf = samples_of<spectra::SurfaceSeries>(
+            [](auto& s)
+            {
+                const std::vector<float> x{0.f, 1.f}, y{0.f, 1.f}, z{1.f, 2.f, 3.f, 4.f};
+                s.set_data(x, y, z);
+            });
         std::string why;
         ASSERT_TRUE(model.set_series_samples(fig, idx, buf, &why)) << why;
         const auto got = samples_in(model, fig, idx);
@@ -255,18 +267,20 @@ TEST(SetSamples, BarHistogramImageContourSurface)
 
 TEST(SetSamples, BoxTakesSamplesTwice)
 {
-    FigureModel model;
+    FigureModel    model;
     const uint64_t fig = model.create_figure("f");
     model.add_axes(fig);
     add_series(model, fig, "line");
     const uint32_t box = add_series(model, fig, "box");
     add_series(model, fig, "line");
 
-    const auto first = samples_of<spectra::BoxPlotSeries>([](auto& b) {
-        const std::vector<float> a{10.f, 20.f, 30.f, 40.f, 50.f}, c{15.f, 25.f, 35.f, 45.f};
-        b.add_box(1.0f, a);
-        b.add_box(2.0f, c);
-    });
+    const auto first = samples_of<spectra::BoxPlotSeries>(
+        [](auto& b)
+        {
+            const std::vector<float> a{10.f, 20.f, 30.f, 40.f, 50.f}, c{15.f, 25.f, 35.f, 45.f};
+            b.add_box(1.0f, a);
+            b.add_box(2.0f, c);
+        });
     std::string why;
     ASSERT_TRUE(model.set_series_samples(fig, box, first, &why)) << why;
 
@@ -275,10 +289,12 @@ TEST(SetSamples, BoxTakesSamplesTwice)
     ASSERT_EQ(d0->series.size(), 3u);
     const uint64_t node_id = d0->series[box]->id;
 
-    const auto second = samples_of<spectra::BoxPlotSeries>([](auto& b) {
-        const std::vector<float> v{1.f, 2.f, 3.f};
-        b.add_box(3.0f, v);
-    });
+    const auto second = samples_of<spectra::BoxPlotSeries>(
+        [](auto& b)
+        {
+            const std::vector<float> v{1.f, 2.f, 3.f};
+            b.add_box(3.0f, v);
+        });
     ASSERT_TRUE(model.set_series_samples(fig, box, second, &why)) << why;
 
     const auto got = samples_in(model, fig, box);
@@ -303,15 +319,15 @@ TEST(SetSamples, BoxTakesSamplesTwice)
 
 TEST(SetSamples, WrongTypeRefused)
 {
-    FigureModel model;
+    FigureModel    model;
     const uint64_t fig = model.create_figure("f");
     model.add_axes(fig);
     const uint32_t idx = add_series(model, fig, "line");
 
     fb::SeriesDataT ok;
     fb::LineDataT   line;
-    line.x          = {0.f, 1.f};
-    line.y          = {2.f, 3.f};
+    line.x = {0.f, 1.f};
+    line.y = {2.f, 3.f};
     ok.samples.Set(line);
     std::string why;
     ASSERT_TRUE(model.set_series_samples(fig, idx, series_data(ok), &why)) << why;
@@ -319,8 +335,8 @@ TEST(SetSamples, WrongTypeRefused)
     // A bar buffer for a line series.
     fb::SeriesDataT bar_sd;
     fb::BarDataT    bar;
-    bar.positions  = {0.f, 1.f};
-    bar.heights    = {1.f, 2.f};
+    bar.positions = {0.f, 1.f};
+    bar.heights   = {1.f, 2.f};
     bar_sd.samples.Set(bar);
     int code = 0;
     EXPECT_FALSE(model.set_series_samples(fig, idx, series_data(bar_sd), &why, &code));
@@ -342,16 +358,18 @@ TEST(SetSamples, WrongTypeRefused)
 
 TEST(SetSamples, UnknownFigureOrSeries)
 {
-    FigureModel model;
+    FigureModel    model;
     const uint64_t fig = model.create_figure("f");
     model.add_axes(fig);
     add_series(model, fig, "line");
 
-    const auto buf = samples_of<spectra::LineSeries>([](auto& s) {
-        const std::vector<float> x{0.f}, y{1.f};
-        s.set_x(x);
-        s.set_y(y);
-    });
+    const auto buf = samples_of<spectra::LineSeries>(
+        [](auto& s)
+        {
+            const std::vector<float> x{0.f}, y{1.f};
+            s.set_x(x);
+            s.set_y(y);
+        });
     std::string why;
     int         code = 0;
     EXPECT_FALSE(model.set_series_samples(fig + 1000, 0, buf, &why, &code));
@@ -363,7 +381,7 @@ TEST(SetSamples, UnknownFigureOrSeries)
 TEST(SetSamples, KindPropertiesBeforeSamplesStay)
 {
     {
-        FigureModel model;
+        FigureModel    model;
         const uint64_t fig = model.create_figure("f");
         model.add_axes(fig);
         const uint32_t idx = add_series(model, fig, "bar");
@@ -373,14 +391,16 @@ TEST(SetSamples, KindPropertiesBeforeSamplesStay)
         const std::vector<uint16_t> props{static_cast<uint16_t>(doc::BarProp::BarWidth)};
         const auto                  state = doc::encode(bst);
         std::string                 why;
-        ASSERT_TRUE(model.set_properties(
-            fig, ipc::PropertyNode::SeriesKind, idx, 0, props, state, &why))
+        ASSERT_TRUE(
+            model.set_properties(fig, ipc::PropertyNode::SeriesKind, idx, 0, props, state, &why))
             << why;
 
-        const auto buf = samples_of<spectra::BarSeries>([](auto& b) {
-            const std::vector<float> p{0.f}, h{1.f};
-            b.set_data(p, h);
-        });
+        const auto buf = samples_of<spectra::BarSeries>(
+            [](auto& b)
+            {
+                const std::vector<float> p{0.f}, h{1.f};
+                b.set_data(p, h);
+            });
         ASSERT_TRUE(model.set_series_samples(fig, idx, buf, &why)) << why;
 
         const auto d = doc_of(model, fig);
@@ -390,7 +410,7 @@ TEST(SetSamples, KindPropertiesBeforeSamplesStay)
         EXPECT_FLOAT_EQ(kind->bar_width, 0.25f);
     }
     {
-        FigureModel model;
+        FigureModel    model;
         const uint64_t fig = model.create_figure("f");
         model.add_axes(fig);
         const uint32_t idx = add_series(model, fig, "histogram");
@@ -400,14 +420,16 @@ TEST(SetSamples, KindPropertiesBeforeSamplesStay)
         const std::vector<uint16_t> props{static_cast<uint16_t>(doc::HistogramProp::Bins)};
         const auto                  state = doc::encode(hst);
         std::string                 why;
-        ASSERT_TRUE(model.set_properties(
-            fig, ipc::PropertyNode::SeriesKind, idx, 0, props, state, &why))
+        ASSERT_TRUE(
+            model.set_properties(fig, ipc::PropertyNode::SeriesKind, idx, 0, props, state, &why))
             << why;
 
-        const auto buf = samples_of<spectra::HistogramSeries>([](auto& h) {
-            const std::vector<float> v{1.f, 2.f};
-            h.set_data(v, 2);
-        });
+        const auto buf = samples_of<spectra::HistogramSeries>(
+            [](auto& h)
+            {
+                const std::vector<float> v{1.f, 2.f};
+                h.set_data(v, 2);
+            });
         ASSERT_TRUE(model.set_series_samples(fig, idx, buf, &why)) << why;
 
         const auto d = doc_of(model, fig);
@@ -420,7 +442,7 @@ TEST(SetSamples, KindPropertiesBeforeSamplesStay)
 
 TEST(SetSamples, ChunkedTransfer)
 {
-    FigureModel model;
+    FigureModel    model;
     const uint64_t fig = model.create_figure("f");
     model.add_axes(fig);
     const uint32_t idx = add_series(model, fig, "line");
@@ -431,10 +453,12 @@ TEST(SetSamples, ChunkedTransfer)
         xs[i] = static_cast<float>(i);
         ys[i] = static_cast<float>(i) * 2.f;
     }
-    const auto buf = samples_of<spectra::LineSeries>([&](auto& s) {
-        s.set_x(xs);
-        s.set_y(ys);
-    });
+    const auto buf = samples_of<spectra::LineSeries>(
+        [&](auto& s)
+        {
+            s.set_x(xs);
+            s.set_y(ys);
+        });
     ASSERT_FALSE(buf.empty());
 
     auto chunk = [&](size_t start, size_t len, uint32_t c)
@@ -450,9 +474,9 @@ TEST(SetSamples, ChunkedTransfer)
     };
 
     // In order: three chunks.
-    SamplesChunkAssembler                       assembler(1u << 20, 2u << 20);
-    const size_t                                third = buf.size() / 3;
-    std::vector<uint8_t>                        assembled;
+    SamplesChunkAssembler assembler(1u << 20, 2u << 20);
+    const size_t          third = buf.size() / 3;
+    std::vector<uint8_t>  assembled;
     for (uint32_t c = 0; c < 3; ++c)
     {
         const size_t start = c * third;
@@ -482,7 +506,7 @@ TEST(SetSamples, ChunkedTransfer)
               SamplesChunkAssembler::Status::Error);
 
     // A total size over the assembler's limit.
-    SamplesChunkAssembler small(64, 128);
+    SamplesChunkAssembler     small(64, 128);
     ipc::ReqSetSamplesPayload req;
     req.figure_id    = fig;
     req.series_index = idx;
@@ -495,7 +519,7 @@ TEST(SetSamples, ChunkedTransfer)
 
 TEST(SetSamples, WindowUpdateCarriesSamples)
 {
-    FigureModel model;
+    FigureModel    model;
     const uint64_t fig = model.create_figure("f");
     model.add_axes(fig);
     const uint32_t idx = add_series(model, fig, "line");
@@ -506,8 +530,8 @@ TEST(SetSamples, WindowUpdateCarriesSamples)
 
     fb::SeriesDataT sd;
     fb::LineDataT   line;
-    line.x          = {6.f, 7.f};
-    line.y          = {8.f, 9.f};
+    line.x = {6.f, 7.f};
+    line.y = {8.f, 9.f};
     sd.samples.Set(line);
     std::string why;
     ASSERT_TRUE(model.set_series_samples(fig, idx, series_data(sd), &why)) << why;
@@ -535,7 +559,7 @@ TEST(SetSamples, WindowUpdateCarriesSamples)
 TEST(SetSamples, EmptyLineDataSetsStreamOrigin)
 {
     {
-        FigureModel model;
+        FigureModel    model;
         const uint64_t fig = model.create_figure("f");
         model.add_axes(fig);
         const uint32_t idx = add_series(model, fig, "line");
@@ -543,13 +567,13 @@ TEST(SetSamples, EmptyLineDataSetsStreamOrigin)
         fb::SeriesDataT sd;
         sd.x_offset = 1.7e9;
         sd.y_offset = 100.0;
-        fb::LineDataT  line;
+        fb::LineDataT line;
         sd.samples.Set(line);
         std::string why;
         ASSERT_TRUE(model.set_series_samples(fig, idx, series_data(sd), &why)) << why;
 
-        const auto* l =
-            dynamic_cast<const spectra::LineSeries*>(model.live_figure(fig)->axes()[0]->series()[0].get());
+        const auto* l = dynamic_cast<const spectra::LineSeries*>(
+            model.live_figure(fig)->axes()[0]->series()[0].get());
         ASSERT_NE(l, nullptr);
         EXPECT_EQ(l->point_count(), 0u);
         EXPECT_DOUBLE_EQ(l->x_offset(), 1.7e9);
@@ -562,21 +586,21 @@ TEST(SetSamples, EmptyLineDataSetsStreamOrigin)
         EXPECT_DOUBLE_EQ(l->x_offset(), 1.7e9);
     }
     {
-        FigureModel model;
+        FigureModel    model;
         const uint64_t fig = model.create_figure("f");
         model.add_axes(fig);
         const uint32_t idx = add_series(model, fig, "scatter");
 
-        fb::SeriesDataT  sd;
-        sd.x_offset      = 1.7e9;
-        sd.y_offset      = 100.0;
+        fb::SeriesDataT sd;
+        sd.x_offset = 1.7e9;
+        sd.y_offset = 100.0;
         fb::ScatterDataT sc;
         sd.samples.Set(sc);
         std::string why;
         ASSERT_TRUE(model.set_series_samples(fig, idx, series_data(sd), &why)) << why;
 
-        const auto* s =
-            dynamic_cast<const spectra::ScatterSeries*>(model.live_figure(fig)->axes()[0]->series()[0].get());
+        const auto* s = dynamic_cast<const spectra::ScatterSeries*>(
+            model.live_figure(fig)->axes()[0]->series()[0].get());
         ASSERT_NE(s, nullptr);
         EXPECT_EQ(s->point_count(), 0u);
         EXPECT_DOUBLE_EQ(s->x_offset(), 1.7e9);
@@ -591,7 +615,7 @@ TEST(SetSamples, EmptyLineDataSetsStreamOrigin)
 
 TEST(SetSamples, ScatterReplacesColorValues)
 {
-    FigureModel model;
+    FigureModel    model;
     const uint64_t fig = model.create_figure("f");
     model.add_axes(fig);
     const uint32_t idx = add_series(model, fig, "scatter");

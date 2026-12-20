@@ -518,11 +518,13 @@ TEST(FigureModel, AddSeriesAndSetSamples)
     auto series_idx = model.add_series(fig_id, "line1", "line");
     EXPECT_EQ(series_idx, 0u);
 
-    const auto buf = samples_of<spectra::LineSeries>([](auto& s) {
-        const std::vector<float> x{1.0f, 2.0f}, y{3.0f, 4.0f};
-        s.set_x(x);
-        s.set_y(y);
-    });
+    const auto buf = samples_of<spectra::LineSeries>(
+        [](auto& s)
+        {
+            const std::vector<float> x{1.0f, 2.0f}, y{3.0f, 4.0f};
+            s.set_x(x);
+            s.set_y(y);
+        });
     std::string why;
     ASSERT_TRUE(model.set_series_samples(fig_id, series_idx, buf, &why)) << why;
     const auto got = samples_in(model, fig_id, series_idx);
@@ -540,11 +542,13 @@ TEST(FigureModel, AppendSeriesData)
     model.add_axes(fig_id, 1, 1, 1);
     model.add_series(fig_id, "line1", "line");
 
-    const auto buf = samples_of<spectra::LineSeries>([](auto& s) {
-        const std::vector<float> x{1.0f}, y{2.0f};
-        s.set_x(x);
-        s.set_y(y);
-    });
+    const auto buf = samples_of<spectra::LineSeries>(
+        [](auto& s)
+        {
+            const std::vector<float> x{1.0f}, y{2.0f};
+            s.set_x(x);
+            s.set_y(y);
+        });
     std::string why;
     ASSERT_TRUE(model.set_series_samples(fig_id, 0, buf, &why)) << why;
     auto op = model.append_series_data(fig_id, 0, {3.0f, 4.0f});
@@ -578,9 +582,9 @@ TEST(FigureModel, SetSeriesSamplesKeepsOffsets)
     fb::SeriesDataT sd;
     sd.x_offset = 1.7e9 + 0.5;
     sd.y_offset = -3.0;
-    fb::LineDataT   line;
-    line.x       = {-0.25f, 0.25f};
-    line.y       = {1.0f, 2.0f};
+    fb::LineDataT line;
+    line.x = {-0.25f, 0.25f};
+    line.y = {1.0f, 2.0f};
     sd.samples.Set(line);
     std::string why;
     ASSERT_TRUE(model.set_series_samples(fig_id, 0, series_data(sd), &why)) << why;

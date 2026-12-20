@@ -80,12 +80,12 @@ enum class MessageType : uint16_t
     REQ_CLEAR_ANNOTATIONS = 0x050F,   // Remove an axes' annotations (protocol 1.2)
 
     // Python → Backend: queries
-    REQ_GET_SNAPSHOT    = 0x0510,
-    REQ_LIST_FIGURES    = 0x0511,
-    REQ_EXPORT_FIGURE   = 0x0512,   // render a figure to a PNG/SVG file (RESP_OK / RESP_ERR)
-    REQ_ADD_KNOB        = 0x0513,   // An interactive parameter knob (protocol 1.2)
-    REQ_GET_DOCUMENT    = 0x0515,   // One figure's document (RESP_DOCUMENT; protocol 2.0)
-    REQ_SET_SAMPLES     = 0x0516,   // A series' samples as a SeriesData buffer (protocol 2.0)
+    REQ_GET_SNAPSHOT  = 0x0510,
+    REQ_LIST_FIGURES  = 0x0511,
+    REQ_EXPORT_FIGURE = 0x0512,   // render a figure to a PNG/SVG file (RESP_OK / RESP_ERR)
+    REQ_ADD_KNOB      = 0x0513,   // An interactive parameter knob (protocol 1.2)
+    REQ_GET_DOCUMENT  = 0x0515,   // One figure's document (RESP_DOCUMENT; protocol 2.0)
+    REQ_SET_SAMPLES   = 0x0516,   // A series' samples as a SeriesData buffer (protocol 2.0)
 
     // Python → Backend: animation
     REQ_ANIM_START = 0x0520,
@@ -381,15 +381,15 @@ struct DiffOp
         SET_OPACITY        = 8,
         ADD_FIGURE         = 10,
         REMOVE_FIGURE      = 11,
-        SET_SERIES_DATA    = 12,   // series' samples changed (backend-internal; data goes as samples)
-        SET_AXIS_XLABEL    = 13,   // str_val=label text
-        SET_AXIS_YLABEL    = 14,   // str_val=label text
-        SET_AXIS_TITLE     = 15,   // str_val=title text
-        SET_SERIES_LABEL   = 16,   // str_val=label text
-        REMOVE_SERIES      = 17,   // figure_id + series_index
-        SET_KNOB_VALUE     = 20,   // str_val=knob name, f1=new value
-        SET_AXIS_ZLIMITS   = 21,   // f1=z_min, f2=z_max
-        ADD_SERIES         = 22,   // str_val=type, axes_index=axes, series_index=new index
+        SET_SERIES_DATA  = 12,   // series' samples changed (backend-internal; data goes as samples)
+        SET_AXIS_XLABEL  = 13,   // str_val=label text
+        SET_AXIS_YLABEL  = 14,   // str_val=label text
+        SET_AXIS_TITLE   = 15,   // str_val=title text
+        SET_SERIES_LABEL = 16,   // str_val=label text
+        REMOVE_SERIES    = 17,   // figure_id + series_index
+        SET_KNOB_VALUE   = 20,   // str_val=knob name, f1=new value
+        SET_AXIS_ZLIMITS = 21,   // f1=z_min, f2=z_max
+        ADD_SERIES       = 22,   // str_val=type, axes_index=axes, series_index=new index
         ADD_AXES =
             23,   // axes_index=new index, bool_val=is_3d, f1=grid_rows, f2=grid_cols (0 = unknown)
         SET_LIVE_FPS = 25,   // f1=target fps, bool_val=enable/disable

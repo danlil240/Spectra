@@ -183,11 +183,13 @@ std::string axes_title_of(daemon::FigureModel& model, uint64_t figure_id)
 // A line series' samples: two points.
 std::vector<uint8_t> line_samples()
 {
-    return spectra::test::samples_of<spectra::LineSeries>([](auto& s) {
-        const std::vector<float> x{0.f, 1.f}, y{1.f, 2.f};
-        s.set_x(x);
-        s.set_y(y);
-    });
+    return spectra::test::samples_of<spectra::LineSeries>(
+        [](auto& s)
+        {
+            const std::vector<float> x{0.f, 1.f}, y{1.f, 2.f};
+            s.set_x(x);
+            s.set_y(y);
+        });
 }
 
 }   // namespace

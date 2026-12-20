@@ -17,12 +17,12 @@ using Status = SamplesChunkAssembler::Status;
 namespace
 {
 
-ipc::ReqSetSamplesPayload chunk(uint64_t            figure_id,
-                                uint32_t            series_index,
+ipc::ReqSetSamplesPayload chunk(uint64_t             figure_id,
+                                uint32_t             series_index,
                                 std::vector<uint8_t> samples,
-                                uint32_t            chunk_index,
-                                uint32_t            chunk_count,
-                                uint64_t            total_size)
+                                uint32_t             chunk_index,
+                                uint32_t             chunk_count,
+                                uint64_t             total_size)
 {
     ipc::ReqSetSamplesPayload p;
     p.figure_id    = figure_id;
@@ -85,8 +85,8 @@ TEST(BugfixR2IpcChunk, ReassemblesInOrderChunks)
 TEST(BugfixR2IpcChunk, EncodedChunksReassemble)
 {
     SamplesChunkAssembler a;
-    auto c0 =
-        ipc::decode_req_set_samples(ipc::encode_req_set_samples(chunk(4, 2, {1, 2, 3, 4}, 0, 2, 6)));
+    auto                  c0 = ipc::decode_req_set_samples(
+        ipc::encode_req_set_samples(chunk(4, 2, {1, 2, 3, 4}, 0, 2, 6)));
     auto c1 =
         ipc::decode_req_set_samples(ipc::encode_req_set_samples(chunk(4, 2, {5, 6}, 1, 2, 6)));
     ASSERT_TRUE(c0 && c1);

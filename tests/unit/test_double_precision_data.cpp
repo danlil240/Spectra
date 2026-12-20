@@ -417,7 +417,7 @@ TEST(DoubleDataApi, SeriesDataRoundTripKeepsOrigins)
     // the absolute positions.
     const Series*  originals[] = {&line, &sc};
     FigureModel    model;
-    const uint64_t fid         = model.create_figure("f");
+    const uint64_t fid = model.create_figure("f");
     model.add_axes(fid);
     for (size_t k = 0; k < 2; ++k)
     {
@@ -434,7 +434,7 @@ TEST(DoubleDataApi, SeriesDataRoundTripKeepsOrigins)
         std::string why;
         ASSERT_TRUE(model.set_series_samples(fid, idx, buffers.front(), &why)) << why;
 
-        const Series* live = model.live_figure(fid)->axes()[0]->series()[idx].get();
+        const Series*          live = model.live_figure(fid)->axes()[0]->series()[idx].get();
         std::span<const float> xs, ys;
         if (auto* l = dynamic_cast<const LineSeries*>(live))
         {
@@ -473,17 +473,19 @@ TEST(DoubleDataApi, SeriesDataRoundTripKeepsOrigins)
 
 TEST(DoubleDataApi, OrdinarySamplesKeepZeroOrigins)
 {
-    FigureModel model;
+    FigureModel    model;
     const uint64_t fig = model.create_figure("f");
     model.add_axes(fig);
     uint32_t idx = 0;
     model.add_series_with_diff(fig, "s", "line", 0, idx);
 
-    const auto buf = samples_of<LineSeries>([](LineSeries& s) {
-        const std::vector<float> x{1.0f, 2.0f};
-        s.set_x(x);
-        s.set_y(x);
-    });
+    const auto buf = samples_of<LineSeries>(
+        [](LineSeries& s)
+        {
+            const std::vector<float> x{1.0f, 2.0f};
+            s.set_x(x);
+            s.set_y(x);
+        });
     std::string why;
     ASSERT_TRUE(model.set_series_samples(fig, idx, buf, &why)) << why;
 

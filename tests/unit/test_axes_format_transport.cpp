@@ -48,7 +48,7 @@ std::unique_ptr<Figure> make_figure()
 // A window rebuilds the figure from its document and samples.
 Figure rebuild(const Figure& fig)
 {
-    const auto doc = doc::capture_document(fig);
+    const auto                                     doc = doc::capture_document(fig);
     std::vector<std::vector<std::vector<uint8_t>>> samples;
     for (const Series* s : doc::document_series(fig))
         samples.push_back(doc::encode_samples(*s));
@@ -85,8 +85,8 @@ std::string temp_path(const char* name)
 
 TEST(AxesFormatTransport, DocumentRoundTripRebuildsTheWindowFigure)
 {
-    auto       fig  = make_figure();
-    const auto doc  = doc::capture_document(*fig);
+    auto       fig = make_figure();
+    const auto doc = doc::capture_document(*fig);
     ASSERT_EQ(doc.axes.size(), 2u);
     const auto* st = doc.axes[0]->axes.AsAxesState();
     ASSERT_NE(st, nullptr);
@@ -114,15 +114,17 @@ TEST(AxesFormatTransport, PropertyChangesUpdateTheDaemonModel)
     // The series needs its data before its kind properties (categories).
     std::string why;
     int         code = 0;
-    ASSERT_TRUE(model.set_series_samples(
-        fid,
-        0,
-        test::samples_of<BarSeries>([](BarSeries& s) {
-            const std::vector<float> p{0.f, 1.f, 2.f}, h{1.f, 1.f, 1.f};
-            s.set_data(p, h);
-        }),
-        &why,
-        &code));
+    ASSERT_TRUE(model.set_series_samples(fid,
+                                         0,
+                                         test::samples_of<BarSeries>(
+                                             [](BarSeries& s)
+                                             {
+                                                 const std::vector<float> p{0.f, 1.f, 2.f},
+                                                     h{1.f, 1.f, 1.f};
+                                                 s.set_data(p, h);
+                                             }),
+                                         &why,
+                                         &code));
 
     ASSERT_TRUE(test::set_axis_format(model, fid, 0, static_cast<int>(ScaleType::Log2), -1, -1, 1));
     ASSERT_TRUE(test::set_bar_mode(model, fid, 0, static_cast<int>(BarMode::Overlay)));

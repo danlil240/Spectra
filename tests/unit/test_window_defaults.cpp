@@ -33,7 +33,7 @@ TEST(WindowDefaults, SizeIsSharedByEveryRuntimePath)
 TEST(WindowDefaults, DaemonFigureModelUsesSharedSize)
 {
     daemon::FigureModel model;
-    const auto          id = model.create_figure();
+    const auto          id  = model.create_figure();
     const auto*         fig = model.live_figure(id);
     ASSERT_NE(fig, nullptr);
     EXPECT_EQ(fig->width(), DEFAULT_WINDOW_WIDTH);

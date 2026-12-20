@@ -189,37 +189,46 @@ std::string explain(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b
 // built through the model's API.
 uint64_t load_rich_figure(daemon::FigureModel& model)
 {
-    const uint64_t         id = model.create_figure("rich");
+    const uint64_t           id = model.create_figure("rich");
     const std::vector<float> x{0.f, 1.f, 2.f, 3.f, 4.f};
     const std::vector<float> y{1.f, 3.f, 2.f, 5.f, 4.f};
     const std::vector<float> z{0.f, 1.f, 0.f, 1.f, 0.f};
 
     model.set_grid(id, 2, 2);
-    const uint32_t a0 = model.add_axes(id);                   // cell 0, 2D
-    const uint32_t a1 = model.add_axes(id, 0, 1, 0, 1, true); // cell 1, 3D
-    const uint32_t a2 = model.add_axes(id);                   // cell 2, 2D
+    const uint32_t a0 = model.add_axes(id);                     // cell 0, 2D
+    const uint32_t a1 = model.add_axes(id, 0, 1, 0, 1, true);   // cell 1, 3D
+    const uint32_t a2 = model.add_axes(id);                     // cell 2, 2D
 
     std::string why;
     uint32_t    s = 0;
     model.add_series_with_diff(id, "line", "line", a0, s);
-    EXPECT_TRUE(model.set_series_samples(id, s, test::samples_of<LineSeries>([&](auto& l) {
-                    l.set_x(x);
-                    l.set_y(y);
-                }),
-                &why))
+    EXPECT_TRUE(model.set_series_samples(id,
+                                         s,
+                                         test::samples_of<LineSeries>(
+                                             [&](auto& l)
+                                             {
+                                                 l.set_x(x);
+                                                 l.set_y(y);
+                                             }),
+                                         &why))
         << why;
     model.add_series_with_diff(id, "scatter", "scatter", a0, s);
-    EXPECT_TRUE(model.set_series_samples(id, s, test::samples_of<ScatterSeries>([&](auto& p) {
-                    p.set_x(x);
-                    p.set_y(z);
-                }),
-                &why))
+    EXPECT_TRUE(model.set_series_samples(id,
+                                         s,
+                                         test::samples_of<ScatterSeries>(
+                                             [&](auto& p)
+                                             {
+                                                 p.set_x(x);
+                                                 p.set_y(z);
+                                             }),
+                                         &why))
         << why;
     model.add_series_with_diff(id, "", "bar", a0, s);
-    EXPECT_TRUE(model.set_series_samples(id, s, test::samples_of<BarSeries>([&](auto& b) {
-                    b.set_data(x, y);
-                }),
-                &why))
+    EXPECT_TRUE(
+        model.set_series_samples(id,
+                                 s,
+                                 test::samples_of<BarSeries>([&](auto& b) { b.set_data(x, y); }),
+                                 &why))
         << why;
     EXPECT_TRUE(test::set_axis_title(model, id, a0, "first"));
     EXPECT_TRUE(test::add_annotation(model, id, a0, 1.f, 2.f, "note"));
@@ -227,49 +236,67 @@ uint64_t load_rich_figure(daemon::FigureModel& model)
     const int32_t tw      = model.add_twin_axes(id, a0, &created);
     EXPECT_TRUE(created);
     model.add_series_with_diff(id, "on twin", "line", uint32_t(tw), s);
-    EXPECT_TRUE(model.set_series_samples(id, s, test::samples_of<LineSeries>([&](auto& l) {
-                    l.set_x(x);
-                    l.set_y(z);
-                }),
-                &why))
+    EXPECT_TRUE(model.set_series_samples(id,
+                                         s,
+                                         test::samples_of<LineSeries>(
+                                             [&](auto& l)
+                                             {
+                                                 l.set_x(x);
+                                                 l.set_y(z);
+                                             }),
+                                         &why))
         << why;
 
     model.add_series_with_diff(id, "", "line3d", a1, s);
-    EXPECT_TRUE(model.set_series_samples(id, s, test::samples_of<LineSeries3D>([&](auto& l) {
-                    l.set_x(x);
-                    l.set_y(y);
-                    l.set_z(z);
-                }),
-                &why))
+    EXPECT_TRUE(model.set_series_samples(id,
+                                         s,
+                                         test::samples_of<LineSeries3D>(
+                                             [&](auto& l)
+                                             {
+                                                 l.set_x(x);
+                                                 l.set_y(y);
+                                                 l.set_z(z);
+                                             }),
+                                         &why))
         << why;
     model.add_series_with_diff(id, "", "scatter3d", a1, s);
-    EXPECT_TRUE(model.set_series_samples(id, s, test::samples_of<ScatterSeries3D>([&](auto& p) {
-                    p.set_x(x);
-                    p.set_y(z);
-                    p.set_z(y);
-                }),
-                &why))
+    EXPECT_TRUE(model.set_series_samples(id,
+                                         s,
+                                         test::samples_of<ScatterSeries3D>(
+                                             [&](auto& p)
+                                             {
+                                                 p.set_x(x);
+                                                 p.set_y(z);
+                                                 p.set_z(y);
+                                             }),
+                                         &why))
         << why;
 
     const std::vector<float> values{1.f, 2.f, 2.f, 3.f, 7.f, 4.f, 5.f, 6.f};
     model.add_series_with_diff(id, "", "box", a2, s);
-    EXPECT_TRUE(model.set_series_samples(id, s, test::samples_of<BoxPlotSeries>([&](auto& b) {
-                    b.add_box(1.f, values);
-                }),
-                &why))
+    EXPECT_TRUE(model.set_series_samples(
+        id,
+        s,
+        test::samples_of<BoxPlotSeries>([&](auto& b) { b.add_box(1.f, values); }),
+        &why))
         << why;
     model.add_series_with_diff(id, "", "histogram", a2, s);
-    EXPECT_TRUE(model.set_series_samples(id, s, test::samples_of<HistogramSeries>([&](auto& h) {
-                    h.set_data(values, 4);
-                }),
-                &why))
+    EXPECT_TRUE(model.set_series_samples(
+        id,
+        s,
+        test::samples_of<HistogramSeries>([&](auto& h) { h.set_data(values, 4); }),
+        &why))
         << why;
     model.add_series_with_diff(id, "late line", "line", a2, s);
-    EXPECT_TRUE(model.set_series_samples(id, s, test::samples_of<LineSeries>([&](auto& l) {
-                    l.set_x(y);
-                    l.set_y(x);
-                }),
-                &why))
+    EXPECT_TRUE(model.set_series_samples(id,
+                                         s,
+                                         test::samples_of<LineSeries>(
+                                             [&](auto& l)
+                                             {
+                                                 l.set_x(y);
+                                                 l.set_y(x);
+                                             }),
+                                         &why))
         << why;
     return id;
 }
@@ -285,8 +312,8 @@ struct LayoutAxes
 };
 struct LayoutSeries
 {
-    uint64_t    id          = 0;
-    uint32_t    axes_index  = 0;
+    uint64_t    id         = 0;
+    uint32_t    axes_index = 0;
     std::string name;
     std::string type;
     size_t      point_count = 0;
@@ -488,7 +515,7 @@ struct Harness
     // and every later node takes the largest).
     Layout layout()
     {
-        Layout out;
+        Layout     out;
         const auto d = test::doc_of(model, id);
         EXPECT_TRUE(d);
         if (!d)
@@ -518,7 +545,8 @@ struct Harness
         std::vector<const doc::fb::SeriesEntryT*> entries;
         for (const auto& e : d->series)
             entries.push_back(e.get());
-        std::sort(entries.begin(), entries.end(),
+        std::sort(entries.begin(),
+                  entries.end(),
                   [](const auto* a, const auto* b) { return a->id < b->id; });
         for (const auto* e : entries)
         {
@@ -563,8 +591,8 @@ struct Harness
     Axes3D& r3(uint32_t i) { return dynamic_cast<Axes3D&>(rax(i)); }
     Series& rs(uint32_t i)
     {
-        const auto  l = layout();
-        const auto& e = l.series.at(i);
+        const auto  l  = layout();
+        const auto& e  = l.series.at(i);
         AxesBase&   ax = rax(e.axes_index);
         Series*     s  = nullptr;
         for (const auto& p : ax.series())
@@ -728,12 +756,15 @@ TEST_F(DaemonDocuments, DataReplacesOneSeries)
     const auto     id   = H.id;
     const uint32_t LINE = H.index_of("line"), SCATTER = H.index_of("scatter"),
                    TWIN_LINE = H.index_of("on twin");
-    const auto line_data = test::samples_of<LineSeries>([&](auto& s) {
-        s.set_x(std::vector<float>{0.f, 1.f, 2.f});
-        s.set_y(std::vector<float>{0.f, 1.f, 4.f});
-    });
+    const auto line_data     = test::samples_of<LineSeries>(
+        [&](auto& s)
+        {
+            s.set_x(std::vector<float>{0.f, 1.f, 2.f});
+            s.set_y(std::vector<float>{0.f, 1.f, 4.f});
+        });
     ASSERT_TRUE(model.set_series_samples(id, LINE, line_data));
-    H.step("line data", {},
+    H.step("line data",
+           {},
            [&]
            {
                auto& l = H.rs_as<LineSeries>(LINE);
@@ -742,12 +773,15 @@ TEST_F(DaemonDocuments, DataReplacesOneSeries)
            },
            {id});
     EXPECT_EQ(H.window.samples, 1);
-    const auto twin_data = test::samples_of<LineSeries>([&](auto& s) {
-        s.set_x(std::vector<float>{5.f, 6.f});
-        s.set_y(std::vector<float>{5.f, 7.f});
-    });
+    const auto twin_data = test::samples_of<LineSeries>(
+        [&](auto& s)
+        {
+            s.set_x(std::vector<float>{5.f, 6.f});
+            s.set_y(std::vector<float>{5.f, 7.f});
+        });
     ASSERT_TRUE(model.set_series_samples(id, TWIN_LINE, twin_data));
-    H.step("twin data", {},
+    H.step("twin data",
+           {},
            [&]
            {
                auto& l = H.rs_as<LineSeries>(TWIN_LINE);
@@ -758,11 +792,11 @@ TEST_F(DaemonDocuments, DataReplacesOneSeries)
     // The origin with the series' data as it is: its points stay offsets
     // from the new origin.
     doc::fb::SeriesDataT origin;
-    origin.x_offset      = 100.0;
-    origin.y_offset      = -50.0;
-    doc::fb::LineDataT   data;
-    data.x               = {0.f, 1.f, 2.f};
-    data.y               = {0.f, 1.f, 4.f};
+    origin.x_offset = 100.0;
+    origin.y_offset = -50.0;
+    doc::fb::LineDataT data;
+    data.x = {0.f, 1.f, 2.f};
+    data.y = {0.f, 1.f, 4.f};
     origin.samples.Set(data);
     ASSERT_TRUE(model.set_series_samples(id, LINE, test::series_data(origin)));
     H.step("origin", {}, [&] { H.rs(LINE).x_offset(100.0).y_offset(-50.0); }, {id});
@@ -795,12 +829,15 @@ TEST_F(DaemonDocuments, StructureChangesSendTheDocument)
     H.step("add series",
            {model.add_series_with_diff(id, "added", "line", 0, added)},
            [&] { H.r2(0).line().label("added"); });
-    const auto added_data = test::samples_of<LineSeries>([&](auto& s) {
-        s.set_x(std::vector<float>{1.f, 2.f});
-        s.set_y(std::vector<float>{1.f, 3.f});
-    });
+    const auto added_data = test::samples_of<LineSeries>(
+        [&](auto& s)
+        {
+            s.set_x(std::vector<float>{1.f, 2.f});
+            s.set_y(std::vector<float>{1.f, 3.f});
+        });
     ASSERT_TRUE(model.set_series_samples(id, added, added_data));
-    H.step("its data", {},
+    H.step("its data",
+           {},
            [&]
            {
                auto& l = H.rs_as<LineSeries>(added);
@@ -840,12 +877,15 @@ TEST_F(DaemonDocuments, StructureChangesKeepTheWindowsSamples)
         bx[i] = float(i);
         by[i] = float(i % 101);
     }
-    const auto big_line = test::samples_of<LineSeries>([&](auto& l) {
-        l.set_x(bx);
-        l.set_y(by);
-    });
+    const auto big_line = test::samples_of<LineSeries>(
+        [&](auto& l)
+        {
+            l.set_x(bx);
+            l.set_y(by);
+        });
     ASSERT_TRUE(model.set_series_samples(id, LINE, big_line));
-    H.step("a 1M-point line", {},
+    H.step("a 1M-point line",
+           {},
            [&]
            {
                H.rs_as<LineSeries>(LINE).set_x(bx);
@@ -870,12 +910,15 @@ TEST_F(DaemonDocuments, StructureChangesKeepTheWindowsSamples)
            {model.add_series_with_diff(id, "at end", "line", 2, a)},
            [&] { H.r2(2).line().label("at end"); });
     small("adding a series");
-    const auto end_data = test::samples_of<LineSeries>([&](auto& l) {
-        l.set_x(std::vector<float>{0.f, 1.f});
-        l.set_y(std::vector<float>{1.f, 0.f});
-    });
+    const auto end_data = test::samples_of<LineSeries>(
+        [&](auto& l)
+        {
+            l.set_x(std::vector<float>{0.f, 1.f});
+            l.set_y(std::vector<float>{1.f, 0.f});
+        });
     ASSERT_TRUE(model.set_series_samples(id, a, end_data));
-    H.step("its data", {},
+    H.step("its data",
+           {},
            [&]
            {
                H.rs_as<LineSeries>(a).set_x(std::vector<float>{0.f, 1.f});
@@ -976,14 +1019,13 @@ TEST_F(DaemonDocuments, StyleAndStatsDataSendOnlyWhatChanged)
     // A box plot takes no new data in place (doc::apply_samples refuses a box
     // that has data): the window builds its figures again from the cache.
     auto box_data = [](std::vector<float> values)
-    {
-        return test::samples_of<BoxPlotSeries>([&](auto& b) { b.add_box(1.f, values); });
-    };
+    { return test::samples_of<BoxPlotSeries>([&](auto& b) { b.add_box(1.f, values); }); };
     const uint32_t BOX = H.index_of_type("box");
     Series&        old = H.rs(BOX);
     H.allowed_rebuilds = 1;
     ASSERT_TRUE(model.set_series_samples(id, BOX, box_data({2.f, 3.f, 3.f, 8.f, 1.f})));
-    H.step("box data", {},
+    H.step("box data",
+           {},
            [&]
            {
                // A new box plot at the old one's place, with its colour.
@@ -1020,7 +1062,8 @@ TEST_F(DaemonDocuments, StyleAndStatsDataSendOnlyWhatChanged)
 
     ASSERT_TRUE(test::set_axis_title(model, id, 0, "after"));
     ASSERT_TRUE(model.set_series_samples(id, BAR, bar_data({1.f, 1.f, 2.f, 3.f, 5.f})));
-    H.step("bar data and a title", {},
+    H.step("bar data and a title",
+           {},
            [&]
            {
                set_bar({1.f, 1.f, 2.f, 3.f, 5.f});
@@ -1083,12 +1126,15 @@ TEST_F(DaemonDocuments, AppendsSendOnlyTheNewPoints)
         bx.push_back(float(i));
         by.push_back(float(i % 7));
     }
-    const auto long_line = test::samples_of<LineSeries>([&](auto& l) {
-        l.set_x(bx);
-        l.set_y(by);
-    });
+    const auto long_line = test::samples_of<LineSeries>(
+        [&](auto& l)
+        {
+            l.set_x(bx);
+            l.set_y(by);
+        });
     ASSERT_TRUE(model.set_series_samples(id, line, long_line));
-    H.step("a long line", {},
+    H.step("a long line",
+           {},
            [&]
            {
                H.rs_as<LineSeries>(line).set_x(bx);
@@ -1283,12 +1329,15 @@ TEST_F(DaemonDocuments, EveryOtherOp)
     H.step("a line on it",
            {model.add_series_with_diff(id, "on the new twin", "line", uint32_t(tw), on_twin)},
            [&] { H.r2(uint32_t(tw)).line().label("on the new twin"); });
-    const auto on_twin_data = test::samples_of<LineSeries>([&](auto& l) {
-        l.set_x(std::vector<float>{0.f, 1.f, 2.f});
-        l.set_y(std::vector<float>{5.f, 6.f, 4.f});
-    });
+    const auto on_twin_data = test::samples_of<LineSeries>(
+        [&](auto& l)
+        {
+            l.set_x(std::vector<float>{0.f, 1.f, 2.f});
+            l.set_y(std::vector<float>{5.f, 6.f, 4.f});
+        });
     ASSERT_TRUE(model.set_series_samples(id, on_twin, on_twin_data));
-    H.step("its data", {},
+    H.step("its data",
+           {},
            [&]
            {
                auto& l = H.rs_as<LineSeries>(on_twin);
@@ -1316,22 +1365,31 @@ TEST(DaemonFigures, AClientsFigureMatchesTheCppApi)
     model.add_series_with_diff(id, "first", "line", a0, s0);
     model.add_series_with_diff(id, "dots", "scatter", a0, s1);
     model.add_series_with_diff(id, "cloud", "scatter3d", a1, s2);
-    model.set_series_samples(
-        id, s0, test::samples_of<LineSeries>([&](auto& l) {
-            l.set_x(std::vector<float>{0.f, 1.f});
-            l.set_y(std::vector<float>{1.f, 2.f});
-        }));
-    model.set_series_samples(
-        id, s1, test::samples_of<ScatterSeries>([&](auto& p) {
-            p.set_x(std::vector<float>{0.f, 1.f});
-            p.set_y(std::vector<float>{3.f, 4.f});
-        }));
-    model.set_series_samples(
-        id, s2, test::samples_of<ScatterSeries3D>([&](auto& p) {
-            p.set_x(std::vector<float>{0.f, 3.f});
-            p.set_y(std::vector<float>{1.f, 4.f});
-            p.set_z(std::vector<float>{2.f, 5.f});
-        }));
+    model.set_series_samples(id,
+                             s0,
+                             test::samples_of<LineSeries>(
+                                 [&](auto& l)
+                                 {
+                                     l.set_x(std::vector<float>{0.f, 1.f});
+                                     l.set_y(std::vector<float>{1.f, 2.f});
+                                 }));
+    model.set_series_samples(id,
+                             s1,
+                             test::samples_of<ScatterSeries>(
+                                 [&](auto& p)
+                                 {
+                                     p.set_x(std::vector<float>{0.f, 1.f});
+                                     p.set_y(std::vector<float>{3.f, 4.f});
+                                 }));
+    model.set_series_samples(id,
+                             s2,
+                             test::samples_of<ScatterSeries3D>(
+                                 [&](auto& p)
+                                 {
+                                     p.set_x(std::vector<float>{0.f, 3.f});
+                                     p.set_y(std::vector<float>{1.f, 4.f});
+                                     p.set_z(std::vector<float>{2.f, 5.f});
+                                 }));
 
     Figure ref;
     ref.set_tab_title("client");
@@ -1380,11 +1438,13 @@ TEST(DaemonFigures, AnAppsFigureRefusesRequests)
     const std::vector<uint16_t> props{static_cast<uint16_t>(doc::AxesProp::Title)};
     const std::vector<uint8_t>  state = doc::encode(st);
     EXPECT_FALSE(model.set_properties(id, ipc::PropertyNode::Axes, 0, 0, props, state, &why));
-    int         code    = 0;
-    const auto  samples = test::samples_of<LineSeries>([&](auto& l) {
-        l.set_x(std::vector<float>{5.f});
-        l.set_y(std::vector<float>{5.f});
-    });
+    int        code    = 0;
+    const auto samples = test::samples_of<LineSeries>(
+        [&](auto& l)
+        {
+            l.set_x(std::vector<float>{5.f});
+            l.set_y(std::vector<float>{5.f});
+        });
     EXPECT_FALSE(model.set_series_samples(id, 0, samples, &why, &code));
     EXPECT_EQ(code, 403);
     EXPECT_TRUE(state_of(*model.live_figure(id)) == before);

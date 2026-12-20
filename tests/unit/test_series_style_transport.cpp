@@ -55,14 +55,14 @@ ipc::DiffOp round_trip(const ipc::DiffOp& op)
 
 TEST(SeriesStyleTransport, WindowBuildsStyledSeriesAndKeepsDefaultsWhenUnset)
 {
-    Figure fig;
-    auto&  ax = fig.subplot(1, 1, 1);
+    Figure             fig;
+    auto&              ax = fig.subplot(1, 1, 1);
     std::vector<float> x{0.0f, 1.0f};
     std::vector<float> y{1.0f, 2.0f};
     auto&              styled = ax.line(x, y);
     styled.line_style(LineStyle::DashDot);
     styled.marker_style(MarkerStyle::TriangleUp);
-    ax.line(x, y);    // unset: defaults
+    ax.line(x, y);   // unset: defaults
     ax.scatter(x, y);
 
     const auto doc = doc::capture_document(fig);
@@ -105,16 +105,16 @@ TEST(SeriesStyleTransport, AppSnapshotCapturesStyle)
 // Surface style through the doc codec, built by hand (no model setter).
 TEST(Style3DTransport, SurfaceStyleCodecRoundTrip)
 {
-    Axes3D                   ax;
-    std::vector<float>       v = {0.0f, 1.0f};
-    std::vector<float>       z = {0.0f, 1.0f, 1.0f, 2.0f};
-    auto&                    surf = ax.surface(v, v, z);
-    fb::SurfaceStateT want;
+    Axes3D             ax;
+    std::vector<float> v    = {0.0f, 1.0f};
+    std::vector<float> z    = {0.0f, 1.0f, 1.0f, 2.0f};
+    auto&              surf = ax.surface(v, v, z);
+    fb::SurfaceStateT  want;
     want.show_edges         = true;
     want.contour_projection = true;
     want.contour_levels     = 6;
     want.edge_color         = std::make_unique<fb::Color>(1.0f, 1.0f, 1.0f, 0.5f);
-    const auto got = doc::decode<fb::SurfaceStateT>(doc::encode(want));
+    const auto got          = doc::decode<fb::SurfaceStateT>(doc::encode(want));
     ASSERT_TRUE(got.has_value());
     doc::apply(*got, surf);
     EXPECT_TRUE(surf.show_edges());
@@ -245,11 +245,11 @@ TEST(ColormapTransport, FigureSnapshotRebuildKeepsColormaps)
 // A user table through the doc codec, built by hand (no model setter).
 TEST(ColormapTransport, ColormapPropertyAndCustomTableCodecRoundTrip)
 {
-    Axes3D                 ax;
-    std::vector<float>     g = {0.0f, 1.0f};
-    std::vector<float>     z = {0.0f, 1.0f, 1.0f, 2.0f};
-    auto&                  surf = ax.surface(g, g, z);
-    fb::SurfaceStateT custom;
+    Axes3D              ax;
+    std::vector<float>  g    = {0.0f, 1.0f};
+    std::vector<float>  z    = {0.0f, 1.0f, 1.0f, 2.0f};
+    auto&               surf = ax.surface(g, g, z);
+    fb::SurfaceStateT   custom;
     fb::CustomColormapT cm;
     cm.colors.push_back(fb::Color{0.0f, 0.0f, 0.0f, 1.0f});
     cm.colors.push_back(fb::Color{1.0f, 1.0f, 1.0f, 1.0f});
@@ -300,8 +300,8 @@ TEST(ColormapTransport, ColorValuesOpUpdatesModelAndLiveScatter)
     ipc::DiffOp clear_op = op;
     clear_op.data.clear();
     EXPECT_TRUE(model.apply_diff_op(clear_op));
-    const auto* sc1 = dynamic_cast<const ScatterSeries*>(
-        model.live_figure(fid)->axes()[0]->series()[sidx].get());
+    const auto* sc1 =
+        dynamic_cast<const ScatterSeries*>(model.live_figure(fid)->axes()[0]->series()[sidx].get());
     ASSERT_NE(sc1, nullptr);
     EXPECT_TRUE(sc1->color_values_data().empty());
 }
@@ -396,7 +396,7 @@ TEST(AxisTicksTransport, FixedTicksTravelToTheWindow)
     daemon::FigureModel model;
     const auto          fid = model.create_figure("f");
     model.add_axes(fid, 0.0, 1.0, 0.0, 1.0, false);
-    fb::AxesStateT            st;
+    fb::AxesStateT              st;
     const std::vector<uint16_t> props = {static_cast<uint16_t>(doc::AxesProp::Xticks)};
     EXPECT_FALSE(
         model.set_properties(fid, ipc::PropertyNode::Axes, 7, 0, props, doc::encode(st), nullptr));
@@ -684,7 +684,7 @@ TEST(GridSeriesTransport, ClientPayloadWithoutExtentOrCoordinatesUsesTheDefaults
     filled_sd.samples.Set(std::move(fgrid));
     ASSERT_TRUE(model.set_series_samples(fid, filled, test::series_data(filled_sd), &why, &code))
         << why;
-    const std::vector<float> z    = {0.0f, 1.0f, 2.0f, 3.0f};
+    const std::vector<float> z = {0.0f, 1.0f, 2.0f, 3.0f};
     Axes                     ref;
     const auto               want = ref.contourf(z, 2, 2, 4).levels();
     fb::ImageStateT          lst;

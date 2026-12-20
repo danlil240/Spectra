@@ -47,8 +47,8 @@ BENCHMARK(BM_IpcCodec_Hello_Decode)->Unit(benchmark::kNanosecond);
 
 static void BM_IpcCodec_SetSamples_Encode(benchmark::State& state)
 {
-    const auto              n = static_cast<size_t>(state.range(0)) * 4;   // bytes: one float each
-    ReqSetSamplesPayload    p;
+    const auto           n = static_cast<size_t>(state.range(0)) * 4;   // bytes: one float each
+    ReqSetSamplesPayload p;
     p.figure_id    = 1;
     p.series_index = 0;
     p.samples.resize(n);
@@ -71,8 +71,8 @@ BENCHMARK(BM_IpcCodec_SetSamples_Encode)
 
 static void BM_IpcCodec_SetSamples_Decode(benchmark::State& state)
 {
-    const auto              n = static_cast<size_t>(state.range(0)) * 4;   // bytes: one float each
-    ReqSetSamplesPayload    p;
+    const auto           n = static_cast<size_t>(state.range(0)) * 4;   // bytes: one float each
+    ReqSetSamplesPayload p;
     p.figure_id    = 1;
     p.series_index = 0;
     p.samples.resize(n);

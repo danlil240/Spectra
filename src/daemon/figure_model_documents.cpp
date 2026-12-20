@@ -707,6 +707,13 @@ bool FigureModel::apply_ops(uint64_t                       figure_id,
     return true;
 }
 
+bool FigureModel::samples_waiting(uint64_t figure_id) const
+{
+    std::lock_guard lock(mu_);
+    auto            it = figures_.find(figure_id);
+    return it != figures_.end() && !it->second.new_samples.empty();
+}
+
 bool FigureModel::series_removed(uint64_t figure_id, uint32_t series_index) const
 {
     std::lock_guard lock(mu_);

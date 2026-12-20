@@ -15,6 +15,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
+#include <spectra/series_image.hpp>
 #include <spectra/series_stats.hpp>
 
 #include "agent/snapshot_figure_builder.hpp"
@@ -1517,6 +1518,71 @@ TEST_F(DaemonDocuments, AWindowsNewSeriesTakesANewSlot)
         h->window.feed(u.messages);
     EXPECT_EQ(h->window.full, full) << "the updates carried a whole document";
     h->expect_same("after the paste and its undo");
+}
+
+// A window sets the extent of a contour with node coordinates: the extent
+// replaces them, so the model has new samples for every window (the sender's
+// cache holds the old coordinates too), published with the ops.
+TEST_F(DaemonDocuments, AWindowsContourExtentSendsItsNewSamples)
+{
+    std::vector<float> z(16);
+    for (size_t i = 0; i < z.size(); ++i)
+        z[i] = static_cast<float>(i % 5);
+    auto& made = h->r2(0).contour(z, 4, 4, 3);
+    made.set_coordinates(std::vector<float>{0.f, 0.1f, 0.2f, 0.3f},
+                         std::vector<float>{0.f, 1.f, 2.f, 3.f});
+    made.set_node_id((uint64_t{7} << doc::NODE_COUNTER_BITS) | 2);
+    ASSERT_TRUE(made.explicit_coordinates());
+
+    ipc::SeriesOp create;
+    ASSERT_TRUE(ipc::create_op_for(*h->ref, made, create));
+    const std::vector<ipc::SeriesOp> paste{create};
+    ASSERT_TRUE(ipc::apply_ops(h->window.cache, paste));
+    h->window.doc = h->window.cache.doc;
+    ASSERT_TRUE(ipc::apply_ops(*h->window.figure, paste, ipc::OpsMode::Lenient));
+    std::string why;
+    ASSERT_TRUE(h->model.apply_ops(h->id, paste, &why)) << why;
+    for (auto& u :
+         h->model.window_updates(std::vector<uint64_t>{h->id}, 1, [](uint64_t) { return true; }))
+        h->window.feed(u.messages);
+    h->expect_same("after the contour's paste");
+
+    ContourSeries* wc = nullptr;
+    for (const Series* s : ipc::figure_series(*h->window.figure))
+        if (s->node_id() == made.node_id())
+            wc = dynamic_cast<ContourSeries*>(const_cast<Series*>(s));
+    ASSERT_TRUE(wc);
+    ASSERT_TRUE(wc->explicit_coordinates());
+    wc->extent(-1.0, 1.0, 0.0, 10.0);
+    made.extent(-1.0, 1.0, 0.0, 10.0);
+    ASSERT_FALSE(wc->explicit_coordinates());
+
+    std::vector<ipc::SeriesOp> ops;
+    ASSERT_TRUE(ipc::property_ops(*h->window.figure, h->window.cache.doc, ops));
+    ASSERT_EQ(ops.size(), 1u);
+    EXPECT_EQ(ops[0].node, static_cast<uint8_t>(ipc::PropertyNode::SeriesKind));
+    ASSERT_TRUE(ipc::apply_ops(h->window.cache, ops));
+    h->window.doc = h->window.cache.doc;
+    EXPECT_FALSE(h->model.samples_waiting(h->id));
+    ASSERT_TRUE(h->model.apply_ops(h->id, ops, &why)) << why;
+    EXPECT_TRUE(h->model.samples_waiting(h->id)) << "the old coordinates stay in the windows";
+
+    const int full = h->window.full;
+    for (auto& u :
+         h->model.window_updates(std::vector<uint64_t>{h->id}, 1, [](uint64_t) { return true; }))
+        h->window.feed(u.messages);
+    EXPECT_FALSE(h->model.samples_waiting(h->id));
+    EXPECT_EQ(h->window.full, full) << "the updates carried a whole document";
+    h->expect_same("after the contour's extent");
+    auto rebuilt = ipc::build_figure(h->window.cache);
+    ASSERT_TRUE(rebuilt);
+    for (const Series* s : ipc::figure_series(*rebuilt))
+    {
+        if (s->node_id() == made.node_id())
+        {
+            EXPECT_FALSE(dynamic_cast<const ContourSeries&>(*s).explicit_coordinates());
+        }
+    }
 }
 
 // One request creates a new series and removes it again: the new slot is

@@ -422,6 +422,10 @@ class FigureModel
     // for an unknown or app figure, or an op that does not apply to the
     // Figure or to what the windows were sent (ipc::apply_ops()).
     bool apply_ops(uint64_t figure_id, std::span<const ipc::SeriesOp> ops, std::string* why);
+    // Whether series of @p figure_id have replaced samples the windows were
+    // not sent yet (a contour whose extent replaced its coordinates): publish
+    // them with window_updates(..., {figure_id}).
+    bool samples_waiting(uint64_t figure_id) const;
     // Whether series @p series_index of @p figure_id was removed by a window
     // (apply_ops()): requests that name it are refused.
     bool series_removed(uint64_t figure_id, uint32_t series_index) const;

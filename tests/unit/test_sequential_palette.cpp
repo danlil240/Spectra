@@ -173,6 +173,7 @@ TEST(PaletteSlotTag, FigureModelRecordsSlotAndRestoresIt)
     ASSERT_TRUE(test::set_series_palette_index(model, fid, si, 4));
     const auto* s = model.live_figure(fid)->axes()[0]->series()[si].get();
     EXPECT_EQ(s->auto_color_index(), 4);
+    EXPECT_EQ(s->color_letter(), '\0');
 
     // A plain RGB change clears the slot; setting the slot again restores it.
     ASSERT_TRUE(test::set_series_color(model, fid, si, 0.0f, 1.0f, 0.0f, 1.0f));

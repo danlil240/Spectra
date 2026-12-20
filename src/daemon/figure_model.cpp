@@ -13,7 +13,6 @@
 #include <spectra/series_image.hpp>
 #include <utility>
 
-#include "../agent/live_figure_ops.hpp"
 #include "../doc/doc_state.hpp"
 #include "../agent/snapshot_figure_builder.hpp"
 #include "../ipc/annotation_state.hpp"
@@ -357,90 +356,55 @@ bool FigureModel::set_data(FigureData&               fd,
     return true;
 }
 
+// The ops the requests above make (the backend's own: no client sends them
+// as STATE_DIFF any more; windows change figures with REQ_APPLY_OPS).
 bool FigureModel::apply(FigureData& fd, const ipc::DiffOp& op)
 {
-    using T          = ipc::DiffOp::Type;
-    Figure& fig      = *fd.live;
-    auto    has_axes = [&]
-    { return op.axes_index < fd.axes.size() && fd.axes[op.axes_index] != nullptr; };
-    auto has_series = [&] { return op.series_index < fd.series.size(); };
+    using T     = ipc::DiffOp::Type;
+    AxesBase* a = op.axes_index < fd.axes.size() ? fd.axes[op.axes_index] : nullptr;
+    auto*     a2 = dynamic_cast<Axes*>(a);
+    auto*     a3 = dynamic_cast<Axes3D*>(a);
 
     switch (op.type)
     {
-        // Figure
-        case T::SET_FIGURE_TITLE:
-            fig.set_tab_title(op.str_val);
-            return true;
-        case T::SET_LEGEND_POSITION:
-        case T::SET_FIGURE_SUPTITLE:
-        case T::SET_FIGURE_LAYOUT:
-            agent::apply_diff_op_to(fig, op, nullptr, nullptr);
-            return true;
         case T::SET_FIGURE_STYLE:
             if (!style::find(op.str_val))
                 return false;
-            fig.apply_style(op.str_val);
+            fd.live->apply_style(op.str_val);
             return true;
-
-        // Axes
         case T::SET_AXIS_LIMITS:
+            if (a2)
+            {
+                if (!a2->is_twin())   // a twin's x axis is its host's
+                    a2->xlim(op.f1, op.f2);
+                a2->ylim(op.f3, op.f4);
+            }
+            else if (a3)
+            {
+                a3->xlim(op.f1, op.f2);
+                a3->ylim(op.f3, op.f4);
+            }
+            return a != nullptr;
         case T::SET_AXIS_ZLIMITS:
+            if (a3)
+                a3->zlim(op.f1, op.f2);
+            return a3 != nullptr;
         case T::SET_GRID_VISIBLE:
-        case T::SET_COLORBAR_VISIBLE:
-        case T::SET_COLORBAR_LABEL:
-        case T::SET_AXIS_XLABEL:
-        case T::SET_AXIS_YLABEL:
-        case T::SET_AXIS_TITLE:
-        case T::SET_AXIS_SCALE:
-        case T::SET_AXES_LIGHT_3D:
-            if (!has_axes())
-                return false;
-            agent::apply_diff_op_to(fig, op, fd.axes[op.axes_index], nullptr);
-            return true;
-        case T::SET_AXIS_TICKS:
-        {
-            ipc::SnapshotAxisState sa;
-            if (!has_axes() || !ipc::axis_ticks_from_op(op, sa))
-                return false;
-            agent::apply_diff_op_to(fig, op, fd.axes[op.axes_index], nullptr);
-            return true;
-        }
-        case T::ADD_ANNOTATION:
-        case T::SET_ANNOTATION:
+            if (a2)
+                a2->grid(op.bool_val);   // hides AxesBase::grid()
+            else if (a)
+                a->grid(op.bool_val);
+            return a != nullptr;
         case T::CLEAR_ANNOTATIONS:
-        {
-            auto* ax = has_axes() ? dynamic_cast<Axes*>(fd.axes[op.axes_index]) : nullptr;
-            if (!ax)
-                return false;
-            auto list = axes_state(fd, op.axes_index).annotations;
-            if (!ipc::apply_annotation_op(list, op))
-                return false;
-            agent::sync_live_annotations(*ax, list);
-            return true;
-        }
-
-        // Series
+            if (a2)
+                a2->clear_annotations();
+            return a2 != nullptr;
         case T::SET_SERIES_DATA:
-            if (!has_series())
+            if (op.series_index >= fd.series.size())
                 return false;
             return set_data(fd, op.series_index, op.data, op.f1, op.f2);
-        case T::SET_SERIES_CATEGORIES:
-        {
-            std::vector<std::string> names;
-            if (!has_series() || !ipc::categories_from_op(op, names))
-                return false;
-            if (fd.series[op.series_index].placeholder)
-                fd.series[op.series_index].categories = std::move(names);   // for its data
-            else if (series_at(fd, op.series_index))
-            {
-                ipc::SnapshotSeriesState ss = series_state(fd, op.series_index);
-                ss.categories               = std::move(names);
-                note_samples(fd, replace_series(fd, op.series_index, std::move(ss)));
-            }
-            return true;
-        }
         case T::SET_SERIES_COLOR_VALUES:
-            if (!has_series() || op.data.size() > ipc::MAX_COLOR_VALUES)
+            if (op.series_index >= fd.series.size() || op.data.size() > ipc::MAX_COLOR_VALUES)
                 return false;
             if (Series* s = series_at(fd, op.series_index))
             {
@@ -448,47 +412,6 @@ bool FigureModel::apply(FigureData& fd, const ipc::DiffOp& op)
                 note_samples(fd, s);   // colour values travel with the samples
             }
             return true;
-        case T::SET_SERIES_LINE_STYLE:
-        case T::SET_SERIES_MARKER_STYLE:
-        {
-            const uint8_t max = op.type == T::SET_SERIES_LINE_STYLE ? ipc::LINE_STYLE_WIRE_MAX
-                                                                    : ipc::MARKER_STYLE_WIRE_MAX;
-            if (!has_series() || ipc::style_wire_from_double(op.f1, max) == ipc::SERIES_STYLE_UNSET)
-                return false;
-            (op.type == T::SET_SERIES_LINE_STYLE ? fd.series[op.series_index].line_style_set
-                                                 : fd.series[op.series_index].marker_style_set) =
-                true;
-            agent::apply_diff_op_to(fig, op, nullptr, series_at(fd, op.series_index));
-            return true;
-        }
-        case T::SET_SERIES_LABEL:
-            if (!has_series())
-                return false;
-            fd.series[op.series_index].name = op.str_val;
-            agent::apply_diff_op_to(fig, op, nullptr, series_at(fd, op.series_index));
-            return true;
-        case T::SET_SERIES_VISIBLE:
-            if (!has_series())
-                return false;
-            if (fd.series[op.series_index].placeholder)
-            {
-                fd.series[op.series_index].visible = op.bool_val;
-                return true;
-            }
-            agent::apply_diff_op_to(fig, op, nullptr, series_at(fd, op.series_index));
-            return true;
-        case T::SET_SERIES_COLOR:
-        case T::SET_OPACITY:
-        case T::SET_SERIES_DRAW_STYLE:
-        case T::SET_LINE_WIDTH:
-        case T::SET_MARKER_SIZE:
-        case T::SET_SERIES_STYLE_3D:
-        case T::SET_SERIES_COLORMAP:
-            if (!has_series())
-                return false;
-            agent::apply_diff_op_to(fig, op, nullptr, series_at(fd, op.series_index));
-            return true;
-
         default:
             return false;
     }

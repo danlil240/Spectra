@@ -901,6 +901,200 @@ bool apply_layout(Figure&                             figure,
     return true;
 }
 
+// The Set op that gives the node of @p op its values in @p value as the ops
+// before it left them: the same node and props, the node's table now as state
+// (decoded the way a Set's state is decoded in apply_ops()).  False with the
+// reason in *error when the node has no table to take the values from.
+bool doc_invert_set(const doc::fb::FigureDocT& value,
+                    const SeriesOp&            op,
+                    SeriesOp&                  out,
+                    std::string*               error)
+{
+    out.kind       = SeriesOp::Kind::Set;
+    out.node       = op.node;
+    out.series     = op.series;
+    out.axes       = op.axes;
+    out.annotation = op.annotation;
+    out.props      = op.props;
+    const auto     node = static_cast<PropertyNode>(op.node);
+    switch (node)
+    {
+        case PropertyNode::Figure:
+            if (!value.figure)
+                return fail(error, "the figure has no state");
+            out.state = doc::encode(*value.figure);
+            return true;
+        case PropertyNode::Series:
+        case PropertyNode::SeriesKind:
+        {
+            const auto found = doc_series_index(value, op.series);
+            if (!found)
+                return fail(error, "no series has ID " + std::to_string(op.series));
+            const auto& entry = *value.series[*found];
+            if (node == PropertyNode::Series)
+            {
+                if (!entry.series)
+                    return fail(error, "the series has no state");
+                out.state = doc::encode(*entry.series);
+                return true;
+            }
+            // The series type's own table: whichever member the union holds.
+            bool done = false;
+#define SPECTRA_IPC_INVERT_KIND(State, Class)                   \
+    if (!done)                                                  \
+        if (const auto* t = entry.kind.As##State())             \
+        {                                                       \
+            out.state = doc::encode(*t);                        \
+            done      = true;                                   \
+        }
+            SPECTRA_DOC_SERIES_KIND(SPECTRA_IPC_INVERT_KIND)
+#undef SPECTRA_IPC_INVERT_KIND
+            if (done)
+                return true;
+            return fail(error, "the series has no kind");
+        }
+        case PropertyNode::Axes:
+        case PropertyNode::Annotation:
+        {
+            const auto found = doc_axes_index(value, op.axes);
+            if (!found)
+                return fail(error, "no axes has ID " + std::to_string(op.axes));
+            const auto& entry = *value.axes[*found];
+            if (node == PropertyNode::Annotation)
+            {
+                if (entry.axes.AsAxes3DState())
+                    return fail(error, "the axes is 3D");
+                if (op.annotation >= entry.annotations.size())
+                    return fail(error,
+                                "annotation " + std::to_string(op.annotation) + " is out of range");
+                out.state = doc::encode(*entry.annotations[op.annotation]);
+                return true;
+            }
+            if (const auto* t = entry.axes.AsAxesState())
+                out.state = doc::encode(*t);
+            else if (const auto* t = entry.axes.AsAxes3DState())
+                out.state = doc::encode(*t);
+            else
+                return fail(error, "the axes has no state");
+            return true;
+        }
+        default:
+            return fail(error, "unknown node " + std::to_string(op.node));
+    }
+}
+
+// The Layout op that puts the structure of @p value back: the grid and the
+// axes as they are now, in their order.  An axes the forward op @p op does
+// not list (one it removes) comes back with its state and annotations; the
+// ones it lists keep theirs without them.
+bool doc_invert_layout(const doc::fb::FigureDocT& value,
+                       const SeriesOp&            op,
+                       SeriesOp&                  out,
+                       std::string*               error)
+{
+    const auto layout = doc::decode<doc::fb::FigureDocT>(op.entry);
+    if (!layout)
+        return fail(error, "the layout does not verify");
+    std::set<uint64_t> listed;
+    for (const auto& e : layout->axes)
+        if (e)
+            listed.insert(e->id);
+    doc::fb::FigureDocT fresh;
+    fresh.grid_rows = value.grid_rows;
+    fresh.grid_cols = value.grid_cols;
+    // The list keeps the document's order, so twin_of (a document index)
+    // stays right as a list index; an empty slot would shift it.
+    for (const auto& e : value.axes)
+    {
+        if (!e)
+            return fail(error, "the document has an empty axes slot");
+        auto fe      = std::make_unique<doc::fb::AxesEntryT>();
+        fe->id       = e->id;
+        fe->cell     = e->cell;
+        fe->twin_of  = e->twin_of;
+        if (!listed.count(e->id))
+        {
+            if (const auto* st = e->axes.AsAxesState())
+                fe->axes.Set(doc::fb::AxesStateT(*st));   // the union copies
+            else if (const auto* st = e->axes.AsAxes3DState())
+                fe->axes.Set(doc::fb::Axes3DStateT(*st));
+            for (const auto& ann : e->annotations)
+                if (ann)
+                    fe->annotations.push_back(std::make_unique<doc::fb::AnnotationStateT>(*ann));
+        }
+        fresh.axes.push_back(std::move(fe));
+    }
+    out.kind  = SeriesOp::Kind::Layout;
+    out.entry = doc::encode(fresh);
+    return true;
+}
+
+// The op that undoes @p op on the document @p value and its samples @p kept,
+// as the ops before it left them (invert_ops(), figure_ops.hpp).  False with
+// the reason in *error when the op does not apply to the document.
+bool doc_invert(const doc::fb::FigureDocT&     value,
+                std::span<const FigureSamples> kept,
+                const SeriesOp&                op,
+                SeriesOp&                      out,
+                std::string*                   error)
+{
+    out = SeriesOp{};
+    switch (op.kind)
+    {
+        case SeriesOp::Kind::Remove:
+        {
+            const auto found = doc_series_index(value, op.series);
+            if (!found)
+                return fail(error, "no series has ID " + std::to_string(op.series));
+            const size_t  k = *found;
+            const uint32_t a = value.series[k]->axes;
+            if (a >= value.axes.size() || !value.axes[a])
+                return fail(error, "the series' axes does not exist");
+            size_t place = 0;
+            for (size_t i = 0; i < k; ++i)
+                if (value.series[i] && value.series[i]->axes == a)
+                    ++place;
+            out.kind   = SeriesOp::Kind::Create;
+            out.series = op.series;
+            out.axes   = value.axes[a]->id;
+            out.index  = static_cast<uint32_t>(place);
+            out.entry  = doc::encode(*value.series[k]);
+            for (const auto& s : kept)
+                if (s.series_index == k)
+                    out.samples.push_back(s.data);
+            return true;
+        }
+        case SeriesOp::Kind::Create:
+            out.kind   = SeriesOp::Kind::Remove;
+            out.series = op.series;
+            return true;
+        case SeriesOp::Kind::Move:
+        {
+            const auto found = doc_series_index(value, op.series);
+            if (!found)
+                return fail(error, "no series has ID " + std::to_string(op.series));
+            const size_t  i = *found;
+            const uint32_t a = value.series[i]->axes;
+            if (a >= value.axes.size() || !value.axes[a])
+                return fail(error, "the series' axes does not exist");
+            size_t place = 0;
+            for (size_t j = 0; j < i; ++j)
+                if (value.series[j] && value.series[j]->axes == a)
+                    ++place;
+            out.kind   = SeriesOp::Kind::Move;
+            out.series = op.series;
+            out.axes   = value.axes[a]->id;
+            out.index  = static_cast<uint32_t>(place);
+            return true;
+        }
+        case SeriesOp::Kind::Set:
+            return doc_invert_set(value, op, out, error);
+        case SeriesOp::Kind::Layout:
+            return doc_invert_layout(value, op, out, error);
+    }
+    return fail(error, "unknown op kind " + std::to_string(static_cast<uint8_t>(op.kind)));
+}
+
 }   // namespace
 
 bool apply_ops(std::vector<uint8_t>&       doc,
@@ -1099,6 +1293,31 @@ bool apply_ops(std::vector<uint8_t>&       doc,
     doc = doc::encode(*value);
     if (samples)
         *samples = std::move(kept);
+    return true;
+}
+
+bool invert_ops(const FigureDocument&     before,
+                std::span<const SeriesOp> ops,
+                std::vector<SeriesOp>&    inverse,
+                std::string*              error)
+{
+    FigureDocument cur = before;
+    inverse.clear();
+    for (const SeriesOp& op : ops)
+    {
+        // The inverse of one op is found on the document the ops before it
+        // left, then the op is applied to move on.
+        auto value = doc::decode<doc::fb::FigureDocT>(cur.doc);
+        if (!value)
+            return fail(error, "the document does not verify");
+        SeriesOp inv;
+        if (!doc_invert(*value, cur.samples, op, inv, error))
+            return false;
+        inverse.push_back(inv);
+        if (!apply_ops(cur.doc, &cur.samples, std::span(&op, 1), error))
+            return false;
+    }
+    std::reverse(inverse.begin(), inverse.end());
     return true;
 }
 

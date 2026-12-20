@@ -60,6 +60,22 @@ inline bool apply_ops(FigureDocument&           d,
     return apply_ops(d.doc, &d.samples, ops, error);
 }
 
+// The ops that undo @p ops on document @p before (bytes and samples): applied
+// after them, they give back @p before exactly.  Each op's inverse is found
+// on the document as the ops before it leave it; the result lists them in
+// reverse order.  False (reason in @p error) when an op does not apply, as
+// apply_ops() refuses it.
+//  - Remove: a Create of the series with its entry, samples, axes and place.
+//  - Create: a Remove.
+//  - Move: a Move back to its axes and place.
+//  - Set: a Set of the same node and props with the node's values before.
+//  - Layout: a Layout of the structure before; an axes it removed comes
+//    back with its state and annotations.
+bool invert_ops(const FigureDocument&     before,
+                std::span<const SeriesOp> ops,
+                std::vector<SeriesOp>&    inverse,
+                std::string*              error = nullptr);
+
 enum class OpsMode
 {
     // All or none, refused as apply_ops() on a document refuses.

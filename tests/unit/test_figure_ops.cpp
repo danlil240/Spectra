@@ -5,11 +5,13 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <memory>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "doc/doc_state.hpp"
@@ -115,6 +117,45 @@ void layout_on_built_figure(const ipc::FigureDocument&          d,
         EXPECT_EQ(ids_per_axes(*g), ids_per_axes(*e));
     }
     *dropped = std::move(built_dropped);
+}
+
+// The kept samples grouped by series, in series order: each series' blocks
+// concatenated (the ops may leave the blocks of a series anywhere).
+std::vector<std::pair<uint32_t, std::vector<uint8_t>>> samples_by_series(
+    const std::vector<ipc::FigureSamples>& samples)
+{
+    std::vector<std::pair<uint32_t, std::vector<uint8_t>>> out;
+    for (const auto& s : samples)
+    {
+        bool found = false;
+        for (auto& p : out)
+            if (p.first == s.series_index)
+            {
+                p.second.insert(p.second.end(), s.data.begin(), s.data.end());
+                found = true;
+                break;
+            }
+        if (!found)
+            out.emplace_back(s.series_index, s.data);
+    }
+    std::sort(out.begin(), out.end(),
+              [](const auto& x, const auto& y) { return x.first < y.first; });
+    return out;
+}
+
+// invert_ops() gives the ops that undo @p ops on document @p before: applied
+// after them, they restore @p before exactly.
+void expect_invert_restores(const ipc::FigureDocument&          before,
+                            const std::vector<ipc::SeriesOp>& ops)
+{
+    std::vector<ipc::SeriesOp> inv;
+    std::string                why;
+    ASSERT_TRUE(ipc::invert_ops(before, ops, inv, &why)) << why;
+    ipc::FigureDocument after = before;
+    ASSERT_TRUE(ipc::apply_ops(after, ops, &why)) << why;
+    ASSERT_TRUE(ipc::apply_ops(after, inv, &why)) << why;
+    EXPECT_EQ(after.doc, before.doc);
+    EXPECT_EQ(samples_by_series(after.samples), samples_by_series(before.samples));
 }
 
 }   // namespace
@@ -1070,4 +1111,126 @@ TEST(FigureOps, LayoutThenCreateIntoTheNewAxes)
     ASSERT_EQ(made.series().size(), 1u);
     EXPECT_EQ(made.node_id(), 12345u);
     EXPECT_EQ(made.series()[0]->node_id(), 777001u);
+}
+
+// The Remove inverse: a Create of the series with its entry, samples, axes and
+// place, which gives the document and the samples back.
+TEST(FigureOps, InvertRemoveOneSeries)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    const std::vector<ipc::SeriesOp> ops{remove_op(id_of(fig, "b"))};
+    expect_invert_restores(*d, ops);
+}
+
+// The Create inverse: a Remove of the series, which drops its entry and its
+// samples again.
+TEST(FigureOps, InvertCreateSeries)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    Axes&  ax = *fig.axes()[0];
+    auto&  ns = ax.line(std::vector<float>{0.f, 1.f}, std::vector<float>{5.f, 6.f});
+    ns.label("n");
+    ns.set_node_id(777001);
+    ipc::SeriesOp create;
+    ASSERT_TRUE(ipc::create_op_for(fig, ns, create));
+    create.axes  = axes_of(fig).node_id();
+    create.index = 3;   // after the three series build() made
+    const std::vector<ipc::SeriesOp> ops{create};
+    expect_invert_restores(*d, ops);
+}
+
+// The Move inverse: a Move back to the series' axes and place.
+TEST(FigureOps, InvertMoveWithinAxes)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    const std::vector<ipc::SeriesOp> ops{
+        move_op(id_of(fig, "c"), axes_of(fig).node_id(), 0)};
+    expect_invert_restores(*d, ops);
+}
+
+// The Set inverse: a Set of the same node and props with the node's values
+// before, for a label, a colour and an axes title at once.
+TEST(FigureOps, InvertSetProps)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    axes_of(fig).series()[0]->label("a2");
+    axes_of(fig).series()[0]->color(Color{0.25f, 0.5f, 0.75f});
+    axes_of(fig).title("t");
+    std::vector<ipc::SeriesOp> ops;
+    ASSERT_TRUE(ipc::property_ops(fig, d->doc, ops));
+    ASSERT_FALSE(ops.empty());
+    expect_invert_restores(*d, ops);
+}
+
+// The Layout inverse both ways: a subplot added below comes back removed, and
+// a removed empty subplot comes back with its state.
+TEST(FigureOps, InvertLayoutAddsAndRemovesASubplot)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    Axes& ax = fig.subplot(2, 1, 2);
+    ax.set_node_id(12345);
+    ipc::SeriesOp add;
+    ASSERT_TRUE(ipc::layout_op(fig, d->doc, add));
+    expect_invert_restores(*d, std::vector<ipc::SeriesOp>{add});
+
+    Figure two;
+    Axes&  top = two.subplot(2, 1, 1);
+    top.line(std::vector<float>{0.f, 1.f}, std::vector<float>{1.f, 2.f}).label("a");
+    two.subplot(2, 1, 2);
+    auto d2 = ipc::capture_figure_document(two, 1);
+    ASSERT_TRUE(d2);
+    two.axes_mut()[1].reset();
+    ipc::SeriesOp drop;
+    ASSERT_TRUE(ipc::layout_op(two, d2->doc, drop));
+    expect_invert_restores(*d2, std::vector<ipc::SeriesOp>{drop});
+}
+
+// A mixed list: Remove, Move and Set together, each inverse found on the
+// document the ops before it left, undone in reverse order.
+TEST(FigureOps, InvertMixedOps)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    axes_of(fig).title("t");
+    std::vector<ipc::SeriesOp> sets;
+    ASSERT_TRUE(ipc::property_ops(fig, d->doc, sets));
+    ASSERT_EQ(sets.size(), 1u);
+    const std::vector<ipc::SeriesOp> ops{
+        remove_op(id_of(fig, "a")),
+        move_op(id_of(fig, "b"), axes_of(fig).node_id(), 1),
+        sets[0],
+    };
+    expect_invert_restores(*d, ops);
+}
+
+// An op that does not apply (a Remove of an unknown series) is refused, with
+// the reason apply_ops() would give.
+TEST(FigureOps, InvertRefusesAnOpThatDoesNotApply)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    const std::vector<ipc::SeriesOp> ops{remove_op(999999)};
+    std::vector<ipc::SeriesOp>       inv;
+    std::string                      why;
+    EXPECT_FALSE(ipc::invert_ops(*d, ops, inv, &why));
+    EXPECT_EQ(why, "no series has ID 999999");
 }

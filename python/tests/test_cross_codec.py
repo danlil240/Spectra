@@ -22,7 +22,6 @@ from spectra._codec import (
     encode_req_create_figure,
     encode_req_create_axes,
     encode_req_add_series,
-    encode_req_set_data,
     encode_req_show,
     encode_req_destroy_figure,
     encode_req_append_data,
@@ -62,12 +61,6 @@ def write_payloads(out_dir: str) -> None:
     with open(os.path.join(out_dir, "req_add_series.bin"), "wb") as f:
         f.write(data)
 
-    # req_set_data.bin — 5 interleaved points
-    points = [1.0, 10.0, 2.0, 20.0, 3.0, 30.0, 4.0, 40.0, 5.0, 50.0]
-    data = encode_req_set_data(figure_id=42, series_index=0, data=points)
-    with open(os.path.join(out_dir, "req_set_data.bin"), "wb") as f:
-        f.write(data)
-
     # req_show.bin
     data = encode_req_show(figure_id=42)
     with open(os.path.join(out_dir, "req_show.bin"), "wb") as f:
@@ -90,7 +83,7 @@ def write_payloads(out_dir: str) -> None:
     with open(os.path.join(out_dir, "req_export_figure.bin"), "wb") as f:
         f.write(data)
 
-    print(f"Wrote 10 payload files to {out_dir}")
+    print(f"Wrote 8 payload files to {out_dir}")
 
 
 def write_cpp_style_payloads(out_dir: str) -> None:
@@ -274,7 +267,7 @@ class TestCrossCodecTagParity:
     def test_message_type_ranges(self):
         # Python requests: 0x0500-0x053F
         for mt in [P.REQ_CREATE_FIGURE, P.REQ_DESTROY_FIGURE, P.REQ_CREATE_AXES,
-                    P.REQ_ADD_SERIES, P.REQ_REMOVE_SERIES, P.REQ_SET_DATA,
+                    P.REQ_ADD_SERIES, P.REQ_REMOVE_SERIES, P.REQ_SET_SAMPLES,
                     P.REQ_SHOW, P.REQ_CLOSE_FIGURE, P.REQ_SET_PROPERTIES,
                     P.REQ_GET_SNAPSHOT, P.REQ_LIST_FIGURES, P.REQ_RECONNECT,
                     P.REQ_DISCONNECT]:

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, List, Optional, Sequence, Tuple, Union
 
 from . import _protocol as P
 from . import _codec as codec
+from . import _samples
 
 if TYPE_CHECKING:
     from ._session import Session
@@ -79,7 +80,8 @@ class Axes:
         return self._add_series("scatter", x, y, label)
 
     # ─── Native statistical series ──────────────────────────────────────
-    # Payload layouts mirror src/ui/app/figure_snapshot.hpp.
+    # Each one: REQ_ADD_SERIES, one REQ_SET_PROPERTIES on the series' kind
+    # table (doc_state.fbs), then REQ_SET_SAMPLES with the data.
 
     def bar(
         self,
@@ -111,12 +113,13 @@ class Axes:
         xv = [float(i) for i in range(len(names))] if names is not None else _floats(x)
         if len(xv) != len(hv):
             raise ValueError(f"x has {len(xv)} values but heights has {len(hv)}")
-        data = [float(width), float(bottom), 1.0 if horizontal else 0.0, 0.0, float(len(xv))]
-        style = _stat_style(fill_alpha, edge_width, edge_color)
-        series = self._add_stats_series("bar", data + xv + hv + style, label)
+        kind_values = {"bar_width": float(width), "baseline": float(bottom),
+                       "orientation": "Horizontal" if horizontal else "Vertical"}
+        kind_values.update(_fill_style(fill_alpha, edge_width, edge_color))
         if names is not None:
-            series._set_categories(names)
-        return series
+            kind_values["categories"] = [n.replace("\x1f", " ") for n in names]
+        return self._add_stats_series(
+            "bar", label, "BarState", kind_values, _samples.bar(xv, hv))
 
     def histogram(
         self,
@@ -136,10 +139,11 @@ class Axes:
         """
         vals = [v for v in _floats(values) if math.isfinite(v)]
         nbins = max(1, int(bins))
-        data = [float(nbins), 1.0 if cumulative else 0.0, 1.0 if density else 0.0, 0.0,
-                float(len(vals))]
-        style = _stat_style(fill_alpha, edge_width, edge_color)
-        return self._add_stats_series("histogram", data + vals + style, label)
+        kind_values = {"bins": nbins, "cumulative": bool(cumulative),
+                       "density": bool(density)}
+        kind_values.update(_fill_style(fill_alpha, edge_width, edge_color))
+        return self._add_stats_series(
+            "histogram", label, "HistogramState", kind_values, _samples.histogram(vals))
 
     def band(
         self,
@@ -157,9 +161,10 @@ class Axes:
             raise ValueError(
                 f"x, lower and upper must have the same length ({len(xv)}, {len(lo)}, {len(hi)})"
             )
-        data = [float(fill_opacity), float(edge_width), 1.0 if show_edges else 0.0, 0.0,
-                float(len(xv))]
-        return self._add_stats_series("band", data + xv + lo + hi, label)
+        kind_values = {"fill_opacity": float(fill_opacity), "edge_width": float(edge_width),
+                       "show_edges": bool(show_edges)}
+        return self._add_stats_series(
+            "band", label, "BandState", kind_values, _samples.band(xv, lo, hi))
 
     def stem(
         self,
@@ -174,12 +179,13 @@ class Axes:
         xv, yv = _floats(x), _floats(y)
         if len(xv) != len(yv):
             raise ValueError(f"x has {len(xv)} values but y has {len(yv)}")
-        data = [float(baseline), float(stem_width), 1.0 if show_heads else 0.0, 0.0,
-                float(len(xv))]
-        return self._add_stats_series("stem", data + xv + yv, label)
+        kind_values = {"baseline": float(baseline), "stem_width": float(stem_width),
+                       "show_heads": bool(show_heads)}
+        return self._add_stats_series(
+            "stem", label, "StemState", kind_values, _samples.stem(xv, yv))
 
     # ─── Grid series: images, heatmaps, contours ────────────────────────
-    # Payload layouts mirror "image" / "contour" in src/ui/app/figure_snapshot.hpp.
+    # Same add / properties / samples path as the statistical series above.
 
     def imshow(
         self,
@@ -260,11 +266,12 @@ class Axes:
             raise ValueError("contour needs a grid of at least 2 x 2 values")
         xs, ys = _node_coords(x, y, cols, rows)
         count, explicit = _levels_arg(levels)
-        data = [float(linewidth), float(count), 0.0, 1.0 if xs is not None else 0.0,
-                0.0, 0.0, 0.0, 0.0, float(len(explicit))] + explicit + [float(cols), float(rows)]
-        if xs is not None:
-            data += xs + ys
-        series = self._add_stats_series("contour", data + flat, label)
+        kind_values = {"width": float(linewidth), "level_count": count}
+        if explicit:
+            kind_values["levels"] = explicit
+        series = self._add_stats_series(
+            "contour", label, "ContourState", kind_values,
+            _samples.contour(cols, rows, flat, xs, ys))
         _apply_cmap(series, cmap, vmin, vmax, flat)
         return series
 
@@ -305,30 +312,36 @@ class Axes:
         if interpolation not in ("nearest", "bilinear"):
             raise ValueError(
                 f"interpolation must be 'nearest' or 'bilinear', not {interpolation!r}")
-        ext = [0.0, 0.0, 0.0, 0.0]
+        kind_values = {
+            "interpolation": "Bilinear" if interpolation == "bilinear" else "Nearest",
+            "origin": "Lower" if origin == "lower" else "Upper",
+            "node_aligned": bool(node_aligned),
+            "show_values": bool(show_values),
+            "value_decimals": max(0, min(9, int(decimals))),
+        }
         if extent is not None:
             ext = [float(v) for v in extent]
             if len(ext) != 4 or not all(math.isfinite(v) for v in ext):
                 raise ValueError("extent must be 4 finite numbers (x0, x1, y0, y1)")
-        lv = [float(v) for v in (levels or [])]
-        data = [1.0 if interpolation == "bilinear" else 0.0,
-                1.0 if origin == "lower" else 0.0,
-                1.0 if node_aligned else 0.0,
-                1.0 if show_values else 0.0,
-                float(max(0, min(10, int(decimals)))),
-                1.0 if extent is not None else 0.0] + ext + [
-                float(len(x_names)), float(len(y_names)), float(len(lv))] + lv + [
-                float(cols), float(rows), float(channels)]
-        series = self._add_stats_series("image", data + flat, label)
-        if x_names or y_names:
-            series._set_categories(list(x_names) + list(y_names), len(x_names))
+            kind_values["extent"] = tuple(ext)
+        if x_names:
+            kind_values["x_categories"] = [str(n).replace("\x1f", " ") for n in x_names]
+        if y_names:
+            kind_values["y_categories"] = [str(n).replace("\x1f", " ") for n in y_names]
+        lv = _image_levels(levels, flat, channels)
+        if lv:
+            kind_values["levels"] = lv
+        series = self._add_stats_series(
+            "image", label, "ImageState", kind_values,
+            _samples.image(cols, rows, channels, flat))
         if channels == 1:
             _apply_cmap(series, cmap, vmin, vmax, flat)
         if alpha is not None:
             series.set_opacity(float(alpha))
         return series
 
-    def _add_stats_series(self, series_type: str, data: List[float], label: str) -> Series:
+    def _add_stats_series(self, series_type: str, label: str, table: str,
+                          kind_values: dict, samples: bytes) -> Series:
         from ._series import Series
 
         if self.is_3d:
@@ -343,7 +356,11 @@ class Axes:
         _, series_index = codec.decode_resp_series_added(resp["payload"])
         series = Series(self._session, self._figure_id, series_index, series_type, label)
         self._series_list.append(series)
-        series._set_payload(data)
+        if kind_values:
+            self._session._set_properties(
+                self._figure_id, P.NODE_SERIES_KIND, series_index, table, kind_values)
+        series._set_samples(samples)
+        series._has_data = True
         return series
 
     def _add_series(
@@ -885,30 +902,33 @@ def scale_to_wire(scale: str) -> int:
     return _SCALES[key]
 
 
-# Fill-style trailer of bar / histogram payloads (src/ui/app/figure_snapshot.hpp).
-_STAT_STYLE_TAG = 21332.0
+# Fill style of bar / histogram series (BarState / HistogramState fields).
 STAT_DEFAULT_FILL_ALPHA = 0.88
 STAT_DEFAULT_EDGE_WIDTH = 1.0
 
 
-def _stat_style(fill_alpha: Optional[float], edge_width: Optional[float],
-                edge_color: Optional[Sequence[float]]) -> List[float]:
-    """Payload trailer for a non-default fill style ([] keeps the defaults)."""
-    if fill_alpha is None and edge_width is None and edge_color is None:
-        return []
-    a = STAT_DEFAULT_FILL_ALPHA if fill_alpha is None else float(fill_alpha)
-    w = STAT_DEFAULT_EDGE_WIDTH if edge_width is None else float(edge_width)
-    if not (math.isfinite(a) and 0.0 <= a <= 1.0):
-        raise ValueError(f"fill_alpha must be in [0, 1], got {fill_alpha!r}")
-    if not (math.isfinite(w) and w >= 0.0):
-        raise ValueError(f"edge_width must be >= 0, got {edge_width!r}")
-    rgba = [0.0, 0.0, 0.0, 1.0]
+def _fill_style(fill_alpha: Optional[float], edge_width: Optional[float],
+                edge_color: Optional[Sequence[float]]) -> dict:
+    """Fill-style property values for the given arguments only ({} keeps the
+    defaults)."""
+    values = {}
+    if fill_alpha is not None:
+        a = float(fill_alpha)
+        if not (math.isfinite(a) and 0.0 <= a <= 1.0):
+            raise ValueError(f"fill_alpha must be in [0, 1], got {fill_alpha!r}")
+        values["fill_alpha"] = a
+    if edge_width is not None:
+        w = float(edge_width)
+        if not (math.isfinite(w) and w >= 0.0):
+            raise ValueError(f"edge_width must be >= 0, got {edge_width!r}")
+        values["edge_width"] = w
     if edge_color is not None:
         c = [float(v) for v in edge_color]
         if len(c) not in (3, 4) or not all(0.0 <= v <= 1.0 for v in c):
             raise ValueError(f"edge_color must be 3 or 4 floats in [0, 1], got {edge_color!r}")
-        rgba = c + [1.0] if len(c) == 3 else c
-    return [_STAT_STYLE_TAG, a, w, 1.0 if edge_color is not None else 0.0] + rgba
+        values["edge_color"] = {"r": c[0], "g": c[1], "b": c[2],
+                                "a": c[3] if len(c) == 4 else 1.0}
+    return values
 
 
 
@@ -975,6 +995,23 @@ def _levels_arg(levels):
     if not values:
         raise ValueError("levels must hold at least one finite number")
     return len(values), values
+
+
+def _image_levels(levels, flat, channels) -> List[float]:
+    """ImageState.levels for a 1-channel grid: a single value is the number of
+    nice levels over the data's range (auto_levels, cover_range); >= 2 finite
+    sorted values are sent as given.  Nothing for other channel counts."""
+    lv = [float(v) for v in (levels or [])]
+    if len(lv) == 1 and channels == 1:
+        finite = [v for v in flat if math.isfinite(v)]
+        if not finite:
+            return []
+        return _samples.auto_levels(min(finite), max(finite),
+                                    int(max(1.0, min(256.0, lv[0]))), True)
+    if len(lv) >= 2 and all(math.isfinite(v) for v in lv) \
+            and all(a <= b for a, b in zip(lv, lv[1:])):
+        return lv
+    return []
 
 
 def _apply_cmap(series, cmap, vmin, vmax, values) -> None:

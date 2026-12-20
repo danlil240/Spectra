@@ -48,12 +48,11 @@ from ._fb_generated.spectra.ipc.fb import EvtFigureDestroyedPayload as FBEvtFigD
 from ._fb_generated.spectra.ipc.fb import ReqCreateFigurePayload as FBReqCreateFig
 from ._fb_generated.spectra.ipc.fb import ReqCreateAxesPayload as FBReqCreateAxes
 from ._fb_generated.spectra.ipc.fb import ReqAddSeriesPayload as FBReqAddSeries
-from ._fb_generated.spectra.ipc.fb import ReqSetDataPayload as FBReqSetData
 from ._fb_generated.spectra.ipc.fb import ReqAppendDataPayload as FBReqAppendData
 from ._fb_generated.spectra.ipc.fb import PropertyChange as FBPropertyChange
 from ._fb_generated.spectra.ipc.fb import ReqSetPropertiesPayload as FBReqSetProperties
 from ._fb_generated.spectra.ipc.fb import ReqSetColorValuesPayload as FBReqSetColorValues
-from ._fb_generated.spectra.ipc.fb import ReqSetDataOriginPayload as FBReqSetDataOrigin
+from ._fb_generated.spectra.ipc.fb import ReqSetSamplesPayload as FBReqSetSamples
 from ._fb_generated.spectra.ipc.fb import ReqApplyStylePayload as FBReqApplyStyle
 from ._fb_generated.spectra.ipc.fb import ReqAddAnnotationPayload as FBReqAddAnnotation
 from ._fb_generated.spectra.ipc.fb import ReqClearAnnotationsPayload as FBReqClearAnnotations
@@ -195,24 +194,6 @@ def encode_fb_req_add_series(
     return _finalize(builder)
 
 
-def encode_fb_req_set_data(
-    figure_id: int, series_index: int, data: List[float], dtype: int = 0
-) -> bytes:
-    has_data = len(data) > 0
-    builder = flatbuffers.Builder(256 + len(data) * 4)
-    if has_data:
-        data_off = _create_float_vector(builder, data)
-    FBReqSetData.Start(builder)
-    FBReqSetData.AddFigureId(builder, figure_id)
-    FBReqSetData.AddSeriesIndex(builder, series_index)
-    FBReqSetData.AddDtype(builder, dtype)
-    if has_data:
-        FBReqSetData.AddData(builder, data_off)
-    root = builder.EndObject()
-    builder.Finish(root)
-    return _finalize(builder)
-
-
 def encode_fb_req_append_data(
     figure_id: int, series_index: int, data: List[float]
 ) -> bytes:
@@ -289,14 +270,24 @@ def encode_fb_req_set_color_values(figure_id: int, series_index: int, values: Li
     return _finalize(builder)
 
 
-def encode_fb_req_set_data_origin(figure_id: int, series_index: int, x: float, y: float) -> bytes:
-    builder = flatbuffers.Builder(64)
-    FBReqSetDataOrigin.Start(builder)
-    FBReqSetDataOrigin.AddFigureId(builder, figure_id)
-    FBReqSetDataOrigin.AddSeriesIndex(builder, series_index)
-    FBReqSetDataOrigin.AddX(builder, float(x))
-    FBReqSetDataOrigin.AddY(builder, float(y))
-    builder.Finish(builder.EndObject())
+def encode_fb_req_set_samples(
+    figure_id: int,
+    series_index: int,
+    samples: bytes,
+    chunk_index: int = 0,
+    chunk_count: int = 1,
+    total_size: int = 0,
+) -> bytes:
+    builder = flatbuffers.Builder(64 + len(samples))
+    samples_off = _ubyte_vector(builder, samples)
+    FBReqSetSamples.Start(builder)
+    FBReqSetSamples.AddFigureId(builder, figure_id)
+    FBReqSetSamples.AddSeriesIndex(builder, series_index)
+    FBReqSetSamples.AddSamples(builder, samples_off)
+    FBReqSetSamples.AddChunkIndex(builder, chunk_index)
+    FBReqSetSamples.AddChunkCount(builder, chunk_count)
+    FBReqSetSamples.AddTotalSize(builder, total_size)
+    builder.Finish(FBReqSetSamples.End(builder))
     return _finalize(builder)
 
 

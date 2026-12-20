@@ -468,23 +468,6 @@ class _CaptureSession(RecordingSession):
         return {"payload": b"", "header": {}}
 
 
-def _set_data_floats(payload):
-    import struct
-
-    if payload[:1] == bytes([P.PAYLOAD_FORMAT_FLATBUFFERS]):
-        from spectra._fb_generated.spectra.ipc.fb.ReqSetDataPayload import ReqSetDataPayload
-
-        t = ReqSetDataPayload.GetRootAs(bytearray(payload[1:]), 0)
-        return [t.Data(i) for i in range(t.DataLength())]
-    dec = codec.PayloadDecoder(payload)
-    while dec.next():
-        if dec.tag == P.TAG_BLOB_INLINE:
-            blob = dec.as_blob()
-            (n,) = struct.unpack_from("<I", blob, 0)
-            return list(struct.unpack_from(f"<{n}f", blob, 4))
-    raise AssertionError("no data in REQ_SET_DATA")
-
-
 def test_axes_stats_payload_layout():
     sess = _CaptureSession()
     ax = Axes(sess, 5, 0)
@@ -500,16 +483,38 @@ def test_axes_stats_payload_layout():
     assert types == ["bar", "histogram", "band", "stem"]
     assert [s.series_type for s in ax.series] == ["bar", "histogram", "band", "stem"]
 
-    data = [_set_data_floats(p) for p in sess.of_type(P.REQ_SET_DATA)]
-    assert data[0] == [0.5, 1.0, 0.0, 0.0, 2.0, 0.0, 1.0, 2.0, 4.0]
-    assert data[1] == [7.0, 0.0, 1.0, 0.0, 2.0, 1.0, 3.0]
-    assert data[2] == pytest.approx([0.3, 1.0, 0.0, 0.0, 2.0, 0.0, 1.0, 0.0, -1.0, 1.0, 2.0])
-    assert data[3] == [0.5, 2.0, 1.0, 0.0, 2.0, 0.0, 1.0, 5.0, 6.0]
+    # One REQ_SET_PROPERTIES batch on each series' kind table, then the samples.
+    assert [(c["table"], c["node"], c["index"]) for c in sess.changes] == [
+        ("BarState", P.NODE_SERIES_KIND, 0),
+        ("HistogramState", P.NODE_SERIES_KIND, 1),
+        ("BandState", P.NODE_SERIES_KIND, 2),
+        ("StemState", P.NODE_SERIES_KIND, 3),
+    ]
+    assert sess.changes[0]["values"] == {
+        "bar_width": 0.5, "baseline": 1.0, "orientation": "Vertical",
+        "categories": ["x", "y"]}   # the categories travel in the batch
+    assert sess.changes[1]["values"] == {"bins": 7, "cumulative": False, "density": True}
+    band_values = sess.changes[2]["values"]
+    assert band_values["fill_opacity"] == pytest.approx(0.3)
+    assert band_values["edge_width"] == pytest.approx(1.0)
+    assert band_values["show_edges"] is False
+    assert sess.changes[3]["values"] == {"baseline": 0.5, "stem_width": 2.0,
+                                         "show_heads": True}
 
-    (cats,) = [c for c in sess.changes if "categories" in c["values"]]
-    assert (cats["node"], cats["index"], cats["table"]) == (
-        P.NODE_SERIES_KIND, bar.index, "BarState")
-    assert cats["values"]["categories"] == ["x", "y"]  # the length is the count
+    from tests.test_samples import _series as read_series, _vec
+    from tests.test_series_samples import _decode
+
+    bufs = [_decode(p)[2] for t, p in sess.requests if t == P.REQ_SET_SAMPLES]
+    assert len(bufs) == 4
+    xoff, yoff, t, m = read_series(bufs[0])
+    assert (t, _vec(m, 0), _vec(m, 1)) == (10, [0.0, 1.0], [2.0, 4.0])   # BarData
+    xoff, yoff, t, m = read_series(bufs[1])
+    assert (t, _vec(m, 0)) == (9, [1.0, 3.0])       # HistogramData, NaN dropped
+    xoff, yoff, t, m = read_series(bufs[2])
+    assert (t, _vec(m, 0), _vec(m, 1), _vec(m, 2)) == (
+        6, [0.0, 1.0], [0.0, -1.0], [1.0, 2.0])     # BandData
+    xoff, yoff, t, m = read_series(bufs[3])
+    assert (t, _vec(m, 0), _vec(m, 1)) == (11, [0.0, 1.0], [5.0, 6.0])   # StemData
 
     with pytest.raises(TypeError):
         bar.append([1.0], [1.0])
@@ -693,16 +698,18 @@ def test_sticky_baseline_keeps_span_for_constant_data(fake):
     assert lo == 0 and hi > 0
 
 
-def test_stat_style_trailer_layout():
-    from spectra._axes import _stat_style
+def test_fill_style_property_values():
+    from spectra._axes import _fill_style
 
-    assert _stat_style(None, None, None) == []
-    t = _stat_style(0.5, None, (0.1, 0.2, 0.3))
-    assert t == [21332.0, 0.5, 1.0, 1.0, 0.1, 0.2, 0.3, 1.0]
+    assert _fill_style(None, None, None) == {}    # defaults: nothing is sent
+    assert _fill_style(0.5, None, (0.1, 0.2, 0.3)) == {
+        "fill_alpha": 0.5,
+        "edge_color": {"r": 0.1, "g": 0.2, "b": 0.3, "a": 1.0},
+    }
     with pytest.raises(ValueError):
-        _stat_style(1.5, None, None)
+        _fill_style(1.5, None, None)
     with pytest.raises(ValueError):
-        _stat_style(None, -1, None)
+        _fill_style(None, -1, None)
 
 
 def test_pyplot_labels_limits_scales(fake_plt):

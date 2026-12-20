@@ -328,7 +328,7 @@ class Session:
 
         now = time.monotonic()
         self._busy_until = max(self._busy_until, now) + payload_len / _IPC_BYTES_PER_SECOND
-        if msg_type in (P.REQ_SET_DATA, P.REQ_APPEND_DATA):
+        if msg_type in (P.REQ_APPEND_DATA, P.REQ_SET_SAMPLES):
             self._data_bytes += payload_len
         timeout = _base_timeout() + (self._busy_until - now)
         if msg_type == P.REQ_EXPORT_FIGURE:

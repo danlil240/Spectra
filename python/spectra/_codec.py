@@ -226,49 +226,6 @@ def encode_req_create_axes(figure_id: int, rows: int, cols: int, index: int, is_
 def encode_req_add_series(figure_id: int, axes_index: int, series_type: str, label: str = "") -> bytes:
     return fb_codec.encode_fb_req_add_series(figure_id=figure_id, axes_index=axes_index, series_type=series_type, label=label)
 
-def encode_req_set_data(figure_id: int, series_index: int, data: List[float], dtype: int = 0) -> bytes:
-    return fb_codec.encode_fb_req_set_data(figure_id=figure_id, series_index=series_index, data=data, dtype=dtype)
-
-def encode_req_set_data_raw(figure_id: int, series_index: int, raw_bytes: bytes, count: int, dtype: int = 0) -> bytes:
-    """Encode REQ_SET_DATA with pre-packed float array bytes for zero-copy from numpy."""
-    enc = PayloadEncoder()
-    enc.put_u64(P.TAG_FIGURE_ID, figure_id)
-    enc.put_u32(P.TAG_SERIES_INDEX, series_index)
-    enc.put_u16(P.TAG_DTYPE, dtype)
-    # Build the float_array blob: [count_u32][raw float bytes]
-    blob = struct.pack("<I", count) + raw_bytes
-    enc.put_blob(P.TAG_BLOB_INLINE, blob)
-    return enc.take()
-
-
-def encode_req_set_data_chunked(
-    figure_id: int,
-    series_index: int,
-    raw_bytes: bytes,
-    count: int,
-    chunk_index: int,
-    chunk_count: int,
-    total_count: int,
-    dtype: int = 0,
-) -> bytes:
-    """Encode a single chunk of a chunked REQ_SET_DATA transfer.
-
-    For arrays exceeding CHUNK_SIZE, the caller splits the data and sends
-    multiple messages with chunk_index in [0, chunk_count).
-    The backend reassembles chunks before applying to FigureModel.
-    """
-    enc = PayloadEncoder()
-    enc.put_u64(P.TAG_FIGURE_ID, figure_id)
-    enc.put_u32(P.TAG_SERIES_INDEX, series_index)
-    enc.put_u16(P.TAG_DTYPE, dtype)
-    enc.put_u32(P.TAG_CHUNK_INDEX, chunk_index)
-    enc.put_u32(P.TAG_CHUNK_COUNT, chunk_count)
-    enc.put_u32(P.TAG_TOTAL_COUNT, total_count)
-    blob = struct.pack("<I", count) + raw_bytes
-    enc.put_blob(P.TAG_BLOB_INLINE, blob)
-    return enc.take()
-
-
 def encode_req_append_data(figure_id: int, series_index: int, data: List[float]) -> bytes:
     return fb_codec.encode_fb_req_append_data(figure_id=figure_id, series_index=series_index, data=data)
 
@@ -325,11 +282,6 @@ def encode_req_set_properties_batch(changes: list) -> bytes:
 def encode_req_set_color_values(figure_id: int, series_index: int, values: List[float]) -> bytes:
     """A scatter's per-point colormap values (empty clears them)."""
     return fb_codec.encode_fb_req_set_color_values(figure_id, series_index, values)
-
-
-def encode_req_set_data_origin(figure_id: int, series_index: int, x: float, y: float) -> bytes:
-    """A 2D series' double-precision origins: its data are offsets from them."""
-    return fb_codec.encode_fb_req_set_data_origin(figure_id, series_index, x, y)
 
 
 def encode_req_apply_style(figure_id: int, style: str) -> bytes:

@@ -1,0 +1,181 @@
+"""Series data paths send REQ_SET_SAMPLES buffers (the set-data messages are gone).
+
+The sent ReqSetSamplesPayload is read back with the generated reader and the
+SeriesData inside with the low-level helpers of tests.test_samples.  No
+backend needed: the session is replaced by a fake that records requests.
+"""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import numpy as np  # noqa: E402
+import pytest  # noqa: E402
+
+from spectra import _protocol as P  # noqa: E402
+from spectra._series import Series  # noqa: E402
+from spectra._fb_generated.spectra.ipc.fb.ReqSetSamplesPayload import (  # noqa: E402
+    ReqSetSamplesPayload,
+)
+from tests.test_samples import _series as read_series, _vec  # noqa: E402
+
+
+class _FakeSession:
+    """Records (msg_type, payload) of every request; empty replies."""
+
+    def __init__(self):
+        self.requests = []
+
+    def _request(self, msg_type, payload=b""):
+        self.requests.append((msg_type, payload))
+        return {"payload": b""}
+
+
+def _decode(payload):
+    """(figure_id, series_index, samples bytes, chunk_index, chunk_count, total).
+
+    Raw payloads carry the 1-byte FlatBuffers format prefix first; a
+    doc_decode.RecordingSession stores decode_request's dict instead."""
+    if isinstance(payload, dict):
+        return (payload["figure_id"], payload["series_index"], payload["samples"],
+                payload["chunk_index"], payload["chunk_count"], payload["total_size"])
+    req = ReqSetSamplesPayload.GetRootAs(payload[1:])
+    return (req.FigureId(), req.SeriesIndex(), bytes(req.SamplesAsNumpy()),
+            req.ChunkIndex(), req.ChunkCount(), req.TotalSize())
+
+
+def test_line_set_data_one_samples_message():
+    sess = _FakeSession()
+    s = Series(sess, 7, 2, "line")
+    x = 1.7e9 + np.arange(100)          # epoch-like: needs a non-zero origin
+    y = np.arange(100) * 0.5
+    s.set_data(x, y)
+    assert [t for t, _ in sess.requests] == [P.REQ_SET_SAMPLES]
+    fig, idx, buf, ci, cc, ts = _decode(sess.requests[0][1])
+    assert (fig, idx, ci, cc) == (7, 2, 0, 1)
+    xoff, yoff, t, m = read_series(buf)
+    assert t == 1                       # LineData
+    assert xoff == pytest.approx(1.7e9 + 49.5, abs=1e-3)  # centre of the range
+    assert yoff == 0.0
+    xs, ys = _vec(m, 0), _vec(m, 1)
+    assert len(xs) == 100 and len(ys) == 100
+    assert xs[0] == pytest.approx(-49.5, abs=1e-3)
+    assert xs[-1] == pytest.approx(49.5, abs=1e-3)
+    assert ys[-1] == pytest.approx(49.5, abs=1e-3)
+    # The origin travels in the buffer: no separate origin message.
+    assert s._origin == pytest.approx((1.7e9 + 49.5, 0.0), abs=1e-3)
+
+
+def test_scatter_sends_cached_color_values():
+    sess = _FakeSession()
+    s = Series(sess, 7, 0, "scatter")
+    s.set_color_values([1.0, 2.5, 4.0])
+    assert [t for t, _ in sess.requests] == [P.REQ_SET_COLOR_VALUES]
+    s.set_data([0.0, 1.0, 2.0], [3.0, 4.0, 5.0])
+    assert [t for t, _ in sess.requests] == [P.REQ_SET_COLOR_VALUES,
+                                             P.REQ_SET_SAMPLES]
+    xoff, yoff, t, m = read_series(_decode(sess.requests[1][1])[2])
+    assert (t, xoff, yoff) == (2, 0.0, 0.0)   # ScatterData, no origin needed
+    assert _vec(m, 0) == [0.0, 1.0, 2.0]
+    assert _vec(m, 2) == [1.0, 2.5, 4.0]
+    # Cleared: the next buffer omits the color values.
+    s.set_color_values(None)
+    s.set_data([0.0, 1.0], [3.0, 4.0])
+    xoff, yoff, t, m = read_series(_decode(sess.requests[3][1])[2])
+    assert _vec(m, 2) is None
+    # Stale length: dropped as well.
+    s.set_color_values([9.0])
+    s.set_data([0.0, 1.0, 2.0], [3.0, 4.0, 5.0])
+    xoff, yoff, t, m = read_series(_decode(sess.requests[5][1])[2])
+    assert _vec(m, 2) is None
+
+
+def test_chunking_past_chunk_size(monkeypatch):
+    monkeypatch.setattr(P, "CHUNK_SIZE", 64)
+    sess = _FakeSession()
+    s = Series(sess, 7, 1, "line")
+    s.set_data(np.arange(200), np.arange(200))
+    assert sess.requests and all(t == P.REQ_SET_SAMPLES for t, _ in sess.requests)
+    msgs = [_decode(p) for _, p in sess.requests]
+    assert len(msgs) > 2
+    assert [m[3] for m in msgs] == list(range(len(msgs)))   # chunk_index in order
+    assert {m[4] for m in msgs} == {len(msgs)}              # chunk_count
+    total = sum(len(m[2]) for m in msgs)
+    assert {m[5] for m in msgs} == {total}                  # total_size
+    assert all(len(m[2]) == 64 for m in msgs[:-1])
+    joined = b"".join(m[2] for m in msgs)
+    assert len(joined) == total
+    xoff, yoff, t, m = read_series(joined)
+    assert (t, xoff, yoff) == (1, 0.0, 0.0)
+    assert _vec(m, 0) == [float(i) for i in range(200)]
+
+
+@pytest.mark.parametrize("series_type", ["line", "scatter"])
+def test_append_into_empty_series_sends_origin_samples(series_type):
+    sess = _FakeSession()
+    s = Series(sess, 7, 0, series_type)
+    s.append([1.7e9, 1.7e9 + 1.0], [10.0, 11.0])
+    assert [t for t, _ in sess.requests] == [P.REQ_SET_SAMPLES, P.REQ_APPEND_DATA]
+    xoff, yoff, t, m = read_series(_decode(sess.requests[0][1])[2])
+    assert t == (2 if series_type == "scatter" else 1)
+    assert _vec(m, 0) == [] and _vec(m, 1) == []
+    assert xoff == pytest.approx(1.7e9)   # stream origin: first x >= 1000
+    assert yoff == 0.0                    # 10 < 1000
+    assert s._origin == (1.7e9, 0.0)
+
+
+def test_surface_meshgrid_converted_to_grids():
+    sess = _FakeSession()
+    s = Series(sess, 7, 0, "surface")
+    xg, yg = [1.0, 2.0, 3.0, 4.0], [10.0, 20.0, 30.0]   # 3 rows x 4 cols
+    X, Y = np.meshgrid(xg, yg)
+    Z = np.arange(12).reshape(3, 4)
+    s.set_data_xyz(X.ravel(), Y.ravel(), Z.ravel())
+    assert [t for t, _ in sess.requests] == [P.REQ_SET_SAMPLES]
+    xoff, yoff, t, m = read_series(_decode(sess.requests[0][1])[2])
+    assert (t, xoff, yoff) == (15, 0.0, 0.0)            # SurfaceData
+    assert _vec(m, 0) == xg                             # x_grid: 4 cols
+    assert _vec(m, 1) == yg                             # y_grid: 3 rows
+    assert _vec(m, 2) == [float(v) for v in range(12)]  # z, row-major
+
+
+def test_surface_list_input_matches(monkeypatch):
+    from spectra import _series
+
+    monkeypatch.setattr(_series, "_numpy", lambda: None)  # pure-Python path
+    sess = _FakeSession()
+    s = Series(sess, 7, 0, "surface")
+    xg, yg = [1.0, 2.0, 3.0, 4.0], [10.0, 20.0, 30.0]
+    X, Y = np.meshgrid(xg, yg)
+    Z = np.arange(12).reshape(3, 4)
+    s.set_data_xyz(X.ravel().tolist(), Y.ravel().tolist(), Z.ravel().tolist())
+    xoff, yoff, t, m = read_series(_decode(sess.requests[0][1])[2])
+    assert t == 15
+    assert _vec(m, 0) == xg
+    assert _vec(m, 1) == yg
+    assert _vec(m, 2) == [float(v) for v in range(12)]
+
+
+def test_line3d_scatter3d_and_mesh_send_their_tables():
+    sess = _FakeSession()
+    s = Series(sess, 7, 0, "line3d")
+    s.set_data_xyz([0.0, 1.0, 2.0, 3.0], [3.0, 4.0, 5.0], [6.0, 7.0, 8.0])
+    assert [t for t, _ in sess.requests] == [P.REQ_SET_SAMPLES]
+    xoff, yoff, t, m = read_series(_decode(sess.requests[0][1])[2])
+    assert t == 13                                     # Line3DData
+    # Truncated to the shortest input, as before.
+    assert _vec(m, 0) == [0.0, 1.0, 2.0]
+    assert _vec(m, 1) == [3.0, 4.0, 5.0]
+    assert _vec(m, 2) == [6.0, 7.0, 8.0]
+
+    sess2 = _FakeSession()
+    Series(sess2, 7, 1, "scatter3d").set_data_xyz([0.0, 1.0], [2.0, 3.0], [4.0, 5.0])
+    xoff, yoff, t, m = read_series(_decode(sess2.requests[0][1])[2])
+    assert t == 14                                     # Scatter3DData
+    assert _vec(m, 0) == [0.0, 1.0]
+
+    sess3 = _FakeSession()
+    Series(sess3, 7, 2, "mesh").set_data_xyz([0.0, 1.0], [2.0, 3.0], [4.0, 5.0])
+    xoff, yoff, t, m = read_series(_decode(sess3.requests[0][1])[2])
+    assert t == 13                                     # mesh -> Line3DData

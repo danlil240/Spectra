@@ -375,7 +375,7 @@ class TestProtocolCompleteness:
     def test_all_python_request_types_unique(self):
         req_types = [
             P.REQ_CREATE_FIGURE, P.REQ_DESTROY_FIGURE, P.REQ_CREATE_AXES,
-            P.REQ_ADD_SERIES, P.REQ_REMOVE_SERIES, P.REQ_SET_DATA,
+            P.REQ_ADD_SERIES, P.REQ_REMOVE_SERIES, P.REQ_SET_SAMPLES,
             P.REQ_SET_PROPERTIES, P.REQ_SHOW, P.REQ_CLOSE_FIGURE,
             P.REQ_APPEND_DATA, P.REQ_GET_SNAPSHOT, P.REQ_LIST_FIGURES,
             P.REQ_RECONNECT, P.REQ_DISCONNECT,

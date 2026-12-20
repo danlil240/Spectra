@@ -12,6 +12,7 @@
 
 #include "daemon/figure_model.hpp"
 #include "ipc/message.hpp"
+#include "model_edits.hpp"
 #include "ui/theme/theme.hpp"
 
 using namespace spectra;
@@ -159,25 +160,24 @@ TEST(PaletteSlotTag, RoundTrip)
     EXPECT_EQ(ipc::parse_palette_slot_tag(""), -1);
 }
 
-TEST(PaletteSlotTag, FigureModelRecordsSlotAndAppliesDiff)
+TEST(PaletteSlotTag, FigureModelRecordsSlotAndRestoresIt)
 {
     daemon::FigureModel model;
     const uint64_t      fid = model.create_figure("t", 640, 480);
     model.add_axes(fid);
     const uint32_t si = model.add_series(fid, "s", "line");
-    model.set_series_color(fid, si, 1.0f, 0.0f, 0.0f, 1.0f);   // explicit first
+    // Explicit colour first.
+    ASSERT_TRUE(test::set_series_color(model, fid, si, 1.0f, 0.0f, 0.0f, 1.0f));
 
-    const ipc::DiffOp op = model.set_series_palette_index(fid, si, 4);
-    EXPECT_EQ(op.type, ipc::DiffOp::Type::SET_SERIES_COLOR);
-    EXPECT_EQ(op.str_val, "C4");
+    ASSERT_TRUE(test::set_series_palette_index(model, fid, si, 4));
     const auto snap = model.snapshot();
     ASSERT_EQ(snap.figures.size(), 1u);
     EXPECT_EQ(snap.figures[0].series[si].color_index, 4);
     EXPECT_EQ(snap.figures[0].series[si].color_letter, 0);
 
-    // Applying the diff (as a mirrored model does) restores the slot.
-    model.set_series_color(fid, si, 0.0f, 1.0f, 0.0f, 1.0f);
+    // A plain RGB change clears the slot; setting the slot again restores it.
+    ASSERT_TRUE(test::set_series_color(model, fid, si, 0.0f, 1.0f, 0.0f, 1.0f));
     EXPECT_EQ(model.snapshot().figures[0].series[si].color_index, -1);
-    ASSERT_TRUE(model.apply_diff_op(op));
+    ASSERT_TRUE(test::set_series_palette_index(model, fid, si, 4));
     EXPECT_EQ(model.snapshot().figures[0].series[si].color_index, 4);
 }

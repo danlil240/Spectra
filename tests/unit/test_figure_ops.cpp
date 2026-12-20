@@ -5,10 +5,13 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <memory>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "doc/doc_state.hpp"
@@ -72,6 +75,88 @@ std::vector<std::vector<uint64_t>> ids_per_axes(const doc::fb::FigureDocT& d)
         if (e && e->axes < out.size())
             out[e->axes].push_back(e->id);
     return out;
+}
+
+// Applies the Layout op @p op, Strict, to a fresh figure built from the
+// before-document @p d.  What the document form gives @p d is the expected
+// result: the bytes of the built figure's capture must match it (else the
+// decoded IDs, cells, twin hosts and series axes are compared).  @p dropped
+// takes the axes the layout removes.
+void layout_on_built_figure(const ipc::FigureDocument&          d,
+                            const ipc::SeriesOp&                op,
+                            std::vector<std::unique_ptr<Axes>>* dropped)
+{
+    std::string         why;
+    ipc::FigureDocument expected = d;
+    ASSERT_TRUE(ipc::apply_ops(expected, std::vector<ipc::SeriesOp>{op}, &why)) << why;
+    auto built = ipc::build_figure(d);
+    ASSERT_TRUE(built);
+    std::vector<std::unique_ptr<Axes>> built_dropped;
+    ASSERT_TRUE(ipc::apply_ops(*built,
+                               std::vector<ipc::SeriesOp>{op},
+                               ipc::OpsMode::Strict,
+                               &why,
+                               &built_dropped))
+        << why;
+    const auto after = ipc::capture_figure_document(*built, 1);
+    ASSERT_TRUE(after);
+    EXPECT_EQ(after->doc, expected.doc);
+    if (after->doc != expected.doc)
+    {
+        auto g = doc::decode<doc::fb::FigureDocT>(after->doc);
+        auto e = doc::decode<doc::fb::FigureDocT>(expected.doc);
+        ASSERT_TRUE(g);
+        ASSERT_TRUE(e);
+        ASSERT_EQ(g->axes.size(), e->axes.size());
+        for (size_t i = 0; i < g->axes.size() && i < e->axes.size(); ++i)
+        {
+            EXPECT_EQ(g->axes[i]->id, e->axes[i]->id);
+            EXPECT_EQ(g->axes[i]->cell, e->axes[i]->cell);
+            EXPECT_EQ(g->axes[i]->twin_of, e->axes[i]->twin_of);
+        }
+        EXPECT_EQ(ids_per_axes(*g), ids_per_axes(*e));
+    }
+    *dropped = std::move(built_dropped);
+}
+
+// The kept samples grouped by series, in series order: each series' blocks
+// concatenated (the ops may leave the blocks of a series anywhere).
+std::vector<std::pair<uint32_t, std::vector<uint8_t>>> samples_by_series(
+    const std::vector<ipc::FigureSamples>& samples)
+{
+    std::vector<std::pair<uint32_t, std::vector<uint8_t>>> out;
+    for (const auto& s : samples)
+    {
+        bool found = false;
+        for (auto& p : out)
+            if (p.first == s.series_index)
+            {
+                p.second.insert(p.second.end(), s.data.begin(), s.data.end());
+                found = true;
+                break;
+            }
+        if (!found)
+            out.emplace_back(s.series_index, s.data);
+    }
+    std::sort(out.begin(),
+              out.end(),
+              [](const auto& x, const auto& y) { return x.first < y.first; });
+    return out;
+}
+
+// invert_ops() gives the ops that undo @p ops on document @p before: applied
+// after them, they restore @p before exactly.
+void expect_invert_restores(const ipc::FigureDocument&        before,
+                            const std::vector<ipc::SeriesOp>& ops)
+{
+    std::vector<ipc::SeriesOp> inv;
+    std::string                why;
+    ASSERT_TRUE(ipc::invert_ops(before, ops, inv, &why)) << why;
+    ipc::FigureDocument after = before;
+    ASSERT_TRUE(ipc::apply_ops(after, ops, &why)) << why;
+    ASSERT_TRUE(ipc::apply_ops(after, inv, &why)) << why;
+    EXPECT_EQ(after.doc, before.doc);
+    EXPECT_EQ(samples_by_series(after.samples), samples_by_series(before.samples));
 }
 
 }   // namespace
@@ -683,4 +768,469 @@ TEST(FigureOps, SetAfterAKindChangeChecksTheNewKind)
     ASSERT_TRUE(now);
     EXPECT_EQ(now->node_id(), a_id);
     EXPECT_FLOAT_EQ(now->size(), 9.f);
+}
+
+// The Layout op of a figure that matches its document: nothing to send.
+TEST(FigureOps, LayoutOpOfAnEqualFigureIsNone)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    ipc::SeriesOp op;
+    EXPECT_FALSE(ipc::layout_op(fig, d->doc, op));
+}
+
+// A subplot added below reaches the document as a Layout op: the new axes
+// with its state and node ID, the rest by ID; the samples keep their places.
+TEST(FigureOps, LayoutAddsASubplotBelow)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    Axes& ax = fig.subplot(2, 1, 2);
+    ax.set_node_id(12345);
+    ax.xlabel("x");
+    ipc::SeriesOp op;
+    ASSERT_TRUE(ipc::layout_op(fig, d->doc, op));
+    std::string why;
+    ASSERT_TRUE(ipc::apply_ops(d->doc, &d->samples, std::vector<ipc::SeriesOp>{op}, &why)) << why;
+    auto after = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(after);
+    EXPECT_EQ(after->doc, d->doc);
+    ASSERT_EQ(after->samples.size(), d->samples.size());
+    for (size_t i = 0; i < after->samples.size(); ++i)
+    {
+        EXPECT_EQ(after->samples[i].series_index, d->samples[i].series_index);
+        EXPECT_EQ(after->samples[i].data, d->samples[i].data);
+    }
+}
+
+// A column added to the right, as add_subplot(right) remaps the cells: the
+// Layout op moves the axes over, gives the new one its place and state, and
+// the samples follow their series.
+TEST(FigureOps, LayoutAddsAColumnAndMovesCells)
+{
+    Figure fig;
+    Axes&  a = fig.subplot(2, 1, 1);
+    a.line(std::vector<float>{0.f, 1.f}, std::vector<float>{1.f, 2.f}).label("a");
+    Axes& b = fig.subplot(2, 1, 2);
+    b.line(std::vector<float>{0.f, 1.f}, std::vector<float>{2.f, 3.f}).label("b");
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    ASSERT_EQ(d->samples.size(), 2u);
+
+    std::vector<std::unique_ptr<Axes>> old = std::move(fig.axes_mut());
+    fig.axes_mut().resize(4);
+    for (size_t i = 0; i < old.size(); ++i)
+        if (old[i])
+            fig.axes_mut()[2 * i] = std::move(old[i]);
+    fig.set_grid(2, 2);
+    Axes& n = fig.subplot(2, 2, 0 * 2 + 1 + 1);
+    n.set_node_id(54321);
+
+    ipc::SeriesOp op;
+    ASSERT_TRUE(ipc::layout_op(fig, d->doc, op));
+    std::string why;
+    ASSERT_TRUE(ipc::apply_ops(d->doc, &d->samples, std::vector<ipc::SeriesOp>{op}, &why)) << why;
+    auto after = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(after);
+    EXPECT_EQ(after->doc, d->doc);
+    ASSERT_EQ(after->samples.size(), d->samples.size());
+    for (size_t i = 0; i < after->samples.size(); ++i)
+    {
+        EXPECT_EQ(after->samples[i].series_index, d->samples[i].series_index);
+        EXPECT_EQ(after->samples[i].data, d->samples[i].data);
+    }
+}
+
+// A twinx() twin: the Layout op adds the twin entry after its host; removed
+// again, it drops it.  The host's series and its samples stay.
+TEST(FigureOps, LayoutAddsAndRemovesATwin)
+{
+    Figure fig;
+    Axes&  host = fig.subplot(1, 1, 1);
+    host.line(std::vector<float>{0.f, 1.f}, std::vector<float>{1.f, 2.f}).label("a");
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    std::string why;
+
+    Axes& twin = host.twinx();
+    twin.set_node_id(424242);
+    ipc::SeriesOp op;
+    ASSERT_TRUE(ipc::layout_op(fig, d->doc, op));
+    ASSERT_TRUE(ipc::apply_ops(d->doc, &d->samples, std::vector<ipc::SeriesOp>{op}, &why)) << why;
+    auto added = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(added);
+    EXPECT_EQ(added->doc, d->doc);
+
+    host.remove_twin();
+    ASSERT_TRUE(ipc::layout_op(fig, d->doc, op));
+    ASSERT_TRUE(ipc::apply_ops(d->doc, &d->samples, std::vector<ipc::SeriesOp>{op}, &why)) << why;
+    auto removed = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(removed);
+    EXPECT_EQ(removed->doc, d->doc);
+    EXPECT_EQ(d->samples.size(), 1u);
+}
+
+// The Layout refusals: nothing changes, with a reason.
+TEST(FigureOps, LayoutRefusals)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    const std::vector<uint8_t> doc_before = d->doc;
+    Axes&                      ax         = *fig.axes()[0];
+    ASSERT_NE(ax.node_id(), 0u);
+    const uint64_t a_id = id_of(fig, "a");
+    ASSERT_NE(a_id, 0u);
+
+    const auto host_entry = [](uint64_t id, int cell)
+    {
+        auto e     = std::make_unique<doc::fb::AxesEntryT>();
+        e->id      = id;
+        e->cell    = cell;
+        e->twin_of = -1;
+        e->axes.Set(doc::fb::AxesStateT{});
+        return e;
+    };
+    auto refused = [&](const doc::fb::FigureDocT& layout)
+    {
+        ipc::FigureDocument copy = *d;
+        ipc::SeriesOp       op;
+        op.kind  = ipc::SeriesOp::Kind::Layout;
+        op.entry = doc::encode(layout);
+        const std::vector<ipc::SeriesOp> ops{op};
+        std::string                      why;
+        EXPECT_FALSE(ipc::apply_ops(copy, ops, &why));
+        EXPECT_FALSE(why.empty());
+        EXPECT_EQ(copy.doc, doc_before);
+        EXPECT_EQ(copy.samples.size(), 3u);
+    };
+
+    // A removed axes that still has a series: an empty layout removes it.
+    doc::fb::FigureDocT empty;
+    empty.grid_rows = 1;
+    empty.grid_cols = 1;
+    refused(empty);
+
+    // A new axes whose ID a series has.
+    doc::fb::FigureDocT taken;
+    taken.grid_rows = 1;
+    taken.grid_cols = 1;
+    taken.axes.push_back(host_entry(a_id, 0));
+    refused(taken);
+
+    // Two hosts in one cell.
+    doc::fb::FigureDocT double_cell;
+    double_cell.grid_rows = 1;
+    double_cell.grid_cols = 2;
+    double_cell.axes.push_back(host_entry(ax.node_id(), 0));
+    double_cell.axes.push_back(host_entry(999001, 0));
+    refused(double_cell);
+
+    // A twin whose twin_of names a twin.
+    doc::fb::FigureDocT bad_twin;
+    bad_twin.grid_rows = 1;
+    bad_twin.grid_cols = 1;
+    bad_twin.axes.push_back(host_entry(999001, 0));
+    auto self     = std::make_unique<doc::fb::AxesEntryT>();
+    self->id      = 999002;
+    self->cell    = -1;
+    self->twin_of = 1;
+    bad_twin.axes.push_back(std::move(self));
+    refused(bad_twin);
+
+    // A grid of 0.
+    doc::fb::FigureDocT no_grid;
+    no_grid.grid_rows = 0;
+    no_grid.grid_cols = 1;
+    refused(no_grid);
+
+    // A 3D axes in the layout.
+    doc::fb::FigureDocT three_d;
+    three_d.grid_rows = 1;
+    three_d.grid_cols = 1;
+    auto e3           = std::make_unique<doc::fb::AxesEntryT>();
+    e3->id            = 999003;
+    e3->cell          = 0;
+    e3->twin_of       = -1;
+    e3->axes.Set(doc::fb::Axes3DStateT{});
+    three_d.axes.push_back(std::move(e3));
+    refused(three_d);
+}
+
+// The Layout op applied to a Figure: a subplot below, a column added with the
+// cells moved, a twin added and a twin removed.  The built figure takes the
+// layout as the document form gives it; the removed twin comes out dropped.
+TEST(FigureOps, LayoutAppliesToAFigure)
+{
+    {
+        Figure fig;
+        build(fig);
+        auto d = ipc::capture_figure_document(fig, 1);
+        ASSERT_TRUE(d);
+        Axes& n = fig.subplot(2, 1, 2);
+        n.set_node_id(12345);
+        n.xlabel("x");
+        ipc::SeriesOp op;
+        ASSERT_TRUE(ipc::layout_op(fig, d->doc, op));
+        std::vector<std::unique_ptr<Axes>> dropped;
+        layout_on_built_figure(*d, op, &dropped);
+        EXPECT_TRUE(dropped.empty());
+    }
+    {
+        Figure fig;
+        Axes&  a = fig.subplot(2, 1, 1);
+        a.line(std::vector<float>{0.f, 1.f}, std::vector<float>{1.f, 2.f}).label("a");
+        Axes& b = fig.subplot(2, 1, 2);
+        b.line(std::vector<float>{0.f, 1.f}, std::vector<float>{2.f, 3.f}).label("b");
+        auto d = ipc::capture_figure_document(fig, 1);
+        ASSERT_TRUE(d);
+        ASSERT_EQ(d->samples.size(), 2u);
+
+        std::vector<std::unique_ptr<Axes>> old = std::move(fig.axes_mut());
+        fig.axes_mut().resize(4);
+        for (size_t i = 0; i < old.size(); ++i)
+            if (old[i])
+                fig.axes_mut()[2 * i] = std::move(old[i]);
+        fig.set_grid(2, 2);
+        Axes& n = fig.subplot(2, 2, 0 * 2 + 1 + 1);
+        n.set_node_id(54321);
+
+        ipc::SeriesOp op;
+        ASSERT_TRUE(ipc::layout_op(fig, d->doc, op));
+        std::vector<std::unique_ptr<Axes>> dropped;
+        layout_on_built_figure(*d, op, &dropped);
+        EXPECT_TRUE(dropped.empty());
+    }
+    {
+        Figure fig;
+        build(fig);
+        auto d = ipc::capture_figure_document(fig, 1);
+        ASSERT_TRUE(d);
+        Axes& host = *fig.axes()[0];
+        host.twinx().set_node_id(424242);
+        ipc::SeriesOp op;
+        ASSERT_TRUE(ipc::layout_op(fig, d->doc, op));
+        std::vector<std::unique_ptr<Axes>> dropped;
+        layout_on_built_figure(*d, op, &dropped);
+        EXPECT_TRUE(dropped.empty());
+    }
+    {
+        Figure fig;
+        build(fig);
+        Axes& host = *fig.axes()[0];
+        host.twinx().set_node_id(424242);
+        auto d = ipc::capture_figure_document(fig, 1);
+        ASSERT_TRUE(d);
+        host.remove_twin();
+        ipc::SeriesOp op;
+        ASSERT_TRUE(ipc::layout_op(fig, d->doc, op));
+        std::vector<std::unique_ptr<Axes>> dropped;
+        layout_on_built_figure(*d, op, &dropped);
+        ASSERT_EQ(dropped.size(), 1u);
+        EXPECT_EQ(dropped.at(0)->node_id(), 424242u);
+    }
+}
+
+// A Layout removing an axes that still holds a series: Strict refuses the
+// whole list with a reason, and the figure keeps its document and its axes.
+TEST(FigureOps, LayoutStrictRefusesAndKeepsTheFigure)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    doc::fb::FigureDocT empty;
+    empty.grid_rows = 1;
+    empty.grid_cols = 1;
+    ipc::SeriesOp op;
+    op.kind  = ipc::SeriesOp::Kind::Layout;
+    op.entry = doc::encode(empty);
+    const std::vector<ipc::SeriesOp>   ops{op};
+    std::string                        why;
+    std::vector<std::unique_ptr<Axes>> dropped;
+    EXPECT_FALSE(ipc::apply_ops(fig, ops, ipc::OpsMode::Strict, &why, &dropped));
+    EXPECT_FALSE(why.empty());
+    EXPECT_TRUE(dropped.empty());
+    auto after = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(after);
+    EXPECT_EQ(after->doc, d->doc);
+}
+
+// [A Layout adding a new axes, a Create of a series into it] as one Strict
+// list: the layout makes the axes first, the series lands in it, and the
+// figure ends up with what the document form gives.
+TEST(FigureOps, LayoutThenCreateIntoTheNewAxes)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+
+    doc::fb::FigureDocT layout;
+    layout.grid_rows  = 2;
+    layout.grid_cols  = 1;
+    auto existing     = std::make_unique<doc::fb::AxesEntryT>();
+    existing->id      = axes_of(fig).node_id();
+    existing->cell    = 0;
+    existing->twin_of = -1;
+    layout.axes.push_back(std::move(existing));
+    auto fresh     = std::make_unique<doc::fb::AxesEntryT>();
+    fresh->id      = 12345;
+    fresh->cell    = 1;
+    fresh->twin_of = -1;
+    fresh->axes.Set(doc::fb::AxesStateT{});
+    layout.axes.push_back(std::move(fresh));
+    ipc::SeriesOp layout_step;
+    layout_step.kind  = ipc::SeriesOp::Kind::Layout;
+    layout_step.entry = doc::encode(layout);
+
+    Figure other;
+    Axes&  oax = other.subplot(1, 1, 1);
+    oax.set_node_id(777000);   // create_op_for() needs the axes' ID; the op names 12345
+    auto& ls = oax.line(std::vector<float>{0.f, 1.f}, std::vector<float>{1.f, 2.f});
+    ls.label("n");
+    ls.set_node_id(777001);
+    ipc::SeriesOp create;
+    ASSERT_TRUE(ipc::create_op_for(other, ls, create));
+    create.axes  = 12345;
+    create.index = 0;
+
+    const std::vector<ipc::SeriesOp> ops{layout_step, create};
+    ipc::FigureDocument              expected = *d;
+    std::string                      why;
+    ASSERT_TRUE(ipc::apply_ops(expected, ops, &why)) << why;
+    ASSERT_TRUE(ipc::apply_ops(fig, ops, ipc::OpsMode::Strict, &why)) << why;
+    auto after = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(after);
+    EXPECT_EQ(after->doc, expected.doc);
+    Axes& made = *fig.axes()[1];
+    ASSERT_EQ(made.series().size(), 1u);
+    EXPECT_EQ(made.node_id(), 12345u);
+    EXPECT_EQ(made.series()[0]->node_id(), 777001u);
+}
+
+// The Remove inverse: a Create of the series with its entry, samples, axes and
+// place, which gives the document and the samples back.
+TEST(FigureOps, InvertRemoveOneSeries)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    const std::vector<ipc::SeriesOp> ops{remove_op(id_of(fig, "b"))};
+    expect_invert_restores(*d, ops);
+}
+
+// The Create inverse: a Remove of the series, which drops its entry and its
+// samples again.
+TEST(FigureOps, InvertCreateSeries)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    Axes& ax = *fig.axes()[0];
+    auto& ns = ax.line(std::vector<float>{0.f, 1.f}, std::vector<float>{5.f, 6.f});
+    ns.label("n");
+    ns.set_node_id(777001);
+    ipc::SeriesOp create;
+    ASSERT_TRUE(ipc::create_op_for(fig, ns, create));
+    create.axes  = axes_of(fig).node_id();
+    create.index = 3;   // after the three series build() made
+    const std::vector<ipc::SeriesOp> ops{create};
+    expect_invert_restores(*d, ops);
+}
+
+// The Move inverse: a Move back to the series' axes and place.
+TEST(FigureOps, InvertMoveWithinAxes)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    const std::vector<ipc::SeriesOp> ops{move_op(id_of(fig, "c"), axes_of(fig).node_id(), 0)};
+    expect_invert_restores(*d, ops);
+}
+
+// The Set inverse: a Set of the same node and props with the node's values
+// before, for a label, a colour and an axes title at once.
+TEST(FigureOps, InvertSetProps)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    axes_of(fig).series()[0]->label("a2");
+    axes_of(fig).series()[0]->color(Color{0.25f, 0.5f, 0.75f});
+    axes_of(fig).title("t");
+    std::vector<ipc::SeriesOp> ops;
+    ASSERT_TRUE(ipc::property_ops(fig, d->doc, ops));
+    ASSERT_FALSE(ops.empty());
+    expect_invert_restores(*d, ops);
+}
+
+// The Layout inverse both ways: a subplot added below comes back removed, and
+// a removed empty subplot comes back with its state.
+TEST(FigureOps, InvertLayoutAddsAndRemovesASubplot)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    Axes& ax = fig.subplot(2, 1, 2);
+    ax.set_node_id(12345);
+    ipc::SeriesOp add;
+    ASSERT_TRUE(ipc::layout_op(fig, d->doc, add));
+    expect_invert_restores(*d, std::vector<ipc::SeriesOp>{add});
+
+    Figure two;
+    Axes&  top = two.subplot(2, 1, 1);
+    top.line(std::vector<float>{0.f, 1.f}, std::vector<float>{1.f, 2.f}).label("a");
+    two.subplot(2, 1, 2);
+    auto d2 = ipc::capture_figure_document(two, 1);
+    ASSERT_TRUE(d2);
+    two.axes_mut()[1].reset();
+    ipc::SeriesOp drop;
+    ASSERT_TRUE(ipc::layout_op(two, d2->doc, drop));
+    expect_invert_restores(*d2, std::vector<ipc::SeriesOp>{drop});
+}
+
+// A mixed list: Remove, Move and Set together, each inverse found on the
+// document the ops before it left, undone in reverse order.
+TEST(FigureOps, InvertMixedOps)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    axes_of(fig).title("t");
+    std::vector<ipc::SeriesOp> sets;
+    ASSERT_TRUE(ipc::property_ops(fig, d->doc, sets));
+    ASSERT_EQ(sets.size(), 1u);
+    const std::vector<ipc::SeriesOp> ops{
+        remove_op(id_of(fig, "a")),
+        move_op(id_of(fig, "b"), axes_of(fig).node_id(), 1),
+        sets[0],
+    };
+    expect_invert_restores(*d, ops);
+}
+
+// An op that does not apply (a Remove of an unknown series) is refused, with
+// the reason apply_ops() would give.
+TEST(FigureOps, InvertRefusesAnOpThatDoesNotApply)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    const std::vector<ipc::SeriesOp> ops{remove_op(999999)};
+    std::vector<ipc::SeriesOp>       inv;
+    std::string                      why;
+    EXPECT_FALSE(ipc::invert_ops(*d, ops, inv, &why));
+    EXPECT_EQ(why, "no series has ID 999999");
 }

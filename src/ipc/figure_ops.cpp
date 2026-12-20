@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <set>
@@ -12,6 +13,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/logger.hpp>
 #include <spectra/series.hpp>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 
@@ -537,6 +539,562 @@ void diff_set_op(std::vector<SeriesOp>& out,
     out.push_back(std::move(op));
 }
 
+// The document's Layout op: the figure's 2D axes structure, as op.entry's
+// FigureDoc (grid, axes by ID, cells, twins), replaces the document's.
+// Everything is checked against @p value (as the ops before it left it)
+// first; a refusal changes nothing (the reason in *error).  On success the
+// grid and the axes follow the op (new ones from it, existing ones moved
+// over, in document order), the series take their axes' new index and follow
+// their axes in order, and @p kept's series_index follow the series.
+bool doc_layout(doc::fb::FigureDocT&        value,
+                std::vector<FigureSamples>& kept,
+                const SeriesOp&             op,
+                std::string*                error)
+{
+    auto layout = doc::decode<doc::fb::FigureDocT>(op.entry);   // its new entries move out
+    if (!layout)
+        return fail(error, "the layout does not verify");
+    if (layout->grid_rows < 1 || layout->grid_rows > 256 || layout->grid_cols < 1
+        || layout->grid_cols > 256)
+        return fail(error, "the grid is out of range");
+    for (const auto& e : value.axes)
+        if (e && e->axes.AsAxes3DState())
+            return fail(error, "the document has a 3D axes");
+
+    const size_t cells =
+        static_cast<size_t>(layout->grid_rows) * static_cast<size_t>(layout->grid_cols);
+    std::vector<char>  host(layout->axes.size(), 0);
+    std::set<uint64_t> ids;
+    std::set<int>      cell_taken;
+    for (size_t i = 0; i < layout->axes.size(); ++i)
+    {
+        const auto& e = layout->axes[i];
+        if (!e || e->id == 0)
+            return fail(error, "the layout has an axes without ID");
+        if (!ids.insert(e->id).second)
+            return fail(error, "ID " + std::to_string(e->id) + " is listed twice");
+        if (e->cell >= 0)
+        {
+            host[i] = 1;
+            if (e->twin_of != -1)
+                return fail(error, "a host has twin_of set");
+            if (static_cast<size_t>(e->cell) >= cells)
+                return fail(error, "the cell is outside the grid");
+            if (!cell_taken.insert(e->cell).second)
+                return fail(error, "two hosts in one cell");
+        }
+        else if (e->cell == -1)
+        {
+            if (e->twin_of < 0 || static_cast<size_t>(e->twin_of) >= layout->axes.size()
+                || !host[static_cast<size_t>(e->twin_of)])
+                return fail(error, "twin_of does not name a host");
+        }
+        else
+            return fail(error, "the cell is invalid");
+        if (e->axes.AsAxes3DState())
+            return fail(error, "the layout has a 3D axes");
+    }
+    {
+        std::set<int> twin_taken;
+        for (size_t i = 0; i < layout->axes.size(); ++i)
+            if (!host[i] && !twin_taken.insert(layout->axes[i]->twin_of).second)
+                return fail(error, "an axes has two twins");
+    }
+
+    // The document's axes by ID (its 3D entries are refused above).
+    std::unordered_map<uint64_t, size_t> by_id;
+    for (size_t i = 0; i < value.axes.size(); ++i)
+        if (value.axes[i] && value.axes[i]->id != 0)
+            by_id[value.axes[i]->id] = i;
+    for (size_t i = 0; i < layout->axes.size(); ++i)
+    {
+        const auto& e = layout->axes[i];
+        if (e->axes.AsAxesState())
+        {
+            // A new axes: its ID is no axes' or series' of the document.
+            if (by_id.count(e->id) || doc_series_index(value, e->id))
+                return fail(error, "ID " + std::to_string(e->id) + " is taken");
+            continue;
+        }
+        // An existing axes: it keeps what it is in the document.
+        const auto found = by_id.find(e->id);
+        if (found == by_id.end())
+            return fail(error, "no axes has ID " + std::to_string(e->id));
+        const auto& old      = *value.axes[found->second];
+        const bool  host_old = old.twin_of == -1;
+        if (host[i] && !host_old)
+            return fail(error, "an axes must stay a twin of the same host");
+        if (!host[i] && host_old)
+            return fail(error, "an axes must stay a host");
+        if (!host[i])
+        {
+            // The twin's host keeps its ID: the list's host's ID is the
+            // document twin's host's ID.
+            if (old.twin_of < 0 || static_cast<size_t>(old.twin_of) >= value.axes.size()
+                || !value.axes[static_cast<size_t>(old.twin_of)])
+                return fail(error, "the axes' host does not exist");
+            const auto& host_entry = layout->axes[static_cast<size_t>(e->twin_of)];
+            if (value.axes[static_cast<size_t>(old.twin_of)]->id != host_entry->id)
+                return fail(error, "the twin's host changed");
+        }
+    }
+    for (const auto& s : value.series)
+        if (s && s->axes >= value.axes.size())
+            return fail(error, "a series names an axes that does not exist");
+    // Axes not in the list are removed: no series may sit on one.
+    for (size_t i = 0; i < value.axes.size(); ++i)
+    {
+        const auto& old = value.axes[i];
+        if (!old || ids.count(old->id))
+            continue;
+        for (const auto& s : value.series)
+            if (s && s->axes == i)
+                return fail(error, "series on a removed axes");
+    }
+
+    // The new axes in document order: the hosts by cell, each with its twin.
+    std::vector<size_t> hosts;
+    for (size_t i = 0; i < layout->axes.size(); ++i)
+        if (host[i])
+            hosts.push_back(i);
+    std::sort(hosts.begin(),
+              hosts.end(),
+              [&layout](size_t a, size_t b)
+              { return layout->axes[a]->cell < layout->axes[b]->cell; });
+    std::unordered_map<int, size_t> twin_of_host;
+    for (size_t i = 0; i < layout->axes.size(); ++i)
+        if (!host[i])
+            twin_of_host[layout->axes[i]->twin_of] = i;
+
+    std::vector<std::unique_ptr<doc::fb::AxesEntryT>> fresh;
+    std::vector<size_t> old_to_new(value.axes.size(), std::numeric_limits<size_t>::max());
+    const auto          take = [&layout, &by_id, &value, &fresh, &old_to_new](size_t i)
+    {
+        // The op's entry for a new axes, the document's moved over for an
+        // existing one; cell and twin_of are set by the caller.
+        const int                            cell = layout->axes[i]->cell;
+        std::unique_ptr<doc::fb::AxesEntryT> entry;
+        if (layout->axes[i]->axes.AsAxesState())
+            entry = std::move(layout->axes[i]);
+        else
+        {
+            const size_t old_index = by_id[layout->axes[i]->id];
+            entry                  = std::move(value.axes[old_index]);
+            old_to_new[old_index]  = fresh.size();
+        }
+        entry->cell = cell;
+        return entry;
+    };
+    for (const size_t h : hosts)
+    {
+        auto entry     = take(h);
+        entry->twin_of = -1;
+        fresh.push_back(std::move(entry));
+        const size_t host_index = fresh.size() - 1;
+        const auto   found      = twin_of_host.find(h);
+        if (found == twin_of_host.end())
+            continue;
+        auto twin_entry     = take(found->second);
+        twin_entry->cell    = -1;
+        twin_entry->twin_of = static_cast<int>(host_index);
+        fresh.push_back(std::move(twin_entry));
+    }
+    value.axes = std::move(fresh);
+
+    // Every series takes its axes' new index, then the series follow their
+    // axes in order (stably: each axes keeps the order of its series).
+    std::vector<size_t> place(value.series.size());
+    for (size_t i = 0; i < value.series.size(); ++i)
+    {
+        place[i] = i;
+        if (value.series[i])
+            value.series[i]->axes = static_cast<uint32_t>(old_to_new[value.series[i]->axes]);
+    }
+    const auto axes_of_series = [&value](size_t i)
+    { return value.series[i] ? value.series[i]->axes : std::numeric_limits<uint32_t>::max(); };
+    std::stable_sort(place.begin(),
+                     place.end(),
+                     [&axes_of_series](size_t a, size_t b)
+                     { return axes_of_series(a) < axes_of_series(b); });
+    std::vector<std::unique_ptr<doc::fb::SeriesEntryT>> moved(place.size());
+    std::vector<uint32_t>                               new_place(value.series.size(), 0);
+    for (size_t i = 0; i < place.size(); ++i)
+    {
+        moved[i]            = std::move(value.series[place[i]]);
+        new_place[place[i]] = static_cast<uint32_t>(i);
+    }
+    value.series = std::move(moved);
+    for (auto& s : kept)
+        s.series_index = new_place[s.series_index];
+    value.grid_rows = layout->grid_rows;
+    value.grid_cols = layout->grid_cols;
+    return true;
+}
+
+// The figure's Layout op: op.entry's FigureDoc lays out the figure's 2D axes
+// — the grid, the axes by ID, their cells and their twins.  Everything is
+// checked against the figure first; a refusal changes nothing (the reason in
+// *why).  The listed hosts take their cells (the grid set to the op's), new
+// axes are made with their state, annotations and node ID, twins with
+// twinx() or released, and the axes the layout removes go to @p dropped
+// (unshared) when it is given.
+bool apply_layout(Figure&                             figure,
+                  const SeriesOp&                     op,
+                  std::vector<std::unique_ptr<Axes>>* dropped,
+                  std::string*                        why)
+{
+    const auto layout = doc::decode<doc::fb::FigureDocT>(op.entry);
+    if (!layout)
+    {
+        *why = "the layout does not verify";
+        return false;
+    }
+    if (layout->grid_rows < 1 || layout->grid_rows > 256 || layout->grid_cols < 1
+        || layout->grid_cols > 256)
+    {
+        *why = "the grid is out of range";
+        return false;
+    }
+    for (const auto& a : figure.all_axes())
+        if (a)
+        {
+            *why = "the figure has a 3D axes";
+            return false;
+        }
+    const size_t cells =
+        static_cast<size_t>(layout->grid_rows) * static_cast<size_t>(layout->grid_cols);
+    // The figure's 2D axes by ID (a host and its twin): an entry without a
+    // state names one of them.
+    std::set<uint64_t> ids;
+    for (const auto& a : figure.axes())
+    {
+        if (!a)
+            continue;
+        ids.insert(a->node_id());
+        if (const Axes* twin = a->twin())
+            ids.insert(twin->node_id());
+    }
+    for (const auto& e : layout->axes)
+    {
+        if (!e || e->id == 0)
+        {
+            *why = "the layout has an axes without ID";
+            return false;
+        }
+        if (e->cell >= 0)
+        {
+            if (static_cast<size_t>(e->cell) >= cells)
+            {
+                *why = "the cell is outside the grid";
+                return false;
+            }
+        }
+        else if (e->cell != -1)
+        {
+            *why = "the cell is invalid";
+            return false;
+        }
+        if (e->axes.AsAxes3DState())
+        {
+            *why = "the layout has a 3D axes";
+            return false;
+        }
+        if (!e->axes.AsAxesState() && ids.count(e->id) == 0)
+        {
+            *why = "no axes has ID " + std::to_string(e->id);
+            return false;
+        }
+    }
+
+    const int  rows    = layout->grid_rows;
+    const int  cols    = layout->grid_cols;
+    const auto discard = [dropped](std::unique_ptr<Axes> ax)
+    {
+        if (dropped)
+            dropped->push_back(std::move(ax));
+    };
+
+    // The twin the layout gives each host, host ID to twin ID: a host's twin
+    // with that ID stays, any other is released (a new one is made below).
+    std::unordered_map<uint64_t, uint64_t> twin_of_host;
+    for (const auto& e : layout->axes)
+    {
+        if (e->cell != -1 || e->twin_of < 0)
+            continue;
+        const size_t h = static_cast<size_t>(e->twin_of);
+        if (h < layout->axes.size() && layout->axes[h] && layout->axes[h]->cell >= 0)
+            twin_of_host[layout->axes[h]->id] = e->id;
+    }
+
+    // The figure's hosts by node ID, out of the list; the unlisted twin of
+    // each goes with the dropped ones.
+    std::unordered_map<uint64_t, std::unique_ptr<Axes>> hosts;
+    auto&                                               list = figure.axes_mut();
+    for (auto& a : list)
+        if (a)
+            hosts[a->node_id()] = std::move(a);
+    list.clear();
+    for (auto& [id, host] : hosts)
+    {
+        const auto keep = twin_of_host.find(id);
+        if (host->twin() && (keep == twin_of_host.end() || keep->second != host->twin()->node_id()))
+            discard(host->release_twin());
+    }
+
+    list.resize(cells);
+    for (const auto& e : layout->axes)
+    {
+        if (e->cell < 0)
+            continue;
+        const auto found = hosts.find(e->id);
+        if (found == hosts.end())
+            continue;   // a new axes, made below
+        list[static_cast<size_t>(e->cell)] = std::move(found->second);
+        hosts.erase(found);
+    }
+    figure.set_grid(rows, cols);
+    for (const auto& e : layout->axes)
+    {
+        if (e->cell < 0 || !e->axes.AsAxesState() || ids.count(e->id) != 0)
+            continue;   // the figure already has this axes
+        Axes& a = figure.subplot(rows, cols, e->cell + 1);
+        doc::apply(*e->axes.AsAxesState(), a);
+        a.clear_annotations();
+        for (const auto& ann : e->annotations)
+            if (ann)
+                doc::apply(*ann, a.text(0.0f, 0.0f, ""));
+        a.set_node_id(e->id);
+    }
+    for (const auto& e : layout->axes)
+    {
+        if (e->cell != -1)
+            continue;
+        const size_t h = e->twin_of >= 0 ? static_cast<size_t>(e->twin_of) : layout->axes.size();
+        if (h >= layout->axes.size() || !layout->axes[h] || layout->axes[h]->cell < 0
+            || !e->axes.AsAxesState())
+            continue;   // an existing twin stays as it is
+        Axes* host = list[static_cast<size_t>(layout->axes[h]->cell)].get();
+        if (!host)
+            continue;
+        Axes& t = host->twinx();
+        doc::apply(*e->axes.AsAxesState(), t);
+        t.clear_annotations();
+        for (const auto& ann : e->annotations)
+            if (ann)
+                doc::apply(*ann, t.text(0.0f, 0.0f, ""));
+        t.set_node_id(e->id);
+    }
+    // The hosts the layout does not list: out of every share group, dropped.
+    for (auto& entry : hosts)
+    {
+        entry.second->unshare_x();
+        entry.second->unshare_y();
+        discard(std::move(entry.second));
+    }
+    while (!list.empty() && !list.back())
+        list.pop_back();
+    if (figure.share_x() != ShareAxes::None)
+        figure.share_x(figure.share_x());
+    if (figure.share_y() != ShareAxes::None)
+        figure.share_y(figure.share_y());
+    figure.set_grid(rows, cols);
+    return true;
+}
+
+// The Set op that gives the node of @p op its values in @p value as the ops
+// before it left them: the same node and props, the node's table now as state
+// (decoded the way a Set's state is decoded in apply_ops()).  False with the
+// reason in *error when the node has no table to take the values from.
+bool doc_invert_set(const doc::fb::FigureDocT& value,
+                    const SeriesOp&            op,
+                    SeriesOp&                  out,
+                    std::string*               error)
+{
+    out.kind        = SeriesOp::Kind::Set;
+    out.node        = op.node;
+    out.series      = op.series;
+    out.axes        = op.axes;
+    out.annotation  = op.annotation;
+    out.props       = op.props;
+    const auto node = static_cast<PropertyNode>(op.node);
+    switch (node)
+    {
+        case PropertyNode::Figure:
+            if (!value.figure)
+                return fail(error, "the figure has no state");
+            out.state = doc::encode(*value.figure);
+            return true;
+        case PropertyNode::Series:
+        case PropertyNode::SeriesKind:
+        {
+            const auto found = doc_series_index(value, op.series);
+            if (!found)
+                return fail(error, "no series has ID " + std::to_string(op.series));
+            const auto& entry = *value.series[*found];
+            if (node == PropertyNode::Series)
+            {
+                if (!entry.series)
+                    return fail(error, "the series has no state");
+                out.state = doc::encode(*entry.series);
+                return true;
+            }
+            // The series type's own table: whichever member the union holds.
+            bool done = false;
+#define SPECTRA_IPC_INVERT_KIND(State, Class)       \
+    if (!done)                                      \
+        if (const auto* t = entry.kind.As##State()) \
+        {                                           \
+            out.state = doc::encode(*t);            \
+            done      = true;                       \
+        }
+            SPECTRA_DOC_SERIES_KIND(SPECTRA_IPC_INVERT_KIND)
+#undef SPECTRA_IPC_INVERT_KIND
+            if (done)
+                return true;
+            return fail(error, "the series has no kind");
+        }
+        case PropertyNode::Axes:
+        case PropertyNode::Annotation:
+        {
+            const auto found = doc_axes_index(value, op.axes);
+            if (!found)
+                return fail(error, "no axes has ID " + std::to_string(op.axes));
+            const auto& entry = *value.axes[*found];
+            if (node == PropertyNode::Annotation)
+            {
+                if (entry.axes.AsAxes3DState())
+                    return fail(error, "the axes is 3D");
+                if (op.annotation >= entry.annotations.size())
+                    return fail(error,
+                                "annotation " + std::to_string(op.annotation) + " is out of range");
+                out.state = doc::encode(*entry.annotations[op.annotation]);
+                return true;
+            }
+            if (const auto* t = entry.axes.AsAxesState())
+                out.state = doc::encode(*t);
+            else if (const auto* t = entry.axes.AsAxes3DState())
+                out.state = doc::encode(*t);
+            else
+                return fail(error, "the axes has no state");
+            return true;
+        }
+        default:
+            return fail(error, "unknown node " + std::to_string(op.node));
+    }
+}
+
+// The Layout op that puts the structure of @p value back: the grid and the
+// axes as they are now, in their order.  An axes the forward op @p op does
+// not list (one it removes) comes back with its state and annotations; the
+// ones it lists keep theirs without them.
+bool doc_invert_layout(const doc::fb::FigureDocT& value,
+                       const SeriesOp&            op,
+                       SeriesOp&                  out,
+                       std::string*               error)
+{
+    const auto layout = doc::decode<doc::fb::FigureDocT>(op.entry);
+    if (!layout)
+        return fail(error, "the layout does not verify");
+    std::set<uint64_t> listed;
+    for (const auto& e : layout->axes)
+        if (e)
+            listed.insert(e->id);
+    doc::fb::FigureDocT fresh;
+    fresh.grid_rows = value.grid_rows;
+    fresh.grid_cols = value.grid_cols;
+    // The list keeps the document's order, so twin_of (a document index)
+    // stays right as a list index; an empty slot would shift it.
+    for (const auto& e : value.axes)
+    {
+        if (!e)
+            return fail(error, "the document has an empty axes slot");
+        auto fe     = std::make_unique<doc::fb::AxesEntryT>();
+        fe->id      = e->id;
+        fe->cell    = e->cell;
+        fe->twin_of = e->twin_of;
+        if (!listed.count(e->id))
+        {
+            if (const auto* st = e->axes.AsAxesState())
+                fe->axes.Set(doc::fb::AxesStateT(*st));   // the union copies
+            else if (const auto* st = e->axes.AsAxes3DState())
+                fe->axes.Set(doc::fb::Axes3DStateT(*st));
+            for (const auto& ann : e->annotations)
+                if (ann)
+                    fe->annotations.push_back(std::make_unique<doc::fb::AnnotationStateT>(*ann));
+        }
+        fresh.axes.push_back(std::move(fe));
+    }
+    out.kind  = SeriesOp::Kind::Layout;
+    out.entry = doc::encode(fresh);
+    return true;
+}
+
+// The op that undoes @p op on the document @p value and its samples @p kept,
+// as the ops before it left them (invert_ops(), figure_ops.hpp).  False with
+// the reason in *error when the op does not apply to the document.
+bool doc_invert(const doc::fb::FigureDocT&     value,
+                std::span<const FigureSamples> kept,
+                const SeriesOp&                op,
+                SeriesOp&                      out,
+                std::string*                   error)
+{
+    out = SeriesOp{};
+    switch (op.kind)
+    {
+        case SeriesOp::Kind::Remove:
+        {
+            const auto found = doc_series_index(value, op.series);
+            if (!found)
+                return fail(error, "no series has ID " + std::to_string(op.series));
+            const size_t   k = *found;
+            const uint32_t a = value.series[k]->axes;
+            if (a >= value.axes.size() || !value.axes[a])
+                return fail(error, "the series' axes does not exist");
+            size_t place = 0;
+            for (size_t i = 0; i < k; ++i)
+                if (value.series[i] && value.series[i]->axes == a)
+                    ++place;
+            out.kind   = SeriesOp::Kind::Create;
+            out.series = op.series;
+            out.axes   = value.axes[a]->id;
+            out.index  = static_cast<uint32_t>(place);
+            out.entry  = doc::encode(*value.series[k]);
+            for (const auto& s : kept)
+                if (s.series_index == k)
+                    out.samples.push_back(s.data);
+            return true;
+        }
+        case SeriesOp::Kind::Create:
+            out.kind   = SeriesOp::Kind::Remove;
+            out.series = op.series;
+            return true;
+        case SeriesOp::Kind::Move:
+        {
+            const auto found = doc_series_index(value, op.series);
+            if (!found)
+                return fail(error, "no series has ID " + std::to_string(op.series));
+            const size_t   i = *found;
+            const uint32_t a = value.series[i]->axes;
+            if (a >= value.axes.size() || !value.axes[a])
+                return fail(error, "the series' axes does not exist");
+            size_t place = 0;
+            for (size_t j = 0; j < i; ++j)
+                if (value.series[j] && value.series[j]->axes == a)
+                    ++place;
+            out.kind   = SeriesOp::Kind::Move;
+            out.series = op.series;
+            out.axes   = value.axes[a]->id;
+            out.index  = static_cast<uint32_t>(place);
+            return true;
+        }
+        case SeriesOp::Kind::Set:
+            return doc_invert_set(value, op, out, error);
+        case SeriesOp::Kind::Layout:
+            return doc_invert_layout(value, op, out, error);
+    }
+    return fail(error, "unknown op kind " + std::to_string(static_cast<uint8_t>(op.kind)));
+}
+
 }   // namespace
 
 bool apply_ops(std::vector<uint8_t>&       doc,
@@ -689,6 +1247,12 @@ bool apply_ops(std::vector<uint8_t>&       doc,
             }
             return fail(error, "the axes has no state");
         }
+        if (op.kind == SeriesOp::Kind::Layout)
+        {
+            if (!doc_layout(*value, kept, op, error))
+                return false;
+            continue;
+        }
         // Create: the ID, the axes, the entry and the samples, then the place.
         bool taken = op.series == 0;
         for (const auto& e : value->series)
@@ -732,61 +1296,105 @@ bool apply_ops(std::vector<uint8_t>&       doc,
     return true;
 }
 
-bool apply_ops(Figure& figure, std::span<const SeriesOp> ops, OpsMode mode, std::string* error)
+bool invert_ops(const FigureDocument&     before,
+                std::span<const SeriesOp> ops,
+                std::vector<SeriesOp>&    inverse,
+                std::string*              error)
+{
+    FigureDocument cur = before;
+    inverse.clear();
+    for (const SeriesOp& op : ops)
+    {
+        // The inverse of one op is found on the document the ops before it
+        // left, then the op is applied to move on.
+        auto value = doc::decode<doc::fb::FigureDocT>(cur.doc);
+        if (!value)
+            return fail(error, "the document does not verify");
+        SeriesOp inv;
+        if (!doc_invert(*value, cur.samples, op, inv, error))
+            return false;
+        inverse.push_back(inv);
+        if (!apply_ops(cur.doc, &cur.samples, std::span(&op, 1), error))
+            return false;
+    }
+    std::reverse(inverse.begin(), inverse.end());
+    return true;
+}
+
+bool apply_ops(Figure&                             figure,
+               std::span<const SeriesOp>           ops,
+               OpsMode                             mode,
+               std::string*                        error,
+               std::vector<std::unique_ptr<Axes>>* dropped)
 {
     std::string why;
     if (mode == OpsMode::Strict)
     {
-        // Validate every op against the figure the ops before it leave.
-        std::set<uint64_t> present = series_ids(figure);
-        bool               ok      = true;
+        // A Layout op rearranges the axes as a whole: the list is checked
+        // against the figure as a document, and refused as one refuses it.
+        bool layout = false;
         for (const SeriesOp& op : ops)
+            layout = layout || op.kind == SeriesOp::Kind::Layout;
+        if (layout)
         {
-            if (op.kind == SeriesOp::Kind::Remove)
-            {
-                if (op.series == 0 || present.count(op.series) == 0)
-                {
-                    why = "no series has ID " + std::to_string(op.series);
-                    ok  = false;
-                    break;
-                }
-                present.erase(op.series);
-            }
-            else if (op.kind == SeriesOp::Kind::Move)
-            {
-                if (op.series == 0 || present.count(op.series) == 0)
-                {
-                    why = "no series has ID " + std::to_string(op.series);
-                    ok  = false;
-                    break;
-                }
-                if (!find_axes(figure, op.axes))
-                {
-                    why = "no axes has ID " + std::to_string(op.axes);
-                    ok  = false;
-                    break;
-                }
-            }
-            else if (op.kind == SeriesOp::Kind::Set)
-            {
-                if (!check_set(figure, ops, op, present, &why))
-                {
-                    ok = false;
-                    break;
-                }
-            }
-            else
-            {
-                if (!check_create(figure, op, present, &why))
-                {
-                    ok = false;
-                    break;
-                }
-                present.insert(op.series);
-            }
+            auto        d = doc::encode(doc::capture_document(figure));
+            std::string w;
+            if (!apply_ops(d, nullptr, ops, &w))
+                return fail(error, std::move(w));
         }
-        if (!ok)
-            return fail(error, std::move(why));
+        else
+        {
+            // Validate every op against the figure the ops before it leave.
+            std::set<uint64_t> present = series_ids(figure);
+            bool               ok      = true;
+            for (const SeriesOp& op : ops)
+            {
+                if (op.kind == SeriesOp::Kind::Remove)
+                {
+                    if (op.series == 0 || present.count(op.series) == 0)
+                    {
+                        why = "no series has ID " + std::to_string(op.series);
+                        ok  = false;
+                        break;
+                    }
+                    present.erase(op.series);
+                }
+                else if (op.kind == SeriesOp::Kind::Move)
+                {
+                    if (op.series == 0 || present.count(op.series) == 0)
+                    {
+                        why = "no series has ID " + std::to_string(op.series);
+                        ok  = false;
+                        break;
+                    }
+                    if (!find_axes(figure, op.axes))
+                    {
+                        why = "no axes has ID " + std::to_string(op.axes);
+                        ok  = false;
+                        break;
+                    }
+                }
+                else if (op.kind == SeriesOp::Kind::Set)
+                {
+                    if (!check_set(figure, ops, op, present, &why))
+                    {
+                        ok = false;
+                        break;
+                    }
+                }
+                else
+                {
+                    if (!check_create(figure, op, present, &why))
+                    {
+                        ok = false;
+                        break;
+                    }
+                    present.insert(op.series);
+                }
+            }
+            if (!ok)
+                return fail(error, std::move(why));
+        }
         for (const SeriesOp& op : ops)
         {
             if (op.kind == SeriesOp::Kind::Remove)
@@ -802,6 +1410,11 @@ bool apply_ops(Figure& figure, std::span<const SeriesOp> ops, OpsMode mode, std:
             else if (op.kind == SeriesOp::Kind::Set)
             {
                 if (!apply_set(figure, op, &why))
+                    return fail(error, std::move(why));
+            }
+            else if (op.kind == SeriesOp::Kind::Layout)
+            {
+                if (!apply_layout(figure, op, dropped, &why))
                     return fail(error, std::move(why));
             }
             else if (!apply_create(figure, op, &why))
@@ -843,6 +1456,17 @@ bool apply_ops(Figure& figure, std::span<const SeriesOp> ops, OpsMode mode, std:
         {
             std::string op_why;
             if (!apply_set(figure, op, &op_why))
+            {
+                failed = true;
+                if (why.empty())
+                    why = std::move(op_why);
+            }
+            continue;
+        }
+        if (op.kind == SeriesOp::Kind::Layout)
+        {
+            std::string op_why;
+            if (!apply_layout(figure, op, dropped, &op_why))
             {
                 failed = true;
                 if (why.empty())
@@ -934,6 +1558,90 @@ bool move_op_for(const Figure& figure, const Series& series, SeriesOp& out)
     out.series = series.node_id();
     out.axes   = axes->node_id();
     out.index  = static_cast<uint32_t>(index);
+    return true;
+}
+
+bool layout_op(const Figure& figure, std::span<const uint8_t> base, SeriesOp& out)
+{
+    const auto value = doc::decode<doc::fb::FigureDocT>(base);
+    if (!value)
+        return false;
+    for (const auto& a : figure.all_axes())
+        if (a)
+            return false;
+    for (const auto& e : value->axes)
+        if (e && e->axes.AsAxes3DState())
+            return false;
+    const int rows = std::max(1, figure.grid_rows());
+    const int cols = std::max(1, figure.grid_cols());
+
+    // The IDs the base has: only the axes it does not know go with their
+    // state and annotations (as add_axes_entry() captures them).
+    std::set<uint64_t> known;
+    for (const auto& e : value->axes)
+        if (e && e->id != 0)
+            known.insert(e->id);
+
+    doc::fb::FigureDocT fresh;
+    fresh.grid_rows = rows;
+    fresh.grid_cols = cols;
+    const auto add  = [&fresh, &known](const Axes& axes, int cell, int twin_of)
+    {
+        auto e     = std::make_unique<doc::fb::AxesEntryT>();
+        e->id      = axes.node_id();
+        e->cell    = cell;
+        e->twin_of = twin_of;
+        if (!known.count(e->id))
+        {
+            e->axes.Set(doc::capture(axes));
+            for (const auto& ann : axes.annotations())
+                if (ann)
+                    e->annotations.push_back(
+                        std::make_unique<doc::fb::AnnotationStateT>(doc::capture(*ann)));
+        }
+        fresh.axes.push_back(std::move(e));
+    };
+    for (size_t i = 0; i < figure.axes().size(); ++i)
+    {
+        const Axes* axes = figure.axes()[i].get();
+        if (!axes)
+            continue;   // an empty cell
+        if (axes->node_id() == 0)
+            return false;
+        add(*axes, static_cast<int>(i), -1);
+        if (const Axes* twin = axes->twin())
+        {
+            if (twin->node_id() == 0)
+                return false;
+            add(*twin, -1, static_cast<int>(fresh.axes.size() - 1));
+        }
+    }
+
+    // The same structure as the base: nothing to send.  Each entry as
+    // (ID, cell, the ID of its host: 0 for a host).
+    const auto shape = [](const doc::fb::FigureDocT& d)
+    {
+        std::vector<std::tuple<uint64_t, int, uint64_t>> out;
+        out.reserve(d.axes.size());
+        for (const auto& e : d.axes)
+            if (e)
+            {
+                const size_t host = static_cast<size_t>(e->twin_of);
+                out.emplace_back(e->id,
+                                 e->cell,
+                                 e->twin_of < 0 || host >= d.axes.size() || !d.axes[host]
+                                     ? 0u
+                                     : d.axes[host]->id);
+            }
+        return out;
+    };
+    if (std::max(1, value->grid_rows) == rows && std::max(1, value->grid_cols) == cols
+        && shape(*value) == shape(fresh))
+        return false;
+
+    out       = SeriesOp{};
+    out.kind  = SeriesOp::Kind::Layout;
+    out.entry = doc::encode(fresh);
     return true;
 }
 

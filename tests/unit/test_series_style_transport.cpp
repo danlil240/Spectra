@@ -1,7 +1,7 @@
 // Series line style and marker style (e.g. from a Python format string "r--o")
 // travel over multiproc IPC: the "line_style" / "marker_style" property tokens,
-// the SnapshotSeriesState fields and the SET_SERIES_LINE_STYLE /
-// SET_SERIES_MARKER_STYLE diff ops.  Unset fields keep the series defaults.
+// the SnapshotSeriesState fields and property changes on the daemon model.
+// Unset fields keep the series defaults.
 
 #include <gtest/gtest.h>
 
@@ -16,10 +16,12 @@
 #include "core/figure_layout.hpp"
 #include "agent/snapshot_figure_builder.hpp"
 #include "daemon/figure_model.hpp"
+#include "doc/doc_state.hpp"
 #include "ipc/codec.hpp"
 #include "ipc/colormap_state.hpp"
 #include "ipc/series_style_state.hpp"
 #include "ipc/style3d_state.hpp"
+#include "model_edits.hpp"
 #include "ui/app/figure_snapshot.hpp"
 #include "ui/overlay/legend_layout.hpp"
 
@@ -120,49 +122,6 @@ TEST(SeriesStyleTransport, SnapshotFieldsRoundTrip)
     EXPECT_EQ(back.series[1].marker_style, ipc::SERIES_STYLE_UNSET);
 }
 
-TEST(SeriesStyleTransport, DiffOpsRoundTripAndUpdateTheDaemonModel)
-{
-    daemon::FigureModel model;
-    const auto          fid = model.create_figure("f");
-    model.add_axes(fid);
-    uint32_t idx = 0;
-    model.add_series_with_diff(fid, "s", "line", 0, idx);
-
-    // Fresh series: unset.
-    auto snap = model.snapshot();
-    EXPECT_EQ(snap.figures[0].series[0].line_style, ipc::SERIES_STYLE_UNSET);
-    EXPECT_EQ(snap.figures[0].series[0].marker_style, ipc::SERIES_STYLE_UNSET);
-
-    auto op_ls =
-        round_trip(model.set_series_line_style(fid, idx, static_cast<uint8_t>(LineStyle::Dotted)));
-    EXPECT_EQ(op_ls.type, ipc::DiffOp::Type::SET_SERIES_LINE_STYLE);
-    EXPECT_EQ(op_ls.f1, static_cast<double>(LineStyle::Dotted));
-    auto op_ms = round_trip(
-        model.set_series_marker_style(fid, idx, static_cast<uint8_t>(MarkerStyle::Square)));
-    EXPECT_EQ(op_ms.type, ipc::DiffOp::Type::SET_SERIES_MARKER_STYLE);
-
-    snap = model.snapshot();
-    EXPECT_EQ(snap.figures[0].series[0].line_style, static_cast<uint8_t>(LineStyle::Dotted));
-    EXPECT_EQ(snap.figures[0].series[0].marker_style, static_cast<uint8_t>(MarkerStyle::Square));
-
-    // A peer's diff op is applied (and validated) by the model too.
-    daemon::FigureModel peer;
-    const auto          pid = peer.create_figure("p");
-    peer.add_axes(pid);
-    uint32_t pidx = 0;
-    peer.add_series_with_diff(pid, "s", "line", 0, pidx);
-    op_ls.figure_id = pid;
-    op_ms.figure_id = pid;
-    ASSERT_TRUE(peer.apply_diff_op(op_ls));
-    ASSERT_TRUE(peer.apply_diff_op(op_ms));
-    auto bad = op_ls;
-    bad.f1   = 42.0;
-    EXPECT_FALSE(peer.apply_diff_op(bad));
-    const auto psnap = peer.snapshot();
-    EXPECT_EQ(psnap.figures[0].series[0].line_style, static_cast<uint8_t>(LineStyle::Dotted));
-    EXPECT_EQ(psnap.figures[0].series[0].marker_style, static_cast<uint8_t>(MarkerStyle::Square));
-}
-
 TEST(SeriesStyleTransport, WindowBuildsStyledSeriesAndKeepsDefaultsWhenUnset)
 {
     ipc::SnapshotFigureState snap;
@@ -256,47 +215,11 @@ TEST(Style3DTransport, SnapshotFieldsRoundTrip)
     EXPECT_EQ(pb.axes[0].light_mode, 0);
 }
 
-TEST(Style3DTransport, DiffOpsUpdateModelAndLiveSeries)
+// Surface style through the op codec, built by hand (no model setter).
+TEST(Style3DTransport, SurfaceStyleCodecRoundTrip)
 {
-    daemon::FigureModel model;
-    const auto          fid = model.create_figure("f");
-    model.add_axes(fid, 0.0, 1.0, 0.0, 1.0, true);
-    uint32_t sidx = 0;
-    model.add_series_with_diff(fid, "s", "scatter3d", 0, sidx);
-
-    auto op = round_trip(model.update_series_style_3d(fid,
-                                                      sidx,
-                                                      [](ipc::SnapshotSeriesState& ss)
-                                                      { ss.depth_shade = 0; }));
-    EXPECT_EQ(op.type, ipc::DiffOp::Type::SET_SERIES_STYLE_3D);
-    auto lop = round_trip(model.update_axes_light_3d(fid,
-                                                     0,
-                                                     [](ipc::SnapshotAxisState& sa)
-                                                     {
-                                                         sa.light_mode = 1;
-                                                         sa.fog        = 0.5f;
-                                                     }));
-    EXPECT_EQ(lop.type, ipc::DiffOp::Type::SET_AXES_LIGHT_3D);
-    auto snap = model.snapshot();
-    EXPECT_EQ(snap.figures[0].series[0].depth_shade, 0);
-    EXPECT_EQ(snap.figures[0].axes[0].light_mode, 1);
-    EXPECT_FLOAT_EQ(snap.figures[0].axes[0].fog, 0.5f);
-
-    // The ops applied to live objects in a window.
     Axes3D                   ax;
-    std::vector<float>       v  = {0.0f, 1.0f};
-    auto&                    sc = ax.scatter3d(v, v, v);
-    ipc::SnapshotSeriesState ss;
-    ipc::series_style_3d_from_op(op, ss);
-    ipc::apply_series_style_3d(sc, ss);
-    EXPECT_FALSE(sc.depth_shade());
-    ipc::SnapshotAxisState sa;
-    ipc::axes_light_3d_from_op(lop, sa);
-    ipc::apply_axes_light_3d(ax, sa);
-    EXPECT_EQ(ax.light_mode(), LightMode::Headlight);
-    EXPECT_FLOAT_EQ(ax.fog(), 0.5f);
-
-    // Surface: edges + contour levels through the op.
+    std::vector<float>       v    = {0.0f, 1.0f};
     std::vector<float>       z    = {0.0f, 1.0f, 1.0f, 2.0f};
     auto&                    surf = ax.surface(v, v, z);
     ipc::DiffOp              sop;
@@ -313,20 +236,6 @@ TEST(Style3DTransport, DiffOpsUpdateModelAndLiveSeries)
     EXPECT_EQ(surf.contour_levels(), 6);
     EXPECT_FLOAT_EQ(surf.edge_color().r, 1.0f);
     EXPECT_FLOAT_EQ(surf.edge_color().a, 0.5f);
-
-    // The daemon keeps the edge colour and sends it with the op.
-    uint32_t sfidx = 0;
-    model.add_series_with_diff(fid, "surf", "surface", 0, sfidx);
-    auto eop = round_trip(model.update_series_style_3d(fid,
-                                                       sfidx,
-                                                       [](ipc::SnapshotSeriesState& ss)
-                                                       {
-                                                           ss.show_edges = true;
-                                                           ss.edge_color = {0.2f, 0.4f, 0.6f, 0.8f};
-                                                       }));
-    ASSERT_EQ(eop.data.size(), 4u);
-    EXPECT_FLOAT_EQ(eop.data[2], 0.6f);
-    EXPECT_FLOAT_EQ(model.snapshot().figures[0].series[sfidx].edge_color[3], 0.8f);
 }
 
 TEST(Style3DTransport, AppSnapshotCapturesAndWindowRebuilds3DStyle)
@@ -455,7 +364,9 @@ TEST(ColormapTransport, FigureSnapshotRebuildKeepsColormaps)
     EXPECT_TRUE(sc->has_colormap());
 }
 
-TEST(ColormapTransport, PropertyOpUpdatesModelAndLiveSeries)
+// Colormap property parsing and a user table through the op codec, built by
+// hand (no model setter).
+TEST(ColormapTransport, ColormapPropertyAndCustomTableCodecRoundTrip)
 {
     ipc::SnapshotSeriesState parsed;
     EXPECT_FALSE(ipc::parse_colormap_property("no-such-map", {}, parsed));
@@ -464,58 +375,11 @@ TEST(ColormapTransport, PropertyOpUpdatesModelAndLiveSeries)
     EXPECT_EQ(parsed.colormap, static_cast<uint8_t>(ColormapType::Inferno));
     EXPECT_TRUE(parsed.colormap_reversed);
 
-    daemon::FigureModel model;
-    const auto          fid = model.create_figure("f");
-    model.add_axes(fid, 0.0, 1.0, 0.0, 1.0, true);
-    uint32_t sidx = 0;
-    model.add_series_with_diff(fid, "surf", "surface", 0, sidx);
-
-    ipc::DiffOp op;
-    EXPECT_FALSE(model.update_series_colormap(fid, 99, [](ipc::SnapshotSeriesState&) {}, &op));
-    ASSERT_TRUE(model.update_series_colormap(
-        fid,
-        sidx,
-        [&](ipc::SnapshotSeriesState& ss)
-        {
-            ss.colormap          = parsed.colormap;
-            ss.colormap_reversed = parsed.colormap_reversed;
-        },
-        &op));
-    ipc::DiffOp rop;
-    ASSERT_TRUE(model.update_series_colormap(
-        fid,
-        sidx,
-        [](ipc::SnapshotSeriesState& ss)
-        {
-            ss.colormap_range_set = true;
-            ss.colormap_min       = -3.0f;
-            ss.colormap_max       = 3.0f;
-        },
-        &rop));
-    rop = round_trip(rop);
-    EXPECT_EQ(rop.type, ipc::DiffOp::Type::SET_SERIES_COLORMAP);
-    // The range op still carries the colormap set before.
-    EXPECT_EQ(static_cast<int>(rop.f1), static_cast<int>(ColormapType::Inferno));
-
-    const auto  model_snap = model.snapshot();
-    const auto& ms         = model_snap.figures[0].series[sidx];
-    EXPECT_EQ(ms.colormap, static_cast<uint8_t>(ColormapType::Inferno));
-    EXPECT_TRUE(ms.colormap_range_set);
-
-    // Applied to a live surface in a window.
+    // A user table through the op ("custom" + RGBA colours).
     Axes3D                   ax;
     std::vector<float>       g    = {0.0f, 1.0f};
     std::vector<float>       z    = {0.0f, 1.0f, 1.0f, 2.0f};
     auto&                    surf = ax.surface(g, g, z);
-    ipc::SnapshotSeriesState ss;
-    ipc::series_colormap_from_op(rop, ss);
-    ipc::apply_series_colormap(surf, ss);
-    EXPECT_EQ(surf.colormap_type(), ColormapType::Inferno);
-    EXPECT_TRUE(surf.colormap_reversed());
-    EXPECT_FLOAT_EQ(surf.colormap_min(), -3.0f);
-    EXPECT_FLOAT_EQ(surf.colormap_max(), 3.0f);
-
-    // A user table through the op ("custom" + RGBA colours).
     ipc::SnapshotSeriesState custom;
     ASSERT_TRUE(ipc::parse_colormap_property("custom",
                                              {0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f},
@@ -584,16 +448,13 @@ TEST(ColormapTransport, ColorbarVisibilityTravelsToTheWindow)
     EXPECT_TRUE(built->axes()[0]->colorbar_visible());
     EXPECT_FALSE(built->axes()[1]->colorbar_visible());
 
-    // Python property -> daemon model -> op.
+    // A property change reaches the model's snapshot.
     daemon::FigureModel model;
     const auto          fid = model.create_figure("f");
     model.add_axes(fid, 0.0, 1.0, 0.0, 1.0, false);
-    const auto op = round_trip(model.set_colorbar_visible(fid, 0, true));
-    EXPECT_EQ(op.type, ipc::DiffOp::Type::SET_COLORBAR_VISIBLE);
+    ASSERT_TRUE(test::set_colorbar_visible(model, fid, 0, true));
     EXPECT_TRUE(model.snapshot().figures[0].axes[0].colorbar_visible);
-    ipc::DiffOp off = op;
-    off.bool_val    = false;
-    EXPECT_TRUE(model.apply_diff_op(off));
+    ASSERT_TRUE(test::set_colorbar_visible(model, fid, 0, false));
     EXPECT_FALSE(model.snapshot().figures[0].axes[0].colorbar_visible);
 }
 
@@ -612,17 +473,13 @@ TEST(ColormapTransport, ColorbarLabelTravelsToTheWindow)
     auto built = agent::build_figure_from_snapshot(snap);
     EXPECT_EQ(built->axes()[0]->colorbar_label(), "Temperature (K)");
 
-    // Python property -> daemon model -> op.
+    // A property change reaches the model's snapshot.
     daemon::FigureModel model;
     const auto          fid = model.create_figure("f");
     model.add_axes(fid, 0.0, 1.0, 0.0, 1.0, false);
-    const auto op = round_trip(model.set_colorbar_label(fid, 0, "Depth (m)"));
-    EXPECT_EQ(op.type, ipc::DiffOp::Type::SET_COLORBAR_LABEL);
-    EXPECT_EQ(op.str_val, "Depth (m)");
+    ASSERT_TRUE(test::set_colorbar_label(model, fid, 0, "Depth (m)"));
     EXPECT_EQ(model.snapshot().figures[0].axes[0].colorbar_label, "Depth (m)");
-    ipc::DiffOp clear = op;
-    clear.str_val.clear();
-    EXPECT_TRUE(model.apply_diff_op(clear));
+    ASSERT_TRUE(test::set_colorbar_label(model, fid, 0, ""));
     EXPECT_TRUE(model.snapshot().figures[0].axes[0].colorbar_label.empty());
 }
 
@@ -646,33 +503,24 @@ TEST(AxisTicksTransport, FixedTicksTravelToTheWindow)
     EXPECT_EQ(bax->manual_xticks()->positions, (std::vector<double>{1.0, 5.0}));
     ASSERT_NE(bax->manual_yticks(), nullptr);
 
-    // Daemon model -> op (epoch-size values stay precise) -> model.
+    // A property change reaches the model's snapshot (epoch-size values stay
+    // precise); an axes the figure does not have is refused.
     daemon::FigureModel model;
     const auto          fid = model.create_figure("f");
     model.add_axes(fid, 0.0, 1.0, 0.0, 1.0, false);
-    ipc::DiffOp op;
-    EXPECT_FALSE(model.set_axis_ticks(fid, 7, 0, true, {1.0}, {}, &op));
+    doc::fb::AxesStateT         st;
+    const std::vector<uint16_t> props = {static_cast<uint16_t>(doc::AxesProp::Xticks)};
+    EXPECT_FALSE(
+        model.set_properties(fid, ipc::PropertyNode::Axes, 7, 0, props, doc::encode(st), nullptr));
     ASSERT_TRUE(
-        model.set_axis_ticks(fid, 0, 0, true, {1.7e9, 1.7e9 + 0.5}, {"start", "half"}, &op));
-    op = round_trip(op);
-    EXPECT_EQ(op.type, ipc::DiffOp::Type::SET_AXIS_TICKS);
-    EXPECT_EQ(model.snapshot().figures[0].axes[0].xtick_labels[0], "start");
+        test::set_axis_ticks(model, fid, 0, 0, true, {1.7e9, 1.7e9 + 0.5}, {"start", "half"}));
+    auto msnap = model.snapshot();
+    EXPECT_EQ(msnap.figures[0].axes[0].xtick_labels[0], "start");
+    EXPECT_EQ(msnap.figures[0].axes[0].xtick_positions, (std::vector<double>{1.7e9, 1.7e9 + 0.5}));
 
     // Back to automatic.
-    ASSERT_TRUE(model.set_axis_ticks(fid, 0, 0, false, {}, {}, &op));
-    EXPECT_TRUE(model.apply_diff_op(round_trip(op)));
+    ASSERT_TRUE(test::set_axis_ticks(model, fid, 0, 0, false, {}, {}));
     EXPECT_FALSE(model.snapshot().figures[0].axes[0].xticks_set);
-
-    // Malformed ops are rejected.
-    ipc::SnapshotAxisState sa;
-    ipc::DiffOp            bad = op;
-    bad.f1                     = 2.0;
-    EXPECT_FALSE(ipc::axis_ticks_from_op(bad, sa));
-    bad.f1      = 0.0;
-    bad.data    = {0.0f, 1.0f};
-    bad.f3      = 3.0;
-    bad.str_val = "a";
-    EXPECT_FALSE(ipc::axis_ticks_from_op(bad, sa));
 }
 
 // ─── twinx(): a second y axis on the right ──────────────────────────────────

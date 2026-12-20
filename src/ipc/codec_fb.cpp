@@ -1005,7 +1005,7 @@ static std::optional<std::vector<SeriesOp>> read_fb_series_ops(
     out.reserve(ops->size());
     for (const auto* f : *ops)
     {
-        if (static_cast<uint8_t>(f->kind()) > static_cast<uint8_t>(SeriesOp::Kind::Set))
+        if (static_cast<uint8_t>(f->kind()) > static_cast<uint8_t>(SeriesOp::Kind::Layout))
             return std::nullopt;
         if (f->node() > static_cast<uint8_t>(PropertyNode::Annotation))
             return std::nullopt;

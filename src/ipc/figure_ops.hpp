@@ -9,6 +9,7 @@
 // cache and its Figure.  The same function on the same document gives every
 // side the same result.
 
+#include <memory>
 #include <span>
 #include <string>
 #include <vector>
@@ -18,6 +19,7 @@
 
 namespace spectra
 {
+class Axes;
 class Figure;
 }   // namespace spectra
 
@@ -39,6 +41,13 @@ namespace spectra::ipc
 //    is out of range or whose axes is 3D, a SeriesKind on a series whose kind
 //    is empty, an ID that is not one of the node's table's, or a state that
 //    does not verify.
+//  - Layout: `entry` does not verify as a FigureDoc, a grid side outside
+//    1..256, a 3D axes of the document or of the entry, an ID that is 0,
+//    listed twice, or taken by an axes or series of the document, a host
+//    outside the grid or twice in one cell, a twin_of that does not name a
+//    host, two twins of one axes, an axes the document does not have, an
+//    axes that changes between host and twin or to another host, or a series
+//    on an axes the layout removes.
 bool apply_ops(std::vector<uint8_t>&       doc,
                std::vector<FigureSamples>* samples,
                std::span<const SeriesOp>   ops,
@@ -50,6 +59,22 @@ inline bool apply_ops(FigureDocument&           d,
 {
     return apply_ops(d.doc, &d.samples, ops, error);
 }
+
+// The ops that undo @p ops on document @p before (bytes and samples): applied
+// after them, they give back @p before exactly.  Each op's inverse is found
+// on the document as the ops before it leave it; the result lists them in
+// reverse order.  False (reason in @p error) when an op does not apply, as
+// apply_ops() refuses it.
+//  - Remove: a Create of the series with its entry, samples, axes and place.
+//  - Create: a Remove.
+//  - Move: a Move back to its axes and place.
+//  - Set: a Set of the same node and props with the node's values before.
+//  - Layout: a Layout of the structure before; an axes it removed comes
+//    back with its state and annotations.
+bool invert_ops(const FigureDocument&     before,
+                std::span<const SeriesOp> ops,
+                std::vector<SeriesOp>&    inverse,
+                std::string*              error = nullptr);
 
 enum class OpsMode
 {
@@ -71,11 +96,15 @@ enum class OpsMode
 // created there again from its own entry and samples, keeping its node ID.
 // A Set op sets the properties on the node with its ID; refused the way a
 // document's Set is refused (Strict), skipped when the node is not in the
-// figure (Lenient).
-bool apply_ops(Figure&                   figure,
-               std::span<const SeriesOp> ops,
-               OpsMode                   mode,
-               std::string*              error = nullptr);
+// figure (Lenient).  A Layout op rearranges the figure's 2D axes as the op
+// lists them: hosts to their cells (the grid set to the op's), new axes made
+// with their state, annotations and node ID, twins made with twinx() or
+// released; the axes it removes go to @p dropped (unshared) when given.
+bool apply_ops(Figure&                             figure,
+               std::span<const SeriesOp>           ops,
+               OpsMode                             mode,
+               std::string*                        error   = nullptr,
+               std::vector<std::unique_ptr<Axes>>* dropped = nullptr);
 
 // The op that creates @p series again where it is in @p figure, with its
 // node ID, properties and samples (the undo of a Remove).  False when the
@@ -87,6 +116,13 @@ bool create_op_for(const Figure& figure, const Series& series, SeriesOp& out);
 // place), by node ID.  False when the series is not in the figure or it or its
 // axes has no node ID.
 bool move_op_for(const Figure& figure, const Series& series, SeriesOp& out);
+
+// The Layout op that brings document @p base's 2D axes structure (grid, axes
+// by node ID, cells, twins) to @p figure's: an axes base does not have goes
+// with its state and annotations, the others by ID only.  False when the two
+// have the same structure, when base does not decode, when either has a 3D
+// axes, or when an axes of the figure has node ID 0 (the caller gives it one).
+bool layout_op(const Figure& figure, std::span<const uint8_t> base, SeriesOp& out);
 
 // The property changes that bring document @p base to @p figure: one Set op
 // per node that differs, in Figure, then axes (with their annotations), then

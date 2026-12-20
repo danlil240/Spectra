@@ -127,6 +127,8 @@ set(SPECTRA_UNIT_TESTS
     test_get_document
     test_figure_ops
     test_window_ops
+    test_ops_touches
+    test_window_undo
     test_publish_pacer
     test_bugfix_data
     test_bugfix_embed

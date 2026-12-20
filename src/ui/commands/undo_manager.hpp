@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -25,6 +26,12 @@ struct UndoAction
     // end_group() lists every owner of its children here, nested groups
     // included).  remove_owned() matches `owner` and every entry.
     std::vector<const void*> owners{};
+
+    // The callbacks reach the document only through operations by node ID,
+    // never through pointers to figures, axes or series: the action stays
+    // valid when its figure is built again (a window process).  A group is
+    // this when all its actions are.
+    bool by_ops = false;
 
     // Whether removing `token`'s actions must drop this one.
     bool owned_by(const void* token) const;
@@ -101,13 +108,27 @@ class UndoManager
     // Returns the number of top-level actions removed; nullptr removes nothing.
     size_t remove_owned(const void* owner);
 
+    // Remove every undo/redo (and pending group) action @p pred selects.
+    // Returns the number of actions removed.
+    size_t remove_if(const std::function<bool(const UndoAction&)>& pred);
+
     // Begin/end a group: multiple pushes between begin_group/end_group
     // are treated as a single undoable action.
     void begin_group(const std::string& description);
     void end_group();
     bool in_group() const;
 
+    // Called with every action push() gets (one in a group too) before it is
+    // stored, on the pushing thread, outside the lock; not for an action
+    // pushed while an undo or redo runs its callback.  A window process
+    // swaps the callbacks for operations there (agent/window_undo.hpp).
+    // Empty: none.
+    void set_push_hook(std::function<void(UndoAction&)> hook);
+
    private:
+    std::function<void(UndoAction&)> push_hook_;
+    std::atomic<int>                 running_{0};   // undo/redo callbacks running
+
     mutable std::mutex      mutex_;
     std::vector<UndoAction> undo_stack_;
     std::vector<UndoAction> redo_stack_;

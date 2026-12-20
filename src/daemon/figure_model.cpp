@@ -13,7 +13,6 @@
 #include <spectra/series_image.hpp>
 #include <utility>
 
-#include "../agent/live_figure_ops.hpp"
 #include "../doc/doc_state.hpp"
 #include "../agent/snapshot_figure_builder.hpp"
 #include "../ipc/annotation_state.hpp"
@@ -141,6 +140,8 @@ ipc::SnapshotAxisState FigureModel::axes_state(const FigureData& fd, uint32_t in
     if (index >= fd.axes.size())
         return {};
     const AxesBase* ax = fd.axes[index];
+    if (!ax)
+        return {};   // a window's Layout removed it: its number stays taken
     if (auto* a2 = dynamic_cast<const Axes*>(ax); a2 && a2->is_twin())
         return twin_snapshot_state(*a2, axes_index_of(fd, a2->twin_host()));
     return axes_snapshot_state(ax);
@@ -355,89 +356,55 @@ bool FigureModel::set_data(FigureData&               fd,
     return true;
 }
 
+// The ops the requests above make (the backend's own: no client sends them
+// as STATE_DIFF any more; windows change figures with REQ_APPLY_OPS).
 bool FigureModel::apply(FigureData& fd, const ipc::DiffOp& op)
 {
-    using T            = ipc::DiffOp::Type;
-    Figure& fig        = *fd.live;
-    auto    has_axes   = [&] { return op.axes_index < fd.axes.size(); };
-    auto    has_series = [&] { return op.series_index < fd.series.size(); };
+    using T      = ipc::DiffOp::Type;
+    AxesBase* a  = op.axes_index < fd.axes.size() ? fd.axes[op.axes_index] : nullptr;
+    auto*     a2 = dynamic_cast<Axes*>(a);
+    auto*     a3 = dynamic_cast<Axes3D*>(a);
 
     switch (op.type)
     {
-        // Figure
-        case T::SET_FIGURE_TITLE:
-            fig.set_tab_title(op.str_val);
-            return true;
-        case T::SET_LEGEND_POSITION:
-        case T::SET_FIGURE_SUPTITLE:
-        case T::SET_FIGURE_LAYOUT:
-            agent::apply_diff_op_to(fig, op, nullptr, nullptr);
-            return true;
         case T::SET_FIGURE_STYLE:
             if (!style::find(op.str_val))
                 return false;
-            fig.apply_style(op.str_val);
+            fd.live->apply_style(op.str_val);
             return true;
-
-        // Axes
         case T::SET_AXIS_LIMITS:
+            if (a2)
+            {
+                if (!a2->is_twin())   // a twin's x axis is its host's
+                    a2->xlim(op.f1, op.f2);
+                a2->ylim(op.f3, op.f4);
+            }
+            else if (a3)
+            {
+                a3->xlim(op.f1, op.f2);
+                a3->ylim(op.f3, op.f4);
+            }
+            return a != nullptr;
         case T::SET_AXIS_ZLIMITS:
+            if (a3)
+                a3->zlim(op.f1, op.f2);
+            return a3 != nullptr;
         case T::SET_GRID_VISIBLE:
-        case T::SET_COLORBAR_VISIBLE:
-        case T::SET_COLORBAR_LABEL:
-        case T::SET_AXIS_XLABEL:
-        case T::SET_AXIS_YLABEL:
-        case T::SET_AXIS_TITLE:
-        case T::SET_AXIS_SCALE:
-        case T::SET_AXES_LIGHT_3D:
-            if (!has_axes())
-                return false;
-            agent::apply_diff_op_to(fig, op, fd.axes[op.axes_index], nullptr);
-            return true;
-        case T::SET_AXIS_TICKS:
-        {
-            ipc::SnapshotAxisState sa;
-            if (!has_axes() || !ipc::axis_ticks_from_op(op, sa))
-                return false;
-            agent::apply_diff_op_to(fig, op, fd.axes[op.axes_index], nullptr);
-            return true;
-        }
-        case T::ADD_ANNOTATION:
-        case T::SET_ANNOTATION:
+            if (a2)
+                a2->grid(op.bool_val);   // hides AxesBase::grid()
+            else if (a)
+                a->grid(op.bool_val);
+            return a != nullptr;
         case T::CLEAR_ANNOTATIONS:
-        {
-            auto* ax = has_axes() ? dynamic_cast<Axes*>(fd.axes[op.axes_index]) : nullptr;
-            if (!ax)
-                return false;
-            auto list = axes_state(fd, op.axes_index).annotations;
-            if (!ipc::apply_annotation_op(list, op))
-                return false;
-            agent::sync_live_annotations(*ax, list);
-            return true;
-        }
-
-        // Series
+            if (a2)
+                a2->clear_annotations();
+            return a2 != nullptr;
         case T::SET_SERIES_DATA:
-            if (!has_series())
+            if (op.series_index >= fd.series.size())
                 return false;
             return set_data(fd, op.series_index, op.data, op.f1, op.f2);
-        case T::SET_SERIES_CATEGORIES:
-        {
-            std::vector<std::string> names;
-            if (!has_series() || !ipc::categories_from_op(op, names))
-                return false;
-            if (fd.series[op.series_index].placeholder)
-                fd.series[op.series_index].categories = std::move(names);   // for its data
-            else if (series_at(fd, op.series_index))
-            {
-                ipc::SnapshotSeriesState ss = series_state(fd, op.series_index);
-                ss.categories               = std::move(names);
-                note_samples(fd, replace_series(fd, op.series_index, std::move(ss)));
-            }
-            return true;
-        }
         case T::SET_SERIES_COLOR_VALUES:
-            if (!has_series() || op.data.size() > ipc::MAX_COLOR_VALUES)
+            if (op.series_index >= fd.series.size() || op.data.size() > ipc::MAX_COLOR_VALUES)
                 return false;
             if (Series* s = series_at(fd, op.series_index))
             {
@@ -445,47 +412,6 @@ bool FigureModel::apply(FigureData& fd, const ipc::DiffOp& op)
                 note_samples(fd, s);   // colour values travel with the samples
             }
             return true;
-        case T::SET_SERIES_LINE_STYLE:
-        case T::SET_SERIES_MARKER_STYLE:
-        {
-            const uint8_t max = op.type == T::SET_SERIES_LINE_STYLE ? ipc::LINE_STYLE_WIRE_MAX
-                                                                    : ipc::MARKER_STYLE_WIRE_MAX;
-            if (!has_series() || ipc::style_wire_from_double(op.f1, max) == ipc::SERIES_STYLE_UNSET)
-                return false;
-            (op.type == T::SET_SERIES_LINE_STYLE ? fd.series[op.series_index].line_style_set
-                                                 : fd.series[op.series_index].marker_style_set) =
-                true;
-            agent::apply_diff_op_to(fig, op, nullptr, series_at(fd, op.series_index));
-            return true;
-        }
-        case T::SET_SERIES_LABEL:
-            if (!has_series())
-                return false;
-            fd.series[op.series_index].name = op.str_val;
-            agent::apply_diff_op_to(fig, op, nullptr, series_at(fd, op.series_index));
-            return true;
-        case T::SET_SERIES_VISIBLE:
-            if (!has_series())
-                return false;
-            if (fd.series[op.series_index].placeholder)
-            {
-                fd.series[op.series_index].visible = op.bool_val;
-                return true;
-            }
-            agent::apply_diff_op_to(fig, op, nullptr, series_at(fd, op.series_index));
-            return true;
-        case T::SET_SERIES_COLOR:
-        case T::SET_OPACITY:
-        case T::SET_SERIES_DRAW_STYLE:
-        case T::SET_LINE_WIDTH:
-        case T::SET_MARKER_SIZE:
-        case T::SET_SERIES_STYLE_3D:
-        case T::SET_SERIES_COLORMAP:
-            if (!has_series())
-                return false;
-            agent::apply_diff_op_to(fig, op, nullptr, series_at(fd, op.series_index));
-            return true;
-
         default:
             return false;
     }
@@ -568,16 +494,20 @@ uint32_t FigureModel::add_axes(uint64_t figure_id,
     sa.is_3d = is_3d;
     ipc::style_new_axes(fig.style_name(), sa);
 
-    // The next grid slot (twinx() twins take none); the grid grows to fit.
-    const auto slot = static_cast<int>(std::count_if(fd->axes.begin(),
-                                                     fd->axes.end(),
-                                                     [](const AxesBase* a)
-                                                     {
-                                                         auto* a2 = dynamic_cast<const Axes*>(a);
-                                                         return !a2 || !a2->is_twin();
-                                                     }));
-    int        rows = std::max(1, fig.grid_rows());
-    const int  cols = std::max(1, fig.grid_cols());
+    // The next grid slot: the first cell neither axes() nor all_axes() holds
+    // (a window's Layout may have moved or removed axes, so the count of
+    // fd->axes is not it; subplot() would return one that is there).  The
+    // grid grows to fit; twinx() twins take no cell.
+    auto taken = [&fig](size_t i)
+    {
+        return (i < fig.axes().size() && fig.axes()[i] != nullptr)
+               || (i < fig.all_axes().size() && fig.all_axes()[i] != nullptr);
+    };
+    int slot = 0;
+    while (taken(static_cast<size_t>(slot)))
+        ++slot;
+    int       rows = std::max(1, fig.grid_rows());
+    const int cols = std::max(1, fig.grid_cols());
     while (rows * cols < slot + 1)
         ++rows;
     AxesBase* ax = nullptr;
@@ -803,169 +733,7 @@ ipc::DiffOp FigureModel::set_grid_visible(uint64_t figure_id, uint32_t axes_inde
     return op;
 }
 
-ipc::DiffOp FigureModel::set_colorbar_visible(uint64_t figure_id, uint32_t axes_index, bool visible)
-{
-    std::lock_guard lock(mu_);
-    auto            op = axes_op(ipc::DiffOp::Type::SET_COLORBAR_VISIBLE, figure_id, axes_index);
-    op.bool_val        = visible;
-    if (FigureData* fd = owned(figure_id))
-        apply(*fd, op);
-    bump_revision();
-    return op;
-}
-
-ipc::DiffOp FigureModel::set_colorbar_label(uint64_t           figure_id,
-                                            uint32_t           axes_index,
-                                            const std::string& label)
-{
-    std::lock_guard lock(mu_);
-    auto            op = axes_op(ipc::DiffOp::Type::SET_COLORBAR_LABEL, figure_id, axes_index);
-    op.str_val         = label;
-    if (FigureData* fd = owned(figure_id))
-        apply(*fd, op);
-    bump_revision();
-    return op;
-}
-
-bool FigureModel::set_axis_ticks(uint64_t                 figure_id,
-                                 uint32_t                 axes_index,
-                                 int                      axis,
-                                 bool                     set,
-                                 std::vector<double>      positions,
-                                 std::vector<std::string> labels,
-                                 ipc::DiffOp*             op_out)
-{
-    std::lock_guard lock(mu_);
-    FigureData*     fd = owned(figure_id);
-    if (!fd || !axes_at(*fd, axes_index) || (axis != 0 && axis != 1))
-        return false;
-    ipc::SnapshotAxisState sa = axes_state(*fd, axes_index);
-    ipc::set_axis_ticks_state(sa, axis, set, std::move(positions), std::move(labels));
-    const ipc::DiffOp op = ipc::make_axis_ticks_op(figure_id, axes_index, axis, sa);
-    apply(*fd, op);   // a 3D axes has no fixed ticks
-    bump_revision();
-    if (op_out)
-        *op_out = op;
-    return true;
-}
-
-ipc::DiffOp FigureModel::set_axis_xlabel(uint64_t           figure_id,
-                                         uint32_t           axes_index,
-                                         const std::string& label)
-{
-    std::lock_guard lock(mu_);
-    auto            op = axes_op(ipc::DiffOp::Type::SET_AXIS_XLABEL, figure_id, axes_index);
-    op.str_val         = label;
-    if (FigureData* fd = owned(figure_id))
-        apply(*fd, op);
-    bump_revision();
-    return op;
-}
-
-ipc::DiffOp FigureModel::set_axis_ylabel(uint64_t           figure_id,
-                                         uint32_t           axes_index,
-                                         const std::string& label)
-{
-    std::lock_guard lock(mu_);
-    auto            op = axes_op(ipc::DiffOp::Type::SET_AXIS_YLABEL, figure_id, axes_index);
-    op.str_val         = label;
-    if (FigureData* fd = owned(figure_id))
-        apply(*fd, op);
-    bump_revision();
-    return op;
-}
-
-ipc::DiffOp FigureModel::set_axis_title(uint64_t           figure_id,
-                                        uint32_t           axes_index,
-                                        const std::string& title)
-{
-    std::lock_guard lock(mu_);
-    auto            op = axes_op(ipc::DiffOp::Type::SET_AXIS_TITLE, figure_id, axes_index);
-    op.str_val         = title;
-    if (FigureData* fd = owned(figure_id))
-        apply(*fd, op);
-    bump_revision();
-    return op;
-}
-
-bool FigureModel::set_axis_format(uint64_t     figure_id,
-                                  uint32_t     axes_index,
-                                  int          x_scale,
-                                  int          y_scale,
-                                  int          x_datetime,
-                                  int          y_datetime,
-                                  ipc::DiffOp* op_out)
-{
-    auto valid = [](int v, int max) { return v == KEEP_AXIS_FORMAT || (v >= 0 && v <= max); };
-    if (!valid(x_scale, 3) || !valid(y_scale, 3) || !valid(x_datetime, 1) || !valid(y_datetime, 1))
-        return false;
-    std::lock_guard lock(mu_);
-    FigureData*     fd = owned(figure_id);
-    if (!fd || !dynamic_cast<Axes*>(axes_at(*fd, axes_index)))
-        return false;   // unknown or 3D
-    ipc::SnapshotAxisState sa = axes_state(*fd, axes_index);
-    if (x_scale != KEEP_AXIS_FORMAT)
-        sa.x_scale = static_cast<uint8_t>(x_scale);
-    if (y_scale != KEEP_AXIS_FORMAT)
-        sa.y_scale = static_cast<uint8_t>(y_scale);
-    if (x_datetime != KEEP_AXIS_FORMAT)
-        sa.x_datetime = x_datetime != 0;
-    if (y_datetime != KEEP_AXIS_FORMAT)
-        sa.y_datetime = y_datetime != 0;
-    const ipc::DiffOp op = ipc::make_axis_scale_op(figure_id, axes_index, sa);
-    apply(*fd, op);
-    bump_revision();
-    if (op_out)
-        *op_out = op;
-    return true;
-}
-
-bool FigureModel::set_bar_mode(uint64_t     figure_id,
-                               uint32_t     axes_index,
-                               int          bar_mode,
-                               ipc::DiffOp* op_out)
-{
-    if (bar_mode < 0 || bar_mode > static_cast<int>(BarMode::Overlay))
-        return false;
-    std::lock_guard lock(mu_);
-    FigureData*     fd = owned(figure_id);
-    if (!fd || !dynamic_cast<Axes*>(axes_at(*fd, axes_index)))
-        return false;   // unknown or 3D
-    ipc::SnapshotAxisState sa = axes_state(*fd, axes_index);
-    sa.bar_mode               = static_cast<uint8_t>(bar_mode);
-    const ipc::DiffOp op      = ipc::make_axis_scale_op(figure_id, axes_index, sa);
-    apply(*fd, op);
-    bump_revision();
-    if (op_out)
-        *op_out = op;
-    return true;
-}
-
 // --- Text annotations (2D axes) ---
-
-bool FigureModel::add_annotation(uint64_t                            figure_id,
-                                 uint32_t                            axes_index,
-                                 const ipc::SnapshotAnnotationState& annotation,
-                                 ipc::DiffOp*                        op_out)
-{
-    std::lock_guard lock(mu_);
-    FigureData*     fd = owned(figure_id);
-    auto*           ax = fd ? dynamic_cast<Axes*>(axes_at(*fd, axes_index)) : nullptr;
-    if (!ax)
-        return false;
-    const auto        index = static_cast<uint32_t>(ax->annotations().size());
-    const ipc::DiffOp op    = ipc::make_annotation_op(ipc::DiffOp::Type::ADD_ANNOTATION,
-                                                   figure_id,
-                                                   axes_index,
-                                                   index,
-                                                   &annotation);
-    if (!apply(*fd, op))
-        return false;
-    bump_revision();
-    if (op_out)
-        *op_out = op;
-    return true;
-}
 
 bool FigureModel::add_annotation(uint64_t                  figure_id,
                                  uint32_t                  axes_index,
@@ -1000,30 +768,6 @@ bool FigureModel::add_annotation(uint64_t                  figure_id,
     return true;
 }
 
-bool FigureModel::set_annotation(uint64_t                            figure_id,
-                                 uint32_t                            axes_index,
-                                 uint32_t                            index,
-                                 const ipc::SnapshotAnnotationState& annotation,
-                                 ipc::DiffOp*                        op_out)
-{
-    std::lock_guard lock(mu_);
-    FigureData*     fd = owned(figure_id);
-    auto*           ax = fd ? dynamic_cast<Axes*>(axes_at(*fd, axes_index)) : nullptr;
-    if (!ax || index >= ax->annotations().size())
-        return false;
-    const ipc::DiffOp op = ipc::make_annotation_op(ipc::DiffOp::Type::SET_ANNOTATION,
-                                                   figure_id,
-                                                   axes_index,
-                                                   index,
-                                                   &annotation);
-    if (!apply(*fd, op))
-        return false;
-    bump_revision();
-    if (op_out)
-        *op_out = op;
-    return true;
-}
-
 bool FigureModel::clear_annotations(uint64_t figure_id, uint32_t axes_index, ipc::DiffOp* op_out)
 {
     std::lock_guard   lock(mu_);
@@ -1055,7 +799,8 @@ bool FigureModel::has_axes(uint64_t figure_id, uint32_t axes_index) const
 {
     std::lock_guard lock(mu_);
     auto            it = figures_.find(figure_id);
-    return it != figures_.end() && axes_index < it->second.axes.size();
+    return it != figures_.end() && axes_index < it->second.axes.size()
+           && it->second.axes[axes_index] != nullptr;
 }
 
 bool FigureModel::set_properties(uint64_t                  figure_id,
@@ -1193,19 +938,6 @@ bool FigureModel::set_properties(uint64_t                  figure_id,
 
 // --- Series management ---
 
-ipc::DiffOp FigureModel::set_series_label(uint64_t           figure_id,
-                                          uint32_t           series_index,
-                                          const std::string& label)
-{
-    std::lock_guard lock(mu_);
-    auto            op = series_op(ipc::DiffOp::Type::SET_SERIES_LABEL, figure_id, series_index);
-    op.str_val         = label;
-    if (FigureData* fd = owned(figure_id))
-        apply(*fd, op);
-    bump_revision();
-    return op;
-}
-
 std::string FigureModel::series_kind(const Series& s)
 {
     return snapshot_series_type(s);
@@ -1293,173 +1025,6 @@ ipc::DiffOp FigureModel::add_series_with_diff(uint64_t           figure_id,
     return op;
 }
 
-ipc::DiffOp FigureModel::set_series_color(uint64_t figure_id,
-                                          uint32_t series_index,
-                                          float    r,
-                                          float    g,
-                                          float    b,
-                                          float    a)
-{
-    std::lock_guard lock(mu_);
-    auto            op = series_op(ipc::DiffOp::Type::SET_SERIES_COLOR, figure_id, series_index);
-    op.f1              = r;
-    op.f2              = g;
-    op.f3              = b;
-    op.f4              = a;
-    if (FigureData* fd = owned(figure_id))
-        apply(*fd, op);
-    bump_revision();
-    return op;
-}
-
-ipc::DiffOp FigureModel::set_series_color_letter(uint64_t figure_id,
-                                                 uint32_t series_index,
-                                                 char     letter)
-{
-    std::lock_guard lock(mu_);
-    auto            op = series_op(ipc::DiffOp::Type::SET_SERIES_COLOR, figure_id, series_index);
-    FigureData*     fd = owned(figure_id);
-    if (Series* s = fd ? series_at(*fd, series_index) : nullptr)
-    {
-        if (format_colors::is_letter(letter))
-            s->set_color_letter(letter);
-        op.f1 = s->color().r;
-        op.f2 = s->color().g;
-        op.f3 = s->color().b;
-        op.f4 = s->color().a;
-        if (s->color_letter() != 0)
-            op.str_val = std::string(1, s->color_letter());
-    }
-    bump_revision();
-    return op;
-}
-
-ipc::DiffOp FigureModel::set_series_palette_index(uint64_t figure_id,
-                                                  uint32_t series_index,
-                                                  int32_t  slot)
-{
-    std::lock_guard lock(mu_);
-    auto            op = series_op(ipc::DiffOp::Type::SET_SERIES_COLOR, figure_id, series_index);
-    FigureData*     fd = owned(figure_id);
-    if (Series* s = fd ? series_at(*fd, series_index) : nullptr)
-    {
-        if (slot >= 0)
-            s->set_auto_color_index(slot);
-        op.f1 = s->color().r;
-        op.f2 = s->color().g;
-        op.f3 = s->color().b;
-        op.f4 = s->color().a;
-        if (s->auto_color_index() >= 0)
-            op.str_val = ipc::palette_slot_tag(s->auto_color_index());
-    }
-    bump_revision();
-    return op;
-}
-
-ipc::DiffOp FigureModel::set_series_visible(uint64_t figure_id, uint32_t series_index, bool visible)
-{
-    std::lock_guard lock(mu_);
-    auto            op = series_op(ipc::DiffOp::Type::SET_SERIES_VISIBLE, figure_id, series_index);
-    op.bool_val        = visible;
-    if (FigureData* fd = owned(figure_id))
-        apply(*fd, op);
-    bump_revision();
-    return op;
-}
-
-ipc::DiffOp FigureModel::set_line_width(uint64_t figure_id, uint32_t series_index, float width)
-{
-    std::lock_guard lock(mu_);
-    auto            op = series_op(ipc::DiffOp::Type::SET_LINE_WIDTH, figure_id, series_index);
-    op.f1              = width;
-    if (FigureData* fd = owned(figure_id))
-        apply(*fd, op);
-    bump_revision();
-    return op;
-}
-
-ipc::DiffOp FigureModel::set_marker_size(uint64_t figure_id, uint32_t series_index, float size)
-{
-    std::lock_guard lock(mu_);
-    auto            op = series_op(ipc::DiffOp::Type::SET_MARKER_SIZE, figure_id, series_index);
-    op.f1              = size;
-    if (FigureData* fd = owned(figure_id))
-        apply(*fd, op);
-    bump_revision();
-    return op;
-}
-
-ipc::DiffOp FigureModel::set_series_line_style(uint64_t figure_id,
-                                               uint32_t series_index,
-                                               uint8_t  style)
-{
-    std::lock_guard lock(mu_);
-    auto op = series_op(ipc::DiffOp::Type::SET_SERIES_LINE_STYLE, figure_id, series_index);
-    op.f1   = style;
-    if (FigureData* fd = owned(figure_id))
-        apply(*fd, op);
-    bump_revision();
-    return op;
-}
-
-ipc::DiffOp FigureModel::set_series_marker_style(uint64_t figure_id,
-                                                 uint32_t series_index,
-                                                 uint8_t  style)
-{
-    std::lock_guard lock(mu_);
-    auto op = series_op(ipc::DiffOp::Type::SET_SERIES_MARKER_STYLE, figure_id, series_index);
-    op.f1   = style;
-    if (FigureData* fd = owned(figure_id))
-        apply(*fd, op);
-    bump_revision();
-    return op;
-}
-
-ipc::DiffOp FigureModel::update_series_style_3d(
-    uint64_t                                              figure_id,
-    uint32_t                                              series_index,
-    const std::function<void(ipc::SnapshotSeriesState&)>& edit)
-{
-    std::lock_guard          lock(mu_);
-    FigureData*              fd = owned(figure_id);
-    ipc::SnapshotSeriesState current;
-    if (fd && series_index < fd->series.size())
-    {
-        current = series_state(*fd, series_index);
-        edit(current);
-    }
-    ipc::DiffOp op;
-    ipc::series_style_3d_to_op(current, op);
-    op.figure_id    = figure_id;
-    op.series_index = series_index;
-    if (fd)
-        apply(*fd, op);
-    bump_revision();
-    return op;
-}
-
-bool FigureModel::update_series_colormap(uint64_t figure_id,
-                                         uint32_t series_index,
-                                         const std::function<void(ipc::SnapshotSeriesState&)>& edit,
-                                         ipc::DiffOp* op_out)
-{
-    std::lock_guard lock(mu_);
-    FigureData*     fd = owned(figure_id);
-    if (!fd || series_index >= fd->series.size())
-        return false;
-    ipc::SnapshotSeriesState ss = series_state(*fd, series_index);
-    edit(ss);
-    ipc::DiffOp op;
-    ipc::series_colormap_to_op(ss, op);
-    op.figure_id    = figure_id;
-    op.series_index = series_index;
-    apply(*fd, op);
-    bump_revision();
-    if (op_out)
-        *op_out = op;
-    return true;
-}
-
 bool FigureModel::set_series_color_values(uint64_t           figure_id,
                                           uint32_t           series_index,
                                           std::vector<float> values,
@@ -1479,40 +1044,6 @@ bool FigureModel::set_series_color_values(uint64_t           figure_id,
     if (op_out)
         *op_out = std::move(op);
     return true;
-}
-
-ipc::DiffOp FigureModel::update_axes_light_3d(
-    uint64_t                                            figure_id,
-    uint32_t                                            axes_index,
-    const std::function<void(ipc::SnapshotAxisState&)>& edit)
-{
-    std::lock_guard        lock(mu_);
-    FigureData*            fd = owned(figure_id);
-    ipc::SnapshotAxisState current;
-    if (fd && axes_index < fd->axes.size())
-    {
-        current = axes_state(*fd, axes_index);
-        edit(current);
-    }
-    ipc::DiffOp op;
-    ipc::axes_light_3d_to_op(current, op);
-    op.figure_id  = figure_id;
-    op.axes_index = axes_index;
-    if (fd)
-        apply(*fd, op);
-    bump_revision();
-    return op;
-}
-
-ipc::DiffOp FigureModel::set_opacity(uint64_t figure_id, uint32_t series_index, float opacity)
-{
-    std::lock_guard lock(mu_);
-    auto            op = series_op(ipc::DiffOp::Type::SET_OPACITY, figure_id, series_index);
-    op.f1              = opacity;
-    if (FigureData* fd = owned(figure_id))
-        apply(*fd, op);
-    bump_revision();
-    return op;
 }
 
 ipc::DiffOp FigureModel::remove_series(uint64_t figure_id, uint32_t series_index, bool* removed_out)
@@ -1640,46 +1171,6 @@ ipc::DiffOp FigureModel::append_series_data(uint64_t                  figure_id,
                                     : scatter_now ? scatter_now->point_count()
                                                   : series_state(*fd, series_index).point_count);
     }
-    bump_revision();
-    return op;
-}
-
-ipc::DiffOp FigureModel::set_figure_title(uint64_t figure_id, const std::string& title)
-{
-    std::lock_guard lock(mu_);
-    ipc::DiffOp     op;
-    op.type      = ipc::DiffOp::Type::SET_FIGURE_TITLE;
-    op.figure_id = figure_id;
-    op.str_val   = title;
-    if (FigureData* fd = owned(figure_id))
-        apply(*fd, op);
-    bump_revision();
-    return op;
-}
-
-ipc::DiffOp FigureModel::set_figure_suptitle(uint64_t figure_id, const std::string& text)
-{
-    std::lock_guard   lock(mu_);
-    const ipc::DiffOp op = ipc::make_figure_suptitle_op(figure_id, text);
-    if (FigureData* fd = owned(figure_id))
-        apply(*fd, op);
-    bump_revision();
-    return op;
-}
-
-ipc::DiffOp FigureModel::set_figure_layout(uint64_t  figure_id,
-                                           bool      constrained,
-                                           ShareAxes share_x,
-                                           ShareAxes share_y)
-{
-    std::lock_guard          lock(mu_);
-    ipc::SnapshotFigureState fs;
-    fs.constrained_layout = constrained ? 1 : 0;
-    fs.share_x            = static_cast<uint8_t>(share_x);
-    fs.share_y            = static_cast<uint8_t>(share_y);
-    const ipc::DiffOp op  = ipc::make_figure_layout_op(figure_id, fs);
-    if (FigureData* fd = owned(figure_id))
-        apply(*fd, op);
     bump_revision();
     return op;
 }
@@ -1926,7 +1417,8 @@ bool FigureModel::get_grid_visible(uint64_t figure_id, uint32_t axes_index, bool
 {
     std::lock_guard lock(mu_);
     auto            it = figures_.find(figure_id);
-    if (it == figures_.end() || axes_index >= it->second.axes.size())
+    if (it == figures_.end() || axes_index >= it->second.axes.size()
+        || !it->second.axes[axes_index])
         return false;
     visible = it->second.axes[axes_index]->grid_enabled();
     return true;

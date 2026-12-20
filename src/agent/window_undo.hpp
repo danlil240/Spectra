@@ -1,0 +1,89 @@
+#pragma once
+
+// A window's undo steps as operations by node ID, not callbacks.
+//
+// UndoManager stays the window's undo stack (labels, groups, menus).  Every
+// action pushed to it goes through pushed() first: the window's figures are
+// bridged (WindowOps::bridge()), and the ops queued since the last step are
+// that action's.  Their inverse (ipc::invert_ops() on the document before
+// them) replaces the action's callbacks, which then hold only figure IDs and
+// ops: they cannot reach a figure, axes or series that is gone, so the step
+// stays when its figure is built again from the backend's state.
+//
+// Undo and redo are the same flip of a step: the ops it holds, without what
+// someone else changed since the step was last flipped or made
+// (ipc::OpsTouches), and without those that no longer apply, go to the
+// backend; their inverse becomes the step.  Property changes apply to the
+// built figure in place; structure changes build it again (the UI holds
+// pointers into it), as another window's do.
+//
+// An action stays as it is (callbacks) when no ops were queued for it (its
+// state is not in the document: a 3D view, the UI) or it belongs to a plugin.
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <span>
+#include <vector>
+
+#include "ipc/figure_document.hpp"
+#include "ipc/message.hpp"
+#include "ipc/ops_touches.hpp"
+
+namespace spectra
+{
+class Figure;
+struct UndoAction;
+}   // namespace spectra
+
+namespace spectra::agent
+{
+
+class WindowOps;
+
+class WindowUndo : public std::enable_shared_from_this<WindowUndo>
+{
+   public:
+    // How the window's figures are reached, by IPC figure id.
+    struct Figures
+    {
+        std::function<std::vector<uint64_t>()>              ids;      // the built figures
+        std::function<Figure*(uint64_t)>                    figure;   // nullptr: not built
+        std::function<const ipc::FigureDocument*(uint64_t)> cache;    // the backend's state
+    };
+
+    // Use through std::make_shared: the steps hold weak pointers to it.
+    WindowUndo(WindowOps& ops, Figures figures);
+
+    // UndoManager::set_push_hook(): makes @p action a step when ops were
+    // queued for it (see the top of this file).
+    void pushed(UndoAction& action);
+
+    // A STATE_OPS: ops from another window are noted, so undo leaves what
+    // they changed alone.
+    void received(const ipc::StateOpsPayload& p, ipc::WindowId self);
+
+    // A flip changed structure: the figures must be built again from the
+    // cache (once; the flag clears).
+    bool take_rebuild();
+
+    // Figure @p figure_id is gone from this window.
+    void forget(uint64_t figure_id) { touches_.forget(figure_id); }
+
+   private:
+    struct Step
+    {
+        uint64_t                   figure = 0;
+        uint64_t                   stamp  = 0;   // touches_ when made or last flipped
+        std::vector<ipc::SeriesOp> ops;          // what undoes (or redoes) it
+    };
+
+    void flip(Step& step);
+
+    WindowOps&      ops_;
+    Figures         figures_;
+    ipc::OpsTouches touches_;
+    bool            rebuild_ = false;
+};
+
+}   // namespace spectra::agent

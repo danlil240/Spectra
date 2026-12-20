@@ -15,9 +15,11 @@
 #include "agent/snapshot_figure_builder.hpp"
 #include "daemon/figure_export.hpp"
 #include "daemon/figure_model.hpp"
+#include "doc/doc_state.hpp"
 #include "ipc/axes_format_state.hpp"
 #include "ipc/codec.hpp"
 #include "ipc/message.hpp"
+#include "model_edits.hpp"
 #include "ui/app/figure_snapshot.hpp"
 
 using namespace spectra;
@@ -135,8 +137,14 @@ TEST(PythonMplApi, PythonBarSeriesThroughFigureModel)
     // [bar_width, baseline, orientation, gradient, n, positions[n], heights[n]]
     const std::vector<float> payload = {0.5f, 0.0f, 0.0f, 0.0f, 3.0f, 0, 1, 2, 4, 7, 5};
     model.set_series_data(fid, 0, payload);
-    auto cats = ipc::make_series_categories_op(fid, axes, 0, {"a", "b", "c"});
-    ASSERT_TRUE(model.apply_diff_op(cats));
+    doc::fb::BarStateT bst;
+    bst.categories = {"a", "b", "c"};
+    ASSERT_TRUE(test::set_props(model,
+                                fid,
+                                ipc::PropertyNode::SeriesKind,
+                                0,
+                                {static_cast<uint16_t>(doc::BarProp::Categories)},
+                                doc::encode(bst)));
 
     const auto  snap = round_trip(model.snapshot({fid}).figures.at(0));
     auto        live = agent::build_figure_from_snapshot(snap);
@@ -157,18 +165,9 @@ TEST(PythonMplApi, SetAxisFormatKeepsOtherFields)
     daemon::FigureModel model;
     const auto          fid = model.create_figure("scales");
     const auto          ax  = model.add_axes(fid);
-    constexpr int       K   = daemon::FigureModel::KEEP_AXIS_FORMAT;
 
-    ipc::DiffOp op;
-    ASSERT_TRUE(model.set_axis_format(fid, ax, K, 1, K, K, &op));   // yscale log10
-    EXPECT_EQ(op.type, ipc::DiffOp::Type::SET_AXIS_SCALE);
-    EXPECT_DOUBLE_EQ(op.f1, 0.0);
-    EXPECT_DOUBLE_EQ(op.f2, 1.0);
-    ASSERT_TRUE(model.set_axis_format(fid, ax, 3, K, 1, K, &op));   // xscale sqrt + datetime
-    EXPECT_DOUBLE_EQ(op.f1, 3.0);
-    EXPECT_DOUBLE_EQ(op.f2, 1.0);   // y scale kept
-    EXPECT_DOUBLE_EQ(op.f3, 1.0);
-    EXPECT_DOUBLE_EQ(op.f4, 0.0);
+    ASSERT_TRUE(test::set_axis_format(model, fid, ax, -1, 1, -1, -1));   // yscale log10
+    ASSERT_TRUE(test::set_axis_format(model, fid, ax, 3, -1, 1, -1));    // xscale sqrt + datetime
 
     const auto sa = round_trip(model.snapshot({fid}).figures.at(0)).axes.at(0);
     EXPECT_EQ(sa.x_scale, 3);
@@ -183,25 +182,6 @@ TEST(PythonMplApi, SetAxisFormatKeepsOtherFields)
     EXPECT_EQ(live.xscale(), ScaleType::Sqrt);
     EXPECT_EQ(live.yscale(), ScaleType::Log10);
     EXPECT_TRUE(live.xaxis_datetime());
-}
-
-TEST(PythonMplApi, SetAxisFormatRejectsBadTargetsAndValues)
-{
-    daemon::FigureModel model;
-    const auto          fid  = model.create_figure("scales");
-    const auto          ax2d = model.add_axes(fid);
-    const auto          ax3d = model.add_axes(fid, 0, 1, 0, 1, true);
-    constexpr int       K    = daemon::FigureModel::KEEP_AXIS_FORMAT;
-    const auto          rev  = model.revision();
-
-    ipc::DiffOp op;
-    EXPECT_FALSE(model.set_axis_format(fid + 100, ax2d, 1, K, K, K, &op));   // no figure
-    EXPECT_FALSE(model.set_axis_format(fid, 42, 1, K, K, K, &op));           // no axes
-    EXPECT_FALSE(model.set_axis_format(fid, ax3d, 1, K, K, K, &op));         // 3D axes
-    EXPECT_FALSE(model.set_axis_format(fid, ax2d, 4, K, K, K, &op));         // bad scale
-    EXPECT_FALSE(model.set_axis_format(fid, ax2d, K, -2, K, K, &op));
-    EXPECT_FALSE(model.set_axis_format(fid, ax2d, K, K, 2, K, &op));   // datetime is 0/1
-    EXPECT_EQ(model.revision(), rev);
 }
 
 // ─── REQ_EXPORT_FIGURE ──────────────────────────────────────────────────────

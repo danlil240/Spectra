@@ -1,8 +1,10 @@
 #pragma once
 
-// Builds a live spectra::Figure from a cached SnapshotFigureState in the
-// multiproc window agent (spectra-window).  Header-only so unit tests can
-// check that the window places every series where the app put it.
+// Builds a live spectra::Figure from a SnapshotFigureState.  The window
+// (spectra-window) no longer does: it builds figures from documents.  The
+// backend's FigureModel still does, for the series and axes clients create
+// with the old requests (REQ_ADD_SERIES and its data in the snapshot layout of
+// figure_snapshot.hpp), until clients send documents.
 //
 // Which cached series land in which live axes slot must agree with
 // locate_live_series() (live_series_index.hpp): both go through

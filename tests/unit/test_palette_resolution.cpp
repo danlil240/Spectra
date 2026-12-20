@@ -16,6 +16,7 @@
 #include "daemon/figure_model.hpp"
 #include "ipc/codec_fb.hpp"
 #include "ipc/message.hpp"
+#include "model_edits.hpp"
 #include "ui/theme/theme.hpp"
 
 using spectra::Color;
@@ -379,7 +380,7 @@ TEST(PaletteResolution, FigureModelAssignsPerAxesSlotsAndExplicitColorClearsThem
     model.add_series_with_diff(fid, "a", "line", 0, i0);
     model.add_series_with_diff(fid, "b", "line", 0, i1);
     model.add_series_with_diff(fid, "c", "line", 1, i2);
-    model.set_series_color(fid, i1, 1.0f, 0.0f, 0.0f, 1.0f);
+    ASSERT_TRUE(spectra::test::set_series_color(model, fid, i1, 1.0f, 0.0f, 0.0f, 1.0f));
 
     auto snap = model.snapshot();
     ASSERT_EQ(snap.figures.size(), 1u);

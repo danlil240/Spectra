@@ -467,3 +467,86 @@ TEST(UndoManagerOwners, PendingGroupActionsRemoved)
     EXPECT_EQ(a, 1);
     EXPECT_EQ(b, 0);
 }
+
+// ─── Push hook ───────────────────────────────────────────────────────────────
+
+TEST(UndoManager, PushHookSeesEveryPushButNotDuringUndo)
+{
+    UndoManager mgr;
+    int         count = 0;
+    mgr.set_push_hook([&count](UndoAction&) { ++count; });
+
+    mgr.push({"first", []() {}, []() {}});
+    EXPECT_EQ(count, 1);
+
+    bool inner = false;
+    mgr.push({"second",
+              [&mgr, &inner]()
+              {
+                  inner = true;
+                  mgr.push({"inner", []() {}, []() {}});
+              },
+              []() {}});
+    EXPECT_EQ(count, 2);
+
+    ASSERT_TRUE(mgr.undo());
+    EXPECT_TRUE(inner);
+    EXPECT_EQ(count, 2) << "the hook does not run while a callback runs";
+    EXPECT_TRUE(mgr.can_undo()) << "the inner push was stored";
+}
+
+TEST(UndoManager, PushHookCanReplaceTheCallbacks)
+{
+    UndoManager mgr;
+    bool        swapped = false;
+    mgr.set_push_hook([&swapped](UndoAction& a) { a.undo_fn = [&swapped]() { swapped = true; }; });
+    bool original = false;
+    mgr.push({"swapped", [&original]() { original = true; }, [&original]() { original = true; }});
+    ASSERT_TRUE(mgr.undo());
+    EXPECT_TRUE(swapped);
+    EXPECT_FALSE(original);
+}
+
+// ─── by_ops and remove_if ────────────────────────────────────────────────────
+
+TEST(UndoManager, GroupIsByOpsWhenAllActionsAre)
+{
+    UndoManager mgr;
+    mgr.begin_group("ops group");
+    UndoAction a;
+    a.description = "a";
+    a.by_ops      = true;
+    mgr.push(std::move(a));
+    UndoAction b;
+    b.description = "b";
+    b.by_ops      = true;
+    mgr.push(std::move(b));
+    mgr.end_group();
+    ASSERT_EQ(mgr.undo_count(), 1u);
+    EXPECT_TRUE(mgr.undo());
+    EXPECT_TRUE(mgr.redo());
+    EXPECT_EQ(mgr.remove_if([](const UndoAction& a) { return !a.by_ops; }), 0u)
+        << "the combined action is by_ops";
+
+    mgr.clear();
+    mgr.begin_group("plain group");
+    UndoAction c;
+    c.description = "c";
+    c.by_ops      = false;
+    mgr.push(std::move(c));
+    mgr.end_group();
+    EXPECT_EQ(mgr.remove_if([](const UndoAction& a) { return !a.by_ops; }), 1u);
+}
+
+TEST(UndoManager, RemoveIfDropsFromBothStacks)
+{
+    UndoManager mgr;
+    for (int i = 0; i < 3; ++i)
+        mgr.push({"edit " + std::to_string(i), []() {}, []() {}});
+    ASSERT_TRUE(mgr.undo());
+    ASSERT_EQ(mgr.undo_count(), 2u);
+    ASSERT_EQ(mgr.redo_count(), 1u);
+    EXPECT_EQ(mgr.remove_if([](const UndoAction&) { return true; }), 3u);
+    EXPECT_FALSE(mgr.can_undo());
+    EXPECT_FALSE(mgr.can_redo());
+}

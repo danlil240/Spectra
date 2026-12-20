@@ -1,0 +1,293 @@
+// A window's undo steps as operations (agent::WindowUndo): an edit pushed to
+// the UndoManager becomes a step of ops by node ID whose inverse runs on the
+// figure (or after it is built again from the cache), another window's change
+// is left alone, a delete undoes with a Create, and an action with no ops
+// queued or a plugin's keeps its callbacks.
+
+#include <gtest/gtest.h>
+
+#include <spectra/axes.hpp>
+#include <spectra/color.hpp>
+#include <spectra/figure.hpp>
+#include <spectra/series.hpp>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "agent/window_ops.hpp"
+#include "agent/window_undo.hpp"
+#include "doc/doc_state.hpp"
+#include "ipc/figure_document.hpp"
+#include "ipc/figure_ops.hpp"
+#include "ui/commands/undo_manager.hpp"
+
+using namespace spectra;
+
+namespace
+{
+
+constexpr uint64_t FIG   = 5;
+constexpr uint64_t SELF  = 11;
+constexpr uint64_t OTHER = 12;
+
+// A figure with one axes and @p count line series, and the window's cache of
+// it: capture_figure_document() (doc::capture_document) gives every axes and
+// series its node ID, so the series have IDs before the cache is built.
+struct Built
+{
+    Figure                   fig;
+    ipc::FigureDocument      cache;
+    std::vector<LineSeries*> lines;
+};
+
+void build(Built& b, size_t count)
+{
+    Axes& ax = b.fig.subplot(1, 1, 1);
+    for (size_t i = 0; i < count; ++i)
+        b.lines.push_back(&ax.line(std::vector<float>{0.f, 1.f}, std::vector<float>{1.f, 2.f}));
+    auto d = ipc::capture_figure_document(b.fig, FIG);
+    EXPECT_TRUE(d);
+    if (d)
+        b.cache = std::move(*d);
+}
+
+// The series of @p fig with node ID @p id.
+Series* series_with(const Figure& fig, uint64_t id)
+{
+    for (const Series* s : ipc::figure_series(fig))
+        if (s->node_id() == id)
+            return const_cast<Series*>(s);
+    return nullptr;
+}
+
+// The place of the series with @p id in the cache's document, or SIZE_MAX.
+size_t cache_series_index(const ipc::FigureDocument& cache, uint64_t id)
+{
+    const auto d = doc::decode<doc::fb::FigureDocT>(cache.doc);
+    if (!d)
+        return SIZE_MAX;
+    for (size_t i = 0; i < d->series.size(); ++i)
+        if (d->series[i] && d->series[i]->id == id)
+            return i;
+    return SIZE_MAX;
+}
+
+void expect_color(const Color& got, const Color& want)
+{
+    EXPECT_FLOAT_EQ(got.r, want.r);
+    EXPECT_FLOAT_EQ(got.g, want.g);
+    EXPECT_FLOAT_EQ(got.b, want.b);
+}
+
+// The window under test: its figure, ops, undo steps and manager.
+struct Window
+{
+    Built                              b;
+    agent::WindowOps                   ops;
+    std::shared_ptr<agent::WindowUndo> undo;
+    UndoManager                        mgr;
+    Figure*                            live = &b.fig;
+
+    Window()
+    {
+        build(b, 2);
+        ops.set_client(SELF);
+        undo = std::make_shared<agent::WindowUndo>(
+            ops,
+            agent::WindowUndo::Figures{[] { return std::vector<uint64_t>{FIG}; },
+                                       [this](uint64_t id) -> Figure*
+                                       { return id == FIG ? live : nullptr; },
+                                       [this](uint64_t id) -> const ipc::FigureDocument*
+                                       { return id == FIG ? &b.cache : nullptr; }});
+        mgr.set_push_hook([this](UndoAction& a) { undo->pushed(a); });
+    }
+};
+
+// Pushes an action whose callbacks set @p called: they must not run once the
+// action became ops.
+void push_tracked(UndoManager& mgr, bool& called)
+{
+    UndoAction a;
+    a.description = "edit";
+    a.undo_fn     = [&called]() { called = true; };
+    a.redo_fn     = [&called]() { called = true; };
+    mgr.push(std::move(a));
+}
+
+// Takes what ops queued, sends it as @p id and answers it from SELF: the ops
+// reach the cache as the backend applied them.  Returns the request.
+ipc::ReqApplyOpsPayload answer(agent::WindowOps& ops, Built& b, ipc::RequestId id)
+{
+    auto reqs = ops.take();
+    EXPECT_EQ(reqs.size(), 1u);
+    if (reqs.empty())
+        return {};
+    const ipc::ReqApplyOpsPayload req = reqs[0];
+    ops.sent(id, req);
+    ipc::StateOpsPayload p;
+    p.figure_id  = req.figure_id;
+    p.window_id  = SELF;
+    p.request_id = id;
+    p.ops        = req.ops;
+    EXPECT_FALSE(ops.receive(p, SELF, &b.cache));
+    return req;
+}
+
+}   // namespace
+
+// A colour edit undoes and redoes as ops by node ID, not by its callbacks.
+TEST(WindowUndo, PropertyEditUndoesAndRedoesByOps)
+{
+    Window      w;
+    const Color original = w.b.lines[0]->color();
+    w.b.lines[0]->color(Color(0.9f, 0.1f, 0.2f, 1.f));
+    bool called = false;
+    push_tracked(w.mgr, called);
+    EXPECT_TRUE(w.ops.unmarked(FIG).empty()) << "the hook marked the ops";
+
+    answer(w.ops, w.b, 7);
+
+    EXPECT_TRUE(w.mgr.undo());
+    EXPECT_FALSE(called) << "the action is ops now";
+    expect_color(w.b.lines[0]->color(), original);
+    const auto req = answer(w.ops, w.b, 8);
+    ASSERT_EQ(req.ops.size(), 1u);
+    EXPECT_EQ(req.ops[0].kind, ipc::SeriesOp::Kind::Set);
+    EXPECT_EQ(req.ops[0].node, uint8_t(ipc::PropertyNode::Series));
+    EXPECT_EQ(req.ops[0].series, w.b.lines[0]->node_id());
+
+    EXPECT_TRUE(w.mgr.redo());
+    EXPECT_FALSE(called);
+    expect_color(w.b.lines[0]->color(), Color(0.9f, 0.1f, 0.2f, 1.f));
+    const auto again = answer(w.ops, w.b, 9);
+    ASSERT_EQ(again.ops.size(), 1u);
+    EXPECT_EQ(again.ops[0].kind, ipc::SeriesOp::Kind::Set);
+}
+
+// A step undoes only what it changed: another window's colour change since
+// the step stays, the step's own label change goes back.
+TEST(WindowUndo, AnotherWindowsChangeIsLeftAlone)
+{
+    Window            w;
+    const std::string original_label = w.b.lines[0]->label();
+    w.b.lines[0]->color(Color(0.9f, 0.1f, 0.2f, 1.f));
+    w.b.lines[0]->label("mine");
+    bool called = false;
+    push_tracked(w.mgr, called);
+    answer(w.ops, w.b, 7);
+
+    // Another window recolors the first series.
+    auto theirs = ipc::build_figure(w.b.cache);
+    ASSERT_TRUE(theirs);
+    series_with(*theirs, w.b.lines[0]->node_id())->color(Color(0.f, 1.f, 0.f, 1.f));
+    ipc::StateOpsPayload other;
+    other.figure_id  = FIG;
+    other.window_id  = OTHER;
+    other.request_id = 3;
+    ASSERT_TRUE(ipc::property_ops(*theirs, w.b.cache.doc, other.ops));
+    ASSERT_EQ(other.ops.size(), 1u);
+
+    w.undo->received(other, SELF);
+    const auto before = w.ops.shadow(FIG, w.b.cache);
+    EXPECT_FALSE(w.ops.receive(other, SELF, &w.b.cache));
+    const auto after = w.ops.shadow(FIG, w.b.cache);
+    ASSERT_TRUE(ipc::update_figure(w.b.fig, before, after));
+
+    EXPECT_TRUE(w.mgr.undo());
+    EXPECT_FALSE(called);
+    // The other window's green stays; the step's own label change goes back.
+    expect_color(w.b.lines[0]->color(), Color(0.f, 1.f, 0.f, 1.f));
+    EXPECT_EQ(w.b.lines[0]->label(), original_label);
+}
+
+// A delete undoes with a Create of the series, with its node ID and the
+// samples the cache held before the delete.
+TEST(WindowUndo, DeleteUndoesWithACreate)
+{
+    Window w;
+    ASSERT_EQ(w.b.lines.size(), 2u);
+    const uint64_t id = w.b.lines[1]->node_id();
+    ASSERT_NE(id, 0u);
+
+    const size_t index = cache_series_index(w.b.cache, id);
+    ASSERT_NE(index, SIZE_MAX);
+    std::vector<std::vector<uint8_t>> want;
+    for (const auto& s : w.b.cache.samples)
+        if (s.series_index == index)
+            want.push_back(s.data);
+    ASSERT_FALSE(want.empty());
+
+    w.ops.removed(FIG, *w.b.lines[1], &w.b.cache);
+    EXPECT_TRUE(w.b.fig.axes()[0]->remove_series(1));
+    bool called = false;
+    push_tracked(w.mgr, called);
+    answer(w.ops, w.b, 7);
+
+    EXPECT_TRUE(w.mgr.undo());
+    EXPECT_FALSE(called);
+    EXPECT_TRUE(w.undo->take_rebuild()) << "a structure change rebuilds";
+    const auto req = answer(w.ops, w.b, 8);
+    ASSERT_EQ(req.ops.size(), 1u);
+    const ipc::SeriesOp& create = req.ops[0];
+    EXPECT_EQ(create.kind, ipc::SeriesOp::Kind::Create);
+    EXPECT_EQ(create.series, id);
+    ASSERT_EQ(create.samples.size(), want.size());
+    for (size_t i = 0; i < want.size(); ++i)
+        EXPECT_EQ(create.samples[i], want[i]);
+}
+
+// A step survives the figure being built again from the cache as a rebuild
+// does: its op applies to the new figure.
+TEST(WindowUndo, AStepOutlivesARebuild)
+{
+    Window      w;
+    const Color original = w.b.lines[0]->color();
+    w.b.lines[0]->color(Color(0.9f, 0.1f, 0.2f, 1.f));
+    bool called = false;
+    push_tracked(w.mgr, called);
+    answer(w.ops, w.b, 7);
+
+    // The figure is replaced, as a rebuild from the cache does.
+    auto rebuilt = ipc::build_figure(w.b.cache);
+    ASSERT_TRUE(rebuilt);
+    w.live = rebuilt.get();
+
+    EXPECT_TRUE(w.mgr.undo());
+    EXPECT_FALSE(called);
+    Series* s = series_with(*rebuilt, w.b.lines[0]->node_id());
+    ASSERT_TRUE(s);
+    expect_color(s->color(), original);
+    const auto req = answer(w.ops, w.b, 8);
+    ASSERT_EQ(req.ops.size(), 1u);
+    EXPECT_EQ(req.ops[0].kind, ipc::SeriesOp::Kind::Set);
+}
+
+// An action with no ops queued for it keeps its callbacks.
+TEST(WindowUndo, NoOpsKeepTheCallbacks)
+{
+    Window w;
+    bool   called = false;
+    push_tracked(w.mgr, called);   // no change to the figure
+    EXPECT_TRUE(w.mgr.undo());
+    EXPECT_TRUE(called);
+}
+
+// A plugin's action (an owner that is no figure of this window's) keeps its
+// callbacks, and queues nothing.
+TEST(WindowUndo, APluginsActionKeepsItsCallbacks)
+{
+    Window w;
+    w.b.lines[0]->color(Color(0.9f, 0.1f, 0.2f, 1.f));
+    int        token  = 0;
+    bool       called = false;
+    UndoAction a;
+    a.description = "plugin";
+    a.owner       = &token;
+    a.undo_fn     = [&called]() { called = true; };
+    a.redo_fn     = [&called]() { called = true; };
+    w.mgr.push(std::move(a));
+    EXPECT_TRUE(w.ops.unmarked(FIG).empty());
+    EXPECT_TRUE(w.mgr.undo());
+    EXPECT_TRUE(called);
+}

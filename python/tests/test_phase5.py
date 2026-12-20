@@ -1,7 +1,6 @@
 """Phase 5 Python IPC tests — chunked transfer, shared memory, animation, persistence.
 
 Tests are organized into suites:
-  - TestChunkedTransferCodec: chunked encoding round-trips
   - TestChunkedTransferProtocol: protocol constants for chunking
   - TestChunkedTransferSeries: Series._set_samples chunking
   - TestBlobStore: BlobStore lifecycle management
@@ -20,7 +19,6 @@ Run: python -m pytest tests/test_phase5.py -v
 
 import json
 import os
-import struct
 import sys
 import tempfile
 
@@ -29,8 +27,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from spectra._codec import (
     PayloadDecoder,
     PayloadEncoder,
-    encode_req_set_data_raw,
-    encode_req_set_data_chunked,
     encode_req_anim_start,
     encode_req_anim_stop,
     decode_anim_tick,
@@ -42,89 +38,7 @@ from spectra._animation import BackendAnimator
 from spectra._persistence import save_session, load_session_metadata, restore_session
 
 
-# ─── Chunked Transfer Codec Tests ────────────────────────────────────────────
-
-class TestChunkedTransferCodec:
-    """Verify encode/decode round-trips for chunked REQ_SET_DATA."""
-
-    def test_encode_single_chunk(self):
-        raw = struct.pack("<4f", 1.0, 2.0, 3.0, 4.0)
-        data = encode_req_set_data_chunked(
-            figure_id=1, series_index=0,
-            raw_bytes=raw, count=4,
-            chunk_index=0, chunk_count=1, total_count=4,
-        )
-        assert len(data) > 0
-
-        dec = PayloadDecoder(data)
-        found = {}
-        while dec.next():
-            if dec.tag == P.TAG_FIGURE_ID:
-                found["figure_id"] = dec.as_u64()
-            elif dec.tag == P.TAG_SERIES_INDEX:
-                found["series_index"] = dec.as_u32()
-            elif dec.tag == P.TAG_CHUNK_INDEX:
-                found["chunk_index"] = dec.as_u32()
-            elif dec.tag == P.TAG_CHUNK_COUNT:
-                found["chunk_count"] = dec.as_u32()
-            elif dec.tag == P.TAG_TOTAL_COUNT:
-                found["total_count"] = dec.as_u32()
-            elif dec.tag == P.TAG_BLOB_INLINE:
-                found["blob"] = dec.as_blob()
-
-        assert found["figure_id"] == 1
-        assert found["series_index"] == 0
-        assert found["chunk_index"] == 0
-        assert found["chunk_count"] == 1
-        assert found["total_count"] == 4
-        assert len(found["blob"]) == 4 + 16  # 4-byte count prefix + 4 floats
-
-    def test_encode_multi_chunk_metadata(self):
-        """Verify chunk_index and chunk_count fields for multi-chunk transfer."""
-        raw = b"\x00" * 32
-        for i in range(3):
-            data = encode_req_set_data_chunked(
-                figure_id=5, series_index=2,
-                raw_bytes=raw, count=8,
-                chunk_index=i, chunk_count=3, total_count=24,
-            )
-            dec = PayloadDecoder(data)
-            while dec.next():
-                if dec.tag == P.TAG_CHUNK_INDEX:
-                    assert dec.as_u32() == i
-                elif dec.tag == P.TAG_CHUNK_COUNT:
-                    assert dec.as_u32() == 3
-                elif dec.tag == P.TAG_TOTAL_COUNT:
-                    assert dec.as_u32() == 24
-
-    def test_chunked_preserves_dtype(self):
-        raw = struct.pack("<2f", 1.0, 2.0)
-        data = encode_req_set_data_chunked(
-            figure_id=1, series_index=0,
-            raw_bytes=raw, count=2,
-            chunk_index=0, chunk_count=1, total_count=2,
-            dtype=1,
-        )
-        dec = PayloadDecoder(data)
-        while dec.next():
-            if dec.tag == P.TAG_DTYPE:
-                assert dec.as_u16() == 1
-                return
-        assert False, "TAG_DTYPE not found"
-
-    def test_non_chunked_has_no_chunk_tags(self):
-        """Regular encode_req_set_data_raw should NOT have chunk tags."""
-        raw = struct.pack("<2f", 1.0, 2.0)
-        data = encode_req_set_data_raw(
-            figure_id=1, series_index=0,
-            raw_bytes=raw, count=2,
-        )
-        dec = PayloadDecoder(data)
-        while dec.next():
-            assert dec.tag != P.TAG_CHUNK_INDEX
-            assert dec.tag != P.TAG_CHUNK_COUNT
-            assert dec.tag != P.TAG_TOTAL_COUNT
-
+# ─── Chunked Transfer Protocol Tests ─────────────────────────────────────────
 
 class TestChunkedTransferProtocol:
     """Verify chunked transfer protocol constants."""

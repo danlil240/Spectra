@@ -9,6 +9,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from spectra import _codec  # noqa: E402
+from spectra import _codec_fb  # noqa: E402
 from spectra._doc_encode import encode_state, prop_ids, state_and_ids  # noqa: E402
 from spectra._protocol import (  # noqa: E402
     NODE_AXES,
@@ -18,8 +19,8 @@ from spectra._protocol import (  # noqa: E402
     REQ_APPLY_STYLE,
     REQ_CLEAR_ANNOTATIONS,
     REQ_SET_COLOR_VALUES,
-    REQ_SET_DATA_ORIGIN,
     REQ_SET_PROPERTIES,
+    REQ_SET_SAMPLES,
 )
 from tests.doc_decode import (  # noqa: E402
     change_values,
@@ -171,9 +172,11 @@ def test_decode_request_dedicated():
     assert got["values"] == {"x": 1.5, "text": "hi"}
     p = _codec.encode_req_clear_annotations(3, 0)
     assert decode_request(REQ_CLEAR_ANNOTATIONS, p) == {"figure_id": 3, "axes_index": 0}
-    p = _codec.encode_req_set_data_origin(3, 1, 10.0, 20.0)
-    assert decode_request(REQ_SET_DATA_ORIGIN, p) == {
-        "figure_id": 3, "series_index": 1, "x": 10.0, "y": 20.0}
+    p = _codec_fb.encode_fb_req_set_samples(3, 1, b"\x01\x02\x03\x04",
+                                           chunk_index=0, chunk_count=1, total_size=4)
+    assert decode_request(REQ_SET_SAMPLES, p) == {
+        "figure_id": 3, "series_index": 1, "chunk_index": 0, "chunk_count": 1,
+        "total_size": 4, "samples": b"\x01\x02\x03\x04"}
     p = _codec.encode_req_add_knob(3, "gain", 0.5, 0.0, 1.0)
     assert decode_request(REQ_ADD_KNOB, p) == {
         "figure_id": 3, "name": "gain", "value": 0.5, "lower": 0.0, "upper": 1.0}

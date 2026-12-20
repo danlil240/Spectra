@@ -5,7 +5,6 @@ The backend round trips live in test_ipc_roundtrip.py.
 """
 
 import os
-import struct
 import sys
 import time
 import types
@@ -15,7 +14,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import spectra as sp  # noqa: E402
-from spectra import _codec_fb, _easy, _inline, _series, _session  # noqa: E402
+from spectra import _easy, _inline, _series, _session  # noqa: E402
 from spectra._style import (  # noqa: E402
     is_fmt,
     normalize_linestyle,
@@ -196,26 +195,6 @@ def test_plot_keeps_numpy_arrays(fake_axes):
 
 # ─── Vectorised encoding ──────────────────────────────────────────────────────
 
-def _decode_fb_set_data(payload):
-    from spectra._fb_generated.spectra.ipc.fb.ReqSetDataPayload import ReqSetDataPayload
-
-    fb = ReqSetDataPayload.GetRootAs(bytearray(payload[1:]), 0)
-    return fb.FigureId(), fb.SeriesIndex(), [fb.Data(i) for i in range(fb.DataLength())]
-
-
-def test_fb_float_vector_matches_values():
-    values = [0.0, 1.5, -2.25, 1e30, float("inf")]
-    fid, sidx, data = _decode_fb_set_data(_codec_fb.encode_fb_req_set_data(3, 4, values))
-    assert (fid, sidx) == (3, 4)
-    assert data == [struct.unpack("<f", struct.pack("<f", v))[0] for v in values]
-    np = pytest.importorskip("numpy")
-    _, _, data_np = _decode_fb_set_data(
-        _codec_fb.encode_fb_req_set_data(3, 4, np.array(values, dtype=np.float64)))
-    assert data_np == data
-    _, _, empty = _decode_fb_set_data(_codec_fb.encode_fb_req_set_data(3, 4, []))
-    assert empty == []
-
-
 def test_interleave_without_numpy_matches():
     assert _series._interleave_xy([1, 2, 3], [4, 5, 6]) == [1.0, 4.0, 2.0, 5.0, 3.0, 6.0]
 
@@ -248,7 +227,7 @@ def test_reply_timeout_scales_with_payload(monkeypatch):
     s._data_bytes = 0
     small = s._reply_timeout(_session.P.REQ_SET_PROPERTIES, 100)
     assert 5.0 <= small < 5.5
-    big = s._reply_timeout(_session.P.REQ_SET_DATA, 40_000_000)
+    big = s._reply_timeout(_session.P.REQ_SET_SAMPLES, 40_000_000)
     assert big > small + 3.0
     # A request right after a big one still allows for the backend's backlog.
     after = s._reply_timeout(_session.P.REQ_ADD_SERIES, 100)

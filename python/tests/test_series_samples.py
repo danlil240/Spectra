@@ -1,4 +1,4 @@
-"""Series data paths send REQ_SET_SAMPLES buffers (no REQ_SET_DATA / origin).
+"""Series data paths send REQ_SET_SAMPLES buffers (the set-data messages are gone).
 
 The sent ReqSetSamplesPayload is read back with the generated reader and the
 SeriesData inside with the low-level helpers of tests.test_samples.  No
@@ -35,7 +35,11 @@ class _FakeSession:
 def _decode(payload):
     """(figure_id, series_index, samples bytes, chunk_index, chunk_count, total).
 
-    The payload carries the 1-byte FlatBuffers format prefix first."""
+    Raw payloads carry the 1-byte FlatBuffers format prefix first; a
+    doc_decode.RecordingSession stores decode_request's dict instead."""
+    if isinstance(payload, dict):
+        return (payload["figure_id"], payload["series_index"], payload["samples"],
+                payload["chunk_index"], payload["chunk_count"], payload["total_size"])
     req = ReqSetSamplesPayload.GetRootAs(payload[1:])
     return (req.FigureId(), req.SeriesIndex(), bytes(req.SamplesAsNumpy()),
             req.ChunkIndex(), req.ChunkCount(), req.TotalSize())

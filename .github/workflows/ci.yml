@@ -661,7 +661,12 @@ jobs:
             "-DSPECTRA_BUILD_EXAMPLES=ON" `
             "-DSPECTRA_BUILD_GOLDEN_TESTS=OFF"
 
+      # ccache's direct mode reused stale objects with MSVC after a header
+      # changed a class layout (tests then crashed with 0xc0000005); hash the
+      # preprocessed source instead.
       - name: Build
+        env:
+          CCACHE_NODIRECT: "1"
         run: cmake --build build --config ${{ env.BUILD_TYPE }} -j $env:NUMBER_OF_PROCESSORS
 
       - name: Run unit tests

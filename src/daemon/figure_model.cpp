@@ -360,8 +360,8 @@ bool FigureModel::set_data(FigureData&               fd,
 // as STATE_DIFF any more; windows change figures with REQ_APPLY_OPS).
 bool FigureModel::apply(FigureData& fd, const ipc::DiffOp& op)
 {
-    using T     = ipc::DiffOp::Type;
-    AxesBase* a = op.axes_index < fd.axes.size() ? fd.axes[op.axes_index] : nullptr;
+    using T      = ipc::DiffOp::Type;
+    AxesBase* a  = op.axes_index < fd.axes.size() ? fd.axes[op.axes_index] : nullptr;
     auto*     a2 = dynamic_cast<Axes*>(a);
     auto*     a3 = dynamic_cast<Axes3D*>(a);
 

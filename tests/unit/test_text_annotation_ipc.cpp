@@ -182,7 +182,7 @@ TEST(TextAnnotationIpc, FigureModelAddSetClear)
     EXPECT_EQ(model.annotation_count(fid, 0), 0u);
 
     // A snapshot pushed by the app keeps its annotations.
-    const auto                a  = make_state(1.0f, "from app");
+    const auto                a = make_state(1.0f, "from app");
     ipc::StateSnapshotPayload snap2;
     ipc::SnapshotFigureState  fs;
     ipc::SnapshotAxisState    ax;

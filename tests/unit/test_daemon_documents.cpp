@@ -241,13 +241,11 @@ struct Harness
 
     // Publishes @p ops and the figures @p changed (a request that changed
     // them without an op, set_properties()) the way publish_to_windows() does.
-    ipc::StateDiffPayload publish(std::vector<ipc::DiffOp>  ops,
-                                  std::vector<uint64_t>     changed = {})
+    ipc::StateDiffPayload publish(std::vector<ipc::DiffOp> ops, std::vector<uint64_t> changed = {})
     {
         ipc::StateDiffPayload diff, rest;
         diff.ops = std::move(ops);
-        for (auto& u :
-             model.window_updates(diff, 1, rest, [](uint64_t) { return true; }, changed))
+        for (auto& u : model.window_updates(diff, 1, rest, [](uint64_t) { return true; }, changed))
         {
             EXPECT_EQ(u.figure_id, id);
             window.feed(u.messages);
@@ -415,7 +413,10 @@ TEST_F(DaemonDocuments, PropertyChangesSendOnlyProperties)
     // The 3D axes take their title through the 3D property IDs.
     doc::fb::Axes3DStateT st;
     st.title = "space";
-    ASSERT_TRUE(test::set_props(model, id, ipc::PropertyNode::Axes, 1,
+    ASSERT_TRUE(test::set_props(model,
+                                id,
+                                ipc::PropertyNode::Axes,
+                                1,
                                 {static_cast<uint16_t>(doc::Axes3DProp::Title)},
                                 doc::encode(st)));
     H.step("axes title", {}, [&] { H.rax(1).title("space"); }, {id});
@@ -765,8 +766,8 @@ TEST_F(DaemonDocuments, OpsOutsideTheDocumentStayDiffs)
     knob.type    = ipc::DiffOp::Type::SET_KNOB_VALUE;
     knob.str_val = "k";
     ipc::DiffOp fps;
-    fps.type            = ipc::DiffOp::Type::SET_LIVE_FPS;
-    fps.figure_id       = id;
+    fps.type      = ipc::DiffOp::Type::SET_LIVE_FPS;
+    fps.figure_id = id;
     // The op of a request on a figure no window shows and the model does not
     // draw: set_properties() refuses it, so hand it to the model as it came.
     ipc::DiffOp unknown;
@@ -781,8 +782,8 @@ TEST_F(DaemonDocuments, OpsOutsideTheDocumentStayDiffs)
 
 TEST_F(DaemonDocuments, AFigureNoWindowShowsIsSentWhenShown)
 {
-    auto&                 H  = *h;
-    const auto            id = H.id;
+    auto&      H  = *h;
+    const auto id = H.id;
     ASSERT_TRUE(test::set_axis_title(model, id, 0, "unseen"));
     ipc::StateDiffPayload diff, rest;
     diff.ops = {};
@@ -1077,18 +1078,12 @@ TEST(DaemonFigures, AnAppsFigureRefusesRequests)
     EXPECT_FALSE(model.accepts_requests(id + 1, &why));
     EXPECT_EQ(why, "Figure not found");
 
-    const auto before = state_of(*model.live_figure(id));
+    const auto          before = state_of(*model.live_figure(id));
     doc::fb::AxesStateT st;
     st.title = "changed";
     const std::vector<uint16_t> props{static_cast<uint16_t>(doc::AxesProp::Title)};
     const std::vector<uint8_t>  state = doc::encode(st);
-    EXPECT_FALSE(model.set_properties(id,
-                                      ipc::PropertyNode::Axes,
-                                      0,
-                                      0,
-                                      props,
-                                      state,
-                                      &why));
+    EXPECT_FALSE(model.set_properties(id, ipc::PropertyNode::Axes, 0, 0, props, state, &why));
     model.set_series_data(id, 0, {5.f, 5.f});
     EXPECT_TRUE(state_of(*model.live_figure(id)) == before);
 }

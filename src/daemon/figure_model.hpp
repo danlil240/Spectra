@@ -133,7 +133,6 @@ class FigureModel
                                      uint32_t           axes_index,
                                      uint32_t&          out_index);
 
-
     // Per-point colormap values of a scatter (empty clears them); returns a
     // SET_SERIES_COLOR_VALUES op in `op_out`.  false (and no op) when the
     // series does not exist.

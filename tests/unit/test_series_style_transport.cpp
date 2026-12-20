@@ -508,16 +508,15 @@ TEST(AxisTicksTransport, FixedTicksTravelToTheWindow)
     daemon::FigureModel model;
     const auto          fid = model.create_figure("f");
     model.add_axes(fid, 0.0, 1.0, 0.0, 1.0, false);
-    doc::fb::AxesStateT st;
+    doc::fb::AxesStateT         st;
     const std::vector<uint16_t> props = {static_cast<uint16_t>(doc::AxesProp::Xticks)};
-    EXPECT_FALSE(model.set_properties(
-        fid, ipc::PropertyNode::Axes, 7, 0, props, doc::encode(st), nullptr));
+    EXPECT_FALSE(
+        model.set_properties(fid, ipc::PropertyNode::Axes, 7, 0, props, doc::encode(st), nullptr));
     ASSERT_TRUE(
         test::set_axis_ticks(model, fid, 0, 0, true, {1.7e9, 1.7e9 + 0.5}, {"start", "half"}));
     auto msnap = model.snapshot();
     EXPECT_EQ(msnap.figures[0].axes[0].xtick_labels[0], "start");
-    EXPECT_EQ(msnap.figures[0].axes[0].xtick_positions,
-              (std::vector<double>{1.7e9, 1.7e9 + 0.5}));
+    EXPECT_EQ(msnap.figures[0].axes[0].xtick_positions, (std::vector<double>{1.7e9, 1.7e9 + 0.5}));
 
     // Back to automatic.
     ASSERT_TRUE(test::set_axis_ticks(model, fid, 0, 0, false, {}, {}));

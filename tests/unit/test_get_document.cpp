@@ -327,7 +327,7 @@ TEST(GetDocument, AReadLeavesWhatTheWindowsWereSentAlone)
 
     ipc::StateDiffPayload rest;
     const uint64_t        changed[] = {b.backend_figure};
-    const auto updates =
+    const auto            updates =
         b.model.window_updates({}, 1, rest, [](uint64_t) { return true; }, changed);
     ASSERT_EQ(updates.size(), 1u);
     EXPECT_EQ(updates[0].figure_id, b.backend_figure);

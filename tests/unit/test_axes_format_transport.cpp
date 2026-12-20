@@ -114,13 +114,7 @@ TEST(AxesFormatTransport, PropertyChangesUpdateTheDaemonModel)
     // The series needs its data before its kind properties (categories).
     model.set_series_data(fid, 0, {0.5f, 0.0f, 0.0f, 0.0f, 3.0f, 0, 1, 2, 1, 1, 1});
 
-    ASSERT_TRUE(test::set_axis_format(model,
-                                      fid,
-                                      0,
-                                      static_cast<int>(ScaleType::Log2),
-                                      -1,
-                                      -1,
-                                      1));
+    ASSERT_TRUE(test::set_axis_format(model, fid, 0, static_cast<int>(ScaleType::Log2), -1, -1, 1));
     ASSERT_TRUE(test::set_bar_mode(model, fid, 0, static_cast<int>(BarMode::Overlay)));
     doc::fb::FigureStateT fst;
     fst.legend_position = static_cast<doc::fb::LegendPosition>(LegendPosition::TopLeft);

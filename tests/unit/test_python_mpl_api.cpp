@@ -167,7 +167,7 @@ TEST(PythonMplApi, SetAxisFormatKeepsOtherFields)
     const auto          ax  = model.add_axes(fid);
 
     ASSERT_TRUE(test::set_axis_format(model, fid, ax, -1, 1, -1, -1));   // yscale log10
-    ASSERT_TRUE(test::set_axis_format(model, fid, ax, 3, -1, 1, -1));   // xscale sqrt + datetime
+    ASSERT_TRUE(test::set_axis_format(model, fid, ax, 3, -1, 1, -1));    // xscale sqrt + datetime
 
     const auto sa = round_trip(model.snapshot({fid}).figures.at(0)).axes.at(0);
     EXPECT_EQ(sa.x_scale, 3);

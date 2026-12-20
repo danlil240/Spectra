@@ -210,7 +210,7 @@ struct Harness
             }
         EXPECT_TRUE(f_twin && f_vol);
 
-        uint32_t s = 0;
+        uint32_t s    = 0;
         auto     give = [&](const Series* src, const char* name)
         {
             std::string why;

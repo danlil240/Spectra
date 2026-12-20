@@ -105,6 +105,13 @@ void WindowOps::added(uint64_t                   figure_id,
                                          && q.second.series == id;
                               });
     const bool paired = remove != queued_.end();
+    const auto erase_remove = [&]
+    {
+        // A marked op taken out: the mark stays after the same ops.
+        if (static_cast<size_t>(remove - queued_.begin()) < marked_)
+            --marked_;
+        queued_.erase(remove);
+    };
     if (id == 0)
     {
         id = new_node_id(figure);
@@ -128,7 +135,7 @@ void WindowOps::added(uint64_t                   figure_id,
                          id);
         if (paired)
         {
-            queued_.erase(remove);
+            erase_remove();
             deleted_.erase(id);
         }
         return;
@@ -136,13 +143,54 @@ void WindowOps::added(uint64_t                   figure_id,
     op.index = static_cast<uint32_t>(index);
     deleted_.erase(id);
     if (move)
-        queued_.erase(remove);   // the Move takes its place, at the end
+        erase_remove();   // the Move takes its place, at the end
     queued_.emplace_back(figure_id, std::move(op));
 }
 
 std::vector<uint8_t> WindowOps::shadow(uint64_t figure_id, const ipc::FigureDocument& cache) const
 {
-    std::vector<uint8_t> doc = cache.doc;
+    return shadow_document(figure_id, cache, false, false).doc;
+}
+
+std::vector<ipc::SeriesOp> WindowOps::unmarked(uint64_t figure_id) const
+{
+    std::vector<ipc::SeriesOp> out;
+    for (size_t i = marked_; i < queued_.size(); ++i)
+        if (queued_[i].first == figure_id)
+            out.push_back(queued_[i].second);
+    return out;
+}
+
+void WindowOps::queue(uint64_t figure_id, std::span<const ipc::SeriesOp> ops)
+{
+    for (const auto& op : ops)
+        queued_.emplace_back(figure_id, op);
+    mark();
+}
+
+ipc::FigureDocument WindowOps::shadow_document(uint64_t                   figure_id,
+                                               const ipc::FigureDocument& cache,
+                                               bool                       samples,
+                                               bool                       marked_only) const
+{
+    ipc::FigureDocument out;
+    out.doc = cache.doc;
+    if (samples)
+        out.samples = cache.samples;
+    // @p ops all or none.
+    std::vector<uint8_t>            next;
+    std::vector<ipc::FigureSamples> next_samples;
+    const auto                      apply = [&](std::span<const ipc::SeriesOp> ops)
+    {
+        next = out.doc;
+        if (samples)
+            next_samples = out.samples;
+        if (!ipc::apply_ops(next, samples ? &next_samples : nullptr, ops))
+            return;
+        out.doc.swap(next);
+        if (samples)
+            out.samples.swap(next_samples);
+    };
     // Each request all or none, as the backend applies it, in the order sent
     // (request ids grow).  Of a request sent before the last rebuild only
     // its Set ops: the backend applies them all the same, and the caller
@@ -155,36 +203,29 @@ std::vector<uint8_t> WindowOps::shadow(uint64_t figure_id, const ipc::FigureDocu
     std::sort(mine.begin(),
               mine.end(),
               [](const auto& a, const auto& b) { return a.first < b.first; });
-    std::vector<uint8_t>       next;
     std::vector<ipc::SeriesOp> sets;
     for (const auto& [request, p] : mine)
     {
-        next = doc;
-        bool ok;
         if (p->stale)
         {
             sets.clear();
             for (const auto& op : p->ops)
                 if (op.kind == ipc::SeriesOp::Kind::Set)
                     sets.push_back(op);
-            ok = !sets.empty() && ipc::apply_ops(next, nullptr, sets);
+            if (!sets.empty())
+                apply(sets);
         }
         else
-            ok = ipc::apply_ops(next, nullptr, p->ops);
-        if (ok)
-            doc.swap(next);
+            apply(p->ops);
     }
     std::vector<ipc::SeriesOp> queued;
-    for (const auto& [fig, op] : queued_)
-        if (fig == figure_id)
-            queued.push_back(op);
+    const size_t               end = marked_only ? marked_ : queued_.size();
+    for (size_t i = 0; i < end; ++i)
+        if (queued_[i].first == figure_id)
+            queued.push_back(queued_[i].second);
     if (!queued.empty())
-    {
-        next = doc;
-        if (ipc::apply_ops(next, nullptr, queued))
-            doc.swap(next);
-    }
-    return doc;
+        apply(queued);
+    return out;
 }
 
 size_t WindowOps::layout(uint64_t                 figure_id,
@@ -355,6 +396,7 @@ std::vector<ipc::ReqApplyOpsPayload> WindowOps::take()
         it->ops.push_back(op);
     }
     queued_.clear();
+    marked_ = 0;
     return out;
 }
 

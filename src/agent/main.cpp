@@ -19,6 +19,7 @@
 #include "../ipc/codec.hpp"
 #include "../ipc/figure_document.hpp"
 #include "agent/window_ops.hpp"
+#include "agent/window_undo.hpp"
 #include "../ipc/message.hpp"
 #include "../ipc/transport.hpp"
 #include "../render/renderer.hpp"
@@ -964,6 +965,49 @@ int main(int argc, char* argv[])
     spectra::agent::WindowOps window_ops;
     window_ops.set_client(ipc_window_id);
     spectra::ipc::RequestId next_ops_req_id = spectra::ipc::RequestId{1} << 32;
+
+    // The user's undo steps as ops by node ID (agent/window_undo.hpp): every
+    // window's UndoManager hands its actions to it.
+    const auto window_undo = std::make_shared<spectra::agent::WindowUndo>(
+        window_ops,
+        spectra::agent::WindowUndo::Figures{
+            [&built_figures]
+            {
+                std::vector<uint64_t> ids;
+                for (const uint64_t id : built_figures)
+                    if (id != 0)
+                        ids.push_back(id);
+                return ids;
+            },
+            built_figure,
+            [&document_cache](uint64_t id) -> const spectra::ipc::FigureDocument*
+            {
+                const auto d = document_cache.find(id);
+                return d == document_cache.end() ? nullptr : &d->second;
+            }});
+    // Every window's UndoManager (torn-off ones too).
+    const auto for_each_undo = [&](auto&& fn)
+    {
+        std::unordered_set<spectra::UndoManager*> seen;
+        const auto visit = [&](spectra::WindowUIContext* ui)
+        {
+            if (ui && seen.insert(&ui->undo_mgr).second)
+                fn(ui->undo_mgr);
+        };
+        visit(ui_ctx_ptr);
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+        if (window_mgr)
+            for (auto* wctx : window_mgr->windows())
+                if (wctx)
+                    visit(wctx->ui_ctx.get());
+#endif
+    };
+    const auto undo_hook = [weak = std::weak_ptr(window_undo)](spectra::UndoAction& action)
+    {
+        if (const auto undo = weak.lock())
+            undo->pushed(action);
+    };
+    for_each_undo([&undo_hook](spectra::UndoManager& mgr) { mgr.set_push_hook(undo_hook); });
 #ifdef SPECTRA_USE_IMGUI
     {
         // The IPC id and built figure of the figure that owns @p owner.
@@ -1005,8 +1049,10 @@ int main(int argc, char* argv[])
                              index,
                              d == document_cache.end() ? nullptr : &d->second);
         };
-        auto install = [removed, added](spectra::WindowUIContext* ui)
+        auto install = [removed, added, undo_hook](spectra::WindowUIContext* ui)
         {
+            if (ui)
+                ui->undo_mgr.set_push_hook(undo_hook);
             if (ui && ui->imgui_ui)
                 ui->imgui_ui->set_series_structure_hooks(removed, added);
         };
@@ -1060,6 +1106,10 @@ int main(int argc, char* argv[])
             else
                 cache_dirty = true;   // not sent: show the backend's state again
         }
+        // An undo or redo that changed structure: build the figures again, after
+        // its ops went out (the rebuild leaves them for the answer to show).
+        if (window_undo->take_rebuild())
+            cache_dirty = true;
 
         // ── Drain all pending IPC messages (non-blocking) ────────────────
 #ifndef _WIN32
@@ -1192,6 +1242,7 @@ int main(int argc, char* argv[])
                     const std::vector<uint8_t> before =
                         cache && live ? window_ops.shadow(p->figure_id, *cache)
                                       : std::vector<uint8_t>{};
+                    window_undo->received(*p, ipc_window_id);
                     if (window_ops.receive(*p, ipc_window_id, cache))
                         cache_dirty = true;
                     else if (cache && live)
@@ -1309,6 +1360,10 @@ int main(int argc, char* argv[])
         {
             uint32_t sw = backend->swapchain_width();
             uint32_t sh = backend->swapchain_height();
+            // The figures are destroyed: undo actions with callbacks into them
+            // go; those made of ops (agent/window_undo.hpp) stay.
+            for_each_undo([](spectra::UndoManager& mgr)
+                          { mgr.remove_if([](const spectra::UndoAction& a) { return !a.by_ops; }); });
             all_ids     = rebuild_registry_from_cache(registry,
                                                   figure_cache,
                                                   document_cache,

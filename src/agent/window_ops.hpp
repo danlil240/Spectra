@@ -98,6 +98,26 @@ class WindowOps
     // applies again to the rebuilt figure), then the queued ones.
     std::vector<uint8_t> shadow(uint64_t figure_id, const ipc::FigureDocument& cache) const;
 
+    // shadow() as a document: with the samples when @p samples (the cache's
+    // with the ops on them; else none), and without the ops queued since the
+    // last mark() when @p marked_only (the document an undo step's own ops
+    // apply to).
+    ipc::FigureDocument shadow_document(uint64_t                   figure_id,
+                                        const ipc::FigureDocument& cache,
+                                        bool                       samples,
+                                        bool                       marked_only) const;
+
+    // Undo steps (agent/window_undo.hpp): the ops queued for figure
+    // @p figure_id since the last mark(), in order; mark() gives the ops
+    // queued so far to a step (or to none).  take() empties the queue and
+    // the mark.
+    std::vector<ipc::SeriesOp> unmarked(uint64_t figure_id) const;
+    void                       mark() { marked_ = queued_.size(); }
+
+    // Queues @p ops (an undo or redo of this window's, applied to the figure
+    // by the caller) for figure @p figure_id as they are, and marks them.
+    void queue(uint64_t figure_id, std::span<const ipc::SeriesOp> ops);
+
     // Queues the ops that bring the shadow() to built figure @p figure: its
     // axes layout (layout()), then a Set for every saved property it shows
     // differently (ipc::property_ops()).  Call after the UI ran, before
@@ -155,6 +175,7 @@ class WindowOps
     ipc::WindowId                                   client_  = 0;
     uint64_t                                        counter_ = 0;   // last given, low bits
     std::vector<std::pair<uint64_t, ipc::SeriesOp>> queued_;        // figure, op
+    size_t                                          marked_ = 0;    // queued_[0, marked_) marked
     // Series this window deleted: an undo of one sends a Create.
     std::unordered_set<uint64_t> deleted_;
     // Figures the backend takes no requests for (refused with 403).

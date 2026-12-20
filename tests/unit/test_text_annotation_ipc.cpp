@@ -1,6 +1,6 @@
-// Text annotations (Axes::text / Axes::annotate) over IPC: snapshot codec,
-// packed property/diff layout, daemon FigureModel and the multiproc app's
-// figure_to_snapshot() / incremental diff helper.
+// Text annotations (Axes::text / Axes::annotate) over IPC: state mapping,
+// packed property/diff layout, daemon FigureModel documents and the
+// incremental diff helper.
 
 #include <gtest/gtest.h>
 #include <spectra/axes.hpp>
@@ -11,8 +11,9 @@
 #include "daemon/figure_model.hpp"
 #include "ipc/annotation_state.hpp"
 #include "ipc/codec.hpp"
+#include "ipc/figure_document.hpp"
 #include "model_edits.hpp"
-#include "ui/app/figure_snapshot.hpp"
+#include "support/series_samples.hpp"
 
 using namespace spectra;
 namespace ipc = spectra::ipc;
@@ -82,37 +83,35 @@ TEST(TextAnnotationIpc, DiffOpCodecCarriesAnnotationOps)
     EXPECT_EQ(decoded->ops[1].type, ipc::DiffOp::Type::CLEAR_ANNOTATIONS);
 }
 
-TEST(TextAnnotationIpc, FigureToSnapshotIncludesAnnotations)
+TEST(TextAnnotationIpc, AxesAnnotationsMapToState)
 {
-    Figure fig;
-    auto&  ax = fig.subplot(1, 1, 1);
+    Axes ax;
     ax.line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{0.0f, 1.0f});
     ax.text(0.5f, 0.25f, "plain");
     ax.annotate("max", 1.0f, 1.0f, 0.2f, 0.9f).color(Color(1.0f, 0.0f, 0.0f)).font_size(18.0f);
 
-    auto snap = figure_to_snapshot(fig, 100);
-    ASSERT_EQ(snap.axes.size(), 1u);
-    const auto& anns = snap.axes[0].annotations;
+    const auto& anns = ax.annotations();
     ASSERT_EQ(anns.size(), 2u);
-    EXPECT_EQ(anns[0].text, "plain");
-    EXPECT_FLOAT_EQ(anns[0].x, 0.5f);
-    EXPECT_FALSE(anns[0].has_color);
-    EXPECT_FALSE(anns[0].has_arrow);
-    EXPECT_EQ(anns[1].text, "max");
-    EXPECT_TRUE(anns[1].has_arrow);
-    EXPECT_FLOAT_EQ(anns[1].arrow_x, 1.0f);
-    EXPECT_TRUE(anns[1].has_color);
-    EXPECT_FLOAT_EQ(anns[1].color_r, 1.0f);
-    EXPECT_FLOAT_EQ(anns[1].font_size, 18.0f);
-    EXPECT_EQ(anns[1].halign, static_cast<uint8_t>(TextAnnotation::HAlign::Center));
+    const auto a0 = ipc::annotation_to_state(*anns[0]);
+    EXPECT_EQ(a0.text, "plain");
+    EXPECT_FLOAT_EQ(a0.x, 0.5f);
+    EXPECT_FALSE(a0.has_color);
+    EXPECT_FALSE(a0.has_arrow);
+    const auto a1 = ipc::annotation_to_state(*anns[1]);
+    EXPECT_EQ(a1.text, "max");
+    EXPECT_TRUE(a1.has_arrow);
+    EXPECT_FLOAT_EQ(a1.arrow_x, 1.0f);
+    EXPECT_TRUE(a1.has_color);
+    EXPECT_FLOAT_EQ(a1.color_r, 1.0f);
+    EXPECT_FLOAT_EQ(a1.font_size, 18.0f);
+    EXPECT_EQ(a1.halign, static_cast<uint8_t>(TextAnnotation::HAlign::Center));
 }
 
-TEST(TextAnnotationIpc, FigureToSnapshotUsesTabTitle)
+TEST(TextAnnotationIpc, SnapshotUsesTabTitle)
 {
-    Figure fig;
-    fig.subplot(1, 1, 1);
-    fig.set_tab_title("Telemetry");
-    EXPECT_EQ(figure_to_snapshot(fig, 1).title, "Telemetry");
+    daemon::FigureModel model;
+    model.create_figure("Telemetry");
+    EXPECT_EQ(model.snapshot().figures[0].title, "Telemetry");
 }
 
 TEST(TextAnnotationIpc, StateRoundTripsThroughTextAnnotation)
@@ -170,26 +169,32 @@ TEST(TextAnnotationIpc, FigureModelAddSetClear)
 
     ASSERT_TRUE(test::set_annotation(model, fid, 0, 1, 9.0f, 2.5f, "two'"));
 
-    auto snap = model.snapshot();
-    ASSERT_EQ(snap.figures.size(), 1u);
-    ASSERT_EQ(snap.figures[0].axes[0].annotations.size(), 2u);
-    EXPECT_EQ(snap.figures[0].axes[0].annotations[1].text, "two'");
-    EXPECT_FLOAT_EQ(snap.figures[0].axes[0].annotations[1].x, 9.0f);
+    // The document carries the annotations.
+    const auto d = test::doc_of(model, fid);
+    ASSERT_TRUE(d);
+    ASSERT_EQ(d->axes.size(), 1u);
+    ASSERT_EQ(d->axes[0]->annotations.size(), 2u);
+    EXPECT_EQ(d->axes[0]->annotations[1]->text, "two'");
+    EXPECT_FLOAT_EQ(d->axes[0]->annotations[1]->x, 9.0f);
 
     ipc::DiffOp op;
     ASSERT_TRUE(model.clear_annotations(fid, 0, &op));
     EXPECT_EQ(op.type, ipc::DiffOp::Type::CLEAR_ANNOTATIONS);
     EXPECT_EQ(model.annotation_count(fid, 0), 0u);
 
-    // A snapshot pushed by the app keeps its annotations.
-    const auto                a = make_state(1.0f, "from app");
-    ipc::StateSnapshotPayload snap2;
-    ipc::SnapshotFigureState  fs;
-    ipc::SnapshotAxisState    ax;
-    ax.annotations.push_back(a);
-    fs.axes.push_back(ax);
-    snap2.figures.push_back(fs);
-    auto ids = model.load_snapshot(snap2);
-    ASSERT_EQ(ids.size(), 1u);
-    EXPECT_EQ(model.annotation_count(ids[0], 0), 1u);
+    // A document an app pushes keeps its annotations (its live Figure).
+    const uint64_t app = model.create_figure("app");
+    Figure         fig;
+    auto&          fax = fig.subplot(1, 1, 1);
+    fax.line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{0.0f, 1.0f});
+    fax.text(1.0f, 2.5f, "from app");
+    auto cap = ipc::capture_figure_document(fig, app);
+    ASSERT_TRUE(cap);
+    ASSERT_TRUE(model.attach_document(app, *cap));
+    const Figure* app_fig = model.live_figure(app);
+    ASSERT_TRUE(app_fig);
+    ASSERT_EQ(app_fig->axes().size(), 1u);
+    const auto* aax = dynamic_cast<const Axes*>(app_fig->axes()[0].get());
+    ASSERT_NE(aax, nullptr);
+    EXPECT_EQ(aax->annotations().size(), 1u);
 }

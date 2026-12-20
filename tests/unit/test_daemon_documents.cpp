@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <span>
 
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
@@ -25,6 +26,7 @@
 #include "ipc/axes_format_state.hpp"
 #include "ipc/figure_document.hpp"
 #include "ipc/figure_ops.hpp"
+#include "model_edits.hpp"
 #include "ui/app/figure_snapshot.hpp"
 
 using namespace spectra;
@@ -237,12 +239,15 @@ struct Harness
         ref = ipc::build_figure(docs[0]);
     }
 
-    // Publishes @p ops the way publish_to_windows() does.
-    ipc::StateDiffPayload publish(std::vector<ipc::DiffOp> ops)
+    // Publishes @p ops and the figures @p changed (a request that changed
+    // them without an op, set_properties()) the way publish_to_windows() does.
+    ipc::StateDiffPayload publish(std::vector<ipc::DiffOp>  ops,
+                                  std::vector<uint64_t>     changed = {})
     {
         ipc::StateDiffPayload diff, rest;
         diff.ops = std::move(ops);
-        for (auto& u : model.window_updates(diff, 1, rest, [](uint64_t) { return true; }))
+        for (auto& u :
+             model.window_updates(diff, 1, rest, [](uint64_t) { return true; }, changed))
         {
             EXPECT_EQ(u.figure_id, id);
             window.feed(u.messages);
@@ -282,14 +287,16 @@ struct Harness
         allowed_rebuilds = 0;
     }
 
-    // The request's ops go to the window; @p mirror makes the same change to
+    // The request's ops and the figures @p changed (a request that changed
+    // them without an op) go to the window; @p mirror makes the same change to
     // the reference through the C++ API.
     void step(const std::string&           what,
               std::vector<ipc::DiffOp>     ops,
-              const std::function<void()>& mirror)
+              const std::function<void()>& mirror,
+              std::vector<uint64_t>        changed = {})
     {
         mirror();
-        publish(std::move(ops));
+        publish(std::move(ops), changed);
         expect_same(what);
     }
 
@@ -397,58 +404,52 @@ TEST_F(DaemonDocuments, PropertyChangesSendOnlyProperties)
            });
     H.step("3D limits", {model.set_axis_zlimits(id, 1, -3, 3)}, [&] { H.r3(1).zlim(-3, 3); });
     H.step("grid", {model.set_grid_visible(id, 0, false)}, [&] { H.r2(0).grid(false); });
-    H.step("colorbar",
-           {model.set_colorbar_visible(id, 2, true)},
-           [&] { H.r2(2).show_colorbar(true); });
-    H.step("colorbar label",
-           {model.set_colorbar_label(id, 2, "units")},
-           [&] { H.r2(2).set_colorbar_label("units"); });
-    H.step("x label", {model.set_axis_xlabel(id, 0, "time")}, [&] { H.r2(0).xlabel("time"); });
-    H.step("y label", {model.set_axis_ylabel(id, 2, "value")}, [&] { H.r2(2).ylabel("value"); });
-    H.step("axes title", {model.set_axis_title(id, 1, "space")}, [&] { H.rax(1).title("space"); });
-    H.step("figure title",
-           {model.set_figure_title(id, "renamed")},
-           [&] { H.ref->set_tab_title("renamed"); });
-    H.step("suptitle",
-           {model.set_figure_suptitle(id, "over all")},
-           [&] { H.ref->suptitle("over all"); });
-    H.step("layout",
-           {model.set_figure_layout(id, false, ShareAxes::None, ShareAxes::None)},
-           [&] { H.ref->style().constrained_layout = false; });
-    H.step("colour",
-           {model.set_series_color(id, LINE, 0.2f, 0.4f, 0.6f, 1.f)},
-           [&] { H.rs(LINE).color(Color(0.2f, 0.4f, 0.6f, 1.f)); });
-    H.step("colour letter",
-           {model.set_series_color_letter(id, SCATTER, 'r')},
-           [&] { H.rs(SCATTER).set_color_letter('r'); });
-    H.step("palette slot",
-           {model.set_series_palette_index(id, TWIN_LINE, 3)},
-           [&] { H.rs(TWIN_LINE).set_auto_color_index(3); });
-    H.step("visible",
-           {model.set_series_visible(id, SCATTER, false)},
-           [&] { H.rs(SCATTER).visible(false); });
-    H.step("width",
-           {model.set_line_width(id, LINE, 4.f)},
-           [&] { H.rs_as<LineSeries>(LINE).width(4.f); });
-    H.step("marker size",
-           {model.set_marker_size(id, SCATTER, 9.f)},
-           [&] { H.rs_as<ScatterSeries>(SCATTER).size(9.f); });
-    H.step("line style",
-           {model.set_series_line_style(id, LINE, 2)},
-           [&] { H.rs(LINE).line_style(LineStyle::Dashed); });
-    H.step("marker style",
-           {model.set_series_marker_style(id, SCATTER, 3)},
-           [&] { H.rs(SCATTER).marker_style(MarkerStyle::Plus); });
-    H.step("opacity", {model.set_opacity(id, BAR, 0.5f)}, [&] { H.rs(BAR).opacity(0.5f); });
-    H.step("label",
-           {model.set_series_label(id, TWIN_LINE, "right")},
-           [&] { H.rs(TWIN_LINE).label("right"); });
+    ASSERT_TRUE(test::set_colorbar_visible(model, id, 2, true));
+    H.step("colorbar", {}, [&] { H.r2(2).show_colorbar(true); }, {id});
+    ASSERT_TRUE(test::set_colorbar_label(model, id, 2, "units"));
+    H.step("colorbar label", {}, [&] { H.r2(2).set_colorbar_label("units"); }, {id});
+    ASSERT_TRUE(test::set_axis_xlabel(model, id, 0, "time"));
+    H.step("x label", {}, [&] { H.r2(0).xlabel("time"); }, {id});
+    ASSERT_TRUE(test::set_axis_ylabel(model, id, 2, "value"));
+    H.step("y label", {}, [&] { H.r2(2).ylabel("value"); }, {id});
+    // The 3D axes take their title through the 3D property IDs.
+    doc::fb::Axes3DStateT st;
+    st.title = "space";
+    ASSERT_TRUE(test::set_props(model, id, ipc::PropertyNode::Axes, 1,
+                                {static_cast<uint16_t>(doc::Axes3DProp::Title)},
+                                doc::encode(st)));
+    H.step("axes title", {}, [&] { H.rax(1).title("space"); }, {id});
+    ASSERT_TRUE(test::set_figure_title(model, id, "renamed"));
+    H.step("figure title", {}, [&] { H.ref->set_tab_title("renamed"); }, {id});
+    ASSERT_TRUE(test::set_figure_suptitle(model, id, "over all"));
+    H.step("suptitle", {}, [&] { H.ref->suptitle("over all"); }, {id});
+    ASSERT_TRUE(test::set_figure_layout(model, id, false, ShareAxes::None, ShareAxes::None));
+    H.step("layout", {}, [&] { H.ref->style().constrained_layout = false; }, {id});
+    ASSERT_TRUE(test::set_series_color(model, id, LINE, 0.2f, 0.4f, 0.6f, 1.f));
+    H.step("colour", {}, [&] { H.rs(LINE).color(Color(0.2f, 0.4f, 0.6f, 1.f)); }, {id});
+    ASSERT_TRUE(test::set_series_color_letter(model, id, SCATTER, 'r'));
+    H.step("colour letter", {}, [&] { H.rs(SCATTER).set_color_letter('r'); }, {id});
+    ASSERT_TRUE(test::set_series_palette_index(model, id, TWIN_LINE, 3));
+    H.step("palette slot", {}, [&] { H.rs(TWIN_LINE).set_auto_color_index(3); }, {id});
+    ASSERT_TRUE(test::set_series_visible(model, id, SCATTER, false));
+    H.step("visible", {}, [&] { H.rs(SCATTER).visible(false); }, {id});
+    ASSERT_TRUE(test::set_line_width(model, id, LINE, 4.f));
+    H.step("width", {}, [&] { H.rs_as<LineSeries>(LINE).width(4.f); }, {id});
+    ASSERT_TRUE(test::set_marker_size(model, id, SCATTER, 9.f));
+    H.step("marker size", {}, [&] { H.rs_as<ScatterSeries>(SCATTER).size(9.f); }, {id});
+    ASSERT_TRUE(test::set_series_line_style(model, id, LINE, 2));
+    H.step("line style", {}, [&] { H.rs(LINE).line_style(LineStyle::Dashed); }, {id});
+    ASSERT_TRUE(test::set_series_marker_style(model, id, SCATTER, 3));
+    H.step("marker style", {}, [&] { H.rs(SCATTER).marker_style(MarkerStyle::Plus); }, {id});
+    ASSERT_TRUE(test::set_opacity(model, id, BAR, 0.5f));
+    H.step("opacity", {}, [&] { H.rs(BAR).opacity(0.5f); }, {id});
+    ASSERT_TRUE(test::set_series_label(model, id, TWIN_LINE, "right"));
+    H.step("label", {}, [&] { H.rs(TWIN_LINE).label("right"); }, {id});
 
-    ipc::DiffOp op;
-    ASSERT_TRUE(model.set_axis_format(id, 0, 1, 0, -1, -1, &op));
-    H.step("log scale", {op}, [&] { H.r2(0).xscale(ScaleType::Log10); });
-    ASSERT_TRUE(model.set_axis_ticks(id, 0, 0, true, {0, 2, 4}, {"a", "b", "c"}, &op));
-    H.step("ticks", {op}, [&] { H.r2(0).xticks({0, 2, 4}, {"a", "b", "c"}); });
+    ASSERT_TRUE(test::set_axis_format(model, id, 0, 1, 0, -1, -1));
+    H.step("log scale", {}, [&] { H.r2(0).xscale(ScaleType::Log10); }, {id});
+    ASSERT_TRUE(test::set_axis_ticks(model, id, 0, 0, true, {0, 2, 4}, {"a", "b", "c"}));
+    H.step("ticks", {}, [&] { H.r2(0).xticks({0, 2, 4}, {"a", "b", "c"}); }, {id});
 
     EXPECT_EQ(H.window.full, full) << "a property change resent the document";
     EXPECT_EQ(H.window.samples, 0) << "a property change resent samples";
@@ -456,23 +457,22 @@ TEST_F(DaemonDocuments, PropertyChangesSendOnlyProperties)
 
 TEST_F(DaemonDocuments, AnnotationsChangeInPlace)
 {
-    auto&                        H  = *h;
-    const auto                   id = H.id;
-    ipc::SnapshotAnnotationState a;
-    a.x    = 2.f;
-    a.y    = 3.f;
-    a.text = "added";
+    auto&      H  = *h;
+    const auto id = H.id;
+    ASSERT_TRUE(test::add_annotation(model, id, 2, 2.f, 3.f, "added"));
+    H.step("add", {}, [&] { H.r2(2).text(2.f, 3.f, "added"); }, {id});
+    ASSERT_TRUE(test::set_annotation(model, id, 0, 0, 2.f, 3.f, "edited"));
+    H.step("set",
+           {},
+           [&] { H.r2(0).annotations().at(0)->position(2.f, 3.f).text("edited"); },
+           {id});
     ipc::DiffOp op;
-    ASSERT_TRUE(model.add_annotation(id, 2, a, &op));
-    H.step("add", {op}, [&] { ipc::apply_annotation_state(H.r2(2).text(2.f, 3.f, "added"), a); });
-    a.text = "edited";
-    ASSERT_TRUE(model.set_annotation(id, 0, 0, a, &op));
-    H.step("set", {op}, [&] { ipc::apply_annotation_state(*H.r2(0).annotations().at(0), a); });
     ASSERT_TRUE(model.clear_annotations(id, 2, &op));
     H.step("clear", {op}, [&] { H.r2(2).clear_annotations(); });
     EXPECT_EQ(H.window.samples, 0);
     // A 3D axes takes no text annotations.
-    EXPECT_FALSE(model.add_annotation(id, 1, a, &op));
+    std::string why;
+    EXPECT_FALSE(model.add_annotation(id, 1, {}, {}, &why));
 }
 
 TEST_F(DaemonDocuments, DataReplacesOneSeries)
@@ -538,17 +538,18 @@ TEST_F(DaemonDocuments, StructureChangesSendTheDocument)
                l.set_x(std::vector<float>{1.f, 2.f});
                l.set_y(std::vector<float>{1.f, 3.f});
            });
-    H.step("its colour",
-           {model.set_series_color(id, added, 1.f, 0.f, 0.f, 1.f)},
-           [&] { H.rs(added).color(Color(1.f, 0.f, 0.f, 1.f)); });
+    ASSERT_TRUE(test::set_series_color(model, id, added, 1.f, 0.f, 0.f, 1.f));
+    H.step("its colour", {}, [&] { H.rs(added).color(Color(1.f, 0.f, 0.f, 1.f)); }, {id});
     Series& scatter = H.rs(SCATTER);
     H.step("remove a middle series",
            {model.remove_series(id, SCATTER)},
            [&] { H.remove(scatter); });
     // The added series moved down one in the model's list.
+    ASSERT_TRUE(test::set_line_width(model, id, added - 1, 5.f));
     H.step("added, after the removal",
-           {model.set_line_width(id, added - 1, 5.f)},
-           [&] { H.rs_as<LineSeries>(added - 1).width(5.f); });
+           {},
+           [&] { H.rs_as<LineSeries>(added - 1).width(5.f); },
+           {id});
 
     ipc::DiffOp op;
     ASSERT_TRUE(model.set_figure_style(id, "minimal", &op));
@@ -743,14 +744,15 @@ TEST_F(DaemonDocuments, StyleAndStatsDataSendOnlyWhatChanged)
     EXPECT_EQ(H.window.full, full);
     EXPECT_EQ(H.window.samples, samples + 3);
 
+    ASSERT_TRUE(test::set_axis_title(model, id, 0, "after"));
     H.step("bar data and a title",
-           {model.set_series_data(id, BAR, bar_data({1.f, 1.f, 2.f, 3.f, 5.f})),
-            model.set_axis_title(id, 0, "after")},
+           {model.set_series_data(id, BAR, bar_data({1.f, 1.f, 2.f, 3.f, 5.f}))},
            [&]
            {
                set_bar({1.f, 1.f, 2.f, 3.f, 5.f});
                H.r2(0).title("after");
-           });
+           },
+           {id});
     EXPECT_EQ(H.window.full, full);
     EXPECT_EQ(H.window.samples, samples + 4);
 }
@@ -765,7 +767,12 @@ TEST_F(DaemonDocuments, OpsOutsideTheDocumentStayDiffs)
     ipc::DiffOp fps;
     fps.type            = ipc::DiffOp::Type::SET_LIVE_FPS;
     fps.figure_id       = id;
-    ipc::DiffOp unknown = model.set_axis_title(id + 99, 0, "nobody");
+    // The op of a request on a figure no window shows and the model does not
+    // draw: set_properties() refuses it, so hand it to the model as it came.
+    ipc::DiffOp unknown;
+    unknown.type      = ipc::DiffOp::Type::SET_AXIS_TITLE;
+    unknown.figure_id = id + 99;
+    unknown.str_val   = "nobody";
     // An append is the backend's own op: it never goes out as a diff.
     ipc::DiffOp append = model.append_series_data(id + 99, 0, {1.f, 2.f});
     const auto  rest   = H.publish({knob, fps, unknown, append});
@@ -776,9 +783,12 @@ TEST_F(DaemonDocuments, AFigureNoWindowShowsIsSentWhenShown)
 {
     auto&                 H  = *h;
     const auto            id = H.id;
+    ASSERT_TRUE(test::set_axis_title(model, id, 0, "unseen"));
     ipc::StateDiffPayload diff, rest;
-    diff.ops = {model.set_axis_title(id, 0, "unseen")};
-    EXPECT_TRUE(model.window_updates(diff, 1, rest, [](uint64_t) { return false; }).empty());
+    diff.ops = {};
+    const std::vector<uint64_t> changed{id};
+    EXPECT_TRUE(
+        model.window_updates(diff, 1, rest, [](uint64_t) { return false; }, changed).empty());
     H.r2(0).title("unseen");
     Window late;
     late.feed(ipc::document_messages(model.documents({id}).at(0), 1, 1, 1));
@@ -873,10 +883,10 @@ TEST_F(DaemonDocuments, AnUpdateLeavesOtherSeriesClean)
     for (const Series* s : ipc::figure_series(*H.window.figure))
         const_cast<Series*>(s)->clear_dirty();
     const uint32_t line = H.index_of("line");
-    H.step("one colour",
-           {model.set_series_color(id, line, 1.f, 0.f, 0.f, 1.f)},
-           [&] { H.rs(line).color(Color(1.f, 0.f, 0.f, 1.f)); });
-    H.step("a title", {model.set_axis_title(id, 0, "clean")}, [&] { H.r2(0).title("clean"); });
+    ASSERT_TRUE(test::set_series_color(model, id, line, 1.f, 0.f, 0.f, 1.f));
+    H.step("one colour", {}, [&] { H.rs(line).color(Color(1.f, 0.f, 0.f, 1.f)); }, {id});
+    ASSERT_TRUE(test::set_axis_title(model, id, 0, "clean"));
+    H.step("a title", {}, [&] { H.r2(0).title("clean"); }, {id});
     int dirty = 0;
     for (const Series* s : ipc::figure_series(*H.window.figure))
         dirty += s->is_dirty() ? 1 : 0;
@@ -930,32 +940,22 @@ TEST_F(DaemonDocuments, EveryOtherOp)
     H.step("categories",
            {applied(ipc::make_series_categories_op(id, 0, BAR, {"a", "b", "c", "d", "e"}))},
            [&] { H.rs_as<BarSeries>(BAR).categories({"a", "b", "c", "d", "e"}); });
-    H.step("3D style",
-           {model.update_series_style_3d(id,
-                                         LINE3D,
-                                         [](ipc::SnapshotSeriesState& s) { s.depth_shade = 0; })},
-           [&] { H.rs_as<LineSeries3D>(LINE3D).depth_shade(false); });
+    ASSERT_TRUE(test::update_series_style_3d(model, id, LINE3D, false));
+    H.step("3D style", {}, [&] { H.rs_as<LineSeries3D>(LINE3D).depth_shade(false); }, {id});
+    ASSERT_TRUE(test::update_axes_light_3d(model, id, ax3d, 1, 0.25f));
     H.step("3D light",
-           {model.update_axes_light_3d(id,
-                                       ax3d,
-                                       [](ipc::SnapshotAxisState& a)
-                                       {
-                                           a.light_mode = 1;
-                                           a.fog        = 0.25f;
-                                       })},
+           {},
            [&]
            {
                H.r3(ax3d).light_mode(LightMode::Headlight);
                H.r3(ax3d).fog(0.25f);
-           });
-    ASSERT_TRUE(model.update_series_colormap(
-        id,
-        SCATTER,
-        [](ipc::SnapshotSeriesState& s) { s.colormap = 2; },
-        &op));
+           },
+           {id});
+    ASSERT_TRUE(test::update_series_colormap(model, id, SCATTER, 2));
     H.step("colormap",
-           {op},
-           [&] { H.rs_as<ScatterSeries>(SCATTER).colormap(Colormap(ColormapType(2), false)); });
+           {},
+           [&] { H.rs_as<ScatterSeries>(SCATTER).colormap(Colormap(ColormapType(2), false)); },
+           {id});
     ASSERT_TRUE(model.set_series_color_values(id, SCATTER, {0.f, 1.f, 2.f, 3.f, 4.f}, &op));
     H.step("colour values",
            {op},
@@ -963,8 +963,8 @@ TEST_F(DaemonDocuments, EveryOtherOp)
                H.rs_as<ScatterSeries>(SCATTER).color_values(
                    std::vector<float>{0.f, 1.f, 2.f, 3.f, 4.f});
            });
-    ASSERT_TRUE(model.set_bar_mode(id, 0, 1, &op));
-    H.step("bar mode", {op}, [&] { H.r2(0).bar_mode(BarMode::Stacked); });
+    ASSERT_TRUE(test::set_bar_mode(model, id, 0, 1));
+    H.step("bar mode", {}, [&] { H.r2(0).bar_mode(BarMode::Stacked); }, {id});
 
     // A twin made by a client, as the Python handler announces it.  Like
     // every axes a client adds, its limits are set ([0, 1]).
@@ -997,12 +997,10 @@ TEST_F(DaemonDocuments, EveryOtherOp)
                l.set_x(std::vector<float>{0.f, 1.f, 2.f});
                l.set_y(std::vector<float>{5.f, 6.f, 4.f});
            });
-    H.step("its y label",
-           {model.set_axis_ylabel(id, uint32_t(tw), "twin")},
-           [&] { H.r2(uint32_t(tw)).ylabel("twin"); });
-    H.step("its title",
-           {model.set_axis_title(id, uint32_t(tw), "right")},
-           [&] { H.r2(uint32_t(tw)).title("right"); });
+    ASSERT_TRUE(test::set_axis_ylabel(model, id, uint32_t(tw), "twin"));
+    H.step("its y label", {}, [&] { H.r2(uint32_t(tw)).ylabel("twin"); }, {id});
+    ASSERT_TRUE(test::set_axis_title(model, id, uint32_t(tw), "right"));
+    H.step("its title", {}, [&] { H.r2(uint32_t(tw)).title("right"); }, {id});
     // The windows get the twin's title; the old snapshot still drops it.
     EXPECT_EQ(H.layout().axes.at(uint32_t(tw)).title, "");
 }
@@ -1065,7 +1063,17 @@ TEST(DaemonFigures, AnAppsFigureRefusesRequests)
     EXPECT_EQ(why, "Figure not found");
 
     const auto before = state_of(*model.live_figure(id));
-    model.set_axis_title(id, 0, "changed");
+    doc::fb::AxesStateT st;
+    st.title = "changed";
+    const std::vector<uint16_t> props{static_cast<uint16_t>(doc::AxesProp::Title)};
+    const std::vector<uint8_t>  state = doc::encode(st);
+    EXPECT_FALSE(model.set_properties(id,
+                                      ipc::PropertyNode::Axes,
+                                      0,
+                                      0,
+                                      props,
+                                      state,
+                                      &why));
     model.set_series_data(id, 0, {5.f, 5.f});
     EXPECT_TRUE(state_of(*model.live_figure(id)) == before);
 }
@@ -1304,9 +1312,11 @@ TEST_F(DaemonDocuments, AWindowMovesASeries)
     h->expect_same("after the move");
 
     // Its slot still names it.
+    ASSERT_TRUE(test::set_series_color(h->model, h->id, i, 0.2f, 0.4f, 0.6f, 1.f));
     h->step("colour after the move",
-            {h->model.set_series_color(h->id, i, 0.2f, 0.4f, 0.6f, 1.f)},
-            [&] { h->rs(i).color(Color(0.2f, 0.4f, 0.6f, 1.f)); });
+            {},
+            [&] { h->rs(i).color(Color(0.2f, 0.4f, 0.6f, 1.f)); },
+            {h->id});
 }
 
 // A window built from the model's document shows exactly what it was sent:
@@ -1391,9 +1401,11 @@ TEST_F(DaemonDocuments, AWindowsPropertyEditsReachTheModel)
     EXPECT_EQ(h->window.full, full) << "the updates carried a whole document";
     h->expect_same("after the window's edits");
 
+    ASSERT_TRUE(test::set_series_color(h->model, h->id, i, 0.2f, 0.4f, 0.6f, 1.f));
     h->step("colour after the window's edits",
-            {h->model.set_series_color(h->id, i, 0.2f, 0.4f, 0.6f, 1.f)},
-            [&] { h->rs(i).color(Color(0.2f, 0.4f, 0.6f, 1.f)); });
+            {},
+            [&] { h->rs(i).color(Color(0.2f, 0.4f, 0.6f, 1.f)); },
+            {h->id});
 }
 
 // A Set the model cannot apply (a series it does not have) is refused, and
@@ -1495,9 +1507,11 @@ TEST_F(DaemonDocuments, AWindowsNewSeriesTakesANewSlot)
     EXPECT_EQ(h->window.full, full) << "the updates carried a whole document";
     h->expect_same("after the paste");
     const auto added = static_cast<uint32_t>(slots);
+    ASSERT_TRUE(test::set_series_color(h->model, h->id, added, 1.f, 0.f, 0.f, 1.f));
     h->step("colour of the pasted series",
-            {h->model.set_series_color(h->id, added, 1.f, 0.f, 0.f, 1.f)},
-            [&] { made.color(Color(1.f, 0.f, 0.f, 1.f)); });
+            {},
+            [&] { made.color(Color(1.f, 0.f, 0.f, 1.f)); },
+            {h->id});
 
     // Removed again (its undo): the slot is marked.
     ipc::SeriesOp remove;
@@ -1665,9 +1679,11 @@ TEST_F(DaemonDocuments, APlotKindChangeRetypesTheSlot)
         h->window.feed(u.messages);
     EXPECT_EQ(h->window.full, full) << "the updates carried a whole document";
     h->expect_same("after the kind change");
+    ASSERT_TRUE(test::set_series_color(h->model, h->id, i, 0.2f, 0.4f, 0.6f, 1.f));
     h->step("colour after the kind change",
-            {h->model.set_series_color(h->id, i, 0.2f, 0.4f, 0.6f, 1.f)},
-            [&] { sc.color(Color(0.2f, 0.4f, 0.6f, 1.f)); });
+            {},
+            [&] { sc.color(Color(0.2f, 0.4f, 0.6f, 1.f)); },
+            {h->id});
 }
 
 // A window's Layout adds an axes: it takes the next client number, after the

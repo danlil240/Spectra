@@ -852,7 +852,7 @@ mod tests {
     #[test]
     fn header_roundtrip() {
         let h = Header {
-            msg_type: p::REQ_SET_DATA,
+            msg_type: p::REQ_SET_SAMPLES,
             payload_len: 1234,
             seq: 7,
             request_id: 99,

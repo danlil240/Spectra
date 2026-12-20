@@ -809,10 +809,7 @@ TEST(IpcCodec, StateSnapshotSingleFigure)
     fig.figure_id    = 10;
     fig.title        = "Test Figure";
     fig.window_group = 4;
-    fig.live_fps     = 30.0f;
-    fig.width        = 800;   // the document carries the rest
-    fig.axes.emplace_back();
-    fig.series.emplace_back();
+    fig.live_fps     = 30.0f;   // the document carries the rest
     p.figures.push_back(fig);
 
     auto buf     = encode_state_snapshot(p);
@@ -826,9 +823,6 @@ TEST(IpcCodec, StateSnapshotSingleFigure)
     EXPECT_EQ(df.title, "Test Figure");
     EXPECT_EQ(df.window_group, 4u);
     EXPECT_FLOAT_EQ(df.live_fps, 30.0f);
-    EXPECT_EQ(df.width, SnapshotFigureState{}.width);
-    EXPECT_TRUE(df.axes.empty());
-    EXPECT_TRUE(df.series.empty());
 }
 
 TEST(IpcCodec, StateSnapshotMultipleFigures)

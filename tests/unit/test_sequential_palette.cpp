@@ -8,6 +8,7 @@
 #include <spectra/axes.hpp>
 #include <spectra/color.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/series.hpp>
 #include <vector>
 
 #include "daemon/figure_model.hpp"
@@ -170,14 +171,12 @@ TEST(PaletteSlotTag, FigureModelRecordsSlotAndRestoresIt)
     ASSERT_TRUE(test::set_series_color(model, fid, si, 1.0f, 0.0f, 0.0f, 1.0f));
 
     ASSERT_TRUE(test::set_series_palette_index(model, fid, si, 4));
-    const auto snap = model.snapshot();
-    ASSERT_EQ(snap.figures.size(), 1u);
-    EXPECT_EQ(snap.figures[0].series[si].color_index, 4);
-    EXPECT_EQ(snap.figures[0].series[si].color_letter, 0);
+    const auto* s = model.live_figure(fid)->axes()[0]->series()[si].get();
+    EXPECT_EQ(s->auto_color_index(), 4);
 
     // A plain RGB change clears the slot; setting the slot again restores it.
     ASSERT_TRUE(test::set_series_color(model, fid, si, 0.0f, 1.0f, 0.0f, 1.0f));
-    EXPECT_EQ(model.snapshot().figures[0].series[si].color_index, -1);
+    EXPECT_FALSE(model.live_figure(fid)->axes()[0]->series()[si]->has_auto_color());
     ASSERT_TRUE(test::set_series_palette_index(model, fid, si, 4));
-    EXPECT_EQ(model.snapshot().figures[0].series[si].color_index, 4);
+    EXPECT_EQ(model.live_figure(fid)->axes()[0]->series()[si]->auto_color_index(), 4);
 }

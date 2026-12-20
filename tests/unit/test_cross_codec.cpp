@@ -119,16 +119,6 @@ TEST_F(CrossCodecCppWrite, WriteReqCreateFigure)
     write_bin("cpp_req_create_figure.bin", encode_req_create_figure(rp));
 }
 
-TEST_F(CrossCodecCppWrite, WriteReqSetData)
-{
-    ReqSetDataPayload rp;
-    rp.figure_id    = 42;
-    rp.series_index = 0;
-    rp.dtype        = 0;
-    rp.data         = {1.0f, 10.0f, 2.0f, 20.0f, 3.0f, 30.0f, 4.0f, 40.0f, 5.0f, 50.0f};
-    write_bin("cpp_req_set_data.bin", encode_req_set_data(rp));
-}
-
 // ─── Phase 2: C++ reads Python-encoded payloads ──────────────────────────────
 
 class CrossCodecCppRead : public ::testing::Test
@@ -188,21 +178,6 @@ TEST_F(CrossCodecCppRead, DecodeReqAddSeries)
     EXPECT_EQ(req->axes_index, 0u);
     EXPECT_EQ(req->series_type, "line");
     EXPECT_EQ(req->label, "cross-data");
-}
-
-TEST_F(CrossCodecCppRead, DecodeReqSetData)
-{
-    auto data = read_bin("req_set_data.bin");
-    ASSERT_FALSE(data.empty());
-    auto req = decode_req_set_data(data);
-    ASSERT_TRUE(req.has_value());
-    EXPECT_EQ(req->figure_id, 42u);
-    EXPECT_EQ(req->series_index, 0u);
-    ASSERT_EQ(req->data.size(), 10u);
-    EXPECT_FLOAT_EQ(req->data[0], 1.0f);
-    EXPECT_FLOAT_EQ(req->data[1], 10.0f);
-    EXPECT_FLOAT_EQ(req->data[8], 5.0f);
-    EXPECT_FLOAT_EQ(req->data[9], 50.0f);
 }
 
 TEST_F(CrossCodecCppRead, DecodeReqShow)

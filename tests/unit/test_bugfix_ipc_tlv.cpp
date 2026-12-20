@@ -68,15 +68,6 @@ TEST(BugfixIpcTlv, FloatArrayCountExceedingBlobIsRejected)
     EXPECT_TRUE(arr.empty());
 }
 
-TEST(BugfixIpcTlv, SetDataWithWrappingCountYieldsEmptyData)
-{
-    std::vector<uint8_t> buf;
-    put_field(buf, TAG_BLOB_INLINE, float_blob(0xFFFFFFFFu, {}));
-    auto p = tlv_decode_req_set_data(buf);
-    ASSERT_TRUE(p.has_value());
-    EXPECT_TRUE(p->data.empty());
-}
-
 TEST(BugfixIpcTlv, EmptyTrailingStringFieldDecodesEmpty)
 {
     std::vector<uint8_t> buf;

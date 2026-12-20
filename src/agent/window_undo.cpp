@@ -25,9 +25,7 @@ bool has_remove(std::span<const ipc::SeriesOp> ops)
 
 }   // namespace
 
-WindowUndo::WindowUndo(WindowOps& ops, Figures figures) : ops_(ops), figures_(std::move(figures))
-{
-}
+WindowUndo::WindowUndo(WindowOps& ops, Figures figures) : ops_(ops), figures_(std::move(figures)) {}
 
 void WindowUndo::pushed(UndoAction& action)
 {
@@ -36,11 +34,7 @@ void WindowUndo::pushed(UndoAction& action)
     // A plugin's action (an owner that is no figure of this window's) keeps
     // its callbacks: they may reach the plugin's own state.
     const auto is_figure = [&](const void* token)
-    {
-        return std::ranges::any_of(ids,
-                                   [&](uint64_t id)
-                                   { return figures_.figure(id) == token; });
-    };
+    { return std::ranges::any_of(ids, [&](uint64_t id) { return figures_.figure(id) == token; }); };
     if ((action.owner && !is_figure(action.owner))
         || !std::ranges::all_of(action.owners, is_figure))
     {
@@ -61,14 +55,16 @@ void WindowUndo::pushed(UndoAction& action)
         if (done.empty())
             continue;
         // A Remove's inverse needs the series' samples; else none are copied.
-        const ipc::FigureDocument before =
-            ops_.shadow_document(id, *cache, has_remove(done), true);
-        auto        step = std::make_shared<Step>();
-        std::string why;
+        const ipc::FigureDocument before = ops_.shadow_document(id, *cache, has_remove(done), true);
+        auto                      step   = std::make_shared<Step>();
+        std::string               why;
         if (!ipc::invert_ops(before, done, step->ops, &why))
         {
-            SPECTRA_LOG_WARN("window", "figure {}: no undo ops for \"{}\": {}", id,
-                             action.description, why);
+            SPECTRA_LOG_WARN("window",
+                             "figure {}: no undo ops for \"{}\": {}",
+                             id,
+                             action.description,
+                             why);
             ok = false;
             break;
         }
@@ -103,7 +99,7 @@ void WindowUndo::flip(Step& step)
     ops_.mark();
 
     const std::vector<ipc::SeriesOp> fresh = touches_.fresh(step.figure, step.stamp, step.ops);
-    const ipc::FigureDocument before =
+    const ipc::FigureDocument        before =
         ops_.shadow_document(step.figure, *cache, has_remove(fresh), false);
     // Those that still apply, one by one, as the window knows the figure.
     std::vector<ipc::SeriesOp> kept;
@@ -129,8 +125,7 @@ void WindowUndo::flip(Step& step)
     const bool structure = std::ranges::any_of(kept,
                                                [](const ipc::SeriesOp& op)
                                                { return op.kind != ipc::SeriesOp::Kind::Set; });
-    if (structure
-        || !ipc::update_figure(*fig, before.doc, ops_.shadow(step.figure, *cache)))
+    if (structure || !ipc::update_figure(*fig, before.doc, ops_.shadow(step.figure, *cache)))
         rebuild_ = true;
 }
 

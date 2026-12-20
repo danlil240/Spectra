@@ -95,11 +95,11 @@ struct Window
         ops.set_client(SELF);
         undo = std::make_shared<agent::WindowUndo>(
             ops,
-            agent::WindowUndo::Figures{
-                [] { return std::vector<uint64_t>{FIG}; },
-                [this](uint64_t id) -> Figure* { return id == FIG ? live : nullptr; },
-                [this](uint64_t id) -> const ipc::FigureDocument*
-                { return id == FIG ? &b.cache : nullptr; }});
+            agent::WindowUndo::Figures{[] { return std::vector<uint64_t>{FIG}; },
+                                       [this](uint64_t id) -> Figure*
+                                       { return id == FIG ? live : nullptr; },
+                                       [this](uint64_t id) -> const ipc::FigureDocument*
+                                       { return id == FIG ? &b.cache : nullptr; }});
         mgr.set_push_hook([this](UndoAction& a) { undo->pushed(a); });
     }
 };
@@ -169,7 +169,7 @@ TEST(WindowUndo, PropertyEditUndoesAndRedoesByOps)
 // the step stays, the step's own label change goes back.
 TEST(WindowUndo, AnotherWindowsChangeIsLeftAlone)
 {
-    Window          w;
+    Window            w;
     const std::string original_label = w.b.lines[0]->label();
     w.b.lines[0]->color(Color(0.9f, 0.1f, 0.2f, 1.f));
     w.b.lines[0]->label("mine");
@@ -279,8 +279,8 @@ TEST(WindowUndo, APluginsActionKeepsItsCallbacks)
 {
     Window w;
     w.b.lines[0]->color(Color(0.9f, 0.1f, 0.2f, 1.f));
-    int  token  = 0;
-    bool called = false;
+    int        token  = 0;
+    bool       called = false;
     UndoAction a;
     a.description = "plugin";
     a.owner       = &token;

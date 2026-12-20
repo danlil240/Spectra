@@ -47,9 +47,9 @@ class WindowUndo : public std::enable_shared_from_this<WindowUndo>
     // How the window's figures are reached, by IPC figure id.
     struct Figures
     {
-        std::function<std::vector<uint64_t>()>               ids;      // the built figures
-        std::function<Figure*(uint64_t)>                     figure;   // nullptr: not built
-        std::function<const ipc::FigureDocument*(uint64_t)>  cache;    // the backend's state
+        std::function<std::vector<uint64_t>()>              ids;      // the built figures
+        std::function<Figure*(uint64_t)>                    figure;   // nullptr: not built
+        std::function<const ipc::FigureDocument*(uint64_t)> cache;    // the backend's state
     };
 
     // Use through std::make_shared: the steps hold weak pointers to it.
@@ -80,10 +80,10 @@ class WindowUndo : public std::enable_shared_from_this<WindowUndo>
 
     void flip(Step& step);
 
-    WindowOps&       ops_;
-    Figures          figures_;
-    ipc::OpsTouches  touches_;
-    bool             rebuild_ = false;
+    WindowOps&      ops_;
+    Figures         figures_;
+    ipc::OpsTouches touches_;
+    bool            rebuild_ = false;
 };
 
 }   // namespace spectra::agent

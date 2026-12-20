@@ -56,16 +56,16 @@ class OpsTouches
     {
         uint64_t figure     = 0;
         uint8_t  kind       = Structure;
-        uint64_t id         = 0;  // Structure: the series
-        uint8_t  node       = 0;  // Set: the PropertyNode
-        uint64_t target     = 0;  // Set: the series or axes id, 0 for Figure
-        uint32_t annotation = 0;  // Set: the annotation of an Annotation node
-        uint16_t prop       = 0;  // Set: the property id
+        uint64_t id         = 0;   // Structure: the series
+        uint8_t  node       = 0;   // Set: the PropertyNode
+        uint64_t target     = 0;   // Set: the series or axes id, 0 for Figure
+        uint32_t annotation = 0;   // Set: the annotation of an Annotation node
+        uint16_t prop       = 0;   // Set: the property id
 
         bool operator<(const Key& o) const
         {
             return std::tie(figure, kind, id, node, target, annotation, prop)
-                 < std::tie(o.figure, o.kind, o.id, o.node, o.target, o.annotation, o.prop);
+                   < std::tie(o.figure, o.kind, o.id, o.node, o.target, o.annotation, o.prop);
         }
     };
 

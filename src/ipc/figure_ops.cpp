@@ -910,13 +910,13 @@ bool doc_invert_set(const doc::fb::FigureDocT& value,
                     SeriesOp&                  out,
                     std::string*               error)
 {
-    out.kind       = SeriesOp::Kind::Set;
-    out.node       = op.node;
-    out.series     = op.series;
-    out.axes       = op.axes;
-    out.annotation = op.annotation;
-    out.props      = op.props;
-    const auto     node = static_cast<PropertyNode>(op.node);
+    out.kind        = SeriesOp::Kind::Set;
+    out.node        = op.node;
+    out.series      = op.series;
+    out.axes        = op.axes;
+    out.annotation  = op.annotation;
+    out.props       = op.props;
+    const auto node = static_cast<PropertyNode>(op.node);
     switch (node)
     {
         case PropertyNode::Figure:
@@ -940,12 +940,12 @@ bool doc_invert_set(const doc::fb::FigureDocT& value,
             }
             // The series type's own table: whichever member the union holds.
             bool done = false;
-#define SPECTRA_IPC_INVERT_KIND(State, Class)                   \
-    if (!done)                                                  \
-        if (const auto* t = entry.kind.As##State())             \
-        {                                                       \
-            out.state = doc::encode(*t);                        \
-            done      = true;                                   \
+#define SPECTRA_IPC_INVERT_KIND(State, Class)       \
+    if (!done)                                      \
+        if (const auto* t = entry.kind.As##State()) \
+        {                                           \
+            out.state = doc::encode(*t);            \
+            done      = true;                       \
         }
             SPECTRA_DOC_SERIES_KIND(SPECTRA_IPC_INVERT_KIND)
 #undef SPECTRA_IPC_INVERT_KIND
@@ -1008,10 +1008,10 @@ bool doc_invert_layout(const doc::fb::FigureDocT& value,
     {
         if (!e)
             return fail(error, "the document has an empty axes slot");
-        auto fe      = std::make_unique<doc::fb::AxesEntryT>();
-        fe->id       = e->id;
-        fe->cell     = e->cell;
-        fe->twin_of  = e->twin_of;
+        auto fe     = std::make_unique<doc::fb::AxesEntryT>();
+        fe->id      = e->id;
+        fe->cell    = e->cell;
+        fe->twin_of = e->twin_of;
         if (!listed.count(e->id))
         {
             if (const auto* st = e->axes.AsAxesState())
@@ -1046,7 +1046,7 @@ bool doc_invert(const doc::fb::FigureDocT&     value,
             const auto found = doc_series_index(value, op.series);
             if (!found)
                 return fail(error, "no series has ID " + std::to_string(op.series));
-            const size_t  k = *found;
+            const size_t   k = *found;
             const uint32_t a = value.series[k]->axes;
             if (a >= value.axes.size() || !value.axes[a])
                 return fail(error, "the series' axes does not exist");
@@ -1073,7 +1073,7 @@ bool doc_invert(const doc::fb::FigureDocT&     value,
             const auto found = doc_series_index(value, op.series);
             if (!found)
                 return fail(error, "no series has ID " + std::to_string(op.series));
-            const size_t  i = *found;
+            const size_t   i = *found;
             const uint32_t a = value.series[i]->axes;
             if (a >= value.axes.size() || !value.axes[a])
                 return fail(error, "the series' axes does not exist");

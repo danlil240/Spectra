@@ -197,8 +197,7 @@ void UndoManager::end_group()
 
     UndoAction combined;
     combined.description = desc;
-    combined.by_ops =
-        std::ranges::all_of(actions, [](const UndoAction& a) { return a.by_ops; });
+    combined.by_ops = std::ranges::all_of(actions, [](const UndoAction& a) { return a.by_ops; });
     // The combined callbacks reach every child, so the group belongs to every
     // child's owner(s), including those of a nested combined group.
     auto add_owner = [&combined](const void* token)

@@ -18,13 +18,14 @@ std::vector<OpsTouches::Key> OpsTouches::keys(uint64_t figure, const SeriesOp& o
         case SeriesOp::Kind::Move:
             ks.push_back(Key{figure, Structure, op.series, 0, 0, 0, 0});
             break;
-        case SeriesOp::Kind::Set: {
+        case SeriesOp::Kind::Set:
+        {
             uint64_t target = 0;
-            if (op.node == static_cast<uint8_t>(PropertyNode::Series) ||
-                op.node == static_cast<uint8_t>(PropertyNode::SeriesKind))
+            if (op.node == static_cast<uint8_t>(PropertyNode::Series)
+                || op.node == static_cast<uint8_t>(PropertyNode::SeriesKind))
                 target = op.series;
-            else if (op.node == static_cast<uint8_t>(PropertyNode::Axes) ||
-                     op.node == static_cast<uint8_t>(PropertyNode::Annotation))
+            else if (op.node == static_cast<uint8_t>(PropertyNode::Axes)
+                     || op.node == static_cast<uint8_t>(PropertyNode::Annotation))
                 target = op.axes;
             const uint32_t annotation =
                 op.node == static_cast<uint8_t>(PropertyNode::Annotation) ? op.annotation : 0;
@@ -51,7 +52,8 @@ std::vector<SeriesOp> OpsTouches::fresh(uint64_t                  figure,
                                         uint64_t                  since,
                                         std::span<const SeriesOp> ops) const
 {
-    const auto touched = [this, since](const Key& k) {
+    const auto touched = [this, since](const Key& k)
+    {
         const auto it = stamps_.find(k);
         return it != stamps_.end() && it->second > since;
     };

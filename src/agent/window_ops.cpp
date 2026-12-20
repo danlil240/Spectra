@@ -104,7 +104,7 @@ void WindowOps::added(uint64_t                   figure_id,
                                          && q.second.kind == ipc::SeriesOp::Kind::Remove
                                          && q.second.series == id;
                               });
-    const bool paired = remove != queued_.end();
+    const bool paired       = remove != queued_.end();
     const auto erase_remove = [&]
     {
         // A marked op taken out: the mark stays after the same ops.

@@ -40,8 +40,11 @@ SeriesOp move_op(uint64_t series)
     return op;
 }
 
-SeriesOp set_op(PropertyNode node, uint64_t series, uint64_t axes, std::vector<uint16_t> props,
-                uint32_t annotation = 0)
+SeriesOp set_op(PropertyNode          node,
+                uint64_t              series,
+                uint64_t              axes,
+                std::vector<uint16_t> props,
+                uint32_t              annotation = 0)
 {
     SeriesOp op;
     op.kind       = SeriesOp::Kind::Set;
@@ -64,22 +67,26 @@ SeriesOp layout_op()
 
 TEST(OpsTouches, NothingNotedKeepsOps)
 {
-    OpsTouches t;
-    const uint64_t since = t.stamp();
-    const std::vector<SeriesOp> ops = {remove_op(7), set_op(PropertyNode::Series, 5, 0, {1}),
-                                       layout_op()};
+    OpsTouches                  t;
+    const uint64_t              since = t.stamp();
+    const std::vector<SeriesOp> ops   = {remove_op(7),
+                                         set_op(PropertyNode::Series, 5, 0, {1}),
+                                         layout_op()};
     EXPECT_EQ(t.fresh(5, since, ops), ops);
 }
 
 TEST(OpsTouches, NoteAfterTheStampDropsTheSeriesItTouched)
 {
-    OpsTouches t;
-    const uint64_t since = t.stamp();
+    OpsTouches                  t;
+    const uint64_t              since = t.stamp();
     const std::vector<SeriesOp> noted = {remove_op(7)};
     t.note(5, noted);
-    const std::vector<SeriesOp> ops = {create_op(7), move_op(7), remove_op(7), create_op(8),
-                                       move_op(8)};
-    const auto fresh = t.fresh(5, since, ops);
+    const std::vector<SeriesOp> ops   = {create_op(7),
+                                         move_op(7),
+                                         remove_op(7),
+                                         create_op(8),
+                                         move_op(8)};
+    const auto                  fresh = t.fresh(5, since, ops);
     ASSERT_EQ(fresh.size(), 2u);
     EXPECT_EQ(fresh[0], create_op(8));
     EXPECT_EQ(fresh[1], move_op(8));
@@ -87,26 +94,27 @@ TEST(OpsTouches, NoteAfterTheStampDropsTheSeriesItTouched)
 
 TEST(OpsTouches, NoteBeforeTheStepStampDropsNothing)
 {
-    OpsTouches t;
+    OpsTouches                  t;
     const std::vector<SeriesOp> noted = {remove_op(7), set_op(PropertyNode::Series, 7, 0, {1})};
     t.note(5, noted);
-    const uint64_t since = t.stamp();
-    const std::vector<SeriesOp> ops = {
-        remove_op(7), create_op(7), set_op(PropertyNode::Series, 7, 0, {1})};
+    const uint64_t              since = t.stamp();
+    const std::vector<SeriesOp> ops   = {remove_op(7),
+                                         create_op(7),
+                                         set_op(PropertyNode::Series, 7, 0, {1})};
     EXPECT_EQ(t.fresh(5, since, ops), ops);
 }
 
 TEST(OpsTouches, SetKeepsOnlyThePropsNotTouched)
 {
-    OpsTouches t;
-    const uint64_t since = t.stamp();
+    OpsTouches                  t;
+    const uint64_t              since = t.stamp();
     const std::vector<SeriesOp> noted = {set_op(PropertyNode::Series, 5, 0, {1, 2})};
     t.note(5, noted);
     const std::vector<SeriesOp> step = {
-        set_op(PropertyNode::Series, 5, 0, {2, 3}),        // keeps {3}
-        set_op(PropertyNode::Series, 5, 0, {1}),           // dropped: no prop left
-        set_op(PropertyNode::Series, 6, 0, {1, 2}),        // other series: stays
-        set_op(PropertyNode::SeriesKind, 5, 0, {1, 2}),    // other node: stays
+        set_op(PropertyNode::Series, 5, 0, {2, 3}),       // keeps {3}
+        set_op(PropertyNode::Series, 5, 0, {1}),          // dropped: no prop left
+        set_op(PropertyNode::Series, 6, 0, {1, 2}),       // other series: stays
+        set_op(PropertyNode::SeriesKind, 5, 0, {1, 2}),   // other node: stays
     };
     const auto fresh = t.fresh(5, since, step);
     ASSERT_EQ(fresh.size(), 3u);
@@ -117,14 +125,14 @@ TEST(OpsTouches, SetKeepsOnlyThePropsNotTouched)
 
 TEST(OpsTouches, AnnotationTargetsTheAnnotation)
 {
-    OpsTouches t;
-    const uint64_t since = t.stamp();
+    OpsTouches                  t;
+    const uint64_t              since = t.stamp();
     const std::vector<SeriesOp> noted = {set_op(PropertyNode::Annotation, 0, 3, {1}, 0)};
     t.note(5, noted);
     const std::vector<SeriesOp> step = {
-        set_op(PropertyNode::Annotation, 0, 3, {1}, 1),    // annotation 1: untouched
-        set_op(PropertyNode::Annotation, 0, 3, {1}, 0),    // annotation 0: dropped
-        set_op(PropertyNode::Axes, 0, 3, {1}),             // Axes node: other target
+        set_op(PropertyNode::Annotation, 0, 3, {1}, 1),   // annotation 1: untouched
+        set_op(PropertyNode::Annotation, 0, 3, {1}, 0),   // annotation 0: dropped
+        set_op(PropertyNode::Axes, 0, 3, {1}),            // Axes node: other target
     };
     const auto fresh = t.fresh(5, since, step);
     ASSERT_EQ(fresh.size(), 2u);
@@ -134,43 +142,43 @@ TEST(OpsTouches, AnnotationTargetsTheAnnotation)
 
 TEST(OpsTouches, FigureNodeIgnoresTheSeriesAndAxesFields)
 {
-    OpsTouches t;
-    const uint64_t since = t.stamp();
+    OpsTouches                  t;
+    const uint64_t              since = t.stamp();
     const std::vector<SeriesOp> noted = {set_op(PropertyNode::Figure, 9, 8, {1})};
     t.note(5, noted);
-    const std::vector<SeriesOp> step = {set_op(PropertyNode::Figure, 7, 6, {1}),
-                                        set_op(PropertyNode::Figure, 7, 6, {2})};
-    const auto fresh = t.fresh(5, since, step);
+    const std::vector<SeriesOp> step  = {set_op(PropertyNode::Figure, 7, 6, {1}),
+                                         set_op(PropertyNode::Figure, 7, 6, {2})};
+    const auto                  fresh = t.fresh(5, since, step);
     ASSERT_EQ(fresh.size(), 1u);
     EXPECT_EQ(fresh[0], step[1]);
 }
 
 TEST(OpsTouches, LayoutNoteDropsTheLayoutKeepsTheSets)
 {
-    OpsTouches t;
-    const uint64_t since = t.stamp();
+    OpsTouches                  t;
+    const uint64_t              since = t.stamp();
     const std::vector<SeriesOp> noted = {layout_op()};
     t.note(5, noted);
-    const std::vector<SeriesOp> step = {layout_op(), set_op(PropertyNode::Axes, 0, 3, {1})};
-    const auto fresh = t.fresh(5, since, step);
+    const std::vector<SeriesOp> step  = {layout_op(), set_op(PropertyNode::Axes, 0, 3, {1})};
+    const auto                  fresh = t.fresh(5, since, step);
     ASSERT_EQ(fresh.size(), 1u);
     EXPECT_EQ(fresh[0], step[1]);
 }
 
 TEST(OpsTouches, NotesOnAnotherFigureNeverDrop)
 {
-    OpsTouches t;
+    OpsTouches                  t;
     const std::vector<SeriesOp> noted = {remove_op(7), layout_op()};
     t.note(1, noted);
-    const uint64_t since = t.stamp();
-    const std::vector<SeriesOp> ops = {remove_op(7), create_op(7), layout_op()};
+    const uint64_t              since = t.stamp();
+    const std::vector<SeriesOp> ops   = {remove_op(7), create_op(7), layout_op()};
     EXPECT_EQ(t.fresh(2, since, ops), ops);
 }
 
 TEST(OpsTouches, ForgetClearsOneFigureOnly)
 {
-    OpsTouches t;
-    const uint64_t since = t.stamp();
+    OpsTouches                  t;
+    const uint64_t              since = t.stamp();
     const std::vector<SeriesOp> noted = {remove_op(7), layout_op()};
     t.note(1, noted);
     t.note(2, noted);
@@ -182,9 +190,11 @@ TEST(OpsTouches, ForgetClearsOneFigureOnly)
 
 TEST(OpsTouches, KeepsTheOrder)
 {
-    OpsTouches t;
-    const uint64_t since = t.stamp();
-    const std::vector<SeriesOp> ops = {remove_op(1), set_op(PropertyNode::Axes, 0, 3, {1}),
-                                       move_op(2), layout_op()};
+    OpsTouches                  t;
+    const uint64_t              since = t.stamp();
+    const std::vector<SeriesOp> ops   = {remove_op(1),
+                                         set_op(PropertyNode::Axes, 0, 3, {1}),
+                                         move_op(2),
+                                         layout_op()};
     EXPECT_EQ(t.fresh(5, since, ops), ops);
 }

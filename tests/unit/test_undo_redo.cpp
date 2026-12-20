@@ -501,9 +501,7 @@ TEST(UndoManager, PushHookCanReplaceTheCallbacks)
     bool        swapped = false;
     mgr.set_push_hook([&swapped](UndoAction& a) { a.undo_fn = [&swapped]() { swapped = true; }; });
     bool original = false;
-    mgr.push({"swapped",
-              [&original]() { original = true; },
-              [&original]() { original = true; }});
+    mgr.push({"swapped", [&original]() { original = true; }, [&original]() { original = true; }});
     ASSERT_TRUE(mgr.undo());
     EXPECT_TRUE(swapped);
     EXPECT_FALSE(original);

@@ -138,14 +138,15 @@ std::vector<std::pair<uint32_t, std::vector<uint8_t>>> samples_by_series(
         if (!found)
             out.emplace_back(s.series_index, s.data);
     }
-    std::sort(out.begin(), out.end(),
+    std::sort(out.begin(),
+              out.end(),
               [](const auto& x, const auto& y) { return x.first < y.first; });
     return out;
 }
 
 // invert_ops() gives the ops that undo @p ops on document @p before: applied
 // after them, they restore @p before exactly.
-void expect_invert_restores(const ipc::FigureDocument&          before,
+void expect_invert_restores(const ipc::FigureDocument&        before,
                             const std::vector<ipc::SeriesOp>& ops)
 {
     std::vector<ipc::SeriesOp> inv;
@@ -1133,8 +1134,8 @@ TEST(FigureOps, InvertCreateSeries)
     build(fig);
     auto d = ipc::capture_figure_document(fig, 1);
     ASSERT_TRUE(d);
-    Axes&  ax = *fig.axes()[0];
-    auto&  ns = ax.line(std::vector<float>{0.f, 1.f}, std::vector<float>{5.f, 6.f});
+    Axes& ax = *fig.axes()[0];
+    auto& ns = ax.line(std::vector<float>{0.f, 1.f}, std::vector<float>{5.f, 6.f});
     ns.label("n");
     ns.set_node_id(777001);
     ipc::SeriesOp create;
@@ -1152,8 +1153,7 @@ TEST(FigureOps, InvertMoveWithinAxes)
     build(fig);
     auto d = ipc::capture_figure_document(fig, 1);
     ASSERT_TRUE(d);
-    const std::vector<ipc::SeriesOp> ops{
-        move_op(id_of(fig, "c"), axes_of(fig).node_id(), 0)};
+    const std::vector<ipc::SeriesOp> ops{move_op(id_of(fig, "c"), axes_of(fig).node_id(), 0)};
     expect_invert_restores(*d, ops);
 }
 

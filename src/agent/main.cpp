@@ -989,7 +989,7 @@ int main(int argc, char* argv[])
     const auto for_each_undo = [&](auto&& fn)
     {
         std::unordered_set<spectra::UndoManager*> seen;
-        const auto visit = [&](spectra::WindowUIContext* ui)
+        const auto                                visit = [&](spectra::WindowUIContext* ui)
         {
             if (ui && seen.insert(&ui->undo_mgr).second)
                 fn(ui->undo_mgr);
@@ -1111,7 +1111,7 @@ int main(int argc, char* argv[])
         if (window_undo->take_rebuild())
             cache_dirty = true;
 
-        // ── Drain all pending IPC messages (non-blocking) ────────────────
+            // ── Drain all pending IPC messages (non-blocking) ────────────────
 #ifndef _WIN32
         for (;;)
         {
@@ -1362,9 +1362,10 @@ int main(int argc, char* argv[])
             uint32_t sh = backend->swapchain_height();
             // The figures are destroyed: undo actions with callbacks into them
             // go; those made of ops (agent/window_undo.hpp) stay.
-            for_each_undo([](spectra::UndoManager& mgr)
-                          { mgr.remove_if([](const spectra::UndoAction& a) { return !a.by_ops; }); });
-            all_ids     = rebuild_registry_from_cache(registry,
+            for_each_undo(
+                [](spectra::UndoManager& mgr)
+                { mgr.remove_if([](const spectra::UndoAction& a) { return !a.by_ops; }); });
+            all_ids = rebuild_registry_from_cache(registry,
                                                   figure_cache,
                                                   document_cache,
                                                   sw,

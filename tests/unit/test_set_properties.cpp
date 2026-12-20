@@ -25,6 +25,7 @@
 
 #include "daemon/figure_model.hpp"
 #include "doc/doc_state.hpp"
+#include "doc_fixture.hpp"
 #include "ipc/codec.hpp"
 #include "ipc/figure_document.hpp"
 #include "model_edits.hpp"
@@ -174,6 +175,9 @@ struct Harness
 
     Harness()
     {
+        Figure fixture;
+        test::build_fixture_figure(fixture);
+
         id = model.create_figure("fixture");
         if (!id)
             return;
@@ -187,21 +191,67 @@ struct Harness
         EXPECT_TRUE(made);
         const uint32_t stats = model.add_axes(id);
         const uint32_t vol   = model.add_axes(id, 0.0, 1.0, 0.0, 1.0, true);
-        uint32_t       s     = 0;
+
+        // The fixture's series, by position in each axes (created in order):
+        // host line, scatter, band, stem; twin line; stats image, contour,
+        // box, violin, histogram, bar; 3D line3d, scatter3d, surface.  Their
+        // samples go to the model's series of the same name, so the property
+        // cases run on series with data.  The 3D axes is the all_axes() entry
+        // that is an Axes3D.
+        const auto&   f_host  = *fixture.axes()[0];
+        const Axes*   f_twin  = f_host.twin();
+        const auto&   f_stats = *fixture.axes()[1];
+        const Axes3D* f_vol   = nullptr;
+        for (const auto& a : fixture.all_axes())
+            if (const auto* v = dynamic_cast<const Axes3D*>(a.get()))
+            {
+                f_vol = v;
+                break;
+            }
+        EXPECT_TRUE(f_twin && f_vol);
+
+        uint32_t s = 0;
+        auto     give = [&](const Series* src, const char* name)
+        {
+            std::string why;
+            for (const auto& buf : doc::encode_samples(*src))
+                EXPECT_TRUE(model.set_series_samples(id, s, buf, &why)) << name << ": " << why;
+        };
+
         model.add_series_with_diff(id, "line", "line", host, s);
+        give(f_host.series()[0].get(), "line");
         model.add_series_with_diff(id, "scatter", "scatter", host, s);
+        give(f_host.series()[1].get(), "scatter");
         model.add_series_with_diff(id, "band", "band", host, s);
+        give(f_host.series()[2].get(), "band");
         model.add_series_with_diff(id, "stem", "stem", host, s);
+        give(f_host.series()[3].get(), "stem");
         model.add_series_with_diff(id, "on the twin", "line", twin, s);
+        if (f_twin)
+            give(f_twin->series()[0].get(), "on the twin");
         model.add_series_with_diff(id, "image", "image", stats, s);
+        give(f_stats.series()[0].get(), "image");
         model.add_series_with_diff(id, "contour", "contour", stats, s);
+        give(f_stats.series()[1].get(), "contour");
         model.add_series_with_diff(id, "box", "box", stats, s);
+        give(f_stats.series()[2].get(), "box");
         model.add_series_with_diff(id, "violin", "violin", stats, s);
+        give(f_stats.series()[3].get(), "violin");
         model.add_series_with_diff(id, "histogram", "histogram", stats, s);
+        give(f_stats.series()[4].get(), "histogram");
         model.add_series_with_diff(id, "bar", "bar", stats, s);
+        give(f_stats.series()[5].get(), "bar");
         model.add_series_with_diff(id, "line3d", "line3d", vol, s);
+        if (f_vol)
+            give(f_vol->series()[0].get(), "line3d");
         model.add_series_with_diff(id, "scatter3d", "scatter3d", vol, s);
+        if (f_vol)
+            give(f_vol->series()[1].get(), "scatter3d");
         model.add_series_with_diff(id, "surface", "surface", vol, s);
+        if (f_vol)
+            give(f_vol->series()[2].get(), "surface");
+        // No samples for "mesh": the model builds it as a line3d, so the
+        // fixture's MeshData would be refused.
         model.add_series_with_diff(id, "mesh", "mesh", vol, s);
         test::add_annotation(model, id, host, 1.0f, 2.0f, "note");
         const auto docs = model.documents({id});

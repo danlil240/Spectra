@@ -512,7 +512,9 @@ struct Harness
     // order is tracked, not read: the axes by axes_order above; the series by
     // node ID, which creation order hands out (the first capture gives the
     // fixture's IDs in document order, which for it is its creation order,
-    // and every later node takes the largest).
+    // and every later node takes the largest).  A series a window removed is
+    // not in the document, so after a removal series().at(i) is slot i only
+    // for slots before it: the tests remove the last slot.
     Layout layout()
     {
         Layout     out;

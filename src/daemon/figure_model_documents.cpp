@@ -4,8 +4,11 @@
 #include <algorithm>
 #include <optional>
 #include <span>
+#include <spectra/axes.hpp>
+#include <spectra/axes3d.hpp>
 #include <spectra/logger.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_image.hpp>
 #include <unordered_map>
 
 #include "figure_model.hpp"
@@ -436,6 +439,28 @@ bool FigureModel::apply_ops(uint64_t                       figure_id,
     for (size_t k = 0; k < ops.size(); ++k)
     {
         const ipc::SeriesOp& op = ops[k];
+        if (op.kind == ipc::SeriesOp::Kind::Set)
+        {
+            // No slot changes (followed after the ops apply), but a series
+            // waiting for its topic's data shows a hidden stand-in: its
+            // type's properties and its visibility wait for the data.
+            const auto node = static_cast<ipc::PropertyNode>(op.node);
+            const auto it   = live_slot.find(op.series);
+            if ((node == ipc::PropertyNode::Series || node == ipc::PropertyNode::SeriesKind)
+                && it != live_slot.end() && it->second < fd->series.size()
+                && fd->series[it->second].placeholder
+                && (node == ipc::PropertyNode::SeriesKind
+                    || std::find(op.props.begin(),
+                                 op.props.end(),
+                                 static_cast<uint16_t>(doc::SeriesProp::Visible))
+                           != op.props.end()))
+            {
+                if (why)
+                    *why = "series " + std::to_string(op.series) + " has no data yet";
+                return false;
+            }
+            continue;
+        }
         if (op.series == 0)
             continue;   // ipc::apply_ops() refuses it below
         if (op.kind == ipc::SeriesOp::Kind::Remove)
@@ -479,6 +504,17 @@ bool FigureModel::apply_ops(uint64_t                       figure_id,
     std::vector<uint8_t> doc = fd->sent_doc;
     if (!ipc::apply_ops(doc, nullptr, ops, why))
         return false;
+    // A contour whose extent a Set replaces its node coordinates with: they
+    // are samples, which the windows get again.  By node ID: the ops may
+    // build the series again.
+    std::vector<uint64_t> had_coords;
+    for (const ipc::SeriesOp& op : ops)
+        if (op.kind == ipc::SeriesOp::Kind::Set
+            && op.node == static_cast<uint8_t>(ipc::PropertyNode::SeriesKind))
+            for (const Series* s : ipc::figure_series(*fd->live))
+                if (const auto* c = dynamic_cast<const ContourSeries*>(s);
+                    c && s->node_id() == op.series && c->explicit_coordinates())
+                    had_coords.push_back(op.series);
     if (!ipc::apply_ops(*fd->live, ops, ipc::OpsMode::Strict, why))
         return false;
 
@@ -589,6 +625,67 @@ bool FigureModel::apply_ops(uint64_t                       figure_id,
             retarget(was, slot.id);
     }
 
+    // Property sets: what the model keeps beside the Figure follows, as for
+    // a client's set_properties().
+    for (const ipc::SeriesOp& op : ops)
+    {
+        if (op.kind != ipc::SeriesOp::Kind::Set)
+            continue;
+        auto has = [&op](auto prop)
+        {
+            return std::find(op.props.begin(), op.props.end(), static_cast<uint16_t>(prop))
+                   != op.props.end();
+        };
+        const auto node = static_cast<ipc::PropertyNode>(op.node);
+        if (node == ipc::PropertyNode::Axes)
+        {
+            // Limits a window sets stop a topic-fed axes from following its
+            // data.
+            for (AxesBase* ax : fd->axes)
+            {
+                if (!ax || ax->node_id() != op.axes)
+                    continue;
+                const bool is3d = dynamic_cast<Axes3D*>(ax) != nullptr;
+                const bool limits =
+                    is3d ? has(doc::Axes3DProp::XLimits) || has(doc::Axes3DProp::YLimits)
+                               || has(doc::Axes3DProp::ZLimits)
+                         : has(doc::AxesProp::XLimits) || has(doc::AxesProp::YLimits);
+                const int32_t index = axes_index_of(*fd, ax);
+                if (limits && index >= 0)
+                    fd->follow_axes.erase(std::remove(fd->follow_axes.begin(),
+                                                      fd->follow_axes.end(),
+                                                      static_cast<uint32_t>(index)),
+                                          fd->follow_axes.end());
+            }
+            continue;
+        }
+        if (node != ipc::PropertyNode::Series && node != ipc::PropertyNode::SeriesKind)
+            continue;
+        int32_t       axes_index = -1;
+        const Series* s          = live_series(op.series, axes_index);
+        if (!s)
+            continue;
+        if (node == ipc::PropertyNode::SeriesKind)
+        {
+            if (const auto* c = dynamic_cast<const ContourSeries*>(s);
+                c && !c->explicit_coordinates()
+                && std::find(had_coords.begin(), had_coords.end(), op.series) != had_coords.end())
+                note_samples(*fd, s);
+            continue;
+        }
+        for (SeriesSlot& slot : fd->series)
+        {
+            if (slot.removed || slot.id != s->instance_id())
+                continue;
+            if (has(doc::SeriesProp::LineStyle))
+                slot.line_style_set = true;
+            if (has(doc::SeriesProp::MarkerStyle))
+                slot.marker_style_set = true;
+            if (has(doc::SeriesProp::Label))
+                slot.name = s->label();
+        }
+    }
+
     // What the windows now have: the sent document, and its series by
     // instance id in document order.  The document, not the Figure, decides:
     // the live Figure may hold changes the windows were not sent yet.
@@ -608,6 +705,13 @@ bool FigureModel::apply_ops(uint64_t                       figure_id,
     }
     bump_revision();
     return true;
+}
+
+bool FigureModel::samples_waiting(uint64_t figure_id) const
+{
+    std::lock_guard lock(mu_);
+    auto            it = figures_.find(figure_id);
+    return it != figures_.end() && !it->second.new_samples.empty();
 }
 
 bool FigureModel::series_removed(uint64_t figure_id, uint32_t series_index) const

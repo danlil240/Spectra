@@ -104,8 +104,76 @@ class SeriesOp(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
         return o == 0
 
+    # SeriesOp
+    def Node(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # SeriesOp
+    def Annotation(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # SeriesOp
+    def Props(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint16Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 2))
+        return 0
+
+    # SeriesOp
+    def PropsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint16Flags, o)
+        return 0
+
+    # SeriesOp
+    def PropsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SeriesOp
+    def PropsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        return o == 0
+
+    # SeriesOp
+    def State(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 1))
+        return 0
+
+    # SeriesOp
+    def StateAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint8Flags, o)
+        return 0
+
+    # SeriesOp
+    def StateLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SeriesOp
+    def StateIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        return o == 0
+
 def SeriesOpStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(10)
 
 def Start(builder):
     SeriesOpStart(builder)
@@ -157,6 +225,42 @@ def SeriesOpStartSamplesVector(builder, numElems):
 
 def StartSamplesVector(builder, numElems):
     return SeriesOpStartSamplesVector(builder, numElems)
+
+def SeriesOpAddNode(builder, node):
+    builder.PrependUint8Slot(6, node, 0)
+
+def AddNode(builder, node):
+    SeriesOpAddNode(builder, node)
+
+def SeriesOpAddAnnotation(builder, annotation):
+    builder.PrependUint32Slot(7, annotation, 0)
+
+def AddAnnotation(builder, annotation):
+    SeriesOpAddAnnotation(builder, annotation)
+
+def SeriesOpAddProps(builder, props):
+    builder.PrependUOffsetTRelativeSlot(8, flatbuffers.number_types.UOffsetTFlags.py_type(props), 0)
+
+def AddProps(builder, props):
+    SeriesOpAddProps(builder, props)
+
+def SeriesOpStartPropsVector(builder, numElems):
+    return builder.StartVector(2, numElems, 2)
+
+def StartPropsVector(builder, numElems):
+    return SeriesOpStartPropsVector(builder, numElems)
+
+def SeriesOpAddState(builder, state):
+    builder.PrependUOffsetTRelativeSlot(9, flatbuffers.number_types.UOffsetTFlags.py_type(state), 0)
+
+def AddState(builder, state):
+    SeriesOpAddState(builder, state)
+
+def SeriesOpStartStateVector(builder, numElems):
+    return builder.StartVector(1, numElems, 1)
+
+def StartStateVector(builder, numElems):
+    return SeriesOpStartStateVector(builder, numElems)
 
 def SeriesOpEnd(builder):
     return builder.EndObject()

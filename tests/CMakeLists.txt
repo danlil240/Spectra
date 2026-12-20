@@ -1218,6 +1218,7 @@ if(SPECTRA_BUILD_BENCHMARKS)
 
     add_spectra_bench(bench_startup)
     add_spectra_bench(bench_ipc_codec)
+    add_spectra_bench(bench_window_bridge)
 
     if(SPECTRA_USE_ROS2 AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/bench/bench_ros3d.cpp)
         add_executable(bench_ros3d bench/bench_ros3d.cpp)

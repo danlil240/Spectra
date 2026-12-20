@@ -6,3 +6,4 @@ class SeriesOpKind(object):
     REMOVE = 0
     CREATE = 1
     MOVE = 2
+    SET = 3

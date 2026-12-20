@@ -134,6 +134,74 @@ void WindowOps::added(uint64_t      figure_id,
     queued_.emplace_back(figure_id, std::move(op));
 }
 
+std::vector<uint8_t> WindowOps::shadow(uint64_t figure_id, const ipc::FigureDocument& cache) const
+{
+    std::vector<uint8_t> doc = cache.doc;
+    // Each request all or none, as the backend applies it, in the order sent
+    // (request ids grow).  Of a request sent before the last rebuild only
+    // its Set ops: the backend applies them all the same, and the caller
+    // puts them back on the rebuilt figure; its structure changes are gone
+    // from the figure until the answer builds it again.
+    std::vector<std::pair<ipc::RequestId, const Pending*>> mine;
+    for (const auto& [request, p] : pending_)
+        if (p.figure == figure_id)
+            mine.emplace_back(request, &p);
+    std::sort(mine.begin(),
+              mine.end(),
+              [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<uint8_t>       next;
+    std::vector<ipc::SeriesOp> sets;
+    for (const auto& [request, p] : mine)
+    {
+        next = doc;
+        bool ok;
+        if (p->stale)
+        {
+            sets.clear();
+            for (const auto& op : p->ops)
+                if (op.kind == ipc::SeriesOp::Kind::Set)
+                    sets.push_back(op);
+            ok = !sets.empty() && ipc::apply_ops(next, nullptr, sets);
+        }
+        else
+            ok = ipc::apply_ops(next, nullptr, p->ops);
+        if (ok)
+            doc.swap(next);
+    }
+    std::vector<ipc::SeriesOp> queued;
+    for (const auto& [fig, op] : queued_)
+        if (fig == figure_id)
+            queued.push_back(op);
+    if (!queued.empty())
+    {
+        next = doc;
+        if (ipc::apply_ops(next, nullptr, queued))
+            doc.swap(next);
+    }
+    return doc;
+}
+
+size_t WindowOps::bridge(uint64_t figure_id, const Figure& figure, const ipc::FigureDocument& cache)
+{
+    if (local_figures_.count(figure_id))
+        return 0;
+    // Most passes have nothing of this window's in flight: the cache is the
+    // shadow, no copy needed.
+    bool ours = false;
+    for (const auto& [fig, op] : queued_)
+        ours = ours || fig == figure_id;
+    for (const auto& [request, p] : pending_)
+        ours = ours || p.figure == figure_id;
+    std::vector<ipc::SeriesOp> ops;
+    const bool                 ok = ours ? ipc::property_ops(figure, shadow(figure_id, cache), ops)
+                                         : ipc::property_ops(figure, cache.doc, ops);
+    if (!ok)
+        return 0;
+    for (auto& op : ops)
+        queued_.emplace_back(figure_id, std::move(op));
+    return ops.size();
+}
+
 std::vector<ipc::ReqApplyOpsPayload> WindowOps::take()
 {
     std::vector<ipc::ReqApplyOpsPayload> out;
@@ -164,6 +232,7 @@ void WindowOps::sent(ipc::RequestId request, const ipc::ReqApplyOpsPayload& payl
             p.removed.push_back(op.series);
         else if (op.kind == ipc::SeriesOp::Kind::Create)
             p.created.push_back(op.series);
+    p.ops             = payload.ops;
     pending_[request] = std::move(p);
 }
 
@@ -171,24 +240,30 @@ bool WindowOps::receive(const ipc::StateOpsPayload& p,
                         ipc::WindowId               self,
                         ipc::FigureDocument*        cache)
 {
+    // Property sets never build the figure again: the caller applies them in
+    // place (from the shadow before to the shadow after).
+    const bool structure =
+        std::any_of(p.ops.begin(),
+                    p.ops.end(),
+                    [](const ipc::SeriesOp& op) { return op.kind != ipc::SeriesOp::Kind::Set; });
     bool rebuild = false;
     if (p.window_id == self)
     {
         const auto it = pending_.find(p.request_id);
         if (it != pending_.end())
         {
-            rebuild = it->second.stale;
+            rebuild = structure && it->second.stale;
             pending_.erase(it);
         }
         else
         {
             // An own request not known here: the figures may differ.
-            rebuild = true;
+            rebuild = structure;
         }
     }
     else
     {
-        rebuild = true;
+        rebuild = structure;
     }
     if (cache)
     {
@@ -212,7 +287,7 @@ void WindowOps::rebuilt()
         p.stale = true;
 }
 
-bool WindowOps::refused(ipc::RequestId request)
+bool WindowOps::refused(ipc::RequestId request, uint32_t code)
 {
     const auto it = pending_.find(request);
     if (it == pending_.end())
@@ -220,8 +295,18 @@ bool WindowOps::refused(ipc::RequestId request)
     // The series it removed are no longer this window's to create again.
     for (const uint64_t id : it->second.removed)
         deleted_.erase(id);
+    bool rebuild = true;
+    if (code == 403)
+    {
+        // Its property edits stay here, as before windows sent them.
+        local_figures_.insert(it->second.figure);
+        rebuild = std::any_of(it->second.ops.begin(),
+                              it->second.ops.end(),
+                              [](const ipc::SeriesOp& op)
+                              { return op.kind != ipc::SeriesOp::Kind::Set; });
+    }
     pending_.erase(it);
-    return true;
+    return rebuild;
 }
 
 }   // namespace spectra::agent

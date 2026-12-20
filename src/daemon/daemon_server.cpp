@@ -255,6 +255,16 @@ void send_state_ops(DaemonContext& ctx, const ipc::StateOpsPayload& p)
         msg.header.window_id = c.window_id;
         c.conn->send(msg);
     }
+    // Samples the ops replaced (a contour's coordinates, after a Set of its
+    // extent) follow them to every window, the sender's too: its cache holds
+    // the old ones.
+    if (ctx.fig_model.samples_waiting(p.figure_id))
+    {
+        if (ctx.pacer)
+            flush_waiting(ctx);
+        const uint64_t ids[] = {p.figure_id};
+        send_to_windows(ctx, ipc::StateDiffPayload{}, ids, ipc::INVALID_WINDOW);
+    }
 }
 
 bool defers_publish(ipc::MessageType t)

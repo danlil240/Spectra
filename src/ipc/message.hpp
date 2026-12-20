@@ -664,6 +664,7 @@ struct SeriesOp
         Remove = 0,   // series `series`
         Create = 1,   // series `series` from `entry` and `samples`, in `axes` at `index`
         Move   = 2,   // series `series` (its data and properties) to `axes` at `index`
+        Set    = 3,   // properties `props` of a node to their values in `state`
     };
     Kind     kind   = Kind::Remove;
     uint64_t series = 0;
@@ -676,6 +677,14 @@ struct SeriesOp
     // replaces, the rest append).
     std::vector<uint8_t>              entry;
     std::vector<std::vector<uint8_t>> samples;
+    // Set: the node's table (PropertyNode below): Figure; Axes the axes
+    // `axes`; Annotation the annotation `annotation` of the axes `axes`;
+    // Series, SeriesKind the series `series`.  props and state as in
+    // PropertyChange.
+    uint8_t               node       = 0;
+    uint32_t              annotation = 0;
+    std::vector<uint16_t> props;
+    std::vector<uint8_t>  state;
 
     bool operator==(const SeriesOp&) const = default;
 };

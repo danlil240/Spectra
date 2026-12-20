@@ -35,6 +35,10 @@ namespace spectra::ipc
 //  - Create: the ID is 0 or a series or axes has it, no axes has `axes`, or
 //    `entry` does not verify as a SeriesEntry of a known kind, or a samples
 //    buffer does not verify (doc::verify_samples()).
+//  - Set: an unknown node, no axes or series has that ID, an annotation that
+//    is out of range or whose axes is 3D, a SeriesKind on a series whose kind
+//    is empty, an ID that is not one of the node's table's, or a state that
+//    does not verify.
 bool apply_ops(std::vector<uint8_t>&       doc,
                std::vector<FigureSamples>* samples,
                std::span<const SeriesOp>   ops,
@@ -65,6 +69,9 @@ enum class OpsMode
 // (doc::new_document_series()), at its place among its axes' series.  A
 // series moved within its axes changes place; moved to another axes it is
 // created there again from its own entry and samples, keeping its node ID.
+// A Set op sets the properties on the node with its ID; refused the way a
+// document's Set is refused (Strict), skipped when the node is not in the
+// figure (Lenient).
 bool apply_ops(Figure&                   figure,
                std::span<const SeriesOp> ops,
                OpsMode                   mode,
@@ -80,5 +87,13 @@ bool create_op_for(const Figure& figure, const Series& series, SeriesOp& out);
 // place), by node ID.  False when the series is not in the figure or it or its
 // axes has no node ID.
 bool move_op_for(const Figure& figure, const Series& series, SeriesOp& out);
+
+// The property changes that bring document @p base to @p figure: one Set op
+// per node that differs, in Figure, then axes (with their annotations), then
+// series (state, then kind) order.  Only PROP_SAVE properties are compared;
+// the Figure's width and height are skipped.  A node base does not have (no
+// ID) is skipped, and so is an axes' annotations when the counts differ.
+// False when @p base does not decode as a FigureDoc.
+bool property_ops(const Figure& figure, std::span<const uint8_t> base, std::vector<SeriesOp>& out);
 
 }   // namespace spectra::ipc

@@ -276,8 +276,25 @@ bool have_display()
 class X11Clipboard : public ::testing::Test
 {
    protected:
-    static void SetUpTestSuite() { XInitThreads(); }
-    void        SetUp() override
+    static void SetUpTestSuite()
+    {
+        XInitThreads();
+        // An X server resets when its last client disconnects (xvfb-run starts
+        // Xvfb without -noreset), and a connection opened during the reset
+        // fails.  These tests open and close connections one after another,
+        // so hold one open for the whole suite.
+        if (const char* d = std::getenv("DISPLAY"); d && *d)
+            keep_server_up_ = XOpenDisplay(nullptr);
+    }
+    static void TearDownTestSuite()
+    {
+        if (keep_server_up_)
+            XCloseDisplay(keep_server_up_);
+        keep_server_up_ = nullptr;
+    }
+    static inline Display* keep_server_up_ = nullptr;
+
+    void SetUp() override
     {
         if (!have_display())
             GTEST_SKIP() << "needs an X display";

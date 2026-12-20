@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "daemon/figure_model.hpp"
+#include "model_edits.hpp"
 #include "ui/commands/series_clipboard.hpp"
 #include "ui/figures/figure_manager.hpp"
 #include "ui/workspace/figure_serializer.hpp"
@@ -414,11 +415,7 @@ TEST(ColorSourcePersistence, FigureModelColorLetterKeepsLetter)
     uint32_t idx = 0;
     model.add_series_with_diff(fid, "a", "line", 0, idx);
 
-    const ipc::DiffOp op = model.set_series_color_letter(fid, idx, 'k');
-    EXPECT_EQ(op.type, ipc::DiffOp::Type::SET_SERIES_COLOR);
-    EXPECT_EQ(op.str_val, "k");
-    // Old windows that ignore str_val still get a sensible (dark-theme) shade.
-    EXPECT_FLOAT_EQ(static_cast<float>(op.f1), format_colors::shade('k').r);
+    ASSERT_TRUE(test::set_series_color_letter(model, fid, idx, 'k'));
 
     auto snap = model.snapshot();
     ASSERT_EQ(snap.figures.size(), 1u);
@@ -426,18 +423,9 @@ TEST(ColorSourcePersistence, FigureModelColorLetterKeepsLetter)
     EXPECT_EQ(snap.figures[0].series[0].color_letter, static_cast<uint8_t>('k'));
     EXPECT_EQ(snap.figures[0].series[0].color_index, -1);
 
-    // Replaying the op (agent-side model) keeps the letter; a plain RGB op clears it.
-    daemon::FigureModel replica;
-    const auto          rid = replica.create_figure("f");
-    replica.add_axes(rid);
-    uint32_t ridx = 0;
-    replica.add_series_with_diff(rid, "a", "line", 0, ridx);
-    ipc::DiffOp replay = op;
-    replay.figure_id   = rid;
-    ASSERT_TRUE(replica.apply_diff_op(replay));
-    EXPECT_EQ(replica.snapshot().figures[0].series[0].color_letter, static_cast<uint8_t>('k'));
-    replica.set_series_color(rid, ridx, 1.0f, 0.0f, 0.0f, 1.0f);
-    EXPECT_EQ(replica.snapshot().figures[0].series[0].color_letter, 0);
+    // A plain RGB change clears the letter.
+    ASSERT_TRUE(test::set_series_color(model, fid, idx, 1.0f, 0.0f, 0.0f, 1.0f));
+    EXPECT_EQ(model.snapshot().figures[0].series[0].color_letter, 0);
 }
 
 TEST(ColorSourcePersistence, FigureModelIgnoresNonLetter)
@@ -447,7 +435,7 @@ TEST(ColorSourcePersistence, FigureModelIgnoresNonLetter)
     model.add_axes(fid);
     uint32_t idx = 0;
     model.add_series_with_diff(fid, "a", "line", 0, idx);
-    model.set_series_color_letter(fid, idx, 'q');
+    ASSERT_TRUE(test::set_series_color_letter(model, fid, idx, 'q'));
     auto snap = model.snapshot();
     EXPECT_EQ(snap.figures[0].series[0].color_letter, 0);
     EXPECT_EQ(snap.figures[0].series[0].color_index, 0);   // still auto

@@ -31,6 +31,7 @@
 #include "ipc/codec.hpp"
 #include "ipc/figure_document.hpp"
 #include "ipc/transport.hpp"
+#include "model_edits.hpp"
 #include "ui/app/figure_snapshot.hpp"
 
 using namespace spectra;
@@ -321,12 +322,13 @@ TEST(GetDocument, AReadLeavesWhatTheWindowsWereSentAlone)
     FakeBackend b;
     // The windows have the figure as it is now.
     ASSERT_EQ(b.model.documents({b.backend_figure}).size(), 1u);
-    const auto op = b.model.set_axis_xlabel(b.backend_figure, 0, "x");
+    ASSERT_TRUE(test::set_axis_xlabel(b.model, b.backend_figure, 0, "x"));
     EXPECT_TRUE(b.model.document(b.backend_figure, true));
 
-    ipc::StateDiffPayload diff, rest;
-    diff.ops           = {op};
-    const auto updates = b.model.window_updates(diff, 1, rest, [](uint64_t) { return true; });
+    ipc::StateDiffPayload rest;
+    const uint64_t        changed[] = {b.backend_figure};
+    const auto updates =
+        b.model.window_updates({}, 1, rest, [](uint64_t) { return true; }, changed);
     ASSERT_EQ(updates.size(), 1u);
     EXPECT_EQ(updates[0].figure_id, b.backend_figure);
     EXPECT_TRUE(updates[0].properties_first);

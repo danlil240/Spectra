@@ -15,6 +15,7 @@
 #include "daemon/figure_model.hpp"
 #include "ipc/axes_format_state.hpp"
 #include "ipc/codec.hpp"
+#include "model_edits.hpp"
 #include "ui/app/figure_snapshot.hpp"
 #include "ui/workspace/figure_serializer.hpp"
 #include "ui/workspace/workspace.hpp"
@@ -508,20 +509,14 @@ TEST(SubplotLayoutTransport, SnapshotRebuildsTheModelFigure)
     expect_layout_restored(*live, false);
 }
 
-TEST(SubplotLayoutTransport, DiffOpsUpdateTheDaemonModel)
+TEST(SubplotLayoutTransport, LayoutChangesUpdateTheDaemonModel)
 {
     daemon::FigureModel model;
     const auto          fid = model.create_figure("f");
     model.add_axes(fid);
 
-    ipc::StateDiffPayload d;
-    d.ops.push_back(model.set_figure_suptitle(fid, "Hello"));
-    d.ops.push_back(model.set_figure_layout(fid, false, ShareAxes::Row, ShareAxes::Col));
-    auto back = ipc::decode_state_diff(ipc::encode_state_diff(d));
-    ASSERT_TRUE(back.has_value());
-    ASSERT_EQ(back->ops.size(), 2u);
-    EXPECT_EQ(back->ops[0].type, ipc::DiffOp::Type::SET_FIGURE_SUPTITLE);
-    EXPECT_EQ(back->ops[1].type, ipc::DiffOp::Type::SET_FIGURE_LAYOUT);
+    ASSERT_TRUE(test::set_figure_suptitle(model, fid, "Hello"));
+    ASSERT_TRUE(test::set_figure_layout(model, fid, false, ShareAxes::Row, ShareAxes::Col));
 
     const auto snap = model.snapshot();
     ASSERT_EQ(snap.figures.size(), 1u);
@@ -530,12 +525,6 @@ TEST(SubplotLayoutTransport, DiffOpsUpdateTheDaemonModel)
     EXPECT_EQ(snap.figures[0].share_x, static_cast<uint8_t>(ShareAxes::Row));
     EXPECT_EQ(snap.figures[0].share_y, static_cast<uint8_t>(ShareAxes::Col));
 
-    // Applying the ops (as a window does) gives the same state.
-    ipc::SnapshotFigureState fs;
-    for (const auto& op : back->ops)
-        ipc::apply_figure_layout_op(fs, op);
-    EXPECT_EQ(fs.suptitle, "Hello");
-    EXPECT_EQ(fs.share_y, static_cast<uint8_t>(ShareAxes::Col));
     EXPECT_EQ(ipc::share_axes_from_wire(99), ShareAxes::None);
     EXPECT_EQ(ipc::share_axes_from_wire(-1), ShareAxes::None);
 }
@@ -550,7 +539,7 @@ TEST(SubplotLayoutTransport, DaemonLimitUpdatesReachSharePeers)
     model.set_axis_limits(fid, 0, 0.0, 10.0, 0.0, 1.0);
     model.set_axis_limits(fid, 2, -5.0, 4.0, 0.0, 1.0);
     // Linking merges the column's limits, like Axes::sharex() in the window.
-    model.set_figure_layout(fid, true, ShareAxes::Col, ShareAxes::None);
+    ASSERT_TRUE(test::set_figure_layout(model, fid, true, ShareAxes::Col, ShareAxes::None));
     {
         const auto a = model.snapshot().figures[0].axes;
         EXPECT_DOUBLE_EQ(a[0].x_min, -5.0);

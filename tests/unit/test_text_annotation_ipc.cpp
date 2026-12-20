@@ -11,6 +11,7 @@
 #include "daemon/figure_model.hpp"
 #include "ipc/annotation_state.hpp"
 #include "ipc/codec.hpp"
+#include "model_edits.hpp"
 #include "ui/app/figure_snapshot.hpp"
 
 using namespace spectra;
@@ -157,20 +158,17 @@ TEST(TextAnnotationIpc, FigureModelAddSetClear)
     auto                fid = model.create_figure("f");
     model.add_axes(fid);
 
-    ipc::DiffOp op;
-    EXPECT_FALSE(model.add_annotation(fid, 5, make_state(0.0f, "bad axes"), &op));
-    EXPECT_FALSE(model.set_annotation(fid, 0, 0, make_state(0.0f, "no such"), &op));
+    std::string why;
+    EXPECT_FALSE(model.add_annotation(fid, 5, {}, {}, &why));
+    EXPECT_FALSE(model.set_properties(fid, ipc::PropertyNode::Annotation, 0, 0, {}, {}, &why));
 
     auto rev = model.revision();
-    ASSERT_TRUE(model.add_annotation(fid, 0, make_state(1.0f, "one"), &op));
+    ASSERT_TRUE(test::add_annotation(model, fid, 0, 1.0f, 2.5f, "one"));
     EXPECT_GT(model.revision(), rev);
-    EXPECT_EQ(op.type, ipc::DiffOp::Type::ADD_ANNOTATION);
-    EXPECT_EQ(op.series_index, 0u);
-    ASSERT_TRUE(model.add_annotation(fid, 0, make_state(2.0f, "two"), &op));
+    ASSERT_TRUE(test::add_annotation(model, fid, 0, 2.0f, 2.5f, "two"));
     EXPECT_EQ(model.annotation_count(fid, 0), 2u);
 
-    ASSERT_TRUE(model.set_annotation(fid, 0, 1, make_state(9.0f, "two'"), &op));
-    EXPECT_EQ(op.type, ipc::DiffOp::Type::SET_ANNOTATION);
+    ASSERT_TRUE(test::set_annotation(model, fid, 0, 1, 9.0f, 2.5f, "two'"));
 
     auto snap = model.snapshot();
     ASSERT_EQ(snap.figures.size(), 1u);
@@ -178,35 +176,20 @@ TEST(TextAnnotationIpc, FigureModelAddSetClear)
     EXPECT_EQ(snap.figures[0].axes[0].annotations[1].text, "two'");
     EXPECT_FLOAT_EQ(snap.figures[0].axes[0].annotations[1].x, 9.0f);
 
+    ipc::DiffOp op;
     ASSERT_TRUE(model.clear_annotations(fid, 0, &op));
     EXPECT_EQ(op.type, ipc::DiffOp::Type::CLEAR_ANNOTATIONS);
     EXPECT_EQ(model.annotation_count(fid, 0), 0u);
-}
-
-TEST(TextAnnotationIpc, FigureModelAppliesAnnotationDiffOps)
-{
-    daemon::FigureModel model;
-    auto                fid = model.create_figure("f");
-    model.add_axes(fid);
-
-    const auto a = make_state(1.0f, "from app");
-    EXPECT_TRUE(model.apply_diff_op(
-        ipc::make_annotation_op(ipc::DiffOp::Type::ADD_ANNOTATION, fid, 0, 0, &a)));
-    EXPECT_EQ(model.annotation_count(fid, 0), 1u);
-    // Out-of-range SET and unknown axes are rejected.
-    EXPECT_FALSE(model.apply_diff_op(
-        ipc::make_annotation_op(ipc::DiffOp::Type::SET_ANNOTATION, fid, 0, 3, &a)));
-    EXPECT_FALSE(model.apply_diff_op(
-        ipc::make_annotation_op(ipc::DiffOp::Type::ADD_ANNOTATION, fid, 4, 0, &a)));
 
     // A snapshot pushed by the app keeps its annotations.
-    ipc::StateSnapshotPayload snap;
+    const auto                a  = make_state(1.0f, "from app");
+    ipc::StateSnapshotPayload snap2;
     ipc::SnapshotFigureState  fs;
     ipc::SnapshotAxisState    ax;
     ax.annotations.push_back(a);
     fs.axes.push_back(ax);
-    snap.figures.push_back(fs);
-    auto ids = model.load_snapshot(snap);
+    snap2.figures.push_back(fs);
+    auto ids = model.load_snapshot(snap2);
     ASSERT_EQ(ids.size(), 1u);
     EXPECT_EQ(model.annotation_count(ids[0], 0), 1u);
 }

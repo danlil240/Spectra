@@ -9,6 +9,7 @@
 #include "daemon/figure_model.hpp"
 #include "ipc/codec.hpp"
 #include "ipc/message.hpp"
+#include "model_edits.hpp"
 #include "ui/settings/settings_store.hpp"
 #include "ui/theme/theme.hpp"
 
@@ -84,7 +85,7 @@ TEST(WindowAgentSeries, StyleOpsAreSeriesPropertyOps)
 
 // ─── Explicit colour from Python reaches the window unchanged ───────────────
 
-TEST(WindowAgentSeries, ExplicitColorDiffRoundTrips)
+TEST(WindowAgentSeries, ExplicitColorReachesTheSnapshot)
 {
     // python/spectra/_easy.py: color="blue" -> (0.2, 0.4, 1.0, 1.0)
     spectra::daemon::FigureModel model;
@@ -95,19 +96,7 @@ TEST(WindowAgentSeries, ExplicitColorDiffRoundTrips)
     model.add_series_with_diff(fid, "a", "line", 0, i0);
     model.add_series_with_diff(fid, "b", "line", 0, i1);
 
-    spectra::ipc::StateDiffPayload diff;
-    diff.ops.push_back(model.set_series_color(fid, i1, 0.2f, 0.4f, 1.0f, 1.0f));
-
-    auto dec = spectra::ipc::decode_state_diff(spectra::ipc::encode_state_diff(diff));
-    ASSERT_TRUE(dec.has_value());
-    ASSERT_EQ(dec->ops.size(), 1u);
-    const auto& op = dec->ops[0];
-    EXPECT_EQ(op.type, spectra::ipc::DiffOp::Type::SET_SERIES_COLOR);
-    EXPECT_EQ(op.series_index, i1);
-    EXPECT_FLOAT_EQ(static_cast<float>(op.f1), 0.2f);
-    EXPECT_FLOAT_EQ(static_cast<float>(op.f2), 0.4f);
-    EXPECT_FLOAT_EQ(static_cast<float>(op.f3), 1.0f);
-    EXPECT_FLOAT_EQ(static_cast<float>(op.f4), 1.0f);
+    ASSERT_TRUE(spectra::test::set_series_color(model, fid, i1, 0.2f, 0.4f, 1.0f, 1.0f));
 
     // The snapshot a late-joining window receives carries it as explicit.
     auto snap = model.snapshot();

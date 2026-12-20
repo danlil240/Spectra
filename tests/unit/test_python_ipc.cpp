@@ -5,6 +5,7 @@
 #include "daemon/topic_registry.hpp"
 #include "ipc/codec.hpp"
 #include "ipc/message.hpp"
+#include "model_edits.hpp"
 
 using namespace spectra::ipc;
 using namespace spectra::daemon;
@@ -613,93 +614,6 @@ TEST(TopicRegistry, SubscribeReturnsRetainedSamplesForLateSubscriber)
     EXPECT_DOUBLE_EQ(retained[3], 30.0);
 }
 
-TEST(FigureModel, SetAxisXlabel)
-{
-    spectra::daemon::FigureModel model;
-    auto                         fig_id = model.create_figure("Test");
-    model.add_axes(fig_id, 1, 1, 1);
-
-    auto op = model.set_axis_xlabel(fig_id, 0, "Time (s)");
-    EXPECT_EQ(op.type, DiffOp::Type::SET_AXIS_XLABEL);
-    EXPECT_EQ(op.str_val, "Time (s)");
-}
-
-TEST(FigureModel, SetAxisYlabel)
-{
-    spectra::daemon::FigureModel model;
-    auto                         fig_id = model.create_figure("Test");
-    model.add_axes(fig_id, 1, 1, 1);
-
-    auto op = model.set_axis_ylabel(fig_id, 0, "Amplitude");
-    EXPECT_EQ(op.type, DiffOp::Type::SET_AXIS_YLABEL);
-    EXPECT_EQ(op.str_val, "Amplitude");
-}
-
-TEST(FigureModel, SetAxisTitle)
-{
-    spectra::daemon::FigureModel model;
-    auto                         fig_id = model.create_figure("Test");
-    model.add_axes(fig_id, 1, 1, 1);
-
-    auto op = model.set_axis_title(fig_id, 0, "Sensor Data");
-    EXPECT_EQ(op.type, DiffOp::Type::SET_AXIS_TITLE);
-    EXPECT_EQ(op.str_val, "Sensor Data");
-}
-
-TEST(FigureModel, SetSeriesLabel)
-{
-    spectra::daemon::FigureModel model;
-    auto                         fig_id = model.create_figure("Test");
-    model.add_axes(fig_id, 1, 1, 1);
-    model.add_series(fig_id, "old_name", "line");
-
-    auto op = model.set_series_label(fig_id, 0, "new_name");
-    EXPECT_EQ(op.type, DiffOp::Type::SET_SERIES_LABEL);
-    EXPECT_EQ(op.str_val, "new_name");
-}
-
-TEST(FigureModel, SetSeriesColor)
-{
-    spectra::daemon::FigureModel model;
-    auto                         fig_id = model.create_figure("Test");
-    model.add_axes(fig_id, 1, 1, 1);
-    model.add_series(fig_id, "s1", "line");
-
-    auto op = model.set_series_color(fig_id, 0, 1.0f, 0.0f, 0.0f, 1.0f);
-    EXPECT_EQ(op.type, DiffOp::Type::SET_SERIES_COLOR);
-    EXPECT_FLOAT_EQ(op.f1, 1.0f);
-    EXPECT_FLOAT_EQ(op.f2, 0.0f);
-}
-
-TEST(FigureModel, ApplyDiffOpXlabel)
-{
-    spectra::daemon::FigureModel model;
-    auto                         fig_id = model.create_figure("Test");
-    model.add_axes(fig_id, 1, 1, 1);
-
-    DiffOp op;
-    op.type       = DiffOp::Type::SET_AXIS_XLABEL;
-    op.figure_id  = fig_id;
-    op.axes_index = 0;
-    op.str_val    = "Applied Label";
-    EXPECT_TRUE(model.apply_diff_op(op));
-}
-
-TEST(FigureModel, ApplyDiffOpSeriesLabel)
-{
-    spectra::daemon::FigureModel model;
-    auto                         fig_id = model.create_figure("Test");
-    model.add_axes(fig_id, 1, 1, 1);
-    model.add_series(fig_id, "orig", "line");
-
-    DiffOp op;
-    op.type         = DiffOp::Type::SET_SERIES_LABEL;
-    op.figure_id    = fig_id;
-    op.series_index = 0;
-    op.str_val      = "renamed";
-    EXPECT_TRUE(model.apply_diff_op(op));
-}
-
 TEST(FigureModel, RevisionBumpsOnMutation)
 {
     spectra::daemon::FigureModel model;
@@ -712,7 +626,7 @@ TEST(FigureModel, RevisionBumpsOnMutation)
     auto r2 = model.revision();
     EXPECT_GT(r2, r1);
 
-    model.set_axis_xlabel(fig_id, 0, "x");
+    ASSERT_TRUE(spectra::test::set_axis_xlabel(model, fig_id, 0, "x"));
     auto r3 = model.revision();
     EXPECT_GT(r3, r2);
 }

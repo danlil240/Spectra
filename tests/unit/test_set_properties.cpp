@@ -30,6 +30,7 @@
 #include "doc_fixture.hpp"
 #include "ipc/codec.hpp"
 #include "ipc/figure_document.hpp"
+#include "model_edits.hpp"
 #include "ui/app/figure_snapshot.hpp"
 
 using namespace spectra;
@@ -852,9 +853,9 @@ std::string joined(const std::vector<std::string>& parts)
 }   // namespace
 
 // A figure built the way the Python client builds one (figure, axes, lines,
-// data), then changed by the old requests and by ID: each change reaches the
-// window as a document that differs from the last in that property only, so
-// the window touches one node.
+// data), then changed by the model's property setters and by ID: each change
+// reaches the window as a document that differs from the last in that property
+// only, so the window touches one node.
 TEST(SetProperties, AChangeReachesTheWindowAsThatPropertyOnly)
 {
     daemon::FigureModel model;
@@ -897,13 +898,12 @@ TEST(SetProperties, AChangeReachesTheWindowAsThatPropertyOnly)
 
     for (int i = 0; i < 3; ++i)
     {
-        ipc::StateDiffPayload d;
-        d.ops.push_back(model.set_axis_title(id, 0, "title " + std::to_string(i)));
-        publish(d, "old request: title", "title");
-        d.ops = {model.set_series_color(id, i % LINES, 0.1f * i, 0.5f, 0.2f, 1.f)};
-        publish(d, "old request: colour", "color");
-        d.ops = {model.set_line_width(id, (i + 1) % LINES, 3.5f + i)};
-        publish(d, "old request: line width", "width");
+        ASSERT_TRUE(test::set_axis_title(model, id, 0, "title " + std::to_string(i)));
+        publish({}, "model: title", "title");
+        ASSERT_TRUE(test::set_series_color(model, id, i % LINES, 0.1f * i, 0.5f, 0.2f, 1.f));
+        publish({}, "model: colour", "color");
+        ASSERT_TRUE(test::set_line_width(model, id, (i + 1) % LINES, 3.5f + i));
+        publish({}, "model: line width", "width");
 
         LineSeries colored;
         colored.color(Color{0.2f, 0.1f * static_cast<float>(i), 0.3f, 1.f});

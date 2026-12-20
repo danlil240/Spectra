@@ -44,7 +44,7 @@ enum class HandleResult
     Shutdown,           // source client disconnected, shut down
 };
 
-class SetDataChunkAssembler;
+class SamplesChunkAssembler;
 
 // Shared context passed to all message handlers.
 struct DaemonContext
@@ -56,8 +56,8 @@ struct DaemonContext
     std::atomic<bool>&       running;
     TopicRegistry&           topics;
     bool                     idle_exit = false;
-    // Owned by the daemon main loop; reassembles chunked REQ_SET_DATA.
-    SetDataChunkAssembler* set_data_chunks = nullptr;
+    // Owned by the daemon main loop; reassembles chunked REQ_SET_SAMPLES.
+    SamplesChunkAssembler* samples_chunks = nullptr;
     // Windows a client asked to close before their agent process had connected;
     // the close is delivered as soon as the agent says HELLO.
     std::unordered_set<ipc::WindowId> closing_windows;

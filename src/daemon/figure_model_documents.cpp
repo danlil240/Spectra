@@ -13,7 +13,6 @@
 
 #include "figure_model.hpp"
 
-#include "../agent/live_series_index.hpp"
 #include "../doc/doc_state.hpp"
 #include "../ipc/figure_ops.hpp"
 
@@ -22,6 +21,9 @@ namespace spectra::daemon
 
 namespace
 {
+
+// The most axes a figure numbers for its clients (FigureModel::add_axes()).
+constexpr size_t MAX_CLIENT_AXES = 1024;
 
 // Ops that are not part of one figure's document: they still reach the
 // windows as STATE_DIFF.
@@ -441,27 +443,7 @@ bool FigureModel::apply_ops(uint64_t                       figure_id,
     {
         const ipc::SeriesOp& op = ops[k];
         if (op.kind == ipc::SeriesOp::Kind::Set)
-        {
-            // No slot changes (followed after the ops apply), but a series
-            // waiting for its topic's data shows a hidden stand-in: its
-            // type's properties and its visibility wait for the data.
-            const auto node = static_cast<ipc::PropertyNode>(op.node);
-            const auto it   = live_slot.find(op.series);
-            if ((node == ipc::PropertyNode::Series || node == ipc::PropertyNode::SeriesKind)
-                && it != live_slot.end() && it->second < fd->series.size()
-                && fd->series[it->second].placeholder
-                && (node == ipc::PropertyNode::SeriesKind
-                    || std::find(op.props.begin(),
-                                 op.props.end(),
-                                 static_cast<uint16_t>(doc::SeriesProp::Visible))
-                           != op.props.end()))
-            {
-                if (why)
-                    *why = "series " + std::to_string(op.series) + " has no data yet";
-                return false;
-            }
-            continue;
-        }
+            continue;   // no slot changes (followed after the ops apply)
         if (op.series == 0)
             continue;   // a Layout takes no series slot; the rest are refused below
         if (op.kind == ipc::SeriesOp::Kind::Remove)
@@ -533,7 +515,7 @@ bool FigureModel::apply_ops(uint64_t                       figure_id,
             }
     auto append = [&](Axes* ax)
     {
-        if (!ax || fd->axes.size() >= agent::MAX_SNAPSHOT_AXES)
+        if (!ax || fd->axes.size() >= MAX_CLIENT_AXES)
             return;
         const bool known =
             std::any_of(fd->axes.begin(), fd->axes.end(), [ax](AxesBase* e) { return e == ax; });
@@ -712,10 +694,6 @@ bool FigureModel::apply_ops(uint64_t                       figure_id,
         {
             if (slot.removed || slot.id != s->instance_id())
                 continue;
-            if (has(doc::SeriesProp::LineStyle))
-                slot.line_style_set = true;
-            if (has(doc::SeriesProp::MarkerStyle))
-                slot.marker_style_set = true;
             if (has(doc::SeriesProp::Label))
                 slot.name = s->label();
         }

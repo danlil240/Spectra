@@ -379,9 +379,9 @@ bool apply_one(const fb::SeriesData& d, Series& s)
             auto* v  = d.samples_as_ScatterData();
             if (!sc)
                 return false;
+            // Per-point values are samples too: absent ones clear the old.
             sc->set_x(span_of(v->x())).set_y(span_of(v->y()));
-            if (v->color_values())
-                sc->color_values(span_of(v->color_values()));
+            sc->color_values(span_of(v->color_values()));
             return true;
         }
         case fb::SeriesSamples::ChunkedLineData:
@@ -523,11 +523,10 @@ bool apply_one(const fb::SeriesData& d, Series& s)
             auto* v  = d.samples_as_Scatter3DData();
             if (!s3)
                 return false;
+            // Per-point values are samples too: absent ones clear the old.
             s3->set_x(span_of(v->x())).set_y(span_of(v->y())).set_z(span_of(v->z()));
-            if (v->color_values())
-                s3->color_values(span_of(v->color_values()));
-            if (v->sizes())
-                s3->sizes(span_of(v->sizes()));
+            s3->color_values(span_of(v->color_values()));
+            s3->sizes(span_of(v->sizes()));
             return true;
         }
         case fb::SeriesSamples::SurfaceData:

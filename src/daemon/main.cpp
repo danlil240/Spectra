@@ -220,7 +220,7 @@ int main(int argc, char* argv[])
     TopicRegistry           topics;
     uint64_t                next_client_id = 1;
 
-    SetDataChunkAssembler set_data_chunks;
+    SamplesChunkAssembler samples_chunks;
     PublishPacer          pacer;
     DaemonContext         ctx{graph,
                       fig_model,
@@ -229,7 +229,7 @@ int main(int argc, char* argv[])
                       g_running,
                       topics,
                       idle_exit,
-                      &set_data_chunks,
+                      &samples_chunks,
                               {},
                       &pacer};
 
@@ -442,8 +442,8 @@ int main(int argc, char* argv[])
                 case MessageType::REQ_ADD_SERIES:
                     result = handle_req_add_series(ctx, *it, msg);
                     break;
-                case MessageType::REQ_SET_DATA:
-                    result = handle_req_set_data(ctx, *it, msg);
+                case MessageType::REQ_SET_SAMPLES:
+                    result = handle_req_set_samples(ctx, *it, msg);
                     break;
                 case MessageType::REQ_SHOW:
                     result = handle_req_show(ctx, *it, msg);
@@ -462,9 +462,6 @@ int main(int argc, char* argv[])
                     break;
                 case MessageType::REQ_SET_COLOR_VALUES:
                     result = handle_req_set_color_values(ctx, *it, msg);
-                    break;
-                case MessageType::REQ_SET_DATA_ORIGIN:
-                    result = handle_req_set_data_origin(ctx, *it, msg);
                     break;
                 case MessageType::REQ_APPLY_STYLE:
                     result = handle_req_apply_style(ctx, *it, msg);

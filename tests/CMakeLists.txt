@@ -123,6 +123,7 @@ set(SPECTRA_UNIT_TESTS
     test_bugfix_daemon_agent
     test_daemon_documents
     test_set_properties
+    test_set_samples
     test_daemon_refusals
     test_get_document
     test_figure_ops

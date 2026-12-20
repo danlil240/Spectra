@@ -70,7 +70,6 @@ enum class MessageType : uint16_t
     REQ_CREATE_AXES       = 0x0502,
     REQ_ADD_SERIES        = 0x0503,
     REQ_REMOVE_SERIES     = 0x0504,
-    REQ_SET_DATA          = 0x0505,
     REQ_SHOW              = 0x0507,
     REQ_CLOSE_FIGURE      = 0x0508,
     REQ_APPEND_DATA       = 0x0509,
@@ -85,7 +84,6 @@ enum class MessageType : uint16_t
     REQ_LIST_FIGURES    = 0x0511,
     REQ_EXPORT_FIGURE   = 0x0512,   // render a figure to a PNG/SVG file (RESP_OK / RESP_ERR)
     REQ_ADD_KNOB        = 0x0513,   // An interactive parameter knob (protocol 1.2)
-    REQ_SET_DATA_ORIGIN = 0x0514,   // A 2D series' double-precision data origins (protocol 1.2)
     REQ_GET_DOCUMENT    = 0x0515,   // One figure's document (RESP_DOCUMENT; protocol 2.0)
     REQ_SET_SAMPLES     = 0x0516,   // A series' samples as a SeriesData buffer (protocol 2.0)
 
@@ -314,159 +312,14 @@ struct SnapshotAnnotationState
     bool operator==(const SnapshotAnnotationState&) const = default;
 };
 
-// Serialized axis state within a figure snapshot.
-struct SnapshotAxisState
-{
-    double      x_min = 0.0, x_max = 1.0;
-    double      y_min = 0.0, y_max = 1.0;
-    double      z_min = 0.0, z_max = 1.0;
-    bool        grid_visible = true;
-    bool        is_3d        = false;
-    std::string x_label;
-    std::string y_label;
-    std::string title;
-    // 2D text annotations (Axes::text / Axes::annotate), in draw order.
-    std::vector<SnapshotAnnotationState> annotations;
-    // 2D axis scales (spectra::ScaleType) and date-time tick mode.
-    uint8_t x_scale    = 0;
-    uint8_t y_scale    = 0;
-    bool    x_datetime = false;
-    bool    y_datetime = false;
-    // How bar series share a position (spectra::BarMode).
-    uint8_t bar_mode = 0;
-    // 3D light (Axes3D::light_mode / fog / light_angles).
-    uint8_t light_mode       = 0;   // spectra::LightMode
-    float   fog              = 0.0f;
-    bool    light_angles_set = false;
-    float   light_azimuth    = 0.0f;
-    float   light_elevation  = 0.0f;
-    // Colorbar for the axes' colormapped series (AxesBase::show_colorbar).
-    bool colorbar_visible = false;
-    // Text along the colorbar (AxesBase::colorbar_label); empty = none.
-    std::string colorbar_label;
-    // Fixed ticks (Axes::xticks / yticks): when set, the positions and their
-    // labels (empty = formatted values).
-    bool                     xticks_set = false;
-    bool                     yticks_set = false;
-    std::vector<double>      xtick_positions;
-    std::vector<double>      ytick_positions;
-    std::vector<std::string> xtick_labels;
-    std::vector<std::string> ytick_labels;
-    // twinx(): index of the 2D axes this one is the twin of (it shares that
-    // axes' plot area and x axis and takes no grid slot), -1 = a subplot.
-    int32_t twin_of = -1;
-};
-
-// Subplot grid slot (0-based) of axes @p index: twins take no slot, so it is
-// the number of non-twin axes before it.  For a twin, its host's slot.
-inline size_t axes_grid_slot(const std::vector<SnapshotAxisState>& axes, size_t index)
-{
-    if (index < axes.size() && axes[index].twin_of >= 0
-        && static_cast<size_t>(axes[index].twin_of) < index)
-        return axes_grid_slot(axes, static_cast<size_t>(axes[index].twin_of));
-    size_t slot = 0;
-    for (size_t i = 0; i < index && i < axes.size(); ++i)
-        if (axes[i].twin_of < 0)
-            ++slot;
-    return slot;
-}
-
-// Index of the twin of 2D axes @p host, or -1.
-inline int32_t twin_axes_index(const std::vector<SnapshotAxisState>& axes, size_t host)
-{
-    for (size_t i = 0; i < axes.size(); ++i)
-        if (axes[i].twin_of >= 0 && static_cast<size_t>(axes[i].twin_of) == host)
-            return static_cast<int32_t>(i);
-    return -1;
-}
-
-// SnapshotSeriesState::line_style / marker_style value meaning "not set".
-inline constexpr uint8_t SERIES_STYLE_UNSET = 0xFF;
-
-// Serialized series metadata within a figure snapshot.
-struct SnapshotSeriesState
-{
-    std::string name;
-    std::string type;   // series type name, see ReqAddSeriesPayload::series_type
-    float       color_r = 1.0f, color_g = 1.0f, color_b = 1.0f, color_a = 1.0f;
-    float       line_width  = 2.0f;
-    float       marker_size = 6.0f;
-    bool        visible     = true;
-    float       opacity     = 1.0f;
-    uint32_t    point_count = 0;
-    uint32_t    axes_index  = 0;   // Which axes this series belongs to
-    // Raw data (x, y interleaved floats for 2D; x, y, z for 3D)
-    std::vector<float> data;
-    // Data-palette slot for an auto-coloured series, -1 for an explicit colour.
-    // When >= 0 the window resolves the colour from its own theme palette;
-    // color_r..a then only carry the sender's resolved colour.
-    int32_t color_index = -1;
-    // MATLAB format-string colour letter (r g b c m y k w) of an explicitly
-    // lettered series, 0 otherwise.  The window re-resolves the letter's tuned
-    // shade for its own theme; color_r..a carry the sender's shade.
-    uint8_t color_letter = 0;
-    // Double-precision data origins (Series::x_offset()/y_offset()): logical
-    // value = origin + data[i].  Non-zero when the sender stored large values
-    // (e.g. epoch timestamps) as float offsets from a nearby origin.
-    double x_origin = 0.0;
-    double y_origin = 0.0;
-    // Bar series: category names (BarSeries::categories()), empty otherwise.
-    std::vector<std::string> categories;
-    // spectra::LineStyle / spectra::MarkerStyle set by the sender (e.g. from a
-    // format string "r--o"), or SERIES_STYLE_UNSET to keep the series type's
-    // default (solid lines, circle scatter markers).
-    uint8_t line_style   = SERIES_STYLE_UNSET;
-    uint8_t marker_style = SERIES_STYLE_UNSET;
-    // Line series: spectra::DrawStyle and spectra::DenseLineMode (0 = default).
-    uint8_t draw_style = 0;
-    uint8_t dense_mode = 0;
-    // 3D styles: depth shade (SERIES_STYLE_UNSET = the type's default, else
-    // 0 / 1), surface edges over faces, surface floor contour level count
-    // (0 = no contour projection), surface edge colour (RGBA, defaults to
-    // SurfaceSeries' default).
-    uint8_t              depth_shade    = SERIES_STYLE_UNSET;
-    bool                 show_edges     = false;
-    int32_t              contour_levels = 0;
-    std::array<float, 4> edge_color     = {0.0f, 0.0f, 0.0f, 0.35f};
-    // Colormap of a surface / colormapped scatter (2D or 3D), see
-    // colormap_state.hpp: spectra::ColormapType, or SERIES_STYLE_UNSET to keep
-    // the series type's default; reversed ("_r"); an explicit value range
-    // (otherwise the data range); for ColormapType::Custom the user colours as
-    // RGBA floats, spread evenly over [0, 1] (Colormap::from_colors).
-    uint8_t            colormap           = SERIES_STYLE_UNSET;
-    bool               colormap_reversed  = false;
-    bool               colormap_range_set = false;
-    float              colormap_min       = 0.0f;
-    float              colormap_max       = 1.0f;
-    std::vector<float> colormap_colors;
-    // Per-point values mapped through the colormap (ScatterSeries /
-    // ScatterSeries3D::color_values()), empty when the series has none.
-    std::vector<float> color_values;
-};
-
-// A single figure's full state.  On the wire (STATE_SNAPSHOT) only figure_id,
-// title, window_group and live_fps travel: the rest goes as the figure's
-// document.  The backend's FigureModel keeps the whole state.
+// A figure in STATE_SNAPSHOT: its id, title, window group and live FPS.
+// The figure itself reaches the windows as its document.
 struct SnapshotFigureState
 {
     uint64_t    figure_id = 0;
     std::string title;
-    uint32_t    width           = DEFAULT_WINDOW_WIDTH;
-    uint32_t    height          = DEFAULT_WINDOW_HEIGHT;
-    int32_t     grid_rows       = 1;
-    int32_t     grid_cols       = 1;
-    uint32_t    window_group    = 0;      // Figures with the same non-zero group share one window
-    float       live_fps        = 0.0f;   // >0 = Python live-streaming at this FPS
-    uint8_t     legend_position = 5;      // spectra::LegendPosition (5 = Best)
-    // Figure layout: suptitle, FigureStyle::constrained_layout and the
-    // spectra::ShareAxes modes of Figure::share_x() / share_y().
-    std::string                      suptitle;
-    uint8_t                          constrained_layout = 1;
-    uint8_t                          share_x            = 0;
-    uint8_t                          share_y            = 0;
-    std::string                      style;   // built-in plot style name (StyleSheet), empty = none
-    std::vector<SnapshotAxisState>   axes;
-    std::vector<SnapshotSeriesState> series;
+    uint32_t    window_group = 0;      // Figures with the same non-zero group share one window
+    float       live_fps     = 0.0f;   // >0 = Python live-streaming at this FPS
 };
 
 // Serialized knob definition within a state snapshot.
@@ -528,7 +381,7 @@ struct DiffOp
         SET_OPACITY        = 8,
         ADD_FIGURE         = 10,
         REMOVE_FIGURE      = 11,
-        SET_SERIES_DATA    = 12,   // data=interleaved floats, f1=x origin, f2=y origin (2D)
+        SET_SERIES_DATA    = 12,   // series' samples changed (backend-internal; data goes as samples)
         SET_AXIS_XLABEL    = 13,   // str_val=label text
         SET_AXIS_YLABEL    = 14,   // str_val=label text
         SET_AXIS_TITLE     = 15,   // str_val=title text
@@ -558,7 +411,7 @@ struct DiffOp
         SET_SERIES_DRAW_STYLE = 42,
         SET_FIGURE_STYLE =
             43,   // (32-42: other open PRs) str_val=built-in plot style name (Figure::apply_style)
-        // 3D series style: f1=depth shade (SERIES_STYLE_UNSET / 0 / 1),
+        // 3D series style: f1=depth shade (0xFF unset / 0 / 1),
         // f2=edges over faces (0/1), f3=floor contour levels (0 = off),
         // data=surface edge colour RGBA (4 floats; empty keeps the current one).
         SET_SERIES_STYLE_3D = 44,
@@ -570,7 +423,7 @@ struct DiffOp
         // seconds.  Not stored in the backend model; only forwarded.
         SET_ANIM_PLAYBACK = 46,
         // Series colormap (colormap_state.hpp): f1=spectra::ColormapType
-        // (SERIES_STYLE_UNSET keeps the current one), bool_val=reversed,
+        // (0xFF keeps the current one), bool_val=reversed,
         // f2=explicit range (0/1), f3/f4=range min/max, data=Custom colours
         // (RGBA floats).
         SET_SERIES_COLORMAP = 47,
@@ -768,10 +621,10 @@ struct ReqCreateAxesPayload
 };
 
 // Python → Backend: add a series to a figure.
-// series_type: "line", "scatter", "line3d", "scatter3d", "surface", "mesh", or
-// one of the 2D statistical types "bar", "histogram", "band", "stem", "box",
-// "violin", whose REQ_SET_DATA carries the payload documented in
-// ui/app/figure_snapshot.hpp.
+// series_type: a series type name of the document ("line", "scatter", "bar",
+// "histogram", "band", "stem", "box", "violin", "image", "contour", "line3d",
+// "scatter3d", "surface"; "mesh" makes a line3d).  The series starts with no
+// samples; REQ_SET_SAMPLES gives them.
 struct ReqAddSeriesPayload
 {
     uint64_t    figure_id  = 0;
@@ -785,25 +638,6 @@ struct ReqRemoveSeriesPayload
 {
     uint64_t figure_id    = 0;
     uint32_t series_index = 0;
-};
-
-// Python → Backend: set series data (bulk transfer).
-struct ReqSetDataPayload
-{
-    uint64_t           figure_id    = 0;
-    uint32_t           series_index = 0;
-    uint8_t            dtype        = 0;   // 0=float32, 1=float64
-    std::vector<float> data;               // interleaved x,y (or x,y,z for 3D)
-
-    // Chunked transfer (TLV only; Python splits arrays > CHUNK_SIZE). A message
-    // with chunk_count <= 1 is a complete, unchunked set_data. Otherwise `data`
-    // holds chunk `chunk_index` of `chunk_count`, and `total_count` is the float
-    // count of the fully reassembled array.
-    uint32_t chunk_index = 0;
-    uint32_t chunk_count = 1;
-    uint32_t total_count = 0;
-
-    bool is_chunked() const { return chunk_count > 1; }
 };
 
 // Python → Backend: show a figure (spawn agent window).
@@ -864,15 +698,6 @@ struct ReqSetColorValuesPayload
     uint64_t           figure_id    = 0;
     uint32_t           series_index = 0;
     std::vector<float> values;   // one per point; empty clears them
-};
-
-// Client → Backend: set a 2D series' double-precision data origins.
-struct ReqSetDataOriginPayload
-{
-    uint64_t figure_id    = 0;
-    uint32_t series_index = 0;
-    double   x            = 0.0;   // the data's x values are offsets from this
-    double   y            = 0.0;
 };
 
 // Client to backend: all of a series' samples, with its double origins, as

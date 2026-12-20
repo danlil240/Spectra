@@ -138,11 +138,7 @@ static constexpr uint8_t TAG_Z_MAX             = 0xA8;
 static constexpr uint8_t TAG_BLOB_INLINE       = 0xB0;
 static constexpr uint8_t TAG_BATCH_ITEM        = 0xB1;
 static constexpr uint8_t TAG_SERIES_AXES_INDEX = 0xB2;
-// Chunked REQ_SET_DATA (python/spectra/_protocol.py). Decoded into
-// ReqSetDataPayload::chunk_*; reassembled by the daemon (SetDataChunkAssembler).
-static constexpr uint8_t TAG_CHUNK_INDEX = 0xB3;
-static constexpr uint8_t TAG_CHUNK_COUNT = 0xB4;
-static constexpr uint8_t TAG_TOTAL_COUNT = 0xB5;
+// 0xB3-0xB5 were the chunk tags of the removed REQ_SET_DATA; do not reuse.
 
 float                tlv_payload_as_float(const PayloadDecoder& dec);
 double               tlv_payload_as_double(const PayloadDecoder& dec);
@@ -150,7 +146,6 @@ bool                 tlv_payload_as_bool(const PayloadDecoder& dec);
 std::vector<float>   tlv_payload_as_float_array(const PayloadDecoder& dec);
 std::vector<uint8_t> tlv_payload_as_blob(const PayloadDecoder& dec);
 
-std::optional<ReqSetDataPayload>    tlv_decode_req_set_data(std::span<const uint8_t> data);
 std::optional<ReqAppendDataPayload> tlv_decode_req_append_data(std::span<const uint8_t> data);
 std::optional<ReqAnimStartPayload>  tlv_decode_req_anim_start(std::span<const uint8_t> data);
 

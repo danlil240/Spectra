@@ -767,43 +767,6 @@ std::optional<ReqRemoveSeriesPayload> decode_fb_req_remove_series(std::span<cons
     return p;
 }
 
-std::vector<uint8_t> encode_fb_req_set_data(const ReqSetDataPayload& p)
-{
-    flatbuffers::FlatBufferBuilder fbb(1024 + static_cast<size_t>(p.data.size()) * 4);
-    flatbuffers::Offset<flatbuffers::Vector<float>> data_off;
-    if (!p.data.empty())
-        data_off = fbb.CreateVector(p.data);
-
-    fb::ReqSetDataPayloadBuilder b(fbb);
-    b.add_figure_id(p.figure_id);
-    b.add_series_index(p.series_index);
-    b.add_dtype(p.dtype);
-    if (!p.data.empty())
-        b.add_data(data_off);
-    fbb.Finish(b.Finish());
-    return finalize(fbb);
-}
-
-std::optional<ReqSetDataPayload> decode_fb_req_set_data(std::span<const uint8_t> data)
-{
-    flatbuffers::Verifier v(data.data(), data.size());
-    if (!v.VerifyBuffer<fb::ReqSetDataPayload>())
-        return std::nullopt;
-
-    auto              fb = flatbuffers::GetRoot<fb::ReqSetDataPayload>(data.data());
-    ReqSetDataPayload p;
-    p.figure_id    = fb->figure_id();
-    p.series_index = fb->series_index();
-    p.dtype        = fb->dtype();
-    if (fb->data())
-    {
-        p.data.reserve(fb->data()->size());
-        for (auto v2 : *fb->data())
-            p.data.push_back(v2);
-    }
-    return p;
-}
-
 std::vector<uint8_t> encode_fb_req_show(const ReqShowPayload& p)
 {
     flatbuffers::FlatBufferBuilder fbb(64);
@@ -1126,28 +1089,6 @@ std::optional<ReqSetColorValuesPayload> decode_fb_req_set_color_values(
     p.series_index = fb->series_index();
     if (fb->values())
         p.values.assign(fb->values()->begin(), fb->values()->end());
-    return p;
-}
-
-std::vector<uint8_t> encode_fb_req_set_data_origin(const ReqSetDataOriginPayload& p)
-{
-    flatbuffers::FlatBufferBuilder fbb(64);
-    fbb.Finish(fb::CreateReqSetDataOriginPayload(fbb, p.figure_id, p.series_index, p.x, p.y));
-    return finalize(fbb);
-}
-
-std::optional<ReqSetDataOriginPayload> decode_fb_req_set_data_origin(std::span<const uint8_t> data)
-{
-    flatbuffers::Verifier v(data.data(), data.size());
-    if (!v.VerifyBuffer<fb::ReqSetDataOriginPayload>())
-        return std::nullopt;
-
-    auto                    fb = flatbuffers::GetRoot<fb::ReqSetDataOriginPayload>(data.data());
-    ReqSetDataOriginPayload p;
-    p.figure_id    = fb->figure_id();
-    p.series_index = fb->series_index();
-    p.x            = fb->x();
-    p.y            = fb->y();
     return p;
 }
 

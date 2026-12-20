@@ -93,59 +93,10 @@ class FigureModel
 
     // Set grid visibility. Returns a DiffOp.
     ipc::DiffOp set_grid_visible(uint64_t figure_id, uint32_t axes_index, bool visible);
-    ipc::DiffOp set_colorbar_visible(uint64_t figure_id, uint32_t axes_index, bool visible);
-    ipc::DiffOp set_colorbar_label(uint64_t           figure_id,
-                                   uint32_t           axes_index,
-                                   const std::string& label);
-    // Fixed ticks of one axis (0 = x, 1 = y); `set` false = automatic.
-    // false (and no op) when the axes does not exist.
-    bool set_axis_ticks(uint64_t                 figure_id,
-                        uint32_t                 axes_index,
-                        int                      axis,
-                        bool                     set,
-                        std::vector<double>      positions,
-                        std::vector<std::string> labels,
-                        ipc::DiffOp*             op_out);
-
-    // Set axis xlabel. Returns a DiffOp.
-    ipc::DiffOp set_axis_xlabel(uint64_t figure_id, uint32_t axes_index, const std::string& label);
-
-    // Set axis ylabel. Returns a DiffOp.
-    ipc::DiffOp set_axis_ylabel(uint64_t figure_id, uint32_t axes_index, const std::string& label);
-
-    // Set axis title. Returns a DiffOp.
-    ipc::DiffOp set_axis_title(uint64_t figure_id, uint32_t axes_index, const std::string& title);
-
-    // Change the scale / date-time mode of a 2D axes.  Each argument is the new
-    // value or KEEP_AXIS_FORMAT (-1) to leave it as is; scales use the
-    // spectra::ScaleType wire values (0 linear, 1 log10, 2 log2, 3 sqrt).
-    // Returns false (no change, no revision bump) when the figure or axes does
-    // not exist, the axes is 3D or a value is out of range; on success *op_out
-    // holds the SET_AXIS_SCALE diff carrying the axes' full format state.
-    static constexpr int KEEP_AXIS_FORMAT = -1;
-    bool                 set_axis_format(uint64_t     figure_id,
-                                         uint32_t     axes_index,
-                                         int          x_scale,
-                                         int          y_scale,
-                                         int          x_datetime,
-                                         int          y_datetime,
-                                         ipc::DiffOp* op_out);
-
-    // Change how the bar series of a 2D axes share a position (spectra::BarMode
-    // wire value: 0 grouped, 1 stacked, 2 overlay).  Same contract as
-    // set_axis_format(): false on a bad figure / axes / value, otherwise
-    // *op_out holds the SET_AXIS_SCALE diff with the axes' full format state.
-    bool set_bar_mode(uint64_t figure_id, uint32_t axes_index, int bar_mode, ipc::DiffOp* op_out);
 
     // --- Text annotations (2D axes) ---
     // Each returns false (no change, no revision bump) when the figure, axes or
     // annotation index does not exist; on success *op_out holds the diff.
-
-    // Append an annotation to an axes.
-    bool add_annotation(uint64_t                            figure_id,
-                        uint32_t                            axes_index,
-                        const ipc::SnapshotAnnotationState& annotation,
-                        ipc::DiffOp*                        op_out);
 
     // REQ_ADD_ANNOTATION: append an annotation to a 2D axes with the
     // AnnotationState properties @p props set from @p state (the others keep
@@ -157,13 +108,6 @@ class FigureModel
                         std::span<const uint16_t> props,
                         std::span<const uint8_t>  state,
                         std::string*              why);
-
-    // Replace annotation @p index of an axes.
-    bool set_annotation(uint64_t                            figure_id,
-                        uint32_t                            axes_index,
-                        uint32_t                            index,
-                        const ipc::SnapshotAnnotationState& annotation,
-                        ipc::DiffOp*                        op_out);
 
     // Remove every annotation of an axes.
     bool clear_annotations(uint64_t figure_id, uint32_t axes_index, ipc::DiffOp* op_out);
@@ -189,54 +133,6 @@ class FigureModel
                                      uint32_t           axes_index,
                                      uint32_t&          out_index);
 
-    // Set series color. Returns a DiffOp.
-    ipc::DiffOp set_series_color(uint64_t figure_id,
-                                 uint32_t series_index,
-                                 float    r,
-                                 float    g,
-                                 float    b,
-                                 float    a);
-
-    // Colour a series with MATLAB format letter @p letter (r g b c m y k w).
-    // The window resolves the letter's shade for its theme; the op carries the
-    // dark-background shade in f1..f4 and the letter in str_val.  A non-letter
-    // leaves the series unchanged (the op then carries its current colour).
-    ipc::DiffOp set_series_color_letter(uint64_t figure_id, uint32_t series_index, char letter);
-
-    // Give a series data-palette slot @p slot ("C<n>" colours, theme-aware):
-    // records it as the auto colour index and returns a SET_SERIES_COLOR op
-    // with str_val ipc::palette_slot_tag(slot).  A negative slot is ignored.
-    ipc::DiffOp set_series_palette_index(uint64_t figure_id, uint32_t series_index, int32_t slot);
-
-    // Set series visibility. Returns a DiffOp.
-    ipc::DiffOp set_series_visible(uint64_t figure_id, uint32_t series_index, bool visible);
-
-    // Set series line width. Returns a DiffOp.
-    ipc::DiffOp set_line_width(uint64_t figure_id, uint32_t series_index, float width);
-
-    // Set series marker size. Returns a DiffOp.
-    ipc::DiffOp set_marker_size(uint64_t figure_id, uint32_t series_index, float size);
-
-    // Set series line / marker style (spectra::LineStyle / MarkerStyle wire
-    // values). Returns a DiffOp.
-    ipc::DiffOp set_series_line_style(uint64_t figure_id, uint32_t series_index, uint8_t style);
-    ipc::DiffOp set_series_marker_style(uint64_t figure_id, uint32_t series_index, uint8_t style);
-
-    // 3D style of a series (depth shade, surface edges / floor contours):
-    // `edit` changes the stored fields; returns a SET_SERIES_STYLE_3D op
-    // carrying all of them.
-    ipc::DiffOp update_series_style_3d(uint64_t figure_id,
-                                       uint32_t series_index,
-                                       const std::function<void(ipc::SnapshotSeriesState&)>& edit);
-
-    // Colormap of a surface / colormapped scatter (type, direction, user
-    // colours, value range): `edit` changes the stored fields; returns a
-    // SET_SERIES_COLORMAP op carrying all of them in `op_out`.  false (and no
-    // op) when the series does not exist.
-    bool update_series_colormap(uint64_t                                              figure_id,
-                                uint32_t                                              series_index,
-                                const std::function<void(ipc::SnapshotSeriesState&)>& edit,
-                                ipc::DiffOp*                                          op_out);
 
     // Per-point colormap values of a scatter (empty clears them); returns a
     // SET_SERIES_COLOR_VALUES op in `op_out`.  false (and no op) when the
@@ -245,20 +141,6 @@ class FigureModel
                                  uint32_t           series_index,
                                  std::vector<float> values,
                                  ipc::DiffOp*       op_out);
-
-    // 3D light of an axes (light mode, fog, light angles), likewise; returns
-    // a SET_AXES_LIGHT_3D op.
-    ipc::DiffOp update_axes_light_3d(uint64_t                                            figure_id,
-                                     uint32_t                                            axes_index,
-                                     const std::function<void(ipc::SnapshotAxisState&)>& edit);
-
-    // Set series opacity. Returns a DiffOp.
-    ipc::DiffOp set_opacity(uint64_t figure_id, uint32_t series_index, float opacity);
-
-    // Set series label/name. Returns a DiffOp.
-    ipc::DiffOp set_series_label(uint64_t           figure_id,
-                                 uint32_t           series_index,
-                                 const std::string& label);
 
     // Remove a series from a figure. Returns a DiffOp for broadcasting.
     // Every later series index shifts down by one. When the figure or index
@@ -291,19 +173,6 @@ class FigureModel
                                    uint32_t                  series_index,
                                    const std::vector<float>& data,
                                    size_t                    max_points = 0);
-
-    // Set figure title. Returns a DiffOp.
-    ipc::DiffOp set_figure_title(uint64_t figure_id, const std::string& title);
-
-    // Set the figure suptitle (Figure::suptitle()). Returns a DiffOp.
-    ipc::DiffOp set_figure_suptitle(uint64_t figure_id, const std::string& text);
-
-    // Set constrained layout and the sharex / sharey modes (spectra::ShareAxes).
-    // Returns a DiffOp.
-    ipc::DiffOp set_figure_layout(uint64_t  figure_id,
-                                  bool      constrained,
-                                  ShareAxes share_x,
-                                  ShareAxes share_y);
 
     // Set live streaming FPS for a figure. 0 disables live streaming.
     void set_live_fps(uint64_t figure_id, float fps);

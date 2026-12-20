@@ -53,6 +53,7 @@ from ._fb_generated.spectra.ipc.fb import ReqAppendDataPayload as FBReqAppendDat
 from ._fb_generated.spectra.ipc.fb import PropertyChange as FBPropertyChange
 from ._fb_generated.spectra.ipc.fb import ReqSetPropertiesPayload as FBReqSetProperties
 from ._fb_generated.spectra.ipc.fb import ReqSetColorValuesPayload as FBReqSetColorValues
+from ._fb_generated.spectra.ipc.fb import ReqSetSamplesPayload as FBReqSetSamples
 from ._fb_generated.spectra.ipc.fb import ReqSetDataOriginPayload as FBReqSetDataOrigin
 from ._fb_generated.spectra.ipc.fb import ReqApplyStylePayload as FBReqApplyStyle
 from ._fb_generated.spectra.ipc.fb import ReqAddAnnotationPayload as FBReqAddAnnotation
@@ -286,6 +287,27 @@ def encode_fb_req_set_color_values(figure_id: int, series_index: int, values: Li
     FBReqSetColorValues.AddSeriesIndex(builder, series_index)
     FBReqSetColorValues.AddValues(builder, values_off)
     builder.Finish(builder.EndObject())
+    return _finalize(builder)
+
+
+def encode_fb_req_set_samples(
+    figure_id: int,
+    series_index: int,
+    samples: bytes,
+    chunk_index: int = 0,
+    chunk_count: int = 1,
+    total_size: int = 0,
+) -> bytes:
+    builder = flatbuffers.Builder(64 + len(samples))
+    samples_off = _ubyte_vector(builder, samples)
+    FBReqSetSamples.Start(builder)
+    FBReqSetSamples.AddFigureId(builder, figure_id)
+    FBReqSetSamples.AddSeriesIndex(builder, series_index)
+    FBReqSetSamples.AddSamples(builder, samples_off)
+    FBReqSetSamples.AddChunkIndex(builder, chunk_index)
+    FBReqSetSamples.AddChunkCount(builder, chunk_count)
+    FBReqSetSamples.AddTotalSize(builder, total_size)
+    builder.Finish(FBReqSetSamples.End(builder))
     return _finalize(builder)
 
 

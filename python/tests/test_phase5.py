@@ -3,7 +3,7 @@
 Tests are organized into suites:
   - TestChunkedTransferCodec: chunked encoding round-trips
   - TestChunkedTransferProtocol: protocol constants for chunking
-  - TestChunkedTransferSeries: Series._send_chunked logic
+  - TestChunkedTransferSeries: Series._set_samples chunking
   - TestBlobStore: BlobStore lifecycle management
   - TestBlobRef: BlobRef creation and cleanup
   - TestBlobProtocol: BLOB_RELEASE / TAG_BLOB_SHM constants
@@ -148,20 +148,20 @@ class TestChunkedTransferProtocol:
 
 
 class TestChunkedTransferSeries:
-    """Test Series._send_chunked logic (without backend)."""
+    """Test Series._set_samples chunking (without backend)."""
 
-    def test_series_has_send_chunked(self):
+    def test_series_has_set_samples(self):
         from spectra._series import Series
-        assert hasattr(Series, "_send_chunked")
+        assert hasattr(Series, "_set_samples")
 
-    def test_set_data_threshold_check(self):
-        """Verify set_data checks CHUNK_SIZE threshold."""
+    def test_set_samples_threshold_check(self):
+        """Verify _set_samples checks the CHUNK_SIZE threshold."""
         from spectra._series import Series
         # Just verify the method exists and has the chunking path
         import inspect
-        source = inspect.getsource(Series._send_set_data)
+        source = inspect.getsource(Series._set_samples)
         assert "CHUNK_SIZE" in source
-        assert "_send_chunked" in source
+        assert "chunk_index" in source
 
 
 # ─── Blob Store Tests ────────────────────────────────────────────────────────

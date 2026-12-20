@@ -78,6 +78,7 @@ REQ_EXPORT_FIGURE = 0x0512
 REQ_ADD_KNOB = 0x0513           # protocol 1.2
 REQ_SET_DATA_ORIGIN = 0x0514    # protocol 1.2
 REQ_GET_DOCUMENT = 0x0515       # protocol 2.0
+REQ_SET_SAMPLES = 0x0516        # protocol 2.0
 
 # Python → Backend: animation
 REQ_ANIM_START = 0x0520

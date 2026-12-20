@@ -311,6 +311,32 @@ node_table!(
 );
 node_table!(bar_node, SERIES_KIND, BarState, doc::BarStateArgs<'_>);
 node_table!(image_node, SERIES_KIND, ImageState, doc::ImageStateArgs<'_>);
+node_table!(
+    histogram_node,
+    SERIES_KIND,
+    HistogramState,
+    doc::HistogramStateArgs<'_>
+);
+node_table!(
+    boxplot_node,
+    SERIES_KIND,
+    BoxPlotState,
+    doc::BoxPlotStateArgs<'_>
+);
+node_table!(
+    violin_node,
+    SERIES_KIND,
+    ViolinState,
+    doc::ViolinStateArgs<'_>
+);
+node_table!(band_node, SERIES_KIND, BandState, doc::BandStateArgs);
+node_table!(stem_node, SERIES_KIND, StemState, doc::StemStateArgs);
+node_table!(
+    contour_node,
+    SERIES_KIND,
+    ContourState,
+    doc::ContourStateArgs<'_>
+);
 
 fn builder() -> FlatBufferBuilder<'static> {
     FlatBufferBuilder::with_capacity(64)
@@ -603,29 +629,276 @@ pub(crate) fn surface_contours(on: bool, levels: Option<i32>) -> NodeChange {
     surface_node(&vts, builder(), &args)
 }
 
-/// A bar series' category names.
-pub(crate) fn bar_categories(names: &[String]) -> NodeChange {
-    let mut fbb = builder();
-    let args = doc::BarStateArgs {
-        categories: Some(strings(&mut fbb, names)),
-        ..Default::default()
-    };
-    bar_node(&[doc::BarState::VT_CATEGORIES], fbb, &args)
+/// Fill styling of the bar, histogram, box and violin state tables: only the
+/// fields the caller gave are sent.
+#[derive(Default)]
+pub(crate) struct FillProps {
+    pub fill_alpha: Option<f32>,
+    pub edge_width: Option<f32>,
+    pub edge_color: Option<[f32; 4]>,
 }
 
-/// A heatmap's column (`x`) and row (`y`) names.
-pub(crate) fn image_categories(x: &[String], y: &[String]) -> NodeChange {
+// Set the given fill scalars on `$args` and note their IDs in `$vts`.
+macro_rules! fill_scalars {
+    ($args:expr, $vts:expr, $fill:expr, $table:ident) => {{
+        if let Some(a) = $fill.fill_alpha {
+            $args.fill_alpha = a;
+            $vts.push(doc::$table::VT_FILL_ALPHA);
+        }
+        if let Some(w) = $fill.edge_width {
+            $args.edge_width = w;
+            $vts.push(doc::$table::VT_EDGE_WIDTH);
+        }
+    }};
+}
+
+/// A bar series' state: size, orientation, fill and category names.
+pub(crate) fn bar_state(
+    width: f32,
+    baseline: f32,
+    horizontal: bool,
+    fill: &FillProps,
+    categories: Option<&[String]>,
+) -> NodeChange {
     let mut fbb = builder();
-    let args = doc::ImageStateArgs {
-        x_categories: Some(strings(&mut fbb, x)),
-        y_categories: Some(strings(&mut fbb, y)),
+    let edge = fill
+        .edge_color
+        .map(|c| doc::Color::new(c[0], c[1], c[2], c[3]));
+    let mut args = doc::BarStateArgs {
+        bar_width: width,
+        baseline,
+        orientation: if horizontal {
+            doc::BarOrientation::Horizontal
+        } else {
+            doc::BarOrientation::Vertical
+        },
+        edge_color: edge.as_ref(),
         ..Default::default()
     };
-    let vts = [
-        doc::ImageState::VT_X_CATEGORIES,
-        doc::ImageState::VT_Y_CATEGORIES,
+    let mut vts = vec![
+        doc::BarState::VT_BAR_WIDTH,
+        doc::BarState::VT_BASELINE,
+        doc::BarState::VT_ORIENTATION,
     ];
+    fill_scalars!(args, vts, fill, BarState);
+    if edge.is_some() {
+        vts.push(doc::BarState::VT_EDGE_COLOR);
+    }
+    if let Some(names) = categories {
+        args.categories = Some(strings(&mut fbb, names));
+        vts.push(doc::BarState::VT_CATEGORIES);
+    }
+    bar_node(&vts, fbb, &args)
+}
+
+/// A histogram's state: bin count, mode and fill.
+pub(crate) fn histogram_state(
+    bins: i32,
+    cumulative: bool,
+    density: bool,
+    fill: &FillProps,
+) -> NodeChange {
+    let fbb = builder();
+    let edge = fill
+        .edge_color
+        .map(|c| doc::Color::new(c[0], c[1], c[2], c[3]));
+    let mut args = doc::HistogramStateArgs {
+        bins,
+        cumulative,
+        density,
+        edge_color: edge.as_ref(),
+        ..Default::default()
+    };
+    let mut vts = vec![
+        doc::HistogramState::VT_BINS,
+        doc::HistogramState::VT_CUMULATIVE,
+        doc::HistogramState::VT_DENSITY,
+    ];
+    fill_scalars!(args, vts, fill, HistogramState);
+    if edge.is_some() {
+        vts.push(doc::HistogramState::VT_EDGE_COLOR);
+    }
+    histogram_node(&vts, fbb, &args)
+}
+
+/// A box plot's state: size, features and fill.
+pub(crate) fn boxplot_state(
+    box_width: f32,
+    show_outliers: bool,
+    notched: bool,
+    fill: &FillProps,
+) -> NodeChange {
+    let fbb = builder();
+    let edge = fill
+        .edge_color
+        .map(|c| doc::Color::new(c[0], c[1], c[2], c[3]));
+    let mut args = doc::BoxPlotStateArgs {
+        box_width,
+        show_outliers,
+        notched,
+        edge_color: edge.as_ref(),
+        ..Default::default()
+    };
+    let mut vts = vec![
+        doc::BoxPlotState::VT_BOX_WIDTH,
+        doc::BoxPlotState::VT_SHOW_OUTLIERS,
+        doc::BoxPlotState::VT_NOTCHED,
+    ];
+    fill_scalars!(args, vts, fill, BoxPlotState);
+    if edge.is_some() {
+        vts.push(doc::BoxPlotState::VT_EDGE_COLOR);
+    }
+    boxplot_node(&vts, fbb, &args)
+}
+
+/// A violin's state: size, resolution, inner box and fill.
+pub(crate) fn violin_state(
+    violin_width: f32,
+    resolution: i32,
+    show_box: bool,
+    fill: &FillProps,
+) -> NodeChange {
+    let fbb = builder();
+    let edge = fill
+        .edge_color
+        .map(|c| doc::Color::new(c[0], c[1], c[2], c[3]));
+    let mut args = doc::ViolinStateArgs {
+        violin_width,
+        resolution,
+        show_box,
+        edge_color: edge.as_ref(),
+        ..Default::default()
+    };
+    let mut vts = vec![
+        doc::ViolinState::VT_VIOLIN_WIDTH,
+        doc::ViolinState::VT_RESOLUTION,
+        doc::ViolinState::VT_SHOW_BOX,
+    ];
+    fill_scalars!(args, vts, fill, ViolinState);
+    if edge.is_some() {
+        vts.push(doc::ViolinState::VT_EDGE_COLOR);
+    }
+    violin_node(&vts, fbb, &args)
+}
+
+/// A band's state: fill opacity, edge width and edge visibility.
+pub(crate) fn band_state(fill_opacity: f32, edge_width: f32, show_edges: bool) -> NodeChange {
+    let args = doc::BandStateArgs {
+        fill_opacity,
+        edge_width,
+        show_edges,
+    };
+    let vts = [
+        doc::BandState::VT_FILL_OPACITY,
+        doc::BandState::VT_EDGE_WIDTH,
+        doc::BandState::VT_SHOW_EDGES,
+    ];
+    band_node(&vts, builder(), &args)
+}
+
+/// Stems from a baseline: their width and heads.
+pub(crate) fn stem_state(baseline: f32, stem_width: f32, show_heads: bool) -> NodeChange {
+    let args = doc::StemStateArgs {
+        baseline,
+        stem_width,
+        show_heads,
+    };
+    let vts = [
+        doc::StemState::VT_BASELINE,
+        doc::StemState::VT_STEM_WIDTH,
+        doc::StemState::VT_SHOW_HEADS,
+    ];
+    stem_node(&vts, builder(), &args)
+}
+
+/// Everything an image series' state table carries.
+#[derive(Default)]
+pub(crate) struct ImageProps {
+    pub bilinear: bool,
+    pub origin_lower: bool,
+    pub node_aligned: bool,
+    pub show_values: bool,
+    pub value_decimals: Option<u32>,
+    pub extent: Option<[f64; 4]>,
+    pub levels: Vec<f32>,
+    pub x_categories: Vec<String>,
+    pub y_categories: Vec<String>,
+}
+
+/// An image's state: interpolation, origin, value printing, extent, levels
+/// and category names.
+pub(crate) fn image_state(p: &ImageProps) -> NodeChange {
+    let mut fbb = builder();
+    let extent = p.extent.map(|e| doc::Extent::new(e[0], e[1], e[2], e[3]));
+    let mut args = doc::ImageStateArgs {
+        interpolation: if p.bilinear {
+            doc::Interpolation::Bilinear
+        } else {
+            doc::Interpolation::Nearest
+        },
+        origin: if p.origin_lower {
+            doc::ImageOrigin::Lower
+        } else {
+            doc::ImageOrigin::Upper
+        },
+        node_aligned: p.node_aligned,
+        show_values: p.show_values,
+        extent: extent.as_ref(),
+        ..Default::default()
+    };
+    let mut vts = Vec::new();
+    if extent.is_some() {
+        vts.push(doc::ImageState::VT_EXTENT);
+    }
+    vts.push(doc::ImageState::VT_INTERPOLATION);
+    vts.push(doc::ImageState::VT_ORIGIN);
+    vts.push(doc::ImageState::VT_NODE_ALIGNED);
+    if !p.levels.is_empty() {
+        args.levels = Some(fbb.create_vector(&p.levels));
+        vts.push(doc::ImageState::VT_LEVELS);
+    }
+    vts.push(doc::ImageState::VT_SHOW_VALUES);
+    if let Some(d) = p.value_decimals {
+        args.value_decimals = d.clamp(0, 9) as i32;
+        vts.push(doc::ImageState::VT_VALUE_DECIMALS);
+    }
+    if !p.x_categories.is_empty() {
+        args.x_categories = Some(strings(&mut fbb, &p.x_categories));
+        vts.push(doc::ImageState::VT_X_CATEGORIES);
+    }
+    if !p.y_categories.is_empty() {
+        args.y_categories = Some(strings(&mut fbb, &p.y_categories));
+        vts.push(doc::ImageState::VT_Y_CATEGORIES);
+    }
     image_node(&vts, fbb, &args)
+}
+
+/// A contour's state: line width, level count, explicit levels and extent.
+pub(crate) fn contour_state(
+    width: f32,
+    level_count: i32,
+    levels: &[f32],
+    extent: Option<[f32; 4]>,
+) -> NodeChange {
+    let mut fbb = builder();
+    let ext = extent.map(|e| doc::Extent::new(e[0] as f64, e[1] as f64, e[2] as f64, e[3] as f64));
+    let mut args = doc::ContourStateArgs {
+        width,
+        level_count,
+        extent: ext.as_ref(),
+        ..Default::default()
+    };
+    let mut vts = Vec::new();
+    if ext.is_some() {
+        vts.push(doc::ContourState::VT_EXTENT);
+    }
+    vts.push(doc::ContourState::VT_LEVEL_COUNT);
+    if !levels.is_empty() {
+        args.levels = Some(fbb.create_vector(levels));
+        vts.push(doc::ContourState::VT_LEVELS);
+    }
+    vts.push(doc::ContourState::VT_WIDTH);
+    contour_node(&vts, fbb, &args)
 }
 
 /// The series types with a colormap: their own state tables.
@@ -845,10 +1118,104 @@ mod tests {
             c.props,
             vec![prop(doc::SurfaceState::VT_CONTOUR_PROJECTION)]
         );
-        let c = image_categories(&names[..1], &names[1..]);
+        let c = image_state(&ImageProps {
+            x_categories: names[..1].to_vec(),
+            y_categories: names[1..].to_vec(),
+            ..Default::default()
+        });
         let s = root::<doc::ImageState>(&c.state).unwrap();
         assert_eq!(s.y_categories().unwrap().get(0), " ");
         let c = axes_limits(true, 2, -1.0, 1.0);
         assert_eq!(c.props, vec![prop(doc::Axes3DState::VT_Z_LIMITS)]);
+    }
+
+    #[test]
+    fn stats_kind_tables() {
+        let fill = FillProps {
+            fill_alpha: Some(0.5),
+            edge_width: Some(2.0),
+            edge_color: Some([0.1, 0.2, 0.3, 0.4]),
+        };
+        let c = bar_state(
+            1.0,
+            -2.0,
+            true,
+            &fill,
+            Some(&["a".to_string(), "b".to_string()]),
+        );
+        assert_eq!(c.node, fb::PropertyNode::SERIES_KIND);
+        assert_eq!(
+            c.props,
+            vec![
+                prop(doc::BarState::VT_BAR_WIDTH),
+                prop(doc::BarState::VT_BASELINE),
+                prop(doc::BarState::VT_ORIENTATION),
+                prop(doc::BarState::VT_FILL_ALPHA),
+                prop(doc::BarState::VT_EDGE_WIDTH),
+                prop(doc::BarState::VT_EDGE_COLOR),
+                prop(doc::BarState::VT_CATEGORIES),
+            ]
+        );
+        let b = root::<doc::BarState>(&c.state).unwrap();
+        assert_eq!(b.bar_width(), 1.0);
+        assert_eq!(b.baseline(), -2.0);
+        assert_eq!(b.orientation(), doc::BarOrientation::Horizontal);
+        assert_eq!(b.fill_alpha(), 0.5);
+        assert_eq!(b.edge_width(), 2.0);
+        let ec = b.edge_color().unwrap();
+        assert_eq!((ec.r(), ec.g(), ec.b(), ec.a()), (0.1, 0.2, 0.3, 0.4));
+        assert_eq!(
+            b.categories().unwrap().iter().collect::<Vec<_>>(),
+            ["a", "b"]
+        );
+
+        // The default fill and no categories: only the core fields are listed.
+        let c = bar_state(0.8, 0.0, false, &FillProps::default(), None);
+        assert_eq!(
+            c.props,
+            vec![
+                prop(doc::BarState::VT_BAR_WIDTH),
+                prop(doc::BarState::VT_BASELINE),
+                prop(doc::BarState::VT_ORIENTATION),
+            ]
+        );
+
+        let c = image_state(&ImageProps {
+            bilinear: true,
+            origin_lower: true,
+            node_aligned: true,
+            show_values: true,
+            value_decimals: Some(12),
+            extent: Some([0.0, 3.0, -1.0, 2.0]),
+            levels: vec![0.5, 1.5],
+            x_categories: vec!["c".to_string()],
+            ..Default::default()
+        });
+        let i = root::<doc::ImageState>(&c.state).unwrap();
+        assert_eq!(i.interpolation(), doc::Interpolation::Bilinear);
+        assert_eq!(i.origin(), doc::ImageOrigin::Lower);
+        assert!(i.node_aligned());
+        assert!(i.show_values());
+        assert_eq!(i.value_decimals(), 9);
+        let e = i.extent().unwrap();
+        assert_eq!((e.x0(), e.x1(), e.y0(), e.y1()), (0.0, 3.0, -1.0, 2.0));
+        assert_eq!(i.levels().unwrap().iter().collect::<Vec<_>>(), [0.5, 1.5]);
+        assert_eq!(i.x_categories().unwrap().iter().collect::<Vec<_>>(), ["c"]);
+        assert!(i.y_categories().is_none());
+
+        let c = contour_state(2.0, 5, &[0.25], None);
+        assert_eq!(
+            c.props,
+            vec![
+                prop(doc::ContourState::VT_LEVEL_COUNT),
+                prop(doc::ContourState::VT_LEVELS),
+                prop(doc::ContourState::VT_WIDTH),
+            ]
+        );
+        let k = root::<doc::ContourState>(&c.state).unwrap();
+        assert_eq!(k.width(), 2.0);
+        assert_eq!(k.level_count(), 5);
+        assert_eq!(k.levels().unwrap().iter().collect::<Vec<_>>(), [0.25]);
+        assert!(k.extent().is_none());
     }
 }

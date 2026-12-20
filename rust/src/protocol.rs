@@ -72,6 +72,8 @@ pub const REQ_ADD_KNOB: u16 = 0x0513;
 pub const REQ_SET_DATA_ORIGIN: u16 = 0x0514;
 /// One figure's document, as windows and `.spectra` files get it (protocol 2.0).
 pub const REQ_GET_DOCUMENT: u16 = 0x0515;
+/// A series' samples, as one `SeriesData` buffer (protocol 2.0).
+pub const REQ_SET_SAMPLES: u16 = 0x0516;
 
 pub const REQ_ANIM_START: u16 = 0x0520;
 pub const REQ_ANIM_STOP: u16 = 0x0521;
@@ -128,8 +130,6 @@ pub const CHUNK_SIZE: usize = 128 * 1024 * 1024;
 pub const SUBSCRIBE_NEW_SERIES: u32 = 0xFFFF_FFFF;
 /// Separator between bar category names (`ipc::CATEGORY_SEPARATOR`).
 pub const CATEGORY_SEPARATOR: char = '\u{1f}';
-/// First float of the optional fill-style trailer of bar/histogram/box/violin payloads.
-pub const STAT_STYLE_TAG: f32 = 21332.0;
 
 /// Human-readable name of a request type, for error messages.
 pub fn message_name(msg_type: u16) -> &'static str {

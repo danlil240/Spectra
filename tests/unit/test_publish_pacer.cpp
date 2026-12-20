@@ -30,10 +30,12 @@
 #include "ipc/codec.hpp"
 #include "ipc/figure_document.hpp"
 #include "ipc/transport.hpp"
+#include "support/series_samples.hpp"
 
 using namespace spectra;
 using namespace std::chrono_literals;
 using daemon::PublishPacer;
+using spectra::test::samples_of;
 
 namespace
 {
@@ -148,7 +150,7 @@ struct PacedBackend
         {
             uint32_t s = 0;
             model.add_series_with_diff(figure, "s" + std::to_string(i), "line", 0, s);
-            model.set_series_data(figure, s, {0.f, float(i), 1.f, float(i + 1)});
+            model.set_series_points(figure, s, {0.f, float(i), 1.f, float(i + 1)});
         }
         graph.assign_figure(figure, wid);
         // The window has the figure, as it gets it on REQ_SHOW.
@@ -335,13 +337,23 @@ TEST(PublishPacer, AddRemoveAddAndAppendsBeforeOneSend)
     };
     auto set_data = [&](uint32_t index, std::vector<float> xy)
     {
-        ipc::ReqSetDataPayload p;
+        const auto buf = samples_of<spectra::LineSeries>([xy](auto& s) {
+            std::vector<float> x, y;
+            for (size_t i = 0; i + 1 < xy.size(); i += 2)
+            {
+                x.push_back(xy[i]);
+                y.push_back(xy[i + 1]);
+            }
+            s.set_x(x);
+            s.set_y(y);
+        });
+        ipc::ReqSetSamplesPayload p;
         p.figure_id    = b.figure;
         p.series_index = index;
-        p.data         = std::move(xy);
-        EXPECT_TRUE(b.request(ipc::MessageType::REQ_SET_DATA,
-                              ipc::encode_req_set_data(p),
-                              daemon::handle_req_set_data));
+        p.samples      = buf;
+        EXPECT_TRUE(b.request(ipc::MessageType::REQ_SET_SAMPLES,
+                              ipc::encode_req_set_samples(p),
+                              daemon::handle_req_set_samples));
     };
     auto append = [&](uint32_t index, std::vector<float> xy)
     {

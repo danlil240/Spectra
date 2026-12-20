@@ -10,6 +10,7 @@
 #include <memory>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/series.hpp>
 #include <string>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -27,7 +28,7 @@
 #include "ipc/codec.hpp"
 #include "ipc/figure_document.hpp"
 #include "ipc/transport.hpp"
-#include "ui/app/figure_snapshot.hpp"
+#include "support/series_samples.hpp"
 
 using namespace spectra;
 
@@ -85,7 +86,8 @@ struct FakeBackend
         Figure app;
         app.subplot(1, 1, 1).line(std::vector<float>{0.f, 1.f}, std::vector<float>{1.f, 2.f});
         ipc::StateSnapshotPayload snap;
-        snap.figures.push_back(figure_to_snapshot(app, 0));
+        ipc::SnapshotFigureState  sf;
+        snap.figures.push_back(sf);
         const auto ids = model.load_snapshot(snap);
         EXPECT_EQ(ids.size(), 1u);
         if (ids.empty())
@@ -178,6 +180,16 @@ std::string axes_title_of(daemon::FigureModel& model, uint64_t figure_id)
     return fig && !fig->axes().empty() && fig->axes()[0] ? fig->axes()[0]->get_title() : "";
 }
 
+// A line series' samples: two points.
+std::vector<uint8_t> line_samples()
+{
+    return spectra::test::samples_of<spectra::LineSeries>([](auto& s) {
+        const std::vector<float> x{0.f, 1.f}, y{1.f, 2.f};
+        s.set_x(x);
+        s.set_y(y);
+    });
+}
+
 }   // namespace
 
 // Each kind of change a client asks for: refused for an app's figure (403) and
@@ -259,15 +271,16 @@ TEST(DaemonRefusals, AnAppsFigureAndAnUnknownOne)
              p.values    = {0.f, 1.f};
              return ipc::encode_req_set_color_values(p);
          }},
-        {"REQ_SET_DATA_ORIGIN",
-         ipc::MessageType::REQ_SET_DATA_ORIGIN,
-         daemon::handle_req_set_data_origin,
+        {"REQ_SET_SAMPLES",
+         ipc::MessageType::REQ_SET_SAMPLES,
+         daemon::handle_req_set_samples,
          [](uint64_t id)
          {
-             ipc::ReqSetDataOriginPayload p;
-             p.figure_id = id;
-             p.x         = 1.0e9;
-             return ipc::encode_req_set_data_origin(p);
+             ipc::ReqSetSamplesPayload p;
+             p.figure_id    = id;
+             p.series_index = 0;
+             p.samples      = line_samples();
+             return ipc::encode_req_set_samples(p);
          }},
         {"REQ_APPLY_STYLE",
          ipc::MessageType::REQ_APPLY_STYLE,

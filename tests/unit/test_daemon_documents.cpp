@@ -1411,6 +1411,54 @@ TEST_F(DaemonDocuments, AWindowsSetOfAnUnknownSeriesIsRefused)
     EXPECT_FALSE(why.empty());
 }
 
+// A series waiting for its data shows a hidden stand-in line: a window's Set
+// of its visibility or of its type's properties is refused (they wait for the
+// data, as a client's do); its label is taken.
+TEST_F(DaemonDocuments, AWindowsSetOnAStandInWaitsForItsData)
+{
+    const uint64_t id = model.create_figure("waiting");
+    model.add_axes(id);
+    uint32_t s = 0;
+    model.add_series_with_diff(id, "later", "bar", 0, s);
+    Harness w(model, id);
+    ASSERT_TRUE(w.window.figure);
+    LineSeries* ws = nullptr;
+    for (const Series* x : ipc::figure_series(*w.window.figure))
+        if (x->label() == "later")
+            ws = dynamic_cast<LineSeries*>(const_cast<Series*>(x));
+    ASSERT_TRUE(ws);
+    ASSERT_NE(ws->node_id(), 0u);
+    ASSERT_FALSE(ws->visible());
+
+    std::string                why;
+    std::vector<ipc::SeriesOp> ops;
+    ws->visible(true);
+    ASSERT_TRUE(ipc::property_ops(*w.window.figure, w.window.cache.doc, ops));
+    ASSERT_EQ(ops.size(), 1u);
+    EXPECT_FALSE(model.apply_ops(id, ops, &why));
+    EXPECT_NE(why.find("no data yet"), std::string::npos) << why;
+    ws->visible(false);
+
+    ws->width(7.f);
+    ASSERT_TRUE(ipc::property_ops(*w.window.figure, w.window.cache.doc, ops));
+    ASSERT_EQ(ops.size(), 1u);
+    EXPECT_EQ(ops[0].node, static_cast<uint8_t>(ipc::PropertyNode::SeriesKind));
+    why.clear();
+    EXPECT_FALSE(model.apply_ops(id, ops, &why));
+    EXPECT_NE(why.find("no data yet"), std::string::npos) << why;
+
+    // Back to what the window was sent, then a new label.
+    w.window.figure = ipc::build_figure(w.window.cache);
+    ASSERT_TRUE(w.window.figure);
+    for (const Series* x : ipc::figure_series(*w.window.figure))
+        if (x->label() == "later")
+            const_cast<Series*>(x)->label("renamed");
+    ASSERT_TRUE(ipc::property_ops(*w.window.figure, w.window.cache.doc, ops));
+    ASSERT_EQ(ops.size(), 1u);
+    ASSERT_TRUE(model.apply_ops(id, ops, &why)) << why;
+    EXPECT_EQ(w.layout().series.at(s).name, "renamed");
+}
+
 // A window pastes a new series, with a node ID of its own: the model gives it
 // a new slot at the end, typed and labelled as the window built it.
 TEST_F(DaemonDocuments, AWindowsNewSeriesTakesANewSlot)

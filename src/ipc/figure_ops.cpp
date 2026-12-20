@@ -12,6 +12,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/logger.hpp>
 #include <spectra/series.hpp>
+#include <unordered_map>
 #include <utility>
 
 #include "doc/doc_state.hpp"
@@ -952,17 +953,19 @@ bool property_ops(const Figure& figure, std::span<const uint8_t> base, std::vect
         diff_set_op(out, PropertyNode::Figure, 0, 0, value->figure.get(), live, drop);
     }
     // The axes and their annotations.
+    std::unordered_map<uint64_t, AxesBase*> axes_by_id;
+    for (AxesBase* a : figure_axes(figure))
+        if (a->node_id() != 0)
+            axes_by_id[a->node_id()] = a;
     for (const auto& e : value->axes)
     {
         if (!e || e->id == 0)
             continue;
-        AxesBase* axes = nullptr;
-        for (AxesBase* a : figure_axes(figure))
-            if (a->node_id() == e->id)
-                axes = a;
-        if (!axes)
+        const auto found = axes_by_id.find(e->id);
+        if (found == axes_by_id.end())
             continue;
-        auto* a2 = dynamic_cast<Axes*>(axes);
+        AxesBase* axes = found->second;
+        auto*     a2   = dynamic_cast<Axes*>(axes);
         if (const auto* b = e->axes.AsAxesState())
         {
             if (a2)
@@ -984,16 +987,18 @@ bool property_ops(const Figure& figure, std::span<const uint8_t> base, std::vect
                 diff_set_op(out, PropertyNode::Axes, e->id, 0, b, doc::capture(*a3), keep_all);
     }
     // The series: their state, then their kind.
+    std::unordered_map<uint64_t, const Series*> series_by_id;
+    for (const Series* s : doc::document_series(figure))
+        if (s->node_id() != 0)
+            series_by_id[s->node_id()] = s;
     for (const auto& e : value->series)
     {
         if (!e || e->id == 0 || !e->series)
             continue;
-        const Series* live = nullptr;
-        for (const Series* s : doc::document_series(figure))
-            if (s->node_id() == e->id)
-                live = s;
-        if (!live)
+        const auto found = series_by_id.find(e->id);
+        if (found == series_by_id.end())
             continue;
+        const Series* live = found->second;
         diff_set_op(out,
                     PropertyNode::Series,
                     e->id,

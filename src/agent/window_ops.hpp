@@ -12,12 +12,18 @@
 //    this window removed comes back (undo, a replacement such as a plot-kind
 //    change) with a Create; one moved between axes of its figure turns its
 //    Remove of this step into a Move, which keeps its data in the backend.
-// Property edits are found, not named: bridge() compares each built figure
-// with its shadow() and queues a Set for every saved property that differs.
-// What does not fit in one message, a move into a new subplot (whose axes
-// the backend does not have) and the structure changes the UI does not name
-// (new subplots, annotations) stay in this window, as before: the next
-// rebuild from the cache drops them.
+// Axes structure and property edits are found, not named: bridge() compares
+// each built figure with its shadow().  A changed 2D layout (subplots added,
+// moved to other cells or taken away, twins made or released, and their
+// undo) is one Layout op; new axes get node IDs of this window's.  Series on
+// axes the layout drops leave first (Remove); series on its new axes that
+// the backend does not have come after it (Create), and so do the ones it
+// had on a dropped axes and the figure shows elsewhere.  Then a Set for
+// every saved property that differs.  added() brings the layout up to date
+// first, so a series moved into a new subplot follows its axes.
+// What does not fit in one message, figures with 3D axes (their layout) and
+// annotations the UI adds stay in this window, as before: the next rebuild
+// from the cache drops them.
 //
 // The window changes its own figure at once and keeps that change until the
 // backend answers.  Every STATE_OPS goes to the window's cache.  The built
@@ -32,6 +38,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -75,8 +82,14 @@ class WindowOps
     //  - else nothing (the backend has it, or never will).
     // An op that cannot be made (no axes ID, too large) leaves the series
     // local and drops the queued Remove it pairs with, so the backend keeps
-    // the series it replaces.
-    void added(uint64_t figure_id, const Figure& figure, Series& series, bool moved, size_t index);
+    // the series it replaces.  With the backend state @p cache, the figure's
+    // axes layout goes first (layout()), so the series' axes may be new.
+    void added(uint64_t                   figure_id,
+               Figure&                    figure,
+               Series&                    series,
+               bool                       moved,
+               size_t                     index,
+               const ipc::FigureDocument* cache = nullptr);
 
     // The document figure @p figure_id shows as far as this window knows:
     // its backend state @p cache with the ops of this window's unanswered
@@ -85,10 +98,23 @@ class WindowOps
     // applies again to the rebuilt figure), then the queued ones.
     std::vector<uint8_t> shadow(uint64_t figure_id, const ipc::FigureDocument& cache) const;
 
-    // Queues a Set op for every saved property built figure @p figure shows
-    // differently from its shadow() (ipc::property_ops()).  Call after the
-    // UI ran, before take().  Returns the number of ops queued.
-    size_t bridge(uint64_t figure_id, const Figure& figure, const ipc::FigureDocument& cache);
+    // Queues the ops that bring the shadow() to built figure @p figure: its
+    // axes layout (layout()), then a Set for every saved property it shows
+    // differently (ipc::property_ops()).  Call after the UI ran, before
+    // take().  Returns the number of ops queued.
+    size_t bridge(uint64_t figure_id, Figure& figure, const ipc::FigureDocument& cache);
+
+    // Queues the Layout op that brings document @p base (a shadow()) to the
+    // 2D axes of @p figure, with the series ops it needs (see the top of this
+    // file); axes with node ID 0 get one of this window's first.  Nothing
+    // when the layout is the same, the figure has 3D axes, or no node ID can
+    // be given.  @p adding (a series added() handles) and series whose Remove
+    // of this step is queued (their added() comes) are left to added().
+    // Returns the number of ops queued.
+    size_t layout(uint64_t                 figure_id,
+                  Figure&                  figure,
+                  std::span<const uint8_t> base,
+                  const Series*            adding = nullptr);
 
     // The queued operations as requests, one per figure in the order the
     // figures were first named, each with its ops in order; the queue empties.

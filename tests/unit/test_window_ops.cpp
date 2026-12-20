@@ -10,6 +10,7 @@
 #include <spectra/color.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <algorithm>
 #include <vector>
 
 #include "agent/window_ops.hpp"
@@ -57,6 +58,32 @@ bool cache_has(const ipc::FigureDocument& cache, uint64_t id)
         if (s && s->id == id)
             return true;
     return false;
+}
+
+// The node IDs of the cache's document's axes, in order.
+std::vector<uint64_t> cache_axes(const ipc::FigureDocument& cache)
+{
+    std::vector<uint64_t> ids;
+    const auto            d = doc::decode<doc::fb::FigureDocT>(cache.doc);
+    if (!d)
+        return ids;
+    for (const auto& e : d->axes)
+        if (e)
+            ids.push_back(e->id);
+    return ids;
+}
+
+// The node ID of the axes holding the series with @p id in the cache's
+// document, or 0 (no such series).
+uint64_t series_axes(const ipc::FigureDocument& cache, uint64_t id)
+{
+    const auto d = doc::decode<doc::fb::FigureDocT>(cache.doc);
+    if (!d)
+        return 0;
+    for (const auto& s : d->series)
+        if (s && s->id == id && s->axes < d->axes.size() && d->axes[s->axes])
+            return d->axes[s->axes]->id;
+    return 0;
 }
 
 }   // namespace
@@ -448,4 +475,172 @@ TEST(WindowOps, AStaleEditStaysOnTopOfTheRebuild)
     EXPECT_EQ(ops.shadow(FIG, b.cache), before) << "the answer moved the figure";
     EXPECT_EQ(ops.bridge(FIG, *rebuilt, b.cache), 0u);
     EXPECT_EQ(series_with(*rebuilt, b.lines[0]->node_id())->label(), original);
+}
+
+// A new subplot the backend does not have: bridge() gives its axes this
+// window's node ID and queues one Layout op; once sent, the shadow has the
+// axes and the bridge queues nothing; the op applied to a copy of the cache
+// gives its document the new axes.
+TEST(WindowOps, BridgeSendsANewSubplot)
+{
+    Built b;
+    build(b, 1);
+    agent::WindowOps ops;
+    ops.set_client(SELF);
+    Axes& fresh = b.fig.subplot(2, 1, 2);
+    ASSERT_EQ(fresh.node_id(), 0u);
+
+    EXPECT_EQ(ops.bridge(FIG, b.fig, b.cache), 1u);
+    EXPECT_NE(fresh.node_id(), 0u);
+    EXPECT_EQ(fresh.node_id() >> doc::NODE_COUNTER_BITS, SELF);
+    auto reqs = ops.take();
+    ASSERT_EQ(reqs.size(), 1u);
+    ASSERT_EQ(reqs[0].ops.size(), 1u);
+    EXPECT_EQ(reqs[0].ops[0].kind, ipc::SeriesOp::Kind::Layout);
+
+    ops.sent(7, reqs[0]);
+    EXPECT_EQ(ops.bridge(FIG, b.fig, b.cache), 0u) << "the shadow has the new axes";
+
+    auto copy = b.cache;
+    EXPECT_TRUE(ipc::apply_ops(copy, reqs[0].ops));
+    const auto ids = cache_axes(copy);
+    EXPECT_NE(std::find(ids.begin(), ids.end(), fresh.node_id()), ids.end());
+}
+
+// A series moved into a new subplot as the UI does: the Remove queued by
+// removed() is replaced by a Move, and the new axes' Layout op goes before
+// it; the list applied to a copy of the cache's document puts the series on
+// the new axes.
+TEST(WindowOps, AMoveIntoANewSubplotFollowsItsLayout)
+{
+    Built b;
+    build(b, 1);
+    const uint64_t   id = b.lines[0]->node_id();
+    agent::WindowOps ops;
+    ops.set_client(SELF);
+    ops.removed(FIG, *b.lines[0], &b.cache);
+
+    Axes& fresh = b.fig.subplot(2, 1, 2);
+    Axes& old   = *b.fig.axes()[0];
+    ASSERT_EQ(old.series_mut().size(), 1u);
+    auto& moved = fresh.adopt_series(std::move(old.series_mut()[0]));
+    ASSERT_EQ(moved.node_id(), id);
+
+    ops.added(FIG, b.fig, moved, true, 0, &b.cache);
+    auto reqs = ops.take();
+    ASSERT_EQ(reqs.size(), 1u);
+    ASSERT_EQ(reqs[0].ops.size(), 2u);
+    EXPECT_EQ(reqs[0].ops[0].kind, ipc::SeriesOp::Kind::Layout);
+    EXPECT_EQ(reqs[0].ops[1].kind, ipc::SeriesOp::Kind::Move);
+    EXPECT_EQ(reqs[0].ops[1].series, id);
+    EXPECT_EQ(reqs[0].ops[1].axes, fresh.node_id());
+
+    auto copy = b.cache;
+    EXPECT_TRUE(ipc::apply_ops(copy, reqs[0].ops));
+    EXPECT_EQ(series_axes(copy, id), fresh.node_id());
+}
+
+// Releasing a twin that has a series: the series leaves first (Remove), then
+// the Layout; the undo (restore_twin) sends the Layout and creates the series
+// again once the backend applied the removal.
+TEST(WindowOps, ReleasingATwinWithASeriesRemovesItFirst)
+{
+    Figure fig;
+    Axes&  host = fig.subplot(1, 1, 1);
+    Axes&  twin = host.twinx();
+    auto&  s    = twin.line(std::vector<float>{0.f, 1.f}, std::vector<float>{1.f, 2.f});
+    auto   d    = ipc::capture_figure_document(fig, FIG);
+    ASSERT_TRUE(d);
+    ipc::FigureDocument cache = std::move(*d);
+    const uint64_t      sid   = s.node_id();
+    const uint64_t      tid   = twin.node_id();
+    ASSERT_NE(sid, 0u);
+    ASSERT_NE(tid, 0u);
+    ASSERT_TRUE(cache_has(cache, sid));
+
+    auto built = ipc::build_figure(cache);
+    ASSERT_TRUE(built);
+    agent::WindowOps ops;
+    Axes&            h        = *built->axes()[0];
+    auto             released = h.release_twin();
+    ASSERT_NE(released, nullptr);
+
+    EXPECT_EQ(ops.bridge(FIG, *built, cache), 2u);
+    auto reqs = ops.take();
+    ASSERT_EQ(reqs.size(), 1u);
+    ASSERT_EQ(reqs[0].ops.size(), 2u);
+    EXPECT_EQ(reqs[0].ops[0].kind, ipc::SeriesOp::Kind::Remove);
+    EXPECT_EQ(reqs[0].ops[0].series, sid);
+    EXPECT_EQ(reqs[0].ops[1].kind, ipc::SeriesOp::Kind::Layout);
+    auto removed = cache;
+    EXPECT_TRUE(ipc::apply_ops(removed, reqs[0].ops));
+
+    // The undo: the twin comes back; the backend applied the removal, so the
+    // window sends the layout again and creates the series.
+    EXPECT_TRUE(h.restore_twin(released));
+    ops.sent(7, reqs[0]);
+    ipc::StateOpsPayload p;
+    p.figure_id  = FIG;
+    p.window_id  = SELF;
+    p.request_id = 7;
+    p.ops        = reqs[0].ops;
+    EXPECT_FALSE(ops.receive(p, SELF, &cache));
+    EXPECT_EQ(ops.bridge(FIG, *built, cache), 2u);
+    reqs = ops.take();
+    ASSERT_EQ(reqs.size(), 1u);
+    ASSERT_EQ(reqs[0].ops.size(), 2u);
+    EXPECT_EQ(reqs[0].ops[0].kind, ipc::SeriesOp::Kind::Layout);
+    EXPECT_EQ(reqs[0].ops[1].kind, ipc::SeriesOp::Kind::Create);
+    EXPECT_EQ(reqs[0].ops[1].series, sid);
+    auto updated = cache;
+    EXPECT_TRUE(ipc::apply_ops(updated, reqs[0].ops));
+    EXPECT_TRUE(cache_has(updated, sid));
+    EXPECT_EQ(series_axes(updated, sid), tid);
+}
+
+// Another window's Layout op rebuilds this window's figures and reaches its
+// cache: the new axes are there.
+TEST(WindowOps, AnotherWindowsLayoutRebuilds)
+{
+    Built b;
+    build(b, 1);
+    const auto d0 = doc::decode<doc::fb::FigureDocT>(b.cache.doc);
+    ASSERT_TRUE(d0);
+    uint64_t fresh_id = 0;
+    for (const auto& e : d0->axes)
+        if (e && e->id >= fresh_id)
+            fresh_id = e->id + 1;
+    for (const auto& s : d0->series)
+        if (s && s->id >= fresh_id)
+            fresh_id = s->id + 1;
+
+    Axes& fresh = b.fig.subplot(2, 1, 2);
+    fresh.set_node_id(fresh_id);
+    ipc::SeriesOp op;
+    ASSERT_TRUE(ipc::layout_op(b.fig, b.cache.doc, op));
+
+    agent::WindowOps     ops;
+    ipc::StateOpsPayload p;
+    p.figure_id  = FIG;
+    p.window_id  = OTHER;
+    p.request_id = 3;
+    p.ops.push_back(op);
+    EXPECT_TRUE(ops.receive(p, SELF, &b.cache));
+    const auto ids = cache_axes(b.cache);
+    EXPECT_NE(std::find(ids.begin(), ids.end(), fresh_id), ids.end());
+}
+
+// A figure with a 3D axes keeps its layout local: bridge() queues no Layout
+// op.
+TEST(WindowOps, A3DFigureSendsNoLayout)
+{
+    Built b;
+    build(b, 1);
+    b.fig.subplot3d(2, 1, 2);
+    agent::WindowOps ops;
+    EXPECT_EQ(ops.bridge(FIG, b.fig, b.cache), 0u);
+    auto reqs = ops.take();
+    for (const auto& r : reqs)
+        for (const auto& op : r.ops)
+            EXPECT_NE(op.kind, ipc::SeriesOp::Kind::Layout);
 }

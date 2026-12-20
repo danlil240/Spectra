@@ -13,6 +13,7 @@
 
 #include "figure_model.hpp"
 
+#include "../agent/live_series_index.hpp"
 #include "../doc/doc_state.hpp"
 #include "../ipc/figure_ops.hpp"
 
@@ -462,7 +463,7 @@ bool FigureModel::apply_ops(uint64_t                       figure_id,
             continue;
         }
         if (op.series == 0)
-            continue;   // ipc::apply_ops() refuses it below
+            continue;   // a Layout takes no series slot; the rest are refused below
         if (op.kind == ipc::SeriesOp::Kind::Remove)
         {
             auto it = live_slot.find(op.series);
@@ -515,8 +516,38 @@ bool FigureModel::apply_ops(uint64_t                       figure_id,
                 if (const auto* c = dynamic_cast<const ContourSeries*>(s);
                     c && s->node_id() == op.series && c->explicit_coordinates())
                     had_coords.push_back(op.series);
-    if (!ipc::apply_ops(*fd->live, ops, ipc::OpsMode::Strict, why))
+    std::vector<std::unique_ptr<Axes>> dropped;
+    if (!ipc::apply_ops(*fd->live, ops, ipc::OpsMode::Strict, why, &dropped))
         return false;
+    // A Layout op rearranged the figure's axes: the ones it removed go null
+    // here (their client number stays taken; calls on them fail as on an
+    // unknown axes), and the 2D axes it added follow at the end, in document
+    // order.  Before the commit below: live_series() and axes_index_of() must
+    // find series the ops created into a new axes.
+    for (AxesBase*& ax : fd->axes)
+        for (const auto& gone : dropped)
+            if (gone.get() == ax)
+            {
+                ax = nullptr;
+                break;
+            }
+    auto append = [&](Axes* ax)
+    {
+        if (!ax || fd->axes.size() >= agent::MAX_SNAPSHOT_AXES)
+            return;
+        const bool known =
+            std::any_of(fd->axes.begin(), fd->axes.end(), [ax](AxesBase* e) { return e == ax; });
+        if (!known)
+            fd->axes.push_back(ax);
+    };
+    for (size_t i = 0; i < fd->live->axes().size(); ++i)
+    {
+        Axes* host = fd->live->axes()[i].get();
+        if (!host)
+            continue;
+        append(host);
+        append(host->twin());
+    }
 
     // The live series with node ID @p node and its axes' client index (-1:
     // none), after the ops.
@@ -524,12 +555,16 @@ bool FigureModel::apply_ops(uint64_t                       figure_id,
     {
         axes_index = -1;
         for (AxesBase* ax : fd->axes)
+        {
+            if (!ax)
+                continue;
             for (const auto& sp : ax->series())
                 if (sp && sp->node_id() == node)
                 {
                     axes_index = axes_index_of(*fd, ax);
                     return sp.get();
                 }
+        }
         for (const Series* s : ipc::figure_series(*fd->live))
             if (s->node_id() == node)
                 return s;

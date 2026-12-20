@@ -79,12 +79,18 @@ uint64_t WindowOps::new_node_id(const Figure& figure)
     }
 }
 
-void WindowOps::added(uint64_t      figure_id,
-                      const Figure& figure,
-                      Series&       series,
-                      bool          moved,
-                      size_t        index)
+void WindowOps::added(uint64_t                   figure_id,
+                      Figure&                    figure,
+                      Series&                    series,
+                      bool                       moved,
+                      size_t                     index,
+                      const ipc::FigureDocument* cache)
 {
+    // The series' axes may be new (a move into a new subplot): its layout
+    // goes first.
+    if (cache && !local_figures_.count(figure_id))
+        layout(figure_id, figure, shadow(figure_id, *cache), &series);
+
     uint64_t id = series.node_id();
     // This step's Remove of the series, not sent yet: it came back (a move
     // or a replacement).
@@ -181,25 +187,154 @@ std::vector<uint8_t> WindowOps::shadow(uint64_t figure_id, const ipc::FigureDocu
     return doc;
 }
 
-size_t WindowOps::bridge(uint64_t figure_id, const Figure& figure, const ipc::FigureDocument& cache)
+size_t WindowOps::layout(uint64_t                 figure_id,
+                         Figure&                  figure,
+                         std::span<const uint8_t> base,
+                         const Series*            adding)
+{
+    if (local_figures_.count(figure_id))
+        return 0;
+    for (const auto& a : figure.all_axes())
+        if (a)
+            return 0;   // 3D axes: the layout stays local
+
+    // The figure's 2D axes; the ones made here get node IDs of this window's.
+    std::vector<Axes*> axes;
+    for (const auto& a : figure.axes())
+        if (a)
+        {
+            axes.push_back(a.get());
+            if (Axes* twin = a->twin())
+                axes.push_back(twin);
+        }
+    for (Axes* a : axes)
+        if (a->node_id() == 0)
+        {
+            const uint64_t id = new_node_id(figure);
+            if (id == 0)
+                return 0;
+            a->set_node_id(id);
+        }
+
+    ipc::SeriesOp op;
+    if (!ipc::layout_op(figure, base, op))
+        return 0;   // the same layout
+    const auto before = doc::decode<doc::fb::FigureDocT>(base);
+    if (!before)
+        return 0;
+
+    std::unordered_set<uint64_t> now;   // the figure's axes
+    for (const Axes* a : axes)
+        now.insert(a->node_id());
+    std::unordered_set<uint64_t> known;   // base's axes
+    for (const auto& e : before->axes)
+        if (e)
+            known.insert(e->id);
+    // Series this step took out, not put back yet: added() pairs them.
+    std::unordered_set<uint64_t> waiting;
+    for (const auto& [fig, q] : queued_)
+        if (fig == figure_id && q.kind == ipc::SeriesOp::Kind::Remove)
+            waiting.insert(q.series);
+
+    // Series on axes the layout drops leave first; the others stay.
+    size_t                       n = 0;
+    std::unordered_set<uint64_t> kept, dropped;
+    for (const auto& s : before->series)
+    {
+        if (!s || s->id == 0)
+            continue;
+        const bool on_kept = s->axes < before->axes.size() && before->axes[s->axes]
+                             && now.count(before->axes[s->axes]->id);
+        if (on_kept)
+        {
+            kept.insert(s->id);
+            continue;
+        }
+        ipc::SeriesOp remove;
+        remove.kind   = ipc::SeriesOp::Kind::Remove;
+        remove.series = s->id;
+        queued_.emplace_back(figure_id, std::move(remove));
+        deleted_.insert(s->id);   // an undo puts it back with a Create
+        dropped.insert(s->id);
+        ++n;
+    }
+    queued_.emplace_back(figure_id, std::move(op));
+    ++n;
+
+    // Then the series of new axes, and dropped ones the figure shows on an
+    // axes it keeps: moved there when the backend has them, else created.
+    for (Axes* a : axes)
+    {
+        const bool fresh = !known.count(a->node_id());
+        size_t     index = 0;
+        for (auto& s : a->series_mut())
+        {
+            const size_t at = index++;
+            if (!s || s.get() == adding)
+                continue;
+            uint64_t      id = s->node_id();
+            ipc::SeriesOp put;
+            if (id != 0 && kept.count(id))
+            {
+                if (!fresh || !ipc::move_op_for(figure, *s, put))
+                    continue;   // the series ops' business
+            }
+            else
+            {
+                if (id != 0 && waiting.count(id))
+                    continue;   // its added() comes
+                if (!fresh && !dropped.count(id))
+                    continue;   // only this window has it
+                if (id == 0)
+                {
+                    id = new_node_id(figure);
+                    if (id == 0)
+                        continue;
+                    s->set_node_id(id);
+                }
+                if (!ipc::create_op_for(figure, *s, put))
+                {
+                    SPECTRA_LOG_WARN("window",
+                                     "series {} stays local: it does not fit in one message",
+                                     id);
+                    continue;
+                }
+                deleted_.erase(id);
+            }
+            put.index = static_cast<uint32_t>(at);
+            queued_.emplace_back(figure_id, std::move(put));
+            ++n;
+        }
+    }
+    return n;
+}
+
+size_t WindowOps::bridge(uint64_t figure_id, Figure& figure, const ipc::FigureDocument& cache)
 {
     if (local_figures_.count(figure_id))
         return 0;
     // Most passes have nothing of this window's in flight: the cache is the
     // shadow, no copy needed.
-    bool ours = false;
-    for (const auto& [fig, op] : queued_)
-        ours = ours || fig == figure_id;
-    for (const auto& [request, p] : pending_)
-        ours = ours || p.figure == figure_id;
+    auto ours = [&]
+    {
+        for (const auto& [fig, op] : queued_)
+            if (fig == figure_id)
+                return true;
+        for (const auto& [request, p] : pending_)
+            if (p.figure == figure_id)
+                return true;
+        return false;
+    };
+    const size_t               laid = ours() ? layout(figure_id, figure, shadow(figure_id, cache))
+                                             : layout(figure_id, figure, cache.doc);
     std::vector<ipc::SeriesOp> ops;
-    const bool                 ok = ours ? ipc::property_ops(figure, shadow(figure_id, cache), ops)
-                                         : ipc::property_ops(figure, cache.doc, ops);
+    const bool ok = ours() ? ipc::property_ops(figure, shadow(figure_id, cache), ops)
+                           : ipc::property_ops(figure, cache.doc, ops);
     if (!ok)
-        return 0;
+        return laid;
     for (auto& op : ops)
         queued_.emplace_back(figure_id, std::move(op));
-    return ops.size();
+    return laid + ops.size();
 }
 
 std::vector<ipc::ReqApplyOpsPayload> WindowOps::take()

@@ -989,14 +989,21 @@ int main(int argc, char* argv[])
             auto d = document_cache.find(id);
             window_ops.removed(id, series, d == document_cache.end() ? nullptr : &d->second);
         };
-        auto added = [figure_of, &window_ops](spectra::AxesBase& owner,
-                                              spectra::Series&   series,
-                                              bool               moved,
-                                              size_t             index)
+        auto added = [figure_of, &window_ops, &document_cache](spectra::AxesBase& owner,
+                                                               spectra::Series&   series,
+                                                               bool               moved,
+                                                               size_t             index)
         {
             const auto [id, fig] = figure_of(owner);
-            if (fig)
-                window_ops.added(id, *fig, series, moved, index);
+            if (!fig)
+                return;
+            auto d = document_cache.find(id);
+            window_ops.added(id,
+                             *fig,
+                             series,
+                             moved,
+                             index,
+                             d == document_cache.end() ? nullptr : &d->second);
         };
         auto install = [removed, added](spectra::WindowUIContext* ui)
         {
@@ -1027,13 +1034,13 @@ int main(int argc, char* argv[])
 
     while (!session.should_exit() && g_running.load(std::memory_order_relaxed))
     {
-        // The user's property edits since the last pass (the bridge): each
-        // built figure against what the backend has with this window's
-        // changes on top.
+        // The user's axes layout and property edits since the last pass (the
+        // bridge): each built figure against what the backend has with this
+        // window's changes on top.
         for (const uint64_t id : built_figures)
         {
-            const spectra::Figure* fig = built_figure(id);
-            const auto             d   = document_cache.find(id);
+            spectra::Figure* fig = built_figure(id);
+            const auto       d   = document_cache.find(id);
             if (fig && d != document_cache.end())
                 window_ops.bridge(id, *fig, d->second);
         }

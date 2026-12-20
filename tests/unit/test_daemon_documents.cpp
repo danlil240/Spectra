@@ -1670,6 +1670,145 @@ TEST_F(DaemonDocuments, APlotKindChangeRetypesTheSlot)
             [&] { sc.color(Color(0.2f, 0.4f, 0.6f, 1.f)); });
 }
 
+// A window's Layout adds an axes: it takes the next client number, after the
+// axes the figure already had.
+TEST_F(DaemonDocuments, WindowLayoutAddsAnAxesWithTheNextClientIndex)
+{
+    const uint64_t id = model.create_figure("layout");
+    model.add_axes(id);
+    uint32_t s = 0;
+    model.add_series_with_diff(id, "first", "line", 0, s);
+    Harness w(model, id);
+    ASSERT_TRUE(w.window.figure);
+
+    // The window adds a second axes to its own figure, with an ID of its own.
+    Axes& second = w.window.figure->subplot(1, 2, 2);
+    second.set_node_id((uint64_t{9} << doc::NODE_COUNTER_BITS) | 1);
+    ipc::SeriesOp op;
+    ASSERT_TRUE(ipc::layout_op(*w.window.figure, w.window.cache.doc, op));
+
+    std::string why;
+    ASSERT_TRUE(model.apply_ops(id, std::vector<ipc::SeriesOp>{op}, &why)) << why;
+
+    EXPECT_TRUE(model.has_axes(id, 1));
+    EXPECT_FALSE(model.has_axes(id, 2));
+    const auto l = w.layout();
+    EXPECT_EQ(l.axes.size(), 2u);
+    EXPECT_EQ(l.axes.at(1).twin_of, -1);        // a subplot of its own
+    EXPECT_EQ(l.series.at(0).axes_index, 0u);   // the first axes keeps its number
+}
+
+// A window's Layout removes an axes: its client number stays taken (calls on
+// it fail as on an unknown axes), and the axes that stay keep theirs.
+TEST_F(DaemonDocuments, WindowLayoutRemovingAnAxesKeepsTheOthersNumbers)
+{
+    const uint64_t id = model.create_figure("layout");
+    model.add_axes(id);
+    model.add_axes(id);
+    uint32_t s = 0;
+    model.add_series_with_diff(id, "first", "line", 0, s);
+    Harness w(model, id);
+    ASSERT_TRUE(w.window.figure);
+    ASSERT_EQ(w.layout().axes.size(), 2u);
+
+    // The window keeps only the first axes (no series sits on the second):
+    // the structure it lists is the whole new one.
+    Figure mod;
+    mod.set_grid(1, 2);
+    mod.subplot(1, 2, 1).set_node_id(w.window.figure->axes()[0]->node_id());
+    ipc::SeriesOp op;
+    ASSERT_TRUE(ipc::layout_op(mod, w.window.cache.doc, op));
+
+    std::string why;
+    ASSERT_TRUE(model.apply_ops(id, std::vector<ipc::SeriesOp>{op}, &why)) << why;
+
+    EXPECT_TRUE(model.has_axes(id, 0));    // the kept axes keeps its number
+    EXPECT_FALSE(model.has_axes(id, 1));   // the removed one stays taken
+    EXPECT_FALSE(model.has_axes(id, 2));
+    const auto l = w.layout();
+    EXPECT_EQ(l.axes.size(), 2u);   // the removed one keeps its number
+    EXPECT_EQ(l.series.at(0).axes_index, 0u);
+}
+
+// add_axes after a window's Layout takes the first free grid cell: the cell
+// the Layout freed, not one past the axes' count.
+TEST_F(DaemonDocuments, AddAxesAfterAWindowLayoutTakesAFreeCell)
+{
+    const uint64_t id = model.create_figure("layout");
+    model.add_axes(id);
+    model.add_axes(id);
+    Harness w(model, id);
+    ASSERT_TRUE(w.window.figure);
+
+    // The window removes the second axes (Figure has no removal of its own).
+    Figure mod;
+    mod.set_grid(1, 2);
+    mod.subplot(1, 2, 1).set_node_id(w.window.figure->axes()[0]->node_id());
+    ipc::SeriesOp op;
+    ASSERT_TRUE(ipc::layout_op(mod, w.window.cache.doc, op));
+    std::string why;
+    ASSERT_TRUE(model.apply_ops(id, std::vector<ipc::SeriesOp>{op}, &why)) << why;
+
+    const uint32_t idx = model.add_axes(id);
+    EXPECT_EQ(idx, 2u);   // the removed axes' client number stays taken
+    const Figure* fig = model.live_figure(id);
+    ASSERT_TRUE(fig);
+    EXPECT_EQ(fig->grid_rows(), 1);
+    EXPECT_EQ(fig->grid_cols(), 2);
+    ASSERT_GE(fig->axes().size(), 2u);
+    EXPECT_TRUE(fig->axes()[1]);   // the new axes fills the freed cell
+}
+
+// A window's Layout adds a twin of an axes: the twin takes the next client
+// number and the model finds it again through its host; removing it again
+// frees its number the way it frees any axes'.
+TEST_F(DaemonDocuments, WindowLayoutTwinsGetTheirOwnClientNumber)
+{
+    const uint64_t id = model.create_figure("twin layout");
+    model.add_axes(id);
+    uint32_t s = 0;
+    model.add_series_with_diff(id, "first", "line", 0, s);
+    Harness w(model, id);
+    ASSERT_TRUE(w.window.figure);
+
+    // The window gives the axes a twin, with an ID of its own, and sends the
+    // new structure.
+    Axes& twin = w.window.figure->axes_mut()[0]->twinx();
+    twin.set_node_id((uint64_t{9} << doc::NODE_COUNTER_BITS) | 2);
+    ipc::SeriesOp op;
+    ASSERT_TRUE(ipc::layout_op(*w.window.figure, w.window.cache.doc, op));
+    const std::vector<ipc::SeriesOp> ops{op};
+
+    ASSERT_TRUE(ipc::apply_ops(w.window.cache, ops));
+    w.window.doc = w.window.cache.doc;
+    std::string why;
+    ASSERT_TRUE(ipc::apply_ops(*w.window.figure, ops, ipc::OpsMode::Lenient)) << why;
+    ASSERT_TRUE(ipc::apply_ops(*w.ref, ops, ipc::OpsMode::Strict)) << why;
+    ASSERT_TRUE(model.apply_ops(id, ops, &why)) << why;
+
+    // The twin follows its host in the client numbering, and the model finds
+    // it again through the host.
+    EXPECT_TRUE(model.has_axes(id, 1));
+    bool created = true;
+    EXPECT_EQ(model.add_twin_axes(id, 0, &created), 1);
+    EXPECT_FALSE(created);
+    const auto l = w.layout();
+    ASSERT_GE(l.axes.size(), 2u);
+    EXPECT_EQ(l.axes.at(1).twin_of, 0);
+
+    // The window removes the twin again: its number goes the way any axes'.
+    w.window.figure->axes_mut()[0]->remove_twin();
+    ipc::SeriesOp drop;
+    ASSERT_TRUE(ipc::layout_op(*w.window.figure, w.window.cache.doc, drop));
+    const std::vector<ipc::SeriesOp> removal{drop};
+    ASSERT_TRUE(ipc::apply_ops(w.window.cache, removal));
+    w.window.doc = w.window.cache.doc;
+    ASSERT_TRUE(ipc::apply_ops(*w.window.figure, removal, ipc::OpsMode::Lenient)) << why;
+    ASSERT_TRUE(ipc::apply_ops(*w.ref, removal, ipc::OpsMode::Strict)) << why;
+    ASSERT_TRUE(model.apply_ops(id, removal, &why)) << why;
+    EXPECT_FALSE(model.has_axes(id, 1));
+}
+
 // An app's figure refuses ops too: the model has no Figure of its own to change.
 TEST(DaemonFigures, AnAppsFigureRefusesOps)
 {

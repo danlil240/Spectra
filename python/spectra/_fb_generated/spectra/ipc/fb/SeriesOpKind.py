@@ -7,3 +7,4 @@ class SeriesOpKind(object):
     CREATE = 1
     MOVE = 2
     SET = 3
+    LAYOUT = 4

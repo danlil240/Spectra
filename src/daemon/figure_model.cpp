@@ -141,6 +141,8 @@ ipc::SnapshotAxisState FigureModel::axes_state(const FigureData& fd, uint32_t in
     if (index >= fd.axes.size())
         return {};
     const AxesBase* ax = fd.axes[index];
+    if (!ax)
+        return {};   // a window's Layout removed it: its number stays taken
     if (auto* a2 = dynamic_cast<const Axes*>(ax); a2 && a2->is_twin())
         return twin_snapshot_state(*a2, axes_index_of(fd, a2->twin_host()));
     return axes_snapshot_state(ax);
@@ -357,10 +359,11 @@ bool FigureModel::set_data(FigureData&               fd,
 
 bool FigureModel::apply(FigureData& fd, const ipc::DiffOp& op)
 {
-    using T            = ipc::DiffOp::Type;
-    Figure& fig        = *fd.live;
-    auto    has_axes   = [&] { return op.axes_index < fd.axes.size(); };
-    auto    has_series = [&] { return op.series_index < fd.series.size(); };
+    using T          = ipc::DiffOp::Type;
+    Figure& fig      = *fd.live;
+    auto    has_axes = [&]
+    { return op.axes_index < fd.axes.size() && fd.axes[op.axes_index] != nullptr; };
+    auto has_series = [&] { return op.series_index < fd.series.size(); };
 
     switch (op.type)
     {
@@ -568,16 +571,20 @@ uint32_t FigureModel::add_axes(uint64_t figure_id,
     sa.is_3d = is_3d;
     ipc::style_new_axes(fig.style_name(), sa);
 
-    // The next grid slot (twinx() twins take none); the grid grows to fit.
-    const auto slot = static_cast<int>(std::count_if(fd->axes.begin(),
-                                                     fd->axes.end(),
-                                                     [](const AxesBase* a)
-                                                     {
-                                                         auto* a2 = dynamic_cast<const Axes*>(a);
-                                                         return !a2 || !a2->is_twin();
-                                                     }));
-    int        rows = std::max(1, fig.grid_rows());
-    const int  cols = std::max(1, fig.grid_cols());
+    // The next grid slot: the first cell neither axes() nor all_axes() holds
+    // (a window's Layout may have moved or removed axes, so the count of
+    // fd->axes is not it; subplot() would return one that is there).  The
+    // grid grows to fit; twinx() twins take no cell.
+    auto taken = [&fig](size_t i)
+    {
+        return (i < fig.axes().size() && fig.axes()[i] != nullptr)
+               || (i < fig.all_axes().size() && fig.all_axes()[i] != nullptr);
+    };
+    int slot = 0;
+    while (taken(static_cast<size_t>(slot)))
+        ++slot;
+    int       rows = std::max(1, fig.grid_rows());
+    const int cols = std::max(1, fig.grid_cols());
     while (rows * cols < slot + 1)
         ++rows;
     AxesBase* ax = nullptr;
@@ -1055,7 +1062,8 @@ bool FigureModel::has_axes(uint64_t figure_id, uint32_t axes_index) const
 {
     std::lock_guard lock(mu_);
     auto            it = figures_.find(figure_id);
-    return it != figures_.end() && axes_index < it->second.axes.size();
+    return it != figures_.end() && axes_index < it->second.axes.size()
+           && it->second.axes[axes_index] != nullptr;
 }
 
 bool FigureModel::set_properties(uint64_t                  figure_id,
@@ -1926,7 +1934,8 @@ bool FigureModel::get_grid_visible(uint64_t figure_id, uint32_t axes_index, bool
 {
     std::lock_guard lock(mu_);
     auto            it = figures_.find(figure_id);
-    if (it == figures_.end() || axes_index >= it->second.axes.size())
+    if (it == figures_.end() || axes_index >= it->second.axes.size()
+        || !it->second.axes[axes_index])
         return false;
     visible = it->second.axes[axes_index]->grid_enabled();
     return true;

@@ -665,6 +665,7 @@ struct SeriesOp
         Create = 1,   // series `series` from `entry` and `samples`, in `axes` at `index`
         Move   = 2,   // series `series` (its data and properties) to `axes` at `index`
         Set    = 3,   // properties `props` of a node to their values in `state`
+        Layout = 4,   // the figure's axes, grid cells and twins as `entry` (below)
     };
     Kind     kind   = Kind::Remove;
     uint64_t series = 0;
@@ -674,7 +675,10 @@ struct SeriesOp
     uint32_t index = 0;
     // Create: a doc::fb::SeriesEntry buffer (its `axes` field is not used) and
     // doc::encode_samples() buffers in the order they apply (the first
-    // replaces, the rest append).
+    // replaces, the rest append).  Layout: a doc::fb::FigureDoc buffer with
+    // only grid_rows, grid_cols and the figure's 2D axes after the change
+    // (ipc::layout_op()): an entry with a state is a new axes, one without
+    // keeps its state, an axes not listed is removed.
     std::vector<uint8_t>              entry;
     std::vector<std::vector<uint8_t>> samples;
     // Set: the node's table (PropertyNode below): Figure; Axes the axes

@@ -278,14 +278,15 @@ impl flatbuffers::SimpleToVerifyInSlice for DiffOpType {}
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MIN_SERIES_OP_KIND: u8 = 0;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-pub const ENUM_MAX_SERIES_OP_KIND: u8 = 3;
+pub const ENUM_MAX_SERIES_OP_KIND: u8 = 4;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 #[allow(non_camel_case_types)]
-pub const ENUM_VALUES_SERIES_OP_KIND: [SeriesOpKind; 4] = [
+pub const ENUM_VALUES_SERIES_OP_KIND: [SeriesOpKind; 5] = [
   SeriesOpKind::REMOVE,
   SeriesOpKind::CREATE,
   SeriesOpKind::MOVE,
   SeriesOpKind::SET,
+  SeriesOpKind::LAYOUT,
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -297,14 +298,16 @@ impl SeriesOpKind {
   pub const CREATE: Self = Self(1);
   pub const MOVE: Self = Self(2);
   pub const SET: Self = Self(3);
+  pub const LAYOUT: Self = Self(4);
 
   pub const ENUM_MIN: u8 = 0;
-  pub const ENUM_MAX: u8 = 3;
+  pub const ENUM_MAX: u8 = 4;
   pub const ENUM_VALUES: &'static [Self] = &[
     Self::REMOVE,
     Self::CREATE,
     Self::MOVE,
     Self::SET,
+    Self::LAYOUT,
   ];
   /// Returns the variant's name or "" if unknown.
   pub fn variant_name(self) -> Option<&'static str> {
@@ -313,6 +316,7 @@ impl SeriesOpKind {
       Self::CREATE => Some("CREATE"),
       Self::MOVE => Some("MOVE"),
       Self::SET => Some("SET"),
+      Self::LAYOUT => Some("LAYOUT"),
       _ => None,
     }
   }

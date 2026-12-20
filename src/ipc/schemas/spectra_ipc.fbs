@@ -220,6 +220,7 @@ enum SeriesOpKind : uint8 {
     CREATE = 1,   // series `series` from `entry` and `samples`, in `axes` at `index`
     MOVE = 2,     // series `series` (with its data and properties) to `axes` at `index`
     SET = 3,      // properties `props` of a node to their values in `state`
+    LAYOUT = 4,   // the figure's 2D axes, their grid cells and twins, as `entry`
 }
 
 table SamplesBuffer {

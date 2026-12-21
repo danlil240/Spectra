@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "ui/commands/undo_manager.hpp"
 #include "ui/figures/spectrum_figure.hpp"
 #include "ui/workspace/data_binding.hpp"
 
@@ -323,7 +324,7 @@ TEST(SpectrumFigure, LiveSourceIsASnapshotThatRefreshes)
     ASSERT_TRUE(
         spectrum_source(series, SpectrumView::Spectrum, SpectrumTimeUnit::Seconds, src, error))
         << error;
-    EXPECT_EQ(src.series, &series);
+    EXPECT_EQ(src.series_id, series.instance_id());
     EXPECT_EQ(spectrum_snapshot_note(src), "");   // a file: no note
 
     src.live  = true;
@@ -341,8 +342,136 @@ TEST(SpectrumFigure, LiveSourceIsASnapshotThatRefreshes)
     ASSERT_TRUE(refresh_spectrum_source(src, "12:01:30", error)) << error;
     EXPECT_EQ(src.t.size(), 8000u);
     EXPECT_TRUE(src.live);
-    EXPECT_EQ(src.series, &series);
+    EXPECT_EQ(src.series_id, series.instance_id());
     ASSERT_TRUE(build_spectrum_figure(fig, src, error)) << error;
     EXPECT_EQ(fig.axes().front()->title(),
               "Spectrum of roll (snapshot: 40.0 s of data, taken 12:01:30)");
+}
+
+// The figure records how it was made in its document (FigureSpectrum): a
+// successful build stores the view, the settings and the source name; a
+// failed build leaves the record as it was.
+TEST(SpectrumFigure, BuildRecordsTheSpectrumInTheFigure)
+{
+    Figure             source;
+    std::vector<float> x, y;
+    sine(x, y, 4000, 200.0, 12.5);
+    auto& series = source.subplot(1, 1, 1).line(x, y);
+    series.label("gyro");
+
+    SpectrumSource src;
+    std::string    error;
+    ASSERT_TRUE(
+        spectrum_source(series, SpectrumView::Spectrum, SpectrumTimeUnit::Milliseconds, src, error))
+        << error;
+
+    SpectrumSettings settings;
+    settings.window  = SpectralWindow::Hamming;
+    settings.nperseg = 256;
+    settings.overlap = 0.75;
+    settings.linear  = true;
+
+    Figure fig;
+    ASSERT_TRUE(build_spectrum_figure(fig, src, error, settings)) << error;
+    ASSERT_TRUE(fig.spectrum().has_value());
+    const FigureSpectrum sp = *fig.spectrum();
+    EXPECT_EQ(sp.view, static_cast<std::uint8_t>(SpectrumView::Spectrum));
+    EXPECT_EQ(sp.window, static_cast<std::uint8_t>(SpectralWindow::Hamming));
+    EXPECT_EQ(sp.nperseg, 256u);
+    EXPECT_DOUBLE_EQ(sp.overlap, 0.75);
+    EXPECT_TRUE(sp.linear);
+    EXPECT_EQ(sp.unit, static_cast<std::uint8_t>(SpectrumTimeUnit::Milliseconds));
+    EXPECT_EQ(sp.source, "gyro");
+    EXPECT_FALSE(sp.live);
+    EXPECT_TRUE(sp.taken.empty());
+
+    // Too few samples: the build fails and the figure's record stays unset.
+    std::vector<float> xf, yf;
+    sine(xf, yf, 20, 100.0, 5.0);
+    Figure         short_source;
+    auto&          short_series = short_source.subplot(1, 1, 1).line(xf, yf);
+    SpectrumSource few;
+    ASSERT_TRUE(spectrum_source(short_series,
+                                SpectrumView::Spectrum,
+                                SpectrumTimeUnit::Seconds,
+                                few,
+                                error))
+        << error;
+    Figure out;
+    EXPECT_FALSE(build_spectrum_figure(out, few, error)) << error;
+    EXPECT_FALSE(out.spectrum().has_value());
+}
+
+// Spectrum Options redraws in one undo step: the step holds the settings and
+// the samples of both redraws, and undo() brings back the first ones.
+TEST(SpectrumFigure, RedrawIsOneUndoStepThatRestoresSettings)
+{
+    Figure             source;
+    std::vector<float> x, y;
+    sine(x, y, 4000, 200.0, 12.5);
+    auto& series = source.subplot(1, 1, 1).line(x, y);
+    series.label("sig");
+
+    SpectrumSource src;
+    std::string    error;
+    ASSERT_TRUE(
+        spectrum_source(series, SpectrumView::Spectrum, SpectrumTimeUnit::Seconds, src, error))
+        << error;
+
+    auto bins = [](const Figure& fig)
+    { return dynamic_cast<const LineSeries*>(fig.axes().front()->series().front().get()); };
+
+    Figure      fig;
+    UndoManager undo;
+    ASSERT_TRUE(build_spectrum_figure(fig, src, error)) << error;
+    const auto first_bins = bins(fig)->y_data();   // 512-sample segments
+    ASSERT_EQ(first_bins.size(), 257u);
+    const std::vector<float> first(first_bins.begin(), first_bins.end());
+
+    SpectrumSettings s;
+    s.window  = SpectralWindow::Hamming;
+    s.nperseg = 256;
+    s.overlap = 0.75;
+    ASSERT_TRUE(redraw_spectrum(&undo, fig, src, s, "Spectrum options", error)) << error;
+    ASSERT_TRUE(fig.spectrum().has_value());
+    EXPECT_EQ(spectrum_settings_of(*fig.spectrum()), s);
+    ASSERT_EQ(undo.undo_count(), 1u);
+    ASSERT_EQ(bins(fig)->y_data().size(), 129u);   // 256-sample segments
+
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(undo.undo_count(), 0u);
+    ASSERT_TRUE(fig.spectrum().has_value());
+    EXPECT_EQ(spectrum_settings_of(*fig.spectrum()), SpectrumSettings{});
+    const auto* line = bins(fig);
+    ASSERT_NE(line, nullptr);
+    const auto yb = line->y_data();
+    ASSERT_EQ(yb.size(), first.size());
+    for (size_t i = 0; i < yb.size(); ++i)
+        EXPECT_FLOAT_EQ(yb[i], first[i]) << i;
+
+    // Without a manager the redraw still draws (edit_structure runs it).
+    EXPECT_TRUE(redraw_spectrum(nullptr, fig, src, s, "Spectrum options", error)) << error;
+    EXPECT_EQ(undo.undo_count(), 0u);
+}
+
+// Refresh finds the source series by its id: once its figure (and the series
+// with it) is destroyed, the refresh fails.
+TEST(SpectrumFigure, RefreshFailsOnceTheSourceIsGone)
+{
+    SpectrumSource src;
+    {
+        Figure             source;
+        std::vector<float> x, y;
+        sine(x, y, 4000, 200.0, 12.5);
+        auto&       series = source.subplot(1, 1, 1).line(x, y);
+        std::string error;
+        ASSERT_TRUE(
+            spectrum_source(series, SpectrumView::Spectrum, SpectrumTimeUnit::Seconds, src, error))
+            << error;
+        EXPECT_NE(src.series_id, 0u);
+    }   // the figure and its series are destroyed here
+
+    std::string error;
+    EXPECT_FALSE(refresh_spectrum_source(src, "12:01:30", error));
+    EXPECT_EQ(error, "its source series is gone");
 }

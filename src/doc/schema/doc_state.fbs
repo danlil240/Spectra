@@ -280,6 +280,23 @@ table TextBox
 
 // ─── Nodes ───────────────────────────────────────────────────────────────────
 
+// How a spectrum figure was made (Data > Show Spectrum / Show Spectrogram):
+// what Spectrum Options and Refresh Spectrum start from.  The numbers mirror
+// SpectrumView, SpectralWindow and SpectrumTimeUnit
+// (src/ui/figures/spectrum_figure.hpp).
+table SpectrumState
+{
+    view: ubyte = 0;         // 0 spectrum, 1 spectrogram
+    window: ubyte = 0;       // 0 Hann, 1 Hamming, 2 Rectangular
+    nperseg: ulong = 0;      // samples per segment; 0 = automatic
+    overlap: double = 0.5;   // fraction of a segment
+    linear: bool = false;    // PSD in units^2/Hz instead of dB
+    unit: ubyte = 1;         // the source's x unit: 1 s, 2 ms, 3 us, 4 ns
+    source: string;          // the source series' name
+    live: bool = false;      // read from a live series: a snapshot
+    taken: string;           // clock time the snapshot was taken
+}
+
 // A figure (spectra::Figure).  Its axes and series are in FigureDoc.
 table FigureState (node: "spectra::Figure")
 {
@@ -315,6 +332,8 @@ table FigureState (node: "spectra::Figure")
     // absent = the theme's (LegendConfig::has_bg_color / has_border_color)
     legend_fill: Color (save, undo, affects: "style", map: "manual");
     legend_border: Color (save, undo, affects: "style", map: "manual");
+    // absent = not a spectrum figure
+    spectrum: SpectrumState (save, undo, affects: "none", map: "manual");
 }
 
 // 2D axes (spectra::Axes).  Its annotations, twin and grid cell are in

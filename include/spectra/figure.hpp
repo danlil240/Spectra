@@ -212,6 +212,24 @@ class FigureInstanceId
 };
 }   // namespace detail
 
+/// @brief How a spectrum figure was made (Data > Show Spectrum / Show Spectrogram).
+///
+/// The figure only keeps it, so it is saved and undone with the figure; the
+/// app's spectrum code gives the numbers their meaning.
+struct FigureSpectrum
+{
+    uint8_t     view    = 0;       ///< 0 spectrum, 1 spectrogram
+    uint8_t     window  = 0;       ///< 0 Hann, 1 Hamming, 2 Rectangular
+    uint64_t    nperseg = 0;       ///< samples per segment; 0 = automatic
+    double      overlap = 0.5;     ///< fraction of a segment
+    bool        linear  = false;   ///< PSD in units^2/Hz instead of dB
+    uint8_t     unit    = 1;       ///< the source's x unit: 1 s, 2 ms, 3 us, 4 ns
+    std::string source;            ///< the source series' name
+    bool        live = false;      ///< read from a live series: a snapshot
+    std::string taken;             ///< clock time the snapshot was taken
+
+    bool operator==(const FigureSpectrum&) const = default;
+};
 /// @brief A canvas holding a grid of 2D and 3D axes; the top-level object you plot into.
 ///
 /// Create figures through App::figure() (or spectra::figure() in the Easy API), add axes with
@@ -284,6 +302,9 @@ class Figure
     /// kept across frames names a figure by it, so a figure made later at the
     /// same address is not taken for it.  Not copied.
     std::uint64_t instance_id() const { return instance_id_.value(); }
+    /// How the figure was made when it is a spectrum figure; empty otherwise.
+    const std::optional<FigureSpectrum>& spectrum() const { return spectrum_; }
+    void set_spectrum(std::optional<FigureSpectrum> spectrum) { spectrum_ = std::move(spectrum); }
 
     /// @brief All 2D axes, in creation order.
     const std::vector<std::unique_ptr<Axes>>& axes() const { return axes_; }
@@ -457,6 +478,8 @@ class Figure
     std::uint64_t node_id_mark_ = 0;
 
     detail::FigureInstanceId instance_id_;
+
+    std::optional<FigureSpectrum> spectrum_;
 };
 
 /// @brief Render @p figure offscreen now and write it to @p path.

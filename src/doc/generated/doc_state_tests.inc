@@ -1711,6 +1711,22 @@ TEST(DocStateFigure, LegendBorder)
     check_property(s, FigureProp::LegendBorder);
 }
 
+TEST(DocStateFigure, Spectrum)
+{
+    spectra::doc::fb::FigureStateT s;
+    s.spectrum = std::make_unique<spectra::doc::fb::SpectrumStateT>();
+    s.spectrum->view = 1;
+    s.spectrum->window = 1;
+    s.spectrum->nperseg = 1;
+    s.spectrum->overlap = 2.0;
+    s.spectrum->linear = true;
+    s.spectrum->unit = 2;
+    s.spectrum->source = "source";
+    s.spectrum->live = true;
+    s.spectrum->taken = "taken";
+    check_property(s, FigureProp::Spectrum);
+}
+
 TEST(DocStateFigure, AllProperties)
 {
     spectra::doc::fb::FigureStateT s;
@@ -1737,6 +1753,16 @@ TEST(DocStateFigure, AllProperties)
     s.legend_padding = 9.5f;
     s.legend_fill = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
     s.legend_border = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.spectrum = std::make_unique<spectra::doc::fb::SpectrumStateT>();
+    s.spectrum->view = 1;
+    s.spectrum->window = 1;
+    s.spectrum->nperseg = 1;
+    s.spectrum->overlap = 2.0;
+    s.spectrum->linear = true;
+    s.spectrum->unit = 2;
+    s.spectrum->source = "source";
+    s.spectrum->live = true;
+    s.spectrum->taken = "taken";
     check_state(s);
 }
 
@@ -1766,6 +1792,16 @@ TEST(DocStateFigure, ResetsToDefaults)
     s.legend_padding = 9.5f;
     s.legend_fill = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
     s.legend_border = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.spectrum = std::make_unique<spectra::doc::fb::SpectrumStateT>();
+    s.spectrum->view = 1;
+    s.spectrum->window = 1;
+    s.spectrum->nperseg = 1;
+    s.spectrum->overlap = 2.0;
+    s.spectrum->linear = true;
+    s.spectrum->unit = 2;
+    s.spectrum->source = "source";
+    s.spectrum->live = true;
+    s.spectrum->taken = "taken";
     check_reset(s);
 }
 

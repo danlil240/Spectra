@@ -9,12 +9,15 @@
 #include <cctype>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <format>
 #include <span>
 #include <utility>
 #include <vector>
 
+#include "core/live_objects.hpp"
 #include "math/spectrum_view.hpp"
+#include "ui/commands/doc_edit.hpp"
 #include "ui/figures/figure_manager.hpp"
 #include "ui/workspace/data_binding.hpp"
 
@@ -81,6 +84,26 @@ constexpr const char* PSD_UNIT = "unit\xC2\xB2/Hz";   // U+00B2 superscript two
 std::string psd_db_label()
 {
     return std::string("PSD [dB re 1 ") + PSD_UNIT + "]";
+}
+
+// Keeps the samples of every series of `fig` (2D and 3D axes), so a change
+// that clears and rebuilds them (a spectrum redraw) still inverts: the step's
+// document before keeps the samples the change destroys (doc_edit.hpp).
+void keep_figure_samples(Figure& fig)
+{
+    // A widened grid leaves empty slots; a series kept twice is kept once.
+    const auto keep = [](const AxesBase* ax)
+    {
+        if (!ax)
+            return;
+        for (const auto& s : ax->series())
+            if (s)
+                keep_samples(*s);
+    };
+    for (const auto& ax : fig.axes())
+        keep(ax.get());
+    for (const auto& ax : fig.all_axes())
+        keep(ax.get());
 }
 
 // The series label, with the stem of the CSV file it was read from when the
@@ -218,11 +241,36 @@ bool spectrum_source(const Series&    series,
             return false;
         }
     }
-    out.name   = series_name(series);
-    out.view   = view;
-    out.unit   = unit;
-    out.series = &series;
+    out.name      = series_name(series);
+    out.view      = view;
+    out.unit      = unit;
+    out.series_id = series.instance_id();
     return true;
+}
+
+FigureSpectrum figure_spectrum(const SpectrumSource& source, const SpectrumSettings& settings)
+{
+    FigureSpectrum sp;
+    sp.view    = static_cast<std::uint8_t>(source.view);
+    sp.window  = static_cast<std::uint8_t>(settings.window);
+    sp.nperseg = settings.nperseg;
+    sp.overlap = settings.overlap;
+    sp.linear  = settings.linear;
+    sp.unit    = static_cast<std::uint8_t>(source.unit);
+    sp.source  = source.name;
+    sp.live    = source.live;
+    sp.taken   = source.taken;
+    return sp;
+}
+
+SpectrumSettings spectrum_settings_of(const FigureSpectrum& spectrum)
+{
+    SpectrumSettings settings;
+    settings.window  = static_cast<SpectralWindow>(spectrum.window);
+    settings.nperseg = spectrum.nperseg;
+    settings.overlap = spectrum.overlap;
+    settings.linear  = spectrum.linear;
+    return settings;
 }
 
 std::string spectrum_snapshot_note(const SpectrumSource& source)
@@ -294,6 +342,7 @@ bool build_spectrum_figure(Figure&                 figure,
             {"f [Hz]", settings.linear ? std::string("PSD") : std::string("PSD [dB]"), false});
         ax.auto_fit();
         figure.set_tab_title("Spectrum: " + name);
+        figure.set_spectrum(figure_spectrum(source, settings));
         return true;
     }
 
@@ -317,6 +366,7 @@ bool build_spectrum_figure(Figure&                 figure,
     ax.ylabel("Frequency [Hz]");
     ax.auto_fit();
     figure.set_tab_title("Spectrogram: " + name);
+    figure.set_spectrum(figure_spectrum(source, settings));
     return true;
 }
 
@@ -331,6 +381,29 @@ bool build_spectrum_figure(Figure&                 figure,
     if (!spectrum_source(series, view, unit, source, error))
         return false;
     return build_spectrum_figure(figure, source, error, settings);
+}
+
+bool redraw_spectrum(UndoManager*            undo,
+                     Figure&                 figure,
+                     const SpectrumSource&   source,
+                     const SpectrumSettings& settings,
+                     const std::string&      label,
+                     std::string&            error)
+{
+    error.clear();
+    bool drawn = false;
+    // One structure step: the samples are kept first, so the build that
+    // clears and redraws them inverts.  edit_structure() runs the change even
+    // without a manager (undo == nullptr), it just pushes no step.
+    edit_structure(undo,
+                   figure,
+                   label,
+                   [&](StructureChange&)
+                   {
+                       keep_figure_samples(figure);
+                       drawn = build_spectrum_figure(figure, source, error, settings);
+                   });
+    return drawn;
 }
 
 FigureId open_spectrum_figure(FigureManager&          figures,
@@ -381,13 +454,16 @@ bool refresh_spectrum_source(SpectrumSource&    source,
                              const std::string& taken_now,
                              std::string&       error)
 {
-    if (!source.series)
+    // The series by its id: live_series() gives nullptr once it is destroyed
+    // (or for an id of 0), so this is also the check that it still exists.
+    Series* series = live_series(source.series_id);
+    if (!series)
     {
-        error = "the spectrum has no source series";
+        error = "its source series is gone";
         return false;
     }
     SpectrumSource fresh;
-    if (!spectrum_source(*source.series, source.view, source.unit, fresh, error))
+    if (!spectrum_source(*series, source.view, source.unit, fresh, error))
         return false;
     fresh.live  = source.live;
     fresh.taken = taken_now;

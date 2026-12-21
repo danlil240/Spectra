@@ -56,24 +56,6 @@ std::string clock_now()
     return buf;
 }
 
-// Keeps the samples of every series of @p fig (2D and 3D axes), so a change
-// that clears and rebuilds them (a spectrum redraw) still inverts.
-void keep_figure_samples(Figure& fig)
-{
-    // A widened grid leaves empty slots; a series kept twice is kept once.
-    const auto keep = [](const AxesBase* ax)
-    {
-        if (!ax)
-            return;
-        for (const auto& s : ax->series())
-            if (s)
-                keep_samples(*s);
-    };
-    for (const auto& ax : fig.axes())
-        keep(ax.get());
-    for (const auto& ax : fig.all_axes())
-        keep(ax.get());
-}
 }   // namespace
 #endif
 
@@ -144,28 +126,48 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                     return false;
                 const FigureId id  = ui_ctx.fig_mgr->active_index();
                 Figure*        fig = ui_ctx.fig_mgr->get_figure(id);
-                const auto     it  = sources->find(id);
-                if (!fig || it == sources->end())
+                if (!fig)
                     return false;
+                const auto it = sources->find(id);
+                if (it == sources->end())
+                {
+                    // A spectrum from a file or the workspace: its source link
+                    // only exists in the session that made it.
+                    if (fig->spectrum())
+                        ui_ctx.toasts.error(
+                            "Spectrum not redrawn",
+                            "The source of this spectrum is not open in this session");
+                    return false;
+                }
                 std::string error;
-                bool        drawn = false;
-                edit_structure(&ui_ctx.undo_mgr,
-                               *fig,
-                               "Spectrum options",
-                               [&](StructureChange&)
-                               {
-                                   keep_figure_samples(*fig);
-                                   drawn = build_spectrum_figure(*fig, it->second, error, settings);
-                               });
-                if (!drawn)
+                if (!redraw_spectrum(&ui_ctx.undo_mgr,
+                                     *fig,
+                                     it->second,
+                                     settings,
+                                     "Spectrum options",
+                                     error))
                 {
                     ui_ctx.toasts.error("Spectrum not redrawn", error);
                     return false;
                 }
                 return true;
             },
-            [&ui_ctx, sources]()
-            { return ui_ctx.fig_mgr && sources->contains(ui_ctx.fig_mgr->active_index()); });
+            [&ui_ctx]()
+            {
+                if (!ui_ctx.fig_mgr)
+                    return false;
+                const Figure* fig = ui_ctx.fig_mgr->get_figure(ui_ctx.fig_mgr->active_index());
+                return fig && fig->spectrum().has_value();
+            },
+            [&ui_ctx]() -> std::optional<SpectrumSettings>
+            {
+                if (!ui_ctx.fig_mgr)
+                    return std::nullopt;
+                const Figure* fig = ui_ctx.fig_mgr->get_figure(ui_ctx.fig_mgr->active_index());
+                if (!fig || !fig->spectrum())
+                    return std::nullopt;
+                return spectrum_settings_of(*fig->spectrum());
+            });
     };
     auto open_spectrum = [&ui_ctx, sources, hook_redraw](SpectrumView view)
     {
@@ -249,10 +251,16 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                  return;
              const FigureId id  = ui_ctx.fig_mgr->active_index();
              Figure*        fig = ui_ctx.fig_mgr->get_figure(id);
-             const auto     it  = sources->find(id);
-             if (!fig || it == sources->end())
+             if (!fig || !fig->spectrum())
              {
                  ui_ctx.toasts.error("Spectrum not refreshed", "The active tab is not a spectrum");
+                 return;
+             }
+             const auto it = sources->find(id);
+             if (it == sources->end())
+             {
+                 ui_ctx.toasts.error("Spectrum not refreshed",
+                                     "The source of this spectrum is not open in this session");
                  return;
              }
              // The source series only while it is still plotted somewhere.
@@ -267,7 +275,8 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                      if (!ax)
                          continue;
                      for (const auto& s : ax->series())
-                         plotted = plotted || s.get() == it->second.series;
+                         plotted =
+                             plotted || (s.get() && s.get()->instance_id() == it->second.series_id);
                  }
              }
              std::string    error;
@@ -277,16 +286,17 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
              bool built = false;
              if (plotted && refresh_spectrum_source(fresh, clock_now(), error))
              {
-                 edit_structure(
-                     &ui_ctx.undo_mgr,
-                     *fig,
-                     "Refresh spectrum",
-                     [&](StructureChange&)
-                     {
-                         keep_figure_samples(*fig);
-                         built =
-                             build_spectrum_figure(*fig, fresh, error, imgui->spectrum_settings());
-                     });
+                 // The figure's own settings; the app's last ones only when
+                 // its record has none.
+                 const SpectrumSettings settings = fig->spectrum()
+                                                       ? spectrum_settings_of(*fig->spectrum())
+                                                       : imgui->spectrum_settings();
+                 built                           = redraw_spectrum(&ui_ctx.undo_mgr,
+                                         *fig,
+                                         fresh,
+                                         settings,
+                                         "Refresh spectrum",
+                                         error);
              }
              if (!plotted || !built)
              {

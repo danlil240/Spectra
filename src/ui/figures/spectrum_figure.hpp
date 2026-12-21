@@ -6,6 +6,8 @@
 // math/spectrum_view.hpp, shared with spectra-px4.
 
 #include <spectra/fwd.hpp>
+#include <spectra/figure.hpp>
+#include <cstdint>
 #include <cstddef>
 #include <span>
 #include <string>
@@ -67,9 +69,10 @@ struct SpectrumSource
     std::string         name;
     SpectrumView        view{SpectrumView::Spectrum};
     SpectrumTimeUnit    unit{SpectrumTimeUnit::Seconds};
-    // The series the samples were read from, to read it again (Refresh
-    // Spectrum); only compared and dereferenced while it is still plotted.
-    const Series* series{nullptr};
+    // The instance id of the series the samples were read from, to read it
+    // again (Refresh Spectrum); 0 when unknown.  Resolved with live_series()
+    // while the series lives (refresh_spectrum_source()).
+    std::uint64_t series_id{0};
     // Read from a live series (its axes follow new data): the spectrum is a
     // snapshot, and the title says of how much data and when ("taken" is a
     // clock time such as "12:01:03", set by the caller).
@@ -88,6 +91,15 @@ bool spectrum_source(const Series&    series,
                      SpectrumTimeUnit unit,
                      SpectrumSource&  out,
                      std::string&     error);
+
+// The figure's record of how `source` was drawn with `settings` (what
+// build_spectrum_figure() stores in the figure): the view, unit, source name,
+// live flag and taken time from the source, the settings from `settings`.
+FigureSpectrum figure_spectrum(const SpectrumSource& source, const SpectrumSettings& settings);
+
+// The settings a figure's spectrum record was made with: its window, nperseg,
+// overlap and linear (the inverse of figure_spectrum() for those).
+SpectrumSettings spectrum_settings_of(const FigureSpectrum& spectrum);
 
 // Draws the spectrum or spectrogram of `source` into `figure`, replacing what
 // its first axes held.  False with `error` set when there are too few samples
@@ -108,6 +120,18 @@ bool build_spectrum_figure(Figure&                 figure,
                            SpectrumTimeUnit        unit     = SpectrumTimeUnit::Seconds,
                            const SpectrumSettings& settings = {});
 
+// Redraws `figure` from `source` with `settings` as one undo step named
+// `label`: the figure's samples are kept first, so the step inverts (the
+// Spectrum Options and Refresh Spectrum redraw).  False with `error` set when
+// the build fails; the figure then keeps what it held before.  A null `undo`
+// still draws (edit_structure() runs the change without a manager).
+bool redraw_spectrum(UndoManager*            undo,
+                     Figure&                 figure,
+                     const SpectrumSource&   source,
+                     const SpectrumSettings& settings,
+                     const std::string&      label,
+                     std::string&            error);
+
 // Opens a new figure with build_spectrum_figure() and switches to it.  On
 // failure no figure is left behind: returns INVALID_FIGURE_ID with `error` set.
 // `source_out`, when given, receives the samples (to redraw with other settings).
@@ -127,10 +151,11 @@ FigureId open_spectrum_figure(FigureManager&          figures,
                               const SpectrumSettings& settings   = {},
                               SpectrumSource*         source_out = nullptr);
 
-// Reads `source.series` again (Refresh Spectrum: a live series has new
+// Reads the source series again (Refresh Spectrum: a live series has new
 // samples), keeping the view, time unit and live flag; `taken` becomes
-// `taken_now`.  The caller makes sure the series is still plotted.  False
-// with `error` set, `source` unchanged, when it can no longer be read.
+// `taken_now`.  The series is found by its id (live_series()), so this is also
+// the check that it still exists.  False with `error` set, `source` unchanged,
+// when the series is gone or can no longer be read.
 bool refresh_spectrum_source(SpectrumSource&    source,
                              const std::string& taken_now,
                              std::string&       error);

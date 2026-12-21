@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -36,6 +37,7 @@
 #include "ui/commands/series_ops.hpp"
 #include "ui/commands/undoable_property.hpp"
 #include "ui/figures/subplot_ops.hpp"
+#include "ui/figures/spectrum_figure.hpp"
 #include "ui/imgui/imgui_integration.hpp"
 #include "ui/theme/theme.hpp"
 
@@ -806,4 +808,51 @@ TEST_F(UiBridgeFixture, PlotAsHistogramLeavesNothing)
     for (const auto& ax : figure_->axes())
         for (const auto& s : ax->series())
             EXPECT_NE(plot_kind_of(*s), PlotKind::Histogram) << "the histogram is gone";
+}
+
+// ─── The spectrum redraw of Spectrum Options / Refresh Spectrum ────────────────
+
+TEST_F(UiBridgeFixture, SpectrumRedrawIsOneQuietStep)
+{
+    // The redraw goes through redraw_spectrum() (ui/figures/spectrum_figure.hpp),
+    // the one step the app's Spectrum Options and Refresh Spectrum call: the
+    // bridge finds nothing of it, and undo() brings the figure's spectrum
+    // record back to what it was before the redraw.
+    SpectrumSource src;
+    src.name = "sine";
+    for (size_t i = 0; i < 4000; ++i)
+    {
+        const double t = static_cast<double>(i) / 200.0;
+        src.t.push_back(t);
+        src.v.push_back(static_cast<float>(std::sin(2.0 * std::numbers::pi * 12.5 * t)));
+    }
+
+    std::string  error;
+    const size_t sent = sent_ops_;
+    ASSERT_TRUE(redraw_spectrum(&ui_->undo_mgr,
+                                *figure_,
+                                src,
+                                SpectrumSettings{},
+                                "Spectrum options",
+                                error))
+        << error;
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_GT(sent_ops_, sent);
+    ASSERT_TRUE(figure_->spectrum().has_value());
+    const std::optional<FigureSpectrum> before = figure_->spectrum();
+
+    SpectrumSettings s;
+    s.window           = SpectralWindow::Hamming;
+    s.nperseg          = 256;
+    s.overlap          = 0.75;
+    const size_t sent2 = sent_ops_;
+    ASSERT_TRUE(redraw_spectrum(&ui_->undo_mgr, *figure_, src, s, "Spectrum options", error))
+        << error;
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_GT(sent_ops_, sent2);
+    EXPECT_EQ(spectrum_settings_of(*figure_->spectrum()), s);
+
+    ASSERT_TRUE(undo_step());
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_EQ(figure_->spectrum(), before);
 }

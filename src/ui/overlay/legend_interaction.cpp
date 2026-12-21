@@ -274,14 +274,15 @@ void LegendInteraction::set_fonts(ImFont* body, ImFont* icon)
 
 LegendSeriesState& LegendInteraction::get_state(const Series* s)
 {
-    auto it = series_states_.find(s);
+    const std::uint64_t id = s ? s->instance_id() : 0;
+    auto                it = series_states_.find(id);
     if (it != series_states_.end())
         return it->second;
     LegendSeriesState state;
     state.user_visible   = s ? s->visible() : true;
     state.opacity        = state.user_visible ? 1.0f : 0.0f;
     state.target_opacity = state.opacity;
-    return series_states_.emplace(s, state).first->second;
+    return series_states_.emplace(id, state).first->second;
 }
 
 LegendInteraction::LegendOffset& LegendInteraction::get_offset(uintptr_t figure_id,
@@ -371,9 +372,9 @@ void LegendInteraction::forget_figure(uintptr_t figure_id)
 
 std::vector<const Series*> LegendInteraction::dimmed_series(const Figure& figure) const
 {
-    // hovered_series_ may outlive its series: compare pointers before using it.
+    // The hovered series may be gone by now: match by instance ID, not pointer.
     std::vector<const Series*> dimmed;
-    const Series*              hot = hovered_series_;
+    const std::uint64_t        hot = hovered_series_id_;
     if (!hot)
         return dimmed;
     auto collect = [&](const AxesBase* axes)
@@ -386,7 +387,7 @@ std::vector<const Series*> LegendInteraction::dimmed_series(const Figure& figure
             if (!a)
                 return;
             for (const auto& s : a->series())
-                if (s.get() == hot)
+                if (s && s->instance_id() == hot)
                     owner = s.get();
         };
         scan(axes);
@@ -423,11 +424,11 @@ std::vector<const Series*> LegendInteraction::dimmed_series(const Figure& figure
 void LegendInteraction::update(float dt, Figure& figure)
 {
     // The row hovered during the last legend draw emphasises its series.
-    hovered_series_     = hovered_this_frame_;
-    hovered_this_frame_ = nullptr;
+    hovered_series_id_     = hovered_this_frame_id_;
+    hovered_this_frame_id_ = 0;
 
     // Animate opacity for all tracked series
-    for (auto& [series_ptr, state] : series_states_)
+    for (auto& [series_id, state] : series_states_)
     {
         float speed = (toggle_duration_ > 0.0f) ? (1.0f / toggle_duration_) : 100.0f;
         float diff  = state.target_opacity - state.opacity;
@@ -441,8 +442,9 @@ void LegendInteraction::update(float dt, Figure& figure)
         }
     }
 
-    // Clean up stale entries (series that no longer exist)
-    // This is a lightweight GC — only runs when map is large
+    // Prune entries of series that no longer exist.  Pure hygiene: IDs are
+    // never reused, so a new series never collides with a stale entry.
+    // Only runs when the map is large.
     if (series_states_.size() > 100)
     {
         for (auto it = series_states_.begin(); it != series_states_.end();)
@@ -453,7 +455,7 @@ void LegendInteraction::update(float dt, Figure& figure)
                 if (!axes)
                     return false;
                 for (auto& s : axes->series())
-                    if (s.get() == it->first)
+                    if (s && s->instance_id() == it->first)
                         return true;
                 return false;
             };
@@ -480,7 +482,7 @@ void LegendInteraction::update(float dt, Figure& figure)
 
 float LegendInteraction::series_opacity(const Series* series) const
 {
-    auto it = series_states_.find(series);
+    auto it = series ? series_states_.find(series->instance_id()) : series_states_.end();
     if (it != series_states_.end())
         return it->second.opacity;
     return series ? (series->visible() ? 1.0f : 0.0f) : 1.0f;
@@ -488,7 +490,7 @@ float LegendInteraction::series_opacity(const Series* series) const
 
 bool LegendInteraction::is_series_visible(const Series* series) const
 {
-    auto it = series_states_.find(series);
+    auto it = series ? series_states_.find(series->instance_id()) : series_states_.end();
     if (it != series_states_.end())
         return it->second.user_visible;
     return series ? series->visible() : true;
@@ -1006,14 +1008,14 @@ bool LegendInteraction::draw_entry_row(Series&         s,
         ImGui::SetCursorScreenPos(ImVec2(row_x, row_y));
         if (ImGui::InvisibleButton(id, ImVec2(std::max(1.0f, width), row_h)))
         {
-            if (suppress_click_ == &s)
+            if (suppress_click_id_ == s.instance_id())
             {
-                suppress_click_ = nullptr;   // release of a double-click: already handled
+                suppress_click_id_ = 0;   // release of a double-click: already handled
             }
             else
             {
                 toggle_series(s);
-                last_toggled_ = &s;
+                last_toggled_id_ = s.instance_id();
             }
             clicked = true;
         }
@@ -1036,15 +1038,15 @@ bool LegendInteraction::draw_entry_row(Series&         s,
         {
             // Double-click: solo this series (again: restore).  The first
             // click of the pair toggled it; take that back first.
-            if (last_toggled_ == &s)
+            if (last_toggled_id_ == s.instance_id())
                 toggle_series(s);
-            last_toggled_   = nullptr;
-            suppress_click_ = &s;
+            last_toggled_id_   = 0;
+            suppress_click_id_ = s.instance_id();
             ui::change_visibility_refit(drawing_axes_, [&]() { solo_.toggle(*drawing_axes_, s); });
             clicked = true;
         }
         if (hovered)
-            hovered_this_frame_ = &s;
+            hovered_this_frame_id_ = s.instance_id();
         if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && drawing_axes_)
             context_request_ = ContextRequest{&s, drawing_axes_};
         if (hovered)

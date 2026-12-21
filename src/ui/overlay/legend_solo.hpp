@@ -2,13 +2,15 @@
 
 // Legend "solo": double-clicking a legend entry shows only that series in its
 // axes; double-clicking it again restores the visibility every series had
-// before.  Non-destructive: the saved visibilities are only compared by
-// pointer, and series added while soloed are left alone.  Header-only and
+// before.  Non-destructive: state is keyed by instance IDs (never reused),
+// saved visibilities of series removed while soloed are skipped on restore,
+// and series added while soloed are left alone.  Header-only and
 // toolkit-free so it can be unit tested.
 
 #include <spectra/axes.hpp>
 #include <spectra/series.hpp>
 
+#include <cstdint>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -25,15 +27,9 @@ class LegendSolo
     // Returns true when @p target is soloed afterwards.
     bool toggle(AxesBase& axes, Series& target)
     {
-        auto it = states_.find(&axes);
-        // State left by an axes that was destroyed (same address reused):
-        // its soloed series is gone, so start afresh.
-        if (it != states_.end() && !contains(axes, it->second.soloed))
-        {
-            states_.erase(it);
-            it = states_.end();
-        }
-        if (it != states_.end() && it->second.soloed == &target)
+        const std::uint64_t axes_id = axes.instance_id();
+        auto                it      = states_.find(axes_id);
+        if (it != states_.end() && it->second.soloed == target.instance_id())
         {
             restore(axes, it->second);
             states_.erase(it);
@@ -42,30 +38,41 @@ class LegendSolo
         if (it == states_.end())
         {
             State st;
-            for_each_series(axes, [&](Series& s) { st.saved.emplace_back(&s, s.visible()); });
-            it = states_.emplace(&axes, std::move(st)).first;
+            for_each_series(axes,
+                            [&](const Series& s)
+                            { st.saved.emplace_back(s.instance_id(), s.visible()); });
+            it = states_.emplace(axes_id, std::move(st)).first;
         }
-        it->second.soloed = &target;
-        for_each_series(axes, [&](Series& s) { s.visible(&s == &target); });
+        it->second.soloed = target.instance_id();
+        for_each_series(axes,
+                        [&](Series& s) { s.visible(s.instance_id() == target.instance_id()); });
         return true;
     }
 
-    // Soloed series of @p axes, or nullptr.
+    // Soloed series of @p axes, or nullptr (none soloed, or the soloed series
+    // was removed from the axes).
     const Series* soloed(const AxesBase& axes) const
     {
-        auto it = states_.find(&axes);
-        return it != states_.end() ? it->second.soloed : nullptr;
+        auto it = states_.find(axes.instance_id());
+        if (it == states_.end())
+            return nullptr;
+        const Series* found = nullptr;
+        for_each_series(axes,
+                        [&](const Series& s)
+                        {
+                            if (s.instance_id() == it->second.soloed)
+                                found = &s;
+                        });
+        return found;
     }
 
-    // Drop the state of an axes that is going away (nothing is restored).
-    void forget(const AxesBase* axes) { states_.erase(axes); }
     void clear() { states_.clear(); }
 
    private:
     struct State
     {
-        const Series*                               soloed = nullptr;
-        std::vector<std::pair<const Series*, bool>> saved;
+        std::uint64_t                               soloed = 0;
+        std::vector<std::pair<std::uint64_t, bool>> saved;
     };
 
     template <typename Fn>
@@ -82,26 +89,14 @@ class LegendSolo
         }
     }
 
-    static bool contains(const AxesBase& axes, const Series* series)
-    {
-        bool found = false;
-        for_each_series(axes,
-                        [&](const Series& s)
-                        {
-                            if (&s == series)
-                                found = true;
-                        });
-        return found;
-    }
-
     static void restore(AxesBase& axes, const State& st)
     {
         for_each_series(axes,
                         [&](Series& s)
                         {
-                            for (const auto& [ptr, vis] : st.saved)
+                            for (const auto& [id, vis] : st.saved)
                             {
-                                if (ptr == &s)
+                                if (id == s.instance_id())
                                 {
                                     s.visible(vis);
                                     break;
@@ -110,7 +105,7 @@ class LegendSolo
                         });
     }
 
-    std::unordered_map<const AxesBase*, State> states_;
+    std::unordered_map<std::uint64_t, State> states_;
 };
 
 }   // namespace spectra

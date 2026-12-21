@@ -11,7 +11,7 @@
 
 #include "core/figure_layout.hpp"
 #include "core/layout.hpp"
-#include "daemon/figure_model.hpp"
+#include "daemon/figure_store.hpp"
 #include "doc/doc_state.hpp"
 #include "ipc/axes_format_state.hpp"
 #include "ipc/codec.hpp"
@@ -506,7 +506,7 @@ TEST(SubplotLayoutTransport, SnapshotRebuildsTheModelFigure)
 
 TEST(SubplotLayoutTransport, LayoutChangesUpdateTheDaemonModel)
 {
-    daemon::FigureModel model;
+    daemon::FigureStore model;
     const auto          fid = model.create_figure("f");
     model.add_axes(fid);
 
@@ -528,7 +528,7 @@ TEST(SubplotLayoutTransport, LayoutChangesUpdateTheDaemonModel)
 
 TEST(SubplotLayoutTransport, DaemonLimitUpdatesReachSharePeers)
 {
-    daemon::FigureModel model;
+    daemon::FigureStore model;
     const auto          fid = model.create_figure("f");
     for (int i = 0; i < 4; ++i)
         model.add_axes(fid);

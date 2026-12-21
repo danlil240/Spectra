@@ -13,7 +13,7 @@
 #include <cmath>
 #include <vector>
 
-#include "daemon/figure_model.hpp"
+#include "daemon/figure_store.hpp"
 #include "ipc/codec_fb.hpp"
 #include "ipc/message.hpp"
 #include "model_edits.hpp"
@@ -370,9 +370,9 @@ TEST_F(ThemePaletteTest, PaletteSwitchRecolorsExistingFigure)
     }
 }
 
-TEST(PaletteResolution, FigureModelAssignsPerAxesSlotsAndExplicitColorClearsThem)
+TEST(PaletteResolution, FigureStoreAssignsPerAxesSlotsAndExplicitColorClearsThem)
 {
-    spectra::daemon::FigureModel model;
+    spectra::daemon::FigureStore model;
     auto                         fid = model.create_figure("f");
     model.add_axes(fid);
     model.add_axes(fid);

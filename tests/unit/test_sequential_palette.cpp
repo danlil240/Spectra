@@ -11,7 +11,7 @@
 #include <spectra/series.hpp>
 #include <vector>
 
-#include "daemon/figure_model.hpp"
+#include "daemon/figure_store.hpp"
 #include "ipc/message.hpp"
 #include "model_edits.hpp"
 #include "ui/theme/theme.hpp"
@@ -161,9 +161,9 @@ TEST(PaletteSlotTag, RoundTrip)
     EXPECT_EQ(ipc::parse_palette_slot_tag(""), -1);
 }
 
-TEST(PaletteSlotTag, FigureModelRecordsSlotAndRestoresIt)
+TEST(PaletteSlotTag, FigureStoreRecordsSlotAndRestoresIt)
 {
-    daemon::FigureModel model;
+    daemon::FigureStore model;
     const uint64_t      fid = model.create_figure("t", 640, 480);
     model.add_axes(fid);
     const uint32_t si = model.add_series(fid, "s", "line");

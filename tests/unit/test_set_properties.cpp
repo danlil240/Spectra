@@ -23,7 +23,8 @@
 #include <spectra/series_stats.hpp>
 #include <string>
 
-#include "daemon/figure_model.hpp"
+#include "daemon/figure_store.hpp"
+#include "daemon/window_feed.hpp"
 #include "doc/doc_state.hpp"
 #include "doc_fixture.hpp"
 #include "ipc/codec.hpp"
@@ -168,7 +169,8 @@ struct Window
 // shapes) is not in it, and its cases skip.
 struct Harness
 {
-    daemon::FigureModel     model;
+    daemon::FigureStore     model;
+    daemon::WindowFeed      feed{model};
     uint64_t                id = 0;
     Window                  window;
     std::unique_ptr<Figure> ref;
@@ -254,7 +256,7 @@ struct Harness
         if (f_vol)
             give(f_vol->series()[3].get(), "mesh");
         test::add_annotation(model, id, host, 1.0f, 2.0f, "note");
-        const auto docs = model.documents({id});
+        const auto docs = feed.documents({id});
         EXPECT_EQ(docs.size(), 1u);
         if (docs.empty())
             return;
@@ -337,7 +339,7 @@ struct Harness
         ipc::StateDiffPayload none, rest;
         const uint64_t        changed[] = {id};
         const int             full      = window.full;
-        for (auto& u : model.window_updates(none, 1, rest, [](uint64_t) { return true; }, changed))
+        for (auto& u : feed.window_updates(none, 1, rest, [](uint64_t) { return true; }, changed))
             window.feed(u.messages);
         EXPECT_EQ(window.full, full) << what << ": a property change sent the whole figure";
         EXPECT_EQ(window.rebuilds, 0) << what << ": the window had to rebuild";
@@ -549,7 +551,7 @@ ipc::PropertyChange label_request(uint64_t figure_id, uint32_t series, std::stri
     return req;
 }
 
-bool send(daemon::FigureModel& model, const ipc::PropertyChange& r, std::string* why)
+bool send(daemon::FigureStore& model, const ipc::PropertyChange& r, std::string* why)
 {
     return model.set_properties(r.figure_id, r.node, r.index, r.annotation, r.props, r.state, why);
 }
@@ -663,7 +665,7 @@ TEST(SetProperties, SetOpRoundTrips)
 // Every refusal says why and leaves the figure as it was.
 TEST(SetProperties, BadRequestsAreRefusedWithAReason)
 {
-    daemon::FigureModel model;
+    daemon::FigureStore model;
     const uint64_t      id = model.create_figure("f");
     model.add_axes(id);
     uint32_t s = 0;
@@ -763,7 +765,7 @@ ipc::PropertyChange series_request(uint64_t                figure_id,
 // the type's own.
 TEST(SetProperties, NewDataKeepsWhatWasSetById)
 {
-    daemon::FigureModel model;
+    daemon::FigureStore model;
     const uint64_t      id = model.create_figure("f");
     model.add_axes(id);
     uint32_t built = 0, later = 0;
@@ -808,7 +810,7 @@ TEST(SetProperties, NewDataKeepsWhatWasSetById)
 // properties are refused.
 TEST(SetProperties, ASeriesThatIsNotDrawnKeepsItsName)
 {
-    daemon::FigureModel model;
+    daemon::FigureStore model;
     const uint64_t      id = model.create_figure("f");
     model.add_axes(id);
     uint32_t s = 0;
@@ -883,7 +885,8 @@ std::string joined(const std::vector<std::string>& parts)
 // only, so the window touches one node.
 TEST(SetProperties, AChangeReachesTheWindowAsThatPropertyOnly)
 {
-    daemon::FigureModel model;
+    daemon::FigureStore model;
+    daemon::WindowFeed  feed{model};
     const uint64_t      id = model.create_figure("bench");
     model.set_grid(id, 1, 1);
     model.add_axes(id);
@@ -900,7 +903,7 @@ TEST(SetProperties, AChangeReachesTheWindowAsThatPropertyOnly)
         model.add_series_with_diff(id, "s" + std::to_string(k), "line", 0, s);
         model.set_series_points(id, s, xy);
     }
-    const auto docs = model.documents({id});
+    const auto docs = feed.documents({id});
     ASSERT_EQ(docs.size(), 1u);
     Window window;
     window.feed(ipc::document_messages(docs[0], 1, 1, 1));
@@ -912,7 +915,7 @@ TEST(SetProperties, AChangeReachesTheWindowAsThatPropertyOnly)
         const int             full   = window.full;
         ipc::StateDiffPayload rest;
         const uint64_t        changed[] = {id};
-        for (auto& u : model.window_updates(diff, 1, rest, [](uint64_t) { return true; }, changed))
+        for (auto& u : feed.window_updates(diff, 1, rest, [](uint64_t) { return true; }, changed))
             window.feed(u.messages);
         EXPECT_EQ(window.full, full) << what;
         EXPECT_EQ(window.rebuilds, 0) << what;

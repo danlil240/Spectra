@@ -20,7 +20,7 @@
 #include <string>
 #include <vector>
 
-#include "daemon/figure_model.hpp"
+#include "daemon/figure_store.hpp"
 #include "model_edits.hpp"
 #include "ui/commands/series_clipboard.hpp"
 #include "ui/figures/figure_manager.hpp"
@@ -407,9 +407,9 @@ TEST(ColorSourcePersistence, DuplicateFigureKeepsColorSources)
 
 // ─── Daemon: Python named colours as letters ────────────────────────────────
 
-TEST(ColorSourcePersistence, FigureModelColorLetterKeepsLetter)
+TEST(ColorSourcePersistence, FigureStoreColorLetterKeepsLetter)
 {
-    daemon::FigureModel model;
+    daemon::FigureStore model;
     const auto          fid = model.create_figure("f");
     model.add_axes(fid);
     uint32_t idx = 0;
@@ -429,9 +429,9 @@ TEST(ColorSourcePersistence, FigureModelColorLetterKeepsLetter)
     EXPECT_EQ(model.live_figure(fid)->axes()[0]->series()[0]->color_letter(), '\0');
 }
 
-TEST(ColorSourcePersistence, FigureModelIgnoresNonLetter)
+TEST(ColorSourcePersistence, FigureStoreIgnoresNonLetter)
 {
-    daemon::FigureModel model;
+    daemon::FigureStore model;
     const auto          fid = model.create_figure("f");
     model.add_axes(fid);
     uint32_t idx = 0;

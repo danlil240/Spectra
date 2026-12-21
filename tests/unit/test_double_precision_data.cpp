@@ -17,7 +17,7 @@
 #include <vector>
 
 #include "core/data_origin.hpp"
-#include "daemon/figure_model.hpp"
+#include "daemon/figure_store.hpp"
 #include "doc/doc_state.hpp"
 #include "ipc/codec.hpp"
 #include "render/backend.hpp"
@@ -41,7 +41,7 @@ using namespace spectra;
 
 namespace fb = spectra::doc::fb;
 
-using spectra::daemon::FigureModel;
+using spectra::daemon::FigureStore;
 using spectra::test::samples_of;
 
 namespace
@@ -416,7 +416,7 @@ TEST(DoubleDataApi, SeriesDataRoundTripKeepsOrigins)
     // with the points as float offsets, and a series taking those samples keeps
     // the absolute positions.
     const Series*  originals[] = {&line, &sc};
-    FigureModel    model;
+    FigureStore    model;
     const uint64_t fid = model.create_figure("f");
     model.add_axes(fid);
     for (size_t k = 0; k < 2; ++k)
@@ -473,7 +473,7 @@ TEST(DoubleDataApi, SeriesDataRoundTripKeepsOrigins)
 
 TEST(DoubleDataApi, OrdinarySamplesKeepZeroOrigins)
 {
-    FigureModel    model;
+    FigureStore    model;
     const uint64_t fig = model.create_figure("f");
     model.add_axes(fig);
     uint32_t idx = 0;

@@ -1,7 +1,7 @@
 #pragma once
 
 // Document state: one value type per node (flatc's object API, from
-// src/doc/schema/doc_state.fbs), its property table, and the one hand mapping
+// src/doc/schema/doc_state.fbs), its property table, and the one mapping
 // between those values and the C++ classes that hold them today.
 
 #include <cstdint>
@@ -94,9 +94,11 @@ std::optional<State> decode(std::span<const uint8_t> bytes)
     return out;
 }
 
-// ─── Hand mapping ────────────────────────────────────────────────────────────
+// ─── Mapping ─────────────────────────────────────────────────────────────────
 // capture() reads every schema property of an object; apply() sets them all.
-// The generated tests (doc_state_tests.inc) fail when either misses one.
+// Generated from the schema (generated/doc_state_mapping.cpp) but for the
+// fields it marks manual, which src/doc/*_state.cpp map.  The generated tests
+// (doc_state_tests.inc) fail when either misses one.
 
 fb::FigureStateT     capture(const Figure& figure);
 void                 apply(const fb::FigureStateT& state, Figure& figure);

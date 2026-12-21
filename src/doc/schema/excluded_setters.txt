@@ -1,8 +1,9 @@
 # Public setters that are not part of the document state, with the reason.
 #
 # tools/check_doc_properties.py (CI) requires every public setter of the
-# figure classes in include/spectra/ to be called by the hand mapping
-# (src/doc/*_state.cpp, src/doc/series_data.cpp) or listed here.  An entry for
+# figure classes in include/spectra/ to be called by the mapping
+# (src/doc/*_state.cpp, src/doc/generated/doc_state_mapping.cpp,
+# src/doc/series_data.cpp) or listed here.  An entry for
 # a setter that is gone or mapped now is an error too.
 #
 # Format: Class::setter  reason.  Inherited setters are checked per leaf

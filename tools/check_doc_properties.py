@@ -4,9 +4,10 @@
 The generated document tests (src/doc/generated/) prove that every property
 in src/doc/schema/doc_state.fbs survives a save.  They cannot see a property
 nobody put in the schema.  So every public setter of the classes that make up
-a figure must either be called by the hand mapping (src/doc/*_state.cpp, which
-writes every schema field back through the public API, and
-src/doc/series_data.cpp, which does the samples) or be listed in
+a figure must either be called by the mapping (src/doc/*_state.cpp and the
+generated src/doc/generated/doc_state_mapping.cpp, which write every schema
+field back through the public API, and src/doc/series_data.cpp, which does the
+samples) or be listed in
 src/doc/schema/excluded_setters.txt with the reason it is not saved.
 
 A setter is a public, non-const member function declared in a class body in
@@ -49,7 +50,8 @@ HEADERS = [
     "include/spectra/chunked_series.hpp",
     "include/spectra/custom_series.hpp",
 ]
-MAPPING_GLOBS = ["src/doc/*_state.cpp", "src/doc/series_data.cpp"]
+MAPPING_GLOBS = ["src/doc/*_state.cpp", "src/doc/generated/doc_state_mapping.cpp",
+                 "src/doc/series_data.cpp"]
 EXCLUDED = "src/doc/schema/excluded_setters.txt"
 
 CLASS_HEAD = re.compile(r"^\s*(?:class|struct)\s+(?:SPECTRA_API\s+)?(\w+)\b[^;{]*\{", re.M)
@@ -283,7 +285,8 @@ def main() -> int:
         else:
             keys = key if decl == key.split("::")[0] else f"{key} or {decl}::{name}"
             errors.append(f"{where.get(decl, '?')}: {key} is not in the document state "
-                          f"(map it in src/doc/*_state.cpp, or list {keys} "
+                          f"(map it in src/doc/schema/doc_state.fbs or src/doc/*_state.cpp, "
+                          f"or list {keys} "
                           f"in {EXCLUDED} with a reason)")
     for key, reason in sorted(excl.items()):
         if not reason:

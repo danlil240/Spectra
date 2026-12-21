@@ -69,27 +69,46 @@ void AnnotationManager::begin_edit(size_t index)
     edit_just_opened_ = true;
 }
 
+template <typename Pred>
+void AnnotationManager::erase_keeping_drag(Pred gone)
+{
+    size_t kept = 0;
+    for (size_t i = 0; i < annotations_.size(); ++i)
+    {
+        if (gone(annotations_[i]))
+        {
+            if (drag_active_ && i == drag_index_)
+                drag_active_ = false;
+            continue;
+        }
+        if (drag_active_ && i == drag_index_)
+            drag_index_ = kept;
+        if (kept != i)
+            annotations_[kept] = std::move(annotations_[i]);
+        ++kept;
+    }
+    annotations_.resize(kept);
+}
+
 void AnnotationManager::remove(size_t index)
 {
-    if (index < annotations_.size())
-    {
-        annotations_.erase(annotations_.begin() + static_cast<std::ptrdiff_t>(index));
-    }
+    if (index >= annotations_.size())
+        return;
+    const Annotation* const target = &annotations_[index];
+    erase_keeping_drag([target](const Annotation& a) { return &a == target; });
 }
 
 void AnnotationManager::remove_for_axes(const Axes* axes)
 {
     // @p axes may already be destroyed (is() never reads it); annotations
     // whose axes is gone are dropped too.
-    std::erase_if(annotations_,
-                  [axes](const Annotation& a)
-                  { return a.axes.is(axes) || (a.axes.id() != 0 && !a.axes.get()); });
+    erase_keeping_drag([axes](const Annotation& a)
+                       { return a.axes.is(axes) || (a.axes.id() != 0 && !a.axes.get()); });
 }
 
 void AnnotationManager::prune()
 {
-    std::erase_if(annotations_,
-                  [](const Annotation& a) { return a.axes.id() != 0 && !a.axes.get(); });
+    erase_keeping_drag([](const Annotation& a) { return a.axes.id() != 0 && !a.axes.get(); });
 }
 
 void AnnotationManager::clear()

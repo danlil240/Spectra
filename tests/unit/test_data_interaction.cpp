@@ -1502,6 +1502,38 @@ TEST(DataInteractionUndo, AnnotationRedoAfterItsAxesIsGoneDoesNothing)
     ImGui::DestroyContext();
 }
 
+// An unrelated axes dies while an annotation is dragged: pruning keeps the
+// drag on the same annotation (its index moves down); a drag whose own
+// annotation goes ends.
+TEST(DataInteractionAnnotations, PruneKeepsTheDraggedAnnotation)
+{
+    auto              gone = std::make_unique<Axes>();
+    Axes              kept;
+    AnnotationManager mgr;
+    for (const Axes* on : std::initializer_list<const Axes*>{gone.get(), &kept, &kept})
+    {
+        Annotation a;
+        a.axes     = on;
+        a.offset_x = 0.0f;
+        mgr.annotations_mut().push_back(a);
+    }
+    mgr.annotations_mut()[2].text = "dragged";
+    mgr.begin_drag(2, 100.0f, 100.0f);
+
+    gone.reset();
+    mgr.prune();
+    ASSERT_EQ(mgr.count(), 2u);
+    ASSERT_TRUE(mgr.is_dragging());
+    mgr.update_drag(110.0f, 100.0f);
+    EXPECT_EQ(mgr.annotations()[1].text, "dragged");
+    EXPECT_FLOAT_EQ(mgr.annotations()[1].offset_x, 10.0f);
+    EXPECT_FLOAT_EQ(mgr.annotations()[0].offset_x, 0.0f);
+
+    mgr.remove_for_axes(&kept);
+    EXPECT_EQ(mgr.count(), 0u);
+    EXPECT_FALSE(mgr.is_dragging());
+}
+
 namespace
 {
 // Two one-subplot figures (their axes share a node ID) and an open ImGui

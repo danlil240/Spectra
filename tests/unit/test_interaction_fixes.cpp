@@ -623,6 +623,7 @@ TEST_F(OpsUndoUiFixture, UndoThatDropsAnAxesLeavesNoPointerToIt)
     // The UI's own references drop themselves at their cleanup points
     // (event entry, build_ui); run them here, as a frame would.
     input.drop_dead_targets();
+    input.show_first_axes_after_loss(*figure_);
     sel.prune();
     ui_->data_interaction->drop_dead_targets();
 
@@ -686,6 +687,7 @@ TEST_F(OpsUndoUiFixture, MoveLastSeriesOffTheRightAxisLeavesNoPointerToIt)
     // The UI's own references drop themselves at their cleanup points
     // (event entry, build_ui); run them here, as a frame would.
     input.drop_dead_targets();
+    input.show_first_axes_after_loss(*figure_);
 
     // No pointer to the gone twin remains.
     EXPECT_NE(input.active_axes(), gone);

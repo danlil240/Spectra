@@ -688,10 +688,11 @@ TEST_F(MultiAxesInputTest, ActiveAxesDestroyedMidGestureEndsItAndShowsFirst)
         auto gone = std::move(fig_->axes_mut()[1]);
     }
 
-    // The next event must not touch the dead axes: the gesture ends and the
-    // figure's first axes becomes the active one.
+    // The next event must not touch the dead axes: the gesture ends, and the
+    // frame (window runtime) shows the live figure's first axes.
     handler_.on_mouse_move(vp1.x + vp1.w / 2.0, vp1.y + vp1.h / 2.0);
     EXPECT_EQ(handler_.mode(), InteractionMode::Idle);
+    handler_.show_first_axes_after_loss(*fig_);
     EXPECT_EQ(handler_.active_axes(), &ax1);
 }
 

@@ -129,6 +129,11 @@ class AnnotationManager
     float  drag_start_offset_x_ = 0.0f;
     float  drag_start_offset_y_ = 0.0f;
 
+    // Erases the annotations @p gone picks, keeping the drag on the one it
+    // holds (its index moves down); a drag whose annotation goes ends.
+    template <typename Pred>
+    void erase_keeping_drag(Pred gone);
+
     // Inline edit buffer
     char        edit_buf_[512] = {};
     std::string edit_original_text_;

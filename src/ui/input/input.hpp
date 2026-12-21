@@ -355,11 +355,16 @@ class InputHandler
     void clear_figure_cache(Figure* fig = nullptr);
 
     // Objects can die between frames (an undo, another window's ops): drop
-    // every member that names a destroyed axes, end a gesture that was on
-    // one, and when the active axes went show the figure's first.  Called at
-    // the top of every public event entry point, so no caller has to drop
-    // references itself when an axes dies.
+    // every member that names a destroyed axes and end a gesture that was on
+    // one.  Called at the top of every public event entry point, so no caller
+    // has to drop references itself when an axes dies.  It never reads the
+    // figure: another window may have closed it (a detached figure).
     void drop_dead_targets();
+
+    // After drop_dead_targets() let go of a dead active axes: show the first
+    // axes of @p live, the figure the caller shows and knows to be alive (the
+    // window runtime, each frame).  Nothing when no active axes died since.
+    void show_first_axes_after_loss(Figure& live);
 
    private:
     // Get viewport for a given axes (from figure layout)
@@ -540,6 +545,9 @@ class InputHandler
     ViewState view_gesture_before_;
     Figure*   view_gesture_figure_ = nullptr;
     bool      view_gesture_open_   = false;
+    // The active axes died (drop_dead_targets()); show_first_axes_after_loss()
+    // picks the next one from a live figure.
+    bool active_lost_ = false;
 
     // Entry whose end state an animation is still producing
     std::shared_ptr<ViewHistoryEntry> pending_view_entry_;

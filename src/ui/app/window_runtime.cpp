@@ -231,6 +231,11 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
 
     // Sync before UI work so build_ui never sees a stale figure pointer.
     sync_active_figure_from_manager();
+    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+    // An active axes that died since the last frame: show the live figure's first.
+    if (active_figure)
+        input_handler.show_first_axes_after_loss(*active_figure);
+    #endif
 #endif
 
     // Helper: wire deferred-deletion callbacks on a figure's axes

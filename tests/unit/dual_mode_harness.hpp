@@ -5,7 +5,7 @@
 //
 //  - InProcMode: the app's figure in a FigureRegistry, changed through the
 //    public C++ API; its UndoManager has OpsUndo as push hook (as the app).
-//  - ServerMode: a daemon::FigureModel driven by the calls the backend's
+//  - ServerMode: a daemon::FigureStore driven by the calls the backend's
 //    request handlers make (python_message_handler.cpp), and one or two
 //    window replicas fed what the backend sends them.  A replica does what
 //    spectra-window does (src/agent/main.cpp): documents and STATE_OPS go to
@@ -41,8 +41,9 @@
 #include "agent/window_ops.hpp"
 #include "agent/window_replica.hpp"
 #include "agent/window_undo.hpp"
-#include "daemon/figure_model.hpp"
+#include "daemon/figure_store.hpp"
 #include "daemon/python_message_handler.hpp"
+#include "daemon/window_feed.hpp"
 #include "doc/doc_state.hpp"
 #include "ipc/codec.hpp"
 #include "ipc/figure_document.hpp"
@@ -801,7 +802,7 @@ struct Replica
     }
 };
 
-// The backend: a FigureModel and the windows that show its figure.
+// The backend: a FigureStore and the windows that show its figure.
 class ServerMode : public Mode
 {
    public:
@@ -811,7 +812,7 @@ class ServerMode : public Mode
         for (size_t i = 0; i < windows; ++i)
             windows_.push_back(std::make_unique<Replica>(static_cast<ipc::WindowId>(i + 1), fid_));
         // A new window gets the figure's document (send_figures()).
-        const auto docs = model_.documents({fid_});
+        const auto docs = feed_.documents({fid_});
         EXPECT_EQ(docs.size(), 1u);
         for (auto& w : windows_)
         {
@@ -822,7 +823,7 @@ class ServerMode : public Mode
         }
     }
 
-    daemon::FigureModel& model() { return model_; }
+    daemon::FigureStore& model() { return model_; }
     uint64_t             figure_id() const { return fid_; }
     Replica&             window(size_t i) { return *windows_.at(i); }
 
@@ -1138,7 +1139,7 @@ class ServerMode : public Mode
         std::vector<uint64_t> changed_ids;
         if (changed)
             changed_ids.push_back(fid_);
-        const auto ids = model_.changed_figures(diff, rest, changed_ids);
+        const auto ids = feed_.changed_figures(diff, rest, changed_ids);
         send_updates(ids);
         for (auto& w : windows_)
             w->settle();
@@ -1149,7 +1150,7 @@ class ServerMode : public Mode
 
     void send_updates(std::span<const uint64_t> ids)
     {
-        for (auto& u : model_.window_updates(ids, SESSION, [](uint64_t) { return true; }))
+        for (auto& u : feed_.window_updates(ids, SESSION, [](uint64_t) { return true; }))
             for (auto& w : windows_)
                 for (const auto& m : u.messages)
                     w->take(m);
@@ -1216,7 +1217,7 @@ class ServerMode : public Mode
         for (auto& w : windows_)
             w->take(m);
         // send_state_ops(): replaced samples follow, to every window.
-        if (model_.samples_waiting(req.figure_id))
+        if (feed_.samples_waiting(req.figure_id))
         {
             const uint64_t ids[] = {req.figure_id};
             send_updates(ids);
@@ -1244,7 +1245,8 @@ class ServerMode : public Mode
         return doc::decode<doc::fb::FigureDocT>(d->doc);
     }
 
-    daemon::FigureModel                   model_;
+    daemon::FigureStore                   model_;
+    daemon::WindowFeed                    feed_{model_};
     uint64_t                              fid_ = 0;
     daemon::SamplesChunkAssembler         chunks_;
     std::vector<std::unique_ptr<Replica>> windows_;

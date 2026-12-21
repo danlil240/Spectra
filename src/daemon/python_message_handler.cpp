@@ -29,25 +29,25 @@ static bool may_change(DaemonContext&      ctx,
                        uint64_t            figure_id)
 {
     std::string why;
-    if (ctx.fig_model.accepts_requests(figure_id, &why))
+    if (ctx.store.accepts_requests(figure_id, &why))
         return true;
     send_resp_err(*slot.conn,
                   ctx.graph.session_id(),
                   msg.header.request_id,
-                  ctx.fig_model.has_figure(figure_id) ? 403 : 404,
+                  ctx.store.has_figure(figure_id) ? 403 : 404,
                   why);
     return false;
 }
 
 // Whether series @p series_index of @p figure_id was deleted in a window
-// (FigureModel::apply_ops()); if so, the client gets 410 with the reason.
+// (FigureStore::apply_ops()); if so, the client gets 410 with the reason.
 static bool series_gone(DaemonContext&      ctx,
                         ClientSlot&         slot,
                         const ipc::Message& msg,
                         uint64_t            figure_id,
                         uint32_t            series_index)
 {
-    if (!ctx.fig_model.series_removed(figure_id, series_index))
+    if (!ctx.store.series_removed(figure_id, series_index))
         return false;
     send_resp_err(*slot.conn,
                   ctx.graph.session_id(),
@@ -74,8 +74,8 @@ HandleResult handle_req_create_figure(DaemonContext& ctx, ClientSlot& slot, cons
     // Untitled figures get the same numbered default title ("Figure N") as the
     // in-process app so tabs read identically in both runtime modes.
     const std::string title =
-        req->title.empty() ? default_figure_title(ctx.fig_model.figure_count() + 1) : req->title;
-    auto fid = ctx.fig_model.create_figure(title, req->width, req->height);
+        req->title.empty() ? default_figure_title(ctx.store.figure_count() + 1) : req->title;
+    auto fid = ctx.store.create_figure(title, req->width, req->height);
     ctx.graph.register_figure(fid, title);
 
     SPECTRA_LOG_DEBUG("daemon", "Python: created figure {} title={}", fid, req->title);
@@ -109,9 +109,8 @@ HandleResult handle_req_create_axes(DaemonContext& ctx, ClientSlot& slot, const 
     if (req->twin_of >= 0)
     {
         bool          created = false;
-        const int32_t tw      = ctx.fig_model.add_twin_axes(req->figure_id,
-                                                       static_cast<uint32_t>(req->twin_of),
-                                                       &created);
+        const int32_t tw =
+            ctx.store.add_twin_axes(req->figure_id, static_cast<uint32_t>(req->twin_of), &created);
         if (tw < 0)
         {
             send_resp_err(*slot.conn,
@@ -129,8 +128,8 @@ HandleResult handle_req_create_axes(DaemonContext& ctx, ClientSlot& slot, const 
             add_op.axes_index = static_cast<uint32_t>(tw);
             add_op.f3         = static_cast<double>(req->twin_of) + 1.0;   // host + 1
             ipc::StateDiffPayload diff;
-            diff.base_revision = ctx.fig_model.revision() - 1;
-            diff.new_revision  = ctx.fig_model.revision();
+            diff.base_revision = ctx.store.revision() - 1;
+            diff.new_revision  = ctx.store.revision();
             diff.ops.push_back(add_op);
             broadcast_diff_to_agents(ctx, diff);
         }
@@ -145,9 +144,9 @@ HandleResult handle_req_create_axes(DaemonContext& ctx, ClientSlot& slot, const 
         return HandleResult::Continue;
     }
 
-    ctx.fig_model.set_grid(req->figure_id, req->grid_rows, req->grid_cols);
+    ctx.store.set_grid(req->figure_id, req->grid_rows, req->grid_cols);
 
-    auto axes_idx = ctx.fig_model.add_axes(req->figure_id, req->is_3d);
+    auto axes_idx = ctx.store.add_axes(req->figure_id, req->is_3d);
 
     SPECTRA_LOG_DEBUG("daemon",
                       "Python: created axes {}{} in figure {}",
@@ -166,15 +165,15 @@ HandleResult handle_req_create_axes(DaemonContext& ctx, ClientSlot& slot, const 
         // f1 = grid_rows, f2 = grid_cols.
         int32_t grid_rows = 1;
         int32_t grid_cols = 1;
-        if (ctx.fig_model.get_grid(req->figure_id, grid_rows, grid_cols))
+        if (ctx.store.get_grid(req->figure_id, grid_rows, grid_cols))
         {
             add_op.f1 = grid_rows;
             add_op.f2 = grid_cols;
         }
 
         ipc::StateDiffPayload diff;
-        diff.base_revision = ctx.fig_model.revision() - 1;
-        diff.new_revision  = ctx.fig_model.revision();
+        diff.base_revision = ctx.store.revision() - 1;
+        diff.new_revision  = ctx.store.revision();
         diff.ops.push_back(add_op);
         broadcast_diff_to_agents(ctx, diff);
     }
@@ -205,7 +204,7 @@ HandleResult handle_req_add_series(DaemonContext& ctx, ClientSlot& slot, const i
     }
 
     // A series goes on an axes the figure has (it is built there at once).
-    if (!ctx.fig_model.has_axes(req->figure_id, req->axes_index))
+    if (!ctx.store.has_axes(req->figure_id, req->axes_index))
     {
         send_resp_err(*slot.conn,
                       ctx.graph.session_id(),
@@ -217,11 +216,11 @@ HandleResult handle_req_add_series(DaemonContext& ctx, ClientSlot& slot, const i
     }
 
     uint32_t series_idx = 0;
-    auto     add_op     = ctx.fig_model.add_series_with_diff(req->figure_id,
-                                                     req->label,
-                                                     req->series_type,
-                                                     req->axes_index,
-                                                     series_idx);
+    auto     add_op     = ctx.store.add_series_with_diff(req->figure_id,
+                                                 req->label,
+                                                 req->series_type,
+                                                 req->axes_index,
+                                                 series_idx);
 
     SPECTRA_LOG_DEBUG("daemon",
                       "Python: added series {} type={} in figure {}",
@@ -232,8 +231,8 @@ HandleResult handle_req_add_series(DaemonContext& ctx, ClientSlot& slot, const i
     // Broadcast ADD_SERIES diff to all agents
     {
         ipc::StateDiffPayload diff;
-        diff.base_revision = ctx.fig_model.revision() - 1;
-        diff.new_revision  = ctx.fig_model.revision();
+        diff.base_revision = ctx.store.revision() - 1;
+        diff.new_revision  = ctx.store.revision();
         diff.ops.push_back(add_op);
 
         // If the series was created with a label, also send
@@ -310,17 +309,17 @@ HandleResult handle_req_set_samples(DaemonContext& ctx, ClientSlot& slot, const 
         return HandleResult::Continue;
     }
 
-    const uint64_t base_rev = ctx.fig_model.revision();
+    const uint64_t base_rev = ctx.store.revision();
     std::string    why;
     int            code = 400;
-    if (!ctx.fig_model.set_series_samples(figure_id, series_index, assembled.bytes, &why, &code))
+    if (!ctx.store.set_series_samples(figure_id, series_index, assembled.bytes, &why, &code))
     {
         send_resp_err(*slot.conn, ctx.graph.session_id(), msg.header.request_id, code, why);
         return HandleResult::Continue;
     }
     ipc::StateDiffPayload none;
     none.base_revision       = base_rev;
-    none.new_revision        = ctx.fig_model.revision();
+    none.new_revision        = ctx.store.revision();
     const uint64_t changed[] = {figure_id};
     publish_to_windows(ctx, none, ipc::INVALID_WINDOW, changed);
     send_resp_ok(*slot.conn, ctx.graph.session_id(), msg.header.request_id);
@@ -330,7 +329,7 @@ HandleResult handle_req_set_samples(DaemonContext& ctx, ClientSlot& slot, const 
 HandleResult handle_req_show(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg)
 {
     auto req = ipc::decode_req_show(msg.payload);
-    if (!req || !ctx.fig_model.has_figure(req->figure_id))
+    if (!req || !ctx.store.has_figure(req->figure_id))
     {
         send_resp_err(*slot.conn,
                       ctx.graph.session_id(),
@@ -364,7 +363,8 @@ HandleResult handle_req_show(DaemonContext& ctx, ClientSlot& slot, const ipc::Me
                 send_figures(*c.conn,
                              req->window_id,
                              ctx.graph.session_id(),
-                             ctx.fig_model,
+                             ctx.store,
+                             ctx.feed,
                              assigned);
                 break;
             }
@@ -422,7 +422,7 @@ HandleResult handle_req_append_data(DaemonContext& ctx, ClientSlot& slot, const 
         return HandleResult::Continue;
     // Points append only to line and scatter series (2D or 3D); the others
     // take whole samples.
-    if (ctx.fig_model.has_structured_data(req->figure_id, req->series_index))
+    if (ctx.store.has_structured_data(req->figure_id, req->series_index))
     {
         send_resp_err(*slot.conn,
                       ctx.graph.session_id(),
@@ -432,11 +432,11 @@ HandleResult handle_req_append_data(DaemonContext& ctx, ClientSlot& slot, const 
         return HandleResult::Continue;
     }
 
-    auto op = ctx.fig_model.append_series_data(req->figure_id, req->series_index, req->data);
+    auto op = ctx.store.append_series_data(req->figure_id, req->series_index, req->data);
 
     ipc::StateDiffPayload diff;
-    diff.base_revision = ctx.fig_model.revision() - 1;
-    diff.new_revision  = ctx.fig_model.revision();
+    diff.base_revision = ctx.store.revision() - 1;
+    diff.new_revision  = ctx.store.revision();
     diff.ops.push_back(op);
     broadcast_diff_to_agents(ctx, diff);
 
@@ -459,7 +459,7 @@ HandleResult handle_req_remove_series(DaemonContext& ctx, ClientSlot& slot, cons
     }
 
     bool removed = false;
-    auto op      = ctx.fig_model.remove_series(req->figure_id, req->series_index, &removed);
+    auto op      = ctx.store.remove_series(req->figure_id, req->series_index, &removed);
     if (!removed)
     {
         // Nothing changed: do not broadcast a REMOVE_SERIES that would make
@@ -482,8 +482,8 @@ HandleResult handle_req_remove_series(DaemonContext& ctx, ClientSlot& slot, cons
                       req->figure_id);
 
     ipc::StateDiffPayload diff;
-    diff.base_revision = ctx.fig_model.revision() - 1;
-    diff.new_revision  = ctx.fig_model.revision();
+    diff.base_revision = ctx.store.revision() - 1;
+    diff.new_revision  = ctx.store.revision();
     diff.ops.push_back(op);
     broadcast_diff_to_agents(ctx, diff);
 
@@ -494,7 +494,7 @@ HandleResult handle_req_remove_series(DaemonContext& ctx, ClientSlot& slot, cons
 HandleResult handle_req_close_figure(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg)
 {
     auto req = ipc::decode_req_close_figure(msg.payload);
-    if (!req || !ctx.fig_model.has_figure(req->figure_id))
+    if (!req || !ctx.store.has_figure(req->figure_id))
     {
         send_resp_err(*slot.conn,
                       ctx.graph.session_id(),
@@ -584,20 +584,20 @@ HandleResult handle_req_set_properties(DaemonContext&      ctx,
             return HandleResult::Continue;
 
     // Otherwise the changes apply in order up to the first one refused.
-    const uint64_t        base_rev = ctx.fig_model.revision();
+    const uint64_t        base_rev = ctx.store.revision();
     std::vector<uint64_t> changed;
     std::string           why;
     size_t                applied = 0;
     for (; applied < req->changes.size(); ++applied)
     {
         const auto& c = req->changes[applied];
-        if (!ctx.fig_model.set_properties(c.figure_id,
-                                          c.node,
-                                          c.index,
-                                          c.annotation,
-                                          c.props,
-                                          c.state,
-                                          &why))
+        if (!ctx.store.set_properties(c.figure_id,
+                                      c.node,
+                                      c.index,
+                                      c.annotation,
+                                      c.props,
+                                      c.state,
+                                      &why))
             break;
         if (std::find(changed.begin(), changed.end(), c.figure_id) == changed.end())
             changed.push_back(c.figure_id);
@@ -606,7 +606,7 @@ HandleResult handle_req_set_properties(DaemonContext&      ctx,
     {
         ipc::StateDiffPayload none;
         none.base_revision = base_rev;
-        none.new_revision  = ctx.fig_model.revision();
+        none.new_revision  = ctx.store.revision();
         publish_to_windows(ctx, none, ipc::INVALID_WINDOW, changed);
     }
     if (applied < req->changes.size())
@@ -648,7 +648,7 @@ HandleResult answer_op(DaemonContext&      ctx,
     ipc::StateDiffPayload diff;
     diff.ops.push_back(std::move(op));
     diff.base_revision = base_rev;
-    diff.new_revision  = ctx.fig_model.revision();
+    diff.new_revision  = ctx.store.revision();
     broadcast_diff_to_agents(ctx, diff);
     send_resp_ok(*slot.conn, ctx.graph.session_id(), msg.header.request_id);
     return HandleResult::Continue;
@@ -671,10 +671,10 @@ HandleResult handle_req_set_color_values(DaemonContext&      ctx,
                       slot,
                       msg,
                       "At most " + std::to_string(ipc::MAX_COLOR_VALUES) + " colour values");
-    const uint64_t base_rev = ctx.fig_model.revision();
+    const uint64_t base_rev = ctx.store.revision();
     ipc::DiffOp    op;
     const bool     ok =
-        ctx.fig_model.set_series_color_values(req->figure_id, req->series_index, req->values, &op);
+        ctx.store.set_series_color_values(req->figure_id, req->series_index, req->values, &op);
     return answer_op(ctx,
                      slot,
                      msg,
@@ -692,9 +692,9 @@ HandleResult handle_req_apply_style(DaemonContext& ctx, ClientSlot& slot, const 
         return refuse(ctx, slot, msg, "Bad REQ_APPLY_STYLE payload");
     if (!may_change(ctx, slot, msg, req->figure_id))
         return HandleResult::Continue;
-    const uint64_t base_rev = ctx.fig_model.revision();
+    const uint64_t base_rev = ctx.store.revision();
     ipc::DiffOp    op;
-    const bool     ok = ctx.fig_model.set_figure_style(req->figure_id, req->style, &op);
+    const bool     ok = ctx.store.set_figure_style(req->figure_id, req->style, &op);
     return answer_op(ctx,
                      slot,
                      msg,
@@ -713,14 +713,13 @@ HandleResult handle_req_add_annotation(DaemonContext&      ctx,
         return refuse(ctx, slot, msg, "Bad REQ_ADD_ANNOTATION payload");
     if (!may_change(ctx, slot, msg, req->figure_id))
         return HandleResult::Continue;
-    const uint64_t base_rev = ctx.fig_model.revision();
+    const uint64_t base_rev = ctx.store.revision();
     std::string    why;
-    if (!ctx.fig_model
-             .add_annotation(req->figure_id, req->axes_index, req->props, req->state, &why))
+    if (!ctx.store.add_annotation(req->figure_id, req->axes_index, req->props, req->state, &why))
         return refuse(ctx, slot, msg, why);
     ipc::StateDiffPayload none;
     none.base_revision       = base_rev;
-    none.new_revision        = ctx.fig_model.revision();
+    none.new_revision        = ctx.store.revision();
     const uint64_t changed[] = {req->figure_id};
     publish_to_windows(ctx, none, ipc::INVALID_WINDOW, changed);
     send_resp_ok(*slot.conn, ctx.graph.session_id(), msg.header.request_id);
@@ -736,9 +735,9 @@ HandleResult handle_req_clear_annotations(DaemonContext&      ctx,
         return refuse(ctx, slot, msg, "Bad REQ_CLEAR_ANNOTATIONS payload");
     if (!may_change(ctx, slot, msg, req->figure_id))
         return HandleResult::Continue;
-    const uint64_t base_rev = ctx.fig_model.revision();
+    const uint64_t base_rev = ctx.store.revision();
     ipc::DiffOp    op;
-    const bool     ok = ctx.fig_model.clear_annotations(req->figure_id, req->axes_index, &op);
+    const bool     ok = ctx.store.clear_annotations(req->figure_id, req->axes_index, &op);
     return answer_op(ctx,
                      slot,
                      msg,
@@ -763,7 +762,7 @@ HandleResult handle_req_add_knob(DaemonContext& ctx, ClientSlot& slot, const ipc
     ks.min_val = req->lower;
     ks.max_val = req->upper;
     // A knob of the same name stays as it was, as with the old request.
-    ctx.fig_model.add_knob(ks);
+    ctx.store.add_knob(ks);
     send_resp_ok(*slot.conn, ctx.graph.session_id(), msg.header.request_id);
     return HandleResult::Continue;
 }
@@ -785,7 +784,7 @@ HandleResult handle_req_destroy_figure(DaemonContext&      ctx,
 
     SPECTRA_LOG_DEBUG("daemon", "Python: REQ_DESTROY_FIGURE figure={}", req->figure_id);
 
-    ctx.fig_model.remove_figure(req->figure_id);
+    ctx.store.remove_figure(req->figure_id);
     ctx.graph.remove_figure(req->figure_id);
 
     send_resp_ok(*slot.conn, ctx.graph.session_id(), msg.header.request_id);
@@ -796,7 +795,7 @@ HandleResult handle_req_list_figures(DaemonContext& ctx, ClientSlot& slot, const
 {
     ipc::RespFigureListPayload resp;
     resp.request_id = msg.header.request_id;
-    resp.figure_ids = ctx.fig_model.all_figure_ids();
+    resp.figure_ids = ctx.store.all_figure_ids();
 
     send_python_response(*slot.conn,
                          ipc::MessageType::RESP_FIGURE_LIST,
@@ -833,7 +832,7 @@ HandleResult handle_req_reconnect(DaemonContext& ctx, ClientSlot& slot, const ip
     }
 
     // Send full snapshot so the reconnecting client can rebuild state
-    auto snap = ctx.fig_model.snapshot();
+    auto snap = ctx.store.snapshot();
     send_python_response(*slot.conn,
                          ipc::MessageType::RESP_SNAPSHOT,
                          ctx.graph.session_id(),
@@ -853,7 +852,7 @@ HandleResult handle_req_disconnect(DaemonContext& /*ctx*/,
 
 HandleResult handle_req_get_snapshot(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg)
 {
-    auto snap = ctx.fig_model.snapshot();
+    auto snap = ctx.store.snapshot();
     send_python_response(*slot.conn,
                          ipc::MessageType::RESP_SNAPSHOT,
                          ctx.graph.session_id(),
@@ -872,10 +871,10 @@ HandleResult handle_req_get_document(DaemonContext& ctx, ClientSlot& slot, const
     auto req = ipc::decode_req_get_document(msg.payload);
     if (!req)
         return err(400, "Bad REQ_GET_DOCUMENT payload");
-    auto d = ctx.fig_model.document(req->figure_id, req->samples);
+    auto d = ctx.store.document(req->figure_id, req->samples);
     if (!d)
     {
-        if (!req->samples || !ctx.fig_model.document(req->figure_id, false))
+        if (!req->samples || !ctx.store.document(req->figure_id, false))
             return err(404, "Figure not found");
         return err(413, "The figure's samples do not fit in one message; ask without them");
     }
@@ -917,7 +916,7 @@ HandleResult set_live_redraw(DaemonContext&                          ctx,
                              std::optional<ipc::ReqAnimStartPayload> req,
                              bool                                    enable)
 {
-    if (!req || !ctx.fig_model.has_figure(req->figure_id))
+    if (!req || !ctx.store.has_figure(req->figure_id))
     {
         send_resp_err(*slot.conn,
                       ctx.graph.session_id(),
@@ -927,10 +926,10 @@ HandleResult set_live_redraw(DaemonContext&                          ctx,
         return HandleResult::Continue;
     }
 
-    ctx.fig_model.set_live_fps(req->figure_id, enable ? req->fps : 0.0f);
+    ctx.store.set_live_fps(req->figure_id, enable ? req->fps : 0.0f);
 
     ipc::StateDiffPayload diff;
-    auto                  base_rev = ctx.fig_model.revision();
+    auto                  base_rev = ctx.store.revision();
 
     ipc::DiffOp op;
     op.type      = ipc::DiffOp::Type::SET_LIVE_FPS;
@@ -940,7 +939,7 @@ HandleResult set_live_redraw(DaemonContext&                          ctx,
     diff.ops.push_back(std::move(op));
 
     diff.base_revision = base_rev;
-    diff.new_revision  = ctx.fig_model.revision();
+    diff.new_revision  = ctx.store.revision();
     broadcast_diff_to_agents(ctx, diff);
 
     send_resp_ok(*slot.conn, ctx.graph.session_id(), msg.header.request_id);
@@ -974,7 +973,7 @@ HandleResult handle_req_export_figure(DaemonContext& ctx, ClientSlot& slot, cons
     }
     // document(), not documents(): an export must not change what the
     // windows count as sent.
-    const auto doc = ctx.fig_model.document(req->figure_id, true);
+    const auto doc = ctx.store.document(req->figure_id, true);
     if (!doc)
     {
         send_resp_err(*slot.conn,

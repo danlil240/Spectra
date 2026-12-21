@@ -62,7 +62,7 @@ class SessionGraph
     // Add a figure to the session. Returns the figure ID.
     uint64_t add_figure(const std::string& title = "");
 
-    // Register a figure with an explicit ID (e.g. from FigureModel).
+    // Register a figure with an explicit ID (e.g. from FigureStore).
     void register_figure(uint64_t figure_id, const std::string& title = "");
 
     // Assign a figure to a window agent.

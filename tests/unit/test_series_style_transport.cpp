@@ -1,6 +1,6 @@
 // Series line style and marker style (e.g. from a Python format string "r--o")
 // travel over multiproc IPC as document state (src/doc): capture_document() /
-// FigureModel::document() encode the figure, apply_document() and
+// FigureStore::document() encode the figure, apply_document() and
 // set_series_samples() rebuild it in the window / the daemon model.  The
 // "line_style" / "marker_style" properties and every other style keep the
 // series defaults when unset.
@@ -22,7 +22,7 @@
 #include <spectra/series_image.hpp>
 
 #include "core/figure_layout.hpp"
-#include "daemon/figure_model.hpp"
+#include "daemon/figure_store.hpp"
 #include "doc/doc_state.hpp"
 #include "ipc/codec.hpp"
 #include "ipc/colormap_state.hpp"
@@ -265,7 +265,7 @@ TEST(ColormapTransport, ColormapPropertyAndCustomTableCodecRoundTrip)
 
 TEST(ColormapTransport, ColorValuesOpUpdatesModelAndLiveScatter)
 {
-    daemon::FigureModel model;
+    daemon::FigureStore model;
     const auto          fid = model.create_figure("f");
     model.add_axes(fid, 0.0, 1.0, 0.0, 1.0, false);
     uint32_t sidx = 0;
@@ -329,7 +329,7 @@ TEST(ColormapTransport, ColorbarVisibilityTravelsToTheWindow)
     EXPECT_FALSE(dst.axes()[1]->colorbar_visible());
 
     // A property change reaches the model's live figure.
-    daemon::FigureModel model;
+    daemon::FigureStore model;
     const auto          fid = model.create_figure("f");
     model.add_axes(fid, 0.0, 1.0, 0.0, 1.0, false);
     ASSERT_TRUE(test::set_colorbar_visible(model, fid, 0, true));
@@ -357,7 +357,7 @@ TEST(ColormapTransport, ColorbarLabelTravelsToTheWindow)
     EXPECT_EQ(dst.axes()[0]->colorbar_label(), "Temperature (K)");
 
     // A property change reaches the model's live figure.
-    daemon::FigureModel model;
+    daemon::FigureStore model;
     const auto          fid = model.create_figure("f");
     model.add_axes(fid, 0.0, 1.0, 0.0, 1.0, false);
     ASSERT_TRUE(test::set_colorbar_label(model, fid, 0, "Depth (m)"));
@@ -393,7 +393,7 @@ TEST(AxisTicksTransport, FixedTicksTravelToTheWindow)
 
     // A property change reaches the model's live figure (epoch-size values
     // stay precise); an axes the figure does not have is refused.
-    daemon::FigureModel model;
+    daemon::FigureStore model;
     const auto          fid = model.create_figure("f");
     model.add_axes(fid, 0.0, 1.0, 0.0, 1.0, false);
     fb::AxesStateT              st;
@@ -533,7 +533,7 @@ TEST(TwinxTransport, TwinTravelsThroughSnapshotAndModel)
 
     // Daemon model: a twin takes no slot, keeps the host's x, continues its
     // colours.
-    daemon::FigureModel model;
+    daemon::FigureStore model;
     const auto          fid = model.create_figure("f");
     model.add_axes(fid, 0.0, 1.0, 0.0, 1.0, false);
     EXPECT_EQ(model.add_twin_axes(fid, 5), -1);
@@ -641,7 +641,7 @@ TEST(GridSeriesTransport, ClientPayloadWithoutExtentOrCoordinatesUsesTheDefaults
     // contour samples by level count without node coordinates.  The model
     // takes the SeriesData buffers as they are; the series keep their
     // defaults.
-    daemon::FigureModel model;
+    daemon::FigureStore model;
     const auto          fid = model.create_figure("f");
     model.add_axes(fid, 0.0, 1.0, 0.0, 1.0, false);
     uint32_t img    = 0;

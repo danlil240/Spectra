@@ -21,12 +21,13 @@
 #include <vector>
 
 #include "daemon/daemon_server.hpp"
-#include "daemon/figure_model.hpp"
+#include "daemon/figure_store.hpp"
 #include "daemon/process_manager.hpp"
 #include "daemon/python_message_handler.hpp"
 #include "daemon/session_graph.hpp"
 #include "daemon/topic_message_handler.hpp"
 #include "daemon/topic_registry.hpp"
+#include "daemon/window_feed.hpp"
 #include "doc/doc_state.hpp"
 #include "ipc/codec.hpp"
 #include "ipc/figure_document.hpp"
@@ -59,13 +60,14 @@ bool roomy_socketpair(int fds[2])
 struct FakeBackend
 {
     daemon::SessionGraph            graph;
-    daemon::FigureModel             model;
+    daemon::FigureStore             model;
+    daemon::WindowFeed              feed{model};
     daemon::ProcessManager          processes;
     std::vector<daemon::ClientSlot> clients;
     std::atomic<bool>               running{true};
     daemon::TopicRegistry           topics;
     daemon::DaemonContext
-        ctx{graph, model, processes, clients, running, topics, false, nullptr, {}, nullptr};
+        ctx{graph, model, feed, processes, clients, running, topics, false, nullptr, {}, nullptr};
 
     // The Python client's end; the backend's end is clients[0].
     std::unique_ptr<ipc::Connection> python;
@@ -321,14 +323,13 @@ TEST(GetDocument, AReadLeavesWhatTheWindowsWereSentAlone)
 {
     FakeBackend b;
     // The windows have the figure as it is now.
-    ASSERT_EQ(b.model.documents({b.backend_figure}).size(), 1u);
+    ASSERT_EQ(b.feed.documents({b.backend_figure}).size(), 1u);
     ASSERT_TRUE(test::set_axis_xlabel(b.model, b.backend_figure, 0, "x"));
     EXPECT_TRUE(b.model.document(b.backend_figure, true));
 
     ipc::StateDiffPayload rest;
     const uint64_t        changed[] = {b.backend_figure};
-    const auto            updates =
-        b.model.window_updates({}, 1, rest, [](uint64_t) { return true; }, changed);
+    const auto updates = b.feed.window_updates({}, 1, rest, [](uint64_t) { return true; }, changed);
     ASSERT_EQ(updates.size(), 1u);
     EXPECT_EQ(updates[0].figure_id, b.backend_figure);
     EXPECT_TRUE(updates[0].properties_first);

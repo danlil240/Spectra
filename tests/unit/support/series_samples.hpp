@@ -10,7 +10,7 @@
 
 #include <gtest/gtest.h>
 
-#include "daemon/figure_model.hpp"
+#include "daemon/figure_store.hpp"
 #include "doc/doc_state.hpp"
 #include "ipc/figure_document.hpp"
 
@@ -35,7 +35,7 @@ inline std::vector<uint8_t> series_data(const doc::fb::SeriesDataT& sd)
 }
 
 // The SeriesData of series i of the figure's document: its last whole buffer.
-inline std::optional<doc::fb::SeriesDataT> samples_in(const daemon::FigureModel& model,
+inline std::optional<doc::fb::SeriesDataT> samples_in(const daemon::FigureStore& model,
                                                       uint64_t                   figure_id,
                                                       uint32_t                   series_index)
 {
@@ -52,7 +52,7 @@ inline std::optional<doc::fb::SeriesDataT> samples_in(const daemon::FigureModel&
 }
 
 // The figure's FigureDoc, decoded.
-inline std::optional<doc::fb::FigureDocT> doc_of(const daemon::FigureModel& model,
+inline std::optional<doc::fb::FigureDocT> doc_of(const daemon::FigureStore& model,
                                                  uint64_t                   figure_id)
 {
     auto d = model.document(figure_id, false);

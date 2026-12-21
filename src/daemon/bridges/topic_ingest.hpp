@@ -5,7 +5,7 @@
 // them once per iteration.  The loop then calls apply_ingest_batches(), which
 // declares unseen topics, publishes every field into the TopicRegistry and
 // returns the samples each subscribed topic must fan out to its series.  The
-// FigureModel and client connections are only ever touched by that loop.
+// FigureStore and client connections are only ever touched by that loop.
 
 #pragma once
 

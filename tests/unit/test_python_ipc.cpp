@@ -3,7 +3,7 @@
 #include <spectra/series.hpp>
 
 #include "daemon/client_router.hpp"
-#include "daemon/figure_model.hpp"
+#include "daemon/figure_store.hpp"
 #include "daemon/topic_registry.hpp"
 #include "doc/doc_state.hpp"
 #include "ipc/codec.hpp"
@@ -496,11 +496,11 @@ TEST(DiffOpRoundTrip, SetSeriesLabel)
     EXPECT_EQ(decoded->ops[0].str_val, "sin(x)");
 }
 
-// ─── FigureModel unit tests ─────────────────────────────────────────────────
+// ─── FigureStore unit tests ─────────────────────────────────────────────────
 
-TEST(FigureModel, CreateFigureAndAddAxes)
+TEST(FigureStore, CreateFigureAndAddAxes)
 {
-    spectra::daemon::FigureModel model;
+    spectra::daemon::FigureStore model;
     auto                         fig_id = model.create_figure("Test Figure");
     EXPECT_NE(fig_id, 0u);
     EXPECT_EQ(model.figure_count(), 1u);
@@ -510,9 +510,9 @@ TEST(FigureModel, CreateFigureAndAddAxes)
     EXPECT_EQ(axes_idx, 0u);
 }
 
-TEST(FigureModel, AddSeriesAndSetSamples)
+TEST(FigureStore, AddSeriesAndSetSamples)
 {
-    spectra::daemon::FigureModel model;
+    spectra::daemon::FigureStore model;
     auto                         fig_id = model.create_figure("Test");
     model.add_axes(fig_id);
     auto series_idx = model.add_series(fig_id, "line1", "line");
@@ -535,9 +535,9 @@ TEST(FigureModel, AddSeriesAndSetSamples)
     EXPECT_EQ(l->y, (std::vector<float>{3.0f, 4.0f}));
 }
 
-TEST(FigureModel, AppendSeriesData)
+TEST(FigureStore, AppendSeriesData)
 {
-    spectra::daemon::FigureModel model;
+    spectra::daemon::FigureStore model;
     auto                         fig_id = model.create_figure("Test");
     model.add_axes(fig_id);
     model.add_series(fig_id, "line1", "line");
@@ -572,9 +572,9 @@ TEST(FigureModel, AppendSeriesData)
 
 // Python sends epoch-sized values as offsets inside the samples buffer: the
 // origins land in the series with their double precision.
-TEST(FigureModel, SetSeriesSamplesKeepsOffsets)
+TEST(FigureStore, SetSeriesSamplesKeepsOffsets)
 {
-    spectra::daemon::FigureModel model;
+    spectra::daemon::FigureStore model;
     auto                         fig_id = model.create_figure("Test");
     model.add_axes(fig_id);
     model.add_series(fig_id, "epoch", "line");
@@ -623,9 +623,9 @@ TEST(FigureModel, SetSeriesSamplesKeepsOffsets)
     EXPECT_EQ(code, 404);
 }
 
-TEST(FigureModel, AppendSeriesDataCarriesAxesIndexForSubplots)
+TEST(FigureStore, AppendSeriesDataCarriesAxesIndexForSubplots)
 {
-    spectra::daemon::FigureModel model;
+    spectra::daemon::FigureStore model;
     auto                         fig_id = model.create_figure("Test");
     model.add_axes(fig_id, 0, 1, 0, 1);
     model.add_axes(fig_id, 0, 1, 0, 1);
@@ -665,9 +665,9 @@ TEST(TopicRegistry, SubscribeReturnsRetainedSamplesForLateSubscriber)
     EXPECT_DOUBLE_EQ(retained[3], 30.0);
 }
 
-TEST(FigureModel, RevisionBumpsOnMutation)
+TEST(FigureStore, RevisionBumpsOnMutation)
 {
-    spectra::daemon::FigureModel model;
+    spectra::daemon::FigureStore model;
     auto                         r0     = model.revision();
     auto                         fig_id = model.create_figure("Test");
     auto                         r1     = model.revision();

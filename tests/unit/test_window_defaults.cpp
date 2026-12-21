@@ -6,7 +6,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/window_defaults.hpp>
 
-#include "daemon/figure_model.hpp"
+#include "daemon/figure_store.hpp"
 #include "ipc/message.hpp"
 #include "ui/app/zoom_level.hpp"
 #include "ui/figures/figure_manager.hpp"
@@ -30,9 +30,9 @@ TEST(WindowDefaults, SizeIsSharedByEveryRuntimePath)
     EXPECT_EQ(req.height, DEFAULT_WINDOW_HEIGHT);
 }
 
-TEST(WindowDefaults, DaemonFigureModelUsesSharedSize)
+TEST(WindowDefaults, DaemonFigureStoreUsesSharedSize)
 {
-    daemon::FigureModel model;
+    daemon::FigureStore model;
     const auto          id  = model.create_figure();
     const auto*         fig = model.live_figure(id);
     ASSERT_NE(fig, nullptr);

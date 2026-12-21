@@ -1088,52 +1088,9 @@ int main(int argc, char* argv[])
     const auto forget_gone = [&](spectra::Figure& fig, const spectra::agent::Gone& gone)
     {
         drop_callback_steps(fig);
-        for_each_ui(
-            [&](spectra::WindowUIContext& ui)
-            {
-#ifdef SPECTRA_USE_IMGUI
-                for (const spectra::Series* s : gone.series)
-                {
-                    if (ui.data_interaction)
-                        ui.data_interaction->notify_series_removed(s);
-                    if (ui.imgui_ui)
-                        ui.imgui_ui->notify_series_removed(s);
-                }
-                for (spectra::Axes* ax : gone.axes)
-                {
-                    ui.axis_link_mgr.remove_from_all(ax);
-                    if (ui.data_interaction)
-                        ui.data_interaction->forget_axes(ax);
-                    if (ui.imgui_ui)
-                        ui.imgui_ui->forget_axes(ax);
-                }
-                if (ui.fig_mgr)
-                    for (const spectra::FigureId rid : ui.fig_mgr->figure_ids())
-                        if (registry.get(rid) == &fig)
-                        {
-                            // View state is keyed by instance ID (never
-                            // reused): a gone axes' entry can never be picked
-                            // up by a new object, and the view models need no
-                            // removal call.  Only the home limits are dropped
-                            // here — the axes are alive while this hook runs;
-                            // the series are already destroyed, and reading
-                            // their ID would be a use-after-free.
-                            spectra::FigureState& st = ui.fig_mgr->state(rid);
-                            for (spectra::Axes* ax : gone.axes)
-                                st.forget_home(ax);
-                        }
-#endif
-#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
-                if (!gone.axes.empty())
-                {
-                    for (spectra::Axes* ax : gone.axes)
-                        ui.input_handler.forget_axes(&fig, ax);
-                    if (ui.input_handler.figure() == &fig && !ui.input_handler.active_axes())
-                        show_in({&ui}, &fig);
-                }
-#endif
-                (void)ui;
-            });
+        // The same as an in-process undo's (WindowUIContext::forget_nodes()).
+        for_each_ui([&](spectra::WindowUIContext& ui)
+                    { ui.forget_nodes(fig, gone.series, gone.axes); });
     };
     const spectra::agent::StructureHooks structure_hooks{
         [&](uint64_t, spectra::Figure& fig, const spectra::agent::Gone& gone)

@@ -139,8 +139,42 @@ std::vector<std::vector<uint8_t>> encode_samples(const Series& series,
 // encode_samples() buffer; for a chunked line each buffer appends).  False
 // when the bytes are not a valid buffer, are for another type, or their sizes
 // disagree (the series is then unchanged), or when a box plot or violin series
-// already has data.
-bool apply_samples(std::span<const uint8_t> bytes, Series& series);
+// already has data.  @p check_only: only says whether it would apply.
+bool apply_samples(std::span<const uint8_t> bytes, Series& series, bool check_only = false);
+
+// Replaces the samples of @p series, keeping the object: the first of
+// @p buffers (encode_samples() buffers) replaces them, the rest append, as
+// for a new series.  False when there are none, one does not verify or does
+// not apply (the series may then hold some of them), or the series is a box
+// plot or violin that has data (theirs only add up).  @p check_only: only
+// says whether it would apply, writing nothing.
+bool replace_samples(std::span<const std::vector<uint8_t>> buffers,
+                     Series&                               series,
+                     bool                                  check_only = false);
+
+// Points [first, first + count) of @p series, a line, scatter, 3D line or 3D
+// scatter (not a chunked line), as one fb::SeriesData buffer of its type
+// holding their x, y (and z) only.  Empty for another type, or when the
+// range reaches past the series' last point.
+std::vector<uint8_t> encode_points(const Series& series, size_t first, size_t count);
+
+// The number of points of an encode_points() buffer, or nothing when it does
+// not verify, is of another type, or its arrays differ in length.
+std::optional<size_t> points_in(std::span<const uint8_t> bytes);
+
+// Gives the points of @p series from @p first on the x, y (and z) of
+// encode_points() buffer @p bytes, in place (the point count stays).  False,
+// the series unchanged, when points_in() refuses the buffer, it is not of the
+// series' type, or it reaches past the series' last point.  @p check_only:
+// only says whether it would apply.
+bool apply_points(std::span<const uint8_t> bytes,
+                  size_t                   first,
+                  Series&                  series,
+                  bool                     check_only = false);
+
+// The samples type of an fb::SeriesData buffer, or fb::SeriesSamples::NONE
+// when the bytes do not verify or hold no samples.
+fb::SeriesSamples samples_type_of(std::span<const uint8_t> bytes);
 
 // True when @p bytes are a well-formed samples buffer (they may still not fit
 // a given series).

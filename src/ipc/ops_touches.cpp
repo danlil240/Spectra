@@ -15,8 +15,17 @@ std::vector<OpsTouches::Key> OpsTouches::keys(uint64_t figure, const SeriesOp& o
     {
         case SeriesOp::Kind::Remove:
         case SeriesOp::Kind::Create:
+            // They bring their samples (or take them): a later Samples or
+            // Points of the series is not undone over them, nor they over it.
+            ks.push_back(Key{figure, Structure, op.series, 0, 0, 0, 0});
+            ks.push_back(Key{figure, Samples, op.series, 0, 0, 0, 0});
+            break;
         case SeriesOp::Kind::Move:
             ks.push_back(Key{figure, Structure, op.series, 0, 0, 0, 0});
+            break;
+        case SeriesOp::Kind::Samples:
+        case SeriesOp::Kind::Points:
+            ks.push_back(Key{figure, Samples, op.series, 0, 0, 0, 0});
             break;
         case SeriesOp::Kind::Set:
         {

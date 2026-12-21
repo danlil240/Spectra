@@ -67,8 +67,26 @@ void UndoManager::push(UndoAction action)
 
 // ─── Undo / Redo ─────────────────────────────────────────────────────────────
 
+void UndoManager::set_wait_check(std::function<bool()> waiting)
+{
+    std::lock_guard lock(mutex_);
+    wait_check_ = std::move(waiting);
+}
+
+bool UndoManager::waiting() const
+{
+    std::function<bool()> check;
+    {
+        std::lock_guard lock(mutex_);
+        check = wait_check_;
+    }
+    return check && check();
+}
+
 bool UndoManager::undo()
 {
+    if (waiting())
+        return false;
     std::function<void()> fn;
     {
         std::lock_guard lock(mutex_);
@@ -94,6 +112,8 @@ bool UndoManager::undo()
 
 bool UndoManager::redo()
 {
+    if (waiting())
+        return false;
     std::function<void()> fn;
     {
         std::lock_guard lock(mutex_);

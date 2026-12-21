@@ -54,7 +54,6 @@ ScatterSeries3D::append  adds samples, saved as SeriesData
 ChunkedLineSeries::append  adds samples, saved as SeriesData
 ChunkedLineSeries::load_binary  reads samples from a file, saved as SeriesData
 ChunkedLineSeries::load_binary_columns  reads samples from a file, saved as SeriesData
-ChunkedLineSeries::set_data  replaces the samples, saved as SeriesData (loaded with append_batch)
 
 # ─── Shape builders: each adds a ShapeDef or edits the last one, and the
 # ─── shape list is saved (ShapesState, Shapes3DState)

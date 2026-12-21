@@ -31,8 +31,10 @@ class OpsTouches
 
     // @p ops (a step's on figure @p figure, stamped @p since) without what a
     // note() touched after @p since: a Remove, Create or Move of a series
-    // whose structure was touched; of a Set the props that were touched (the
-    // op goes when none is left); a Layout when the layout was touched.
+    // whose structure was touched (a Remove or Create: or its samples); a
+    // Samples or Points of a series whose samples were touched; of a Set the
+    // props that were touched (the op goes when none is left); a Layout when
+    // the layout was touched.
     std::vector<SeriesOp> fresh(uint64_t                  figure,
                                 uint64_t                  since,
                                 std::span<const SeriesOp> ops) const;
@@ -42,12 +44,14 @@ class OpsTouches
 
    private:
     // What an op touches: a series' structure (Remove, Create, Move), one
-    // property of one node (Set), or the figure's axes layout (Layout).
+    // property of one node (Set), the figure's axes layout (Layout), or a
+    // series' samples (Samples, Points; Remove and Create too).
     enum Target : uint8_t
     {
         Structure = 0,
         Set       = 1,
         Layout    = 2,
+        Samples   = 3,
     };
 
     // A key: the figure, the target's kind, and what names it inside (a

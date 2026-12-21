@@ -9,8 +9,9 @@
 #include <utility>
 
 #include "ui/app/window_ui_context.hpp"
+#include "ui/commands/doc_edit.hpp"
 #include "ui/commands/plot_kind.hpp"
-#include "ui/commands/series_clipboard.hpp"
+#include "ui/commands/series_ops.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/overlay/plot_overlay_dialog.hpp"
 #include "ui/plot/plot_annotations.hpp"
@@ -58,43 +59,34 @@ std::vector<CommandDescriptor> make_plot_commands(CommandContext& ctx)
         return ax;
     };
 
-    auto push_ref_line_undo = [&undo_mgr](Axes* ax, Series* created, const std::string& desc)
+    // The open figure that owns @p ax (the undo step is recorded on it).
+    auto figure_of = [&imgui_ui](Axes* ax) -> Figure*
     {
-        if (!ax || !created)
+        if (!imgui_ui || !ax)
+            return nullptr;
+        const series_ops::Host&   host = imgui_ui->series_ops_host();
+        const series_ops::AxesRef ref  = series_ops::find_axes(host, ax);
+        return ref.axes && host.figure ? host.figure(ref.figure) : nullptr;
+    };
+    // A reference line at 0 as one undo step by node ID.
+    auto add_zero_line = [&undo_mgr, figure_of](Axes* ax, bool horizontal, const std::string& desc)
+    {
+        if (!ax)
             return;
-        auto         snap    = SeriesClipboard::snapshot(*created);
-        const double x_off   = created->x_offset();
-        const double y_off   = created->y_offset();
-        auto         cur_ptr = std::make_shared<Series*>(created);
-        undo_mgr.push(UndoAction{desc,
-                                 [ax, cur_ptr]()
-                                 {
-                                     if (!*cur_ptr)
-                                         return;
-                                     const auto& sv = ax->series();
-                                     for (size_t i = 0; i < sv.size(); ++i)
-                                     {
-                                         if (sv[i].get() == *cur_ptr)
-                                         {
-                                             ax->remove_series(i);
-                                             *cur_ptr = nullptr;
-                                             break;
-                                         }
-                                     }
-                                 },
-                                 [ax, cur_ptr, snap, x_off, y_off]()
-                                 {
-                                     Series* s = SeriesClipboard::paste_to(*ax, snap);
-                                     if (s)
-                                     {
-                                         s->x_offset(x_off);
-                                         s->y_offset(y_off);
-                                         s->set_reference_line(true);
-                                         s->set_excluded_from_autoscale(true);
-                                         s->set_show_in_legend(false);
-                                     }
-                                     *cur_ptr = s;
-                                 }});
+        const auto add = [&](StructureChange&)
+        {
+            if (horizontal)
+                ui::add_horizontal_reference_line(*ax, 0.0, "y = 0");
+            else
+                ui::add_vertical_reference_line(*ax, 0.0, "x = 0");
+        };
+        if (Figure* fig = figure_of(ax))
+            edit_structure(&undo_mgr, *fig, desc, add);
+        else
+        {
+            StructureChange none;
+            add(none);
+        }
     };
 
     cmds.push_back({"plot.hline_zero",
@@ -102,43 +94,30 @@ std::vector<CommandDescriptor> make_plot_commands(CommandContext& ctx)
                     "",
                     "Plot",
                     0,
-                    [resolve_target_axes, push_ref_line_undo]()
-                    {
-                        Axes* ax = resolve_target_axes();
-                        if (ax)
-                        {
-                            Series* s = &ui::add_horizontal_reference_line(*ax, 0.0, "y = 0");
-                            push_ref_line_undo(ax, s, "Add Y = 0 line");
-                        }
-                    }});
+                    [resolve_target_axes, add_zero_line]()
+                    { add_zero_line(resolve_target_axes(), true, "Add Y = 0 line"); }});
 
     cmds.push_back({"plot.vline_zero",
                     "Add X = 0 Line",
                     "",
                     "Plot",
                     0,
-                    [resolve_target_axes, push_ref_line_undo]()
-                    {
-                        Axes* ax = resolve_target_axes();
-                        if (ax)
-                        {
-                            Series* s = &ui::add_vertical_reference_line(*ax, 0.0, "x = 0");
-                            push_ref_line_undo(ax, s, "Add X = 0 line");
-                        }
-                    }});
+                    [resolve_target_axes, add_zero_line]()
+                    { add_zero_line(resolve_target_axes(), false, "Add X = 0 line"); }});
 
     cmds.push_back({"plot.hline",
                     "Add Horizontal Line...",
                     "",
                     "Plot",
                     0,
-                    [&imgui_ui, &undo_mgr, resolve_target_axes]()
+                    [&imgui_ui, &undo_mgr, figure_of, resolve_target_axes]()
                     {
                         if (!imgui_ui || !imgui_ui->is_initialized())
                             return;
                         Axes* ax = resolve_target_axes();
                         if (ax)
                             imgui_ui->plot_overlay_dialog().open(
+                                figure_of(ax),
                                 ax,
                                 ui::PlotOverlayDialog::Mode::HorizontalLine,
                                 &undo_mgr);
@@ -149,13 +128,14 @@ std::vector<CommandDescriptor> make_plot_commands(CommandContext& ctx)
                     "",
                     "Plot",
                     0,
-                    [&imgui_ui, &undo_mgr, resolve_target_axes]()
+                    [&imgui_ui, &undo_mgr, figure_of, resolve_target_axes]()
                     {
                         if (!imgui_ui || !imgui_ui->is_initialized())
                             return;
                         Axes* ax = resolve_target_axes();
                         if (ax)
                             imgui_ui->plot_overlay_dialog().open(
+                                figure_of(ax),
                                 ax,
                                 ui::PlotOverlayDialog::Mode::VerticalLine,
                                 &undo_mgr);
@@ -166,13 +146,14 @@ std::vector<CommandDescriptor> make_plot_commands(CommandContext& ctx)
                     "",
                     "Plot",
                     0,
-                    [&imgui_ui, &undo_mgr, resolve_target_axes]()
+                    [&imgui_ui, &undo_mgr, figure_of, resolve_target_axes]()
                     {
                         if (!imgui_ui || !imgui_ui->is_initialized())
                             return;
                         Axes* ax = resolve_target_axes();
                         if (ax)
                             imgui_ui->plot_overlay_dialog().open(
+                                figure_of(ax),
                                 ax,
                                 ui::PlotOverlayDialog::Mode::Function,
                                 &undo_mgr);

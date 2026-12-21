@@ -25,6 +25,7 @@
     #include "core/axis_text_style.hpp"
     #include "ui/commands/axis_scale_actions.hpp"
     #include "ui/commands/command_registry.hpp"
+    #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/series_clipboard.hpp"
     #include "ui/data/series_statistics.hpp"
     #include "ui/commands/undoable_property.hpp"
@@ -1202,57 +1203,36 @@ void Inspector::draw_series_browser(Figure& fig)
                 // push (0 without an undo manager).
                 auto remove_row = [&](const char* description) -> size_t
                 {
-                    Series*        deleted = s.get();
-                    auto           snap    = SeriesClipboard::snapshot(*deleted);
-                    const size_t   at      = static_cast<size_t>(s_idx);
-                    const uint64_t node    = deleted->node_id();
-                    if (on_series_deleted_)
-                        on_series_deleted_(*ax_base, *deleted, false);
-                    if (defer_removal_)
-                        defer_removal_(ax_base, deleted);
+                    Series*      deleted = s.get();
+                    const size_t at      = static_cast<size_t>(s_idx);
+                    // Taken out as one undo step by node ID (edit_structure()); a removal
+                    // deferred to the frame end leaves the series listed until then.
+                    const auto take_out = [&](StructureChange& c)
+                    {
+                        keep_samples(*deleted);   // the undo's Create holds them
+                        if (on_series_deleted_)
+                            on_series_deleted_(*ax_base, *deleted, false);
+                        if (defer_removal_)
+                        {
+                            defer_removal_(ax_base, deleted);
+                            c.leaving.push_back(deleted);
+                        }
+                        else
+                            ax_base->remove_series(at);
+                    };
+                    if (undo_mgr_ && drawn_figure_)
+                        edit_structure(undo_mgr_, *drawn_figure_, description, take_out);
                     else
-                        ax_base->remove_series(at);
+                    {
+                        StructureChange none;
+                        take_out(none);
+                    }
                     // A click right after a removal lands on the row that moved
                     // up: ignore it until the pointer moves (QA S4-32).
                     removal_guard_   = true;
                     removal_guard_x_ = ImGui::GetIO().MousePos.x;
                     removal_guard_y_ = ImGui::GetIO().MousePos.y;
-                    if (!undo_mgr_)
-                        return 0;
-                    auto cur = std::make_shared<Series*>(nullptr);
-                    undo_mgr_->push(
-                        UndoAction{description,
-                                   [ax_base, snap, cur, at, node, restored = on_series_restored_]()
-                                   {
-                                       *cur = SeriesClipboard::paste_to(*ax_base, snap);
-                                       const size_t last = ax_base->series().size() - 1;
-                                       if (*cur && at < last)
-                                           ax_base->move_series(last, at);
-                                       if (*cur)
-                                       {
-                                           (*cur)->set_node_id(node);
-                                           if (restored)
-                                               restored(*ax_base, **cur, false, std::min(at, last));
-                                       }
-                                   },
-                                   [ax_base, cur, removed = on_series_deleted_]()
-                                   {
-                                       if (!*cur)
-                                           return;
-                                       const auto& sv = ax_base->series();
-                                       for (size_t k = 0; k < sv.size(); ++k)
-                                       {
-                                           if (sv[k].get() == *cur)
-                                           {
-                                               if (removed)
-                                                   removed(*ax_base, **cur, false);
-                                               ax_base->remove_series(k);
-                                               *cur = nullptr;
-                                               break;
-                                           }
-                                       }
-                                   }});
-                    return undo_mgr_->undo_count();
+                    return undo_mgr_ ? undo_mgr_->undo_count() : 0;
                 };
 
                 // Copy
@@ -1985,45 +1965,24 @@ void Inspector::draw_axes3d_properties(Axes3D& ax, int index)
 
 Series& Inspector::add_reference_line(Axes& ax, bool horizontal, double value)
 {
-    Series& made = horizontal ? add_horizontal_reference_line(ax, value)
-                              : add_vertical_reference_line(ax, value);
-    if (!undo_mgr_)
-        return made;
-    // As the Plot menu's Y = 0 / X = 0 lines: undo removes this series, redo
-    // pastes it back as a reference line.
-    Axes*        axp  = &ax;
-    auto         snap = SeriesClipboard::snapshot(made);
-    const double xo   = made.x_offset();
-    const double yo   = made.y_offset();
-    auto         cur  = std::make_shared<Series*>(&made);
-    undo_mgr_->push(
-        UndoAction{horizontal ? "Add horizontal reference line" : "Add vertical reference line",
-                   [axp, cur]()
-                   {
-                       const auto& sv = axp->series();
-                       for (size_t i = 0; *cur && i < sv.size(); ++i)
-                       {
-                           if (sv[i].get() == *cur)
-                           {
-                               axp->remove_series(i);
-                               *cur = nullptr;
-                           }
-                       }
-                   },
-                   [axp, cur, snap, xo, yo]()
-                   {
-                       Series* s = SeriesClipboard::paste_to(*axp, snap);
-                       if (s)
-                       {
-                           s->x_offset(xo);
-                           s->y_offset(yo);
-                           s->set_reference_line(true);
-                           s->set_excluded_from_autoscale(true);
-                           s->set_show_in_legend(false);
-                       }
-                       *cur = s;
-                   }});
-    return made;
+    Series*    made = nullptr;
+    const auto add  = [&](StructureChange&)
+    {
+        made = horizontal ? &add_horizontal_reference_line(ax, value)
+                          : &add_vertical_reference_line(ax, value);
+    };
+    // One undo step by node ID: undo takes the line out, redo makes it again.
+    if (undo_mgr_ && drawn_figure_)
+        edit_structure(undo_mgr_,
+                       *drawn_figure_,
+                       horizontal ? "Add horizontal reference line" : "Add vertical reference line",
+                       add);
+    else
+    {
+        StructureChange none;
+        add(none);
+    }
+    return *made;
 }
 
 void Inspector::draw_reference_lines(Axes& ax)

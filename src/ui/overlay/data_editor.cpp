@@ -15,6 +15,7 @@
 
     #include "imgui.h"
 
+    #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/undo_manager.hpp"
     #include "ui/imgui/widgets.hpp"
     #include "ui/overlay/readout_format.hpp"
@@ -135,8 +136,31 @@ void DataEditor::set_highlighted_point(const Series* series, size_t point_index)
     highlighted_point_index_ = point_index;
 }
 
+void DataEditor::commit_samples(Series&                      series,
+                                size_t                       point,
+                                std::string                  label,
+                                const std::function<void()>& change)
+{
+    // One undo step by node ID: a Points op rewrites the point in place (the
+    // series keeps its object, its data tips and selection).
+    const auto rewrite = [&](StructureChange& told)
+    {
+        keep_samples(series);   // the undo's Points op holds the old point
+        change();
+        told.points.push_back({&series, point, 1});
+    };
+    if (undo_mgr_ && drawn_figure_)
+        edit_structure(undo_mgr_, *drawn_figure_, std::move(label), rewrite);
+    else
+    {
+        StructureChange none;
+        rewrite(none);
+    }
+}
+
 void DataEditor::draw(Figure& figure)
 {
+    drawn_figure_ = &figure;
     // Title
     if (font_title_)
         ImGui::PushFont(font_title_);
@@ -472,14 +496,10 @@ void DataEditor::draw_data_table_2d(Series& series, int series_idx, bool multi_s
             }
         };
 
-        apply_val(new_stored);
-        if (undo_mgr_)
-        {
-            const std::string desc = std::format("Edit {}[{}]", col == 0 ? "X" : "Y", row);
-            undo_mgr_->push(UndoAction{desc,
-                                       [apply_val, old_stored]() { apply_val(old_stored); },
-                                       [apply_val, new_stored]() { apply_val(new_stored); }});
-        }
+        commit_samples(series,
+                       idx,
+                       std::format("Edit {}[{}]", col == 0 ? "X" : "Y", row),
+                       [&]() { apply_val(new_stored); });
     };
 
     auto draw_cell = [&](int row, int col, double display_val, const char* prefix)
@@ -767,15 +787,11 @@ void DataEditor::draw_data_table_3d(Series& series, int series_idx, bool multi_s
             }
         };
 
-        apply_val(new_stored);
-        if (undo_mgr_)
-        {
-            const char*       axis = (col == 0) ? "X" : (col == 1 ? "Y" : "Z");
-            const std::string desc = std::format("Edit {}[{}]", axis, row);
-            undo_mgr_->push(UndoAction{desc,
-                                       [apply_val, old_stored]() { apply_val(old_stored); },
-                                       [apply_val, new_stored]() { apply_val(new_stored); }});
-        }
+        const char* axis = (col == 0) ? "X" : (col == 1 ? "Y" : "Z");
+        commit_samples(series,
+                       idx,
+                       std::format("Edit {}[{}]", axis, row),
+                       [&]() { apply_val(new_stored); });
     };
 
     auto draw_cell_3d = [&](int row, int col, double display_val, const char* prefix)

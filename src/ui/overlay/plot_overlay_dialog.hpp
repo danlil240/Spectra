@@ -8,8 +8,9 @@ struct ImFont;
 
 namespace spectra
 {
+class Figure;
 class UndoManager;
-}
+}   // namespace spectra
 
 namespace spectra::ui
 {
@@ -25,7 +26,9 @@ class PlotOverlayDialog
         Function,
     };
 
-    void open(Axes* axes, Mode mode, UndoManager* undo = nullptr);
+    // @p figure is the figure that owns @p axes: the undo step is recorded
+    // on it.
+    void open(Figure* figure, Axes* axes, Mode mode, UndoManager* undo = nullptr);
     void close();
     bool is_open() const { return open_; }
     void draw();
@@ -37,6 +40,7 @@ class PlotOverlayDialog
 
     bool         open_     = false;
     Mode         mode_     = Mode::HorizontalLine;
+    Figure*      figure_   = nullptr;
     Axes*        axes_     = nullptr;
     UndoManager* undo_mgr_ = nullptr;
 

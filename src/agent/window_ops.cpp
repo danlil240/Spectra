@@ -161,11 +161,12 @@ std::vector<ipc::SeriesOp> WindowOps::unmarked(uint64_t figure_id) const
     return out;
 }
 
-void WindowOps::queue(uint64_t figure_id, std::span<const ipc::SeriesOp> ops)
+void WindowOps::queue(uint64_t figure_id, std::span<const ipc::SeriesOp> ops, bool marks)
 {
     for (const auto& op : ops)
         queued_.emplace_back(figure_id, op);
-    mark();
+    if (marks)
+        mark();
 }
 
 ipc::FigureDocument WindowOps::shadow_document(uint64_t                   figure_id,

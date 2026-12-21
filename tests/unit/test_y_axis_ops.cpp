@@ -12,6 +12,8 @@
 #include <sstream>
 #include <vector>
 
+#include "ui/commands/doc_edit.hpp"
+#include "ui/commands/ops_undo.hpp"
 #include "ui/commands/series_ops.hpp"
 #include "ui/commands/style_undo.hpp"
 #include "ui/commands/undo_manager.hpp"
@@ -63,6 +65,8 @@ struct Fixture
             }
         };
         host.undo = &undo;
+        // As the app: structure steps hold figure IDs, not pointers.
+        OpsUndo::install(undo, OpsUndo::Figures{host.figure_ids, host.figure});
     }
 
     Axes& ax() { return *figures[1]->axes_mut()[0]; }
@@ -151,37 +155,59 @@ TEST(YAxisOps, UndoAndRedoMoveTheSeriesAndTheRightAxis)
     y_axis_ops::move_to_side(f.host, {f.ref(b, &f.ax())}, Side::Right, "Move to right Y axis");
     Axes* twin = f.ax().twin();
     ASSERT_NE(twin, nullptr);
-    twin->ylabel("speed");
-    twin->ylim(50.0, 250.0);
+    // Labelled and zoomed as the inspector does it: a step of its own.
+    edit(&f.undo,
+         *f.figures[1],
+         "Right axis",
+         [&]
+         {
+             twin->ylabel("speed");
+             twin->ylim(50.0, 250.0);
+         });
+    const auto labels = [](const Axes& ax)
+    {
+        std::vector<std::string> out;
+        for (const auto& s : ax.series())
+            out.push_back(s->label());
+        return out;
+    };
 
-    // Undo: b is back in its old place, the right axis is gone.
+    // Undo both: b is back in its old place, the right axis is gone.
+    ASSERT_TRUE(f.undo.undo());
     ASSERT_TRUE(f.undo.undo());
     EXPECT_EQ(f.ax().twin(), nullptr);
-    ASSERT_EQ(f.ax().series().size(), 3u);
-    EXPECT_EQ(f.ax().series()[0].get(), &a);
-    EXPECT_EQ(f.ax().series()[1].get(), &b);
+    EXPECT_EQ(labels(f.ax()), (std::vector<std::string>{"a", "b", "c"}));
+    EXPECT_EQ(f.ax().series()[0].get(), &a);   // a and c never moved
     EXPECT_EQ(f.ax().series()[2].get(), &c);
 
-    // Redo: the same right axis comes back, with its label and range.
+    // Redo both: the right axis comes back (by node ID), with its label and
+    // range.
     ASSERT_TRUE(f.undo.redo());
-    ASSERT_EQ(f.ax().twin(), twin);
+    ASSERT_TRUE(f.undo.redo());
+    twin = f.ax().twin();
+    ASSERT_NE(twin, nullptr);
     EXPECT_EQ(twin->ylabel(), "speed");
     EXPECT_DOUBLE_EQ(twin->y_limits().min, 50.0);
-    ASSERT_EQ(twin->series().size(), 1u);
-    EXPECT_EQ(twin->series()[0].get(), &b);
+    EXPECT_EQ(labels(*twin), (std::vector<std::string>{"b"}));
+    EXPECT_EQ(labels(f.ax()), (std::vector<std::string>{"a", "c"}));
     EXPECT_TRUE(f.ax().x_shared());
 
     // Back to the left, then undo that: the right axis is restored as it was.
-    y_axis_ops::move_to_side(f.host, {f.ref(b, twin)}, Side::Left, "Move to left Y axis");
+    Series& b2 = *twin->series_mut()[0];
+    y_axis_ops::move_to_side(f.host, {f.ref(b2, twin)}, Side::Left, "Move to left Y axis");
     EXPECT_EQ(f.ax().twin(), nullptr);
     ASSERT_TRUE(f.undo.undo());
-    ASSERT_EQ(f.ax().twin(), twin);
+    twin = f.ax().twin();
+    ASSERT_NE(twin, nullptr);
     EXPECT_EQ(twin->ylabel(), "speed");
     EXPECT_DOUBLE_EQ(twin->y_limits().max, 250.0);
-    EXPECT_EQ(twin->series()[0].get(), &b);
+    EXPECT_EQ(labels(*twin), (std::vector<std::string>{"b"}));
 }
 
-TEST(YAxisOps, CallsBackForEveryMoveIncludingUndo)
+// The move calls back with the series it moved.  Undo and redo do not: they
+// take the series out and make it again by node ID (ops), which reaches the
+// axes' series-removed callbacks instead.
+TEST(YAxisOps, CallsBackForTheMoveAndUndoMovesByNodeId)
 {
     Fixture             f;
     auto&               s = f.add(0.0f, 1.0f, "s");
@@ -196,12 +222,19 @@ TEST(YAxisOps, CallsBackForEveryMoveIncludingUndo)
     ASSERT_EQ(to.size(), 1u);
     Axes* twin = to[0];
     EXPECT_TRUE(twin->is_twin());
+    const uint64_t node = s.node_id();
+    EXPECT_NE(node, 0u);
     ASSERT_TRUE(f.undo.undo());
-    ASSERT_EQ(to.size(), 2u);
-    EXPECT_EQ(to[1], &f.ax());
+    EXPECT_EQ(to.size(), 1u);
+    EXPECT_EQ(f.ax().twin(), nullptr);
+    ASSERT_EQ(f.ax().series().size(), 1u);
+    EXPECT_EQ(f.ax().series()[0]->node_id(), node);
     ASSERT_TRUE(f.undo.redo());
-    ASSERT_EQ(to.size(), 3u);
-    EXPECT_EQ(to[2], twin);
+    EXPECT_EQ(to.size(), 1u);
+    ASSERT_NE(f.ax().twin(), nullptr);
+    ASSERT_EQ(f.ax().twin()->series().size(), 1u);
+    EXPECT_EQ(f.ax().twin()->series()[0]->node_id(), node);
+    EXPECT_TRUE(f.ax().series().empty());
 }
 
 TEST(YAxisOps, RightAxisSeriesWorkWithOtherSeriesOperations)
@@ -212,6 +245,7 @@ TEST(YAxisOps, RightAxisSeriesWorkWithOtherSeriesOperations)
     y_axis_ops::move_to_side(f.host, {f.ref(b, &f.ax())}, Side::Right, "Right");
     Axes* twin = f.ax().twin();
     ASSERT_NE(twin, nullptr);
+    const uint64_t b_node = b.node_id();
 
     // The right axis belongs to the figure, so delete / cut find its series.
     EXPECT_TRUE(series_ops::figure_owns_axes(*f.figures[1], twin));
@@ -223,11 +257,13 @@ TEST(YAxisOps, RightAxisSeriesWorkWithOtherSeriesOperations)
     // undo the move: the move step still finds it.
     ASSERT_TRUE(f.undo.undo());
     ASSERT_EQ(twin->series().size(), 1u);
-    Series* back = twin->series()[0].get();
+    const uint64_t back = twin->series()[0]->node_id();
+    EXPECT_EQ(back, b_node);
     ASSERT_TRUE(f.undo.undo());
     EXPECT_EQ(f.ax().twin(), nullptr);
     ASSERT_EQ(f.ax().series().size(), 2u);
-    EXPECT_EQ(f.ax().series()[1].get(), back);
+    EXPECT_EQ(f.ax().series()[1]->node_id(), back);
+    EXPECT_EQ(f.ax().series()[1]->label(), "b");
 }
 
 TEST(YAxisOps, StaleReferencesAreSkipped)

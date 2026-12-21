@@ -81,7 +81,10 @@ class WindowUndo : public std::enable_shared_from_this<WindowUndo>
     // makes @p action the step of their inverse (see the top of this file).
     // False when the figure is not a built one of this window's, or the
     // backend takes no requests for it (edit() then keeps the step by
-    // pointer, and the figure's edits stay in this window).
+    // pointer, and the figure's edits stay in this window).  A structure
+    // edit of a built figure is never left to a step by pointer: when its
+    // ops cannot be found it sets edit.refused (no step).  A dropped edit
+    // (edit.dropped) marks the ops queued for it.
     bool edited(const DocEdit& edit, UndoAction& action);
 
     // A STATE_OPS: ops from another window are noted, so undo leaves what
@@ -125,6 +128,14 @@ class WindowUndo : public std::enable_shared_from_this<WindowUndo>
         std::vector<uint8_t>       after;    // the shadow after the last flip
     };
 
+    // edited() for an edit_structure(): the ops its series_ops host queued
+    // and those still to queue (ipc::structure_ops() against the shadow, or,
+    // while flips wait, against what the figure showed before the edit; the
+    // edit's ops then join the flips' waiting).
+    bool structure_edited(uint64_t                   id,
+                          const ipc::FigureDocument& cache,
+                          const DocEdit&             edit,
+                          UndoAction&                action);
     void flip(Step& step);
     void rebuild(uint64_t figure_id);
 

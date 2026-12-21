@@ -520,6 +520,11 @@ struct SeriesOp
         Move   = 2,   // series `series` (its data and properties) to `axes` at `index`
         Set    = 3,   // properties `props` of a node to their values in `state`
         Layout = 4,   // the figure's axes, grid cells and twins as `entry` (below)
+        // In place (the series keeps its node ID and, in a built Figure, its
+        // object):
+        Samples = 5,   // series `series` takes `samples` (as Create's)
+        Points  = 6,   // points [index, index + n) of series `series` take the
+                       // n points of `samples[0]` (below)
     };
     Kind     kind   = Kind::Remove;
     uint64_t series = 0;
@@ -532,7 +537,11 @@ struct SeriesOp
     // replaces, the rest append).  Layout: a doc::fb::FigureDoc buffer with
     // only grid_rows, grid_cols and the figure's 2D axes after the change
     // (ipc::layout_op()): an entry with a state is a new axes, one without
-    // keeps its state, an axes not listed is removed.
+    // keeps its state, an axes not listed is removed.  Samples: the series'
+    // samples as Create's (one buffer at least; the first replaces them all).
+    // Points: one doc::encode_points() buffer, whose x, y (and z) overwrite
+    // the series' from point `index` on; the point count stays, and an op
+    // that reaches past the last point is refused.
     std::vector<uint8_t>              entry;
     std::vector<std::vector<uint8_t>> samples;
     // Set: the node's table (PropertyNode below): Figure; Axes the axes

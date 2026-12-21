@@ -1566,7 +1566,8 @@ bool FigureStore::apply_ops(uint64_t                       figure_id,
     for (size_t k = 0; k < ops.size(); ++k)
     {
         const ipc::SeriesOp& op = ops[k];
-        if (op.kind == ipc::SeriesOp::Kind::Set)
+        if (op.kind == ipc::SeriesOp::Kind::Set || op.kind == ipc::SeriesOp::Kind::Samples
+            || op.kind == ipc::SeriesOp::Kind::Points)
             continue;   // no slot changes (followed after the ops apply)
         if (op.series == 0)
             continue;   // a Layout takes no series slot; the rest are refused below
@@ -1749,6 +1750,18 @@ bool FigureStore::apply_ops(uint64_t                       figure_id,
         if (op.kind == ipc::SeriesOp::Kind::Move)
             retarget(was, slot.id);
     }
+
+    // Samples replaced in place: the windows have them (the ops), but points
+    // appended before and not sent yet are not the series' last ones now.
+    // Its samples go to the windows whole with the next update instead.
+    if (observer_)
+        for (const ipc::SeriesOp& op : ops)
+            if (op.kind == ipc::SeriesOp::Kind::Samples)
+            {
+                int32_t axes_index = -1;
+                if (const Series* s = live_series(op.series, axes_index))
+                    observer_->samples_replaced(fd->id, s->instance_id());
+            }
 
     // Property sets: what the store keeps beside the Figure follows, as for
     // a client's set_properties().

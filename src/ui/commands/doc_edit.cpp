@@ -1,9 +1,14 @@
 #include "ui/commands/doc_edit.hpp"
 
+#include <algorithm>
 #include <memory>
 #include <span>
+#include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/logger.hpp>
+#include <spectra/series.hpp>
+#include <string>
+#include <unordered_map>
 #include <utility>
 
 #include "doc/doc_state.hpp"
@@ -16,20 +21,25 @@ namespace spectra
 namespace
 {
 
-// True when FigureDoc buffers @p a and @p b have the same grid, axes, series
-// (node IDs, types and places) and annotation counts: only properties
-// differ, and ipc::property_ops() sees every change between them.
-bool same_structure(std::span<const uint8_t> a, std::span<const uint8_t> b)
+// How FigureDoc buffers @p a and @p b differ beyond properties.
+enum class Differs
+{
+    Properties,    // only properties: ipc::property_ops() sees every change
+    Annotations,   // also an axes' annotation count (no op makes one)
+    Structure,     // the grid, axes or series (node IDs, types, places)
+};
+
+Differs how_differs(std::span<const uint8_t> a, std::span<const uint8_t> b)
 {
     const auto x = doc::decode<doc::fb::FigureDocT>(a);
     const auto y = doc::decode<doc::fb::FigureDocT>(b);
     if (!x || !y || !doc::same_structure(*x, *y))
-        return false;
+        return Differs::Structure;
     // same_structure() checked that every axes entry is there.
     for (size_t i = 0; i < x->axes.size(); ++i)
         if (x->axes[i]->annotations.size() != y->axes[i]->annotations.size())
-            return false;
-    return true;
+            return Differs::Annotations;
+    return Differs::Properties;
 }
 
 }   // namespace
@@ -53,10 +63,24 @@ bool edit(UndoManager*                 mgr,
         change();
     if (!ipc::property_ops(fig, e.before.doc, e.ops))
         return false;   // our own encoding: does not happen
-    if (!same_structure(e.before.doc, ipc::encode_figure_doc(fig)))
-        SPECTRA_LOG_WARN("undo",
-                         "\"{}\" changed the figure's structure: only its property changes undo",
-                         label);
+    switch (how_differs(e.before.doc, ipc::encode_figure_doc(fig)))
+    {
+        case Differs::Structure:
+            SPECTRA_LOG_WARN(
+                "undo",
+                "\"{}\" changed the figure's structure: only its property changes undo",
+                label);
+            break;
+        case Differs::Annotations:
+            // Annotations added or removed (a loaded workspace's) are no ops:
+            // the step leaves them as they are.
+            SPECTRA_LOG_DEBUG("undo",
+                              "\"{}\" changed an axes' annotation count: not undone",
+                              label);
+            break;
+        case Differs::Properties:
+            break;
+    }
     if (e.ops.empty())
         return false;
     std::string why;
@@ -89,11 +113,378 @@ bool edit(UndoManager*                 mgr,
     return true;
 }
 
-bool flip_ops(Figure& fig, std::vector<ipc::SeriesOp>& ops, std::string* why)
+bool name_nodes(Figure&                                 fig,
+                std::span<const Series* const>          skip,
+                const std::function<uint64_t(Figure&)>& new_id)
 {
-    // The ops that still apply, one by one, to the figure as it is now.
+    // The figure's own IDs follow its mark and the largest it has (as
+    // doc::assign_node_ids()): a removed node's ID is not given again.
+    uint64_t   last = fig.node_id_mark();
+    const auto note = [&last](uint64_t id)
+    {
+        if ((id >> doc::NODE_COUNTER_BITS) == 0)
+            last = std::max(last, id);
+    };
+    fig.for_each_axes(
+        [&](AxesBase* a)
+        {
+            note(a->node_id());
+            for (const auto& s : a->series())
+                if (s)
+                    note(s->node_id());
+        });
+    bool       ok   = true;
+    bool       gave = false;
+    const auto give = [&](auto& node)
+    {
+        if (node.node_id() != 0)
+            return;
+        const uint64_t id = new_id ? new_id(fig) : ++last;
+        if (id == 0)
+            ok = false;
+        else
+        {
+            node.set_node_id(id);
+            gave = true;
+        }
+    };
+    fig.for_each_axes(
+        [&](AxesBase* a)
+        {
+            give(*a);
+            for (const auto& s : a->series())
+                if (s && std::ranges::find(skip, s.get()) == skip.end())
+                    give(*s);
+        });
+    if (gave && !new_id)
+        fig.set_node_id_mark(last);
+    return ok;
+}
+
+bool structure_edit_ops(const DocEdit&              e,
+                        std::vector<ipc::SeriesOp>& ops,
+                        std::vector<ipc::SeriesOp>& inverse,
+                        std::string*                why)
+{
+    ipc::StructureDiff diff;
+    if (e.structure)
+    {
+        diff.leaving   = e.structure->leaving;
+        diff.resampled = e.structure->resampled;
+        diff.points    = e.structure->points;
+    }
+    inverse.clear();
+    if (!ipc::structure_ops(e.figure, e.before, ops, diff, why))
+        return false;
+    return ops.empty()
+           || (ipc::invert_ops(e.before, ops, inverse, why) && restores_samples(inverse, why));
+}
+
+bool restores_samples(std::span<const ipc::SeriesOp> inverse, std::string* why)
+{
+    for (const auto& op : inverse)
+        if (op.kind == ipc::SeriesOp::Kind::Create && op.samples.empty())
+        {
+            if (why)
+                *why = "the samples of series " + std::to_string(op.series)
+                       + " were not kept (no keep_samples() before it went)";
+            return false;
+        }
+    return true;
+}
+
+namespace
+{
+
+// The edit_structure() calls running on this thread, innermost last.  One
+// inside another's change leaves the figures an enclosing one has to it (and
+// tells it what it took out); it records only the others.
+struct Running
+{
+    UndoManager*                      mgr     = nullptr;
+    std::vector<Figure*>*             figures = nullptr;
+    StructureChange*                  told    = nullptr;
+    std::vector<ipc::FigureDocument>* befores = nullptr;   // per figure
+    // Per figure, its series before the change in document order.
+    std::vector<std::vector<const Series*>>* listed = nullptr;
+};
+thread_local std::vector<Running> running;
+
+// Adds the samples @p s has now to @p d as those of its series @p k, unless
+// @p d keeps that series' samples already.  False when they do not fit in
+// messages.
+bool store_samples(ipc::FigureDocument& d, const Series& s, size_t k)
+{
+    if (std::ranges::any_of(d.samples,
+                            [k](const ipc::FigureSamples& b) { return b.series_index == k; }))
+        return true;
+    auto blocks = ipc::series_samples(s, static_cast<uint32_t>(k));
+    if (blocks.empty())
+        return false;
+    for (auto& b : blocks)
+        d.store(std::move(b));
+    return true;
+}
+
+// Keeps @p s's samples in the document before of the figure of @p r that
+// listed it before the change.  True when one listed it.
+bool keep_in(const Running& r, const Series& s)
+{
+    for (size_t i = 0; i < r.figures->size() && i < r.listed->size(); ++i)
+    {
+        const auto& l  = (*r.listed)[i];
+        const auto  it = std::ranges::find(l, &s);
+        if (it == l.end())
+            continue;
+        if (!store_samples((*r.befores)[i], s, static_cast<size_t>(it - l.begin())))
+            SPECTRA_LOG_WARN("undo",
+                             "series {}: its samples do not fit in messages, its edit does not "
+                             "undo",
+                             s.node_id());
+        return true;
+    }
+    return false;
+}
+
+// True when an edit_structure() of @p mgr running now has @p fig.
+bool covered(const UndoManager* mgr, const Figure* fig)
+{
+    return std::ranges::any_of(
+        running,
+        [&](const Running& r)
+        { return r.mgr == mgr && std::ranges::find(*r.figures, fig) != r.figures->end(); });
+}
+
+}   // namespace
+
+void keep_samples(const Series& series)
+{
+    for (auto it = running.rbegin(); it != running.rend(); ++it)
+        if (it->listed && keep_in(*it, series))
+            return;
+}
+
+bool edit_structure(UndoManager*                                 mgr,
+                    std::span<Figure* const>                     figures,
+                    std::string                                  label,
+                    const std::function<void(StructureChange&)>& change,
+                    const void*                                  owner)
+{
+    StructureChange told;
+    if (!mgr)
+    {
+        if (change)
+            change(told);
+        return false;
+    }
+
+    // Each figure once that no enclosing edit_structure() has, with its
+    // document before the change: no samples but those the change names
+    // (keep_samples() during it, `leaving` after it).
+    std::vector<Figure*>                    figs;
+    std::vector<ipc::FigureDocument>        befores;
+    std::vector<std::vector<const Series*>> listed;
+    // Every series of them with its node ID and axes before the change.
+    using Where = std::pair<uint64_t, const AxesBase*>;
+    std::unordered_map<const Series*, Where> was;
+    for (Figure* f : figures)
+    {
+        if (!f || std::ranges::find(figs, f) != figs.end() || covered(mgr, f))
+            continue;
+        ipc::FigureDocument d;
+        d.doc = ipc::encode_figure_doc(*f);   // names every node first
+        figs.push_back(f);
+        befores.push_back(std::move(d));
+        listed.push_back(ipc::figure_series(*f));
+        f->for_each_axes(
+            [&](AxesBase* a)
+            {
+                for (const auto& s : a->series())
+                    if (s)
+                        was.emplace(s.get(), Where{s->node_id(), a});
+            });
+    }
+    if (change)
+    {
+        running.push_back({mgr, &figs, &told, &befores, &listed});
+        struct Pop
+        {
+            ~Pop() { running.pop_back(); }
+        } pop;
+        change(told);
+    }
+    // The enclosing ones' steps need to know what left their figures.
+    for (Running& r : running)
+        if (r.mgr == mgr)
+        {
+            r.told->leaving.insert(r.told->leaving.end(), told.leaving.begin(), told.leaving.end());
+            r.told->resampled.insert(r.told->resampled.end(),
+                                     told.resampled.begin(),
+                                     told.resampled.end());
+            r.told->points.insert(r.told->points.end(), told.points.begin(), told.points.end());
+        }
+    if (figs.empty())
+        return false;
+    // The leaving series are still there, their samples as before.
+    const Running self{mgr, &figs, &told, &befores, &listed};
+    for (const Series* s : told.leaving)
+        if (s)
+            keep_in(self, *s);
+    // So is a series that changed axes: its ops may be a Remove and a Create
+    // (its old axes goes in a Layout between them), whose undo needs them.
+    // Matched by node ID too: another series may be at a destroyed one's
+    // address.
+    for (Figure* f : figs)
+        f->for_each_axes(
+            [&](AxesBase* a)
+            {
+                for (const auto& s : a->series())
+                    if (const auto it = was.find(s.get());
+                        s && it != was.end() && it->second.first == s->node_id()
+                        && it->second.first != 0 && it->second.second != a)
+                        keep_in(self, *s);
+            });
+    return record_structure(mgr, figs, std::move(befores), std::move(label), told, owner);
+}
+
+bool record_structure(UndoManager*                     mgr,
+                      std::span<Figure* const>         figures,
+                      std::vector<ipc::FigureDocument> documents,
+                      std::string                      label,
+                      const StructureChange&           told,
+                      const void*                      owner)
+{
+    if (!mgr || figures.empty() || documents.size() != figures.size())
+        return false;
+    // The figures an enclosing edit_structure() has are in its step.
+    std::vector<Figure*>             figs;
+    std::vector<ipc::FigureDocument> befores;
+    for (size_t i = 0; i < figures.size(); ++i)
+        if (figures[i] && !covered(mgr, figures[i]))
+        {
+            figs.push_back(figures[i]);
+            befores.push_back(std::move(documents[i]));
+        }
+    if (figs.empty())
+        return false;
+
+    // A step per figure: the hook's (by ID), else by pointer.
+    const UndoManager::EditHook hook = mgr->edit_hook();
+    // No step after all: what the hook kept for the figures before (a
+    // window's queued ops) must not go into the next step.
+    const auto drop = [&]
+    {
+        if (!hook)
+            return;
+        DocEdit d{*figs.front(), {}, {}, {}, &told};
+        d.dropped = true;
+        UndoAction none;
+        hook(d, none);
+    };
+    std::vector<UndoAction> parts;
+    bool                    by_ops = true;
+    for (size_t i = 0; i < figs.size(); ++i)
+    {
+        if (!figs[i])
+            continue;
+        DocEdit    e{*figs[i], std::move(befores[i]), {}, {}, &told};
+        UndoAction part;
+        part.description = label;
+        part.owner       = owner;
+        if (!hook || !hook(e, part))
+        {
+            if (e.refused)
+            {
+                // The hook has the figure (it logged why): no step by pointer.
+                drop();
+                return false;
+            }
+            std::vector<ipc::SeriesOp> ops;
+            std::vector<ipc::SeriesOp> inverse;
+            std::string                why;
+            if (!name_nodes(*figs[i], told.leaving) || !structure_edit_ops(e, ops, inverse, &why))
+            {
+                SPECTRA_LOG_WARN("undo", "\"{}\" is not undoable: {}", label, why);
+                drop();
+                return false;
+            }
+            if (ops.empty())
+                continue;
+            auto       held = std::make_shared<std::vector<ipc::SeriesOp>>(std::move(inverse));
+            Figure*    ptr  = figs[i];
+            const auto flip = [ptr, held]
+            {
+                std::string why;
+                if (!flip_ops(*ptr, *held, &why))
+                    SPECTRA_LOG_WARN("undo", "undo step does not flip: {}", why);
+            };
+            part.undo_fn = flip;
+            part.redo_fn = flip;
+            part.by_ops  = false;
+        }
+        if (!part.undo_fn)
+            continue;   // nothing changed in this figure
+        by_ops = by_ops && part.by_ops;
+        parts.push_back(std::move(part));
+    }
+    if (parts.empty())
+        return false;
+
+    UndoAction action;
+    if (parts.size() == 1)
+        action = std::move(parts.front());
+    else
+    {
+        // Each figure's flip reaches only its own figure: undo in reverse.
+        auto all           = std::make_shared<std::vector<UndoAction>>(std::move(parts));
+        action.description = label;
+        action.owner       = owner;
+        action.undo_fn     = [all]
+        {
+            for (auto it = all->rbegin(); it != all->rend(); ++it)
+                it->undo_fn();
+        };
+        action.redo_fn = [all]
+        {
+            for (auto& part : *all)
+                part.redo_fn();
+        };
+    }
+    action.by_ops = by_ops;
+    mgr->push(std::move(action));
+    return true;
+}
+
+bool flip_ops(Figure&                             fig,
+              std::vector<ipc::SeriesOp>&         ops,
+              std::string*                        why,
+              std::vector<std::unique_ptr<Axes>>* dropped)
+{
+    // The ops that still apply, one by one, to the figure as it is now; with
+    // the samples of the series whose inverse needs them: one a Remove takes
+    // out (the Create that undoes it), a Samples' or a Points'.
     ipc::FigureDocument before;
-    before.doc = ipc::encode_figure_doc(fig);
+    before.doc        = ipc::encode_figure_doc(fig);
+    const auto listed = ipc::figure_series(fig);
+    for (const auto& op : ops)
+    {
+        if (op.kind != ipc::SeriesOp::Kind::Remove && op.kind != ipc::SeriesOp::Kind::Samples
+            && op.kind != ipc::SeriesOp::Kind::Points)
+            continue;
+        for (size_t k = 0; k < listed.size(); ++k)
+            if (listed[k]->node_id() == op.series)
+            {
+                if (!store_samples(before, *listed[k], k))
+                {
+                    if (why)
+                        *why = "the samples of series " + std::to_string(op.series)
+                               + " do not fit in messages";
+                    ops.clear();
+                    return false;
+                }
+                break;
+            }
+    }
     std::vector<ipc::SeriesOp> kept;
     ipc::FigureDocument        cur = before;
     for (const auto& op : ops)
@@ -107,7 +498,7 @@ bool flip_ops(Figure& fig, std::vector<ipc::SeriesOp>& ops, std::string* why)
         return false;
     }
     // They applied to the figure's own document: a refusal should not happen.
-    if (!kept.empty() && !ipc::apply_ops(fig, kept, ipc::OpsMode::Strict, why))
+    if (!kept.empty() && !ipc::apply_ops(fig, kept, ipc::OpsMode::Strict, why, dropped))
         return false;
     ops = std::move(inverse);
     return true;

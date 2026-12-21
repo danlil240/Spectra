@@ -368,13 +368,17 @@ TEST(OpsUndo, ExplicitLimitsUndoToTheAutoscaledAxes)
     expect_xlim(*app.ax, 2.0, 5.0);
 }
 
-// Reset view does not opt in (auto_fit() leaves the limits autoscaled, which
-// its redo does not give back): the push leaves the figure as the action did.
-TEST(OpsUndo, ResetViewKeepsCallbacksAndLeavesTheFigure)
+// Reset view is one edit: the push leaves the figure as auto_fit() did, and
+// its ops hold the autoscale state, so undo gives back the fixed limits and
+// redo the autoscaled axes (the callbacks this replaced fixed the fitted
+// limits on redo).
+TEST(OpsUndo, ResetViewIsOpsAndLeavesTheFigure)
 {
-    Fixture app;
+    Fixture                         app;
+    const std::optional<AxisLimits> fixed0 = app.ax->explicit_xlim();
+    const AutoscaleMode             mode0  = app.ax->get_autoscale_mode();
     undoable_reset_view(&app.mgr, *app.registry.get(app.ids[0]));
-    EXPECT_FALSE(app.last_by_ops);
+    EXPECT_TRUE(app.last_by_ops);
 
     auto        ref    = make_figure();
     Axes&       ref_ax = *ref->axes_mut()[0];
@@ -383,6 +387,15 @@ TEST(OpsUndo, ResetViewKeepsCallbacksAndLeavesTheFigure)
 
     ASSERT_EQ(app.ax->explicit_xlim().has_value(), ref_ax.explicit_xlim().has_value());
     expect_xlim(*app.ax, ref_ax.x_limits().min, ref_ax.x_limits().max);
+    EXPECT_EQ(app.ax->get_autoscale_mode(), ref_ax.get_autoscale_mode());
+
+    ASSERT_TRUE(app.mgr.undo());
+    expect_xlim(*app.ax, 0.0, 10.0);
+    EXPECT_EQ(app.ax->explicit_xlim().has_value(), fixed0.has_value());
+    EXPECT_EQ(app.ax->get_autoscale_mode(), mode0);
+    ASSERT_TRUE(app.mgr.redo());
+    expect_xlim(*app.ax, ref_ax.x_limits().min, ref_ax.x_limits().max);
+    EXPECT_EQ(app.ax->explicit_xlim().has_value(), ref_ax.explicit_xlim().has_value());
     EXPECT_EQ(app.ax->get_autoscale_mode(), ref_ax.get_autoscale_mode());
 }
 

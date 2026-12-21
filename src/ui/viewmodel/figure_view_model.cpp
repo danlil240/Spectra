@@ -56,15 +56,21 @@ void FigureViewModel::set_selected_series_index(int idx)
     if (undo_mgr_ && !suppressing_undo_)
     {
         auto* self = this;
+        // Selection and the tab title are this view model's own state, not
+        // the document's: callbacks, which do nothing once it is gone.
         undo_mgr_->push(UndoAction{"Change series selection",
-                                   [self, old]()
+                                   [self, alive = alive_.watch(), old]()
                                    {
+                                       if (alive.expired())
+                                           return;
                                        self->suppressing_undo_ = true;
                                        self->set_selected_series_index(old);
                                        self->suppressing_undo_ = false;
                                    },
-                                   [self, idx]()
+                                   [self, alive = alive_.watch(), idx]()
                                    {
+                                       if (alive.expired())
+                                           return;
                                        self->suppressing_undo_ = true;
                                        self->set_selected_series_index(idx);
                                        self->suppressing_undo_ = false;
@@ -107,14 +113,18 @@ void FigureViewModel::set_custom_title(const std::string& title)
     {
         auto* self = this;
         undo_mgr_->push(UndoAction{"Rename figure",
-                                   [self, old]()
+                                   [self, alive = alive_.watch(), old]()
                                    {
+                                       if (alive.expired())
+                                           return;
                                        self->suppressing_undo_ = true;
                                        self->set_custom_title(old);
                                        self->suppressing_undo_ = false;
                                    },
-                                   [self, title]()
+                                   [self, alive = alive_.watch(), title]()
                                    {
+                                       if (alive.expired())
+                                           return;
                                        self->suppressing_undo_ = true;
                                        self->set_custom_title(title);
                                        self->suppressing_undo_ = false;
@@ -183,6 +193,24 @@ void FigureViewModel::notify_changed(ChangeField field)
 
 // ── Sub-ViewModel management ────────────────────────────────────────────────
 
+void FigureViewModel::set_model(Figure* m)
+{
+    model_ = m;
+    for (auto& [ax, vm] : axes_vms_)
+        vm.set_figure(m);
+    for (auto& [s, vm] : series_vms_)
+        vm.set_figure(m);
+}
+
+void FigureViewModel::set_undo_manager(UndoManager* mgr)
+{
+    undo_mgr_ = mgr;
+    for (auto& [ax, vm] : axes_vms_)
+        vm.set_undo_manager(mgr);
+    for (auto& [s, vm] : series_vms_)
+        vm.set_undo_manager(mgr);
+}
+
 AxesViewModel& FigureViewModel::get_or_create_axes_vm(Axes* ax)
 {
     auto it = axes_vms_.find(ax);
@@ -191,6 +219,7 @@ AxesViewModel& FigureViewModel::get_or_create_axes_vm(Axes* ax)
 
     auto [inserted, _] = axes_vms_.emplace(ax, AxesViewModel(ax));
     inserted->second.set_undo_manager(undo_mgr_);
+    inserted->second.set_figure(model_);
     return inserted->second;
 }
 
@@ -202,6 +231,7 @@ SeriesViewModel& FigureViewModel::get_or_create_series_vm(Series* s)
 
     auto [inserted, _] = series_vms_.emplace(s, SeriesViewModel(s));
     inserted->second.set_undo_manager(undo_mgr_);
+    inserted->second.set_figure(model_);
     return inserted->second;
 }
 

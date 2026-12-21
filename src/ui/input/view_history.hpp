@@ -161,6 +161,9 @@ class ViewHistoryStore
     std::shared_ptr<ViewHistory> history(const Figure* fig);
     // History of @p fig, or nullptr when it has none yet.
     ViewHistory* find(const Figure* fig) const;
+    // The figure whose history @p h is, or nullptr when it has none (the
+    // figure is gone).
+    const Figure* figure_of(const ViewHistory* h) const;
     // Drop @p fig's history (the figure is being destroyed).
     void   forget(const Figure* fig);
     void   clear() { histories_.clear(); }

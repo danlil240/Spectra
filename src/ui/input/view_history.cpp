@@ -273,6 +273,14 @@ ViewHistory* ViewHistoryStore::find(const Figure* fig) const
     return it == histories_.end() ? nullptr : it->second.get();
 }
 
+const Figure* ViewHistoryStore::figure_of(const ViewHistory* h) const
+{
+    for (const auto& [fig, history] : histories_)
+        if (history.get() == h)
+            return fig;
+    return nullptr;
+}
+
 void ViewHistoryStore::forget(const Figure* fig)
 {
     histories_.erase(fig);

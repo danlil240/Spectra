@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 
 #include <spectra/axes.hpp>
+#include <spectra/axes3d.hpp>
 #include <spectra/color.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
@@ -23,8 +24,10 @@
 #include "doc/doc_state.hpp"
 #include "ipc/figure_document.hpp"
 #include "ipc/figure_ops.hpp"
+#include "ui/commands/axis_scale_actions.hpp"
 #include "ui/commands/doc_edit.hpp"
 #include "ui/commands/undo_manager.hpp"
+#include "ui/viewmodel/series_view_model.hpp"
 
 using namespace spectra;
 
@@ -45,11 +48,15 @@ struct Built
     std::vector<LineSeries*> lines;
 };
 
-void build(Built& b, size_t count)
+void build(Built& b, size_t count, bool with3d = false)
 {
-    Axes& ax = b.fig.subplot(1, 1, 1);
+    Axes& ax = with3d ? b.fig.subplot(1, 2, 1) : b.fig.subplot(1, 1, 1);
     for (size_t i = 0; i < count; ++i)
         b.lines.push_back(&ax.line(std::vector<float>{0.f, 1.f}, std::vector<float>{1.f, 2.f}));
+    if (with3d)
+        b.fig.subplot3d(1, 2, 2).scatter3d(std::vector<float>{0.f, 1.f},
+                                           std::vector<float>{0.f, 2.f},
+                                           std::vector<float>{0.f, 3.f});
     auto d = ipc::capture_figure_document(b.fig, FIG);
     EXPECT_TRUE(d);
     if (d)
@@ -93,9 +100,9 @@ struct Window
     UndoManager                        mgr;
     Figure*                            live = &b.fig;
 
-    Window()
+    explicit Window(bool with3d = false)
     {
-        build(b, 2);
+        build(b, 2, with3d);
         ops.set_client(SELF);
         undo = std::make_shared<agent::WindowUndo>(
             ops,
@@ -599,4 +606,126 @@ TEST(WindowUndo, APluginsActionKeepsItsCallbacks)
     EXPECT_TRUE(w.ops.unmarked(FIG).empty());
     EXPECT_TRUE(w.mgr.undo());
     EXPECT_TRUE(called);
+}
+// ─── Converted undo sites (PR 3a) ────────────────────────────────────────────
+
+namespace
+{
+
+// The 3D axes of @p fig (the Window(true) figure has one).
+Axes3D* axes3d_of(Figure& fig)
+{
+    for (auto& a : fig.all_axes_mut())
+        if (auto* ax = dynamic_cast<Axes3D*>(a.get()))
+            return ax;
+    return nullptr;
+}
+
+}   // namespace
+
+// Linear / log (set_axis_scale): one edit, its ops queued at once (the
+// bridge after it finds nothing); undo reaches a rebuilt figure.
+TEST(WindowUndo, AxisScaleIsAnEditThatOutlivesARebuild)
+{
+    Window w;
+    Axes&  ax = *w.b.fig.axes_mut()[0];
+    EXPECT_TRUE(set_axis_scale(&w.mgr, &w.b.fig, ax, false, ScaleType::Log10).changed);
+    EXPECT_TRUE(w.last_by_ops);
+    EXPECT_EQ(w.ops.bridge(FIG, w.b.fig, w.b.cache), 0u);
+    answer(w.ops, w.b, 7);
+
+    auto rebuilt = ipc::build_figure(w.b.cache);
+    ASSERT_TRUE(rebuilt);
+    w.live      = rebuilt.get();
+    Axes& again = *rebuilt->axes_mut()[0];
+    EXPECT_EQ(again.yscale(), ScaleType::Log10);
+
+    EXPECT_TRUE(w.mgr.undo());
+    EXPECT_EQ(again.yscale(), ScaleType::Linear);
+    answer(w.ops, w.b, 8);
+    EXPECT_TRUE(w.mgr.redo());
+    EXPECT_EQ(again.yscale(), ScaleType::Log10);
+    answer(w.ops, w.b, 9);
+}
+
+// The 3D view commands (grid, bounding box, equal aspect, fit and camera):
+// one group of edits, all ops; undo and redo reach a rebuilt figure.
+TEST(WindowUndo, ThreeDViewEditsAreOpsAndOutliveARebuild)
+{
+    Window  w(true);
+    Axes3D* ax = axes3d_of(w.b.fig);
+    ASSERT_TRUE(ax);
+    const auto grid0 = ax->grid_planes();
+    const auto grid1 =
+        grid0 == Axes3D::GridPlane::None ? Axes3D::GridPlane::All : Axes3D::GridPlane::None;
+    const bool  box0    = ax->show_bounding_box();
+    const bool  aspect0 = ax->equal_aspect();
+    const float az0     = ax->camera().azimuth;
+
+    w.mgr.begin_group("3D view");
+    EXPECT_TRUE(edit(&w.mgr, w.b.fig, "grid", [ax, grid1] { ax->grid_planes(grid1); }));
+    EXPECT_TRUE(edit(&w.mgr, w.b.fig, "box", [ax, box0] { ax->show_bounding_box(!box0); }));
+    EXPECT_TRUE(edit(&w.mgr, w.b.fig, "aspect", [ax, aspect0] { ax->equal_aspect(!aspect0); }));
+    EXPECT_TRUE(edit(&w.mgr,
+                     w.b.fig,
+                     "camera",
+                     [ax, az0]
+                     {
+                         ax->camera().azimuth = az0 + 30.0f;
+                         ax->camera().update_position_from_orbit();
+                     }));
+    w.mgr.end_group();
+    EXPECT_EQ(w.mgr.undo_count(), 1u);
+    EXPECT_TRUE(w.last_by_ops);
+    EXPECT_EQ(w.ops.bridge(FIG, w.b.fig, w.b.cache), 0u);
+    answer(w.ops, w.b, 7);
+
+    auto rebuilt = ipc::build_figure(w.b.cache);
+    ASSERT_TRUE(rebuilt);
+    w.live        = rebuilt.get();
+    Axes3D* again = axes3d_of(*rebuilt);
+    ASSERT_TRUE(again);
+    EXPECT_EQ(again->grid_planes(), grid1);
+
+    EXPECT_TRUE(w.mgr.undo());
+    EXPECT_EQ(again->grid_planes(), grid0);
+    EXPECT_EQ(again->show_bounding_box(), box0);
+    EXPECT_EQ(again->equal_aspect(), aspect0);
+    EXPECT_NEAR(again->camera().azimuth, az0, 1e-4f);
+    answer(w.ops, w.b, 8);
+
+    EXPECT_TRUE(w.mgr.redo());
+    EXPECT_EQ(again->grid_planes(), grid1);
+    EXPECT_EQ(again->show_bounding_box(), !box0);
+    EXPECT_EQ(again->equal_aspect(), !aspect0);
+    EXPECT_NEAR(again->camera().azimuth, az0 + 30.0f, 1e-4f);
+    answer(w.ops, w.b, 9);
+}
+
+// A series view model's show / hide is an edit of its figure: ops queued at
+// once, and the step reaches the series of a rebuilt figure.
+TEST(WindowUndo, SeriesViewModelVisibilityIsAnEdit)
+{
+    Window          w;
+    SeriesViewModel vm(w.b.lines[0]);
+    vm.set_undo_manager(&w.mgr);
+    vm.set_figure(&w.b.fig);
+    vm.set_visible(false);
+    EXPECT_TRUE(w.last_by_ops);
+    EXPECT_EQ(w.ops.bridge(FIG, w.b.fig, w.b.cache), 0u);
+    answer(w.ops, w.b, 7);
+
+    auto rebuilt = ipc::build_figure(w.b.cache);
+    ASSERT_TRUE(rebuilt);
+    w.live    = rebuilt.get();
+    Series* s = series_with(*rebuilt, w.b.lines[0]->node_id());
+    ASSERT_TRUE(s);
+    EXPECT_FALSE(s->visible());
+
+    EXPECT_TRUE(w.mgr.undo());
+    EXPECT_TRUE(s->visible());
+    answer(w.ops, w.b, 8);
+    EXPECT_TRUE(w.mgr.redo());
+    EXPECT_FALSE(s->visible());
+    answer(w.ops, w.b, 9);
 }

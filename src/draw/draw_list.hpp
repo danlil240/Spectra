@@ -14,6 +14,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <variant>
 #include <vector>
 
@@ -42,6 +43,11 @@ class DrawList
    private:
     friend class DrawListRecorder;
 
+    // Arena helpers used by the recorder: plain append (large unique strings)
+    // and deduplicated intern (short class names; empty stays an empty view).
+    std::string_view append(std::string_view s);
+    std::string_view intern_name(std::string_view s);
+
     // One struct per DrawSink call; the variant is the recorded call.
     // string_view members point into the arena below (stable deque addresses).
     struct ClipRect
@@ -63,7 +69,7 @@ class DrawList
     };
     struct GroupBegin
     {
-        VectorGroup g;   // style.cls, data_type, tooltip point into the arena
+        uint32_t idx;   // index into the groups side vector (VectorGroup is too big for Command)
     };
     struct GroupEnd
     {
@@ -82,9 +88,10 @@ class DrawList
     };
     struct PolygonCall
     {
-        int                      indent;
-        std::vector<VectorPoint> pts;
-        VectorStyle              s;
+        int         indent;
+        uint32_t    first;   // first point of the polygon in the points pool
+        uint32_t    count;
+        VectorStyle s;
     };
     struct CircleCall
     {
@@ -143,6 +150,11 @@ class DrawList
 
     std::vector<Command>    commands;
     std::deque<std::string> arena;   // deque: stable addresses for every recorded string_view
+    std::unordered_set<std::string_view>
+                             names;       // dedup index of the short names (views into arena)
+    std::string_view         last_name;   // fast path: the previous call's name
+    std::vector<VectorPoint> points;      // pool: polygon points (no per-call vector)
+    std::vector<VectorGroup> groups;      // side vector for the group payloads
 };
 
 // A DrawSink that appends every call to a DrawList.

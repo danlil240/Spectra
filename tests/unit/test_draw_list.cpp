@@ -369,4 +369,96 @@ TEST(DrawList, FormatName)
     EXPECT_STREQ(pdf.format_name(), "PDF");
 }
 
+TEST(DrawList, DedupesNamesButKeepsEmptyAndDistinct)
+{
+    // 1000 circles sharing one class name must not pay for 1000 arena strings:
+    // the dedup run's bytes() stays far below a run with 1000 distinct names.
+    DrawList dedup;
+    {
+        DrawListRecorder rec(dedup, "SVG");
+        for (int i = 0; i < 1000; ++i)
+        {
+            VectorStyle s;
+            s.cls = "grid-line";
+            rec.circle(4, i, i, 2, s);
+        }
+    }
+    DrawList distinct;
+    {
+        DrawListRecorder rec(distinct, "SVG");
+        for (int i = 0; i < 1000; ++i)
+        {
+            // Longer than the small-string optimisation: each gets its own arena string.
+            const std::string name = "grid-line-" + std::to_string(i) + "-unique";
+            VectorStyle       s;
+            s.cls = name;
+            rec.circle(4, i, i, 2, s);
+        }
+    }
+    EXPECT_LT(dedup.bytes() + 1000u * 16u, distinct.bytes());
+
+    // An empty name stays an empty view (no arena entry); distinct names stay distinct.
+    DrawList list;
+    {
+        DrawListRecorder rec(list, "SVG");
+        VectorStyle      s;   // cls stays empty
+        rec.circle(0, 1, 2, 3, s);
+        s.cls = "alpha";
+        rec.circle(0, 4, 5, 6, s);
+        s.cls = "beta";
+        rec.circle(0, 7, 8, 9, s);
+        s.cls = "alpha";
+        rec.circle(0, 10, 11, 12, s);
+    }
+    FakeSink b;
+    list.replay(b);
+    // Empty class: nothing between "cls=" and the next logged field.
+    EXPECT_NE(b.log.find("cls= fill="), std::string::npos);
+    auto count = [](const std::string& hay, const std::string& needle)
+    {
+        size_t n = 0;
+        for (size_t p = hay.find(needle); p != std::string::npos;
+             p        = hay.find(needle, p + needle.size()))
+            ++n;
+        return n;
+    };
+    EXPECT_EQ(count(b.log, "cls=alpha"), 2u);
+    EXPECT_EQ(count(b.log, "cls=beta"), 1u);
+}
+
+TEST(DrawList, PolygonPointsSurviveManyPolygons)
+{
+    // 1000 polygons with different point counts share one pool; every replay
+    // must slice its own points out of it.
+    DrawList list;
+    {
+        DrawListRecorder rec(list, "SVG");
+        for (int i = 0; i < 1000; ++i)
+        {
+            const int                n = (i % 7) + 1;
+            std::vector<VectorPoint> pts;
+            pts.reserve(static_cast<size_t>(n));
+            for (int j = 0; j < n; ++j)
+                pts.push_back(VectorPoint{static_cast<double>(j), static_cast<double>(i)});
+            VectorStyle s;
+            s.cls = "poly";
+            rec.polygon(0, pts, s);
+        }
+    }
+    EXPECT_EQ(list.size(), 1000u);
+
+    FakeSink b;
+    list.replay(b);
+    size_t polygons = 0;
+    for (size_t p = b.log.find("polygon "); p != std::string::npos;
+         p        = b.log.find("polygon ", p + 1))
+        ++polygons;
+    EXPECT_EQ(polygons, 1000u);
+    // Spot-check slices: i points are (0..n-1, i), n = i % 7 + 1.
+    EXPECT_NE(b.log.find("pts=0,0"), std::string::npos);                       // i=0, n=1
+    EXPECT_NE(b.log.find("pts=0,500;1,500;2,500;3,500"), std::string::npos);   // i=500, n=4
+    EXPECT_NE(b.log.find("pts=0,999;1,999;2,999;3,999;4,999;5,999"),
+              std::string::npos);   // i=999, n=6
+}
+
 }   // namespace spectra

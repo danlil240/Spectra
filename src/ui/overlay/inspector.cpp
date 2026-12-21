@@ -23,6 +23,7 @@
     #include <vector>
 
     #include "core/axis_text_style.hpp"
+    #include "ipc/figure_document.hpp"
     #include "ui/commands/axis_scale_actions.hpp"
     #include "ui/commands/command_registry.hpp"
     #include "ui/commands/doc_edit.hpp"
@@ -67,6 +68,36 @@ void Inspector::edit_drawn(std::string label, const std::function<void()>& chang
         spectra::edit(undo_mgr_, *drawn_figure_, std::move(label), change);
     else if (change)
         change();
+}
+
+void Inspector::doc_write(const char* label, const std::function<void()>& write)
+{
+    Figure* fig = drawn_figure_;
+    if (!undo_mgr_ || !fig)
+    {
+        if (write)
+            write();
+        return;
+    }
+    Figure*             fig_ptr = fig;
+    const LiveFiguresFn live =
+        live_figures_ ? live_figures_
+                      : LiveFiguresFn([fig_ptr]() { return std::vector<Figure*>{fig_ptr}; });
+    if (doc_edit_.open && doc_edit_.figure != fig)
+    {
+        // Another figure's gesture ends here: record it as commit_pending_edits() does.
+        if (Figure* other = find_live_figure(live, doc_edit_.figure))
+            record_edit(undo_mgr_, *other, std::move(doc_edit_.before), doc_edit_.label);
+        doc_edit_ = {};
+    }
+    if (!doc_edit_.open)
+    {
+        doc_edit_.before = ipc::encode_figure_doc(*fig);
+        doc_edit_.open   = true;
+        doc_edit_.figure = fig;
+        doc_edit_.label  = label;
+    }
+    write();
 }
 
 // ─── Main Draw ──────────────────────────────────────────────────────────────
@@ -185,7 +216,7 @@ void Inspector::track_figure_edit(Figure& fig, const FigurePropsState& before)
 
 void Inspector::commit_pending_edits(Figure& drawn)
 {
-    if (!series_edit_.open && !axes_edit_.open && !figure_edit_.open)
+    if (!series_edit_.open && !axes_edit_.open && !figure_edit_.open && !doc_edit_.open)
         return;
     // A drag, a focused text field or an open colour picker drag is still one edit.
     if (ImGui::IsAnyItemActive())
@@ -222,6 +253,12 @@ void Inspector::commit_pending_edits(Figure& drawn)
                                    figure_edit_.before,
                                    capture_figure_props(*fig));
         figure_edit_ = {};
+    }
+    if (doc_edit_.open)
+    {
+        if (Figure* fig = find_live_figure(live, doc_edit_.figure))
+            record_edit(undo_mgr_, *fig, std::move(doc_edit_.before), doc_edit_.label);
+        doc_edit_ = {};
     }
 }
 
@@ -1348,8 +1385,19 @@ void Inspector::draw_series_browser(Figure& fig)
     if (pending_move_.from >= 0 && pending_move_.to >= 0)
     {
         if (AxesBase* ax = pending_move_.axes.get())
-            ax->move_series(static_cast<size_t>(pending_move_.from),
-                            static_cast<size_t>(pending_move_.to));
+        {
+            const size_t from = static_cast<size_t>(pending_move_.from);
+            const size_t to   = static_cast<size_t>(pending_move_.to);
+            const auto   move = [ax, from, to] { ax->move_series(from, to); };
+            // One undo step by node ID: undo puts the series back in order.
+            if (undo_mgr_ && drawn_figure_)
+                edit_structure(undo_mgr_,
+                               *drawn_figure_,
+                               "Reorder series",
+                               [&](StructureChange&) { move(); });
+            else
+                move();
+        }
         pending_move_ = {};
     }
 }
@@ -1744,7 +1792,7 @@ void Inspector::draw_axes3d_properties(Axes3D& ax, int index)
     std::string ax_title = ax.get_title();
     if (widgets::text_field("Title", ax_title, "Add a title"))
     {
-        ax.title(ax_title);
+        doc_write("Change 3D title", [&] { ax.title(ax_title); });
     }
     widgets::end_group();
 
@@ -1798,12 +1846,12 @@ void Inspector::draw_axes3d_properties(Axes3D& ax, int index)
         double           hi_d = lim.max;
         if (widgets::drag_field2("Range", lo_d, hi_d, 0.0f, "%.8g") && lo_d < hi_d)
         {
-            (ax.*row.set_limits)(lo_d, hi_d);
+            doc_write("Change 3D axes", [&] { (ax.*row.set_limits)(lo_d, hi_d); });
         }
         std::string label = (ax.*row.label)();
         if (widgets::text_field("Label", label, "Add an axis label"))
         {
-            (ax.*row.set_label)(label);
+            doc_write("Change 3D axes", [&] { (ax.*row.set_label)(label); });
         }
         widgets::end_group();
         widgets::small_spacing();
@@ -1819,7 +1867,7 @@ void Inspector::draw_axes3d_properties(Axes3D& ax, int index)
             bool grid = ax.grid_enabled();
             if (widgets::checkbox_field("Show Grid", grid))
             {
-                ax.grid(grid);
+                doc_write("Change 3D grid", [&] { ax.grid(grid); });
             }
             const int planes       = static_cast<int>(ax.grid_planes());
             auto      plane_toggle = [&](const char* label, Axes3D::GridPlane p)
@@ -1829,7 +1877,8 @@ void Inspector::draw_axes3d_properties(Axes3D& ax, int index)
                 if (widgets::checkbox_field(label, on))
                 {
                     const int cur = static_cast<int>(ax.grid_planes());
-                    ax.set_grid_planes(on ? (cur | bit) : (cur & ~bit));
+                    doc_write("Change 3D grid",
+                              [&] { ax.set_grid_planes(on ? (cur | bit) : (cur & ~bit)); });
                 }
             };
             plane_toggle("XY Plane", Axes3D::GridPlane::XY);
@@ -1840,7 +1889,8 @@ void Inspector::draw_axes3d_properties(Axes3D& ax, int index)
             int         box_style    = static_cast<int>(ax.box_style());
             if (widgets::combo_field("Box", box_style, box_styles, 3))
             {
-                ax.box_style(static_cast<BoxStyle>(box_style));
+                doc_write("Change 3D grid",
+                          [&] { ax.box_style(static_cast<BoxStyle>(box_style)); });
             }
             widgets::end_group();
             widgets::small_spacing();
@@ -1857,7 +1907,7 @@ void Inspector::draw_axes3d_properties(Axes3D& ax, int index)
             bool lit = ax.lighting_enabled();
             if (widgets::checkbox_field("Enable Lighting", lit))
             {
-                ax.lighting_enabled(lit);
+                doc_write("Change 3D lighting", [&] { ax.lighting_enabled(lit); });
             }
             if (lit)
             {
@@ -1865,7 +1915,8 @@ void Inspector::draw_axes3d_properties(Axes3D& ax, int index)
                 const char* light_modes[] = {"Fixed", "Headlight"};
                 int         mode          = static_cast<int>(ax.light_mode());
                 if (widgets::combo_field("Light", mode, light_modes, 2))
-                    ax.light_mode(static_cast<LightMode>(mode));
+                    doc_write("Change 3D lighting",
+                              [&] { ax.light_mode(static_cast<LightMode>(mode)); });
                 if (ax.light_mode() == LightMode::Fixed)
                 {
                     float az      = ax.light_azimuth();
@@ -1874,13 +1925,13 @@ void Inspector::draw_axes3d_properties(Axes3D& ax, int index)
                     changed |= widgets::slider_field("Azimuth", az, -180.0f, 180.0f, "%.0f deg");
                     changed |= widgets::slider_field("Elevation", el, -90.0f, 90.0f, "%.0f deg");
                     if (changed)
-                        ax.light_angles(az, el);
+                        doc_write("Change 3D lighting", [&] { ax.light_angles(az, el); });
                 }
             }
             // Depth cue for every series (scatter points also have their own).
             float fog = ax.fog();
             if (widgets::slider_field("Fog", fog, 0.0f, 1.0f, fog > 0.0f ? "%.2f" : "off"))
-                ax.fog(fog);
+                doc_write("Change 3D lighting", [&] { ax.fog(fog); });
             widgets::end_group();
             widgets::small_spacing();
             widgets::end_animated_section();
@@ -2132,17 +2183,38 @@ void Inspector::draw_reference_lines(Axes& ax)
         ImGui::PopID();
     }
 
-    // Apply deferred removals (reverse order to keep indices valid)
+    // Apply deferred removals (reverse order to keep indices valid), each as
+    // one undo step by node ID: undo puts the line back with its samples.
     for (auto it = to_remove.rbegin(); it != to_remove.rend(); ++it)
-        ax.remove_series(*it);
+    {
+        const size_t at          = *it;
+        const auto   remove_line = [&](StructureChange&)
+        {
+            const auto& list = ax.series();
+            if (at < list.size() && list[at])
+                keep_samples(*list[at]);   // the undo's Create holds them
+            ax.remove_series(at);
+        };
+        if (undo_mgr_ && drawn_figure_)
+            edit_structure(undo_mgr_, *drawn_figure_, "Remove reference line", remove_line);
+        else
+        {
+            StructureChange none;
+            remove_line(none);
+        }
+    }
 }
 
 // ─── Series Properties ──────────────────────────────────────────────────────
 
 // Colormap picker (None + every built-in map, "custom" while a user lookup
 // table is set) and a Reversed toggle, for any series with the colormap API.
+// The writes go through @p doc_write (Inspector::doc_write): a colormap is not
+// part of SeriesStyleState, so track_series_edit() does not cover it.
+using DocWriteFn = std::function<void(const char* label, const std::function<void()>& write)>;
+
 template <typename S>
-static void draw_colormap_controls(S& series)
+static void draw_colormap_controls(S& series, const DocWriteFn& doc_write)
 {
     const Colormap&           cm = series.cmap();
     std::vector<const char*>  names{"none"};
@@ -2162,71 +2234,72 @@ static void draw_colormap_controls(S& series)
     if (widgets::combo_field("Colormap", idx, names.data(), static_cast<int>(names.size()))
         && types[static_cast<size_t>(idx)] != cm.type()
         && types[static_cast<size_t>(idx)] != ColormapType::Custom)
-        series.colormap(types[static_cast<size_t>(idx)]);
+        doc_write("Change colormap", [&] { series.colormap(types[static_cast<size_t>(idx)]); });
     bool reversed = cm.is_reversed();
     if (!cm.is_none() && widgets::toggle_field("Reversed", reversed))
-        series.colormap_reversed(reversed);
+        doc_write("Change colormap", [&] { series.colormap_reversed(reversed); });
 }
 
 // Phong material of a surface / mesh: 0 keeps the shader default.
 template <typename S>
-static void draw_material_controls(S& series)
+static void draw_material_controls(S& series, const DocWriteFn& doc_write)
 {
     float amb = series.ambient();
     if (widgets::slider_field("Ambient", amb, 0.0f, 1.0f, amb > 0.0f ? "%.2f" : "auto"))
-        series.ambient(amb);
+        doc_write("Change material", [&] { series.ambient(amb); });
     float spec = series.specular();
     if (widgets::slider_field("Specular", spec, 0.0f, 1.0f, spec > 0.0f ? "%.2f" : "auto"))
-        series.specular(spec);
+        doc_write("Change material", [&] { series.specular(spec); });
     float shin = series.shininess();
     if (widgets::slider_field("Shininess", shin, 0.0f, 128.0f, shin > 0.0f ? "%.0f" : "auto"))
-        series.shininess(shin);
+        doc_write("Change material", [&] { series.shininess(shin); });
     bool two_sided = series.double_sided();
     if (widgets::toggle_field("Double-sided", two_sided))
-        series.double_sided(two_sided);
+        doc_write("Change material", [&] { series.double_sided(two_sided); });
 }
 
 // Surface: colormap, colormap alpha, edges, wireframe, floor contours, material.
-static void draw_surface_controls(SurfaceSeries& surface)
+static void draw_surface_controls(SurfaceSeries& surface, const DocWriteFn& doc_write)
 {
-    draw_colormap_controls(surface);
+    draw_colormap_controls(surface, doc_write);
     bool cmap_alpha = surface.colormap_alpha();
     if (widgets::toggle_field("Colormap Alpha", cmap_alpha))
-        surface.colormap_alpha(cmap_alpha);
+        doc_write("Change surface", [&] { surface.colormap_alpha(cmap_alpha); });
     bool wire = surface.wireframe();
     if (widgets::toggle_field("Wireframe", wire))
-        surface.wireframe(wire);
+        doc_write("Change surface", [&] { surface.wireframe(wire); });
     if (!wire)
     {
         bool edges = surface.show_edges();
         if (widgets::toggle_field("Edges", edges))
-            surface.show_edges(edges);
+            doc_write("Change surface", [&] { surface.show_edges(edges); });
         if (edges)
         {
             spectra::Color ec = surface.edge_color();
             if (widgets::color_field("Edge Color", ec))
-                surface.edge_color(ec);
+                doc_write("Change surface", [&] { surface.edge_color(ec); });
         }
     }
     bool contours = surface.contour_projection();
     if (widgets::toggle_field("Floor Contours", contours))
-        surface.contour_projection(contours);
+        doc_write("Change surface", [&] { surface.contour_projection(contours); });
     if (contours)
     {
         auto levels = static_cast<float>(surface.contour_levels());
         if (widgets::slider_field("Contour Levels", levels, 2.0f, 40.0f, "%.0f"))
-            surface.contour_levels(static_cast<int>(std::lround(levels)));
+            doc_write("Change surface",
+                      [&] { surface.contour_levels(static_cast<int>(std::lround(levels))); });
     }
-    draw_material_controls(surface);
+    draw_material_controls(surface, doc_write);
 }
 
 // Mesh: wireframe and material.
-static void draw_mesh_controls(MeshSeries& mesh)
+static void draw_mesh_controls(MeshSeries& mesh, const DocWriteFn& doc_write)
 {
     bool wire = mesh.wireframe();
     if (widgets::toggle_field("Wireframe", wire))
-        mesh.wireframe(wire);
-    draw_material_controls(mesh);
+        doc_write("Change mesh", [&] { mesh.wireframe(wire); });
+    draw_material_controls(mesh, doc_write);
 }
 
 void Inspector::draw_series_properties(Series& s, int /*index*/)
@@ -2315,6 +2388,10 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
     widgets::section_spacing();
 
     const SeriesStyleState style_before = capture_series_style(s);
+    // The type-specific helpers below are free functions: they record their
+    // writes through the Inspector's document gesture.
+    const DocWriteFn doc_write_fn = [this](const char* label, const std::function<void()>& write)
+    { doc_write(label, write); };
 
     // ── Appearance
     if (widgets::section_header("APPEARANCE", &sec_appearance_, font_heading_))
@@ -2513,36 +2590,36 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
                 }
                 // Per-point values: colour them through a colormap.
                 if (!scatter->color_values_data().empty())
-                    draw_colormap_controls(*scatter);
+                    draw_colormap_controls(*scatter, doc_write_fn);
             }
             if (line3d)
             {
                 float w = line3d->width();
                 if (widgets::slider_field("Line Width", w, 0.5f, 12.0f, "%.1f px"))
-                    line3d->width(w);
+                    doc_write("Change 3D line", [&] { line3d->width(w); });
                 bool shade = line3d->depth_shade();
                 if (widgets::toggle_field("Depth Shade", shade))
-                    line3d->depth_shade(shade);
+                    doc_write("Change 3D line", [&] { line3d->depth_shade(shade); });
             }
             if (scatter3d)
             {
                 float sz = scatter3d->size();
                 if (widgets::slider_field("Point Size", sz, 0.5f, 30.0f, "%.1f px"))
-                    scatter3d->size(sz);
+                    doc_write("Change 3D scatter", [&] { scatter3d->size(sz); });
                 bool shade = scatter3d->depth_shade();
                 if (widgets::toggle_field("Depth Shade", shade))
-                    scatter3d->depth_shade(shade);
+                    doc_write("Change 3D scatter", [&] { scatter3d->depth_shade(shade); });
                 if (!scatter3d->color_values_data().empty())
-                    draw_colormap_controls(*scatter3d);
+                    draw_colormap_controls(*scatter3d, doc_write_fn);
             }
             if (surface)
-                draw_surface_controls(*surface);
+                draw_surface_controls(*surface, doc_write_fn);
             if (mesh)
-                draw_mesh_controls(*mesh);
+                draw_mesh_controls(*mesh, doc_write_fn);
             if (auto* image = dynamic_cast<ImageSeries*>(&s); image && !image->is_rgba())
-                draw_colormap_controls(*image);
+                draw_colormap_controls(*image, doc_write_fn);
             if (auto* contour = dynamic_cast<ContourSeries*>(&s))
-                draw_colormap_controls(*contour);
+                draw_colormap_controls(*contour, doc_write_fn);
 
             widgets::end_group();
             widgets::small_spacing();

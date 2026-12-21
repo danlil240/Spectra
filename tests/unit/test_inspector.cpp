@@ -616,6 +616,96 @@ TEST_F(InspectorImGui, SeriesListDeleteShowsUndoToastAndKeepsOrder)
     EXPECT_EQ(ax.series()[2]->label(), "gamma");
 }
 
+// P8C: removing a reference line with its trash icon is one undo step
+// (edit_structure with the samples kept before the removal), and undo puts
+// the line back.
+TEST_F(InspectorImGui, ReferenceLineDeleteIsOneUndoStep)
+{
+    Figure fig;
+    auto&  ax = fig.subplot(1, 1, 1);
+    ax.hline(1.0);
+
+    SelectionContext ctx;
+    select_axes_slot(ctx, fig, figure_axes_slots(fig)[0]);
+    UndoManager undo;
+    Inspector   insp;
+    insp.set_context(ctx);
+    insp.set_undo_manager(&undo);
+
+    ImGuiIO& io    = ImGui::GetIO();
+    auto     frame = [&]()
+    {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(400, 2000));
+        ImGui::Begin("inspector_test");
+        insp.draw(fig);
+        ImGui::End();
+        ImGui::Render();
+    };
+    // Centres of the red trash glyphs, as in SeriesListDelete (pointer away).
+    auto trash_centres = [&]()
+    {
+        io.AddMousePosEvent(-100.0f, -100.0f);
+        frame();
+        const ImVec4 red  = ImVec4(theme().error.r, theme().error.g, theme().error.b, 0.75f);
+        const ImU32  want = ImGui::ColorConvertFloat4ToU32(red);
+        std::vector<std::pair<float, float>> centres;   // (y, x)
+        std::vector<std::array<float, 4>>    boxes;
+        // The reference rows sit in the section's child window: scan every
+        // window's draw list (vertex positions are screen coordinates).
+        ImGuiContext* g = ImGui::GetCurrentContext();
+        for (ImGuiWindow* win : g->Windows)
+        {
+            for (const ImDrawVert& v : win->DrawList->VtxBuffer)
+            {
+                if (v.col != want)
+                    continue;
+                bool merged = false;
+                for (auto& b : boxes)
+                {
+                    if (std::fabs(v.pos.y - b[1]) < 12.0f || std::fabs(v.pos.y - b[3]) < 12.0f)
+                    {
+                        b      = {std::min(b[0], v.pos.x),
+                                  std::min(b[1], v.pos.y),
+                                  std::max(b[2], v.pos.x),
+                                  std::max(b[3], v.pos.y)};
+                        merged = true;
+                        break;
+                    }
+                }
+                if (!merged)
+                    boxes.push_back({v.pos.x, v.pos.y, v.pos.x, v.pos.y});
+            }
+        }
+        for (const auto& b : boxes)
+            centres.emplace_back((b[1] + b[3]) * 0.5f, (b[0] + b[2]) * 0.5f);
+        std::sort(centres.begin(), centres.end());
+        return centres;
+    };
+    auto click = [&](float px, float py)
+    {
+        io.AddMousePosEvent(px, py);
+        frame();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        frame();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        frame();
+    };
+
+    for (int i = 0; i < 30; ++i)
+        frame();   // sections animate open
+    auto rows = trash_centres();
+    ASSERT_EQ(rows.size(), 1u);
+
+    click(rows[0].second, rows[0].first);
+    ASSERT_EQ(ax.series().size(), 0u);
+    // One undo step, recorded at the click (no gesture involved).
+    ASSERT_EQ(undo.undo_count(), 1u);
+    ASSERT_TRUE(undo.undo());
+    ASSERT_EQ(ax.series().size(), 1u);
+}
+
 TEST_F(InspectorImGui, NarrowPanelStacksFieldRows)
 {
     // Lay out one slider row in a window of the given width; return the

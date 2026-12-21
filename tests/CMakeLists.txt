@@ -128,6 +128,7 @@ set(SPECTRA_UNIT_TESTS
     test_get_document
     test_figure_ops
     test_figure_lookup
+    test_live_objects
     test_window_ops
     test_ops_touches
     test_window_undo

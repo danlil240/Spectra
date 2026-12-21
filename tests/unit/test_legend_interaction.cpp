@@ -391,6 +391,27 @@ TEST_F(LegendInteractionTest, UnSoloAfterSavedSeriesRemovedRestoresRemaining)
     EXPECT_EQ(solo.soloed(*axes_), nullptr);
 }
 
+// A soloed axes cleared and filled again: soloing a new series takes a fresh
+// snapshot, so un-soloing it shows its peers again.
+TEST_F(LegendInteractionTest, SoloAfterAxesRefilledRestoresNewSeries)
+{
+    LegendSolo solo;
+    ASSERT_TRUE(solo.toggle(*axes_, *axes_->series_mut()[0]));
+
+    axes_->clear_series();
+    std::vector<float> x = {0.0f, 1.0f};
+    std::vector<float> y = {1.0f, 2.0f};
+    auto&              e = axes_->line(x, y).label("series_e");
+    auto&              f = axes_->line(x, y).label("series_f");
+
+    ASSERT_TRUE(solo.toggle(*axes_, e));
+    EXPECT_FALSE(f.visible());
+    EXPECT_FALSE(solo.toggle(*axes_, e));   // un-solo
+    EXPECT_TRUE(e.visible());
+    EXPECT_TRUE(f.visible());
+    EXPECT_EQ(solo.soloed(*axes_), nullptr);
+}
+
 TEST(LegendSoloTwinY, SoloIncludesAndRestoresTwinYSeries)
 {
     Figure             fig;

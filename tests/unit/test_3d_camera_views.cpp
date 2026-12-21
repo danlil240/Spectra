@@ -363,6 +363,34 @@ TEST_F(Cube3DFixture, ExplicitOrthoSurvivesOrbitAndPresets)
     EXPECT_EQ(ax->camera().projection_mode, Camera::ProjectionMode::Perspective);
 }
 
+// The projection toggle is one step: the camera as an edit of the figure,
+// the automatic-ortho mark as the handler's own callback.  Undo gives back
+// both, redo the toggled camera and the explicit mark.
+TEST_F(Cube3DFixture, ProjectionToggleUndoesCameraAndMarkAsOneStep)
+{
+    InputHandler handler;
+    UndoManager  undo;
+    handler.set_undo_manager(&undo);
+    handler.set_figure(fig.get());
+
+    handler.apply_axes3d_view_preset(ax, Camera::ViewPreset::Top);   // automatic ortho
+    ASSERT_TRUE(handler.axes3d_auto_ortho(ax));
+    const Camera::ProjectionMode mode0 = ax->camera().projection_mode;
+    const size_t                 steps = undo.undo_count();
+
+    handler.toggle_axes3d_projection(ax);
+    EXPECT_EQ(undo.undo_count(), steps + 1);
+    EXPECT_NE(ax->camera().projection_mode, mode0);
+    EXPECT_FALSE(handler.axes3d_auto_ortho(ax));
+
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(ax->camera().projection_mode, mode0);
+    EXPECT_TRUE(handler.axes3d_auto_ortho(ax));
+    ASSERT_TRUE(undo.redo());
+    EXPECT_NE(ax->camera().projection_mode, mode0);
+    EXPECT_FALSE(handler.axes3d_auto_ortho(ax));
+}
+
 // QA S3-23: Back / Forward (Alt+Left / Alt+Right) walk 3D camera moves
 // like 2D view changes.
 TEST_F(Cube3DFixture, BackAndForwardWalkCameraMoves)

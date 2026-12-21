@@ -12,6 +12,7 @@
 #include <spectra/series.hpp>
 #include <string>
 
+#include "ui/commands/doc_edit.hpp"
 #include "ui/commands/undo_manager.hpp"
 
 namespace spectra
@@ -80,65 +81,46 @@ inline std::string non_positive_message(size_t n, bool x_axis)
            + " \xE2\x89\xA4 0 hidden on the log " + (x_axis ? "X" : "Y") + " axis";
 }
 
-/// Set the x (or y) scale of @p ax with one undo step.  That axis returns to
-/// autoscale so the data fills the plot in the new scale; undo restores the
-/// previous scale and limits.
-inline AxisScaleResult set_axis_scale(UndoManager* mgr, Axes& ax, bool x_axis, ScaleType scale)
+/// Set the x (or y) scale of @p ax (an axes of @p fig) with one undo step, an
+/// edit() of the figure.  That axis returns to autoscale so the data fills
+/// the plot in the new scale; undo restores the previous scale and limits
+/// (fixed or autoscaled, as they were).  With no @p fig the scale changes
+/// with no undo step.
+inline AxisScaleResult set_axis_scale(UndoManager* mgr,
+                                      Figure*      fig,
+                                      Axes&        ax,
+                                      bool         x_axis,
+                                      ScaleType    scale)
 {
     AxisScaleResult res;
-    const ScaleType old_scale = x_axis ? ax.xscale() : ax.yscale();
-    if (old_scale == scale)
+    if ((x_axis ? ax.xscale() : ax.yscale()) == scale)
         return res;
-    const AxisLimits old_lim = x_axis ? ax.x_limits() : ax.y_limits();
 
     // Only the re-scaled axis returns to autoscale; the other keeps its view.
-    if (x_axis)
+    const auto change = [&ax, x_axis, scale]()
     {
-        ax.xscale(scale);
-        ax.clear_xlim();
-    }
+        if (x_axis)
+        {
+            ax.xscale(scale);
+            ax.clear_xlim();
+        }
+        else
+        {
+            ax.yscale(scale);
+            ax.clear_ylim();
+        }
+    };
+    if (fig)
+        edit(mgr,
+             *fig,
+             std::string(x_axis ? "X scale: " : "Y scale: ") + axis_scale_label(scale),
+             change);
     else
-    {
-        ax.yscale(scale);
-        ax.clear_ylim();
-    }
+        change();
 
     res.changed = true;
     if (axis_scale_is_log(scale))
         res.non_positive = count_non_positive(ax, x_axis);
-
-    if (mgr)
-    {
-        Axes* ptr = &ax;
-        mgr->push(
-            UndoAction{std::string(x_axis ? "X scale: " : "Y scale: ") + axis_scale_label(scale),
-                       [ptr, x_axis, old_scale, old_lim]()
-                       {
-                           if (x_axis)
-                           {
-                               ptr->xscale(old_scale);
-                               ptr->xlim(old_lim.min, old_lim.max);
-                           }
-                           else
-                           {
-                               ptr->yscale(old_scale);
-                               ptr->ylim(old_lim.min, old_lim.max);
-                           }
-                       },
-                       [ptr, x_axis, scale]()
-                       {
-                           if (x_axis)
-                           {
-                               ptr->xscale(scale);
-                               ptr->clear_xlim();
-                           }
-                           else
-                           {
-                               ptr->yscale(scale);
-                               ptr->clear_ylim();
-                           }
-                       }});
-    }
     return res;
 }
 

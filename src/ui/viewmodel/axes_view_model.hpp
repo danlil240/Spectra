@@ -52,6 +52,10 @@ class AxesViewModel
     // ── Undo integration ─────────────────────────────────────────────
     void         set_undo_manager(UndoManager* mgr) { undo_mgr_ = mgr; }
     UndoManager* undo_manager() const { return undo_mgr_; }
+    // The figure that holds the axes: the limit setters are edits of it
+    // (ui/commands/doc_edit.hpp).  Without it they push no step.
+    void    set_figure(Figure* fig) { figure_ = fig; }
+    Figure* figure() const { return figure_; }
 
     // ── Change notification ──────────────────────────────────────────
     using ChangeCallback = std::function<void(AxesViewModel&, ChangeField)>;
@@ -86,8 +90,8 @@ class AxesViewModel
     void           notify_changed(ChangeField field);
 
     // Undo
-    UndoManager* undo_mgr_         = nullptr;
-    bool         suppressing_undo_ = false;
+    UndoManager* undo_mgr_ = nullptr;
+    Figure*      figure_   = nullptr;
 };
 
 }   // namespace spectra

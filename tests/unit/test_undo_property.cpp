@@ -524,6 +524,7 @@ TEST(UndoProperty, DescriptionResetView)
 {
     UndoManager mgr;
     Figure      fig = make_test_figure();
+    fig.axes_mut()[0]->xlim(5.0, 6.0);   // a view to reset: an edit with no change pushes no step
 
     undoable_reset_view(&mgr, fig);
     EXPECT_EQ(mgr.undo_description(), "Reset view");

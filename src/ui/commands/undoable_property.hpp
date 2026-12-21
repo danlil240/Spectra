@@ -325,29 +325,28 @@ inline void restore_figure_axes(const FigureAxisSnapshot& snap)
     }
 }
 
+// Fits every axes of @p fig.  One edit(): its ops hold the autoscale state
+// too, so undo and redo give back exactly the views before and after.
 inline void undoable_reset_view(UndoManager* mgr, Figure& fig)
 {
-    auto before = capture_figure_axes(fig);
-    for (auto& ax : fig.axes_mut())
-    {
-        if (ax)
-            ax->auto_fit();
-    }
-    for (auto& ax_base : fig.all_axes_mut())
-    {
-        if (auto* ax3d = dynamic_cast<Axes3D*>(ax_base.get()))
-            ax3d->auto_fit();
-    }
-    auto after = capture_figure_axes(fig);
-    if (mgr)
-    {
-        // Not as ops: auto_fit() leaves the limits autoscaled, but the redo
-        // callback sets them explicit, so it never gives the pushed state back.
-        mgr->push(UndoAction{"Reset view",
-                             [before]() { restore_figure_axes(before); },
-                             [after]() { restore_figure_axes(after); },
-                             &fig});
-    }
+    edit(
+        mgr,
+        fig,
+        "Reset view",
+        [&fig]()
+        {
+            for (auto& ax : fig.axes_mut())
+            {
+                if (ax)
+                    ax->auto_fit();
+            }
+            for (auto& ax_base : fig.all_axes_mut())
+            {
+                if (auto* ax3d = dynamic_cast<Axes3D*>(ax_base.get()))
+                    ax3d->auto_fit();
+            }
+        },
+        &fig);
 }
 
 }   // namespace spectra

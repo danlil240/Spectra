@@ -6,6 +6,8 @@
 #include <spectra/fwd.hpp>
 #include <string>
 
+#include "ui/viewmodel/alive_token.hpp"
+
 namespace spectra
 {
 
@@ -57,6 +59,10 @@ class SeriesViewModel
     // ── Undo integration ─────────────────────────────────────────────
     void         set_undo_manager(UndoManager* mgr) { undo_mgr_ = mgr; }
     UndoManager* undo_manager() const { return undo_mgr_; }
+    // The figure that holds the series: set_visible() and set_label() are
+    // edits of it (ui/commands/doc_edit.hpp).  Without it they push no step.
+    void    set_figure(Figure* fig) { figure_ = fig; }
+    Figure* figure() const { return figure_; }
 
     // ── Change notification ──────────────────────────────────────────
     using ChangeCallback = std::function<void(SeriesViewModel&, ChangeField)>;
@@ -129,7 +135,9 @@ class SeriesViewModel
 
     // Undo
     UndoManager* undo_mgr_         = nullptr;
+    Figure*      figure_           = nullptr;
     bool         suppressing_undo_ = false;
+    AliveToken   alive_;   // the override steps' check that this is still there
 };
 
 }   // namespace spectra

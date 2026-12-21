@@ -14,6 +14,7 @@
 #include "ui/animation/animation_controller.hpp"
 #include "ui/animation/transition_engine.hpp"
 #include "ui/camera/view_presets.hpp"
+#include "ui/commands/doc_edit.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/data/axis_link.hpp"
 #include "ui/overlay/axes3d_axis_pick.hpp"
@@ -135,34 +136,37 @@ void InputHandler::toggle_axes3d_projection(Axes3D* axes3d)
         return;
     if (transition_engine_)
         transition_engine_->cancel_for_camera(&axes3d->camera());
-    Camera&      cam         = axes3d->camera();
-    const Camera before      = cam;
-    const bool   before_auto = axes3d_auto_ortho(axes3d);
-    Camera       after       = toggled_projection(cam);
+    Camera after = toggled_projection(axes3d->camera());
     after.update_position_from_orbit();
-    cam = after;
+    const char* label       = after.projection_mode == Camera::ProjectionMode::Orthographic
+                                  ? "Orthographic projection"
+                                  : "Perspective projection";
+    const auto  apply       = [axes3d, after]() { axes3d->camera() = after; };
+    const bool  before_auto = axes3d_auto_ortho(axes3d);
     // An explicit choice: presets keep it, orbiting does not undo it.
     set_axes3d_auto_ortho(axes3d, false);
-    if (undo_mgr_)
+    const bool owned = figure_
+                       && std::any_of(figure_->all_axes().begin(),
+                                      figure_->all_axes().end(),
+                                      [axes3d](const auto& a) { return a.get() == axes3d; });
+    if (!undo_mgr_ || !owned)
     {
-        Axes3D* ax = axes3d;
-        undo_mgr_->push(UndoAction{after.projection_mode == Camera::ProjectionMode::Orthographic
-                                       ? "Orthographic projection"
-                                       : "Perspective projection",
-                                   [this, ax, before, before_auto]()
-                                   {
-                                       ax->camera() = before;
-                                       ax->camera().update_position_from_orbit();
-                                       set_axes3d_auto_ortho(ax, before_auto);
-                                   },
-                                   [this, ax, after]()
-                                   {
-                                       ax->camera() = after;
-                                       ax->camera().update_position_from_orbit();
-                                       set_axes3d_auto_ortho(ax, false);
-                                   },
-                                   figure_});
+        apply();
+        return;
     }
+
+    // The camera is document state: an edit by node ID.  The automatic-ortho
+    // mark is this handler's own state; its callbacks only compare the axes
+    // pointer (never read it), so they are safe once the axes is gone.
+    undo_mgr_->begin_group(label);
+    edit(undo_mgr_, *figure_, label, apply, figure_);
+    const Axes3D* key = axes3d;
+    undo_mgr_->push(UndoAction{label,
+                               [this, key, before_auto]()
+                               { set_axes3d_auto_ortho(key, before_auto); },
+                               [this, key]() { set_axes3d_auto_ortho(key, false); },
+                               figure_});
+    undo_mgr_->end_group();
 }
 
 bool InputHandler::handle_view_cube_click(Axes3D* axes3d, double x, double y)
@@ -1503,26 +1507,23 @@ void InputHandler::record_view_change(Figure*                             fig,
     run->figure  = fig;
     run->history = history;
     run->entries.push_back(entry);
-    undo_mgr_->push(UndoAction{entry->label,
-                               [this, run, fig]()
-                               {
-                                   auto h = run->history.lock();
-                                   if (!h)
-                                       return;   // figure closed
-                                   finalize_pending_view();
-                                   if (const ViewState* st = h->undo_run(run->entries))
-                                       apply_view(fig, *st);
-                               },
-                               [this, run, fig]()
-                               {
-                                   auto h = run->history.lock();
-                                   if (!h)
-                                       return;
-                                   finalize_pending_view();
-                                   if (const ViewState* st = h->redo_run(run->entries))
-                                       apply_view(fig, *st);
-                               },
-                               fig});
+    // Kept as callbacks (not ops): the step walks the view history (Back /
+    // Forward and coalesced runs move with it).  The figure is looked up by
+    // its history when the step runs: none, and the step does nothing.
+    const auto walk = [this, run](bool back)
+    {
+        const auto h = run->history.lock();
+        // The store holds the figure as a key only: the window owns it, and
+        // forgets its history before the figure goes.
+        Figure* f = h ? const_cast<Figure*>(view_history_.figure_of(h.get())) : nullptr;
+        if (!f)
+            return;   // figure closed
+        finalize_pending_view();
+        if (const ViewState* st = back ? h->undo_run(run->entries) : h->redo_run(run->entries))
+            apply_view(f, *st);
+    };
+    undo_mgr_->push(
+        UndoAction{entry->label, [walk]() { walk(true); }, [walk]() { walk(false); }, fig});
     view_undo_run_      = run;
     view_undo_entry_    = entry;
     view_undo_revision_ = undo_mgr_->revision();

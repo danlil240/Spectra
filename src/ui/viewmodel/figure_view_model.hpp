@@ -8,6 +8,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "ui/viewmodel/alive_token.hpp"
 #include "ui/viewmodel/axes_view_model.hpp"
 #include "ui/viewmodel/series_view_model.hpp"
 
@@ -55,14 +56,14 @@ class FigureViewModel
 
     // ── Model reference ──────────────────────────────────────────────
     Figure* model() const { return model_; }
-    void    set_model(Figure* m) { model_ = m; }
+    void    set_model(Figure* m);   // and the child view models' figure
 
     FigureId figure_id() const { return figure_id_; }
     void     set_figure_id(FigureId id) { figure_id_ = id; }
 
     // ── Undo integration (Phase 3) ───────────────────────────────────
     // When non-null, setters for key properties push UndoActions.
-    void         set_undo_manager(UndoManager* mgr) { undo_mgr_ = mgr; }
+    void         set_undo_manager(UndoManager* mgr);   // and the child view models'
     UndoManager* undo_manager() const { return undo_mgr_; }
 
     // ── Axis limit snapshots (restored on tab switch) ────────────────
@@ -195,6 +196,7 @@ class FigureViewModel
     // Undo
     UndoManager* undo_mgr_         = nullptr;
     bool         suppressing_undo_ = false;   // guard against re-entrant undo pushes
+    AliveToken   alive_;                      // the steps' check that this is still there
 };
 
 }   // namespace spectra

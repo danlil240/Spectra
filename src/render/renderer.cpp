@@ -1701,6 +1701,9 @@ void Renderer::render_axes(AxesBase&   axes,
         }
         cmd_sink_ = nullptr;
         series_cmds_.replay(backend_);
+        // Drop the recorded functions now: a plugin draw holds its registry
+        // entry, which must not outlive an unload of the plug-in's module.
+        series_cmds_.clear();
 
         line_view_ = LineView{};
     }

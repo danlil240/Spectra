@@ -5,14 +5,14 @@ namespace spectra
 
 void GpuCommandList::bind_pipeline(PipelineHandle handle)
 {
-    Command cmd{Command::Kind::BindPipeline};
+    Command cmd{Command::Kind::BindPipeline, {}};
     cmd.args.h[0] = handle.id;
     commands_.push_back(cmd);
 }
 
 void GpuCommandList::bind_buffer(BufferHandle handle, uint32_t binding)
 {
-    Command cmd{Command::Kind::BindBuffer};
+    Command cmd{Command::Kind::BindBuffer, {}};
     cmd.args.h[0] = handle.id;   // h[0] spans i[0]-i[1]: binding goes to u[2]
     cmd.args.u[2] = binding;
     commands_.push_back(cmd);
@@ -20,14 +20,14 @@ void GpuCommandList::bind_buffer(BufferHandle handle, uint32_t binding)
 
 void GpuCommandList::bind_index_buffer(BufferHandle handle)
 {
-    Command cmd{Command::Kind::BindIndexBuffer};
+    Command cmd{Command::Kind::BindIndexBuffer, {}};
     cmd.args.h[0] = handle.id;
     commands_.push_back(cmd);
 }
 
 void GpuCommandList::bind_texture(TextureHandle handle, uint32_t binding)
 {
-    Command cmd{Command::Kind::BindTexture};
+    Command cmd{Command::Kind::BindTexture, {}};
     cmd.args.h[0] = handle.id;
     cmd.args.u[2] = binding;
     commands_.push_back(cmd);
@@ -35,7 +35,7 @@ void GpuCommandList::bind_texture(TextureHandle handle, uint32_t binding)
 
 void GpuCommandList::push_constants(const SeriesPushConstants& pc)
 {
-    Command cmd{Command::Kind::PushConstants};
+    Command cmd{Command::Kind::PushConstants, {}};
     cmd.args.u[0] = static_cast<uint32_t>(push_constants_.size());
     push_constants_.push_back(pc);
     commands_.push_back(cmd);
@@ -43,7 +43,7 @@ void GpuCommandList::push_constants(const SeriesPushConstants& pc)
 
 void GpuCommandList::set_viewport(float x, float y, float width, float height)
 {
-    Command cmd{Command::Kind::SetViewport};
+    Command cmd{Command::Kind::SetViewport, {}};
     cmd.args.f[0] = x;
     cmd.args.f[1] = y;
     cmd.args.f[2] = width;
@@ -53,7 +53,7 @@ void GpuCommandList::set_viewport(float x, float y, float width, float height)
 
 void GpuCommandList::set_scissor(int32_t x, int32_t y, uint32_t width, uint32_t height)
 {
-    Command cmd{Command::Kind::SetScissor};
+    Command cmd{Command::Kind::SetScissor, {}};
     cmd.args.i[0] = x;
     cmd.args.i[1] = y;
     cmd.args.u[2] = width;
@@ -63,14 +63,14 @@ void GpuCommandList::set_scissor(int32_t x, int32_t y, uint32_t width, uint32_t 
 
 void GpuCommandList::set_line_width(float width)
 {
-    Command cmd{Command::Kind::SetLineWidth};
+    Command cmd{Command::Kind::SetLineWidth, {}};
     cmd.args.f[0] = width;
     commands_.push_back(cmd);
 }
 
 void GpuCommandList::draw(uint32_t vertex_count, uint32_t first_vertex)
 {
-    Command cmd{Command::Kind::Draw};
+    Command cmd{Command::Kind::Draw, {}};
     cmd.args.u[0] = vertex_count;
     cmd.args.u[1] = first_vertex;
     commands_.push_back(cmd);
@@ -81,7 +81,7 @@ void GpuCommandList::draw_instanced(uint32_t vertex_count,
                                     uint32_t first_vertex,
                                     uint32_t first_instance)
 {
-    Command cmd{Command::Kind::DrawInstanced};
+    Command cmd{Command::Kind::DrawInstanced, {}};
     cmd.args.u[0] = vertex_count;
     cmd.args.u[1] = instance_count;
     cmd.args.u[2] = first_vertex;
@@ -91,7 +91,7 @@ void GpuCommandList::draw_instanced(uint32_t vertex_count,
 
 void GpuCommandList::draw_indexed(uint32_t index_count, uint32_t first_index, int32_t vertex_offset)
 {
-    Command cmd{Command::Kind::DrawIndexed};
+    Command cmd{Command::Kind::DrawIndexed, {}};
     cmd.args.u[0] = index_count;
     cmd.args.u[1] = first_index;
     cmd.args.i[2] = vertex_offset;
@@ -104,7 +104,7 @@ void GpuCommandList::draw_indexed_instanced(uint32_t index_count,
                                             int32_t  vertex_offset,
                                             uint32_t first_instance)
 {
-    Command cmd{Command::Kind::DrawIndexedInstanced};
+    Command cmd{Command::Kind::DrawIndexedInstanced, {}};
     cmd.args.u[0] = index_count;
     cmd.args.u[1] = instance_count;
     cmd.args.u[2] = first_index;
@@ -115,7 +115,7 @@ void GpuCommandList::draw_indexed_instanced(uint32_t index_count,
 
 void GpuCommandList::with_backend(std::function<void(Backend&)> fn)
 {
-    Command cmd{Command::Kind::WithBackend};
+    Command cmd{Command::Kind::WithBackend, {}};
     cmd.args.u[0] = static_cast<uint32_t>(functions_.size());
     functions_.push_back(std::move(fn));
     commands_.push_back(cmd);

@@ -354,8 +354,23 @@ class ImGuiIntegration
     void              set_theme_manager(ui::ThemeManager* tm) { theme_mgr_ = tm; }
     ui::ThemeManager* theme_mgr() const { return theme_mgr_; }
 
-    // Data interaction layer (owned externally by App)
-    void             set_data_interaction(DataInteraction* di) { data_interaction_ = di; }
+    // Data interaction layer (owned externally by App).  The legend's
+    // visibility changes go through series_ops::change_visibility() (one undo
+    // step each); the hook is cleared on the previous interaction when it is
+    // replaced or unset.
+    void set_data_interaction(DataInteraction* di)
+    {
+        if (data_interaction_ != di && data_interaction_)
+            data_interaction_->legend().set_visibility_edit({});
+        data_interaction_ = di;
+        if (data_interaction_)
+        {
+            data_interaction_->legend().set_visibility_edit(
+                [this](AxesBase* axes, std::string label, const std::function<void()>& change) {
+                    series_ops::change_visibility(series_ops_host_, axes, std::move(label), change);
+                });
+        }
+    }
     DataInteraction* data_interaction() const { return data_interaction_; }
 
     // Plot labels the renderer ellipsized last frame; hovering one shows its full text.

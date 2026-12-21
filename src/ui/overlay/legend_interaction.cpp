@@ -909,8 +909,14 @@ void LegendInteraction::toggle_series(Series& s)
     state.user_visible   = !state.user_visible;
     state.target_opacity = state.user_visible ? 1.0f : HIDDEN_OPACITY;
     // Apply to the series; a view that was auto-fitted re-fits to what is
-    // still visible (a zoomed or panned view stays).
-    ui::change_visibility_refit(drawing_axes_, [&]() { s.visible(state.user_visible); });
+    // still visible (a zoomed or panned view stays).  The owner makes the
+    // change one undoable edit when it has a hook.
+    const std::string label  = state.user_visible ? "Show series" : "Hide series";
+    auto              change = [&]() { s.visible(state.user_visible); };
+    if (visibility_edit_)
+        visibility_edit_(drawing_axes_, label, change);
+    else
+        ui::change_visibility_refit(drawing_axes_, change);
 }
 
 Color LegendInteraction::selected_row_fill(const ui::ThemeColors& tc)
@@ -1042,7 +1048,11 @@ bool LegendInteraction::draw_entry_row(Series&         s,
                 toggle_series(s);
             last_toggled_id_   = 0;
             suppress_click_id_ = s.instance_id();
-            ui::change_visibility_refit(drawing_axes_, [&]() { solo_.toggle(*drawing_axes_, s); });
+            auto change        = [&]() { solo_.toggle(*drawing_axes_, s); };
+            if (visibility_edit_)
+                visibility_edit_(drawing_axes_, "Solo series", change);
+            else
+                ui::change_visibility_refit(drawing_axes_, change);
             clicked = true;
         }
         if (hovered)

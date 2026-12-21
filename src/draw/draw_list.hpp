@@ -1,0 +1,198 @@
+#pragma once
+
+// A recorded sequence of DrawSink calls.  It owns everything it refers to
+// (strings, points, pixels), so it outlives the figure that produced it.
+//
+// DrawListRecorder records a whole export session into a DrawList; DrawList::
+// replay() sends the recorded calls to any DrawSink, mapping the definition
+// handles (clip rects, gradients) the recorder handed out to the ones the
+// target sink returns for the same definitions.
+
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <span>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+#include "draw/draw_sink.hpp"
+
+namespace spectra
+{
+
+class DrawList
+{
+   public:
+    // Move-only: recorded views point into the arena, which a copy would not
+    // own (a move keeps the deque's elements where they are).
+    DrawList()                           = default;
+    DrawList(const DrawList&)            = delete;
+    DrawList& operator=(const DrawList&) = delete;
+    DrawList(DrawList&&) noexcept        = default;
+    DrawList& operator=(DrawList&&)      = default;
+
+    void   replay(DrawSink& out) const;   // the recorded calls, in order
+    size_t size() const;                  // number of recorded calls
+    size_t bytes() const;                 // approximate heap bytes held
+    bool   empty() const;
+    void   clear();
+
+   private:
+    friend class DrawListRecorder;
+
+    // One struct per DrawSink call; the variant is the recorded call.
+    // string_view members point into the arena below (stable deque addresses).
+    struct ClipRect
+    {
+        int    handle;   // the handle define_clip_rect() returned when recorded
+        double x, y, w, h;
+    };
+    struct LinearGradient
+    {
+        int    handle;   // the handle define_linear_gradient() returned when recorded
+        double x1, y1, x2, y2;
+        Color  color;
+        float  a0, a1;
+    };
+    struct Marker
+    {
+        int                     id;
+        std::vector<MarkerPart> parts;
+    };
+    struct GroupBegin
+    {
+        VectorGroup g;   // style.cls, data_type, tooltip point into the arena
+    };
+    struct GroupEnd
+    {
+    };
+    struct PathCall
+    {
+        int              indent;
+        std::string_view d;   // points into the arena
+        VectorStyle      s;
+    };
+    struct LineCall
+    {
+        int         indent;
+        double      x1, y1, x2, y2;
+        VectorStyle s;
+    };
+    struct PolygonCall
+    {
+        int                      indent;
+        std::vector<VectorPoint> pts;
+        VectorStyle              s;
+    };
+    struct CircleCall
+    {
+        int         indent;
+        double      cx, cy, r;
+        VectorStyle s;
+    };
+    struct RectCall
+    {
+        int         indent;
+        double      x, y, w, h, rx;
+        VectorStyle s;
+    };
+    struct UseMarkerCall
+    {
+        int         indent;
+        int         marker;   // caller-chosen id, passed through unchanged
+        double      x, y;
+        VectorStyle s;
+    };
+    struct ImageCall
+    {
+        int                  indent;
+        double               x, y, w, h;
+        std::vector<uint8_t> rgba;
+        uint32_t             px_w, px_h;
+        bool                 pixelated;
+        float                opacity;
+        std::string_view     cls;   // points into the arena
+    };
+    struct TextCall
+    {
+        VectorText t;   // text, cls point into the arena
+    };
+    struct SkippedSeries
+    {
+        std::string_view type_name;   // all point into the arena
+        std::string_view label;
+        std::string_view reason;
+    };
+
+    using Command = std::variant<ClipRect,
+                                 LinearGradient,
+                                 Marker,
+                                 GroupBegin,
+                                 GroupEnd,
+                                 PathCall,
+                                 LineCall,
+                                 PolygonCall,
+                                 CircleCall,
+                                 RectCall,
+                                 UseMarkerCall,
+                                 ImageCall,
+                                 TextCall,
+                                 SkippedSeries>;
+
+    std::vector<Command>    commands;
+    std::deque<std::string> arena;   // deque: stable addresses for every recorded string_view
+};
+
+// A DrawSink that appends every call to a DrawList.
+class DrawListRecorder final : public DrawSink
+{
+   public:
+    // format: what format_name() reports (the format the list will be replayed into: "SVG", "PDF").
+    DrawListRecorder(DrawList& out, const char* format) : list(out), fmt(format) {}
+
+    int  define_clip_rect(double x, double y, double w, double h) override;
+    int  define_linear_gradient(double       x1,
+                                double       y1,
+                                double       x2,
+                                double       y2,
+                                const Color& color,
+                                float        a0,
+                                float        a1) override;
+    void define_marker(int id, std::span<const MarkerPart> parts) override;
+    void begin_group(const VectorGroup& g) override;
+    void end_group() override;
+    void path(int indent, std::string_view d, const VectorStyle& s) override;
+    void line(int indent, double x1, double y1, double x2, double y2, const VectorStyle& s)
+        override;
+    void polygon(int indent, std::span<const VectorPoint> pts, const VectorStyle& s) override;
+    void circle(int indent, double cx, double cy, double r, const VectorStyle& s) override;
+    void rect(int indent, double x, double y, double w, double h, double rx, const VectorStyle& s)
+        override;
+    void use_marker(int indent, int marker, double x, double y, const VectorStyle& s) override;
+    void image(int                      indent,
+               double                   x,
+               double                   y,
+               double                   w,
+               double                   h,
+               std::span<const uint8_t> rgba,
+               uint32_t                 px_w,
+               uint32_t                 px_h,
+               bool                     pixelated,
+               float                    opacity,
+               std::string_view         cls) override;
+    void text(const VectorText& t) override;
+    void note_skipped_series(std::string_view type_name,
+                             std::string_view label,
+                             std::string_view reason) override;
+    [[nodiscard]] const char* format_name() const override;
+
+   private:
+    DrawList&   list;
+    const char* fmt;
+    int         next_clip = 0;   // own handles, per kind: 0, 1, 2, ...
+    int         next_grad = 0;
+};
+
+}   // namespace spectra

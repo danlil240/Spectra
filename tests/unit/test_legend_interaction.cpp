@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <gtest/gtest.h>
 #include <spectra/axes.hpp>
 #include <spectra/color.hpp>
@@ -33,14 +34,15 @@ class TestLegendLogic
    public:
     LegendSeriesState& get_state(const Series* s)
     {
-        auto it = states_.find(s);
+        const std::uint64_t id = s ? s->instance_id() : 0;
+        auto                it = states_.find(id);
         if (it != states_.end())
             return it->second;
         LegendSeriesState state;
         state.user_visible   = s ? s->visible() : true;
         state.opacity        = state.user_visible ? 1.0f : 0.0f;
         state.target_opacity = state.opacity;
-        return states_.emplace(s, state).first->second;
+        return states_.emplace(id, state).first->second;
     }
 
     void toggle(Series* s)
@@ -71,7 +73,7 @@ class TestLegendLogic
 
     float series_opacity(const Series* s) const
     {
-        auto it = states_.find(s);
+        auto it = s ? states_.find(s->instance_id()) : states_.end();
         if (it != states_.end())
             return it->second.opacity;
         return s ? (s->visible() ? 1.0f : 0.0f) : 1.0f;
@@ -79,18 +81,23 @@ class TestLegendLogic
 
     bool is_series_visible(const Series* s) const
     {
-        auto it = states_.find(s);
+        auto it = s ? states_.find(s->instance_id()) : states_.end();
         if (it != states_.end())
             return it->second.user_visible;
         return s ? s->visible() : true;
     }
+
+    // Hover tracking, keyed by instance ID like the legend's own.
+    void set_hovered(const Series* s) { hovered_id_ = s ? s->instance_id() : 0; }
+    bool is_hovered(const Series* s) const { return s && hovered_id_ == s->instance_id(); }
 
     size_t tracked_count() const { return states_.size(); }
 
     void set_toggle_duration(float d) { toggle_duration_ = d; }
 
    private:
-    std::unordered_map<const Series*, LegendSeriesState> states_;
+    std::unordered_map<std::uint64_t, LegendSeriesState> states_;
+    std::uint64_t                                        hovered_id_      = 0;
     float                                                toggle_duration_ = 0.2f;
 };
 
@@ -338,6 +345,50 @@ TEST_F(LegendInteractionTest, AnimationMidwayInterrupt)
     }
 
     EXPECT_NEAR(legend.series_opacity(s), 1.0f, 0.01f);
+}
+
+// A removed series' ID is never reused: a series added at its place starts
+// with a clean legend state (not hidden, not hovered, not soloed).
+TEST_F(LegendInteractionTest, NewSeriesDoesNotInheritRemovedSeriesState)
+{
+    TestLegendLogic legend;
+    Series*         a = axes_->series_mut()[0].get();
+
+    legend.toggle(a);        // hidden in the legend state
+    legend.set_hovered(a);   // hovered in the last frame
+    LegendSolo solo;
+    ASSERT_TRUE(solo.toggle(*axes_, *a));   // soloed
+
+    ASSERT_TRUE(axes_->remove_series(0));   // a is destroyed
+    std::vector<float> x = {0.0f, 1.0f};
+    std::vector<float> y = {1.0f, 2.0f};
+    auto&              d = axes_->line(x, y).label("series_d");
+
+    EXPECT_TRUE(legend.is_series_visible(&d));
+    EXPECT_FLOAT_EQ(legend.series_opacity(&d), 1.0f);
+    EXPECT_FALSE(legend.is_hovered(&d));
+    EXPECT_EQ(solo.soloed(*axes_), nullptr);
+    EXPECT_TRUE(d.visible());
+}
+
+// Un-soloing after a saved series was removed: no crash, the remaining
+// series get their saved visibility back (the removed one is skipped).
+TEST_F(LegendInteractionTest, UnSoloAfterSavedSeriesRemovedRestoresRemaining)
+{
+    Series* a = axes_->series_mut()[0].get();
+    Series* b = axes_->series_mut()[1].get();
+    b->visible(false);   // hidden before the solo: stays hidden after restore
+
+    LegendSolo solo;
+    ASSERT_TRUE(solo.toggle(*axes_, *a));          // saved: a visible, b hidden, c visible
+    EXPECT_FALSE(axes_->series()[2]->visible());   // c hidden while soloed
+
+    ASSERT_TRUE(axes_->remove_series(1));   // b (saved) is destroyed
+
+    EXPECT_FALSE(solo.toggle(*axes_, *a));   // un-solo: restore, skipping b
+    EXPECT_TRUE(a->visible());
+    EXPECT_TRUE(axes_->series()[1]->visible());   // c: saved visibility back
+    EXPECT_EQ(solo.soloed(*axes_), nullptr);
 }
 
 TEST(LegendSoloTwinY, SoloIncludesAndRestoresTwinYSeries)

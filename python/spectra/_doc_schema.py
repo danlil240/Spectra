@@ -241,6 +241,7 @@ OBJECTS = {
         ("legend_padding", 20, 44, "Float", None, None),
         ("legend_fill", 21, 46, "Obj", None, 'Color'),
         ("legend_border", 22, 48, "Obj", None, 'Color'),
+        ("spectrum", 23, 50, "Obj", None, 'SpectrumState'),
     )),
     "HistogramData": (False, 1, 0, (
         ("values", 0, 4, "Vector", 'Float', None),
@@ -427,6 +428,17 @@ OBJECTS = {
     )),
     "ShapesState": (False, 1, 0, (
         ("shapes", 0, 4, "Vector", 'Obj', 'ShapeDef'),
+    )),
+    "SpectrumState": (False, 1, 0, (
+        ("view", 0, 4, "UByte", None, None),
+        ("window", 1, 6, "UByte", None, None),
+        ("nperseg", 2, 8, "ULong", None, None),
+        ("overlap", 3, 10, "Double", None, None),
+        ("linear", 4, 12, "Bool", None, None),
+        ("unit", 5, 14, "UByte", None, None),
+        ("source", 6, 16, "String", None, None),
+        ("live", 7, 18, "Bool", None, None),
+        ("taken", 8, 20, "String", None, None),
     )),
     "StemData": (False, 1, 0, (
         ("x", 0, 4, "Vector", 'Float', None),

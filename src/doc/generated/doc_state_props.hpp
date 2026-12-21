@@ -1261,9 +1261,10 @@ enum class FigureProp : uint16_t
     LegendPadding = 20,
     LegendFill = 21,
     LegendBorder = 22,
+    Spectrum = 23,
 };
 
-inline constexpr std::array<PropInfo, 23> FIGURE_PROPS = {{
+inline constexpr std::array<PropInfo, 24> FIGURE_PROPS = {{
     {0, "width", PROP_SAVE | PROP_UNDO, Affects::Layout},
     {1, "height", PROP_SAVE | PROP_UNDO, Affects::Layout},
     {2, "tab_title", PROP_SAVE | PROP_UNDO, Affects::None},
@@ -1287,6 +1288,7 @@ inline constexpr std::array<PropInfo, 23> FIGURE_PROPS = {{
     {20, "legend_padding", PROP_SAVE | PROP_UNDO, Affects::Layout},
     {21, "legend_fill", PROP_SAVE | PROP_UNDO, Affects::Style},
     {22, "legend_border", PROP_SAVE | PROP_UNDO, Affects::Style},
+    {23, "spectrum", PROP_SAVE | PROP_UNDO, Affects::None},
 }};
 
 // Properties whose values differ between @p a and @p b, in ID order.
@@ -1339,6 +1341,8 @@ inline std::vector<FigureProp> diff(const spectra::doc::fb::FigureStateT& a, con
         out.push_back(FigureProp::LegendFill);
     if (!detail::same_value(a.legend_border, b.legend_border))
         out.push_back(FigureProp::LegendBorder);
+    if (!detail::same_value(a.spectrum, b.spectrum))
+        out.push_back(FigureProp::Spectrum);
     return out;
 }
 
@@ -1418,6 +1422,9 @@ inline void copy_props(spectra::doc::fb::FigureStateT& dst, const spectra::doc::
             break;
         case FigureProp::LegendBorder:
             detail::copy_value(dst.legend_border, src.legend_border);
+            break;
+        case FigureProp::Spectrum:
+            detail::copy_value(dst.spectrum, src.spectrum);
             break;
         }
     }

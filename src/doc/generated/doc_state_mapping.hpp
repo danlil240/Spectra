@@ -34,7 +34,7 @@ void capture_generated(const spectra::ContourSeries& obj, spectra::doc::fb::Cont
 void apply_generated(const spectra::doc::fb::ContourStateT& s, spectra::ContourSeries& obj);
 
 // FigureState; manual: width, height, share_x, share_y, style_name, background, legend_fill,
-// legend_border
+// legend_border, spectrum
 void capture_generated(const spectra::Figure& obj, spectra::doc::fb::FigureStateT& s);
 void apply_generated(const spectra::doc::fb::FigureStateT& s, spectra::Figure& obj);
 

@@ -84,9 +84,10 @@ inline std::string non_positive_message(size_t n, bool x_axis)
 /// Set the x (or y) scale of @p ax (an axes of @p fig) with one undo step, an
 /// edit() of the figure.  That axis returns to autoscale so the data fills
 /// the plot in the new scale; undo restores the previous scale and limits
-/// (fixed or autoscaled, as they were).
+/// (fixed or autoscaled, as they were).  With no @p fig the scale changes
+/// with no undo step.
 inline AxisScaleResult set_axis_scale(UndoManager* mgr,
-                                      Figure&      fig,
+                                      Figure*      fig,
                                       Axes&        ax,
                                       bool         x_axis,
                                       ScaleType    scale)
@@ -96,22 +97,26 @@ inline AxisScaleResult set_axis_scale(UndoManager* mgr,
         return res;
 
     // Only the re-scaled axis returns to autoscale; the other keeps its view.
-    edit(mgr,
-         fig,
-         std::string(x_axis ? "X scale: " : "Y scale: ") + axis_scale_label(scale),
-         [&ax, x_axis, scale]()
-         {
-             if (x_axis)
-             {
-                 ax.xscale(scale);
-                 ax.clear_xlim();
-             }
-             else
-             {
-                 ax.yscale(scale);
-                 ax.clear_ylim();
-             }
-         });
+    const auto change = [&ax, x_axis, scale]()
+    {
+        if (x_axis)
+        {
+            ax.xscale(scale);
+            ax.clear_xlim();
+        }
+        else
+        {
+            ax.yscale(scale);
+            ax.clear_ylim();
+        }
+    };
+    if (fig)
+        edit(mgr,
+             *fig,
+             std::string(x_axis ? "X scale: " : "Y scale: ") + axis_scale_label(scale),
+             change);
+    else
+        change();
 
     res.changed = true;
     if (axis_scale_is_log(scale))

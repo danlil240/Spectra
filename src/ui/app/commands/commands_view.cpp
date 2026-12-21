@@ -6,10 +6,12 @@
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/figure_registry.hpp>
 #include <spectra/series.hpp>
 
 #include "core/axes_data_extent.hpp"
 #include "core/axis_scale.hpp"
+#include "doc/doc_state.hpp"
 #include "ui/app/window_ui_context.hpp"
 #include "ui/camera/view_presets.hpp"
 #include "ui/commands/doc_edit.hpp"
@@ -45,6 +47,9 @@ namespace spectra
 namespace
 {
 
+// Owner of the date/time toggle's undo steps (see axes.toggle_x_datetime).
+[[maybe_unused]] constexpr char DATETIME_STEP_OWNER = 0;
+
 // Whether @p ax is one of @p fig's axes (2D or 3D).
 [[maybe_unused]] bool figure_owns_axes(const Figure& fig, const AxesBase* ax)
 {
@@ -70,6 +75,8 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
     auto&  input_handler    = ui_ctx.input_handler;
     auto&  anim_controller  = ui_ctx.anim_controller;
     auto&  axis_link_mgr    = ui_ctx.axis_link_mgr;
+    // By value in the lambdas: ctx is the caller's local.
+    FigureRegistry* registry = &ctx.registry;
 
     // ─── Reset View ──────────────────────────────────────────────────────
     cmds.push_back(
@@ -199,7 +206,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                     "",
                     "Axes",
                     static_cast<uint16_t>(ui::Icon::Clock),
-                    [&, command_axes]()
+                    [&, command_axes, registry]()
                     {
                         Axes* target = command_axes();
                         if (!target)
@@ -219,10 +226,39 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                             axes.push_back(target);
                         }
                         const bool on = !target->xaxis_datetime();
-                        edit(&undo_mgr,
-                             *active_figure,
-                             on ? "X axis as date/time" : "X axis as seconds",
-                             [axes, on]() { set_x_axis_datetime(axes, on); });
+                        set_x_axis_datetime(axes, on);
+
+                        // Not an edit(): the toggle shifts each series' x_offset, which
+                        // lives with the samples and is in no op, so ops would undo the
+                        // limits and origin but leave the data shifted.  Until x_offset
+                        // is a Set op the step runs the toggle again, on the figure and
+                        // axes looked up by ID (nothing once they are gone).
+                        const FigureId fig_id = registry->find_id(active_figure);
+                        if (fig_id == INVALID_FIGURE_ID)
+                            return;
+                        doc::capture_document(*active_figure);   // gives new axes their IDs
+                        std::vector<uint64_t> ids;
+                        for (const Axes* ax : axes)
+                            ids.push_back(ax->node_id());
+                        auto run = [registry, fig_id, ids](bool value)
+                        {
+                            Figure* fig = registry->get(fig_id);
+                            if (!fig)
+                                return;
+                            std::vector<Axes*> found;
+                            for (auto& a : fig->axes_mut())
+                            {
+                                if (a && std::ranges::find(ids, a->node_id()) != ids.end())
+                                    found.push_back(a.get());
+                            }
+                            set_x_axis_datetime(found, value);
+                        };
+                        // An owner that is no figure: a window keeps the callbacks
+                        // instead of turning the step into ops.
+                        undo_mgr.push(UndoAction{on ? "X axis as date/time" : "X axis as seconds",
+                                                 [run, on]() { run(!on); },
+                                                 [run, on]() { run(on); },
+                                                 &DATETIME_STEP_OWNER});
                     }});
 
     // ─── Add subplot ─────────────────────────────────────────────────────

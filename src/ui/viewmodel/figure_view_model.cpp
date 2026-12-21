@@ -193,6 +193,24 @@ void FigureViewModel::notify_changed(ChangeField field)
 
 // ── Sub-ViewModel management ────────────────────────────────────────────────
 
+void FigureViewModel::set_model(Figure* m)
+{
+    model_ = m;
+    for (auto& [ax, vm] : axes_vms_)
+        vm.set_figure(m);
+    for (auto& [s, vm] : series_vms_)
+        vm.set_figure(m);
+}
+
+void FigureViewModel::set_undo_manager(UndoManager* mgr)
+{
+    undo_mgr_ = mgr;
+    for (auto& [ax, vm] : axes_vms_)
+        vm.set_undo_manager(mgr);
+    for (auto& [s, vm] : series_vms_)
+        vm.set_undo_manager(mgr);
+}
+
 AxesViewModel& FigureViewModel::get_or_create_axes_vm(Axes* ax)
 {
     auto it = axes_vms_.find(ax);

@@ -161,7 +161,7 @@ TEST(AxisScaleAction, LogCountsHiddenPointsAndUndoes)
     ax.line(x, y);
 
     UndoManager undo;
-    const auto  res = set_axis_scale(&undo, fig, ax, false, ScaleType::Log10);
+    const auto  res = set_axis_scale(&undo, &fig, ax, false, ScaleType::Log10);
     EXPECT_TRUE(res.changed);
     EXPECT_EQ(res.non_positive, 2u);
     EXPECT_EQ(ax.yscale(), ScaleType::Log10);
@@ -175,7 +175,7 @@ TEST(AxisScaleAction, LogCountsHiddenPointsAndUndoes)
     EXPECT_EQ(ax.yscale(), ScaleType::Log10);
 
     // x has one non-positive value (0)
-    EXPECT_EQ(set_axis_scale(nullptr, fig, ax, true, ScaleType::Log10).non_positive, 1u);
+    EXPECT_EQ(set_axis_scale(nullptr, &fig, ax, true, ScaleType::Log10).non_positive, 1u);
     EXPECT_EQ(non_positive_message(1, true), "1 point \xE2\x89\xA4 0 hidden on the log X axis");
     EXPECT_TRUE(non_positive_message(0, true).empty());
 }
@@ -185,7 +185,7 @@ TEST(AxisScaleAction, SameScaleIsNotAnUndoStep)
     Figure      fig;
     auto&       ax = fig.subplot(1, 1, 1);
     UndoManager undo;
-    EXPECT_FALSE(set_axis_scale(&undo, fig, ax, true, ScaleType::Linear).changed);
+    EXPECT_FALSE(set_axis_scale(&undo, &fig, ax, true, ScaleType::Linear).changed);
     EXPECT_EQ(undo.undo_count(), 0u);
 }
 

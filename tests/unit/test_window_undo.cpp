@@ -422,7 +422,7 @@ TEST(WindowUndo, AxisScaleIsAnEditThatOutlivesARebuild)
 {
     Window w;
     Axes&  ax = *w.b.fig.axes_mut()[0];
-    EXPECT_TRUE(set_axis_scale(&w.mgr, w.b.fig, ax, false, ScaleType::Log10).changed);
+    EXPECT_TRUE(set_axis_scale(&w.mgr, &w.b.fig, ax, false, ScaleType::Log10).changed);
     EXPECT_TRUE(w.last_by_ops);
     EXPECT_EQ(w.ops.bridge(FIG, w.b.fig, w.b.cache), 0u);
     answer(w.ops, w.b, 7);

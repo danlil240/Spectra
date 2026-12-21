@@ -2129,7 +2129,7 @@ void ImGuiIntegration::apply_axes_menu_choice(Figure& figure, Axes* ax_2d, const
             const bool            x_axis = item.kind == AxesMenuItemKind::XScale;
             const AxisScaleResult res =
                 set_axis_scale(undo_manager_,
-                               figure,
+                               &figure,
                                *ax_2d,
                                x_axis,
                                item.value == 1 ? ScaleType::Log10 : ScaleType::Linear);

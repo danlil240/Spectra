@@ -424,7 +424,7 @@ TEST(SpectrumFigure, RedrawIsOneUndoStepThatRestoresSettings)
     Figure      fig;
     UndoManager undo;
     ASSERT_TRUE(build_spectrum_figure(fig, src, error)) << error;
-    const auto          first_bins = bins(fig)->y_data();   // 512-sample segments
+    const auto first_bins = bins(fig)->y_data();   // 512-sample segments
     ASSERT_EQ(first_bins.size(), 257u);
     const std::vector<float> first(first_bins.begin(), first_bins.end());
 

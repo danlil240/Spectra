@@ -5635,6 +5635,239 @@ impl core::fmt::Debug for TextBox<'_> {
       ds.finish()
   }
 }
+pub enum SpectrumStateOffset {}
+#[derive(Copy, Clone, PartialEq)]
+
+pub struct SpectrumState<'a> {
+  pub _tab: flatbuffers::Table<'a>,
+}
+
+impl<'a> flatbuffers::Follow<'a> for SpectrumState<'a> {
+  type Inner = SpectrumState<'a>;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    Self { _tab: flatbuffers::Table::new(buf, loc) }
+  }
+}
+
+impl<'a> SpectrumState<'a> {
+  pub const VT_VIEW: flatbuffers::VOffsetT = 4;
+  pub const VT_WINDOW: flatbuffers::VOffsetT = 6;
+  pub const VT_NPERSEG: flatbuffers::VOffsetT = 8;
+  pub const VT_OVERLAP: flatbuffers::VOffsetT = 10;
+  pub const VT_LINEAR: flatbuffers::VOffsetT = 12;
+  pub const VT_UNIT: flatbuffers::VOffsetT = 14;
+  pub const VT_SOURCE: flatbuffers::VOffsetT = 16;
+  pub const VT_LIVE: flatbuffers::VOffsetT = 18;
+  pub const VT_TAKEN: flatbuffers::VOffsetT = 20;
+
+  #[inline]
+  pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
+    SpectrumState { _tab: table }
+  }
+  #[allow(unused_mut)]
+  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: flatbuffers::Allocator + 'bldr>(
+    _fbb: &'mut_bldr mut flatbuffers::FlatBufferBuilder<'bldr, A>,
+    args: &'args SpectrumStateArgs<'args>
+  ) -> flatbuffers::WIPOffset<SpectrumState<'bldr>> {
+    let mut builder = SpectrumStateBuilder::new(_fbb);
+    builder.add_overlap(args.overlap);
+    builder.add_nperseg(args.nperseg);
+    if let Some(x) = args.taken { builder.add_taken(x); }
+    if let Some(x) = args.source { builder.add_source(x); }
+    builder.add_live(args.live);
+    builder.add_unit(args.unit);
+    builder.add_linear(args.linear);
+    builder.add_window(args.window);
+    builder.add_view(args.view);
+    builder.finish()
+  }
+
+
+  #[inline]
+  pub fn view(&self) -> u8 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u8>(SpectrumState::VT_VIEW, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn window(&self) -> u8 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u8>(SpectrumState::VT_WINDOW, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn nperseg(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(SpectrumState::VT_NPERSEG, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn overlap(&self) -> f64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<f64>(SpectrumState::VT_OVERLAP, Some(0.5)).unwrap()}
+  }
+  #[inline]
+  pub fn linear(&self) -> bool {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<bool>(SpectrumState::VT_LINEAR, Some(false)).unwrap()}
+  }
+  #[inline]
+  pub fn unit(&self) -> u8 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u8>(SpectrumState::VT_UNIT, Some(1)).unwrap()}
+  }
+  #[inline]
+  pub fn source(&self) -> Option<&'a str> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<&str>>(SpectrumState::VT_SOURCE, None)}
+  }
+  #[inline]
+  pub fn live(&self) -> bool {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<bool>(SpectrumState::VT_LIVE, Some(false)).unwrap()}
+  }
+  #[inline]
+  pub fn taken(&self) -> Option<&'a str> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<&str>>(SpectrumState::VT_TAKEN, None)}
+  }
+}
+
+impl flatbuffers::Verifiable for SpectrumState<'_> {
+  #[inline]
+  fn run_verifier(
+    v: &mut flatbuffers::Verifier, pos: usize
+  ) -> Result<(), flatbuffers::InvalidFlatbuffer> {
+    use self::flatbuffers::Verifiable;
+    v.visit_table(pos)?
+     .visit_field::<u8>("view", Self::VT_VIEW, false)?
+     .visit_field::<u8>("window", Self::VT_WINDOW, false)?
+     .visit_field::<u64>("nperseg", Self::VT_NPERSEG, false)?
+     .visit_field::<f64>("overlap", Self::VT_OVERLAP, false)?
+     .visit_field::<bool>("linear", Self::VT_LINEAR, false)?
+     .visit_field::<u8>("unit", Self::VT_UNIT, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<&str>>("source", Self::VT_SOURCE, false)?
+     .visit_field::<bool>("live", Self::VT_LIVE, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<&str>>("taken", Self::VT_TAKEN, false)?
+     .finish();
+    Ok(())
+  }
+}
+pub struct SpectrumStateArgs<'a> {
+    pub view: u8,
+    pub window: u8,
+    pub nperseg: u64,
+    pub overlap: f64,
+    pub linear: bool,
+    pub unit: u8,
+    pub source: Option<flatbuffers::WIPOffset<&'a str>>,
+    pub live: bool,
+    pub taken: Option<flatbuffers::WIPOffset<&'a str>>,
+}
+impl<'a> Default for SpectrumStateArgs<'a> {
+  #[inline]
+  fn default() -> Self {
+    SpectrumStateArgs {
+      view: 0,
+      window: 0,
+      nperseg: 0,
+      overlap: 0.5,
+      linear: false,
+      unit: 1,
+      source: None,
+      live: false,
+      taken: None,
+    }
+  }
+}
+
+pub struct SpectrumStateBuilder<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> {
+  fbb_: &'b mut flatbuffers::FlatBufferBuilder<'a, A>,
+  start_: flatbuffers::WIPOffset<flatbuffers::TableUnfinishedWIPOffset>,
+}
+impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> SpectrumStateBuilder<'a, 'b, A> {
+  #[inline]
+  pub fn add_view(&mut self, view: u8) {
+    self.fbb_.push_slot::<u8>(SpectrumState::VT_VIEW, view, 0);
+  }
+  #[inline]
+  pub fn add_window(&mut self, window: u8) {
+    self.fbb_.push_slot::<u8>(SpectrumState::VT_WINDOW, window, 0);
+  }
+  #[inline]
+  pub fn add_nperseg(&mut self, nperseg: u64) {
+    self.fbb_.push_slot::<u64>(SpectrumState::VT_NPERSEG, nperseg, 0);
+  }
+  #[inline]
+  pub fn add_overlap(&mut self, overlap: f64) {
+    self.fbb_.push_slot::<f64>(SpectrumState::VT_OVERLAP, overlap, 0.5);
+  }
+  #[inline]
+  pub fn add_linear(&mut self, linear: bool) {
+    self.fbb_.push_slot::<bool>(SpectrumState::VT_LINEAR, linear, false);
+  }
+  #[inline]
+  pub fn add_unit(&mut self, unit: u8) {
+    self.fbb_.push_slot::<u8>(SpectrumState::VT_UNIT, unit, 1);
+  }
+  #[inline]
+  pub fn add_source(&mut self, source: flatbuffers::WIPOffset<&'b  str>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(SpectrumState::VT_SOURCE, source);
+  }
+  #[inline]
+  pub fn add_live(&mut self, live: bool) {
+    self.fbb_.push_slot::<bool>(SpectrumState::VT_LIVE, live, false);
+  }
+  #[inline]
+  pub fn add_taken(&mut self, taken: flatbuffers::WIPOffset<&'b  str>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(SpectrumState::VT_TAKEN, taken);
+  }
+  #[inline]
+  pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> SpectrumStateBuilder<'a, 'b, A> {
+    let start = _fbb.start_table();
+    SpectrumStateBuilder {
+      fbb_: _fbb,
+      start_: start,
+    }
+  }
+  #[inline]
+  pub fn finish(self) -> flatbuffers::WIPOffset<SpectrumState<'a>> {
+    let o = self.fbb_.end_table(self.start_);
+    flatbuffers::WIPOffset::new(o.value())
+  }
+}
+
+impl core::fmt::Debug for SpectrumState<'_> {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    let mut ds = f.debug_struct("SpectrumState");
+      ds.field("view", &self.view());
+      ds.field("window", &self.window());
+      ds.field("nperseg", &self.nperseg());
+      ds.field("overlap", &self.overlap());
+      ds.field("linear", &self.linear());
+      ds.field("unit", &self.unit());
+      ds.field("source", &self.source());
+      ds.field("live", &self.live());
+      ds.field("taken", &self.taken());
+      ds.finish()
+  }
+}
 pub enum FigureStateOffset {}
 #[derive(Copy, Clone, PartialEq)]
 
@@ -5674,6 +5907,7 @@ impl<'a> FigureState<'a> {
   pub const VT_LEGEND_PADDING: flatbuffers::VOffsetT = 44;
   pub const VT_LEGEND_FILL: flatbuffers::VOffsetT = 46;
   pub const VT_LEGEND_BORDER: flatbuffers::VOffsetT = 48;
+  pub const VT_SPECTRUM: flatbuffers::VOffsetT = 50;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -5685,6 +5919,7 @@ impl<'a> FigureState<'a> {
     args: &'args FigureStateArgs<'args>
   ) -> flatbuffers::WIPOffset<FigureState<'bldr>> {
     let mut builder = FigureStateBuilder::new(_fbb);
+    if let Some(x) = args.spectrum { builder.add_spectrum(x); }
     if let Some(x) = args.legend_border { builder.add_legend_border(x); }
     if let Some(x) = args.legend_fill { builder.add_legend_fill(x); }
     builder.add_legend_padding(args.legend_padding);
@@ -5873,6 +6108,13 @@ impl<'a> FigureState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<Color>(FigureState::VT_LEGEND_BORDER, None)}
   }
+  #[inline]
+  pub fn spectrum(&self) -> Option<SpectrumState<'a>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<SpectrumState>>(FigureState::VT_SPECTRUM, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for FigureState<'_> {
@@ -5905,6 +6147,7 @@ impl flatbuffers::Verifiable for FigureState<'_> {
      .visit_field::<f32>("legend_padding", Self::VT_LEGEND_PADDING, false)?
      .visit_field::<Color>("legend_fill", Self::VT_LEGEND_FILL, false)?
      .visit_field::<Color>("legend_border", Self::VT_LEGEND_BORDER, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<SpectrumState>>("spectrum", Self::VT_SPECTRUM, false)?
      .finish();
     Ok(())
   }
@@ -5933,6 +6176,7 @@ pub struct FigureStateArgs<'a> {
     pub legend_padding: f32,
     pub legend_fill: Option<&'a Color>,
     pub legend_border: Option<&'a Color>,
+    pub spectrum: Option<flatbuffers::WIPOffset<SpectrumState<'a>>>,
 }
 impl<'a> Default for FigureStateArgs<'a> {
   #[inline]
@@ -5961,6 +6205,7 @@ impl<'a> Default for FigureStateArgs<'a> {
       legend_padding: 8.0,
       legend_fill: None,
       legend_border: None,
+      spectrum: None,
     }
   }
 }
@@ -6063,6 +6308,10 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> FigureStateBuilder<'a, 'b, A> {
     self.fbb_.push_slot_always::<&Color>(FigureState::VT_LEGEND_BORDER, legend_border);
   }
   #[inline]
+  pub fn add_spectrum(&mut self, spectrum: flatbuffers::WIPOffset<SpectrumState<'b >>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<SpectrumState>>(FigureState::VT_SPECTRUM, spectrum);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> FigureStateBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     FigureStateBuilder {
@@ -6103,6 +6352,7 @@ impl core::fmt::Debug for FigureState<'_> {
       ds.field("legend_padding", &self.legend_padding());
       ds.field("legend_fill", &self.legend_fill());
       ds.field("legend_border", &self.legend_border());
+      ds.field("spectrum", &self.spectrum());
       ds.finish()
   }
 }

@@ -812,6 +812,32 @@ TEST(OffViewHint, TwoMillionSamplesCostOneSearchPerView)
     EXPECT_LT(tracker.last_samples_examined(), 10u);
 }
 
+TEST(OffViewHint, DestroyedAxesAreNotConfusedWithANewOne)
+{
+    offview::OffViewTracker tracker;
+    {
+        Figure             fig({.width = 900, .height = 600});
+        auto&              ax = fig.subplot(1, 1, 1);
+        std::vector<float> x  = {0.0f, 1.0f, 2.0f};
+        std::vector<float> y  = {100.0f, 101.0f, 102.0f};
+        ax.line(x, y);
+        ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+        ax.ylim(0.0, 10.0);
+        ASSERT_TRUE(tracker.get(ax).show());
+        EXPECT_EQ(tracker.recomputes(), 1u);
+    }   // The axes are destroyed here; a new one may take the same address.
+
+    Figure             fig2({.width = 900, .height = 600});
+    auto&              ax2 = fig2.subplot(1, 1, 1);
+    std::vector<float> x2  = {0.0f, 1.0f, 2.0f};
+    std::vector<float> y2  = {-100.0f, -99.0f, -98.0f};
+    ax2.line(x2, y2);
+    ax2.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+    ax2.ylim(0.0, 10.0);
+    EXPECT_TRUE(tracker.get(ax2).show());
+    EXPECT_EQ(tracker.recomputes(), 2u);
+}
+
 #ifdef SPECTRA_TEST_HOVER
 namespace
 {
@@ -865,6 +891,69 @@ TEST(DataInteractionHover, NothingIsPickedWhileTheHoverIsSuppressed)
     di.set_hover_suppressed(false);
     di.update(cur, fig);
     EXPECT_TRUE(di.nearest_point().found);
+    ImGui::DestroyContext();
+}
+
+// A series destroyed without notify_series_removed: the next update and pick
+// resolve it away instead of dangling.
+TEST(DataInteractionHover, SeriesDestroyedWithoutNotificationIsNotReported)
+{
+    Figure             fig({.width = 900, .height = 600});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f};
+    std::vector<float> y  = {5.0f, 5.0f, 5.0f};
+    ax.line(x, y);
+    ax.xlim(0.0, 2.0);
+    ax.ylim(0.0, 10.0);
+    ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+
+    DataInteraction di;
+    ImGui::CreateContext();
+    ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+    CursorReadout cur;
+    cur.valid    = true;
+    cur.screen_x = 450.0;
+    cur.screen_y = 300.0;
+    di.update(cur, fig);
+    ASSERT_TRUE(di.nearest_point().found);
+    ASSERT_NE(di.nearest_point().series.get(), nullptr);
+
+    ax.series_mut().clear();   // destroyed silently: no notify_series_removed
+    di.update(cur, fig);       // must not crash
+    const auto np = di.nearest_point();
+    EXPECT_FALSE(np.found);
+    EXPECT_EQ(np.series.get(), nullptr);
+    ImGui::DestroyContext();
+}
+
+// The axes that were active are destroyed without forget_axes: a mouse event
+// and the next update must not touch the dead axes.
+TEST(DataInteractionHover, AxesDestroyedWithoutForgetDoNotCrash)
+{
+    Figure             fig({.width = 900, .height = 600});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f};
+    std::vector<float> y  = {5.0f, 7.0f, 5.0f};
+    ax.line(x, y);
+    ax.xlim(0.0, 2.0);
+    ax.ylim(0.0, 10.0);
+    ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+
+    DataInteraction di;
+    ImGui::CreateContext();
+    ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+    CursorReadout cur;
+    cur.valid    = true;
+    cur.screen_x = 450.0;
+    cur.screen_y = 300.0;
+    di.update(cur, fig);
+    ASSERT_TRUE(di.nearest_point().found);
+    ASSERT_NE(di.active_axes(), nullptr);
+
+    fig.axes_mut()[0].reset();            // destroyed silently: no forget_axes
+    di.on_mouse_click(0, 450.0, 300.0);   // stale nearest_: must not deref it
+    di.update(cur, fig);                  // next frame: no crash
+    EXPECT_EQ(di.active_axes(), nullptr);
     ImGui::DestroyContext();
 }
 

@@ -8,6 +8,8 @@
     #include <string>
     #include <vector>
 
+    #include "core/live_objects.hpp"
+
 struct ImDrawList;
 struct ImFont;
 
@@ -37,31 +39,31 @@ enum class HoverHitKind : uint8_t
 // Result of nearest-point spatial query
 struct NearestPointResult
 {
-    bool          found        = false;
-    const Series* series       = nullptr;
-    int           series_index = -1;   // 0-based index within its axes (-1 = unknown)
-    size_t        point_index  = 0;
+    bool                  found        = false;
+    LivePtr<const Series> series       = nullptr;   // Weak: null once the series is gone
+    int                   series_index = -1;        // 0-based index within its axes (-1 = unknown)
+    size_t                point_index  = 0;
     // Absolute data x/y (include the series x_offset/y_offset); double so
     // epoch-scale timestamps and large offsets keep their precision.
-    double        data_x      = 0.0;
-    double        data_y      = 0.0;
-    float         data_z      = 0.0f;
-    float         screen_x    = 0.0f;
-    float         screen_y    = 0.0f;
-    float         distance_px = 0.0f;
-    float         ndc_depth   = 1.0f;    // Clip-space depth for 3D tie-breaking
-    float         dy_dx       = 0.0f;    // Finite-difference derivative at the point
-    bool          dy_dx_valid = false;   // True when derivative could be computed
-    bool          is_3d       = false;
-    const Axes3D* axes3d      = nullptr;   // Owning 3D axes (for axis labels)
-    const Axes*   axes        = nullptr;   // Owning 2D axes (date-time readouts)
-    HoverHitKind  kind        = HoverHitKind::Vertex;
-    double        value       = 0.0;     // Bar / Bin / Pixel / Contour value
-    double        range_lo    = 0.0;     // Bin: left edge
-    double        range_hi    = 0.0;     // Bin: right edge
-    size_t        cell_col    = 0;       // Pixel: image column
-    size_t        cell_row    = 0;       // Pixel: image row
-    bool          has_value   = false;   // value is meaningful (false for RGBA cells)
+    double                data_x      = 0.0;
+    double                data_y      = 0.0;
+    float                 data_z      = 0.0f;
+    float                 screen_x    = 0.0f;
+    float                 screen_y    = 0.0f;
+    float                 distance_px = 0.0f;
+    float                 ndc_depth   = 1.0f;    // Clip-space depth for 3D tie-breaking
+    float                 dy_dx       = 0.0f;    // Finite-difference derivative at the point
+    bool                  dy_dx_valid = false;   // True when derivative could be computed
+    bool                  is_3d       = false;
+    LivePtr<const Axes3D> axes3d      = nullptr;   // Owning 3D axes (for axis labels)
+    LivePtr<const Axes>   axes        = nullptr;   // Owning 2D axes (date-time readouts)
+    HoverHitKind          kind        = HoverHitKind::Vertex;
+    double                value       = 0.0;     // Bar / Bin / Pixel / Contour value
+    double                range_lo    = 0.0;     // Bin: left edge
+    double                range_hi    = 0.0;     // Bin: right edge
+    size_t                cell_col    = 0;       // Pixel: image column
+    size_t                cell_row    = 0;       // Pixel: image row
+    bool                  has_value   = false;   // value is meaningful (false for RGBA cells)
 };
 
 // One label / value row of the hover tooltip.

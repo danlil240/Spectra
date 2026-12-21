@@ -16,6 +16,8 @@
 #include <spectra/color.hpp>
 #include <spectra/series.hpp>
 
+#include "core/live_objects.hpp"
+
 namespace spectra
 {
 class Axes;
@@ -28,10 +30,10 @@ namespace offview
 // are outside [0, 1] on at least one axis.
 struct Target
 {
-    const Series* series = nullptr;
-    Color         color{};
-    double        fx = 0.0;
-    double        fy = 0.0;
+    LivePtr<const Series> series = nullptr;   // Weak: null once the series is gone
+    Color                 color{};
+    double                fx = 0.0;
+    double                fy = 0.0;
 };
 
 struct Result
@@ -62,7 +64,7 @@ class OffViewTracker
    private:
     struct Entry
     {
-        const Axes*                axes = nullptr;
+        std::uint64_t              axes_id = 0;   // Instance ID (0: none); never reused
         std::vector<std::uint64_t> key;
         Result                     result;
         std::uint64_t              last_used = 0;

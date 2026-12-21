@@ -13,6 +13,7 @@
     #include "annotation.hpp"
     #include "axis_mapping.hpp"
     #include "compare_readout.hpp"
+    #include "core/live_objects.hpp"
     #include "crosshair.hpp"
     #include "data_marker.hpp"
     #include "marker_actions.hpp"
@@ -478,18 +479,18 @@ class DataInteraction
     RectSeriesSelectedCallback on_rect_series_selected_;
 
     // Cached state for drawing
-    CursorReadout last_cursor_;
-    Figure*       last_figure_   = nullptr;
-    Axes*         active_axes_   = nullptr;
-    const Axes3D* active_axes3d_ = nullptr;
-    Rect          active_viewport_;
+    CursorReadout         last_cursor_;
+    Figure*               last_figure_   = nullptr;
+    LivePtr<Axes>         active_axes_   = nullptr;
+    LivePtr<const Axes3D> active_axes3d_ = nullptr;
+    Rect                  active_viewport_;
     // Double precision for x: limits can sit at epoch scale (~1.7e9).
     double xlim_min_ = 0.0, xlim_max_ = 1.0;
     double ylim_min_ = 0.0, ylim_max_ = 1.0;
 
     // Region selection: remember which axes the ROI was started in
     // so it stays in the correct subplot when the cursor moves.
-    Axes*          region_axes_                = nullptr;
+    LivePtr<Axes>  region_axes_                = nullptr;
     mutable size_t last_query_points_examined_ = 0;
 };
 

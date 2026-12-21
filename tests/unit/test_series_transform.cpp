@@ -860,6 +860,21 @@ TEST(SeriesTransformDialog, PresetsAreSavedAndDeleted)
     TransformRegistry::instance().unregister_transform(name);
 }
 
+// An axes added or removed while the dialog is open (an undo, another
+// window's ops) changes the layout its indices name; draw() closes on it.
+// draw() itself needs an ImGui context (it calls ImGui first), so only the
+// detection is checked here.
+TEST(SeriesTransformDialog, DetectsAnAxesRemovedWhileOpen)
+{
+    TwoPlots                  p;
+    ui::CustomTransformDialog dlg;
+    dlg.open(&p.fig);
+    EXPECT_FALSE(dlg.layout_changed());
+
+    p.fig.axes_mut().pop_back();
+    EXPECT_TRUE(dlg.layout_changed());
+}
+
 TEST(SeriesTransformSetting, PluginScanDirsRoundTrip)
 {
     using ui::settings::SettingsStore;

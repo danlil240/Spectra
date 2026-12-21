@@ -157,7 +157,7 @@ def test_surface_list_input_matches(monkeypatch):
     assert _vec(m, 2) == [float(v) for v in range(12)]
 
 
-def test_line3d_scatter3d_and_mesh_send_their_tables():
+def test_line3d_and_scatter3d_send_their_tables_a_mesh_refuses_points():
     sess = _FakeSession()
     s = Series(sess, 7, 0, "line3d")
     s.set_data_xyz([0.0, 1.0, 2.0, 3.0], [3.0, 4.0, 5.0], [6.0, 7.0, 8.0])
@@ -175,7 +175,8 @@ def test_line3d_scatter3d_and_mesh_send_their_tables():
     assert t == 14                                     # Scatter3DData
     assert _vec(m, 0) == [0.0, 1.0]
 
+    # A "mesh" is a MeshSeries in the backend: points give no triangles.
     sess3 = _FakeSession()
-    Series(sess3, 7, 2, "mesh").set_data_xyz([0.0, 1.0], [2.0, 3.0], [4.0, 5.0])
-    xoff, yoff, t, m = read_series(_decode(sess3.requests[0][1])[2])
-    assert t == 13                                     # mesh -> Line3DData
+    with pytest.raises(TypeError):
+        Series(sess3, 7, 2, "mesh").set_data_xyz([0.0, 1.0], [2.0, 3.0], [4.0, 5.0])
+    assert sess3.requests == []

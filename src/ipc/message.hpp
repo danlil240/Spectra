@@ -621,9 +621,10 @@ struct ReqCreateAxesPayload
 };
 
 // Python → Backend: add a series to a figure.
-// series_type: a series type name of the document ("line", "scatter", "bar",
-// "histogram", "band", "stem", "box", "violin", "image", "contour", "line3d",
-// "scatter3d", "surface"; "mesh" makes a line3d).  The series starts with no
+// series_type: a series type name of the document ("line", "scatter",
+// "chunked_line", "shapes", "custom:<plugin type>", "bar", "histogram",
+// "band", "stem", "box", "violin", "image", "contour", "line3d",
+// "scatter3d", "surface", "mesh", "shapes3d").  The series starts with no
 // samples; REQ_SET_SAMPLES gives them.
 struct ReqAddSeriesPayload
 {

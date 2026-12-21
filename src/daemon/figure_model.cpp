@@ -9,11 +9,15 @@
 #include <spectra/axes3d.hpp>
 #include <spectra/chunked_series.hpp>
 #include <spectra/color.hpp>
+#include <spectra/custom_series.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
 #include <spectra/series_image.hpp>
+#include <spectra/series_shapes.hpp>
+#include <spectra/series_shapes3d.hpp>
 #include <spectra/series_stats.hpp>
 #include <spectra/style.hpp>
+#include <string_view>
 #include <utility>
 
 #include "../doc/doc_state.hpp"
@@ -38,25 +42,46 @@ namespace
 constexpr int    MAX_GRID_DIM = 1024;
 constexpr size_t MAX_AXES     = 1024;
 
+// A plugin series' type name: "custom:" and the plugin's type.
+constexpr std::string_view CUSTOM_PREFIX = "custom:";
+
+// The plugin type of a "custom:<type>" name; empty for any other name.
+std::string_view plugin_type_of(std::string_view type)
+{
+    return type.starts_with(CUSTOM_PREFIX) ? type.substr(CUSTOM_PREFIX.size()) : std::string_view{};
+}
+
 bool is_3d_type(const std::string& type)
 {
-    return type == "line3d" || type == "scatter3d" || type == "surface" || type == "mesh";
+    return type == "line3d" || type == "scatter3d" || type == "surface" || type == "mesh"
+           || type == "shapes3d";
 }
 
 // The series a client's type name makes, empty and with its class's
-// defaults; null for a name clients do not use.
+// defaults; null for a name clients do not use.  The names are the
+// document's series kinds (doc_state.fbs SeriesKind).
 std::unique_ptr<Series> new_series_of_type(const std::string& type)
 {
     if (type == "line")
         return std::make_unique<LineSeries>();
     if (type == "scatter")
         return std::make_unique<ScatterSeries>();
-    if (type == "line3d" || type == "mesh")   // "mesh" has always drawn as a line3d
+    if (type == "chunked_line")
+        return std::make_unique<ChunkedLineSeries>();
+    if (type == "shapes")
+        return std::make_unique<ShapeSeries>();
+    if (const std::string_view plugin = plugin_type_of(type); !plugin.empty())
+        return std::make_unique<CustomSeries>(std::string(plugin));
+    if (type == "line3d")
         return std::make_unique<LineSeries3D>();
     if (type == "scatter3d")
         return std::make_unique<ScatterSeries3D>();
     if (type == "surface")
         return std::make_unique<SurfaceSeries>();
+    if (type == "mesh")
+        return std::make_unique<MeshSeries>();
+    if (type == "shapes3d")
+        return std::make_unique<ShapeSeries3D>();
     if (type == "bar")
         return std::make_unique<BarSeries>();
     if (type == "histogram")
@@ -386,12 +411,23 @@ bool FigureModel::get_grid(uint64_t figure_id, int32_t& rows, int32_t& cols) con
     return true;
 }
 
+uint32_t FigureModel::add_axes(uint64_t figure_id, bool is_3d)
+{
+    return new_axes(figure_id, is_3d, nullptr);
+}
+
 uint32_t FigureModel::add_axes(uint64_t figure_id,
                                double   x_min,
                                double   x_max,
                                double   y_min,
                                double   y_max,
                                bool     is_3d)
+{
+    const double limits[4] = {x_min, x_max, y_min, y_max};
+    return new_axes(figure_id, is_3d, limits);
+}
+
+uint32_t FigureModel::new_axes(uint64_t figure_id, bool is_3d, const double* limits)
 {
     std::lock_guard lock(mu_);
     FigureData*     fd = owned(figure_id);
@@ -420,16 +456,22 @@ uint32_t FigureModel::add_axes(uint64_t figure_id,
     if (is_3d)
     {
         auto& a3 = fig.subplot3d(rows, cols, slot + 1);
-        a3.xlim(x_min, x_max);
-        a3.ylim(y_min, y_max);
-        a3.zlim(0.0, 1.0);
+        if (limits)
+        {
+            a3.xlim(limits[0], limits[1]);
+            a3.ylim(limits[2], limits[3]);
+            a3.zlim(0.0, 1.0);
+        }
         ax = &a3;
     }
     else
     {
         auto& a2 = fig.subplot(rows, cols, slot + 1);
-        a2.xlim(x_min, x_max);
-        a2.ylim(y_min, y_max);
+        if (limits)
+        {
+            a2.xlim(limits[0], limits[1]);
+            a2.ylim(limits[2], limits[3]);
+        }
         ax = &a2;
     }
     fd->axes.push_back(ax);
@@ -555,6 +597,9 @@ std::vector<ipc::DiffOp> FigureModel::fit_followed_axes(uint64_t figure_id, uint
     Range      rx, ry, rz;
     bool       is_3d = false;
     AxisLimits cx, cy, cz;
+    // Whether the axes has its limits set: an autoscaled one may show the
+    // fit already, but only explicit limits reach the clients' documents.
+    bool pinned_xy = false, pinned_z = false;
     {
         std::lock_guard lock(mu_);
         FigureData*     fd = owned(figure_id);
@@ -564,8 +609,15 @@ std::vector<ipc::DiffOp> FigureModel::fit_followed_axes(uint64_t figure_id, uint
         const auto& list = fd->follow_axes;
         if (std::find(list.begin(), list.end(), axes_index) == list.end())
             return {};
-        is_3d = dynamic_cast<Axes3D*>(ax) != nullptr;
         limits_of(ax, cx, cy, &cz);
+        if (auto* a3 = dynamic_cast<Axes3D*>(ax))
+        {
+            is_3d     = true;
+            pinned_xy = a3->explicit_xlim() && a3->explicit_ylim();
+            pinned_z  = a3->explicit_zlim().has_value();
+        }
+        else if (auto* a2 = dynamic_cast<Axes*>(ax))
+            pinned_xy = a2->explicit_xlim() && a2->explicit_ylim();
         // Only point series: bars, surfaces and the like are not fed by topics.
         auto add2 = [&](const Series& s, std::span<const float> xs, std::span<const float> ys)
         {
@@ -604,12 +656,12 @@ std::vector<ipc::DiffOp> FigureModel::fit_followed_axes(uint64_t figure_id, uint
     std::vector<ipc::DiffOp> ops;
     const auto [x0, x1] = rx.padded();
     const auto [y0, y1] = ry.padded();
-    if (x0 != cx.min || x1 != cx.max || y0 != cy.min || y1 != cy.max)
+    if (!pinned_xy || x0 != cx.min || x1 != cx.max || y0 != cy.min || y1 != cy.max)
         ops.push_back(set_axis_limits(figure_id, axes_index, x0, x1, y0, y1));
     if (is_3d && rz.any)
     {
         const auto [z0, z1] = rz.padded();
-        if (z0 != cz.min || z1 != cz.max)
+        if (!pinned_z || z0 != cz.min || z1 != cz.max)
             ops.push_back(set_axis_zlimits(figure_id, axes_index, z0, z1));
     }
     return ops;
@@ -859,6 +911,14 @@ std::string FigureModel::series_kind(const Series& s)
         return "image";
     if (dynamic_cast<const ContourSeries*>(&s))
         return "contour";
+    if (dynamic_cast<const ShapeSeries*>(&s))
+        return "shapes";
+    if (dynamic_cast<const ShapeSeries3D*>(&s))
+        return "shapes3d";
+    if (dynamic_cast<const MeshSeries*>(&s))
+        return "mesh";
+    if (const auto* custom = dynamic_cast<const CustomSeries*>(&s))
+        return std::string(CUSTOM_PREFIX) + custom->type_name();
     return "";
 }
 
@@ -1321,8 +1381,7 @@ std::string FigureModel::series_type(uint64_t figure_id, uint32_t series_index) 
 bool FigureModel::has_structured_data(uint64_t figure_id, uint32_t series_index) const
 {
     const std::string t = series_type(figure_id, series_index);
-    return !t.empty() && t != "line" && t != "scatter" && t != "line3d" && t != "scatter3d"
-           && t != "mesh";
+    return !t.empty() && t != "line" && t != "scatter" && t != "line3d" && t != "scatter3d";
 }
 
 bool FigureModel::get_axis_limits(uint64_t figure_id,

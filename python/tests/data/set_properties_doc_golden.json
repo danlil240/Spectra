@@ -52,10 +52,6 @@
       "xlabel": "x",
       "xscale": "Linear",
       "y_datetime": false,
-      "y_limits": {
-       "lower": 0.0,
-       "upper": 1.0
-      },
       "y_tick_labels_visible": true,
       "ylabel": "y",
       "yscale": "Linear"
@@ -533,10 +529,6 @@
       "y_limits": {
        "lower": -3.0,
        "upper": 3.0
-      },
-      "z_limits": {
-       "lower": 0.0,
-       "upper": 1.0
       }
      }
     ],

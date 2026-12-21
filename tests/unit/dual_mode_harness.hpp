@@ -503,9 +503,8 @@ class Mode
         return out;
     }
 
-    // The one node of @p after that @p before has not (a node ID can be one
-    // a deleted node had: a capture gives the largest ID + 1), as the next
-    // client number in @p numbers.
+    // The one node of @p after that @p before has not, as the next client
+    // number in @p numbers.
     static void number_new(const std::vector<uint64_t>& before,
                            const std::vector<uint64_t>& after,
                            std::vector<uint64_t>&       numbers,
@@ -845,7 +844,7 @@ class ServerMode : public Mode
         // handle_req_create_axes(): the index is the next free cell.
         const Ids before = ids_of(current());
         model_.set_grid(fid_, rows, cols);
-        const uint32_t i = model_.add_axes(fid_, 0.0f, 1.0f, 0.0f, 1.0f, is_3d);
+        const uint32_t i = model_.add_axes(fid_, is_3d);
         ipc::DiffOp    op;
         op.type       = ipc::DiffOp::Type::ADD_AXES;
         op.figure_id  = fid_;
@@ -869,9 +868,10 @@ class ServerMode : public Mode
             return plot_in_window(axes, spec);
         // handle_req_add_series()
         EXPECT_TRUE(model_.has_axes(fid_, axes)) << spec.label;
-        const Ids before_add = ids_of(current());
-        uint32_t  idx        = 0;
-        auto      op = model_.add_series_with_diff(fid_, spec.label, spec.client_type, axes, idx);
+        const Ids  before_add = ids_of(current());
+        const auto before     = model_.document(fid_, false);
+        uint32_t   idx        = 0;
+        auto       op = model_.add_series_with_diff(fid_, spec.label, spec.client_type, axes, idx);
         std::vector<ipc::DiffOp> ops{op};
         if (!spec.label.empty())
         {
@@ -887,11 +887,11 @@ class ServerMode : public Mode
         EXPECT_EQ(idx + 1, series_ids_.size()) << spec.label << ": the model's series number";
 
         // The samples and arguments of the call, as the client sends them:
-        // the call made on a copy of the model's axes (as the in-process
-        // figure's, with the series before it, for the colour cycle).
-        const auto before = model_.document(fid_, false);
-        auto       copy   = before ? ipc::build_figure(*before) : nullptr;
-        AxesBase*  ax =
+        // the call made on a copy of the model's axes before the add (as the
+        // in-process figure's, with the series before it, for the colour
+        // cycle).
+        auto      copy = before ? ipc::build_figure(*before) : nullptr;
+        AxesBase* ax =
             copy && axes < axes_ids_.size() ? axes_with_id(*copy, axes_ids_[axes]) : nullptr;
         if (!ax)
         {
@@ -900,8 +900,12 @@ class ServerMode : public Mode
         }
         Series& made = spec.make(*ax);
         made.label(spec.label);
+        // A type whose data is a property (shapes) or a plugin's has no
+        // samples, and a client sends none.
         for (const auto& buf : doc::encode_samples(made))
-            send_samples(idx, buf, 0);
+            if (flatbuffers::GetRoot<doc::fb::SeriesData>(buf.data())->samples_type()
+                != doc::fb::SeriesSamples::NONE)
+                send_samples(idx, buf, 0);
 
         const Figure* live = model_.live_figure(fid_);
         const Series* now =
@@ -1273,9 +1277,9 @@ struct Dual
 
     explicit Dual(size_t windows = 1) : server(windows) {}
 
-    // A new axes.  The backend's has limits 0..1 (add_axes()), an app's none
-    // until it fits its data (a known difference, see BareSubplotLimits), so
-    // with @p pin_limits both get limits 0..1 as a client's next request.
+    // A new axes, with no explicit limits in either mode (BareSubplotLimits).
+    // With @p pin_limits both then get limits 0..1 as a client's next
+    // request, so the scenarios' views do not depend on their data.
     uint32_t subplot(int rows, int cols, int index, bool is_3d = false, bool pin_limits = true)
     {
         const uint32_t a = inproc.subplot(rows, cols, index, is_3d);

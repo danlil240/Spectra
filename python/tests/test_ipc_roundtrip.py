@@ -285,11 +285,12 @@ def test_set_properties_gives_the_recorded_figure(session):
     assert labels == ["first", "b", "c"]
     assert doc["series"][1]["series"]["visible"] is False
 
-    def limits(f):
+    def limits(f, keys=("x_limits", "y_limits")):
         a = f["axes"][0]["axes"][1]
-        return [a[k][e] for k in ("x_limits", "y_limits") for e in ("lower", "upper")]
+        return [a[k][e] for k in keys for e in ("lower", "upper")]
 
-    assert _close(limits(x_only)[:2], (-2.0, 8.5))
+    # set_xlim alone leaves y autoscaled (no y_limits, as in the golden).
+    assert _close(limits(x_only, ("x_limits",)), (-2.0, 8.5))
     assert _close(limits(doc), (-2.0, 8.5, -1.0, 3.0))
     assert math.isclose(doc["series"][0]["kind"][1].get("width", 2), 3.5)
     assert _close(limits(box), (-4.0, 4.0, -3.0, 3.0))

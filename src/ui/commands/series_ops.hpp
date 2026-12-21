@@ -124,7 +124,9 @@ std::vector<Series*> add_series(const Host&                        host,
                                 const std::string&                 description);
 
 // Make series that were just created in `owner` (e.g. plotted from the Data
-// panel) one undo step: undo removes them, redo puts them back.
+// panel) one undo step: undo removes them, redo puts them back.  Every one
+// goes to Host::added; one of a type can_snapshot() refuses is not in the
+// undo step.
 void record_added(const Host&                 host,
                   const AxesRef&              owner,
                   const std::vector<Series*>& created,

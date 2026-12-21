@@ -1,6 +1,5 @@
 #include "ui/commands/ops_undo.hpp"
 
-#include <algorithm>
 #include <span>
 #include <spectra/figure.hpp>
 #include <spectra/logger.hpp>
@@ -34,12 +33,18 @@ bool same_structure(std::span<const uint8_t> a, std::span<const uint8_t> b)
     return true;
 }
 
+// True when @p fig is document @p doc again: the same structure and no
+// property differs.
+bool is_document(const Figure& fig, std::span<const uint8_t> doc)
+{
+    std::vector<ipc::SeriesOp> left;
+    return same_structure(doc, ipc::encode_figure_doc(fig)) && ipc::property_ops(fig, doc, left)
+           && left.empty();
+}
+
 }   // namespace
 
-OpsUndo::OpsUndo(Figures figures) : figures_(std::move(figures))
-{
-    rebaseline_all();
-}
+OpsUndo::OpsUndo(Figures figures) : figures_(std::move(figures)) {}
 
 std::shared_ptr<OpsUndo> OpsUndo::install(UndoManager& mgr, Figures figures)
 {
@@ -50,73 +55,62 @@ std::shared_ptr<OpsUndo> OpsUndo::install(UndoManager& mgr, Figures figures)
 
 void OpsUndo::pushed(UndoAction& action)
 {
-    const std::vector<FigureId> ids       = figures_.ids ? figures_.ids() : std::vector<FigureId>{};
-    const auto                  figure_of = [this](FigureId id) -> Figure*
-    { return figures_.figure ? figures_.figure(id) : nullptr; };
-
-    // A plugin's action (an owner that is no figure of this window's) keeps
-    // its callbacks: they may reach the plugin's own state.  So does one
-    // that asks to.
-    const auto is_figure = [&](const void* token)
-    { return std::ranges::any_of(ids, [&](FigureId id) { return figure_of(id) == token; }); };
-    if (action.keep_callbacks || (action.owner && !is_figure(action.owner))
-        || !std::ranges::all_of(action.owners, is_figure))
-    {
-        rebaseline_all();
-        keep(action);
+    // Any action that does not ask stays as it is, and no figure is read: it
+    // may come from another thread (a plugin's).
+    if (!action.as_ops || !action.undo_fn || !action.redo_fn || !figures_.ids || !figures_.figure)
         return;
-    }
 
-    // Each figure against its baseline.  Every figure is captured again,
-    // also when the action stays as it is: the next step starts here.
-    std::unordered_map<FigureId, std::vector<uint8_t>> now;
-    std::vector<std::shared_ptr<Step>>                 steps;
-    bool                                               ok = true;
-    for (const FigureId id : ids)
+    // Each figure of the window as it is after the edit (A).
+    struct Seen
     {
-        const Figure* fig = figure_of(id);
-        if (!fig)
-            continue;
-        now[id]         = ipc::encode_figure_doc(*fig);
-        const auto base = baseline_.find(id);
-        if (!ok || base == baseline_.end())
-            continue;   // new to the window: its baseline starts now
-        if (!same_structure(base->second, now[id]))
+        FigureId             id  = 0;
+        Figure*              fig = nullptr;
+        std::vector<uint8_t> after;
+    };
+    std::vector<Seen> seen;
+    for (const FigureId id : figures_.ids())
+        if (Figure* fig = figures_.figure(id))
+            seen.push_back({id, fig, ipc::encode_figure_doc(*fig)});
+    if (seen.empty())
+        return;
+
+    // Before the edit (B), by the action's own undo: the property changes
+    // A -> B are its undo ops, and nothing that changed without a push.
+    action.undo_fn();
+    std::vector<std::shared_ptr<Step>> steps;
+    bool                               ok = true;
+    for (const Seen& s : seen)
+    {
+        if (!same_structure(s.after, ipc::encode_figure_doc(*s.fig)))
         {
             ok = false;   // structure undo stays on the callbacks
-            continue;
+            break;
         }
-        std::vector<ipc::SeriesOp> done;
-        if (!ipc::property_ops(*fig, base->second, done))
+        auto step = std::make_shared<Step>();
+        if (!ipc::property_ops(*s.fig, s.after, step->ops))
         {
             ok = false;
-            continue;
+            break;
         }
-        if (done.empty())
+        if (step->ops.empty())
             continue;
-        ipc::FigureDocument before;
-        before.doc       = base->second;
-        auto        step = std::make_shared<Step>();
-        std::string why;
-        if (!ipc::invert_ops(before, done, step->ops, &why))
-        {
-            SPECTRA_LOG_WARN("undo",
-                             "figure {}: no undo ops for \"{}\": {}",
-                             id,
-                             action.description,
-                             why);
-            ok = false;
-            continue;
-        }
-        step->figure = id;
+        step->figure = s.id;
         steps.push_back(std::move(step));
     }
-    baseline_ = std::move(now);
+    // Back to A.
+    action.redo_fn();
     if (!ok || steps.empty())
-    {
-        keep(action);
         return;
-    }
+    for (const Seen& s : seen)
+        if (!is_document(*s.fig, s.after))
+        {
+            SPECTRA_LOG_WARN("undo",
+                             "figure {}: \"{}\" does not redo to where it was; it keeps its "
+                             "callbacks",
+                             s.id,
+                             action.description);
+            return;
+        }
 
     const auto flip = [self = weak_from_this(), steps]
     {
@@ -159,40 +153,6 @@ void OpsUndo::flip(Step& step)
         return;
     }
     step.ops = std::move(inverse);
-
-    // What the flip changed is no edit of the user's: the next step starts
-    // after it.
-    if (const auto base = baseline_.find(step.figure); base != baseline_.end())
-        base->second = ipc::encode_figure_doc(*fig);
-}
-
-void OpsUndo::rebaseline_all()
-{
-    std::unordered_map<FigureId, std::vector<uint8_t>> now;
-    if (figures_.ids && figures_.figure)
-        for (const FigureId id : figures_.ids())
-            if (const Figure* fig = figures_.figure(id))
-                now[id] = ipc::encode_figure_doc(*fig);
-    baseline_ = std::move(now);
-}
-
-void OpsUndo::keep(UndoAction& action)
-{
-    // What the callbacks change is not a step's: the baselines follow it, so
-    // the next step does not undo it (or redo it back).
-    const auto follow = [self = weak_from_this()](std::function<void()>& fn)
-    {
-        if (!fn)
-            return;
-        fn = [self, inner = std::move(fn)]
-        {
-            inner();
-            if (const auto undo = self.lock())
-                undo->rebaseline_all();
-        };
-    };
-    follow(action.undo_fn);
-    follow(action.redo_fn);
 }
 
 }   // namespace spectra

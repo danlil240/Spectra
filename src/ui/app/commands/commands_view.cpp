@@ -120,10 +120,9 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                                                          before2d,
                                                          std::move(after2d));
                         if (!before.entries3d.empty())
-                            undo_mgr.push(UndoAction::kept(
-                                "Reset 3D view",
-                                [before]() { restore_figure_axes(before); },
-                                [after]() { restore_figure_axes(after); }));
+                            undo_mgr.push(UndoAction{"Reset 3D view",
+                                                     [before]() { restore_figure_axes(before); },
+                                                     [after]() { restore_figure_axes(after); }});
                         undo_mgr.end_group();
                     }});
 
@@ -287,62 +286,61 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                             bool old_val = data_interaction->crosshair_active();
                             data_interaction->toggle_crosshair();
                             bool new_val = data_interaction->crosshair_active();
-                            undo_mgr.push(UndoAction::kept(
-                                new_val ? "Show crosshair" : "Hide crosshair",
-                                [&data_interaction, old_val]()
-                                {
-                                    if (data_interaction)
-                                        data_interaction->set_crosshair(old_val);
-                                },
-                                [&data_interaction, new_val]()
-                                {
-                                    if (data_interaction)
-                                        data_interaction->set_crosshair(new_val);
-                                }));
+                            undo_mgr.push(
+                                UndoAction{new_val ? "Show crosshair" : "Hide crosshair",
+                                           [&data_interaction, old_val]()
+                                           {
+                                               if (data_interaction)
+                                                   data_interaction->set_crosshair(old_val);
+                                           },
+                                           [&data_interaction, new_val]()
+                                           {
+                                               if (data_interaction)
+                                                   data_interaction->set_crosshair(new_val);
+                                           }});
                         }
                     }});
 
     // ─── 3D spike lines (hover guides to the back panes) ─────────────────
-    cmds.push_back({"view.toggle_spikes_3d",
-                    "Toggle 3D Spike Lines",
-                    "",
-                    "View",
-                    static_cast<uint16_t>(ui::Icon::Crosshair),
-                    [&]()
-                    {
-                        if (!data_interaction)
-                            return;
-                        // Nothing to show without 3D axes (the View menu greys
-                        // it out): say so, change nothing, push no undo step.
-                        const bool has_3d =
-                            active_figure
-                            && std::any_of(active_figure->all_axes().begin(),
-                                           active_figure->all_axes().end(),
-                                           [](const auto& ax)
-                                           { return dynamic_cast<const Axes3D*>(ax.get()); });
-                        if (!has_3d)
-                        {
-                            ui_ctx.toasts.info_replacing("view.toggle_spikes_3d",
-                                                         "No 3D axes",
-                                                         "Spike lines are drawn in 3D plots only");
-                            return;
-                        }
-                        const bool old_val = data_interaction->spikes3d_active();
-                        const bool new_val = !old_val;
-                        data_interaction->set_spikes3d(new_val);
-                        undo_mgr.push(UndoAction::kept(
-                            new_val ? "Show 3D spike lines" : "Hide 3D spike lines",
-                            [&data_interaction, old_val]()
-                            {
-                                if (data_interaction)
-                                    data_interaction->set_spikes3d(old_val);
-                            },
-                            [&data_interaction, new_val]()
-                            {
-                                if (data_interaction)
-                                    data_interaction->set_spikes3d(new_val);
-                            }));
-                    }});
+    cmds.push_back(
+        {"view.toggle_spikes_3d",
+         "Toggle 3D Spike Lines",
+         "",
+         "View",
+         static_cast<uint16_t>(ui::Icon::Crosshair),
+         [&]()
+         {
+             if (!data_interaction)
+                 return;
+             // Nothing to show without 3D axes (the View menu greys
+             // it out): say so, change nothing, push no undo step.
+             const bool has_3d = active_figure
+                                 && std::any_of(active_figure->all_axes().begin(),
+                                                active_figure->all_axes().end(),
+                                                [](const auto& ax)
+                                                { return dynamic_cast<const Axes3D*>(ax.get()); });
+             if (!has_3d)
+             {
+                 ui_ctx.toasts.info_replacing("view.toggle_spikes_3d",
+                                              "No 3D axes",
+                                              "Spike lines are drawn in 3D plots only");
+                 return;
+             }
+             const bool old_val = data_interaction->spikes3d_active();
+             const bool new_val = !old_val;
+             data_interaction->set_spikes3d(new_val);
+             undo_mgr.push(UndoAction{new_val ? "Show 3D spike lines" : "Hide 3D spike lines",
+                                      [&data_interaction, old_val]()
+                                      {
+                                          if (data_interaction)
+                                              data_interaction->set_spikes3d(old_val);
+                                      },
+                                      [&data_interaction, new_val]()
+                                      {
+                                          if (data_interaction)
+                                              data_interaction->set_spikes3d(new_val);
+                                      }});
+         }});
 
     // ─── Compare at X (crosshair readout of every series) ────────────────
     cmds.push_back({"view.toggle_compare_at_x",
@@ -620,10 +618,9 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                                               before2d,
                                               InputHandler::capture_figure_view(*active_figure));
              if (!before.entries3d.empty())
-                 undo_mgr.push(UndoAction::kept(
-                     "Restore original 3D view",
-                     [before]() { restore_figure_axes(before); },
-                     [after]() { restore_figure_axes(after); }));
+                 undo_mgr.push(UndoAction{"Restore original 3D view",
+                                          [before]() { restore_figure_axes(before); },
+                                          [after]() { restore_figure_axes(after); }});
              undo_mgr.end_group();
          }});
 
@@ -968,7 +965,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
         run(*step);
         if (step->created.empty() && step->before == step->after)
             return;
-        undo_mgr.push(UndoAction::kept(
+        undo_mgr.push(UndoAction{
             description,
             [&fig_mgr, &dock_system, step, figures_without]()
             {
@@ -992,7 +989,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                 dock_arrange::restore(dock_system, step->after, figures_without({}));
                 if (fig_mgr.get_figure(dock_system.active_figure_index()))
                     fig_mgr.queue_switch(dock_system.active_figure_index());
-            }));
+            }});
     };
 
     // Tab moves made with the mouse (tab menu, drop on another pane's tabs)

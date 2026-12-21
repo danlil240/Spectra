@@ -433,17 +433,18 @@ inline std::string push_series_style_undo(UndoManager*            mgr,
         return what;
     const std::uint64_t id  = s.instance_id();
     Series*             ptr = &s;
-    mgr->push(UndoAction{what,
-                         [live, id, ptr, before]()
-                         {
-                             if (Series* t = find_live_series(live, id, ptr))
-                                 apply_series_style(*t, before);
-                         },
-                         [live, id, ptr, after]()
-                         {
-                             if (Series* t = find_live_series(live, id, ptr))
-                                 apply_series_style(*t, after);
-                         }});
+    mgr->push(UndoAction::property_change(
+        what,
+        [live, id, ptr, before]()
+        {
+            if (Series* t = find_live_series(live, id, ptr))
+                apply_series_style(*t, before);
+        },
+        [live, id, ptr, after]()
+        {
+            if (Series* t = find_live_series(live, id, ptr))
+                apply_series_style(*t, after);
+        }));
     return what;
 }
 
@@ -457,17 +458,18 @@ inline std::string push_axes_props_undo(UndoManager*          mgr,
     if (!mgr || what.empty())
         return what;
     Axes* ptr = &ax;
-    mgr->push(UndoAction{what,
-                         [live, ptr, before]()
-                         {
-                             if (Axes* t = find_live_axes(live, ptr))
-                                 apply_axes_props(*t, before);
-                         },
-                         [live, ptr, after]()
-                         {
-                             if (Axes* t = find_live_axes(live, ptr))
-                                 apply_axes_props(*t, after);
-                         }});
+    mgr->push(UndoAction::property_change(
+        what,
+        [live, ptr, before]()
+        {
+            if (Axes* t = find_live_axes(live, ptr))
+                apply_axes_props(*t, before);
+        },
+        [live, ptr, after]()
+        {
+            if (Axes* t = find_live_axes(live, ptr))
+                apply_axes_props(*t, after);
+        }));
     return what;
 }
 
@@ -481,17 +483,18 @@ inline std::string push_figure_props_undo(UndoManager*            mgr,
     if (!mgr || what.empty())
         return what;
     Figure* ptr = &fig;
-    mgr->push(UndoAction{what,
-                         [live, ptr, before]()
-                         {
-                             if (Figure* t = find_live_figure(live, ptr))
-                                 apply_figure_props(*t, before);
-                         },
-                         [live, ptr, after]()
-                         {
-                             if (Figure* t = find_live_figure(live, ptr))
-                                 apply_figure_props(*t, after);
-                         }});
+    mgr->push(UndoAction::property_change(
+        what,
+        [live, ptr, before]()
+        {
+            if (Figure* t = find_live_figure(live, ptr))
+                apply_figure_props(*t, before);
+        },
+        [live, ptr, after]()
+        {
+            if (Figure* t = find_live_figure(live, ptr))
+                apply_figure_props(*t, after);
+        }));
     return what;
 }
 

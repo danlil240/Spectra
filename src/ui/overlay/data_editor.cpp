@@ -476,10 +476,9 @@ void DataEditor::draw_data_table_2d(Series& series, int series_idx, bool multi_s
         if (undo_mgr_)
         {
             const std::string desc = std::format("Edit {}[{}]", col == 0 ? "X" : "Y", row);
-            undo_mgr_->push(UndoAction::kept(
-                desc,
-                [apply_val, old_stored]() { apply_val(old_stored); },
-                [apply_val, new_stored]() { apply_val(new_stored); }));
+            undo_mgr_->push(UndoAction{desc,
+                                       [apply_val, old_stored]() { apply_val(old_stored); },
+                                       [apply_val, new_stored]() { apply_val(new_stored); }});
         }
     };
 
@@ -773,10 +772,9 @@ void DataEditor::draw_data_table_3d(Series& series, int series_idx, bool multi_s
         {
             const char*       axis = (col == 0) ? "X" : (col == 1 ? "Y" : "Z");
             const std::string desc = std::format("Edit {}[{}]", axis, row);
-            undo_mgr_->push(UndoAction::kept(
-                desc,
-                [apply_val, old_stored]() { apply_val(old_stored); },
-                [apply_val, new_stored]() { apply_val(new_stored); }));
+            undo_mgr_->push(UndoAction{desc,
+                                       [apply_val, old_stored]() { apply_val(old_stored); },
+                                       [apply_val, new_stored]() { apply_val(new_stored); }});
         }
     };
 

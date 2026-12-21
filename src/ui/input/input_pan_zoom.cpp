@@ -146,23 +146,22 @@ void InputHandler::toggle_axes3d_projection(Axes3D* axes3d)
     if (undo_mgr_)
     {
         Axes3D* ax = axes3d;
-        undo_mgr_->push(UndoAction::kept(
-            after.projection_mode == Camera::ProjectionMode::Orthographic
-                ? "Orthographic projection"
-                : "Perspective projection",
-            [this, ax, before, before_auto]()
-            {
-                ax->camera() = before;
-                ax->camera().update_position_from_orbit();
-                set_axes3d_auto_ortho(ax, before_auto);
-            },
-            [this, ax, after]()
-            {
-                ax->camera() = after;
-                ax->camera().update_position_from_orbit();
-                set_axes3d_auto_ortho(ax, false);
-            },
-            figure_));
+        undo_mgr_->push(UndoAction{after.projection_mode == Camera::ProjectionMode::Orthographic
+                                       ? "Orthographic projection"
+                                       : "Perspective projection",
+                                   [this, ax, before, before_auto]()
+                                   {
+                                       ax->camera() = before;
+                                       ax->camera().update_position_from_orbit();
+                                       set_axes3d_auto_ortho(ax, before_auto);
+                                   },
+                                   [this, ax, after]()
+                                   {
+                                       ax->camera() = after;
+                                       ax->camera().update_position_from_orbit();
+                                       set_axes3d_auto_ortho(ax, false);
+                                   },
+                                   figure_});
     }
 }
 
@@ -1450,10 +1449,9 @@ void InputHandler::record_view_change(Figure*                             fig,
                     v.axes->ylim(v.y.min, v.y.max);
                 }
             };
-            undo_mgr_->push(UndoAction::kept(
-                label,
-                [restore, before]() { restore(before); },
-                [restore, after]() { restore(after); }));
+            undo_mgr_->push(UndoAction{label,
+                                       [restore, before]() { restore(before); },
+                                       [restore, after]() { restore(after); }});
         }
         return;
     }
@@ -1505,27 +1503,26 @@ void InputHandler::record_view_change(Figure*                             fig,
     run->figure  = fig;
     run->history = history;
     run->entries.push_back(entry);
-    undo_mgr_->push(UndoAction::kept(
-        entry->label,
-        [this, run, fig]()
-        {
-            auto h = run->history.lock();
-            if (!h)
-                return;   // figure closed
-            finalize_pending_view();
-            if (const ViewState* st = h->undo_run(run->entries))
-                apply_view(fig, *st);
-        },
-        [this, run, fig]()
-        {
-            auto h = run->history.lock();
-            if (!h)
-                return;
-            finalize_pending_view();
-            if (const ViewState* st = h->redo_run(run->entries))
-                apply_view(fig, *st);
-        },
-        fig));
+    undo_mgr_->push(UndoAction{entry->label,
+                               [this, run, fig]()
+                               {
+                                   auto h = run->history.lock();
+                                   if (!h)
+                                       return;   // figure closed
+                                   finalize_pending_view();
+                                   if (const ViewState* st = h->undo_run(run->entries))
+                                       apply_view(fig, *st);
+                               },
+                               [this, run, fig]()
+                               {
+                                   auto h = run->history.lock();
+                                   if (!h)
+                                       return;
+                                   finalize_pending_view();
+                                   if (const ViewState* st = h->redo_run(run->entries))
+                                       apply_view(fig, *st);
+                               },
+                               fig});
     view_undo_run_      = run;
     view_undo_entry_    = entry;
     view_undo_revision_ = undo_mgr_->revision();

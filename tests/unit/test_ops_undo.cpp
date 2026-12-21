@@ -1,8 +1,9 @@
 // The in-process app's undo steps as operations (OpsUndo): a property edit
-// pushed to the UndoManager becomes a step of ops by node ID, which reaches a
-// series made again with the same ID and does nothing once its figure is
-// closed; a plugin's action, one with no document change, one that asks to
-// and one that changed structure keep their callbacks.
+// that opts in (UndoAction::as_ops, as the undoable_property helpers do)
+// becomes a step of ops by node ID that holds exactly the edit's own change:
+// it reaches a series made again with the same node ID, does nothing once its
+// figure is closed, and leaves alone what changed without a push.  Any other
+// action keeps its callbacks, and no figure is read for it.
 
 #include <gtest/gtest.h>
 
@@ -12,6 +13,7 @@
 #include <spectra/figure_registry.hpp>
 #include <spectra/series.hpp>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -27,9 +29,26 @@ namespace
 const std::vector<float> XS{0.f, 1.f, 2.f};
 const std::vector<float> YS{1.f, 2.f, 3.f};
 
-// A figure in a registry with one axes (limits 0..10, title "T0") and two
-// line series, and an UndoManager with OpsUndo as its push hook.  The hook
-// also notes whether the last action pushed became ops.
+// A figure with one axes (limits 0..10 unless autoscaled, title "T0") and two
+// line series.
+std::unique_ptr<Figure> make_figure(bool autoscaled = false)
+{
+    auto  fig = std::make_unique<Figure>();
+    Axes& ax  = fig->subplot(1, 1, 1);
+    ax.line(XS, YS);
+    ax.line(XS, YS);
+    if (!autoscaled)
+    {
+        ax.xlim(0.0, 10.0);
+        ax.ylim(0.0, 10.0);
+    }
+    ax.title("T0");
+    return fig;
+}
+
+// A window: figures in a registry, and an UndoManager with OpsUndo as its
+// push hook.  The hook also notes whether the last action pushed became ops;
+// the figure lookups count their calls.
 struct Fixture
 {
     FigureRegistry           registry;
@@ -38,20 +57,23 @@ struct Fixture
     std::shared_ptr<OpsUndo> undo;
     UndoManager              mgr;
     bool                     last_by_ops = false;
+    int                      lookups     = 0;
 
-    Fixture()
+    explicit Fixture(bool autoscaled = false)
     {
-        auto fig = std::make_unique<Figure>();
-        ax       = &fig->subplot(1, 1, 1);
-        ax->line(XS, YS);
-        ax->line(XS, YS);
-        ax->xlim(0.0, 10.0);
-        ax->ylim(0.0, 10.0);
-        ax->title("T0");
+        auto fig = make_figure(autoscaled);
+        ax       = fig->axes_mut()[0].get();
         ids.push_back(registry.register_figure(std::move(fig)));
-        undo = std::make_shared<OpsUndo>(OpsUndo::Figures{[this] { return ids; },
+        undo = std::make_shared<OpsUndo>(OpsUndo::Figures{[this]
+                                                          {
+                                                              ++lookups;
+                                                              return ids;
+                                                          },
                                                           [this](FigureId id)
-                                                          { return registry.get(id); }});
+                                                          {
+                                                              ++lookups;
+                                                              return registry.get(id);
+                                                          }});
         mgr.set_push_hook(
             [this](UndoAction& a)
             {
@@ -78,20 +100,19 @@ void expect_xlim(const Axes& ax, double lo, double hi)
 }
 
 // Pushes an action whose callbacks set @p called.
-void push_tracked(UndoManager& mgr, bool& called, const void* owner = nullptr, bool keep = false)
+void push_tracked(UndoManager& mgr, bool& called, const void* owner = nullptr)
 {
     UndoAction a;
-    a.description    = "edit";
-    a.undo_fn        = [&called]() { called = true; };
-    a.redo_fn        = [&called]() { called = true; };
-    a.owner          = owner;
-    a.keep_callbacks = keep;
+    a.description = "edit";
+    a.undo_fn     = [&called]() { called = true; };
+    a.redo_fn     = [&called]() { called = true; };
+    a.owner       = owner;
     mgr.push(std::move(a));
 }
 
 }   // namespace
 
-// 1. The undoable_property helpers become ops; undo and redo restore.
+// The undoable_property helpers become ops; undo and redo restore.
 TEST(OpsUndo, PropertyHelpersUndoAndRedoByOps)
 {
     Fixture     app;
@@ -101,10 +122,13 @@ TEST(OpsUndo, PropertyHelpersUndoAndRedoByOps)
 
     undoable_set_series_color(&app.mgr, *s, red);
     EXPECT_TRUE(app.last_by_ops);
+    expect_color(s->color(), red);   // the push leaves the edit in place
     undoable_xlim(&app.mgr, *app.ax, 2.f, 5.f);
     EXPECT_TRUE(app.last_by_ops);
+    expect_xlim(*app.ax, 2.0, 5.0);
     undoable_set_title(&app.mgr, *app.ax, "New");
     EXPECT_TRUE(app.last_by_ops);
+    EXPECT_EQ(app.ax->title(), "New");
 
     ASSERT_TRUE(app.mgr.undo());
     EXPECT_EQ(app.ax->title(), "T0");
@@ -119,9 +143,13 @@ TEST(OpsUndo, PropertyHelpersUndoAndRedoByOps)
     expect_xlim(*app.ax, 2.0, 5.0);
     ASSERT_TRUE(app.mgr.redo());
     EXPECT_EQ(app.ax->title(), "New");
+
+    // And undo again after the redo.
+    ASSERT_TRUE(app.mgr.undo());
+    EXPECT_EQ(app.ax->title(), "T0");
 }
 
-// 2. A series removed and made again with the same node ID (cut, then undo):
+// A series removed and made again with the same node ID (cut, then undo):
 // undo reaches the new object by ID, not the freed one.
 TEST(OpsUndo, UndoReachesSeriesMadeAgainWithSameId)
 {
@@ -144,80 +172,100 @@ TEST(OpsUndo, UndoReachesSeriesMadeAgainWithSameId)
     expect_color(again.color(), old);
 }
 
-// 3. A plugin's action (an owner that is no figure) keeps its callbacks.
-TEST(OpsUndo, PluginActionKeepsCallbacks)
+// An action that does not opt in (a plugin's) keeps its callbacks, and no
+// figure is looked up for it: it may come from another thread.
+TEST(OpsUndo, ActionNotOptedInReadsNoFigure)
 {
     Fixture app;
     int     plugin = 0;
     bool    called = false;
     app.ax->title("Plugin");
+    app.lookups = 0;
     push_tracked(app.mgr, called, &plugin);
     EXPECT_FALSE(app.last_by_ops);
+    EXPECT_EQ(app.lookups, 0);
     ASSERT_TRUE(app.mgr.undo());
     EXPECT_TRUE(called);
 }
 
-// 4. An action that changed nothing in the document (the theme) keeps them.
-TEST(OpsUndo, ActionWithoutDocumentChangeKeepsCallbacks)
+// An action that does not opt in (the theme), pushed while a figure drifted
+// (limits changed without a push), keeps its callbacks; undo leaves the
+// drift alone.
+TEST(OpsUndo, ActionNotOptedInLeavesDriftAlone)
 {
     Fixture app;
     bool    called = false;
+    app.ax->xlim(3.0, 4.0);   // auto-zoom, say
     push_tracked(app.mgr, called);
     EXPECT_FALSE(app.last_by_ops);
     ASSERT_TRUE(app.mgr.undo());
     EXPECT_TRUE(called);
+    expect_xlim(*app.ax, 3.0, 4.0);
 }
 
-// 5. keep_callbacks keeps them, also with a document change.
-TEST(OpsUndo, KeepCallbacksIsHonoured)
+// A change without a push of its own, then an opted-in colour change: undo
+// restores the colour and leaves the drifted limits alone.
+TEST(OpsUndo, DriftDoesNotEnterTheStep)
 {
-    Fixture app;
-    bool    called = false;
-    app.ax->title("Kept");
-    push_tracked(app.mgr, called, nullptr, true);
-    EXPECT_FALSE(app.last_by_ops);
+    Fixture     app;
+    Series*     s   = app.series(0);
+    const Color old = s->color();
+    app.ax->xlim(3.0, 4.0);   // a drag, say: no push of its own
+    undoable_set_series_color(&app.mgr, *s, Color{1.f, 0.f, 0.f});
+    ASSERT_TRUE(app.last_by_ops);
+
+    app.ax->xlim(6.0, 7.0);   // and more drift after it
     ASSERT_TRUE(app.mgr.undo());
-    EXPECT_TRUE(called);
+    expect_color(s->color(), old);
+    expect_xlim(*app.ax, 6.0, 7.0);
 }
 
-// A kept action's undo is no edit of the user's: the next step does not
-// undo it again (the baselines follow the callbacks).
-TEST(OpsUndo, KeptUndoIsNotPartOfTheNextStep)
+// An opted-in action whose callbacks change structure keeps them, and the
+// figure is as the push left it.
+TEST(OpsUndo, StructureChangeKeepsCallbacks)
 {
     Fixture app;
     Axes*   ax = app.ax;
-    ax->title("A");
-    app.mgr.push(
-        UndoAction::kept("retitle", [ax]() { ax->title("T0"); }, [ax]() { ax->title("A"); }));
-    ASSERT_FALSE(app.last_by_ops);
+    app.mgr.push(UndoAction::property_change(
+        "add series",
+        [ax]() { ax->line(XS, YS); },
+        [ax]() { ax->remove_series(ax->series().size() - 1); }));
+    EXPECT_FALSE(app.last_by_ops);
+    EXPECT_EQ(ax->series().size(), 2u);
     ASSERT_TRUE(app.mgr.undo());
-    EXPECT_EQ(ax->title(), "T0");
-
-    undoable_xlim(&app.mgr, *ax, 2.f, 5.f);
-    ASSERT_TRUE(app.last_by_ops);
-    ASSERT_TRUE(app.mgr.undo());
-    expect_xlim(*ax, 0.0, 10.0);
-    EXPECT_EQ(ax->title(), "T0");
+    EXPECT_EQ(ax->series().size(), 3u);
 }
 
-// 6. A structure change keeps the callbacks of that step; later ones convert.
-TEST(OpsUndo, StructureChangeKeepsCallbacksForThatStep)
+// A series added without a push is no change of the next edit's: that edit
+// still becomes ops, and its undo keeps the series.
+TEST(OpsUndo, StructureDriftDoesNotStopConversion)
 {
     Fixture app;
-    app.ax->line(XS, YS);   // a series added without a push
+    app.ax->line(XS, YS);
     undoable_set_title(&app.mgr, *app.ax, "New");
-    EXPECT_FALSE(app.last_by_ops);
-    undoable_xlim(&app.mgr, *app.ax, 2.f, 5.f);
     EXPECT_TRUE(app.last_by_ops);
-
-    ASSERT_TRUE(app.mgr.undo());
-    expect_xlim(*app.ax, 0.0, 10.0);
-    EXPECT_EQ(app.ax->series().size(), 3u);
     ASSERT_TRUE(app.mgr.undo());
     EXPECT_EQ(app.ax->title(), "T0");
+    EXPECT_EQ(app.ax->series().size(), 3u);
 }
 
-// 7. The step of a closed figure does nothing.
+// A figure added to the window right before an edit of it converts.
+TEST(OpsUndo, FigureAddedBeforeTheEditConverts)
+{
+    Fixture        app;
+    const FigureId id = app.registry.register_figure(make_figure());
+    app.ids.push_back(id);
+    Axes& ax = *app.registry.get(id)->axes_mut()[0];
+
+    undoable_set_title(&app.mgr, ax, "Second");
+    EXPECT_TRUE(app.last_by_ops);
+    ASSERT_TRUE(app.mgr.undo());
+    EXPECT_EQ(ax.title(), "T0");
+    ASSERT_TRUE(app.mgr.redo());
+    EXPECT_EQ(ax.title(), "Second");
+}
+
+// The step of a closed figure does nothing.
 TEST(OpsUndo, StepOfClosedFigureDoesNothing)
 {
     Fixture app;
@@ -229,7 +277,7 @@ TEST(OpsUndo, StepOfClosedFigureDoesNothing)
     EXPECT_TRUE(app.mgr.redo());
 }
 
-// 8. A group of two helper pushes undoes as one.
+// A group of two helper pushes undoes as one.
 TEST(OpsUndo, GroupUndoesAsOne)
 {
     Fixture app;
@@ -247,19 +295,29 @@ TEST(OpsUndo, GroupUndoesAsOne)
     expect_xlim(*app.ax, 2.0, 5.0);
 }
 
-// 9. A change over several frames without its own push, then a push: undo
-// goes back to the state before both.
-TEST(OpsUndo, UnpushedChangeJoinsTheNextStep)
+// Limits set on an autoscaled axes: undo by ops gives what the callbacks
+// give (the explicit limits and autoscale mode they set).
+TEST(OpsUndo, ExplicitLimitsUndoAsTheCallbacksDo)
 {
-    Fixture app;
-    app.ax->title("Mid");   // a drag, say: no push of its own
+    Fixture app(true);
     undoable_xlim(&app.mgr, *app.ax, 2.f, 5.f);
     ASSERT_TRUE(app.last_by_ops);
-
     ASSERT_TRUE(app.mgr.undo());
-    EXPECT_EQ(app.ax->title(), "T0");
-    expect_xlim(*app.ax, 0.0, 10.0);
-    ASSERT_TRUE(app.mgr.redo());
-    EXPECT_EQ(app.ax->title(), "Mid");
-    expect_xlim(*app.ax, 2.0, 5.0);
+
+    auto        ref    = make_figure(true);
+    Axes&       ref_ax = *ref->axes_mut()[0];
+    UndoManager plain;
+    undoable_xlim(&plain, ref_ax, 2.f, 5.f);
+    ASSERT_TRUE(plain.undo());
+
+    expect_xlim(*app.ax, ref_ax.x_limits().min, ref_ax.x_limits().max);
+    const std::optional<AxisLimits> got  = app.ax->explicit_xlim();
+    const std::optional<AxisLimits> want = ref_ax.explicit_xlim();
+    ASSERT_EQ(got.has_value(), want.has_value());
+    if (got)
+    {
+        EXPECT_DOUBLE_EQ(got->min, want->min);
+        EXPECT_DOUBLE_EQ(got->max, want->max);
+    }
+    EXPECT_EQ(app.ax->get_autoscale_mode(), ref_ax.get_autoscale_mode());
 }

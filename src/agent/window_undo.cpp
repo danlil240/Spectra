@@ -35,8 +35,7 @@ void WindowUndo::pushed(UndoAction& action)
     // its callbacks: they may reach the plugin's own state.
     const auto is_figure = [&](const void* token)
     { return std::ranges::any_of(ids, [&](uint64_t id) { return figures_.figure(id) == token; }); };
-    // So does one that must keep them (UndoAction::keep_callbacks).
-    if (action.keep_callbacks || (action.owner && !is_figure(action.owner))
+    if ((action.owner && !is_figure(action.owner))
         || !std::ranges::all_of(action.owners, is_figure))
     {
         ops_.mark();

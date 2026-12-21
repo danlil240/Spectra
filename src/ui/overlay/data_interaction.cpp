@@ -757,17 +757,15 @@ bool DataInteraction::try_toggle_datatip_at_nearest()
             return;
         if (added)
         {
-            undo_mgr_->push(UndoAction::kept(
-                "Pin data tip",
-                [this, idx, snap]() { take_tip(idx, snap); },
-                [this, idx, snap]() { restore_tip(idx, snap); }));
+            undo_mgr_->push(UndoAction{"Pin data tip",
+                                       [this, idx, snap]() { take_tip(idx, snap); },
+                                       [this, idx, snap]() { restore_tip(idx, snap); }});
         }
         else
         {
-            undo_mgr_->push(UndoAction::kept(
-                "Remove data tip",
-                [this, idx, snap]() { restore_tip(idx, snap); },
-                [this, idx, snap]() { take_tip(idx, snap); }));
+            undo_mgr_->push(UndoAction{"Remove data tip",
+                                       [this, idx, snap]() { restore_tip(idx, snap); },
+                                       [this, idx, snap]() { take_tip(idx, snap); }});
         }
     };
 
@@ -1058,10 +1056,9 @@ void DataInteraction::click_marker(size_t idx, int mods)
         markers_.remove(idx);
         if (undo_mgr_)
         {
-            undo_mgr_->push(UndoAction::kept(
-                "Remove data tip",
-                [this, idx, snap]() { restore_tip(idx, snap); },
-                [this, idx, snap]() { take_tip(idx, snap); }));
+            undo_mgr_->push(UndoAction{"Remove data tip",
+                                       [this, idx, snap]() { restore_tip(idx, snap); },
+                                       [this, idx, snap]() { take_tip(idx, snap); }});
         }
         return;
     }
@@ -1119,10 +1116,10 @@ void DataInteraction::end_marker_drag(double screen_x, double screen_y, bool mov
         {
             const size_t from_pt = drag_start_point_;
             const size_t to_pt   = m->point_index;
-            undo_mgr_->push(UndoAction::kept(
-                "Move data tip",
-                [this, uidx, from_pt]() { markers_.move_to_point(uidx, from_pt); },
-                [this, uidx, to_pt]() { markers_.move_to_point(uidx, to_pt); }));
+            undo_mgr_->push(
+                UndoAction{"Move data tip",
+                           [this, uidx, from_pt]() { markers_.move_to_point(uidx, from_pt); },
+                           [this, uidx, to_pt]() { markers_.move_to_point(uidx, to_pt); }});
         }
     }
     // A dragged tip becomes the selection (arrow keys fine-tune it).
@@ -1202,10 +1199,9 @@ bool DataInteraction::add_tip_near_x(Axes& axes, const Series* series, double x)
     if (undo_mgr_)
     {
         const DataMarker snap = markers_.markers()[idx];
-        undo_mgr_->push(UndoAction::kept(
-            "Pin data tip",
-            [this, idx, snap]() { take_tip(idx, snap); },
-            [this, idx, snap]() { restore_tip(idx, snap); }));
+        undo_mgr_->push(UndoAction{"Pin data tip",
+                                   [this, idx, snap]() { take_tip(idx, snap); },
+                                   [this, idx, snap]() { restore_tip(idx, snap); }});
     }
     return true;
 }
@@ -1271,18 +1267,17 @@ bool DataInteraction::step_selected_markers(int delta, bool to_extremum)
     }
     if (undo_mgr_ && !moves.empty())
     {
-        undo_mgr_->push(UndoAction::kept(
-            "Step data tip",
-            [this, moves]()
-            {
-                for (const auto& [idx, from_pt, to_pt] : moves)
-                    markers_.move_to_point(idx, from_pt);
-            },
-            [this, moves]()
-            {
-                for (const auto& [idx, from_pt, to_pt] : moves)
-                    markers_.move_to_point(idx, to_pt);
-            }));
+        undo_mgr_->push(UndoAction{"Step data tip",
+                                   [this, moves]()
+                                   {
+                                       for (const auto& [idx, from_pt, to_pt] : moves)
+                                           markers_.move_to_point(idx, from_pt);
+                                   },
+                                   [this, moves]()
+                                   {
+                                       for (const auto& [idx, from_pt, to_pt] : moves)
+                                           markers_.move_to_point(idx, to_pt);
+                                   }});
     }
     return any;
 }
@@ -1678,10 +1673,10 @@ bool DataInteraction::on_mouse_click_annotate(int button, double screen_x, doubl
             annotations_.remove(uidx);
             if (undo_mgr_)
             {
-                undo_mgr_->push(UndoAction::kept(
-                    "Remove annotation",
-                    [this, uidx, snap]() { annotations_.insert(uidx, snap); },
-                    [this, uidx]() { annotations_.remove(uidx); }));
+                undo_mgr_->push(UndoAction{"Remove annotation",
+                                           [this, uidx, snap]()
+                                           { annotations_.insert(uidx, snap); },
+                                           [this, uidx]() { annotations_.remove(uidx); }});
             }
             return true;
         }
@@ -1715,15 +1710,14 @@ bool DataInteraction::on_mouse_click_annotate(int button, double screen_x, doubl
         if (undo_mgr_)
         {
             const Annotation snap = annotations_.annotations()[idx];
-            undo_mgr_->push(UndoAction::kept(
-                "Add annotation",
-                [this, idx]() { annotations_.remove(idx); },
-                [this, idx, snap]()
-                {
-                    Annotation copy = snap;
-                    copy.editing    = false;
-                    annotations_.insert(idx, std::move(copy));
-                }));
+            undo_mgr_->push(UndoAction{"Add annotation",
+                                       [this, idx]() { annotations_.remove(idx); },
+                                       [this, idx, snap]()
+                                       {
+                                           Annotation copy = snap;
+                                           copy.editing    = false;
+                                           annotations_.insert(idx, std::move(copy));
+                                       }});
         }
         return true;
     }

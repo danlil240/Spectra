@@ -34,23 +34,23 @@ struct UndoAction
     // this when all its actions are.
     bool by_ops = false;
 
-    // The callbacks must stay even when the document changed since the last
-    // push: they also change state outside the document (view history, the
-    // window's figures, data tips), which ops by node ID would drop.  Undo
-    // hooks (OpsUndo, agent::WindowUndo) leave such an action as it is.
-    bool keep_callbacks = false;
+    // The callbacks change only document properties of nodes that exist (no
+    // structure, no samples, no state outside the document), on the UI
+    // thread: the in-process app may make the action ops by node ID
+    // (ui/commands/ops_undo.hpp).  agent::WindowUndo does not read it.
+    bool as_ops = false;
 
     // Whether removing `token`'s actions must drop this one.
     bool owned_by(const void* token) const;
 
-    // An action with keep_callbacks set.
-    static UndoAction kept(std::string           description,
-                           std::function<void()> undo_fn,
-                           std::function<void()> redo_fn,
-                           const void*           owner = nullptr)
+    // An action with as_ops set: push(UndoAction::property_change(...)).
+    static UndoAction property_change(std::string           description,
+                                      std::function<void()> undo_fn,
+                                      std::function<void()> redo_fn,
+                                      const void*           owner = nullptr)
     {
         UndoAction action{std::move(description), std::move(undo_fn), std::move(redo_fn), owner};
-        action.keep_callbacks = true;
+        action.as_ops = true;
         return action;
     }
 };

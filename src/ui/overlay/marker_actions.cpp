@@ -125,10 +125,10 @@ bool remove_marker_undoable(DataInteraction& di,
     if (undo)
     {
         DataInteraction* dip = &di;
-        undo->push(UndoAction::kept(
-            "Remove data tip",
-            [dip, saved, current_figure]() { restore_markers(*dip, saved, current_figure); },
-            [dip, saved]() { remove_saved(*dip, saved); }));
+        undo->push(UndoAction{"Remove data tip",
+                              [dip, saved, current_figure]()
+                              { restore_markers(*dip, saved, current_figure); },
+                              [dip, saved]() { remove_saved(*dip, saved); }});
     }
     return true;
 }
@@ -150,10 +150,10 @@ size_t clear_figure_markers_undoable(DataInteraction& di,
     if (undo)
     {
         DataInteraction* dip = &di;
-        undo->push(UndoAction::kept(
-            saved.size() == 1 ? "Clear data tip" : "Clear data tips",
-            [dip, saved, current_figure]() { restore_markers(*dip, saved, current_figure); },
-            [dip, saved]() { remove_saved(*dip, saved); }));
+        undo->push(UndoAction{saved.size() == 1 ? "Clear data tip" : "Clear data tips",
+                              [dip, saved, current_figure]()
+                              { restore_markers(*dip, saved, current_figure); },
+                              [dip, saved]() { remove_saved(*dip, saved); }});
     }
     return saved.size();
 }

@@ -73,7 +73,7 @@ std::vector<CommandDescriptor> make_figure_commands(CommandContext& ctx)
                             [&fig_mgr, &undo_mgr, id](FigureId created)
                             {
                                 *id = created;
-                                undo_mgr.push(UndoAction::kept(
+                                undo_mgr.push(UndoAction{
                                     "New figure",
                                     [&fig_mgr, id]()
                                     {
@@ -82,7 +82,7 @@ std::vector<CommandDescriptor> make_figure_commands(CommandContext& ctx)
                                     },
                                     [&fig_mgr, id]() {
                                         fig_mgr.queue_create([id](FigureId again) { *id = again; });
-                                    }));
+                                    }});
                             });
                     }});
 

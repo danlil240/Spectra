@@ -42,6 +42,7 @@
     #include "ui/app/register_commands.hpp"
     #include "ui/figures/figure_manager.hpp"
     #include <spectra/figure_registry.hpp>
+    #include "ui/figures/subplot_ops.hpp"
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/figures/tab_bar.hpp"
 #endif
@@ -1015,7 +1016,7 @@ bool WindowManager::init_window_ui(WindowContext& wctx, FigureId initial_figure_
                 });
         }
         ui->log_browser_panel.set_axes_provider(
-            [fig_mgr_ptr, reg]() -> Axes*
+            [fig_mgr_ptr, reg, undo = &ui->undo_mgr]() -> Axes*
             {
                 FigureId active_id = fig_mgr_ptr->active_index();
                 Figure*  fig       = reg ? reg->get(active_id) : nullptr;
@@ -1028,7 +1029,7 @@ bool WindowManager::init_window_ui(WindowContext& wctx, FigureId initial_figure_
                 }
                 if (!fig->axes().empty() && fig->axes().front())
                     return fig->axes().front().get();
-                return &fig->subplot(1, 1, 1);
+                return &first_plot_or_new(undo, *fig);
             });
     }
 

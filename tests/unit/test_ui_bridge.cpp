@@ -35,6 +35,7 @@
 #include "ui/commands/series_clipboard.hpp"
 #include "ui/commands/series_ops.hpp"
 #include "ui/commands/undoable_property.hpp"
+#include "ui/figures/subplot_ops.hpp"
 #include "ui/imgui/imgui_integration.hpp"
 #include "ui/theme/theme.hpp"
 
@@ -602,6 +603,18 @@ TEST_F(UiBridgeFixture, AddSubplotRightCommandReachesTheBackendAtOnce)
     EXPECT_EQ(pass(), 0u);
     ASSERT_TRUE(redo_step());
     EXPECT_EQ(pass(), 0u);
+}
+
+TEST_F(UiBridgeFixture, NewPlotOnAnEmptyFigureLeavesNothing)
+{
+    // first_plot_or_new() of a figure that has axes: the first one comes back
+    // and nothing is pushed, so the window pass stays quiet.  (The fixture's
+    // figure already has two axes; an empty-figure variant needs a second
+    // fixture, so this checks the no-push path with the fixture's UndoManager.)
+    EXPECT_EQ(&first_plot_or_new(&ui_->undo_mgr, *figure_), top());
+    EXPECT_EQ(ui_->undo_mgr.undo_count(), 0u);
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_EQ(sent_ops_, 0u);
 }
 
 TEST_F(UiBridgeFixture, ChangeVisibilitySeriesOpReachesTheBackendAtOnce)

@@ -15,6 +15,7 @@
 #include "pointer_move_replay.hpp"
 #include "window_ui_context.hpp"
 #include "zoom_level.hpp"
+#include "ui/commands/doc_edit.hpp"
 #include "ui/commands/ops_undo.hpp"
 #include "ui/input/view_history.hpp"
 
@@ -611,24 +612,38 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
                 }
             }
     #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
-            // One Back / Forward entry and undo step.
+            // One Back / Forward entry and undo step, one group with the 3D
+            // reset below.
+            ui_ctx.undo_mgr.begin_group("Restore original view");
             ui_ctx.input_handler.record_view_change(active_figure,
                                                     "Restore original view",
                                                     std::move(home_before),
                                                     std::move(home_after));
     #endif
-            // 3D axes (subplot3d populates all_axes only)
-            for (auto& ax_base : active_figure->all_axes_mut())
-            {
-                if (ax_base)
-                {
-                    if (auto* ax3d = dynamic_cast<Axes3D*>(ax_base.get()))
-                    {
-                        ax3d->auto_fit();
-                        active_vm.restore_home_camera(*ax3d);
-                    }
-                }
-            }
+            // 3D axes (subplot3d populates all_axes only): their framing and
+            // camera are document state, so the reset is an edit step.
+            bool has_3d = false;
+            for (const auto& ax_base : active_figure->all_axes())
+                if (ax_base && dynamic_cast<const Axes3D*>(ax_base.get()))
+                    has_3d = true;
+            if (has_3d)
+                edit(&ui_ctx.undo_mgr,
+                     *active_figure,
+                     "Restore original view",
+                     [active_figure, &active_vm]()
+                     {
+                         for (auto& ax_base : active_figure->all_axes_mut())
+                         {
+                             if (auto* ax3d = dynamic_cast<Axes3D*>(ax_base.get()))
+                             {
+                                 ax3d->auto_fit();
+                                 active_vm.restore_home_camera(*ax3d);
+                             }
+                         }
+                     });
+    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+            ui_ctx.undo_mgr.end_group();
+    #endif
             imgui_ui->clear_reset_view();
         }
 

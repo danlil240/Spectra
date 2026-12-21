@@ -24,7 +24,8 @@
 namespace spectra
 {
 class FigureManager;
-}
+class UndoManager;
+}   // namespace spectra
 
 namespace spectra::ui::logs
 {
@@ -188,8 +189,9 @@ struct BuiltinProviderHooks
 CsvProvider* install_builtin_providers(DataSidebarModel& model, const BuiltinProviderHooks& hooks);
 
 // Plot target for a window: its active figure's first axes (the figure and a
-// 1x1 subplot are created when missing), with that figure's id and the axes
-// index for topic subscriptions.  Used as every window's TargetFn.
-PlotTarget active_figure_target(FigureManager& figures);
+// 1x1 subplot are created when missing, as the "New plot" undo step when
+// `undo` is set), with that figure's id and the axes index for topic
+// subscriptions.  Used as every window's TargetFn.
+PlotTarget active_figure_target(FigureManager& figures, UndoManager* undo);
 
 }   // namespace spectra::ui::data_sidebar

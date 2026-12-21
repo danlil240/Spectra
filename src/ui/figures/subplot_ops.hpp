@@ -10,6 +10,11 @@ namespace spectra
 
 class Axes;
 class Figure;
+class UndoManager;
+
+// The figure's first 2D axes; a figure without one gets a 1x1 plot first, as
+// an undo step named "New plot" when `undo` is set.
+Axes& first_plot_or_new(UndoManager* undo, Figure& fig);
 
 // Add an empty subplot to `fig`: a new row at the bottom (`right` false) or a
 // new column at the right (`right` true), in the column / row of `near` (the

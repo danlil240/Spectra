@@ -450,8 +450,13 @@ TEST(DualMode, UndoRedo)
     d.plot(ax, line_spec("b"));
     d.expect_same("plots");
 
-    d.ui([](Ui& u)
-         { undoable_set_series_color(&u.undo, *u.series("a"), Color{0.1f, 0.8f, 0.3f, 1.0f}); });
+    d.ui(
+        [](Ui& u) {
+            undoable_set_series_color(&u.undo,
+                                      u.figure,
+                                      *u.series("a"),
+                                      Color{0.1f, 0.8f, 0.3f, 1.0f});
+        });
     d.expect_same("colour a");
 
     d.ui([](Ui& u) { u.undo.undo(); });
@@ -480,9 +485,14 @@ TEST(DualMode, TwoWindows)
     d.plot(ax, line_spec("b"));
     d.expect_same("plots");
 
-    d.ui([](Ui& u)
-         { undoable_set_series_color(&u.undo, *u.series("a"), Color{0.1f, 0.8f, 0.3f, 1.0f}); },
-         0);
+    d.ui(
+        [](Ui& u) {
+            undoable_set_series_color(&u.undo,
+                                      u.figure,
+                                      *u.series("a"),
+                                      Color{0.1f, 0.8f, 0.3f, 1.0f});
+        },
+        0);
     d.expect_same("window 0 colours a");
 
     d.ui([](Ui& u) { series_ops::remove_series(u.host, {u.ref("b")}, "Delete b"); }, 1);

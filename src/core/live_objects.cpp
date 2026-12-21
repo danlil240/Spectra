@@ -33,16 +33,18 @@ struct LiveTable
     }
 };
 
+// Never destroyed: an axes or series in a static object may outlive a static
+// table at exit.
 LiveTable<AxesBase>& axes_table()
 {
-    static LiveTable<AxesBase> table;
-    return table;
+    static auto* table = new LiveTable<AxesBase>;
+    return *table;
 }
 
 LiveTable<Series>& series_table()
 {
-    static LiveTable<Series> table;
-    return table;
+    static auto* table = new LiveTable<Series>;
+    return *table;
 }
 }   // namespace
 

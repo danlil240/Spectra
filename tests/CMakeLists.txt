@@ -130,6 +130,7 @@ set(SPECTRA_UNIT_TESTS
     test_window_ops
     test_ops_touches
     test_window_undo
+    test_dual_mode
     test_publish_pacer
     test_bugfix_data
     test_bugfix_embed

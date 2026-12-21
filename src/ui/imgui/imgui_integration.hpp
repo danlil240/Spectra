@@ -15,6 +15,7 @@
     #include <unordered_map>
     #include <vector>
 
+    #include "core/live_objects.hpp"
     #include "render/backend.hpp"
     #include "render/text_fit.hpp"
     #include "render/font_fallback.hpp"
@@ -364,7 +365,7 @@ class ImGuiIntegration
     {
         plot_label_regions_ = std::move(regions);
     }
-    bool plot_label_edit_active() const { return plot_label_edit_.axes != nullptr; }
+    bool plot_label_edit_active() const { return plot_label_edit_.axes.get() != nullptr; }
     void set_truncated_text_regions(std::vector<TruncatedTextRegion> regions)
     {
         truncated_text_regions_ = std::move(regions);
@@ -1363,17 +1364,19 @@ class ImGuiIntegration
     Figure* current_figure_ = nullptr;
 
     // Axes context menu state (right-click on canvas)
-    AxesBase* context_menu_axes_         = nullptr;   // Which axes was right-clicked (2D or 3D)
-    bool      context_menu_armed_        = false;
-    AxesBase* context_menu_pressed_axes_ = nullptr;
-    float     context_menu_press_x_      = 0.0f;
-    float     context_menu_press_y_      = 0.0f;
+    LivePtr<AxesBase> context_menu_axes_  = nullptr;   // Which axes was right-clicked (2D or 3D)
+    bool              context_menu_armed_ = false;
+    LivePtr<AxesBase> context_menu_pressed_axes_ = nullptr;
+    float             context_menu_press_x_      = 0.0f;
+    float             context_menu_press_y_      = 0.0f;
     // bool context_menu_open_ = false;  // Currently unused
 
     // Series under the right-click (see set_series_context_menu) and its rename popup.
+    // The series may be removed while the menu is open: the refs resolve to
+    // nullptr once it is gone, so the menu never acts on a dead series.
     bool                               series_context_menu_enabled_ = false;
     std::function<bool(const Series*)> series_context_accepts_;
-    Series*                            context_menu_series_ = nullptr;
+    LivePtr<Series>                    context_menu_series_ = nullptr;
     struct SeriesContextAction
     {
         std::string                        label;
@@ -1381,8 +1384,8 @@ class ImGuiIntegration
     };
     std::vector<SeriesContextAction> series_context_actions_;
     int                              pending_series_action_        = -1;
-    const Series*                    pending_series_action_target_ = nullptr;
-    Series*                          rename_series_                = nullptr;
+    LivePtr<const Series>            pending_series_action_target_ = nullptr;
+    LivePtr<Series>                  rename_series_                = nullptr;
     bool                             rename_requested_             = false;
     char                             rename_buf_[256]              = {};
 
@@ -1619,7 +1622,7 @@ class ImGuiIntegration
     std::vector<PlotLabelRegion>     plot_label_regions_;
     struct PlotLabelEdit
     {
-        Axes*         axes = nullptr;
+        LivePtr<Axes> axes = nullptr;
         PlotLabelKind kind = PlotLabelKind::Title;
         Rect          rect;
         std::string   text;

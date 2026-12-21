@@ -67,6 +67,30 @@ ipc::SeriesOp move_op(uint64_t id, uint64_t axes, uint32_t index)
     return op;
 }
 
+// The Layout op that adds an empty subplot beside the axes the figure has,
+// keeping that axes.
+ipc::SeriesOp add_subplot_layout(Figure& fig)
+{
+    doc::fb::FigureDocT layout;
+    layout.grid_rows  = 2;
+    layout.grid_cols  = 1;
+    auto existing     = std::make_unique<doc::fb::AxesEntryT>();
+    existing->id      = axes_of(fig).node_id();
+    existing->cell    = 0;
+    existing->twin_of = -1;
+    layout.axes.push_back(std::move(existing));
+    auto fresh     = std::make_unique<doc::fb::AxesEntryT>();
+    fresh->id      = 12345;
+    fresh->cell    = 1;
+    fresh->twin_of = -1;
+    fresh->axes.Set(doc::fb::AxesStateT{});
+    layout.axes.push_back(std::move(fresh));
+    ipc::SeriesOp op;
+    op.kind  = ipc::SeriesOp::Kind::Layout;
+    op.entry = doc::encode(layout);
+    return op;
+}
+
 // The series IDs of each axes of document @p d, in order.
 std::vector<std::vector<uint64_t>> ids_per_axes(const doc::fb::FigureDocT& d)
 {
@@ -1519,6 +1543,106 @@ TEST(FigureOps, StrictAppliesPointsWithinTheSamplesOfTheSameBatch)
     auto after = ipc::capture_figure_document(fig, 1);
     ASSERT_TRUE(after);
     EXPECT_EQ(after->doc, doc_after.doc);
+}
+
+// A Strict batch with a Layout op adding a subplot and a Points op past the
+// last point of an existing series: the check runs the document applier with
+// the samples, so the Points op is refused, and the figure keeps its axes
+// and its points.
+TEST(FigureOps, StrictLayoutBatchRefusesPointsPastTheLastPoint)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    const uint64_t a_id = id_of(fig, "a");
+    ASSERT_NE(a_id, 0u);
+    auto* a = dynamic_cast<LineSeries*>(axes_of(fig).series()[0].get());
+    ASSERT_NE(a, nullptr);
+
+    // A Points op past a's last point (index 3 of three points).
+    Figure scratch;
+    Axes&  sax = scratch.subplot(1, 1, 1);
+    sax.line(std::vector<float>{99.f}, std::vector<float>{99.f});
+    ipc::SeriesOp points_op;
+    points_op.kind    = ipc::SeriesOp::Kind::Points;
+    points_op.series  = a_id;
+    points_op.index   = 3;
+    points_op.samples = {doc::encode_points(*sax.series()[0], 0, 1)};
+
+    const std::vector<ipc::SeriesOp> ops{add_subplot_layout(fig), points_op};
+    std::string                      why;
+    EXPECT_FALSE(ipc::apply_ops(fig, ops, ipc::OpsMode::Strict, &why));
+    EXPECT_FALSE(why.empty());
+    EXPECT_EQ(fig.axes().size(), 1u);   // the layout did not apply
+    EXPECT_EQ(a->point_count(), 3u);    // the Points op did not apply
+    EXPECT_EQ(a->y_data()[2], 3.f);
+}
+
+// A Strict batch with a Layout op adding a subplot and a Samples op whose
+// buffers do not fit the series: the batch is refused as one, and the figure
+// is unchanged.
+TEST(FigureOps, StrictLayoutBatchRefusesMismatchedSamplesOp)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    const uint64_t b_id = id_of(fig, "b");
+    ASSERT_NE(b_id, 0u);
+    auto* b = dynamic_cast<LineSeries*>(axes_of(fig).series()[1].get());
+    ASSERT_NE(b, nullptr);
+
+    // A scatter buffer does not fit the line series b.
+    Figure scatter_scratch;
+    Axes&  sx = scatter_scratch.subplot(1, 1, 1);
+    sx.scatter(std::vector<float>{0.f}, std::vector<float>{0.f});
+    ipc::SeriesOp samples_op;
+    samples_op.kind    = ipc::SeriesOp::Kind::Samples;
+    samples_op.series  = b_id;
+    samples_op.samples = doc::encode_samples(*sx.series()[0]);
+    ASSERT_EQ(samples_op.samples.size(), 1u);
+
+    const std::vector<ipc::SeriesOp> ops{add_subplot_layout(fig), samples_op};
+    std::string                      why;
+    EXPECT_FALSE(ipc::apply_ops(fig, ops, ipc::OpsMode::Strict, &why));
+    EXPECT_FALSE(why.empty());
+    EXPECT_EQ(fig.axes().size(), 1u);   // the layout did not apply
+    EXPECT_EQ(b->point_count(), 3u);
+    EXPECT_EQ(b->y_data()[0], 2.f);
+}
+
+// The same batch with a Points op inside the series: it applies, the figure
+// has the new axes, and the series keeps its points but the rewritten one.
+TEST(FigureOps, StrictLayoutBatchAppliesPointsInsideTheSeries)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    const uint64_t a_id = id_of(fig, "a");
+    ASSERT_NE(a_id, 0u);
+    auto* a = dynamic_cast<LineSeries*>(axes_of(fig).series()[0].get());
+    ASSERT_NE(a, nullptr);
+
+    // A Points op rewriting a's second point (index 1).
+    Figure scratch;
+    Axes&  sax = scratch.subplot(1, 1, 1);
+    sax.line(std::vector<float>{99.f}, std::vector<float>{99.f});
+    ipc::SeriesOp points_op;
+    points_op.kind    = ipc::SeriesOp::Kind::Points;
+    points_op.series  = a_id;
+    points_op.index   = 1;
+    points_op.samples = {doc::encode_points(*sax.series()[0], 0, 1)};
+
+    const std::vector<ipc::SeriesOp> ops{add_subplot_layout(fig), points_op};
+    std::string                      why;
+    ASSERT_TRUE(ipc::apply_ops(fig, ops, ipc::OpsMode::Strict, &why)) << why;
+    EXPECT_EQ(fig.axes().size(), 2u);
+    EXPECT_EQ(a->point_count(), 3u);
+    EXPECT_EQ(a->y_data()[0], 1.f);
+    EXPECT_EQ(a->y_data()[1], 99.f);
+    EXPECT_EQ(a->y_data()[2], 3.f);
 }
 
 // The inverses of the two in-place ops: Points with the points overwritten,

@@ -1497,10 +1497,40 @@ bool apply_ops(Figure&                             figure,
             layout = layout || op.kind == SeriesOp::Kind::Layout;
         if (layout)
         {
-            auto        d = doc::encode(doc::capture_document(figure));
+            // With the samples, so that Points ops are checked against the
+            // samples the ops before them leave (a figure whose samples
+            // cannot be captured is checked without them).
             std::string w;
-            if (!apply_ops(d, nullptr, ops, &w))
-                return fail(error, std::move(w));
+            if (auto full = capture_figure_document(figure, 0))
+            {
+                if (!apply_ops(full->doc, &full->samples, ops, &w))
+                    return fail(error, std::move(w));
+            }
+            else
+            {
+                auto d = doc::encode(doc::capture_document(figure));
+                if (!apply_ops(d, nullptr, ops, &w))
+                    return fail(error, std::move(w));
+            }
+            // The document takes any samples: a Samples op on a series of the
+            // figure that no op before it removed or made must fit the series.
+            std::set<uint64_t> remade;
+            for (const SeriesOp& op : ops)
+            {
+                if (op.kind == SeriesOp::Kind::Samples && !remade.count(op.series))
+                {
+                    const auto where = find_series(figure, op.series);
+                    if (where
+                        && !doc::replace_samples(op.samples,
+                                                 *where->axes->series()[where->index],
+                                                 true))
+                        return fail(
+                            error,
+                            "the samples do not apply to series " + std::to_string(op.series));
+                }
+                if (op.kind == SeriesOp::Kind::Remove || op.kind == SeriesOp::Kind::Create)
+                    remade.insert(op.series);
+            }
         }
         else
         {

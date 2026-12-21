@@ -79,9 +79,9 @@ TEST(FigureLookup, RemovedSeriesIsNotFound)
 
 TEST(FigureLookup, OtherFigureIdsAndZeroAreNotFound)
 {
-    Figure      fig;
-    Figure      fig2;
-    Axes&       ax  = fig.subplot(1, 1, 1);
+    Figure fig;
+    Figure fig2;
+    fig.subplot(1, 1, 1);
     Axes&       ax2 = fig2.subplot(1, 1, 1);
     LineSeries& s2  = ax2.line(std::vector<float>{0.f, 1.f}, std::vector<float>{1.f, 2.f});
 

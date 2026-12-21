@@ -29,6 +29,15 @@ class LegendSolo
     {
         const std::uint64_t axes_id = axes.instance_id();
         auto                it      = states_.find(axes_id);
+        if (it != states_.end() && soloed(axes) == nullptr)
+        {
+            // The soloed series is gone (removed, or the axes cleared and
+            // filled again): give the saved visibilities back to the series
+            // still there and start over, so a new solo saves a fresh snapshot.
+            restore(axes, it->second);
+            states_.erase(it);
+            it = states_.end();
+        }
         if (it != states_.end() && it->second.soloed == target.instance_id())
         {
             restore(axes, it->second);

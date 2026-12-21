@@ -324,24 +324,34 @@ void RegionSelect::compute_statistics()
 
     // Per-series breakdown so multi-series plots don't silently blend unrelated signals.
     std::vector<const Series*> order;
-    for (const auto& pt : selected_points_)
+    std::uint64_t              last_id = 0;   // a series' points are stored together:
+    for (const auto& pt : selected_points_)   // look each series up about once
     {
-        if (std::find(order.begin(), order.end(), pt.series) == order.end())
-            order.push_back(pt.series);
+        if (pt.series.id() == last_id)
+            continue;
+        last_id          = pt.series.id();
+        const Series* sp = pt.series.get();
+        if (sp == nullptr)
+            continue;   // series gone: its points are not reported
+        if (std::find(order.begin(), order.end(), sp) == order.end())
+            order.push_back(sp);
     }
     stats_.per_series.clear();
     for (const Series* sp : order)
     {
         RegionStatistics::PerSeries ps;
         ps.label = (sp && !sp->label().empty()) ? sp->label() : "Series";
-        if (std::find(right_axis_series_.begin(), right_axis_series_.end(), sp)
-            != right_axis_series_.end())
+        const bool on_right =
+            std::any_of(right_axis_series_.begin(),
+                        right_axis_series_.end(),
+                        [sp](const SeriesRef<const Series>& r) { return r.is(sp); });
+        if (on_right)
             ps.label += " (R)";   // in the right Y axis' units
         double sy = 0.0, ssq = 0.0;
         bool   first = true;
         for (const auto& pt : selected_points_)
         {
-            if (pt.series != sp || !std::isfinite(pt.data_y))
+            if (!pt.series.is(sp) || !std::isfinite(pt.data_y))
                 continue;
             if (first || pt.data_y < ps.y_min)
             {
@@ -367,7 +377,7 @@ void RegionSelect::compute_statistics()
                 double vsum = 0.0;
                 for (const auto& pt : selected_points_)
                 {
-                    if (pt.series != sp || !std::isfinite(pt.data_y))
+                    if (!pt.series.is(sp) || !std::isfinite(pt.data_y))
                         continue;
                     const double d = pt.data_y - ps.y_mean;
                     vsum += d * d;
@@ -383,6 +393,19 @@ void RegionSelect::compute_statistics()
 
 void RegionSelect::draw(const AxisMapping& map, float window_width, float window_height)
 {
+    // The target axes may have been destroyed since the selection was made:
+    // resolve it once and reset the region if it is gone.
+    Axes* axes = nullptr;
+    if (target_axes_.id() != 0)
+    {
+        axes = target_axes_.get();
+        if (!axes)
+        {
+            dismiss();
+            return;
+        }
+    }
+
     const Rect& viewport = map.viewport();
     bool        visible  = dragging_ || has_selection_;
 
@@ -469,7 +492,7 @@ void RegionSelect::draw(const AxisMapping& map, float window_width, float window
     // ─── Floating mini-toolbar (shown even when 0 points so user can dismiss/zoom) ──
     if (has_selection_ && !dragging_)
     {
-        draw_mini_toolbar(rx0, ry0, rx1, ry1, viewport, window_width, window_height);
+        draw_mini_toolbar(rx0, ry0, rx1, ry1, viewport, window_width, window_height, axes);
     }
 }
 
@@ -479,7 +502,8 @@ void RegionSelect::draw_mini_toolbar(float       rx0,
                                      float       ry1,
                                      const Rect& plot,
                                      float       window_width,
-                                     float       window_height)
+                                     float       window_height,
+                                     Axes*       target)
 {
     const auto& colors = theme_mgr_->colors();
 
@@ -497,7 +521,7 @@ void RegionSelect::draw_mini_toolbar(float       rx0,
     const float              pad   = 10.0f;
     const ImVec2             btn_pad(6.0f, 2.0f);   // FramePadding pushed for the buttons
     std::vector<const char*> buttons = {"Copy Stats"};
-    if (target_axes_ && x_hi > x_lo && y_hi > y_lo)
+    if (target && x_hi > x_lo && y_hi > y_lo)
         buttons.push_back("Zoom to ROI");
     if (on_action_)
     {
@@ -582,13 +606,13 @@ void RegionSelect::draw_mini_toolbar(float       rx0,
             }
             ImGui::SetClipboardText(clip.c_str());
         }
-        if (target_axes_ && x_hi > x_lo && y_hi > y_lo)
+        if (target && x_hi > x_lo && y_hi > y_lo)
         {
             ImGui::SameLine();
             if (ImGui::SmallButton("Zoom to ROI"))
             {
-                target_axes_->xlim(x_lo, x_hi);
-                target_axes_->ylim(y_lo, y_hi);
+                target->xlim(x_lo, x_hi);
+                target->ylim(y_lo, y_hi);
                 dismiss();
             }
         }

@@ -141,7 +141,7 @@ void DataInteraction::set_transition_engine(TransitionEngine* te)
 
 // Objects can die between frames (undo, another window's ops): drop the state
 // that names them, so DataInteraction keeps working with live objects only,
-// without the caller having to notify_series_removed / forget_axes.
+// without the caller having to notify it.
 void DataInteraction::drop_dead_targets()
 {
     const size_t marker_count_before = markers_.count();
@@ -753,25 +753,6 @@ void DataInteraction::clear_figure_cache(Figure* fig)
         region_axes_   = nullptr;
         region_.set_target_axes(nullptr);
         nearest_ = {};
-    }
-}
-
-void DataInteraction::forget_axes(const Axes* ax)
-{
-    if (!ax)
-        return;
-    annotations_.remove_for_axes(ax);
-    markers_.remove_for_axes(ax);
-    for (const auto& sp : ax->series())
-        if (sp)
-            notify_series_removed(sp.get());
-    drag_marker_ = -1;
-    if (active_axes_.is(ax))
-        active_axes_ = nullptr;
-    if (region_axes_.is(ax))
-    {
-        region_axes_ = nullptr;
-        region_.set_target_axes(nullptr);
     }
 }
 

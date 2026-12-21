@@ -1251,8 +1251,8 @@ TEST(DataInteractionUndo, RedoOfAPinDoesNotBringBackATipOfADeletedSeries)
     EXPECT_TRUE(di.markers().empty());
 
     // The series is deleted outside the undo history.
-    di.notify_series_removed(&s);
     ax.clear_series();
+    di.drop_dead_targets();
     ASSERT_TRUE(undo.redo());
     EXPECT_TRUE(di.markers().empty()) << "the tip came back on a deleted series";
 

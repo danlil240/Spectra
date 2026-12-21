@@ -466,57 +466,14 @@ void InputHandler::clear_figure_cache(Figure* fig)
     }
 }
 
-void InputHandler::forget_axes(const Figure* fig, Axes* ax)
-{
-    if (!ax)
-        return;
-    if (fig)
-        view_history_.forget(fig);
-    if (pending_view_figure_ == fig)
-    {
-        pending_view_entry_  = nullptr;
-        pending_view_figure_ = nullptr;
-    }
-    if (view_gesture_figure_ == fig)
-    {
-        view_gesture_open_   = false;
-        view_gesture_figure_ = nullptr;
-        view_gesture_before_.clear();
-    }
-    if (anim_ctrl_)
-        anim_ctrl_->cancel_for_axes(ax);
-    if (transition_engine_)
-        transition_engine_->cancel_for_axes(ax);
-
-    if (active_axes_ == ax || active_axes_base_ == ax || last_pressed_axes_ == ax
-        || measure_axes_ == ax)
-    {
-        // A gesture on it ends.
-        tip_dragging_ = false;
-        mode_         = InteractionMode::Idle;
-        gutter_drag_  = AxisGutter::None;
-    }
-    if (active_axes_ == ax)
-        active_axes_ = nullptr;
-    if (active_axes_base_ == ax)
-        active_axes_base_ = nullptr;
-    if (last_pressed_axes_ == ax)
-        last_pressed_axes_ = nullptr;
-    if (last_hover_axes_ == ax)
-        last_hover_axes_ = nullptr;
-    if (measure_axes_ == ax)
-        measure_axes_ = nullptr;
-}
-
 void InputHandler::drop_dead_targets()
 {
     // Objects can die between frames (an undo, another window's ops): every
     // axes member is a LivePtr that resolves to nullptr once its axes is
-    // gone.  Drop the dead ones and end a gesture that was on one (the way
-    // forget_axes() did); when the active axes died, show the figure's first
-    // (the fallback WindowUIContext::forget_nodes() used to run).  Nothing
-    // is allocated when nothing died.  The view history keeps its entries:
-    // they name axes by pointer and already skip dead ones.
+    // gone.  Drop the dead ones and end a gesture that was on one; when the
+    // active axes died, show the figure's first.  Nothing is allocated when
+    // nothing died.  The view history keeps its entries: they name axes by
+    // pointer and already skip dead ones.
     const bool active_died  = active_axes_.id() != 0 && !active_axes_.get();
     const bool base_died    = active_axes_base_.id() != 0 && !active_axes_base_.get();
     const bool pressed_died = last_pressed_axes_.id() != 0 && !last_pressed_axes_.get();

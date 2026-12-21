@@ -291,24 +291,16 @@ class DataInteraction
     void  set_snap_radius(float px);
     float snap_radius() const { return tooltip_.snap_radius(); }
 
-    // Clean up all references to a series that is about to be destroyed.
-    // Call this BEFORE the series is freed.
-    void notify_series_removed(const Series* s)
-    {
-        markers_.remove_for_series(s);
-        drag_marker_ = -1;   // indices shifted
-        if (nearest_.series == s)
-            nearest_ = {};
-    }
-
     // Invalidate cached figure pointer (call when a figure is destroyed).
     // Scoped strictly to @p fig when non-null so closing one tab never wipes
     // pinned data markers or annotations belonging to other open tabs.
     void clear_figure_cache(Figure* fig = nullptr);
 
-    // 2D axes @p ax is about to be destroyed (a layout took it out of its
-    // figure, which stays): its markers, annotations and its series' tips go.
-    void forget_axes(const Axes* ax);
+    // Objects can die between frames (undo, another window's ops): drop the
+    // state that names a dead series/axes, so DataInteraction stays
+    // consistent with live objects without a separate notification call.
+    // update() and every event entry run it themselves.
+    void drop_dead_targets();
 
     // Series selection callback: fired when user left-clicks near a series (toggles selection).
     // Args: (Figure*, Axes*, int axes_index, Series*, int series_index)
@@ -409,11 +401,6 @@ class DataInteraction
 
     // Refresh cached cursor/axes/nearest-point state for an explicit screen position.
     bool refresh_pointer_state(double screen_x, double screen_y);
-
-    // Objects can die between frames (undo, another window's ops): drop the
-    // state that names a dead series/axes, so DataInteraction stays consistent
-    // with live objects without a notify_series_removed / forget_axes call.
-    void drop_dead_targets();
 
     // Perform nearest-point spatial query across all visible series in the active axes.
     NearestPointResult find_nearest(const CursorReadout& cursor, Figure& figure) const;

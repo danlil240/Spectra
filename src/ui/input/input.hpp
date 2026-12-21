@@ -354,17 +354,11 @@ class InputHandler
     // the figure's axes to prevent heap-use-after-free.
     void clear_figure_cache(Figure* fig = nullptr);
 
-    // 2D axes @p ax of @p fig is about to be destroyed (a layout took it out;
-    // the figure stays): drops the pointers to it, its animations and the
-    // figure's view history (its entries name axes by pointer).  The handler
-    // keeps showing @p fig; its active axes is null when it was @p ax.
-    void forget_axes(const Figure* fig, Axes* ax);
-
     // Objects can die between frames (an undo, another window's ops): drop
     // every member that names a destroyed axes, end a gesture that was on
     // one, and when the active axes went show the figure's first.  Called at
-    // the top of every public event entry point, so no caller has to invoke
-    // forget_axes() before an axes dies.
+    // the top of every public event entry point, so no caller has to drop
+    // references itself when an axes dies.
     void drop_dead_targets();
 
    private:

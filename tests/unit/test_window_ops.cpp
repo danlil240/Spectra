@@ -871,7 +871,7 @@ TEST(WindowOps, ADataTipOnASeriesRemovedLiveIsCleared)
     build(b, 2);
     agent::WindowOps ops;
     DataInteraction  di;
-    wire_series_removed_callbacks(b.fig, [&di](const Series* s) { di.notify_series_removed(s); });
+    wire_series_removed_callbacks(b.fig, [](const Series*) {});
     di.add_marker(1.0, 2.0, b.lines[0], 1, b.fig.axes()[0].get());
     di.add_marker(0.0, 1.0, b.lines[1], 0, b.fig.axes()[0].get());
     ASSERT_EQ(di.markers().size(), 2u);
@@ -887,6 +887,7 @@ TEST(WindowOps, ADataTipOnASeriesRemovedLiveIsCleared)
     p.request_id = 4;
     p.ops        = {op};
     EXPECT_FALSE(agent::receive_ops(ops, p, SELF, &b.cache, &b.fig));
+    di.drop_dead_targets();
     ASSERT_EQ(di.markers().size(), 1u);
     EXPECT_EQ(di.markers()[0].series.get(), survivor);
     expect_shows_cache(b.fig, b.cache, "remove");

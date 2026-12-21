@@ -20,10 +20,11 @@ namespace
 class SeriesRemovalWiring : public ::testing::Test
 {
    protected:
-    // The callback the window installs: frees UI references to the series.
+    // The callback the window installs: the renderer's GPU buffers; the UI's
+    // own references to the series drop themselves (drop_dead_targets).
     AxesBase::SeriesRemovedCallback window_cb()
     {
-        return [this](const Series* s) { di_.notify_series_removed(s); };
+        return [](const Series*) {};
     }
 
     // What render_figure_content() leaves on axes it drew first.  Its
@@ -45,6 +46,7 @@ TEST_F(SeriesRemovalWiring, ReplacesRendererFallbackSoDeletingSeriesDropsItsTip)
 
     wire_series_removed_callbacks(fig_, window_cb());
     ax.remove_series(0);
+    di_.drop_dead_targets();
 
     EXPECT_TRUE(di_.markers().empty());
 }
@@ -59,6 +61,7 @@ TEST_F(SeriesRemovalWiring, WiresTwinAxes)
 
     wire_series_removed_callbacks(fig_, window_cb());
     twin.remove_series(0);
+    di_.drop_dead_targets();
 
     EXPECT_TRUE(di_.markers().empty());
 }

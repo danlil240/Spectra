@@ -109,8 +109,8 @@ TEST_F(MarkerActions, UndoDoesNotRestoreTipsOfARemovedSeries)
 {
     ASSERT_TRUE(remove_marker_undoable(di_, 2, &undo_, current()));
     // The series goes away (as on series deletion) before the undo.
-    di_.notify_series_removed(s2_);
     ax2_->clear_series();
+    di_.drop_dead_targets();
     ASSERT_TRUE(undo_.undo());
     EXPECT_EQ(di_.markers().size(), 3u);
 }

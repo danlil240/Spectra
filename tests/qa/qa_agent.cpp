@@ -1261,7 +1261,7 @@ class QAAgent
 
         scenarios_.push_back({"series_removed_interaction_safety",
                               "Add markers/hover on series, delete series, verify no crash "
-                              "(notify_series_removed path)",
+                              "(dead-reference cleanup path)",
                               [](QAAgent& qa)
                               { return qa.scenario_series_removed_interaction_safety(); }});
 
@@ -3374,9 +3374,9 @@ class QAAgent
     }
 
     // ── Series removal interaction safety scenario ───────────────────────
-    // Validates the notify_series_removed() path introduced in commit 7b95d81:
-    // add hover/markers on a series, then delete it — should not crash or
-    // produce use-after-free.
+    // Validates series-deletion safety in the UI (the dead-reference cleanup
+    // path): add hover/markers on a series, then delete it — should not crash
+    // or produce use-after-free.
     bool scenario_series_removed_interaction_safety()
     {
 #ifdef SPECTRA_USE_IMGUI
@@ -3434,9 +3434,9 @@ class QAAgent
         size_t before_count = ax.series().size();
 
         // ── Delete the selected series ────────────────────────────────────
-        // This triggers notify_series_removed() via axes series_removed_callback.
-        // After this, nearest_ and any markers referencing the deleted series
-        // must be cleared (no dangling pointers).
+        // The axes series_removed_callback fires (the renderer's GPU buffers);
+        // the UI's own nearest_ cache and markers referencing the deleted
+        // series drop themselves each frame (no dangling pointers).
         ui->cmd_registry.execute("series.delete");
         pump_frames(5);
 

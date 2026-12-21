@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <spectra/axes.hpp>
@@ -192,6 +193,25 @@ struct FigureAnimState
     float time = 0.0f;
 };
 
+namespace detail
+{
+// Figure::instance_id(): every Figure object gets a fresh one, also a figure
+// copied or moved into (so two live figures never share one); assigning
+// keeps the target's own.
+class FigureInstanceId
+{
+   public:
+    FigureInstanceId() : value_(next()) {}
+    FigureInstanceId(const FigureInstanceId&) : value_(next()) {}
+    FigureInstanceId& operator=(const FigureInstanceId&) { return *this; }
+    std::uint64_t     value() const { return value_; }
+
+   private:
+    static std::uint64_t next();
+    std::uint64_t        value_;
+};
+}   // namespace detail
+
 /// @brief A canvas holding a grid of 2D and 3D axes; the top-level object you plot into.
 ///
 /// Create figures through App::figure() (or spectra::figure() in the Easy API), add axes with
@@ -259,6 +279,11 @@ class Figure
     /// document: its nodes' largest ID then counts.
     std::uint64_t node_id_mark() const { return node_id_mark_; }
     void          set_node_id_mark(std::uint64_t mark) { node_id_mark_ = mark; }
+
+    /// Process-unique and never reused, unlike the figure's address: UI state
+    /// kept across frames names a figure by it, so a figure made later at the
+    /// same address is not taken for it.  Not copied.
+    std::uint64_t instance_id() const { return instance_id_.value(); }
 
     /// @brief All 2D axes, in creation order.
     const std::vector<std::unique_ptr<Axes>>& axes() const { return axes_; }
@@ -430,6 +455,8 @@ class Figure
     ShareAxes   share_y_ = ShareAxes::None;
 
     std::uint64_t node_id_mark_ = 0;
+
+    detail::FigureInstanceId instance_id_;
 };
 
 /// @brief Render @p figure offscreen now and write it to @p path.

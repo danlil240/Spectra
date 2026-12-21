@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <cctype>
 #include <filesystem>
@@ -117,6 +118,12 @@ void AnimationBuilder::record(const std::string& output_path)
 }
 
 // --- Figure ---
+
+std::uint64_t detail::FigureInstanceId::next()
+{
+    static std::atomic<std::uint64_t> counter{0};
+    return counter.fetch_add(1, std::memory_order_relaxed) + 1;
+}
 
 Figure::Figure(const FigureConfig& config) : config_(config) {}
 

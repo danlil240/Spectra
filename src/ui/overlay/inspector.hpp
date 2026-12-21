@@ -47,6 +47,11 @@ class Inspector
     // Call between ImGui::Begin/End of the inspector window.
     void draw(Figure& figure);
 
+    // Call once per frame after the panels: when draw() did not run this
+    // frame (the inspector hidden mid-drag, or showing the data editor), an
+    // edit still open is recorded now that its widget is gone.
+    void end_frame(Figure& figure);
+
     // Set fonts (called once after font loading)
     void set_fonts(ImFont* body, ImFont* heading, ImFont* title);
 
@@ -188,7 +193,7 @@ class Inspector
     struct FigureEdit
     {
         bool             open   = false;
-        Figure*          figure = nullptr;
+        std::uint64_t    figure = 0;   // Figure::instance_id()
         FigurePropsState before;
     };
     SeriesEdit series_edit_;
@@ -201,12 +206,13 @@ class Inspector
     struct DocGesture
     {
         bool                 open   = false;
-        Figure*              figure = nullptr;
+        std::uint64_t        figure = 0;   // Figure::instance_id()
         std::vector<uint8_t> before;
         std::string          label;
         PropKeys             touched;   // what the gesture's own writes changed
     };
     DocGesture    doc_edit_;
+    bool          drawn_this_frame_ = false;   // draw() ran since the last end_frame()
     LiveFiguresFn live_figures_;
     // Series whose properties were shown last; still shown after a deselect.
     std::uint64_t last_series_id_ = 0;

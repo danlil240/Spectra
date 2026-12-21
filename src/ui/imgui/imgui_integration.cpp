@@ -1056,6 +1056,10 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     {
         draw_inspector_toggle();
     }
+    // An edit made in the inspector is recorded when the inspector draws
+    // after its widget was released; hidden (or showing the data editor) it
+    // does not draw, so record it here.
+    inspector_.end_frame(figure);
     if (status_bar_visible_)
         draw_status_bar();
     if (export_dialog_)

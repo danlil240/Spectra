@@ -429,13 +429,14 @@ inline Axes* find_live_axes(const LiveFiguresFn& live, Axes* axes)
     return nullptr;
 }
 
-inline Figure* find_live_figure(const LiveFiguresFn& live, Figure* figure)
+/// The live figure with Figure::instance_id() @p id, or nullptr (also for 0).
+inline Figure* find_live_figure(const LiveFiguresFn& live, std::uint64_t id)
 {
-    if (!live)
-        return figure;
+    if (!live || id == 0)
+        return nullptr;
     for (Figure* fig : live())
-        if (fig == figure)
-            return figure;
+        if (fig && fig->instance_id() == id)
+            return fig;
     return nullptr;
 }
 

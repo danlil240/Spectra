@@ -45,12 +45,17 @@ class FigureModel
     // Read the current subplot grid dimensions. Returns false if the figure is unknown.
     bool get_grid(uint64_t figure_id, int32_t& rows, int32_t& cols) const;
 
-    // Add an axes to a figure. Returns the axes index.
+    // Add an axes to a figure, in its next grid cell: autoscaled, with no
+    // explicit limits, as Figure::subplot() makes one (REQ_CREATE_AXES).
+    // Returns the axes index.
+    uint32_t add_axes(uint64_t figure_id, bool is_3d = false);
+
+    // The same with explicit x and y limits (and z 0..1 for a 3D axes).
     uint32_t add_axes(uint64_t figure_id,
-                      double   x_min = 0.0,
-                      double   x_max = 1.0,
-                      double   y_min = 0.0,
-                      double   y_max = 1.0,
+                      double   x_min,
+                      double   x_max,
+                      double   y_min,
+                      double   y_max,
                       bool     is_3d = false);
 
     // Add (or get) the twinx() twin of 2D axes @p host_index: an axes sharing
@@ -125,9 +130,10 @@ class FigureModel
                         const std::string& name = "",
                         const std::string& type = "line");
 
-    // Add a series of @p type ("line", "scatter", "line3d", "scatter3d",
-    // "surface", "mesh" (a line3d), "bar", "histogram", "band", "stem",
-    // "box", "violin", "image", "contour") with its type's defaults and no
+    // Add a series of @p type ("line", "scatter", "chunked_line", "shapes",
+    // "custom:<plugin type>", "line3d", "scatter3d", "surface", "mesh",
+    // "shapes3d", "bar", "histogram", "band", "stem", "box", "violin",
+    // "image", "contour") with its type's defaults and no
     // samples, and return a DiffOp for broadcasting to agents.  A 3D type on
     // a 2D axes (or the reverse), an unknown type or axes keeps a slot with
     // no series.  out_index receives the new series index.
@@ -356,7 +362,7 @@ class FigureModel
     {
         uint64_t    id         = 0;   // Series::instance_id() in the Figure; 0 = not built
         uint32_t    axes_index = 0;   // the axes, in client numbering
-        std::string type;             // as the client named it ("mesh" draws as line3d)
+        std::string type;             // as the client named it
         // Removed by a window (apply_ops()): the slot keeps its number and the
         // node ID of its series, which an undo creates again.
         bool     removed = false;
@@ -421,6 +427,8 @@ class FigureModel
     // The client number of axes @p ax (twins included), or -1.
     static int32_t            axes_index_of(const FigureData& fd, const AxesBase* ax);
     ipc::StateSnapshotPayload snapshot_locked(const std::vector<uint64_t>& figure_ids) const;
+    // add_axes(), with the limits x_min, x_max, y_min, y_max when given.
+    uint32_t new_axes(uint64_t figure_id, bool is_3d, const double* limits);
     // Applies @p op (client numbering) to the Figure.  False when it names
     // nothing there or is not an op a figure takes.
     bool apply(FigureData& fd, const ipc::DiffOp& op);

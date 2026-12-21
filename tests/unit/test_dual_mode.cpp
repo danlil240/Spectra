@@ -204,18 +204,16 @@ TEST(DualMode, EverySeriesType)
         std::cout << "[ sent     ] " << s << "\n";
 }
 
-// A bare subplot: a backend axes gets limits 0..1 (FigureModel::add_axes), an
-// app's subplot() none — a known difference, so skip rather than fail.
+// A bare subplot: no explicit limits in a backend axes (FigureModel::add_axes)
+// nor in an app's subplot().
 TEST(DualMode, BareSubplotLimits)
 {
-    Dual d;
-    d.subplot(1, 1, 1, false, false);
-    const std::vector<Difference> diffs = d.differences();
-    if (!diffs.empty())
-        GTEST_SKIP()
-            << "known difference: a backend axes gets limits 0..1 (FigureModel::add_axes), "
-               "an app's subplot() none: "
-            << diffs[0].who << " at " << diffs[0].path;
+    for (const bool is_3d : {false, true})
+    {
+        Dual d;
+        d.subplot(1, 1, 1, is_3d, false);
+        d.expect_same(is_3d ? "bare 3D subplot" : "bare subplot");
+    }
 }
 
 // One property edit per step, each reaching both modes alike.
@@ -498,9 +496,8 @@ TEST(DualMode, TwoWindows)
     d.expect_same("both windows show the figure");
 }
 
-// The types a client has no name for.  In server mode the only way to make
-// one is in a window, which sends it as a Create; a type the window keeps to
-// itself is a known difference.
+// The types no client API makes.  In server mode they are made in a window,
+// which sends each as a Create, whether or not it can be an undo step.
 TEST(DualMode, TypesNoClientNames)
 {
     const std::vector<std::pair<bool, SeriesSpec>> specs = {
@@ -534,21 +531,48 @@ TEST(DualMode, TypesNoClientNames)
                   [](AxesBase& a) -> Series&
                   { return dynamic_cast<Axes3D&>(a).shapes3d().sphere(0.0f, 0.0f, 0.0f, 1.0f); })},
     };
-    std::string local;
     for (const auto& [is_3d, spec] : specs)
     {
         Dual           d;
         const uint32_t ax = d.subplot(1, 1, 1, is_3d);
         d.plot(ax, spec);
-        if (!d.server.stays_local.empty())
-            local += (local.empty() ? "" : ", ") + spec.label;
-        else
-            d.expect_same(spec.label);
+        EXPECT_TRUE(d.server.stays_local.empty()) << spec.label << ": the window kept it";
+        d.expect_same(spec.label);
     }
-    if (!local.empty())
-        GTEST_SKIP() << "known difference: server mode cannot make " << local
-                     << ": clients have no type name for them, and a window keeps one it makes "
-                        "(series_ops::record_added() records only can_snapshot() types)";
+}
+
+// The same types by the client type names of REQ_ADD_SERIES.
+TEST(DualMode, TypesByClientName)
+{
+    const std::vector<std::pair<bool, SeriesSpec>> specs = {
+        {false,
+         {"shapes",
+          "shapes",
+          [](AxesBase& a) -> Series&
+          { return dynamic_cast<Axes&>(a).shapes().rect(0.0f, 0.0f, 1.0f, 1.0f); }}},
+        {false,
+         {"chunked",
+          "chunked_line",
+          [](AxesBase& a) -> Series&
+          { return dynamic_cast<Axes&>(a).chunked_line().set_data(X, Y); }}},
+        {false,
+         {"plugin",
+          "custom:plugin_type",
+          [](AxesBase& a) -> Series&
+          { return a.adopt_series(std::make_unique<CustomSeries>("plugin_type")); }}},
+        {true,
+         {"shapes3d",
+          "shapes3d",
+          [](AxesBase& a) -> Series&
+          { return dynamic_cast<Axes3D&>(a).shapes3d().sphere(0.0f, 0.0f, 0.0f, 1.0f); }}},
+    };
+    for (const auto& [is_3d, spec] : specs)
+    {
+        Dual           d;
+        const uint32_t ax = d.subplot(1, 1, 1, is_3d);
+        d.plot(ax, spec);
+        d.expect_same(spec.label);
+    }
 }
 
 // A client's "mesh" (the type name the backend takes) against the app's mesh().
@@ -559,18 +583,12 @@ TEST(DualMode, MeshByName)
     d.plot(ax, {"mesh", "mesh", [](AxesBase& a) -> Series& {
                     return dynamic_cast<Axes3D&>(a).mesh(TRI, IDX);
                 }});
-    const auto diffs = d.differences();
-    if (!diffs.empty())
-        GTEST_SKIP() << "known difference: the backend makes a client's \"mesh\" a line3d "
-                        "(FigureModel::add_series_with_diff), the app a MeshSeries, and refuses "
-                        "the mesh's samples for it: "
-                     << diffs[0].who << " at " << diffs[0].path << "; "
-                     << (d.server.refusals.empty() ? std::string() : d.server.refusals[0]);
+    EXPECT_TRUE(d.server.refusals.empty()) << d.server.refusals[0];
     d.expect_same("mesh");
 }
 
 // Switching an axes to an autoscale mode: the C++ setter drops explicit
-// limits, REQ_SET_PROPERTIES with AutoscaleMode alone keeps them.
+// limits, and so does REQ_SET_PROPERTIES with AutoscaleMode alone.
 TEST(DualMode, AutoscaleModeEdit)
 {
     Dual           d;
@@ -589,12 +607,13 @@ TEST(DualMode, AutoscaleModeEdit)
                      ax,
                      {doc::AxesProp::AutoscaleMode},
                      [](Axes& a) { a.autoscale_mode(AutoscaleMode::Tight); }));
-    const auto diffs = d.differences();
-    if (!diffs.empty())
-        GTEST_SKIP() << "known difference: Axes::autoscale_mode(Tight) clears explicit limits, "
-                        "set_properties(AutoscaleMode) alone keeps them (doc::set_properties "
-                        "applies the whole state, limits included): "
-                     << diffs[0].who << " at " << diffs[0].path;
+    d.expect_same("tight");
+    // Back to Manual: the setter fixes the limits shown.
+    d.edit(axes_edit("manual",
+                     ax,
+                     {doc::AxesProp::AutoscaleMode},
+                     [](Axes& a) { a.autoscale_mode(AutoscaleMode::Manual); }));
+    d.expect_same("manual");
 }
 
 // A window deletes the newest series, a client plots one, the window undoes
@@ -635,12 +654,7 @@ TEST(DualMode, NewSeriesAfterAWindowDelete)
     for (const auto& c : d.inproc.copies())
         ASSERT_EQ(problem(c), "");
     for (const auto& c : d.server.copies())
-        if (const std::string p = problem(c); !p.empty())
-            GTEST_SKIP() << "known difference: in server mode a window's undo of its delete is "
-                            "lost once a client adds a series: the new series c takes the node "
-                            "ID b had (assign_node_ids(): largest live ID + 1), and after the "
-                            "undo neither the model nor the window has b again; "
-                         << p << " (model refusals: " << d.server.refusals.size() << ")";
+        ASSERT_EQ(problem(c), "") << "model refusals: " << d.server.refusals.size();
     d.expect_same("undo delete b");
 }
 

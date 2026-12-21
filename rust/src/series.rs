@@ -446,7 +446,6 @@ impl Series {
                 let (ux, uy, zg) = surface_grid(&xs, &ys, &zs);
                 samples::surface(&ux, &uy, &zg, 0.0, 0.0)
             }
-            // A mesh builds a line3d, as the backend does.
             _ => samples::line3d(&xs, &ys, &zs, 0.0, 0.0),
         };
         self.set_samples(&buf)?;

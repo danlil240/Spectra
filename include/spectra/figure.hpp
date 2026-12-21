@@ -252,6 +252,14 @@ class Figure
     const std::string& tab_title() const { return tab_title_; }
     void               set_tab_title(std::string title) { tab_title_ = std::move(title); }
 
+    /// The largest node ID (AxesBase::node_id(), Series::node_id()) the
+    /// figure's owner has given or met: capturing the figure gives a new node
+    /// the next one, so the ID of a removed node is never given again (an undo
+    /// brings that node back).  0 for a new figure, or one built from a
+    /// document: its nodes' largest ID then counts.
+    std::uint64_t node_id_mark() const { return node_id_mark_; }
+    void          set_node_id_mark(std::uint64_t mark) { node_id_mark_ = mark; }
+
     /// @brief All 2D axes, in creation order.
     const std::vector<std::unique_ptr<Axes>>& axes() const { return axes_; }
     std::vector<std::unique_ptr<Axes>>&       axes_mut() { return axes_; }
@@ -420,6 +428,8 @@ class Figure
     Rect        suptitle_rect_{0.0f, 0.0f, 0.0f, 0.0f};
     ShareAxes   share_x_ = ShareAxes::None;
     ShareAxes   share_y_ = ShareAxes::None;
+
+    std::uint64_t node_id_mark_ = 0;
 };
 
 /// @brief Render @p figure offscreen now and write it to @p path.

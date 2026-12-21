@@ -174,7 +174,7 @@ TEST(TopicFollow, FitsAxesOnlyWhileFollowing)
 {
     FigureModel model;
     auto        fid = model.create_figure("f");
-    model.add_axes(fid);
+    model.add_axes(fid, 0.0, 1.0, 0.0, 1.0);   // a topic's axes (topic_message_handler.cpp)
     uint32_t si = 0;
     model.add_series_with_diff(fid, "s", "line", 0, si);
     model.append_series_data(fid, si, {0.0f, -2.0f, 10.0f, 8.0f});
@@ -224,8 +224,8 @@ TEST(TopicFollow, IgnoresOtherAxesAndNonFiniteData)
 {
     FigureModel model;
     auto        fid = model.create_figure("f");
-    model.add_axes(fid);
-    model.add_axes(fid);
+    model.add_axes(fid, 0.0, 1.0, 0.0, 1.0);   // topics' axes (topic_message_handler.cpp)
+    model.add_axes(fid, 0.0, 1.0, 0.0, 1.0);
     uint32_t a = 0, b = 0;
     model.add_series_with_diff(fid, "a", "line", 0, a);
     model.add_series_with_diff(fid, "b", "line", 1, b);

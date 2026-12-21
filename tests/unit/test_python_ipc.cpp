@@ -506,7 +506,7 @@ TEST(FigureModel, CreateFigureAndAddAxes)
     EXPECT_EQ(model.figure_count(), 1u);
     EXPECT_TRUE(model.has_figure(fig_id));
 
-    auto axes_idx = model.add_axes(fig_id, 1, 1, 1);
+    auto axes_idx = model.add_axes(fig_id);
     EXPECT_EQ(axes_idx, 0u);
 }
 
@@ -514,7 +514,7 @@ TEST(FigureModel, AddSeriesAndSetSamples)
 {
     spectra::daemon::FigureModel model;
     auto                         fig_id = model.create_figure("Test");
-    model.add_axes(fig_id, 1, 1, 1);
+    model.add_axes(fig_id);
     auto series_idx = model.add_series(fig_id, "line1", "line");
     EXPECT_EQ(series_idx, 0u);
 
@@ -539,7 +539,7 @@ TEST(FigureModel, AppendSeriesData)
 {
     spectra::daemon::FigureModel model;
     auto                         fig_id = model.create_figure("Test");
-    model.add_axes(fig_id, 1, 1, 1);
+    model.add_axes(fig_id);
     model.add_series(fig_id, "line1", "line");
 
     const auto buf = samples_of<spectra::LineSeries>(
@@ -576,7 +576,7 @@ TEST(FigureModel, SetSeriesSamplesKeepsOffsets)
 {
     spectra::daemon::FigureModel model;
     auto                         fig_id = model.create_figure("Test");
-    model.add_axes(fig_id, 1, 1, 1);
+    model.add_axes(fig_id);
     model.add_series(fig_id, "epoch", "line");
 
     fb::SeriesDataT sd;
@@ -673,7 +673,7 @@ TEST(FigureModel, RevisionBumpsOnMutation)
     auto                         r1     = model.revision();
     EXPECT_GT(r1, r0);
 
-    model.add_axes(fig_id, 1, 1, 1);
+    model.add_axes(fig_id);
     auto r2 = model.revision();
     EXPECT_GT(r2, r1);
 

@@ -537,10 +537,13 @@ class Series:
         y: Union[List[float], "object"],
         z: Union[List[float], "object"],
     ) -> None:
-        """Set XYZ data for 3D series (line3d / mesh, scatter3d, surface).
+        """Set XYZ data for 3D series (line3d, scatter3d, surface).
 
         One REQ_SET_SAMPLES buffer; a surface takes the raveled meshgrid
-        (all X, all Y, all Z) and becomes SurfaceData grids."""
+        (all X, all Y, all Z) and becomes SurfaceData grids.  A mesh needs
+        triangles, which points do not give: it is refused."""
+        if self._type == "mesh":
+            raise TypeError("set_data_xyz() cannot give a 'mesh' its triangles")
         if self._type == "surface":
             self._set_samples(_surface_samples(x, y, z))
             return

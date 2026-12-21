@@ -194,7 +194,7 @@ struct Harness
 
         // The fixture's series, by position in each axes (created in order):
         // host line, scatter, band, stem; twin line; stats image, contour,
-        // box, violin, histogram, bar; 3D line3d, scatter3d, surface.  Their
+        // box, violin, histogram, bar; 3D line3d, scatter3d, surface, mesh.  Their
         // samples go to the model's series of the same name, so the property
         // cases run on series with data.  The 3D axes is the all_axes() entry
         // that is an Axes3D.
@@ -250,9 +250,9 @@ struct Harness
         model.add_series_with_diff(id, "surface", "surface", vol, s);
         if (f_vol)
             give(f_vol->series()[2].get(), "surface");
-        // No samples for "mesh": the model builds it as a line3d, so the
-        // fixture's MeshData would be refused.
         model.add_series_with_diff(id, "mesh", "mesh", vol, s);
+        if (f_vol)
+            give(f_vol->series()[3].get(), "mesh");
         test::add_annotation(model, id, host, 1.0f, 2.0f, "note");
         const auto docs = model.documents({id});
         EXPECT_EQ(docs.size(), 1u);

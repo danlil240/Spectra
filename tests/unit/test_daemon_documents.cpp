@@ -69,7 +69,9 @@ struct Window
                     // A structure change keeps the samples the window has,
                     // moved by the map.
                     if (event->series_from)
+                    {
                         ASSERT_TRUE(figure) << "a kept-samples document for a new figure";
+                    }
                     ++full;
                     break;
                 case Kind::Properties:

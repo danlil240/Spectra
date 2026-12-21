@@ -376,6 +376,11 @@ class InputHandler
     // Cancel box zoom
     void cancel_box_zoom();
 
+    // End every in-progress gesture without recording a view-history entry
+    // for the interrupted one.  Used by on_focus_lost() and by
+    // drop_dead_targets() when the axes a gesture ran on died.
+    void end_all_gestures();
+
     // ─── Pan/Zoom helpers (input_pan_zoom.cpp) ──────────────────────────
     void handle_mouse_button_3d(Axes3D* axes3d,
                                 int     button,

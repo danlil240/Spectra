@@ -106,6 +106,14 @@ bool InputHandler::is_any_drag_active() const
 void InputHandler::on_focus_lost()
 {
     mods_ = 0;
+    end_all_gestures();
+}
+
+// End every in-progress drag without recording a view-history entry for the
+// interrupted one: cancel_active_gesture() drops the half-finished tool
+// gesture (restoring what it can), the flags below clear the pan / zoom drags.
+void InputHandler::end_all_gestures()
+{
     cancel_active_gesture();
     is_3d_orbit_drag_     = false;
     is_3d_pan_drag_       = false;
@@ -483,15 +491,23 @@ void InputHandler::drop_dead_targets()
 
     if (active_died || base_died || pressed_died || measure_died || drag3d_died)
     {
-        // A gesture on the dead axes ends.
-        tip_dragging_ = false;
-        mode_         = InteractionMode::Idle;
-        gutter_drag_  = AxisGutter::None;
-        if (drag3d_died)
-        {
-            is_3d_orbit_drag_ = false;
-            is_3d_pan_drag_   = false;
-        }
+        // Every gesture on the dead axes ends, like a focus loss: the drag
+        // flags, tool state and view-gesture state are cleared, and no
+        // view-history entry is recorded for the interrupted gesture.  Unlike
+        // a focus loss, the tool drags, the view gesture's "before" state and
+        // a view entry still settling go too: they name the dead axes.
+        end_all_gestures();
+        tip_dragging_        = false;
+        gutter_drag_         = AxisGutter::None;
+        box_zoom_.active     = false;
+        select_rect_active_  = false;
+        measure_dragging_    = false;
+        measure_click_state_ = 0;
+        annotate_dragging_   = false;
+        region_dragging_     = false;
+        view_gesture_before_.clear();
+        pending_view_entry_  = nullptr;
+        pending_view_figure_ = nullptr;
     }
 
     if (active_died)

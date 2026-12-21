@@ -581,16 +581,15 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
                 if (ax)
                 {
                     home_before.push_back({ax.get(), ax->x_limits(), ax->y_limits()});
-                    auto it = active_vm.home_limits().find(ax.get());
-                    if (it != active_vm.home_limits().end())
+                    if (const auto* home = active_vm.home_limits_for(ax.get()))
                     {
                         // Animate back to the user's original limits
                         anim_controller.animate_axis_limits(*ax,
-                                                            it->second.x,
-                                                            it->second.y,
+                                                            home->x,
+                                                            home->y,
                                                             0.25f,
                                                             ease::ease_out);
-                        home_after.push_back({ax.get(), it->second.x, it->second.y});
+                        home_after.push_back({ax.get(), home->x, home->y});
                     }
                     else
                     {

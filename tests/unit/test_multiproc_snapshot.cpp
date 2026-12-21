@@ -6,19 +6,28 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <map>
+#include <memory>
 #include <random>
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
+#include <spectra/chunked_series.hpp>
+#include <spectra/custom_series.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
+#include <spectra/series_image.hpp>
+#include <spectra/series_shapes.hpp>
+#include <spectra/series_shapes3d.hpp>
 #include <spectra/series_stats.hpp>
 #include <string>
+#include <typeinfo>
 #include <vector>
 
 #include "daemon/figure_model.hpp"
 #include "doc/doc_state.hpp"
 #include "doc_compare.hpp"
+#include "ipc/figure_document.hpp"
 #include "support/series_samples.hpp"
 
 using namespace spectra;
@@ -410,4 +419,60 @@ TEST(MultiprocSnapshot, MismatchedDimensionSeriesDoNotShiftLiveIndices)
     EXPECT_EQ(model.series_type(fid, 0), "line3d");
     ASSERT_EQ(ax_2d->series().size(), 2u);
     ASSERT_EQ(ax_3d->series().size(), 2u);
+}
+
+// Every series type reaches a window: the figure goes as its document
+// (the backend's and an attached app's path) and the window builds it.
+TEST(MultiprocSnapshot, EverySeriesTypeReachesAWindow)
+{
+    Figure                   fig;
+    auto&                    a2 = fig.subplot(1, 2, 1);
+    std::vector<float>       x  = {0.0f, 1.0f, 2.0f, 3.0f};
+    std::vector<float>       y  = {1.0f, 0.0f, 2.0f, 1.0f};
+    std::vector<float>       img(16, 1.0f);
+    std::map<std::string, const std::type_info*> sent;   // label -> type
+    auto add = [&](Series& s, const char* name) { s.label(name); sent[name] = &typeid(s); };
+    add(a2.line(x, y), "LineSeries");
+    add(a2.scatter(x, y), "ScatterSeries");
+    add(a2.imshow(img, 4, 4), "ImageSeries");
+    add(a2.contour(img, 4, 4, 3), "ContourSeries");
+    add(a2.band(x, y, x), "BandSeries");
+    add(a2.box_plot().add_box(1.0f, y), "BoxPlotSeries");
+    add(a2.violin().add_violin(1.0f, y), "ViolinSeries");
+    add(a2.histogram(y, 4), "HistogramSeries");
+    add(a2.bar(x, y), "BarSeries");
+    add(a2.stem(x, y), "StemSeries");
+    add(a2.shapes().rect(0.0f, 0.0f, 1.0f, 1.0f), "ShapeSeries");
+    add(a2.chunked_line().set_data(x, y), "ChunkedLineSeries");
+    a2.series_mut().push_back(std::make_unique<CustomSeries>("plugin_type"));
+    add(*a2.series_mut().back(), "CustomSeries");
+    auto&                 a3  = fig.subplot3d(1, 2, 2);
+    std::vector<float>    g   = {0.0f, 1.0f};
+    std::vector<float>    z   = {0.0f, 1.0f, 1.0f, 0.0f};
+    std::vector<float>    tri = {0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1};
+    std::vector<uint32_t> idx = {0, 1, 2};
+    add(a3.line3d(x, y, x), "LineSeries3D");
+    add(a3.scatter3d(x, y, x), "ScatterSeries3D");
+    add(a3.surface(g, g, z), "SurfaceSeries");
+    add(a3.mesh(tri, idx), "MeshSeries");
+    add(a3.shapes3d().sphere(0.0f, 0.0f, 0.0f, 1.0f), "ShapeSeries3D");
+
+    // The window path: the figure goes as its document and samples, and the
+    // window builds a new figure from them.
+    const auto doc = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(doc.has_value());
+    const std::unique_ptr<Figure> built = ipc::build_figure(*doc);
+    ASSERT_NE(built, nullptr);
+
+    std::map<std::string, const std::type_info*> got;   // label -> type
+    for (const Series* s : ipc::figure_series(*built))
+        got[s->label()] = &typeid(*s);
+
+    EXPECT_EQ(got.size(), sent.size());
+    for (const auto& [label, type] : sent)
+    {
+        const auto it = got.find(label);
+        ASSERT_NE(it, got.end()) << "series " << label << " did not reach the window";
+        EXPECT_EQ(*it->second, *type) << "series " << label << " arrived with a different type";
+    }
 }

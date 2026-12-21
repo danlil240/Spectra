@@ -35,6 +35,20 @@ fb::FigureStateT capture(const Figure& figure)
         s.legend_fill = std::make_unique<fb::Color>(color_state(lc.bg_color));
     if (lc.uses_border_color())
         s.legend_border = std::make_unique<fb::Color>(color_state(lc.border_color));
+
+    if (const auto& sp = figure.spectrum())
+    {
+        s.spectrum          = std::make_unique<fb::SpectrumStateT>();
+        s.spectrum->view    = sp->view;
+        s.spectrum->window  = sp->window;
+        s.spectrum->nperseg = sp->nperseg;
+        s.spectrum->overlap = sp->overlap;
+        s.spectrum->linear  = sp->linear;
+        s.spectrum->unit    = sp->unit;
+        s.spectrum->source  = sp->source;
+        s.spectrum->live    = sp->live;
+        s.spectrum->taken   = sp->taken;
+    }
     return s;
 }
 
@@ -70,6 +84,23 @@ void apply(const fb::FigureStateT& s, Figure& figure)
     lc.bg_color         = s.legend_fill ? color_of(*s.legend_fill) : Color{};
     lc.has_border_color = s.legend_border != nullptr;
     lc.border_color     = s.legend_border ? color_of(*s.legend_border) : Color{};
+
+    if (s.spectrum)
+    {
+        FigureSpectrum sp;
+        sp.view    = s.spectrum->view;
+        sp.window  = s.spectrum->window;
+        sp.nperseg = s.spectrum->nperseg;
+        sp.overlap = s.spectrum->overlap;
+        sp.linear  = s.spectrum->linear;
+        sp.unit    = s.spectrum->unit;
+        sp.source  = s.spectrum->source;
+        sp.live    = s.spectrum->live;
+        sp.taken   = s.spectrum->taken;
+        figure.set_spectrum(std::move(sp));
+    }
+    else
+        figure.set_spectrum(std::nullopt);
 }
 
 // ─── Text annotation ─────────────────────────────────────────────────────────

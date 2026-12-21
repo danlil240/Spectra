@@ -1211,12 +1211,15 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
     if (series_context_menu_enabled_ && data_interaction_)
     {
         const auto req = data_interaction_->legend().take_context_request();
-        if (req.series && req.axes
-            && (!series_context_accepts_ || series_context_accepts_(req.series)))
+        // Resolve once into locals: the request was recorded during the last
+        // draw, and the objects it names may be gone by now.
+        Series*   s = req.series.get();
+        AxesBase* a = req.axes.get();
+        if (s && a && (!series_context_accepts_ || series_context_accepts_(s)))
         {
-            context_menu_axes_   = req.axes;
-            context_menu_series_ = req.series;
-            select_for_menu(req.series);
+            context_menu_axes_   = a;
+            context_menu_series_ = s;
+            select_for_menu(s);
             ImGui::OpenPopup("##axes_context_menu");
         }
     }

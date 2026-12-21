@@ -164,7 +164,7 @@ jobs:
             ${{ matrix.os == 'ubuntu-26.04' && 'gcc g++ clang rpm ffmpeg' || '' }}
 
       - name: ccache
-        uses: hendrikmuhs/ccache-action@c8eb9d11a6190c4bad1cf7dbe822b648672895ae # v1.2.27
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         with:
           key: build-linux-${{ matrix.os }}-${{ matrix.compiler }}
           max-size: 1G
@@ -256,7 +256,7 @@ jobs:
         uses: ./.github/actions/setup-linux
 
       - name: ccache
-        uses: hendrikmuhs/ccache-action@c8eb9d11a6190c4bad1cf7dbe822b648672895ae # v1.2.27
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         with:
           key: build-linux-sdl3-ubuntu-24.04-gcc
           max-size: 1G
@@ -305,7 +305,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends qt6-base-dev
 
       - name: ccache
-        uses: hendrikmuhs/ccache-action@c8eb9d11a6190c4bad1cf7dbe822b648672895ae # v1.2.27
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         with:
           key: build-linux-qt-ubuntu-24.04-gcc
           max-size: 1G
@@ -394,7 +394,7 @@ jobs:
         run: python -m py_compile python/examples/*.py
 
       - name: ccache
-        uses: hendrikmuhs/ccache-action@c8eb9d11a6190c4bad1cf7dbe822b648672895ae # v1.2.27
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         with:
           key: python-tests-ubuntu-24.04
           max-size: 500M
@@ -473,7 +473,7 @@ jobs:
         run: cargo clippy --all-targets --all-features -- -D warnings
 
       - name: ccache
-        uses: hendrikmuhs/ccache-action@c8eb9d11a6190c4bad1cf7dbe822b648672895ae # v1.2.27
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         with:
           key: rust-ubuntu-24.04
           max-size: 500M
@@ -545,7 +545,7 @@ jobs:
           echo "PYTHON_VENV=$PWD/.venv/bin/python" >> "$GITHUB_ENV"
 
       - name: ccache
-        uses: hendrikmuhs/ccache-action@c8eb9d11a6190c4bad1cf7dbe822b648672895ae # v1.2.27
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         with:
           key: build-macos-${{ matrix.os }}
           max-size: 1G
@@ -619,7 +619,7 @@ jobs:
           "$env:RUNNER_TEMP\$name" | Out-File -FilePath $env:GITHUB_PATH -Append
 
       - name: ccache
-        uses: hendrikmuhs/ccache-action@c8eb9d11a6190c4bad1cf7dbe822b648672895ae # v1.2.27
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         with:
           key: build-windows-2022-msvc
           max-size: 1G
@@ -714,7 +714,7 @@ jobs:
         uses: ./.github/actions/pin-lavapipe
 
       - name: ccache
-        uses: hendrikmuhs/ccache-action@c8eb9d11a6190c4bad1cf7dbe822b648672895ae # v1.2.27
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         with:
           key: golden-tests-ubuntu-24.04
           max-size: 500M
@@ -793,7 +793,7 @@ jobs:
         run: sudo sysctl -w vm.mmap_rnd_bits=28
 
       - name: ccache
-        uses: hendrikmuhs/ccache-action@c8eb9d11a6190c4bad1cf7dbe822b648672895ae # v1.2.27
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         with:
           key: sanitizers-${{ matrix.sanitizer }}
           max-size: 1G
@@ -897,7 +897,7 @@ jobs:
       # ccache is installed above (the container has no sudo for the action to
       # install it itself).
       - name: ccache
-        uses: hendrikmuhs/ccache-action@c8eb9d11a6190c4bad1cf7dbe822b648672895ae # v1.2.27
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         with:
           key: build-ros2-${{ matrix.ros_distro }}
           max-size: 1G

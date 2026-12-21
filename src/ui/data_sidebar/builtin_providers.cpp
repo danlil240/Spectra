@@ -15,6 +15,7 @@
 
 #include "ui/data_sidebar/data_sidebar_model.hpp"
 #include "ui/figures/figure_manager.hpp"
+#include "ui/figures/subplot_ops.hpp"
 #include "ui/logs/log_browser_panel.hpp"
 #include "ui/topics/topics_panel.hpp"
 #include "ui/data/csv_plot.hpp"
@@ -448,7 +449,7 @@ CsvProvider* install_builtin_providers(DataSidebarModel& model, const BuiltinPro
     return csv;
 }
 
-PlotTarget active_figure_target(FigureManager& figures)
+PlotTarget active_figure_target(FigureManager& figures, UndoManager* undo)
 {
     PlotTarget t;
     FigureId   id  = figures.active_index();
@@ -461,7 +462,7 @@ PlotTarget active_figure_target(FigureManager& figures)
             return t;
     }
     Axes* ax        = (!fig->axes().empty() && fig->axes().front()) ? fig->axes().front().get()
-                                                                    : &fig->subplot(1, 1, 1);
+                                                                    : &first_plot_or_new(undo, *fig);
     t.axes          = ax;
     t.figure_id     = id;
     const auto& all = fig->all_axes();

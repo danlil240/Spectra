@@ -37,6 +37,7 @@
 #include "window_ui_context.hpp"
 #include "window_png_export.hpp"
 #include "ui/data/csv_plot.hpp"
+#include "ui/figures/subplot_ops.hpp"
 #include "ui/workspace/data_binding.hpp"
 #include "ui/workspace/plugin_api.hpp"
 #include "ui/workspace/native_plugin_loader.hpp"
@@ -1220,7 +1221,7 @@ void App::init_runtime()
         // active figure's first axes, creating a figure when there is none.
         auto& log_panel = rt.ui_ctx_ptr->log_browser_panel;
         log_panel.set_axes_provider(
-            [&fig_mgr, this]() -> Axes*
+            [&fig_mgr, this, ui_ctx = rt.ui_ctx_ptr]() -> Axes*
             {
                 FigureId active_id = fig_mgr.active_index();
                 Figure*  fig       = registry_.get(active_id);
@@ -1233,7 +1234,7 @@ void App::init_runtime()
                 }
                 if (!fig->axes().empty() && fig->axes().front())
                     return fig->axes().front().get();
-                return &fig->subplot(1, 1, 1);
+                return &first_plot_or_new(&ui_ctx->undo_mgr, *fig);
             });
         // ULog presets: each in a new figure, named after the preset and the log.
         log_panel.set_figure_factory(

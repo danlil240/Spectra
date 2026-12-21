@@ -5,11 +5,22 @@
 #include <utility>
 #include <vector>
 
+#include "ui/commands/doc_edit.hpp"
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 
 namespace spectra
 {
+
+Axes& first_plot_or_new(UndoManager* undo, Figure& fig)
+{
+    for (const auto& ax : fig.axes())
+        if (ax)
+            return *ax;
+    // edit_structure() runs the change even with a null manager.
+    edit_structure(undo, fig, "New plot", [&](StructureChange&) { fig.subplot(1, 1, 1); });
+    return *fig.axes()[0];
+}
 
 Axes* add_subplot(Figure& fig, const Axes* near, bool right)
 {

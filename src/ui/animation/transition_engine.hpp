@@ -9,6 +9,8 @@
 #include <spectra/color.hpp>
 #include <vector>
 
+#include "core/live_objects.hpp"
+
 namespace spectra
 {
 
@@ -121,25 +123,25 @@ class TransitionEngine
 
     struct LimitAnim
     {
-        AnimId     id;
-        Axes*      axes;
-        AxisLimits start_x, start_y;
-        AxisLimits target_x, target_y;
-        float      elapsed  = 0.0f;
-        float      duration = 0.15f;
-        EasingFunc easing;
-        bool       finished = false;
+        AnimId        id;
+        AxesRef<Axes> axes;
+        AxisLimits    start_x, start_y;
+        AxisLimits    target_x, target_y;
+        float         elapsed  = 0.0f;
+        float         duration = 0.15f;
+        EasingFunc    easing;
+        bool          finished = false;
     };
 
     struct InertialPanAnim
     {
-        AnimId id;
-        Axes*  axes;
-        float  vx_data;
-        float  vy_data;
-        float  elapsed  = 0.0f;
-        float  duration = 0.3f;
-        bool   finished = false;
+        AnimId        id;
+        AxesRef<Axes> axes;
+        float         vx_data;
+        float         vy_data;
+        float         elapsed  = 0.0f;
+        float         duration = 0.3f;
+        bool          finished = false;
     };
 
     struct CameraAnim

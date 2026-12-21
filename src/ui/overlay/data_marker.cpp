@@ -20,20 +20,30 @@ namespace spectra
 
 namespace
 {
+// True while every object a marker points at is still alive (an unset ref is
+// fine: it never pointed at anything).
+bool marker_targets_alive(const DataMarker& m)
+{
+    return !(m.series.id() != 0 && !m.series.get()) && !(m.axes.id() != 0 && !m.axes.get())
+           && !(m.axes3d.id() != 0 && !m.axes3d.get());
+}
+
 // "X: 1.5   Y: 2", or with the axes' readout names ("f [Hz]: 12.5   PSD [dB]: -3").
 std::string marker_coord_text(const DataMarker& m)
 {
-    const Axes::Readout* r = m.axes ? &m.axes->readout() : nullptr;
-    const std::string    x = r && !r->x_name.empty() ? r->x_name : std::string("X");
-    const std::string    y = r && !r->y_name.empty() ? r->y_name : std::string("Y");
-    return x + ": " + ui::format_axis_value(m.axes, ui::ReadoutAxis::X, m.data_x, 6) + "   " + y
-           + ": " + ui::format_axis_value(m.axes, ui::ReadoutAxis::Y, m.data_y, 6);
+    const Axes*          ax = m.axes.get();
+    const Axes::Readout* r  = ax ? &ax->readout() : nullptr;
+    const std::string    x  = r && !r->x_name.empty() ? r->x_name : std::string("X");
+    const std::string    y  = r && !r->y_name.empty() ? r->y_name : std::string("Y");
+    return x + ": " + ui::format_axis_value(ax, ui::ReadoutAxis::X, m.data_x, 6) + "   " + y + ": "
+           + ui::format_axis_value(ax, ui::ReadoutAxis::Y, m.data_y, 6);
 }
 
 // dy/dx, unless the axes say a slope means nothing there (a spectrum).
 bool marker_shows_slope(const DataMarker& m)
 {
-    return m.dy_dx_valid && (!m.axes || m.axes->readout().slope);
+    const Axes* ax = m.axes.get();
+    return m.dy_dx_valid && (!ax || ax->readout().slope);
 }
 }   // namespace
 
@@ -117,72 +127,74 @@ int DataMarkerManager::find_duplicate(const Series* series, size_t point_index) 
 {
     for (size_t i = 0; i < markers_.size(); ++i)
     {
-        if (markers_[i].series == series && markers_[i].point_index == point_index)
+        if (markers_[i].series.is(series) && markers_[i].point_index == point_index)
             return static_cast<int>(i);
     }
     return -1;
 }
 
+// The remove_for_* calls may get a pointer to an object already destroyed
+// (is() never reads it); they also drop every marker whose target is gone.
 void DataMarkerManager::remove_for_series(const Series* series)
 {
-    markers_.erase(std::remove_if(markers_.begin(),
-                                  markers_.end(),
-                                  [series](const DataMarker& m) { return m.series == series; }),
-                   markers_.end());
+    std::erase_if(markers_,
+                  [series](const DataMarker& m)
+                  { return m.series.is(series) || !marker_targets_alive(m); });
 }
 
 void DataMarkerManager::remove_for_axes(const Axes* axes)
 {
-    if (!axes)
-        return;
-    markers_.erase(std::remove_if(markers_.begin(),
-                                  markers_.end(),
-                                  [axes](const DataMarker& m) { return m.axes == axes; }),
-                   markers_.end());
+    std::erase_if(markers_,
+                  [axes](const DataMarker& m)
+                  { return m.axes.is(axes) || !marker_targets_alive(m); });
 }
 
 void DataMarkerManager::retarget_series_axes(const Series* series, const Axes* from, const Axes* to)
 {
     for (auto& m : markers_)
-        if (m.series == series && m.axes == from)
+        if (m.series.is(series) && m.axes.is(from))
             m.axes = to;
 }
 
 void DataMarkerManager::remove_for_axes3d(const Axes3D* axes3d)
 {
-    if (!axes3d)
-        return;
-    markers_.erase(std::remove_if(markers_.begin(),
-                                  markers_.end(),
-                                  [axes3d](const DataMarker& m) { return m.axes3d == axes3d; }),
-                   markers_.end());
+    std::erase_if(markers_,
+                  [axes3d](const DataMarker& m)
+                  { return m.axes3d.is(axes3d) || !marker_targets_alive(m); });
+}
+
+void DataMarkerManager::prune()
+{
+    std::erase_if(markers_, [](const DataMarker& m) { return !marker_targets_alive(m); });
 }
 
 void DataMarkerManager::refresh_from_series()
 {
     for (auto& m : markers_)
     {
-        if (!m.series)
+        const Series* s = m.series.get();
+        if (!s)
             continue;
-        m.color        = m.series->color();
-        m.series_label = m.series->label();
+        m.color        = s->color();
+        m.series_label = s->label();
         if (!m.is_3d)
         {
             double x = 0.0;
             double y = 0.0;
-            if (measure::point_at(*m.series, m.point_index, x, y))
+            if (measure::point_at(*s, m.point_index, x, y))
             {
-                m.data_x      = x;
-                m.data_y      = y;
-                m.dy_dx_valid = measure::point_derivative(*m.series,
-                                                          m.point_index,
-                                                          m.dy_dx,
-                                                          measure::slope_half_window(m.axes, x));
+                m.data_x = x;
+                m.data_y = y;
+                m.dy_dx_valid =
+                    measure::point_derivative(*s,
+                                              m.point_index,
+                                              m.dy_dx,
+                                              measure::slope_half_window(m.axes.get(), x));
                 if (!m.dy_dx_valid)
                     m.dy_dx = 0.0f;
             }
         }
-        else if (const auto* ls3 = dynamic_cast<const LineSeries3D*>(m.series))
+        else if (const auto* ls3 = dynamic_cast<const LineSeries3D*>(s))
         {
             if (m.point_index < ls3->point_count())
             {
@@ -191,7 +203,7 @@ void DataMarkerManager::refresh_from_series()
                 m.data_z = ls3->z_data()[m.point_index];
             }
         }
-        else if (const auto* ss3 = dynamic_cast<const ScatterSeries3D*>(m.series))
+        else if (const auto* ss3 = dynamic_cast<const ScatterSeries3D*>(s))
         {
             if (m.point_index < ss3->point_count())
             {
@@ -257,20 +269,21 @@ bool DataMarkerManager::move_to_point(size_t idx, size_t point_index)
 {
     if (idx >= markers_.size())
         return false;
-    DataMarker& m = markers_[idx];
-    if (!m.series || m.is_3d)
+    DataMarker&   m = markers_[idx];
+    const Series* s = m.series.get();
+    if (!s || m.is_3d)
         return false;
     double x = 0.0;
     double y = 0.0;
-    if (!measure::point_at(*m.series, point_index, x, y))
+    if (!measure::point_at(*s, point_index, x, y))
         return false;
     m.data_x      = x;
     m.data_y      = y;
     m.point_index = point_index;
-    m.dy_dx_valid = measure::point_derivative(*m.series,
+    m.dy_dx_valid = measure::point_derivative(*s,
                                               point_index,
                                               m.dy_dx,
-                                              measure::slope_half_window(m.axes, x));
+                                              measure::slope_half_window(m.axes.get(), x));
     if (!m.dy_dx_valid)
         m.dy_dx = 0.0f;
     return true;
@@ -307,8 +320,12 @@ void DataMarkerManager::draw(const AxisMapping& map,
         if (m.is_3d)
             continue;
 
+        // A tip whose series or axes is gone is never drawn.
+        if (!marker_targets_alive(m))
+            continue;
+
         // Filter by axes when requested (multi-subplot support)
-        if (filter_axes && m.axes != filter_axes)
+        if (filter_axes && !m.axes.is(filter_axes))
             continue;
 
         // Points a log axis cannot draw (x or y <= 0) have no screen position.
@@ -533,8 +550,12 @@ int DataMarkerManager::hit_test(float              screen_x,
         if (m.is_3d)
             continue;
 
+        // A tip whose series or axes is gone is never hit-tested.
+        if (!marker_targets_alive(m))
+            continue;
+
         // Filter by axes when requested
-        if (filter_axes && m.axes != filter_axes)
+        if (filter_axes && !m.axes.is(filter_axes))
             continue;
 
         // Points a log axis cannot draw (x or y <= 0) have no screen position.
@@ -639,7 +660,9 @@ void DataMarkerManager::draw_3d(const Axes3D& axes3d, float opacity, ImDrawList*
 
     for (const auto& m : markers_)
     {
-        if (!m.is_3d || m.axes3d != &axes3d)
+        if (!m.is_3d || !m.axes3d.is(&axes3d))
+            continue;
+        if (!marker_targets_alive(m))
             continue;
 
         const Projected3DPoint proj =
@@ -786,7 +809,9 @@ int DataMarkerManager::hit_test_3d(float         screen_x,
     for (size_t i = 0; i < markers_.size(); ++i)
     {
         const auto& m = markers_[i];
-        if (!m.is_3d || m.axes3d != &axes3d)
+        if (!m.is_3d || !m.axes3d.is(&axes3d))
+            continue;
+        if (!marker_targets_alive(m))
             continue;
 
         const Projected3DPoint proj =

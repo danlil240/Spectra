@@ -8,6 +8,7 @@
     #include <vector>
 
     #include "axis_mapping.hpp"
+    #include "core/live_objects.hpp"
 
 struct ImDrawList;
 
@@ -27,19 +28,19 @@ struct DataMarker
 {
     // Absolute data x/y (include the series x_offset/y_offset); double so
     // epoch-scale timestamps and large offsets keep their precision.
-    double        data_x      = 0.0;
-    double        data_y      = 0.0;
-    float         data_z      = 0.0f;
-    const Series* series      = nullptr;
-    size_t        point_index = 0;
-    Color         color       = colors::white;
-    std::string   series_label;            // series name shown in datatip
-    const Axes*   axes        = nullptr;   // owning 2D axes (for multi-subplot)
-    const Axes3D* axes3d      = nullptr;   // owning 3D axes
-    float         dy_dx       = 0.0f;      // finite-difference derivative
-    bool          dy_dx_valid = false;     // true when derivative was computed
-    bool          is_3d       = false;
-    bool          selected    = false;   // picked for arrow-key stepping / delta readout
+    double                  data_x = 0.0;
+    double                  data_y = 0.0;
+    float                   data_z = 0.0f;
+    SeriesRef<const Series> series;
+    size_t                  point_index = 0;
+    Color                   color       = colors::white;
+    std::string             series_label;          // series name shown in datatip
+    AxesRef<const Axes>     axes;                  // owning 2D axes (for multi-subplot)
+    AxesRef<const Axes3D>   axes3d;                // owning 3D axes
+    float                   dy_dx       = 0.0f;    // finite-difference derivative
+    bool                    dy_dx_valid = false;   // true when derivative was computed
+    bool                    is_3d       = false;
+    bool                    selected    = false;   // picked for arrow-key stepping / delta readout
 };
 
 // Manages a collection of persistent data markers.
@@ -67,6 +68,8 @@ class DataMarkerManager
     // Remove all markers that belong to the given axes (2D or 3D).
     void remove_for_axes(const Axes* axes);
     void remove_for_axes3d(const Axes3D* axes3d);
+    // Drop markers whose series, or whose axes, no longer exist.
+    void prune();
     // Markers of @p series on @p from now belong to @p to (the series moved
     // between an axes and its twinx() twin, which share the x axis).
     void retarget_series_axes(const Series* series, const Axes* from, const Axes* to);

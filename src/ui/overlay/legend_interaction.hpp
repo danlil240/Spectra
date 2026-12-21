@@ -93,10 +93,10 @@ class LegendInteraction
     // Check if a series is toggled visible by the user.
     bool is_series_visible(const Series* series) const;
 
-    // Series whose legend row the pointer was over at the last draw (nullptr
-    // when none).  Its axes' other visible series are dimmed by the renderer
-    // while it is hovered (dimmed_series()).
-    const Series*              hovered_series() const { return hovered_series_; }
+    // Series whose legend row the pointer was over at the last draw (its
+    // instance ID, 0 when none).  Its axes' other visible series are dimmed
+    // by the renderer while it is hovered (dimmed_series()).
+    std::uint64_t              hovered_series_id() const { return hovered_series_id_; }
     std::vector<const Series*> dimmed_series(const Figure& figure) const;
 
     // Double-click solo state (double-click a row: only that series; again:
@@ -188,7 +188,7 @@ class LegendInteraction
     }
 
    private:
-    // Get or create state for a series pointer
+    // Get or create state for a series (keyed by its instance ID)
     LegendSeriesState& get_state(const Series* s);
 
     // Per-axes legend position offset (from default position)
@@ -238,8 +238,9 @@ class LegendInteraction
     // Flip a series' visibility through the legend (animated dimming).
     void toggle_series(Series& s);
 
-    // Series state keyed by raw pointer (valid for the lifetime of the figure)
-    std::unordered_map<const Series*, LegendSeriesState> series_states_;
+    // Series state keyed by Series::instance_id() (never reused); entries of
+    // removed series are pruned by update()'s GC once the map grows.
+    std::unordered_map<std::uint64_t, LegendSeriesState> series_states_;
 
     // Per-(figure, axes) drag offset
     std::unordered_map<OffsetKey, LegendOffset> legend_offsets_;
@@ -273,12 +274,13 @@ class LegendInteraction
     // was just (re)assigned, so stale ImGui window state must be reset.
     size_t window_slot(uintptr_t figure_id, size_t axes_index, bool& fresh);
 
-    // Hover emphasis and double-click solo
-    const Series*              hovered_this_frame_ = nullptr;   // set while drawing rows
-    const Series*              hovered_series_     = nullptr;   // last complete frame
-    const Series*              last_toggled_ = nullptr;   // first click of a possible double-click
-    const Series*              suppress_click_ = nullptr;   // second release of a double-click
-    AxesBase*                  drawing_axes_   = nullptr;   // axes of the legend being drawn
+    // Hover emphasis and double-click solo (series instance IDs; the axes
+    // pointers live for one draw call only).
+    std::uint64_t              hovered_this_frame_id_ = 0;   // set while drawing rows
+    std::uint64_t              hovered_series_id_     = 0;   // last complete frame
+    std::uint64_t              last_toggled_id_   = 0;   // first click of a possible double-click
+    std::uint64_t              suppress_click_id_ = 0;   // second release of a double-click
+    AxesBase*                  drawing_axes_      = nullptr;   // axes of the legend being drawn
     LegendSolo                 solo_;
     ContextRequest             context_request_;
     bool                       elide_middle_ = false;

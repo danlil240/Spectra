@@ -323,16 +323,13 @@ struct WindowUIContext
             for (const FigureId id : fig_mgr->figure_ids())
                 if (fig_mgr->get_figure(id) == &fig)
                 {
-                    // Keyed by address: a new object there must not take a
-                    // gone one's view state.
+                    // View state is keyed by instance ID (never reused), so
+                    // the view models need no removal call; only the home
+                    // limits go.  The axes are alive here; the series may be
+                    // destroyed already, so nothing reads them.
                     FigureState& st = fig_mgr->state(id);
-                    for (const Series* s : series)
-                        st.remove_series_vm(const_cast<Series*>(s));
                     for (Axes* ax : axes)
-                    {
-                        st.remove_axes_vm(ax);
-                        st.home_limits_mut().erase(ax);
-                    }
+                        st.forget_home(ax);
                 }
 #endif
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)

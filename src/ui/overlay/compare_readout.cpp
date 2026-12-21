@@ -85,9 +85,10 @@ bool CompareReadout::draw(const CursorReadout& cursor,
             const LinkGroup* g = links->group(gid);
             if (!g || !has_flag(g->axis, LinkAxis::X))
                 continue;
-            for (Axes* m : g->members)
+            for (const AxesRef<Axes>& ref : g->members)
             {
-                if (m && m != &hovered && std::find(peers.begin(), peers.end(), m) == peers.end())
+                if (Axes* m = ref.get();
+                    m && m != &hovered && std::find(peers.begin(), peers.end(), m) == peers.end())
                     peers.push_back(m);
             }
         }

@@ -1,6 +1,7 @@
 #include <cmath>
 
 #include <algorithm>
+#include <atomic>
 #include <format>
 #include <limits>
 #include <map>
@@ -31,6 +32,12 @@
 
 namespace spectra
 {
+
+std::uint64_t AxesBase::next_instance_id()
+{
+    static std::atomic<std::uint64_t> counter{0};
+    return counter.fetch_add(1, std::memory_order_relaxed) + 1;
+}
 
 // Members of one sharex()/sharey() group, shared by all of them.
 struct AxesShareGroup

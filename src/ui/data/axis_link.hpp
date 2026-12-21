@@ -11,6 +11,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "core/live_objects.hpp"
+
 namespace spectra
 {
 
@@ -43,11 +45,11 @@ using LinkGroupId = uint32_t;
 // A group of axes that are linked together
 struct LinkGroup
 {
-    LinkGroupId        id   = 0;
-    LinkAxis           axis = LinkAxis::X;
-    std::string        name;                   // User-visible label (e.g. "Group 1")
-    Color              color = colors::blue;   // Visual indicator color
-    std::vector<Axes*> members;
+    LinkGroupId                id   = 0;
+    LinkAxis                   axis = LinkAxis::X;
+    std::string                name;                   // User-visible label (e.g. "Group 1")
+    Color                      color = colors::blue;   // Visual indicator color
+    std::vector<AxesRef<Axes>> members;
 
     bool contains(const Axes* ax) const;
     void remove(const Axes* ax);
@@ -60,15 +62,19 @@ struct Link3DGroup
     LinkAxis    axis = LinkAxis::All;   // X=xlim only, Y=ylim only, Z=zlim only, All=all three
     std::string name;
     Color       color = colors::blue;
-    std::vector<Axes3D*> members;
+    std::vector<AxesRef<Axes3D>> members;
 
     bool contains(const Axes3D* ax) const
     {
-        return std::find(members.begin(), members.end(), ax) != members.end();
+        return std::any_of(members.begin(),
+                           members.end(),
+                           [ax](const AxesRef<Axes3D>& r) { return r.is(ax); });
     }
     void remove(const Axes3D* ax)
     {
-        members.erase(std::remove(members.begin(), members.end(), const_cast<Axes3D*>(ax)),
+        members.erase(std::remove_if(members.begin(),
+                                     members.end(),
+                                     [ax](const AxesRef<Axes3D>& r) { return r.is(ax); }),
                       members.end());
     }
 };
@@ -234,8 +240,11 @@ class AxisLinkManager
     // Guard against re-entrant propagation
     bool propagating_ = false;
 
-    // Shared cursor state
-    SharedCursor shared_cursor_;
+    // Shared cursor state.  The source is held as a weak reference: a stored
+    // source_axes that was destroyed is never dereferenced (treated as "no
+    // cursor").
+    SharedCursor        shared_cursor_;
+    AxesRef<const Axes> shared_cursor_source_;
 };
 
 // ── Whole-set link actions (Axes menu, axes.link_* commands) ────────────────

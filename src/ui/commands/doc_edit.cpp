@@ -63,11 +63,23 @@ bool edit(UndoManager*                 mgr,
     return record_edit(mgr, fig, std::move(before), std::move(label), owner);
 }
 
+void add_prop_keys(std::span<const ipc::SeriesOp> ops, PropKeys& keys)
+{
+    for (const ipc::SeriesOp& op : ops)
+    {
+        if (op.kind != ipc::SeriesOp::Kind::Set)
+            continue;
+        for (const uint16_t prop : op.props)
+            keys.emplace(op.node, op.axes, op.series, op.annotation, prop);
+    }
+}
+
 bool record_edit(UndoManager*         mgr,
                  Figure&              fig,
                  std::vector<uint8_t> before,
                  std::string          label,
-                 const void*          owner)
+                 const void*          owner,
+                 const PropKeys*      only)
 {
     if (!mgr || before.empty())
         return false;
@@ -75,6 +87,17 @@ bool record_edit(UndoManager*         mgr,
     e.before.doc = std::move(before);
     if (!ipc::property_ops(fig, e.before.doc, e.ops))
         return false;   // our own encoding: does not happen
+    if (only)
+    {
+        // A Set op's state may hold more than its props: dropping a property
+        // from props leaves it out of the op (and of its inverse).
+        for (ipc::SeriesOp& op : e.ops)
+            std::erase_if(
+                op.props,
+                [&](uint16_t prop)
+                { return !only->contains({op.node, op.axes, op.series, op.annotation, prop}); });
+        std::erase_if(e.ops, [](const ipc::SeriesOp& op) { return op.props.empty(); });
+    }
     switch (how_differs(e.before.doc, ipc::encode_figure_doc(fig)))
     {
         case Differs::Structure:

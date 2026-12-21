@@ -10,6 +10,7 @@
     #include <vector>
 
     #include "core/live_objects.hpp"
+    #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/plot_kind.hpp"
     #include "ui/input/selection_context.hpp"
     #include "ui/overlay/inspector_undo.hpp"
@@ -203,6 +204,7 @@ class Inspector
         Figure*              figure = nullptr;
         std::vector<uint8_t> before;
         std::string          label;
+        PropKeys             touched;   // what the gesture's own writes changed
     };
     DocGesture    doc_edit_;
     LiveFiguresFn live_figures_;

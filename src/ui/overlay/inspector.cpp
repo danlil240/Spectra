@@ -87,17 +87,28 @@ void Inspector::doc_write(const char* label, const std::function<void()>& write)
     {
         // Another figure's gesture ends here: record it as commit_pending_edits() does.
         if (Figure* other = find_live_figure(live, doc_edit_.figure))
-            record_edit(undo_mgr_, *other, std::move(doc_edit_.before), doc_edit_.label);
+            record_edit(undo_mgr_,
+                        *other,
+                        std::move(doc_edit_.before),
+                        doc_edit_.label,
+                        nullptr,
+                        &doc_edit_.touched);
         doc_edit_ = {};
     }
+    // The gesture's step holds only what its own writes change: another
+    // window's ops applied between two writes are not part of it.
+    std::vector<uint8_t> pre = ipc::encode_figure_doc(*fig);
     if (!doc_edit_.open)
     {
-        doc_edit_.before = ipc::encode_figure_doc(*fig);
+        doc_edit_.before = pre;
         doc_edit_.open   = true;
         doc_edit_.figure = fig;
         doc_edit_.label  = label;
     }
     write();
+    std::vector<ipc::SeriesOp> wrote;
+    if (ipc::property_ops(*fig, pre, wrote))
+        add_prop_keys(wrote, doc_edit_.touched);
 }
 
 // ─── Main Draw ──────────────────────────────────────────────────────────────
@@ -257,7 +268,12 @@ void Inspector::commit_pending_edits(Figure& drawn)
     if (doc_edit_.open)
     {
         if (Figure* fig = find_live_figure(live, doc_edit_.figure))
-            record_edit(undo_mgr_, *fig, std::move(doc_edit_.before), doc_edit_.label);
+            record_edit(undo_mgr_,
+                        *fig,
+                        std::move(doc_edit_.before),
+                        doc_edit_.label,
+                        nullptr,
+                        &doc_edit_.touched);
         doc_edit_ = {};
     }
 }

@@ -620,3 +620,101 @@ TEST_F(UiBridgeFixture, ChangeVisibilitySeriesOpReachesTheBackendAtOnce)
     ASSERT_TRUE(redo_step());
     EXPECT_EQ(pass(), 0u);
 }
+
+// ─── doc_edit(): edit(), record_edit(), edit_structure() ──────────────────────
+// (data.show_spectrum / data.show_spectrogram / data.refresh_spectrum have no
+// case: open_spectrum returns without an ImGui canvas and a figure manager,
+// which the headless fixture has neither.)
+
+TEST_F(UiBridgeFixture, ReorderSeriesIsOneStepAndLeavesNothing)
+{
+    // The fixture's axes hold one series each; the inspector reorders what the
+    // axes list, so add a second one first — series_ops::add_series names its
+    // node and queues the Create (as the Duplicate case does) — and let the
+    // backend catch up before the reorder.
+    const auto& host = ui_->imgui_ui->series_ops_host();
+    const auto  made = series_ops::add_series(host,
+                                             series_ops::find_axes(host, top()),
+                                              {SeriesClipboard::snapshot(*first_series())},
+                                             "Second series");
+    ASSERT_EQ(made.size(), 1u);
+    EXPECT_EQ(pass(), 0u);
+    Series* a = top()->series()[0].get();
+    Series* b = top()->series()[1].get();
+    ASSERT_NE(a, b);
+    const size_t steps  = ui_->undo_mgr.undo_count();
+    const size_t before = sent_ops_;
+    // Exactly what the inspector does (inspector.cpp: "Reorder series").
+    Axes* ax = top();
+    ASSERT_TRUE(edit_structure(&ui_->undo_mgr,
+                               *figure_,
+                               "Reorder series",
+                               [ax](StructureChange&) { ax->move_series(0, 1); }));
+    // The reorder is one undo step or it is a bug: keep this failing if no
+    // step was pushed.
+    EXPECT_EQ(ui_->undo_mgr.undo_count(), steps + 1) << "the reorder pushed no undo step";
+    EXPECT_EQ(top()->series()[0].get(), b);
+    EXPECT_EQ(top()->series()[1].get(), a);
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_GT(sent_ops_, before);
+    ASSERT_TRUE(undo_step());
+    // The structural flip lands at the pass end (WindowUndo defers it, as the
+    // window loop applies it), so the order is checked after pass().
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_EQ(top()->series()[0].get(), a);
+    EXPECT_EQ(top()->series()[1].get(), b);
+    ASSERT_TRUE(redo_step());
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_EQ(top()->series()[0].get(), b);
+    EXPECT_EQ(top()->series()[1].get(), a);
+}
+
+TEST_F(UiBridgeFixture, GestureRecordedAfterTheFactLeavesNothing)
+{
+    // A gesture's first write happens before the caller knows it is one: the
+    // document is encoded at its first write and recorded at its end
+    // (record_edit, doc_edit.hpp).  The two writes here are plain property
+    // sets; the record must turn their diff into one queued step, and undo
+    // must put the first values back.
+    auto              before = ipc::encode_figure_doc(*figure_);
+    Series*           s      = first_series();
+    const Color       c0     = s->color();
+    const std::string t0     = top()->title();
+    s->color(colors::red);
+    top()->title("gesture");
+    const size_t steps = ui_->undo_mgr.undo_count();
+    const size_t sent  = sent_ops_;
+    ASSERT_TRUE(
+        record_edit(&ui_->undo_mgr, *figure_, std::move(before), "Inspector edit", nullptr));
+    EXPECT_EQ(ui_->undo_mgr.undo_count(), steps + 1);
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_GT(sent_ops_, sent);
+    ASSERT_TRUE(undo_step());
+    EXPECT_FLOAT_EQ(s->color().r, c0.r);
+    EXPECT_FLOAT_EQ(s->color().g, c0.g);
+    EXPECT_FLOAT_EQ(s->color().b, c0.b);
+    EXPECT_FLOAT_EQ(s->color().a, c0.a);
+    EXPECT_EQ(top()->title(), t0);
+    EXPECT_EQ(pass(), 0u);
+    ASSERT_TRUE(redo_step());
+    EXPECT_EQ(pass(), 0u);
+}
+
+TEST_F(UiBridgeFixture, RenameSeriesLeavesNothing)
+{
+    Series*           s     = first_series();
+    const std::string l0    = s->label();
+    const size_t      steps = ui_->undo_mgr.undo_count();
+    ASSERT_TRUE(edit(&ui_->undo_mgr, *figure_, "Rename series", [s] { s->label("renamed"); }));
+    EXPECT_EQ(ui_->undo_mgr.undo_count(), steps + 1);
+    EXPECT_EQ(s->label(), "renamed");
+    const size_t before = sent_ops_;
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_GT(sent_ops_, before);
+    ASSERT_TRUE(undo_step());
+    EXPECT_EQ(s->label(), l0);
+    EXPECT_EQ(pass(), 0u);
+    ASSERT_TRUE(redo_step());
+    EXPECT_EQ(s->label(), "renamed");
+    EXPECT_EQ(pass(), 0u);
+}

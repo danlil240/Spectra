@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -1508,7 +1509,11 @@ bool apply_ops(Figure&                             figure,
             // Series whose samples an op before changes (their points and
             // samples are not checked against the figure as it is).
             std::set<uint64_t> resampled;
-            bool               ok = true;
+            // The last Samples op of each of them: the figure does not show
+            // its samples yet, so a Points op on such a series is checked
+            // against those buffers.
+            std::map<uint64_t, const SeriesOp*> last_samples;
+            bool                                ok = true;
             for (const SeriesOp& op : ops)
             {
                 if (op.kind == SeriesOp::Kind::Remove)
@@ -1521,6 +1526,7 @@ bool apply_ops(Figure&                             figure,
                     }
                     present.erase(op.series);
                     resampled.insert(op.series);
+                    last_samples.erase(op.series);
                 }
                 else if (op.kind == SeriesOp::Kind::Samples || op.kind == SeriesOp::Kind::Points)
                 {
@@ -1536,16 +1542,38 @@ bool apply_ops(Figure&                             figure,
                         break;
                     }
                     const auto where = find_series(figure, op.series);
-                    if (op.kind == SeriesOp::Kind::Points && where && !resampled.count(op.series)
-                        && !doc::apply_points(op.samples[0],
-                                              op.index,
-                                              *where->axes->series()[where->index],
-                                              true))
+                    if (op.kind == SeriesOp::Kind::Points)
                     {
-                        why = "the points are not of series " + std::to_string(op.series)
-                              + "'s type or reach past its last point";
-                        ok = false;
-                        break;
+                        const auto last = last_samples.find(op.series);
+                        if (last != last_samples.end())
+                        {
+                            // The figure does not show the new samples yet:
+                            // the points are checked against the last Samples
+                            // op's first buffer.
+                            const std::vector<uint8_t>& base = last->second->samples.front();
+                            const auto                  want = doc::samples_type_of(base);
+                            const auto                  got  = doc::samples_type_of(op.samples[0]);
+                            const auto                  room = doc::points_in(base);
+                            const auto                  n    = doc::points_in(op.samples[0]);
+                            if (want != got || !room || !n || op.index + *n > *room)
+                            {
+                                why = "the points are not of series " + std::to_string(op.series)
+                                      + "'s type or reach past its last point";
+                                ok = false;
+                                break;
+                            }
+                        }
+                        else if (where && !resampled.count(op.series)
+                                 && !doc::apply_points(op.samples[0],
+                                                       op.index,
+                                                       *where->axes->series()[where->index],
+                                                       true))
+                        {
+                            why = "the points are not of series " + std::to_string(op.series)
+                                  + "'s type or reach past its last point";
+                            ok = false;
+                            break;
+                        }
                     }
                     if (op.kind == SeriesOp::Kind::Samples && where && !resampled.count(op.series)
                         && !doc::replace_samples(op.samples,
@@ -1557,7 +1585,10 @@ bool apply_ops(Figure&                             figure,
                         break;
                     }
                     if (op.kind == SeriesOp::Kind::Samples)
+                    {
                         resampled.insert(op.series);
+                        last_samples[op.series] = &op;
+                    }
                 }
                 else if (op.kind == SeriesOp::Kind::Move)
                 {

@@ -348,15 +348,32 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                 imgui->defer_series_removal(owner, series);
             };
             host.undo = &ui->undo_mgr;
-            // Undo took a subplot away: no link or selection may keep it.
-            host.axes_detached =
-                [imgui = ui->imgui_ui.get(), links = &ui->axis_link_mgr](AxesBase* axes)
+            // Axes left a figure and are about to be destroyed: no window's
+            // UI may keep them (as after an undo that drops axes).
+            host.axes_detached = [ctx      = ui.get(),
+                                  registry = options.registry,
+                                  wm       = options.window_manager](FigureId id, AxesBase* axes)
             {
-                if (auto* a2 = dynamic_cast<Axes*>(axes))
-                    links->remove_from_all(a2);
-                auto& sel = imgui->selection_context();
+                auto& sel = ctx->imgui_ui->selection_context();
                 if (sel.axes_base == axes || sel.axes == axes)
                     sel.clear();
+                auto* a2 = dynamic_cast<Axes*>(axes);
+                if (!a2)
+                    return;
+                ctx->axis_link_mgr.remove_from_all(a2);
+                Figure* fig = registry       ? registry->get(id)
+                              : ctx->fig_mgr ? ctx->fig_mgr->get_figure(id)
+                                             : nullptr;
+                if (!fig)
+                    return;
+                Axes* const gone[] = {a2};
+                ctx->forget_nodes(*fig, {}, gone);
+    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+                if (wm)
+                    wm->forget_nodes(*fig, {}, gone, ctx);
+    #else
+                (void)wm;
+    #endif
             };
             ui->imgui_ui->set_series_ops_host(std::move(host));
         }

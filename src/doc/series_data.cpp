@@ -821,6 +821,13 @@ std::optional<size_t> points_in(std::span<const uint8_t> bytes)
     return p ? std::optional<size_t>(p->x.size()) : std::nullopt;
 }
 
+fb::SeriesSamples samples_type_of(std::span<const uint8_t> bytes)
+{
+    if (!verify_samples(bytes))
+        return fb::SeriesSamples::NONE;
+    return flatbuffers::GetRoot<fb::SeriesData>(bytes.data())->samples_type();
+}
+
 bool apply_points(std::span<const uint8_t> bytes, size_t first, Series& series, bool check_only)
 {
     const auto p = point_arrays(bytes);

@@ -172,6 +172,10 @@ bool apply_points(std::span<const uint8_t> bytes,
                   Series&                  series,
                   bool                     check_only = false);
 
+// The samples type of an fb::SeriesData buffer, or fb::SeriesSamples::NONE
+// when the bytes do not verify or hold no samples.
+fb::SeriesSamples samples_type_of(std::span<const uint8_t> bytes);
+
 // True when @p bytes are a well-formed samples buffer (they may still not fit
 // a given series).
 bool verify_samples(std::span<const uint8_t> bytes);

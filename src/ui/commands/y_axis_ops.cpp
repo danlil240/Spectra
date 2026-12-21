@@ -257,7 +257,7 @@ size_t move_to_side(const series_ops::Host&                   host,
     // A right axis left empty is gone: nothing may keep pointing at it.
     for (HostEntry& h : st->hosts)
         if (h.parked && host.axes_detached)
-            host.axes_detached(h.parked.get());
+            host.axes_detached(h.ref.figure, h.parked.get());
     return n;
 }
 

@@ -23,7 +23,9 @@
     #include "ui/commands/command_registry.hpp"
     #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/ops_undo.hpp"
+    #include "ui/commands/series_ops.hpp"
     #include "ui/commands/shortcut_manager.hpp"
+    #include "ui/commands/y_axis_ops.hpp"
     #include "ui/data/axis_link.hpp"
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/overlay/annotation.hpp"
@@ -626,6 +628,61 @@ TEST_F(OpsUndoUiFixture, UndoThatDropsAnAxesLeavesNoPointerToIt)
     EXPECT_TRUE(ui_->data_interaction->markers().empty());
 
     // Mouse over where the axes was, and a frame: no crash on the old place.
+    const double mx = old_vp.x + old_vp.w * 0.5;
+    const double my = old_vp.y + old_vp.h * 0.5;
+    input.on_mouse_move(mx, my);
+    input.on_mouse_button(kLeft, kPress, kNoMods, mx, my);
+    input.on_mouse_button(kLeft, kRelease, kNoMods, mx, my);
+    frame_sync();
+}
+
+// B2: y_axis_ops::move_to_side() destroys a right axis the last series leaves:
+// its axes_detached hook makes every UI pointer that may hold it forget the
+// axes before it goes away, as after an undo that drops axes (B1).
+TEST_F(OpsUndoUiFixture, MoveLastSeriesOffTheRightAxisLeavesNoPointerToIt)
+{
+    ASSERT_NE(ui_->ops_undo, nullptr);
+    auto& input = ui_->input_handler;
+    Axes* ax    = top();
+
+    // A series on the left axis, moved to the right: the twin is made.
+    auto&       s    = ax->line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{1.0f, 2.0f});
+    const auto& host = ui_->imgui_ui->series_ops_host();
+    ASSERT_EQ(y_axis_ops::move_to_side(host,
+                                       {series_ops::SeriesRef{{initial_id_, ax}, &s}},
+                                       y_axis_ops::Side::Right,
+                                       "Right"),
+              1u);
+    Axes* twin = ax->twin();
+    ASSERT_NE(twin, nullptr);
+
+    // Point every UI that may hold it into the twin.  Its place is saved
+    // by value: the pointers are only ever compared after the move, never read.
+    const auto old_vp = twin->viewport();
+    input.set_active_axes(twin);
+    input.set_viewport(old_vp.x, old_vp.y, old_vp.w, old_vp.h);
+    auto& sel     = ui_->imgui_ui->selection_context();
+    sel.axes      = twin;
+    sel.axes_base = twin;
+    ui_->axis_link_mgr.link(ax, twin, LinkAxis::X);
+    Axes* const gone = twin;
+
+    // The last series moves back to the left: the twin goes away.
+    ASSERT_EQ(y_axis_ops::move_to_side(host,
+                                       {series_ops::SeriesRef{{initial_id_, twin}, &s}},
+                                       y_axis_ops::Side::Left,
+                                       "Left"),
+              1u);
+    ASSERT_EQ(ax->twin(), nullptr);
+
+    // No pointer to the gone twin remains.
+    EXPECT_NE(input.active_axes(), gone);
+    EXPECT_EQ(input.active_axes(), top());
+    EXPECT_EQ(sel.axes, nullptr);
+    EXPECT_EQ(sel.axes_base, nullptr);
+    EXPECT_TRUE(ui_->axis_link_mgr.linked_peers(ax).empty());
+
+    // Mouse over where the twin was, and a frame: no crash on the old place.
     const double mx = old_vp.x + old_vp.w * 0.5;
     const double my = old_vp.y + old_vp.h * 0.5;
     input.on_mouse_move(mx, my);

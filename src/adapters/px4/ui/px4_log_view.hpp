@@ -12,9 +12,10 @@
 //   * the plotted fields of a figure written to a CSV file;
 //   * centring the plots on the time of a logged message.
 //
-// Pointers to axes and series are kept only to recognise them later: they are
-// compared with what a live figure holds and never followed otherwise, so a
-// figure closed or a series removed by the user leaves nothing dangling.
+// Axes and series are recognised by their instance IDs, never reused, and
+// only compared with what a live figure holds, so a figure closed or a series
+// removed by the user leaves no entry another axes or series can take for its
+// own.
 
 #include <cstdint>
 #include <memory>
@@ -134,9 +135,9 @@ class Px4LogView
    private:
     struct AxesDecor
     {
-        std::vector<Series*> series;
-        bool                 modes{false};
-        bool                 events{false};
+        std::vector<std::uint64_t> series;   // Series::instance_id()
+        bool                       modes{false};
+        bool                       events{false};
     };
 
     void redecorate(Axes& ax, AxesDecor& d);
@@ -144,8 +145,8 @@ class Px4LogView
     const logs::ULogLogReader&                      index_;
     Px4LogFields                                    fields_;
     Px4Timeline                                     timeline_;
-    std::unordered_map<const Axes*, AxesDecor>      decor_;
-    std::unordered_map<const Series*, PlottedField> plotted_;
+    std::unordered_map<std::uint64_t, AxesDecor>    decor_;     // Axes::instance_id()
+    std::unordered_map<std::uint64_t, PlottedField> plotted_;   // Series::instance_id()
     bool                                            show_modes_{true};
     bool                                            show_events_{true};
     std::unique_ptr<ULogFilePanel>                  panel_;

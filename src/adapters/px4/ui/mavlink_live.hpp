@@ -11,9 +11,9 @@
 // of drawing it across a lost link.  New live axes follow the newest data
 // (Axes::presented_buffer) until the user pans or zooms.
 //
-// Series are recognised by address and Series::instance_id(), and only touched
-// when a live figure holds them, so removing a series or closing a figure needs
-// no notification.
+// Series are recognised by Series::instance_id() (never reused) and only
+// touched when a live figure holds them, so removing a series or closing a
+// figure needs no notification.
 //
 // Nothing is sent unless the user turns on the ground-station heartbeat of a
 // connection (see Px4Bridge::set_send_heartbeat()).
@@ -150,7 +150,6 @@ class MavlinkLive
    private:
     struct Feed
     {
-        uint64_t        instance   = 0;   // Series::instance_id()
         uint32_t        connection = 0;
         std::string     channel;
         std::string     field;
@@ -166,7 +165,7 @@ class MavlinkLive
 
     std::vector<std::unique_ptr<Connection>> connections_;
     uint32_t                                 next_id_ = 1;
-    std::unordered_map<const Series*, Feed>  feeds_;
+    std::unordered_map<uint64_t, Feed>       feeds_;   // Series::instance_id()
     std::vector<px4::TelemetryMessage>       scratch_;
     std::vector<LinkState>                   last_states_;   // seen by tick()
     std::chrono::steady_clock::time_point    last_refresh_{};

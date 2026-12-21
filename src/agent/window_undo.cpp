@@ -30,6 +30,14 @@ bool has_remove(std::span<const ipc::SeriesOp> ops)
                                });
 }
 
+// True when @p ops change the axes' set: a Layout op lists the whole set.
+bool has_layout(std::span<const ipc::SeriesOp> ops)
+{
+    return std::ranges::any_of(ops,
+                               [](const ipc::SeriesOp& op)
+                               { return op.kind == ipc::SeriesOp::Kind::Layout; });
+}
+
 }   // namespace
 
 WindowUndo::WindowUndo(WindowOps& ops, Figures figures) : ops_(ops), figures_(std::move(figures)) {}
@@ -219,6 +227,17 @@ bool WindowUndo::structure_edited(uint64_t                   id,
                             &why))
     {
         SPECTRA_LOG_WARN("window", "figure {}: no ops for \"{}\": {}", id, action.description, why);
+        return refuse();
+    }
+    // A Layout op lists the whole axes set: found against the document before
+    // the flips waiting, it would drop the axes they restore.  Refused before
+    // any ops are queued.
+    if (waiting != deferred_.end() && (has_layout(done) || has_layout(fresh)))
+    {
+        SPECTRA_LOG_WARN("window",
+                         "figure {}: \"{}\" changes the layout while an undo waits: refused",
+                         id,
+                         action.description);
         return refuse();
     }
 

@@ -16,6 +16,19 @@
 namespace spectra
 {
 
+namespace
+{
+
+// True when @p ops change the axes' set: a Layout op lists the whole set.
+bool has_layout(std::span<const ipc::SeriesOp> ops)
+{
+    return std::ranges::any_of(ops,
+                               [](const ipc::SeriesOp& op)
+                               { return op.kind == ipc::SeriesOp::Kind::Layout; });
+}
+
+}   // namespace
+
 OpsUndo::OpsUndo(Figures figures) : figures_(std::move(figures)) {}
 
 std::shared_ptr<OpsUndo> OpsUndo::install(UndoManager& mgr, Figures figures)
@@ -68,6 +81,20 @@ bool OpsUndo::edited(const DocEdit& edit, UndoAction& action)
         }
         if (ops.empty())
             return true;   // nothing changed: no step
+        // A Layout op lists the whole axes set: computed against the figure
+        // without the flips waiting, it would drop the axes they restore.
+        const bool waiting =
+            std::ranges::any_of(waiting_,
+                                [id = step->figure](const auto& s) { return s->figure == id; });
+        if (waiting && has_layout(step->ops))
+        {
+            SPECTRA_LOG_WARN("undo",
+                             "figure {}: \"{}\" changes the layout while an undo waits: refused",
+                             step->figure,
+                             action.description);
+            edit.refused = true;   // a step by pointer would drop the axes too
+            return false;
+        }
     }
     else
         step->ops = edit.inverse;

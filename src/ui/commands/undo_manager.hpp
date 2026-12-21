@@ -92,8 +92,10 @@ class UndoManager
     // frame end (one structure undo or redo per frame, so flips keep the
     // order of the steps).  Pushes are not held back: their steps are ops by
     // node ID relative to the figure as it is, which flip in any order with
-    // the ones waiting.  Called on the undoing thread, outside the lock.
-    // Empty: never.
+    // the ones waiting.  A Layout op is the exception: it lists the whole
+    // axes set, so a structure edit with one is refused while its figure's
+    // flips wait (OpsUndo, agent::WindowUndo).  Called on the undoing thread,
+    // outside the lock.  Empty: never.
     void set_wait_check(std::function<bool()> waiting);
     bool waiting() const;
 

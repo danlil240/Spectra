@@ -653,6 +653,41 @@ TEST(OpsUndo, OneStructureUndoPerFrame)
     EXPECT_EQ(ax->series().size(), 3u);
 }
 
+// A structure edit that changes the layout while a flip waits for the frame
+// end is refused (no step): its Layout op lists the axes set without the axes
+// the waiting flip restores.  An edit that does not touch the layout still
+// gets its step.
+TEST(OpsUndo, LayoutEditWhileAFlipWaitsIsRefused)
+{
+    Installed app;
+    Axes*     ax = app.ax;
+    app.undo->set_deferred(true);
+
+    // A subplot added: its undo (a Layout that drops it) waits for the frame end.
+    ASSERT_TRUE(edit_structure(&app.mgr,
+                               app.fig(),
+                               "add",
+                               [&app](StructureChange&) { app.fig().subplot(2, 1, 2); }));
+    ASSERT_TRUE(app.mgr.undo());
+    EXPECT_TRUE(app.undo->deferred());
+    const size_t count = app.mgr.undo_count();
+
+    // The layout-changing edit in the same frame is refused: no step; the
+    // change itself still ran, as in the other refusals.
+    EXPECT_FALSE(edit_structure(&app.mgr,
+                                app.fig(),
+                                "grid",
+                                [&app](StructureChange&) { app.fig().subplot(3, 1, 3); }));
+    EXPECT_EQ(app.mgr.undo_count(), count);
+
+    // An edit that does not touch the layout still gets its step.
+    ASSERT_TRUE(edit_structure(&app.mgr,
+                               app.fig(),
+                               "add series",
+                               [ax](StructureChange&) { ax->line(XS, YS); }));
+    EXPECT_EQ(app.mgr.undo_count(), count + 1);
+}
+
 // A flip reports what it took out (B1): the figure's ID, the series by their
 // old address and the axes; an in-place Points edit's flip reports nothing.
 TEST(OpsUndo, FlipReportsWhatItTookOut)

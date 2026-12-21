@@ -1144,6 +1144,49 @@ TEST(WindowUndo, StructureEditWhileAFlipWaitsIsOps)
     expect_shows_cache(w.b.fig, w.b.cache);
 }
 
+// A structure edit that changes the layout while a flip waits for the pass
+// end is refused (no step, nothing queued): its Layout op lists the axes set
+// without the axes the waiting flip restores.  An edit that does not touch
+// the layout still gets its step.
+TEST(WindowUndo, LayoutEditWhileAFlipWaitsIsRefused)
+{
+    Window w;
+
+    // A subplot added: its undo (a Layout that drops it) waits for the pass end.
+    ASSERT_TRUE(edit_structure(&w.mgr,
+                               w.b.fig,
+                               "Add",
+                               [&](StructureChange&) { w.b.fig.subplot(2, 1, 2); }));
+    const auto added = answer(w.ops, w.b, 7);
+    ASSERT_EQ(added.ops.size(), 1u);
+    EXPECT_EQ(added.ops[0].kind, ipc::SeriesOp::Kind::Layout);
+
+    ASSERT_TRUE(w.mgr.undo());
+    EXPECT_TRUE(w.undo->deferred(FIG)) << "the Layout flip waits";
+    const size_t count  = w.mgr.undo_count();
+    const size_t queued = w.ops.queued();
+
+    // An edit that changes the layout in the same pass is refused: no step,
+    // nothing queued for it.
+    EXPECT_FALSE(edit_structure(&w.mgr,
+                                w.b.fig,
+                                "grid",
+                                [&](StructureChange&) { w.b.fig.subplot(3, 1, 3); }));
+    EXPECT_EQ(w.mgr.undo_count(), count) << "no step for the refused edit";
+    EXPECT_EQ(w.ops.queued(), queued) << "nothing queued for it";
+
+    // An edit that does not touch the layout still gets its step.
+    Axes& ax = *w.b.fig.axes_mut()[0];
+    ASSERT_TRUE(
+        edit_structure(&w.mgr,
+                       w.b.fig,
+                       "second",
+                       [&ax](StructureChange&)
+                       { ax.line(std::vector<float>{0.f, 1.f}, std::vector<float>{5.f, 6.f}); }));
+    EXPECT_TRUE(w.last_by_ops);
+    EXPECT_EQ(w.mgr.undo_count(), count + 1);
+}
+
 // M5: an edit_structure() spanning a window figure and another one fails as a
 // whole (the other's step cannot be made without keep_samples), but the
 // window figure's ops stay queued for the backend, marked so a later action's

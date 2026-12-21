@@ -8,6 +8,7 @@
     #include <functional>
     #include <map>
     #include <memory>
+    #include <optional>
     #include <spectra/fwd.hpp>
     #include <string>
     #include <utility>
@@ -796,6 +797,8 @@ class ImGuiIntegration
     // Spectrum Options (window, segment, overlap, scale) for Show Spectrum /
     // Spectrogram.  The dialog's Apply stores them and redraws the active
     // spectrum figure through the handler (false: the active figure is none).
+    // `active_settings` gives the active spectrum figure's own settings (none
+    // when it is none): what the dialog starts from.
     const SpectrumSettings& spectrum_settings() const { return spectrum_settings_; }
     void                    set_spectrum_settings(const SpectrumSettings& s);
     void                    open_spectrum_options();
@@ -804,11 +807,14 @@ class ImGuiIntegration
     // series, or the selection.
     void                 open_statistics() { statistics_panel_.set_open(true); }
     ui::StatisticsPanel& statistics_panel() { return statistics_panel_; }
-    void set_spectrum_redraw_handler(std::function<bool(const SpectrumSettings&)> redraw,
-                                     std::function<bool()> active_is_spectrum)
+    void                 set_spectrum_redraw_handler(
+                        std::function<bool(const SpectrumSettings&)>     redraw,
+                        std::function<bool()>                            active_is_spectrum,
+                        std::function<std::optional<SpectrumSettings>()> active_settings = {})
     {
-        spectrum_redraw_    = std::move(redraw);
-        spectrum_is_active_ = std::move(active_is_spectrum);
+        spectrum_redraw_          = std::move(redraw);
+        spectrum_is_active_       = std::move(active_is_spectrum);
+        spectrum_active_settings_ = std::move(active_settings);
     }
     // Figure tab headers (with the "+" new-figure button) and split-view
     // splitters.  They follow the canvas unless an adapter that hides the
@@ -1133,8 +1139,9 @@ class ImGuiIntegration
     std::string         spectrum_options_status_;
     ui::StatisticsPanel statistics_panel_;
 
-    std::function<bool(const SpectrumSettings&)> spectrum_redraw_;
-    std::function<bool()>                        spectrum_is_active_;
+    std::function<bool(const SpectrumSettings&)>     spectrum_redraw_;
+    std::function<bool()>                            spectrum_is_active_;
+    std::function<std::optional<SpectrumSettings>()> spectrum_active_settings_;
 
     enum class Section
     {

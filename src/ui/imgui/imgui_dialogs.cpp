@@ -826,7 +826,11 @@ void ImGuiIntegration::set_spectrum_settings(const SpectrumSettings& s)
 
 void ImGuiIntegration::open_spectrum_options()
 {
-    spectrum_options_edit_ = spectrum_settings_;
+    // The active spectrum figure's own settings; the app's last ones when it
+    // has none (no spectrum figure active).
+    const std::optional<SpectrumSettings> active =
+        spectrum_active_settings_ ? spectrum_active_settings_() : std::nullopt;
+    spectrum_options_edit_ = active ? *active : spectrum_settings_;
     spectrum_options_status_.clear();
     spectrum_options_open_ = true;
 }

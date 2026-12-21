@@ -642,3 +642,28 @@ TEST_F(MultiAxesInputTest, FocusLostCancelsActiveDrag)
     EXPECT_FALSE(handler_.is_select_rect_active());
     EXPECT_FALSE(handler_.is_any_drag_active());
 }
+
+// ─── Destroyed axes ─────────────────────────────────────────────────────────
+
+// The axes members are LivePtr: axes destroyed while the handler still names
+// them (no forget_axes() call) resolve to nullptr, and events must not touch them.
+TEST_F(InputHandlerTest, DestroyedAxesResolveToNullptrAndEventsSurvive)
+{
+    {
+        auto gone = std::move(fig_->axes_mut()[0]);
+    }   // the figure's only axes is destroyed here
+
+    EXPECT_EQ(handler_.active_axes(), nullptr);
+    EXPECT_EQ(handler_.active_axes_base(), nullptr);
+
+    // Mouse, scroll and key events with the axes gone must not crash.
+    handler_.on_mouse_move(100.0, 100.0);
+    handler_.on_mouse_button(0, 1, 0, 100.0, 100.0);
+    handler_.on_mouse_button(0, 0, 0, 120.0, 120.0);
+    handler_.on_scroll(0.0, 1.0, 100.0, 100.0);
+    handler_.on_key(256, 1, 0);   // KEY_ESCAPE
+    handler_.update(0.016f);
+
+    EXPECT_EQ(handler_.active_axes(), nullptr);
+    EXPECT_EQ(handler_.active_axes_base(), nullptr);
+}

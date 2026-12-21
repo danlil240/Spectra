@@ -635,7 +635,7 @@ void InputHandler::on_mouse_button(int button, int action, int mods, double x, d
     }
 
     // Handle 3D axes camera interaction
-    if (auto* axes3d = dynamic_cast<Axes3D*>(active_axes_base_))
+    if (auto* axes3d = dynamic_cast<Axes3D*>(active_axes_base_.get()))
     {
         handle_mouse_button_3d(axes3d, button, action, mods, x, y);
         return;   // 3D axes don't support other interactions
@@ -1024,7 +1024,7 @@ void InputHandler::on_scroll(double x_offset,
     }
 
     // 3D: the camera zooms toward the cursor; Shift+wheel scales the ranges.
-    if (auto* axes3d = dynamic_cast<Axes3D*>(active_axes_base_))
+    if (auto* axes3d = dynamic_cast<Axes3D*>(active_axes_base_.get()))
     {
         if (y_offset != 0.0)   // a horizontal step must not zoom out
             handle_scroll_3d(axes3d, y_offset, cursor_x, cursor_y, (mods & VIEW_MOD_SHIFT) != 0);
@@ -1125,7 +1125,7 @@ void InputHandler::on_key(int key, int action, int mods)
                     axes3d->auto_fit();
             }
         }
-        else if (auto* axes3d = dynamic_cast<Axes3D*>(active_axes_base_))
+        else if (auto* axes3d = dynamic_cast<Axes3D*>(active_axes_base_.get()))
         {
             axes3d->auto_fit();
         }

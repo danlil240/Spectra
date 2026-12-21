@@ -23,7 +23,7 @@ const AxesView* find_axes_view(const ViewState& state, const Axes* ax)
     if (!ax)
         return nullptr;
     for (const auto& v : state)
-        if (v.axes == ax)
+        if (v.axes.is(ax))
             return &v;
     return nullptr;
 }
@@ -33,7 +33,7 @@ const AxesView* find_axes3d_view(const ViewState& state, const Axes3D* ax)
     if (!ax)
         return nullptr;
     for (const auto& v : state)
-        if (v.axes3d == ax)
+        if (v.axes3d.is(ax))
             return &v;
     return nullptr;
 }
@@ -79,9 +79,10 @@ bool same_view(const ViewState& a, const ViewState& b)
         return false;
     for (const auto& v : a)
     {
-        if (v.axes3d)
+        Axes3D* ax3d = v.axes3d;
+        if (ax3d)
         {
-            const AxesView* o = find_axes3d_view(b, v.axes3d);
+            const AxesView* o = find_axes3d_view(b, ax3d);
             if (!o || !same_limits(v.x, o->x) || !same_limits(v.y, o->y) || !same_limits(v.z, o->z)
                 || !same_camera(v.camera, o->camera) || v.auto_ortho != o->auto_ortho)
                 return false;
@@ -99,34 +100,38 @@ size_t apply_view_state(Figure& fig, const ViewState& state)
     size_t applied = 0;
     for (const auto& v : state)
     {
-        if (v.axes3d)
+        Axes3D* ax3d = v.axes3d;
+        if (ax3d)
         {
             const auto& all3d = fig.all_axes();
             if (std::none_of(all3d.begin(),
                              all3d.end(),
-                             [&](const auto& p) { return p.get() == v.axes3d; }))
+                             [&](const auto& p) { return p.get() == ax3d; }))
                 continue;
-            v.axes3d->xlim(v.x.min, v.x.max);
-            v.axes3d->ylim(v.y.min, v.y.max);
-            v.axes3d->zlim(v.z.min, v.z.max);
-            v.axes3d->camera() = v.camera;
-            v.axes3d->camera().update_position_from_orbit();
+            ax3d->xlim(v.x.min, v.x.max);
+            ax3d->ylim(v.y.min, v.y.max);
+            ax3d->zlim(v.z.min, v.z.max);
+            ax3d->camera() = v.camera;
+            ax3d->camera().update_position_from_orbit();
             ++applied;
             continue;
         }
-        if (!v.axes || !figure_has_2d_axes(fig, v.axes))
+        Axes* ax = v.axes;
+        if (!ax || !figure_has_2d_axes(fig, ax))
             continue;
-        v.axes->xlim(v.x.min, v.x.max);
-        v.axes->ylim(v.y.min, v.y.max);
+        ax->xlim(v.x.min, v.x.max);
+        ax->ylim(v.y.min, v.y.max);
         ++applied;
     }
     // A state holding both y ranges of an axes with a right Y axis (twinx)
     // set them both: the left one's change must not move the right one again
     // (Axes::sync_twin_y).
     for (const auto& v : state)
-        if (v.axes && figure_has_2d_axes(fig, v.axes) && v.axes->twin()
-            && find_axes_view(state, v.axes->twin()))
-            v.axes->mark_twin_y_synced();
+    {
+        Axes* ax = v.axes;
+        if (ax && figure_has_2d_axes(fig, ax) && ax->twin() && find_axes_view(state, ax->twin()))
+            ax->mark_twin_y_synced();
+    }
     return applied;
 }
 

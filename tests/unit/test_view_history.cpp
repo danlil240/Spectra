@@ -62,7 +62,8 @@ ViewState one(Axes* ax, double x0, double x1, double y0 = 0.0, double y1 = 1.0)
 
 TEST(ViewHistory, PushBackForwardWalkTheStates)
 {
-    Axes*       ax = reinterpret_cast<Axes*>(0x10);
+    auto        owned = std::make_unique<Axes>();
+    Axes*       ax    = owned.get();
     ViewHistory h;
     EXPECT_FALSE(h.can_back());
     EXPECT_FALSE(h.can_forward());
@@ -93,7 +94,8 @@ TEST(ViewHistory, PushBackForwardWalkTheStates)
 
 TEST(ViewHistory, NewChangeDropsForwardEntries)
 {
-    Axes*       ax = reinterpret_cast<Axes*>(0x10);
+    auto        owned = std::make_unique<Axes>();
+    Axes*       ax    = owned.get();
     ViewHistory h;
     h.push("a", one(ax, 0, 10), one(ax, 2, 8));
     h.push("b", one(ax, 2, 8), one(ax, 3, 5));
@@ -106,7 +108,8 @@ TEST(ViewHistory, NewChangeDropsForwardEntries)
 
 TEST(ViewHistory, UnchangedViewIsNotRecorded)
 {
-    Axes*       ax = reinterpret_cast<Axes*>(0x10);
+    auto        owned = std::make_unique<Axes>();
+    Axes*       ax    = owned.get();
     ViewHistory h;
     EXPECT_FALSE(h.push("noop", one(ax, 0, 10), one(ax, 0, 10)).entry);
     EXPECT_EQ(h.size(), 0u);
@@ -114,7 +117,8 @@ TEST(ViewHistory, UnchangedViewIsNotRecorded)
 
 TEST(ViewHistory, CoalescesABurstWithinTheWindow)
 {
-    Axes*                                ax = reinterpret_cast<Axes*>(0x10);
+    auto                                 owned = std::make_unique<Axes>();
+    Axes*                                ax    = owned.get();
     ViewHistory                          h;
     const ViewHistory::Clock::time_point t0{};
     auto r1 = h.push("Zoom", one(ax, 0, 10), one(ax, 1, 9), "wheel", 600ms, t0 + 1s);
@@ -143,7 +147,8 @@ TEST(ViewHistory, CoalescesABurstWithinTheWindow)
 
 TEST(ViewHistory, ZeroWindowCoalescesWhileTheKeyMatches)
 {
-    Axes*                                ax = reinterpret_cast<Axes*>(0x10);
+    auto                                 owned = std::make_unique<Axes>();
+    Axes*                                ax    = owned.get();
     ViewHistory                          h;
     const ViewHistory::Clock::time_point t0{};
     h.push("Edit", one(ax, 0, 10), one(ax, 0, 11), "edit:1", {}, t0);
@@ -155,7 +160,8 @@ TEST(ViewHistory, ZeroWindowCoalescesWhileTheKeyMatches)
 
 TEST(ViewHistory, CapsTheNumberOfEntries)
 {
-    Axes*       ax = reinterpret_cast<Axes*>(0x10);
+    auto        owned = std::make_unique<Axes>();
+    Axes*       ax    = owned.get();
     ViewHistory h;
     for (int i = 0; i < 150; ++i)
         h.push("p", one(ax, i, i + 10.0), one(ax, i + 1.0, i + 11.0));
@@ -165,7 +171,8 @@ TEST(ViewHistory, CapsTheNumberOfEntries)
 
 TEST(ViewHistory, UndoAndRedoKeepTheCursorInStep)
 {
-    Axes*       ax = reinterpret_cast<Axes*>(0x10);
+    auto        owned = std::make_unique<Axes>();
+    Axes*       ax    = owned.get();
     ViewHistory h;
     auto        a = h.push("a", one(ax, 0, 10), one(ax, 2, 8)).entry;
     auto        b = h.push("b", one(ax, 2, 8), one(ax, 3, 5)).entry;
@@ -185,11 +192,39 @@ TEST(ViewHistory, ApplySkipsAxesNoLongerInTheFigure)
     Figure fig(FigureConfig{400, 300});
     auto&  ax = fig.subplot(1, 1, 1);
     ax.xlim(0.0, 1.0);
-    Axes*     stale = reinterpret_cast<Axes*>(0x10);
-    ViewState s     = one(&ax, 3, 4);
-    s.push_back({stale, {0, 1}, {0, 1}});
+    ViewState s = one(&ax, 3, 4);
+    {
+        auto gone = std::make_unique<Axes>();
+        s.push_back({gone.get(), {0, 1}, {0, 1}});
+    }   // gone destroyed: the entry must be skipped
     EXPECT_EQ(apply_view_state(fig, s), 1u);
     EXPECT_DOUBLE_EQ(ax.x_limits().min, 3.0);
+}
+
+TEST(ViewHistory, FindAndViewStateAfterAxesDestroyed)
+{
+    Figure fig(FigureConfig{400, 300});
+    auto&  ax = fig.subplot(1, 1, 1);
+    ax.xlim(0.0, 10.0);
+
+    Axes*     gone_ptr;
+    ViewState captured;
+    {
+        auto gone = std::make_unique<Axes>();
+        gone_ptr  = gone.get();
+        captured.push_back({gone.get(), {0.0, 100.0}, {0.0, 1.0}});
+        captured.push_back({&ax, {1.0, 5.0}, {0.0, 1.0}});
+    }   // gone destroyed; captured still names it by ID
+
+    // find_axes_view resolves by identity: the live axes is found, the
+    // destroyed one is not (is() never reads the dangling pointer).
+    EXPECT_NE(find_axes_view(captured, &ax), nullptr);
+    EXPECT_EQ(find_axes_view(captured, gone_ptr), nullptr);
+
+    // Restoring applies the live axes only.
+    EXPECT_EQ(apply_view_state(fig, captured), 1u);
+    EXPECT_DOUBLE_EQ(ax.x_limits().min, 1.0);
+    EXPECT_DOUBLE_EQ(ax.x_limits().max, 5.0);
 }
 
 TEST(ViewHistoryStore, OneHistoryPerFigureForgottenOnClose)

@@ -2,6 +2,8 @@
 
 #include "draw/draw_list.hpp"
 
+#include <algorithm>
+#include <cstring>
 #include <type_traits>
 #include <unordered_map>
 
@@ -9,6 +11,10 @@ namespace spectra
 {
 namespace
 {
+
+// The arena grows in chunks of at least this size (a longer string gets a
+// chunk of its own).
+constexpr size_t kArenaChunk = 64u * 1024u;
 
 // Approximate heap bytes held by a std::vector member (capacity * element size).
 template <class V>
@@ -63,13 +69,26 @@ bool same_style(const VectorStyle& x, const VectorStyle& y)
 
 }   // namespace
 
-// Append `s` to the arena and return a view of the copy (deque: stable
-// addresses).  Plain append, for the large unique strings (path data, text
-// bodies, tooltips).
+// Append `s` to the arena and return a view of the copy.  Chunked storage:
+// the string goes into the current chunk when it fits, else a new chunk starts
+// (chunk buffers never move, so recorded views stay valid).  Plain append, for
+// the large unique strings (path data, text bodies, tooltips).
 std::string_view DrawList::append(std::string_view s)
 {
-    arena.emplace_back(s);
-    return arena.back();
+    if (s.empty())
+        return std::string_view{};
+    if (s.size() > chunk_cap - chunk_used)
+    {
+        const size_t cap = std::max(kArenaChunk, s.size());
+        chunks.push_back(std::make_unique<char[]>(cap));
+        chunk_used = 0;
+        chunk_cap  = cap;
+        arena_bytes += cap;
+    }
+    char* dst = chunks.back().get() + chunk_used;
+    std::memcpy(dst, s.data(), s.size());
+    chunk_used += s.size();
+    return std::string_view(dst, s.size());
 }
 
 // Deduplicated intern for the short names (style cls, group data_type, image
@@ -87,8 +106,7 @@ std::string_view DrawList::intern_name(std::string_view s)
         last_name = *it;
         return *it;
     }
-    arena.emplace_back(s);
-    const std::string_view v = arena.back();
+    const std::string_view v = append(s);
     names.insert(v);
     last_name = v;
     return v;
@@ -221,6 +239,18 @@ void DrawList::replay(DrawSink& out) const
                         }
                     }
                 }
+                else if constexpr (std::is_same_v<T, MarkerSeriesCall>)
+                {
+                    const MarkerSeries& ms = marker_series[c.idx];
+                    if (grads.empty())
+                        out.marker_series(c.indent, c.marker, ms, styles[c.style]);
+                    else
+                    {
+                        VectorStyle s = styles[c.style];
+                        rewrite_style(s, grads);
+                        out.marker_series(c.indent, c.marker, ms, s);
+                    }
+                }
                 else if constexpr (std::is_same_v<T, ImageCall>)
                 {
                     out.image(c.indent,
@@ -266,26 +296,30 @@ size_t DrawList::style_count() const
 void DrawList::clear()
 {
     commands.clear();
-    arena.clear();
+    chunks.clear();
+    chunk_used  = 0;
+    chunk_cap   = 0;
+    arena_bytes = 0;
     names.clear();
     last_name = std::string_view{};
     points.clear();
     styles.clear();
     groups.clear();
     texts.clear();
+    marker_series.clear();
 }
 
 size_t DrawList::bytes() const
 {
     size_t n = commands.capacity() * sizeof(Command);
-    for (const std::string& s : arena)
-        n += s.capacity();
+    n += arena_bytes;
     n += points.capacity() * sizeof(VectorPoint);
     n += styles.capacity() * sizeof(VectorStyle);
     for (const VectorStyle& st : styles)
         n += vec_bytes(st.dash);
     n += groups.capacity() * sizeof(VectorGroup);
     n += texts.capacity() * sizeof(VectorText);
+    n += marker_series.capacity() * sizeof(MarkerSeries);
     for (const Command& cmd : commands)
     {
         std::visit(
@@ -441,6 +475,20 @@ void DrawListRecorder::use_marker(int indent, int marker, double x, double y, co
     cmd.count  = 1;
     list.points.push_back(VectorPoint{x, y});
     list.commands.push_back(cmd);
+}
+
+void DrawListRecorder::marker_series(int                 indent,
+                                     int                 marker,
+                                     const MarkerSeries& m,
+                                     const VectorStyle&  s)
+{
+    DrawList::MarkerSeriesCall cmd;
+    cmd.indent = indent;
+    cmd.marker = marker;
+    cmd.style  = list.record_style(s);
+    cmd.idx    = static_cast<uint32_t>(list.marker_series.size());
+    list.marker_series.push_back(m);
+    list.commands.push_back(std::move(cmd));
 }
 
 void DrawListRecorder::image(int                      indent,

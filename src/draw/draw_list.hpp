@@ -1,7 +1,8 @@
 #pragma once
 
 // A recorded sequence of DrawSink calls.  It owns everything it refers to
-// (strings, points, pixels), so it outlives the figure that produced it.
+// (strings, points, pixels) except the marker-series spans, which borrow the
+// series' data, so it outlives the figure that produced it.
 //
 // DrawListRecorder records a whole export session into a DrawList; DrawList::
 // replay() sends the recorded calls to any DrawSink, mapping the definition
@@ -10,9 +11,8 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <deque>
+#include <memory>
 #include <span>
-#include <string>
 #include <string_view>
 #include <unordered_set>
 #include <variant>
@@ -26,8 +26,8 @@ namespace spectra
 class DrawList
 {
    public:
-    // Move-only: recorded views point into the arena, which a copy would not
-    // own (a move keeps the deque's elements where they are).
+    // Move-only: recorded views point into the arena, whose chunk buffers a
+    // move keeps where they are (a copy would not own them).
     DrawList()                           = default;
     DrawList(const DrawList&)            = delete;
     DrawList& operator=(const DrawList&) = delete;
@@ -53,7 +53,7 @@ class DrawList
     uint32_t record_style(const VectorStyle& s);
 
     // One struct per DrawSink call; the variant is the recorded call.
-    // string_view members point into the arena below (stable deque addresses).
+    // string_view members point into the arena below (stable chunk buffers).
     struct ClipRect
     {
         int    handle;   // the handle define_clip_rect() returned when recorded
@@ -117,6 +117,13 @@ class DrawList
         uint32_t first;    // first point of the run in the points pool
         uint32_t count;
     };
+    struct MarkerSeriesCall
+    {
+        int      indent;
+        int      marker;   // caller-chosen id, passed through unchanged
+        uint32_t style;    // index into the style pool
+        uint32_t idx;      // index into the marker_series side vector
+    };
     struct ImageCall
     {
         int                  indent;
@@ -149,20 +156,25 @@ class DrawList
                                  CircleCall,
                                  RectCall,
                                  MarkerRun,
+                                 MarkerSeriesCall,
                                  ImageCall,
                                  TextCall,
                                  SkippedSeries>;
 
-    std::vector<Command>    commands;
-    std::deque<std::string> arena;   // deque: stable addresses for every recorded string_view
+    std::vector<Command>                 commands;
+    std::vector<std::unique_ptr<char[]>> chunks;            // arena: string data in chunks
+    size_t                               chunk_used  = 0;   // bytes used in chunks.back()
+    size_t                               chunk_cap   = 0;   // allocated bytes of chunks.back()
+    size_t                               arena_bytes = 0;   // allocated bytes of all chunks
     std::unordered_set<std::string_view>
-                             names;       // dedup index of the short names (views into arena)
+                             names;       // dedup index of the short names (views into chunks)
     std::string_view         last_name;   // fast path: the previous call's name
     std::vector<VectorPoint> points;      // pool: polygon and marker-run points
     std::vector<VectorStyle>
         styles;   // pool: element styles (equal consecutive ones share an entry)
-    std::vector<VectorGroup> groups;   // side vector for the group payloads
-    std::vector<VectorText>  texts;    // side vector for the text payloads
+    std::vector<VectorGroup>  groups;          // side vector for the group payloads
+    std::vector<VectorText>   texts;           // side vector for the text payloads
+    std::vector<MarkerSeries> marker_series;   // side vector for the marker-series payloads
 };
 
 // A DrawSink that appends every call to a DrawList.
@@ -191,6 +203,10 @@ class DrawListRecorder final : public DrawSink
     void rect(int indent, double x, double y, double w, double h, double rx, const VectorStyle& s)
         override;
     void use_marker(int indent, int marker, double x, double y, const VectorStyle& s) override;
+    void marker_series(int                 indent,
+                       int                 marker,
+                       const MarkerSeries& m,
+                       const VectorStyle&  s) override;
     void image(int                      indent,
                double                   x,
                double                   y,

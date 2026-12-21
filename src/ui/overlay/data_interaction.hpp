@@ -410,6 +410,11 @@ class DataInteraction
     // Refresh cached cursor/axes/nearest-point state for an explicit screen position.
     bool refresh_pointer_state(double screen_x, double screen_y);
 
+    // Objects can die between frames (undo, another window's ops): drop the
+    // state that names a dead series/axes, so DataInteraction stays consistent
+    // with live objects without a notify_series_removed / forget_axes call.
+    void drop_dead_targets();
+
     // Perform nearest-point spatial query across all visible series in the active axes.
     NearestPointResult find_nearest(const CursorReadout& cursor, Figure& figure) const;
 

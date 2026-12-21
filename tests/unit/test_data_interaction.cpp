@@ -957,6 +957,65 @@ TEST(DataInteractionHover, AxesDestroyedWithoutForgetDoNotCrash)
     ImGui::DestroyContext();
 }
 
+// A marker pinned on a series removed without notify_series_removed: the next
+// update drops it instead of drawing / hit-testing a dead target.
+TEST(DataInteractionHover, MarkerOnSeriesRemovedSilentlyIsDropped)
+{
+    Figure             fig({.width = 900, .height = 600});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f};
+    std::vector<float> y  = {5.0f, 7.0f, 5.0f};
+    Series&            s  = ax.line(x, y);
+    ax.xlim(0.0, 2.0);
+    ax.ylim(0.0, 10.0);
+    ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+
+    DataInteraction di;
+    ImGui::CreateContext();
+    ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+    di.add_marker(1.0, 7.0, &s, 1, &ax);
+    ASSERT_EQ(di.markers().size(), 1u);
+
+    ax.series_mut().clear();   // destroyed silently: no notify_series_removed
+    CursorReadout cur;
+    cur.valid    = true;
+    cur.screen_x = 450.0;
+    cur.screen_y = 300.0;
+    di.update(cur, fig);   // must not crash
+    EXPECT_EQ(di.markers().size(), 0u);
+    ImGui::DestroyContext();
+}
+
+// An annotation on an axes destroyed without forget_axes: the next update
+// drops it instead of drawing / hit-testing the dead axes.
+TEST(DataInteractionHover, AnnotationOnAxesDestroyedSilentlyIsDropped)
+{
+    Figure             fig({.width = 900, .height = 600});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f};
+    std::vector<float> y  = {5.0f, 7.0f, 5.0f};
+    ax.line(x, y);
+    ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+
+    DataInteraction di;
+    ImGui::CreateContext();
+    ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+    ui::ThemeManager theme;
+    ui::ThemeManager::set_current(&theme);   // AnnotationManager::add reads the accent
+    di.annotations().add(1.0, 5.0, &ax);
+    ASSERT_EQ(di.annotations().count(), 1u);
+
+    fig.axes_mut()[0].reset();   // destroyed silently: no forget_axes
+    CursorReadout cur;
+    cur.valid    = true;
+    cur.screen_x = 450.0;
+    cur.screen_y = 300.0;
+    di.update(cur, fig);   // must not crash
+    EXPECT_EQ(di.annotations().count(), 0u);
+    ui::ThemeManager::set_current(nullptr);
+    ImGui::DestroyContext();
+}
+
 // QA S3-18: with the crosshair on, it sits on the sample the tooltip reads,
 // so the crosshair labels and the tooltip show the same X and Y.
 TEST(DataInteractionHover, CrosshairSnapsToTheSampleTheTooltipReads)

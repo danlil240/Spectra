@@ -139,8 +139,35 @@ void DataInteraction::set_transition_engine(TransitionEngine* te)
     legend_.set_transition_engine(te);
 }
 
+// Objects can die between frames (undo, another window's ops): drop the state
+// that names them, so DataInteraction keeps working with live objects only,
+// without the caller having to notify_series_removed / forget_axes.
+void DataInteraction::drop_dead_targets()
+{
+    const size_t marker_count_before = markers_.count();
+    markers_.prune();
+    if (markers_.count() != marker_count_before)
+        drag_marker_ = -1;   // indices shifted
+    annotations_.prune();
+    if (nearest_.found
+        && ((nearest_.series.id() != 0 && !nearest_.series)
+            || (nearest_.axes.id() != 0 && !nearest_.axes)
+            || (nearest_.axes3d.id() != 0 && !nearest_.axes3d)))
+        nearest_ = {};
+    if (region_axes_.id() != 0 && !region_axes_)
+    {
+        region_axes_ = nullptr;
+        region_.set_target_axes(nullptr);
+    }
+    if (active_axes_.id() != 0 && !active_axes_)
+        active_axes_ = nullptr;
+    if (active_axes3d_.id() != 0 && !active_axes3d_)
+        active_axes3d_ = nullptr;
+}
+
 void DataInteraction::update(const CursorReadout& pointer, Figure& figure)
 {
+    drop_dead_targets();
     CursorReadout cursor = pointer;
     if (hover_suppressed_)
     {
@@ -1021,6 +1048,7 @@ bool DataInteraction::on_mouse_click_datatip_only(int    button,
                                                   double screen_y,
                                                   int    mods)
 {
+    drop_dead_targets();
     refresh_pointer_state(screen_x, screen_y);
 
     if ((!active_axes_ && !active_axes3d_) || !last_figure_)
@@ -1107,6 +1135,7 @@ bool DataInteraction::on_mouse_click_datatip_only(int    button,
 
 bool DataInteraction::on_mouse_click_series_only(double screen_x, double screen_y)
 {
+    drop_dead_targets();
     refresh_pointer_state(screen_x, screen_y);
 
     if (!active_axes_ || !last_figure_)
@@ -1129,6 +1158,7 @@ bool DataInteraction::on_mouse_click_series_only(double screen_x, double screen_
 
 bool DataInteraction::on_mouse_click(int button, double screen_x, double screen_y)
 {
+    drop_dead_targets();
     refresh_pointer_state(screen_x, screen_y);
 
     if ((!active_axes_ && !active_axes3d_) || !last_figure_)
@@ -1235,6 +1265,7 @@ void DataInteraction::click_marker(size_t idx, int mods)
 
 bool DataInteraction::begin_marker_drag(double screen_x, double screen_y)
 {
+    drop_dead_targets();
     refresh_pointer_state(screen_x, screen_y);
     if (!active_axes_ || active_axes3d_)
         return false;
@@ -1255,6 +1286,7 @@ bool DataInteraction::begin_marker_drag(double screen_x, double screen_y)
 
 void DataInteraction::update_marker_drag(double screen_x, double screen_y)
 {
+    drop_dead_targets();
     DataMarker* m =
         drag_marker_ >= 0 ? markers_.marker(static_cast<size_t>(drag_marker_)) : nullptr;
     if (!m || !m->series || !m->axes)
@@ -1267,6 +1299,7 @@ void DataInteraction::update_marker_drag(double screen_x, double screen_y)
 
 void DataInteraction::end_marker_drag(double screen_x, double screen_y, bool moved, int mods)
 {
+    drop_dead_targets();
     (void)screen_x;
     (void)screen_y;
     const int idx = drag_marker_;
@@ -1312,6 +1345,7 @@ void DataInteraction::end_marker_drag(double screen_x, double screen_y, bool mov
 
 void DataInteraction::cancel_marker_drag()
 {
+    drop_dead_targets();
     if (drag_marker_ >= 0)
         markers_.move_to_point(static_cast<size_t>(drag_marker_), drag_start_point_);
     drag_marker_ = -1;
@@ -1319,6 +1353,7 @@ void DataInteraction::cancel_marker_drag()
 
 bool DataInteraction::add_tip_near_x(Axes& axes, const Series* series, double x)
 {
+    drop_dead_targets();
     auto usable = [](const Series* s) { return s && s->visible() && measure::point_count(*s) > 0; };
     // The preferred series, else the first usable one, on the axes or on its
     // right Y axis (twinx); the tip goes on the axes that owns it, in its units.
@@ -1421,6 +1456,7 @@ bool DataInteraction::selected_tip_position(const Axes& axes, double& x, double&
 
 bool DataInteraction::step_selected_markers(int delta, bool to_extremum)
 {
+    drop_dead_targets();
     int effective_delta = delta;
     if (ImGui::GetCurrentContext() && ImGui::GetIO().KeyShift)
         effective_delta *= 10;
@@ -1630,6 +1666,7 @@ void DataInteraction::set_snap_radius(float px)
 
 void DataInteraction::begin_region_select(double screen_x, double screen_y)
 {
+    drop_dead_targets();
     if (!active_axes_)
         return;
     region_axes_ = active_axes_;
@@ -1639,6 +1676,7 @@ void DataInteraction::begin_region_select(double screen_x, double screen_y)
 
 void DataInteraction::update_region_drag(double screen_x, double screen_y)
 {
+    drop_dead_targets();
     // Use the axes where the ROI was started, not whatever the cursor is over now
     if (!region_axes_)
         return;
@@ -1647,6 +1685,7 @@ void DataInteraction::update_region_drag(double screen_x, double screen_y)
 
 void DataInteraction::finish_region_select()
 {
+    drop_dead_targets();
     region_.finish(region_axes_ ? region_axes_ : active_axes_);
 }
 
@@ -1851,6 +1890,7 @@ void DataInteraction::select_series_in_rect(const BoxZoomRect& rect, Figure& fig
 
 bool DataInteraction::on_mouse_click_annotate(int button, double screen_x, double screen_y)
 {
+    drop_dead_targets();
     if (!active_axes_ || !last_figure_)
         return false;
 
@@ -1957,6 +1997,7 @@ bool DataInteraction::on_mouse_click_annotate(int button, double screen_x, doubl
 
 void DataInteraction::begin_annotation_drag(double screen_x, double screen_y)
 {
+    drop_dead_targets();
     if (!active_axes_)
         return;
 
@@ -1975,11 +2016,13 @@ void DataInteraction::begin_annotation_drag(double screen_x, double screen_y)
 
 void DataInteraction::update_annotation_drag(double screen_x, double screen_y)
 {
+    drop_dead_targets();
     annotations_.update_drag(static_cast<float>(screen_x), static_cast<float>(screen_y));
 }
 
 void DataInteraction::end_annotation_drag()
 {
+    drop_dead_targets();
     annotations_.end_drag();
 }
 

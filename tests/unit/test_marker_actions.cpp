@@ -277,6 +277,27 @@ TEST_F(MarkerActions, FindSeriesByIdAndRebindTip)
     EXPECT_FALSE(rebind_tip(di_.markers()[1], os_->instance_id(), fig_).has_value());
 }
 
+// A sparse subplot grid has empty slots, and a twinx() series is in neither
+// axes() nor all_axes(): the ID lookups skip the one and find the other.
+TEST_F(MarkerActions, FindSeriesByIdInASparseGridAndOnATwin)
+{
+    Figure sparse;
+    Axes&  host = sparse.subplot(2, 2, 4);
+    ASSERT_GE(sparse.axes().size(), 4u);
+    ASSERT_FALSE(sparse.axes()[0]);   // the empty slots the lookups must skip
+    Axes&   twin = host.twinx();
+    Series& ts   = twin.line(x_, y_);
+    EXPECT_EQ(find_series_by_id(sparse, ts.instance_id()), &ts);
+    EXPECT_EQ(find_series_by_id(sparse, s1_->instance_id()), nullptr);
+
+    di_.add_marker(1.0, 10.0, &ts, 1, &twin);
+    const std::optional<DataMarker> reb =
+        rebind_tip(di_.markers().back(), ts.instance_id(), sparse);
+    ASSERT_TRUE(reb.has_value());
+    EXPECT_EQ(reb->series, &ts);
+    EXPECT_EQ(reb->axes, &twin);
+}
+
 // Remove / clear steps act on the figure they were made on: with the app's
 // lookup, undo after a tab switch puts the tips back in that figure; without
 // one it does nothing while another figure is current.

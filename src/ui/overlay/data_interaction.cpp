@@ -848,7 +848,7 @@ const Axes* DataInteraction::axes_by_node(const Figure& fig, std::uint64_t node)
     if (node == 0)
         return nullptr;
     for (const auto& a : fig.axes())
-        if (a->node_id() == node)
+        if (a && a->node_id() == node)   // a sparse subplot grid has empty slots
             return a.get();
     return nullptr;
 }

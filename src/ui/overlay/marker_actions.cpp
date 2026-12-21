@@ -33,13 +33,14 @@ const AxesBase* owning_axes(const DataMarker& m, const Figure& figure)
         m.is_3d ? static_cast<const AxesBase*>(m.axes3d) : static_cast<const AxesBase*>(m.axes);
     if (!want)
         return nullptr;
-    for (const auto& a : figure.axes())
-        if (a.get() == want)
-            return a.get();
-    for (const auto& a : figure.all_axes())
-        if (a.get() == want)
-            return a.get();
-    return nullptr;
+    const AxesBase* found = nullptr;
+    figure.for_each_axes(
+        [&](const AxesBase* a)
+        {
+            if (!found && a == want)
+                found = a;
+        });
+    return found;
 }
 
 bool same_marker(const DataMarker& a, const DataMarker& b)
@@ -132,13 +133,15 @@ const Series* find_series_by_id(const Figure& figure, std::uint64_t id)
                 return sp.get();
         return nullptr;
     };
-    for (const auto& a : figure.axes())
-        if (const Series* s = in_axes(*a))
-            return s;
-    for (const auto& a : figure.all_axes())
-        if (const Series* s = in_axes(*a))
-            return s;
-    return nullptr;
+    // for_each_axes skips empty subplot slots and includes twinx() axes.
+    const Series* found = nullptr;
+    figure.for_each_axes(
+        [&](const AxesBase* a)
+        {
+            if (!found)
+                found = in_axes(*a);
+        });
+    return found;
 }
 
 std::optional<DataMarker> rebind_tip(DataMarker tip, std::uint64_t series_id, const Figure& figure)
@@ -171,13 +174,14 @@ std::optional<DataMarker> rebind_tip(DataMarker tip, std::uint64_t series_id, co
         tip.series = live;
         return tip;
     };
-    for (const auto& a : figure.axes())
-        if (auto out = rebind(*a))
-            return out;
-    for (const auto& a : figure.all_axes())
-        if (auto out = rebind(*a))
-            return out;
-    return std::nullopt;
+    std::optional<DataMarker> found;
+    figure.for_each_axes(
+        [&](const AxesBase* a)
+        {
+            if (!found)
+                found = rebind(*a);
+        });
+    return found;
 }
 
 std::vector<size_t> figure_marker_indices(const std::vector<DataMarker>& markers,

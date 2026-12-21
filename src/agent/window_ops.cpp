@@ -413,49 +413,52 @@ void WindowOps::sent(ipc::RequestId request, const ipc::ReqApplyOpsPayload& payl
     pending_[request] = std::move(p);
 }
 
-bool WindowOps::receive(const ipc::StateOpsPayload& p,
-                        ipc::WindowId               self,
-                        ipc::FigureDocument*        cache)
+WindowOps::Received WindowOps::receive(const ipc::StateOpsPayload& p,
+                                       ipc::WindowId               self,
+                                       ipc::FigureDocument*        cache)
 {
-    // Property sets never build the figure again: the caller applies them in
-    // place (from the shadow before to the shadow after).
+    // Property sets apply in place (from the shadow before to the shadow
+    // after); structure ops the built figure does not show yet apply to it
+    // as they are.
     const bool structure =
         std::any_of(p.ops.begin(),
                     p.ops.end(),
                     [](const ipc::SeriesOp& op) { return op.kind != ipc::SeriesOp::Kind::Set; });
-    bool rebuild = false;
+    bool live = false;
     if (p.window_id == self)
     {
         const auto it = pending_.find(p.request_id);
         if (it != pending_.end())
         {
-            rebuild = structure && it->second.stale;
+            live = structure && it->second.stale;
             pending_.erase(it);
         }
         else
         {
-            // An own request not known here: the figures may differ.
-            rebuild = structure;
+            // An own request not known here: the figure may not show it
+            // (an op it shows already is skipped).
+            live = structure;
         }
     }
     else
     {
-        rebuild = structure;
+        live = structure;
     }
+    Received out = live ? Received::ApplyLive : Received::InPlace;
     if (cache)
     {
         std::string err;
         if (!ipc::apply_ops(*cache, p.ops, &err))
         {
             SPECTRA_LOG_WARN("window", "figure {}: the ops did not apply: {}", p.figure_id, err);
-            rebuild = true;
+            out = Received::CacheFailed;
         }
     }
     // The backend has these series again.
     for (const auto& op : p.ops)
         if (op.kind == ipc::SeriesOp::Kind::Create)
             deleted_.erase(op.series);
-    return rebuild;
+    return out;
 }
 
 void WindowOps::rebuilt()
@@ -464,11 +467,20 @@ void WindowOps::rebuilt()
         p.stale = true;
 }
 
-bool WindowOps::refused(ipc::RequestId request, uint32_t code)
+void WindowOps::rebuilt(uint64_t figure_id)
+{
+    for (auto& [request, p] : pending_)
+        if (p.figure == figure_id)
+            p.stale = true;
+}
+
+bool WindowOps::refused(ipc::RequestId request, uint32_t code, uint64_t* figure)
 {
     const auto it = pending_.find(request);
     if (it == pending_.end())
         return false;
+    if (figure)
+        *figure = it->second.figure;
     // The series it removed are no longer this window's to create again.
     for (const uint64_t id : it->second.removed)
         deleted_.erase(id);

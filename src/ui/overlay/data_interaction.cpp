@@ -729,6 +729,25 @@ void DataInteraction::clear_figure_cache(Figure* fig)
     }
 }
 
+void DataInteraction::forget_axes(const Axes* ax)
+{
+    if (!ax)
+        return;
+    annotations_.remove_for_axes(ax);
+    markers_.remove_for_axes(ax);
+    for (const auto& sp : ax->series())
+        if (sp)
+            notify_series_removed(sp.get());
+    drag_marker_ = -1;
+    if (active_axes_ == ax)
+        active_axes_ = nullptr;
+    if (region_axes_ == ax)
+    {
+        region_axes_ = nullptr;
+        region_.set_target_axes(nullptr);
+    }
+}
+
 // Undo / redo helpers for tips and annotations.  The steps hold IDs (never
 // pointers): their figure (StepFigure), and in it the series
 // (Series::instance_id()) or axes (Axes::node_id()).  They look them up when

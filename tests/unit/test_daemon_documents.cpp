@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <functional>
 #include <span>
 
@@ -20,6 +21,7 @@
 #include <spectra/series_image.hpp>
 #include <spectra/series_stats.hpp>
 
+#include "agent/window_replica.hpp"
 #include "daemon/figure_model.hpp"
 #include "doc/doc_state.hpp"
 #include "ipc/annotation_state.hpp"
@@ -34,9 +36,10 @@ using namespace spectra;
 namespace
 {
 
-// A window's copy of one figure, fed the messages the model sends.  Like
-// spectra-window it also keeps the messages in a cache, from which it builds
-// the figure again when another figure of the window gets a whole document.
+// A window's copy of one figure, fed the messages the model sends the way
+// spectra-window takes them (agent::take_document()): it also keeps the
+// messages in a cache, from which it builds the figure again when a change
+// does not apply in place.
 struct Window
 {
     std::unique_ptr<Figure> figure;
@@ -44,7 +47,10 @@ struct Window
     ipc::FigureDocument     cache;
     ipc::DocumentReceiver   receiver;
     int                     full = 0, properties = 0, samples = 0, rebuilds = 0;
-    size_t                  sample_bytes = 0;
+    // Whole documents for the figure shown: taken in place (the structure it
+    // shows), or built again (a structure change).
+    int    full_in_place = 0, full_rebuilds = 0;
+    size_t sample_bytes = 0;
 
     void feed(const std::vector<ipc::Message>& messages)
     {
@@ -53,46 +59,69 @@ struct Window
             auto event = receiver.receive(m);
             if (!event)
                 continue;
-            using Kind = ipc::DocumentReceiver::Event::Kind;
-            switch (event->kind)
+            using Kind      = ipc::DocumentReceiver::Event::Kind;
+            const Kind kind = event->kind;
+            switch (kind)
             {
                 case Kind::Full:
                     for (const auto& s : event->document.samples)
                         sample_bytes += s.data.size();
-                    // Like spectra-window: a structure change keeps the
-                    // samples the window has, moved by the map.
+                    // A structure change keeps the samples the window has,
+                    // moved by the map.
                     if (event->series_from)
                     {
                         ASSERT_TRUE(figure) << "a kept-samples document for a new figure";
-                        ASSERT_TRUE(ipc::keep_samples(cache, event->document, *event->series_from))
-                            << "the series map does not fit";
                     }
-                    cache  = std::move(event->document);
-                    figure = ipc::build_figure(cache);
-                    ASSERT_TRUE(figure);
-                    doc = cache.doc;
                     ++full;
                     break;
                 case Kind::Properties:
                     ASSERT_TRUE(figure);
-                    cache.doc = event->document.doc;
-                    // Like spectra-window: what does not apply in place is
-                    // built again from the cache.
-                    if (!ipc::update_figure(*figure, doc, event->document.doc))
-                        rebuild();
-                    doc = event->document.doc;
                     ++properties;
                     break;
                 case Kind::Samples:
                     ASSERT_TRUE(figure);
                     sample_bytes += event->samples.data.size();
-                    cache.store(event->samples);
-                    if (!ipc::apply_figure_samples(*figure, event->samples))
-                        rebuild();
                     ++samples;
                     break;
             }
+            const bool                 shown = figure != nullptr;
+            const agent::DocumentTaken taken =
+                agent::take_document(cache, shown, std::move(*event), figure.get(), nullptr);
+            ASSERT_TRUE(taken.map_fits) << "the series map does not fit";
+            doc = cache.doc;
+            if (kind == Kind::Full)
+            {
+                // A new figure is built; one shown is built again only when
+                // the structure changed (spectra-window rebuilds that
+                // figure alone).
+                if (shown && taken.rebuild)
+                    ++full_rebuilds;
+                else if (shown)
+                    ++full_in_place;
+                tally().full_shown += shown ? 1 : 0;
+                tally().full_rebuilt += shown && taken.rebuild ? 1 : 0;
+                if (!shown || taken.rebuild)
+                {
+                    figure = ipc::build_figure(cache);
+                    ASSERT_TRUE(figure);
+                }
+            }
+            else if (taken.rebuild)
+                // What does not apply in place is built again from the cache.
+                rebuild();
         }
+    }
+
+    // Over every window of the run: whole documents for a figure shown, and
+    // those of them that built it again (before live replicas: all of them).
+    struct Tally
+    {
+        int full_shown = 0, full_rebuilt = 0;
+    };
+    static Tally& tally()
+    {
+        static Tally t;
+        return t;
     }
 
     void rebuild()
@@ -102,6 +131,22 @@ struct Window
         ++rebuilds;
     }
 };
+
+// Prints Window::tally() when the run ends.
+struct TallyReport : ::testing::Environment
+{
+    void TearDown() override
+    {
+        const auto& t = Window::tally();
+        std::printf("[ tally    ] whole documents for a figure shown: %d, built again: %d, "
+                    "in place: %d\n",
+                    t.full_shown,
+                    t.full_rebuilt,
+                    t.full_shown - t.full_rebuilt);
+    }
+};
+[[maybe_unused]] ::testing::Environment* const tally_report =
+    ::testing::AddGlobalTestEnvironment(new TallyReport);
 
 // Document and samples of @p f, for comparing two figures.
 std::pair<std::vector<uint8_t>, std::vector<std::vector<uint8_t>>> state_of(const Figure& f)

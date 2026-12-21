@@ -907,6 +907,31 @@ class ImGuiIntegration
         xform_param_open_ = false;
     }
 
+    // Axes @p ax is about to be destroyed (a layout took it out of its
+    // figure, which stays; its series go through notify_series_removed()):
+    // a selection or inspector context on it clears, and the dialogs that may
+    // hold it close.
+    void forget_axes(const AxesBase* ax)
+    {
+        const auto on = [ax](const ui::SelectionContext& c)
+        {
+            return c.axes == ax || c.axes_base == ax
+                   || std::any_of(c.selected_series.begin(),
+                                  c.selected_series.end(),
+                                  [ax](const ui::SelectedSeriesEntry& e)
+                                  { return e.axes == ax || e.axes_base == ax; });
+        };
+        if (on(selection_ctx_))
+            selection_ctx_.clear();
+        if (on(inspector_.context()))
+            inspector_.set_context({});
+        if (custom_transform_dialog_.is_open())
+            custom_transform_dialog_.close();
+        if (plot_overlay_dialog_.is_open())
+            plot_overlay_dialog_.close();
+        xform_param_open_ = false;
+    }
+
     // Called when a series is about to be destroyed.  Clears any selection
     // context entries that reference the doomed series so the inspector
     // never dereferences a dangling pointer.

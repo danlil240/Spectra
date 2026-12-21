@@ -64,6 +64,13 @@ class FigureRegistry
     // Returns nullptr if the ID is not found.
     std::unique_ptr<Figure> release(IdType id);
 
+    // Put @p fig in place of the figure registered as @p id, keeping the ID
+    // and its place in the insertion order.  Returns the figure it replaced
+    // (the caller destroys it once nothing points into it), or nullptr and
+    // drops nothing when the ID is not registered (@p fig is then destroyed).
+    // No event is emitted: the ID stays registered.
+    std::unique_ptr<Figure> replace(IdType id, std::unique_ptr<Figure> fig);
+
     // Clear all figures.
     void clear();
 

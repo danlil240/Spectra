@@ -618,11 +618,10 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                         {
                             if (!ax)
                                 continue;
-                            auto it = active_vm.home_limits().find(ax.get());
-                            if (it != active_vm.home_limits().end())
+                            if (const auto* home = active_vm.home_limits_for(ax.get()))
                             {
-                                ax->xlim(it->second.x.min, it->second.x.max);
-                                ax->ylim(it->second.y.min, it->second.y.max);
+                                ax->xlim(home->x.min, home->x.max);
+                                ax->ylim(home->y.min, home->y.max);
                                 // The right Y axis (twinx) fits its data.
                                 if (ax->twin())
                                 {

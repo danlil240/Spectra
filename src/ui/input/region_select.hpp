@@ -4,11 +4,13 @@
 
     #include <cstddef>
     #include <functional>
+    #include <spectra/axes.hpp>
     #include <spectra/color.hpp>
     #include <spectra/series.hpp>
     #include <string>
     #include <vector>
 
+    #include "core/live_objects.hpp"
     #include "ui/overlay/axis_mapping.hpp"
 
 struct ImFont;
@@ -56,12 +58,13 @@ struct RegionStatistics
 };
 
 // A point captured inside a region selection (absolute data coordinates).
+// The series is a weak handle: get() is nullptr once the series is removed.
 struct SelectedPoint
 {
-    const Series* series = nullptr;
-    size_t        index  = 0;
-    double        data_x = 0.0;
-    double        data_y = 0.0;
+    SeriesRef<const Series> series;
+    size_t                  index  = 0;
+    double                  data_x = 0.0;
+    double                  data_y = 0.0;
 };
 
 // Format a statistic for the region toolbar: 4 significant digits of the
@@ -125,7 +128,13 @@ class RegionSelect
     // ─── State queries ──────────────────────────────────────────────────
 
     bool is_dragging() const { return dragging_; }
-    bool has_selection() const { return has_selection_; }
+    // False once the target axes is destroyed: the region is no longer usable.
+    bool has_selection() const
+    {
+        if (!has_selection_)
+            return false;
+        return target_axes_.id() == 0 || target_axes_.get() != nullptr;
+    }
 
     // Data-coordinate bounds of the selection rectangle.
     double data_x_min() const { return data_x0_ < data_x1_ ? data_x0_ : data_x1_; }
@@ -133,8 +142,21 @@ class RegionSelect
     double data_y_min() const { return data_y0_ < data_y1_ ? data_y0_ : data_y1_; }
     double data_y_max() const { return data_y0_ > data_y1_ ? data_y0_ : data_y1_; }
 
-    const RegionStatistics&           statistics() const { return stats_; }
-    const std::vector<SelectedPoint>& selected_points() const { return selected_points_; }
+    const RegionStatistics& statistics() const { return stats_; }
+
+    // The selected points whose series is still live: a removed series'
+    // points are dropped, never reported through a dangling pointer.
+    std::vector<SelectedPoint> selected_points() const
+    {
+        std::vector<SelectedPoint> live;
+        live.reserve(selected_points_.size());
+        for (const auto& pt : selected_points_)
+        {
+            if (pt.series.get() != nullptr)
+                live.push_back(pt);
+        }
+        return live;
+    }
 
     // ─── Drawing ────────────────────────────────────────────────────────
 
@@ -158,14 +180,17 @@ class RegionSelect
     void set_action_callback(std::function<void(Action)> cb) { on_action_ = std::move(cb); }
 
    private:
-    // Draw the floating mini-toolbar with statistics
+    // Draw the floating mini-toolbar with statistics.  @p target is the
+    // resolved target axes (nullptr when none was set); never dereferenced
+    // after the caller checked it live.
     void draw_mini_toolbar(float       rx0,
                            float       ry0,
                            float       rx1,
                            float       ry1,
                            const Rect& plot,
                            float       window_width,
-                           float       window_height);
+                           float       window_height,
+                           Axes*       target);
 
     // Collect all data points inside the selection rectangle
     void collect_points(const Axes* axes);
@@ -187,10 +212,11 @@ class RegionSelect
     // Cached screen coordinates of drag start (for drawing during drag)
     double screen_start_x_ = 0.0;
     double screen_start_y_ = 0.0;
-    // Series of the selection plotted on a right Y axis (twinx).
-    std::vector<const Series*> right_axis_series_;
-    double                     screen_end_x_ = 0.0;
-    double                     screen_end_y_ = 0.0;
+    // Series of the selection plotted on a right Y axis (twinx), as weak
+    // handles: resolved at use, a removed series is skipped.
+    std::vector<SeriesRef<const Series>> right_axis_series_;
+    double                               screen_end_x_ = 0.0;
+    double                               screen_end_y_ = 0.0;
 
     RegionStatistics           stats_;
     std::vector<SelectedPoint> selected_points_;
@@ -203,8 +229,8 @@ class RegionSelect
     ImFont* font_body_    = nullptr;
     ImFont* font_heading_ = nullptr;
 
-    ui::ThemeManager* theme_mgr_   = nullptr;
-    Axes*             target_axes_ = nullptr;
+    ui::ThemeManager* theme_mgr_ = nullptr;
+    AxesRef<Axes>     target_axes_;
 
     // Visual config
     float fill_alpha_   = 0.15f;

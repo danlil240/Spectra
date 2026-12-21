@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
@@ -110,9 +111,12 @@ class FigureViewModel
     {
         AxisLimits x, y;
     };
-    const std::unordered_map<Axes*, InitialLimits>& home_limits() const { return home_limits_; }
-    std::unordered_map<Axes*, InitialLimits>&       home_limits_mut() { return home_limits_; }
-    void set_home_limit(Axes* ax, const InitialLimits& lim);
+    // The limits @p ax started with, or nullptr.  Keyed by instance ID, so
+    // an entry of a destroyed axes can never be picked up by a new object.
+    const InitialLimits* home_limits_for(const Axes* ax) const;
+    void                 set_home_limit(Axes* ax, const InitialLimits& lim);
+    // Drops @p ax's home limits; @p ax must still be alive (its ID is read).
+    void forget_home(const Axes* ax);
 
     // Initial 3D cameras for Home: the camera each 3D axes started with.
     // Home turns the view back to its azimuth / elevation / projection (the
@@ -153,7 +157,9 @@ class FigureViewModel
     AxesViewModel*   find_axes_vm(Axes* ax);
     SeriesViewModel* find_series_vm(Series* s);
 
-    // Remove stale entries (call when axes/series are deleted).
+    // Housekeeping only: entries are keyed by instance ID (never reused), so
+    // a destroyed axes' / series' entry can never be picked up by a new
+    // object.  @p ax / @p s must still be alive (their ID is read).
     void remove_axes_vm(Axes* ax);
     void remove_series_vm(Series* s);
 
@@ -173,9 +179,9 @@ class FigureViewModel
     // Axes snapshots (restored on tab switch)
     std::vector<AxesSnapshot> axes_snapshots_;
 
-    // Home limits
-    std::unordered_map<Axes*, InitialLimits>  home_limits_;
-    std::unordered_map<const Axes3D*, Camera> home_cameras_;
+    // Home limits / cameras — keyed by AxesBase::instance_id()
+    std::unordered_map<std::uint64_t, InitialLimits> home_limits_;
+    std::unordered_map<std::uint64_t, Camera>        home_cameras_;
 
     // Zoom cache
     float  cached_data_min_          = 0.0f;
@@ -185,9 +191,10 @@ class FigureViewModel
     size_t cached_zoom_series_count_ = 0;
     bool   zoom_cache_valid_         = false;
 
-    // Sub-ViewModels — keyed by raw model pointer
-    std::unordered_map<Axes*, AxesViewModel>     axes_vms_;
-    std::unordered_map<Series*, SeriesViewModel> series_vms_;
+    // Sub-ViewModels — keyed by instance ID (never reused): an entry of a
+    // destroyed axes/series can never be picked up by a new object.
+    std::unordered_map<std::uint64_t, AxesViewModel>   axes_vms_;
+    std::unordered_map<std::uint64_t, SeriesViewModel> series_vms_;
 
     // Change notification
     ChangeCallback on_changed_;

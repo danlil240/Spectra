@@ -41,6 +41,9 @@ struct WindowManagerBootstrapOptions
     PluginManager*                 plugin_manager         = nullptr;
     ExportFormatRegistry*          export_format_registry = nullptr;
     const logs::LogReaderRegistry* log_reader_registry    = nullptr;
+    // Undo steps as ops by node ID (WindowManager::set_ops_undo): App sets
+    // it; the window agent has its own (agent::WindowUndo).
+    bool ops_undo = false;
 };
 
 // Apply shared session/tab/settings wiring used by App and the window agent.

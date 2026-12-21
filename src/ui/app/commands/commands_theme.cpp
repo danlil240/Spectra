@@ -55,17 +55,18 @@ void switch_theme(ui::ThemeManager&  tm,
         return;
     tm.apply_to_imgui();
     ui::ThemeManager* tm_ptr = &tm;
-    undo_mgr.push(UndoAction{description,
-                             [old_theme, tm_ptr]()
-                             {
-                                 tm_ptr->set_theme(old_theme);
-                                 tm_ptr->apply_to_imgui();
-                             },
-                             [theme, tm_ptr]()
-                             {
-                                 tm_ptr->set_theme(theme);
-                                 tm_ptr->apply_to_imgui();
-                             }});
+    undo_mgr.push(UndoAction::kept(
+        description,
+        [old_theme, tm_ptr]()
+        {
+            tm_ptr->set_theme(old_theme);
+            tm_ptr->apply_to_imgui();
+        },
+        [theme, tm_ptr]()
+        {
+            tm_ptr->set_theme(theme);
+            tm_ptr->apply_to_imgui();
+        }));
 }
 
 }   // namespace

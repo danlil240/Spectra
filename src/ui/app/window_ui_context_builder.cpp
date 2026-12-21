@@ -21,6 +21,7 @@
         #include <SDL3/SDL.h>
     #endif
 
+    #include "ui/commands/ops_undo.hpp"
     #include "ui/commands/series_ops.hpp"
     #include "ui/data_sidebar/builtin_providers.hpp"
     #include "ui/figures/figure_manager.hpp"
@@ -162,6 +163,16 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             if (id != options.initial_figure_id)
                 ui->fig_mgr->remove_figure(id);
         }
+    }
+
+    if (options.ops_undo)
+    {
+        // This window's figures, looked up in the registry: a step still
+        // reaches its figure after the figure moved to another window.
+        OpsUndo::install(ui->undo_mgr,
+                         OpsUndo::Figures{[fm = ui->fig_mgr] { return fm->figure_ids(); },
+                                          [registry = options.registry](FigureId id)
+                                          { return registry->get(id); }});
     }
 
     ui->figure_tabs = std::make_unique<TabBar>();

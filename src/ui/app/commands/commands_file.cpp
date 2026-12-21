@@ -1132,10 +1132,10 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                  if (before_snap)
                  {
                      auto after_snap = capture_figure_axes(*target);
-                     undo_mgr.push(UndoAction{"Load workspace",
-                                              [before = *before_snap]()
-                                              { restore_figure_axes(before); },
-                                              [after_snap]() { restore_figure_axes(after_snap); }});
+                     undo_mgr.push(UndoAction::kept(
+                         "Load workspace",
+                         [before = *before_snap]() { restore_figure_axes(before); },
+                         [after_snap]() { restore_figure_axes(after_snap); }));
                  }
                  if (data_interaction)
                  {

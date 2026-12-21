@@ -718,6 +718,8 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         action.description = spec.description.empty() ? "Apply transform" : spec.description;
         action.undo_fn     = [state]() { undo_state(*state); };
         action.redo_fn     = [state]() { redo_state(*state); };
+        // The samples it changed are not in the document.
+        action.keep_callbacks = true;
         undo->push(std::move(action));
     }
     return result;

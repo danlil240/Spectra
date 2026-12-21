@@ -602,6 +602,7 @@ WindowUIContextBuildOptions WindowManager::make_ui_build_options(WindowContext& 
     };
     options.create_imgui_integration = true;
     options.enable_autosave          = !wctx.is_preview && !wctx.is_panel;
+    options.ops_undo                 = ops_undo_;
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
     options.window_manager = this;
     options.window_id      = wctx.id;

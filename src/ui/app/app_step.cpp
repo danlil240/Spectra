@@ -884,6 +884,7 @@ void App::init_runtime()
                 wm_opts.plugin_manager         = &rt.plugin_manager;
                 wm_opts.export_format_registry = &rt.export_format_registry;
                 wm_opts.log_reader_registry    = &rt.log_reader_registry;
+                wm_opts.ops_undo               = true;
                 rt.window_mgr                  = create_configured_window_manager(wm_opts);
                 rt.window_mgr->set_interactive_frame_handler(
                     [&rt]()
@@ -966,6 +967,7 @@ void App::init_runtime()
                 wm_opts.plugin_manager         = &rt.plugin_manager;
                 wm_opts.export_format_registry = &rt.export_format_registry;
                 wm_opts.log_reader_registry    = &rt.log_reader_registry;
+                wm_opts.ops_undo               = true;
                 rt.window_mgr                  = create_configured_window_manager(wm_opts);
                 rt.window_mgr->set_interactive_frame_handler(
                     [&rt]()

@@ -6,6 +6,7 @@
 #include <functional>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace spectra
@@ -33,8 +34,25 @@ struct UndoAction
     // this when all its actions are.
     bool by_ops = false;
 
+    // The callbacks must stay even when the document changed since the last
+    // push: they also change state outside the document (view history, the
+    // window's figures, data tips), which ops by node ID would drop.  Undo
+    // hooks (OpsUndo, agent::WindowUndo) leave such an action as it is.
+    bool keep_callbacks = false;
+
     // Whether removing `token`'s actions must drop this one.
     bool owned_by(const void* token) const;
+
+    // An action with keep_callbacks set.
+    static UndoAction kept(std::string           description,
+                           std::function<void()> undo_fn,
+                           std::function<void()> redo_fn,
+                           const void*           owner = nullptr)
+    {
+        UndoAction action{std::move(description), std::move(undo_fn), std::move(redo_fn), owner};
+        action.keep_callbacks = true;
+        return action;
+    }
 };
 
 // Manages an undo/redo stack for property changes.
@@ -121,7 +139,8 @@ class UndoManager
     // Called with every action push() gets (one in a group too) before it is
     // stored, on the pushing thread, outside the lock; not for an action
     // pushed while an undo or redo runs its callback.  A window process
-    // swaps the callbacks for operations there (agent/window_undo.hpp).
+    // swaps the callbacks for operations there (agent/window_undo.hpp), and
+    // so does the in-process app (ui/commands/ops_undo.hpp).
     // Empty: none.
     void set_push_hook(std::function<void(UndoAction&)> hook);
 

@@ -267,7 +267,8 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                      if (!ax)
                          continue;
                      for (const auto& s : ax->series())
-                         plotted = plotted || s.get() == it->second.series;
+                         plotted =
+                             plotted || (s.get() && s.get()->instance_id() == it->second.series_id);
                  }
              }
              std::string    error;

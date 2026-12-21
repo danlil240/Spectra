@@ -276,3 +276,38 @@ TEST_F(MarkerActions, FindSeriesByIdAndRebindTip)
     EXPECT_EQ(reb->axes, ax1_);
     EXPECT_FALSE(rebind_tip(di_.markers()[1], os_->instance_id(), fig_).has_value());
 }
+
+// Remove / clear steps act on the figure they were made on: with the app's
+// lookup, undo after a tab switch puts the tips back in that figure; without
+// one it does nothing while another figure is current.
+TEST_F(MarkerActions, UndoAfterATabSwitchReachesTheTipsFigure)
+{
+    FigureLookup lookup;
+    lookup.id_of = [this](const Figure* f) -> FigureId {
+        return f == &fig_ ? 1 : f == &other_ ? 2 : 0;
+    };
+    lookup.resolve = [this](FigureId id) -> Figure* {
+        return id == 1 ? &fig_ : id == 2 ? &other_ : nullptr;
+    };
+    di_.set_figure_lookup(lookup);
+    ASSERT_TRUE(remove_marker_undoable(di_, 0, &undo_, current()));   // s1_ point 1
+    EXPECT_EQ(clear_figure_markers_undoable(di_, fig_, &undo_, current()), 2u);
+    ASSERT_EQ(di_.markers().size(), 1u);   // only other_'s tip
+
+    current_ = &other_;
+    ASSERT_TRUE(undo_.undo());   // the clear
+    EXPECT_EQ(figure_marker_indices(di_.markers(), fig_).size(), 2u);
+    ASSERT_TRUE(undo_.undo());   // the remove
+    EXPECT_EQ(figure_marker_indices(di_.markers(), fig_).size(), 3u);
+    EXPECT_EQ(di_.markers().size(), 4u);
+}
+
+// Without a lookup, undo while another figure is current does nothing.
+TEST_F(MarkerActions, UndoWithoutALookupDoesNothingOnAnotherFigure)
+{
+    ASSERT_TRUE(remove_marker_undoable(di_, 0, &undo_, current()));
+    current_ = &other_;
+    ASSERT_TRUE(undo_.undo());
+    EXPECT_EQ(figure_marker_indices(di_.markers(), fig_).size(), 2u);   // not restored
+    EXPECT_EQ(figure_marker_indices(di_.markers(), other_).size(), 1u);
+}

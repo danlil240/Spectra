@@ -18,6 +18,7 @@
     #define SPECTRA_TEST_HOVER 1
     #include <imgui.h>
 
+    #include "doc/doc_state.hpp"
     #include "ui/overlay/data_interaction.hpp"
     #include "ui/commands/undo_manager.hpp"
     #include "ui/theme/theme.hpp"
@@ -1351,6 +1352,134 @@ TEST(DataInteractionUndo, AnnotationRedoAfterItsAxesIsGoneDoesNothing)
     ui::ThemeManager::set_current(nullptr);
     ImGui::EndFrame();
     ImGui::DestroyContext();
+}
+
+namespace
+{
+// Two one-subplot figures (their axes share a node ID) and an open ImGui
+// frame, for undo steps run after a tab switch.
+struct TwoFigures
+{
+    struct Context
+    {
+        Context() { ImGui::CreateContext(); }
+    } context;   // first: made before the DataInteraction
+    Figure             a{{.width = 900, .height = 600}};
+    Figure             b{{.width = 900, .height = 600}};
+    std::vector<float> x = {0.0f, 1.0f, 2.0f, 3.0f};
+    std::vector<float> y = {0.0f, 1.0f, 4.0f, 9.0f};
+    Axes&              ax_a;
+    Axes&              ax_b;
+    Series&            s_a;
+    ui::ThemeManager   theme;
+    DataInteraction    di;
+    UndoManager        undo;
+    CursorReadout      cur;
+
+    TwoFigures() : ax_a(a.subplot(1, 1, 1)), ax_b(b.subplot(1, 1, 1)), s_a(ax_a.line(x, y))
+    {
+        ax_b.line(x, y);
+        for (Axes* ax : {&ax_a, &ax_b})
+        {
+            ax->set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+            ax->xlim(0.0, 3.0);
+            ax->ylim(0.0, 10.0);
+        }
+        ImGuiIO& io    = ImGui::GetIO();
+        io.DisplaySize = ImVec2(900.0f, 600.0f);
+        io.DeltaTime   = 1.0f / 60.0f;
+        io.Fonts->AddFontDefault();
+        unsigned char* px = nullptr;
+        int            fw = 0, fh = 0;
+        io.Fonts->GetTexDataAsRGBA32(&px, &fw, &fh);
+        ImGui::NewFrame();   // hit_test reads ImGui::GetFont()
+        ui::ThemeManager::set_current(&theme);
+        di.set_undo_manager(&undo);
+        cur.valid    = true;
+        cur.screen_x = 450.0;
+        cur.screen_y = 300.0;
+        doc::capture_document(a);   // node IDs: each figure counts from the same start
+        doc::capture_document(b);
+    }
+    ~TwoFigures()
+    {
+        ui::ThemeManager::set_current(nullptr);
+        ImGui::EndFrame();
+        ImGui::DestroyContext();
+    }
+    // The app's lookup: figure IDs 1 (a) and 2 (b).
+    void install_lookup()
+    {
+        FigureLookup lookup;
+        lookup.id_of = [this](const Figure* f) -> FigureId {
+            return f == &a ? 1 : f == &b ? 2 : 0;
+        };
+        lookup.resolve = [this](FigureId id) -> Figure* {
+            return id == 1 ? &a : id == 2 ? &b : nullptr;
+        };
+        di.set_figure_lookup(std::move(lookup));
+    }
+};
+}   // namespace
+
+// Annotation steps act on the figure they were made on: after a switch to a
+// figure whose axes has the same node ID, undo and redo still reach the first.
+TEST(DataInteractionUndo, AnnotationUndoAfterATabSwitchReachesItsFigure)
+{
+    TwoFigures t;
+    ASSERT_EQ(t.ax_a.node_id(), t.ax_b.node_id());
+    t.install_lookup();
+    t.di.update(t.cur, t.a);
+    ASSERT_TRUE(t.di.on_mouse_click_annotate(0, 450.0, 300.0));   // add
+    ASSERT_TRUE(t.di.on_mouse_click_annotate(1, 450.0, 300.0));   // remove
+    ASSERT_EQ(t.di.annotations().count(), 0u);
+
+    t.di.update(t.cur, t.b);
+    ASSERT_TRUE(t.undo.undo());   // the remove
+    ASSERT_EQ(t.di.annotations().count(), 1u);
+    EXPECT_EQ(t.di.annotations().annotations()[0].axes, &t.ax_a);
+    ASSERT_TRUE(t.undo.undo());   // the add
+    EXPECT_EQ(t.di.annotations().count(), 0u);
+    ASSERT_TRUE(t.undo.redo());
+    ASSERT_EQ(t.di.annotations().count(), 1u);
+    EXPECT_EQ(t.di.annotations().annotations()[0].axes, &t.ax_a);
+}
+
+// Without a figure lookup, a step acts only while its figure is current: it
+// never lands on another figure's axes that has the same node ID.
+TEST(DataInteractionUndo, AnnotationStepsWithoutALookupNeverTouchAnotherFigure)
+{
+    TwoFigures t;
+    ASSERT_EQ(t.ax_a.node_id(), t.ax_b.node_id());
+    t.di.update(t.cur, t.a);
+    ASSERT_TRUE(t.di.on_mouse_click_annotate(0, 450.0, 300.0));   // add
+    ASSERT_TRUE(t.di.on_mouse_click_annotate(1, 450.0, 300.0));   // remove
+    t.di.update(t.cur, t.b);
+    ASSERT_TRUE(t.undo.undo());   // the remove: not put on b's axes
+    EXPECT_EQ(t.di.annotations().count(), 0u);
+    ASSERT_TRUE(t.undo.undo());   // the add: nothing to take
+    ASSERT_TRUE(t.undo.redo());   // the add again: not on b's axes
+    EXPECT_EQ(t.di.annotations().count(), 0u);
+    ASSERT_TRUE(t.undo.redo());   // the remove
+    EXPECT_EQ(t.di.annotations().count(), 0u);
+}
+
+// A tip pinned in one figure is unpinned by undo after a tab switch, and
+// redo puts it back on its own series.
+TEST(DataInteractionUndo, TipUndoAfterATabSwitchReachesItsFigure)
+{
+    TwoFigures t;
+    t.install_lookup();
+    t.di.update(t.cur, t.a);
+    ASSERT_TRUE(t.di.add_tip_near_x(t.ax_a, &t.s_a, 2.0));
+    ASSERT_EQ(t.di.markers().size(), 1u);
+    t.di.update(t.cur, t.b);
+    ASSERT_TRUE(t.undo.undo());
+    EXPECT_TRUE(t.di.markers().empty());
+    ASSERT_TRUE(t.undo.redo());
+    ASSERT_EQ(t.di.markers().size(), 1u);
+    EXPECT_EQ(t.di.markers()[0].series, &t.s_a);
+    EXPECT_EQ(t.di.markers()[0].axes, &t.ax_a);
 }
 
 #endif

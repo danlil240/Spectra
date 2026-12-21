@@ -67,13 +67,23 @@ struct SavedTip
     std::uint64_t series_id;
 };
 
-// Re-insert @p saved (index, marker) pairs, ascending by index, that still
-// belong to the current figure and are not already present.
-void restore_markers(DataInteraction&             di,
-                     const std::vector<SavedTip>& saved,
-                     const CurrentFigureFn&       current_figure)
+// The figure a step was made on (see DataInteraction::StepFigure): by its ID
+// after a tab switch, or the current figure while it is that one.
+Figure* step_target(const DataInteraction&             di,
+                    const DataInteraction::StepFigure& on,
+                    const CurrentFigureFn&             current_figure)
 {
-    Figure* fig = current_figure ? current_figure() : nullptr;
+    return di.resolve(on, current_figure ? current_figure() : nullptr);
+}
+
+// Re-insert @p saved (index, marker) pairs, ascending by index, that still
+// belong to the step's figure and are not already present.
+void restore_markers(DataInteraction&                   di,
+                     const std::vector<SavedTip>&       saved,
+                     const DataInteraction::StepFigure& on,
+                     const CurrentFigureFn&             current_figure)
+{
+    Figure* fig = step_target(di, on, current_figure);
     if (!fig)
         return;
     for (const auto& s : saved)
@@ -84,11 +94,12 @@ void restore_markers(DataInteraction&             di,
     }
 }
 
-void remove_saved(DataInteraction&             di,
-                  const std::vector<SavedTip>& saved,
-                  const CurrentFigureFn&       current_figure)
+void remove_saved(DataInteraction&                   di,
+                  const std::vector<SavedTip>&       saved,
+                  const DataInteraction::StepFigure& on,
+                  const CurrentFigureFn&             current_figure)
 {
-    Figure* fig = current_figure ? current_figure() : nullptr;
+    Figure* fig = step_target(di, on, current_figure);
     if (!fig)
         return;
     for (const auto& s : saved)
@@ -198,18 +209,19 @@ bool remove_marker_undoable(DataInteraction& di,
     {
         DataInteraction* dip   = &di;
         const auto       alive = di.alive();
+        const auto       on    = di.step_figure(current_figure ? current_figure() : nullptr);
         undo->push(UndoAction{"Remove data tip",
-                              [dip, saved, current_figure, alive]()
+                              [dip, saved, on, current_figure, alive]()
                               {
                                   if (alive.expired())
                                       return;
-                                  restore_markers(*dip, saved, current_figure);
+                                  restore_markers(*dip, saved, on, current_figure);
                               },
-                              [dip, saved, current_figure, alive]()
+                              [dip, saved, on, current_figure, alive]()
                               {
                                   if (alive.expired())
                                       return;
-                                  remove_saved(*dip, saved, current_figure);
+                                  remove_saved(*dip, saved, on, current_figure);
                               },
                               &UI_STATE_OWNER});
     }
@@ -237,18 +249,19 @@ size_t clear_figure_markers_undoable(DataInteraction& di,
     {
         DataInteraction* dip   = &di;
         const auto       alive = di.alive();
+        const auto       on    = di.step_figure(&figure);
         undo->push(UndoAction{saved.size() == 1 ? "Clear data tip" : "Clear data tips",
-                              [dip, saved, current_figure, alive]()
+                              [dip, saved, on, current_figure, alive]()
                               {
                                   if (alive.expired())
                                       return;
-                                  restore_markers(*dip, saved, current_figure);
+                                  restore_markers(*dip, saved, on, current_figure);
                               },
-                              [dip, saved, current_figure, alive]()
+                              [dip, saved, on, current_figure, alive]()
                               {
                                   if (alive.expired())
                                       return;
-                                  remove_saved(*dip, saved, current_figure);
+                                  remove_saved(*dip, saved, on, current_figure);
                               },
                               &UI_STATE_OWNER});
     }

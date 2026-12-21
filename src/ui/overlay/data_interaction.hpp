@@ -15,6 +15,7 @@
     #include "compare_readout.hpp"
     #include "crosshair.hpp"
     #include "data_marker.hpp"
+    #include "marker_actions.hpp"
     #include "ui/input/input.hpp"
     #include "legend_interaction.hpp"
     #include "offview_hint.hpp"
@@ -267,6 +268,24 @@ class DataInteraction
     // Undo steps that reach this object hold alive() and do nothing once it expired.
     std::weak_ptr<const void> alive() const { return alive_.watch(); }
 
+    // How tip and annotation undo steps find the figure they were made on,
+    // also after a tab switch: FigureLookup::id_of when the step is made,
+    // FigureLookup::resolve when it runs (nullptr once the figure is closed).
+    // Without a lookup a step acts only while its figure is the current one.
+    void set_figure_lookup(FigureLookup lookup) { figure_lookup_ = std::move(lookup); }
+
+    // The figure an undo step belongs to.  Node IDs are per figure (two
+    // figures can share an axes ID), so a step must find its own figure.
+    struct StepFigure
+    {
+        FigureId      id  = INVALID_FIGURE_ID;   // by the lookup
+        const Figure* fig = nullptr;             // without one: compared, never dereferenced
+    };
+    StepFigure step_figure(const Figure* fig) const;
+    // The live figure @p on names: by its ID with a lookup, else @p current
+    // when it is that figure; nullptr when it is not there.
+    Figure* resolve(const StepFigure& on, Figure* current) const;
+
     // Set snap radius for nearest-point detection (in pixels)
     void  set_snap_radius(float px);
     float snap_radius() const { return tooltip_.snap_radius(); }
@@ -350,17 +369,34 @@ class DataInteraction
 
    private:
     // Undo / redo of data tips and annotations.  They run later, when the
-    // series or axes may be gone: they hold IDs (Series::instance_id(),
-    // Axes::node_id()), find them in the current figure and do nothing when
-    // they are not there.  `hint` is the list index the object had.
-    void restore_tip(size_t hint, const DataMarker& snap, std::uint64_t series_id);
-    void take_tip(size_t hint, const DataMarker& snap, std::uint64_t series_id);
-    void move_tip(size_t hint, std::uint64_t series_id, size_t from_pt, size_t to_pt);
+    // series or axes may be gone: they hold IDs (their figure, see
+    // StepFigure; Series::instance_id(), Axes::node_id()), find them in that
+    // figure and do nothing when they are not there.  `hint` is the list
+    // index the object had.
+    void restore_tip(const StepFigure& on,
+                     size_t            hint,
+                     const DataMarker& snap,
+                     std::uint64_t     series_id);
+    void take_tip(const StepFigure& on,
+                  size_t            hint,
+                  const DataMarker& snap,
+                  std::uint64_t     series_id);
+    void move_tip(const StepFigure& on,
+                  size_t            hint,
+                  std::uint64_t     series_id,
+                  size_t            from_pt,
+                  size_t            to_pt);
     // The step for pinning (pin) or removing a tip: one of the two above each way.
-    UndoAction  tip_step(std::string label, bool pin, size_t idx, const DataMarker& snap);
-    const Axes* axes_by_node(std::uint64_t node) const;
-    void        restore_annotation(size_t hint, Annotation snap, std::uint64_t axes_node);
-    void        take_annotation(size_t hint, const Annotation& snap, std::uint64_t axes_node);
+    UndoAction         tip_step(std::string label, bool pin, size_t idx, const DataMarker& snap);
+    static const Axes* axes_by_node(const Figure& fig, std::uint64_t node);
+    void               restore_annotation(const StepFigure& on,
+                                          size_t            hint,
+                                          Annotation        snap,
+                                          std::uint64_t     axes_node);
+    void               take_annotation(const StepFigure& on,
+                                       size_t            hint,
+                                       const Annotation& snap,
+                                       std::uint64_t     axes_node);
 
     // Dispatch series/point callbacks from current nearest_ selection.
     // Returns true when dispatch succeeded.
@@ -426,6 +462,7 @@ class DataInteraction
     AxisLinkManager* axis_link_mgr_ = nullptr;
     UndoManager*     undo_mgr_      = nullptr;
     AliveToken       alive_;
+    FigureLookup     figure_lookup_;   // see set_figure_lookup()
 
     ui::ThemeManager* theme_mgr_ = nullptr;
 

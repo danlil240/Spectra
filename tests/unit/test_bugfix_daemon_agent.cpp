@@ -174,12 +174,12 @@ TEST(TopicFollow, FitsAxesOnlyWhileFollowing)
 {
     FigureModel model;
     auto        fid = model.create_figure("f");
-    model.add_axes(fid, 0.0, 1.0, 0.0, 1.0);   // a topic's axes (topic_message_handler.cpp)
+    model.add_axes(fid);   // autoscaled, no explicit limits
     uint32_t si = 0;
     model.add_series_with_diff(fid, "s", "line", 0, si);
     model.append_series_data(fid, si, {0.0f, -2.0f, 10.0f, 8.0f});
 
-    // Not following: no refit, limits stay at the 0..1 default.
+    // Not following: no refit, the axes stays autoscaled.
     EXPECT_TRUE(model.fit_followed_axes(fid, 0).empty());
 
     model.set_follow_data(fid, 0, true);
@@ -207,7 +207,7 @@ TEST(TopicFollow, Fits3DAxesIncludingZ)
 {
     FigureModel model;
     auto        fid = model.create_figure("f");
-    model.add_axes(fid, 0, 1, 0, 1, true);
+    model.add_axes(fid, true);   // autoscaled: z is fitted too
     uint32_t si = 0;
     model.add_series_with_diff(fid, "s", "line3d", 0, si);
     model.append_series_data(fid, si, {0, 0, 0, 2, 4, 6});
@@ -224,8 +224,8 @@ TEST(TopicFollow, IgnoresOtherAxesAndNonFiniteData)
 {
     FigureModel model;
     auto        fid = model.create_figure("f");
-    model.add_axes(fid, 0.0, 1.0, 0.0, 1.0);   // topics' axes (topic_message_handler.cpp)
-    model.add_axes(fid, 0.0, 1.0, 0.0, 1.0);
+    model.add_axes(fid);
+    model.add_axes(fid);
     uint32_t a = 0, b = 0;
     model.add_series_with_diff(fid, "a", "line", 0, a);
     model.add_series_with_diff(fid, "b", "line", 1, b);

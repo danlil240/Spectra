@@ -597,6 +597,9 @@ std::vector<ipc::DiffOp> FigureModel::fit_followed_axes(uint64_t figure_id, uint
     Range      rx, ry, rz;
     bool       is_3d = false;
     AxisLimits cx, cy, cz;
+    // Whether the axes has its limits set: an autoscaled one may show the
+    // fit already, but only explicit limits reach the clients' documents.
+    bool pinned_xy = false, pinned_z = false;
     {
         std::lock_guard lock(mu_);
         FigureData*     fd = owned(figure_id);
@@ -606,8 +609,15 @@ std::vector<ipc::DiffOp> FigureModel::fit_followed_axes(uint64_t figure_id, uint
         const auto& list = fd->follow_axes;
         if (std::find(list.begin(), list.end(), axes_index) == list.end())
             return {};
-        is_3d = dynamic_cast<Axes3D*>(ax) != nullptr;
         limits_of(ax, cx, cy, &cz);
+        if (auto* a3 = dynamic_cast<Axes3D*>(ax))
+        {
+            is_3d     = true;
+            pinned_xy = a3->explicit_xlim() && a3->explicit_ylim();
+            pinned_z  = a3->explicit_zlim().has_value();
+        }
+        else if (auto* a2 = dynamic_cast<Axes*>(ax))
+            pinned_xy = a2->explicit_xlim() && a2->explicit_ylim();
         // Only point series: bars, surfaces and the like are not fed by topics.
         auto add2 = [&](const Series& s, std::span<const float> xs, std::span<const float> ys)
         {
@@ -646,12 +656,12 @@ std::vector<ipc::DiffOp> FigureModel::fit_followed_axes(uint64_t figure_id, uint
     std::vector<ipc::DiffOp> ops;
     const auto [x0, x1] = rx.padded();
     const auto [y0, y1] = ry.padded();
-    if (x0 != cx.min || x1 != cx.max || y0 != cy.min || y1 != cy.max)
+    if (!pinned_xy || x0 != cx.min || x1 != cx.max || y0 != cy.min || y1 != cy.max)
         ops.push_back(set_axis_limits(figure_id, axes_index, x0, x1, y0, y1));
     if (is_3d && rz.any)
     {
         const auto [z0, z1] = rz.padded();
-        if (z0 != cz.min || z1 != cz.max)
+        if (!pinned_z || z0 != cz.min || z1 != cz.max)
             ops.push_back(set_axis_zlimits(figure_id, axes_index, z0, z1));
     }
     return ops;

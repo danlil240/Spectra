@@ -13,6 +13,10 @@ summarise the main changes rather than listing every commit.
 
 ### Changed
 
+- In the app, undoing an inspector or property edit (colour, width, limits, title, labels, axis
+  and figure properties) finds its axes and series by ID instead of holding pointers to them, so
+  it still reaches a series that was cut and pasted back, and does nothing once its figure is
+  closed. Other undo steps work as before.
 - Axes and series have IDs that last: `.spectra` files and the documents the backend sends keep
   them (`node_id()` on `Series` and `AxesBase`), so later changes can name a series instead of
   its position. Files stay at version 8 and open in older releases, which ignore the IDs; older

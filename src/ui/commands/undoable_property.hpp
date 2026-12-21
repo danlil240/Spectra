@@ -56,10 +56,11 @@ inline void undoable_axis_style(UndoManager*       mgr,
     if (!mgr || unchanged)
         return;
     AxesBase* ptr = &ax;
-    mgr->push(UndoAction{description,
-                         [ptr, before]() { ptr->axis_style() = before; },
-                         [ptr, after]() { ptr->axis_style() = after; },
-                         owner});
+    mgr->push(UndoAction::property_change(
+        description,
+        [ptr, before]() { ptr->axis_style() = before; },
+        [ptr, after]() { ptr->axis_style() = after; },
+        owner));
 }
 
 // ─── Axis limits ─────────────────────────────────────────────────────────────
@@ -73,9 +74,10 @@ inline void undoable_xlim(UndoManager* mgr, Axes& ax, float new_min, float new_m
         Axes*      ptr    = &ax;
         AxisLimits before = old;
         AxisLimits after{new_min, new_max};
-        mgr->push(UndoAction{"Change X limits",
-                             [ptr, before]() { ptr->xlim(before.min, before.max); },
-                             [ptr, after]() { ptr->xlim(after.min, after.max); }});
+        mgr->push(UndoAction::property_change(
+            "Change X limits",
+            [ptr, before]() { ptr->xlim(before.min, before.max); },
+            [ptr, after]() { ptr->xlim(after.min, after.max); }));
     }
 }
 
@@ -88,9 +90,10 @@ inline void undoable_ylim(UndoManager* mgr, Axes& ax, float new_min, float new_m
         Axes*      ptr    = &ax;
         AxisLimits before = old;
         AxisLimits after{new_min, new_max};
-        mgr->push(UndoAction{"Change Y limits",
-                             [ptr, before]() { ptr->ylim(before.min, before.max); },
-                             [ptr, after]() { ptr->ylim(after.min, after.max); }});
+        mgr->push(UndoAction::property_change(
+            "Change Y limits",
+            [ptr, before]() { ptr->ylim(before.min, before.max); },
+            [ptr, after]() { ptr->ylim(after.min, after.max); }));
     }
 }
 
@@ -103,17 +106,18 @@ inline void undoable_set_limits(UndoManager* mgr, Axes& ax, AxisLimits new_x, Ax
     if (mgr)
     {
         Axes* ptr = &ax;
-        mgr->push(UndoAction{"Change axis limits",
-                             [ptr, old_x, old_y]()
-                             {
-                                 ptr->xlim(old_x.min, old_x.max);
-                                 ptr->ylim(old_y.min, old_y.max);
-                             },
-                             [ptr, new_x, new_y]()
-                             {
-                                 ptr->xlim(new_x.min, new_x.max);
-                                 ptr->ylim(new_y.min, new_y.max);
-                             }});
+        mgr->push(UndoAction::property_change(
+            "Change axis limits",
+            [ptr, old_x, old_y]()
+            {
+                ptr->xlim(old_x.min, old_x.max);
+                ptr->ylim(old_y.min, old_y.max);
+            },
+            [ptr, new_x, new_y]()
+            {
+                ptr->xlim(new_x.min, new_x.max);
+                ptr->ylim(new_y.min, new_y.max);
+            }));
     }
 }
 
@@ -127,10 +131,11 @@ inline void undoable_toggle_grid(UndoManager* mgr, Axes& ax, const void* owner =
     if (mgr)
     {
         Axes* ptr = &ax;
-        mgr->push(UndoAction{new_val ? "Show grid" : "Hide grid",
-                             [ptr, old_val]() { ptr->set_grid_enabled(old_val); },
-                             [ptr, new_val]() { ptr->set_grid_enabled(new_val); },
-                             owner});
+        mgr->push(UndoAction::property_change(
+            new_val ? "Show grid" : "Hide grid",
+            [ptr, old_val]() { ptr->set_grid_enabled(old_val); },
+            [ptr, new_val]() { ptr->set_grid_enabled(new_val); },
+            owner));
     }
 }
 
@@ -144,10 +149,11 @@ inline void undoable_toggle_border(UndoManager* mgr, Axes& ax, const void* owner
     if (mgr)
     {
         Axes* ptr = &ax;
-        mgr->push(UndoAction{new_val ? "Show border" : "Hide border",
-                             [ptr, old_val]() { ptr->set_border_enabled(old_val); },
-                             [ptr, new_val]() { ptr->set_border_enabled(new_val); },
-                             owner});
+        mgr->push(UndoAction::property_change(
+            new_val ? "Show border" : "Hide border",
+            [ptr, old_val]() { ptr->set_border_enabled(old_val); },
+            [ptr, new_val]() { ptr->set_border_enabled(new_val); },
+            owner));
     }
 }
 
@@ -162,9 +168,10 @@ inline void undoable_toggle_series_visibility(UndoManager* mgr, Series& s)
     {
         Series*     ptr  = &s;
         std::string name = s.label().empty() ? "series" : s.label();
-        mgr->push(UndoAction{new_val ? "Show " + name : "Hide " + name,
-                             [ptr, old_val]() { ptr->visible(old_val); },
-                             [ptr, new_val]() { ptr->visible(new_val); }});
+        mgr->push(UndoAction::property_change(
+            new_val ? "Show " + name : "Hide " + name,
+            [ptr, old_val]() { ptr->visible(old_val); },
+            [ptr, new_val]() { ptr->visible(new_val); }));
     }
 }
 
@@ -179,16 +186,17 @@ inline void undoable_set_series_color(UndoManager* mgr, Series& s, const Color& 
     if (mgr)
     {
         Series* ptr = &s;
-        mgr->push(UndoAction{"Change color of " + (s.label().empty() ? "series" : s.label()),
-                             [ptr, old_color, old_auto_index, old_letter]()
-                             {
-                                 // Undo back to a palette / format-letter colour keeps
-                                 // following the theme.
-                                 ptr->set_color(old_color);
-                                 ptr->set_auto_color_index(old_auto_index);
-                                 ptr->set_color_letter(old_letter);
-                             },
-                             [ptr, new_color]() { ptr->set_color(new_color); }});
+        mgr->push(UndoAction::property_change(
+            "Change color of " + (s.label().empty() ? "series" : s.label()),
+            [ptr, old_color, old_auto_index, old_letter]()
+            {
+                // Undo back to a palette / format-letter colour keeps
+                // following the theme.
+                ptr->set_color(old_color);
+                ptr->set_auto_color_index(old_auto_index);
+                ptr->set_color_letter(old_letter);
+            },
+            [ptr, new_color]() { ptr->set_color(new_color); }));
     }
 }
 
@@ -201,9 +209,10 @@ inline void undoable_set_line_width(UndoManager* mgr, LineSeries& ls, float new_
     if (mgr)
     {
         LineSeries* ptr = &ls;
-        mgr->push(UndoAction{"Change line width",
-                             [ptr, old_width]() { ptr->width(old_width); },
-                             [ptr, new_width]() { ptr->width(new_width); }});
+        mgr->push(UndoAction::property_change(
+            "Change line width",
+            [ptr, old_width]() { ptr->width(old_width); },
+            [ptr, new_width]() { ptr->width(new_width); }));
     }
 }
 
@@ -216,9 +225,10 @@ inline void undoable_set_marker_size(UndoManager* mgr, ScatterSeries& sc, float 
     if (mgr)
     {
         ScatterSeries* ptr = &sc;
-        mgr->push(UndoAction{"Change marker size",
-                             [ptr, old_size]() { ptr->size(old_size); },
-                             [ptr, new_size]() { ptr->size(new_size); }});
+        mgr->push(UndoAction::property_change(
+            "Change marker size",
+            [ptr, old_size]() { ptr->size(old_size); },
+            [ptr, new_size]() { ptr->size(new_size); }));
     }
 }
 
@@ -231,9 +241,10 @@ inline void undoable_set_line_style(UndoManager* mgr, Series& s, LineStyle new_s
     if (mgr)
     {
         Series* ptr = &s;
-        mgr->push(UndoAction{"Change line style",
-                             [ptr, old_style]() { ptr->line_style(old_style); },
-                             [ptr, new_style]() { ptr->line_style(new_style); }});
+        mgr->push(UndoAction::property_change(
+            "Change line style",
+            [ptr, old_style]() { ptr->line_style(old_style); },
+            [ptr, new_style]() { ptr->line_style(new_style); }));
     }
 }
 
@@ -246,9 +257,10 @@ inline void undoable_set_marker_style(UndoManager* mgr, Series& s, MarkerStyle n
     if (mgr)
     {
         Series* ptr = &s;
-        mgr->push(UndoAction{"Change marker style",
-                             [ptr, old_style]() { ptr->marker_style(old_style); },
-                             [ptr, new_style]() { ptr->marker_style(new_style); }});
+        mgr->push(UndoAction::property_change(
+            "Change marker style",
+            [ptr, old_style]() { ptr->marker_style(old_style); },
+            [ptr, new_style]() { ptr->marker_style(new_style); }));
     }
 }
 
@@ -261,9 +273,10 @@ inline void undoable_set_series_marker_size(UndoManager* mgr, Series& s, float n
     if (mgr)
     {
         Series* ptr = &s;
-        mgr->push(UndoAction{"Change marker size",
-                             [ptr, old_size]() { ptr->marker_size(old_size); },
-                             [ptr, new_size]() { ptr->marker_size(new_size); }});
+        mgr->push(UndoAction::property_change(
+            "Change marker size",
+            [ptr, old_size]() { ptr->marker_size(old_size); },
+            [ptr, new_size]() { ptr->marker_size(new_size); }));
     }
 }
 
@@ -276,9 +289,10 @@ inline void undoable_set_opacity(UndoManager* mgr, Series& s, float new_opacity)
     if (mgr)
     {
         Series* ptr = &s;
-        mgr->push(UndoAction{"Change opacity",
-                             [ptr, old_opacity]() { ptr->opacity(old_opacity); },
-                             [ptr, new_opacity]() { ptr->opacity(new_opacity); }});
+        mgr->push(UndoAction::property_change(
+            "Change opacity",
+            [ptr, old_opacity]() { ptr->opacity(old_opacity); },
+            [ptr, new_opacity]() { ptr->opacity(new_opacity); }));
     }
 }
 
@@ -292,10 +306,11 @@ inline void undoable_toggle_legend(UndoManager* mgr, Figure& fig)
     if (mgr)
     {
         Figure* ptr = &fig;
-        mgr->push(UndoAction{new_val ? "Show legend" : "Hide legend",
-                             [ptr, old_val]() { ptr->legend().visible = old_val; },
-                             [ptr, new_val]() { ptr->legend().visible = new_val; },
-                             ptr});
+        mgr->push(UndoAction::property_change(
+            new_val ? "Show legend" : "Hide legend",
+            [ptr, old_val]() { ptr->legend().visible = old_val; },
+            [ptr, new_val]() { ptr->legend().visible = new_val; },
+            ptr));
     }
 }
 
@@ -308,9 +323,10 @@ inline void undoable_set_title(UndoManager* mgr, Axes& ax, const std::string& ne
     if (mgr)
     {
         Axes* ptr = &ax;
-        mgr->push(UndoAction{"Change title",
-                             [ptr, old_title]() { ptr->title(old_title); },
-                             [ptr, new_title]() { ptr->title(new_title); }});
+        mgr->push(UndoAction::property_change(
+            "Change title",
+            [ptr, old_title]() { ptr->title(old_title); },
+            [ptr, new_title]() { ptr->title(new_title); }));
     }
 }
 
@@ -321,9 +337,10 @@ inline void undoable_set_xlabel(UndoManager* mgr, Axes& ax, const std::string& n
     if (mgr)
     {
         Axes* ptr = &ax;
-        mgr->push(UndoAction{"Change X label",
-                             [ptr, old_label]() { ptr->xlabel(old_label); },
-                             [ptr, new_label]() { ptr->xlabel(new_label); }});
+        mgr->push(UndoAction::property_change(
+            "Change X label",
+            [ptr, old_label]() { ptr->xlabel(old_label); },
+            [ptr, new_label]() { ptr->xlabel(new_label); }));
     }
 }
 
@@ -334,9 +351,10 @@ inline void undoable_set_ylabel(UndoManager* mgr, Axes& ax, const std::string& n
     if (mgr)
     {
         Axes* ptr = &ax;
-        mgr->push(UndoAction{"Change Y label",
-                             [ptr, old_label]() { ptr->ylabel(old_label); },
-                             [ptr, new_label]() { ptr->ylabel(new_label); }});
+        mgr->push(UndoAction::property_change(
+            "Change Y label",
+            [ptr, old_label]() { ptr->ylabel(old_label); },
+            [ptr, new_label]() { ptr->ylabel(new_label); }));
     }
 }
 
@@ -454,6 +472,8 @@ inline void undoable_reset_view(UndoManager* mgr, Figure& fig)
     auto after = capture_figure_axes(fig);
     if (mgr)
     {
+        // Not as ops: auto_fit() leaves the limits autoscaled, but the redo
+        // callback sets them explicit, so it never gives the pushed state back.
         mgr->push(UndoAction{"Reset view",
                              [before]() { restore_figure_axes(before); },
                              [after]() { restore_figure_axes(after); },

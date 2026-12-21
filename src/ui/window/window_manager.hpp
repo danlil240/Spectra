@@ -384,6 +384,10 @@ class WindowManager
     // Process-scoped settings store passed through to each window UI context.
     void set_settings_store(ui::settings::SettingsStore* s) { settings_store_ = s; }
 
+    // Windows made from now on keep their undo steps as ops by node ID
+    // (WindowUIContextBuildOptions::ops_undo): the in-process app.
+    void set_ops_undo(bool on) { ops_undo_ = on; }
+
     // Shared overlay registry (owned here, shared with all windows and PluginManager).
     OverlayRegistry& overlay_registry() { return shared_overlay_registry_; }
 
@@ -477,6 +481,7 @@ class WindowManager
     FigureUnregisteringHandler figure_unregistering_handler_;
     WindowUIDestroyingHandler  window_ui_destroying_handler_;
     WindowUICreatedHandler     window_ui_created_handler_;
+    bool                       ops_undo_ = false;
 
     // Cross-window drag target tracking
     uint32_t            drag_target_window_id_ = 0;

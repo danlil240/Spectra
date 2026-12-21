@@ -549,17 +549,18 @@ void Inspector::draw_figure_properties(Figure& fig)
                 if (undo_mgr_)
                 {
                     Figure* fig_ptr = &fig;
-                    undo_mgr_->push(UndoAction{"Reset figure style to defaults",
-                                               [fig_ptr, old_sty, old_leg]()
-                                               {
-                                                   fig_ptr->style()  = old_sty;
-                                                   fig_ptr->legend() = old_leg;
-                                               },
-                                               [fig_ptr]()
-                                               {
-                                                   fig_ptr->style()  = FigureStyle{};
-                                                   fig_ptr->legend() = LegendConfig{};
-                                               }});
+                    undo_mgr_->push(UndoAction::property_change(
+                        "Reset figure style to defaults",
+                        [fig_ptr, old_sty, old_leg]()
+                        {
+                            fig_ptr->style()  = old_sty;
+                            fig_ptr->legend() = old_leg;
+                        },
+                        [fig_ptr]()
+                        {
+                            fig_ptr->style()  = FigureStyle{};
+                            fig_ptr->legend() = LegendConfig{};
+                        }));
                 }
             }
             widgets::end_group();
@@ -1923,20 +1924,20 @@ void Inspector::draw_axes3d_properties(Axes3D& ax, int index)
                         if (undo_mgr_)
                         {
                             Axes3D* ax_ptr = &ax;
-                            undo_mgr_->push(
-                                UndoAction{new_mode == Camera::ProjectionMode::Orthographic
-                                               ? "Orthographic projection"
-                                               : "Perspective projection",
-                                           [ax_ptr, before]()
-                                           {
-                                               ax_ptr->camera() = before;
-                                               ax_ptr->camera().update_position_from_orbit();
-                                           },
-                                           [ax_ptr, after]()
-                                           {
-                                               ax_ptr->camera() = after;
-                                               ax_ptr->camera().update_position_from_orbit();
-                                           }});
+                            undo_mgr_->push(UndoAction::property_change(
+                                new_mode == Camera::ProjectionMode::Orthographic
+                                    ? "Orthographic projection"
+                                    : "Perspective projection",
+                                [ax_ptr, before]()
+                                {
+                                    ax_ptr->camera() = before;
+                                    ax_ptr->camera().update_position_from_orbit();
+                                },
+                                [ax_ptr, after]()
+                                {
+                                    ax_ptr->camera() = after;
+                                    ax_ptr->camera().update_position_from_orbit();
+                                }));
                         }
                     }
                 }
@@ -1949,10 +1950,10 @@ void Inspector::draw_axes3d_properties(Axes3D& ax, int index)
                 if (undo_mgr_)
                 {
                     Axes3D* ax_ptr = &ax;
-                    undo_mgr_->push(UndoAction{equal ? "Equal 3D aspect" : "Free 3D aspect",
-                                               [ax_ptr, old_equal]()
-                                               { ax_ptr->equal_aspect(old_equal); },
-                                               [ax_ptr, equal]() { ax_ptr->equal_aspect(equal); }});
+                    undo_mgr_->push(UndoAction::property_change(
+                        equal ? "Equal 3D aspect" : "Free 3D aspect",
+                        [ax_ptr, old_equal]() { ax_ptr->equal_aspect(old_equal); },
+                        [ax_ptr, equal]() { ax_ptr->equal_aspect(equal); }));
                 }
             }
             float az = cam.azimuth;
@@ -1981,17 +1982,18 @@ void Inspector::draw_axes3d_properties(Axes3D& ax, int index)
                 if (undo_mgr_)
                 {
                     Axes3D* ax_ptr = &ax;
-                    undo_mgr_->push(UndoAction{"Reset 3D camera",
-                                               [ax_ptr, before]()
-                                               {
-                                                   ax_ptr->camera() = before;
-                                                   ax_ptr->camera().update_position_from_orbit();
-                                               },
-                                               [ax_ptr, after]()
-                                               {
-                                                   ax_ptr->camera() = after;
-                                                   ax_ptr->camera().update_position_from_orbit();
-                                               }});
+                    undo_mgr_->push(UndoAction::property_change(
+                        "Reset 3D camera",
+                        [ax_ptr, before]()
+                        {
+                            ax_ptr->camera() = before;
+                            ax_ptr->camera().update_position_from_orbit();
+                        },
+                        [ax_ptr, after]()
+                        {
+                            ax_ptr->camera() = after;
+                            ax_ptr->camera().update_position_from_orbit();
+                        }));
                 }
             }
             widgets::end_group();
@@ -2020,23 +2022,24 @@ void Inspector::draw_axes3d_properties(Axes3D& ax, int index)
                     const auto   after_z   = ax.z_limits();
                     const Camera after_cam = ax.camera();
                     Axes3D*      ax_ptr    = &ax;
-                    undo_mgr_->push(UndoAction{"Auto-fit 3D",
-                                               [ax_ptr, before_x, before_y, before_z, before_cam]()
-                                               {
-                                                   ax_ptr->xlim(before_x.min, before_x.max);
-                                                   ax_ptr->ylim(before_y.min, before_y.max);
-                                                   ax_ptr->zlim(before_z.min, before_z.max);
-                                                   ax_ptr->camera() = before_cam;
-                                                   ax_ptr->camera().update_position_from_orbit();
-                                               },
-                                               [ax_ptr, after_x, after_y, after_z, after_cam]()
-                                               {
-                                                   ax_ptr->xlim(after_x.min, after_x.max);
-                                                   ax_ptr->ylim(after_y.min, after_y.max);
-                                                   ax_ptr->zlim(after_z.min, after_z.max);
-                                                   ax_ptr->camera() = after_cam;
-                                                   ax_ptr->camera().update_position_from_orbit();
-                                               }});
+                    undo_mgr_->push(UndoAction::property_change(
+                        "Auto-fit 3D",
+                        [ax_ptr, before_x, before_y, before_z, before_cam]()
+                        {
+                            ax_ptr->xlim(before_x.min, before_x.max);
+                            ax_ptr->ylim(before_y.min, before_y.max);
+                            ax_ptr->zlim(before_z.min, before_z.max);
+                            ax_ptr->camera() = before_cam;
+                            ax_ptr->camera().update_position_from_orbit();
+                        },
+                        [ax_ptr, after_x, after_y, after_z, after_cam]()
+                        {
+                            ax_ptr->xlim(after_x.min, after_x.max);
+                            ax_ptr->ylim(after_y.min, after_y.max);
+                            ax_ptr->zlim(after_z.min, after_z.max);
+                            ax_ptr->camera() = after_cam;
+                            ax_ptr->camera().update_position_from_orbit();
+                        }));
                 }
             }
             widgets::end_group();

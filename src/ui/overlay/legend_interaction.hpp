@@ -13,6 +13,7 @@
     #include <unordered_map>
     #include <vector>
 
+    #include "core/live_objects.hpp"
     #include "legend_solo.hpp"
 
 struct ImFont;
@@ -124,18 +125,23 @@ class LegendInteraction
     // ─── Right-click on a row ───────────────────────────────────────────
 
     // The legend row right-clicked since the last call (series == nullptr when
-    // none).  Reading it clears it.  The legend never acts on the click itself:
-    // the owner decides what a right-click on an entry opens.
+    // none).  Reading it clears it.  A request recorded in an earlier frame is
+    // dropped once the series or axes it names is gone.  The legend never acts
+    // on the click itself: the owner decides what a right-click on an entry
+    // opens.
     struct ContextRequest
     {
-        Series*   series = nullptr;
-        AxesBase* axes   = nullptr;   // axes whose legend holds the row
+        LivePtr<Series>   series = nullptr;
+        LivePtr<AxesBase> axes   = nullptr;   // axes whose legend holds the row
     };
     ContextRequest take_context_request()
     {
         const ContextRequest r = context_request_;
         context_request_       = {};
-        return r;
+        if ((r.series.id() == 0 || r.series.get() != nullptr)
+            && (r.axes.id() == 0 || r.axes.get() != nullptr))
+            return r;
+        return {};
     }
 
     // Draw long labels cut in the middle ("battery_st...voltage_v") so both the

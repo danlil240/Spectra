@@ -119,12 +119,12 @@ void Renderer::draw_stat_fill(SeriesGpuData&             gpu,
 {
     if (gpu.fill_buffer && gpu.fill_vertex_count > 0 && style.fill_alpha > 0.0f)
     {
-        backend_.bind_pipeline(stat_fill_pipeline_);
+        cmd().bind_pipeline(stat_fill_pipeline_);
         SeriesPushConstants fill_pc = pc;
         fill_pc.color[3] *= style.fill_alpha;
-        backend_.push_constants(fill_pc);
-        backend_.bind_buffer(gpu.fill_buffer, 0);
-        backend_.draw(static_cast<uint32_t>(gpu.fill_vertex_count));
+        cmd().push_constants(fill_pc);
+        cmd().bind_buffer(gpu.fill_buffer, 0);
+        cmd().draw(static_cast<uint32_t>(gpu.fill_vertex_count));
     }
     if (style.edge_width > 0.0f && outline_points > 1)
     {
@@ -226,11 +226,11 @@ bool Renderer::draw_density_line(const LineSeries&          line,
     ipc.dash_pattern[2] = static_cast<float>(ay0 - view_cy);
     ipc.dash_pattern[3] = static_cast<float>(ay1 - view_cy);
     ipc.dash_count      = 2;   // FLAG_RGBA
-    backend_.bind_pipeline(image2d_pipeline_);
-    backend_.push_constants(ipc);
-    backend_.bind_texture(gpu.density_texture, 0);
-    backend_.bind_texture(gpu.density_texture, 1);
-    backend_.draw(6);
+    cmd().bind_pipeline(image2d_pipeline_);
+    cmd().push_constants(ipc);
+    cmd().bind_texture(gpu.density_texture, 0);
+    cmd().bind_texture(gpu.density_texture, 1);
+    cmd().draw(6);
     return true;
 }
 
@@ -244,10 +244,10 @@ void Renderer::draw_polyline(SeriesPushConstants pc,
     const BufferHandle phase =
         pc.dash_count > 0 ? prepare_dash_phase_buffer(gpu, pc.dash_total) : BufferHandle{};
     set_line_polyline(pc, first_seg, first_seg + seg_count, static_cast<bool>(phase));
-    backend_.bind_pipeline(line_pipeline_);
-    backend_.push_constants(pc);
-    backend_.bind_buffer(phase ? phase : gpu.ssbo, 0);
-    backend_.draw(seg_count * 6, first_seg * 6);
+    cmd().bind_pipeline(line_pipeline_);
+    cmd().push_constants(pc);
+    cmd().bind_buffer(phase ? phase : gpu.ssbo, 0);
+    cmd().draw(seg_count * 6, first_seg * 6);
 }
 
 void Renderer::render_series(Series&             series,
@@ -377,15 +377,15 @@ void Renderer::render_series(Series&             series,
             }
             if (style.has_marker() && pt_count > 0 && (!gpu.line_transformed || gpu.marker_count))
             {
-                backend_.bind_pipeline(scatter_pipeline_);
+                cmd().bind_pipeline(scatter_pipeline_);
                 pc.point_size = style.marker_size;
-                backend_.push_constants(pc);
-                backend_.bind_buffer(gpu.ssbo, 0);
+                cmd().push_constants(pc);
+                cmd().bind_buffer(gpu.ssbo, 0);
                 // first_pt is the first *instance*: scatter.vert reads
                 // points[gl_InstanceIndex] and uses gl_VertexIndex % 6 as the corner.
                 // Step lines keep their data points after the line vertices.
                 const uint32_t base = gpu.line_transformed ? gpu.marker_base : 0;
-                backend_.draw_instanced(6, pt_count, 0, base + first_pt);
+                cmd().draw_instanced(6, pt_count, 0, base + first_pt);
             }
             break;
         }
@@ -414,11 +414,11 @@ void Renderer::render_series(Series&             series,
             }
             if (style.has_marker() && pt_count > 0)
             {
-                backend_.bind_pipeline(scatter_pipeline_);
+                cmd().bind_pipeline(scatter_pipeline_);
                 pc.point_size = style.marker_size;
-                backend_.push_constants(pc);
-                backend_.bind_buffer(gpu.ssbo, 0);
-                backend_.draw_instanced(6, pt_count, 0);
+                cmd().push_constants(pc);
+                cmd().bind_buffer(gpu.ssbo, 0);
+                cmd().draw_instanced(6, pt_count, 0);
             }
             break;
         }
@@ -444,9 +444,9 @@ void Renderer::render_series(Series&             series,
                 pc.dash_pattern[1] = scatter->colormap_max();
                 pc._pad2[0]        = 1.0f;
             }
-            backend_.bind_pipeline(use_colormap ? scatter_colormap_pipeline_ : scatter_pipeline_);
+            cmd().bind_pipeline(use_colormap ? scatter_colormap_pipeline_ : scatter_pipeline_);
             if (use_colormap)
-                backend_.bind_texture(lut, 1);
+                cmd().bind_texture(lut, 1);
             pc.point_size = scatter->size();
             // No explicit marker style: filled dot with a theme-contrasting edge.
             const ScatterMarkerParams marker =
@@ -455,9 +455,9 @@ void Renderer::render_series(Series&             series,
                                        plot_colors().bg_canvas.luminance());
             pc.marker_type = marker.marker_type;
             pc._pad2[1]    = marker.edge_mix;
-            backend_.push_constants(pc);
-            backend_.bind_buffer(gpu.ssbo, 0);
-            backend_.draw_instanced(6, static_cast<uint32_t>(scatter->point_count()));
+            cmd().push_constants(pc);
+            cmd().bind_buffer(gpu.ssbo, 0);
+            cmd().draw_instanced(6, static_cast<uint32_t>(scatter->point_count()));
             break;
         }
         case SeriesType::Line3D:
@@ -468,15 +468,15 @@ void Renderer::render_series(Series&             series,
             if (line3d->point_count() > 1)
             {
                 bool is_transparent = (pc.color[3] * pc.opacity) < 0.99f;
-                backend_.bind_pipeline(is_transparent ? line3d_transparent_pipeline_
-                                                      : line3d_pipeline_);
+                cmd().bind_pipeline(is_transparent ? line3d_transparent_pipeline_
+                                                   : line3d_pipeline_);
                 pc.line_width = line3d->width();
                 // Depth shade strength (line3d.frag).
                 pc._pad2[0] = line3d->depth_shade() ? DEPTH_SHADE_STRENGTH : 0.0f;
-                backend_.push_constants(pc);
-                backend_.bind_buffer(gpu.ssbo, 0);
+                cmd().push_constants(pc);
+                cmd().bind_buffer(gpu.ssbo, 0);
                 uint32_t segments = static_cast<uint32_t>(line3d->point_count()) - 1;
-                backend_.draw(segments * 6);
+                cmd().draw(segments * 6);
             }
             break;
         }
@@ -486,8 +486,8 @@ void Renderer::render_series(Series&             series,
                 break;
             auto* scatter3d      = static_cast<ScatterSeries3D*>(&series);
             bool  is_transparent = (pc.color[3] * pc.opacity) < 0.99f;
-            backend_.bind_pipeline(is_transparent ? scatter3d_transparent_pipeline_
-                                                  : scatter3d_pipeline_);
+            cmd().bind_pipeline(is_transparent ? scatter3d_transparent_pipeline_
+                                               : scatter3d_pipeline_);
             pc.point_size = scatter3d->size();
             // Honour the series' marker style (filled, square, ...); without an
             // explicit style use the same default dot as 2D scatter.
@@ -501,9 +501,9 @@ void Renderer::render_series(Series&             series,
             pc._pad2[0] = gpu.ssbo_stride_floats == 8 ? 1.0f : 0.0f;
             // Depth shade strength (scatter3d.frag).
             pc.dash_total = scatter3d->depth_shade() ? DEPTH_SHADE_STRENGTH : 0.0f;
-            backend_.push_constants(pc);
-            backend_.bind_buffer(gpu.ssbo, 0);
-            backend_.draw_instanced(6, static_cast<uint32_t>(scatter3d->point_count()));
+            cmd().push_constants(pc);
+            cmd().bind_buffer(gpu.ssbo, 0);
+            cmd().draw_instanced(6, static_cast<uint32_t>(scatter3d->point_count()));
             break;
         }
         case SeriesType::Surface3D:
@@ -536,10 +536,9 @@ void Renderer::render_series(Series&             series,
                 {
                     if (!surface->is_wireframe_mesh_generated())
                         return;
-                    backend_.bind_pipeline(is_transparent
-                                               ? surface_wireframe3d_transparent_pipeline_
-                                               : surface_wireframe3d_pipeline_);
-                    backend_.bind_texture(lut, 1);
+                    cmd().bind_pipeline(is_transparent ? surface_wireframe3d_transparent_pipeline_
+                                                       : surface_wireframe3d_pipeline_);
+                    cmd().bind_texture(lut, 1);
                     pc._pad2[0] = surface->ambient();
                     pc._pad2[1] = surface->specular();
                     if (surface->shininess() > 0.0f)
@@ -547,10 +546,10 @@ void Renderer::render_series(Series&             series,
                         pc.marker_size = surface->shininess();
                         pc.marker_type = 0;
                     }
-                    backend_.push_constants(pc);
-                    backend_.bind_buffer(gpu.ssbo, 0);
-                    backend_.bind_index_buffer(gpu.index_buffer);
-                    backend_.draw_indexed(
+                    cmd().push_constants(pc);
+                    cmd().bind_buffer(gpu.ssbo, 0);
+                    cmd().bind_index_buffer(gpu.index_buffer);
+                    cmd().draw_indexed(
                         static_cast<uint32_t>(surface->wireframe_mesh().indices.size()));
                 }
                 else
@@ -558,9 +557,9 @@ void Renderer::render_series(Series&             series,
                     if (!surface->is_mesh_generated())
                         return;
                     const auto& surf_mesh = surface->mesh();
-                    backend_.bind_pipeline(is_transparent ? surface3d_transparent_pipeline_
-                                                          : surface3d_pipeline_);
-                    backend_.bind_texture(lut, 1);
+                    cmd().bind_pipeline(is_transparent ? surface3d_transparent_pipeline_
+                                                       : surface3d_pipeline_);
+                    cmd().bind_texture(lut, 1);
                     pc._pad2[0] = surface->ambient();
                     pc._pad2[1] = surface->specular();
                     if (surface->shininess() > 0.0f)
@@ -568,10 +567,10 @@ void Renderer::render_series(Series&             series,
                         pc.marker_size = surface->shininess();
                         pc.marker_type = 0;
                     }
-                    backend_.push_constants(pc);
-                    backend_.bind_buffer(gpu.ssbo, 0);
-                    backend_.bind_index_buffer(sorted_index_buffer_or(gpu, is_transparent));
-                    backend_.draw_indexed(static_cast<uint32_t>(surf_mesh.indices.size()));
+                    cmd().push_constants(pc);
+                    cmd().bind_buffer(gpu.ssbo, 0);
+                    cmd().bind_index_buffer(sorted_index_buffer_or(gpu, is_transparent));
+                    cmd().draw_indexed(static_cast<uint32_t>(surf_mesh.indices.size()));
 
                     // Edge lines over the faces, in the edge colour (unlit).
                     if (surface->show_edges() && gpu.aux_index_buffer && gpu.aux_index_count > 0)
@@ -586,14 +585,13 @@ void Renderer::render_series(Series&             series,
                         epc.dash_pattern[2]     = 0.0f;
                         epc.dash_pattern[5]     = 1.0f;
                         const bool edge_blend   = epc.color[3] * epc.opacity < 0.99f;
-                        backend_.bind_pipeline(edge_blend
-                                                   ? surface_wireframe3d_transparent_pipeline_
-                                                   : surface_wireframe3d_pipeline_);
-                        backend_.bind_texture(lut, 1);
-                        backend_.push_constants(epc);
-                        backend_.bind_buffer(gpu.ssbo, 0);
-                        backend_.bind_index_buffer(gpu.aux_index_buffer);
-                        backend_.draw_indexed(static_cast<uint32_t>(gpu.aux_index_count));
+                        cmd().bind_pipeline(edge_blend ? surface_wireframe3d_transparent_pipeline_
+                                                       : surface_wireframe3d_pipeline_);
+                        cmd().bind_texture(lut, 1);
+                        cmd().push_constants(epc);
+                        cmd().bind_buffer(gpu.ssbo, 0);
+                        cmd().bind_index_buffer(gpu.aux_index_buffer);
+                        cmd().draw_indexed(static_cast<uint32_t>(gpu.aux_index_count));
                     }
                 }
 
@@ -607,11 +605,11 @@ void Renderer::render_series(Series&             series,
                     cpc.dash_pattern[6]     = contour_floor_z_;
                     cpc.color[3]            = 1.0f;
                     cpc.opacity             = 1.0f;
-                    backend_.bind_pipeline(surface_wireframe3d_pipeline_);
-                    backend_.bind_texture(lut, 1);
-                    backend_.push_constants(cpc);
-                    backend_.bind_buffer(gpu.aux_vertex_buffer, 0);
-                    backend_.draw(static_cast<uint32_t>(gpu.aux_vertex_count));
+                    cmd().bind_pipeline(surface_wireframe3d_pipeline_);
+                    cmd().bind_texture(lut, 1);
+                    cmd().push_constants(cpc);
+                    cmd().bind_buffer(gpu.aux_vertex_buffer, 0);
+                    cmd().draw(static_cast<uint32_t>(gpu.aux_vertex_count));
                 }
             }
             break;
@@ -640,20 +638,20 @@ void Renderer::render_series(Series&             series,
                 wpc.dash_pattern[2]     = 0.0f;
                 wpc.dash_pattern[5]     = 3.0f;
                 const bool blend        = (wpc.color[3] * wpc.opacity) < 0.99f;
-                backend_.bind_pipeline(blend ? surface_wireframe3d_transparent_pipeline_
-                                             : surface_wireframe3d_pipeline_);
-                backend_.bind_texture(lut, 1);
-                backend_.push_constants(wpc);
-                backend_.bind_buffer(gpu.ssbo, 0);
-                backend_.bind_index_buffer(gpu.aux_index_buffer);
-                backend_.draw_indexed(static_cast<uint32_t>(gpu.aux_index_count));
+                cmd().bind_pipeline(blend ? surface_wireframe3d_transparent_pipeline_
+                                          : surface_wireframe3d_pipeline_);
+                cmd().bind_texture(lut, 1);
+                cmd().push_constants(wpc);
+                cmd().bind_buffer(gpu.ssbo, 0);
+                cmd().bind_index_buffer(gpu.aux_index_buffer);
+                cmd().draw_indexed(static_cast<uint32_t>(gpu.aux_index_count));
                 break;
             }
             if (gpu.index_buffer)
             {
                 bool is_transparent = (pc.color[3] * pc.opacity) < 0.99f;
-                backend_.bind_pipeline(is_transparent ? mesh3d_transparent_pipeline_
-                                                      : mesh3d_pipeline_);
+                cmd().bind_pipeline(is_transparent ? mesh3d_transparent_pipeline_
+                                                   : mesh3d_pipeline_);
                 pc._pad2[0] = mesh->ambient();
                 pc._pad2[1] = mesh->specular();
                 if (mesh->shininess() > 0.0f)
@@ -661,10 +659,10 @@ void Renderer::render_series(Series&             series,
                     pc.marker_size = mesh->shininess();
                     pc.marker_type = 0;
                 }
-                backend_.push_constants(pc);
-                backend_.bind_buffer(gpu.ssbo, 0);
-                backend_.bind_index_buffer(sorted_index_buffer_or(gpu, is_transparent));
-                backend_.draw_indexed(static_cast<uint32_t>(mesh->indices().size()));
+                cmd().push_constants(pc);
+                cmd().bind_buffer(gpu.ssbo, 0);
+                cmd().bind_index_buffer(sorted_index_buffer_or(gpu, is_transparent));
+                cmd().draw_indexed(static_cast<uint32_t>(mesh->indices().size()));
             }
             break;
         }
@@ -694,12 +692,12 @@ void Renderer::render_series(Series&             series,
             // Render outliers as scatter points (using persistent buffer from upload)
             if (gpu.outlier_buffer && gpu.outlier_count > 0)
             {
-                backend_.bind_pipeline(scatter_pipeline_);
+                cmd().bind_pipeline(scatter_pipeline_);
                 pc.point_size  = 5.0f;
                 pc.marker_type = static_cast<uint32_t>(MarkerStyle::Circle);
-                backend_.push_constants(pc);
-                backend_.bind_buffer(gpu.outlier_buffer, 0);
-                backend_.draw_instanced(6, static_cast<uint32_t>(gpu.outlier_count));
+                cmd().push_constants(pc);
+                cmd().bind_buffer(gpu.outlier_buffer, 0);
+                cmd().draw_instanced(6, static_cast<uint32_t>(gpu.outlier_count));
             }
             break;
         }
@@ -726,12 +724,12 @@ void Renderer::render_series(Series&             series,
             auto* band = static_cast<BandSeries*>(&series);
             if (gpu.fill_buffer && gpu.fill_vertex_count > 0)
             {
-                backend_.bind_pipeline(stat_fill_pipeline_);
+                cmd().bind_pipeline(stat_fill_pipeline_);
                 SeriesPushConstants fill_pc = pc;
                 fill_pc.color[3] *= band->fill_opacity();
-                backend_.push_constants(fill_pc);
-                backend_.bind_buffer(gpu.fill_buffer, 0);
-                backend_.draw(static_cast<uint32_t>(gpu.fill_vertex_count));
+                cmd().push_constants(fill_pc);
+                cmd().bind_buffer(gpu.fill_buffer, 0);
+                cmd().draw(static_cast<uint32_t>(gpu.fill_vertex_count));
             }
             if (band->show_edges() && band->edge_width() > 0.0f && band->point_count() > 1)
             {
@@ -752,11 +750,11 @@ void Renderer::render_series(Series&             series,
                 // Draw head markers if enabled
                 if (stem->show_heads())
                 {
-                    backend_.bind_pipeline(scatter_pipeline_);
+                    cmd().bind_pipeline(scatter_pipeline_);
                     pc.point_size  = style.marker_size > 0.0f ? style.marker_size : 6.0f;
                     pc.marker_type = static_cast<uint32_t>(MarkerStyle::FilledCircle);
-                    backend_.push_constants(pc);
-                    backend_.bind_buffer(gpu.ssbo, 0);
+                    cmd().push_constants(pc);
+                    cmd().bind_buffer(gpu.ssbo, 0);
                     // The SSBO holds 3 vertices per stem: (x, baseline), (x, y),
                     // (NaN, NaN).  The scatter shader reads points[gl_InstanceIndex],
                     // so draw one instance per stem with firstInstance = 3*i + 1
@@ -764,7 +762,7 @@ void Renderer::render_series(Series&             series,
                     // gl_VertexIndex % 6 still enumerates the quad corners).
                     const size_t stem_count = gpu.uploaded_count / 3;
                     for (size_t i = 0; i < stem_count; ++i)
-                        backend_.draw_instanced(6, 1, 0, static_cast<uint32_t>(i * 3 + 1));
+                        cmd().draw_instanced(6, 1, 0, static_cast<uint32_t>(i * 3 + 1));
                 }
             }
             break;
@@ -779,19 +777,19 @@ void Renderer::render_series(Series&             series,
                 const auto total = static_cast<uint32_t>(gpu.fill_vertex_count);
                 const auto solid_first =
                     std::min(total, static_cast<uint32_t>(sh->solid_fill_first_vertex()));
-                backend_.bind_pipeline(stat_fill_pipeline_);
-                backend_.bind_buffer(gpu.fill_buffer, 0);
+                cmd().bind_pipeline(stat_fill_pipeline_);
+                cmd().bind_buffer(gpu.fill_buffer, 0);
                 if (solid_first > 0)
                 {
                     SeriesPushConstants fill_pc = pc;
                     fill_pc.color[3] *= 0.50f;
-                    backend_.push_constants(fill_pc);
-                    backend_.draw(solid_first);
+                    cmd().push_constants(fill_pc);
+                    cmd().draw(solid_first);
                 }
                 if (solid_first < total)
                 {
-                    backend_.push_constants(pc);
-                    backend_.draw(total - solid_first, solid_first);
+                    cmd().push_constants(pc);
+                    cmd().draw(total - solid_first, solid_first);
                 }
             }
             // Draw outline
@@ -870,8 +868,8 @@ void Renderer::render_series(Series&             series,
                             transparent ? mesh3d_transparent_pipeline_ : mesh3d_pipeline_;
                         if (pipe.id != bound.id)
                         {
-                            backend_.bind_pipeline(pipe);
-                            backend_.bind_buffer(gpu.ssbo, 0);
+                            cmd().bind_pipeline(pipe);
+                            cmd().bind_buffer(gpu.ssbo, 0);
                             // Translucent ranges use this frame's back-to-front
                             // triangle order when one was prepared (3D pass).
                             const int  sorted_slot = gpu.sorted_ready_slot;
@@ -879,13 +877,13 @@ void Renderer::render_series(Series&             series,
                                 transparent && sorted_slot >= 0
                                 && gpu.sorted_ready_serial == render_pass_serial_
                                 && gpu.sorted_index_buffer[sorted_slot];
-                            backend_.bind_index_buffer(use_sorted
-                                                           ? gpu.sorted_index_buffer[sorted_slot]
-                                                           : gpu.index_buffer);
+                            cmd().bind_index_buffer(use_sorted
+                                                        ? gpu.sorted_index_buffer[sorted_slot]
+                                                        : gpu.index_buffer);
                             bound = pipe;
                         }
-                        backend_.push_constants(range_pc);
-                        backend_.draw_indexed(count, first, 0);
+                        cmd().push_constants(range_pc);
+                        cmd().draw_indexed(count, first, 0);
                     }
                 }
             }
@@ -905,19 +903,30 @@ void Renderer::render_series(Series&             series,
                     series_type_registry_->create_pipelines(backend_);
                 if (entry && entry->draw_fn && entry->pipeline && !entry->faulted)
                 {
-                    float viewport_xywh[4] = {viewport.x, viewport.y, viewport.w, viewport.h};
-                    auto  result           = plugin_guard_invoke(entry->type_name.c_str(),
-                                                      [&]() {
-                                                          entry->draw_fn(backend_,
-                                                                         entry->pipeline,
-                                                                         gpu.plugin_gpu_state,
-                                                                         viewport_xywh,
-                                                                         pc);
-                                                      });
-                    if (result != PluginCallResult::Success)
-                    {
-                        entry->faulted = true;
-                    }
+                    // Runs in order with the draws around it: at once on the
+                    // Backend, at replay when the series draws are recorded.
+                    const std::array<float, 4> viewport_xywh{viewport.x,
+                                                             viewport.y,
+                                                             viewport.w,
+                                                             viewport.h};
+                    const void*                state = gpu.plugin_gpu_state;
+                    cmd().with_backend(
+                        [entry, state, viewport_xywh, pc](Backend& b)
+                        {
+                            if (entry->faulted)
+                                return;
+                            auto result =
+                                plugin_guard_invoke(entry->type_name.c_str(),
+                                                    [&]() {
+                                                        entry->draw_fn(b,
+                                                                       entry->pipeline,
+                                                                       state,
+                                                                       viewport_xywh.data(),
+                                                                       pc);
+                                                    });
+                            if (result != PluginCallResult::Success)
+                                entry->faulted = true;
+                        });
                 }
             }
             break;
@@ -965,11 +974,11 @@ void Renderer::render_series(Series&             series,
             if (img->origin() == ImageOrigin::Upper)
                 flags |= 16;
             ipc.dash_count = flags;
-            backend_.bind_pipeline(image2d_pipeline_);
-            backend_.push_constants(ipc);
-            backend_.bind_texture(gpu.image_texture, 0);
-            backend_.bind_texture(lut, 1);
-            backend_.draw(6);
+            cmd().bind_pipeline(image2d_pipeline_);
+            cmd().push_constants(ipc);
+            cmd().bind_texture(gpu.image_texture, 0);
+            cmd().bind_texture(lut, 1);
+            cmd().draw(6);
             break;
         }
         case SeriesType::Contour2D:
@@ -1138,12 +1147,12 @@ void Renderer::render_selection_halo(AxesBase& axes, const Series& series)
                 if (pt_count > 0 && (pt_count <= SELECTION_DOTS_MAX_POINTS || !has_line)
                     && !gpu.line_transformed)
                 {
-                    backend_.bind_pipeline(scatter_pipeline_);
+                    cmd().bind_pipeline(scatter_pipeline_);
                     pc.point_size  = halo_w + 3.0f;
                     pc.marker_type = static_cast<uint32_t>(MarkerStyle::FilledCircle);
-                    backend_.push_constants(pc);
-                    backend_.bind_buffer(gpu.ssbo, 0);
-                    backend_.draw_instanced(6, pt_count, 0, first_pt);
+                    cmd().push_constants(pc);
+                    cmd().bind_buffer(gpu.ssbo, 0);
+                    cmd().draw_instanced(6, pt_count, 0, first_pt);
                 }
                 break;
             }
@@ -1165,12 +1174,12 @@ void Renderer::render_selection_halo(AxesBase& axes, const Series& series)
                 }
                 if (pt_count > 0 && pt_count <= SELECTION_DOTS_MAX_POINTS)
                 {
-                    backend_.bind_pipeline(scatter_pipeline_);
+                    cmd().bind_pipeline(scatter_pipeline_);
                     pc.point_size  = halo_w + 3.0f;
                     pc.marker_type = static_cast<uint32_t>(MarkerStyle::FilledCircle);
-                    backend_.push_constants(pc);
-                    backend_.bind_buffer(gpu.ssbo, 0);
-                    backend_.draw_instanced(6, pt_count, 0);
+                    cmd().push_constants(pc);
+                    cmd().bind_buffer(gpu.ssbo, 0);
+                    cmd().draw_instanced(6, pt_count, 0);
                 }
                 break;
             }
@@ -1185,16 +1194,16 @@ void Renderer::render_selection_halo(AxesBase& axes, const Series& series)
                     cmap_ssbo ? colormap_lut(gpu, scatter->cmap()) : TextureHandle{};
                 if (cmap_ssbo && !lut)
                     break;
-                backend_.bind_pipeline(cmap_ssbo ? scatter_colormap_pipeline_ : scatter_pipeline_);
+                cmd().bind_pipeline(cmap_ssbo ? scatter_colormap_pipeline_ : scatter_pipeline_);
                 if (cmap_ssbo)
-                    backend_.bind_texture(lut, 1);
+                    cmd().bind_texture(lut, 1);
                 pc.point_size  = scatter->size() + SELECTION_HALO_EXTRA_PX;
                 pc.marker_type = static_cast<uint32_t>(MarkerStyle::FilledCircle);
                 pc.dash_count  = 0;
                 pc._pad2[0]    = 0.0f;
-                backend_.push_constants(pc);
-                backend_.bind_buffer(gpu.ssbo, 0);
-                backend_.draw_instanced(6, static_cast<uint32_t>(scatter->point_count()));
+                cmd().push_constants(pc);
+                cmd().bind_buffer(gpu.ssbo, 0);
+                cmd().draw_instanced(6, static_cast<uint32_t>(scatter->point_count()));
                 break;
             }
             case SeriesType::Line3D:
@@ -1202,21 +1211,21 @@ void Renderer::render_selection_halo(AxesBase& axes, const Series& series)
                 auto* line3d = static_cast<const LineSeries3D*>(sel);
                 if (line3d->point_count() < 2)
                     break;
-                backend_.bind_pipeline(line3d_pipeline_);
+                cmd().bind_pipeline(line3d_pipeline_);
                 pc.line_width = 1.5f;
-                backend_.push_constants(pc);
-                backend_.bind_buffer(gpu.ssbo, 0);
+                cmd().push_constants(pc);
+                cmd().bind_buffer(gpu.ssbo, 0);
                 uint32_t segments = static_cast<uint32_t>(line3d->point_count()) - 1;
-                backend_.draw(segments * 6);
+                cmd().draw(segments * 6);
 
                 if (line3d->point_count() > 0)
                 {
-                    backend_.bind_pipeline(scatter3d_pipeline_);
+                    cmd().bind_pipeline(scatter3d_pipeline_);
                     pc.point_size  = 5.0f;
                     pc.marker_type = static_cast<uint32_t>(MarkerStyle::FilledCircle);
-                    backend_.push_constants(pc);
-                    backend_.bind_buffer(gpu.ssbo, 0);
-                    backend_.draw_instanced(6, static_cast<uint32_t>(line3d->point_count()));
+                    cmd().push_constants(pc);
+                    cmd().bind_buffer(gpu.ssbo, 0);
+                    cmd().draw_instanced(6, static_cast<uint32_t>(line3d->point_count()));
                 }
                 break;
             }
@@ -1225,7 +1234,7 @@ void Renderer::render_selection_halo(AxesBase& axes, const Series& series)
                 auto* scatter3d = static_cast<const ScatterSeries3D*>(sel);
                 if (scatter3d->point_count() == 0)
                     break;
-                backend_.bind_pipeline(scatter3d_pipeline_);
+                cmd().bind_pipeline(scatter3d_pipeline_);
                 // Per-point colours / sizes pack two vec4 per point
                 // (render_upload); 2 = read that layout, grow each point's own
                 // size by point_size and keep the accent colour.
@@ -1233,9 +1242,9 @@ void Renderer::render_selection_halo(AxesBase& axes, const Series& series)
                 pc._pad2[0]       = packed ? 2.0f : 0.0f;
                 pc.point_size     = packed ? 3.0f : scatter3d->size() + 3.0f;
                 pc.marker_type    = static_cast<uint32_t>(MarkerStyle::Circle);
-                backend_.push_constants(pc);
-                backend_.bind_buffer(gpu.ssbo, 0);
-                backend_.draw_instanced(6, static_cast<uint32_t>(scatter3d->point_count()));
+                cmd().push_constants(pc);
+                cmd().bind_buffer(gpu.ssbo, 0);
+                cmd().draw_instanced(6, static_cast<uint32_t>(scatter3d->point_count()));
                 break;
             }
             default:

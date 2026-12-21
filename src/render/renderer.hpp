@@ -8,6 +8,7 @@
 
 #include "backend.hpp"
 #include "data/line_density.hpp"
+#include "gpu_command_list.hpp"
 #include "series_type_registry.hpp"
 #include "text_fit.hpp"
 #include "text_renderer.hpp"
@@ -438,11 +439,16 @@ class Renderer
     // frame UBO and bind it.
     void bind_screen_space_ubo(float fig_width, float fig_height);
 
-    void                render_axis_border(AxesBase&   axes,
-                                           const Rect& viewport,
-                                           uint32_t    fig_width,
-                                           uint32_t    fig_height);
-    Backend&            backend_;
+    void     render_axis_border(AxesBase&   axes,
+                                const Rect& viewport,
+                                uint32_t    fig_width,
+                                uint32_t    fig_height);
+    Backend& backend_;
+    // Where render_2d.cpp's draw calls go: the Backend, or series_cmds_ while
+    // render_axes() records an axes' 2D series (built first, issued after).
+    GpuCommandSink*     cmd_sink_ = nullptr;
+    GpuCommandSink&     cmd() { return cmd_sink_ ? *cmd_sink_ : backend_; }
+    GpuCommandList      series_cmds_;
     ui::ThemeManager&   theme_mgr_;
     TextRenderer        text_renderer_;
     SeriesTypeRegistry* series_type_registry_    = nullptr;

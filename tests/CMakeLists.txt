@@ -132,6 +132,7 @@ set(SPECTRA_UNIT_TESTS
     test_window_ops
     test_ops_touches
     test_window_undo
+    test_ui_bridge
     test_dual_mode
     test_publish_pacer
     test_bugfix_data
@@ -719,7 +720,7 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
         # during a theme transition; settings_layout drives the Settings modal;
         # font_fallback checks ImGui decodes code points above U+FFFF;
         # window_ops checks a data tip goes with a series a live op removes.
-        if(_test MATCHES "^test_(crosshair_mapping|series_probe|log_overlays|log_browser_panel|px4_log_file_view|data_sidebar|double_precision_data|data_interaction|legend_bounds|canvas_overlay_layer|submenu_placement|legend_font_size|inspector|overlay_text_fit|settings_layout|theme|font_fallback|marker_actions|window_ops)$" AND DEFINED imgui_SOURCE_DIR)
+        if(_test MATCHES "^test_(crosshair_mapping|series_probe|log_overlays|log_browser_panel|px4_log_file_view|data_sidebar|double_precision_data|data_interaction|legend_bounds|canvas_overlay_layer|submenu_placement|legend_font_size|inspector|overlay_text_fit|settings_layout|theme|font_fallback|marker_actions|window_ops|ui_bridge)$" AND DEFINED imgui_SOURCE_DIR)
             target_include_directories(unit_${_test} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
         endif()
         # UI shell follow-ups draw tooltip / status bar into a bare ImGui context.

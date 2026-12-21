@@ -591,6 +591,26 @@ TEST(SeriesOps, PruneClearsWhenSelectedAxesDestroyed)
     EXPECT_EQ(sel.type, ui::SelectionType::None);
 }
 
+TEST(SeriesOps, IsSelectedByReferenceComparesIds)
+{
+    Fixture f;
+    auto&   a = f.add_line(1, 0.0f, 1.0f, "a");
+    auto&   b = f.add_line(1, 2.0f, 3.0f, "b");
+    auto&   c = f.add_line(1, 4.0f, 5.0f, "c");
+
+    ui::SelectionContext sel;
+    sel.add_series(f.figures[1].get(), &f.ax(1), &f.ax(1), 0, &a, 0);
+    sel.add_series(f.figures[1].get(), &f.ax(1), &f.ax(1), 0, &b, 1);
+
+    EXPECT_TRUE(sel.is_selected(a));
+    EXPECT_TRUE(sel.is_selected(b));
+    EXPECT_FALSE(sel.is_selected(c));
+    // The reference overload agrees with the pointer one.
+    EXPECT_EQ(sel.is_selected(a), sel.is_selected(&a));
+    EXPECT_EQ(sel.is_selected(b), sel.is_selected(&b));
+    EXPECT_EQ(sel.is_selected(c), sel.is_selected(&c));
+}
+
 TEST(SeriesOps, IsSelectedIgnoresStalePointer)
 {
     Fixture f;

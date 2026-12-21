@@ -197,6 +197,17 @@ struct SelectionContext
         return false;
     }
 
+    // Same check for a caller that holds a live series: its ID can be read
+    // without resolving it, and the entries are compared by ID without
+    // resolving them (no live-table lookup per entry).
+    bool is_selected(const Series& live) const
+    {
+        const std::uint64_t id = live.instance_id();
+        return std::any_of(selected_series.begin(),
+                           selected_series.end(),
+                           [id](const SelectedSeriesEntry& e) { return e.series.id() == id; });
+    }
+
     // Number of selected series
     size_t selected_count() const { return selected_series.size(); }
 

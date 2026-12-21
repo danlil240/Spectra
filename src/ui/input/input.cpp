@@ -524,18 +524,27 @@ void InputHandler::drop_dead_targets()
         last_hover_axes_ = nullptr;
 
     // A 2D active axes sets both members; a 3D one only active_axes_base_.
-    if ((active_died || base_died) && !active_axes_.get() && !active_axes_base_.get() && figure_)
-    {
-        Axes* first = figure_->axes().empty() ? nullptr : figure_->axes()[0].get();
-        set_active_axes(first);
-        if (first)
-        {
-            const auto& vp = first->viewport();
-            set_viewport(vp.x, vp.y, vp.w, vp.h);
-        }
-    }
+    // figure_ may be gone too (closed by another window): the next axes comes
+    // from the caller's live figure (show_first_axes_after_loss()).
+    if ((active_died || base_died) && !active_axes_.get() && !active_axes_base_.get())
+        active_lost_ = true;
 
     std::erase_if(auto_ortho_axes_, [](const auto& ref) { return !ref.get(); });
+}
+
+void InputHandler::show_first_axes_after_loss(Figure& live)
+{
+    if (!std::exchange(active_lost_, false) || active_axes_base_.get())
+        return;
+    if (figure_ != &live)
+        set_figure(&live);
+    Axes* first = live.axes().empty() ? nullptr : live.axes()[0].get();
+    set_active_axes(first);
+    if (first)
+    {
+        const auto& vp = first->viewport();
+        set_viewport(vp.x, vp.y, vp.w, vp.h);
+    }
 }
 
 // ─── Mouse button ───────────────────────────────────────────────────────────

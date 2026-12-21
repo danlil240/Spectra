@@ -425,13 +425,17 @@ TEST(MultiprocSnapshot, MismatchedDimensionSeriesDoNotShiftLiveIndices)
 // (the backend's and an attached app's path) and the window builds it.
 TEST(MultiprocSnapshot, EverySeriesTypeReachesAWindow)
 {
-    Figure                   fig;
-    auto&                    a2 = fig.subplot(1, 2, 1);
-    std::vector<float>       x  = {0.0f, 1.0f, 2.0f, 3.0f};
-    std::vector<float>       y  = {1.0f, 0.0f, 2.0f, 1.0f};
-    std::vector<float>       img(16, 1.0f);
+    Figure                                       fig;
+    auto&                                        a2 = fig.subplot(1, 2, 1);
+    std::vector<float>                           x  = {0.0f, 1.0f, 2.0f, 3.0f};
+    std::vector<float>                           y  = {1.0f, 0.0f, 2.0f, 1.0f};
+    std::vector<float>                           img(16, 1.0f);
     std::map<std::string, const std::type_info*> sent;   // label -> type
-    auto add = [&](Series& s, const char* name) { s.label(name); sent[name] = &typeid(s); };
+    auto                                         add = [&](Series& s, const char* name)
+    {
+        s.label(name);
+        sent[name] = &typeid(s);
+    };
     add(a2.line(x, y), "LineSeries");
     add(a2.scatter(x, y), "ScatterSeries");
     add(a2.imshow(img, 4, 4), "ImageSeries");

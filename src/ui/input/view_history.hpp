@@ -38,11 +38,11 @@ namespace spectra
 // ranges of one 3D axes.
 struct AxesView
 {
-    LivePtr<Axes> axes;
+    LivePtr<Axes> axes{};
     AxisLimits    x{};
     AxisLimits    y{};
 
-    LivePtr<Axes3D> axes3d;
+    LivePtr<Axes3D> axes3d{};
     AxisLimits      z{};
     Camera          camera{};
     // InputHandler's automatic-orthographic mark (a preset view that returns

@@ -146,6 +146,10 @@ class Inspector
     // step per edit (a whole drag or colour-picker interaction).
     void draw_axis_style_fields(AxesBase& ax);
 
+    // Runs @p change as one undoable edit() of the figure being drawn
+    // (ui/commands/doc_edit.hpp); without one, only runs it.
+    void edit_drawn(std::string label, const std::function<void()>& change);
+
     SelectionContext ctx_;
     FigureViewModel* figure_vm_ = nullptr;
     UndoManager*     undo_mgr_  = nullptr;

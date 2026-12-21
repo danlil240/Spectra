@@ -220,9 +220,9 @@ TEST_F(UndoWorkspaceIntegration, UndoablePropertyThenSaveRestore)
     auto&       ax  = *fig.axes()[0];
 
     // Make undoable changes
-    undoable_xlim(&mgr, ax, 1.0f, 4.0f);
-    undoable_ylim(&mgr, ax, -0.5f, 1.5f);
-    undoable_set_title(&mgr, ax, "Modified Title");
+    undoable_xlim(&mgr, fig, ax, 1.0f, 4.0f);
+    undoable_ylim(&mgr, fig, ax, -0.5f, 1.5f);
+    undoable_set_title(&mgr, fig, ax, "Modified Title");
 
     // Capture workspace
     std::vector<Figure*> figs = {&fig};
@@ -252,7 +252,7 @@ TEST_F(UndoWorkspaceIntegration, UndoAfterWorkspaceRestore)
     auto&       ax  = *fig.axes()[0];
 
     ax.xlim(0.0f, 10.0f);
-    undoable_xlim(&mgr, ax, 2.0f, 8.0f);
+    undoable_xlim(&mgr, fig, ax, 2.0f, 8.0f);
 
     // Save
     std::vector<Figure*> figs = {&fig};
@@ -571,12 +571,13 @@ TEST(CommandUndoIntegration, CommandTriggersUndoableAction)
 {
     CommandRegistry reg;
     UndoManager     undo;
-    Axes            ax;
+    Figure          fig;
+    Axes&           ax = fig.subplot(1, 1, 1);
     ax.xlim(0.0f, 10.0f);
 
     reg.register_command("view.reset",
                          "Reset View",
-                         [&]() { undoable_xlim(&undo, ax, 0.0f, 1.0f); });
+                         [&]() { undoable_xlim(&undo, fig, ax, 0.0f, 1.0f); });
 
     reg.execute("view.reset");
     EXPECT_FLOAT_EQ(ax.x_limits().min, 0.0f);
@@ -592,12 +593,13 @@ TEST(CommandUndoIntegration, MultipleCommandsUndoInOrder)
 {
     CommandRegistry reg;
     UndoManager     undo;
-    Axes            ax;
+    Figure          fig;
+    Axes&           ax = fig.subplot(1, 1, 1);
     ax.xlim(0.0f, 10.0f);
     ax.ylim(0.0f, 10.0f);
 
-    reg.register_command("zoom.x", "Zoom X", [&]() { undoable_xlim(&undo, ax, 2.0f, 8.0f); });
-    reg.register_command("zoom.y", "Zoom Y", [&]() { undoable_ylim(&undo, ax, 3.0f, 7.0f); });
+    reg.register_command("zoom.x", "Zoom X", [&]() { undoable_xlim(&undo, fig, ax, 2.0f, 8.0f); });
+    reg.register_command("zoom.y", "Zoom Y", [&]() { undoable_ylim(&undo, fig, ax, 3.0f, 7.0f); });
 
     reg.execute("zoom.x");
     reg.execute("zoom.y");

@@ -1007,7 +1007,19 @@ int main(int argc, char* argv[])
         if (const auto undo = weak.lock())
             undo->pushed(action);
     };
-    for_each_undo([&undo_hook](spectra::UndoManager& mgr) { mgr.set_push_hook(undo_hook); });
+    // A property edit (ui/commands/doc_edit.hpp) goes to the backend as ops at once.
+    const auto edit_hook = [weak = std::weak_ptr(window_undo)](const spectra::DocEdit& edit,
+                                                               spectra::UndoAction&    action)
+    {
+        const auto undo = weak.lock();
+        return undo && undo->edited(edit, action);
+    };
+    for_each_undo(
+        [&undo_hook, &edit_hook](spectra::UndoManager& mgr)
+        {
+            mgr.set_push_hook(undo_hook);
+            mgr.set_edit_hook(edit_hook);
+        });
 #ifdef SPECTRA_USE_IMGUI
     {
         // The IPC id and built figure of the figure that owns @p owner.
@@ -1049,10 +1061,13 @@ int main(int argc, char* argv[])
                              index,
                              d == document_cache.end() ? nullptr : &d->second);
         };
-        auto install = [removed, added, undo_hook](spectra::WindowUIContext* ui)
+        auto install = [removed, added, undo_hook, edit_hook](spectra::WindowUIContext* ui)
         {
             if (ui)
+            {
                 ui->undo_mgr.set_push_hook(undo_hook);
+                ui->undo_mgr.set_edit_hook(edit_hook);
+            }
             if (ui && ui->imgui_ui)
                 ui->imgui_ui->set_series_structure_hooks(removed, added);
         };

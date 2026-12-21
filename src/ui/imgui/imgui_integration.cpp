@@ -674,7 +674,7 @@ void ImGuiIntegration::draw_plot_label_edit(Figure& figure)
             ax.xlabel(edit.text);
         else
             ax.ylabel(edit.text);
-        ui::push_axes_props_undo(undo_manager_, ax, before, ui::capture_axes_props(ax));
+        ui::push_axes_props_undo(undo_manager_, figure, ax, before, ui::capture_axes_props(ax));
     }
     if (commit || cancel)
         edit = {};

@@ -82,9 +82,9 @@ struct WindowUIContextBuildOptions
     // Write crash-recovery autosaves (DocumentSession) for this window and
     // offer to restore those of a crashed session.  Real app windows only.
     bool enable_autosave = false;
-    // Undo steps as ops by node ID (ui/commands/ops_undo.hpp): the
-    // in-process app's windows.  A window process sets its own undo hook
-    // (agent::WindowUndo) and leaves this off.
+    // Property edits' undo steps as ops by node ID (ui/commands/ops_undo.hpp):
+    // the in-process app's windows.  A window process sets its own edit and
+    // push hooks (agent::WindowUndo) and leaves this off.
     bool ops_undo = false;
 };
 

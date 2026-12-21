@@ -8,6 +8,7 @@
 
 #include "agent/window_ops.hpp"
 #include "ipc/figure_ops.hpp"
+#include "ui/commands/doc_edit.hpp"
 #include "ui/commands/undo_manager.hpp"
 
 namespace spectra::agent
@@ -29,6 +30,10 @@ WindowUndo::WindowUndo(WindowOps& ops, Figures figures) : ops_(ops), figures_(st
 
 void WindowUndo::pushed(UndoAction& action)
 {
+    // An edit()'s step (edited()): its ops are queued already, and the drift
+    // before it is left to the bridge.
+    if (action.by_ops)
+        return;
     const std::vector<uint64_t> ids = figures_.ids ? figures_.ids() : std::vector<uint64_t>{};
 
     // A plugin's action (an owner that is no figure of this window's) keeps
@@ -85,6 +90,51 @@ void WindowUndo::pushed(UndoAction& action)
     action.undo_fn = flip;
     action.redo_fn = flip;
     action.by_ops  = true;
+}
+
+bool WindowUndo::edited(const DocEdit& edit, UndoAction& action)
+{
+    if (!figures_.ids || !figures_.figure || !figures_.cache)
+        return false;
+    uint64_t                   id    = 0;
+    const ipc::FigureDocument* cache = nullptr;
+    for (const uint64_t i : figures_.ids())
+        if (figures_.figure(i) == &edit.figure)
+        {
+            id    = i;
+            cache = figures_.cache(i);
+            break;
+        }
+    if (!cache || ops_.is_local(id))
+        return false;
+
+    // The inverse on the document the backend will apply the ops to: what
+    // the window shows of it, without the drift the bridge has not queued.
+    const ipc::FigureDocument before = ops_.shadow_document(id, *cache, false, false);
+    auto                      step   = std::make_shared<Step>();
+    std::string               why;
+    if (!ipc::invert_ops(before, edit.ops, step->ops, &why))
+    {
+        SPECTRA_LOG_WARN("window",
+                         "figure {}: no undo ops for \"{}\": {}",
+                         id,
+                         action.description,
+                         why);
+        return false;
+    }
+    ops_.queue(id, edit.ops);
+    step->figure = id;
+    step->stamp  = touches_.stamp();
+
+    const auto flip = [self = weak_from_this(), step]
+    {
+        if (const auto undo = self.lock())
+            undo->flip(*step);
+    };
+    action.undo_fn = flip;
+    action.redo_fn = flip;
+    action.by_ops  = true;
+    return true;
 }
 
 void WindowUndo::flip(Step& step)

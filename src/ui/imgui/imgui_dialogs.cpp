@@ -1756,10 +1756,10 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                         // A palette slot keeps following the theme and palette.
                         target->set_auto_color_index(static_cast<int>(i));
                         ui::push_series_style_undo(undo_manager_,
+                                                   figure,
                                                    *target,
                                                    before,
-                                                   ui::capture_series_style(*target),
-                                                   inspector_.live_figures());
+                                                   ui::capture_series_style(*target));
                         ImGui::CloseCurrentPopup();
                     }
                     ImGui::PopID();
@@ -1783,10 +1783,10 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                             const auto before = ui::capture_series_style(*target);
                             line->width(w);
                             ui::push_series_style_undo(undo_manager_,
+                                                       figure,
                                                        *target,
                                                        before,
-                                                       ui::capture_series_style(*target),
-                                                       inspector_.live_figures());
+                                                       ui::capture_series_style(*target));
                         }
                     }
                     ImGui::EndMenu();
@@ -2153,8 +2153,7 @@ void ImGuiIntegration::apply_axes_menu_choice(Figure& figure, Axes* ax_2d, const
             ui::push_figure_props_undo(undo_manager_,
                                        figure,
                                        before,
-                                       ui::capture_figure_props(figure),
-                                       inspector_.live_figures());
+                                       ui::capture_figure_props(figure));
             break;
         }
         case AxesMenuItemKind::SpectrumTimeUnit:

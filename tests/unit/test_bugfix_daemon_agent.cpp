@@ -3,7 +3,13 @@
 
 #include <gtest/gtest.h>
 
+#include <spectra/axes.hpp>
+#include <spectra/figure.hpp>
+#include <spectra/series.hpp>
+#include <spectra/series3d.hpp>
+
 #include <cmath>
+#include <span>
 #include <vector>
 
 #include "daemon/figure_model.hpp"
@@ -13,6 +19,17 @@ using spectra::daemon::FigureModel;
 using spectra::daemon::TopicRegistry;
 using spectra::daemon::TopicSubscription;
 namespace ipc = spectra::ipc;
+
+namespace
+{
+
+// A copy of a span of floats (std::vector has no span constructor).
+std::vector<float> floats(std::span<const float> s)
+{
+    return std::vector<float>(s.begin(), s.end());
+}
+
+}   // namespace
 
 // ─── FigureModel::remove_series ─────────────────────────────────────────────
 
@@ -36,10 +53,11 @@ TEST(BugfixDaemonAgent, RemoveSeriesInRangeShiftsAndBumpsRevision)
     EXPECT_EQ(op.series_index, 0u);
     EXPECT_GT(model.revision(), rev);
 
-    auto snap = model.snapshot();
-    ASSERT_EQ(snap.figures.size(), 1u);
-    ASSERT_EQ(snap.figures[0].series.size(), 1u);
-    EXPECT_EQ(snap.figures[0].series[0].name, "b");
+    const auto* fig = model.live_figure(fid);
+    ASSERT_NE(fig, nullptr);
+    ASSERT_EQ(fig->axes().size(), 1u);
+    ASSERT_EQ(fig->axes()[0]->series().size(), 1u);
+    EXPECT_EQ(fig->axes()[0]->series()[0]->label(), "b");
 }
 
 TEST(BugfixDaemonAgent, RemoveSeriesOutOfRangeIsNoOp)
@@ -102,7 +120,10 @@ TEST(BugfixDaemonAgent, AppendSeriesDataUnboundedByDefault)
     EXPECT_EQ(op.data.size(), 2u);
     EXPECT_EQ(op.f3, 0.0);
     EXPECT_EQ(op.f4, 11.0);
-    EXPECT_EQ(model.snapshot().figures[0].series[0].data.size(), 22u);
+    const auto* s = dynamic_cast<const spectra::LineSeries*>(
+        model.live_figure(fid)->axes()[0]->series()[0].get());
+    ASSERT_NE(s, nullptr);
+    EXPECT_EQ(s->x_data().size() + s->y_data().size(), 22u);
 }
 
 TEST(BugfixDaemonAgent, AppendSeriesDataTrimsToMaxPoints2D)
@@ -121,11 +142,12 @@ TEST(BugfixDaemonAgent, AppendSeriesDataTrimsToMaxPoints2D)
     EXPECT_EQ(op.f3, 4.0);
     EXPECT_EQ(op.f4, 4.0);
     // Newest four points, still x/y aligned.
-    std::vector<float> expected = {6, 60, 7, 70, 8, 80, 9, 90};
-
-    auto snap = model.snapshot();
-    EXPECT_EQ(snap.figures[0].series[0].point_count, 4u);
-    EXPECT_EQ(snap.figures[0].series[0].data, expected);
+    const auto* s = dynamic_cast<const spectra::LineSeries*>(
+        model.live_figure(fid)->axes()[0]->series()[0].get());
+    ASSERT_NE(s, nullptr);
+    EXPECT_EQ(s->point_count(), 4u);
+    EXPECT_EQ(floats(s->x_data()), (std::vector<float>{6, 7, 8, 9}));
+    EXPECT_EQ(floats(s->y_data()), (std::vector<float>{60, 70, 80, 90}));
 }
 
 TEST(BugfixDaemonAgent, AppendSeriesDataTrimsToMaxPoints3D)
@@ -138,8 +160,12 @@ TEST(BugfixDaemonAgent, AppendSeriesDataTrimsToMaxPoints3D)
 
     // One call with 5 points, window of 2.
     model.append_series_data(fid, si, {0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4}, 2);
-    std::vector<float> expected = {3, 3, 3, 4, 4, 4};
-    EXPECT_EQ(model.snapshot().figures[0].series[0].data, expected);
+    const auto* s = dynamic_cast<const spectra::LineSeries3D*>(
+        model.live_figure(fid)->all_axes()[0]->series()[0].get());
+    ASSERT_NE(s, nullptr);
+    EXPECT_EQ(floats(s->x_data()), (std::vector<float>{3, 4}));
+    EXPECT_EQ(floats(s->y_data()), (std::vector<float>{3, 4}));
+    EXPECT_EQ(floats(s->z_data()), (std::vector<float>{3, 4}));
 }
 
 // ─── Topic-fed axes follow their data ───────────────────────────────────────

@@ -359,15 +359,6 @@ std::optional<ReqRemoveSeriesPayload> decode_req_remove_series(std::span<const u
     IPC_DECODE_FB_ONLY(req_remove_series, data);
 }
 
-std::vector<uint8_t> encode_req_set_data(const ReqSetDataPayload& p)
-{
-    IPC_ENCODE_FB(req_set_data, p);
-}
-std::optional<ReqSetDataPayload> decode_req_set_data(std::span<const uint8_t> data)
-{
-    IPC_DECODE_FB_OR_TLV(req_set_data, tlv_decode_req_set_data, data);
-}
-
 std::vector<uint8_t> encode_req_append_data(const ReqAppendDataPayload& p)
 {
     IPC_ENCODE_FB(req_append_data, p);
@@ -440,13 +431,13 @@ std::optional<ReqSetColorValuesPayload> decode_req_set_color_values(std::span<co
     IPC_DECODE_FB_ONLY(req_set_color_values, data);
 }
 
-std::vector<uint8_t> encode_req_set_data_origin(const ReqSetDataOriginPayload& p)
+std::vector<uint8_t> encode_req_set_samples(const ReqSetSamplesPayload& p)
 {
-    IPC_ENCODE_FB(req_set_data_origin, p);
+    IPC_ENCODE_FB(req_set_samples, p);
 }
-std::optional<ReqSetDataOriginPayload> decode_req_set_data_origin(std::span<const uint8_t> data)
+std::optional<ReqSetSamplesPayload> decode_req_set_samples(std::span<const uint8_t> data)
 {
-    IPC_DECODE_FB_ONLY(req_set_data_origin, data);
+    IPC_DECODE_FB_ONLY(req_set_samples, data);
 }
 
 std::vector<uint8_t> encode_req_get_document(const ReqGetDocumentPayload& p)

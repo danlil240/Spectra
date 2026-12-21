@@ -8,13 +8,16 @@ from typing import TYPE_CHECKING, List, Union
 
 from . import _protocol as P
 from . import _codec as codec
+from . import _codec_fb
+from . import _samples
 
 if TYPE_CHECKING:
     from ._session import Session
 
 
-# Series types whose data is a structured payload (not interleaved x, y): the
-# backend rebuilds the native C++ series from it (src/ui/app/figure_snapshot.hpp).
+# Series types whose data is not interleaved x, y: they are added with their
+# kind state and SeriesData samples (see _axes.Axes), so set_data / append do
+# not apply to them.
 STATS_SERIES_TYPES = frozenset({"bar", "histogram", "band", "stem", "box", "violin"})
 
 
@@ -202,6 +205,51 @@ def _shift(values, origin: float):
     return [v - origin for v in vals] if origin != 0.0 else vals
 
 
+def _sorted_unique(values) -> List[float]:
+    """Sorted values with near-duplicates removed: a value is dropped when
+    it is within 1e-6 of the last kept one."""
+    out: List[float] = []
+    for v in sorted(float(v) for v in values):
+        if not out or abs(v - out[-1]) >= 1e-6:
+            out.append(v)
+    return out
+
+
+def _surface_samples(x, y, z) -> bytes:
+    """A raveled meshgrid (all X, all Y, all Z) as SurfaceData grids.
+
+    ux / uy hold the unique sorted coordinate values (cols / rows); each
+    z[k] lands at row-major z[row * ncols + col], where col / row are the
+    first ux / uy value >= x[k] - 1e-6 / y[k] - 1e-6 (clamped to the grid).
+    """
+    np = _numpy()
+    ux = _sorted_unique(x)
+    uy = _sorted_unique(y)
+    ncols, nrows = len(ux), len(uy)
+    n = min(len(x), len(y), len(z))
+    if np is not None and isinstance(x, np.ndarray):
+        ux_a = np.asarray(ux, dtype=np.float64)
+        uy_a = np.asarray(uy, dtype=np.float64)
+        xa = np.asarray(x, dtype=np.float64)[:n]
+        ya = np.asarray(y, dtype=np.float64)[:n]
+        ci = np.minimum(np.searchsorted(ux_a, xa - 1e-6), ncols - 1)
+        ri = np.minimum(np.searchsorted(uy_a, ya - 1e-6), nrows - 1)
+        z_grid = np.zeros(nrows * ncols, dtype=np.float32)
+        z_grid[ri * ncols + ci] = np.asarray(z, dtype=np.float32)[:n]
+        return _samples.surface(ux, uy, z_grid)
+    import bisect
+
+    xf = _to_float_list(x)
+    yf = _to_float_list(y)
+    zf = _to_float_list(z)
+    z_grid = [0.0] * (nrows * ncols)
+    for k in range(n):
+        ci = min(bisect.bisect_left(ux, xf[k] - 1e-6), ncols - 1)
+        ri = min(bisect.bisect_left(uy, yf[k] - 1e-6), nrows - 1)
+        z_grid[ri * ncols + ci] = zf[k]
+    return _samples.surface(ux, uy, z_grid)
+
+
 # matplotlib drawstyle names -> spectra::DrawStyle (Default, StepsPre, StepsMid, StepsPost).
 _DRAWSTYLES = {
     "default": 0,
@@ -217,8 +265,8 @@ _DRAWSTYLES = {
 # spectra::DenseLineMode (Auto, Exact, Density).
 _DENSE_MODES = {"auto": 0, "minmax": 0, "exact": 1, "full": 1, "density": 2}
 
-# Document enum values (src/doc/schema/doc_state.fbs) of the style tokens,
-# as the backend parses them (src/ipc/series_style_state.hpp).
+# Document enum values (LineStyle / MarkerStyle in src/doc/schema/doc_state.fbs)
+# of the style tokens; the client sends the values, not the tokens.
 _LINE_STYLE_IDS = {"": 0, "none": 0, "None": 0, "-": 1, "--": 2, ":": 3, "-.": 4, "-..": 5}
 _MARKER_STYLE_IDS = {
     "": 0, "none": 0, "None": 0, ".": 1, "o": 2, "+": 3, "x": 4, "*": 5, "s": 6, "d": 7,
@@ -270,6 +318,7 @@ class Series:
         "_label",
         "_origin",
         "_has_data",
+        "_color_values",
         "_draw_style",
         "_dense_mode",
         "_xdata",
@@ -295,6 +344,10 @@ class Series:
         # their precision.  Mirrors the backend's per-series x/y origin.
         self._origin = (0.0, 0.0)
         self._has_data = False
+        # Per-point colour values last set by set_color_values (list of
+        # floats) or None; the scatter writer carries them when the count
+        # still matches the new point count.
+        self._color_values = None
         # Line draw style / dense mode (spectra::DrawStyle / DenseLineMode).
         self._draw_style = 0
         self._dense_mode = 0
@@ -327,25 +380,29 @@ class Series:
     ) -> None:
         """Set the x/y data for this series.
 
-        For arrays exceeding CHUNK_SIZE (~128 MiB), data is automatically
-        split into multiple chunked REQ_SET_DATA messages. The backend
-        reassembles chunks before applying to the figure model.
+        One REQ_SET_SAMPLES carries the SeriesData buffer; arrays exceeding
+        CHUNK_SIZE (~128 MiB) are split into multiple chunked messages, which
+        the backend reassembles before applying to the figure model.
 
         Values too large for float32 precision (e.g. epoch timestamps) are
-        sent as offsets from a double-precision origin, which the backend
-        keeps with the series.
+        sent as offsets from a double-precision origin stored in the buffer.
         """
         self._xdata, self._ydata = x, y
         xa, ya = _as_float64(x), _as_float64(y)
         if xa is not None and ya is not None:
-            x, y = xa, ya  # vectorised origin / shift / interleave below
+            x, y = xa, ya  # vectorised origin / shift below
         origin = (_choose_data_origin(x), _choose_data_origin(y))
         x = _shift(x, origin[0])
         y = _shift(y, origin[1])
-        self._send_set_data(x, y)
-        # The backend resets a series' origin on new data: send it afterwards.
-        if origin != (0.0, 0.0):
-            self._send_origin(origin)
+        if self._type == "scatter":
+            colors = self._color_values
+            if colors is not None and len(colors) != len(x):
+                colors = None  # stale: the point count changed
+            buf = _samples.scatter(x, y, x_offset=origin[0], y_offset=origin[1],
+                                   color_values=colors)
+        else:
+            buf = _samples.line(x, y, x_offset=origin[0], y_offset=origin[1])
+        self._set_samples(buf)
         self._origin = origin
         self._has_data = len(x) > 0
 
@@ -401,87 +458,26 @@ class Series:
         if same:
             self.set_data(x, y)
 
-    def _send_origin(self, origin) -> None:
-        payload = codec.encode_req_set_data_origin(
-            self._figure_id, self._index, origin[0], origin[1]
-        )
-        self._session._request(P.REQ_SET_DATA_ORIGIN, payload)
+    def _set_samples(self, buf: bytes) -> None:
+        """Send a SeriesData buffer as REQ_SET_SAMPLES, chunked past CHUNK_SIZE.
 
-    def _send_set_data(self, x, y) -> None:
-        # Try numpy fast path
-        np_result = _try_interleave_numpy(x, y)
-        if np_result is not None:
-            raw_bytes, count = np_result
-            # Check if chunking is needed
-            if len(raw_bytes) > P.CHUNK_SIZE:
-                self._send_chunked(raw_bytes, count)
-                return
-            payload = codec.encode_req_set_data_raw(
-                figure_id=self._figure_id,
-                series_index=self._index,
-                raw_bytes=raw_bytes,
-                count=count,
+        A larger buffer goes as chunk_count messages with chunk_index 0..n-1,
+        each carrying the next CHUNK_SIZE bytes (memoryview slices, no
+        copies); total_size is the whole buffer size."""
+        total = len(buf)
+        if total <= P.CHUNK_SIZE:
+            payload = _codec_fb.encode_fb_req_set_samples(self._figure_id, self._index, buf)
+            self._session._request(P.REQ_SET_SAMPLES, payload)
+            return
+        chunk_count = math.ceil(total / P.CHUNK_SIZE)
+        view = memoryview(buf)
+        for i in range(chunk_count):
+            chunk = view[i * P.CHUNK_SIZE:(i + 1) * P.CHUNK_SIZE]
+            payload = _codec_fb.encode_fb_req_set_samples(
+                self._figure_id, self._index, chunk,
+                chunk_index=i, chunk_count=chunk_count, total_size=total,
             )
-        else:
-            interleaved = _interleave_xy(x, y)
-            payload = codec.encode_req_set_data(
-                figure_id=self._figure_id,
-                series_index=self._index,
-                data=interleaved,
-            )
-
-        self._session._request(P.REQ_SET_DATA, payload)
-
-    def _send_chunked(self, raw_bytes: bytes, total_count: int) -> None:
-        """Send data in multiple chunks for arrays exceeding CHUNK_SIZE."""
-        import math
-
-        chunk_size = P.CHUNK_SIZE
-        num_chunks = math.ceil(len(raw_bytes) / chunk_size)
-
-        for i in range(num_chunks):
-            start = i * chunk_size
-            end = min(start + chunk_size, len(raw_bytes))
-            chunk_bytes = raw_bytes[start:end]
-            # Each float is 4 bytes
-            chunk_float_count = len(chunk_bytes) // 4
-
-            payload = codec.encode_req_set_data_chunked(
-                figure_id=self._figure_id,
-                series_index=self._index,
-                raw_bytes=chunk_bytes,
-                count=chunk_float_count,
-                chunk_index=i,
-                chunk_count=num_chunks,
-                total_count=total_count,
-            )
-            self._session._request(P.REQ_SET_DATA, payload)
-
-    def _set_payload(self, data: List[float]) -> None:
-        """Send a statistical series' structured payload.
-
-        ``data`` follows the per-type float layout documented in
-        src/ui/app/figure_snapshot.hpp ("bar", "histogram", "band", "stem", ...);
-        the backend stores it as-is and the window rebuilds the native series.
-        """
-        try:
-            import numpy as np
-
-            arr = np.ascontiguousarray(data, dtype=np.float32)
-            payload = codec.encode_req_set_data_raw(
-                figure_id=self._figure_id,
-                series_index=self._index,
-                raw_bytes=arr.tobytes(),
-                count=int(arr.size),
-            )
-        except ImportError:
-            payload = codec.encode_req_set_data(
-                figure_id=self._figure_id,
-                series_index=self._index,
-                data=[float(v) for v in data],
-            )
-        self._session._request(P.REQ_SET_DATA, payload)
-        self._has_data = bool(data)
+            self._session._request(P.REQ_SET_SAMPLES, payload)
 
     def append(
         self,
@@ -506,7 +502,10 @@ class Series:
             if len(xs) and len(ys):
                 origin = (_choose_stream_origin(xs[0]), _choose_stream_origin(ys[0]))
                 if origin != (0.0, 0.0):
-                    self._send_origin(origin)
+                    # Empty samples carry the origin; the appended points
+                    # follow, shifted relative to it.
+                    writer = _samples.scatter if self._type == "scatter" else _samples.line
+                    self._set_samples(writer([], [], x_offset=origin[0], y_offset=origin[1]))
                 self._origin = origin
                 self._has_data = True
             x, y = xs, ys
@@ -538,26 +537,25 @@ class Series:
         y: Union[List[float], "object"],
         z: Union[List[float], "object"],
     ) -> None:
-        """Set XYZ data for 3D series. Sends as interleaved [x0,y0,z0, x1,y1,z1, ...]."""
+        """Set XYZ data for 3D series (line3d / mesh, scatter3d, surface).
+
+        One REQ_SET_SAMPLES buffer; a surface takes the raveled meshgrid
+        (all X, all Y, all Z) and becomes SurfaceData grids."""
+        if self._type == "surface":
+            self._set_samples(_surface_samples(x, y, z))
+            return
         xa, ya, za = _as_float64(x), _as_float64(y), _as_float64(z)
         if xa is not None and ya is not None and za is not None:
             n = min(xa.size, ya.size, za.size)
-            data = _interleave_numpy(xa[:n], ya[:n], za[:n])
+            x, y, z = xa[:n], ya[:n], za[:n]
         else:
             xf = _to_float_list(x)
             yf = _to_float_list(y)
             zf = _to_float_list(z)
             n = min(len(xf), len(yf), len(zf))
-            data = [0.0] * (3 * n)
-            data[0::3] = xf[:n]
-            data[1::3] = yf[:n]
-            data[2::3] = zf[:n]
-        payload = codec.encode_req_set_data(
-            figure_id=self._figure_id,
-            series_index=self._index,
-            data=data,
-        )
-        self._session._request(P.REQ_SET_DATA, payload)
+            x, y, z = xf[:n], yf[:n], zf[:n]
+        writer = _samples.scatter3d if self._type == "scatter3d" else _samples.line3d
+        self._set_samples(writer(x, y, z))
 
     def _set_categories(self, names: List[str], x_count: int = 0) -> None:
         """Category names of a bar series (one tick label per bar), or a
@@ -780,6 +778,9 @@ class Series:
         series colormap (see :meth:`set_colormap`); ``None`` or an empty list
         clears them."""
         data = [] if values is None else [float(v) for v in values]
+        # Cached for the next set_data(): the scatter writer carries them in
+        # ScatterData while the point count still matches.
+        self._color_values = data or None
         # Colour values are samples beside the document, not a property.
         payload = codec.encode_req_set_color_values(self._figure_id, self._index, data)
         self._session._request(P.REQ_SET_COLOR_VALUES, payload)

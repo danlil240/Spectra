@@ -1,42 +1,47 @@
 // Series line style and marker style (e.g. from a Python format string "r--o")
-// travel over multiproc IPC: the "line_style" / "marker_style" property tokens,
-// the SnapshotSeriesState fields and property changes on the daemon model.
-// Unset fields keep the series defaults.
+// travel over multiproc IPC as document state (src/doc): capture_document() /
+// FigureModel::document() encode the figure, apply_document() and
+// set_series_samples() rebuild it in the window / the daemon model.  The
+// "line_style" / "marker_style" properties and every other style keep the
+// series defaults when unset.
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
-#include <spectra/series3d.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/plot_style.hpp>
 #include <spectra/series.hpp>
-#include <vector>
+#include <spectra/series3d.hpp>
+#include <spectra/series_image.hpp>
 
 #include "core/figure_layout.hpp"
-#include "agent/snapshot_figure_builder.hpp"
 #include "daemon/figure_model.hpp"
 #include "doc/doc_state.hpp"
 #include "ipc/codec.hpp"
 #include "ipc/colormap_state.hpp"
-#include "ipc/series_style_state.hpp"
-#include "ipc/style3d_state.hpp"
 #include "model_edits.hpp"
-#include "ui/app/figure_snapshot.hpp"
 #include "ui/overlay/legend_layout.hpp"
 
+#include "doc_compare.hpp"
+#include "support/series_samples.hpp"
+
 using namespace spectra;
+
+namespace doc = spectra::doc;
+namespace fb  = doc::fb;
 
 namespace
 {
 
-// The figure's state reaches the backend's model as is (the wire carries
-// the figure as its document).
-ipc::SnapshotFigureState round_trip(const ipc::SnapshotFigureState& s)
-{
-    return s;
-}
-
+// The op reaches the backend's model as is (single ops travel in a state
+// diff; the figure itself travels as its document).
 ipc::DiffOp round_trip(const ipc::DiffOp& op)
 {
     ipc::StateDiffPayload d;
@@ -46,96 +51,25 @@ ipc::DiffOp round_trip(const ipc::DiffOp& op)
     return back ? back->ops.at(0) : ipc::DiffOp{};
 }
 
-ipc::SnapshotSeriesState line_state(const char* type = "line")
-{
-    ipc::SnapshotSeriesState ss;
-    ss.type = type;
-    ss.data = {0.0f, 1.0f, 1.0f, 2.0f, 2.0f, 0.5f};
-    return ss;
-}
-
 }   // namespace
-
-TEST(SeriesStyleTransport, LineStyleTokens)
-{
-    LineStyle ls{};
-    ASSERT_TRUE(ipc::parse_line_style_token("--", ls));
-    EXPECT_EQ(ls, LineStyle::Dashed);
-    ASSERT_TRUE(ipc::parse_line_style_token(":", ls));
-    EXPECT_EQ(ls, LineStyle::Dotted);
-    ASSERT_TRUE(ipc::parse_line_style_token("-.", ls));
-    EXPECT_EQ(ls, LineStyle::DashDot);
-    ASSERT_TRUE(ipc::parse_line_style_token("-..", ls));
-    EXPECT_EQ(ls, LineStyle::DashDotDot);
-    ASSERT_TRUE(ipc::parse_line_style_token("-", ls));
-    EXPECT_EQ(ls, LineStyle::Solid);
-    ASSERT_TRUE(ipc::parse_line_style_token("none", ls));
-    EXPECT_EQ(ls, LineStyle::None);
-    EXPECT_FALSE(ipc::parse_line_style_token("dashed!", ls));
-    EXPECT_FALSE(ipc::parse_line_style_token("---", ls));
-}
-
-TEST(SeriesStyleTransport, MarkerStyleTokens)
-{
-    MarkerStyle ms{};
-    ASSERT_TRUE(ipc::parse_marker_style_token("o", ms));
-    EXPECT_EQ(ms, MarkerStyle::Circle);
-    ASSERT_TRUE(ipc::parse_marker_style_token("^", ms));
-    EXPECT_EQ(ms, MarkerStyle::TriangleUp);
-    ASSERT_TRUE(ipc::parse_marker_style_token("D", ms));
-    EXPECT_EQ(ms, MarkerStyle::FilledDiamond);
-    ASSERT_TRUE(ipc::parse_marker_style_token("none", ms));
-    EXPECT_EQ(ms, MarkerStyle::None);
-    EXPECT_FALSE(ipc::parse_marker_style_token("Q", ms));
-    EXPECT_FALSE(ipc::parse_marker_style_token("oo", ms));
-}
-
-TEST(SeriesStyleTransport, WireValuesAreValidated)
-{
-    LineStyle   ls{};
-    MarkerStyle ms{};
-    EXPECT_FALSE(ipc::line_style_from_wire(ipc::SERIES_STYLE_UNSET, ls));
-    EXPECT_FALSE(ipc::line_style_from_wire(ipc::LINE_STYLE_WIRE_MAX + 1, ls));
-    EXPECT_FALSE(ipc::marker_style_from_wire(ipc::SERIES_STYLE_UNSET, ms));
-    EXPECT_FALSE(ipc::marker_style_from_wire(ipc::MARKER_STYLE_WIRE_MAX + 1, ms));
-    EXPECT_EQ(ipc::style_wire_from_double(2.0, ipc::LINE_STYLE_WIRE_MAX), 2);
-    EXPECT_EQ(ipc::style_wire_from_double(2.5, ipc::LINE_STYLE_WIRE_MAX), ipc::SERIES_STYLE_UNSET);
-    EXPECT_EQ(ipc::style_wire_from_double(-1.0, ipc::LINE_STYLE_WIRE_MAX), ipc::SERIES_STYLE_UNSET);
-    EXPECT_EQ(ipc::style_wire_from_double(99.0, ipc::LINE_STYLE_WIRE_MAX), ipc::SERIES_STYLE_UNSET);
-}
-
-TEST(SeriesStyleTransport, SnapshotFieldsRoundTrip)
-{
-    ipc::SnapshotFigureState fig;
-    fig.axes.emplace_back();
-    auto styled         = line_state();
-    styled.line_style   = static_cast<uint8_t>(LineStyle::Dashed);
-    styled.marker_style = static_cast<uint8_t>(MarkerStyle::Circle);
-    fig.series.push_back(styled);
-    fig.series.push_back(line_state());   // unset: defaults
-
-    const auto back = round_trip(fig);
-    ASSERT_EQ(back.series.size(), 2u);
-    EXPECT_EQ(back.series[0].line_style, static_cast<uint8_t>(LineStyle::Dashed));
-    EXPECT_EQ(back.series[0].marker_style, static_cast<uint8_t>(MarkerStyle::Circle));
-    EXPECT_EQ(back.series[1].line_style, ipc::SERIES_STYLE_UNSET);
-    EXPECT_EQ(back.series[1].marker_style, ipc::SERIES_STYLE_UNSET);
-}
 
 TEST(SeriesStyleTransport, WindowBuildsStyledSeriesAndKeepsDefaultsWhenUnset)
 {
-    ipc::SnapshotFigureState snap;
-    snap.axes.emplace_back();
-    auto styled         = line_state();
-    styled.line_style   = static_cast<uint8_t>(LineStyle::DashDot);
-    styled.marker_style = static_cast<uint8_t>(MarkerStyle::TriangleUp);
-    snap.series.push_back(styled);
-    snap.series.push_back(line_state());
-    snap.series.push_back(line_state("scatter"));
+    Figure             fig;
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x{0.0f, 1.0f};
+    std::vector<float> y{1.0f, 2.0f};
+    auto&              styled = ax.line(x, y);
+    styled.line_style(LineStyle::DashDot);
+    styled.marker_style(MarkerStyle::TriangleUp);
+    ax.line(x, y);   // unset: defaults
+    ax.scatter(x, y);
 
-    auto fig = agent::build_figure_from_snapshot(round_trip(snap));
-    ASSERT_EQ(fig->axes().size(), 1u);
-    const auto& series = fig->axes()[0]->series();
+    const auto doc = doc::capture_document(fig);
+    Figure     dst;
+    ASSERT_TRUE(doc::apply_document(doc, dst));
+    ASSERT_EQ(dst.axes().size(), 1u);
+    const auto& series = dst.axes()[0]->series();
     ASSERT_EQ(series.size(), 3u);
     EXPECT_EQ(series[0]->line_style(), LineStyle::DashDot);
     EXPECT_EQ(series[0]->marker_style(), MarkerStyle::TriangleUp);
@@ -143,8 +77,8 @@ TEST(SeriesStyleTransport, WindowBuildsStyledSeriesAndKeepsDefaultsWhenUnset)
     // Unset: whatever a freshly created series of that type uses.
     Figure ref;
     auto&  rax = ref.subplot(1, 1, 1);
-    auto&  rl  = rax.line(std::vector<float>{0, 1}, std::vector<float>{0, 1});
-    auto&  rs  = rax.scatter(std::vector<float>{0, 1}, std::vector<float>{0, 1});
+    auto&  rl  = rax.line(x, y);
+    auto&  rs  = rax.scatter(x, y);
     EXPECT_EQ(series[1]->line_style(), rl.line_style());
     EXPECT_EQ(series[1]->marker_style(), rl.marker_style());
     EXPECT_EQ(series[2]->line_style(), rs.line_style());
@@ -157,80 +91,32 @@ TEST(SeriesStyleTransport, AppSnapshotCapturesStyle)
     auto&  ax = fig.subplot(1, 1, 1);
     ax.plot(std::vector<float>{0, 1, 2}, std::vector<float>{1, 0, 1}, "r:s");
 
-    const auto snap = figure_to_snapshot(fig, 1);
-    ASSERT_EQ(snap.series.size(), 1u);
-    EXPECT_EQ(snap.series[0].line_style, static_cast<uint8_t>(LineStyle::Dotted));
-    EXPECT_EQ(snap.series[0].marker_style, static_cast<uint8_t>(MarkerStyle::Square));
-
-    auto        rebuilt = agent::build_figure_from_snapshot(round_trip(snap));
-    const auto& s       = *rebuilt->axes()[0]->series()[0];
+    const auto doc = doc::capture_document(fig);
+    ASSERT_EQ(doc.series.size(), 1u);
+    Figure dst;
+    ASSERT_TRUE(doc::apply_document(doc, dst));
+    const auto& s = *dst.axes()[0]->series()[0];
     EXPECT_EQ(s.line_style(), LineStyle::Dotted);
     EXPECT_EQ(s.marker_style(), MarkerStyle::Square);
 }
 
 // ─── 3D styles: depth shade, surface edges / floor contours, light ──────────
 
-TEST(Style3DTransport, SnapshotFieldsRoundTrip)
-{
-    ipc::SnapshotFigureState snap;
-    ipc::SnapshotAxisState   sa;
-    sa.is_3d            = true;
-    sa.light_mode       = static_cast<uint8_t>(LightMode::Headlight);
-    sa.fog              = 0.25f;
-    sa.light_angles_set = true;
-    sa.light_azimuth    = 60.0f;
-    sa.light_elevation  = 20.0f;
-    snap.axes.push_back(sa);
-    auto ss           = line_state("surface");
-    ss.show_edges     = true;
-    ss.contour_levels = 8;
-    ss.depth_shade    = 0;
-    ss.edge_color     = {0.9f, 0.1f, 0.2f, 0.6f};
-    snap.series.push_back(ss);
-
-    const auto back = round_trip(snap);
-    ASSERT_EQ(back.axes.size(), 1u);
-    EXPECT_EQ(back.axes[0].light_mode, static_cast<uint8_t>(LightMode::Headlight));
-    EXPECT_FLOAT_EQ(back.axes[0].fog, 0.25f);
-    EXPECT_TRUE(back.axes[0].light_angles_set);
-    EXPECT_FLOAT_EQ(back.axes[0].light_azimuth, 60.0f);
-    EXPECT_FLOAT_EQ(back.axes[0].light_elevation, 20.0f);
-    ASSERT_EQ(back.series.size(), 1u);
-    EXPECT_TRUE(back.series[0].show_edges);
-    EXPECT_EQ(back.series[0].contour_levels, 8);
-    EXPECT_EQ(back.series[0].depth_shade, 0);
-    EXPECT_FLOAT_EQ(back.series[0].edge_color[0], 0.9f);
-    EXPECT_FLOAT_EQ(back.series[0].edge_color[1], 0.1f);
-    EXPECT_FLOAT_EQ(back.series[0].edge_color[2], 0.2f);
-    EXPECT_FLOAT_EQ(back.series[0].edge_color[3], 0.6f);
-
-    // Defaults survive as "unset" / off.
-    ipc::SnapshotFigureState plain;
-    plain.axes.emplace_back();
-    plain.series.push_back(line_state());
-    const auto pb = round_trip(plain);
-    EXPECT_EQ(pb.series[0].depth_shade, ipc::SERIES_STYLE_UNSET);
-    EXPECT_FALSE(pb.series[0].show_edges);
-    EXPECT_EQ(pb.series[0].contour_levels, 0);
-    EXPECT_EQ(pb.axes[0].light_mode, 0);
-}
-
-// Surface style through the op codec, built by hand (no model setter).
+// Surface style through the doc codec, built by hand (no model setter).
 TEST(Style3DTransport, SurfaceStyleCodecRoundTrip)
 {
-    Axes3D                   ax;
-    std::vector<float>       v    = {0.0f, 1.0f};
-    std::vector<float>       z    = {0.0f, 1.0f, 1.0f, 2.0f};
-    auto&                    surf = ax.surface(v, v, z);
-    ipc::DiffOp              sop;
-    ipc::SnapshotSeriesState want;
-    want.show_edges     = true;
-    want.contour_levels = 6;
-    want.edge_color     = {1.0f, 1.0f, 1.0f, 0.5f};
-    ipc::series_style_3d_to_op(want, sop);
-    ipc::SnapshotSeriesState got;
-    ipc::series_style_3d_from_op(round_trip(sop), got);
-    ipc::apply_series_style_3d(surf, got);
+    Axes3D             ax;
+    std::vector<float> v    = {0.0f, 1.0f};
+    std::vector<float> z    = {0.0f, 1.0f, 1.0f, 2.0f};
+    auto&              surf = ax.surface(v, v, z);
+    fb::SurfaceStateT  want;
+    want.show_edges         = true;
+    want.contour_projection = true;
+    want.contour_levels     = 6;
+    want.edge_color         = std::make_unique<fb::Color>(1.0f, 1.0f, 1.0f, 0.5f);
+    const auto got          = doc::decode<fb::SurfaceStateT>(doc::encode(want));
+    ASSERT_TRUE(got.has_value());
+    doc::apply(*got, surf);
     EXPECT_TRUE(surf.show_edges());
     EXPECT_TRUE(surf.contour_projection());
     EXPECT_EQ(surf.contour_levels(), 6);
@@ -253,10 +139,11 @@ TEST(Style3DTransport, AppSnapshotCapturesAndWindowRebuilds3DStyle)
         .contour_projection(true)
         .contour_levels(5);
 
-    const auto snap = figure_to_snapshot(fig, 1);
-    auto       win  = agent::build_figure_from_snapshot(round_trip(snap));
-    ASSERT_FALSE(win->all_axes().empty());
-    auto* wax = dynamic_cast<Axes3D*>(win->all_axes()[0].get());
+    const auto doc = doc::capture_document(fig);
+    Figure     dst;
+    ASSERT_TRUE(doc::apply_document(doc, dst));
+    ASSERT_FALSE(dst.all_axes().empty());
+    auto* wax = dynamic_cast<Axes3D*>(dst.all_axes()[0].get());
     ASSERT_NE(wax, nullptr);
     EXPECT_EQ(wax->light_mode(), LightMode::Headlight);
     EXPECT_FLOAT_EQ(wax->fog(), 0.4f);
@@ -276,42 +163,6 @@ TEST(Style3DTransport, AppSnapshotCapturesAndWindowRebuilds3DStyle)
 
 // ─── Colormaps: surfaces and colormapped scatters ───────────────────────────
 
-TEST(ColormapTransport, SnapshotFieldsRoundTrip)
-{
-    ipc::SnapshotFigureState snap;
-    snap.axes.emplace_back();
-    auto ss               = line_state("surface");
-    ss.colormap           = static_cast<uint8_t>(ColormapType::Custom);
-    ss.colormap_reversed  = true;
-    ss.colormap_range_set = true;
-    ss.colormap_min       = -2.5f;
-    ss.colormap_max       = 4.0f;
-    ss.colormap_colors    = {1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.5f};
-    ss.color_values       = {0.1f, 0.2f, 0.3f};
-    snap.series.push_back(ss);
-
-    const auto back = round_trip(snap);
-    ASSERT_EQ(back.series.size(), 1u);
-    const auto& b = back.series[0];
-    EXPECT_EQ(b.colormap, static_cast<uint8_t>(ColormapType::Custom));
-    EXPECT_TRUE(b.colormap_reversed);
-    EXPECT_TRUE(b.colormap_range_set);
-    EXPECT_FLOAT_EQ(b.colormap_min, -2.5f);
-    EXPECT_FLOAT_EQ(b.colormap_max, 4.0f);
-    EXPECT_EQ(b.colormap_colors, ss.colormap_colors);
-    EXPECT_EQ(b.color_values, ss.color_values);
-
-    // A sender without colormap fields reads as "keep the type's default".
-    ipc::SnapshotFigureState plain;
-    plain.axes.emplace_back();
-    plain.series.push_back(line_state());
-    const auto pb = round_trip(plain);
-    EXPECT_EQ(pb.series[0].colormap, ipc::SERIES_STYLE_UNSET);
-    EXPECT_FALSE(pb.series[0].colormap_range_set);
-    EXPECT_TRUE(pb.series[0].colormap_colors.empty());
-    EXPECT_TRUE(pb.series[0].color_values.empty());
-}
-
 TEST(ColormapTransport, FigureSnapshotRebuildKeepsColormaps)
 {
     std::vector<float> g = {0.0f, 1.0f, 2.0f};
@@ -328,14 +179,31 @@ TEST(ColormapTransport, FigureSnapshotRebuildKeepsColormaps)
     const std::vector<float> vals = {3.0f, 1.0f, 2.0f};
     ax2.scatter(xs, xs).color_values(vals).colormap(ColormapType::Turbo);
 
-    const auto snap = round_trip(figure_to_snapshot(fig, 1));
-    ASSERT_EQ(snap.series.size(), 3u);
-    EXPECT_EQ(snap.series[0].colormap, static_cast<uint8_t>(ColormapType::Plasma));
-    EXPECT_EQ(snap.series[1].colormap_colors.size(), Colormap::LUT_SIZE * 4);
-    EXPECT_EQ(snap.series[2].color_values, vals);
+    const auto doc = doc::capture_document(fig);
+    ASSERT_EQ(doc.series.size(), 3u);
+    const auto* s0w = doc.series[0]->kind.AsSurfaceState();
+    ASSERT_NE(s0w, nullptr);
+    const auto* builtin = s0w->colormap.AsBuiltinColormap();
+    ASSERT_NE(builtin, nullptr);
+    EXPECT_EQ(builtin->type, static_cast<fb::ColormapType>(ColormapType::Plasma));
+    const auto* s1w = doc.series[1]->kind.AsSurfaceState();
+    ASSERT_NE(s1w, nullptr);
+    EXPECT_NE(s1w->colormap.AsCustomColormap(), nullptr);
+    const auto* s2w = doc.series[2]->kind.AsScatterState();
+    ASSERT_NE(s2w, nullptr);
+    EXPECT_NE(s2w->colormap.AsBuiltinColormap(), nullptr);
 
-    auto  rebuilt = agent::build_figure_from_snapshot(snap);
-    auto* r3      = dynamic_cast<Axes3D*>(rebuilt->all_axes()[0].get());
+    std::vector<std::vector<std::vector<uint8_t>>> samples;
+    for (const Series* s : doc::document_series(fig))
+    {
+        std::vector<std::vector<uint8_t>> bufs;
+        for (auto& b : doc::encode_samples(*s))
+            bufs.push_back(std::move(b));
+        samples.push_back(std::move(bufs));
+    }
+    Figure dst;
+    ASSERT_TRUE(doc::apply_document(doc, dst, test::fill_from(samples)));
+    auto* r3 = dynamic_cast<Axes3D*>(dst.all_axes()[0].get());
     ASSERT_NE(r3, nullptr);
     ASSERT_EQ(r3->series().size(), 2u);
     auto* s0 = dynamic_cast<SurfaceSeries*>(r3->series()[0].get());
@@ -358,37 +226,37 @@ TEST(ColormapTransport, FigureSnapshotRebuildKeepsColormaps)
         EXPECT_NEAR(got.b, want.b, 1e-5f);
     }
 
-    auto* sc = dynamic_cast<ScatterSeries*>(rebuilt->axes()[1]->series()[0].get());
+    // The 2D axes sits in cell 1; cell 0 is the 3D axes, so axes()[0] is a
+    // null slot (subplot() indexes the 2D list by cell).
+    Axes* twod = nullptr;
+    for (const auto& a : dst.axes())
+        if (a)
+            twod = a.get();
+    ASSERT_NE(twod, nullptr);
+    ASSERT_EQ(twod->series().size(), 1u);
+    auto* sc = dynamic_cast<ScatterSeries*>(twod->series()[0].get());
     ASSERT_NE(sc, nullptr);
     EXPECT_EQ(sc->colormap(), ColormapType::Turbo);
     EXPECT_TRUE(sc->has_colormap());
+    EXPECT_EQ(std::vector<float>(sc->color_values_data().begin(), sc->color_values_data().end()),
+              vals);
 }
 
-// Colormap property parsing and a user table through the op codec, built by
-// hand (no model setter).
+// A user table through the doc codec, built by hand (no model setter).
 TEST(ColormapTransport, ColormapPropertyAndCustomTableCodecRoundTrip)
 {
-    ipc::SnapshotSeriesState parsed;
-    EXPECT_FALSE(ipc::parse_colormap_property("no-such-map", {}, parsed));
-    EXPECT_FALSE(ipc::parse_colormap_property("custom", {1.0f, 0.0f, 0.0f}, parsed));
-    ASSERT_TRUE(ipc::parse_colormap_property("inferno_r", {}, parsed));
-    EXPECT_EQ(parsed.colormap, static_cast<uint8_t>(ColormapType::Inferno));
-    EXPECT_TRUE(parsed.colormap_reversed);
-
-    // A user table through the op ("custom" + RGBA colours).
-    Axes3D                   ax;
-    std::vector<float>       g    = {0.0f, 1.0f};
-    std::vector<float>       z    = {0.0f, 1.0f, 1.0f, 2.0f};
-    auto&                    surf = ax.surface(g, g, z);
-    ipc::SnapshotSeriesState custom;
-    ASSERT_TRUE(ipc::parse_colormap_property("custom",
-                                             {0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f},
-                                             custom));
-    ipc::DiffOp cop;
-    ipc::series_colormap_to_op(custom, cop);
-    ipc::SnapshotSeriesState cs;
-    ipc::series_colormap_from_op(round_trip(cop), cs);
-    ipc::apply_series_colormap(surf, cs);
+    Axes3D              ax;
+    std::vector<float>  g    = {0.0f, 1.0f};
+    std::vector<float>  z    = {0.0f, 1.0f, 1.0f, 2.0f};
+    auto&               surf = ax.surface(g, g, z);
+    fb::SurfaceStateT   custom;
+    fb::CustomColormapT cm;
+    cm.colors.push_back(fb::Color{0.0f, 0.0f, 0.0f, 1.0f});
+    cm.colors.push_back(fb::Color{1.0f, 1.0f, 1.0f, 1.0f});
+    custom.colormap.Set(std::move(cm));
+    const auto got = doc::decode<fb::SurfaceStateT>(doc::encode(custom));
+    ASSERT_TRUE(got.has_value());
+    doc::apply(*got, surf);
     EXPECT_TRUE(surf.cmap().is_custom());
     EXPECT_FALSE(surf.colormap_range_set());
     EXPECT_NEAR(surf.cmap().sample(1.0f).r, 1.0f, 1e-5f);
@@ -410,7 +278,11 @@ TEST(ColormapTransport, ColorValuesOpUpdatesModelAndLiveScatter)
     EXPECT_EQ(op.type, ipc::DiffOp::Type::SET_SERIES_COLOR_VALUES);
     EXPECT_EQ(op.series_index, sidx);
     EXPECT_EQ(op.data, (std::vector<float>{0.0f, 0.5f, 1.0f}));
-    EXPECT_EQ(model.snapshot().figures[0].series[sidx].color_values.size(), 3u);
+    const auto* live = model.live_figure(fid);
+    ASSERT_NE(live, nullptr);
+    const auto* sc0 = dynamic_cast<const ScatterSeries*>(live->axes()[0]->series()[sidx].get());
+    ASSERT_NE(sc0, nullptr);
+    EXPECT_EQ(sc0->color_values_data().size(), 3u);
 
     // A live scatter takes them; an empty op clears them; other types ignore it.
     Axes               ax;
@@ -428,99 +300,117 @@ TEST(ColormapTransport, ColorValuesOpUpdatesModelAndLiveScatter)
     ipc::DiffOp clear_op = op;
     clear_op.data.clear();
     EXPECT_TRUE(model.apply_diff_op(clear_op));
-    EXPECT_TRUE(model.snapshot().figures[0].series[sidx].color_values.empty());
+    const auto* sc1 =
+        dynamic_cast<const ScatterSeries*>(model.live_figure(fid)->axes()[0]->series()[sidx].get());
+    ASSERT_NE(sc1, nullptr);
+    EXPECT_TRUE(sc1->color_values_data().empty());
 }
 
 TEST(ColormapTransport, ColorbarVisibilityTravelsToTheWindow)
 {
-    // App snapshot -> wire -> window rebuild.
+    // App -> document -> window rebuild.
     Figure             fig;
     auto&              ax = fig.subplot(1, 2, 1);
     std::vector<float> xs = {0.0f, 1.0f, 2.0f};
     ax.scatter(xs, xs).color_values(xs).colormap(ColormapType::Viridis);
     ax.show_colorbar(true);
     fig.subplot(1, 2, 2).line(xs, xs);
-    auto snap = round_trip(figure_to_snapshot(fig, 1));
-    ASSERT_EQ(snap.axes.size(), 2u);
-    EXPECT_TRUE(snap.axes[0].colorbar_visible);
-    EXPECT_FALSE(snap.axes[1].colorbar_visible);
-    auto built = agent::build_figure_from_snapshot(snap);
-    EXPECT_TRUE(built->axes()[0]->colorbar_visible());
-    EXPECT_FALSE(built->axes()[1]->colorbar_visible());
+    const auto doc = doc::capture_document(fig);
+    ASSERT_EQ(doc.axes.size(), 2u);
+    const auto* a0 = doc.axes[0]->axes.AsAxesState();
+    const auto* a1 = doc.axes[1]->axes.AsAxesState();
+    ASSERT_NE(a0, nullptr);
+    ASSERT_NE(a1, nullptr);
+    EXPECT_TRUE(a0->colorbar_visible);
+    EXPECT_FALSE(a1->colorbar_visible);
+    Figure dst;
+    ASSERT_TRUE(doc::apply_document(doc, dst));
+    EXPECT_TRUE(dst.axes()[0]->colorbar_visible());
+    EXPECT_FALSE(dst.axes()[1]->colorbar_visible());
 
-    // A property change reaches the model's snapshot.
+    // A property change reaches the model's live figure.
     daemon::FigureModel model;
     const auto          fid = model.create_figure("f");
     model.add_axes(fid, 0.0, 1.0, 0.0, 1.0, false);
     ASSERT_TRUE(test::set_colorbar_visible(model, fid, 0, true));
-    EXPECT_TRUE(model.snapshot().figures[0].axes[0].colorbar_visible);
+    EXPECT_TRUE(model.live_figure(fid)->axes()[0]->colorbar_visible());
     ASSERT_TRUE(test::set_colorbar_visible(model, fid, 0, false));
-    EXPECT_FALSE(model.snapshot().figures[0].axes[0].colorbar_visible);
+    EXPECT_FALSE(model.live_figure(fid)->axes()[0]->colorbar_visible());
 }
 
 TEST(ColormapTransport, ColorbarLabelTravelsToTheWindow)
 {
-    // App snapshot -> wire -> window rebuild.
+    // App -> document -> window rebuild.
     Figure             fig;
     auto&              ax = fig.subplot(1, 1, 1);
     std::vector<float> xs = {0.0f, 1.0f, 2.0f};
     ax.scatter(xs, xs).color_values(xs).colormap(ColormapType::Viridis);
     ax.show_colorbar(true);
     ax.set_colorbar_label("Temperature (K)");
-    auto snap = round_trip(figure_to_snapshot(fig, 1));
-    ASSERT_EQ(snap.axes.size(), 1u);
-    EXPECT_EQ(snap.axes[0].colorbar_label, "Temperature (K)");
-    auto built = agent::build_figure_from_snapshot(snap);
-    EXPECT_EQ(built->axes()[0]->colorbar_label(), "Temperature (K)");
+    const auto doc = doc::capture_document(fig);
+    ASSERT_EQ(doc.axes.size(), 1u);
+    const auto* a0 = doc.axes[0]->axes.AsAxesState();
+    ASSERT_NE(a0, nullptr);
+    EXPECT_EQ(a0->colorbar_label, "Temperature (K)");
+    Figure dst;
+    ASSERT_TRUE(doc::apply_document(doc, dst));
+    EXPECT_EQ(dst.axes()[0]->colorbar_label(), "Temperature (K)");
 
-    // A property change reaches the model's snapshot.
+    // A property change reaches the model's live figure.
     daemon::FigureModel model;
     const auto          fid = model.create_figure("f");
     model.add_axes(fid, 0.0, 1.0, 0.0, 1.0, false);
     ASSERT_TRUE(test::set_colorbar_label(model, fid, 0, "Depth (m)"));
-    EXPECT_EQ(model.snapshot().figures[0].axes[0].colorbar_label, "Depth (m)");
+    EXPECT_EQ(model.live_figure(fid)->axes()[0]->colorbar_label(), "Depth (m)");
     ASSERT_TRUE(test::set_colorbar_label(model, fid, 0, ""));
-    EXPECT_TRUE(model.snapshot().figures[0].axes[0].colorbar_label.empty());
+    EXPECT_TRUE(model.live_figure(fid)->axes()[0]->colorbar_label().empty());
 }
 
 TEST(AxisTicksTransport, FixedTicksTravelToTheWindow)
 {
-    // App snapshot -> wire -> window rebuild.
+    // App -> document -> window rebuild.
     Figure fig;
     auto&  ax = fig.subplot(1, 1, 1);
     ax.xlim(0.0, 10.0);
     ax.xticks({1.0, 5.0}, {"one", "five"});
     ax.yticks({0.25});
-    auto snap = round_trip(figure_to_snapshot(fig, 1));
-    ASSERT_EQ(snap.axes.size(), 1u);
-    EXPECT_TRUE(snap.axes[0].xticks_set);
-    EXPECT_EQ(snap.axes[0].xtick_labels, (std::vector<std::string>{"one", "five"}));
-    EXPECT_TRUE(snap.axes[0].ytick_labels.empty());
-    auto  built = agent::build_figure_from_snapshot(snap);
-    auto* bax   = dynamic_cast<Axes*>(built->axes()[0].get());
+    const auto doc = doc::capture_document(fig);
+    ASSERT_EQ(doc.axes.size(), 1u);
+    const auto* a0 = doc.axes[0]->axes.AsAxesState();
+    ASSERT_NE(a0, nullptr);
+    ASSERT_NE(a0->xticks, nullptr);
+    EXPECT_EQ(a0->xticks->positions, (std::vector<double>{1.0, 5.0}));
+    EXPECT_EQ(a0->xticks->labels, (std::vector<std::string>{"one", "five"}));
+    ASSERT_NE(a0->yticks, nullptr);
+    EXPECT_TRUE(a0->yticks->labels.empty());
+    Figure dst;
+    ASSERT_TRUE(doc::apply_document(doc, dst));
+    auto* bax = dynamic_cast<Axes*>(dst.axes()[0].get());
     ASSERT_NE(bax, nullptr);
     ASSERT_NE(bax->manual_xticks(), nullptr);
     EXPECT_EQ(bax->manual_xticks()->positions, (std::vector<double>{1.0, 5.0}));
     ASSERT_NE(bax->manual_yticks(), nullptr);
 
-    // A property change reaches the model's snapshot (epoch-size values stay
-    // precise); an axes the figure does not have is refused.
+    // A property change reaches the model's live figure (epoch-size values
+    // stay precise); an axes the figure does not have is refused.
     daemon::FigureModel model;
     const auto          fid = model.create_figure("f");
     model.add_axes(fid, 0.0, 1.0, 0.0, 1.0, false);
-    doc::fb::AxesStateT         st;
+    fb::AxesStateT              st;
     const std::vector<uint16_t> props = {static_cast<uint16_t>(doc::AxesProp::Xticks)};
     EXPECT_FALSE(
         model.set_properties(fid, ipc::PropertyNode::Axes, 7, 0, props, doc::encode(st), nullptr));
     ASSERT_TRUE(
         test::set_axis_ticks(model, fid, 0, 0, true, {1.7e9, 1.7e9 + 0.5}, {"start", "half"}));
-    auto msnap = model.snapshot();
-    EXPECT_EQ(msnap.figures[0].axes[0].xtick_labels[0], "start");
-    EXPECT_EQ(msnap.figures[0].axes[0].xtick_positions, (std::vector<double>{1.7e9, 1.7e9 + 0.5}));
+    const Axes* lax = model.live_figure(fid)->axes()[0].get();
+    ASSERT_NE(lax, nullptr);
+    ASSERT_NE(lax->manual_xticks(), nullptr);
+    EXPECT_EQ(lax->manual_xticks()->labels[0], "start");
+    EXPECT_EQ(lax->manual_xticks()->positions, (std::vector<double>{1.7e9, 1.7e9 + 0.5}));
 
     // Back to automatic.
     ASSERT_TRUE(test::set_axis_ticks(model, fid, 0, 0, false, {}, {}));
-    EXPECT_FALSE(model.snapshot().figures[0].axes[0].xticks_set);
+    EXPECT_EQ(model.live_figure(fid)->axes()[0]->manual_xticks(), nullptr);
 }
 
 // ─── twinx(): a second y axis on the right ──────────────────────────────────
@@ -614,7 +504,7 @@ TEST(Twinx, PanAndZoomOfTheHostMoveTheTwinAlong)
 
 TEST(TwinxTransport, TwinTravelsThroughSnapshotAndModel)
 {
-    // App snapshot -> wire -> window rebuild.
+    // App -> document -> window rebuild.
     Figure fig;
     auto&  ax = fig.subplot(1, 2, 1);
     fig.subplot(1, 2, 2);
@@ -624,23 +514,25 @@ TEST(TwinxTransport, TwinTravelsThroughSnapshotAndModel)
     tw.line(x, std::vector<float>{5.0f, 9.0f}).label("b");
     tw.ylabel("right");
     tw.ylim(0.0, 50.0);
-    auto snap = round_trip(figure_to_snapshot(fig, 1));
-    ASSERT_EQ(snap.axes.size(), 3u);
-    EXPECT_EQ(snap.axes[2].twin_of, 0);
-    EXPECT_EQ(snap.series.at(1).axes_index, 2u);
-    EXPECT_EQ(ipc::axes_grid_slot(snap.axes, 1), 1u);
-    EXPECT_EQ(ipc::axes_grid_slot(snap.axes, 2), 0u);
-    auto built = agent::build_figure_from_snapshot(snap);
-    ASSERT_EQ(built->axes().size(), 2u);
-    Axes* bt = built->axes()[0]->twin();
+    const auto doc = doc::capture_document(fig);
+    ASSERT_EQ(doc.axes.size(), 3u);
+    // Each 2D axes, then its twin: host, twin, the second axes.
+    EXPECT_EQ(doc.axes[1]->twin_of, 0);
+    EXPECT_EQ(doc.series.at(1)->axes, 1u);
+    EXPECT_EQ(doc.axes[0]->cell, 0);
+    EXPECT_EQ(doc.axes[1]->cell, -1);   // the twin shares its host's cell
+    EXPECT_EQ(doc.axes[2]->cell, 1);
+    Figure dst;
+    ASSERT_TRUE(doc::apply_document(doc, dst));
+    ASSERT_EQ(dst.axes().size(), 2u);
+    Axes* bt = dst.axes()[0]->twin();
     ASSERT_NE(bt, nullptr);
     EXPECT_EQ(bt->ylabel(), "right");
     EXPECT_DOUBLE_EQ(bt->y_limits().max, 50.0);
     ASSERT_EQ(bt->series().size(), 1u);
-    EXPECT_EQ(agent::live_axes_at(*built, 2, &snap), bt);
-    EXPECT_EQ(agent::live_axes_at(*built, 1, &snap), built->axes()[1].get());
 
-    // Daemon model: a twin takes no slot, keeps the host's x, continues its colours.
+    // Daemon model: a twin takes no slot, keeps the host's x, continues its
+    // colours.
     daemon::FigureModel model;
     const auto          fid = model.create_figure("f");
     model.add_axes(fid, 0.0, 1.0, 0.0, 1.0, false);
@@ -655,16 +547,18 @@ TEST(TwinxTransport, TwinTravelsThroughSnapshotAndModel)
     uint32_t si = 0;
     model.add_series_with_diff(fid, "a", "line", 0, si);
     model.add_series_with_diff(fid, "b", "line", 1, si);
-    EXPECT_EQ(model.snapshot().figures[0].series[1].color_index, 1);
+    const auto all = axes_with_twins(*model.live_figure(fid));
+    ASSERT_EQ(all.size(), 2u);
+    EXPECT_EQ(all[1]->series()[0]->auto_color_index(), 1);
     auto op = model.set_axis_limits(fid, 0, 2.0, 4.0, 0.0, 1.0);
     op      = model.set_axis_limits(fid, 1, 7.0, 9.0, 10.0, 20.0);
     EXPECT_DOUBLE_EQ(op.f1, 2.0);   // a twin keeps its host's x
     EXPECT_DOUBLE_EQ(op.f3, 10.0);
-    const auto  msnap = model.snapshot();
-    const auto& m     = msnap.figures[0].axes;
-    EXPECT_DOUBLE_EQ(m[1].x_min, 2.0);
-    EXPECT_DOUBLE_EQ(m[0].y_min, 0.0);
+    EXPECT_DOUBLE_EQ(all[1]->x_limits().min, 2.0);
+    EXPECT_DOUBLE_EQ(all[0]->y_limits().min, 0.0);
 }
+
+// ─── Grid series: heatmaps, contours, filled contours, images ───────────────
 
 TEST(GridSeriesTransport, ImageHeatmapAndContoursSurviveSnapshotAndRebuild)
 {
@@ -686,14 +580,24 @@ TEST(GridSeriesTransport, ImageHeatmapAndContoursSurviveSnapshotAndRebuild)
     pic.set_rgba(rgba, 2, 2, 4);
     pic.interpolation(ImageInterpolation::Bilinear);
 
-    auto snap = round_trip(figure_to_snapshot(fig, 1));
-    ASSERT_EQ(snap.series.size(), 4u);
-    EXPECT_EQ(snap.series[0].type, "image");
-    EXPECT_EQ(snap.series[1].type, "contour");
-    EXPECT_EQ(snap.series[0].categories.size(), 5u);
+    const auto doc = doc::capture_document(fig);
+    ASSERT_EQ(doc.series.size(), 4u);
+    const auto* ih = doc.series[0]->kind.AsImageState();
+    ASSERT_NE(ih, nullptr);
+    EXPECT_NE(doc.series[1]->kind.AsContourState(), nullptr);
+    EXPECT_EQ(ih->x_categories.size() + ih->y_categories.size(), 5u);
 
-    auto  built = agent::build_figure_from_snapshot(snap);
-    auto& bax   = *built->axes()[0];
+    std::vector<std::vector<std::vector<uint8_t>>> samples;
+    for (const Series* s : doc::document_series(fig))
+    {
+        std::vector<std::vector<uint8_t>> bufs;
+        for (auto& b : doc::encode_samples(*s))
+            bufs.push_back(std::move(b));
+        samples.push_back(std::move(bufs));
+    }
+    Figure dst;
+    ASSERT_TRUE(doc::apply_document(doc, dst, test::fill_from(samples)));
+    auto& bax = *dst.axes()[0];
     ASSERT_EQ(bax.series().size(), 4u);
 
     auto* bh = dynamic_cast<ImageSeries*>(bax.series()[0].get());
@@ -733,38 +637,90 @@ TEST(GridSeriesTransport, ImageHeatmapAndContoursSurviveSnapshotAndRebuild)
 
 TEST(GridSeriesTransport, ClientPayloadWithoutExtentOrCoordinatesUsesTheDefaults)
 {
-    // What the Python / Rust clients send: imshow without extent, contour by
-    // level count without node coordinates.
-    ipc::SnapshotFigureState snap;
-    snap.axes.resize(1);
-    ipc::SnapshotSeriesState img;
-    img.type = "image";
-    img.data = {0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 2, 1, 1, 7, 8};
-    ipc::SnapshotSeriesState con;
-    con.type = "contour";
-    con.data = {1.5f, 5, 1, 0, 10, 20, 0, 1, 0, 2, 2, 0, 1, 2, 3};
-    ipc::SnapshotSeriesState filled;   // contourf: one level value = a level count
-    filled.type                  = "image";
-    filled.data                  = {1, 1, 1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 1, 4, 2, 2, 1, 0, 1, 2, 3};
-    ipc::SnapshotSeriesState bad = img;
-    bad.data.pop_back();   // one value short: dropped, slot kept
-    snap.series = {img, con, bad, filled};
+    // What the Python / Rust clients send: image samples without an extent,
+    // contour samples by level count without node coordinates.  The model
+    // takes the SeriesData buffers as they are; the series keep their
+    // defaults.
+    daemon::FigureModel model;
+    const auto          fid = model.create_figure("f");
+    model.add_axes(fid, 0.0, 1.0, 0.0, 1.0, false);
+    uint32_t img    = 0;
+    uint32_t con    = 0;
+    uint32_t filled = 0;
+    uint32_t bad    = 0;
+    model.add_series_with_diff(fid, "img", "image", 0, img);
+    model.add_series_with_diff(fid, "con", "contour", 0, con);
+    model.add_series_with_diff(fid, "filled", "image", 0, filled);
+    model.add_series_with_diff(fid, "bad", "image", 0, bad);
 
-    auto  built = agent::build_figure_from_snapshot(snap);
-    auto& bax   = *built->axes()[0];
-    ASSERT_EQ(bax.series().size(), 4u);
-    auto* bi = dynamic_cast<ImageSeries*>(bax.series()[0].get());
+    fb::SeriesDataT img_sd;
+    fb::ImageDataT  grid;
+    grid.cols     = 2;
+    grid.rows     = 2;
+    grid.channels = 1;
+    grid.values   = {0.0f, 1.0f, 2.0f, 3.0f};
+    img_sd.samples.Set(std::move(grid));
+    std::string why;
+    int         code = 0;
+    ASSERT_TRUE(model.set_series_samples(fid, img, test::series_data(img_sd), &why, &code)) << why;
+
+    fb::SeriesDataT  con_sd;
+    fb::ContourDataT contour;
+    contour.cols = 21;
+    contour.rows = 1;
+    for (int i = 0; i < 21; ++i)
+        contour.z.push_back(static_cast<float>(i));
+    con_sd.samples.Set(std::move(contour));
+    ASSERT_TRUE(model.set_series_samples(fid, con, test::series_data(con_sd), &why, &code)) << why;
+
+    // contourf: the filled bands are a property (levels); the samples are
+    // the grid, as a fresh contourf of the same grid computes them.
+    fb::SeriesDataT filled_sd;
+    fb::ImageDataT  fgrid;
+    fgrid.cols     = 2;
+    fgrid.rows     = 2;
+    fgrid.channels = 1;
+    fgrid.values   = {0.0f, 1.0f, 2.0f, 3.0f};
+    filled_sd.samples.Set(std::move(fgrid));
+    ASSERT_TRUE(model.set_series_samples(fid, filled, test::series_data(filled_sd), &why, &code))
+        << why;
+    const std::vector<float> z = {0.0f, 1.0f, 2.0f, 3.0f};
+    Axes                     ref;
+    const auto               want = ref.contourf(z, 2, 2, 4).levels();
+    fb::ImageStateT          lst;
+    lst.levels = want;
+    ASSERT_TRUE(test::set_props(model,
+                                fid,
+                                ipc::PropertyNode::SeriesKind,
+                                filled,
+                                {static_cast<uint16_t>(doc::ImageProp::Levels)},
+                                doc::encode(lst)));
+
+    // One value short: refused, the series keeps its place without samples.
+    fb::SeriesDataT bad_sd;
+    fb::ImageDataT  bgrid;
+    bgrid.cols     = 2;
+    bgrid.rows     = 2;
+    bgrid.channels = 1;
+    bgrid.values   = {0.0f, 1.0f, 2.0f};
+    bad_sd.samples.Set(std::move(bgrid));
+    EXPECT_FALSE(model.set_series_samples(fid, bad, test::series_data(bad_sd), &why, &code)) << why;
+
+    const auto* lf = model.live_figure(fid);
+    ASSERT_NE(lf, nullptr);
+    auto* bi = dynamic_cast<ImageSeries*>(lf->axes()[0]->series()[img].get());
     ASSERT_NE(bi, nullptr);
     EXPECT_DOUBLE_EQ(bi->x0(), -0.5);
     EXPECT_DOUBLE_EQ(bi->x1(), 1.5);
-    auto* bc = dynamic_cast<ContourSeries*>(bax.series()[1].get());
+    auto* bc = dynamic_cast<ContourSeries*>(lf->axes()[0]->series()[con].get());
     ASSERT_NE(bc, nullptr);
     EXPECT_FLOAT_EQ(bc->x_coords().back(), 20.0f);
-    EXPECT_FALSE(bc->level_values().empty());
-    EXPECT_FALSE(bax.series()[2]->visible());
-    auto* bf = dynamic_cast<ImageSeries*>(bax.series()[3].get());
+    // Levels stay automatic: the default count, no explicit values (the
+    // computed level_values() arrive with the first draw, not the samples).
+    EXPECT_EQ(bc->level_count(), 8);
+    EXPECT_TRUE(bc->explicit_levels().empty());
+    EXPECT_TRUE(lf->axes()[0]->series()[bad]->visible());
+    auto* bf = dynamic_cast<ImageSeries*>(lf->axes()[0]->series()[filled].get());
     ASSERT_NE(bf, nullptr);
-    const std::vector<float> z = {0, 1, 2, 3};
-    Axes                     ref;
-    EXPECT_EQ(bf->levels(), ref.contourf(z, 2, 2, 4).levels());
+    EXPECT_EQ(bf->levels(), want);
 }

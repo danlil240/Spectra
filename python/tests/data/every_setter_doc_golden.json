@@ -464,7 +464,7 @@
      "marker_style": "None",
      "opacity": 1.0,
      "reference_line": false,
-     "show_in_legend": true,
+     "show_in_legend": false,
      "visible": true
     }
    }

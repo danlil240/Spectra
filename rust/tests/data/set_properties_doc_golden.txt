@@ -579,7 +579,7 @@ FigureDoc {
                         marker_size: 6.0,
                         opacity: 1.0,
                         excluded_from_autoscale: false,
-                        show_in_legend: true,
+                        show_in_legend: false,
                         reference_line: false,
                         data_binding: None,
                     },

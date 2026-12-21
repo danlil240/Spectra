@@ -662,15 +662,12 @@ TEST(DrawStyleIpc, OpAndWireValues)
     auto op = ipc::make_series_draw_style_op(7, 0, 3, DrawStyle::StepsMid, DenseLineMode::Density);
     EXPECT_EQ(op.type, ipc::DiffOp::Type::SET_SERIES_DRAW_STYLE);
     EXPECT_EQ(static_cast<int>(op.type), 42);
-    ipc::SnapshotSeriesState ss;
-    ipc::apply_series_draw_style_op(ss, op);
-    EXPECT_EQ(ss.draw_style, static_cast<uint8_t>(DrawStyle::StepsMid));
-    EXPECT_EQ(ss.dense_mode, static_cast<uint8_t>(DenseLineMode::Density));
     EXPECT_EQ(ipc::draw_style_from_wire(99), DrawStyle::Default);
     EXPECT_EQ(ipc::dense_mode_from_wire(-1), DenseLineMode::Auto);
 
+    // The op carries the wire values in f1/f2; applying them sets the series.
     LineSeries line;
-    ipc::apply_series_draw_style(line, ss.draw_style, ss.dense_mode);
+    ipc::apply_series_draw_style(line, static_cast<uint8_t>(op.f1), static_cast<uint8_t>(op.f2));
     EXPECT_EQ(line.draw_style(), DrawStyle::StepsMid);
     EXPECT_EQ(line.dense_mode(), DenseLineMode::Density);
 }

@@ -20,16 +20,16 @@ from spectra._fb_generated.spectra.ipc.fb.ReqAddKnobPayload import ReqAddKnobPay
 from spectra._fb_generated.spectra.ipc.fb.ReqApplyStylePayload import ReqApplyStylePayload
 from spectra._fb_generated.spectra.ipc.fb.ReqClearAnnotationsPayload import ReqClearAnnotationsPayload
 from spectra._fb_generated.spectra.ipc.fb.ReqSetColorValuesPayload import ReqSetColorValuesPayload
-from spectra._fb_generated.spectra.ipc.fb.ReqSetDataOriginPayload import ReqSetDataOriginPayload
 from spectra._fb_generated.spectra.ipc.fb.ReqSetPropertiesPayload import ReqSetPropertiesPayload
+from spectra._fb_generated.spectra.ipc.fb.ReqSetSamplesPayload import ReqSetSamplesPayload
 from spectra._protocol import (
     REQ_ADD_ANNOTATION,
     REQ_ADD_KNOB,
     REQ_APPLY_STYLE,
     REQ_CLEAR_ANNOTATIONS,
     REQ_SET_COLOR_VALUES,
-    REQ_SET_DATA_ORIGIN,
     REQ_SET_PROPERTIES,
+    REQ_SET_SAMPLES,
 )
 
 # base type -> flags class (size and packer come with the flags)
@@ -231,10 +231,12 @@ def decode_request(msg_type: int, payload: bytes) -> dict:
     if msg_type == REQ_CLEAR_ANNOTATIONS:
         t = ReqClearAnnotationsPayload.GetRootAs(buf, 0)
         return {"figure_id": t.FigureId(), "axes_index": t.AxesIndex()}
-    if msg_type == REQ_SET_DATA_ORIGIN:
-        t = ReqSetDataOriginPayload.GetRootAs(buf, 0)
+    if msg_type == REQ_SET_SAMPLES:
+        t = ReqSetSamplesPayload.GetRootAs(buf, 0)
         return {"figure_id": t.FigureId(), "series_index": t.SeriesIndex(),
-                "x": t.X(), "y": t.Y()}
+                "chunk_index": t.ChunkIndex(), "chunk_count": t.ChunkCount(),
+                "total_size": t.TotalSize(),
+                "samples": bytes(t.Samples(j) for j in range(t.SamplesLength()))}
     if msg_type == REQ_ADD_KNOB:
         t = ReqAddKnobPayload.GetRootAs(buf, 0)
         return {"figure_id": t.FigureId(), "name": t.Name().decode("utf-8"),

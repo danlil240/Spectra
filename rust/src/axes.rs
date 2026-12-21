@@ -11,6 +11,7 @@ use crate::doc_state::{self, AxesText, NodeChange};
 use crate::error::{Error, Result};
 use crate::figure::Figure;
 use crate::protocol as p;
+use crate::samples;
 use crate::series::{Series, SeriesKind, SeriesState};
 use crate::session::{lock, Session};
 use crate::style::{BarMode, DrawStyle, Format, LightMode, Scale, Share};
@@ -260,32 +261,30 @@ pub struct FillStyle {
 }
 
 impl FillStyle {
-    fn trailer(&self) -> Result<Vec<f32>> {
-        if self.fill_alpha.is_none() && self.edge_width.is_none() && self.edge_color.is_none() {
-            return Ok(Vec::new());
+    /// The fill fields of a kind state table, validated as the old payload
+    /// trailer validated them.
+    fn props(&self) -> Result<doc_state::FillProps> {
+        if let Some(a) = self.fill_alpha {
+            if !(a.is_finite() && (0.0..=1.0).contains(&a)) {
+                return Err(Error::invalid(format!(
+                    "fill_alpha must be in [0, 1], got {a}"
+                )));
+            }
         }
-        let a = self.fill_alpha.unwrap_or(0.88);
-        let w = self.edge_width.unwrap_or(1.0);
-        if !(a.is_finite() && (0.0..=1.0).contains(&a)) {
-            return Err(Error::invalid(format!(
-                "fill_alpha must be in [0, 1], got {a}"
-            )));
+        if let Some(w) = self.edge_width {
+            if !(w.is_finite() && w >= 0.0) {
+                return Err(Error::invalid(format!("edge_width must be >= 0, got {w}")));
+            }
         }
-        if !(w.is_finite() && w >= 0.0) {
-            return Err(Error::invalid(format!("edge_width must be >= 0, got {w}")));
-        }
-        let c = match self.edge_color {
-            Some(c) => c.into_color_spec()?.to_color().to_array(),
-            None => [0.0, 0.0, 0.0, 1.0],
+        let edge_color = match self.edge_color {
+            Some(c) => Some(c.into_color_spec()?.to_color().to_array()),
+            None => None,
         };
-        let mut v = vec![
-            p::STAT_STYLE_TAG,
-            a,
-            w,
-            if self.edge_color.is_some() { 1.0 } else { 0.0 },
-        ];
-        v.extend_from_slice(&c);
-        Ok(v)
+        Ok(doc_state::FillProps {
+            fill_alpha: self.fill_alpha,
+            edge_width: self.edge_width,
+            edge_color,
+        })
     }
 }
 
@@ -814,10 +813,17 @@ impl Axes {
         Ok(s)
     }
 
-    fn stats_series(&self, kind: SeriesKind, label: &str, payload: &[f32]) -> Result<Series> {
+    fn stats_series(
+        &self,
+        kind: SeriesKind,
+        label: &str,
+        change: NodeChange,
+        samples: Vec<u8>,
+    ) -> Result<Series> {
         self.need_2d(kind.wire_name())?;
         let s = self.add_series(kind, label)?;
-        s.set_payload(payload)?;
+        s.set_kind_change(Some(change))?;
+        s.set_samples(&samples)?;
         Ok(s)
     }
 
@@ -885,20 +891,26 @@ impl Axes {
                 h.len()
             )));
         }
-        let mut payload = vec![
+        let xf: Vec<f32> = x.iter().map(|&v| v as f32).collect();
+        let hf: Vec<f32> = h.iter().map(|&v| v as f32).collect();
+        let cats: Option<Vec<String>> = names.map(|ns| {
+            ns.iter()
+                .map(|n| n.replace(p::CATEGORY_SEPARATOR, " "))
+                .collect()
+        });
+        let change = doc_state::bar_state(
             opts.width as f32,
             opts.bottom as f32,
-            if opts.horizontal { 1.0 } else { 0.0 },
-            0.0,
-            x.len() as f32,
-        ];
-        payload.extend(x.iter().map(|v| *v as f32));
-        payload.extend(h.iter().map(|v| *v as f32));
-        payload.extend(opts.fill.trailer()?);
-        let s = self.stats_series(SeriesKind::Bar, &opts.label, &payload)?;
-        if let Some(names) = names {
-            s.set_categories(names, 0)?;
-        }
+            opts.horizontal,
+            &opts.fill.props()?,
+            cats.as_deref(),
+        );
+        let s = self.stats_series(
+            SeriesKind::Bar,
+            &opts.label,
+            change,
+            samples::bar(&xf, &hf, 0.0, 0.0),
+        )?;
         lock(&self.state.fit).bars.push(BarRec {
             pos: x.to_vec(),
             heights: h.to_vec(),
@@ -959,7 +971,6 @@ impl Axes {
     }
 
     // ─── Grid series: images, heatmaps, contours ────────────────────────
-    // Payload layouts mirror "image" / "contour" in src/ui/app/figure_snapshot.hpp.
 
     /// Show a `cols` x `rows` grid (row-major, `values[row * cols + col]`)
     /// as a colormapped image, row 0 at the top.  Colour it with
@@ -1101,25 +1112,29 @@ impl Axes {
             .filter(|v| v.is_finite())
             .map(|&v| v as f32)
             .collect();
-        let mut payload = vec![
+        let coord_f32: Option<(Vec<f32>, Vec<f32>)> = coords.as_ref().map(|(xs, ys)| {
+            (
+                xs.iter().map(|&v| v as f32).collect(),
+                ys.iter().map(|&v| v as f32).collect(),
+            )
+        });
+        let data = samples::contour(
+            cols as u32,
+            rows as u32,
+            &zv,
+            coord_f32
+                .as_ref()
+                .map(|(xs, ys)| (xs.as_slice(), ys.as_slice())),
+            0.0,
+            0.0,
+        );
+        let change = doc_state::contour_state(
             opts.line_width as f32,
-            opts.levels.clamp(1, 256) as f32,
-            0.0,
-            if coords.is_some() { 1.0 } else { 0.0 },
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            explicit.len() as f32,
-        ];
-        payload.extend(&explicit);
-        payload.extend([cols as f32, rows as f32]);
-        if let Some((xs, ys)) = &coords {
-            payload.extend(xs.iter().map(|&v| v as f32));
-            payload.extend(ys.iter().map(|&v| v as f32));
-        }
-        payload.extend(&zv);
-        let s = self.stats_series(SeriesKind::Contour, &opts.label, &payload)?;
+            opts.levels.clamp(1, 256) as i32,
+            &explicit,
+            None,
+        );
+        let s = self.stats_series(SeriesKind::Contour, &opts.label, change, data)?;
         let (x0, x1, y0, y1) = match &coords {
             Some((xs, ys)) => {
                 let bx = data::finite_bounds(xs).unwrap_or((0.0, 0.0, None));
@@ -1208,30 +1223,30 @@ impl Axes {
         if !ext.iter().all(|v| v.is_finite()) {
             return Err(Error::invalid("extent must be 4 finite numbers"));
         }
-        let levels = levels.unwrap_or(&[]);
-        let mut payload = vec![
-            if opts.bilinear { 1.0 } else { 0.0 },
-            if opts.origin_lower { 1.0 } else { 0.0 },
-            if node_aligned { 1.0 } else { 0.0 },
-            if decimals.is_some() { 1.0 } else { 0.0 },
-            decimals.unwrap_or(2) as f32,
-            if opts.extent.is_some() { 1.0 } else { 0.0 },
-            ext[0] as f32,
-            ext[1] as f32,
-            ext[2] as f32,
-            ext[3] as f32,
-            col_names.len() as f32,
-            row_names.len() as f32,
-            levels.len() as f32,
-        ];
-        payload.extend_from_slice(levels);
-        payload.extend([cols as f32, rows as f32, channels as f32]);
-        payload.extend(values);
-        let s = self.stats_series(SeriesKind::Image, &opts.label, &payload)?;
-        if !col_names.is_empty() || !row_names.is_empty() {
-            let names: Vec<&str> = col_names.iter().chain(row_names).copied().collect();
-            s.set_categories(&names, col_names.len())?;
-        }
+        let props = doc_state::ImageProps {
+            bilinear: opts.bilinear,
+            origin_lower: opts.origin_lower,
+            node_aligned,
+            show_values: decimals.is_some(),
+            value_decimals: decimals,
+            extent: opts.extent,
+            levels: image_levels(levels, channels, &values),
+            x_categories: col_names
+                .iter()
+                .map(|n| n.replace(p::CATEGORY_SEPARATOR, " "))
+                .collect(),
+            y_categories: row_names
+                .iter()
+                .map(|n| n.replace(p::CATEGORY_SEPARATOR, " "))
+                .collect(),
+        };
+        let change = doc_state::image_state(&props);
+        let s = self.stats_series(
+            SeriesKind::Image,
+            &opts.label,
+            change,
+            samples::image(cols as u32, rows as u32, channels as u8, &values, 0.0, 0.0),
+        )?;
         let [x0, x1, y0, y1] = match opts.extent {
             Some(e) => e,
             None if node_aligned => [0.0, (cols - 1) as f64, 0.0, (rows - 1) as f64],
@@ -1274,16 +1289,19 @@ impl Axes {
         if vals.is_empty() {
             return Err(Error::invalid("hist needs at least one finite value"));
         }
-        let mut payload = vec![
-            opts.bins as f32,
-            if opts.cumulative { 1.0 } else { 0.0 },
-            if opts.density { 1.0 } else { 0.0 },
-            0.0,
-            vals.len() as f32,
-        ];
-        payload.extend(vals.iter().map(|v| *v as f32));
-        payload.extend(opts.fill.trailer()?);
-        let s = self.stats_series(SeriesKind::Histogram, &opts.label, &payload)?;
+        let change = doc_state::histogram_state(
+            opts.bins as i32,
+            opts.cumulative,
+            opts.density,
+            &opts.fill.props()?,
+        );
+        let vf: Vec<f32> = vals.iter().map(|v| *v as f32).collect();
+        let s = self.stats_series(
+            SeriesKind::Histogram,
+            &opts.label,
+            change,
+            samples::histogram(&vf, 0.0, 0.0),
+        )?;
         let (lo, hi, counts) =
             histogram_counts(&vals, opts.bins as usize, opts.density, opts.cumulative);
         let top = counts.iter().copied().fold(0.0, f64::max);
@@ -1326,17 +1344,16 @@ impl Axes {
         }
         let lo: Vec<f64> = a.iter().zip(&b).map(|(p, q)| p.min(*q)).collect();
         let hi: Vec<f64> = a.iter().zip(&b).map(|(p, q)| p.max(*q)).collect();
-        let mut payload = vec![
-            opts.alpha,
-            opts.edge_width,
-            if opts.edges { 1.0 } else { 0.0 },
-            0.0,
-            x.len() as f32,
-        ];
-        for col in [&x[..], &lo[..], &hi[..]] {
-            payload.extend(col.iter().map(|v| *v as f32));
-        }
-        let s = self.stats_series(SeriesKind::Band, &opts.label, &payload)?;
+        let xf: Vec<f32> = x.iter().map(|v| *v as f32).collect();
+        let lof: Vec<f32> = lo.iter().map(|v| *v as f32).collect();
+        let hif: Vec<f32> = hi.iter().map(|v| *v as f32).collect();
+        let change = doc_state::band_state(opts.alpha, opts.edge_width, opts.edges);
+        let s = self.stats_series(
+            SeriesKind::Band,
+            &opts.label,
+            change,
+            samples::band(&xf, &lof, &hif, 0.0, 0.0),
+        )?;
         // A constant edge (fill down to a baseline) is sticky, like a bar baseline.
         let sticky = [&lo, &hi]
             .iter()
@@ -1370,16 +1387,16 @@ impl Axes {
                 y.len()
             )));
         }
-        let mut payload = vec![
-            opts.baseline as f32,
-            opts.stem_width.max(0.0),
-            if opts.heads { 1.0 } else { 0.0 },
-            0.0,
-            x.len() as f32,
-        ];
-        payload.extend(x.iter().map(|v| *v as f32));
-        payload.extend(y.iter().map(|v| *v as f32));
-        let s = self.stats_series(SeriesKind::Stem, &opts.label, &payload)?;
+        let xf: Vec<f32> = x.iter().map(|v| *v as f32).collect();
+        let yf: Vec<f32> = y.iter().map(|v| *v as f32).collect();
+        let change =
+            doc_state::stem_state(opts.baseline as f32, opts.stem_width.max(0.0), opts.heads);
+        let s = self.stats_series(
+            SeriesKind::Stem,
+            &opts.label,
+            change,
+            samples::stem(&xf, &yf, 0.0, 0.0),
+        )?;
         let mut yy = y.to_vec();
         yy.push(opts.baseline);
         self.accumulate(&x, &yy, None, Some((opts.baseline, opts.baseline)));
@@ -1395,38 +1412,35 @@ impl Axes {
     /// [`Axes::boxplot`] with options.
     pub fn boxplot_with<V: Values>(&self, datasets: &[V], opts: &BoxOptions) -> Result<Series> {
         let positions = positions_for(datasets.len(), opts.positions.as_deref())?;
-        let mut payload = vec![
-            opts.width,
-            if opts.outliers { 1.0 } else { 0.0 },
-            if opts.notched { 1.0 } else { 0.0 },
-            0.0,
-            0.0,
-        ];
-        let (mut n, mut ys, mut xs) = (0usize, Vec::new(), Vec::new());
+        let mut boxes: Vec<samples::BoxStatsIn> = Vec::new();
+        let (mut ys, mut xs) = (Vec::new(), Vec::new());
         for (pos, d) in positions.iter().zip(datasets) {
             let st = box_stats(&d.as_f64());
             let Some(st) = st else { continue };
-            n += 1;
-            payload.extend_from_slice(&[
-                *pos as f32,
-                st.median as f32,
-                st.q1 as f32,
-                st.q3 as f32,
-                st.whisker_low as f32,
-                st.whisker_high as f32,
-                st.count as f32,
-                st.outliers.len() as f32,
-            ]);
-            payload.extend(st.outliers.iter().map(|v| *v as f32));
+            boxes.push(samples::BoxStatsIn {
+                position: *pos as f32,
+                median: st.median as f32,
+                q1: st.q1 as f32,
+                q3: st.q3 as f32,
+                whisker_low: st.whisker_low as f32,
+                whisker_high: st.whisker_high as f32,
+                outliers: st.outliers.iter().map(|v| *v as f32).collect(),
+                count: st.count as u32,
+            });
             ys.extend([st.whisker_low, st.whisker_high]);
             if opts.outliers {
                 ys.extend(st.outliers.iter().copied());
             }
             xs.extend([pos - opts.width as f64 / 2.0, pos + opts.width as f64 / 2.0]);
         }
-        payload[4] = n as f32;
-        payload.extend(opts.fill.trailer()?);
-        let s = self.stats_series(SeriesKind::Box, &opts.label, &payload)?;
+        let change =
+            doc_state::boxplot_state(opts.width, opts.outliers, opts.notched, &opts.fill.props()?);
+        let s = self.stats_series(
+            SeriesKind::Box,
+            &opts.label,
+            change,
+            samples::boxplot(&boxes, 0.0, 0.0),
+        )?;
         self.accumulate(&xs, &ys, None, None);
         self.apply_fit()?;
         Ok(s)
@@ -1440,14 +1454,8 @@ impl Axes {
     /// [`Axes::violin`] with options.
     pub fn violin_with<V: Values>(&self, datasets: &[V], opts: &ViolinOptions) -> Result<Series> {
         let positions = positions_for(datasets.len(), opts.positions.as_deref())?;
-        let mut payload = vec![
-            opts.width,
-            opts.resolution.clamp(2, 10_000) as f32,
-            if opts.show_box { 1.0 } else { 0.0 },
-            0.0,
-            0.0,
-        ];
-        let (mut n, mut xs, mut ys) = (0usize, Vec::new(), Vec::new());
+        let mut violins: Vec<(f32, Vec<f32>)> = Vec::new();
+        let (mut xs, mut ys) = (Vec::new(), Vec::new());
         for (pos, d) in positions.iter().zip(datasets) {
             let vals: Vec<f64> = d
                 .as_f64()
@@ -1458,16 +1466,22 @@ impl Axes {
             if vals.is_empty() {
                 continue;
             }
-            n += 1;
-            payload.push(*pos as f32);
-            payload.push(vals.len() as f32);
-            payload.extend(vals.iter().map(|v| *v as f32));
+            violins.push((*pos as f32, vals.iter().map(|v| *v as f32).collect()));
             ys.extend_from_slice(&vals);
             xs.extend([pos - opts.width as f64 / 2.0, pos + opts.width as f64 / 2.0]);
         }
-        payload[4] = n as f32;
-        payload.extend(opts.fill.trailer()?);
-        let s = self.stats_series(SeriesKind::Violin, &opts.label, &payload)?;
+        let change = doc_state::violin_state(
+            opts.width,
+            opts.resolution.clamp(2, 10_000) as i32,
+            opts.show_box,
+            &opts.fill.props()?,
+        );
+        let s = self.stats_series(
+            SeriesKind::Violin,
+            &opts.label,
+            change,
+            samples::violin(&violins, 0.0, 0.0),
+        )?;
         self.accumulate(&xs, &ys, None, None);
         self.apply_fit()?;
         Ok(s)
@@ -2323,6 +2337,31 @@ fn percentile(sorted: &[f64], p: f64) -> f64 {
     } else {
         let f = idx - lo as f64;
         sorted[lo] * (1.0 - f) + sorted[hi] * f
+    }
+}
+
+/// The image series' contour levels. A single value with one channel is a
+/// level count: expand it to that many automatic levels over the finite
+/// values. Two or more values are sent only when finite and ascending.
+fn image_levels(levels: Option<&[f32]>, channels: usize, values: &[f32]) -> Vec<f32> {
+    match levels {
+        Some([count]) if channels == 1 => {
+            let fin: Vec<f32> = values.iter().copied().filter(|v| v.is_finite()).collect();
+            if fin.is_empty() {
+                return Vec::new();
+            }
+            let lo = fin.iter().copied().fold(f32::INFINITY, f32::min);
+            let hi = fin.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            samples::auto_levels(lo, hi, count.clamp(1.0, 256.0) as i32, true)
+        }
+        Some(ls) if ls.len() > 1 => {
+            if ls.iter().all(|v| v.is_finite()) && ls.windows(2).all(|w| w[0] < w[1]) {
+                ls.to_vec()
+            } else {
+                Vec::new()
+            }
+        }
+        _ => Vec::new(),
     }
 }
 

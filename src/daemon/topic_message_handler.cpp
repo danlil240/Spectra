@@ -321,9 +321,9 @@ HandleResult handle_req_subscribe_topic(DaemonContext&      ctx,
 
     if (!retained_samples.empty())
     {
-        auto op = ctx.fig_model.set_series_data(req->figure_id,
-                                                series_index,
-                                                to_float_vector(retained_samples));
+        auto op = ctx.fig_model.set_series_points(req->figure_id,
+                                                  series_index,
+                                                  to_float_vector(retained_samples));
         subscription_diff.ops.push_back(std::move(op));
     }
     // The axes follows the topic's data until someone sets its limits.

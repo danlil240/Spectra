@@ -13,13 +13,13 @@
 
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
+#include <spectra/chunked_series.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
 #include <spectra/series_image.hpp>
 #include <spectra/series_stats.hpp>
 
-#include "agent/snapshot_figure_builder.hpp"
 #include "daemon/figure_model.hpp"
 #include "doc/doc_state.hpp"
 #include "ipc/annotation_state.hpp"
@@ -27,7 +27,7 @@
 #include "ipc/figure_document.hpp"
 #include "ipc/figure_ops.hpp"
 #include "model_edits.hpp"
-#include "ui/app/figure_snapshot.hpp"
+#include "support/series_samples.hpp"
 
 using namespace spectra;
 
@@ -186,38 +186,186 @@ std::string explain(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b
 }
 
 // A figure with every kind of axes and series the old snapshot carries,
-// loaded into the model as an app's STATE_SNAPSHOT would be.
+// built through the model's API.
 uint64_t load_rich_figure(daemon::FigureModel& model)
 {
-    Figure                   fig;
+    const uint64_t           id = model.create_figure("rich");
     const std::vector<float> x{0.f, 1.f, 2.f, 3.f, 4.f};
     const std::vector<float> y{1.f, 3.f, 2.f, 5.f, 4.f};
     const std::vector<float> z{0.f, 1.f, 0.f, 1.f, 0.f};
 
-    auto& a = fig.subplot(2, 2, 1);
-    a.line(x, y).label("line");
-    a.scatter(x, z).label("scatter");
-    a.bar(x, y);
-    a.title("first");
-    a.text(1.f, 2.f, "note");
-    auto& tw = a.twinx();
-    tw.line(x, z).label("on twin");
+    model.set_grid(id, 2, 2);
+    const uint32_t a0 = model.add_axes(id);                     // cell 0, 2D
+    const uint32_t a1 = model.add_axes(id, 0, 1, 0, 1, true);   // cell 1, 3D
+    const uint32_t a2 = model.add_axes(id);                     // cell 2, 2D
 
-    auto& b = fig.subplot3d(2, 2, 2);
-    b.line3d(x, y, z);
-    b.scatter3d(x, z, y);
+    std::string why;
+    uint32_t    s = 0;
+    model.add_series_with_diff(id, "line", "line", a0, s);
+    EXPECT_TRUE(model.set_series_samples(id,
+                                         s,
+                                         test::samples_of<LineSeries>(
+                                             [&](auto& l)
+                                             {
+                                                 l.set_x(x);
+                                                 l.set_y(y);
+                                             }),
+                                         &why))
+        << why;
+    model.add_series_with_diff(id, "scatter", "scatter", a0, s);
+    EXPECT_TRUE(model.set_series_samples(id,
+                                         s,
+                                         test::samples_of<ScatterSeries>(
+                                             [&](auto& p)
+                                             {
+                                                 p.set_x(x);
+                                                 p.set_y(z);
+                                             }),
+                                         &why))
+        << why;
+    model.add_series_with_diff(id, "", "bar", a0, s);
+    EXPECT_TRUE(
+        model.set_series_samples(id,
+                                 s,
+                                 test::samples_of<BarSeries>([&](auto& b) { b.set_data(x, y); }),
+                                 &why))
+        << why;
+    EXPECT_TRUE(test::set_axis_title(model, id, a0, "first"));
+    EXPECT_TRUE(test::add_annotation(model, id, a0, 1.f, 2.f, "note"));
+    bool          created = false;
+    const int32_t tw      = model.add_twin_axes(id, a0, &created);
+    EXPECT_TRUE(created);
+    model.add_series_with_diff(id, "on twin", "line", uint32_t(tw), s);
+    EXPECT_TRUE(model.set_series_samples(id,
+                                         s,
+                                         test::samples_of<LineSeries>(
+                                             [&](auto& l)
+                                             {
+                                                 l.set_x(x);
+                                                 l.set_y(z);
+                                             }),
+                                         &why))
+        << why;
 
-    auto&                    c = fig.subplot(2, 2, 3);
+    model.add_series_with_diff(id, "", "line3d", a1, s);
+    EXPECT_TRUE(model.set_series_samples(id,
+                                         s,
+                                         test::samples_of<LineSeries3D>(
+                                             [&](auto& l)
+                                             {
+                                                 l.set_x(x);
+                                                 l.set_y(y);
+                                                 l.set_z(z);
+                                             }),
+                                         &why))
+        << why;
+    model.add_series_with_diff(id, "", "scatter3d", a1, s);
+    EXPECT_TRUE(model.set_series_samples(id,
+                                         s,
+                                         test::samples_of<ScatterSeries3D>(
+                                             [&](auto& p)
+                                             {
+                                                 p.set_x(x);
+                                                 p.set_y(z);
+                                                 p.set_z(y);
+                                             }),
+                                         &why))
+        << why;
+
     const std::vector<float> values{1.f, 2.f, 2.f, 3.f, 7.f, 4.f, 5.f, 6.f};
-    c.box_plot().add_box(1.f, values);
-    c.histogram(values, 4);
-    c.line(y, x).label("late line");
+    model.add_series_with_diff(id, "", "box", a2, s);
+    EXPECT_TRUE(model.set_series_samples(
+        id,
+        s,
+        test::samples_of<BoxPlotSeries>([&](auto& b) { b.add_box(1.f, values); }),
+        &why))
+        << why;
+    model.add_series_with_diff(id, "", "histogram", a2, s);
+    EXPECT_TRUE(model.set_series_samples(
+        id,
+        s,
+        test::samples_of<HistogramSeries>([&](auto& h) { h.set_data(values, 4); }),
+        &why))
+        << why;
+    model.add_series_with_diff(id, "late line", "line", a2, s);
+    EXPECT_TRUE(model.set_series_samples(id,
+                                         s,
+                                         test::samples_of<LineSeries>(
+                                             [&](auto& l)
+                                             {
+                                                 l.set_x(y);
+                                                 l.set_y(x);
+                                             }),
+                                         &why))
+        << why;
+    return id;
+}
 
-    ipc::StateSnapshotPayload snap;
-    snap.figures.push_back(figure_to_snapshot(fig, 0));
-    const auto ids = model.load_snapshot(snap);
-    EXPECT_EQ(ids.size(), 1u);
-    return ids.at(0);
+// The model's numbering of axes and series: one entry per axes and per
+// series, in the order the model's clients number them (creation order).
+struct LayoutAxes
+{
+    uint64_t    id      = 0;
+    bool        is_3d   = false;
+    int32_t     twin_of = -1;
+    std::string title;
+};
+struct LayoutSeries
+{
+    uint64_t    id         = 0;
+    uint32_t    axes_index = 0;
+    std::string name;
+    std::string type;
+    size_t      point_count = 0;
+    bool        visible     = true;
+};
+struct Layout
+{
+    std::vector<LayoutAxes>   axes;
+    std::vector<LayoutSeries> series;
+};
+
+// The type name a document series entry carries to clients (a chunked line
+// is a line to clients).
+std::string series_type_name(const doc::fb::SeriesEntryT& e)
+{
+    if (e.kind.AsLineState() || e.kind.AsChunkedLineState())
+        return "line";
+    if (e.kind.AsScatterState())
+        return "scatter";
+    if (e.kind.AsBarState())
+        return "bar";
+    if (e.kind.AsBoxPlotState())
+        return "box";
+    if (e.kind.AsViolinState())
+        return "violin";
+    if (e.kind.AsHistogramState())
+        return "histogram";
+    if (e.kind.AsBandState())
+        return "band";
+    if (e.kind.AsStemState())
+        return "stem";
+    if (e.kind.AsLine3DState())
+        return "line3d";
+    if (e.kind.AsScatter3DState())
+        return "scatter3d";
+    if (e.kind.AsSurfaceState())
+        return "surface";
+    if (e.kind.AsImageState())
+        return "image";
+    if (e.kind.AsContourState())
+        return "contour";
+    return "";
+}
+
+// The points of a line or scatter; 0 for the other kinds.
+size_t point_count_of(const Series& s)
+{
+    if (const auto* l = dynamic_cast<const LineSeries*>(&s))
+        return l->point_count();
+    if (const auto* p = dynamic_cast<const ScatterSeries*>(&s))
+        return p->point_count();
+    return 0;
 }
 
 // A model figure, a window that shows it, and the reference Figure.
@@ -298,12 +446,146 @@ struct Harness
         expect_same(what);
     }
 
-    // The model's numbering of axes and series, located in the reference.
-    ipc::SnapshotFigureState layout() { return model.snapshot({id}).figures.at(0); }
-    AxesBase&                rax(uint32_t i)
+    // The axes in the order the model's clients number them (creation order).
+    // The document orders them by grid cell, so the fixture's order is seeded
+    // from its known creation order and the add wrappers below append what
+    // they make.
+    std::vector<uint64_t> axes_order;
+
+    void ensure_axes_order(const doc::fb::FigureDocT& d)
+    {
+        if (!axes_order.empty())
+            return;
+        const doc::fb::AxesEntryT* host = nullptr;
+        const doc::fb::AxesEntryT* t3d  = nullptr;
+        const doc::fb::AxesEntryT* a2   = nullptr;
+        const doc::fb::AxesEntryT* twin = nullptr;
+        for (const auto& e : d.axes)
+        {
+            if (e->twin_of >= 0)
+                twin = e.get();
+            else if (e->axes.AsAxesState() == nullptr)
+                t3d = e.get();
+            else if (e->cell == 0)
+                host = e.get();
+            else
+                a2 = e.get();
+        }
+        for (const doc::fb::AxesEntryT* e : {host, t3d, a2, twin})
+            if (e)
+                axes_order.push_back(e->id);
+    }
+
+    // Adds through the model and tracks the new axes in the client order.
+    uint32_t add_axes(double x_min = 0.0,
+                      double x_max = 1.0,
+                      double y_min = 0.0,
+                      double y_max = 1.0,
+                      bool   is_3d = false)
+    {
+        const uint32_t i = model.add_axes(id, x_min, x_max, y_min, y_max, is_3d);
+        track_axes();
+        return i;
+    }
+    int32_t add_twin_axes(uint32_t host, bool* created)
+    {
+        const int32_t i = model.add_twin_axes(id, host, created);
+        track_axes();
+        return i;
+    }
+
+    // Appends the axes made since the last call (one per model add call).
+    void track_axes()
+    {
+        const auto d = test::doc_of(model, id);
+        EXPECT_TRUE(d);
+        if (!d)
+            return;
+        ensure_axes_order(*d);
+        for (const auto& e : d->axes)
+            if (std::find(axes_order.begin(), axes_order.end(), e->id) == axes_order.end())
+                axes_order.push_back(e->id);
+    }
+
+    // The model's numbering of axes and series (creation order).  The
+    // document orders axes by grid cell and groups each axes' series, so the
+    // order is tracked, not read: the axes by axes_order above; the series by
+    // node ID, which creation order hands out (the first capture gives the
+    // fixture's IDs in document order, which for it is its creation order,
+    // and every later node takes the largest).  A series a window removed is
+    // not in the document, so after a removal series().at(i) is slot i only
+    // for slots before it: the tests remove the last slot.
+    Layout layout()
+    {
+        Layout     out;
+        const auto d = test::doc_of(model, id);
+        EXPECT_TRUE(d);
+        if (!d)
+            return out;
+        ensure_axes_order(*d);
+        std::vector<const Series*> series;
+        if (const Figure* live = model.live_figure(id))
+            series = ipc::figure_series(*live);
+        for (const uint64_t aid : axes_order)
+        {
+            const doc::fb::AxesEntryT* e = nullptr;
+            for (const auto& x : d->axes)
+                if (x->id == aid)
+                    e = x.get();
+            if (!e)
+                continue;
+            LayoutAxes a;
+            a.id      = e->id;
+            a.is_3d   = e->axes.AsAxesState() == nullptr;
+            a.twin_of = e->twin_of;
+            if (const auto* st = e->axes.AsAxesState())
+                a.title = st->title;
+            else if (const auto* st = e->axes.AsAxes3DState())
+                a.title = st->title;
+            out.axes.push_back(a);
+        }
+        std::vector<const doc::fb::SeriesEntryT*> entries;
+        for (const auto& e : d->series)
+            entries.push_back(e.get());
+        std::sort(entries.begin(),
+                  entries.end(),
+                  [](const auto* a, const auto* b) { return a->id < b->id; });
+        for (const auto* e : entries)
+        {
+            LayoutSeries s;
+            s.id   = e->id;
+            s.type = series_type_name(*e);
+            if (e->series)
+            {
+                s.name    = e->series->label;
+                s.visible = e->series->visible;
+            }
+            // The series' axes, in the client order.
+            if (e->axes < d->axes.size())
+            {
+                const uint64_t aid = d->axes[e->axes]->id;
+                for (uint32_t k = 0; k < axes_order.size(); ++k)
+                    if (axes_order[k] == aid)
+                        s.axes_index = k;
+            }
+            for (const Series* x : series)
+                if (x->node_id() == e->id)
+                    s.point_count = point_count_of(*x);
+            out.series.push_back(s);
+        }
+        return out;
+    }
+    AxesBase& rax(uint32_t i)
     {
         const auto l = layout();
-        AxesBase*  a = agent::live_axes_at(*ref, i, &l);
+        AxesBase*  a = nullptr;
+        if (i < l.axes.size())
+            ref->for_each_axes(
+                [&](AxesBase* ax)
+                {
+                    if (!a && ax->node_id() == l.axes.at(i).id)
+                        a = ax;
+                });
         EXPECT_TRUE(a) << "no axes " << i;
         return *a;
     }
@@ -311,10 +593,15 @@ struct Harness
     Axes3D& r3(uint32_t i) { return dynamic_cast<Axes3D&>(rax(i)); }
     Series& rs(uint32_t i)
     {
-        const auto             l = layout();
-        agent::LiveSeriesIndex w;
-        EXPECT_TRUE(agent::locate_live_series(l, i, w)) << "no series " << i;
-        return *agent::live_axes_at(*ref, w.axes_index, &l)->series_mut().at(w.series_index);
+        const auto  l  = layout();
+        const auto& e  = l.series.at(i);
+        AxesBase&   ax = rax(e.axes_index);
+        Series*     s  = nullptr;
+        for (const auto& p : ax.series())
+            if (p && p->node_id() == e.id)
+                s = p.get();
+        EXPECT_TRUE(s) << "no series " << i;
+        return *s;
     }
     template <class T>
     T& rs_as(uint32_t i)
@@ -372,17 +659,6 @@ struct DaemonDocuments : ::testing::Test
         h->expect_same("the first document");
     }
 };
-
-std::vector<float> interleave(const std::vector<float>& x, const std::vector<float>& y)
-{
-    std::vector<float> out;
-    for (size_t i = 0; i < x.size(); ++i)
-    {
-        out.push_back(x[i]);
-        out.push_back(y[i]);
-    }
-    return out;
-}
 
 }   // namespace
 
@@ -482,26 +758,50 @@ TEST_F(DaemonDocuments, DataReplacesOneSeries)
     const auto     id   = H.id;
     const uint32_t LINE = H.index_of("line"), SCATTER = H.index_of("scatter"),
                    TWIN_LINE = H.index_of("on twin");
+    const auto line_data     = test::samples_of<LineSeries>(
+        [&](auto& s)
+        {
+            s.set_x(std::vector<float>{0.f, 1.f, 2.f});
+            s.set_y(std::vector<float>{0.f, 1.f, 4.f});
+        });
+    ASSERT_TRUE(model.set_series_samples(id, LINE, line_data));
     H.step("line data",
-           {model.set_series_data(id, LINE, {0.f, 0.f, 1.f, 1.f, 2.f, 4.f})},
+           {},
            [&]
            {
                auto& l = H.rs_as<LineSeries>(LINE);
                l.set_x(std::vector<float>{0.f, 1.f, 2.f});
                l.set_y(std::vector<float>{0.f, 1.f, 4.f});
-           });
+           },
+           {id});
     EXPECT_EQ(H.window.samples, 1);
+    const auto twin_data = test::samples_of<LineSeries>(
+        [&](auto& s)
+        {
+            s.set_x(std::vector<float>{5.f, 6.f});
+            s.set_y(std::vector<float>{5.f, 7.f});
+        });
+    ASSERT_TRUE(model.set_series_samples(id, TWIN_LINE, twin_data));
     H.step("twin data",
-           {model.set_series_data(id, TWIN_LINE, {5.f, 5.f, 6.f, 7.f})},
+           {},
            [&]
            {
                auto& l = H.rs_as<LineSeries>(TWIN_LINE);
                l.set_x(std::vector<float>{5.f, 6.f});
                l.set_y(std::vector<float>{5.f, 7.f});
-           });
-    H.step("origin",
-           {model.set_series_origin(id, LINE, 100.0, -50.0)},
-           [&] { H.rs(LINE).x_offset(100.0).y_offset(-50.0); });
+           },
+           {id});
+    // The origin with the series' data as it is: its points stay offsets
+    // from the new origin.
+    doc::fb::SeriesDataT origin;
+    origin.x_offset = 100.0;
+    origin.y_offset = -50.0;
+    doc::fb::LineDataT data;
+    data.x = {0.f, 1.f, 2.f};
+    data.y = {0.f, 1.f, 4.f};
+    origin.samples.Set(data);
+    ASSERT_TRUE(model.set_series_samples(id, LINE, test::series_data(origin)));
+    H.step("origin", {}, [&] { H.rs(LINE).x_offset(100.0).y_offset(-50.0); }, {id});
     H.step("append",
            {model.append_series_data(id, SCATTER, {9.f, 9.f, 10.f, 8.f})},
            [&]
@@ -531,14 +831,22 @@ TEST_F(DaemonDocuments, StructureChangesSendTheDocument)
     H.step("add series",
            {model.add_series_with_diff(id, "added", "line", 0, added)},
            [&] { H.r2(0).line().label("added"); });
+    const auto added_data = test::samples_of<LineSeries>(
+        [&](auto& s)
+        {
+            s.set_x(std::vector<float>{1.f, 2.f});
+            s.set_y(std::vector<float>{1.f, 3.f});
+        });
+    ASSERT_TRUE(model.set_series_samples(id, added, added_data));
     H.step("its data",
-           {model.set_series_data(id, added, {1.f, 1.f, 2.f, 3.f})},
+           {},
            [&]
            {
                auto& l = H.rs_as<LineSeries>(added);
                l.set_x(std::vector<float>{1.f, 2.f});
                l.set_y(std::vector<float>{1.f, 3.f});
-           });
+           },
+           {id});
     ASSERT_TRUE(test::set_series_color(model, id, added, 1.f, 0.f, 0.f, 1.f));
     H.step("its colour", {}, [&] { H.rs(added).color(Color(1.f, 0.f, 0.f, 1.f)); }, {id});
     Series& scatter = H.rs(SCATTER);
@@ -571,13 +879,21 @@ TEST_F(DaemonDocuments, StructureChangesKeepTheWindowsSamples)
         bx[i] = float(i);
         by[i] = float(i % 101);
     }
+    const auto big_line = test::samples_of<LineSeries>(
+        [&](auto& l)
+        {
+            l.set_x(bx);
+            l.set_y(by);
+        });
+    ASSERT_TRUE(model.set_series_samples(id, LINE, big_line));
     H.step("a 1M-point line",
-           {model.set_series_data(id, LINE, interleave(bx, by))},
+           {},
            [&]
            {
                H.rs_as<LineSeries>(LINE).set_x(bx);
                H.rs_as<LineSeries>(LINE).set_y(by);
-           });
+           },
+           {id});
     const size_t whole = H.window.sample_bytes;
     EXPECT_GT(whole, size_t{8000000});
     const int full = H.window.full;
@@ -596,13 +912,21 @@ TEST_F(DaemonDocuments, StructureChangesKeepTheWindowsSamples)
            {model.add_series_with_diff(id, "at end", "line", 2, a)},
            [&] { H.r2(2).line().label("at end"); });
     small("adding a series");
+    const auto end_data = test::samples_of<LineSeries>(
+        [&](auto& l)
+        {
+            l.set_x(std::vector<float>{0.f, 1.f});
+            l.set_y(std::vector<float>{1.f, 0.f});
+        });
+    ASSERT_TRUE(model.set_series_samples(id, a, end_data));
     H.step("its data",
-           {model.set_series_data(id, a, {0.f, 1.f, 1.f, 0.f})},
+           {},
            [&]
            {
                H.rs_as<LineSeries>(a).set_x(std::vector<float>{0.f, 1.f});
                H.rs_as<LineSeries>(a).set_y(std::vector<float>{1.f, 0.f});
-           });
+           },
+           {id});
     H.window.sample_bytes = 0;
 
     // To the first axes: every series after it moves up one.
@@ -619,7 +943,7 @@ TEST_F(DaemonDocuments, StructureChangesKeepTheWindowsSamples)
 
     // A new axes, with a series, and a twin of it.
     ipc::DiffOp    add_axes;
-    const uint32_t ax   = model.add_axes(id);
+    const uint32_t ax   = H.add_axes();
     add_axes.type       = ipc::DiffOp::Type::ADD_AXES;
     add_axes.figure_id  = id;
     add_axes.axes_index = ax;
@@ -637,7 +961,7 @@ TEST_F(DaemonDocuments, StructureChangesKeepTheWindowsSamples)
            [&] { H.r2(ax).line().label("new axes"); });
     small("adding a series to a new axes");
     bool          created = false;
-    const int32_t tw      = model.add_twin_axes(id, ax, &created);
+    const int32_t tw      = H.add_twin_axes(ax, &created);
     ASSERT_TRUE(created);
     ipc::DiffOp add_twin = add_axes;
     add_twin.axes_index  = static_cast<uint32_t>(tw);
@@ -673,16 +997,13 @@ TEST_F(DaemonDocuments, StyleAndStatsDataSendOnlyWhatChanged)
     EXPECT_EQ(H.window.full, full);
     EXPECT_EQ(H.window.samples, samples);
 
-    // A bar's data as its client sends it (the snapshot's encoding).
+    // A bar's data as its client sends it.
     auto bar_data = [](std::vector<float> heights)
     {
-        Axes               ax;
         std::vector<float> x(heights.size());
         for (size_t i = 0; i < x.size(); ++i)
             x[i] = float(i);
-        ipc::SnapshotSeriesState ss;
-        EXPECT_TRUE(encode_snapshot_series_data(ax.bar(x, heights), ss));
-        return ss.data;
+        return test::samples_of<BarSeries>([&](auto& b) { b.set_data(x, heights); });
     };
     const uint32_t BAR     = H.index_of_type("bar");
     auto           set_bar = [&](std::vector<float> heights)
@@ -692,26 +1013,21 @@ TEST_F(DaemonDocuments, StyleAndStatsDataSendOnlyWhatChanged)
             x[i] = float(i);
         H.rs_as<BarSeries>(BAR).set_data(x, heights);
     };
-    H.step("bar data",
-           {model.set_series_data(id, BAR, bar_data({2.f, 4.f, 1.f, 3.f, 5.f}))},
-           [&] { set_bar({2.f, 4.f, 1.f, 3.f, 5.f}); });
+    ASSERT_TRUE(model.set_series_samples(id, BAR, bar_data({2.f, 4.f, 1.f, 3.f, 5.f})));
+    H.step("bar data", {}, [&] { set_bar({2.f, 4.f, 1.f, 3.f, 5.f}); }, {id});
     EXPECT_EQ(H.window.full, full);
     EXPECT_EQ(H.window.samples, samples + 1);
 
     // A box plot takes no new data in place (doc::apply_samples refuses a box
     // that has data): the window builds its figures again from the cache.
     auto box_data = [](std::vector<float> values)
-    {
-        Axes                     ax;
-        ipc::SnapshotSeriesState ss;
-        EXPECT_TRUE(encode_snapshot_series_data(ax.box_plot().add_box(1.f, values), ss));
-        return ss.data;
-    };
+    { return test::samples_of<BoxPlotSeries>([&](auto& b) { b.add_box(1.f, values); }); };
     const uint32_t BOX = H.index_of_type("box");
     Series&        old = H.rs(BOX);
     H.allowed_rebuilds = 1;
+    ASSERT_TRUE(model.set_series_samples(id, BOX, box_data({2.f, 3.f, 3.f, 8.f, 1.f})));
     H.step("box data",
-           {model.set_series_data(id, BOX, box_data({2.f, 3.f, 3.f, 8.f, 1.f}))},
+           {},
            [&]
            {
                // A new box plot at the old one's place, with its colour.
@@ -725,7 +1041,8 @@ TEST_F(DaemonDocuments, StyleAndStatsDataSendOnlyWhatChanged)
                    if (v[k].get() == &old)
                        std::swap(v[k], v.back());
                ax.remove_series(v.size() - 1);
-           });
+           },
+           {id});
     EXPECT_EQ(H.window.full, full);
     EXPECT_EQ(H.window.samples, samples + 2);
 
@@ -746,8 +1063,9 @@ TEST_F(DaemonDocuments, StyleAndStatsDataSendOnlyWhatChanged)
     EXPECT_EQ(H.window.samples, samples + 3);
 
     ASSERT_TRUE(test::set_axis_title(model, id, 0, "after"));
+    ASSERT_TRUE(model.set_series_samples(id, BAR, bar_data({1.f, 1.f, 2.f, 3.f, 5.f})));
     H.step("bar data and a title",
-           {model.set_series_data(id, BAR, bar_data({1.f, 1.f, 2.f, 3.f, 5.f}))},
+           {},
            [&]
            {
                set_bar({1.f, 1.f, 2.f, 3.f, 5.f});
@@ -810,13 +1128,21 @@ TEST_F(DaemonDocuments, AppendsSendOnlyTheNewPoints)
         bx.push_back(float(i));
         by.push_back(float(i % 7));
     }
+    const auto long_line = test::samples_of<LineSeries>(
+        [&](auto& l)
+        {
+            l.set_x(bx);
+            l.set_y(by);
+        });
+    ASSERT_TRUE(model.set_series_samples(id, line, long_line));
     H.step("a long line",
-           {model.set_series_data(id, line, interleave(bx, by))},
+           {},
            [&]
            {
                H.rs_as<LineSeries>(line).set_x(bx);
                H.rs_as<LineSeries>(line).set_y(by);
-           });
+           },
+           {id});
     const size_t whole  = H.window.sample_bytes;
     auto         append = [&](std::vector<float> pts, uint32_t keep)
     {
@@ -985,7 +1311,7 @@ TEST_F(DaemonDocuments, EveryOtherOp)
     // A twin made by a client, as the Python handler announces it.  Like
     // every axes a client adds, its limits are set ([0, 1]).
     bool          created = false;
-    const int32_t tw      = model.add_twin_axes(id, last2d, &created);
+    const int32_t tw      = H.add_twin_axes(last2d, &created);
     ASSERT_GE(tw, 0);
     ASSERT_TRUE(created);
     ipc::DiffOp add;
@@ -1005,20 +1331,28 @@ TEST_F(DaemonDocuments, EveryOtherOp)
     H.step("a line on it",
            {model.add_series_with_diff(id, "on the new twin", "line", uint32_t(tw), on_twin)},
            [&] { H.r2(uint32_t(tw)).line().label("on the new twin"); });
+    const auto on_twin_data = test::samples_of<LineSeries>(
+        [&](auto& l)
+        {
+            l.set_x(std::vector<float>{0.f, 1.f, 2.f});
+            l.set_y(std::vector<float>{5.f, 6.f, 4.f});
+        });
+    ASSERT_TRUE(model.set_series_samples(id, on_twin, on_twin_data));
     H.step("its data",
-           {model.set_series_data(id, on_twin, {0.f, 5.f, 1.f, 6.f, 2.f, 4.f})},
+           {},
            [&]
            {
                auto& l = H.rs_as<LineSeries>(on_twin);
                l.set_x(std::vector<float>{0.f, 1.f, 2.f});
                l.set_y(std::vector<float>{5.f, 6.f, 4.f});
-           });
+           },
+           {id});
     ASSERT_TRUE(test::set_axis_ylabel(model, id, uint32_t(tw), "twin"));
     H.step("its y label", {}, [&] { H.r2(uint32_t(tw)).ylabel("twin"); }, {id});
     ASSERT_TRUE(test::set_axis_title(model, id, uint32_t(tw), "right"));
     H.step("its title", {}, [&] { H.r2(uint32_t(tw)).title("right"); }, {id});
-    // The windows get the twin's title; the old snapshot still drops it.
-    EXPECT_EQ(H.layout().axes.at(uint32_t(tw)).title, "");
+    // The windows get the twin's title, and the model's layout carries it.
+    EXPECT_EQ(H.layout().axes.at(uint32_t(tw)).title, "right");
 }
 
 // The figures a client builds from nothing, as the Python handlers do.
@@ -1033,9 +1367,31 @@ TEST(DaemonFigures, AClientsFigureMatchesTheCppApi)
     model.add_series_with_diff(id, "first", "line", a0, s0);
     model.add_series_with_diff(id, "dots", "scatter", a0, s1);
     model.add_series_with_diff(id, "cloud", "scatter3d", a1, s2);
-    model.set_series_data(id, s0, {0.f, 1.f, 1.f, 2.f});
-    model.set_series_data(id, s1, {0.f, 3.f, 1.f, 4.f});
-    model.set_series_data(id, s2, {0.f, 1.f, 2.f, 3.f, 4.f, 5.f});
+    model.set_series_samples(id,
+                             s0,
+                             test::samples_of<LineSeries>(
+                                 [&](auto& l)
+                                 {
+                                     l.set_x(std::vector<float>{0.f, 1.f});
+                                     l.set_y(std::vector<float>{1.f, 2.f});
+                                 }));
+    model.set_series_samples(id,
+                             s1,
+                             test::samples_of<ScatterSeries>(
+                                 [&](auto& p)
+                                 {
+                                     p.set_x(std::vector<float>{0.f, 1.f});
+                                     p.set_y(std::vector<float>{3.f, 4.f});
+                                 }));
+    model.set_series_samples(id,
+                             s2,
+                             test::samples_of<ScatterSeries3D>(
+                                 [&](auto& p)
+                                 {
+                                     p.set_x(std::vector<float>{0.f, 3.f});
+                                     p.set_y(std::vector<float>{1.f, 4.f});
+                                     p.set_z(std::vector<float>{2.f, 5.f});
+                                 }));
 
     Figure ref;
     ref.set_tab_title("client");
@@ -1084,29 +1440,16 @@ TEST(DaemonFigures, AnAppsFigureRefusesRequests)
     const std::vector<uint16_t> props{static_cast<uint16_t>(doc::AxesProp::Title)};
     const std::vector<uint8_t>  state = doc::encode(st);
     EXPECT_FALSE(model.set_properties(id, ipc::PropertyNode::Axes, 0, 0, props, state, &why));
-    model.set_series_data(id, 0, {5.f, 5.f});
+    int        code    = 0;
+    const auto samples = test::samples_of<LineSeries>(
+        [&](auto& l)
+        {
+            l.set_x(std::vector<float>{5.f});
+            l.set_y(std::vector<float>{5.f});
+        });
+    EXPECT_FALSE(model.set_series_samples(id, 0, samples, &why, &code));
+    EXPECT_EQ(code, 403);
     EXPECT_TRUE(state_of(*model.live_figure(id)) == before);
-}
-
-// Raw floats sent to a bar are not a bar's data: the bar is hidden (as the
-// old window drew it), keeps its type, and the windows match the backend.
-TEST(DaemonFigures, RawFloatsHideABar)
-{
-    daemon::FigureModel model;
-    const uint64_t      id  = model.create_figure("f");
-    const uint32_t      ax  = model.add_axes(id);
-    uint32_t            bar = 0;
-    model.add_series_with_diff(id, "b", "bar", ax, bar);
-    Harness H(model, id);
-    H.publish({model.set_series_data(id, bar, {1.f, 2.f, 3.f})});
-    ASSERT_TRUE(H.window.figure && model.live_figure(id));
-    EXPECT_TRUE(state_of(*H.window.figure) == state_of(*model.live_figure(id)));
-    const auto series = ipc::figure_series(*model.live_figure(id));
-    ASSERT_EQ(series.size(), 1u);
-    EXPECT_FALSE(series[0]->visible());
-    EXPECT_EQ(model.series_type(id, bar), "bar");
-    // The client's own visibility is kept apart from the stand-in's.
-    EXPECT_TRUE(model.snapshot({id}).figures.at(0).series.at(0).visible);
 }
 
 // An app resends a chunked line whole, in blocks (the first replaces, the
@@ -1434,41 +1777,42 @@ TEST_F(DaemonDocuments, AWindowsSetOfAnUnknownSeriesIsRefused)
     EXPECT_FALSE(why.empty());
 }
 
-// A series waiting for its data shows a hidden stand-in line: a window's Set
-// of its visibility or of its type's properties is refused (they wait for the
-// data, as a client's do); its label is taken.
-TEST_F(DaemonDocuments, AWindowsSetOnAStandInWaitsForItsData)
+// A series waiting for its data is the real type in the window (no stand-in
+// line): a window's Set of its visibility or of its type's properties is
+// applied; its label is taken.
+TEST_F(DaemonDocuments, AWindowsSetOnADatalessSeriesIsApplied)
 {
     const uint64_t id = model.create_figure("waiting");
     model.add_axes(id);
     uint32_t s = 0;
-    model.add_series_with_diff(id, "later", "bar", 0, s);
+    model.add_series_with_diff(id, "later", "box", 0, s);
     Harness w(model, id);
     ASSERT_TRUE(w.window.figure);
-    LineSeries* ws = nullptr;
+    BoxPlotSeries* ws = nullptr;
     for (const Series* x : ipc::figure_series(*w.window.figure))
         if (x->label() == "later")
-            ws = dynamic_cast<LineSeries*>(const_cast<Series*>(x));
+            ws = dynamic_cast<BoxPlotSeries*>(const_cast<Series*>(x));
     ASSERT_TRUE(ws);
     ASSERT_NE(ws->node_id(), 0u);
-    ASSERT_FALSE(ws->visible());
+    // The real type, visible: it does not wait for data as a stand-in did.
+    ASSERT_TRUE(ws->visible());
 
     std::string                why;
     std::vector<ipc::SeriesOp> ops;
-    ws->visible(true);
+    ws->visible(false);
     ASSERT_TRUE(ipc::property_ops(*w.window.figure, w.window.cache.doc, ops));
     ASSERT_EQ(ops.size(), 1u);
-    EXPECT_FALSE(model.apply_ops(id, ops, &why));
-    EXPECT_NE(why.find("no data yet"), std::string::npos) << why;
-    ws->visible(false);
+    EXPECT_TRUE(model.apply_ops(id, ops, &why)) << why;
+    // The model took it; the window's copy takes it too, so the next Set
+    // diffs only its own property.
+    ASSERT_TRUE(ipc::apply_ops(w.window.cache, ops));
 
-    ws->width(7.f);
+    ws->box_width(0.7f);
     ASSERT_TRUE(ipc::property_ops(*w.window.figure, w.window.cache.doc, ops));
     ASSERT_EQ(ops.size(), 1u);
     EXPECT_EQ(ops[0].node, static_cast<uint8_t>(ipc::PropertyNode::SeriesKind));
     why.clear();
-    EXPECT_FALSE(model.apply_ops(id, ops, &why));
-    EXPECT_NE(why.find("no data yet"), std::string::npos) << why;
+    EXPECT_TRUE(model.apply_ops(id, ops, &why)) << why;
 
     // Back to what the window was sent, then a new label.
     w.window.figure = ipc::build_figure(w.window.cache);
@@ -1534,7 +1878,8 @@ TEST_F(DaemonDocuments, AWindowsNewSeriesTakesANewSlot)
     ASSERT_TRUE(ipc::apply_ops(*h->ref, undo, ipc::OpsMode::Strict, &why)) << why;
     ASSERT_TRUE(h->model.apply_ops(h->id, undo, &why)) << why;
     EXPECT_TRUE(h->model.series_removed(h->id, static_cast<uint32_t>(slots)));
-    EXPECT_EQ(h->layout().series.size(), slots + 1);
+    // The document no longer lists a removed series; the slot stays marked.
+    EXPECT_EQ(h->layout().series.size(), slots);
 
     full = h->window.full;
     for (auto& u :
@@ -1627,7 +1972,8 @@ TEST_F(DaemonDocuments, ANewSeriesCreatedAndRemovedInOneRequest)
 
     std::string why;
     ASSERT_TRUE(h->model.apply_ops(h->id, std::vector<ipc::SeriesOp>{create, remove}, &why)) << why;
-    ASSERT_EQ(h->layout().series.size(), slots + 1);
+    // The document no longer lists the removed series; the slot stays marked.
+    ASSERT_EQ(h->layout().series.size(), slots);
     EXPECT_TRUE(h->model.series_removed(h->id, static_cast<uint32_t>(slots)));
 
     // Its undo brings it back into that slot, typed as it was.
@@ -1752,7 +2098,9 @@ TEST_F(DaemonDocuments, WindowLayoutRemovingAnAxesKeepsTheOthersNumbers)
     EXPECT_FALSE(model.has_axes(id, 1));   // the removed one stays taken
     EXPECT_FALSE(model.has_axes(id, 2));
     const auto l = w.layout();
-    EXPECT_EQ(l.axes.size(), 2u);   // the removed one keeps its number
+    // The document lists the axes that stay; the removed one's number stays
+    // taken (has_axes above).
+    EXPECT_EQ(l.axes.size(), 1u);
     EXPECT_EQ(l.series.at(0).axes_index, 0u);
 }
 

@@ -767,43 +767,6 @@ std::optional<ReqRemoveSeriesPayload> decode_fb_req_remove_series(std::span<cons
     return p;
 }
 
-std::vector<uint8_t> encode_fb_req_set_data(const ReqSetDataPayload& p)
-{
-    flatbuffers::FlatBufferBuilder fbb(1024 + static_cast<size_t>(p.data.size()) * 4);
-    flatbuffers::Offset<flatbuffers::Vector<float>> data_off;
-    if (!p.data.empty())
-        data_off = fbb.CreateVector(p.data);
-
-    fb::ReqSetDataPayloadBuilder b(fbb);
-    b.add_figure_id(p.figure_id);
-    b.add_series_index(p.series_index);
-    b.add_dtype(p.dtype);
-    if (!p.data.empty())
-        b.add_data(data_off);
-    fbb.Finish(b.Finish());
-    return finalize(fbb);
-}
-
-std::optional<ReqSetDataPayload> decode_fb_req_set_data(std::span<const uint8_t> data)
-{
-    flatbuffers::Verifier v(data.data(), data.size());
-    if (!v.VerifyBuffer<fb::ReqSetDataPayload>())
-        return std::nullopt;
-
-    auto              fb = flatbuffers::GetRoot<fb::ReqSetDataPayload>(data.data());
-    ReqSetDataPayload p;
-    p.figure_id    = fb->figure_id();
-    p.series_index = fb->series_index();
-    p.dtype        = fb->dtype();
-    if (fb->data())
-    {
-        p.data.reserve(fb->data()->size());
-        for (auto v2 : *fb->data())
-            p.data.push_back(v2);
-    }
-    return p;
-}
-
 std::vector<uint8_t> encode_fb_req_show(const ReqShowPayload& p)
 {
     flatbuffers::FlatBufferBuilder fbb(64);
@@ -1129,25 +1092,34 @@ std::optional<ReqSetColorValuesPayload> decode_fb_req_set_color_values(
     return p;
 }
 
-std::vector<uint8_t> encode_fb_req_set_data_origin(const ReqSetDataOriginPayload& p)
+std::vector<uint8_t> encode_fb_req_set_samples(const ReqSetSamplesPayload& p)
 {
-    flatbuffers::FlatBufferBuilder fbb(64);
-    fbb.Finish(fb::CreateReqSetDataOriginPayload(fbb, p.figure_id, p.series_index, p.x, p.y));
+    flatbuffers::FlatBufferBuilder fbb(p.samples.size() + 64);
+    const auto                     bytes = fbb.CreateVector(p.samples);
+    fbb.Finish(fb::CreateReqSetSamplesPayload(fbb,
+                                              p.figure_id,
+                                              p.series_index,
+                                              bytes,
+                                              p.chunk_index,
+                                              p.chunk_count,
+                                              p.total_size));
     return finalize(fbb);
 }
 
-std::optional<ReqSetDataOriginPayload> decode_fb_req_set_data_origin(std::span<const uint8_t> data)
+std::optional<ReqSetSamplesPayload> decode_fb_req_set_samples(std::span<const uint8_t> data)
 {
     flatbuffers::Verifier v(data.data(), data.size());
-    if (!v.VerifyBuffer<fb::ReqSetDataOriginPayload>())
+    if (!v.VerifyBuffer<fb::ReqSetSamplesPayload>())
         return std::nullopt;
-
-    auto                    fb = flatbuffers::GetRoot<fb::ReqSetDataOriginPayload>(data.data());
-    ReqSetDataOriginPayload p;
-    p.figure_id    = fb->figure_id();
-    p.series_index = fb->series_index();
-    p.x            = fb->x();
-    p.y            = fb->y();
+    const auto*          f = flatbuffers::GetRoot<fb::ReqSetSamplesPayload>(data.data());
+    ReqSetSamplesPayload p;
+    p.figure_id    = f->figure_id();
+    p.series_index = f->series_index();
+    if (f->samples())
+        p.samples.assign(f->samples()->begin(), f->samples()->end());
+    p.chunk_index = f->chunk_index();
+    p.chunk_count = f->chunk_count();
+    p.total_size  = f->total_size();
     return p;
 }
 

@@ -274,12 +274,11 @@ bool defers_publish(ipc::MessageType t)
     {
         case T::REQ_CREATE_AXES:
         case T::REQ_ADD_SERIES:
-        case T::REQ_SET_DATA:
+        case T::REQ_SET_SAMPLES:
         case T::REQ_APPEND_DATA:
         case T::REQ_REMOVE_SERIES:
         case T::REQ_SET_PROPERTIES:
         case T::REQ_SET_COLOR_VALUES:
-        case T::REQ_SET_DATA_ORIGIN:
         case T::REQ_APPLY_STYLE:
         case T::REQ_ADD_ANNOTATION:
         case T::REQ_CLEAR_ANNOTATIONS:
@@ -429,8 +428,8 @@ void release_client_slot(DaemonContext& ctx, ClientSlot& slot, const std::string
         const auto cid = slot.client_id;
         slot.client_id = 0;
         ctx.topics.on_client_disconnect(cid);
-        if (ctx.set_data_chunks)
-            ctx.set_data_chunks->drop_client(cid);
+        if (ctx.samples_chunks)
+            ctx.samples_chunks->drop_client(cid);
         broadcast_topic_list_changed(ctx);
     }
 }

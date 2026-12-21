@@ -417,15 +417,16 @@ TEST(ColorSourcePersistence, FigureModelColorLetterKeepsLetter)
 
     ASSERT_TRUE(test::set_series_color_letter(model, fid, idx, 'k'));
 
-    auto snap = model.snapshot();
-    ASSERT_EQ(snap.figures.size(), 1u);
-    ASSERT_EQ(snap.figures[0].series.size(), 1u);
-    EXPECT_EQ(snap.figures[0].series[0].color_letter, static_cast<uint8_t>('k'));
-    EXPECT_EQ(snap.figures[0].series[0].color_index, -1);
+    const Figure* f = model.live_figure(fid);
+    ASSERT_NE(f, nullptr);
+    ASSERT_EQ(f->axes()[0]->series().size(), 1u);
+    const Series* s = f->axes()[0]->series()[0].get();
+    EXPECT_EQ(s->color_letter(), 'k');
+    EXPECT_FALSE(s->has_auto_color());
 
     // A plain RGB change clears the letter.
     ASSERT_TRUE(test::set_series_color(model, fid, idx, 1.0f, 0.0f, 0.0f, 1.0f));
-    EXPECT_EQ(model.snapshot().figures[0].series[0].color_letter, 0);
+    EXPECT_EQ(model.live_figure(fid)->axes()[0]->series()[0]->color_letter(), '\0');
 }
 
 TEST(ColorSourcePersistence, FigureModelIgnoresNonLetter)
@@ -436,7 +437,8 @@ TEST(ColorSourcePersistence, FigureModelIgnoresNonLetter)
     uint32_t idx = 0;
     model.add_series_with_diff(fid, "a", "line", 0, idx);
     ASSERT_TRUE(test::set_series_color_letter(model, fid, idx, 'q'));
-    auto snap = model.snapshot();
-    EXPECT_EQ(snap.figures[0].series[0].color_letter, 0);
-    EXPECT_EQ(snap.figures[0].series[0].color_index, 0);   // still auto
+    const Series* s = model.live_figure(fid)->axes()[0]->series()[0].get();
+    EXPECT_EQ(s->color_letter(), '\0');
+    EXPECT_TRUE(s->has_auto_color());   // still auto
+    EXPECT_EQ(s->auto_color_index(), 0);
 }

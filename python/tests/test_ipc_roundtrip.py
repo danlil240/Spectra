@@ -412,8 +412,8 @@ def test_every_setter_by_id_gives_the_recorded_figures(session):
         session._request = request
     assert kinds == {
         P.REQ_SET_PROPERTIES, P.REQ_APPLY_STYLE, P.REQ_ADD_ANNOTATION,
-        P.REQ_CLEAR_ANNOTATIONS, P.REQ_SET_COLOR_VALUES, P.REQ_SET_DATA,
-        P.REQ_SET_DATA_ORIGIN, P.REQ_ADD_KNOB,
+        P.REQ_CLEAR_ANNOTATIONS, P.REQ_SET_COLOR_VALUES, P.REQ_SET_SAMPLES,
+        P.REQ_ADD_KNOB,
     }
 
     # Documents hold no figure ids, so there is nothing to strip.

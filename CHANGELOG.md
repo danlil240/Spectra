@@ -48,8 +48,7 @@ summarise the main changes rather than listing every commit.
   changes are applied in order: a request with a change to an app's figure is refused whole,
   otherwise the backend stops at the first change it refuses and names it.
 - The rest of what the clients sent with the old property requests has its own message: a
-  scatter's colour values (`REQ_SET_COLOR_VALUES`), a series' data origin
-  (`REQ_SET_DATA_ORIGIN`), a figure style (`REQ_APPLY_STYLE`), a new annotation
+  scatter's colour values (`REQ_SET_COLOR_VALUES`), a figure style (`REQ_APPLY_STYLE`), a new annotation
   (`REQ_ADD_ANNOTATION`, added whole or not at all), clearing an axes' annotations
   (`REQ_CLEAR_ANNOTATIONS`) and a knob (`REQ_ADD_KNOB`). An edit of an annotation sets its
   properties by ID.
@@ -60,6 +59,13 @@ summarise the main changes rather than listing every commit.
 - A client can ask the backend for one figure as it holds it (`REQ_GET_DOCUMENT`): the reply is
   the figure's document, the bytes its windows and a `.spectra` file get, with the samples when
   asked for (error 404 for an unknown figure, 413 when the samples do not fit in one message).
+- Python and Rust send a series' data as its samples in the document's own format
+  (`REQ_SET_SAMPLES`: one `SeriesData` buffer, split into chunks when large, with the data origin
+  inside it); `REQ_SET_DATA` and `REQ_SET_DATA_ORIGIN` are gone. A bar, histogram, band, stem,
+  box plot, violin, image or contour gets its parameters (widths, bins, orientation, fill style,
+  categories, levels, extent, ...) as properties of its type, then its samples. The backend builds
+  the series' real type when it is added, so these properties apply before the data arrives; a
+  series no longer stands in as a hidden line until then.
 - A state snapshot (`STATE_SNAPSHOT`, and the reply to `REQ_GET_SNAPSHOT`) lists the figures (id,
   title, window group and live rate) and the knobs. A figure's axes and series travel only as its
   document: ask for it with `REQ_GET_DOCUMENT`.

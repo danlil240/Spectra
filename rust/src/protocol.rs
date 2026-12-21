@@ -48,7 +48,6 @@ pub const REQ_DESTROY_FIGURE: u16 = 0x0501;
 pub const REQ_CREATE_AXES: u16 = 0x0502;
 pub const REQ_ADD_SERIES: u16 = 0x0503;
 pub const REQ_REMOVE_SERIES: u16 = 0x0504;
-pub const REQ_SET_DATA: u16 = 0x0505;
 pub const REQ_SHOW: u16 = 0x0507;
 pub const REQ_CLOSE_FIGURE: u16 = 0x0508;
 pub const REQ_APPEND_DATA: u16 = 0x0509;
@@ -68,10 +67,10 @@ pub const REQ_LIST_FIGURES: u16 = 0x0511;
 pub const REQ_EXPORT_FIGURE: u16 = 0x0512;
 /// An interactive knob (protocol 1.2).
 pub const REQ_ADD_KNOB: u16 = 0x0513;
-/// A 2D series' double-precision data origin (protocol 1.2).
-pub const REQ_SET_DATA_ORIGIN: u16 = 0x0514;
 /// One figure's document, as windows and `.spectra` files get it (protocol 2.0).
 pub const REQ_GET_DOCUMENT: u16 = 0x0515;
+/// A series' samples, as one `SeriesData` buffer (protocol 2.0).
+pub const REQ_SET_SAMPLES: u16 = 0x0516;
 
 pub const REQ_ANIM_START: u16 = 0x0520;
 pub const REQ_ANIM_STOP: u16 = 0x0521;
@@ -116,20 +115,16 @@ pub const TAG_F3: u8 = 0x85;
 pub const TAG_DTYPE: u8 = 0xA3;
 pub const TAG_BLOB_INLINE: u8 = 0xB0;
 pub const TAG_BLOB_SHM: u8 = 0xB2;
-pub const TAG_CHUNK_INDEX: u8 = 0xB3;
-pub const TAG_CHUNK_COUNT: u8 = 0xB4;
 pub const TAG_TOTAL_COUNT: u8 = 0xB5;
 
-/// Raw float data above this many bytes is split into chunked `REQ_SET_DATA`
-/// messages (128 MiB, as in the Python client).
+/// A series' samples buffer above this many bytes is split into chunked
+/// `REQ_SET_SAMPLES` messages (128 MiB, as in the Python client).
 pub const CHUNK_SIZE: usize = 128 * 1024 * 1024;
 
 /// `series_index` of a topic subscription that creates a new series.
 pub const SUBSCRIBE_NEW_SERIES: u32 = 0xFFFF_FFFF;
 /// Separator between bar category names (`ipc::CATEGORY_SEPARATOR`).
 pub const CATEGORY_SEPARATOR: char = '\u{1f}';
-/// First float of the optional fill-style trailer of bar/histogram/box/violin payloads.
-pub const STAT_STYLE_TAG: f32 = 21332.0;
 
 /// Human-readable name of a request type, for error messages.
 pub fn message_name(msg_type: u16) -> &'static str {
@@ -139,7 +134,6 @@ pub fn message_name(msg_type: u16) -> &'static str {
         REQ_CREATE_AXES => "REQ_CREATE_AXES",
         REQ_ADD_SERIES => "REQ_ADD_SERIES",
         REQ_REMOVE_SERIES => "REQ_REMOVE_SERIES",
-        REQ_SET_DATA => "REQ_SET_DATA",
         REQ_SHOW => "REQ_SHOW",
         REQ_CLOSE_FIGURE => "REQ_CLOSE_FIGURE",
         REQ_APPEND_DATA => "REQ_APPEND_DATA",
@@ -152,7 +146,6 @@ pub fn message_name(msg_type: u16) -> &'static str {
         REQ_LIST_FIGURES => "REQ_LIST_FIGURES",
         REQ_EXPORT_FIGURE => "REQ_EXPORT_FIGURE",
         REQ_ADD_KNOB => "REQ_ADD_KNOB",
-        REQ_SET_DATA_ORIGIN => "REQ_SET_DATA_ORIGIN",
         REQ_GET_DOCUMENT => "REQ_GET_DOCUMENT",
         REQ_ANIM_START => "REQ_ANIM_START",
         REQ_ANIM_STOP => "REQ_ANIM_STOP",

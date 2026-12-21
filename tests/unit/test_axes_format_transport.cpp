@@ -1,5 +1,5 @@
 // Axis scale, date-time mode, legend position and bar category names travel
-// over multiproc IPC (snapshot + diff ops) and through the workspace / figure
+// over multiproc IPC (document + diff ops) and through the workspace / figure
 // files (optional keys and chunks: older files still load).
 
 #include <gtest/gtest.h>
@@ -13,12 +13,12 @@
 #include <string>
 #include <vector>
 
-#include "agent/snapshot_figure_builder.hpp"
 #include "daemon/figure_model.hpp"
 #include "doc/doc_state.hpp"
+#include "doc_compare.hpp"
 #include "ipc/axes_format_state.hpp"
 #include "model_edits.hpp"
-#include "ui/app/figure_snapshot.hpp"
+#include "support/series_samples.hpp"
 #include "ui/workspace/figure_serializer.hpp"
 #include "ui/workspace/workspace.hpp"
 
@@ -45,11 +45,16 @@ std::unique_ptr<Figure> make_figure()
     return fig;
 }
 
-// The figure's state reaches the backend's model as is (the wire carries
-// the figure as its document).
-ipc::SnapshotFigureState round_trip(const ipc::SnapshotFigureState& s)
+// A window rebuilds the figure from its document and samples.
+Figure rebuild(const Figure& fig)
 {
-    return s;
+    const auto                                     doc = doc::capture_document(fig);
+    std::vector<std::vector<std::vector<uint8_t>>> samples;
+    for (const Series* s : doc::document_series(fig))
+        samples.push_back(doc::encode_samples(*s));
+    Figure dst;
+    EXPECT_TRUE(doc::apply_document(doc, dst, test::fill_from(samples)));
+    return dst;
 }
 
 void expect_restored(const Figure& fig)
@@ -78,30 +83,25 @@ std::string temp_path(const char* name)
 
 }   // namespace
 
-TEST(AxesFormatTransport, SnapshotRoundTripRebuildsTheWindowFigure)
+TEST(AxesFormatTransport, DocumentRoundTripRebuildsTheWindowFigure)
 {
-    auto       fig  = make_figure();
-    const auto snap = round_trip(figure_to_snapshot(*fig, 7));
-    ASSERT_EQ(snap.axes.size(), 2u);
-    EXPECT_EQ(snap.axes[0].x_scale, static_cast<uint8_t>(ScaleType::Log10));
-    EXPECT_EQ(snap.legend_position, static_cast<uint8_t>(LegendPosition::OutsideRight));
-    ASSERT_EQ(snap.series.size(), 2u);
-    EXPECT_EQ(snap.series[1].categories.size(), 3u);
+    auto       fig = make_figure();
+    const auto doc = doc::capture_document(*fig);
+    ASSERT_EQ(doc.axes.size(), 2u);
+    const auto* st = doc.axes[0]->axes.AsAxesState();
+    ASSERT_NE(st, nullptr);
+    EXPECT_EQ(st->xscale, doc::fb::ScaleType::Log10);
+    EXPECT_EQ(st->yscale, doc::fb::ScaleType::Sqrt);
+    EXPECT_FALSE(st->x_datetime);
+    EXPECT_TRUE(st->y_datetime);
+    EXPECT_EQ(doc.figure->legend_position, doc::fb::LegendPosition::OutsideRight);
+    ASSERT_EQ(doc.series.size(), 2u);
+    const auto* bst = doc.series[1]->kind.AsBarState();
+    ASSERT_NE(bst, nullptr);
+    ASSERT_EQ(bst->categories.size(), 3u);
 
-    auto live = agent::build_figure_from_snapshot(snap);
-    ASSERT_TRUE(live);
-    expect_restored(*live);
-}
-
-TEST(AxesFormatTransport, OlderSnapshotsKeepDefaults)
-{
-    ipc::SnapshotFigureState s;   // no new fields set
-    s.axes.resize(1);
-    const auto back = round_trip(s);
-    EXPECT_EQ(back.legend_position, static_cast<uint8_t>(LegendPosition::Best));
-    EXPECT_EQ(back.axes[0].x_scale, 0);
-    EXPECT_FALSE(back.axes[0].x_datetime);
-    EXPECT_EQ(back.axes[0].bar_mode, static_cast<uint8_t>(BarMode::Grouped));
+    const Figure live = rebuild(*fig);
+    expect_restored(live);
 }
 
 TEST(AxesFormatTransport, PropertyChangesUpdateTheDaemonModel)
@@ -112,7 +112,19 @@ TEST(AxesFormatTransport, PropertyChangesUpdateTheDaemonModel)
     uint32_t idx = 0;
     model.add_series_with_diff(fid, "bars", "bar", 0, idx);
     // The series needs its data before its kind properties (categories).
-    model.set_series_data(fid, 0, {0.5f, 0.0f, 0.0f, 0.0f, 3.0f, 0, 1, 2, 1, 1, 1});
+    std::string why;
+    int         code = 0;
+    ASSERT_TRUE(model.set_series_samples(fid,
+                                         0,
+                                         test::samples_of<BarSeries>(
+                                             [](BarSeries& s)
+                                             {
+                                                 const std::vector<float> p{0.f, 1.f, 2.f},
+                                                     h{1.f, 1.f, 1.f};
+                                                 s.set_data(p, h);
+                                             }),
+                                         &why,
+                                         &code));
 
     ASSERT_TRUE(test::set_axis_format(model, fid, 0, static_cast<int>(ScaleType::Log2), -1, -1, 1));
     ASSERT_TRUE(test::set_bar_mode(model, fid, 0, static_cast<int>(BarMode::Overlay)));
@@ -133,15 +145,20 @@ TEST(AxesFormatTransport, PropertyChangesUpdateTheDaemonModel)
                                 {static_cast<uint16_t>(doc::BarProp::Categories)},
                                 doc::encode(bst)));
 
-    const auto snap = model.snapshot();
-    ASSERT_EQ(snap.figures.size(), 1u);
-    const auto& f = snap.figures[0];
-    EXPECT_EQ(f.axes[0].x_scale, static_cast<uint8_t>(ScaleType::Log2));
-    EXPECT_TRUE(f.axes[0].y_datetime);
-    EXPECT_FALSE(f.axes[0].x_datetime);
-    EXPECT_EQ(f.axes[0].bar_mode, static_cast<uint8_t>(BarMode::Overlay));
-    EXPECT_EQ(f.legend_position, static_cast<uint8_t>(LegendPosition::TopLeft));
-    EXPECT_EQ(f.series[idx].categories, std::vector<std::string>({"a", "", "c d"}));
+    const auto d = test::doc_of(model, fid);
+    ASSERT_TRUE(d.has_value());
+    ASSERT_EQ(d->axes.size(), 1u);
+    const auto* st = d->axes[0]->axes.AsAxesState();
+    ASSERT_NE(st, nullptr);
+    EXPECT_EQ(st->xscale, doc::fb::ScaleType::Log2);
+    EXPECT_TRUE(st->y_datetime);
+    EXPECT_FALSE(st->x_datetime);
+    EXPECT_EQ(st->bar_mode, doc::fb::BarMode::Overlay);
+    EXPECT_EQ(d->figure->legend_position, doc::fb::LegendPosition::TopLeft);
+    ASSERT_EQ(d->series.size(), 1u);
+    const auto* rbar = d->series[idx]->kind.AsBarState();
+    ASSERT_NE(rbar, nullptr);
+    EXPECT_EQ(rbar->categories, (std::vector<std::string>{"a", "", "c d"}));
 }
 
 TEST(AxesFormatTransport, MalformedOpsAreRejected)

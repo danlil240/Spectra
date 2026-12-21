@@ -1,14 +1,25 @@
 #include <gtest/gtest.h>
 
+#include <spectra/series.hpp>
+
 #include "daemon/client_router.hpp"
 #include "daemon/figure_model.hpp"
 #include "daemon/topic_registry.hpp"
+#include "doc/doc_state.hpp"
 #include "ipc/codec.hpp"
 #include "ipc/message.hpp"
 #include "model_edits.hpp"
+#include "support/series_samples.hpp"
 
 using namespace spectra::ipc;
 using namespace spectra::daemon;
+
+namespace doc = spectra::doc;
+namespace fb  = doc::fb;
+
+using spectra::test::samples_in;
+using spectra::test::samples_of;
+using spectra::test::series_data;
 
 // ─── Client classification ───────────────────────────────────────────────────
 
@@ -43,7 +54,7 @@ TEST(ClientRouter, ClassifyApp)
 TEST(ClientRouter, IsPythonRequest)
 {
     EXPECT_TRUE(is_python_request(MessageType::REQ_CREATE_FIGURE));
-    EXPECT_TRUE(is_python_request(MessageType::REQ_SET_DATA));
+    EXPECT_TRUE(is_python_request(MessageType::REQ_SET_SAMPLES));
     EXPECT_TRUE(is_python_request(MessageType::REQ_APPEND_DATA));
     EXPECT_TRUE(is_python_request(MessageType::REQ_SHOW));
     EXPECT_TRUE(is_python_request(MessageType::REQ_DISCONNECT));
@@ -165,36 +176,34 @@ TEST(PythonPayloads, ReqRemoveSeries)
     EXPECT_EQ(decoded->series_index, 2u);
 }
 
-TEST(PythonPayloads, ReqSetData)
+TEST(PythonPayloads, ReqSetSamples)
 {
-    ReqSetDataPayload orig;
+    ReqSetSamplesPayload orig;
     orig.figure_id    = 1;
     orig.series_index = 0;
-    orig.dtype        = 0;
-    orig.data         = {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f};
+    orig.samples      = {1, 2, 3, 4, 5, 6};
 
-    auto encoded = encode_req_set_data(orig);
-    auto decoded = decode_req_set_data(encoded);
+    auto encoded = encode_req_set_samples(orig);
+    auto decoded = decode_req_set_samples(encoded);
     ASSERT_TRUE(decoded.has_value());
     EXPECT_EQ(decoded->figure_id, 1u);
     EXPECT_EQ(decoded->series_index, 0u);
-    EXPECT_EQ(decoded->dtype, 0);
-    ASSERT_EQ(decoded->data.size(), 6u);
-    EXPECT_FLOAT_EQ(decoded->data[0], 1.0f);
-    EXPECT_FLOAT_EQ(decoded->data[5], 6.0f);
+    ASSERT_EQ(decoded->samples.size(), 6u);
+    EXPECT_EQ(decoded->samples[0], 1);
+    EXPECT_EQ(decoded->samples[5], 6);
 }
 
-TEST(PythonPayloads, ReqSetDataEmpty)
+TEST(PythonPayloads, ReqSetSamplesEmpty)
 {
-    ReqSetDataPayload orig;
+    ReqSetSamplesPayload orig;
     orig.figure_id    = 1;
     orig.series_index = 0;
-    // data is empty
+    // samples is empty
 
-    auto encoded = encode_req_set_data(orig);
-    auto decoded = decode_req_set_data(encoded);
+    auto encoded = encode_req_set_samples(orig);
+    auto decoded = decode_req_set_samples(encoded);
     ASSERT_TRUE(decoded.has_value());
-    EXPECT_TRUE(decoded->data.empty());
+    EXPECT_TRUE(decoded->samples.empty());
 }
 
 TEST(PythonPayloads, ReqAppendData)
@@ -382,24 +391,23 @@ TEST(PythonPayloads, EvtFigureDestroyed)
 
 // ─── Large data transfer ─────────────────────────────────────────────────────
 
-TEST(PythonPayloads, ReqSetDataLarge)
+TEST(PythonPayloads, ReqSetSamplesLarge)
 {
-    ReqSetDataPayload orig;
+    ReqSetSamplesPayload orig;
     orig.figure_id    = 1;
     orig.series_index = 0;
-    orig.dtype        = 0;
 
-    // 100K points (200K floats for x,y interleaved)
-    orig.data.resize(200000);
-    for (size_t i = 0; i < orig.data.size(); ++i)
-        orig.data[i] = static_cast<float>(i) * 0.001f;
+    // 100K points (200K floats for x,y interleaved), as buffer bytes.
+    orig.samples.resize(800000);
+    for (size_t i = 0; i < orig.samples.size(); ++i)
+        orig.samples[i] = static_cast<uint8_t>(i);
 
-    auto encoded = encode_req_set_data(orig);
-    auto decoded = decode_req_set_data(encoded);
+    auto encoded = encode_req_set_samples(orig);
+    auto decoded = decode_req_set_samples(encoded);
     ASSERT_TRUE(decoded.has_value());
-    ASSERT_EQ(decoded->data.size(), 200000u);
-    EXPECT_FLOAT_EQ(decoded->data[0], 0.0f);
-    EXPECT_FLOAT_EQ(decoded->data[199999], 199.999f);
+    ASSERT_EQ(decoded->samples.size(), 800000u);
+    EXPECT_EQ(decoded->samples[0], 0);
+    EXPECT_EQ(decoded->samples[799999], static_cast<uint8_t>(799999));
 }
 
 // ─── DiffOp round-trip for new types ─────────────────────────────────────────
@@ -502,7 +510,7 @@ TEST(FigureModel, CreateFigureAndAddAxes)
     EXPECT_EQ(axes_idx, 0u);
 }
 
-TEST(FigureModel, AddSeriesAndSetData)
+TEST(FigureModel, AddSeriesAndSetSamples)
 {
     spectra::daemon::FigureModel model;
     auto                         fig_id = model.create_figure("Test");
@@ -510,10 +518,21 @@ TEST(FigureModel, AddSeriesAndSetData)
     auto series_idx = model.add_series(fig_id, "line1", "line");
     EXPECT_EQ(series_idx, 0u);
 
-    std::vector<float> data = {1.0f, 2.0f, 3.0f, 4.0f};
-    auto               op   = model.set_series_data(fig_id, series_idx, data);
-    EXPECT_EQ(op.type, DiffOp::Type::SET_SERIES_DATA);
-    EXPECT_EQ(op.data.size(), 4u);
+    const auto buf = samples_of<spectra::LineSeries>(
+        [](auto& s)
+        {
+            const std::vector<float> x{1.0f, 2.0f}, y{3.0f, 4.0f};
+            s.set_x(x);
+            s.set_y(y);
+        });
+    std::string why;
+    ASSERT_TRUE(model.set_series_samples(fig_id, series_idx, buf, &why)) << why;
+    const auto got = samples_in(model, fig_id, series_idx);
+    ASSERT_TRUE(got);
+    const auto* l = got->samples.AsLineData();
+    ASSERT_NE(l, nullptr);
+    EXPECT_EQ(l->x, (std::vector<float>{1.0f, 2.0f}));
+    EXPECT_EQ(l->y, (std::vector<float>{3.0f, 4.0f}));
 }
 
 TEST(FigureModel, AppendSeriesData)
@@ -523,53 +542,85 @@ TEST(FigureModel, AppendSeriesData)
     model.add_axes(fig_id, 1, 1, 1);
     model.add_series(fig_id, "line1", "line");
 
-    model.set_series_data(fig_id, 0, {1.0f, 2.0f});
+    const auto buf = samples_of<spectra::LineSeries>(
+        [](auto& s)
+        {
+            const std::vector<float> x{1.0f}, y{2.0f};
+            s.set_x(x);
+            s.set_y(y);
+        });
+    std::string why;
+    ASSERT_TRUE(model.set_series_samples(fig_id, 0, buf, &why)) << why;
     auto op = model.append_series_data(fig_id, 0, {3.0f, 4.0f});
     // The op carries the appended point; the model has both.
     EXPECT_EQ(op.type, DiffOp::Type::APPEND_SERIES_DATA);
     ASSERT_EQ(op.data.size(), 2u);
     EXPECT_FLOAT_EQ(op.data[0], 3.0f);
     EXPECT_EQ(op.f4, 2.0);
-    const auto data = model.snapshot().figures[0].series[0].data;
-    ASSERT_EQ(data.size(), 4u);
-    EXPECT_FLOAT_EQ(data[0], 1.0f);
-    EXPECT_FLOAT_EQ(data[2], 3.0f);
+    const auto* l = dynamic_cast<const spectra::LineSeries*>(
+        model.live_figure(fig_id)->axes()[0]->series()[0].get());
+    ASSERT_NE(l, nullptr);
+    const std::vector<float> x(l->x_data().begin(), l->x_data().end());
+    const std::vector<float> y(l->y_data().begin(), l->y_data().end());
+    ASSERT_EQ(x.size(), 2u);
+    ASSERT_EQ(y.size(), 2u);
+    EXPECT_FLOAT_EQ(x[0], 1.0f);
+    EXPECT_FLOAT_EQ(y[0], 2.0f);
+    EXPECT_FLOAT_EQ(x[1], 3.0f);
+    EXPECT_FLOAT_EQ(y[1], 4.0f);
 }
 
-// Python sends epoch-sized values as float offsets plus a "data_origin"
-// property: the origins land in the model, its snapshot and the agent diff.
-TEST(FigureModel, SetSeriesOriginKeepsDataAndBroadcastsOrigins)
+// Python sends epoch-sized values as offsets inside the samples buffer: the
+// origins land in the series with their double precision.
+TEST(FigureModel, SetSeriesSamplesKeepsOffsets)
 {
     spectra::daemon::FigureModel model;
     auto                         fig_id = model.create_figure("Test");
     model.add_axes(fig_id, 1, 1, 1);
     model.add_series(fig_id, "epoch", "line");
-    model.set_series_data(fig_id, 0, {-0.25f, 1.0f, 0.25f, 2.0f});
 
-    bool ok = false;
-    auto op = model.set_series_origin(fig_id, 0, 1.7e9 + 0.5, -3.0, &ok);
-    ASSERT_TRUE(ok);
-    EXPECT_EQ(op.type, DiffOp::Type::SET_SERIES_DATA);
-    EXPECT_EQ(op.data, (std::vector<float>{-0.25f, 1.0f, 0.25f, 2.0f}));
-    EXPECT_DOUBLE_EQ(op.f1, 1.7e9 + 0.5);
-    EXPECT_DOUBLE_EQ(op.f2, -3.0);
+    fb::SeriesDataT sd;
+    sd.x_offset = 1.7e9 + 0.5;
+    sd.y_offset = -3.0;
+    fb::LineDataT line;
+    line.x = {-0.25f, 0.25f};
+    line.y = {1.0f, 2.0f};
+    sd.samples.Set(line);
+    std::string why;
+    ASSERT_TRUE(model.set_series_samples(fig_id, 0, series_data(sd), &why)) << why;
 
-    auto snap = model.snapshot();
-    ASSERT_EQ(snap.figures.size(), 1u);
-    ASSERT_EQ(snap.figures[0].series.size(), 1u);
-    EXPECT_DOUBLE_EQ(snap.figures[0].series[0].x_origin, 1.7e9 + 0.5);
-    EXPECT_DOUBLE_EQ(snap.figures[0].series[0].y_origin, -3.0);
+    const auto got = samples_in(model, fig_id, 0);
+    ASSERT_TRUE(got);
+    EXPECT_DOUBLE_EQ(got->x_offset, 1.7e9 + 0.5);
+    EXPECT_DOUBLE_EQ(got->y_offset, -3.0);
+    const auto* l = got->samples.AsLineData();
+    ASSERT_NE(l, nullptr);
+    EXPECT_EQ(l->x, (std::vector<float>{-0.25f, 0.25f}));
+    EXPECT_EQ(l->y, (std::vector<float>{1.0f, 2.0f}));
 
-    // New data resets the origin (the client re-sends one when needed).
-    model.set_series_data(fig_id, 0, {0.0f, 1.0f});
-    EXPECT_DOUBLE_EQ(model.snapshot().figures[0].series[0].x_origin, 0.0);
+    const auto* s = dynamic_cast<const spectra::LineSeries*>(
+        model.live_figure(fig_id)->axes()[0]->series()[0].get());
+    ASSERT_NE(s, nullptr);
+    EXPECT_DOUBLE_EQ(s->x_offset(), 1.7e9 + 0.5);
+    EXPECT_DOUBLE_EQ(s->y_offset(), -3.0);
 
-    // Unknown series / 3D series: rejected, nothing to broadcast.
-    model.set_series_origin(fig_id, 7, 1.0, 1.0, &ok);
-    EXPECT_FALSE(ok);
-    model.add_series(fig_id, "cloud", "scatter3d");
-    model.set_series_origin(fig_id, 1, 1.0, 1.0, &ok);
-    EXPECT_FALSE(ok);
+    // New samples without offsets reset the origin (the client re-sends one
+    // when needed).
+    fb::SeriesDataT plain;
+    fb::LineDataT   plain_line;
+    plain_line.x = {0.0f};
+    plain_line.y = {1.0f};
+    plain.samples.Set(plain_line);
+    ASSERT_TRUE(model.set_series_samples(fig_id, 0, series_data(plain), &why)) << why;
+    const auto g2 = samples_in(model, fig_id, 0);
+    ASSERT_TRUE(g2);
+    EXPECT_DOUBLE_EQ(g2->x_offset, 0.0);
+    EXPECT_DOUBLE_EQ(g2->y_offset, 0.0);
+
+    // Unknown series: refused, nothing changes.
+    int code = 0;
+    EXPECT_FALSE(model.set_series_samples(fig_id, 7, series_data(sd), &why, &code));
+    EXPECT_EQ(code, 404);
 }
 
 TEST(FigureModel, AppendSeriesDataCarriesAxesIndexForSubplots)
@@ -647,7 +698,7 @@ TEST(PythonMessageTypes, RangeCheck)
     EXPECT_TRUE(check(MessageType::REQ_CREATE_AXES));
     EXPECT_TRUE(check(MessageType::REQ_ADD_SERIES));
     EXPECT_TRUE(check(MessageType::REQ_REMOVE_SERIES));
-    EXPECT_TRUE(check(MessageType::REQ_SET_DATA));
+    EXPECT_TRUE(check(MessageType::REQ_SET_SAMPLES));
     EXPECT_TRUE(check(MessageType::REQ_SHOW));
     EXPECT_TRUE(check(MessageType::REQ_CLOSE_FIGURE));
     EXPECT_TRUE(check(MessageType::REQ_APPEND_DATA));

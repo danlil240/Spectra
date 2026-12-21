@@ -101,9 +101,6 @@ std::optional<ReqAddSeriesPayload> decode_req_add_series(std::span<const uint8_t
 std::vector<uint8_t>                  encode_req_remove_series(const ReqRemoveSeriesPayload& p);
 std::optional<ReqRemoveSeriesPayload> decode_req_remove_series(std::span<const uint8_t> data);
 
-std::vector<uint8_t>             encode_req_set_data(const ReqSetDataPayload& p);
-std::optional<ReqSetDataPayload> decode_req_set_data(std::span<const uint8_t> data);
-
 std::vector<uint8_t>          encode_req_show(const ReqShowPayload& p);
 std::optional<ReqShowPayload> decode_req_show(std::span<const uint8_t> data);
 
@@ -128,8 +125,8 @@ std::optional<StateOpsPayload> decode_state_ops(std::span<const uint8_t> data);
 std::vector<uint8_t> encode_req_set_color_values(const ReqSetColorValuesPayload& p);
 std::optional<ReqSetColorValuesPayload> decode_req_set_color_values(std::span<const uint8_t> data);
 
-std::vector<uint8_t>                   encode_req_set_data_origin(const ReqSetDataOriginPayload& p);
-std::optional<ReqSetDataOriginPayload> decode_req_set_data_origin(std::span<const uint8_t> data);
+std::vector<uint8_t>                encode_req_set_samples(const ReqSetSamplesPayload& p);
+std::optional<ReqSetSamplesPayload> decode_req_set_samples(std::span<const uint8_t> data);
 
 std::vector<uint8_t>                 encode_req_get_document(const ReqGetDocumentPayload& p);
 std::optional<ReqGetDocumentPayload> decode_req_get_document(std::span<const uint8_t> data);

@@ -9,14 +9,13 @@
 #include <string>
 #include <vector>
 
-#include "agent/snapshot_figure_builder.hpp"
 #include "core/figure_layout.hpp"
 #include "core/layout.hpp"
 #include "daemon/figure_model.hpp"
+#include "doc/doc_state.hpp"
 #include "ipc/axes_format_state.hpp"
 #include "ipc/codec.hpp"
 #include "model_edits.hpp"
-#include "ui/app/figure_snapshot.hpp"
 #include "ui/workspace/figure_serializer.hpp"
 #include "ui/workspace/workspace.hpp"
 
@@ -499,14 +498,10 @@ TEST(SubplotLayoutPersistence, WorkspaceJsonRoundTrip)
 TEST(SubplotLayoutTransport, SnapshotRebuildsTheModelFigure)
 {
     auto       fig = layout_figure_fixture();
-    const auto s   = figure_to_snapshot(*fig, 3);
-    EXPECT_EQ(s.suptitle, "Run 42");
-    EXPECT_EQ(s.constrained_layout, 0);
-    EXPECT_EQ(s.share_x, static_cast<uint8_t>(ShareAxes::Col));
-
-    auto live = agent::build_figure_from_snapshot(s);
-    ASSERT_TRUE(live);
-    expect_layout_restored(*live, false);
+    const auto doc = doc::capture_document(*fig);
+    Figure     dst;
+    ASSERT_TRUE(doc::apply_document(doc, dst));
+    expect_layout_restored(dst, false);
 }
 
 TEST(SubplotLayoutTransport, LayoutChangesUpdateTheDaemonModel)
@@ -520,10 +515,12 @@ TEST(SubplotLayoutTransport, LayoutChangesUpdateTheDaemonModel)
 
     const auto snap = model.snapshot();
     ASSERT_EQ(snap.figures.size(), 1u);
-    EXPECT_EQ(snap.figures[0].suptitle, "Hello");
-    EXPECT_EQ(snap.figures[0].constrained_layout, 0);
-    EXPECT_EQ(snap.figures[0].share_x, static_cast<uint8_t>(ShareAxes::Row));
-    EXPECT_EQ(snap.figures[0].share_y, static_cast<uint8_t>(ShareAxes::Col));
+    const Figure* live = model.live_figure(fid);
+    ASSERT_NE(live, nullptr);
+    EXPECT_EQ(live->suptitle(), "Hello");
+    EXPECT_FALSE(live->style().constrained_layout);
+    EXPECT_EQ(live->share_x(), ShareAxes::Row);
+    EXPECT_EQ(live->share_y(), ShareAxes::Col);
 
     EXPECT_EQ(ipc::share_axes_from_wire(99), ShareAxes::None);
     EXPECT_EQ(ipc::share_axes_from_wire(-1), ShareAxes::None);
@@ -541,18 +538,19 @@ TEST(SubplotLayoutTransport, DaemonLimitUpdatesReachSharePeers)
     // Linking merges the column's limits, like Axes::sharex() in the window.
     ASSERT_TRUE(test::set_figure_layout(model, fid, true, ShareAxes::Col, ShareAxes::None));
     {
-        const auto a = model.snapshot().figures[0].axes;
-        EXPECT_DOUBLE_EQ(a[0].x_min, -5.0);
-        EXPECT_DOUBLE_EQ(a[2].x_max, 10.0);
+        const Figure* live = model.live_figure(fid);
+        ASSERT_NE(live, nullptr);
+        EXPECT_DOUBLE_EQ(live->axes()[0]->x_limits().min, -5.0);
+        EXPECT_DOUBLE_EQ(live->axes()[2]->x_limits().max, 10.0);
     }
 
     // set_xlim(2, 3) on one shared axes (as the Python "xlim" property does).
     model.set_axis_limits(fid, 0, 2.0, 3.0, 0.0, 1.0);
-    auto snap = model.snapshot();
-    auto a    = snap.figures[0].axes;
-    EXPECT_DOUBLE_EQ(a[2].x_min, 2.0);
-    EXPECT_DOUBLE_EQ(a[2].x_max, 3.0);
-    EXPECT_NE(a[1].x_max, 3.0);   // other column untouched
+    const Figure* live = model.live_figure(fid);
+    ASSERT_NE(live, nullptr);
+    EXPECT_DOUBLE_EQ(live->axes()[2]->x_limits().min, 2.0);
+    EXPECT_DOUBLE_EQ(live->axes()[2]->x_limits().max, 3.0);
+    EXPECT_NE(live->axes()[1]->x_limits().max, 3.0);   // other column untouched
 
     // A window reporting a pan through a diff op updates the peers too.
     ipc::DiffOp op;
@@ -564,13 +562,11 @@ TEST(SubplotLayoutTransport, DaemonLimitUpdatesReachSharePeers)
     op.f3         = 0.0;
     op.f4         = 1.0;
     ASSERT_TRUE(model.apply_diff_op(op));
-    snap = model.snapshot();
-    EXPECT_DOUBLE_EQ(snap.figures[0].axes[0].x_min, 4.0);
-
-    // The export / window rebuild sees the same limits on both axes.
-    auto live = agent::build_figure_from_snapshot(snap.figures[0]);
-    ASSERT_TRUE(live);
+    live = model.live_figure(fid);
+    ASSERT_NE(live, nullptr);
     EXPECT_DOUBLE_EQ(live->axes()[0]->x_limits().min, 4.0);
+
+    // Both axes of the column see the same limits.
     EXPECT_DOUBLE_EQ(live->axes()[0]->x_limits().max, 6.0);
     EXPECT_DOUBLE_EQ(live->axes()[2]->x_limits().max, 6.0);
 }

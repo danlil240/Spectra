@@ -144,6 +144,13 @@ bool apply_samples(std::span<const uint8_t> bytes, Series& series);
 // a given series).
 bool verify_samples(std::span<const uint8_t> bytes);
 
+// True when a client's samples buffer is well formed, holds samples of some
+// type (an origin travels in an empty LineData / ScatterData), and the point
+// arrays of a line or scatter (2D or 3D) have one length.  Per-point colours
+// and sizes may differ in length (they are set on their own).  Documents a
+// figure's owner writes are not held to it.
+bool client_samples_ok(std::span<const uint8_t> bytes);
+
 // ─── Whole figure ────────────────────────────────────────────────────────────
 
 // A node ID's top bits name the client that made the node (0 = the figure's

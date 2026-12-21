@@ -588,7 +588,7 @@ impl Session {
         let mut busy = lock(&self.inner.busy_until);
         let start = (*busy).max(now);
         *busy = start + Duration::from_secs_f64(payload_len as f64 / IPC_BYTES_PER_SECOND);
-        if msg_type == p::REQ_SET_DATA || msg_type == p::REQ_APPEND_DATA {
+        if msg_type == p::REQ_SET_SAMPLES || msg_type == p::REQ_APPEND_DATA {
             self.inner
                 .data_bytes
                 .fetch_add(payload_len as u64, Ordering::SeqCst);

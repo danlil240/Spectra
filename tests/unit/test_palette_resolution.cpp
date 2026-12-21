@@ -382,13 +382,17 @@ TEST(PaletteResolution, FigureModelAssignsPerAxesSlotsAndExplicitColorClearsThem
     model.add_series_with_diff(fid, "c", "line", 1, i2);
     ASSERT_TRUE(spectra::test::set_series_color(model, fid, i1, 1.0f, 0.0f, 0.0f, 1.0f));
 
-    auto snap = model.snapshot();
-    ASSERT_EQ(snap.figures.size(), 1u);
-    const auto& ser = snap.figures[0].series;
-    ASSERT_EQ(ser.size(), 3u);
-    EXPECT_EQ(ser[0].color_index, 0);
-    EXPECT_EQ(ser[1].color_index, -1);   // explicit after set_series_color
-    EXPECT_EQ(ser[2].color_index, 0);    // first series of axes 1
+    const auto* fig = model.live_figure(fid);
+    ASSERT_NE(fig, nullptr);
+    ASSERT_EQ(fig->axes().size(), 2u);
+    const auto& ser0 = fig->axes()[0]->series();
+    ASSERT_EQ(ser0.size(), 2u);
+    EXPECT_EQ(ser0[i0]->auto_color_index(), 0);
+    EXPECT_EQ(ser0[i1]->auto_color_index(), -1);   // explicit after set_series_color
+    EXPECT_FALSE(ser0[i1]->has_auto_color());
+    // First series of axes 1.
+    ASSERT_EQ(fig->axes()[1]->series().size(), 1u);
+    EXPECT_EQ(fig->axes()[1]->series()[0]->auto_color_index(), 0);
 }
 
 // X5: series 31-40 on a dark canvas were mixed 80% toward white and became

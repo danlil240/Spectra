@@ -126,45 +126,6 @@ std::vector<uint8_t> tlv_payload_as_blob(const PayloadDecoder& dec)
     return {s.begin(), s.end()};
 }
 
-std::optional<ReqSetDataPayload> tlv_decode_req_set_data(std::span<const uint8_t> data)
-{
-    ReqSetDataPayload p;
-    PayloadDecoder    dec(data);
-    while (dec.next())
-    {
-        switch (dec.tag())
-        {
-            case TAG_FIGURE_ID:
-                p.figure_id = dec.as_u64();
-                break;
-            case TAG_SERIES_INDEX:
-                p.series_index = dec.as_u32();
-                break;
-            case TAG_DTYPE:
-                p.dtype = static_cast<uint8_t>(dec.as_u16());
-                break;
-            case TAG_BLOB_INLINE:
-                p.data = tlv_payload_as_float_array(dec);
-                break;
-            case TAG_CHUNK_INDEX:
-                p.chunk_index = dec.as_u32();
-                break;
-            case TAG_CHUNK_COUNT:
-                p.chunk_count = dec.as_u32();
-                break;
-            case TAG_TOTAL_COUNT:
-                p.total_count = dec.as_u32();
-                break;
-            default:
-                break;
-        }
-    }
-    // A zero chunk_count is malformed; treat it as an unchunked message.
-    if (p.chunk_count == 0)
-        p.chunk_count = 1;
-    return p;
-}
-
 std::optional<ReqAppendDataPayload> tlv_decode_req_append_data(std::span<const uint8_t> data)
 {
     ReqAppendDataPayload p;

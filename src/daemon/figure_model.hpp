@@ -125,8 +125,12 @@ class FigureModel
                         const std::string& name = "",
                         const std::string& type = "line");
 
-    // Add a series and return a DiffOp for broadcasting to agents.
-    // out_index receives the new series index.
+    // Add a series of @p type ("line", "scatter", "line3d", "scatter3d",
+    // "surface", "mesh" (a line3d), "bar", "histogram", "band", "stem",
+    // "box", "violin", "image", "contour") with its type's defaults and no
+    // samples, and return a DiffOp for broadcasting to agents.  A 3D type on
+    // a 2D axes (or the reverse), an unknown type or axes keeps a slot with
+    // no series.  out_index receives the new series index.
     ipc::DiffOp add_series_with_diff(uint64_t           figure_id,
                                      const std::string& name,
                                      const std::string& type,
@@ -149,25 +153,35 @@ class FigureModel
                               uint32_t series_index,
                               bool*    removed_out = nullptr);
 
-    // Set series data (raw floats). Returns a DiffOp.
-    ipc::DiffOp set_series_data(uint64_t                  figure_id,
-                                uint32_t                  series_index,
-                                const std::vector<float>& data);
+    // REQ_SET_SAMPLES: series @p series_index of @p figure_id takes the
+    // samples in @p bytes, a SeriesData buffer (doc::encode_samples) of its
+    // type, offsets included.  A box plot or violin that has data is built
+    // again at its place with the new samples (same slot, node ID and
+    // properties).  The windows get the samples whole: publish with
+    // window_updates(..., {figure_id}).  False, with nothing changed, the
+    // reason in @p why and the status for the client in @p code (404: no
+    // such figure or series; 403: an app's figure; 400: a buffer that does
+    // not verify or is for another type).  A series that is not built (a 3D
+    // type on a 2D axes) takes any valid buffer and stays as it is.
+    bool set_series_samples(uint64_t                 figure_id,
+                            uint32_t                 series_index,
+                            std::span<const uint8_t> bytes,
+                            std::string*             why  = nullptr,
+                            int*                     code = nullptr);
 
-    // Set the double-precision data origins of a 2D series (logical value =
-    // origin + stored float), e.g. for epoch timestamps sent from Python as
-    // float offsets.  Returns a SET_SERIES_DATA op carrying the data and the new
-    // origins.  *ok_out is false (nothing changed; do not broadcast) when the
-    // figure or series does not exist.
-    ipc::DiffOp set_series_origin(uint64_t figure_id,
-                                  uint32_t series_index,
-                                  double   x_origin,
-                                  double   y_origin,
-                                  bool*    ok_out = nullptr);
+    // Topics (backend only, no wire message): the points of a line or
+    // scatter series (2D or 3D) become @p data, interleaved x,y(,z), with
+    // no offsets.  Returns a SET_SERIES_DATA op that marks the figure
+    // changed; nothing changes for another type or no such series.
+    ipc::DiffOp set_series_points(uint64_t                  figure_id,
+                                  uint32_t                  series_index,
+                                  const std::vector<float>& data);
 
-    // Append data to existing series (streaming).  Returns an
-    // APPEND_SERIES_DATA op with the appended points.  When max_points > 0
-    // the series is trimmed to its newest max_points points (rolling window).
+    // Append data to a line or scatter series (2D or 3D; streaming): points
+    // interleaved x,y(,z), offsets from the series' origin (its x_offset /
+    // y_offset).  Returns an APPEND_SERIES_DATA op with the appended points.
+    // When max_points > 0 the series is trimmed to its newest max_points
+    // points (rolling window).  Other series do not change.
     ipc::DiffOp append_series_data(uint64_t                  figure_id,
                                    uint32_t                  series_index,
                                    const std::vector<float>& data,
@@ -182,12 +196,15 @@ class FigureModel
 
     // --- Snapshot / Diff ---
 
-    // Produce a full STATE_SNAPSHOT of all figures (or a subset by ID).
+    // A STATE_SNAPSHOT of all figures (or a subset by ID): each figure's id,
+    // title, window group and live FPS, and the knobs.  The figures
+    // themselves reach the windows as documents (documents()).
     ipc::StateSnapshotPayload snapshot() const;
     ipc::StateSnapshotPayload snapshot(const std::vector<uint64_t>& figure_ids) const;
 
-    // Replace all figures from an incoming StateSnapshotPayload (app → backend push).
-    // Clears existing figures and loads from the snapshot. Returns new figure IDs.
+    // Replace all figures from an incoming StateSnapshotPayload (app → backend
+    // push): empty figures with the snapshot's ids and titles, which
+    // attach_document() fills, and its knobs.  Returns the figure IDs.
     std::vector<uint64_t> load_snapshot(const ipc::StateSnapshotPayload& snap);
 
     // Apply a DiffOp to the model (used when receiving EVT_INPUT mutations).
@@ -268,9 +285,8 @@ class FigureModel
     // or series in client numbering; @p annotation an annotation of axes
     // @p index.  False, with the figure unchanged and the reason in @p why,
     // for an unknown or app figure, a node it does not have, a series that is
-    // not built (or a statistics series before its data, for its type's
-    // table), or a state that does not verify or names a property the table
-    // lacks.  Publish the change with window_updates(..., {figure_id}).
+    // not built, or a state that does not verify or names a property the
+    // table lacks.  Publish the change with window_updates(..., {figure_id}).
     bool set_properties(uint64_t                  figure_id,
                         ipc::PropertyNode         node,
                         uint32_t                  index,
@@ -306,8 +322,8 @@ class FigureModel
     // Type name of a series ("line", "bar", ...), or "" when it does not exist.
     std::string series_type(uint64_t figure_id, uint32_t series_index) const;
 
-    // Whether the series' data is a structured payload (box, violin, bar,
-    // image, ...) that appended points would corrupt.
+    // Whether the series takes its samples whole only (box, violin, bar,
+    // image, surface, ...): REQ_APPEND_DATA is for line and scatter series.
     bool has_structured_data(uint64_t figure_id, uint32_t series_index) const;
 
     // Whether other clients may change figure @p figure_id; *why says why not
@@ -341,11 +357,6 @@ class FigureModel
         uint64_t    id         = 0;   // Series::instance_id() in the Figure; 0 = not built
         uint32_t    axes_index = 0;   // the axes, in client numbering
         std::string type;             // as the client named it ("mesh" draws as line3d)
-        // A statistics series before its data (or with data that does not
-        // build) is a hidden line in the Figure, as in the windows: its own
-        // visibility is kept here.
-        bool placeholder = false;
-        bool visible     = true;
         // Removed by a window (apply_ops()): the slot keeps its number and the
         // node ID of its series, which an undo creates again.
         bool     removed = false;
@@ -353,25 +364,15 @@ class FigureModel
         // The kind (series_kind()) of the series a window removed: a Create
         // of another kind in its place (a plot-kind change) retypes the slot.
         std::string removed_kind;
-        // Whether a client set the line / marker style: the snapshot says
-        // SERIES_STYLE_UNSET (the type's own) otherwise.
-        bool line_style_set   = false;
-        bool marker_style_set = false;
-        // A statistics series' data as its client sent it (the payloads of
-        // figure_snapshot.hpp): the snapshot gives it back as it came, and
-        // the series is built again from it when a change needs that.
-        std::vector<float> source;
-        // A bar's categories set before its data: the hidden line has none.
-        std::vector<std::string> categories;
         // A series that is not built (a 3D type on a 2D axes, no such axes)
         // keeps only its label.
         std::string name;
     };
     // The slot of a series a window made (apply_ops()): typed and labelled
-    // as @p s, its style its own, a statistics series' data as a client
-    // would send it.  axes_index and id are left to the caller.
+    // as @p s.  axes_index and id are left to the caller.
     static SeriesSlot slot_for_window_series(const Series& s);
-    // The kind of a built series, as a snapshot names it ("line", "box").
+    // The type name of a built series, as clients name it ("line", "box");
+    // "" for one clients do not make (shapes, mesh, plugin).
     static std::string series_kind(const Series& s);
 
     struct FigureData
@@ -418,31 +419,18 @@ class FigureModel
     static Series*   series_at(FigureData& fd, uint32_t index);
     static Series*   series_by_id(FigureData& fd, const SeriesSlot& slot);
     // The client number of axes @p ax (twins included), or -1.
-    static int32_t axes_index_of(const FigureData& fd, const AxesBase* ax);
-    // Snapshot state of an axes / series in client numbering.
-    static ipc::SnapshotAxisState   axes_state(const FigureData& fd, uint32_t index);
-    static ipc::SnapshotSeriesState series_state(FigureData& fd, uint32_t index);
-    ipc::SnapshotFigureState        figure_state(FigureData& fd) const;
-    ipc::StateSnapshotPayload       snapshot_locked(const std::vector<uint64_t>& figure_ids) const;
+    static int32_t            axes_index_of(const FigureData& fd, const AxesBase* ax);
+    ipc::StateSnapshotPayload snapshot_locked(const std::vector<uint64_t>& figure_ids) const;
     // Applies @p op (client numbering) to the Figure.  False when it names
     // nothing there or is not an op a figure takes.
     bool apply(FigureData& fd, const ipc::DiffOp& op);
-    // Builds series @p index again from @p ss at its place in its axes (new
-    // data for a statistics series or a surface, categories); its samples
-    // then go to the windows whole.
-    Series* replace_series(FigureData& fd, uint32_t index, ipc::SnapshotSeriesState ss);
-    // Adds a series built from @p ss to the end of @p ax; for a statistics
-    // series that does not build, the hidden line that stands in for it.
-    static Series* add_series_to(AxesBase&                       ax,
-                                 SeriesSlot&                     slot,
-                                 const ipc::SnapshotSeriesState& ss);
-    // New data (interleaved points, or a statistics payload) for series
-    // @p index, with its origins.  False when there is no such series.
-    bool set_data(FigureData&               fd,
-                  uint32_t                  index,
-                  const std::vector<float>& data,
-                  double                    x_origin,
-                  double                    y_origin);
+    // Builds the series of @p slot again at its place in its axes, with its
+    // properties, node ID and the samples @p bytes (a box plot or violin
+    // takes its data once).  Null, with nothing changed, when the samples
+    // do not apply.
+    static Series* rebuild_with_samples(FigureData&              fd,
+                                        SeriesSlot&              slot,
+                                        std::span<const uint8_t> bytes);
     // New samples / appended points of a series, for the next window update.
     static void note_samples(FigureData& fd, const Series* s);
     static void note_appended(FigureData& fd, const Series& s, size_t points, uint32_t keep);

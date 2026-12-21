@@ -7,21 +7,19 @@
 #include <limits>
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
+#include <spectra/chunked_series.hpp>
 #include <spectra/color.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
 #include <spectra/series_image.hpp>
+#include <spectra/series_stats.hpp>
+#include <spectra/style.hpp>
 #include <utility>
 
 #include "../doc/doc_state.hpp"
-#include "../agent/snapshot_figure_builder.hpp"
 #include "../ipc/annotation_state.hpp"
-#include "../ipc/axes_format_state.hpp"
 #include "../ipc/colormap_state.hpp"
-#include "../ipc/series_style_state.hpp"
-#include "../ipc/style3d_state.hpp"
 #include "../ipc/style_state.hpp"
-#include "../ui/app/figure_snapshot.hpp"
 
 namespace spectra::daemon
 {
@@ -36,9 +34,84 @@ namespace spectra::daemon
 namespace
 {
 
-size_t stride_for_series_type(const std::string& type)
+// Bounds on what clients make (as the windows' figure builder had them).
+constexpr int    MAX_GRID_DIM = 1024;
+constexpr size_t MAX_AXES     = 1024;
+
+bool is_3d_type(const std::string& type)
 {
-    return agent::is_3d_series_type(type) ? 3u : 2u;
+    return type == "line3d" || type == "scatter3d" || type == "surface" || type == "mesh";
+}
+
+// The series a client's type name makes, empty and with its class's
+// defaults; null for a name clients do not use.
+std::unique_ptr<Series> new_series_of_type(const std::string& type)
+{
+    if (type == "line")
+        return std::make_unique<LineSeries>();
+    if (type == "scatter")
+        return std::make_unique<ScatterSeries>();
+    if (type == "line3d" || type == "mesh")   // "mesh" has always drawn as a line3d
+        return std::make_unique<LineSeries3D>();
+    if (type == "scatter3d")
+        return std::make_unique<ScatterSeries3D>();
+    if (type == "surface")
+        return std::make_unique<SurfaceSeries>();
+    if (type == "bar")
+        return std::make_unique<BarSeries>();
+    if (type == "histogram")
+        return std::make_unique<HistogramSeries>();
+    if (type == "band")
+        return std::make_unique<BandSeries>();
+    if (type == "stem")
+        return std::make_unique<StemSeries>();
+    if (type == "box")
+        return std::make_unique<BoxPlotSeries>();
+    if (type == "violin")
+        return std::make_unique<ViolinSeries>();
+    if (type == "image")
+        return std::make_unique<ImageSeries>();
+    if (type == "contour")
+        return std::make_unique<ContourSeries>();
+    return nullptr;
+}
+
+// A new series of @p type at the end of @p ax, set up as the axes'
+// factories set theirs (Axes::add_series): the next palette slot (a twinx()
+// twin and its host count together) and the axes' default line width and
+// marker size.  Null when @p ax does not take the type (3D on 2D, ...).
+Series* add_typed_series(AxesBase& ax, const std::string& type)
+{
+    auto* a2 = dynamic_cast<Axes*>(&ax);
+    if (is_3d_type(type) != (a2 == nullptr))
+        return nullptr;
+    std::unique_ptr<Series> s = new_series_of_type(type);
+    if (!s)
+        return nullptr;
+    size_t other = 0;
+    if (a2 && a2->is_twin())
+        other = a2->twin_host()->series().size();
+    else if (a2 && a2->twin())
+        other = a2->twin()->series().size();
+    s->set_auto_color_index(static_cast<int>(ax.series().size() + other));
+    if (auto* line = dynamic_cast<LineSeries*>(s.get()))
+    {
+        line->width(ax.default_line_width());
+        line->marker_size(ax.default_marker_size());
+    }
+    else if (auto* sc = dynamic_cast<ScatterSeries*>(s.get()))
+    {
+        sc->marker_size(ax.default_marker_size());
+        sc->size(ax.default_marker_size());   // scatter points are drawn at size()
+    }
+    return &ax.adopt_series(std::move(s));
+}
+
+// Keeps the newest @p keep of @p v's points (all when keep is 0).
+void keep_newest(std::vector<float>& v, size_t keep)
+{
+    if (keep > 0 && v.size() > keep)
+        v.erase(v.begin(), v.end() - static_cast<std::ptrdiff_t>(keep));
 }
 
 // The current limits of an axes (2D or 3D).
@@ -135,139 +208,46 @@ int32_t FigureModel::axes_index_of(const FigureData& fd, const AxesBase* ax)
     return -1;
 }
 
-ipc::SnapshotAxisState FigureModel::axes_state(const FigureData& fd, uint32_t index)
+Series* FigureModel::rebuild_with_samples(FigureData&              fd,
+                                          SeriesSlot&              slot,
+                                          std::span<const uint8_t> bytes)
 {
-    if (index >= fd.axes.size())
-        return {};
-    const AxesBase* ax = fd.axes[index];
-    if (!ax)
-        return {};   // a window's Layout removed it: its number stays taken
-    if (auto* a2 = dynamic_cast<const Axes*>(ax); a2 && a2->is_twin())
-        return twin_snapshot_state(*a2, axes_index_of(fd, a2->twin_host()));
-    return axes_snapshot_state(ax);
-}
-
-ipc::SnapshotSeriesState FigureModel::series_state(FigureData& fd, uint32_t index)
-{
-    ipc::SnapshotSeriesState ss;
-    if (index >= fd.series.size())
-        return ss;
-    const SeriesSlot& slot = fd.series[index];
-    if (const Series* s = series_by_id(fd, slot))
-    {
-        ss = series_snapshot_state(*s);
-        if (slot.placeholder)
-        {
-            ss.visible    = slot.visible;
-            ss.categories = slot.categories;
-            ss.data.clear();
-            ss.point_count = 0;
-        }
-    }
-    else
-        ss.name = slot.name;
-    if (is_stats_series_type(slot.type))
-    {
-        // As its client sent it: the figure's series holds what it draws.
-        ss.data = slot.source;
-        ss.point_count =
-            static_cast<uint32_t>(slot.source.size() / stride_for_series_type(slot.type));
-    }
-    if (!slot.line_style_set)
-        ss.line_style = ipc::SERIES_STYLE_UNSET;   // the type's own
-    if (!slot.marker_style_set)
-        ss.marker_style = ipc::SERIES_STYLE_UNSET;
-    ss.type       = slot.type;
-    ss.axes_index = slot.axes_index;
-    return ss;
-}
-
-ipc::SnapshotFigureState FigureModel::figure_state(FigureData& fd) const
-{
-    ipc::SnapshotFigureState fig = figure_snapshot_header(*fd.live, fd.id);
-    fig.live_fps                 = fd.live_fps;
-    for (uint32_t i = 0; i < fd.axes.size(); ++i)
-        fig.axes.push_back(axes_state(fd, i));
-    for (uint32_t i = 0; i < fd.series.size(); ++i)
-        fig.series.push_back(series_state(fd, i));
-    return fig;
-}
-
-Series* FigureModel::add_series_to(AxesBase&                       ax,
-                                   SeriesSlot&                     slot,
-                                   const ipc::SnapshotSeriesState& ss)
-{
-    if (auto* a3 = dynamic_cast<Axes3D*>(&ax))
-        agent::add_3d_series(*a3, ss);
-    else if (auto* a2 = dynamic_cast<Axes*>(&ax))
-        agent::add_2d_series(*a2, ss);
-    else
-        return nullptr;
-    if (ax.series().empty())
-        return nullptr;
-    Series* s        = ax.series_mut().back().get();
-    slot.id          = s->instance_id();
-    slot.placeholder = is_stats_series_type(slot.type) && dynamic_cast<LineSeries*>(s);
-    slot.visible     = ss.visible;
-    slot.categories  = slot.placeholder ? ss.categories : std::vector<std::string>{};
-    if (slot.placeholder)
-    {
-        // The hidden line keeps the series' properties for when its data
-        // builds (add_2d_series() gives it none).
-        agent::apply_snapshot_common(*s, ss);
-        s->visible(false);
-    }
-    return s;
-}
-
-Series* FigureModel::replace_series(FigureData& fd, uint32_t index, ipc::SnapshotSeriesState ss)
-{
-    if (index >= fd.series.size())
-        return nullptr;
-    SeriesSlot& slot = fd.series[index];
-    AxesBase*   ax   = axes_at(fd, slot.axes_index);
-    Series*     old  = series_by_id(fd, slot);
+    AxesBase* ax  = axes_at(fd, slot.axes_index);
+    Series*   old = series_by_id(fd, slot);
     if (!ax || !old)
         return nullptr;
-    auto&      v          = ax->series_mut();
-    const auto pos        = static_cast<size_t>(std::find_if(v.begin(),
+    // A new series of the same class with the old one's properties (series
+    // and kind state, palette slot) and node ID, as a document builds it.
+    const doc::fb::SeriesEntryT entry = doc::capture_series_entry(*old);
+    std::unique_ptr<Series>     fresh = doc::new_document_series(entry);
+    if (!fresh)
+        return nullptr;
+    // Built at the end of its axes (doc_state.hpp's order) ...
+    auto&          v      = ax->series_mut();
+    const auto     pos    = static_cast<size_t>(std::find_if(v.begin(),
                                                       v.end(),
                                                       [old](const std::unique_ptr<Series>& p)
                                                       { return p.get() == old; })
                                          - v.begin());
-    ss.type               = slot.type;
-    ss.axes_index         = slot.axes_index;
     const uint64_t old_id = old->instance_id();
-    // What every series has, the properties the snapshot state lacks too
-    // (show_in_legend, ...), which REQ_SET_PROPERTIES sets.  A type's own
-    // properties come with its new data.
-    doc::fb::SeriesStateT common         = doc::capture(*old);
-    const bool            was_standin    = slot.placeholder;
-    const bool            client_visible = slot.visible;
-    Series*               s              = add_series_to(*ax, slot, ss);
-    if (!s)
+    Series&        s      = ax->adopt_series(std::move(fresh));
+    doc::apply_series_entry(entry, s);
+    if (!doc::apply_samples(bytes, s))
+    {
+        ax->remove_series(v.size() - 1);
         return nullptr;
-    // Styles no client set stay the (new) type's own.
-    const doc::fb::SeriesStateT fresh = doc::capture(*s);
-    if (!slot.line_style_set)
-        common.line_style = fresh.line_style;
-    if (!slot.marker_style_set)
-        common.marker_style = fresh.marker_style;
-    doc::apply(common, *s);
-    if (slot.placeholder)
-        s->visible(false);   // still a hidden stand-in
-    else if (was_standin)
-        s->visible(client_visible);
-    // The new series takes the old one's place in its axes, and its node ID.
-    s->set_node_id(old->node_id());
+    }
+    doc::apply_series_entry(entry, s);   // what the samples reset (finish_document())
+    // ... it takes the old one's place ...
     std::swap(v[pos], v.back());
     ax->remove_series(v.size() - 1);
-    // ... and in what the windows have: they get its samples, and a document
-    // only when its type changed.
-    std::replace(fd.sent_series.begin(), fd.sent_series.end(), old_id, s->instance_id());
+    slot.id = s.instance_id();
+    // ... and in what the windows have: they get its samples, and no
+    // structure change (same node ID, same type).
+    std::replace(fd.sent_series.begin(), fd.sent_series.end(), old_id, s.instance_id());
     std::erase(fd.new_samples, old_id);
     std::erase_if(fd.appended, [old_id](const auto& a) { return a.id == old_id; });
-    return s;
+    return &s;
 }
 
 void FigureModel::note_samples(FigureData& fd, const Series* s)
@@ -290,70 +270,6 @@ void FigureModel::note_appended(FigureData& fd, const Series& s, size_t points, 
         }
     }
     fd.appended.push_back({s.instance_id(), points, keep});
-}
-
-bool FigureModel::set_data(FigureData&               fd,
-                           uint32_t                  index,
-                           const std::vector<float>& data,
-                           double                    x_origin,
-                           double                    y_origin)
-{
-    if (index >= fd.series.size())
-        return false;
-    SeriesSlot& slot = fd.series[index];
-    Series*     s    = series_by_id(fd, slot);
-    if (!s)
-        return true;   // a series no window builds
-    if (!slot.placeholder)
-    {
-        if (auto* line = dynamic_cast<LineSeries*>(s))
-        {
-            auto [xs, ys] = deinterleave<2>(data);
-            line->set_x(xs);
-            line->set_y(ys);
-            line->x_offset(x_origin).y_offset(y_origin);
-            note_samples(fd, s);
-            return true;
-        }
-        if (auto* scatter = dynamic_cast<ScatterSeries*>(s))
-        {
-            auto [xs, ys] = deinterleave<2>(data);
-            scatter->set_x(xs);
-            scatter->set_y(ys);
-            scatter->x_offset(x_origin).y_offset(y_origin);
-            note_samples(fd, s);
-            return true;
-        }
-        if (auto* l3 = dynamic_cast<LineSeries3D*>(s))
-        {
-            auto [xs, ys, zs] = deinterleave<3>(data);
-            l3->set_x(xs);
-            l3->set_y(ys);
-            l3->set_z(zs);
-            note_samples(fd, s);
-            return true;
-        }
-        if (auto* s3 = dynamic_cast<ScatterSeries3D*>(s))
-        {
-            auto [xs, ys, zs] = deinterleave<3>(data);
-            s3->set_x(xs);
-            s3->set_y(ys);
-            s3->set_z(zs);
-            note_samples(fd, s);
-            return true;
-        }
-    }
-    // A statistics series or a surface is built from its data: built again
-    // at its place.
-    ipc::SnapshotSeriesState ss = series_state(fd, index);
-    ss.data                     = data;
-    ss.point_count = static_cast<uint32_t>(data.size() / stride_for_series_type(slot.type));
-    ss.x_origin    = x_origin;
-    ss.y_origin    = y_origin;
-    if (is_stats_series_type(slot.type))
-        slot.source = data;
-    note_samples(fd, replace_series(fd, index, std::move(ss)));
-    return true;
 }
 
 // The ops the requests above make (the backend's own: no client sends them
@@ -399,10 +315,6 @@ bool FigureModel::apply(FigureData& fd, const ipc::DiffOp& op)
             if (a2)
                 a2->clear_annotations();
             return a2 != nullptr;
-        case T::SET_SERIES_DATA:
-            if (op.series_index >= fd.series.size())
-                return false;
-            return set_data(fd, op.series_index, op.data, op.f1, op.f2);
         case T::SET_SERIES_COLOR_VALUES:
             if (op.series_index >= fd.series.size() || op.data.size() > ipc::MAX_COLOR_VALUES)
                 return false;
@@ -459,8 +371,8 @@ void FigureModel::set_grid(uint64_t figure_id, int32_t rows, int32_t cols)
         return;
     // Only grow — never shrink the grid
     Figure& fig = *fd->live;
-    fig.set_grid(std::clamp(std::max<int32_t>(rows, fig.grid_rows()), 1, agent::MAX_GRID_DIM),
-                 std::clamp(std::max<int32_t>(cols, fig.grid_cols()), 1, agent::MAX_GRID_DIM));
+    fig.set_grid(std::clamp(std::max<int32_t>(rows, fig.grid_rows()), 1, MAX_GRID_DIM),
+                 std::clamp(std::max<int32_t>(cols, fig.grid_cols()), 1, MAX_GRID_DIM));
 }
 
 bool FigureModel::get_grid(uint64_t figure_id, int32_t& rows, int32_t& cols) const
@@ -483,16 +395,9 @@ uint32_t FigureModel::add_axes(uint64_t figure_id,
 {
     std::lock_guard lock(mu_);
     FigureData*     fd = owned(figure_id);
-    if (!fd || fd->axes.size() >= agent::MAX_SNAPSHOT_AXES)
+    if (!fd || fd->axes.size() >= MAX_AXES)
         return 0;
-    Figure&                fig = *fd->live;
-    ipc::SnapshotAxisState sa;
-    sa.x_min = x_min;
-    sa.x_max = x_max;
-    sa.y_min = y_min;
-    sa.y_max = y_max;
-    sa.is_3d = is_3d;
-    ipc::style_new_axes(fig.style_name(), sa);
+    Figure& fig = *fd->live;
 
     // The next grid slot: the first cell neither axes() nor all_axes() holds
     // (a window's Layout may have moved or removed axes, so the count of
@@ -510,17 +415,21 @@ uint32_t FigureModel::add_axes(uint64_t figure_id,
     const int cols = std::max(1, fig.grid_cols());
     while (rows * cols < slot + 1)
         ++rows;
+    // subplot() gives the axes the figure's plot style (its grid).
     AxesBase* ax = nullptr;
     if (is_3d)
     {
         auto& a3 = fig.subplot3d(rows, cols, slot + 1);
-        agent::apply_axes_state(a3, sa);
+        a3.xlim(x_min, x_max);
+        a3.ylim(y_min, y_max);
+        a3.zlim(0.0, 1.0);
         ax = &a3;
     }
     else
     {
         auto& a2 = fig.subplot(rows, cols, slot + 1);
-        agent::apply_axes_state(a2, sa);
+        a2.xlim(x_min, x_max);
+        a2.ylim(y_min, y_max);
         ax = &a2;
     }
     fd->axes.push_back(ax);
@@ -544,10 +453,9 @@ int32_t FigureModel::add_twin_axes(uint64_t figure_id, uint32_t host_index, bool
         return static_cast<int32_t>(host_index);
     if (host->twin())
         return axes_index_of(*fd, host->twin());
-    ipc::SnapshotAxisState sa;
-    ipc::style_new_axes(fd->live->style_name(), sa);
-    sa.twin_of = static_cast<int32_t>(host_index);
-    agent::apply_twin_state(host->twinx(), sa);
+    // twinx() takes the host's style and x axis; the twin's own y axis
+    // starts at 0..1, as a new axes.
+    host->twinx().ylim(0.0, 1.0);
     fd->axes.push_back(host->twin());
     bump_revision();
     if (created)
@@ -899,9 +807,6 @@ bool FigureModel::set_properties(uint64_t                  figure_id,
             }
             if (node == ipc::PropertyNode::SeriesKind)
             {
-                if (slot.placeholder)
-                    return fail("Series " + std::to_string(index) + " has no data yet: its "
-                                + slot.type + " properties need it");
                 // A contour's extent replaces its node coordinates, which are
                 // samples: the windows get them again.
                 const auto* contour = dynamic_cast<const ContourSeries*>(s);
@@ -914,21 +819,8 @@ bool FigureModel::set_properties(uint64_t                  figure_id,
             }
             if (!doc::set_properties(*s, props, state))
                 return fail(bad_state);
-            // What the model keeps beside the Figure follows.
-            if (has(doc::SeriesProp::LineStyle))
-                slot.line_style_set = true;
-            if (has(doc::SeriesProp::MarkerStyle))
-                slot.marker_style_set = true;
             if (has(doc::SeriesProp::Label))
                 slot.name = s->label();
-            if (slot.placeholder)
-            {
-                // The stand-in line stays hidden; the client's visibility waits
-                // for the data.
-                if (has(doc::SeriesProp::Visible))
-                    slot.visible = s->visible();
-                s->visible(false);
-            }
             break;
         }
     }
@@ -940,23 +832,41 @@ bool FigureModel::set_properties(uint64_t                  figure_id,
 
 std::string FigureModel::series_kind(const Series& s)
 {
-    return snapshot_series_type(s);
+    // A chunked line is a line to clients.
+    if (dynamic_cast<const LineSeries*>(&s) || dynamic_cast<const ChunkedLineSeries*>(&s))
+        return "line";
+    if (dynamic_cast<const ScatterSeries*>(&s))
+        return "scatter";
+    if (dynamic_cast<const BoxPlotSeries*>(&s))
+        return "box";
+    if (dynamic_cast<const ViolinSeries*>(&s))
+        return "violin";
+    if (dynamic_cast<const HistogramSeries*>(&s))
+        return "histogram";
+    if (dynamic_cast<const BarSeries*>(&s))
+        return "bar";
+    if (dynamic_cast<const BandSeries*>(&s))
+        return "band";
+    if (dynamic_cast<const StemSeries*>(&s))
+        return "stem";
+    if (dynamic_cast<const LineSeries3D*>(&s))
+        return "line3d";
+    if (dynamic_cast<const ScatterSeries3D*>(&s))
+        return "scatter3d";
+    if (dynamic_cast<const SurfaceSeries*>(&s))
+        return "surface";
+    if (dynamic_cast<const ImageSeries*>(&s))
+        return "image";
+    if (dynamic_cast<const ContourSeries*>(&s))
+        return "contour";
+    return "";
 }
 
 FigureModel::SeriesSlot FigureModel::slot_for_window_series(const Series& s)
 {
     SeriesSlot slot;
-    slot.type             = snapshot_series_type(s);
-    slot.name             = s.label();
-    slot.line_style_set   = true;   // the window's style, not the type's
-    slot.marker_style_set = true;
-    if (is_stats_series_type(slot.type))
-    {
-        // As a client would send it, so the snapshot gives it back.
-        ipc::SnapshotSeriesState data;
-        if (encode_snapshot_series_data(s, data))
-            slot.source = std::move(data.data);
-    }
+    slot.type = series_kind(s);
+    slot.name = s.label();
     return slot;
 }
 
@@ -986,35 +896,18 @@ ipc::DiffOp FigureModel::add_series_with_diff(uint64_t           figure_id,
     slot.axes_index = axes_index;
     slot.type       = type;
     slot.name       = name;
-
-    ipc::SnapshotSeriesState ss;
-    ss.name       = name;
-    ss.type       = type;
-    ss.axes_index = axes_index;
-    // Palette slot: its position among the series of its axes, like
-    // Axes::add_series (a twinx() twin and its host count together, so the
-    // twin continues the host's colour cycle).  The window resolves it from
-    // its own data palette.
-    AxesBase* ax      = axes_at(*fd, axes_index);
-    int32_t   partner = -1;
-    if (auto* a2 = dynamic_cast<Axes*>(ax))
+    // Built at once, of its type, with no samples.  One whose dimensionality
+    // does not match its axes (or with no such axes) is not built, as in the
+    // windows.
+    if (AxesBase* ax = axes_at(*fd, axes_index))
     {
-        if (a2->is_twin())
-            partner = axes_index_of(*fd, a2->twin_host());
-        else if (a2->twin())
-            partner = axes_index_of(*fd, a2->twin());
+        if (Series* s = add_typed_series(*ax, type))
+        {
+            if (!name.empty())
+                s->label(name);
+            slot.id = s->instance_id();
+        }
     }
-    ss.color_index = static_cast<int32_t>(std::count_if(
-        fd->series.begin(),
-        fd->series.end(),
-        [&](const SeriesSlot& o)
-        { return o.axes_index == axes_index || static_cast<int32_t>(o.axes_index) == partner; }));
-    ipc::style_new_series(fd->live->style_name(), ss);
-
-    // A series whose dimensionality does not match its axes (or with no such
-    // axes) is not built, as in the windows.
-    if (ax && agent::is_3d_series_type(type) == (dynamic_cast<Axes3D*>(ax) != nullptr))
-        add_series_to(*ax, slot, ss);
     fd->series.push_back(std::move(slot));
     out_index = static_cast<uint32_t>(fd->series.size() - 1);
     bump_revision();
@@ -1034,11 +927,8 @@ bool FigureModel::set_series_color_values(uint64_t           figure_id,
     FigureData*     fd = owned(figure_id);
     if (!fd || series_index >= fd->series.size())
         return false;
-    ipc::SnapshotSeriesState ss;
-    ss.color_values = std::move(values);
-    ipc::DiffOp op  = ipc::series_color_values_to_op(ss);
-    op.figure_id    = figure_id;
-    op.series_index = series_index;
+    auto op = series_op(ipc::DiffOp::Type::SET_SERIES_COLOR_VALUES, figure_id, series_index);
+    op.data = std::move(values);
     apply(*fd, op);
     bump_revision();
     if (op_out)
@@ -1071,44 +961,91 @@ ipc::DiffOp FigureModel::remove_series(uint64_t figure_id, uint32_t series_index
     return series_op(ipc::DiffOp::Type::REMOVE_SERIES, figure_id, series_index);
 }
 
-ipc::DiffOp FigureModel::set_series_data(uint64_t                  figure_id,
-                                         uint32_t                  series_index,
-                                         const std::vector<float>& data)
+bool FigureModel::set_series_samples(uint64_t                 figure_id,
+                                     uint32_t                 series_index,
+                                     std::span<const uint8_t> bytes,
+                                     std::string*             why,
+                                     int*                     code)
 {
     std::lock_guard lock(mu_);
-    auto            op = series_op(ipc::DiffOp::Type::SET_SERIES_DATA, figure_id, series_index);
-    op.data            = data;
-    if (FigureData* fd = owned(figure_id); fd && series_index < fd->series.size())
+    auto            fail = [why, code](int status, std::string reason)
     {
-        op.axes_index = fd->series[series_index].axes_index;
-        set_data(*fd, series_index, data, 0.0, 0.0);   // publisher data holds absolute values
+        if (why)
+            *why = std::move(reason);
+        if (code)
+            *code = status;
+        return false;
+    };
+    FigureData* fd = owned(figure_id);
+    if (!fd)
+        return figures_.count(figure_id)
+                   ? fail(403,
+                          "Figure " + std::to_string(figure_id)
+                              + " is drawn by the app that owns it; other clients cannot change it")
+                   : fail(404, "Figure not found");
+    if (series_index >= fd->series.size() || fd->series[series_index].removed)
+        return fail(404,
+                    "Figure " + std::to_string(figure_id) + " has no series "
+                        + std::to_string(series_index));
+    if (!doc::client_samples_ok(bytes))
+        return fail(400,
+                    "The samples are not a SeriesData buffer of some type, or their x, y "
+                    "(and z) differ in length");
+    SeriesSlot& slot = fd->series[series_index];
+    Series*     s    = series_by_id(*fd, slot);
+    if (!s)
+        return true;   // a series no window builds: nothing to give them
+    // A box plot or violin takes its data once: with data it is built again.
+    if (!doc::apply_samples(bytes, *s))
+    {
+        const bool once = dynamic_cast<BoxPlotSeries*>(s) || dynamic_cast<ViolinSeries*>(s);
+        if (!once || !(s = rebuild_with_samples(*fd, slot, bytes)))
+            return fail(
+                400,
+                "The samples are not for a " + slot.type + " series, or their sizes disagree");
     }
+    note_samples(*fd, s);
     bump_revision();
-    return op;
+    return true;
 }
 
-ipc::DiffOp FigureModel::set_series_origin(uint64_t figure_id,
-                                           uint32_t series_index,
-                                           double   x_origin,
-                                           double   y_origin,
-                                           bool*    ok_out)
+ipc::DiffOp FigureModel::set_series_points(uint64_t                  figure_id,
+                                           uint32_t                  series_index,
+                                           const std::vector<float>& data)
 {
     std::lock_guard lock(mu_);
     auto            op = series_op(ipc::DiffOp::Type::SET_SERIES_DATA, figure_id, series_index);
     FigureData*     fd = owned(figure_id);
-    const bool      ok = fd && series_index < fd->series.size()
-                    && stride_for_series_type(fd->series[series_index].type) == 2;
-    if (ok_out)
-        *ok_out = ok;
-    if (!ok)
+    Series*         s  = fd ? series_at(*fd, series_index) : nullptr;
+    if (!s)
         return op;
-    std::vector<float> data = series_state(*fd, series_index).data;
-    set_data(*fd, series_index, data, x_origin, y_origin);
-    bump_revision();
     op.axes_index = fd->series[series_index].axes_index;
-    op.data       = std::move(data);
-    op.f1         = x_origin;
-    op.f2         = y_origin;
+    if (auto* line = dynamic_cast<LineSeries*>(s))
+    {
+        auto [xs, ys] = deinterleave<2>(data);
+        line->set_x(xs).set_y(ys);
+    }
+    else if (auto* sc = dynamic_cast<ScatterSeries*>(s))
+    {
+        auto [xs, ys] = deinterleave<2>(data);
+        sc->set_x(xs).set_y(ys);
+    }
+    else if (auto* l3 = dynamic_cast<LineSeries3D*>(s))
+    {
+        auto [xs, ys, zs] = deinterleave<3>(data);
+        l3->set_x(xs).set_y(ys).set_z(zs);
+    }
+    else if (auto* s3 = dynamic_cast<ScatterSeries3D*>(s))
+    {
+        auto [xs, ys, zs] = deinterleave<3>(data);
+        s3->set_x(xs).set_y(ys).set_z(zs);
+    }
+    else
+        return op;
+    s->x_offset(0.0);
+    s->y_offset(0.0);
+    note_samples(*fd, s);
+    bump_revision();
     return op;
 }
 
@@ -1123,18 +1060,19 @@ ipc::DiffOp FigureModel::append_series_data(uint64_t                  figure_id,
     op.data        = data;
     op.f3          = static_cast<double>(max_points);
     FigureData* fd = owned(figure_id);
-    if (!fd || series_index >= fd->series.size())
+    Series*     s  = fd ? series_at(*fd, series_index) : nullptr;
+    if (!s)
     {
         bump_revision();
         return op;
     }
-    const SeriesSlot& slot = fd->series[series_index];
-    op.axes_index          = slot.axes_index;
-    Series*    s           = series_by_id(*fd, slot);
-    const auto keep        = static_cast<uint32_t>(max_points);
-    auto*      line        = slot.placeholder ? nullptr : dynamic_cast<LineSeries*>(s);
-    auto*      scatter     = slot.placeholder ? nullptr : dynamic_cast<ScatterSeries*>(s);
-    if ((line || (scatter && keep == 0)) && data.size() % 2 == 0)
+    op.axes_index   = fd->series[series_index].axes_index;
+    const auto keep = static_cast<uint32_t>(max_points);
+    auto*      line = dynamic_cast<LineSeries*>(s);
+    auto*      sc   = dynamic_cast<ScatterSeries*>(s);
+    auto*      l3   = dynamic_cast<LineSeries3D*>(s);
+    auto*      s3   = dynamic_cast<ScatterSeries3D*>(s);
+    if ((line || (sc && keep == 0)) && data.size() % 2 == 0)
     {
         // A line, or a scatter without a rolling window: the points are
         // appended here and in the windows.
@@ -1144,33 +1082,53 @@ ipc::DiffOp FigureModel::append_series_data(uint64_t                  figure_id,
             line->trim_to_max_points(keep);
         note_appended(*fd, *s, data.size() / 2, keep);
     }
-    else if (s)
+    else if (sc && data.size() % 2 == 0)
     {
-        // Otherwise the series takes its data whole, the points appended
-        // and the oldest dropped past max_points.
-        const size_t stride = stride_for_series_type(slot.type);
-        auto         sd     = series_state(*fd, series_index).data;
-        sd.insert(sd.end(), data.begin(), data.end());
-        if (max_points > 0 && sd.size() > max_points * stride)
+        // A scatter's rolling window: the windows take its samples whole.
+        std::vector<float> xs(sc->x_data().begin(), sc->x_data().end());
+        std::vector<float> ys(sc->y_data().begin(), sc->y_data().end());
+        for (size_t i = 0; i + 1 < data.size(); i += 2)
         {
-            size_t excess = sd.size() - max_points * stride;
-            excess        = std::min(((excess + stride - 1) / stride) * stride, sd.size());
-            sd.erase(sd.begin(), sd.begin() + static_cast<std::ptrdiff_t>(excess));
+            xs.push_back(data[i]);
+            ys.push_back(data[i + 1]);
         }
-        set_data(*fd, series_index, sd, s->x_offset(), s->y_offset());
+        keep_newest(xs, keep);
+        keep_newest(ys, keep);
+        sc->set_x(xs).set_y(ys);
+        note_samples(*fd, s);
     }
-    if (Series* now = series_by_id(*fd, slot))
+    else if ((l3 || s3) && data.size() % 3 == 0)
     {
-        op.f1 = now->x_offset();
-        op.f2 = now->y_offset();
-        // The count alone: series_state() copies every point.
-        const auto* line_now = slot.placeholder ? nullptr : dynamic_cast<const LineSeries*>(now);
-        const auto* scatter_now =
-            slot.placeholder ? nullptr : dynamic_cast<const ScatterSeries*>(now);
-        op.f4 = static_cast<double>(line_now      ? line_now->point_count()
-                                    : scatter_now ? scatter_now->point_count()
-                                                  : series_state(*fd, series_index).point_count);
+        // 3D points: the windows take the samples whole.
+        auto grow = [&](auto& p)
+        {
+            std::vector<float> xs(p.x_data().begin(), p.x_data().end());
+            std::vector<float> ys(p.y_data().begin(), p.y_data().end());
+            std::vector<float> zs(p.z_data().begin(), p.z_data().end());
+            for (size_t i = 0; i + 2 < data.size(); i += 3)
+            {
+                xs.push_back(data[i]);
+                ys.push_back(data[i + 1]);
+                zs.push_back(data[i + 2]);
+            }
+            keep_newest(xs, keep);
+            keep_newest(ys, keep);
+            keep_newest(zs, keep);
+            p.set_x(xs).set_y(ys).set_z(zs);
+        };
+        if (l3)
+            grow(*l3);
+        else
+            grow(*s3);
+        note_samples(*fd, s);
     }
+    op.f1 = s->x_offset();
+    op.f2 = s->y_offset();
+    op.f4 = static_cast<double>(line ? line->point_count()
+                                : sc ? sc->point_count()
+                                : l3 ? l3->x_data().size()
+                                : s3 ? s3->x_data().size()
+                                     : 0);
     bump_revision();
     return op;
 }
@@ -1228,45 +1186,13 @@ std::vector<uint64_t> FigureModel::load_snapshot(const ipc::StateSnapshotPayload
         else if (id >= next_figure_id_)
             next_figure_id_ = id + 1;
 
+        // An empty figure: the app's document (attach_document()) fills it.
         FigureData fd;
-        fd.id       = id;
-        fd.live_fps = fig.live_fps;
-        fd.live     = agent::build_figure_from_snapshot(fig);
+        fd.id           = id;
+        fd.live_fps     = fig.live_fps;
+        fd.window_group = fig.window_group;
+        fd.live         = std::make_unique<Figure>(FigureConfig{});
         fd.live->set_tab_title(fig.title);
-        // The axes and series in the snapshot's numbering (its series of a
-        // dimensionality their axes do not take are not built).
-        const size_t built = std::min(fig.axes.size(), agent::MAX_SNAPSHOT_AXES);
-        for (uint32_t i = 0; i < built; ++i)
-            fd.axes.push_back(agent::live_axes_at(*fd.live, i, &fig));
-        for (uint32_t i = 0; i < fig.series.size(); ++i)
-        {
-            const auto& ss = fig.series[i];
-            SeriesSlot  slot;
-            slot.axes_index       = ss.axes_index;
-            slot.type             = ss.type;
-            slot.name             = ss.name;
-            slot.visible          = ss.visible;
-            slot.line_style_set   = ss.line_style != ipc::SERIES_STYLE_UNSET;
-            slot.marker_style_set = ss.marker_style != ipc::SERIES_STYLE_UNSET;
-            if (is_stats_series_type(ss.type))
-                slot.source = ss.data;
-            agent::LiveSeriesIndex where;
-            AxesBase*              ax = nullptr;
-            if (ss.axes_index < built && agent::locate_live_series(fig, i, where)
-                && (ax = agent::live_axes_at(*fd.live, where.axes_index, &fig))
-                && where.series_index < ax->series().size())
-            {
-                Series* s        = ax->series_mut()[where.series_index].get();
-                slot.id          = s->instance_id();
-                slot.placeholder = is_stats_series_type(ss.type) && dynamic_cast<LineSeries*>(s);
-                if (slot.placeholder)
-                {
-                    agent::apply_snapshot_common(*s, ss);
-                    s->visible(false);
-                }
-            }
-            fd.series.push_back(std::move(slot));
-        }
         figures_[id] = std::move(fd);
         figure_order_.push_back(id);
         ids.push_back(id);
@@ -1300,9 +1226,13 @@ ipc::StateSnapshotPayload FigureModel::snapshot_locked(
         auto it = figures_.find(id);
         if (it == figures_.end() || !it->second.live)
             continue;
-        // Reading a figure's state through its lookups changes nothing.
-        auto& fd = const_cast<FigureData&>(it->second);
-        snap.figures.push_back(figure_state(fd));
+        const FigureData&        fd = it->second;
+        ipc::SnapshotFigureState fig;
+        fig.figure_id    = fd.id;
+        fig.title        = fd.live->tab_title();
+        fig.window_group = fd.window_group;
+        fig.live_fps     = fd.live_fps;
+        snap.figures.push_back(std::move(fig));
     }
     snap.knobs = knobs_;
     return snap;
@@ -1390,7 +1320,9 @@ std::string FigureModel::series_type(uint64_t figure_id, uint32_t series_index) 
 
 bool FigureModel::has_structured_data(uint64_t figure_id, uint32_t series_index) const
 {
-    return is_stats_series_type(series_type(figure_id, series_index));
+    const std::string t = series_type(figure_id, series_index);
+    return !t.empty() && t != "line" && t != "scatter" && t != "line3d" && t != "scatter3d"
+           && t != "mesh";
 }
 
 bool FigureModel::get_axis_limits(uint64_t figure_id,

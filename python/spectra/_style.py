@@ -2,8 +2,8 @@
 
 ``parse_fmt("r--o")`` -> ``("r", "o", "--")``: colour letter, marker symbol and
 line style token, each ``None`` when the format string does not set it.  The
-tokens are the ones the backend understands for the ``line_style`` and
-``marker_style`` series properties (src/ipc/series_style_state.hpp).
+tokens map to the document's ``LineStyle`` / ``MarkerStyle`` values
+(``_LINE_STYLE_IDS`` / ``_MARKER_STYLE_IDS`` in ``_series.py``).
 """
 
 from __future__ import annotations

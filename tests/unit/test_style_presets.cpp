@@ -20,15 +20,14 @@
 #include <thread>
 #include <vector>
 
-#include "agent/snapshot_figure_builder.hpp"
 #include "core/axis_scale.hpp"
+#include "doc/doc_state.hpp"
 #include "io/vector_writer.hpp"
 #include "daemon/figure_model.hpp"
 #include "ipc/codec.hpp"
 #include "ipc/message.hpp"
 #include "ipc/style_state.hpp"
 #include "render/renderer.hpp"
-#include "ui/app/figure_snapshot.hpp"
 #include "ui/commands/style_undo.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/settings/export_settings.hpp"
@@ -638,18 +637,25 @@ TEST(ExportPreviewThreading, NestedThemeManagerIsThreadScoped)
 
 TEST(StylePresetsIpc, SnapshotCarriesStyleName)
 {
-    Figure fig;
-    fig.subplot(1, 1, 1).line(ramp(4), ramp(4));
-    fig.apply_style("minimal");
-    const ipc::SnapshotFigureState snap = figure_to_snapshot(fig, 7);
-    EXPECT_EQ(snap.style, "minimal");
+    daemon::FigureModel model;
+    const uint64_t      id = model.create_figure("f", 640, 480);
+    model.add_axes(id, 0, 1, 0, 1, false);
+    uint32_t si = 0;
+    model.add_series_with_diff(id, "a", "line", 0, si);
+    ipc::DiffOp op;
+    ASSERT_TRUE(model.set_figure_style(id, "minimal", &op));
 
-    auto built = agent::build_figure_from_snapshot(snap);
-    ASSERT_TRUE(built);
-    EXPECT_EQ(built->style_name(), "minimal");
-    ASSERT_FALSE(built->axes().empty());
-    EXPECT_TRUE(built->axes()[0]->despined());
-    EXPECT_FALSE(built->axes()[0]->grid_enabled());
+    // The style name travels with the figure's document.
+    const auto d = model.document(id, true);
+    ASSERT_TRUE(d.has_value());
+    const auto doc = doc::decode<doc::fb::FigureDocT>(d->doc);
+    ASSERT_TRUE(doc.has_value());
+    Figure built;
+    ASSERT_TRUE(doc::apply_document(*doc, built));
+    EXPECT_EQ(built.style_name(), "minimal");
+    ASSERT_FALSE(built.axes().empty());
+    EXPECT_TRUE(built.axes()[0]->despined());
+    EXPECT_FALSE(built.axes()[0]->grid_enabled());
 }
 
 // Wire value shared with the FlatBuffers schema; 32-42 belong to other changes.
@@ -684,25 +690,28 @@ TEST(StylePresetsIpc, FigureModelRestylesAndStylesNewItems)
     uint32_t si2 = 0;
     model.add_series_with_diff(id, "b", "line", 1, si2);
 
-    const auto snap = model.snapshot({id});
-    ASSERT_EQ(snap.figures.size(), 1u);
-    const auto& f = snap.figures[0];
-    EXPECT_EQ(f.style, "paper");
-    ASSERT_EQ(f.axes.size(), 2u);
-    EXPECT_FALSE(f.axes[0].grid_visible);
-    EXPECT_FALSE(f.axes[1].grid_visible);
-    ASSERT_EQ(f.series.size(), 2u);
-    EXPECT_EQ(f.series[0].line_width, style::find("paper")->line_width);
-    EXPECT_EQ(f.series[1].line_width, style::find("paper")->line_width);
+    const Figure* f = model.live_figure(id);
+    ASSERT_NE(f, nullptr);
+    EXPECT_EQ(f->style_name(), "paper");
+    ASSERT_EQ(f->axes().size(), 2u);
+    EXPECT_FALSE(f->axes()[0]->grid_enabled());
+    EXPECT_FALSE(f->axes()[1]->grid_enabled());
+    for (const auto& ax : f->axes())
+    {
+        ASSERT_EQ(ax->series().size(), 1u);
+        auto* s = dynamic_cast<LineSeries*>(ax->series()[0].get());
+        ASSERT_NE(s, nullptr);
+        EXPECT_EQ(s->width(), style::find("paper")->line_width);
+    }
 
-    // The window's cache mirrors it through the diff op.
-    ipc::SnapshotFigureState cache;
-    cache.axes.resize(1);
-    cache.series.resize(1);
-    cache.series[0].type = "line";
+    // A SET_FIGURE_STYLE diff op restyles the figure, as it reaches the windows.
     ASSERT_TRUE(model.apply_diff_op(ipc::make_figure_style_op(id, "talk")));
-    ASSERT_TRUE(ipc::restyle_snapshot(cache.style, cache.axes, cache.series, "talk"));
-    EXPECT_EQ(cache.series[0].line_width, style::find("talk")->line_width);
+    const Figure* restyled = model.live_figure(id);
+    ASSERT_NE(restyled, nullptr);
+    EXPECT_EQ(restyled->style_name(), "talk");
+    auto* s = dynamic_cast<LineSeries*>(restyled->axes()[0]->series()[0].get());
+    ASSERT_NE(s, nullptr);
+    EXPECT_EQ(s->width(), style::find("talk")->line_width);
 }
 
 // ─── Export dialog plumbing ─────────────────────────────────────────────────

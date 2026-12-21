@@ -3,12 +3,8 @@
 #include <spectra/logger.hpp>
 #include <spectra/window_defaults.hpp>
 
-#include "../ipc/annotation_state.hpp"
-#include "../ipc/axes_format_state.hpp"
 #include "../ipc/codec.hpp"
 #include "../ipc/colormap_state.hpp"
-#include "../ipc/series_style_state.hpp"
-#include "../ipc/style3d_state.hpp"
 #include "figure_export.hpp"
 
 #include <algorithm>
@@ -266,46 +262,39 @@ HandleResult handle_req_add_series(DaemonContext& ctx, ClientSlot& slot, const i
     return HandleResult::Continue;
 }
 
-HandleResult handle_req_set_data(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg)
+HandleResult handle_req_set_samples(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg)
 {
-    auto req = ipc::decode_req_set_data(msg.payload);
-    if (!req || !may_change(ctx, slot, msg, req->figure_id))
-    {
-        if (!req)
-            send_resp_err(*slot.conn,
-                          ctx.graph.session_id(),
-                          msg.header.request_id,
-                          404,
-                          "Figure not found");
-        return HandleResult::Continue;
-    }
-
-    if (series_gone(ctx, slot, msg, req->figure_id, req->series_index))
-        return HandleResult::Continue;
-
-    if (req->is_chunked() && !ctx.set_data_chunks)
+    auto req = ipc::decode_req_set_samples(msg.payload);
+    if (!req)
     {
         send_resp_err(*slot.conn,
                       ctx.graph.session_id(),
                       msg.header.request_id,
-                      500,
-                      "Chunked set_data not supported");
+                      400,
+                      "Bad REQ_SET_SAMPLES payload");
         return HandleResult::Continue;
     }
+    if (!may_change(ctx, slot, msg, req->figure_id)
+        || series_gone(ctx, slot, msg, req->figure_id, req->series_index))
+        return HandleResult::Continue;
 
     const uint64_t                figure_id    = req->figure_id;
     const uint32_t                series_index = req->series_index;
-    SetDataChunkAssembler::Result assembled;
-    if (ctx.set_data_chunks)
+    SamplesChunkAssembler::Result assembled;
+    if (ctx.samples_chunks)
     {
-        assembled = ctx.set_data_chunks->add(slot.client_id, std::move(*req));
+        assembled = ctx.samples_chunks->add(slot.client_id, std::move(*req));
+    }
+    else if (req->is_chunked())
+    {
+        assembled.error = "Chunked samples are not supported here";
     }
     else
     {
-        assembled.status = SetDataChunkAssembler::Status::Complete;
-        assembled.data   = std::move(req->data);
+        assembled.status = SamplesChunkAssembler::Status::Complete;
+        assembled.bytes  = std::move(req->samples);
     }
-    if (assembled.status == SetDataChunkAssembler::Status::Error)
+    if (assembled.status == SamplesChunkAssembler::Status::Error)
     {
         send_resp_err(*slot.conn,
                       ctx.graph.session_id(),
@@ -314,21 +303,26 @@ HandleResult handle_req_set_data(DaemonContext& ctx, ClientSlot& slot, const ipc
                       assembled.error);
         return HandleResult::Continue;
     }
-    if (assembled.status == SetDataChunkAssembler::Status::Pending)
+    if (assembled.status == SamplesChunkAssembler::Status::Pending)
     {
-        // Intermediate chunk buffered; the model is updated on the last chunk.
+        // Chunk buffered; the model changes on the last one.
         send_resp_ok(*slot.conn, ctx.graph.session_id(), msg.header.request_id);
         return HandleResult::Continue;
     }
 
-    auto op = ctx.fig_model.set_series_data(figure_id, series_index, assembled.data);
-
-    ipc::StateDiffPayload diff;
-    diff.base_revision = ctx.fig_model.revision() - 1;
-    diff.new_revision  = ctx.fig_model.revision();
-    diff.ops.push_back(op);
-    broadcast_diff_to_agents(ctx, diff);
-
+    const uint64_t base_rev = ctx.fig_model.revision();
+    std::string    why;
+    int            code = 400;
+    if (!ctx.fig_model.set_series_samples(figure_id, series_index, assembled.bytes, &why, &code))
+    {
+        send_resp_err(*slot.conn, ctx.graph.session_id(), msg.header.request_id, code, why);
+        return HandleResult::Continue;
+    }
+    ipc::StateDiffPayload none;
+    none.base_revision       = base_rev;
+    none.new_revision        = ctx.fig_model.revision();
+    const uint64_t changed[] = {figure_id};
+    publish_to_windows(ctx, none, ipc::INVALID_WINDOW, changed);
     send_resp_ok(*slot.conn, ctx.graph.session_id(), msg.header.request_id);
     return HandleResult::Continue;
 }
@@ -426,15 +420,15 @@ HandleResult handle_req_append_data(DaemonContext& ctx, ClientSlot& slot, const 
 
     if (series_gone(ctx, slot, msg, req->figure_id, req->series_index))
         return HandleResult::Continue;
-    // Statistical series carry a structured payload: appending floats to it
-    // would corrupt it.  Clients resend it with set_data.
+    // Points append only to line and scatter series (2D or 3D); the others
+    // take whole samples.
     if (ctx.fig_model.has_structured_data(req->figure_id, req->series_index))
     {
         send_resp_err(*slot.conn,
                       ctx.graph.session_id(),
                       msg.header.request_id,
                       400,
-                      "append_data is not supported for statistical series; use set_data");
+                      "append_data works on line and scatter series only; use set_samples");
         return HandleResult::Continue;
     }
 
@@ -689,32 +683,6 @@ HandleResult handle_req_set_color_values(DaemonContext&      ctx,
                      std::move(op),
                      "Series " + std::to_string(req->series_index)
                          + " is not a scatter with as many points as values");
-}
-
-HandleResult handle_req_set_data_origin(DaemonContext&      ctx,
-                                        ClientSlot&         slot,
-                                        const ipc::Message& msg)
-{
-    auto req = ipc::decode_req_set_data_origin(msg.payload);
-    if (!req)
-        return refuse(ctx, slot, msg, "Bad REQ_SET_DATA_ORIGIN payload");
-    if (!may_change(ctx, slot, msg, req->figure_id)
-        || series_gone(ctx, slot, msg, req->figure_id, req->series_index))
-        return HandleResult::Continue;
-    if (!std::isfinite(req->x) || !std::isfinite(req->y))
-        return refuse(ctx, slot, msg, "Data origins must be finite");
-    const uint64_t base_rev = ctx.fig_model.revision();
-    bool           ok       = false;
-    auto           op =
-        ctx.fig_model.set_series_origin(req->figure_id, req->series_index, req->x, req->y, &ok);
-    return answer_op(
-        ctx,
-        slot,
-        msg,
-        base_rev,
-        ok,
-        std::move(op),
-        "Series " + std::to_string(req->series_index) + " is not a 2D line or scatter");
 }
 
 HandleResult handle_req_apply_style(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg)

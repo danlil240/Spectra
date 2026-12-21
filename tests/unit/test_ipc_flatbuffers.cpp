@@ -105,12 +105,8 @@ TEST(IpcFlatBuffers, StateSnapshotRoundTrip)
     SnapshotFigureState fig;
     fig.figure_id    = 42;
     fig.title        = "Figure 1";
-    fig.width        = 1280;
-    fig.height       = 720;
-    fig.grid_rows    = 2;
-    fig.grid_cols    = 2;
     fig.window_group = 1;
-    fig.axes.emplace_back();   // not sent: the figure's document carries it
+    fig.live_fps     = 30.0f;
     p.figures.push_back(fig);
     SnapshotKnobState knob;
     knob.name  = "gain";
@@ -128,7 +124,7 @@ TEST(IpcFlatBuffers, StateSnapshotRoundTrip)
     EXPECT_EQ(df.figure_id, 42u);
     EXPECT_EQ(df.title, "Figure 1");
     EXPECT_EQ(df.window_group, 1u);
-    EXPECT_TRUE(df.axes.empty());
+    EXPECT_FLOAT_EQ(df.live_fps, 30.0f);
     ASSERT_EQ(decoded->knobs.size(), 1u);
     EXPECT_EQ(decoded->knobs[0].name, "gain");
     EXPECT_FLOAT_EQ(decoded->knobs[0].value, 0.5f);
@@ -176,22 +172,27 @@ TEST(IpcFlatBuffers, ReqCreateFigureRoundTrip)
     EXPECT_EQ(decoded->height, 1080u);
 }
 
-TEST(IpcFlatBuffers, ReqSetDataRoundTrip)
+TEST(IpcFlatBuffers, ReqSetSamplesRoundTrip)
 {
-    ReqSetDataPayload p;
+    ReqSetSamplesPayload p;
     p.figure_id    = 1;
     p.series_index = 2;
-    p.dtype        = 1;
-    p.data         = {0.0f, 1.5f, 3.0f, 4.5f, 6.0f};
+    p.samples      = {0, 1, 2, 3, 4, 5};
+    p.chunk_index  = 1;
+    p.chunk_count  = 3;
+    p.total_size   = 12;
 
-    auto buf     = encode_fb_req_set_data(p);
-    auto decoded = decode_fb_req_set_data(strip_fb_prefix(buf));
+    auto buf     = encode_fb_req_set_samples(p);
+    auto decoded = decode_fb_req_set_samples(strip_fb_prefix(buf));
     ASSERT_TRUE(decoded.has_value());
     EXPECT_EQ(decoded->figure_id, 1u);
     EXPECT_EQ(decoded->series_index, 2u);
-    EXPECT_EQ(decoded->dtype, 1u);
-    ASSERT_EQ(decoded->data.size(), 5u);
-    EXPECT_FLOAT_EQ(decoded->data[2], 3.0f);
+    EXPECT_TRUE(decoded->is_chunked());
+    EXPECT_EQ(decoded->chunk_index, 1u);
+    EXPECT_EQ(decoded->chunk_count, 3u);
+    EXPECT_EQ(decoded->total_size, 12u);
+    ASSERT_EQ(decoded->samples.size(), 6u);
+    EXPECT_EQ(decoded->samples[2], 2);
 }
 
 TEST(IpcFlatBuffers, ReqSetColorValuesRoundTrip)
@@ -210,23 +211,6 @@ TEST(IpcFlatBuffers, ReqSetColorValuesRoundTrip)
     EXPECT_FLOAT_EQ(decoded->values[0], 0.5f);
     EXPECT_FLOAT_EQ(decoded->values[1], -1.0f);
     EXPECT_FLOAT_EQ(decoded->values[2], 2.0f);
-}
-
-TEST(IpcFlatBuffers, ReqSetDataOriginRoundTrip)
-{
-    ReqSetDataOriginPayload p;
-    p.figure_id    = 42;
-    p.series_index = 3;
-    p.x            = 1.7e9;
-    p.y            = -3.25;
-
-    auto buf     = encode_req_set_data_origin(p);
-    auto decoded = decode_req_set_data_origin(buf);
-    ASSERT_TRUE(decoded.has_value());
-    EXPECT_EQ(decoded->figure_id, 42u);
-    EXPECT_EQ(decoded->series_index, 3u);
-    EXPECT_DOUBLE_EQ(decoded->x, 1.7e9);
-    EXPECT_DOUBLE_EQ(decoded->y, -3.25);
 }
 
 TEST(IpcFlatBuffers, ReqApplyStyleRoundTrip)
@@ -302,7 +286,7 @@ TEST(IpcFlatBuffers, NewRequestsRefuseGarbage)
 {
     const std::vector<uint8_t> garbage{1, 2, 3};
     EXPECT_EQ(decode_req_set_color_values(garbage), std::nullopt);
-    EXPECT_EQ(decode_req_set_data_origin(garbage), std::nullopt);
+    EXPECT_EQ(decode_req_set_samples(garbage), std::nullopt);
     EXPECT_EQ(decode_req_apply_style(garbage), std::nullopt);
     EXPECT_EQ(decode_req_add_annotation(garbage), std::nullopt);
     EXPECT_EQ(decode_req_clear_annotations(garbage), std::nullopt);
@@ -402,19 +386,19 @@ TEST(IpcCrossCodec, StateSnapshotFbToTlvDecode)
     EXPECT_EQ(decoded->figures[0].title, "Test");
 }
 
-TEST(IpcCrossCodec, ReqSetDataFbToTlvDecode)
+TEST(IpcCrossCodec, ReqSetSamplesFbToTlvDecode)
 {
-    ReqSetDataPayload p;
+    ReqSetSamplesPayload p;
     p.figure_id    = 5;
     p.series_index = 0;
-    p.data         = {1.0f, 2.0f, 3.0f};
+    p.samples      = {1, 2, 3};
 
-    auto buf     = encode_fb_req_set_data(p);
-    auto decoded = decode_req_set_data(buf);
+    auto buf     = encode_fb_req_set_samples(p);
+    auto decoded = decode_req_set_samples(buf);
     ASSERT_TRUE(decoded.has_value());
     EXPECT_EQ(decoded->figure_id, 5u);
-    ASSERT_EQ(decoded->data.size(), 3u);
-    EXPECT_FLOAT_EQ(decoded->data[1], 2.0f);
+    ASSERT_EQ(decoded->samples.size(), 3u);
+    EXPECT_EQ(decoded->samples[1], 2);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════

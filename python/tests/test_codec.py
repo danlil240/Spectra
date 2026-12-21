@@ -17,14 +17,12 @@ from spectra._codec import (
     decode_resp_axes_created,
     encode_req_add_series,
     decode_resp_series_added,
-    encode_req_set_data,
     decode_resp_err,
     decode_resp_figure_list,
     decode_resp_ok,
     encode_req_show,
     encode_req_destroy_figure,
     encode_req_list_figures,
-    encode_req_set_data_raw,
 )
 from spectra import _protocol as P
 
@@ -239,23 +237,6 @@ class TestPythonPayloads:
         data = encode_req_add_series(figure_id=1, axes_index=0, series_type="line", label="data")
         assert len(data) > 1
         assert data[0] == 0x01
-
-    def test_set_data(self):
-        data = encode_req_set_data(figure_id=1, series_index=0, data=[1.0, 2.0, 3.0, 4.0])
-        assert len(data) > 1
-        assert data[0] == 0x01
-
-    def test_set_data_raw(self):
-        raw = struct.pack("<4f", 1.0, 2.0, 3.0, 4.0)
-        data = encode_req_set_data_raw(figure_id=1, series_index=0, raw_bytes=raw, count=4)
-        # encode_req_set_data_raw has no FB counterpart — still TLV
-        dec = PayloadDecoder(data)
-        found_data = None
-        while dec.next():
-            if dec.tag == P.TAG_BLOB_INLINE:
-                found_data = dec.as_float_array()
-        assert found_data is not None
-        assert len(found_data) == 4
 
     def test_show(self):
         data = encode_req_show(figure_id=7)

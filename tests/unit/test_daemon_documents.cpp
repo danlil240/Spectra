@@ -1501,6 +1501,42 @@ TEST(DaemonFigures, AnAppsFigureRefusesRequests)
     EXPECT_TRUE(state_of(*model.live_figure(id)) == before);
 }
 
+// An app's property update after a window was sent its figure: the update
+// is diffed against the app's last document and reaches the live figure.
+TEST(DaemonFigures, AnAppsPropertyUpdateAfterAWindowWasSentTheFigure)
+{
+    daemon::FigureStore store;
+    daemon::WindowFeed  feed(store);
+    const uint64_t      id = store.create_figure("app");
+    Figure              fig;
+    auto&               ax = fig.subplot(1, 1, 1);
+    ax.line(std::vector<float>{0.f, 1.f}, std::vector<float>{1.f, 0.f});
+    ax.title("before");
+    auto d = ipc::capture_figure_document(fig, id);
+    ASSERT_TRUE(d);
+    ASSERT_TRUE(store.attach_document(id, *d));
+
+    const auto docs = feed.documents({id});
+    ASSERT_FALSE(docs.empty());
+
+    ax.title("after");
+    auto d2 = ipc::capture_figure_document(fig, id);
+    ASSERT_TRUE(d2);
+    EXPECT_TRUE(store.set_document_properties(id, d2->doc));
+
+    const Figure* live = store.live_figure(id);
+    ASSERT_TRUE(live);
+    ASSERT_FALSE(live->axes().empty());
+    EXPECT_EQ(live->axes()[0]->title(), "after");
+
+    const auto sent = feed.documents({id});
+    ASSERT_FALSE(sent.empty());
+    auto built = ipc::build_figure(sent[0]);
+    ASSERT_TRUE(built);
+    ASSERT_FALSE(built->axes().empty());
+    EXPECT_EQ(built->axes()[0]->title(), "after");
+}
+
 // An app resends a chunked line whole, in blocks (the first replaces, the
 // rest append): the window's cache keeps them and builds the same line.
 TEST(WindowCache, AChunkedLineResentWholeBuildsTheSame)

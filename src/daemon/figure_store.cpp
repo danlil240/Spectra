@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -1847,6 +1848,9 @@ void FigureStore::read(const std::function<void(const Reader&)>& fn) const
 void FigureStore::set_observer(Observer* observer)
 {
     std::lock_guard lock(mu_);
+    // One feed per store: a second would replace the first, and destroying
+    // either would detach the other.
+    assert(!observer || !observer_);
     observer_ = observer;
 }
 

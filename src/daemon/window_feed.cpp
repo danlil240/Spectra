@@ -138,7 +138,10 @@ bool WindowFeed::ops_check(uint64_t figure_id, std::span<const ipc::SeriesOp> op
     checked_figure_ = 0;
     checked_doc_    = it == sent_.end() ? std::vector<uint8_t>{} : it->second.doc;
     if (!ipc::apply_ops(checked_doc_, nullptr, ops, why))
+    {
+        checked_doc_.clear();
         return false;
+    }
     checked_figure_ = figure_id;
     return true;
 }

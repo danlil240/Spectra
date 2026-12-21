@@ -472,8 +472,8 @@ void InputHandler::drop_dead_targets()
     // axes member is a LivePtr that resolves to nullptr once its axes is
     // gone.  Drop the dead ones and end a gesture that was on one; when the
     // active axes died, show the figure's first.  Nothing is allocated when
-    // nothing died.  The view history keeps its entries: they name axes by
-    // pointer and already skip dead ones.
+    // nothing died.  The view history keeps its entries: they hold LivePtr
+    // and skip dead axes.
     const bool active_died  = active_axes_.id() != 0 && !active_axes_.get();
     const bool base_died    = active_axes_base_.id() != 0 && !active_axes_base_.get();
     const bool pressed_died = last_pressed_axes_.id() != 0 && !last_pressed_axes_.get();

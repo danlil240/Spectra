@@ -358,6 +358,9 @@ void DataInteraction::draw_overlays(float       window_width,
                                     Figure*     current_figure,
                                     ImDrawList* dl)
 {
+    // Removals at the last frame's end run before this frame's update():
+    // drop their tips here too, so a gone series' tooltip never shows.
+    drop_dead_targets();
     Figure* overlay_figure = current_figure ? current_figure : last_figure_;
     if (current_figure)
         last_figure_ = current_figure;

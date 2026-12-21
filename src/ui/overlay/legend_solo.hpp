@@ -25,23 +25,44 @@ class LegendSolo
     // soloed series.  Soloing another entry while one is soloed switches the
     // solo and keeps the original visibilities for the eventual restore.
     // Returns true when @p target is soloed afterwards.
+    //
+    // Undo and redo change visibilities without telling this class, so what it
+    // recorded counts only while the visibilities still show that solo: a solo
+    // that was undone is forgotten, and a restore that was undone (the solo is
+    // shown again) is a solo again.
     bool toggle(AxesBase& axes, Series& target)
     {
         const std::uint64_t axes_id = axes.instance_id();
         auto                it      = states_.find(axes_id);
-        if (it != states_.end() && soloed(axes) == nullptr)
+        if (it != states_.end())
         {
-            // The soloed series is gone (removed, or the axes cleared and
-            // filled again): give the saved visibilities back to the series
-            // still there and start over, so a new solo saves a fresh snapshot.
-            restore(axes, it->second);
-            states_.erase(it);
-            it = states_.end();
+            const Series* was = find(axes, it->second.soloed);
+            if (was == nullptr)
+            {
+                // The soloed series is gone (removed, or the axes cleared and
+                // filled again): give the saved visibilities back to the
+                // series still there and start over, so a new solo saves a
+                // fresh snapshot.
+                if (it->second.active)
+                    restore(axes, it->second);
+                states_.erase(it);
+                it = states_.end();
+            }
+            else if (!shows_solo(axes, it->second, *was))
+            {
+                // Not shown (the solo was undone, or visibilities changed
+                // since): the saved snapshot is stale.
+                states_.erase(it);
+                it = states_.end();
+            }
+            else
+                it->second.active = true;
         }
         if (it != states_.end() && it->second.soloed == target.instance_id())
         {
             restore(axes, it->second);
-            states_.erase(it);
+            // Kept, inactive: an undo of this restore shows the solo again.
+            it->second.active = false;
             return false;
         }
         if (it == states_.end())
@@ -53,26 +74,21 @@ class LegendSolo
             it = states_.emplace(axes_id, std::move(st)).first;
         }
         it->second.soloed = target.instance_id();
+        it->second.active = true;
         for_each_series(axes,
                         [&](Series& s) { s.visible(s.instance_id() == target.instance_id()); });
         return true;
     }
 
-    // Soloed series of @p axes, or nullptr (none soloed, or the soloed series
-    // was removed from the axes).
+    // Soloed series of @p axes, or nullptr (none soloed, the soloed series was
+    // removed from the axes, or the visibilities no longer show the solo).
     const Series* soloed(const AxesBase& axes) const
     {
         auto it = states_.find(axes.instance_id());
         if (it == states_.end())
             return nullptr;
-        const Series* found = nullptr;
-        for_each_series(axes,
-                        [&](const Series& s)
-                        {
-                            if (s.instance_id() == it->second.soloed)
-                                found = &s;
-                        });
-        return found;
+        const Series* found = find(axes, it->second.soloed);
+        return found && shows_solo(axes, it->second, *found) ? found : nullptr;
     }
 
     void clear() { states_.clear(); }
@@ -81,8 +97,44 @@ class LegendSolo
     struct State
     {
         std::uint64_t                               soloed = 0;
+        bool                                        active = false;   // false: restored
         std::vector<std::pair<std::uint64_t, bool>> saved;
     };
+
+    static const Series* find(const AxesBase& axes, std::uint64_t id)
+    {
+        const Series* found = nullptr;
+        for_each_series(axes,
+                        [&](const Series& s)
+                        {
+                            if (s.instance_id() == id)
+                                found = &s;
+                        });
+        return found;
+    }
+
+    // True when @p only is the one visible series of @p axes (twin included)
+    // among those @p st saved: series added since are left alone, so they do
+    // not count.
+    static bool shows_solo(const AxesBase& axes, const State& st, const Series& only)
+    {
+        bool shows = true;
+        for_each_series(axes,
+                        [&](const Series& s)
+                        {
+                            const std::uint64_t id = s.instance_id();
+                            for (const auto& saved : st.saved)
+                            {
+                                if (saved.first == id)
+                                {
+                                    if (s.visible() != (&s == &only))
+                                        shows = false;
+                                    break;
+                                }
+                            }
+                        });
+        return shows;
+    }
 
     template <typename Fn>
     static void for_each_series(const AxesBase& axes, Fn&& fn)

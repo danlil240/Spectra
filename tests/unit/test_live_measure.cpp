@@ -594,6 +594,46 @@ TEST(LegendSolo, SeriesAddedWhileSoloedIsLeftAlone)
     EXPECT_TRUE(d.visible());
 }
 
+// Undo and redo set visibilities behind the solo's back (the edit's ops).  A
+// solo that was undone is forgotten: soloing the same series again solos it.
+TEST(LegendSolo, UndoneSoloIsForgotten)
+{
+    Plot                     p;
+    const std::vector<float> x{0.0f, 1.0f};
+    auto&                    a = p.ax.line(x, x).label("a");
+    auto&                    b = p.ax.line(x, x).label("b");
+    LegendSolo               solo;
+    ASSERT_TRUE(solo.toggle(p.ax, a));
+    b.visible(true);   // undo of the solo
+    EXPECT_EQ(solo.soloed(p.ax), nullptr);
+    EXPECT_TRUE(solo.toggle(p.ax, a));
+    EXPECT_TRUE(a.visible());
+    EXPECT_FALSE(b.visible());
+    EXPECT_EQ(solo.soloed(p.ax), &a);
+}
+
+// A restore that was undone shows the solo again: the next toggle restores
+// the visibilities from before the solo.
+TEST(LegendSolo, UndoneRestoreIsASoloAgain)
+{
+    Plot                     p;
+    const std::vector<float> x{0.0f, 1.0f};
+    auto&                    a = p.ax.line(x, x).label("a");
+    auto&                    b = p.ax.line(x, x).label("b");
+    auto&                    c = p.ax.line(x, x).label("c");
+    c.visible(false);
+    LegendSolo solo;
+    ASSERT_TRUE(solo.toggle(p.ax, a));
+    ASSERT_FALSE(solo.toggle(p.ax, a));
+    EXPECT_EQ(solo.soloed(p.ax), nullptr);
+    b.visible(false);   // undo of the restore
+    EXPECT_EQ(solo.soloed(p.ax), &a);
+    EXPECT_FALSE(solo.toggle(p.ax, a));
+    EXPECT_TRUE(a.visible());
+    EXPECT_TRUE(b.visible());
+    EXPECT_FALSE(c.visible());
+}
+
 // ─── Overlay geometry (connectors between far-apart points) ─────────────────
 
 TEST(MeasureGeometry, ClipSegmentToViewport)

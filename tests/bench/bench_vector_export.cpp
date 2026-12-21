@@ -210,7 +210,7 @@ void run_export(benchmark::State& state, const spectra::Figure& fig, const char*
 {
     for (auto _ : state)
     {
-        const std::string result = Exporter::to_string(fig);
+        std::string result = Exporter::to_string(fig);
         benchmark::DoNotOptimize(result);
         state.counters["bytes"] = result.size();
         maybe_dump(state, ext, result);

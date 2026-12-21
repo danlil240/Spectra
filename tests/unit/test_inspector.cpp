@@ -10,6 +10,7 @@
 // SelectionContext is header-only, no ImGui dependency
 #include "ui/input/axes_selection.hpp"
 #include "ui/input/selection_context.hpp"
+#include "ui/overlay/plot_overlay_dialog.hpp"
 
 #if defined(SPECTRA_USE_IMGUI) && __has_include(<imgui.h>)
     #define SPECTRA_TEST_IMGUI_INSPECTOR 1
@@ -1132,3 +1133,18 @@ TEST_F(InspectorImGui, HighlightedDataRowNumberIsNotGreyed)
 }
 
 #endif   // SPECTRA_TEST_IMGUI_INSPECTOR
+
+// T5: the dialog holds its axes as a live pointer.  Destroying the axes while
+// the dialog is open makes draw() close it instead of dereferencing the dead
+// handle (no ImGui context needed: draw() returns before any ImGui call).
+TEST(PlotOverlayDialogClosesWhenAxesDestroyed, DrawAfterAxesDestroyed)
+{
+    Figure                fig;
+    auto&                 ax = fig.subplot(1, 1, 1);
+    ui::PlotOverlayDialog d;
+    d.open(&fig, &ax, ui::PlotOverlayDialog::Mode::HorizontalLine);
+    EXPECT_TRUE(d.is_open());
+    fig.axes_mut().clear();
+    d.draw();
+    EXPECT_FALSE(d.is_open());
+}

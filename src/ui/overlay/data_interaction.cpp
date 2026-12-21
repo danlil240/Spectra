@@ -139,8 +139,35 @@ void DataInteraction::set_transition_engine(TransitionEngine* te)
     legend_.set_transition_engine(te);
 }
 
+// Objects can die between frames (undo, another window's ops): drop the state
+// that names them, so DataInteraction keeps working with live objects only,
+// without the caller having to notify it.
+void DataInteraction::drop_dead_targets()
+{
+    const size_t marker_count_before = markers_.count();
+    markers_.prune();
+    if (markers_.count() != marker_count_before)
+        drag_marker_ = -1;   // indices shifted
+    annotations_.prune();
+    if (nearest_.found
+        && ((nearest_.series.id() != 0 && !nearest_.series)
+            || (nearest_.axes.id() != 0 && !nearest_.axes)
+            || (nearest_.axes3d.id() != 0 && !nearest_.axes3d)))
+        nearest_ = {};
+    if (region_axes_.id() != 0 && !region_axes_)
+    {
+        region_axes_ = nullptr;
+        region_.set_target_axes(nullptr);
+    }
+    if (active_axes_.id() != 0 && !active_axes_)
+        active_axes_ = nullptr;
+    if (active_axes3d_.id() != 0 && !active_axes3d_)
+        active_axes3d_ = nullptr;
+}
+
 void DataInteraction::update(const CursorReadout& pointer, Figure& figure)
 {
+    drop_dead_targets();
     CursorReadout cursor = pointer;
     if (hover_suppressed_)
     {
@@ -331,6 +358,9 @@ void DataInteraction::draw_overlays(float       window_width,
                                     Figure*     current_figure,
                                     ImDrawList* dl)
 {
+    // Removals at the last frame's end run before this frame's update():
+    // drop their tips here too, so a gone series' tooltip never shows.
+    drop_dead_targets();
     Figure* overlay_figure = current_figure ? current_figure : last_figure_;
     if (current_figure)
         last_figure_ = current_figure;
@@ -531,7 +561,7 @@ CursorReadout DataInteraction::crosshair_cursor() const
     if (!c.valid || !crosshair_.enabled() || compare_shown || !tooltip_.enabled())
         return c;
     const NearestPointResult& n = nearest_;
-    if (!n.found || n.is_3d || !n.axes || n.axes != active_axes_
+    if (!n.found || n.is_3d || !n.axes || n.axes.get() != active_axes_.get()
         || (n.kind != HoverHitKind::Vertex && n.kind != HoverHitKind::Segment)
         || !(n.distance_px <= tooltip_.snap_radius()) || !std::isfinite(n.data_x)
         || !std::isfinite(n.data_y))
@@ -554,7 +584,7 @@ bool DataInteraction::draw_spikes_3d(ImDrawList* dl)
     // Only while a 3D point under the cursor is hovered (the tooltip's snap
     // radius), and not under an open popup (like the tooltip).
     if (!spikes3d_enabled_ || !nearest_.found || !nearest_.is_3d || !nearest_.axes3d
-        || nearest_.axes3d != active_axes3d_ || !theme_mgr_
+        || nearest_.axes3d.get() != active_axes3d_.get() || !theme_mgr_
         || !(nearest_.distance_px <= tooltip_.snap_radius_3d())
         || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
         return false;
@@ -616,7 +646,7 @@ bool DataInteraction::dispatch_series_selection_from_nearest()
         int s_idx = 0;
         for (auto& series_ptr : axes_base->series())
         {
-            if (series_ptr.get() == nearest_.series)
+            if (series_ptr.get() == nearest_.series.get())
             {
                 Axes* axes2d = dynamic_cast<Axes*>(axes_base);
                 if (on_series_selected_)
@@ -664,7 +694,7 @@ bool DataInteraction::dispatch_series_selection_from_nearest()
         on_point_selected_(last_figure_,
                            active_axes_,
                            0,
-                           const_cast<Series*>(nearest_.series),
+                           const_cast<Series*>(nearest_.series.get()),
                            0,
                            nearest_.point_index);
         return true;
@@ -726,25 +756,6 @@ void DataInteraction::clear_figure_cache(Figure* fig)
         region_axes_   = nullptr;
         region_.set_target_axes(nullptr);
         nearest_ = {};
-    }
-}
-
-void DataInteraction::forget_axes(const Axes* ax)
-{
-    if (!ax)
-        return;
-    annotations_.remove_for_axes(ax);
-    markers_.remove_for_axes(ax);
-    for (const auto& sp : ax->series())
-        if (sp)
-            notify_series_removed(sp.get());
-    drag_marker_ = -1;
-    if (active_axes_ == ax)
-        active_axes_ = nullptr;
-    if (region_axes_ == ax)
-    {
-        region_axes_ = nullptr;
-        region_.set_target_axes(nullptr);
     }
 }
 
@@ -1021,6 +1032,7 @@ bool DataInteraction::on_mouse_click_datatip_only(int    button,
                                                   double screen_y,
                                                   int    mods)
 {
+    drop_dead_targets();
     refresh_pointer_state(screen_x, screen_y);
 
     if ((!active_axes_ && !active_axes3d_) || !last_figure_)
@@ -1107,6 +1119,7 @@ bool DataInteraction::on_mouse_click_datatip_only(int    button,
 
 bool DataInteraction::on_mouse_click_series_only(double screen_x, double screen_y)
 {
+    drop_dead_targets();
     refresh_pointer_state(screen_x, screen_y);
 
     if (!active_axes_ || !last_figure_)
@@ -1129,6 +1142,7 @@ bool DataInteraction::on_mouse_click_series_only(double screen_x, double screen_
 
 bool DataInteraction::on_mouse_click(int button, double screen_x, double screen_y)
 {
+    drop_dead_targets();
     refresh_pointer_state(screen_x, screen_y);
 
     if ((!active_axes_ && !active_axes3d_) || !last_figure_)
@@ -1235,6 +1249,7 @@ void DataInteraction::click_marker(size_t idx, int mods)
 
 bool DataInteraction::begin_marker_drag(double screen_x, double screen_y)
 {
+    drop_dead_targets();
     refresh_pointer_state(screen_x, screen_y);
     if (!active_axes_ || active_axes3d_)
         return false;
@@ -1255,6 +1270,7 @@ bool DataInteraction::begin_marker_drag(double screen_x, double screen_y)
 
 void DataInteraction::update_marker_drag(double screen_x, double screen_y)
 {
+    drop_dead_targets();
     DataMarker* m =
         drag_marker_ >= 0 ? markers_.marker(static_cast<size_t>(drag_marker_)) : nullptr;
     if (!m || !m->series || !m->axes)
@@ -1267,6 +1283,7 @@ void DataInteraction::update_marker_drag(double screen_x, double screen_y)
 
 void DataInteraction::end_marker_drag(double screen_x, double screen_y, bool moved, int mods)
 {
+    drop_dead_targets();
     (void)screen_x;
     (void)screen_y;
     const int idx = drag_marker_;
@@ -1312,6 +1329,7 @@ void DataInteraction::end_marker_drag(double screen_x, double screen_y, bool mov
 
 void DataInteraction::cancel_marker_drag()
 {
+    drop_dead_targets();
     if (drag_marker_ >= 0)
         markers_.move_to_point(static_cast<size_t>(drag_marker_), drag_start_point_);
     drag_marker_ = -1;
@@ -1319,6 +1337,7 @@ void DataInteraction::cancel_marker_drag()
 
 bool DataInteraction::add_tip_near_x(Axes& axes, const Series* series, double x)
 {
+    drop_dead_targets();
     auto usable = [](const Series* s) { return s && s->visible() && measure::point_count(*s) > 0; };
     // The preferred series, else the first usable one, on the axes or on its
     // right Y axis (twinx); the tip goes on the axes that owns it, in its units.
@@ -1421,6 +1440,7 @@ bool DataInteraction::selected_tip_position(const Axes& axes, double& x, double&
 
 bool DataInteraction::step_selected_markers(int delta, bool to_extremum)
 {
+    drop_dead_targets();
     int effective_delta = delta;
     if (ImGui::GetCurrentContext() && ImGui::GetIO().KeyShift)
         effective_delta *= 10;
@@ -1630,6 +1650,7 @@ void DataInteraction::set_snap_radius(float px)
 
 void DataInteraction::begin_region_select(double screen_x, double screen_y)
 {
+    drop_dead_targets();
     if (!active_axes_)
         return;
     region_axes_ = active_axes_;
@@ -1639,6 +1660,7 @@ void DataInteraction::begin_region_select(double screen_x, double screen_y)
 
 void DataInteraction::update_region_drag(double screen_x, double screen_y)
 {
+    drop_dead_targets();
     // Use the axes where the ROI was started, not whatever the cursor is over now
     if (!region_axes_)
         return;
@@ -1647,6 +1669,7 @@ void DataInteraction::update_region_drag(double screen_x, double screen_y)
 
 void DataInteraction::finish_region_select()
 {
+    drop_dead_targets();
     region_.finish(region_axes_ ? region_axes_ : active_axes_);
 }
 
@@ -1851,6 +1874,7 @@ void DataInteraction::select_series_in_rect(const BoxZoomRect& rect, Figure& fig
 
 bool DataInteraction::on_mouse_click_annotate(int button, double screen_x, double screen_y)
 {
+    drop_dead_targets();
     if (!active_axes_ || !last_figure_)
         return false;
 
@@ -1957,6 +1981,7 @@ bool DataInteraction::on_mouse_click_annotate(int button, double screen_x, doubl
 
 void DataInteraction::begin_annotation_drag(double screen_x, double screen_y)
 {
+    drop_dead_targets();
     if (!active_axes_)
         return;
 
@@ -1975,11 +2000,13 @@ void DataInteraction::begin_annotation_drag(double screen_x, double screen_y)
 
 void DataInteraction::update_annotation_drag(double screen_x, double screen_y)
 {
+    drop_dead_targets();
     annotations_.update_drag(static_cast<float>(screen_x), static_cast<float>(screen_y));
 }
 
 void DataInteraction::end_annotation_drag()
 {
+    drop_dead_targets();
     annotations_.end_drag();
 }
 
@@ -2415,15 +2442,17 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
             float gap_px   = 0.0f;
             if (best.series && best.axes && best.kind == HoverHitKind::Vertex)
             {
-                extremum = measure::is_local_extremum(*best.series, best.point_index);
-                const AxisMapping vmap(*best.axes);
+                const Series* bs  = best.series;   // Resolve once: the loop below re-reads it
+                const Axes*   bax = best.axes;
+                extremum          = measure::is_local_extremum(*bs, best.point_index);
+                const AxisMapping vmap(*bax);
                 gap_px = std::numeric_limits<float>::max();
                 for (int d : {-1, 1})
                 {
                     if (d < 0 && best.point_index == 0)
                         continue;
                     double nx = 0.0, ny = 0.0;
-                    if (!measure::point_at(*best.series,
+                    if (!measure::point_at(*bs,
                                            d < 0 ? best.point_index - 1 : best.point_index + 1,
                                            nx,
                                            ny))
@@ -2518,7 +2547,7 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
     // Contour hit: report the level of the line under the cursor.
     if (best.found && best.kind == HoverHitKind::Contour)
     {
-        if (const auto* ct = dynamic_cast<const ContourSeries*>(best.series))
+        if (const auto* ct = dynamic_cast<const ContourSeries*>(best.series.get()))
         {
             if (const auto level = probe::contour_level_for_point(*ct, best.point_index))
             {
@@ -2531,11 +2560,14 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
     // dy/dx at the nearest point (2D line samples with monotonic x only).
     // Over the samples within a few pixels, so noise does not swamp it (S3-16).
     if (best.found && !best.is_3d && best.series && best.kind == HoverHitKind::Vertex)
+    {
+        const Series* bs = best.series;   // Resolve once: two reads below
         best.dy_dx_valid =
-            measure::point_derivative(*best.series,
+            measure::point_derivative(*bs,
                                       best.point_index,
                                       best.dy_dx,
                                       measure::slope_half_window(best.axes, best.data_x));
+    }
 
     return best;
 }

@@ -4,6 +4,8 @@
 #include <spectra/fwd.hpp>
 #include <vector>
 
+#include "core/live_objects.hpp"
+
 namespace spectra::ui
 {
 
@@ -19,22 +21,22 @@ enum class SelectionType
 // Per-series entry in a multi-selection
 struct SelectedSeriesEntry
 {
-    Series*   series       = nullptr;
-    AxesBase* axes_base    = nullptr;
-    Axes*     axes         = nullptr;
-    int       axes_index   = -1;
-    int       series_index = -1;
+    LivePtr<Series>   series       = nullptr;
+    LivePtr<AxesBase> axes_base    = nullptr;
+    LivePtr<Axes>     axes         = nullptr;
+    int               axes_index   = -1;
+    int               series_index = -1;
 };
 
 struct SelectionContext
 {
-    SelectionType type         = SelectionType::None;
-    Figure*       figure       = nullptr;
-    Axes*         axes         = nullptr;
-    AxesBase*     axes_base    = nullptr;   // Always set (2D or 3D)
-    Series*       series       = nullptr;
-    int           axes_index   = -1;   // Which axes in the figure (for display)
-    int           series_index = -1;   // Which series in the axes (for display)
+    SelectionType     type         = SelectionType::None;
+    Figure*           figure       = nullptr;
+    LivePtr<Axes>     axes         = nullptr;
+    LivePtr<AxesBase> axes_base    = nullptr;   // Always set (2D or 3D)
+    LivePtr<Series>   series       = nullptr;
+    int               axes_index   = -1;   // Which axes in the figure (for display)
+    int               series_index = -1;   // Which series in the axes (for display)
 
     // Multi-series selection (populated when multiple series are selected)
     std::vector<SelectedSeriesEntry> selected_series;
@@ -49,6 +51,39 @@ struct SelectionContext
         axes_index   = -1;
         series_index = -1;
         selected_series.clear();
+    }
+
+    // Objects can die between frames (undo, another window's ops); prune()
+    // keeps the selection to live objects.
+    void prune()
+    {
+        selected_series.erase(
+            std::remove_if(selected_series.begin(),
+                           selected_series.end(),
+                           [](const SelectedSeriesEntry& e) { return !e.series; }),
+            selected_series.end());
+        if (type == SelectionType::Series)
+        {
+            if (selected_series.empty())
+            {
+                clear();
+            }
+            else if (!series)
+            {
+                // Primary series is gone: make the last entry primary (as toggle_series does)
+                auto& last   = selected_series.back();
+                series       = last.series;
+                axes         = last.axes;
+                axes_base    = last.axes_base;
+                axes_index   = last.axes_index;
+                series_index = last.series_index;
+            }
+        }
+        else if (type == SelectionType::Axes)
+        {
+            if (!axes && !axes_base)
+                clear();
+        }
     }
 
     void select_figure(Figure* fig)
@@ -160,6 +195,17 @@ struct SelectionContext
                 return true;
         }
         return false;
+    }
+
+    // Same check for a caller that holds a live series: its ID can be read
+    // without resolving it, and the entries are compared by ID without
+    // resolving them (no live-table lookup per entry).
+    bool is_selected(const Series& live) const
+    {
+        const std::uint64_t id = live.instance_id();
+        return std::any_of(selected_series.begin(),
+                           selected_series.end(),
+                           [id](const SelectedSeriesEntry& e) { return e.series.id() == id; });
     }
 
     // Number of selected series

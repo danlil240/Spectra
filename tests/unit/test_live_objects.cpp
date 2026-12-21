@@ -200,3 +200,104 @@ TEST(LiveObjects, IsOfAFreedObjectIsFalse)
     axesOwned.reset();
     EXPECT_FALSE(axesRef.is(oldAxes));
 }
+
+// LivePtr: a member that reads like a raw T* but cannot dangle (InputHandler's
+// axes members, AxesView entries): it keeps the instance_id and resolves on
+// every use, nullptr once the object is gone.
+TEST(LiveObjects, LivePtrResolvesWhileAliveAndNullOnceGone)
+{
+    LivePtr<Axes> p;
+    EXPECT_EQ(p.get(), nullptr);
+    EXPECT_FALSE(p);
+    EXPECT_EQ(p.id(), 0u);
+
+    {
+        Axes bare;
+        p = &bare;
+        EXPECT_TRUE(p);
+        EXPECT_EQ(p.get(), &bare);
+        EXPECT_EQ(p->instance_id(), bare.instance_id());
+        EXPECT_TRUE(p.is(&bare));
+        EXPECT_NE(p.id(), 0u);
+
+        Axes other;
+        EXPECT_FALSE(p.is(&other));
+        EXPECT_FALSE(p.is(nullptr));
+    }
+    // The ID is kept after the object is gone; every use resolves to nullptr.
+    EXPECT_FALSE(p);
+    EXPECT_EQ(p.get(), nullptr);
+    EXPECT_NE(p.id(), 0u);
+}
+
+TEST(LiveObjects, LivePtrTypeChecksAndConversion)
+{
+    Figure  fig;
+    Axes&   ax  = fig.subplot(1, 1, 1);
+    Axes3D& ax3 = fig.subplot3d(1, 1, 1);
+
+    // The right dynamic type resolves; a base or const view of it resolves too.
+    EXPECT_EQ(LivePtr<Axes>(&ax).get(), &ax);
+    EXPECT_EQ(LivePtr<Axes3D>(&ax3).get(), &ax3);
+    EXPECT_EQ(LivePtr<AxesBase>(&ax).get(), &ax);
+    EXPECT_EQ(LivePtr<AxesBase>(&ax3).get(), &ax3);
+    EXPECT_EQ(LivePtr<const Axes>(&ax).get(), static_cast<const Axes*>(&ax));
+
+    // Reads like a T*: conversion, ->, * and assignment from T* / nullptr.
+    LivePtr<Axes> p(&ax);
+    Axes*         raw = p;
+    EXPECT_EQ(raw, &ax);
+    EXPECT_EQ(p->instance_id(), ax.instance_id());
+    EXPECT_EQ(&*p, &ax);
+    p = nullptr;
+    EXPECT_FALSE(p);
+    p = &ax;
+    EXPECT_TRUE(p.is(&ax));
+}
+
+TEST(LiveObjects, LivePtrSeriesResolvesUntilRemoved)
+{
+    LivePtr<const Series> sp;
+    {
+        Figure      fig;
+        Axes&       ax = fig.subplot(1, 1, 1);
+        LineSeries& s  = ax.line(std::vector<float>{0.f}, std::vector<float>{1.f});
+        sp             = &s;
+        EXPECT_TRUE(sp);
+        EXPECT_EQ(sp.get(), static_cast<const Series*>(&s));
+        EXPECT_TRUE(sp.is(&s));
+    }
+    EXPECT_FALSE(sp);
+    EXPECT_EQ(sp.get(), nullptr);
+}
+
+// LivePtr<T> — the UI-member form: pointer syntax, nullptr once the object dies.
+TEST(LiveObjects, LivePtrResolvesUntilTheObjectDies)
+{
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+
+    LivePtr<AxesBase> axes(&ax);
+    EXPECT_EQ(axes.get(), static_cast<AxesBase*>(&ax));
+    EXPECT_TRUE(axes.is(&ax));
+
+    LivePtr<Series> series;
+    {
+        LineSeries& s = ax.line(std::vector<float>{0.f, 1.f}, std::vector<float>{1.f, 2.f});
+        series        = &s;
+        EXPECT_EQ(series.get(), static_cast<Series*>(&s));
+        EXPECT_TRUE(series.is(&s));
+        Series* as_raw = series;   // converts to a raw T*
+        EXPECT_EQ(as_raw, static_cast<Series*>(&s));
+        ASSERT_TRUE(ax.remove_series(0));   // destroys s
+    }
+    EXPECT_EQ(series.get(), nullptr);   // the series is destroyed
+    EXPECT_NE(axes.get(), nullptr);     // the axes lives on
+
+    {
+        Axes dead;
+        axes = &dead;
+        EXPECT_TRUE(axes.is(&dead));
+    }
+    EXPECT_EQ(axes.get(), nullptr);   // destroyed with its axes
+}

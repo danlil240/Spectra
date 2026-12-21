@@ -168,8 +168,15 @@ void PlotOverlayDialog::apply()
 
 void PlotOverlayDialog::draw()
 {
-    if (!open_ || !axes_)
+    if (!open_)
         return;
+    // Its axes were destroyed while it was open (an undo, another window's
+    // ops): the dialog closes.
+    if (!axes_)
+    {
+        close();
+        return;
+    }
 
     const char* title = "Plot Overlay";
     switch (mode_)

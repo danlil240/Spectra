@@ -231,6 +231,11 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
 
     // Sync before UI work so build_ui never sees a stale figure pointer.
     sync_active_figure_from_manager();
+    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+    // An active axes that died since the last frame: show the live figure's first.
+    if (active_figure)
+        input_handler.show_first_axes_after_loss(*active_figure);
+    #endif
 #endif
 
     // Helper: wire deferred-deletion callbacks on a figure's axes
@@ -238,24 +243,18 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
     // Axes the renderer drew before this ran (a figure made last frame)
     // carry its GPU-only fallback, which this replaces; see
     // series_removal_wiring.hpp.
-    auto wire_series_callbacks = [this, &ui_ctx](Figure* fig)
+    auto wire_series_callbacks = [this](Figure* fig)
     {
         wire_series_removed_callbacks(*fig,
-                                      [this, &ui_ctx](const Series* s)
-                                      {
-                                          renderer_.notify_series_removed(s);
-                                          if (ui_ctx.data_interaction)
-                                              ui_ctx.data_interaction->notify_series_removed(s);
-                                          if (ui_ctx.imgui_ui)
-                                              ui_ctx.imgui_ui->notify_series_removed(s);
-                                      });
+                                      [this](const Series* s)
+                                      { renderer_.notify_series_removed(s); });
     };
 
     // Wire callbacks for ALL figures in the window (not just the active one).
     // The active figure's on_frame callback may mutate axes on other figures
     // (e.g. a shared update_all that calls clear_series() on a non-active tab's
-    // axes).  Without wiring, those axes' clear_series() won't notify
-    // DataInteraction/ImGuiIntegration, leaving stale Series* pointers.
+    // axes).  Without wiring, those axes' clear_series() never reaches the
+    // renderer, leaving its GPU buffers for the removed series.
 #ifdef SPECTRA_USE_IMGUI
     for (auto fid : fig_mgr.figure_ids())
     {
@@ -1183,8 +1182,9 @@ bool WindowRuntime::render(WindowUIContext& ui_ctx, FrameState& fs, FrameProfile
                 sel_ptrs.reserve(sel.selected_series.size());
                 for (const auto& e : sel.selected_series)
                 {
-                    if (e.series)
-                        sel_ptrs.push_back(e.series);
+                    const Series* s = e.series;
+                    if (s)
+                        sel_ptrs.push_back(s);
                 }
                 renderer_.set_selected_series(sel_ptrs);
             }

@@ -573,9 +573,10 @@ TEST_F(WindowUiFixture, SpacePausesAndResumesLiveFollowWhileTheClockRuns)
 // ─── Ops undo drops pointers into destroyed nodes ────────────────────────────
 
 // B1: an in-process undo that destroys an axes leaves no UI pointer to it.
-// The structure flip waits for the frame end (apply_deferred()); its dropped
-// callback then forgets the axes in every pointer that may hold it: the input
-// handler, the imgui selection, the axis links and the data tips.
+// The structure flip waits for the frame end (apply_deferred()); the axis
+// links go with it (forget_nodes), and the UI's own references (input
+// handler, selection, data tips) resolve by ID and drop at their cleanup
+// points, which the test runs before the assertions.
 TEST_F(OpsUndoUiFixture, UndoThatDropsAnAxesLeavesNoPointerToIt)
 {
     ASSERT_NE(ui_->ops_undo, nullptr);
@@ -619,6 +620,13 @@ TEST_F(OpsUndoUiFixture, UndoThatDropsAnAxesLeavesNoPointerToIt)
     ui_->ops_undo->apply_deferred();
     EXPECT_EQ(figure_->axes().size(), axes_before);
 
+    // The UI's own references drop themselves at their cleanup points
+    // (event entry, build_ui); run them here, as a frame would.
+    input.drop_dead_targets();
+    input.show_first_axes_after_loss(*figure_);
+    sel.prune();
+    ui_->data_interaction->drop_dead_targets();
+
     // No pointer to the gone axes remains.
     EXPECT_EQ(input.active_axes(), top());
     EXPECT_EQ(sel.axes, nullptr);
@@ -637,8 +645,9 @@ TEST_F(OpsUndoUiFixture, UndoThatDropsAnAxesLeavesNoPointerToIt)
 }
 
 // B2: y_axis_ops::move_to_side() destroys a right axis the last series leaves:
-// its axes_detached hook makes every UI pointer that may hold it forget the
-// axes before it goes away, as after an undo that drops axes (B1).
+// its axes_detached hook drops the bookkeeping keyed by it (axis links), and
+// the UI's own references resolve by ID and drop at their cleanup points, as
+// after an undo that drops axes (B1).
 TEST_F(OpsUndoUiFixture, MoveLastSeriesOffTheRightAxisLeavesNoPointerToIt)
 {
     ASSERT_NE(ui_->ops_undo, nullptr);
@@ -674,6 +683,11 @@ TEST_F(OpsUndoUiFixture, MoveLastSeriesOffTheRightAxisLeavesNoPointerToIt)
                                        "Left"),
               1u);
     ASSERT_EQ(ax->twin(), nullptr);
+
+    // The UI's own references drop themselves at their cleanup points
+    // (event entry, build_ui); run them here, as a frame would.
+    input.drop_dead_targets();
+    input.show_first_axes_after_loss(*figure_);
 
     // No pointer to the gone twin remains.
     EXPECT_NE(input.active_axes(), gone);

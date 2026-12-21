@@ -1,6 +1,7 @@
 #pragma once
 #ifdef SPECTRA_USE_IMGUI
 
+    #include <cstdint>
     #include <functional>
     #include <spectra/fwd.hpp>
     #include <string>
@@ -64,6 +65,10 @@ class CustomTransformDialog
 
     // Check if the dialog is open
     bool is_open() const { return open_; }
+
+    // True when an axes was added or removed while the dialog was open: the
+    // target indices below no longer name what the user picked.
+    bool layout_changed() const;
 
     // Set fonts (called once after font loading)
     void set_fonts(ImFont* body, ImFont* heading, ImFont* title);
@@ -149,6 +154,10 @@ class CustomTransformDialog
         int         series_index = 0;
     };
     std::vector<SeriesInfo> series_info_;
+
+    // instance_id() of every axes() entry at the last refresh (null as 0):
+    // layout_changed() compares it with the figure's current axes.
+    std::vector<std::uint64_t> axes_ids_;
 
     UndoManager*              undo_manager_ = nullptr;
     std::function<bool()>     get_overwrite_;

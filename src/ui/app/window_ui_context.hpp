@@ -293,32 +293,20 @@ struct WindowUIContext
     }
 
     // Ops took @p series and @p axes out of figure @p fig, which stays (an
-    // undo's flip, another window's ops; between frames): drop the pointers
-    // into those only (data tips, selection, the inspector and dialogs, axis
-    // links, view models, the input handler); the rest of the figure's state
-    // stays.  The series by the address they had: keys to drop, never read.
-    // The axes are alive while this runs.  An input handler whose active
-    // axes went shows the figure's first.
+    // undo's flip, another window's ops; between frames): the UI's own
+    // references to them (data tips, selection, the inspector and dialogs,
+    // input gestures) resolve by ID and drop themselves each frame
+    // (DataInteraction::drop_dead_targets, SelectionContext::prune,
+    // InputHandler::drop_dead_targets); this only updates the bookkeeping
+    // keyed by those axes: the link groups and the home limits.  The axes
+    // are alive while this runs.
     void forget_nodes(Figure&                        fig,
                       std::span<const Series* const> series,
                       std::span<Axes* const>         axes)
     {
 #ifdef SPECTRA_USE_IMGUI
-        for (const Series* s : series)
-        {
-            if (data_interaction)
-                data_interaction->notify_series_removed(s);
-            if (imgui_ui)
-                imgui_ui->notify_series_removed(s);
-        }
         for (Axes* ax : axes)
-        {
             axis_link_mgr.remove_from_all(ax);
-            if (data_interaction)
-                data_interaction->forget_axes(ax);
-            if (imgui_ui)
-                imgui_ui->forget_axes(ax);
-        }
         if (fig_mgr)
             for (const FigureId id : fig_mgr->figure_ids())
                 if (fig_mgr->get_figure(id) == &fig)
@@ -331,23 +319,6 @@ struct WindowUIContext
                     for (Axes* ax : axes)
                         st.forget_home(ax);
                 }
-#endif
-#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
-        if (!axes.empty())
-        {
-            for (Axes* ax : axes)
-                input_handler.forget_axes(&fig, ax);
-            if (input_handler.figure() == &fig && !input_handler.active_axes())
-            {
-                Axes* first = fig.axes().empty() ? nullptr : fig.axes()[0].get();
-                input_handler.set_active_axes(first);
-                if (first)
-                {
-                    const auto& vp = first->viewport();
-                    input_handler.set_viewport(vp.x, vp.y, vp.w, vp.h);
-                }
-            }
-        }
 #endif
         (void)fig;
         (void)series;

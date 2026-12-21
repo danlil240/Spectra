@@ -106,6 +106,14 @@ bool InputHandler::is_any_drag_active() const
 void InputHandler::on_focus_lost()
 {
     mods_ = 0;
+    end_all_gestures();
+}
+
+// End every in-progress drag without recording a view-history entry for the
+// interrupted one: cancel_active_gesture() drops the half-finished tool
+// gesture (restoring what it can), the flags below clear the pan / zoom drags.
+void InputHandler::end_all_gestures()
+{
     cancel_active_gesture();
     is_3d_orbit_drag_     = false;
     is_3d_pan_drag_       = false;
@@ -466,52 +474,85 @@ void InputHandler::clear_figure_cache(Figure* fig)
     }
 }
 
-void InputHandler::forget_axes(const Figure* fig, Axes* ax)
+void InputHandler::drop_dead_targets()
 {
-    if (!ax)
-        return;
-    if (fig)
-        view_history_.forget(fig);
-    if (pending_view_figure_ == fig)
+    // Objects can die between frames (an undo, another window's ops): every
+    // axes member is a LivePtr that resolves to nullptr once its axes is
+    // gone.  Drop the dead ones and end a gesture that was on one; when the
+    // active axes died, show the figure's first.  Nothing is allocated when
+    // nothing died.  The view history keeps its entries: they hold LivePtr
+    // and skip dead axes.
+    const bool active_died  = active_axes_.id() != 0 && !active_axes_.get();
+    const bool base_died    = active_axes_base_.id() != 0 && !active_axes_base_.get();
+    const bool pressed_died = last_pressed_axes_.id() != 0 && !last_pressed_axes_.get();
+    const bool measure_died = measure_axes_.id() != 0 && !measure_axes_.get();
+    const bool drag3d_died  = drag3d_axes_.id() != 0 && !drag3d_axes_.get();
+    const bool hover_died   = last_hover_axes_.id() != 0 && !last_hover_axes_.get();
+
+    if (active_died || base_died || pressed_died || measure_died || drag3d_died)
     {
+        // Every gesture on the dead axes ends, like a focus loss: the drag
+        // flags, tool state and view-gesture state are cleared, and no
+        // view-history entry is recorded for the interrupted gesture.  Unlike
+        // a focus loss, the tool drags, the view gesture's "before" state and
+        // a view entry still settling go too: they name the dead axes.
+        end_all_gestures();
+        tip_dragging_        = false;
+        gutter_drag_         = AxisGutter::None;
+        box_zoom_.active     = false;
+        select_rect_active_  = false;
+        measure_dragging_    = false;
+        measure_click_state_ = 0;
+        annotate_dragging_   = false;
+        region_dragging_     = false;
+        view_gesture_before_.clear();
         pending_view_entry_  = nullptr;
         pending_view_figure_ = nullptr;
     }
-    if (view_gesture_figure_ == fig)
-    {
-        view_gesture_open_   = false;
-        view_gesture_figure_ = nullptr;
-        view_gesture_before_.clear();
-    }
-    if (anim_ctrl_)
-        anim_ctrl_->cancel_for_axes(ax);
-    if (transition_engine_)
-        transition_engine_->cancel_for_axes(ax);
 
-    if (active_axes_ == ax || active_axes_base_ == ax || last_pressed_axes_ == ax
-        || measure_axes_ == ax)
-    {
-        // A gesture on it ends.
-        tip_dragging_ = false;
-        mode_         = InteractionMode::Idle;
-        gutter_drag_  = AxisGutter::None;
-    }
-    if (active_axes_ == ax)
+    if (active_died)
         active_axes_ = nullptr;
-    if (active_axes_base_ == ax)
+    if (base_died)
         active_axes_base_ = nullptr;
-    if (last_pressed_axes_ == ax)
+    if (pressed_died)
         last_pressed_axes_ = nullptr;
-    if (last_hover_axes_ == ax)
-        last_hover_axes_ = nullptr;
-    if (measure_axes_ == ax)
+    if (measure_died)
         measure_axes_ = nullptr;
+    if (drag3d_died)
+        drag3d_axes_ = nullptr;
+    if (hover_died)
+        last_hover_axes_ = nullptr;
+
+    // A 2D active axes sets both members; a 3D one only active_axes_base_.
+    // figure_ may be gone too (closed by another window): the next axes comes
+    // from the caller's live figure (show_first_axes_after_loss()).
+    if ((active_died || base_died) && !active_axes_.get() && !active_axes_base_.get())
+        active_lost_ = true;
+
+    std::erase_if(auto_ortho_axes_, [](const auto& ref) { return !ref.get(); });
+}
+
+void InputHandler::show_first_axes_after_loss(Figure& live)
+{
+    if (!std::exchange(active_lost_, false) || active_axes_base_.get())
+        return;
+    if (figure_ != &live)
+        set_figure(&live);
+    Axes* first = live.axes().empty() ? nullptr : live.axes()[0].get();
+    set_active_axes(first);
+    if (first)
+    {
+        const auto& vp = first->viewport();
+        set_viewport(vp.x, vp.y, vp.w, vp.h);
+    }
 }
 
 // ─── Mouse button ───────────────────────────────────────────────────────────
 
 void InputHandler::on_mouse_button(int button, int action, int mods, double x, double y)
 {
+    drop_dead_targets();
+
     // Update modifier state from the authoritative GLFW mods bitmask
     mods_ = mods;
 
@@ -635,7 +676,7 @@ void InputHandler::on_mouse_button(int button, int action, int mods, double x, d
     }
 
     // Handle 3D axes camera interaction
-    if (auto* axes3d = dynamic_cast<Axes3D*>(active_axes_base_))
+    if (auto* axes3d = dynamic_cast<Axes3D*>(active_axes_base_.get()))
     {
         handle_mouse_button_3d(axes3d, button, action, mods, x, y);
         return;   // 3D axes don't support other interactions
@@ -750,6 +791,8 @@ void InputHandler::clear_cursor_readout()
 
 void InputHandler::on_mouse_move(double x, double y)
 {
+    drop_dead_targets();
+
     SPECTRA_LOG_TRACE(
         "input",
         "Mouse move event - pos: (" + std::to_string(x) + ", " + std::to_string(y) + ")");
@@ -927,6 +970,8 @@ void InputHandler::on_scroll(double x_offset,
                              double cursor_y,
                              int    mods)
 {
+    drop_dead_targets();
+
     if (!point_in_interaction_rect(cursor_x, cursor_y))
         return;
 
@@ -1024,7 +1069,7 @@ void InputHandler::on_scroll(double x_offset,
     }
 
     // 3D: the camera zooms toward the cursor; Shift+wheel scales the ranges.
-    if (auto* axes3d = dynamic_cast<Axes3D*>(active_axes_base_))
+    if (auto* axes3d = dynamic_cast<Axes3D*>(active_axes_base_.get()))
     {
         if (y_offset != 0.0)   // a horizontal step must not zoom out
             handle_scroll_3d(axes3d, y_offset, cursor_x, cursor_y, (mods & VIEW_MOD_SHIFT) != 0);
@@ -1038,6 +1083,8 @@ void InputHandler::on_scroll(double x_offset,
 
 void InputHandler::on_key(int key, int action, int mods)
 {
+    drop_dead_targets();
+
     // Track modifier state for use in mouse callbacks
     mods_ = mods;
     // X11 reports the modifier state from before the event, so an Alt press
@@ -1125,7 +1172,7 @@ void InputHandler::on_key(int key, int action, int mods)
                     axes3d->auto_fit();
             }
         }
-        else if (auto* axes3d = dynamic_cast<Axes3D*>(active_axes_base_))
+        else if (auto* axes3d = dynamic_cast<Axes3D*>(active_axes_base_.get()))
         {
             axes3d->auto_fit();
         }
@@ -1402,6 +1449,8 @@ void InputHandler::screen_to_data(double  screen_x,
 
 void InputHandler::update(float dt)
 {
+    drop_dead_targets();
+
     if (transition_engine_)
     {
         transition_engine_->update(dt);

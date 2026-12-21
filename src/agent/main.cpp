@@ -1080,11 +1080,12 @@ int main(int argc, char* argv[])
 #endif
     };
     // Ops took series or axes out of built figure @p fig (another window's,
-    // an undo's; between frames): every window's UI lets go of those only
-    // (data tips, selection, axis links, view models, the input handler),
-    // the rest of the figure's state stays.  The series reached their axes'
-    // series-removed callback already (the renderer); a window whose active
-    // axes went shows the figure's first.
+    // an undo's; between frames): the undo callbacks that name them go, and
+    // every window drops the bookkeeping keyed by those axes (link groups,
+    // home limits).  The UI's own references resolve by instance ID and drop
+    // themselves each frame (a window whose active axes went shows the
+    // figure's first).  The series reached their axes' series-removed
+    // callback already (the renderer).
     const auto forget_gone = [&](spectra::Figure& fig, const spectra::agent::Gone& gone)
     {
         drop_callback_steps(fig);

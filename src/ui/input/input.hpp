@@ -9,6 +9,7 @@
 #include <spectra/figure.hpp>
 #include <string>
 
+#include "core/live_objects.hpp"
 #include "ui/input/view_history.hpp"
 #include "ui/input/view_nav.hpp"
 
@@ -353,11 +354,17 @@ class InputHandler
     // the figure's axes to prevent heap-use-after-free.
     void clear_figure_cache(Figure* fig = nullptr);
 
-    // 2D axes @p ax of @p fig is about to be destroyed (a layout took it out;
-    // the figure stays): drops the pointers to it, its animations and the
-    // figure's view history (its entries name axes by pointer).  The handler
-    // keeps showing @p fig; its active axes is null when it was @p ax.
-    void forget_axes(const Figure* fig, Axes* ax);
+    // Objects can die between frames (an undo, another window's ops): drop
+    // every member that names a destroyed axes and end a gesture that was on
+    // one.  Called at the top of every public event entry point, so no caller
+    // has to drop references itself when an axes dies.  It never reads the
+    // figure: another window may have closed it (a detached figure).
+    void drop_dead_targets();
+
+    // After drop_dead_targets() let go of a dead active axes: show the first
+    // axes of @p live, the figure the caller shows and knows to be alive (the
+    // window runtime, each frame).  Nothing when no active axes died since.
+    void show_first_axes_after_loss(Figure& live);
 
    private:
     // Get viewport for a given axes (from figure layout)
@@ -373,6 +380,11 @@ class InputHandler
 
     // Cancel box zoom
     void cancel_box_zoom();
+
+    // End every in-progress gesture without recording a view-history entry
+    // for the interrupted one.  Used by on_focus_lost() and by
+    // drop_dead_targets() when the axes a gesture ran on died.
+    void end_all_gestures();
 
     // ─── Pan/Zoom helpers (input_pan_zoom.cpp) ──────────────────────────
     void handle_mouse_button_3d(Axes3D* axes3d,
@@ -443,12 +455,12 @@ class InputHandler
     void handle_mouse_button_annotate(int button, int action, double x, double y);
     void handle_mouse_move_annotate(double x, double y);
 
-    Figure*          figure_            = nullptr;
-    FigureViewModel* figure_vm_         = nullptr;
-    Axes*            active_axes_       = nullptr;
-    AxesBase*        active_axes_base_  = nullptr;
-    Axes*            last_pressed_axes_ = nullptr;
-    AxesBase*        last_hover_axes_   = nullptr;   // may be stale: check before use
+    Figure*           figure_    = nullptr;
+    FigureViewModel*  figure_vm_ = nullptr;
+    LivePtr<Axes>     active_axes_;
+    LivePtr<AxesBase> active_axes_base_;
+    LivePtr<Axes>     last_pressed_axes_;
+    LivePtr<AxesBase> last_hover_axes_;   // resolves to nullptr once gone
 
     // 3D orbit drag state
     bool                   is_3d_orbit_drag_       = false;
@@ -520,8 +532,8 @@ class InputHandler
     ui::ToastQueue* toasts_   = nullptr;
 
     // 3D axes whose orthographic projection was switched on by a view preset
-    // (compared by address only, never dereferenced).
-    std::vector<const Axes3D*> auto_ortho_axes_;
+    // (compared by identity only, never dereferenced).
+    std::vector<LivePtr<const Axes3D>> auto_ortho_axes_;
 
     // Axis link manager (not owned)
     AxisLinkManager* axis_link_mgr_ = nullptr;
@@ -533,6 +545,9 @@ class InputHandler
     ViewState view_gesture_before_;
     Figure*   view_gesture_figure_ = nullptr;
     bool      view_gesture_open_   = false;
+    // The active axes died (drop_dead_targets()); show_first_axes_after_loss()
+    // picks the next one from a live figure.
+    bool active_lost_ = false;
 
     // Entry whose end state an animation is still producing
     std::shared_ptr<ViewHistoryEntry> pending_view_entry_;
@@ -564,12 +579,12 @@ class InputHandler
     static constexpr std::chrono::milliseconds WHEEL_COALESCE_WINDOW{600};
 
     // 3D drag undo snapshots (captured at drag-start)
-    AxisLimits drag3d_start_xlim_{};
-    AxisLimits drag3d_start_ylim_{};
-    AxisLimits drag3d_start_zlim_{};
-    Camera     drag3d_start_camera_{};
-    ViewState  drag3d_start_view_;   // for the view history entry of the drag
-    Axes3D*    drag3d_axes_ = nullptr;
+    AxisLimits      drag3d_start_xlim_{};
+    AxisLimits      drag3d_start_ylim_{};
+    AxisLimits      drag3d_start_zlim_{};
+    Camera          drag3d_start_camera_{};
+    ViewState       drag3d_start_view_;   // for the view history entry of the drag
+    LivePtr<Axes3D> drag3d_axes_;
 
     // Modifier key tracking (updated from on_key)
     int mods_ = 0;
@@ -585,18 +600,18 @@ class InputHandler
     BoxZoomRect select_rect_;
 
     // Measure tool state
-    bool   measure_dragging_       = false;
-    int    measure_click_state_    = 0;   // 0=idle, 1=first point placed, 2=second point placed
-    Axes*  measure_axes_           = nullptr;   // axes where the measurement started
-    double measure_start_screen_x_ = 0.0;
-    double measure_start_screen_y_ = 0.0;
-    double measure_start_data_x_   = 0.0;
-    double measure_start_data_y_   = 0.0;
-    double measure_end_data_x_     = 0.0;
-    double measure_end_data_y_     = 0.0;
-    bool   crosshair_was_active_   = false;   // to restore crosshair state when leaving Measure
-    bool   measure_start_snapped_  = false;   // endpoints snapped to a data sample
-    bool   measure_end_snapped_    = false;
+    bool          measure_dragging_    = false;
+    int           measure_click_state_ = 0;   // 0=idle, 1=first point placed, 2=second point placed
+    LivePtr<Axes> measure_axes_;              // axes where the measurement started
+    double        measure_start_screen_x_ = 0.0;
+    double        measure_start_screen_y_ = 0.0;
+    double        measure_start_data_x_   = 0.0;
+    double        measure_start_data_y_   = 0.0;
+    double        measure_end_data_x_     = 0.0;
+    double        measure_end_data_y_     = 0.0;
+    bool crosshair_was_active_  = false;   // to restore crosshair state when leaving Measure
+    bool measure_start_snapped_ = false;   // endpoints snapped to a data sample
+    bool measure_end_snapped_   = false;
 
     // Pan tool: a data tip is being dragged along its series (not a pan).
     bool tip_dragging_ = false;

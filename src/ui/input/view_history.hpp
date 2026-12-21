@@ -29,6 +29,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "core/live_objects.hpp"
+
 namespace spectra
 {
 
@@ -36,13 +38,13 @@ namespace spectra
 // ranges of one 3D axes.
 struct AxesView
 {
-    Axes*      axes = nullptr;
-    AxisLimits x{};
-    AxisLimits y{};
+    LivePtr<Axes> axes{};
+    AxisLimits    x{};
+    AxisLimits    y{};
 
-    Axes3D*    axes3d = nullptr;
-    AxisLimits z{};
-    Camera     camera{};
+    LivePtr<Axes3D> axes3d{};
+    AxisLimits      z{};
+    Camera          camera{};
     // InputHandler's automatic-orthographic mark (a preset view that returns
     // to perspective on orbit).
     bool auto_ortho = false;

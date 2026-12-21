@@ -20,10 +20,12 @@ namespace
 class SeriesRemovalWiring : public ::testing::Test
 {
    protected:
-    // The callback the window installs: frees UI references to the series.
-    AxesBase::SeriesRemovedCallback window_cb()
+    // The callback the window installs: the renderer's GPU buffers; the UI's
+    // own references to the series drop themselves (drop_dead_targets).
+    // Counts its calls so the tests can check the wiring actually fires it.
+    AxesBase::SeriesRemovedCallback window_cb(int& removed_calls)
     {
-        return [this](const Series* s) { di_.notify_series_removed(s); };
+        return [&removed_calls](const Series*) { ++removed_calls; };
     }
 
     // What render_figure_content() leaves on axes it drew first.  Its
@@ -43,9 +45,12 @@ TEST_F(SeriesRemovalWiring, ReplacesRendererFallbackSoDeletingSeriesDropsItsTip)
     Series* s = &ax.line(x_, y_);
     di_.add_marker(1.0, 1.0, s, 1, &ax);
 
-    wire_series_removed_callbacks(fig_, window_cb());
+    int removed_calls = 0;
+    wire_series_removed_callbacks(fig_, window_cb(removed_calls));
     ax.remove_series(0);
+    di_.drop_dead_targets();
 
+    EXPECT_EQ(removed_calls, 1);
     EXPECT_TRUE(di_.markers().empty());
 }
 
@@ -57,9 +62,12 @@ TEST_F(SeriesRemovalWiring, WiresTwinAxes)
     Series* s = &twin.line(x_, y_);
     di_.add_marker(1.0, 1.0, s, 1, &twin);
 
-    wire_series_removed_callbacks(fig_, window_cb());
+    int removed_calls = 0;
+    wire_series_removed_callbacks(fig_, window_cb(removed_calls));
     twin.remove_series(0);
+    di_.drop_dead_targets();
 
+    EXPECT_EQ(removed_calls, 1);
     EXPECT_TRUE(di_.markers().empty());
 }
 
@@ -70,7 +78,8 @@ TEST_F(SeriesRemovalWiring, KeepsACallbackThatIsNotTheRenderers)
     ax.set_series_removed_callback([&calls](const Series*) { ++calls; });
     ax.line(x_, y_);
 
-    wire_series_removed_callbacks(fig_, window_cb());
+    int window_calls = 0;
+    wire_series_removed_callbacks(fig_, window_cb(window_calls));
     ax.remove_series(0);
 
     EXPECT_EQ(calls, 1);

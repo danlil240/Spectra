@@ -292,6 +292,13 @@ void CustomTransformDialog::refresh_series_info()
     if (!figure_)
         return;
 
+    // The axes the indices below name (the list the loop walks): record their
+    // IDs so layout_changed() can tell when the layout changed.
+    axes_ids_.clear();
+    axes_ids_.reserve(figure_->axes().size());
+    for (const auto& ax : figure_->axes())
+        axes_ids_.push_back(ax ? ax->instance_id() : 0);
+
     int ai = 0;
     for (auto& ax : figure_->axes())
     {
@@ -328,8 +335,29 @@ void CustomTransformDialog::refresh_series_info()
     }
 }
 
+bool CustomTransformDialog::layout_changed() const
+{
+    if (!open_ || !figure_)
+        return false;
+    const auto& axes = figure_->axes();
+    if (axes.size() != axes_ids_.size())
+        return true;
+    for (size_t i = 0; i < axes.size(); ++i)
+        if ((axes[i] ? axes[i]->instance_id() : 0) != axes_ids_[i])
+            return true;
+    return false;
+}
+
 void CustomTransformDialog::draw()
 {
+    // An axes was added or removed while it was open (an undo, another
+    // window's ops): its indices no longer name the series the user picked.
+    if (open_ && layout_changed())
+    {
+        close();
+        return;
+    }
+
     if (!open_ || !figure_)
         return;
 

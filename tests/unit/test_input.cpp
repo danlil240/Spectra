@@ -642,3 +642,126 @@ TEST_F(MultiAxesInputTest, FocusLostCancelsActiveDrag)
     EXPECT_FALSE(handler_.is_select_rect_active());
     EXPECT_FALSE(handler_.is_any_drag_active());
 }
+
+// ─── Destroyed axes ─────────────────────────────────────────────────────────
+
+// The axes members are LivePtr: axes destroyed while the handler still names
+// them (no forget_axes() call) resolve to nullptr, and events must not touch them.
+TEST_F(InputHandlerTest, DestroyedAxesResolveToNullptrAndEventsSurvive)
+{
+    {
+        auto gone = std::move(fig_->axes_mut()[0]);
+    }   // the figure's only axes is destroyed here
+
+    EXPECT_EQ(handler_.active_axes(), nullptr);
+    EXPECT_EQ(handler_.active_axes_base(), nullptr);
+
+    // Mouse, scroll and key events with the axes gone must not crash.
+    handler_.on_mouse_move(100.0, 100.0);
+    handler_.on_mouse_button(0, 1, 0, 100.0, 100.0);
+    handler_.on_mouse_button(0, 0, 0, 120.0, 120.0);
+    handler_.on_scroll(0.0, 1.0, 100.0, 100.0);
+    handler_.on_key(256, 1, 0);   // KEY_ESCAPE
+    handler_.update(0.016f);
+
+    EXPECT_EQ(handler_.active_axes(), nullptr);
+    EXPECT_EQ(handler_.active_axes_base(), nullptr);
+}
+
+// A gesture whose axes is destroyed between events (no forget_axes() call):
+// the next event drops the dead targets, ends the gesture and shows the
+// figure's first axes.
+TEST_F(MultiAxesInputTest, ActiveAxesDestroyedMidGestureEndsItAndShowsFirst)
+{
+    auto& ax1 = *fig_->axes()[0];
+    auto& ax2 = *fig_->axes()[1];
+    auto& vp1 = ax1.viewport();
+    auto& vp2 = ax2.viewport();
+
+    // Start a pan drag on the second axes.
+    handler_.on_mouse_button(0, 1, 0, vp2.x + vp2.w / 2.0, vp2.y + vp2.h / 2.0);
+    ASSERT_EQ(handler_.mode(), InteractionMode::Dragging);
+    ASSERT_EQ(handler_.active_axes(), &ax2);
+
+    // The second axes is destroyed with no forget_axes() call.
+    {
+        auto gone = std::move(fig_->axes_mut()[1]);
+    }
+
+    // The next event must not touch the dead axes: the gesture ends, and the
+    // frame (window runtime) shows the live figure's first axes.
+    handler_.on_mouse_move(vp1.x + vp1.w / 2.0, vp1.y + vp1.h / 2.0);
+    EXPECT_EQ(handler_.mode(), InteractionMode::Idle);
+    handler_.show_first_axes_after_loss(*fig_);
+    EXPECT_EQ(handler_.active_axes(), &ax1);
+}
+
+// A middle-button pan whose axes is destroyed between events must not write
+// the dead axes' saved start limits into the figure's first axes (the
+// fallback active axes): the gesture ends like a focus loss does.
+TEST_F(MultiAxesInputTest, MiddlePanAxesDestroyedMidGestureKeepsFirstAxesLimits)
+{
+    auto&         ax1                 = *fig_->axes()[0];
+    auto&         ax2                 = *fig_->axes()[1];
+    auto&         vp1                 = ax1.viewport();
+    auto&         vp2                 = ax2.viewport();
+    constexpr int MOUSE_BUTTON_MIDDLE = 2;
+
+    // Start a middle-button pan on the second axes and move once.
+    handler_.on_mouse_button(MOUSE_BUTTON_MIDDLE, 1, 0, vp2.x + vp2.w / 2.0, vp2.y + vp2.h / 2.0);
+    ASSERT_TRUE(handler_.is_middle_pan_dragging());
+    ASSERT_TRUE(handler_.is_any_drag_active());
+    handler_.on_mouse_move(vp2.x + vp2.w / 2.0 + 10.0, vp2.y + vp2.h / 2.0 + 10.0);
+
+    auto xlim1_before = ax1.x_limits();
+    auto ylim1_before = ax1.y_limits();
+
+    // The second axes is destroyed with no forget_axes() call.
+    {
+        auto gone = std::move(fig_->axes_mut()[1]);
+    }
+
+    // The next event drops the dead targets, ends the pan and shows the
+    // figure's first axes; it must not pan that axes with the dead one's
+    // saved start limits.
+    handler_.on_mouse_move(vp1.x + vp1.w / 2.0, vp1.y + vp1.h / 2.0);
+    EXPECT_EQ(handler_.mode(), InteractionMode::Idle);
+    EXPECT_FALSE(handler_.is_any_drag_active());
+    EXPECT_FLOAT_EQ(ax1.x_limits().min, xlim1_before.min);
+    EXPECT_FLOAT_EQ(ax1.x_limits().max, xlim1_before.max);
+    EXPECT_FLOAT_EQ(ax1.y_limits().min, ylim1_before.min);
+    EXPECT_FLOAT_EQ(ax1.y_limits().max, ylim1_before.max);
+
+    // Releasing the button afterwards must not crash or change the limits.
+    handler_.on_mouse_button(MOUSE_BUTTON_MIDDLE, 0, 0, vp1.x + vp1.w / 2.0, vp1.y + vp1.h / 2.0);
+    EXPECT_FLOAT_EQ(ax1.x_limits().min, xlim1_before.min);
+    EXPECT_FLOAT_EQ(ax1.x_limits().max, xlim1_before.max);
+}
+
+TEST(InputHandlerDeadAxesTest, DestroyedAxes3DEndsOrbitDrag)
+{
+    Figure fig(FigureConfig{800, 600});
+    auto&  ax = fig.subplot3d(1, 1, 1);
+    fig.compute_layout();
+
+    InputHandler handler;
+    handler.set_figure(&fig);
+
+    const auto&  vp = ax.viewport();
+    const double cx = vp.x + vp.w * 0.5;
+    const double cy = vp.y + vp.h * 0.5;
+
+    // Start an orbit drag on the 3D axes.
+    handler.on_mouse_button(0, 1, 0, cx, cy);
+    ASSERT_TRUE(handler.is_any_drag_active());
+
+    // The 3D axes is destroyed with no forget_axes() call.
+    {
+        auto gone = std::move(fig.all_axes_mut()[0]);
+    }
+
+    // The next event ends the orbit drag without touching the dead axes.
+    handler.on_mouse_move(cx, cy);
+    EXPECT_FALSE(handler.is_any_drag_active());
+    EXPECT_EQ(handler.mode(), InteractionMode::Idle);
+}

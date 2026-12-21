@@ -13,6 +13,7 @@
     #include "annotation.hpp"
     #include "axis_mapping.hpp"
     #include "compare_readout.hpp"
+    #include "core/live_objects.hpp"
     #include "crosshair.hpp"
     #include "data_marker.hpp"
     #include "marker_actions.hpp"
@@ -290,24 +291,16 @@ class DataInteraction
     void  set_snap_radius(float px);
     float snap_radius() const { return tooltip_.snap_radius(); }
 
-    // Clean up all references to a series that is about to be destroyed.
-    // Call this BEFORE the series is freed.
-    void notify_series_removed(const Series* s)
-    {
-        markers_.remove_for_series(s);
-        drag_marker_ = -1;   // indices shifted
-        if (nearest_.series == s)
-            nearest_ = {};
-    }
-
     // Invalidate cached figure pointer (call when a figure is destroyed).
     // Scoped strictly to @p fig when non-null so closing one tab never wipes
     // pinned data markers or annotations belonging to other open tabs.
     void clear_figure_cache(Figure* fig = nullptr);
 
-    // 2D axes @p ax is about to be destroyed (a layout took it out of its
-    // figure, which stays): its markers, annotations and its series' tips go.
-    void forget_axes(const Axes* ax);
+    // Objects can die between frames (undo, another window's ops): drop the
+    // state that names a dead series/axes, so DataInteraction stays
+    // consistent with live objects without a separate notification call.
+    // update() and every event entry run it themselves.
+    void drop_dead_targets();
 
     // Series selection callback: fired when user left-clicks near a series (toggles selection).
     // Args: (Figure*, Axes*, int axes_index, Series*, int series_index)
@@ -478,18 +471,18 @@ class DataInteraction
     RectSeriesSelectedCallback on_rect_series_selected_;
 
     // Cached state for drawing
-    CursorReadout last_cursor_;
-    Figure*       last_figure_   = nullptr;
-    Axes*         active_axes_   = nullptr;
-    const Axes3D* active_axes3d_ = nullptr;
-    Rect          active_viewport_;
+    CursorReadout         last_cursor_;
+    Figure*               last_figure_   = nullptr;
+    LivePtr<Axes>         active_axes_   = nullptr;
+    LivePtr<const Axes3D> active_axes3d_ = nullptr;
+    Rect                  active_viewport_;
     // Double precision for x: limits can sit at epoch scale (~1.7e9).
     double xlim_min_ = 0.0, xlim_max_ = 1.0;
     double ylim_min_ = 0.0, ylim_max_ = 1.0;
 
     // Region selection: remember which axes the ROI was started in
     // so it stays in the correct subplot when the cursor moves.
-    Axes*          region_axes_                = nullptr;
+    LivePtr<Axes>  region_axes_                = nullptr;
     mutable size_t last_query_points_examined_ = 0;
 };
 

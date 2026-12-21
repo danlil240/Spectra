@@ -1140,17 +1140,21 @@ void ImGuiIntegration::move_series_y_axis(const series_ops::SeriesRef& target, b
 
 void ImGuiIntegration::on_series_changed_axes(Series* series, Axes* from, Axes* to)
 {
-    auto follow = [&](Series* s, Axes*& ax, AxesBase*& ab)
+    auto follows = [&](const Series* s, const Axes* ax, const AxesBase* ab)
+    { return s == series && (ax == from || ab == from); };
+    if (follows(selection_ctx_.series, selection_ctx_.axes, selection_ctx_.axes_base))
     {
-        if (s == series && (ax == from || ab == from))
-        {
-            ax = to;
-            ab = to;
-        }
-    };
-    follow(selection_ctx_.series, selection_ctx_.axes, selection_ctx_.axes_base);
+        selection_ctx_.axes      = to;
+        selection_ctx_.axes_base = to;
+    }
     for (auto& e : selection_ctx_.selected_series)
-        follow(e.series, e.axes, e.axes_base);
+    {
+        if (follows(e.series, e.axes, e.axes_base))
+        {
+            e.axes      = to;
+            e.axes_base = to;
+        }
+    }
     if (data_interaction_)
         data_interaction_->retarget_series_axes(series, from, to);
 }
@@ -1207,12 +1211,15 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
     if (series_context_menu_enabled_ && data_interaction_)
     {
         const auto req = data_interaction_->legend().take_context_request();
-        if (req.series && req.axes
-            && (!series_context_accepts_ || series_context_accepts_(req.series)))
+        // Resolve once into locals: the request was recorded during the last
+        // draw, and the objects it names may be gone by now.
+        Series*   s = req.series.get();
+        AxesBase* a = req.axes.get();
+        if (s && a && (!series_context_accepts_ || series_context_accepts_(s)))
         {
-            context_menu_axes_   = req.axes;
-            context_menu_series_ = req.series;
-            select_for_menu(req.series);
+            context_menu_axes_   = a;
+            context_menu_series_ = s;
+            select_for_menu(s);
             ImGui::OpenPopup("##axes_context_menu");
         }
     }
@@ -1267,14 +1274,14 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 if (series_context_menu_enabled_ && np && np->found && np->series
                     && np->distance_px <= kSeriesContextSnapPx
                     && (!series_context_accepts_ || series_context_accepts_(np->series)))
-                    context_menu_series_ = const_cast<Series*>(np->series);
+                    context_menu_series_ = const_cast<Series*>(np->series.get());
 
                 // The clicked line is selected in every mode; in Select mode a
                 // line up to 40 px away is too (MATLAB-like), never deselected.
                 Series* pick = context_menu_series_;
                 if (!pick && np && interaction_mode_ == ToolMode::Select && np->found
                     && np->distance_px <= 40.0f && np->series)
-                    pick = const_cast<Series*>(np->series);
+                    pick = const_cast<Series*>(np->series.get());
                 select_for_menu(pick);
 
                 ImGui::OpenPopup("##axes_context_menu");

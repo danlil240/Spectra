@@ -110,13 +110,14 @@ void InputHandler::snap_axes3d_axis_view(Axes3D* axes3d, Camera::AxisView axis_v
 
 bool InputHandler::axes3d_auto_ortho(const Axes3D* axes3d) const
 {
-    return std::find(auto_ortho_axes_.begin(), auto_ortho_axes_.end(), axes3d)
-           != auto_ortho_axes_.end();
+    return std::any_of(auto_ortho_axes_.begin(),
+                       auto_ortho_axes_.end(),
+                       [&](const auto& p) { return p.is(axes3d); });
 }
 
 void InputHandler::set_axes3d_auto_ortho(const Axes3D* axes3d, bool on)
 {
-    std::erase(auto_ortho_axes_, axes3d);
+    std::erase_if(auto_ortho_axes_, [&](const auto& p) { return p.is(axes3d); });
     if (on)
         auto_ortho_axes_.push_back(axes3d);
 }
@@ -627,7 +628,7 @@ void InputHandler::handle_mouse_button_pan(int action, int mods, double x, doubl
             if (is_double)
             {
                 SPECTRA_LOG_DEBUG("input", "Double-click detected — animated auto-fit");
-                if (auto* axes3d = dynamic_cast<Axes3D*>(active_axes_base_))
+                if (auto* axes3d = dynamic_cast<Axes3D*>(active_axes_base_.get()))
                 {
                     // 3D: auto_fit resets limits + camera in one call
                     axes3d->auto_fit();
@@ -837,7 +838,7 @@ void InputHandler::handle_mouse_button_pan(int action, int mods, double x, doubl
 
 void InputHandler::handle_mouse_move_3d_drag(double x, double y)
 {
-    if (auto* axes3d = dynamic_cast<Axes3D*>(active_axes_base_))
+    if (auto* axes3d = dynamic_cast<Axes3D*>(active_axes_base_.get()))
     {
         auto& cam = axes3d->camera();
         auto  dx  = static_cast<float>(x - drag_start_x_);
@@ -983,7 +984,7 @@ void InputHandler::handle_mouse_move_rclick_zoom(double x, double y)
 
         if (rclick_zoom_3d_)
         {
-            if (auto* axes3d = dynamic_cast<Axes3D*>(active_axes_base_))
+            if (auto* axes3d = dynamic_cast<Axes3D*>(active_axes_base_.get()))
             {
                 if (rclick_zoom_axis_ == ZoomAxis::X)
                     axes3d->zoom_limits_x(factor);
@@ -1297,8 +1298,7 @@ void InputHandler::handle_scroll_2d(double   x_offset,
                                          active_axes_->y_limits());
 
     // One history entry per wheel burst on this axes / axis combination.
-    key += ":" + std::to_string(reinterpret_cast<std::uintptr_t>(active_axes_)) + ":"
-           + std::to_string(static_cast<int>(axes));
+    key += ":" + std::to_string(active_axes_.id()) + ":" + std::to_string(static_cast<int>(axes));
     record_view_change(figure_,
                        label,
                        before,
@@ -1398,22 +1398,24 @@ void InputHandler::apply_view(Figure* fig, const ViewState& state)
         return;
     for (const auto& v : state)
     {
-        if (v.axes3d)
+        Axes3D* ax3d = v.axes3d;
+        if (ax3d)
         {
             const auto& all3d = fig->all_axes();
             if (std::none_of(all3d.begin(),
                              all3d.end(),
-                             [&](const auto& p) { return p.get() == v.axes3d; }))
+                             [&](const auto& p) { return p.get() == ax3d; }))
                 continue;
             if (transition_engine_)
-                transition_engine_->cancel_for_camera(&v.axes3d->camera());
+                transition_engine_->cancel_for_camera(&ax3d->camera());
             if (anim_ctrl_)
-                anim_ctrl_->cancel_for_camera(&v.axes3d->camera());
-            set_axes3d_auto_ortho(v.axes3d, v.auto_ortho);
+                anim_ctrl_->cancel_for_camera(&ax3d->camera());
+            set_axes3d_auto_ortho(ax3d, v.auto_ortho);
             continue;
         }
-        if (figure_has_2d_axes(*fig, v.axes))
-            cancel_view_animations(v.axes);
+        Axes* ax = v.axes;
+        if (figure_has_2d_axes(*fig, ax))
+            cancel_view_animations(ax);
     }
     apply_view_state(*fig, state);
     // Axes linked since the state was recorded (a subplot added meanwhile)
@@ -1422,9 +1424,10 @@ void InputHandler::apply_view(Figure* fig, const ViewState& state)
         return;
     for (const auto& v : state)
     {
-        const bool live = figure_has_2d_axes(*fig, v.axes);
-        if (live && axis_link_mgr_->is_linked(v.axes))
-            axis_link_mgr_->propagate_limits(v.axes, v.axes->x_limits(), v.axes->y_limits());
+        Axes*      ax   = v.axes;
+        const bool live = figure_has_2d_axes(*fig, ax);
+        if (live && axis_link_mgr_->is_linked(ax))
+            axis_link_mgr_->propagate_limits(ax, ax->x_limits(), ax->y_limits());
     }
 }
 
@@ -1565,15 +1568,16 @@ void InputHandler::finalize_pending_view(const ViewState* end_state)
         return;
     for (auto& v : entry->after)
     {
-        if (const AxesView* known = end_state ? find_axes_view(*end_state, v.axes) : nullptr)
+        Axes* ax = v.axes;
+        if (const AxesView* known = end_state ? find_axes_view(*end_state, ax) : nullptr)
         {
             v.x = known->x;
             v.y = known->y;
         }
-        else if (figure_has_2d_axes(*fig, v.axes))
+        else if (figure_has_2d_axes(*fig, ax))
         {
-            v.x = v.axes->x_limits();
-            v.y = v.axes->y_limits();
+            v.x = ax->x_limits();
+            v.y = ax->y_limits();
         }
     }
 }

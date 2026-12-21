@@ -812,6 +812,32 @@ TEST(OffViewHint, TwoMillionSamplesCostOneSearchPerView)
     EXPECT_LT(tracker.last_samples_examined(), 10u);
 }
 
+TEST(OffViewHint, DestroyedAxesAreNotConfusedWithANewOne)
+{
+    offview::OffViewTracker tracker;
+    {
+        Figure             fig({.width = 900, .height = 600});
+        auto&              ax = fig.subplot(1, 1, 1);
+        std::vector<float> x  = {0.0f, 1.0f, 2.0f};
+        std::vector<float> y  = {100.0f, 101.0f, 102.0f};
+        ax.line(x, y);
+        ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+        ax.ylim(0.0, 10.0);
+        ASSERT_TRUE(tracker.get(ax).show());
+        EXPECT_EQ(tracker.recomputes(), 1u);
+    }   // The axes are destroyed here; a new one may take the same address.
+
+    Figure             fig2({.width = 900, .height = 600});
+    auto&              ax2 = fig2.subplot(1, 1, 1);
+    std::vector<float> x2  = {0.0f, 1.0f, 2.0f};
+    std::vector<float> y2  = {-100.0f, -99.0f, -98.0f};
+    ax2.line(x2, y2);
+    ax2.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+    ax2.ylim(0.0, 10.0);
+    EXPECT_TRUE(tracker.get(ax2).show());
+    EXPECT_EQ(tracker.recomputes(), 2u);
+}
+
 #ifdef SPECTRA_TEST_HOVER
 namespace
 {
@@ -865,6 +891,128 @@ TEST(DataInteractionHover, NothingIsPickedWhileTheHoverIsSuppressed)
     di.set_hover_suppressed(false);
     di.update(cur, fig);
     EXPECT_TRUE(di.nearest_point().found);
+    ImGui::DestroyContext();
+}
+
+// A series destroyed without notify_series_removed: the next update and pick
+// resolve it away instead of dangling.
+TEST(DataInteractionHover, SeriesDestroyedWithoutNotificationIsNotReported)
+{
+    Figure             fig({.width = 900, .height = 600});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f};
+    std::vector<float> y  = {5.0f, 5.0f, 5.0f};
+    ax.line(x, y);
+    ax.xlim(0.0, 2.0);
+    ax.ylim(0.0, 10.0);
+    ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+
+    DataInteraction di;
+    ImGui::CreateContext();
+    ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+    CursorReadout cur;
+    cur.valid    = true;
+    cur.screen_x = 450.0;
+    cur.screen_y = 300.0;
+    di.update(cur, fig);
+    ASSERT_TRUE(di.nearest_point().found);
+    ASSERT_NE(di.nearest_point().series.get(), nullptr);
+
+    ax.series_mut().clear();   // destroyed silently: no notify_series_removed
+    di.update(cur, fig);       // must not crash
+    const auto np = di.nearest_point();
+    EXPECT_FALSE(np.found);
+    EXPECT_EQ(np.series.get(), nullptr);
+    ImGui::DestroyContext();
+}
+
+// The axes that were active are destroyed without forget_axes: a mouse event
+// and the next update must not touch the dead axes.
+TEST(DataInteractionHover, AxesDestroyedWithoutForgetDoNotCrash)
+{
+    Figure             fig({.width = 900, .height = 600});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f};
+    std::vector<float> y  = {5.0f, 7.0f, 5.0f};
+    ax.line(x, y);
+    ax.xlim(0.0, 2.0);
+    ax.ylim(0.0, 10.0);
+    ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+
+    DataInteraction di;
+    ImGui::CreateContext();
+    ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+    CursorReadout cur;
+    cur.valid    = true;
+    cur.screen_x = 450.0;
+    cur.screen_y = 300.0;
+    di.update(cur, fig);
+    ASSERT_TRUE(di.nearest_point().found);
+    ASSERT_NE(di.active_axes(), nullptr);
+
+    fig.axes_mut()[0].reset();            // destroyed silently: no forget_axes
+    di.on_mouse_click(0, 450.0, 300.0);   // stale nearest_: must not deref it
+    di.update(cur, fig);                  // next frame: no crash
+    EXPECT_EQ(di.active_axes(), nullptr);
+    ImGui::DestroyContext();
+}
+
+// A marker pinned on a series removed without notify_series_removed: the next
+// update drops it instead of drawing / hit-testing a dead target.
+TEST(DataInteractionHover, MarkerOnSeriesRemovedSilentlyIsDropped)
+{
+    Figure             fig({.width = 900, .height = 600});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f};
+    std::vector<float> y  = {5.0f, 7.0f, 5.0f};
+    Series&            s  = ax.line(x, y);
+    ax.xlim(0.0, 2.0);
+    ax.ylim(0.0, 10.0);
+    ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+
+    DataInteraction di;
+    ImGui::CreateContext();
+    ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+    di.add_marker(1.0, 7.0, &s, 1, &ax);
+    ASSERT_EQ(di.markers().size(), 1u);
+
+    ax.series_mut().clear();   // destroyed silently: no notify_series_removed
+    CursorReadout cur;
+    cur.valid    = true;
+    cur.screen_x = 450.0;
+    cur.screen_y = 300.0;
+    di.update(cur, fig);   // must not crash
+    EXPECT_EQ(di.markers().size(), 0u);
+    ImGui::DestroyContext();
+}
+
+// An annotation on an axes destroyed without forget_axes: the next update
+// drops it instead of drawing / hit-testing the dead axes.
+TEST(DataInteractionHover, AnnotationOnAxesDestroyedSilentlyIsDropped)
+{
+    Figure             fig({.width = 900, .height = 600});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f};
+    std::vector<float> y  = {5.0f, 7.0f, 5.0f};
+    ax.line(x, y);
+    ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+
+    DataInteraction di;
+    ImGui::CreateContext();
+    ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+    ui::ThemeManager theme;
+    ui::ThemeManager::set_current(&theme);   // AnnotationManager::add reads the accent
+    di.annotations().add(1.0, 5.0, &ax);
+    ASSERT_EQ(di.annotations().count(), 1u);
+
+    fig.axes_mut()[0].reset();   // destroyed silently: no forget_axes
+    CursorReadout cur;
+    cur.valid    = true;
+    cur.screen_x = 450.0;
+    cur.screen_y = 300.0;
+    di.update(cur, fig);   // must not crash
+    EXPECT_EQ(di.annotations().count(), 0u);
+    ui::ThemeManager::set_current(nullptr);
     ImGui::DestroyContext();
 }
 
@@ -1103,8 +1251,8 @@ TEST(DataInteractionUndo, RedoOfAPinDoesNotBringBackATipOfADeletedSeries)
     EXPECT_TRUE(di.markers().empty());
 
     // The series is deleted outside the undo history.
-    di.notify_series_removed(&s);
     ax.clear_series();
+    di.drop_dead_targets();
     ASSERT_TRUE(undo.redo());
     EXPECT_TRUE(di.markers().empty()) << "the tip came back on a deleted series";
 
@@ -1352,6 +1500,38 @@ TEST(DataInteractionUndo, AnnotationRedoAfterItsAxesIsGoneDoesNothing)
     ui::ThemeManager::set_current(nullptr);
     ImGui::EndFrame();
     ImGui::DestroyContext();
+}
+
+// An unrelated axes dies while an annotation is dragged: pruning keeps the
+// drag on the same annotation (its index moves down); a drag whose own
+// annotation goes ends.
+TEST(DataInteractionAnnotations, PruneKeepsTheDraggedAnnotation)
+{
+    auto              gone = std::make_unique<Axes>();
+    Axes              kept;
+    AnnotationManager mgr;
+    for (const Axes* on : std::initializer_list<const Axes*>{gone.get(), &kept, &kept})
+    {
+        Annotation a;
+        a.axes     = on;
+        a.offset_x = 0.0f;
+        mgr.annotations_mut().push_back(a);
+    }
+    mgr.annotations_mut()[2].text = "dragged";
+    mgr.begin_drag(2, 100.0f, 100.0f);
+
+    gone.reset();
+    mgr.prune();
+    ASSERT_EQ(mgr.count(), 2u);
+    ASSERT_TRUE(mgr.is_dragging());
+    mgr.update_drag(110.0f, 100.0f);
+    EXPECT_EQ(mgr.annotations()[1].text, "dragged");
+    EXPECT_FLOAT_EQ(mgr.annotations()[1].offset_x, 10.0f);
+    EXPECT_FLOAT_EQ(mgr.annotations()[0].offset_x, 0.0f);
+
+    mgr.remove_for_axes(&kept);
+    EXPECT_EQ(mgr.count(), 0u);
+    EXPECT_FALSE(mgr.is_dragging());
 }
 
 namespace

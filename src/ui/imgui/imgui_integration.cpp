@@ -925,6 +925,7 @@ void draw_view_cubes(Figure& figure, ImDrawList* dl, ImFont* font, float ui_scal
 
 void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
 {
+    selection_ctx_.prune();
     if (!initialized_)
     {
         SPECTRA_LOG_WARN("ui", "build_ui called but ImGui is not initialized");
@@ -1202,7 +1203,11 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         std::vector<const Series*> selected;
         if (selection_ctx_.type == ui::SelectionType::Series)
             for (const auto& entry : selection_ctx_.selected_series)
-                selected.push_back(entry.series);
+            {
+                const Series* s = entry.series;
+                if (s)
+                    selected.push_back(s);
+            }
         data_interaction_->legend().set_selected_series(std::move(selected));
         data_interaction_->draw_overlays(io.DisplaySize.x, io.DisplaySize.y, &figure, overlay_dl);
         const float cube_scale = theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f;
@@ -1317,8 +1322,11 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         if (selection_ctx_.figure == current_figure_)
         {
             for (const auto& e : selection_ctx_.selected_series)
-                if (e.series)
-                    selected.push_back(e.series);
+            {
+                const Series* s = e.series;
+                if (s)
+                    selected.push_back(s);
+            }
             if (selected.empty() && selection_ctx_.type == ui::SelectionType::Series
                 && selection_ctx_.series)
                 selected.push_back(selection_ctx_.series);

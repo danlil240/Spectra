@@ -15,6 +15,7 @@
     #include <unordered_map>
     #include <vector>
 
+    #include "core/live_objects.hpp"
     #include "render/backend.hpp"
     #include "render/text_fit.hpp"
     #include "render/font_fallback.hpp"
@@ -364,7 +365,7 @@ class ImGuiIntegration
     {
         plot_label_regions_ = std::move(regions);
     }
-    bool plot_label_edit_active() const { return plot_label_edit_.axes != nullptr; }
+    bool plot_label_edit_active() const { return plot_label_edit_.axes.get() != nullptr; }
     void set_truncated_text_regions(std::vector<TruncatedTextRegion> regions)
     {
         truncated_text_regions_ = std::move(regions);
@@ -907,54 +908,6 @@ class ImGuiIntegration
         xform_param_open_ = false;
     }
 
-    // Axes @p ax is about to be destroyed (a layout took it out of its
-    // figure, which stays; its series go through notify_series_removed()):
-    // a selection or inspector context on it clears, and the dialogs that may
-    // hold it close.
-    void forget_axes(const AxesBase* ax)
-    {
-        const auto on = [ax](const ui::SelectionContext& c)
-        {
-            return c.axes == ax || c.axes_base == ax
-                   || std::any_of(c.selected_series.begin(),
-                                  c.selected_series.end(),
-                                  [ax](const ui::SelectedSeriesEntry& e)
-                                  { return e.axes == ax || e.axes_base == ax; });
-        };
-        if (on(selection_ctx_))
-            selection_ctx_.clear();
-        if (on(inspector_.context()))
-            inspector_.set_context({});
-        if (custom_transform_dialog_.is_open())
-            custom_transform_dialog_.close();
-        if (plot_overlay_dialog_.is_open())
-            plot_overlay_dialog_.close();
-        xform_param_open_ = false;
-    }
-
-    // Called when a series is about to be destroyed.  Clears any selection
-    // context entries that reference the doomed series so the inspector
-    // never dereferences a dangling pointer.
-    void notify_series_removed(const Series* s)
-    {
-        if (selection_ctx_.series == s)
-            selection_ctx_.clear();
-        else
-        {
-            auto& sv = selection_ctx_.selected_series;
-            for (auto it = sv.begin(); it != sv.end(); ++it)
-            {
-                if (it->series == s)
-                {
-                    sv.erase(it);
-                    if (sv.empty())
-                        selection_ctx_.clear();
-                    break;
-                }
-            }
-        }
-    }
-
     // ── Deferred series removal ──────────────────────────────────────
     // Series deletion must be deferred so the user's on_frame callback
     // (which may hold raw Series& references) runs before the series is
@@ -1363,17 +1316,19 @@ class ImGuiIntegration
     Figure* current_figure_ = nullptr;
 
     // Axes context menu state (right-click on canvas)
-    AxesBase* context_menu_axes_         = nullptr;   // Which axes was right-clicked (2D or 3D)
-    bool      context_menu_armed_        = false;
-    AxesBase* context_menu_pressed_axes_ = nullptr;
-    float     context_menu_press_x_      = 0.0f;
-    float     context_menu_press_y_      = 0.0f;
+    LivePtr<AxesBase> context_menu_axes_  = nullptr;   // Which axes was right-clicked (2D or 3D)
+    bool              context_menu_armed_ = false;
+    LivePtr<AxesBase> context_menu_pressed_axes_ = nullptr;
+    float             context_menu_press_x_      = 0.0f;
+    float             context_menu_press_y_      = 0.0f;
     // bool context_menu_open_ = false;  // Currently unused
 
     // Series under the right-click (see set_series_context_menu) and its rename popup.
+    // The series may be removed while the menu is open: the refs resolve to
+    // nullptr once it is gone, so the menu never acts on a dead series.
     bool                               series_context_menu_enabled_ = false;
     std::function<bool(const Series*)> series_context_accepts_;
-    Series*                            context_menu_series_ = nullptr;
+    LivePtr<Series>                    context_menu_series_ = nullptr;
     struct SeriesContextAction
     {
         std::string                        label;
@@ -1381,8 +1336,8 @@ class ImGuiIntegration
     };
     std::vector<SeriesContextAction> series_context_actions_;
     int                              pending_series_action_        = -1;
-    const Series*                    pending_series_action_target_ = nullptr;
-    Series*                          rename_series_                = nullptr;
+    LivePtr<const Series>            pending_series_action_target_ = nullptr;
+    LivePtr<Series>                  rename_series_                = nullptr;
     bool                             rename_requested_             = false;
     char                             rename_buf_[256]              = {};
 
@@ -1619,7 +1574,7 @@ class ImGuiIntegration
     std::vector<PlotLabelRegion>     plot_label_regions_;
     struct PlotLabelEdit
     {
-        Axes*         axes = nullptr;
+        LivePtr<Axes> axes = nullptr;
         PlotLabelKind kind = PlotLabelKind::Title;
         Rect          rect;
         std::string   text;

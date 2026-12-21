@@ -37,6 +37,7 @@ class DrawList
     void   replay(DrawSink& out) const;   // the recorded calls, in order
     size_t size() const;                  // number of recorded calls
     size_t bytes() const;                 // approximate heap bytes held
+    size_t style_count() const;           // entries in the style pool (for tests and measurements)
     bool   empty() const;
     void   clear();
 
@@ -47,6 +48,9 @@ class DrawList
     // and deduplicated intern (short class names; empty stays an empty view).
     std::string_view append(std::string_view s);
     std::string_view intern_name(std::string_view s);
+    // The style pool: reuse the last pushed style when the incoming one equals
+    // it (field by field), else push a copy (cls interned) and return its index.
+    uint32_t record_style(const VectorStyle& s);
 
     // One struct per DrawSink call; the variant is the recorded call.
     // string_view members point into the arena below (stable deque addresses).
@@ -77,40 +81,41 @@ class DrawList
     struct PathCall
     {
         int              indent;
-        std::string_view d;   // points into the arena
-        VectorStyle      s;
+        std::string_view d;       // points into the arena
+        uint32_t         style;   // index into the style pool
     };
     struct LineCall
     {
-        int         indent;
-        double      x1, y1, x2, y2;
-        VectorStyle s;
+        int      indent;
+        double   x1, y1, x2, y2;
+        uint32_t style;   // index into the style pool
     };
     struct PolygonCall
     {
-        int         indent;
-        uint32_t    first;   // first point of the polygon in the points pool
-        uint32_t    count;
-        VectorStyle s;
+        int      indent;
+        uint32_t first;   // first point of the polygon in the points pool
+        uint32_t count;
+        uint32_t style;   // index into the style pool
     };
     struct CircleCall
     {
-        int         indent;
-        double      cx, cy, r;
-        VectorStyle s;
+        int      indent;
+        double   cx, cy, r;
+        uint32_t style;   // index into the style pool
     };
     struct RectCall
     {
-        int         indent;
-        double      x, y, w, h, rx;
-        VectorStyle s;
+        int      indent;
+        double   x, y, w, h, rx;
+        uint32_t style;   // index into the style pool
     };
-    struct UseMarkerCall
+    struct MarkerRun
     {
-        int         indent;
-        int         marker;   // caller-chosen id, passed through unchanged
-        double      x, y;
-        VectorStyle s;
+        int      indent;
+        int      marker;   // caller-chosen id, passed through unchanged
+        uint32_t style;    // index into the style pool
+        uint32_t first;    // first point of the run in the points pool
+        uint32_t count;
     };
     struct ImageCall
     {
@@ -124,7 +129,7 @@ class DrawList
     };
     struct TextCall
     {
-        VectorText t;   // text, cls point into the arena
+        uint32_t idx;   // index into the texts side vector (VectorText is too big for Command)
     };
     struct SkippedSeries
     {
@@ -143,7 +148,7 @@ class DrawList
                                  PolygonCall,
                                  CircleCall,
                                  RectCall,
-                                 UseMarkerCall,
+                                 MarkerRun,
                                  ImageCall,
                                  TextCall,
                                  SkippedSeries>;
@@ -153,8 +158,11 @@ class DrawList
     std::unordered_set<std::string_view>
                              names;       // dedup index of the short names (views into arena)
     std::string_view         last_name;   // fast path: the previous call's name
-    std::vector<VectorPoint> points;      // pool: polygon points (no per-call vector)
-    std::vector<VectorGroup> groups;      // side vector for the group payloads
+    std::vector<VectorPoint> points;      // pool: polygon and marker-run points
+    std::vector<VectorStyle>
+        styles;   // pool: element styles (equal consecutive ones share an entry)
+    std::vector<VectorGroup> groups;   // side vector for the group payloads
+    std::vector<VectorText>  texts;    // side vector for the text payloads
 };
 
 // A DrawSink that appends every call to a DrawList.

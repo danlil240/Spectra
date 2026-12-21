@@ -39,6 +39,28 @@ void rewrite_style(VectorStyle& s, const std::unordered_map<int, int>& recorded_
     rewrite_gradient(s.stroke, recorded_to_target);
 }
 
+bool same_color(const Color& x, const Color& y)
+{
+    return x.r == y.r && x.g == y.g && x.b == y.b && x.a == y.a;
+}
+
+bool same_paint(const VectorPaint& x, const VectorPaint& y)
+{
+    return x.kind == y.kind && same_color(x.color, y.color) && x.gradient == y.gradient;
+}
+
+// Field-by-field style equality for the pool: cls and dash by content, the
+// optional colour by has_value + value, every other field by ==.
+bool same_style(const VectorStyle& x, const VectorStyle& y)
+{
+    return x.cls == y.cls && x.color.has_value() == y.color.has_value()
+           && (!x.color.has_value() || same_color(*x.color, *y.color)) && same_paint(x.fill, y.fill)
+           && x.fill_opacity == y.fill_opacity && same_paint(x.stroke, y.stroke)
+           && x.stroke_width == y.stroke_width && x.stroke_opacity == y.stroke_opacity
+           && x.join == y.join && x.cap == y.cap && x.dash == y.dash && x.opacity == y.opacity
+           && x.crisp_edges == y.crisp_edges && x.opacity_before_width == y.opacity_before_width;
+}
+
 }   // namespace
 
 // Append `s` to the arena and return a view of the copy (deque: stable
@@ -70,6 +92,15 @@ std::string_view DrawList::intern_name(std::string_view s)
     names.insert(v);
     last_name = v;
     return v;
+}
+
+uint32_t DrawList::record_style(const VectorStyle& s)
+{
+    if (!styles.empty() && same_style(styles.back(), s))
+        return static_cast<uint32_t>(styles.size() - 1);
+    styles.push_back(s);
+    styles.back().cls = intern_name(s.cls);
+    return static_cast<uint32_t>(styles.size() - 1);
 }
 
 void DrawList::replay(DrawSink& out) const
@@ -115,10 +146,10 @@ void DrawList::replay(DrawSink& out) const
                 else if constexpr (std::is_same_v<T, PathCall>)
                 {
                     if (grads.empty())
-                        out.path(c.indent, c.d, c.s);
+                        out.path(c.indent, c.d, styles[c.style]);
                     else
                     {
-                        VectorStyle s = c.s;
+                        VectorStyle s = styles[c.style];
                         rewrite_style(s, grads);
                         out.path(c.indent, c.d, s);
                     }
@@ -126,10 +157,10 @@ void DrawList::replay(DrawSink& out) const
                 else if constexpr (std::is_same_v<T, LineCall>)
                 {
                     if (grads.empty())
-                        out.line(c.indent, c.x1, c.y1, c.x2, c.y2, c.s);
+                        out.line(c.indent, c.x1, c.y1, c.x2, c.y2, styles[c.style]);
                     else
                     {
-                        VectorStyle s = c.s;
+                        VectorStyle s = styles[c.style];
                         rewrite_style(s, grads);
                         out.line(c.indent, c.x1, c.y1, c.x2, c.y2, s);
                     }
@@ -138,10 +169,10 @@ void DrawList::replay(DrawSink& out) const
                 {
                     const std::span<const VectorPoint> pts(points.data() + c.first, c.count);
                     if (grads.empty())
-                        out.polygon(c.indent, pts, c.s);
+                        out.polygon(c.indent, pts, styles[c.style]);
                     else
                     {
-                        VectorStyle s = c.s;
+                        VectorStyle s = styles[c.style];
                         rewrite_style(s, grads);
                         out.polygon(c.indent, pts, s);
                     }
@@ -149,10 +180,10 @@ void DrawList::replay(DrawSink& out) const
                 else if constexpr (std::is_same_v<T, CircleCall>)
                 {
                     if (grads.empty())
-                        out.circle(c.indent, c.cx, c.cy, c.r, c.s);
+                        out.circle(c.indent, c.cx, c.cy, c.r, styles[c.style]);
                     else
                     {
-                        VectorStyle s = c.s;
+                        VectorStyle s = styles[c.style];
                         rewrite_style(s, grads);
                         out.circle(c.indent, c.cx, c.cy, c.r, s);
                     }
@@ -160,23 +191,34 @@ void DrawList::replay(DrawSink& out) const
                 else if constexpr (std::is_same_v<T, RectCall>)
                 {
                     if (grads.empty())
-                        out.rect(c.indent, c.x, c.y, c.w, c.h, c.rx, c.s);
+                        out.rect(c.indent, c.x, c.y, c.w, c.h, c.rx, styles[c.style]);
                     else
                     {
-                        VectorStyle s = c.s;
+                        VectorStyle s = styles[c.style];
                         rewrite_style(s, grads);
                         out.rect(c.indent, c.x, c.y, c.w, c.h, c.rx, s);
                     }
                 }
-                else if constexpr (std::is_same_v<T, UseMarkerCall>)
+                else if constexpr (std::is_same_v<T, MarkerRun>)
                 {
                     if (grads.empty())
-                        out.use_marker(c.indent, c.marker, c.x, c.y, c.s);
+                    {
+                        const VectorStyle& st = styles[c.style];
+                        for (uint32_t i = 0; i < c.count; ++i)
+                        {
+                            const VectorPoint& p = points[c.first + i];
+                            out.use_marker(c.indent, c.marker, p.x, p.y, st);
+                        }
+                    }
                     else
                     {
-                        VectorStyle s = c.s;
+                        VectorStyle s = styles[c.style];
                         rewrite_style(s, grads);
-                        out.use_marker(c.indent, c.marker, c.x, c.y, s);
+                        for (uint32_t i = 0; i < c.count; ++i)
+                        {
+                            const VectorPoint& p = points[c.first + i];
+                            out.use_marker(c.indent, c.marker, p.x, p.y, s);
+                        }
                     }
                 }
                 else if constexpr (std::is_same_v<T, ImageCall>)
@@ -195,7 +237,7 @@ void DrawList::replay(DrawSink& out) const
                 }
                 else if constexpr (std::is_same_v<T, TextCall>)
                 {
-                    out.text(c.t);
+                    out.text(texts[c.idx]);
                 }
                 else if constexpr (std::is_same_v<T, SkippedSeries>)
                 {
@@ -216,6 +258,11 @@ bool DrawList::empty() const
     return commands.empty();
 }
 
+size_t DrawList::style_count() const
+{
+    return styles.size();
+}
+
 void DrawList::clear()
 {
     commands.clear();
@@ -223,7 +270,9 @@ void DrawList::clear()
     names.clear();
     last_name = std::string_view{};
     points.clear();
+    styles.clear();
     groups.clear();
+    texts.clear();
 }
 
 size_t DrawList::bytes() const
@@ -232,7 +281,11 @@ size_t DrawList::bytes() const
     for (const std::string& s : arena)
         n += s.capacity();
     n += points.capacity() * sizeof(VectorPoint);
+    n += styles.capacity() * sizeof(VectorStyle);
+    for (const VectorStyle& st : styles)
+        n += vec_bytes(st.dash);
     n += groups.capacity() * sizeof(VectorGroup);
+    n += texts.capacity() * sizeof(VectorText);
     for (const Command& cmd : commands)
     {
         std::visit(
@@ -243,18 +296,6 @@ size_t DrawList::bytes() const
                     n += vec_bytes(c.parts);
                 else if constexpr (std::is_same_v<T, GroupBegin>)
                     n += style_bytes(groups[c.idx].style);
-                else if constexpr (std::is_same_v<T, PathCall>)
-                    n += style_bytes(c.s);
-                else if constexpr (std::is_same_v<T, LineCall>)
-                    n += style_bytes(c.s);
-                else if constexpr (std::is_same_v<T, PolygonCall>)
-                    n += style_bytes(c.s);
-                else if constexpr (std::is_same_v<T, CircleCall>)
-                    n += style_bytes(c.s);
-                else if constexpr (std::is_same_v<T, RectCall>)
-                    n += style_bytes(c.s);
-                else if constexpr (std::is_same_v<T, UseMarkerCall>)
-                    n += style_bytes(c.s);
                 else if constexpr (std::is_same_v<T, ImageCall>)
                     n += vec_bytes(c.rgba);
             },
@@ -312,8 +353,7 @@ void DrawListRecorder::path(int indent, std::string_view d, const VectorStyle& s
     DrawList::PathCall cmd;
     cmd.indent = indent;
     cmd.d      = list.append(d);
-    cmd.s      = s;
-    cmd.s.cls  = list.intern_name(s.cls);
+    cmd.style  = list.record_style(s);
     list.commands.push_back(std::move(cmd));
 }
 
@@ -330,8 +370,7 @@ void DrawListRecorder::line(int                indent,
     cmd.y1     = y1;
     cmd.x2     = x2;
     cmd.y2     = y2;
-    cmd.s      = s;
-    cmd.s.cls  = list.intern_name(s.cls);
+    cmd.style  = list.record_style(s);
     list.commands.push_back(std::move(cmd));
 }
 
@@ -342,8 +381,7 @@ void DrawListRecorder::polygon(int indent, std::span<const VectorPoint> pts, con
     cmd.first  = static_cast<uint32_t>(list.points.size());
     cmd.count  = static_cast<uint32_t>(pts.size());
     list.points.insert(list.points.end(), pts.begin(), pts.end());
-    cmd.s     = s;
-    cmd.s.cls = list.intern_name(s.cls);
+    cmd.style = list.record_style(s);
     list.commands.push_back(std::move(cmd));
 }
 
@@ -354,8 +392,7 @@ void DrawListRecorder::circle(int indent, double cx, double cy, double r, const 
     cmd.cx     = cx;
     cmd.cy     = cy;
     cmd.r      = r;
-    cmd.s      = s;
-    cmd.s.cls  = list.intern_name(s.cls);
+    cmd.style  = list.record_style(s);
     list.commands.push_back(std::move(cmd));
 }
 
@@ -374,21 +411,36 @@ void DrawListRecorder::rect(int                indent,
     cmd.w      = w;
     cmd.h      = h;
     cmd.rx     = rx;
-    cmd.s      = s;
-    cmd.s.cls  = list.intern_name(s.cls);
+    cmd.style  = list.record_style(s);
     list.commands.push_back(std::move(cmd));
 }
 
 void DrawListRecorder::use_marker(int indent, int marker, double x, double y, const VectorStyle& s)
 {
-    DrawList::UseMarkerCall cmd;
+    const uint32_t style = list.record_style(s);
+    // Extend the previous run when it has the same indent, marker and style
+    // and its points sit at the end of the pool.
+    if (!list.commands.empty())
+    {
+        if (auto* run = std::get_if<DrawList::MarkerRun>(&list.commands.back()))
+        {
+            if (run->indent == indent && run->marker == marker && run->style == style
+                && run->first + run->count == static_cast<uint32_t>(list.points.size()))
+            {
+                list.points.push_back(VectorPoint{x, y});
+                ++run->count;
+                return;
+            }
+        }
+    }
+    DrawList::MarkerRun cmd;
     cmd.indent = indent;
     cmd.marker = marker;
-    cmd.x      = x;
-    cmd.y      = y;
-    cmd.s      = s;
-    cmd.s.cls  = list.intern_name(s.cls);
-    list.commands.push_back(std::move(cmd));
+    cmd.style  = style;
+    cmd.first  = static_cast<uint32_t>(list.points.size());
+    cmd.count  = 1;
+    list.points.push_back(VectorPoint{x, y});
+    list.commands.push_back(cmd);
 }
 
 void DrawListRecorder::image(int                      indent,
@@ -420,11 +472,11 @@ void DrawListRecorder::image(int                      indent,
 
 void DrawListRecorder::text(const VectorText& t)
 {
-    DrawList::TextCall cmd;
-    cmd.t      = t;
-    cmd.t.text = list.append(t.text);
-    cmd.t.cls  = list.intern_name(t.cls);
-    list.commands.push_back(std::move(cmd));
+    list.texts.push_back(t);
+    VectorText& stored = list.texts.back();
+    stored.text        = list.append(t.text);
+    stored.cls         = list.intern_name(t.cls);
+    list.commands.push_back(DrawList::TextCall{static_cast<uint32_t>(list.texts.size() - 1)});
 }
 
 void DrawListRecorder::note_skipped_series(std::string_view type_name,

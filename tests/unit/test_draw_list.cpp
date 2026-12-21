@@ -297,6 +297,30 @@ void drive(DrawSink& w)
     w.note_skipped_series("plotly", "series 1", "unsupported");
 }
 
+void drive_markers(DrawSink& w)
+{
+    VectorStyle s;
+    for (int i = 0; i < 1000; ++i)
+        w.use_marker(4, 5, i, i * 2, s);
+    VectorStyle s2 = s;
+    s2.cls         = "colored";
+    w.use_marker(4, 5, 1000, 2000, s2);
+    for (int i = 0; i < 10; ++i)
+        w.use_marker(4, 5, 1000 + i, 2000 + i, s);
+}
+
+void drive_alt(DrawSink& w)
+{
+    VectorStyle a;
+    a.cls         = "A";
+    VectorStyle b = a;
+    b.cls         = "B";
+    w.circle(0, 0, 0, 1, a);
+    w.circle(0, 1, 1, 1, b);
+    w.circle(0, 2, 2, 1, a);
+    w.circle(0, 3, 3, 1, b);
+}
+
 }   // namespace
 
 TEST(DrawList, RecordReplayMatchesDirect)
@@ -459,6 +483,51 @@ TEST(DrawList, PolygonPointsSurviveManyPolygons)
     EXPECT_NE(b.log.find("pts=0,500;1,500;2,500;3,500"), std::string::npos);   // i=500, n=4
     EXPECT_NE(b.log.find("pts=0,999;1,999;2,999;3,999;4,999;5,999"),
               std::string::npos);   // i=999, n=6
+}
+
+TEST(DrawList, MarkerRunsReplayEveryPoint)
+{
+    FakeSink a;
+    drive_markers(a);
+
+    DrawList list;
+    {
+        DrawListRecorder rec(list, "SVG");
+        drive_markers(rec);
+    }
+
+    FakeSink b;
+    list.replay(b);
+    EXPECT_EQ(a.log, b.log);
+    // Three runs (1000 + 1 + 10 points), not 1011 recorded calls.
+    EXPECT_LT(list.size(), 10u);
+}
+
+TEST(DrawList, StylesAreSharedButOrderKept)
+{
+    // 100 consecutive equal styles share one pool entry.
+    DrawList list;
+    {
+        DrawListRecorder rec(list, "SVG");
+        VectorStyle      a;
+        a.cls = "A";
+        for (int i = 0; i < 100; ++i)
+            rec.circle(0, i, i, 1, a);
+    }
+    EXPECT_EQ(list.style_count(), 1u);
+
+    // Alternating styles: every change pushes a new entry; replay keeps the order.
+    FakeSink direct;
+    drive_alt(direct);
+    DrawList alt;
+    {
+        DrawListRecorder rec(alt, "SVG");
+        drive_alt(rec);
+    }
+    FakeSink replayed;
+    alt.replay(replayed);
+    EXPECT_EQ(direct.log, replayed.log);
+    EXPECT_EQ(alt.style_count(), 4u);
 }
 
 }   // namespace spectra

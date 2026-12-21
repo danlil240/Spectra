@@ -135,6 +135,12 @@ struct SeriesTransformHooks
     // Removes a series created by a copy-mode transform (undo).  The app
     // defers this to a safe point in the frame; null removes it immediately.
     std::function<void(AxesBase*, Series*)> remove_series;
+    // The open figure that owns @p axes, or null.  When it names the figure
+    // of every target, the undo step is one edit_structure() step by node ID
+    // (no pointers; undo of a copy removes it through the undo manager's
+    // hook, which the app defers to the frame end).  Without it the step
+    // holds the axes and series (and remove_series is used).
+    std::function<Figure*(Axes*)> figure_of;
 };
 
 struct SeriesTransformResult

@@ -5,6 +5,8 @@
 #include <functional>
 #include <string>
 #include <memory>
+#include <span>
+#include <spectra/figure.hpp>
 #include <spectra/fwd.hpp>
 #include <unordered_map>
 #include <utility>
@@ -58,6 +60,7 @@ namespace spectra
 {
 
 class PluginManager;
+class OpsUndo;
 
 // Per-window UI subsystem bundle.
 // Groups all UI objects that were previously stack-local in App::run()
@@ -118,7 +121,10 @@ struct WindowUIContext
     CommandRegistry cmd_registry;
     ShortcutManager shortcut_mgr;
     UndoManager     undo_mgr;
-    CommandPalette  cmd_palette;
+    // undo_mgr's edit hook when the window's undo steps are ops (in-process
+    // app): its structure flips wait for the frame end (apply_deferred()).
+    std::shared_ptr<OpsUndo> ops_undo;
+    CommandPalette           cmd_palette;
 
     TabDragController tab_drag_controller;
 
@@ -284,6 +290,68 @@ struct WindowUIContext
         input_handler.clear_figure_cache(fig);
 #endif
         (void)fig;
+    }
+
+    // Ops took @p series and @p axes out of figure @p fig, which stays (an
+    // undo's flip, another window's ops; between frames): drop the pointers
+    // into those only (data tips, selection, the inspector and dialogs, axis
+    // links, view models, the input handler); the rest of the figure's state
+    // stays.  The series by the address they had: keys to drop, never read.
+    // The axes are alive while this runs.  An input handler whose active
+    // axes went shows the figure's first.
+    void forget_nodes(Figure&                        fig,
+                      std::span<const Series* const> series,
+                      std::span<Axes* const>         axes)
+    {
+#ifdef SPECTRA_USE_IMGUI
+        for (const Series* s : series)
+        {
+            if (data_interaction)
+                data_interaction->notify_series_removed(s);
+            if (imgui_ui)
+                imgui_ui->notify_series_removed(s);
+        }
+        for (Axes* ax : axes)
+        {
+            axis_link_mgr.remove_from_all(ax);
+            if (data_interaction)
+                data_interaction->forget_axes(ax);
+            if (imgui_ui)
+                imgui_ui->forget_axes(ax);
+        }
+        if (fig_mgr)
+            for (const FigureId id : fig_mgr->figure_ids())
+                if (fig_mgr->get_figure(id) == &fig)
+                {
+                    // View state is keyed by instance ID (never reused), so
+                    // the view models need no removal call; only the home
+                    // limits go.  The axes are alive here; the series may be
+                    // destroyed already, so nothing reads them.
+                    FigureState& st = fig_mgr->state(id);
+                    for (Axes* ax : axes)
+                        st.forget_home(ax);
+                }
+#endif
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+        if (!axes.empty())
+        {
+            for (Axes* ax : axes)
+                input_handler.forget_axes(&fig, ax);
+            if (input_handler.figure() == &fig && !input_handler.active_axes())
+            {
+                Axes* first = fig.axes().empty() ? nullptr : fig.axes()[0].get();
+                input_handler.set_active_axes(first);
+                if (first)
+                {
+                    const auto& vp = first->viewport();
+                    input_handler.set_viewport(vp.x, vp.y, vp.w, vp.h);
+                }
+            }
+        }
+#endif
+        (void)fig;
+        (void)series;
+        (void)axes;
     }
 
     // ── Background ticks (plugins) ──────────────────────────────────────

@@ -9,6 +9,7 @@
 #include <memory>
 #include <utility>
 
+#include "ui/commands/doc_edit.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/overlay/visibility_refit.hpp"
 
@@ -35,8 +36,8 @@ Axes* host_of(AxesBase* owner)
     return ax->is_twin() ? ax->twin_host() : ax;
 }
 
-// One host axes of the operation.  `parked` holds its right axis while a
-// step has removed it, so the step's undo puts back the same axes.
+// One host axes of the operation.  `parked` holds its right axis once the
+// move left it empty, until move_to_side() returns.
 struct HostEntry
 {
     series_ops::AxesRef   ref;
@@ -238,16 +239,25 @@ size_t move_to_side(const series_ops::Host&                   host,
     }
     if (st->items.empty())
         return 0;
-    const size_t n = relocate(*st, side);
-    if (n == 0)
-        return 0;
-    if (host.undo)
+
+    // One undo step by node ID (edit_structure()): Moves between the sides,
+    // a Layout op for a right axis made or removed, the views fitted.
+    std::vector<Figure*> figs;
+    for (const HostEntry& h : st->hosts)
     {
-        const Side back = side == Side::Right ? Side::Left : Side::Right;
-        host.undo->push(UndoAction{description,
-                                   [st, back]() { relocate(*st, back); },
-                                   [st, side]() { relocate(*st, side); }});
+        Figure* fig = host.figure ? host.figure(h.ref.figure) : nullptr;
+        if (fig && std::find(figs.begin(), figs.end(), fig) == figs.end())
+            figs.push_back(fig);
     }
+    size_t n = 0;
+    edit_structure(host.undo,
+                   figs,
+                   description,
+                   [&](StructureChange&) { n = relocate(*st, side); });
+    // A right axis left empty is gone: nothing may keep pointing at it.
+    for (HostEntry& h : st->hosts)
+        if (h.parked && host.axes_detached)
+            host.axes_detached(h.ref.figure, h.parked.get());
     return n;
 }
 

@@ -9,6 +9,7 @@
 #include <spectra/logger.hpp>
 
 #include "ui/app/window_ui_context.hpp"
+#include "ui/commands/doc_edit.hpp"
 #include "ui/commands/undoable_property.hpp"
 #include "ui/figures/figure_manager.hpp"
 
@@ -1118,9 +1119,6 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                      target = registry.get(fig_mgr.active_index());
                  if (!target)
                      return;
-                 std::optional<FigureAxisSnapshot> before_snap;
-                 if (had_figures)
-                     before_snap = capture_figure_axes(*target);
                  std::vector<Figure*> figs;
                  for (auto id : fig_mgr.figure_ids())
                  {
@@ -1128,15 +1126,15 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                      if (f)
                          figs.push_back(f);
                  }
-                 Workspace::apply(data, figs);
-                 if (before_snap)
-                 {
-                     auto after_snap = capture_figure_axes(*target);
-                     undo_mgr.push(UndoAction{"Load workspace",
-                                              [before = *before_snap]()
-                                              { restore_figure_axes(before); },
-                                              [after_snap]() { restore_figure_axes(after_snap); }});
-                 }
+                 // Into open figures: the target's change is one undo step
+                 // by node ID (as before, the other figures' is not).
+                 if (had_figures)
+                     edit(&undo_mgr,
+                          *target,
+                          "Load workspace",
+                          [&]() { Workspace::apply(data, figs); });
+                 else
+                     Workspace::apply(data, figs);
                  if (data_interaction)
                  {
                      data_interaction->set_crosshair(data.interaction.crosshair_enabled);

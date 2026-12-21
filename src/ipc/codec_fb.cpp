@@ -957,7 +957,7 @@ static std::vector<flatbuffers::Offset<fb::SeriesOp>> build_fb_series_ops(
 }
 
 // A flatbuffers vector of fb::SeriesOp back into std::vector<SeriesOp>.  A
-// null vector is empty; an op with a kind outside 0..3, or a Set with a node
+// null vector is empty; an op with a kind past Points, or a Set with a node
 // outside PropertyNode, refuses the payload.
 static std::optional<std::vector<SeriesOp>> read_fb_series_ops(
     const flatbuffers::Vector<flatbuffers::Offset<fb::SeriesOp>>* ops)
@@ -968,7 +968,7 @@ static std::optional<std::vector<SeriesOp>> read_fb_series_ops(
     out.reserve(ops->size());
     for (const auto* f : *ops)
     {
-        if (static_cast<uint8_t>(f->kind()) > static_cast<uint8_t>(SeriesOp::Kind::Layout))
+        if (static_cast<uint8_t>(f->kind()) > static_cast<uint8_t>(SeriesOp::Kind::Points))
             return std::nullopt;
         if (f->node() > static_cast<uint8_t>(PropertyNode::Annotation))
             return std::nullopt;

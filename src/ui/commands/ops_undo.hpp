@@ -1,16 +1,18 @@
 #pragma once
 
-// The in-process app's property undo steps as operations by node ID, not
-// callbacks that hold pointers to figures, axes or series (the window
-// process does the same with agent::WindowUndo).
+// The in-process app's property, structure and sample undo steps as
+// operations by node ID, not callbacks that hold pointers to figures, axes
+// or series (the window process does the same with agent::WindowUndo).
 //
-// UndoManager stays the window's undo stack (labels, groups, menus).  A
-// property edit made with edit() (ui/commands/doc_edit.hpp) comes to
-// edited() as ops by node ID with their inverse; the step holds the figure's
-// FigureId and those ops.  Every other action is left exactly as it is,
-// without a look at any figure: plugins (also from other threads), the
-// theme, the selection, view history and animations, structure and data
-// edits.
+// UndoManager stays the window's undo stack (labels, groups, menus).  An
+// edit made with edit() or edit_structure() (ui/commands/doc_edit.hpp)
+// comes to edited() as ops by node ID with their inverse; the step holds the
+// figure's FigureId and those ops.  Structure ops (Remove, Layout,
+// Create/Move) destroy series and axes, so with set_deferred() their flips
+// wait for apply_deferred() at the frame end.  Every other action is left
+// exactly as it is, without a look at any figure: plugins (also from other
+// threads), the theme, the selection, view history, animations and figure
+// lifecycle (opening and closing figures).
 //
 // Undo and redo are the same flip of a step: the ops that still apply to the
 // figure as it is now are applied, and their inverse becomes the step.  The
@@ -26,6 +28,7 @@
 
 #include <functional>
 #include <memory>
+#include <span>
 #include <vector>
 
 #include "ipc/message.hpp"
@@ -46,6 +49,15 @@ class OpsUndo : public std::enable_shared_from_this<OpsUndo>
     {
         std::function<std::vector<FigureId>()> ids;      // the window's figures
         std::function<Figure*(FigureId)>       figure;   // nullptr: closed
+        // A flip took @p series and @p axes out of figure @p id: drop what
+        // points into them (every window's UI: data tips, selection, links,
+        // view models, the input handler).  The series by the address they
+        // had: keys to drop, never to read (most are destroyed already; a
+        // Move makes its series again).  The axes (a Layout's, twins too)
+        // are alive while it runs and destroyed after.  May be empty.
+        std::function<
+            void(FigureId id, std::span<const Series* const> series, std::span<Axes* const> axes)>
+            dropped = {};
     };
 
     // Use through std::make_shared: the steps hold weak pointers to it.
@@ -57,8 +69,21 @@ class OpsUndo : public std::enable_shared_from_this<OpsUndo>
     bool edited(const DocEdit& edit, UndoAction& action);
 
     // Makes an OpsUndo for @p figures and sets it as @p mgr's edit hook,
-    // which owns it.  Returns it (for tests).
+    // which owns it, and deferred() as its wait check (no undo or redo while
+    // flips wait).  Returns it (for tests).
     static std::shared_ptr<OpsUndo> install(UndoManager& mgr, Figures figures);
+
+    // The app: a flip with structure ops (they destroy series and axes the
+    // UI may point into mid-frame), and every flip after it, waits for
+    // apply_deferred(), which the app calls at the frame end after its
+    // deferred series removals.  Off (tests, headless): flips apply at once.
+    void set_deferred(bool on) { deferring_ = on; }
+
+    // The flips waiting, in order, on the figures as they are now.
+    void apply_deferred();
+
+    // True while flips wait for apply_deferred().
+    bool deferred() const { return !waiting_.empty(); }
 
    private:
     struct Step
@@ -67,9 +92,12 @@ class OpsUndo : public std::enable_shared_from_this<OpsUndo>
         std::vector<ipc::SeriesOp> ops;   // what undoes (or redoes) it
     };
 
+    void flip_or_wait(const std::shared_ptr<Step>& step);
     void flip(Step& step);
 
-    Figures figures_;
+    Figures                            figures_;
+    bool                               deferring_ = false;
+    std::vector<std::shared_ptr<Step>> waiting_;
 };
 
 }   // namespace spectra

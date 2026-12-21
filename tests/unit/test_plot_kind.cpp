@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "ui/commands/command_registry.hpp"
+#include "ui/commands/ops_undo.hpp"
 #include "ui/commands/plot_kind.hpp"
 #include "ui/commands/series_ops.hpp"
 #include "ui/commands/undo_manager.hpp"
@@ -64,6 +65,9 @@ struct Fixture
                 }
         };
         host.undo = &undo;
+        // As the app: structure steps hold figure IDs (a closed figure's do
+        // nothing), not pointers.
+        OpsUndo::install(undo, OpsUndo::Figures{host.figure_ids, host.figure});
     }
 
     Figure&             fig() { return *figures[1]; }

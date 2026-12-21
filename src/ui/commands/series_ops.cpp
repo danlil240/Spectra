@@ -12,6 +12,9 @@
 #include <optional>
 #include <utility>
 
+#include "ipc/figure_document.hpp"
+#include "ipc/figure_ops.hpp"
+#include "ui/commands/doc_edit.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/figures/subplot_ops.hpp"
 #include "ui/input/selection_context.hpp"
@@ -309,6 +312,9 @@ Pending make_absent(Transaction& t)
             continue;
         it.snap    = SeriesClipboard::snapshot(*live);
         it.node_id = live->node_id();
+        // The undo step's Create needs its samples (the step's
+        // edit_structure() keeps only those it is told of).
+        keep_samples(*live);
         if (t.host.removed)
             t.host.removed(*axes, *live, t.move);
         // Hidden first: an auto-fitted view re-fits to what remains even
@@ -322,27 +328,63 @@ Pending make_absent(Transaction& t)
     return pending;
 }
 
-void push(const Host&                         host,
-          const std::string&                  description,
-          const std::shared_ptr<Transaction>& removed,
-          const std::shared_ptr<Transaction>& added)
+// The open figures of @p ids, once each.
+std::vector<Figure*> figures_of(const Host& host, const std::vector<FigureId>& ids)
 {
-    if (!host.undo)
-        return;
-    host.undo->push(UndoAction{description,
-                               [removed, added]()
-                               {
-                                   const Pending pending = added ? make_absent(*added) : Pending{};
-                                   if (removed)
-                                       make_present(*removed, pending);
-                               },
-                               [removed, added]()
-                               {
-                                   const Pending pending =
-                                       removed ? make_absent(*removed) : Pending{};
-                                   if (added)
-                                       make_present(*added, pending);
-                               }});
+    std::vector<Figure*> out;
+    for (FigureId id : ids)
+    {
+        Figure* fig = host.figure ? host.figure(id) : nullptr;
+        if (fig && std::find(out.begin(), out.end(), fig) == out.end())
+            out.push_back(fig);
+    }
+    return out;
+}
+
+// The figures of a transaction's items, and @p also.
+std::vector<FigureId> figure_ids_of(const Transaction& t, FigureId also = INVALID_FIGURE_ID)
+{
+    std::vector<FigureId> ids;
+    for (const Item& it : t.items)
+        ids.push_back(it.owner.figure);
+    if (also != INVALID_FIGURE_ID)
+        ids.push_back(also);
+    return ids;
+}
+
+// The undo step (edit_structure()) of series just put into their axes, the
+// figures' documents now without them before.  Returns the number recorded.
+size_t record_new(const Host&                   host,
+                  const std::vector<SeriesRef>& made,
+                  const std::string&            description)
+{
+    if (!host.undo || made.empty())
+        return 0;
+    std::vector<FigureId> ids;
+    for (const SeriesRef& ref : made)
+        ids.push_back(ref.owner.figure);
+    const std::vector<Figure*>       figs = figures_of(host, ids);
+    std::vector<ipc::FigureDocument> befores;
+    for (Figure* fig : figs)
+    {
+        // Encoded, every node has an ID (a window's host named its own).  No
+        // samples: the step's ops are Creates, undone by Removes.
+        ipc::FigureDocument d;
+        d.doc = ipc::encode_figure_doc(*fig);
+        std::vector<ipc::SeriesOp> removes;
+        for (const SeriesRef& ref : made)
+            if (host.figure(ref.owner.figure) == fig)
+            {
+                ipc::SeriesOp op;
+                op.kind   = ipc::SeriesOp::Kind::Remove;
+                op.series = ref.series->node_id();
+                removes.push_back(std::move(op));
+            }
+        if (!ipc::apply_ops(d, removes))
+            return 0;
+        befores.push_back(std::move(d));
+    }
+    return record_structure(host.undo, figs, std::move(befores), description) ? made.size() : 0;
 }
 
 std::shared_ptr<Transaction> removal_of(const Host& host, const std::vector<SeriesRef>& series)
@@ -381,12 +423,11 @@ std::vector<Series*> add_series(const Host&                        host,
         it.snap  = snap;
         t->items.push_back(std::move(it));
     }
-    make_present(*t);
+    const std::vector<Figure*> figs = figures_of(host, {target.figure});
+    edit_structure(host.undo, figs, description, [&](StructureChange&) { make_present(*t); });
     for (const Item& it : t->items)
         if (it.cell->live)
             created.push_back(it.cell->live);
-    if (!created.empty())
-        push(host, description, nullptr, t);
     return created;
 }
 
@@ -398,25 +439,17 @@ void record_added(const Host&                 host,
     AxesBase* axes = resolve(host, owner);
     if (!axes)
         return;
-    auto t  = std::make_shared<Transaction>();
-    t->host = host;
+    std::vector<SeriesRef> made;
     for (Series* s : created)
     {
         if (!axes_owns_series(*axes, s))
             continue;
-        // Every new series reaches the figure's other copies; only one that
-        // can be snapshot (and so removed and brought back) is an undo step.
+        // Every new series reaches the figure's other copies, and the step.
         if (host.added)
             host.added(*axes, *s, false, place_without(*axes, s, {}));
-        if (!can_snapshot(*s))
-            continue;
-        Item it;
-        it.owner = owner;
-        it.cell  = cell_of(host, s);
-        t->items.push_back(std::move(it));
+        made.push_back({owner, s});
     }
-    if (!t->items.empty())
-        push(host, description, nullptr, t);
+    record_new(host, made, description);
 }
 
 size_t remove_series(const Host&                   host,
@@ -426,9 +459,16 @@ size_t remove_series(const Host&                   host,
     auto t = removal_of(host, series);
     if (t->items.empty())
         return 0;
-    const size_t n = t->items.size();
-    make_absent(*t);
-    push(host, description, t, nullptr);
+    const size_t               n    = t->items.size();
+    const std::vector<Figure*> figs = figures_of(host, figure_ids_of(*t));
+    edit_structure(host.undo,
+                   figs,
+                   description,
+                   [&](StructureChange& c)
+                   {
+                       const Pending pending = make_absent(*t);
+                       c.leaving.insert(c.leaving.end(), pending.begin(), pending.end());
+                   });
     return n;
 }
 
@@ -456,18 +496,26 @@ std::vector<Series*> replace_series(const Host&                     host,
     }
     if (removed->items.empty())
         return created;
-    const Pending pending = make_absent(*removed);
-    for (size_t k = 0; k < added->items.size(); ++k)
-    {
-        // A replacement takes the place and node ID of the series it replaces.
-        added->items[k].index   = removed->items[k].index;
-        added->items[k].node_id = removed->items[k].node_id;
-    }
-    make_present(*added, pending);
+    const std::vector<Figure*> figs = figures_of(host, figure_ids_of(*removed));
+    edit_structure(host.undo,
+                   figs,
+                   description,
+                   [&](StructureChange& c)
+                   {
+                       const Pending pending = make_absent(*removed);
+                       for (size_t k = 0; k < added->items.size(); ++k)
+                       {
+                           // A replacement takes the place and node ID of the
+                           // series it replaces.
+                           added->items[k].index   = removed->items[k].index;
+                           added->items[k].node_id = removed->items[k].node_id;
+                       }
+                       make_present(*added, pending);
+                       c.leaving.insert(c.leaving.end(), pending.begin(), pending.end());
+                   });
     for (const Item& it : added->items)
         if (it.cell->live)
             created.push_back(it.cell->live);
-    push(host, description, removed, added);
     return created;
 }
 
@@ -502,13 +550,18 @@ size_t transfer_series(const Host&                   host,
             one_figure = one_figure && src.owner.figure == target.figure;
         source->move = added->move = one_figure;
     }
-    Pending pending;
-    if (copy)
-        source.reset();
-    else
-        pending = make_absent(*source);
-    make_present(*added, pending);
-    push(host, description, source, added);
+    const std::vector<Figure*> figs = figures_of(host, figure_ids_of(*source, target.figure));
+    edit_structure(host.undo,
+                   figs,
+                   description,
+                   [&](StructureChange& c)
+                   {
+                       Pending pending;
+                       if (!copy)
+                           pending = make_absent(*source);
+                       make_present(*added, pending);
+                       c.leaving.insert(c.leaving.end(), pending.begin(), pending.end());
+                   });
     return added->items.size();
 }
 
@@ -521,63 +574,37 @@ Axes* fill_new_subplot(const Host&                       host,
     Figure* fig = host.figure ? host.figure(figure) : nullptr;
     if (!fig || !fill)
         return nullptr;
-    const int rows_before = fig->grid_rows();
-    Axes*     made        = add_subplot(*fig, near, false);
-    if (!made)
-        return nullptr;
 
-    // One undo step that also takes the new subplot away again (X3): the
-    // contents go first, then the empty subplot is detached.  The detached
-    // axes is kept alive by the step (redo puts it back), so no pointer to
-    // it the UI may still hold (or a deferred removal) dangles.
-    struct Added
-    {
-        FigureId              figure = INVALID_FIGURE_ID;
-        Axes*                 axes   = nullptr;
-        std::unique_ptr<Axes> held;
-        size_t                slot        = 0;
-        int                   rows_before = 1;
-        int                   rows        = 1;
-        int                   cols        = 1;
-    };
-    auto added         = std::make_shared<Added>();
-    added->figure      = figure;
-    added->axes        = made;
-    added->rows_before = rows_before;
-    added->rows        = fig->grid_rows();
-    added->cols        = fig->grid_cols();
+    // One undo step (X3) that also takes the new subplot away again: its
+    // undo removes the contents, then the subplot (a Layout op), by node ID.
+    // What fill() changes in this figure is in the step; a step it pushes of
+    // its own (another figure, a property) is grouped with it.
+    Axes*                      made   = nullptr;
+    bool                       filled = false;
+    const std::vector<Figure*> figs{fig};
     if (host.undo)
         host.undo->begin_group(description);
-    const bool filled = fill(*made);
-    if (filled && host.undo)
-        host.undo->push(UndoAction{
-            description,
-            [host, added]()
-            {
-                Figure* f = host.figure ? host.figure(added->figure) : nullptr;
-                if (!f || added->held)
-                    return;
-                added->held = detach_subplot(*f, added->axes, added->slot, added->rows_before);
-                if (added->held && host.axes_detached)
-                    host.axes_detached(added->held.get());
-            },
-            [host, added]()
-            {
-                Figure* f = host.figure ? host.figure(added->figure) : nullptr;
-                if (f && added->held)
-                    reattach_subplot(*f, added->held, added->slot, added->rows, added->cols);
-            }});
+    edit_structure(host.undo,
+                   figs,
+                   description,
+                   [&](StructureChange&)
+                   {
+                       const int rows_before = fig->grid_rows();
+                       made                  = add_subplot(*fig, near, false);
+                       if (!made)
+                           return;
+                       filled = fill(*made);
+                       if (!filled)
+                       {
+                           // Nothing went in: no empty subplot is left behind.
+                           // It was made just now, so nothing holds it yet.
+                           size_t slot = 0;
+                           detach_subplot(*fig, made, slot, rows_before);
+                       }
+                   });
     if (host.undo)
         host.undo->end_group();
-    if (!filled)
-    {
-        // Nothing went in: no empty subplot is left behind.  It was made
-        // just now, so nothing holds it yet.
-        size_t slot = 0;
-        detach_subplot(*fig, made, slot, rows_before);
-        return nullptr;
-    }
-    return made;
+    return filled ? made : nullptr;
 }
 
 Axes* transfer_to_new_subplot(const Host&        host,
@@ -689,22 +716,15 @@ size_t record_added_since(const Host&         host,
     const auto added = added_since(host, before);
     if (added.empty() || !host.undo)
         return 0;
-    auto t  = std::make_shared<Transaction>();
-    t->host = host;
-    for (const SeriesRef& ref : added)
-    {
-        if (!can_snapshot(*ref.series))
-            continue;
-        Item it;
-        it.owner = ref.owner;
-        it.cell  = cell_of(host, ref.series);
-        t->items.push_back(std::move(it));
-    }
-    if (t->items.empty())
-        return 0;
-    const size_t n = t->items.size();
-    push(host, description, nullptr, t);
-    return n;
+    // Every new series reaches the figure's other copies (one named already
+    // is left alone), then the step.
+    if (host.added)
+        for (const SeriesRef& ref : added)
+            host.added(*ref.owner.axes,
+                       *ref.series,
+                       false,
+                       place_without(*ref.owner.axes, ref.series, {}));
+    return record_new(host, added, description);
 }
 
 }   // namespace spectra::series_ops

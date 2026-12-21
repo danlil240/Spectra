@@ -80,9 +80,10 @@ struct Host
     std::function<void(AxesBase& owner, Series& series, bool moved)>               removed;
     std::function<void(AxesBase& owner, Series& series, bool moved, size_t index)> added;
     UndoManager*                                                                   undo = nullptr;
-    // Called when undo takes a subplot out of its figure (the subplot made
-    // by transfer_to_new_subplot); drop links and selections that name it.
-    std::function<void(AxesBase* axes)> axes_detached;
+    // Called when axes leave figure @p figure and are about to be destroyed
+    // (a right axis left empty by y_axis_ops::move_to_side): nothing may keep
+    // pointing at them (links, selection, data tips, the input handler).
+    std::function<void(FigureId figure, AxesBase* axes)> axes_detached;
     // Live series -> its cell; shared by every copy of the host.
     std::shared_ptr<SeriesCells> cells = std::make_shared<SeriesCells>();
 };

@@ -13,6 +13,7 @@
 
 #include "math/data_transform.hpp"
 #include "series_clipboard.hpp"
+#include "ui/commands/doc_edit.hpp"
 #include "ui/input/selection_context.hpp"
 #include "undo_manager.hpp"
 
@@ -633,89 +634,123 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
     if (pending.empty())
         return result;
 
-    for (auto& p : pending)
+    std::vector<Figure*> figs;
+    bool                 by_ops = undo && hooks.figure_of;
+    if (by_ops)
     {
-        Series&      src   = *p.target.series;
-        const double x_off = spec.x_absolute ? 0.0 : src.x_offset();
-        const auto   name  = transformed_series_name(src.label(), spec.suffix, p.index);
-
-        if (mode == SeriesTransformMode::Overwrite)
+        for (auto& p : pending)
         {
-            OverwriteRecord o;
-            o.axes        = p.target.axes;
-            o.series      = &src;
-            const auto xs = series_x(src);
-            const auto ys = series_y(src);
-            o.old_x.assign(xs.begin(), xs.end());
-            o.old_y.assign(ys.begin(), ys.end());
-            o.old_x_off = src.x_offset();
-            o.old_y_off = src.y_offset();
-            o.old_label = src.label();
-            o.new_x     = std::move(p.x);
-            o.new_y     = std::move(p.y);
-            o.new_x_off = x_off;
-            o.new_label = name;
-            set_series_data(src, o.new_x, o.new_y, o.new_x_off, 0.0);
-            src.label(o.new_label);
-            state->overwrites.push_back(std::move(o));
+            Figure* f = hooks.figure_of(p.target.axes);
+            if (!f)
+            {
+                by_ops = false;
+                break;
+            }
+            if (std::find(figs.begin(), figs.end(), f) == figs.end())
+                figs.push_back(f);
         }
-        else
-        {
-            CopyRecord c;
-            c.axes         = p.target.axes;
-            c.source       = &src;
-            c.snap         = SeriesClipboard::snapshot(src);
-            c.snap.x_data  = std::move(p.x);
-            c.snap.y_data  = std::move(p.y);
-            c.snap.label   = name;
-            c.snap.visible = true;
-            c.x_off        = x_off;
-            make_distinguishable(c.snap, *c.axes);
-            c.current = create_copy(*c.axes, c.source, c.snap, c.x_off);
-            if (c.current)
-                result.created.push_back(c.current);
-            state->copies.push_back(std::move(c));
-        }
-        ++result.applied;
     }
 
-    for (auto& a : state->axes)
+    const auto apply_all = [&](StructureChange& told)
     {
-        // Y label: overwrite mode only, when every series of the axes changed.
-        if (mode == SeriesTransformMode::Overwrite && spec.changes_units
-            && !a.axes->ylabel().empty())
+        for (auto& p : pending)
         {
-            const auto& sv  = a.axes->series();
-            const bool  all = std::all_of(sv.begin(),
-                                         sv.end(),
-                                         [&](const std::unique_ptr<Series>& s)
-                                         {
-                                             return std::any_of(state->overwrites.begin(),
-                                                                state->overwrites.end(),
-                                                                [&](const OverwriteRecord& o)
-                                                                { return o.series == s.get(); });
-                                         });
-            if (all)
+            Series&      src   = *p.target.series;
+            const double x_off = spec.x_absolute ? 0.0 : src.x_offset();
+            const auto   name  = transformed_series_name(src.label(), spec.suffix, p.index);
+
+            if (mode == SeriesTransformMode::Overwrite)
             {
-                a.relabeled  = true;
-                a.old_ylabel = a.axes->ylabel();
-                a.new_ylabel = a.old_ylabel + " \xC2\xB7 " + spec.suffix;
-                a.axes->ylabel(a.new_ylabel);
-                result.relabeled.push_back(a.axes);
+                OverwriteRecord o;
+                o.axes        = p.target.axes;
+                o.series      = &src;
+                const auto xs = series_x(src);
+                const auto ys = series_y(src);
+                o.old_x.assign(xs.begin(), xs.end());
+                o.old_y.assign(ys.begin(), ys.end());
+                o.old_x_off = src.x_offset();
+                o.old_y_off = src.y_offset();
+                o.old_label = src.label();
+                o.new_x     = std::move(p.x);
+                o.new_y     = std::move(p.y);
+                o.new_x_off = x_off;
+                o.new_label = name;
+                keep_samples(src);   // the undo's Samples op holds them
+                set_series_data(src, o.new_x, o.new_y, o.new_x_off, 0.0);
+                src.label(o.new_label);
+                told.resampled.push_back(&src);
+                state->overwrites.push_back(std::move(o));
+            }
+            else
+            {
+                CopyRecord c;
+                c.axes         = p.target.axes;
+                c.source       = &src;
+                c.snap         = SeriesClipboard::snapshot(src);
+                c.snap.x_data  = std::move(p.x);
+                c.snap.y_data  = std::move(p.y);
+                c.snap.label   = name;
+                c.snap.visible = true;
+                c.x_off        = x_off;
+                make_distinguishable(c.snap, *c.axes);
+                c.current = create_copy(*c.axes, c.source, c.snap, c.x_off);
+                if (c.current)
+                    result.created.push_back(c.current);
+                state->copies.push_back(std::move(c));
+            }
+            ++result.applied;
+        }
+
+        for (auto& a : state->axes)
+        {
+            // Y label: overwrite mode only, when every series of the axes changed.
+            if (mode == SeriesTransformMode::Overwrite && spec.changes_units
+                && !a.axes->ylabel().empty())
+            {
+                const auto& sv  = a.axes->series();
+                const bool  all = std::all_of(sv.begin(),
+                                             sv.end(),
+                                             [&](const std::unique_ptr<Series>& s)
+                                             {
+                                                 return std::any_of(state->overwrites.begin(),
+                                                                    state->overwrites.end(),
+                                                                    [&](const OverwriteRecord& o) {
+                                                                        return o.series == s.get();
+                                                                    });
+                                             });
+                if (all)
+                {
+                    a.relabeled  = true;
+                    a.old_ylabel = a.axes->ylabel();
+                    a.new_ylabel = a.old_ylabel + " \xC2\xB7 " + spec.suffix;
+                    a.axes->ylabel(a.new_ylabel);
+                    result.relabeled.push_back(a.axes);
+                }
+            }
+            if (view_needs_fit(*a.axes, a.old_x, a.old_y))
+            {
+                a.rescaled = true;
+                a.axes->auto_fit();
+                result.rescaled.push_back(a.axes);
             }
         }
-        if (view_needs_fit(*a.axes, a.old_x, a.old_y))
-        {
-            a.rescaled = true;
-            a.axes->auto_fit();
-            result.rescaled.push_back(a.axes);
-        }
+    };
+
+    const std::string label = spec.description.empty() ? "Apply transform" : spec.description;
+    if (by_ops)
+    {
+        // One step by node ID: overwritten series get their samples back in
+        // place (a Samples op each), copies are taken out and made again.
+        edit_structure(undo, figs, label, apply_all);
+        return result;
     }
+    StructureChange none;
+    apply_all(none);
 
     if (undo)
     {
         UndoAction action;
-        action.description = spec.description.empty() ? "Apply transform" : spec.description;
+        action.description = label;
         action.undo_fn     = [state]() { undo_state(*state); };
         action.redo_fn     = [state]() { redo_state(*state); };
         undo->push(std::move(action));

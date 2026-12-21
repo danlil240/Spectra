@@ -2286,3 +2286,125 @@ TEST(DaemonFigures, AnAppsFigureRefusesOps)
     EXPECT_FALSE(model.apply_ops(id, std::vector<ipc::SeriesOp>{remove}, &why));
     EXPECT_FALSE(why.empty());
 }
+
+// A Samples op: the line takes the new samples in place everywhere (the window
+// keeps its series object), and the backend sends the series' samples again.
+TEST_F(DaemonDocuments, ASamplesOpReplacesInPlaceEverywhere)
+{
+    const uint32_t i    = h->index_of_type("line");
+    const uint64_t node = h->rs(i).node_id();
+    ASSERT_NE(node, 0u);
+
+    // New samples: a scratch line of six points, different from the fixture's.
+    Figure      scratch;
+    LineSeries& fresh =
+        scratch.subplot(1, 1, 1).line(std::vector<float>{0.f, 1.f, 2.f, 3.f, 4.f, 5.f},
+                                      std::vector<float>{6.f, 5.f, 4.f, 3.f, 2.f, 1.f});
+    ipc::SeriesOp samples;
+    samples.kind    = ipc::SeriesOp::Kind::Samples;
+    samples.series  = node;
+    samples.samples = doc::encode_samples(fresh);
+    ASSERT_EQ(samples.samples.size(), 1u);
+    const std::vector<ipc::SeriesOp> ops{samples};
+
+    // The window's series object, before the op.
+    const Series* before = nullptr;
+    for (const Series* s : ipc::figure_series(*h->window.figure))
+        if (s->node_id() == node)
+            before = s;
+    ASSERT_TRUE(before);
+
+    ASSERT_TRUE(ipc::apply_ops(h->window.cache, ops));
+    h->window.doc = h->window.cache.doc;
+    ASSERT_TRUE(ipc::apply_ops(*h->window.figure, ops, ipc::OpsMode::Lenient));
+    std::string why;
+    ASSERT_TRUE(ipc::apply_ops(*h->ref, ops, ipc::OpsMode::Strict)) << why;
+    ASSERT_TRUE(h->model.apply_ops(h->id, ops, &why)) << why;
+
+    for (auto& u :
+         h->feed.window_updates(std::vector<uint64_t>{h->id}, 1, [](uint64_t) { return true; }))
+        h->window.feed(u.messages);
+    h->expect_same("after Samples");
+
+    // The window took the samples in place: its series is still the same object.
+    const Series* after = nullptr;
+    for (const Series* s : ipc::figure_series(*h->window.figure))
+        if (s->node_id() == node)
+            after = s;
+    ASSERT_TRUE(after);
+    EXPECT_EQ(after, before) << "the window's series was rebuilt";
+    const auto* wl = dynamic_cast<const LineSeries*>(after);
+    ASSERT_TRUE(wl);
+    EXPECT_EQ(wl->point_count(), 6u);
+}
+
+// A Points op: the series takes the points in place everywhere (the windows
+// apply the op themselves; the backend sends no samples), and the reference
+// keeps its object.
+TEST_F(DaemonDocuments, APointsOpRewritesInPlaceEverywhere)
+{
+    const uint32_t i = h->index_of_type("line");
+    Series&        s = h->rs(i);
+    ASSERT_GE(point_count_of(s), 2u) << "point 1 must exist";
+    const uint64_t node = s.node_id();
+
+    // One new point: a scratch line of one point.
+    Figure      scratch;
+    LineSeries& one =
+        scratch.subplot(1, 1, 1).line(std::vector<float>{9.f}, std::vector<float>{7.f});
+    ipc::SeriesOp points;
+    points.kind    = ipc::SeriesOp::Kind::Points;
+    points.series  = node;
+    points.index   = 1;
+    points.samples = {doc::encode_points(one, 0, 1)};
+    ASSERT_EQ(points.samples.size(), 1u);
+    const std::vector<ipc::SeriesOp> ops{points};
+
+    ASSERT_TRUE(ipc::apply_ops(h->window.cache, ops));
+    h->window.doc = h->window.cache.doc;
+    ASSERT_TRUE(ipc::apply_ops(*h->window.figure, ops, ipc::OpsMode::Lenient));
+    std::string why;
+    ASSERT_TRUE(ipc::apply_ops(*h->ref, ops, ipc::OpsMode::Strict)) << why;
+    ASSERT_TRUE(h->model.apply_ops(h->id, ops, &why)) << why;
+
+    // The reference kept its object, and point 1 has the new x and y.
+    EXPECT_EQ(&h->rs(i), &s);
+    const LineSeries& ref_line = h->rs_as<LineSeries>(i);
+    ASSERT_GE(ref_line.y_data().size(), 2u);
+    EXPECT_FLOAT_EQ(ref_line.x_data()[1], 9.f);
+    EXPECT_FLOAT_EQ(ref_line.y_data()[1], 7.f);
+
+    const int full = h->window.full;
+    for (auto& u :
+         h->feed.window_updates(std::vector<uint64_t>{h->id}, 1, [](uint64_t) { return true; }))
+        h->window.feed(u.messages);
+    EXPECT_EQ(h->window.full, full) << "the updates carried a whole document";
+    h->expect_same("after Points");
+}
+
+// A Points op that reaches past the last point is refused: the model changes
+// nothing, not even the revision.
+TEST_F(DaemonDocuments, APointsOpPastTheEndIsRefused)
+{
+    const uint32_t i = h->index_of_type("line");
+    Series&        s = h->rs(i);
+    const size_t   n = point_count_of(s);
+    ASSERT_GE(n, 1u);
+
+    // A two-point buffer at the last point reaches one point past the end.
+    Figure      scratch;
+    LineSeries& two =
+        scratch.subplot(1, 1, 1).line(std::vector<float>{0.f, 1.f}, std::vector<float>{0.f, 1.f});
+    ipc::SeriesOp points;
+    points.kind    = ipc::SeriesOp::Kind::Points;
+    points.series  = s.node_id();
+    points.index   = n - 1;
+    points.samples = {doc::encode_points(two, 0, 2)};
+    ASSERT_EQ(points.samples.size(), 1u);
+
+    const auto  rev = h->model.revision();
+    std::string why;
+    EXPECT_FALSE(h->model.apply_ops(h->id, std::vector<ipc::SeriesOp>{points}, &why));
+    EXPECT_FALSE(why.empty());
+    EXPECT_EQ(h->model.revision(), rev);
+}

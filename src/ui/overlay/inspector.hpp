@@ -54,8 +54,9 @@ class Inspector
     // Deferred series removal callback (set by ImGuiIntegration)
     using DeferRemovalFn = std::function<void(AxesBase*, Series*)>;
     void set_defer_series_removal(DeferRemovalFn fn) { defer_removal_ = std::move(fn); }
-    // The user deleted a series with a row button (or its redo), and an undo
-    // created it again (series_ops::Host::removed / added; never `moved`).
+    // The user deleted a series with a row button (series_ops::Host::removed;
+    // never `moved`).  The `added` hook is no longer called: undo makes the
+    // series again by node ID through the undo manager's hook.
     using SeriesRemovedFn = std::function<void(AxesBase&, Series&, bool moved)>;
     using SeriesAddedFn   = std::function<void(AxesBase&, Series&, bool moved, size_t index)>;
     void set_series_structure_hooks(SeriesRemovedFn removed, SeriesAddedFn added)
@@ -71,8 +72,9 @@ class Inspector
     }
 
     // Add a dashed reference line to @p ax at y = @p value (horizontal) or
-    // x = @p value, undoable through the undo manager when one is set.  The
-    // REFERENCE LINES section's "+ Horizontal" / "+ Vertical" buttons.
+    // x = @p value, undoable (one step by node ID) when an undo manager is set
+    // and the inspector has drawn a figure.  The REFERENCE LINES section's
+    // "+ Horizontal" / "+ Vertical" buttons.
     Series& add_reference_line(Axes& ax, bool horizontal, double value);
 
     // Undo history for property edits (not owned; may be null).

@@ -977,3 +977,41 @@ TEST(SetProperties, StructureIsComparedInPlace)
     EXPECT_FALSE(ipc::same_document_structure(junk, twin));
     EXPECT_FALSE(ipc::same_document_structure(twin, {}));
 }
+
+// The new in-place kinds survive the wire.
+TEST(SetProperties, SamplesAndPointsOpsRoundTrip)
+{
+    ipc::SeriesOp samples_op;
+    samples_op.kind    = ipc::SeriesOp::Kind::Samples;
+    samples_op.series  = 7;
+    samples_op.samples = {{1, 2, 3}, {4, 5}};
+    ipc::SeriesOp points_op;
+    points_op.kind    = ipc::SeriesOp::Kind::Points;
+    points_op.series  = 9;
+    points_op.index   = 3;
+    points_op.samples = {{6, 7, 8, 9}};
+
+    ipc::StateOpsPayload state;
+    state.figure_id = 9;
+    state.ops       = {samples_op, points_op};
+    const auto got  = ipc::decode_state_ops(ipc::encode_state_ops(state));
+    ASSERT_TRUE(got);
+    ASSERT_EQ(got->ops.size(), 2u);
+    EXPECT_EQ(got->ops[0].kind, ipc::SeriesOp::Kind::Samples);
+    EXPECT_EQ(got->ops[0].series, 7u);
+    EXPECT_EQ(got->ops[0].samples, (std::vector<std::vector<uint8_t>>{{1, 2, 3}, {4, 5}}));
+    EXPECT_EQ(got->ops[1].kind, ipc::SeriesOp::Kind::Points);
+    EXPECT_EQ(got->ops[1].series, 9u);
+    EXPECT_EQ(got->ops[1].index, 3u);
+    EXPECT_EQ(got->ops[1].samples, (std::vector<std::vector<uint8_t>>{{6, 7, 8, 9}}));
+    EXPECT_EQ(got->ops, state.ops);
+    EXPECT_FALSE(ipc::decode_state_ops(std::vector<uint8_t>{1, 2, 3}));
+
+    ipc::ReqApplyOpsPayload req;
+    req.figure_id   = 9;
+    req.ops         = {samples_op, points_op};
+    const auto sent = ipc::decode_req_apply_ops(ipc::encode_req_apply_ops(req));
+    ASSERT_TRUE(sent);
+    EXPECT_EQ(sent->ops, req.ops);
+    EXPECT_FALSE(ipc::decode_req_apply_ops(std::vector<uint8_t>{1, 2, 3}));
+}

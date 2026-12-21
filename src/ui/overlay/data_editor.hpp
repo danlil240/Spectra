@@ -53,6 +53,13 @@ class DataEditor
     void draw_series_selector(AxesBase& axes);
     void draw_data_table_2d(Series& series, int series_idx, bool multi_series_mode);
     void draw_data_table_3d(Series& series, int series_idx, bool multi_series_mode);
+    // Runs @p change (a cell edit of point @p point of @p series) as one undo
+    // step by node ID on the figure drawn (edit_structure(), a Points op), or
+    // plainly without an undo manager.
+    void commit_samples(Series&                      series,
+                        size_t                       point,
+                        std::string                  label,
+                        const std::function<void()>& change);
 
     int selected_axes_   = -1;
     int selected_series_ = -1;
@@ -61,7 +68,8 @@ class DataEditor
     const Series*         highlighted_series_      = nullptr;
     size_t                highlighted_point_index_ = 0;
     PointSelectedCallback on_point_selected_;
-    UndoManager*          undo_mgr_ = nullptr;
+    UndoManager*          undo_mgr_     = nullptr;
+    Figure*               drawn_figure_ = nullptr;   // the figure draw() last showed
 
     // Persistent accordion open state for "All Series" view.
     std::unordered_map<std::string, bool> section_open_;

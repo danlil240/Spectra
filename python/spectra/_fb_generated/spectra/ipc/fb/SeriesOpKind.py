@@ -8,3 +8,5 @@ class SeriesOpKind(object):
     MOVE = 2
     SET = 3
     LAYOUT = 4
+    SAMPLES = 5
+    POINTS = 6

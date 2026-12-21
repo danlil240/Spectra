@@ -27,7 +27,9 @@
 #include <spectra/series_stats.hpp>
 
 #include "dual_mode_harness.hpp"
+#include "ui/commands/doc_edit.hpp"
 #include "ui/commands/series_ops.hpp"
+#include "ui/commands/y_axis_ops.hpp"
 #include "ui/commands/undoable_property.hpp"
 
 namespace spectra::test::dual
@@ -668,5 +670,132 @@ TEST(DualMode, NewSeriesAfterAWindowDelete)
     d.expect_same("undo delete b");
 }
 
+// Delete, add and move through the real commands, each undone and redone: the
+// model and the window agree.
+TEST(DualMode, StructureUndoRedo)
+{
+    Dual           d;
+    const uint32_t ax0 = d.subplot(2, 1, 1);
+    const uint32_t ax1 = d.subplot(2, 1, 2);
+    d.plot(ax0, line_spec("a"));
+    d.plot(ax0, line_spec("b"));
+    d.expect_same("plots");
+
+    d.ui([ax1](Ui& u)
+         { series_ops::transfer_series(u.host, {u.ref("b")}, u.axes_ref(ax1), false, "Move b"); });
+    d.expect_same("move b");
+    d.ui([](Ui& u) { u.undo.undo(); });
+    d.expect_same("undo move");
+    d.ui([](Ui& u) { u.undo.redo(); });
+    d.expect_same("redo move");
+
+    d.ui(
+        [](Ui& u)
+        {
+            Series& c = dynamic_cast<Axes&>(*u.axes(0)).line(X, Y).color(colors::red).label("c");
+            series_ops::record_added(u.host, u.axes_ref(0), {&c}, "Add c");
+        });
+    d.expect_same("add c");
+    d.ui([](Ui& u) { u.undo.undo(); });
+    d.expect_same("undo add");
+    d.ui([](Ui& u) { u.undo.redo(); });
+    d.expect_same("redo add");
+
+    // A reference line as the inspector adds it: one edit_structure() step.
+    d.ui(
+        [](Ui& u)
+        {
+            edit_structure(
+                &u.undo,
+                u.figure,
+                "Add d",
+                [&](StructureChange&)
+                { dynamic_cast<Axes&>(*u.axes(0)).line(X, Y).color(colors::blue).label("d"); });
+        });
+    d.expect_same("add d");
+    d.ui([](Ui& u) { u.undo.undo(); });
+    d.expect_same("undo add d");
+    d.ui([](Ui& u) { u.undo.redo(); });
+    d.expect_same("redo add d");
+
+    // a to the right Y axis: a Layout (the twin) and a Move.
+    d.ui([](Ui& u)
+         { y_axis_ops::move_to_side(u.host, {u.ref("a")}, y_axis_ops::Side::Right, "Right a"); });
+    d.expect_same("a to the right");
+    d.ui([](Ui& u) { u.undo.undo(); });
+    d.expect_same("undo right");
+    d.ui([](Ui& u) { u.undo.redo(); });
+    d.expect_same("redo right");
+
+    d.ui([](Ui& u) { series_ops::remove_series(u.host, {u.ref("a")}, "Delete a"); });
+    d.expect_same("delete a");
+    d.ui([](Ui& u) { u.undo.undo(); });
+    d.expect_same("undo delete");
+    d.ui([](Ui& u) { u.undo.redo(); });
+    d.expect_same("redo delete");
+}
+
+// A data editor cell edit (a Points op) and a transform's overwrite (a
+// Samples op) reach the backend and every window, and undo/redo agree
+// everywhere.
+TEST(DualMode, CellEditAndResampleUndoInPlace)
+{
+    Dual           d;
+    const uint32_t ax = d.subplot(1, 1, 1);
+    d.plot(ax, line_spec("a"));
+    d.plot(ax, line_spec("b"));
+    d.expect_same("plots");
+
+    // Cell edit: a Points op — "a"'s y[1] becomes 42, in place.
+    d.ui(
+        [](Ui& u)
+        {
+            LineSeries& s = dynamic_cast<LineSeries&>(*u.series("a"));
+            edit_structure(&u.undo,
+                           u.figure,
+                           "Edit Y[1]",
+                           [&](StructureChange& told)
+                           {
+                               keep_samples(s);
+                               EXPECT_TRUE(s.set_point_y(1, 42.f));
+                               told.points.push_back({&s, 1, 1});
+                           });
+        });
+    d.expect_same("cell edit");
+
+    d.ui([](Ui& u) { u.undo.undo(); });
+    d.expect_same("undo cell edit");
+
+    d.ui([](Ui& u) { u.undo.redo(); });
+    d.expect_same("redo cell edit");
+
+    // Transform overwrite: a Samples op — "b" gets 5 new points.
+    d.ui(
+        [](Ui& u)
+        {
+            LineSeries& s = dynamic_cast<LineSeries&>(*u.series("b"));
+            edit_structure(&u.undo,
+                           u.figure,
+                           "Resample b",
+                           [&](StructureChange& told)
+                           {
+                               keep_samples(s);
+                               const std::vector<float> x = {0.0f, 0.5f, 1.0f, 1.5f, 2.0f};
+                               const std::vector<float> y = {1.0f, 0.0f, 2.0f, 0.0f, 1.0f};
+                               s.set_x(x);
+                               s.set_y(y);
+                               told.resampled.push_back(&s);
+                           });
+        });
+    d.expect_same("resample");
+
+    d.ui([](Ui& u) { u.undo.undo(); });
+    d.expect_same("undo resample");
+
+    d.ui([](Ui& u) { u.undo.redo(); });
+    d.expect_same("redo resample");
+}
+
 }   // namespace
+
 }   // namespace spectra::test::dual

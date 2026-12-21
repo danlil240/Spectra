@@ -537,9 +537,13 @@ class InProcMode : public Mode
         auto fig   = std::make_unique<Figure>(cfg);
         fig->set_tab_title(FIGURE_TITLE);
         id_ = registry_.register_figure(std::move(fig));
-        OpsUndo::install(undo_,
-                         OpsUndo::Figures{[this] { return std::vector<FigureId>{id_}; },
-                                          [this](FigureId f) { return registry_.get(f); }});
+        ops_undo_ =
+            OpsUndo::install(undo_,
+                             OpsUndo::Figures{[this] { return std::vector<FigureId>{id_}; },
+                                              [this](FigureId f) { return registry_.get(f); }});
+        // As the app: structure flips wait for the frame end (ui() applies
+        // them after each action).
+        ops_undo_->set_deferred(true);
         host_.figure_ids = [this] { return std::vector<FigureId>{id_}; };
         host_.figure     = [this](FigureId f) { return registry_.get(f); };
         host_.remove     = remove_now;
@@ -616,6 +620,7 @@ class InProcMode : public Mode
                  return i < axes_ids_.size() ? axes_with_id(figure(), axes_ids_[i]) : nullptr;
              }};
         action(u);
+        ops_undo_->apply_deferred();   // the frame end (WindowRuntime::update())
         current();
     }
 
@@ -647,10 +652,11 @@ class InProcMode : public Mode
         return doc::decode<doc::fb::FigureDocT>(d->doc);
     }
 
-    FigureRegistry   registry_;
-    FigureId         id_ = INVALID_FIGURE_ID;
-    UndoManager      undo_;
-    series_ops::Host host_;
+    FigureRegistry           registry_;
+    FigureId                 id_ = INVALID_FIGURE_ID;
+    UndoManager              undo_;
+    std::shared_ptr<OpsUndo> ops_undo_;
+    series_ops::Host         host_;
 };
 
 // A spectra-window that shows one figure (src/agent/main.cpp): its document
@@ -688,6 +694,13 @@ struct Replica
             {
                 if (const auto u = weak.lock())
                     u->pushed(a);
+            });
+        // main.cpp's edit hook: edit() and edit_structure() steps are ops.
+        mgr.set_edit_hook(
+            [weak = std::weak_ptr(undo)](const DocEdit& e, UndoAction& a)
+            {
+                const auto u = weak.lock();
+                return u && u->edited(e, a);
             });
         host.figure_ids = [this]
         { return figure ? std::vector<FigureId>{REG_ID} : std::vector<FigureId>{}; };

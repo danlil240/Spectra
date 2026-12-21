@@ -11,6 +11,7 @@
     #include "../native_dialog_policy.hpp"
     #include "../logs/log_browser_panel.hpp"
     #include "../topics/topics_panel.hpp"
+    #include "ui/commands/series_ops.hpp"
     #include "ui/commands/series_transform.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/settings/settings_panel.hpp"
@@ -1329,6 +1330,13 @@ SeriesTransformHooks ImGuiIntegration::series_transform_hooks()
     SeriesTransformHooks hooks;
     // Undo of a copy removes it at the frame's safe point, like Delete Series.
     hooks.remove_series = [this](AxesBase* owner, Series* s) { defer_series_removal(owner, s); };
+    // The figure that owns the target axes: the step is recorded on it.
+    hooks.figure_of = [this](Axes* ax) -> Figure*
+    {
+        const series_ops::Host&   host = series_ops_host();
+        const series_ops::AxesRef ref  = series_ops::find_axes(host, ax);
+        return ref.axes && host.figure ? host.figure(ref.figure) : nullptr;
+    };
     return hooks;
 }
 

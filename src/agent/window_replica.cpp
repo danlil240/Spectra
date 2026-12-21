@@ -23,15 +23,18 @@ namespace spectra::agent
 namespace
 {
 
-// Every series of @p figure (2D, twins, 3D) with its node ID.
-std::unordered_map<const Series*, uint64_t> series_of(const Figure& figure)
+// A series' node ID and axes.
+using Where = std::pair<uint64_t, const AxesBase*>;
+
+// Every series of @p figure (2D, twins, 3D) with its node ID and axes.
+std::unordered_map<const Series*, Where> series_of(const Figure& figure)
 {
-    std::unordered_map<const Series*, uint64_t> out;
-    const auto                                  add = [&out](const AxesBase& a)
+    std::unordered_map<const Series*, Where> out;
+    const auto                               add = [&out](const AxesBase& a)
     {
         for (const auto& s : a.series())
             if (s)
-                out.emplace(s.get(), s->node_id());
+                out.emplace(s.get(), Where{s->node_id(), &a});
     };
     for (const auto& a : figure.axes())
         if (a)
@@ -157,10 +160,11 @@ bool apply_live(Figure&                        live,
                                                       || op.kind == ipc::SeriesOp::Kind::Layout;
                                            });
     const bool tell  = takes && hooks && hooks->took_out;
-    // The series it has, with their node IDs: a series made at the address
-    // of one destroyed is told apart by its ID.
-    const std::unordered_map<const Series*, uint64_t> had =
-        tell ? series_of(live) : std::unordered_map<const Series*, uint64_t>{};
+    // The series it has, with their node IDs and axes: a series made at the
+    // address of one destroyed is told apart by them (a Move to other axes
+    // makes its series again with the same ID).
+    const std::unordered_map<const Series*, Where> had =
+        tell ? series_of(live) : std::unordered_map<const Series*, Where>{};
     // An op the figure shows already (this window's own) is skipped.
     std::vector<std::unique_ptr<Axes>> dropped;
     const bool applied = ipc::apply_ops(live, ops, ipc::OpsMode::Lenient, &why, &dropped);
@@ -168,8 +172,8 @@ bool apply_live(Figure&                        live,
     {
         Gone       gone;
         const auto now = series_of(live);
-        for (const auto& [s, id] : had)
-            if (const auto it = now.find(s); it == now.end() || it->second != id)
+        for (const auto& [s, where] : had)
+            if (const auto it = now.find(s); it == now.end() || it->second != where)
                 gone.series.push_back(s);
         for (const auto& ax : dropped)
             if (ax)

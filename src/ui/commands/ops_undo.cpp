@@ -1,8 +1,13 @@
 #include "ui/commands/ops_undo.hpp"
 
+#include <algorithm>
+#include <memory>
+#include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/logger.hpp>
+#include <spectra/series.hpp>
 #include <string>
+#include <unordered_map>
 #include <utility>
 
 #include "ui/commands/doc_edit.hpp"
@@ -11,6 +16,19 @@
 namespace spectra
 {
 
+namespace
+{
+
+// True when @p ops change the axes' set: a Layout op lists the whole set.
+bool has_layout(std::span<const ipc::SeriesOp> ops)
+{
+    return std::ranges::any_of(ops,
+                               [](const ipc::SeriesOp& op)
+                               { return op.kind == ipc::SeriesOp::Kind::Layout; });
+}
+
+}   // namespace
+
 OpsUndo::OpsUndo(Figures figures) : figures_(std::move(figures)) {}
 
 std::shared_ptr<OpsUndo> OpsUndo::install(UndoManager& mgr, Figures figures)
@@ -18,11 +36,20 @@ std::shared_ptr<OpsUndo> OpsUndo::install(UndoManager& mgr, Figures figures)
     auto undo = std::make_shared<OpsUndo>(std::move(figures));
     mgr.set_edit_hook([undo](const DocEdit& edit, UndoAction& action)
                       { return undo->edited(edit, action); });
+    // One structure undo or redo per frame: the next waits for the flips.
+    mgr.set_wait_check(
+        [weak = std::weak_ptr(undo)]
+        {
+            const auto u = weak.lock();
+            return u && u->deferred();
+        });
     return undo;
 }
 
 bool OpsUndo::edited(const DocEdit& edit, UndoAction& action)
 {
+    if (edit.dropped)
+        return true;   // nothing kept for a step
     if (!figures_.ids || !figures_.figure)
         return false;
     auto step  = std::make_shared<Step>();
@@ -36,12 +63,46 @@ bool OpsUndo::edited(const DocEdit& edit, UndoAction& action)
         }
     if (!found)
         return false;
-    step->ops = edit.inverse;
+    if (edit.structure)
+    {
+        // edit_structure(): the ops by the figure's own node IDs.
+        std::vector<ipc::SeriesOp> ops;
+        std::string                why;
+        if (!name_nodes(edit.figure, edit.structure->leaving)
+            || !structure_edit_ops(edit, ops, step->ops, &why))
+        {
+            SPECTRA_LOG_WARN("undo",
+                             "figure {}: \"{}\" is not undoable: {}",
+                             step->figure,
+                             action.description,
+                             why);
+            edit.refused = true;   // a step by pointer would fail the same way
+            return false;
+        }
+        if (ops.empty())
+            return true;   // nothing changed: no step
+        // A Layout op lists the whole axes set: computed against the figure
+        // without the flips waiting, it would drop the axes they restore.
+        const bool waiting =
+            std::ranges::any_of(waiting_,
+                                [id = step->figure](const auto& s) { return s->figure == id; });
+        if (waiting && has_layout(step->ops))
+        {
+            SPECTRA_LOG_WARN("undo",
+                             "figure {}: \"{}\" changes the layout while an undo waits: refused",
+                             step->figure,
+                             action.description);
+            edit.refused = true;   // a step by pointer would drop the axes too
+            return false;
+        }
+    }
+    else
+        step->ops = edit.inverse;
 
     const auto flip = [self = weak_from_this(), step]
     {
         if (const auto undo = self.lock())
-            undo->flip(*step);
+            undo->flip_or_wait(step);
     };
     action.undo_fn = flip;
     action.redo_fn = flip;
@@ -49,14 +110,69 @@ bool OpsUndo::edited(const DocEdit& edit, UndoAction& action)
     return true;
 }
 
+void OpsUndo::flip_or_wait(const std::shared_ptr<Step>& step)
+{
+    const bool structure = std::ranges::any_of(step->ops,
+                                               [](const ipc::SeriesOp& op)
+                                               { return op.kind != ipc::SeriesOp::Kind::Set; });
+    if (deferring_ && (structure || !waiting_.empty()))
+        waiting_.push_back(step);   // in order, after the ones waiting
+    else
+        flip(*step);
+}
+
+void OpsUndo::apply_deferred()
+{
+    for (const auto& step : std::exchange(waiting_, {}))
+        flip(*step);
+}
+
 void OpsUndo::flip(Step& step)
 {
     Figure* fig = figures_.figure ? figures_.figure(step.figure) : nullptr;
     if (!fig)
         return;   // the figure is closed
-    std::string why;
-    if (!flip_ops(*fig, step.ops, &why))
+    // The series it has, with their node IDs and axes: a series made at the
+    // address of one destroyed is told apart by them (a Move to other axes
+    // makes its series again with the same ID: what pointed at it with its
+    // old axes, a selection entry, must let go too).
+    using Where          = std::pair<uint64_t, const AxesBase*>;
+    const auto series_of = [](Figure& f)
+    {
+        std::unordered_map<const Series*, Where> out;
+        f.for_each_axes(
+            [&](AxesBase* a)
+            {
+                for (const auto& s : a->series())
+                    if (s)
+                        out.emplace(s.get(), Where{s->node_id(), a});
+            });
+        return out;
+    };
+    const auto had =
+        figures_.dropped ? series_of(*fig) : std::unordered_map<const Series*, Where>{};
+
+    std::string                        why;
+    std::vector<std::unique_ptr<Axes>> dropped;
+    if (!flip_ops(*fig, step.ops, &why, &dropped))
         SPECTRA_LOG_WARN("undo", "figure {}: undo step does not flip: {}", step.figure, why);
+    if (!figures_.dropped)
+        return;
+    std::vector<const Series*> gone_series;
+    const auto                 now = series_of(*fig);
+    for (const auto& [s, where] : had)
+        if (const auto it = now.find(s); it == now.end() || it->second != where)
+            gone_series.push_back(s);
+    std::vector<Axes*> gone_axes;
+    for (const auto& axes : dropped)
+        if (axes)
+        {
+            gone_axes.push_back(axes.get());
+            if (Axes* twin = axes->twin())
+                gone_axes.push_back(twin);
+        }
+    if (!gone_series.empty() || !gone_axes.empty())
+        figures_.dropped(step.figure, gone_series, gone_axes);
 }
 
 }   // namespace spectra

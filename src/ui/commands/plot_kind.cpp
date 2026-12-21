@@ -11,6 +11,7 @@
 #include <memory>
 #include <utility>
 
+#include "ui/commands/doc_edit.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/figures/subplot_ops.hpp"
 #include "ui/input/selection_context.hpp"
@@ -361,6 +362,7 @@ Series* convert_series_now(Axes& ax, Series& s, PlotKind kind)
     if (kind == PlotKind::Line || kind == PlotKind::Scatter)
         made->set_data_binding(s.data_binding());
     made->set_node_id(s.node_id());   // the same node, drawn another way
+    keep_samples(s);                  // an edit_structure()'s undo makes it again
     ax.move_series(ax.series().size() - 1, *at);
     ax.remove_series(*at + 1);
     return made;
@@ -382,6 +384,7 @@ Series* histogram_now(Figure& fig, Axes& ax, Series& s, const std::function<Axes
         return nullptr;
     const std::string label = s.label();
     const uint64_t    node  = s.node_id();
+    keep_samples(s);   // an edit_structure()'s undo makes it again
     ax.remove_series(*at);
     const bool fresh = hax->series().empty();
     Series*    made  = SeriesClipboard::paste_to(*hax, *snap);
@@ -431,105 +434,177 @@ std::vector<Series*> add_histograms(const series_ops::Host&     host,
     return made;
 }
 
-// The figure a histogram was given because its own had no room.
+// The figure a histogram was given because its own had no room.  The step
+// holds IDs: the figure's FigureId and the histograms' node IDs.
 struct HistogramFigure
 {
     series_ops::Host            host;
     OpenFigureFn                open;
     CloseFigureFn               close;
-    std::vector<SeriesSnapshot> snaps;
+    std::vector<SeriesSnapshot> snaps;   // with ours, in order, after an undo
     std::string                 values_label;
     std::string                 description;
     FigureId                    figure = INVALID_FIGURE_ID;
-    Axes*                       axes   = nullptr;
-    std::vector<Series*>        live;
-    bool                        closed = false;
-    bool                        pushed = false;
+    std::vector<uint64_t>       ours;   // the histograms' node IDs
+    // The figure whose undo step (edit_structure()) takes ours out and puts
+    // them back; one opened again by redo has none.
+    FigureId stepped = INVALID_FIGURE_ID;
+    bool     closed  = false;   // undo closed the figure
+    bool     parked  = false;   // undo took ours out of a figure it kept
+    bool     pushed  = false;
 };
 
-void paste_histograms(HistogramFigure& st, FigureId id, Axes& ax)
+// The histograms of @p st (snaps) into @p ax; the made ones get the node IDs
+// of ours they had, when known.
+std::vector<Series*> paste_histograms(HistogramFigure& st, Axes& ax)
 {
-    st.live.clear();
-    for (const auto& snap : st.snaps)
-        if (Series* made = SeriesClipboard::paste_to(ax, snap))
-            st.live.push_back(made);
-    st.figure = id;
-    st.axes   = &ax;
-    st.closed = false;
+    std::vector<Series*> live;
+    for (size_t i = 0; i < st.snaps.size(); ++i)
+        if (Series* made = SeriesClipboard::paste_to(ax, st.snaps[i]))
+        {
+            if (i < st.ours.size() && st.ours[i] != 0)
+                made->set_node_id(st.ours[i]);
+            live.push_back(made);
+        }
+    return live;
 }
 
-void fill_histogram_figure(const std::shared_ptr<HistogramFigure>& st, FigureId id)
+// The 2D axes the histograms go into: the figure's first, else a new one.
+Axes& histogram_axes(Figure& fig)
+{
+    return fig.axes().empty() || !fig.axes()[0] ? fig.subplot(1, 1, 1) : *fig.axes_mut()[0];
+}
+
+void undo_histogram_figure(HistogramFigure& st)
+{
+    Figure* f = st.host.figure ? st.host.figure(st.figure) : nullptr;
+    if (!f)
+    {
+        st.closed = true;   // closed already: redo opens another
+        return;
+    }
+    // Ours by node ID, in order; anything else keeps the figure open.
+    std::vector<std::pair<AxesBase*, Series*>> mine(st.ours.size(), {nullptr, nullptr});
+    bool                                       others = false;
+    f->for_each_axes(
+        [&](AxesBase* ab)
+        {
+            for (const auto& sp : ab->series())
+            {
+                if (!sp)
+                    continue;
+                const auto it = std::find(st.ours.begin(), st.ours.end(), sp->node_id());
+                if (it != st.ours.end() && sp->node_id() != 0)
+                    mine[static_cast<size_t>(it - st.ours.begin())] = {ab, sp.get()};
+                else
+                    others = true;
+            }
+        });
+    // The series step takes ours out of the figure it was made on.
+    if (others && st.figure == st.stepped)
+        return;
+    std::vector<SeriesSnapshot> snaps;
+    std::vector<uint64_t>       ours;
+    for (size_t i = 0; i < mine.size(); ++i)
+        if (mine[i].second)
+        {
+            snaps.push_back(SeriesClipboard::snapshot(*mine[i].second));
+            ours.push_back(st.ours[i]);
+        }
+    if (!snaps.empty())
+    {
+        st.snaps = std::move(snaps);   // the latest look, for redo
+        st.ours  = std::move(ours);
+    }
+    if (!others && st.close)
+    {
+        st.close(st.figure);
+        st.closed = true;
+        return;
+    }
+    // A figure redo opened, kept for what else went in: ours go.
+    for (const auto& [ab, s] : mine)
+        if (s)
+        {
+            s->visible(false);
+            if (st.host.remove)
+                st.host.remove(ab, s);
+        }
+    st.parked = true;
+}
+
+void fill_histogram_figure(const std::shared_ptr<HistogramFigure>& st,
+                           FigureId                                id,
+                           std::vector<Series*>*                   made_out);
+
+void redo_histogram_figure(const std::shared_ptr<HistogramFigure>& st)
+{
+    if (st->parked)
+    {
+        st->parked = false;
+        Figure* f  = st->host.figure ? st->host.figure(st->figure) : nullptr;
+        if (f)
+        {
+            Axes& ax = histogram_axes(*f);
+            paste_histograms(*st, ax);
+            ax.auto_fit();
+            return;
+        }
+        st->closed = true;
+    }
+    if (st->closed && st->open)
+        st->open([st](FigureId id) { fill_histogram_figure(st, id, nullptr); });
+}
+
+// The figure @p id opened for the histograms: fills it, and the first time
+// pushes the undo step (one): the series as an edit_structure() step, then
+// the figure's own (close on undo, open again on redo).
+void fill_histogram_figure(const std::shared_ptr<HistogramFigure>& st,
+                           FigureId                                id,
+                           std::vector<Series*>*                   made_out)
 {
     Figure* fig = st->host.figure ? st->host.figure(id) : nullptr;
     if (!fig)
         return;
-    Axes* ax =
-        fig->axes().empty() || !fig->axes()[0] ? &fig->subplot(1, 1, 1) : fig->axes_mut()[0].get();
-    paste_histograms(*st, id, *ax);
-    if (st->live.empty())
+    st->figure                 = id;
+    st->closed                 = false;
+    st->parked                 = false;
+    const bool           first = !st->pushed && st->host.undo;
+    std::vector<Series*> live;
+    const auto           fill = [&](StructureChange&)
+    {
+        Axes& ax = histogram_axes(*fig);
+        live     = paste_histograms(*st, ax);
+        if (live.empty())
+            return;
+        prepare_histogram_axes(ax, st->values_label);
+        ax.auto_fit();
+    };
+    if (!first)
+    {
+        StructureChange none;
+        fill(none);
+        if (made_out)
+            *made_out = live;
         return;
-    prepare_histogram_axes(*ax, st->values_label);
-    ax->auto_fit();
-    if (st->pushed || !st->host.undo)
-        return;
-    st->pushed = true;
-    st->host.undo->push(UndoAction{
-        st->description,
-        [st]()
-        {
-            Figure* f = st->host.figure ? st->host.figure(st->figure) : nullptr;
-            if (!f)
-            {
-                st->live.clear();
-                st->closed = true;
-                return;
-            }
-            // Ours go; the figure closes when nothing else was put in it.
-            std::vector<std::pair<AxesBase*, Series*>> ours;
-            bool                                       others = false;
-            f->for_each_axes(
-                [&](AxesBase* ab)
-                {
-                    for (const auto& sp : ab->series())
-                    {
-                        if (std::find(st->live.begin(), st->live.end(), sp.get()) != st->live.end())
-                            ours.emplace_back(ab, sp.get());
-                        else if (sp)
-                            others = true;
-                    }
-                });
-            if (!ours.empty())
-            {
-                st->snaps.clear();   // the latest look, for redo
-                for (const auto& [ab, s] : ours)
-                    st->snaps.push_back(SeriesClipboard::snapshot(*s));
-            }
-            for (const auto& [ab, s] : ours)
-            {
-                s->visible(false);
-                if (st->host.remove)
-                    st->host.remove(ab, s);
-            }
-            st->live.clear();
-            st->closed = !others && static_cast<bool>(st->close);
-            if (st->closed)
-                st->close(st->figure);
-        },
-        [st]()
-        {
-            if (!st->closed)
-            {
-                Figure* f = st->host.figure ? st->host.figure(st->figure) : nullptr;
-                if (f && series_ops::figure_owns_axes(*f, st->axes))
-                {
-                    paste_histograms(*st, st->figure, *st->axes);
-                    st->axes->auto_fit();
-                    return;
-                }
-            }
-            if (st->open)
-                st->open([st](FigureId id) { fill_histogram_figure(st, id); });
-        }});
+    }
+    st->host.undo->begin_group(st->description);
+    // Named by the undo manager's hook (in a window, with its IDs).
+    edit_structure(st->host.undo, *fig, st->description, fill);
+    if (!live.empty())
+    {
+        st->pushed  = true;
+        st->stepped = id;
+        st->ours.clear();
+        for (Series* s : live)
+            st->ours.push_back(s->node_id());
+        st->host.undo->push(UndoAction{st->description,
+                                       [st]() { undo_histogram_figure(*st); },
+                                       [st]() { redo_histogram_figure(st); }});
+    }
+    st->host.undo->end_group();
+    if (made_out)
+        *made_out = live;
 }
 
 }   // namespace
@@ -584,8 +659,11 @@ HistogramPlotResult plot_histograms(const series_ops::Host&     host,
         for (auto& snap : st->snaps)
             snap.fill.fill_alpha = 0.5f;
     out.place = HistogramPlace::NewFigure;
-    open([st](FigureId id) { fill_histogram_figure(st, id); });
-    out.made = st->live;   // empty until the figure exists
+    // The series made (empty until the figure exists): the callback's, not
+    // the step's.
+    auto made = std::make_shared<std::vector<Series*>>();
+    open([st, made](FigureId id) { fill_histogram_figure(st, id, made.get()); });
+    out.made = *made;
     return out;
 }
 
@@ -594,46 +672,8 @@ HistogramPlotResult plot_histograms(const series_ops::Host&     host,
 namespace
 {
 
-// The 2D axes of every open figure, before a plot.
-struct LayoutBefore
-{
-    std::vector<FigureId>                         figures;
-    std::vector<std::pair<FigureId, const Axes*>> axes;
-    std::vector<std::pair<FigureId, int>>         rows;
-};
-
-LayoutBefore capture_layout(const series_ops::Host& host)
-{
-    LayoutBefore out;
-    if (!host.figure_ids || !host.figure)
-        return out;
-    for (FigureId id : host.figure_ids())
-    {
-        Figure* fig = host.figure(id);
-        if (!fig)
-            continue;
-        out.figures.push_back(id);
-        out.rows.emplace_back(id, fig->grid_rows());
-        for (const auto& ax : fig->axes())
-            if (ax)
-                out.axes.emplace_back(id, ax.get());
-    }
-    return out;
-}
-
-// A subplot the plot added to a figure that was open before.
-struct MadeSubplot
-{
-    FigureId              figure = INVALID_FIGURE_ID;
-    Axes*                 axes   = nullptr;
-    std::unique_ptr<Axes> held;   // while undone
-    size_t                slot        = 0;
-    int                   rows_before = 1;
-    int                   rows        = 1;
-    int                   cols        = 1;
-};
-
-// One subplot of a figure the plot opened, as it was when undo closed it.
+// A figure the plot opened, as it was when undo closed it.  The step holds
+// its FigureId and snapshots, no pointers.
 struct MadeFigureCell
 {
     int                         index = 0;
@@ -649,31 +689,20 @@ struct MadeFigure
     int                         rows   = 1;
     int                         cols   = 1;
     std::vector<MadeFigureCell> cells;
-    std::vector<Series*>        pasted;   // made by redo
 };
 
-struct MadeLayout
+struct MadeFigures
 {
     series_ops::Host                         host;
     OpenFigureFn                             open;
     CloseFigureFn                            close;
-    std::vector<MadeSubplot>                 subplots;
     std::vector<std::shared_ptr<MadeFigure>> figures;
 };
 
-void undo_made_layout(MadeLayout& m)
+void undo_made_figures(MadeFigures& m)
 {
-    // Runs before the series step's undo (it was pushed after it): a
-    // detached subplot keeps its series, so redo needs only to put it back.
-    for (auto it = m.subplots.rbegin(); it != m.subplots.rend(); ++it)
-    {
-        Figure* f = m.host.figure ? m.host.figure(it->figure) : nullptr;
-        if (!f || it->held)
-            continue;
-        it->held = detach_subplot(*f, it->axes, it->slot, it->rows_before);
-        if (it->held && m.host.axes_detached)
-            m.host.axes_detached(it->held.get());
-    }
+    // Runs before the series steps' undo (pushed after them): the figure
+    // goes with its series, which redo pastes into the one it opens.
     for (const auto& nf : m.figures)
     {
         Figure* f = m.host.figure ? m.host.figure(nf->figure) : nullptr;
@@ -684,7 +713,7 @@ void undo_made_layout(MadeLayout& m)
         nf->cells.clear();
         for (size_t i = 0; i < f->axes().size(); ++i)
         {
-            Axes* ax = f->axes_mut()[i].get();
+            const Axes* ax = f->axes()[i].get();
             if (!ax)
                 continue;
             MadeFigureCell cell;
@@ -694,13 +723,8 @@ void undo_made_layout(MadeLayout& m)
             for (const auto& sp : ax->series())
                 if (sp && series_ops::can_snapshot(*sp))
                     cell.snaps.push_back(SeriesClipboard::snapshot(*sp));
-            // Series a redo pasted are not the series step's to remove.
-            for (Series* s : nf->pasted)
-                if (series_ops::axes_owns_series(*ax, s) && m.host.remove)
-                    m.host.remove(ax, s);
             nf->cells.push_back(std::move(cell));
         }
-        nf->pasted.clear();
         m.close(nf->figure);
         nf->closed = true;
     }
@@ -715,7 +739,6 @@ void refill_made_figure(const std::shared_ptr<MadeFigure>& nf,
         return;
     nf->figure = id;
     nf->closed = false;
-    nf->pasted.clear();
     for (const auto& cell : nf->cells)
     {
         if (cell.index >= nf->rows * nf->cols)
@@ -724,20 +747,13 @@ void refill_made_figure(const std::shared_ptr<MadeFigure>& nf,
         ax.xlabel(cell.xlabel);
         ax.ylabel(cell.ylabel);
         for (const auto& snap : cell.snaps)
-            if (Series* made = SeriesClipboard::paste_to(ax, snap))
-                nf->pasted.push_back(made);
+            SeriesClipboard::paste_to(ax, snap);
         ax.auto_fit();
     }
 }
 
-void redo_made_layout(MadeLayout& m)
+void redo_made_figures(MadeFigures& m)
 {
-    for (auto& sp : m.subplots)
-    {
-        Figure* f = m.host.figure ? m.host.figure(sp.figure) : nullptr;
-        if (f && sp.held)
-            reattach_subplot(*f, sp.held, sp.slot, sp.rows, sp.cols);
-    }
     for (const auto& nf : m.figures)
         if (nf->closed && m.open)
             m.open([nf, host = m.host](FigureId id) { refill_made_figure(nf, host, id); });
@@ -755,13 +771,30 @@ void plot_as_one_step(const series_ops::Host&      host,
         return;
     if (host.undo)
         host.undo->begin_group(description);
-    const LayoutBefore before = capture_layout(host);
-    {
-        const series_ops::AddedSeriesRecorder series_step(host, description);
-        plot();
-    }
 
-    auto m   = std::make_shared<MadeLayout>();
+    // What the plot does to the figures open before it (series, subplots it
+    // adds) is one step by node ID; the series it puts into a figure it
+    // opens are that figure's own step (series_ops::AddedSeriesRecorder).
+    std::vector<FigureId> before;
+    std::vector<Figure*>  open_figs;
+    if (host.figure_ids && host.figure)
+        for (FigureId id : host.figure_ids())
+            if (Figure* fig = host.figure(id))
+            {
+                before.push_back(id);
+                open_figs.push_back(fig);
+            }
+    edit_structure(host.undo,
+                   open_figs,
+                   description,
+                   [&](StructureChange&)
+                   {
+                       const series_ops::AddedSeriesRecorder series_step(host, description);
+                       plot();
+                   });
+
+    // A figure it opened closes on undo and opens again on redo.
+    auto m   = std::make_shared<MadeFigures>();
     m->host  = host;
     m->open  = open;
     m->close = close;
@@ -769,50 +802,22 @@ void plot_as_one_step(const series_ops::Host&      host,
         for (FigureId id : host.figure_ids())
         {
             Figure* fig = host.figure(id);
-            if (!fig)
+            if (!fig || std::find(before.begin(), before.end(), id) != before.end())
                 continue;
-            const bool was_open =
-                std::find(before.figures.begin(), before.figures.end(), id) != before.figures.end();
-            if (!was_open)
+            bool has_series = false;
+            for (const auto& ax : fig->axes())
+                has_series = has_series || (ax && !ax->series().empty());
+            if (has_series)
             {
-                bool has_series = false;
-                for (const auto& ax : fig->axes())
-                    has_series = has_series || (ax && !ax->series().empty());
-                if (has_series)
-                {
-                    auto nf    = std::make_shared<MadeFigure>();
-                    nf->figure = id;
-                    m->figures.push_back(std::move(nf));
-                }
-                continue;
-            }
-            int rows_before = fig->grid_rows();
-            for (const auto& [fid, r] : before.rows)
-                if (fid == id)
-                    rows_before = r;
-            for (size_t i = 0; i < fig->axes().size(); ++i)
-            {
-                Axes* ax = fig->axes_mut()[i].get();
-                if (!ax
-                    || std::find(before.axes.begin(),
-                                 before.axes.end(),
-                                 std::pair<FigureId, const Axes*>(id, ax))
-                           != before.axes.end())
-                    continue;
-                MadeSubplot sp;
-                sp.figure      = id;
-                sp.axes        = ax;
-                sp.slot        = i;
-                sp.rows_before = rows_before;
-                sp.rows        = fig->grid_rows();
-                sp.cols        = fig->grid_cols();
-                m->subplots.push_back(std::move(sp));
+                auto nf    = std::make_shared<MadeFigure>();
+                nf->figure = id;
+                m->figures.push_back(std::move(nf));
             }
         }
-    if (host.undo && (!m->subplots.empty() || !m->figures.empty()))
+    if (host.undo && !m->figures.empty())
         host.undo->push(UndoAction{description,
-                                   [m]() { undo_made_layout(*m); },
-                                   [m]() { redo_made_layout(*m); }});
+                                   [m]() { undo_made_figures(*m); },
+                                   [m]() { redo_made_figures(*m); }});
     if (host.undo)
         host.undo->end_group();
 }

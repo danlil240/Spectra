@@ -1,6 +1,9 @@
 #include <gtest/gtest.h>
 #include <spectra/axes3d.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/series.hpp>
+#include <memory>
+#include <vector>
 
 #include "ui/commands/undo_manager.hpp"
 #include "ui/figures/figure_manager.hpp"
@@ -358,6 +361,57 @@ TEST(FigureViewModelTest, NoUndoWithoutManager)
     // Setters should still work without undo manager
     vm.set_custom_title("Test");
     EXPECT_EQ(vm.custom_title(), "Test");
+}
+
+// The title and selection are the view model's own state: their steps keep
+// callbacks, which do nothing once the view model is gone.
+TEST(FigureViewModelTest, UndoIsANoOpOnceTheViewModelIsGone)
+{
+    UndoManager undo;
+    auto        vm = std::make_unique<FigureViewModel>(1, nullptr);
+    vm->set_undo_manager(&undo);
+    vm->set_custom_title("A");
+    vm->set_selected_series_index(2);
+    vm.reset();
+    EXPECT_TRUE(undo.undo());   // runs, touches nothing
+    EXPECT_TRUE(undo.undo());
+    EXPECT_TRUE(undo.redo());
+}
+
+// A series' show / hide and rename, and an axes' limits, through the view
+// models of a figure are edits of that figure: undo and redo restore them.
+TEST(FigureViewModelTest, DocumentPropertiesUndoAsEdits)
+{
+    Figure      fig;
+    auto&       ax = fig.subplot(1, 1, 1);
+    auto&       s  = ax.line(std::vector<float>{0.f, 1.f}, std::vector<float>{1.f, 2.f});
+    UndoManager undo;
+    s.label("a");
+    ax.xlim(0.0, 10.0);
+    FigureViewModel vm(1, &fig);
+    vm.set_undo_manager(&undo);
+
+    SeriesViewModel& svm = vm.get_or_create_series_vm(&s);
+    svm.set_visible(false);
+    svm.set_label("b");
+    vm.get_or_create_axes_vm(&ax).set_visual_xlim(2.0, 5.0);
+    EXPECT_EQ(undo.undo_count(), 3u);
+
+    ASSERT_TRUE(undo.undo());
+    EXPECT_DOUBLE_EQ(ax.x_limits().min, 0.0);
+    EXPECT_DOUBLE_EQ(ax.x_limits().max, 10.0);
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(s.label(), "a");
+    ASSERT_TRUE(undo.undo());
+    EXPECT_TRUE(s.visible());
+
+    ASSERT_TRUE(undo.redo());
+    EXPECT_FALSE(s.visible());
+    ASSERT_TRUE(undo.redo());
+    EXPECT_EQ(s.label(), "b");
+    ASSERT_TRUE(undo.redo());
+    EXPECT_DOUBLE_EQ(ax.x_limits().min, 2.0);
+    EXPECT_DOUBLE_EQ(ax.x_limits().max, 5.0);
 }
 
 }   // namespace spectra

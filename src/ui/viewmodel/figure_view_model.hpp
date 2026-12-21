@@ -8,6 +8,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "ui/viewmodel/alive_token.hpp"
 #include "ui/viewmodel/axes_view_model.hpp"
 #include "ui/viewmodel/series_view_model.hpp"
 
@@ -195,6 +196,7 @@ class FigureViewModel
     // Undo
     UndoManager* undo_mgr_         = nullptr;
     bool         suppressing_undo_ = false;   // guard against re-entrant undo pushes
+    AliveToken   alive_;                      // the steps' check that this is still there
 };
 
 }   // namespace spectra

@@ -243,9 +243,9 @@ void Inspector::draw_scale_field(Axes& ax, bool x_axis)
     for (int i = 0; i < count; ++i)
         if (values[i] == current)
             idx = i;
-    if (!widgets::combo_field("Scale", idx, items, count))
+    if (!widgets::combo_field("Scale", idx, items, count) || !drawn_figure_)
         return;
-    const AxisScaleResult res = set_axis_scale(undo_mgr_, ax, x_axis, values[idx]);
+    const AxisScaleResult res = set_axis_scale(undo_mgr_, *drawn_figure_, ax, x_axis, values[idx]);
     if (toasts_ && res.non_positive > 0)
         toasts_->warning(non_positive_message(res.non_positive, x_axis),
                          "A log axis only shows values above zero");

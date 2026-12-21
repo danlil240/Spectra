@@ -12,6 +12,7 @@
 #include "core/axis_scale.hpp"
 #include "ui/app/window_ui_context.hpp"
 #include "ui/camera/view_presets.hpp"
+#include "ui/commands/doc_edit.hpp"
 #include "ui/commands/undoable_property.hpp"
 #include "ui/data/time_axis.hpp"
 #include "ui/docking/dock_arrange.hpp"
@@ -41,6 +42,19 @@
 namespace spectra
 {
 
+namespace
+{
+
+// Whether @p ax is one of @p fig's axes (2D or 3D).
+[[maybe_unused]] bool figure_owns_axes(const Figure& fig, const AxesBase* ax)
+{
+    return std::any_of(fig.all_axes().begin(),
+                       fig.all_axes().end(),
+                       [ax](const auto& a) { return a.get() == ax; });
+}
+
+}   // namespace
+
 std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
 {
     std::vector<CommandDescriptor> cmds;
@@ -58,73 +72,66 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
     auto&  axis_link_mgr    = ui_ctx.axis_link_mgr;
 
     // ─── Reset View ──────────────────────────────────────────────────────
-    cmds.push_back({"view.reset",
-                    "Fit All Axes",
-                    "R",
-                    "View",
-                    static_cast<uint16_t>(ui::Icon::Home),
-                    [&]()
-                    {
-                        if (!active_figure)
-                            return;
-                        // 2D: one view-history entry (and undo step) with the
-                        // animation targets; 3D: its own undo step, grouped.
-                        const ViewState before2d =
-                            InputHandler::capture_figure_view(*active_figure);
-                        ViewState after2d = before2d;
-                        auto      before  = capture_figure_axes(*active_figure);
-                        before.entries.clear();
-                        for (auto& ax : active_figure->axes_mut())
-                        {
-                            if (!ax)
-                                continue;
-                            if (ax->twin())
-                            {
-                                // Both y axes fit at once, without the
-                                // animation (it would drag the right one
-                                // along, Axes::sync_twin_y).
-                                ax->auto_fit();
-                                set_axes_view(after2d, ax.get(), ax->x_limits(), ax->y_limits());
-                                set_axes_view(after2d,
-                                              ax->twin(),
-                                              ax->twin()->x_limits(),
-                                              ax->twin()->y_limits());
-                                continue;
-                            }
-                            auto old_xlim = ax->x_limits();
-                            auto old_ylim = ax->y_limits();
-                            ax->auto_fit();
-                            AxisLimits target_x = ax->x_limits();
-                            AxisLimits target_y = ax->y_limits();
-                            ax->xlim(old_xlim.min, old_xlim.max);
-                            ax->ylim(old_ylim.min, old_ylim.max);
-                            anim_controller.animate_axis_limits(*ax,
-                                                                target_x,
-                                                                target_y,
-                                                                0.25f,
-                                                                ease::ease_out);
-                            set_axes_view(after2d, ax.get(), target_x, target_y);
-                        }
-                        for (auto& ax_base : active_figure->all_axes_mut())
-                        {
-                            if (!ax_base)
-                                continue;
-                            if (auto* ax3d = dynamic_cast<Axes3D*>(ax_base.get()))
-                                ax3d->auto_fit();
-                        }
-                        auto after = capture_figure_axes(*active_figure);
-                        after.entries.clear();
-                        undo_mgr.begin_group("Reset view");
-                        input_handler.record_view_change(active_figure,
-                                                         "Reset view",
-                                                         before2d,
-                                                         std::move(after2d));
-                        if (!before.entries3d.empty())
-                            undo_mgr.push(UndoAction{"Reset 3D view",
-                                                     [before]() { restore_figure_axes(before); },
-                                                     [after]() { restore_figure_axes(after); }});
-                        undo_mgr.end_group();
-                    }});
+    cmds.push_back(
+        {"view.reset",
+         "Fit All Axes",
+         "R",
+         "View",
+         static_cast<uint16_t>(ui::Icon::Home),
+         [&]()
+         {
+             if (!active_figure)
+                 return;
+             // 2D: one view-history entry (and undo step) with the
+             // animation targets; 3D: its own undo step, grouped.
+             const ViewState before2d = InputHandler::capture_figure_view(*active_figure);
+             ViewState       after2d  = before2d;
+             for (auto& ax : active_figure->axes_mut())
+             {
+                 if (!ax)
+                     continue;
+                 if (ax->twin())
+                 {
+                     // Both y axes fit at once, without the
+                     // animation (it would drag the right one
+                     // along, Axes::sync_twin_y).
+                     ax->auto_fit();
+                     set_axes_view(after2d, ax.get(), ax->x_limits(), ax->y_limits());
+                     set_axes_view(after2d,
+                                   ax->twin(),
+                                   ax->twin()->x_limits(),
+                                   ax->twin()->y_limits());
+                     continue;
+                 }
+                 auto old_xlim = ax->x_limits();
+                 auto old_ylim = ax->y_limits();
+                 ax->auto_fit();
+                 AxisLimits target_x = ax->x_limits();
+                 AxisLimits target_y = ax->y_limits();
+                 ax->xlim(old_xlim.min, old_xlim.max);
+                 ax->ylim(old_ylim.min, old_ylim.max);
+                 anim_controller.animate_axis_limits(*ax,
+                                                     target_x,
+                                                     target_y,
+                                                     0.25f,
+                                                     ease::ease_out);
+                 set_axes_view(after2d, ax.get(), target_x, target_y);
+             }
+             Figure* fig = active_figure;
+             undo_mgr.begin_group("Reset view");
+             input_handler.record_view_change(fig, "Reset view", before2d, std::move(after2d));
+             // The 3D framing is document state: an edit by node ID.
+             edit(&undo_mgr,
+                  *fig,
+                  "Reset 3D view",
+                  [fig]()
+                  {
+                      for (auto& ax_base : fig->all_axes_mut())
+                          if (auto* ax3d = dynamic_cast<Axes3D*>(ax_base.get()))
+                              ax3d->auto_fit();
+                  });
+             undo_mgr.end_group();
+         }});
 
     // ─── Auto-Fit ────────────────────────────────────────────────────────
     cmds.push_back(
@@ -211,12 +218,11 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                         {
                             axes.push_back(target);
                         }
-                        const bool on    = !target->xaxis_datetime();
-                        auto       apply = [axes](bool value) { set_x_axis_datetime(axes, value); };
-                        apply(on);
-                        undo_mgr.push(UndoAction{on ? "X axis as date/time" : "X axis as seconds",
-                                                 [apply, on]() { apply(!on); },
-                                                 [apply, on]() { apply(on); }});
+                        const bool on = !target->xaxis_datetime();
+                        edit(&undo_mgr,
+                             *active_figure,
+                             on ? "X axis as date/time" : "X axis as seconds",
+                             [axes, on]() { set_x_axis_datetime(axes, on); });
                     }});
 
     // ─── Add subplot ─────────────────────────────────────────────────────
@@ -242,36 +248,36 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                     }});
 
     // ─── Toggle Grid ─────────────────────────────────────────────────────
-    cmds.push_back(
-        {"view.toggle_grid",
-         "Toggle Grid",
-         "G",
-         "View",
-         static_cast<uint16_t>(ui::Icon::Grid),
-         [&]()
-         {
-             if (!active_figure)
-                 return;
-             Figure* fig = active_figure;
-             undo_mgr.begin_group("Toggle grid");
-             undoable_toggle_grid_all(&undo_mgr, *fig);
-             for (auto& ax_base : fig->all_axes_mut())
-             {
-                 if (auto* ax3d = dynamic_cast<Axes3D*>(ax_base.get()))
-                 {
-                     auto old_planes = ax3d->grid_planes();
-                     bool was_on     = (old_planes != Axes3D::GridPlane::None);
-                     auto new_planes = was_on ? Axes3D::GridPlane::None : Axes3D::GridPlane::All;
-                     ax3d->grid_planes(new_planes);
-                     Axes3D* ax = ax3d;
-                     undo_mgr.push(UndoAction{was_on ? "Hide 3D grid" : "Show 3D grid",
-                                              [ax, old_planes]() { ax->grid_planes(old_planes); },
-                                              [ax, new_planes]() { ax->grid_planes(new_planes); },
-                                              fig});
-                 }
-             }
-             undo_mgr.end_group();
-         }});
+    cmds.push_back({"view.toggle_grid",
+                    "Toggle Grid",
+                    "G",
+                    "View",
+                    static_cast<uint16_t>(ui::Icon::Grid),
+                    [&]()
+                    {
+                        if (!active_figure)
+                            return;
+                        Figure* fig = active_figure;
+                        undo_mgr.begin_group("Toggle grid");
+                        undoable_toggle_grid_all(&undo_mgr, *fig);
+                        for (auto& ax_base : fig->all_axes_mut())
+                        {
+                            if (auto* ax3d = dynamic_cast<Axes3D*>(ax_base.get()))
+                            {
+                                const bool was_on = ax3d->grid_planes() != Axes3D::GridPlane::None;
+                                edit(
+                                    &undo_mgr,
+                                    *fig,
+                                    was_on ? "Hide 3D grid" : "Show 3D grid",
+                                    [ax3d, was_on]() {
+                                        ax3d->grid_planes(was_on ? Axes3D::GridPlane::None
+                                                                 : Axes3D::GridPlane::All);
+                                    },
+                                    fig);
+                            }
+                        }
+                        undo_mgr.end_group();
+                    }});
 
     // ─── Toggle Crosshair ────────────────────────────────────────────────
     cmds.push_back({"view.toggle_crosshair",
@@ -446,15 +452,13 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                         {
                             if (auto* ax3d = dynamic_cast<Axes3D*>(ax_base.get()))
                             {
-                                bool old_val = ax3d->show_bounding_box();
-                                bool new_val = !old_val;
-                                ax3d->show_bounding_box(new_val);
-                                Axes3D* ax = ax3d;
-                                undo_mgr.push(UndoAction{
+                                const bool new_val = !ax3d->show_bounding_box();
+                                edit(
+                                    &undo_mgr,
+                                    *fig,
                                     new_val ? "Show 3D bounding box" : "Hide 3D bounding box",
-                                    [ax, old_val]() { ax->show_bounding_box(old_val); },
-                                    [ax, new_val]() { ax->show_bounding_box(new_val); },
-                                    fig});
+                                    [ax3d, new_val]() { ax3d->show_bounding_box(new_val); },
+                                    fig);
                             }
                         }
                         undo_mgr.end_group();
@@ -562,67 +566,64 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
     }
 
     // ─── Home ────────────────────────────────────────────────────────────
-    cmds.push_back(
-        {"view.home",
-         "Original View",
-         "Home",
-         "View",
-         static_cast<uint16_t>(ui::Icon::Home),
-         [&]()
-         {
-             if (!active_figure)
-                 return;
-             const ViewState before2d = InputHandler::capture_figure_view(*active_figure);
-             auto            before   = capture_figure_axes(*active_figure);
-             before.entries.clear();
-             auto& active_vm = fig_mgr.active_state();
-             for (auto& ax : active_figure->axes_mut())
-             {
-                 if (!ax)
-                     continue;
-                 auto it = active_vm.home_limits().find(ax.get());
-                 if (it != active_vm.home_limits().end())
-                 {
-                     ax->xlim(it->second.x.min, it->second.x.max);
-                     ax->ylim(it->second.y.min, it->second.y.max);
-                     // The right Y axis (twinx) fits its data.
-                     if (ax->twin())
-                     {
-                         ax->twin()->clear_ylim();
-                         ax->mark_twin_y_synced();
-                     }
-                 }
-                 else
-                 {
-                     ax->auto_fit();
-                 }
-             }
-             for (auto& ax_base : active_figure->all_axes_mut())
-             {
-                 if (ax_base)
-                 {
-                     if (auto* ax3d = dynamic_cast<Axes3D*>(ax_base.get()))
-                     {
-                         // Fit the framing, then turn the camera back to
-                         // the view the axes started with.
-                         ax3d->auto_fit();
-                         active_vm.restore_home_camera(*ax3d);
-                     }
-                 }
-             }
-             auto after = capture_figure_axes(*active_figure);
-             after.entries.clear();
-             undo_mgr.begin_group("Restore original view");
-             input_handler.record_view_change(active_figure,
-                                              "Restore original view",
-                                              before2d,
-                                              InputHandler::capture_figure_view(*active_figure));
-             if (!before.entries3d.empty())
-                 undo_mgr.push(UndoAction{"Restore original 3D view",
-                                          [before]() { restore_figure_axes(before); },
-                                          [after]() { restore_figure_axes(after); }});
-             undo_mgr.end_group();
-         }});
+    cmds.push_back({"view.home",
+                    "Original View",
+                    "Home",
+                    "View",
+                    static_cast<uint16_t>(ui::Icon::Home),
+                    [&]()
+                    {
+                        if (!active_figure)
+                            return;
+                        const ViewState before2d =
+                            InputHandler::capture_figure_view(*active_figure);
+                        auto& active_vm = fig_mgr.active_state();
+                        for (auto& ax : active_figure->axes_mut())
+                        {
+                            if (!ax)
+                                continue;
+                            auto it = active_vm.home_limits().find(ax.get());
+                            if (it != active_vm.home_limits().end())
+                            {
+                                ax->xlim(it->second.x.min, it->second.x.max);
+                                ax->ylim(it->second.y.min, it->second.y.max);
+                                // The right Y axis (twinx) fits its data.
+                                if (ax->twin())
+                                {
+                                    ax->twin()->clear_ylim();
+                                    ax->mark_twin_y_synced();
+                                }
+                            }
+                            else
+                            {
+                                ax->auto_fit();
+                            }
+                        }
+                        Figure* fig = active_figure;
+                        undo_mgr.begin_group("Restore original view");
+                        input_handler.record_view_change(fig,
+                                                         "Restore original view",
+                                                         before2d,
+                                                         InputHandler::capture_figure_view(*fig));
+                        // The 3D framing and camera are document state: an edit by node ID.
+                        edit(&undo_mgr,
+                             *fig,
+                             "Restore original 3D view",
+                             [fig, &active_vm]()
+                             {
+                                 for (auto& ax_base : fig->all_axes_mut())
+                                 {
+                                     if (auto* ax3d = dynamic_cast<Axes3D*>(ax_base.get()))
+                                     {
+                                         // Fit the framing, then turn the camera back to
+                                         // the view the axes started with.
+                                         ax3d->auto_fit();
+                                         active_vm.restore_home_camera(*ax3d);
+                                     }
+                                 }
+                             });
+                        undo_mgr.end_group();
+                    }});
 
     // ─── Zoom helper ─────────────────────────────────────────────────────
     // Zoom by `factor` (new span / old span) about the centre of the visible
@@ -825,12 +826,13 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
 
     // ─── 3D camera views ─────────────────────────────────────────────────
     // Apply `fn` to the 3D axes under the cursor, or else to every 3D axes
-    // of the active figure, as one undo step.
+    // of the active figure, as one undo step.  `fn` gets the figure that owns
+    // the axes too (null when it is not known).
     auto for_target_axes3d = [&](const char* group, auto&& fn)
     {
         if (auto* ax3d = dynamic_cast<Axes3D*>(input_handler.active_axes_base()))
         {
-            fn(ax3d);
+            fn(ax3d, input_handler.figure());
             return;
         }
         if (!active_figure)
@@ -839,7 +841,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
         for (auto& ax_base : active_figure->all_axes_mut())
         {
             if (auto* ax3d = dynamic_cast<Axes3D*>(ax_base.get()))
-                fn(ax3d);
+                fn(ax3d, active_figure);
         }
         undo_mgr.end_group();
     };
@@ -856,7 +858,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                         {
                             for_target_axes3d(
                                 "3D view preset",
-                                [&](Axes3D* ax)
+                                [&](Axes3D* ax, Figure*)
                                 { input_handler.apply_axes3d_view_preset(ax, preset); });
                         }});
     }
@@ -869,29 +871,34 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                     [&, for_target_axes3d]()
                     {
                         for_target_axes3d("Toggle 3D projection",
-                                          [&](Axes3D* ax)
+                                          [&](Axes3D* ax, Figure*)
                                           { input_handler.toggle_axes3d_projection(ax); });
                     }});
 
-    cmds.push_back({"view.3d_equal_aspect",
-                    "3D View: Toggle Equal Aspect (Axis Equal)",
-                    "",
-                    "View",
-                    0,
-                    [&, for_target_axes3d]()
-                    {
-                        for_target_axes3d("Toggle 3D equal aspect",
-                                          [&](Axes3D* ax)
-                                          {
-                                              const bool old_val = ax->equal_aspect();
-                                              const bool new_val = !old_val;
-                                              ax->equal_aspect(new_val);
-                                              undo_mgr.push(UndoAction{
-                                                  new_val ? "Equal 3D aspect" : "Free 3D aspect",
-                                                  [ax, old_val]() { ax->equal_aspect(old_val); },
-                                                  [ax, new_val]() { ax->equal_aspect(new_val); }});
-                                          });
-                    }});
+    cmds.push_back(
+        {"view.3d_equal_aspect",
+         "3D View: Toggle Equal Aspect (Axis Equal)",
+         "",
+         "View",
+         0,
+         [&, for_target_axes3d]()
+         {
+             for_target_axes3d(
+                 "Toggle 3D equal aspect",
+                 [&](Axes3D* ax, Figure* fig)
+                 {
+                     const bool new_val = !ax->equal_aspect();
+                     const auto change  = [ax, new_val]() { ax->equal_aspect(new_val); };
+                     if (!fig || !figure_owns_axes(*fig, ax))
+                         fig = active_figure;
+                     if (!fig || !figure_owns_axes(*fig, ax))
+                     {
+                         change();   // no figure: no undo step
+                         return;
+                     }
+                     edit(&undo_mgr, *fig, new_val ? "Equal 3D aspect" : "Free 3D aspect", change);
+                 });
+         }});
 
     // ─── View history (Back / Forward) ───────────────────────────────────
     // Walk the view states of the figure under the pointer (else the active

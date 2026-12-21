@@ -1,11 +1,32 @@
 #include "ui/viewmodel/axes_view_model.hpp"
 
 #include <cmath>
+#include <string>
+#include <utility>
 
+#include "ui/commands/doc_edit.hpp"
 #include "ui/commands/undo_manager.hpp"
 
 namespace spectra
 {
+
+namespace
+{
+
+// A change to the axes' document properties: an edit of @p fig (its undo
+// step is ops by node ID), or just the change without a figure or manager.
+void edit_or_run(UndoManager*                 mgr,
+                 Figure*                      fig,
+                 std::string                  label,
+                 const std::function<void()>& change)
+{
+    if (mgr && fig)
+        edit(mgr, *fig, std::move(label), change);
+    else
+        change();
+}
+
+}   // namespace
 
 AxesViewModel::AxesViewModel(Axes* model) : model_(model) {}
 
@@ -37,24 +58,8 @@ void AxesViewModel::set_visual_xlim(double min, double max)
     AxisLimits old = visual_xlim();
     if (old.min == min && old.max == max)
         return;
-    model_->xlim(min, max);
-    if (undo_mgr_ && !suppressing_undo_)
-    {
-        auto* self = this;
-        undo_mgr_->push(UndoAction{"Change X limits",
-                                   [self, old]()
-                                   {
-                                       self->suppressing_undo_ = true;
-                                       self->set_visual_xlim(old.min, old.max);
-                                       self->suppressing_undo_ = false;
-                                   },
-                                   [self, min, max]()
-                                   {
-                                       self->suppressing_undo_ = true;
-                                       self->set_visual_xlim(min, max);
-                                       self->suppressing_undo_ = false;
-                                   }});
-    }
+    Axes* ax = model_;
+    edit_or_run(undo_mgr_, figure_, "Change X limits", [ax, min, max]() { ax->xlim(min, max); });
     notify_changed(ChangeField::VisualXLim);
 }
 
@@ -70,24 +75,8 @@ void AxesViewModel::set_visual_ylim(double min, double max)
     AxisLimits old = visual_ylim();
     if (old.min == min && old.max == max)
         return;
-    model_->ylim(min, max);
-    if (undo_mgr_ && !suppressing_undo_)
-    {
-        auto* self = this;
-        undo_mgr_->push(UndoAction{"Change Y limits",
-                                   [self, old]()
-                                   {
-                                       self->suppressing_undo_ = true;
-                                       self->set_visual_ylim(old.min, old.max);
-                                       self->suppressing_undo_ = false;
-                                   },
-                                   [self, min, max]()
-                                   {
-                                       self->suppressing_undo_ = true;
-                                       self->set_visual_ylim(min, max);
-                                       self->suppressing_undo_ = false;
-                                   }});
-    }
+    Axes* ax = model_;
+    edit_or_run(undo_mgr_, figure_, "Change Y limits", [ax, min, max]() { ax->ylim(min, max); });
     notify_changed(ChangeField::VisualYLim);
 }
 

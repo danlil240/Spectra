@@ -12,6 +12,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 
+#include "ui/commands/undo_manager.hpp"
 #include "ui/data/csv_picker_model.hpp"
 #include "ui/data/csv_plot.hpp"
 #include "ui/data/time_axis.hpp"
@@ -429,6 +430,28 @@ TEST(SubplotOps, EmptyFigureGetsItsFirstAxes)
     Figure fig;
     EXPECT_NE(add_subplot(fig, nullptr, true), nullptr);
     EXPECT_EQ(fig.axes().size(), 1u);
+}
+
+TEST(SubplotOps, FirstPlotOrNewIsOneUndoStep)
+{
+    UndoManager undo;
+    Figure      fig;
+    Axes&       made = first_plot_or_new(&undo, fig);
+    ASSERT_EQ(fig.axes().size(), 1u);
+    EXPECT_EQ(fig.axes()[0].get(), &made);
+    EXPECT_EQ(undo.undo_count(), 1u);
+    EXPECT_TRUE(undo.undo());
+    size_t live = 0;
+    for (const auto& ax : fig.axes())
+        if (ax)
+            ++live;
+    EXPECT_EQ(live, 0u);   // undo leaves the figure with no axes
+
+    // A figure that already has axes: the first one comes back, nothing pushed.
+    Axes& keep = fig.subplot(1, 1, 1);
+    EXPECT_EQ(undo.undo_count(), 0u);
+    EXPECT_EQ(&first_plot_or_new(&undo, fig), &keep);
+    EXPECT_EQ(undo.undo_count(), 0u);
 }
 
 TEST(TimeAxis, SharedXSubplotsSwitchTogether)

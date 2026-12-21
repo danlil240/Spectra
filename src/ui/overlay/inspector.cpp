@@ -29,6 +29,7 @@
     #include "ui/commands/command_registry.hpp"
     #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/series_clipboard.hpp"
+    #include "ui/commands/style_undo.hpp"
     #include "ui/data/series_statistics.hpp"
     #include "ui/commands/undoable_property.hpp"
     #include "ui/input/axes_selection.hpp"
@@ -712,7 +713,15 @@ bool Inspector::draw_style_picker(Figure& fig)
         {
             const std::string cmd = "style." + name;
             if (!command_registry_ || !command_registry_->execute(cmd))
-                fig.apply_style(name);
+            {
+                // No registry wired (or the command refused): push the same
+                // undo step the style.<name> command pushes (no step, only
+                // the apply, when there is no undo manager).
+                if (const StyleSheet* st = style::find(name))
+                    undoable_apply_style(undo_mgr_, fig, *st);
+                else
+                    fig.apply_style(name);
+            }
             applied = true;
         }
         // The display name, above the chip: a tooltip at the pointer covered
@@ -977,39 +986,59 @@ void Inspector::draw_series_browser(Figure& fig)
         ImGui::SetCursorScreenPos(ImVec2(bar_min.x, bar_max.y));
         widgets::small_spacing();
 
-        // Apply deferred cuts/deletes (safe: done before series iteration)
-        for (auto& pc : pending_cuts)
-        {
-            if (defer_removal_)
-                defer_removal_(pc.axes, pc.series);
-            else
-            {
-                auto& sv = pc.axes->series_mut();
-                for (size_t i = 0; i < sv.size(); ++i)
-                    if (sv[i].get() == pc.series)
-                    {
-                        pc.axes->remove_series(i);
-                        break;
-                    }
-            }
-        }
-        for (auto& pd : pending_deletes)
-        {
-            if (defer_removal_)
-                defer_removal_(pd.axes, pd.series);
-            else
-            {
-                auto& sv = pd.axes->series_mut();
-                for (size_t i = 0; i < sv.size(); ++i)
-                    if (sv[i].get() == pd.series)
-                    {
-                        pd.axes->remove_series(i);
-                        break;
-                    }
-            }
-        }
+        // Apply the pending cuts/deletes (safe: done before series iteration):
+        // everything one click removes goes out as ONE undo step
+        // (edit_structure), each series taken out as the row's remove does.
         if (!pending_cuts.empty() || !pending_deletes.empty())
+        {
+            const bool                          cut     = !pending_cuts.empty();
+            const std::vector<PendingCutEntry>& entries = cut ? pending_cuts : pending_deletes;
+            // Named as the series.cut / series.delete commands name their step.
+            const std::string description =
+                entries.size() > 1
+                    ? std::format("{} {} series", cut ? "Cut" : "Delete", entries.size())
+                    : std::string(cut ? "Cut series" : "Delete series");
+            auto take_out = [&](StructureChange& c, const PendingCutEntry& pe)
+            {
+                // The index is found now: an earlier removal shifted the list.
+                auto&  sv = pe.axes->series_mut();
+                size_t at = sv.size();
+                for (size_t i = 0; i < sv.size(); ++i)
+                    if (sv[i].get() == pe.series)
+                    {
+                        at = i;
+                        break;
+                    }
+                if (at == sv.size())
+                    return;
+                keep_samples(*pe.series);   // the undo's Create holds them
+                if (on_series_deleted_)
+                    on_series_deleted_(*pe.axes, *pe.series, false);
+                if (defer_removal_)
+                {
+                    defer_removal_(pe.axes, pe.series);
+                    c.leaving.push_back(pe.series);
+                }
+                else
+                    pe.axes->remove_series(at);
+            };
+            if (undo_mgr_ && drawn_figure_)
+                edit_structure(undo_mgr_,
+                               *drawn_figure_,
+                               description,
+                               [&](StructureChange& c)
+                               {
+                                   for (const auto& pe : entries)
+                                       take_out(c, pe);
+                               });
+            else
+            {
+                StructureChange none;
+                for (const auto& pe : entries)
+                    take_out(none, pe);
+            }
             ctx_.clear();
+        }
     }
 
     // Helper lambda to draw series rows for any axes (2D or 3D)

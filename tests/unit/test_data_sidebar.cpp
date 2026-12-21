@@ -1030,7 +1030,7 @@ TEST(DataSidebarProviders, ActiveFigureTargetUsesOrCreatesFigure)
     spectra::FigureManager  figures(registry);
 
     // No figure yet: one is created with a 1x1 subplot.
-    PlotTarget created = active_figure_target(figures);
+    PlotTarget created = active_figure_target(figures, nullptr);
     ASSERT_NE(created.axes, nullptr);
     Figure* fig = registry.get(created.figure_id);
     ASSERT_NE(fig, nullptr);
@@ -1039,7 +1039,7 @@ TEST(DataSidebarProviders, ActiveFigureTargetUsesOrCreatesFigure)
 
     // Existing figure: same axes, no new figure.
     const size_t     count = registry.count();
-    const PlotTarget again = active_figure_target(figures);
+    const PlotTarget again = active_figure_target(figures, nullptr);
     EXPECT_EQ(again.axes, created.axes);
     EXPECT_EQ(again.figure_id, created.figure_id);
     EXPECT_EQ(registry.count(), count);

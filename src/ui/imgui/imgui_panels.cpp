@@ -18,6 +18,7 @@
     #include "ui/commands/welcome_actions.hpp"
     #include "ui/docking/dock_arrange.hpp"
     #include "ui/figures/empty_axes_hint.hpp"
+    #include "ui/figures/subplot_ops.hpp"
     #include "ui/commands/shortcut_manager.hpp"
     #include "ui/input/axes_selection.hpp"
     #include "ui/input/tool_hints.hpp"
@@ -294,7 +295,7 @@ void ImGuiIntegration::draw_canvas_content(Figure& figure)
             ImGui::SetCursorScreenPos(ImVec2(cx - total_w * 0.5f + btn_w + btn_spacing, btn_y));
             if (ImGui::Button("New Plot", ImVec2(btn_w, btn_h)))
             {
-                figure.subplot(1, 1, 1);
+                first_plot_or_new(undo_manager_, figure);
             }
 
             // Command Palette button
@@ -1785,7 +1786,7 @@ void ImGuiIntegration::draw_data_field_drop_target(Figure& figure)
             // A figure of another pane without a 2D plot gets one, as the
             // active figure does from current_target().
             if (!ax && spot.figure != &figure)
-                ax = &spot.figure->subplot(1, 1, 1);
+                ax = &first_plot_or_new(undo_manager_, *spot.figure);
             if (ax)
             {
                 target.axes       = ax;

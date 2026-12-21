@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <memory>
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
 #include <spectra/figure.hpp>
@@ -169,4 +170,33 @@ TEST(LiveObjects, EmptyRefsZeroIdsAndIs)
     axesRef.reset();
     EXPECT_EQ(axesRef.id(), 0u);
     EXPECT_FALSE(axesRef);
+}
+
+// is() compares addresses and never reads *p: cleanup code hands it the
+// pointer of an object that is already destroyed, or one that never was an
+// object at all.
+TEST(LiveObjects, IsNeverReadsItsArgument)
+{
+    Series            live_series_obj;
+    SeriesRef<Series> seriesRef(&live_series_obj);
+    EXPECT_FALSE(seriesRef.is(reinterpret_cast<const Series*>(std::uintptr_t{0x10})));
+
+    Axes          live_axes_obj;
+    AxesRef<Axes> axesRef(&live_axes_obj);
+    EXPECT_FALSE(axesRef.is(reinterpret_cast<const AxesBase*>(std::uintptr_t{0x10})));
+}
+
+TEST(LiveObjects, IsOfAFreedObjectIsFalse)
+{
+    std::unique_ptr<Series> owned = std::make_unique<Series>();
+    const Series*           old   = owned.get();
+    SeriesRef<Series>       ref(old);
+    owned.reset();
+    EXPECT_FALSE(ref.is(old));   // only the address reaches is(), never *old
+
+    auto          axesOwned = std::make_unique<Axes>();
+    const Axes*   oldAxes   = axesOwned.get();
+    AxesRef<Axes> axesRef(oldAxes);
+    axesOwned.reset();
+    EXPECT_FALSE(axesRef.is(oldAxes));
 }

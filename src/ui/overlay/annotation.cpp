@@ -79,10 +79,11 @@ void AnnotationManager::remove(size_t index)
 
 void AnnotationManager::remove_for_axes(const Axes* axes)
 {
-    annotations_.erase(std::remove_if(annotations_.begin(),
-                                      annotations_.end(),
-                                      [axes](const Annotation& a) { return a.axes.is(axes); }),
-                       annotations_.end());
+    // @p axes may already be destroyed (is() never reads it); annotations
+    // whose axes is gone are dropped too.
+    std::erase_if(annotations_,
+                  [axes](const Annotation& a)
+                  { return a.axes.is(axes) || (a.axes.id() != 0 && !a.axes.get()); });
 }
 
 void AnnotationManager::prune()

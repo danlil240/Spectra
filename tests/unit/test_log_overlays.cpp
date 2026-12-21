@@ -323,6 +323,30 @@ TEST_F(LogOverlayImGuiTest, MarkerOnSeriesRemovedFromItsAxesIsSkipped)
     EXPECT_EQ(markers.count(), 0u);
 }
 
+// remove_for_series() may be handed the pointer of a series the axes already
+// destroyed: is() compares the address without reading it, the tip on it goes,
+// the one on the live series stays.
+TEST_F(LogOverlayImGuiTest, RemoveForSeriesTakesAFreedPointer)
+{
+    LogAxes            t;
+    std::vector<float> x = {10.0f};
+    std::vector<float> y = {4.0f};
+    Series&            a = t.ax.line(x, y);
+    Series&            b = t.ax.line(x, y);
+    DataMarkerManager  markers;
+    markers.add(10.0, 4.0, &a, 0, &t.ax);
+    markers.add(20.0, 8.0, &b, 0, &t.ax);
+    ASSERT_EQ(markers.count(), 2u);
+
+    const Series* gone = &a;
+    ASSERT_TRUE(t.ax.remove_series(0));   // a destroyed; its marker's series ref is dead
+
+    markers.remove_for_series(gone);   // dangling pointer: never read
+
+    EXPECT_EQ(markers.count(), 1u);
+    EXPECT_EQ(markers.markers()[0].series.get(), &b);
+}
+
 // An annotation whose axes was destroyed keeps its entry until pruned, but
 // draw and hit-test skip it instead of dereferencing the dead axes.
 TEST_F(LogOverlayImGuiTest, AnnotationOnDestroyedAxesIsSkipped)

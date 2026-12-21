@@ -133,22 +133,20 @@ int DataMarkerManager::find_duplicate(const Series* series, size_t point_index) 
     return -1;
 }
 
+// The remove_for_* calls may get a pointer to an object already destroyed
+// (is() never reads it); they also drop every marker whose target is gone.
 void DataMarkerManager::remove_for_series(const Series* series)
 {
-    markers_.erase(std::remove_if(markers_.begin(),
-                                  markers_.end(),
-                                  [series](const DataMarker& m) { return m.series.is(series); }),
-                   markers_.end());
+    std::erase_if(markers_,
+                  [series](const DataMarker& m)
+                  { return m.series.is(series) || !marker_targets_alive(m); });
 }
 
 void DataMarkerManager::remove_for_axes(const Axes* axes)
 {
-    if (!axes)
-        return;
-    markers_.erase(std::remove_if(markers_.begin(),
-                                  markers_.end(),
-                                  [axes](const DataMarker& m) { return m.axes.is(axes); }),
-                   markers_.end());
+    std::erase_if(markers_,
+                  [axes](const DataMarker& m)
+                  { return m.axes.is(axes) || !marker_targets_alive(m); });
 }
 
 void DataMarkerManager::retarget_series_axes(const Series* series, const Axes* from, const Axes* to)
@@ -160,12 +158,9 @@ void DataMarkerManager::retarget_series_axes(const Series* series, const Axes* f
 
 void DataMarkerManager::remove_for_axes3d(const Axes3D* axes3d)
 {
-    if (!axes3d)
-        return;
-    markers_.erase(std::remove_if(markers_.begin(),
-                                  markers_.end(),
-                                  [axes3d](const DataMarker& m) { return m.axes3d.is(axes3d); }),
-                   markers_.end());
+    std::erase_if(markers_,
+                  [axes3d](const DataMarker& m)
+                  { return m.axes3d.is(axes3d) || !marker_targets_alive(m); });
 }
 
 void DataMarkerManager::prune()

@@ -2583,22 +2583,34 @@ uint64_t fnv_mix(uint64_t h, const T& v)
 
 // A marker or annotation belongs to the figure that owns its axes (or, for
 // one without axes, its series).  Entries attached to nothing at all are kept
-// with every figure, as before.
+// with every figure, as before; entries whose axes or series is gone belong
+// to none.
 bool DataInteraction::marker_belongs_to(const DataMarker& m, const Figure& figure)
 {
-    if (const Axes* ax = m.axes.get())
-        return figure_owns_axes(figure, ax);
-    if (const Axes3D* ax3d = m.axes3d.get())
-        return figure_owns_axes(figure, ax3d);
-    if (const Series* s = m.series.get())
-        return figure_owns_series(figure, s);
+    if (m.axes.id() != 0)
+    {
+        const Axes* ax = m.axes.get();
+        return ax && figure_owns_axes(figure, ax);
+    }
+    if (m.axes3d.id() != 0)
+    {
+        const Axes3D* ax3d = m.axes3d.get();
+        return ax3d && figure_owns_axes(figure, ax3d);
+    }
+    if (m.series.id() != 0)
+    {
+        const Series* s = m.series.get();
+        return s && figure_owns_series(figure, s);
+    }
     return true;
 }
 
 bool DataInteraction::annotation_belongs_to(const Annotation& a, const Figure& figure)
 {
+    if (a.axes.id() == 0)
+        return true;
     const Axes* ax = a.axes.get();
-    return !ax || figure_owns_axes(figure, ax);
+    return ax && figure_owns_axes(figure, ax);
 }
 
 uint64_t DataInteraction::overlay_fingerprint(const Figure& figure) const

@@ -2,7 +2,8 @@
 // how long SvgExporter::to_string / PdfExporter::to_string take to serialize
 // a Figure, and how many bytes they produce.  Used to compare the vector
 // exporters before/after a refactor.  Every figure is built once outside the
-// timed loop; only the export call is timed.
+// timed loop; only the export call is timed.  With SPECTRA_VECTOR_DUMP set to
+// a directory, every benchmark also writes its last iteration's output there.
 
 #include <benchmark/benchmark.h>
 #include <spectra/export.hpp>
@@ -10,6 +11,8 @@
 
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -134,14 +137,83 @@ spectra::Figure make_surface_figure(std::size_t)
     return fig;
 }
 
+// One 1200x900 figure, two subplots, exercising the export features the unit
+// tests cover: legend with several entries, dashed/dotted line styles, a band
+// (filled area), a colormapped scatter with colorbar, a text annotation with
+// bbox/halo/rotation, grid, titles and axis labels.  Log-scale axes are not
+// included: no such call appears in the export tests.
+spectra::Figure make_features_figure(std::size_t)
+{
+    spectra::Figure fig({.width = 1200, .height = 900});
+
+    const std::size_t  n = 100;
+    std::vector<float> x(n);
+    std::vector<float> y = make_sin_data(n);
+    for (std::size_t i = 0; i < n; ++i)
+        x[i] = static_cast<float>(i);
+
+    auto& ax1 = fig.subplot(1, 2, 1);
+    ax1.grid(true);
+    ax1.line(x, y).label("Solid");
+    ax1.plot(x, y, "--").label("Dashed").width(2.0f);
+    std::vector<float> lo(n), hi(n);
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        lo[i] = y[i] - 10.0f;
+        hi[i] = y[i] + 10.0f;
+    }
+    ax1.band(x, lo, hi);
+    std::vector<float> v(n);
+    for (std::size_t i = 0; i < n; ++i)
+        v[i] = static_cast<float>(i) / static_cast<float>(n - 1);
+    ax1.scatter(x, y)
+        .color_values(v)
+        .colormap(spectra::ColormapType::Viridis)
+        .colormap_range(0.0f, 1.0f);
+    ax1.show_colorbar(true);
+    ax1.text(x.back() * 0.6f, 60.0f, "peak").bbox(true).halo(true).rotation(30.0f);
+    ax1.title("Features 1");
+    ax1.xlabel("x");
+    ax1.ylabel("y");
+
+    auto& ax2 = fig.subplot(1, 2, 2);
+    ax2.line(x, y).label("Panel two");
+    ax2.plot(x, y, ":").width(2.0f);
+    ax2.title("Features 2");
+    ax2.xlabel("x");
+    ax2.ylabel("y");
+
+    fig.legend().position  = spectra::LegendPosition::TopLeft;
+    fig.legend().font_size = 12.0f;
+    fig.compute_layout();
+    return fig;
+}
+
+// Dump mode: with SPECTRA_VECTOR_DUMP=<dir>, write the output to
+// <dir>/<benchmark name with '/' replaced by '_'>.<ext>.  Called every
+// iteration, so the last iteration's output is what remains on disk.
+void maybe_dump(const benchmark::State& state, const std::string& ext, const std::string& out)
+{
+    const char* dir = std::getenv("SPECTRA_VECTOR_DUMP");
+    if (dir == nullptr || dir[0] == '\0')
+        return;
+    std::string name = state.name();
+    for (char& c : name)
+        if (c == '/')
+            c = '_';
+    std::ofstream file(std::string(dir) + "/" + name + "." + ext, std::ios::binary);
+    file.write(out.data(), static_cast<std::streamsize>(out.size()));
+}
+
 template <class Exporter>
-void run_export(benchmark::State& state, const spectra::Figure& fig)
+void run_export(benchmark::State& state, const spectra::Figure& fig, const char* ext)
 {
     for (auto _ : state)
     {
         const std::string result = Exporter::to_string(fig);
         benchmark::DoNotOptimize(result);
         state.counters["bytes"] = result.size();
+        maybe_dump(state, ext, result);
     }
 }
 
@@ -150,51 +222,67 @@ void run_export(benchmark::State& state, const spectra::Figure& fig)
 static void BM_Svg_Line(benchmark::State& state)
 {
     run_export<spectra::SvgExporter>(state,
-                                     make_line_figure(static_cast<std::size_t>(state.range(0))));
+                                     make_line_figure(static_cast<std::size_t>(state.range(0))),
+                                     "svg");
 }
 BENCHMARK(BM_Svg_Line)->Arg(1'000)->Arg(100'000)->Arg(1'000'000)->Unit(benchmark::kMillisecond);
 
 static void BM_Pdf_Line(benchmark::State& state)
 {
     run_export<spectra::PdfExporter>(state,
-                                     make_line_figure(static_cast<std::size_t>(state.range(0))));
+                                     make_line_figure(static_cast<std::size_t>(state.range(0))),
+                                     "pdf");
 }
 BENCHMARK(BM_Pdf_Line)->Arg(1'000)->Arg(100'000)->Arg(1'000'000)->Unit(benchmark::kMillisecond);
 
 static void BM_Svg_Scatter(benchmark::State& state)
 {
     run_export<spectra::SvgExporter>(state,
-                                     make_scatter_figure(static_cast<std::size_t>(state.range(0))));
+                                     make_scatter_figure(static_cast<std::size_t>(state.range(0))),
+                                     "svg");
 }
 BENCHMARK(BM_Svg_Scatter)->Arg(10'000)->Arg(100'000)->Unit(benchmark::kMillisecond);
 
 static void BM_Pdf_Scatter(benchmark::State& state)
 {
     run_export<spectra::PdfExporter>(state,
-                                     make_scatter_figure(static_cast<std::size_t>(state.range(0))));
+                                     make_scatter_figure(static_cast<std::size_t>(state.range(0))),
+                                     "pdf");
 }
 BENCHMARK(BM_Pdf_Scatter)->Arg(10'000)->Arg(100'000)->Unit(benchmark::kMillisecond);
 
 static void BM_Svg_Mixed(benchmark::State& state)
 {
-    run_export<spectra::SvgExporter>(state, make_mixed_figure(0));
+    run_export<spectra::SvgExporter>(state, make_mixed_figure(0), "svg");
 }
 BENCHMARK(BM_Svg_Mixed)->Unit(benchmark::kMillisecond);
 
 static void BM_Pdf_Mixed(benchmark::State& state)
 {
-    run_export<spectra::PdfExporter>(state, make_mixed_figure(0));
+    run_export<spectra::PdfExporter>(state, make_mixed_figure(0), "pdf");
 }
 BENCHMARK(BM_Pdf_Mixed)->Unit(benchmark::kMillisecond);
 
 static void BM_Svg_Surface3D(benchmark::State& state)
 {
-    run_export<spectra::SvgExporter>(state, make_surface_figure(0));
+    run_export<spectra::SvgExporter>(state, make_surface_figure(0), "svg");
 }
 BENCHMARK(BM_Svg_Surface3D)->Unit(benchmark::kMillisecond);
 
 static void BM_Pdf_Surface3D(benchmark::State& state)
 {
-    run_export<spectra::PdfExporter>(state, make_surface_figure(0));
+    run_export<spectra::PdfExporter>(state, make_surface_figure(0), "pdf");
 }
 BENCHMARK(BM_Pdf_Surface3D)->Unit(benchmark::kMillisecond);
+
+static void BM_Svg_Features(benchmark::State& state)
+{
+    run_export<spectra::SvgExporter>(state, make_features_figure(0), "svg");
+}
+BENCHMARK(BM_Svg_Features)->Unit(benchmark::kMillisecond);
+
+static void BM_Pdf_Features(benchmark::State& state)
+{
+    run_export<spectra::PdfExporter>(state, make_features_figure(0), "pdf");
+}
+BENCHMARK(BM_Pdf_Features)->Unit(benchmark::kMillisecond);

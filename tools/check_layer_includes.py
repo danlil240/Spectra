@@ -31,7 +31,7 @@ LIMITS: dict[tuple[str, str], int] = {
     ("io", "render"): 2,
     ("render", "ui"): 22,
     ("ipc", "ui"): 0,
-    ("daemon", "ui"): 1,
+    ("daemon", "ui"): 0,
     ("platform", "ui"): 2,
 }
 

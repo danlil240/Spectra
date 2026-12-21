@@ -266,6 +266,30 @@ TEST(OpsUndo, FigureAddedBeforeTheEditConverts)
     EXPECT_EQ(ax.title(), "Second");
 }
 
+// Undoing a figure property keeps the links made with Axes::sharex(): the
+// figure's share modes did not change, so they are not applied again (which
+// would unshare every axes).
+TEST(OpsUndo, FigureUndoKeepsManualShares)
+{
+    Fixture app;
+    auto    fig = std::make_unique<Figure>();
+    Axes&   a   = fig->subplot(1, 2, 1);
+    Axes&   b   = fig->subplot(1, 2, 2);
+    a.line(XS, YS);
+    b.line(XS, YS);
+    a.sharex(b);
+    Figure& f = *fig;
+    app.ids.push_back(app.registry.register_figure(std::move(fig)));
+
+    undoable_toggle_legend(&app.mgr, f);
+    EXPECT_TRUE(app.last_by_ops);
+    ASSERT_TRUE(app.mgr.undo());
+    EXPECT_TRUE(a.x_shared());
+    EXPECT_TRUE(b.x_shared());
+    ASSERT_TRUE(app.mgr.redo());
+    EXPECT_TRUE(a.x_shared());
+}
+
 // The step of a closed figure does nothing.
 TEST(OpsUndo, StepOfClosedFigureDoesNothing)
 {

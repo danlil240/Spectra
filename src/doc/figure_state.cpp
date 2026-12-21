@@ -55,8 +55,13 @@ void apply(const fb::FigureStateT& s, Figure& figure)
     figure.set_size(s.width, s.height);
     figure.set_tab_title(s.tab_title);
     figure.suptitle(s.suptitle);
-    figure.share_x(static_cast<ShareAxes>(s.share_x));
-    figure.share_y(static_cast<ShareAxes>(s.share_y));
+    // Only a changed mode: setting one regroups every axes, which drops the
+    // links made with Axes::sharex() / sharey() (an undo of another figure
+    // property would unlink them).
+    if (figure.share_x() != static_cast<ShareAxes>(s.share_x))
+        figure.share_x(static_cast<ShareAxes>(s.share_x));
+    if (figure.share_y() != static_cast<ShareAxes>(s.share_y))
+        figure.share_y(static_cast<ShareAxes>(s.share_y));
     // Only the sheet's name: the axes keep their own (saved) style.
     const StyleSheet* sheet = s.style_name.empty() ? nullptr : style::find(s.style_name);
     figure.set_style_sheet(sheet ? std::optional<StyleSheet>(*sheet) : std::nullopt);

@@ -360,6 +360,13 @@ class InputHandler
     // keeps showing @p fig; its active axes is null when it was @p ax.
     void forget_axes(const Figure* fig, Axes* ax);
 
+    // Objects can die between frames (an undo, another window's ops): drop
+    // every member that names a destroyed axes, end a gesture that was on
+    // one, and when the active axes went show the figure's first.  Called at
+    // the top of every public event entry point, so no caller has to invoke
+    // forget_axes() before an axes dies.
+    void drop_dead_targets();
+
    private:
     // Get viewport for a given axes (from figure layout)
     const Rect& viewport_for_axes(const AxesBase* axes) const;

@@ -667,3 +667,58 @@ TEST_F(InputHandlerTest, DestroyedAxesResolveToNullptrAndEventsSurvive)
     EXPECT_EQ(handler_.active_axes(), nullptr);
     EXPECT_EQ(handler_.active_axes_base(), nullptr);
 }
+
+// A gesture whose axes is destroyed between events (no forget_axes() call):
+// the next event drops the dead targets, ends the gesture and shows the
+// figure's first axes.
+TEST_F(MultiAxesInputTest, ActiveAxesDestroyedMidGestureEndsItAndShowsFirst)
+{
+    auto& ax1 = *fig_->axes()[0];
+    auto& ax2 = *fig_->axes()[1];
+    auto& vp1 = ax1.viewport();
+    auto& vp2 = ax2.viewport();
+
+    // Start a pan drag on the second axes.
+    handler_.on_mouse_button(0, 1, 0, vp2.x + vp2.w / 2.0, vp2.y + vp2.h / 2.0);
+    ASSERT_EQ(handler_.mode(), InteractionMode::Dragging);
+    ASSERT_EQ(handler_.active_axes(), &ax2);
+
+    // The second axes is destroyed with no forget_axes() call.
+    {
+        auto gone = std::move(fig_->axes_mut()[1]);
+    }
+
+    // The next event must not touch the dead axes: the gesture ends and the
+    // figure's first axes becomes the active one.
+    handler_.on_mouse_move(vp1.x + vp1.w / 2.0, vp1.y + vp1.h / 2.0);
+    EXPECT_EQ(handler_.mode(), InteractionMode::Idle);
+    EXPECT_EQ(handler_.active_axes(), &ax1);
+}
+
+TEST(InputHandlerDeadAxesTest, DestroyedAxes3DEndsOrbitDrag)
+{
+    Figure fig(FigureConfig{800, 600});
+    auto&  ax = fig.subplot3d(1, 1, 1);
+    fig.compute_layout();
+
+    InputHandler handler;
+    handler.set_figure(&fig);
+
+    const auto&  vp = ax.viewport();
+    const double cx = vp.x + vp.w * 0.5;
+    const double cy = vp.y + vp.h * 0.5;
+
+    // Start an orbit drag on the 3D axes.
+    handler.on_mouse_button(0, 1, 0, cx, cy);
+    ASSERT_TRUE(handler.is_any_drag_active());
+
+    // The 3D axes is destroyed with no forget_axes() call.
+    {
+        auto gone = std::move(fig.all_axes_mut()[0]);
+    }
+
+    // The next event ends the orbit drag without touching the dead axes.
+    handler.on_mouse_move(cx, cy);
+    EXPECT_FALSE(handler.is_any_drag_active());
+    EXPECT_EQ(handler.mode(), InteractionMode::Idle);
+}

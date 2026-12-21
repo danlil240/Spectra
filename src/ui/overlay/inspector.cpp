@@ -20,6 +20,7 @@
     #include <spectra/series_image.hpp>
     #include <spectra/style.hpp>
     #include <spectra/series_stats.hpp>
+    #include <utility>
     #include <vector>
 
     #include "core/axis_text_style.hpp"
@@ -83,7 +84,7 @@ void Inspector::doc_write(const char* label, const std::function<void()>& write)
     const LiveFiguresFn live =
         live_figures_ ? live_figures_
                       : LiveFiguresFn([fig_ptr]() { return std::vector<Figure*>{fig_ptr}; });
-    if (doc_edit_.open && doc_edit_.figure != fig)
+    if (doc_edit_.open && doc_edit_.figure != fig->instance_id())
     {
         // Another figure's gesture ends here: record it as commit_pending_edits() does.
         if (Figure* other = find_live_figure(live, doc_edit_.figure))
@@ -102,7 +103,7 @@ void Inspector::doc_write(const char* label, const std::function<void()>& write)
     {
         doc_edit_.before = pre;
         doc_edit_.open   = true;
-        doc_edit_.figure = fig;
+        doc_edit_.figure = fig->instance_id();
         doc_edit_.label  = label;
     }
     write();
@@ -116,7 +117,8 @@ void Inspector::doc_write(const char* label, const std::function<void()>& write)
 void Inspector::draw(Figure& figure)
 {
     ctx_.prune();
-    drawn_figure_ = &figure;
+    drawn_figure_     = &figure;
+    drawn_this_frame_ = true;
     // An edit of the previous frames ends once its widget was released.
     commit_pending_edits(figure);
 
@@ -218,11 +220,21 @@ void Inspector::track_axes_edit(Axes& ax, const AxesPropsState& before)
 
 void Inspector::track_figure_edit(Figure& fig, const FigurePropsState& before)
 {
-    if (figure_edit_.open && figure_edit_.figure == &fig)
+    if (figure_edit_.open && figure_edit_.figure == fig.instance_id())
         return;
     if (describe_figure_change(before, capture_figure_props(fig)).empty())
         return;
-    figure_edit_ = {true, &fig, before};
+    figure_edit_ = {true, fig.instance_id(), before};
+}
+
+void Inspector::end_frame(Figure& figure)
+{
+    if (std::exchange(drawn_this_frame_, false))
+        return;
+    // Not drawn this frame: its widgets were not submitted, so ImGui no
+    // longer holds one active (another panel's widget may be: then the edit
+    // waits, as it does while the inspector draws).
+    commit_pending_edits(figure);
 }
 
 void Inspector::commit_pending_edits(Figure& drawn)

@@ -150,6 +150,26 @@ TEST(InspectorUndo, FigureLegendPosition)
     EXPECT_EQ(fig.legend().position, before.legend.position);
 }
 
+// The inspector names the figure of an open edit by Figure::instance_id():
+// find_live_figure() matches the live list by that ID, never by address.
+TEST(InspectorUndo, FindLiveFigureMatchesByInstanceId)
+{
+    Figure a;
+    Figure b;
+    Figure unlisted;   // alive, but not in the list below
+    ASSERT_NE(a.instance_id(), 0u);
+    ASSERT_NE(b.instance_id(), 0u);
+    EXPECT_NE(a.instance_id(), b.instance_id());
+
+    Figure*             listed[] = {&a, &b};
+    const LiveFiguresFn live     = [&listed] { return std::vector<Figure*>(listed, listed + 2); };
+    EXPECT_EQ(find_live_figure(live, a.instance_id()), &a);
+    EXPECT_EQ(find_live_figure(live, b.instance_id()), &b);
+    EXPECT_EQ(find_live_figure(live, unlisted.instance_id()), nullptr);
+    EXPECT_EQ(find_live_figure(live, 0u), nullptr);
+    EXPECT_EQ(find_live_figure(LiveFiguresFn{}, a.instance_id()), nullptr);
+}
+
 // ─── Linear / log scale ─────────────────────────────────────────────────────
 
 TEST(AxisScaleAction, LogCountsHiddenPointsAndUndoes)

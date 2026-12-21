@@ -706,6 +706,144 @@ TEST_F(InspectorImGui, ReferenceLineDeleteIsOneUndoStep)
     ASSERT_EQ(ax.series().size(), 1u);
 }
 
+// P8: an edit dragged in the inspector is recorded as one undo step even when
+// the inspector is hidden mid-drag: the app calls end_frame() every frame
+// after the panels, and once the widget is gone commit_pending_edits()
+// records it.  The control phase shows the pre-fix behaviour: without
+// end_frame() on the hidden frames the drag is never recorded.
+TEST_F(InspectorImGui, EditIsRecordedWhenTheInspectorIsHiddenMidDrag)
+{
+    Figure             fig;
+    auto&              ax   = fig.subplot(1, 1, 1);
+    std::vector<float> x    = {0.0f, 1.0f, 2.0f};
+    auto&              line = ax.line(x, x);
+
+    SelectionContext ctx;
+    ctx.select_series(&fig, &ax, 0, &line, 0);
+    UndoManager undo;
+    Inspector   insp;
+    insp.set_context(ctx);
+    insp.set_undo_manager(&undo);
+
+    ImGuiIO& io = ImGui::GetIO();
+    // A drawn frame is like the app's: draw the inspector, then end_frame()
+    // after it (draw() ran, so end_frame() records nothing).
+    auto drawn_frame = [&]()
+    {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(400, 2000));
+        ImGui::Begin("inspector_test");
+        insp.draw(fig);
+        insp.end_frame(fig);
+        ImGui::End();
+        ImGui::Render();
+    };
+    // A hidden frame: the inspector does not draw; end_frame() is the only
+    // place an open edit can be recorded.
+    auto hidden_frame = [&]()
+    {
+        ImGui::NewFrame();
+        ImGui::Begin("other_panel");
+        ImGui::End();
+        insp.end_frame(fig);
+        ImGui::Render();
+    };
+    for (int i = 0; i < 30; ++i)
+    {
+        io.AddMousePosEvent(-100.0f, -100.0f);   // pointer away from the panel
+        drawn_frame();
+    }
+    // Find the Line Width slider among the three accent fill bars (drawn up
+    // to the value): Opacity's fill reaches the track's end (value 1.0), the
+    // others are short.  Vertex positions are screen coordinates (scan every
+    // window, as the trash-icon scans do); rows sit in source order:
+    // Marker Size, Opacity, Line Width.
+    const ImU32 want = ImGui::ColorConvertFloat4ToU32(
+        ImVec4(theme().accent.r, theme().accent.g, theme().accent.b, 0.6f));
+    std::vector<std::array<float, 4>> boxes;   // (x0, y0, x1, y1)
+    for (ImGuiWindow* win : ImGui::GetCurrentContext()->Windows)
+        for (const ImDrawVert& v : win->DrawList->VtxBuffer)
+        {
+            if (v.col != want)
+                continue;
+            bool merged = false;
+            for (auto& b : boxes)
+                if (std::fabs(v.pos.y - b[1]) < 12.0f || std::fabs(v.pos.y - b[3]) < 12.0f)
+                {
+                    b      = {std::min(b[0], v.pos.x),
+                              std::min(b[1], v.pos.y),
+                              std::max(b[2], v.pos.x),
+                              std::max(b[3], v.pos.y)};
+                    merged = true;
+                    break;
+                }
+            if (!merged)
+                boxes.push_back({v.pos.x, v.pos.y, v.pos.x, v.pos.y});
+        }
+    ASSERT_EQ(boxes.size(), 3u) << "Marker Size, Opacity and Line Width sliders";
+    std::sort(boxes.begin(),
+              boxes.end(),
+              [](const std::array<float, 4>& a, const std::array<float, 4>& b)
+              { return a[1] < b[1]; });
+    const float track_w = boxes[1][2] - boxes[1][0];   // Opacity: full track
+    const auto& lw      = boxes[2];                    // Line Width: bottom row
+    ASSERT_GT(track_w, 0.0f);
+    EXPECT_NEAR((lw[2] - lw[0]) / track_w, (line.width() - 0.5f) / (12.0f - 0.5f), 0.02f)
+        << "the bottom row must be the Line Width slider";
+    const float track_x = lw[0];                    // track's left edge
+    const float row_y   = (lw[1] + lw[3]) * 0.5f;   // row's centre
+
+    const float w0 = line.width();
+    // Press near the track's left edge, then move right while held: the value
+    // follows the pointer, so this drags the width.
+    io.AddMousePosEvent(track_x + 2.0f, row_y);
+    drawn_frame();
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    drawn_frame();
+    io.AddMousePosEvent(track_x + 42.0f, row_y);
+    drawn_frame();
+    ASSERT_NE(line.width(), w0) << "the press-and-move must drag the slider";
+    EXPECT_EQ(undo.undo_count(), 0u) << "an active drag is not recorded yet";
+    const float dragged = line.width();
+
+    // Hide the inspector mid-drag: frames that do not draw() it.  end_frame()
+    // records once the widget is gone; the button is released while hidden.
+    hidden_frame();
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    for (int i = 0; i < 5 && undo.undo_count() == 0u; ++i)
+        hidden_frame();
+    ASSERT_EQ(undo.undo_count(), 1u);
+    EXPECT_FLOAT_EQ(line.width(), dragged) << "the dragged value is kept";
+    ASSERT_TRUE(undo.undo());
+    EXPECT_FLOAT_EQ(line.width(), w0);
+
+    // Control: the same drag, but the hidden frames do NOT call end_frame():
+    // the edit is never recorded (the pre-fix behaviour).
+    io.AddMousePosEvent(track_x + 2.0f, row_y);
+    drawn_frame();
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    drawn_frame();
+    io.AddMousePosEvent(track_x + 42.0f, row_y);
+    drawn_frame();
+    ASSERT_NE(line.width(), w0) << "the control drag must change the value too";
+    for (int i = 0; i < 6; ++i)
+    {
+        ImGui::NewFrame();
+        ImGui::Begin("other_panel");
+        ImGui::End();
+        ImGui::Render();
+        if (i == 2)
+            io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    }
+    EXPECT_EQ(undo.undo_count(), 0u) << "without end_frame() the drag is lost";
+    // The gesture is still open: end_frame() now records it.
+    insp.end_frame(fig);
+    ASSERT_EQ(undo.undo_count(), 1u);
+    ASSERT_TRUE(undo.undo());
+    EXPECT_FLOAT_EQ(line.width(), w0);
+}
+
 TEST_F(InspectorImGui, NarrowPanelStacksFieldRows)
 {
     // Lay out one slider row in a window of the given width; return the

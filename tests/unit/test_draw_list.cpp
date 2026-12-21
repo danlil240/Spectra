@@ -5,10 +5,13 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <limits>
 #include <sstream>
+#include <span>
 #include <string>
 #include <vector>
 
+#include "draw/data_map.hpp"
 #include "draw/draw_list.hpp"
 
 namespace spectra
@@ -501,6 +504,89 @@ TEST(DrawList, MarkerRunsReplayEveryPoint)
     EXPECT_EQ(a.log, b.log);
     // Three runs (1000 + 1 + 10 points), not 1011 recorded calls.
     EXPECT_LT(list.size(), 10u);
+}
+
+TEST(DrawList, MarkerSeriesReplaysLikeUseMarker)
+{
+    // A series with NaN gaps and points outside the viewport (one of them
+    // still within the margin): the default DrawSink::marker_series() and a
+    // recorded-then-replayed list must emit the same use_marker() calls.
+    const float xs[] =
+        {0.0f, 1.0f, std::numeric_limits<float>::quiet_NaN(), 3.0f, 10.0f, 4.0f, 5.3f};
+    const float ys[] =
+        {0.0f, 1.0f, 2.0f, std::numeric_limits<float>::quiet_NaN(), 5.0f, -20.0f, 1.0f};
+    DataMap2D map;
+    map.vp_x  = 10.0f;
+    map.vp_y  = 10.0f;
+    map.vp_w  = 100.0f;
+    map.vp_h  = 50.0f;
+    map.x_min = 0.0;
+    map.x_max = 5.0;
+    map.y_min = 0.0;
+    map.y_max = 5.0;
+    const MarkerSeries series{
+        std::span<const float>(xs),
+        std::span<const float>(ys),
+        map,
+        0.0,
+        0.0,
+        8.0   // margin: (5.3, 1) lands 6 px right of the viewport
+    };
+    VectorStyle s;
+    s.cls = "marker";
+
+    FakeSink direct;
+    direct.marker_series(8, 5, series, s);
+
+    DrawList list;
+    {
+        DrawListRecorder rec(list, "SVG");
+        rec.marker_series(8, 5, series, s);
+    }
+    FakeSink replayed;
+    list.replay(replayed);
+
+    EXPECT_EQ(direct.log, replayed.log);
+    // (0,0) and (1,1) inside; (5.3,1) within the margin; the NaN points and
+    // the two far-out points (px 210, py 260) are dropped.
+    EXPECT_NE(direct.log.find("use_marker 8 marker=5 30 50"), std::string::npos);
+    EXPECT_NE(direct.log.find("use_marker 8 marker=5 116 50"), std::string::npos);
+    EXPECT_EQ(direct.log.find("use_marker 8 marker=5 210"), std::string::npos);
+    EXPECT_EQ(direct.log.find("use_marker 8 marker=5 10 260"), std::string::npos);
+}
+
+TEST(DrawList, ArenaViewsSurviveGrowthAndMove)
+{
+    // 5000 paths total far more than one 64 KiB chunk, plus one path longer
+    // than a chunk: every recorded view must survive the arena growing and a
+    // move of the list.
+    DrawList                 list;
+    std::vector<std::string> paths;
+    {
+        DrawListRecorder rec(list, "SVG");
+        VectorStyle      s;
+        s.cls = "surface";
+        paths.reserve(5001);
+        for (int i = 0; i < 5000; ++i)
+        {
+            const std::string d = "M0 0L" + std::to_string(i) + " " + std::to_string(i) + "Z";
+            paths.push_back(d);
+            rec.path(4, d, s);
+        }
+        const std::string big(70000, 'L');   // longer than one 64 KiB chunk
+        paths.push_back(big);
+        rec.path(4, big, s);
+    }
+    DrawList moved = std::move(list);
+    EXPECT_EQ(moved.size(), 5001u);
+
+    FakeSink b;
+    moved.replay(b);
+    size_t found = 0;
+    for (const std::string& d : paths)
+        if (b.log.find("d=" + d + " ") != std::string::npos)
+            ++found;
+    EXPECT_EQ(found, paths.size());
 }
 
 TEST(DrawList, StylesAreSharedButOrderKept)

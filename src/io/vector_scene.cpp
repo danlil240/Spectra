@@ -50,6 +50,7 @@
 #include "core/colorbar_layout.hpp"
 #include "core/image_colormap.hpp"
 #include "core/label_layout.hpp"
+#include "draw/data_map.hpp"
 #include <limits>
 
 #include "data/line_decimation.hpp"
@@ -578,31 +579,8 @@ int SceneContext::marker_symbol(MarkerStyle ms, float size, float edge_mix)
 
 // ─── 2D mapping ─────────────────────────────────────────────────────────────
 
-// Data -> SVG pixel coordinates.  SVG is Y-down, data is Y-up.  Limits are in
-// axis space (log of the data on log axes).
-struct DataToSvg
-{
-    float     vp_x, vp_y, vp_w, vp_h;
-    double    x_min, x_max, y_min, y_max;
-    ScaleType xscale = ScaleType::Linear;
-    ScaleType yscale = ScaleType::Linear;
-
-    [[nodiscard]] double map_x(double data_x) const
-    {
-        double range = x_max - x_min;
-        if (range == 0.0)
-            range = 1.0;
-        return vp_x + (to_axis_space(xscale, data_x) - x_min) / range * vp_w;
-    }
-
-    [[nodiscard]] double map_y(double data_y) const
-    {
-        double range = y_max - y_min;
-        if (range == 0.0)
-            range = 1.0;
-        return vp_y + (1.0 - (to_axis_space(yscale, data_y) - y_min) / range) * vp_h;
-    }
-};
+// The mapping lives in draw/data_map.hpp: the recorded marker series carries it.
+using DataToSvg = DataMap2D;
 
 // Clip segment a-b to the rectangle [x0,x1]x[y0,y1] (Liang-Barsky).
 // Returns false when nothing is inside; t0/t1 give the visible parameter range.
@@ -738,6 +716,9 @@ void emit_stroke_path(SceneContext&      c,
 }
 
 // Instanced markers.  `colors`, when non-empty, gives a per-point colour.
+// `borrow` false: x/y point at storage that dies before the list is replayed
+// (rebuilt geometry, derived head tips), so the points are copied through
+// use_marker() instead of borrowed by the series command.
 void emit_markers(SceneContext&             c,
                   std::span<const float>    x,
                   std::span<const float>    y,
@@ -749,7 +730,8 @@ void emit_markers(SceneContext&             c,
                   const Color&              col,
                   float                     alpha,
                   const std::vector<Color>& colors   = {},
-                  float                     edge_mix = 0.0f)
+                  float                     edge_mix = 0.0f,
+                  bool                      borrow   = true)
 {
     const size_t n = std::min(x.size(), y.size());
     if (n == 0 || ms == MarkerStyle::None)
@@ -762,24 +744,35 @@ void emit_markers(SceneContext&             c,
     g.style.stroke_opacity = alpha;
     c.w.begin_group(g);
     VectorStyle plain;
-    for (size_t i = 0; i < n; ++i)
+    if (colors.empty() && borrow)
     {
-        if (!std::isfinite(x[i]) || !std::isfinite(y[i]))
-            continue;
-        const double px = m.map_x(x_offset + x[i]);
-        const double py = m.map_y(y_offset + y[i]);
-        if (px < m.vp_x - margin || px > m.vp_x + m.vp_w + margin || py < m.vp_y - margin
-            || py > m.vp_y + m.vp_h + margin)
-            continue;
-        if (i < colors.size())
+        // One series call: the sink maps the points itself (draw_sink.cpp).
+        c.w.marker_series(8,
+                          id,
+                          MarkerSeries{x.first(n), y.first(n), m, x_offset, y_offset, margin},
+                          plain);
+    }
+    else
+    {
+        for (size_t i = 0; i < n; ++i)
         {
-            VectorStyle own;
-            own.color   = colors[i];
-            own.opacity = clamp01(colors[i].a);   // translucent user colormap entries
-            c.w.use_marker(8, id, px, py, own);
+            if (!std::isfinite(x[i]) || !std::isfinite(y[i]))
+                continue;
+            const double px = m.map_x(x_offset + x[i]);
+            const double py = m.map_y(y_offset + y[i]);
+            if (px < m.vp_x - margin || px > m.vp_x + m.vp_w + margin || py < m.vp_y - margin
+                || py > m.vp_y + m.vp_h + margin)
+                continue;
+            if (i < colors.size())
+            {
+                VectorStyle own;
+                own.color   = colors[i];
+                own.opacity = clamp01(colors[i].a);   // translucent user colormap entries
+                c.w.use_marker(8, id, px, py, own);
+            }
+            else
+                c.w.use_marker(8, id, px, py, plain);
         }
-        else
-            c.w.use_marker(8, id, px, py, plain);
     }
     c.w.end_group();
 }
@@ -1208,6 +1201,7 @@ void emit_series_2d(SceneContext& c, const Series& s, const DataToSvg& m)
                              stat_median_width(bp->edge_width()));
         }
         if (bp->outlier_count() > 0)
+            // The outlier geometry may live in a rebuilt copy that dies here.
             emit_markers(c,
                          bp->outlier_x(),
                          bp->outlier_y(),
@@ -1217,7 +1211,10 @@ void emit_series_2d(SceneContext& c, const Series& s, const DataToSvg& m)
                          MarkerStyle::Circle,
                          5.0f,
                          col,
-                         alpha);
+                         alpha,
+                         {},
+                         0.0f,
+                         /*borrow=*/false);
     }
     else if (auto* vn_src = dynamic_cast<const ViolinSeries*>(&s))
     {
@@ -1288,6 +1285,7 @@ void emit_series_2d(SceneContext& c, const Series& s, const DataToSvg& m)
                     hx.push_back(sx[i]);
                     hy.push_back(sy[i]);
                 }
+                // The tips are a local vector that dies here.
                 emit_markers(c,
                              hx,
                              hy,
@@ -1297,7 +1295,10 @@ void emit_series_2d(SceneContext& c, const Series& s, const DataToSvg& m)
                              MarkerStyle::FilledCircle,
                              style.marker_size > 0.0f ? style.marker_size : 6.0f,
                              col,
-                             alpha);
+                             alpha,
+                             {},
+                             0.0f,
+                             /*borrow=*/false);
             }
         }
     }

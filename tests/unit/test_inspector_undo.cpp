@@ -39,7 +39,7 @@ TEST(InspectorUndo, SeriesStyleIsOneNamedStep)
     const SeriesStyleState before = capture_series_style(line);
     const float            old_w  = line.width();
     line.width(old_w + 3.0f);
-    EXPECT_EQ(push_series_style_undo(&undo, line, before, capture_series_style(line)),
+    EXPECT_EQ(push_series_style_undo(&undo, fig, line, before, capture_series_style(line)),
               "Line width");
     ASSERT_EQ(undo.undo_count(), 1u);
     EXPECT_EQ(undo.undo_description(), "Line width");
@@ -59,7 +59,7 @@ TEST(InspectorUndo, NothingPushedWithoutAChange)
 
     UndoManager undo;
     const auto  st = capture_series_style(line);
-    EXPECT_TRUE(push_series_style_undo(&undo, line, st, st).empty());
+    EXPECT_TRUE(push_series_style_undo(&undo, fig, line, st, st).empty());
     EXPECT_EQ(undo.undo_count(), 0u);
 }
 
@@ -89,7 +89,7 @@ TEST(InspectorUndo, ColourUndoRestoresThePaletteSlot)
     const auto  before = capture_series_style(line);
     line.set_color(Color{1.0f, 0.0f, 0.0f, 1.0f});
     EXPECT_FALSE(line.has_auto_color());
-    EXPECT_EQ(push_series_style_undo(&undo, line, before, capture_series_style(line)),
+    EXPECT_EQ(push_series_style_undo(&undo, fig, line, before, capture_series_style(line)),
               "Line colour");
     undo.undo();
     EXPECT_TRUE(line.has_auto_color());
@@ -105,13 +105,10 @@ TEST(InspectorUndo, StepIsANoOpOnceTheSeriesIsGone)
     auto   x    = ramp(0.0f, 4);
     auto&  line = ax.line(x, x);
 
-    Figure*       fig_ptr = &fig;
-    LiveFiguresFn live    = [fig_ptr]() { return std::vector<Figure*>{fig_ptr}; };
-
     UndoManager undo;
     const auto  before = capture_series_style(line);
     line.opacity(0.25f);
-    push_series_style_undo(&undo, line, before, capture_series_style(line), live);
+    push_series_style_undo(&undo, fig, line, before, capture_series_style(line));
 
     ax.clear_series();
     EXPECT_TRUE(undo.undo());   // resolves nothing, changes nothing, does not crash
@@ -127,7 +124,7 @@ TEST(InspectorUndo, AxesTitleAndLabels)
     UndoManager undo;
     const auto  before = capture_axes_props(ax);
     ax.title("new");
-    EXPECT_EQ(push_axes_props_undo(&undo, ax, before, capture_axes_props(ax)), "Axes title");
+    EXPECT_EQ(push_axes_props_undo(&undo, fig, ax, before, capture_axes_props(ax)), "Axes title");
     undo.undo();
     EXPECT_EQ(ax.get_title(), "old");
     undo.redo();

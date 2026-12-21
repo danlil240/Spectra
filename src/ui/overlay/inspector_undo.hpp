@@ -9,14 +9,15 @@
 // active any more (so a slider drag, a colour-picker drag or a typed label is
 // one step).
 //
-// An undo step can outlive its target (series removed, figure tab closed), so
-// the step holds ids, not pointers it would dereference: it resolves the
-// target again through an InspectorTargets lookup and does nothing when the
-// target is gone.  Without a lookup (tests, embedders) the captured pointer is
-// trusted.
+// The step is an edit() (ui/commands/doc_edit.hpp) of the target's figure:
+// ops by node ID, which do nothing once the target is gone (series removed,
+// figure tab closed).  An axes step that switches the autoscale mode keeps
+// callbacks; they resolve the axes again through a LiveFiguresFn lookup and
+// do nothing when it is gone (without a lookup the pointer is trusted).
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <spectra/axes.hpp>
 #include <spectra/color.hpp>
 #include <spectra/figure.hpp>
@@ -25,6 +26,7 @@
 #include <string>
 #include <vector>
 
+#include "ui/commands/doc_edit.hpp"
 #include "ui/commands/undo_manager.hpp"
 
 namespace spectra::ui
@@ -204,6 +206,11 @@ struct AxesPropsState
     TickDirection tick_dir    = TickDirection::Out;
     AutoscaleMode autoscale   = AutoscaleMode::Padded;
     BarMode       bar_mode    = BarMode::Grouped;
+    // The explicit limits: set back only with a switch of autoscale mode
+    // (which freezes or clears them), so a pan or zoom during an edit of
+    // other fields is not in its step.  No part of describe_axes_change().
+    std::optional<AxisLimits> xlim;
+    std::optional<AxisLimits> ylim;
 };
 
 inline AxesPropsState capture_axes_props(const Axes& ax)
@@ -220,6 +227,8 @@ inline AxesPropsState capture_axes_props(const Axes& ax)
     st.tick_dir    = ax.tick_direction();
     st.autoscale   = ax.get_autoscale_mode();
     st.bar_mode    = ax.bar_mode();
+    st.xlim        = ax.explicit_xlim();
+    st.ylim        = ax.explicit_ylim();
     return st;
 }
 
@@ -244,7 +253,19 @@ inline void apply_axes_props(Axes& ax, const AxesPropsState& st)
     if (ax.tick_direction() != st.tick_dir)
         ax.tick_direction(st.tick_dir);
     if (ax.get_autoscale_mode() != st.autoscale)
+    {
+        // Manual freezes the limits it finds, an automatic mode clears them:
+        // the state's own limits go with the mode.
         ax.autoscale_mode(st.autoscale);
+        if (st.xlim)
+            ax.xlim(st.xlim->min, st.xlim->max);
+        else if (ax.explicit_xlim())
+            ax.clear_xlim();
+        if (st.ylim)
+            ax.ylim(st.ylim->min, st.ylim->max);
+        else if (ax.explicit_ylim())
+            ax.clear_ylim();
+    }
     if (ax.bar_mode() != st.bar_mode)
         ax.bar_mode(st.bar_mode);
 }
@@ -418,89 +439,85 @@ inline Figure* find_live_figure(const LiveFiguresFn& live, Figure* figure)
     return nullptr;
 }
 
+/// The live figure that holds series @p id (right Y axes included), or nullptr.
+inline Figure* figure_of_series(const LiveFiguresFn& live, std::uint64_t id)
+{
+    if (!live)
+        return nullptr;
+    for (Figure* fig : live())
+        if (fig && find_live_series([fig]() { return std::vector<Figure*>{fig}; }, id, nullptr))
+            return fig;
+    return nullptr;
+}
+
+/// The live figure that holds axes @p axes (a host or its right Y axes), or
+/// nullptr.
+inline Figure* figure_of_axes(const LiveFiguresFn& live, const Axes* axes)
+{
+    if (!live)
+        return nullptr;
+    for (Figure* fig : live())
+    {
+        if (!fig)
+            continue;
+        for (auto& ax : fig->axes_mut())
+            if (ax && (ax.get() == axes || ax->twin() == axes))
+                return fig;
+    }
+    return nullptr;
+}
+
 // ─── Undo steps ──────────────────────────────────────────────────────────────
 
-/// Push one undo step that moves series @p s between @p before and @p after
-/// (already applied).  Returns the step's description, "" when nothing differs.
+// Each pushes one undo step that moves its target, in figure @p fig, between
+// @p before and @p after (already applied): the target goes back to
+// @p before, and edit() makes the change to @p after again, which finds it
+// as ops.  Returns the step's description, "" when nothing differs.
+
 inline std::string push_series_style_undo(UndoManager*            mgr,
+                                          Figure&                 fig,
                                           Series&                 s,
                                           const SeriesStyleState& before,
-                                          const SeriesStyleState& after,
-                                          const LiveFiguresFn&    live = {})
+                                          const SeriesStyleState& after)
 {
     const std::string what = describe_series_change(before, after);
     if (!mgr || what.empty())
         return what;
-    const std::uint64_t id  = s.instance_id();
-    Series*             ptr = &s;
-    mgr->push(UndoAction::property_change(
-        what,
-        [live, id, ptr, before]()
-        {
-            if (Series* t = find_live_series(live, id, ptr))
-                apply_series_style(*t, before);
-        },
-        [live, id, ptr, after]()
-        {
-            if (Series* t = find_live_series(live, id, ptr))
-                apply_series_style(*t, after);
-        }));
+    apply_series_style(s, before);
+    edit(mgr, fig, what, [&] { apply_series_style(s, after); });
     return what;
 }
 
+// A switch of autoscale mode is exact too: the states hold the explicit
+// limits, which apply_axes_props() sets back with the mode, and the step's
+// ops hold mode and limits (applied in that order).  The reset to @p before
+// and the change to @p after each set the limits again, so an axes'
+// limits-changed event fires for both (the undoable_* helpers make their
+// change once: one event).
 inline std::string push_axes_props_undo(UndoManager*          mgr,
+                                        Figure&               fig,
                                         Axes&                 ax,
                                         const AxesPropsState& before,
-                                        const AxesPropsState& after,
-                                        const LiveFiguresFn&  live = {})
+                                        const AxesPropsState& after)
 {
     const std::string what = describe_axes_change(before, after);
     if (!mgr || what.empty())
         return what;
-    Axes*      ptr    = &ax;
-    UndoAction action = UndoAction::property_change(
-        what,
-        [live, ptr, before]()
-        {
-            if (Axes* t = find_live_axes(live, ptr))
-                apply_axes_props(*t, before);
-        },
-        [live, ptr, after]()
-        {
-            if (Axes* t = find_live_axes(live, ptr))
-                apply_axes_props(*t, after);
-        });
-    // A switch of autoscale mode (to Manual) freezes the limits where they
-    // are when it runs: as ops, OpsUndo's run of the undo at push time would
-    // fix them then, where the callback fixes them when the user undoes.  Such
-    // a step keeps its callbacks.
-    action.as_ops = before.autoscale == after.autoscale;
-    mgr->push(std::move(action));
+    apply_axes_props(ax, before);
+    edit(mgr, fig, what, [&] { apply_axes_props(ax, after); });
     return what;
 }
 
 inline std::string push_figure_props_undo(UndoManager*            mgr,
                                           Figure&                 fig,
                                           const FigurePropsState& before,
-                                          const FigurePropsState& after,
-                                          const LiveFiguresFn&    live = {})
+                                          const FigurePropsState& after)
 {
     const std::string what = describe_figure_change(before, after);
     if (!mgr || what.empty())
         return what;
-    Figure* ptr = &fig;
-    mgr->push(UndoAction::property_change(
-        what,
-        [live, ptr, before]()
-        {
-            if (Figure* t = find_live_figure(live, ptr))
-                apply_figure_props(*t, before);
-        },
-        [live, ptr, after]()
-        {
-            if (Figure* t = find_live_figure(live, ptr))
-                apply_figure_props(*t, after);
-        }));
+    apply_figure_props(fig, before);
+    edit(mgr, fig, what, [&] { apply_figure_props(fig, after); });
     return what;
 }
 

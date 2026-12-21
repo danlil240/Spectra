@@ -4,26 +4,13 @@
 // callbacks that hold pointers to figures, axes or series (the window
 // process does the same with agent::WindowUndo).
 //
-// UndoManager stays the window's undo stack (labels, groups, menus).  An
-// action opts in with UndoAction::as_ops: its callbacks change only document
-// properties of nodes that exist (no structure, no samples, no state outside
-// the document).  Every other action is left exactly as it is, without a
-// look at any figure: plugins (also from other threads), the theme, the
-// selection, view history and animations, data edits.
-//
-// pushed() finds the action's own change exactly, by running it once: each
-// of the window's figures is captured (A, the state after the edit), the
-// action's undo callback runs (B, the state before it), and the property
-// changes A -> B (ipc::property_ops()) are the step's undo ops.  The redo
-// callback then puts the figures back to A.  Properties that change without
-// a push of their own (topic auto-zoom, animated limits and camera, inertial
-// pan, a slider drag before its push) are not the action's and never enter
-// its step, so undo leaves them alone.
-//
-// The action keeps its callbacks when its undo changed no document property,
-// changed a figure's structure (axes, series, grid, twins, annotation
-// counts), or redo did not give A back (the figure is then put back to A by
-// ops, when only properties differ, so the push leaves it as the edit did).
+// UndoManager stays the window's undo stack (labels, groups, menus).  A
+// property edit made with edit() (ui/commands/doc_edit.hpp) comes to
+// edited() as ops by node ID with their inverse; the step holds the figure's
+// FigureId and those ops.  Every other action is left exactly as it is,
+// without a look at any figure: plugins (also from other threads), the
+// theme, the selection, view history and animations, structure and data
+// edits.
 //
 // Undo and redo are the same flip of a step: the ops that still apply to the
 // figure as it is now are applied, and their inverse becomes the step.  The
@@ -31,9 +18,9 @@
 // series that is gone, does nothing once its figure is closed, and a series
 // made again with the same node ID (cut, then undo) gets the change.
 //
-// Threads: an action with as_ops is pushed, undone and redone on the UI
-// thread that owns the window's figures; pushed() and the steps read and
-// change the figures there without a lock.
+// Threads: edits are made, undone and redone on the UI thread that owns the
+// window's figures; the steps read and change the figures there without a
+// lock.
 
 #include <spectra/fwd.hpp>
 
@@ -48,6 +35,7 @@ namespace spectra
 
 class Figure;
 class UndoManager;
+struct DocEdit;
 struct UndoAction;
 
 class OpsUndo : public std::enable_shared_from_this<OpsUndo>
@@ -63,11 +51,12 @@ class OpsUndo : public std::enable_shared_from_this<OpsUndo>
     // Use through std::make_shared: the steps hold weak pointers to it.
     explicit OpsUndo(Figures figures);
 
-    // UndoManager::set_push_hook(): makes an action with as_ops a step of
-    // ops (see the top of this file); returns at once for any other.
-    void pushed(UndoAction& action);
+    // UndoManager::set_edit_hook(): makes @p action a step of @p edit's
+    // inverse ops on its figure's FigureId.  False when the figure is not
+    // one of the window's (edit() then keeps it by pointer).
+    bool edited(const DocEdit& edit, UndoAction& action);
 
-    // Makes an OpsUndo for @p figures and sets it as @p mgr's push hook,
+    // Makes an OpsUndo for @p figures and sets it as @p mgr's edit hook,
     // which owns it.  Returns it (for tests).
     static std::shared_ptr<OpsUndo> install(UndoManager& mgr, Figures figures);
 

@@ -31,29 +31,15 @@ struct UndoAction
     // The callbacks reach the document only through operations by node ID,
     // never through pointers to figures, axes or series: the action stays
     // valid when its figure is built again (a window process).  A group is
-    // this when all its actions are.
+    // this when all its actions are.  A window process's push hook leaves
+    // such an action alone: its ops are the backend's already.
     bool by_ops = false;
-
-    // The callbacks change only document properties of nodes that exist (no
-    // structure, no samples, no state outside the document), on the UI
-    // thread: the in-process app may make the action ops by node ID
-    // (ui/commands/ops_undo.hpp).  agent::WindowUndo does not read it.
-    bool as_ops = false;
 
     // Whether removing `token`'s actions must drop this one.
     bool owned_by(const void* token) const;
-
-    // An action with as_ops set: push(UndoAction::property_change(...)).
-    static UndoAction property_change(std::string           description,
-                                      std::function<void()> undo_fn,
-                                      std::function<void()> redo_fn,
-                                      const void*           owner = nullptr)
-    {
-        UndoAction action{std::move(description), std::move(undo_fn), std::move(redo_fn), owner};
-        action.as_ops = true;
-        return action;
-    }
 };
+
+struct DocEdit;   // ui/commands/doc_edit.hpp
 
 // Manages an undo/redo stack for property changes.
 // Thread-safe: push/undo/redo may be called from any thread.
@@ -139,13 +125,23 @@ class UndoManager
     // Called with every action push() gets (one in a group too) before it is
     // stored, on the pushing thread, outside the lock; not for an action
     // pushed while an undo or redo runs its callback.  A window process
-    // swaps the callbacks for operations there (agent/window_undo.hpp), and
-    // so does the in-process app (ui/commands/ops_undo.hpp).
+    // swaps the callbacks for operations there (agent/window_undo.hpp).
     // Empty: none.
     void set_push_hook(std::function<void(UndoAction&)> hook);
 
+    // Makes the undo step of a property edit made with edit()
+    // (ui/commands/doc_edit.hpp): sets the action's callbacks to ops by node
+    // ID (by_ops) and returns true; false leaves the step to edit() (by
+    // pointer: a figure the hook does not know).  The process installs it:
+    // OpsUndo in the in-process app, agent::WindowUndo in a window process.
+    // Called on the editing (UI) thread, outside the lock.  Empty: none.
+    using EditHook = std::function<bool(const DocEdit&, UndoAction&)>;
+    void     set_edit_hook(EditHook hook);
+    EditHook edit_hook() const;
+
    private:
     std::function<void(UndoAction&)> push_hook_;
+    EditHook                         edit_hook_;
     std::atomic<int>                 running_{0};   // undo/redo callbacks running
 
     mutable std::mutex      mutex_;

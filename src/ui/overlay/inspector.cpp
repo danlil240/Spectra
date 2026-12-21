@@ -59,6 +59,14 @@ void Inspector::set_fonts(ImFont* body, ImFont* heading, ImFont* title)
     font_title_   = title;
 }
 
+void Inspector::edit_drawn(std::string label, const std::function<void()>& change)
+{
+    if (drawn_figure_)
+        spectra::edit(undo_mgr_, *drawn_figure_, std::move(label), change);
+    else if (change)
+        change();
+}
+
 // ─── Main Draw ──────────────────────────────────────────────────────────────
 
 void Inspector::draw(Figure& figure)
@@ -185,22 +193,22 @@ void Inspector::commit_pending_edits(Figure& drawn)
                       : LiveFiguresFn([drawn_ptr]() { return std::vector<Figure*>{drawn_ptr}; });
     if (series_edit_.open)
     {
-        if (Series* s = find_live_series(live, series_edit_.id, nullptr))
+        Series* s   = find_live_series(live, series_edit_.id, nullptr);
+        Figure* fig = figure_of_series(live, series_edit_.id);
+        if (s && fig)
             push_series_style_undo(undo_mgr_,
+                                   *fig,
                                    *s,
                                    series_edit_.before,
-                                   capture_series_style(*s),
-                                   live_figures_);
+                                   capture_series_style(*s));
         series_edit_ = {};
     }
     if (axes_edit_.open)
     {
-        if (Axes* ax = find_live_axes(live, axes_edit_.axes))
-            push_axes_props_undo(undo_mgr_,
-                                 *ax,
-                                 axes_edit_.before,
-                                 capture_axes_props(*ax),
-                                 live_figures_);
+        Axes*   ax  = find_live_axes(live, axes_edit_.axes);
+        Figure* fig = figure_of_axes(live, axes_edit_.axes);
+        if (ax && fig)
+            push_axes_props_undo(undo_mgr_, *fig, *ax, axes_edit_.before, capture_axes_props(*ax));
         axes_edit_ = {};
     }
     if (figure_edit_.open)
@@ -209,8 +217,7 @@ void Inspector::commit_pending_edits(Figure& drawn)
             push_figure_props_undo(undo_mgr_,
                                    *fig,
                                    figure_edit_.before,
-                                   capture_figure_props(*fig),
-                                   live_figures_);
+                                   capture_figure_props(*fig));
         figure_edit_ = {};
     }
 }
@@ -542,26 +549,16 @@ void Inspector::draw_figure_properties(Figure& fig)
             widgets::begin_group("quick");
             if (widgets::button_field("Reset to Defaults"))
             {
-                const FigureStyle  old_sty = sty;
-                const LegendConfig old_leg = leg;
-                sty                        = FigureStyle{};
-                leg                        = LegendConfig{};
-                if (undo_mgr_)
-                {
-                    Figure* fig_ptr = &fig;
-                    undo_mgr_->push(UndoAction::property_change(
-                        "Reset figure style to defaults",
-                        [fig_ptr, old_sty, old_leg]()
-                        {
-                            fig_ptr->style()  = old_sty;
-                            fig_ptr->legend() = old_leg;
-                        },
-                        [fig_ptr]()
-                        {
-                            fig_ptr->style()  = FigureStyle{};
-                            fig_ptr->legend() = LegendConfig{};
-                        }));
-                }
+                spectra::edit(undo_mgr_,
+                              fig,
+                              "Reset figure style to defaults",
+                              [&]
+                              {
+                                  sty = FigureStyle{};
+                                  leg = LegendConfig{};
+                              });
+                // Its own step: the panel's edit starts after it.
+                props_before = capture_figure_props(fig);
             }
             widgets::end_group();
             widgets::end_animated_section();
@@ -1031,11 +1028,7 @@ void Inspector::draw_series_browser(Figure& fig)
                     figure_vm_->get_or_create_series_vm(s.get()).set_visible(!vis);
                 else
                     s->visible(!vis);
-                push_series_style_undo(undo_mgr_,
-                                       *s,
-                                       eye_before,
-                                       capture_series_style(*s),
-                                       live_figures_);
+                push_series_style_undo(undo_mgr_, fig, *s, eye_before, capture_series_style(*s));
             }
 
             // Draw icon text centered within the button rect
@@ -1685,7 +1678,8 @@ void Inspector::draw_axis_style_fields(AxesBase& ax)
         axis_style_edit_ = {&ax, before, true};
     if (axis_style_edit_.open && axis_style_edit_.axes == &ax && !ImGui::IsAnyItemActive())
     {
-        undoable_axis_style(undo_mgr_, ax, axis_style_edit_.before, as);
+        if (drawn_figure_)
+            undoable_axis_style(undo_mgr_, *drawn_figure_, ax, axis_style_edit_.before, as);
         axis_style_edit_ = {};
     }
 }
@@ -1916,46 +1910,22 @@ void Inspector::draw_axes3d_properties(Axes3D& ax, int index)
                     }
                     else
                     {
-                        const Camera before = cam;
-                        if (new_mode == Camera::ProjectionMode::Orthographic)
-                            cam.set_ortho_size(cam.perspective_matched_ortho_size());
-                        cam.set_projection(new_mode);
-                        const Camera after = cam;
-                        if (undo_mgr_)
-                        {
-                            Axes3D* ax_ptr = &ax;
-                            undo_mgr_->push(UndoAction::property_change(
-                                new_mode == Camera::ProjectionMode::Orthographic
-                                    ? "Orthographic projection"
-                                    : "Perspective projection",
-                                [ax_ptr, before]()
-                                {
-                                    ax_ptr->camera() = before;
-                                    ax_ptr->camera().update_position_from_orbit();
-                                },
-                                [ax_ptr, after]()
-                                {
-                                    ax_ptr->camera() = after;
-                                    ax_ptr->camera().update_position_from_orbit();
-                                }));
-                        }
+                        edit_drawn(new_mode == Camera::ProjectionMode::Orthographic
+                                       ? "Orthographic projection"
+                                       : "Perspective projection",
+                                   [&]
+                                   {
+                                       if (new_mode == Camera::ProjectionMode::Orthographic)
+                                           cam.set_ortho_size(cam.perspective_matched_ortho_size());
+                                       cam.set_projection(new_mode);
+                                   });
                     }
                 }
             }
             bool equal = ax.equal_aspect();
             if (widgets::checkbox_field("Equal Aspect", equal))
-            {
-                const bool old_equal = ax.equal_aspect();
-                ax.equal_aspect(equal);
-                if (undo_mgr_)
-                {
-                    Axes3D* ax_ptr = &ax;
-                    undo_mgr_->push(UndoAction::property_change(
-                        equal ? "Equal 3D aspect" : "Free 3D aspect",
-                        [ax_ptr, old_equal]() { ax_ptr->equal_aspect(old_equal); },
-                        [ax_ptr, equal]() { ax_ptr->equal_aspect(equal); }));
-                }
-            }
+                edit_drawn(equal ? "Equal 3D aspect" : "Free 3D aspect",
+                           [&] { ax.equal_aspect(equal); });
             float az = cam.azimuth;
             if (widgets::drag_field("Azimuth", az, 0.5f, -360.0f, 360.0f, "%.1f deg"))
             {
@@ -1975,27 +1945,7 @@ void Inspector::draw_axes3d_properties(Axes3D& ax, int index)
                 }
             }
             if (widgets::button_field("Reset Camera"))
-            {
-                const Camera before = cam;
-                ax.reset_camera();
-                const Camera after = cam;
-                if (undo_mgr_)
-                {
-                    Axes3D* ax_ptr = &ax;
-                    undo_mgr_->push(UndoAction::property_change(
-                        "Reset 3D camera",
-                        [ax_ptr, before]()
-                        {
-                            ax_ptr->camera() = before;
-                            ax_ptr->camera().update_position_from_orbit();
-                        },
-                        [ax_ptr, after]()
-                        {
-                            ax_ptr->camera() = after;
-                            ax_ptr->camera().update_position_from_orbit();
-                        }));
-                }
-            }
+                edit_drawn("Reset 3D camera", [&] { ax.reset_camera(); });
             widgets::end_group();
             widgets::small_spacing();
             widgets::end_animated_section();
@@ -2009,39 +1959,7 @@ void Inspector::draw_axes3d_properties(Axes3D& ax, int index)
         {
             widgets::begin_group("axes3d_autoscale");
             if (widgets::button_field("Auto-fit Now"))
-            {
-                const auto   before_x   = ax.x_limits();
-                const auto   before_y   = ax.y_limits();
-                const auto   before_z   = ax.z_limits();
-                const Camera before_cam = ax.camera();
-                ax.auto_fit();
-                if (undo_mgr_)
-                {
-                    const auto   after_x   = ax.x_limits();
-                    const auto   after_y   = ax.y_limits();
-                    const auto   after_z   = ax.z_limits();
-                    const Camera after_cam = ax.camera();
-                    Axes3D*      ax_ptr    = &ax;
-                    undo_mgr_->push(UndoAction::property_change(
-                        "Auto-fit 3D",
-                        [ax_ptr, before_x, before_y, before_z, before_cam]()
-                        {
-                            ax_ptr->xlim(before_x.min, before_x.max);
-                            ax_ptr->ylim(before_y.min, before_y.max);
-                            ax_ptr->zlim(before_z.min, before_z.max);
-                            ax_ptr->camera() = before_cam;
-                            ax_ptr->camera().update_position_from_orbit();
-                        },
-                        [ax_ptr, after_x, after_y, after_z, after_cam]()
-                        {
-                            ax_ptr->xlim(after_x.min, after_x.max);
-                            ax_ptr->ylim(after_y.min, after_y.max);
-                            ax_ptr->zlim(after_z.min, after_z.max);
-                            ax_ptr->camera() = after_cam;
-                            ax_ptr->camera().update_position_from_orbit();
-                        }));
-                }
-            }
+                edit_drawn("Auto-fit 3D", [&] { ax.auto_fit(); });
             widgets::end_group();
             widgets::end_animated_section();
         }

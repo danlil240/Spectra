@@ -214,9 +214,10 @@ TEST(FormatLetterColors, ExplicitColorClearsLetter)
 TEST(FormatLetterColors, UndoRestoresLetter)
 {
     spectra::UndoManager mgr;
-    spectra::LineSeries  s(kX, kY);
+    spectra::Figure      fig;
+    auto&                s = fig.subplot(1, 1, 1).line(kX, kY);
     s.format("m-");
-    spectra::undoable_set_series_color(&mgr, s, spectra::colors::orange);
+    spectra::undoable_set_series_color(&mgr, fig, s, spectra::colors::orange);
     EXPECT_EQ(s.color_letter(), '\0');
     mgr.undo();
     EXPECT_EQ(s.color_letter(), 'm');

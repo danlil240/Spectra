@@ -29,7 +29,7 @@ TEST(UndoProperty, UndoXlim)
     auto&       ax  = *fig.axes()[0];
 
     ax.xlim(0.0f, 10.0f);
-    undoable_xlim(&mgr, ax, 2.0f, 8.0f);
+    undoable_xlim(&mgr, fig, ax, 2.0f, 8.0f);
 
     EXPECT_FLOAT_EQ(ax.x_limits().min, 2.0f);
     EXPECT_FLOAT_EQ(ax.x_limits().max, 8.0f);
@@ -50,7 +50,7 @@ TEST(UndoProperty, UndoYlim)
     auto&       ax  = *fig.axes()[0];
 
     ax.ylim(-1.0f, 1.0f);
-    undoable_ylim(&mgr, ax, -5.0f, 5.0f);
+    undoable_ylim(&mgr, fig, ax, -5.0f, 5.0f);
 
     EXPECT_FLOAT_EQ(ax.y_limits().min, -5.0f);
     EXPECT_FLOAT_EQ(ax.y_limits().max, 5.0f);
@@ -71,7 +71,7 @@ TEST(UndoProperty, UndoSetLimits)
 
     AxisLimits new_x{1.0f, 9.0f};
     AxisLimits new_y{2.0f, 8.0f};
-    undoable_set_limits(&mgr, ax, new_x, new_y);
+    undoable_set_limits(&mgr, fig, ax, new_x, new_y);
 
     EXPECT_FLOAT_EQ(ax.x_limits().min, 1.0f);
     EXPECT_FLOAT_EQ(ax.y_limits().min, 2.0f);
@@ -95,7 +95,7 @@ TEST(UndoProperty, UndoToggleGrid)
 
     EXPECT_TRUE(ax.grid_enabled());
 
-    undoable_toggle_grid(&mgr, ax);
+    undoable_toggle_grid(&mgr, fig, ax);
     EXPECT_FALSE(ax.grid_enabled());
 
     mgr.undo();
@@ -136,7 +136,7 @@ TEST(UndoProperty, UndoToggleBorder)
 
     EXPECT_TRUE(ax.border_enabled());
 
-    undoable_toggle_border(&mgr, ax);
+    undoable_toggle_border(&mgr, fig, ax);
     EXPECT_FALSE(ax.border_enabled());
 
     mgr.undo();
@@ -170,7 +170,7 @@ TEST(UndoProperty, UndoToggleSeriesVisibility)
 
     EXPECT_TRUE(series.visible());
 
-    undoable_toggle_series_visibility(&mgr, series);
+    undoable_toggle_series_visibility(&mgr, fig, series);
     EXPECT_FALSE(series.visible());
 
     mgr.undo();
@@ -186,11 +186,11 @@ TEST(UndoProperty, UndoToggleSeriesVisibilityDescription)
     Figure      fig    = make_test_figure();
     auto&       series = *fig.axes()[0]->series()[0];
 
-    undoable_toggle_series_visibility(&mgr, series);
+    undoable_toggle_series_visibility(&mgr, fig, series);
     EXPECT_EQ(mgr.undo_description(), "Hide test_line");
 
     mgr.undo();
-    undoable_toggle_series_visibility(&mgr, series);
+    undoable_toggle_series_visibility(&mgr, fig, series);
     // Now it was visible, toggling hides it
     EXPECT_EQ(mgr.undo_description(), "Hide test_line");
 }
@@ -206,7 +206,7 @@ TEST(UndoProperty, UndoSetSeriesColor)
     Color old_color = series.color();
     Color new_color = colors::red;
 
-    undoable_set_series_color(&mgr, series, new_color);
+    undoable_set_series_color(&mgr, fig, series, new_color);
     EXPECT_FLOAT_EQ(series.color().r, 1.0f);
     EXPECT_FLOAT_EQ(series.color().g, 0.0f);
 
@@ -229,7 +229,7 @@ TEST(UndoProperty, UndoSetLineWidth)
     ASSERT_NE(ls, nullptr);
 
     float old_width = ls->width();
-    undoable_set_line_width(&mgr, *ls, 5.0f);
+    undoable_set_line_width(&mgr, fig, *ls, 5.0f);
     EXPECT_FLOAT_EQ(ls->width(), 5.0f);
 
     mgr.undo();
@@ -267,7 +267,7 @@ TEST(UndoProperty, UndoSetTitle)
     auto&       ax  = *fig.axes()[0];
 
     ax.title("Original");
-    undoable_set_title(&mgr, ax, "New Title");
+    undoable_set_title(&mgr, fig, ax, "New Title");
     EXPECT_EQ(ax.get_title(), "New Title");
 
     mgr.undo();
@@ -284,7 +284,7 @@ TEST(UndoProperty, UndoSetXLabel)
     auto&       ax  = *fig.axes()[0];
 
     ax.xlabel("Time");
-    undoable_set_xlabel(&mgr, ax, "Frequency");
+    undoable_set_xlabel(&mgr, fig, ax, "Frequency");
     EXPECT_EQ(ax.get_xlabel(), "Frequency");
 
     mgr.undo();
@@ -298,7 +298,7 @@ TEST(UndoProperty, UndoSetYLabel)
     auto&       ax  = *fig.axes()[0];
 
     ax.ylabel("Amplitude");
-    undoable_set_ylabel(&mgr, ax, "Power");
+    undoable_set_ylabel(&mgr, fig, ax, "Power");
     EXPECT_EQ(ax.get_ylabel(), "Power");
 
     mgr.undo();
@@ -363,7 +363,7 @@ TEST(UndoProperty, NullManagerXlim)
     ax.xlim(0.0f, 10.0f);
 
     // Should not crash with null manager
-    undoable_xlim(nullptr, ax, 2.0f, 8.0f);
+    undoable_xlim(nullptr, fig, ax, 2.0f, 8.0f);
     EXPECT_FLOAT_EQ(ax.x_limits().min, 2.0f);
     EXPECT_FLOAT_EQ(ax.x_limits().max, 8.0f);
 }
@@ -374,7 +374,7 @@ TEST(UndoProperty, NullManagerToggleGrid)
     auto&  ax  = *fig.axes()[0];
     EXPECT_TRUE(ax.grid_enabled());
 
-    undoable_toggle_grid(nullptr, ax);
+    undoable_toggle_grid(nullptr, fig, ax);
     EXPECT_FALSE(ax.grid_enabled());
 }
 
@@ -446,11 +446,11 @@ TEST(UndoProperty, MultipleUndoRedoChain)
     ax.xlim(0.0f, 10.0f);
 
     // Action 1: change xlim
-    undoable_xlim(&mgr, ax, 1.0f, 9.0f);
+    undoable_xlim(&mgr, fig, ax, 1.0f, 9.0f);
     // Action 2: toggle grid
-    undoable_toggle_grid(&mgr, ax);
+    undoable_toggle_grid(&mgr, fig, ax);
     // Action 3: change xlim again
-    undoable_xlim(&mgr, ax, 2.0f, 8.0f);
+    undoable_xlim(&mgr, fig, ax, 2.0f, 8.0f);
 
     EXPECT_EQ(mgr.undo_count(), 3u);
     EXPECT_FLOAT_EQ(ax.x_limits().min, 2.0f);
@@ -483,11 +483,11 @@ TEST(UndoProperty, DescriptionGrid)
     Figure      fig = make_test_figure();
     auto&       ax  = *fig.axes()[0];
 
-    undoable_toggle_grid(&mgr, ax);
+    undoable_toggle_grid(&mgr, fig, ax);
     EXPECT_EQ(mgr.undo_description(), "Hide grid");
 
     mgr.undo();
-    undoable_toggle_grid(&mgr, ax);
+    undoable_toggle_grid(&mgr, fig, ax);
     EXPECT_EQ(mgr.undo_description(), "Hide grid");
 }
 
@@ -506,7 +506,7 @@ TEST(UndoProperty, DescriptionBorder)
     Figure      fig = make_test_figure();
     auto&       ax  = *fig.axes()[0];
 
-    undoable_toggle_border(&mgr, ax);
+    undoable_toggle_border(&mgr, fig, ax);
     EXPECT_EQ(mgr.undo_description(), "Hide border");
 }
 
@@ -516,7 +516,7 @@ TEST(UndoProperty, DescriptionColor)
     Figure      fig    = make_test_figure();
     auto&       series = *fig.axes()[0]->series()[0];
 
-    undoable_set_series_color(&mgr, series, colors::red);
+    undoable_set_series_color(&mgr, fig, series, colors::red);
     EXPECT_EQ(mgr.undo_description(), "Change color of test_line");
 }
 

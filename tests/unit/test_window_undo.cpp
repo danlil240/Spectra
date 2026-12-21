@@ -20,6 +20,7 @@
 #include "doc/doc_state.hpp"
 #include "ipc/figure_document.hpp"
 #include "ipc/figure_ops.hpp"
+#include "ui/commands/doc_edit.hpp"
 #include "ui/commands/undo_manager.hpp"
 
 using namespace spectra;
@@ -100,8 +101,16 @@ struct Window
                                        { return id == FIG ? live : nullptr; },
                                        [this](uint64_t id) -> const ipc::FigureDocument*
                                        { return id == FIG ? &b.cache : nullptr; }});
-        mgr.set_push_hook([this](UndoAction& a) { undo->pushed(a); });
+        mgr.set_push_hook(
+            [this](UndoAction& a)
+            {
+                undo->pushed(a);
+                last_by_ops = a.by_ops;
+            });
+        mgr.set_edit_hook([this](const DocEdit& e, UndoAction& a) { return undo->edited(e, a); });
     }
+
+    bool last_by_ops = false;   // of the last action pushed
 };
 
 // Pushes an action whose callbacks set @p called: they must not run once the
@@ -163,6 +172,99 @@ TEST(WindowUndo, PropertyEditUndoesAndRedoesByOps)
     const auto again = answer(w.ops, w.b, 9);
     ASSERT_EQ(again.ops.size(), 1u);
     EXPECT_EQ(again.ops[0].kind, ipc::SeriesOp::Kind::Set);
+}
+
+// A property edit made with edit() queues exactly its own ops at once (the
+// bridge after it finds nothing), and its undo and redo reach the backend as
+// ops.
+TEST(WindowUndo, EditQueuesItsOpsAtOnce)
+{
+    Window      w;
+    LineSeries* line     = w.b.lines[0];
+    const Color original = line->color();
+    const Color red(0.9f, 0.1f, 0.2f, 1.f);
+
+    EXPECT_TRUE(edit(&w.mgr, w.b.fig, "colour", [&] { line->color(red); }));
+    EXPECT_TRUE(w.last_by_ops);
+    EXPECT_EQ(w.ops.queued(), 1u);
+    EXPECT_TRUE(w.ops.unmarked(FIG).empty()) << "the step's ops are marked";
+    EXPECT_EQ(w.ops.bridge(FIG, w.b.fig, w.b.cache), 0u);
+    const auto req = answer(w.ops, w.b, 7);
+    ASSERT_EQ(req.ops.size(), 1u);
+    EXPECT_EQ(req.ops[0].kind, ipc::SeriesOp::Kind::Set);
+    EXPECT_EQ(req.ops[0].node, uint8_t(ipc::PropertyNode::Series));
+    EXPECT_EQ(req.ops[0].series, line->node_id());
+
+    EXPECT_TRUE(w.mgr.undo());
+    expect_color(line->color(), original);
+    const auto back = answer(w.ops, w.b, 8);
+    ASSERT_EQ(back.ops.size(), 1u);
+    EXPECT_EQ(back.ops[0].kind, ipc::SeriesOp::Kind::Set);
+    EXPECT_EQ(back.ops[0].series, line->node_id());
+
+    EXPECT_TRUE(w.mgr.redo());
+    expect_color(line->color(), red);
+    const auto again = answer(w.ops, w.b, 9);
+    ASSERT_EQ(again.ops.size(), 1u);
+    EXPECT_EQ(again.ops[0].kind, ipc::SeriesOp::Kind::Set);
+}
+
+// A gesture over several frames (a drag): the bridge sends its values as they
+// come, then the commit sets the start value back and edit()s the final one.
+// The step undoes to the start value, in the figure and in the request sent
+// (after it the backend's state is the figure's: the bridge finds nothing).
+TEST(WindowUndo, GestureUndoesToItsStartValue)
+{
+    Window      w;
+    LineSeries* line  = w.b.lines[0];
+    const float start = line->width();
+    const float end   = start + 3.f;
+    line->width(end);
+    EXPECT_EQ(w.ops.bridge(FIG, w.b.fig, w.b.cache), 1u);
+    answer(w.ops, w.b, 7);
+
+    line->width(start);   // the commit: back to where the gesture started
+    EXPECT_TRUE(edit(&w.mgr, w.b.fig, "width", [&] { line->width(end); }));
+    EXPECT_TRUE(w.last_by_ops);
+    answer(w.ops, w.b, 8);
+
+    EXPECT_TRUE(w.mgr.undo());
+    EXPECT_FLOAT_EQ(line->width(), start);
+    const auto back = answer(w.ops, w.b, 9);
+    ASSERT_EQ(back.ops.size(), 1u);
+    EXPECT_EQ(back.ops[0].kind, ipc::SeriesOp::Kind::Set);
+    EXPECT_EQ(back.ops[0].series, line->node_id());
+    EXPECT_EQ(w.ops.bridge(FIG, w.b.fig, w.b.cache), 0u) << "the backend has the start value";
+
+    EXPECT_TRUE(w.mgr.redo());
+    EXPECT_FLOAT_EQ(line->width(), end);
+    ASSERT_EQ(answer(w.ops, w.b, 10).ops.size(), 1u);
+    EXPECT_EQ(w.ops.bridge(FIG, w.b.fig, w.b.cache), 0u) << "the backend has the end value";
+}
+
+// What changed before an edit without a push of its own (a drag, say) is no
+// part of the edit's step: the bridge finds it, and the step's undo leaves it.
+TEST(WindowUndo, DriftBeforeAnEditStaysTheBridges)
+{
+    Window      w;
+    LineSeries* edited   = w.b.lines[0];
+    LineSeries* drifted  = w.b.lines[1];
+    const Color original = edited->color();
+    const float width    = drifted->width() + 2.f;
+    drifted->width(width);
+
+    EXPECT_TRUE(
+        edit(&w.mgr, w.b.fig, "colour", [&] { edited->color(Color(0.9f, 0.1f, 0.2f, 1.f)); }));
+    EXPECT_EQ(w.ops.queued(), 1u) << "only the edit's own op";
+    EXPECT_EQ(w.ops.bridge(FIG, w.b.fig, w.b.cache), 1u) << "the drift";
+    EXPECT_EQ(answer(w.ops, w.b, 7).ops.size(), 2u);
+
+    EXPECT_TRUE(w.mgr.undo());
+    expect_color(edited->color(), original);
+    EXPECT_FLOAT_EQ(drifted->width(), width);
+    const auto back = answer(w.ops, w.b, 8);
+    ASSERT_EQ(back.ops.size(), 1u);
+    EXPECT_EQ(back.ops[0].series, edited->node_id());
 }
 
 // A step undoes only what it changed: another window's colour change since

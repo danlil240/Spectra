@@ -22,6 +22,18 @@ void UndoManager::set_push_hook(std::function<void(UndoAction&)> hook)
     push_hook_ = std::move(hook);
 }
 
+void UndoManager::set_edit_hook(EditHook hook)
+{
+    std::lock_guard lock(mutex_);
+    edit_hook_ = std::move(hook);
+}
+
+UndoManager::EditHook UndoManager::edit_hook() const
+{
+    std::lock_guard lock(mutex_);
+    return edit_hook_;
+}
+
 void UndoManager::push(UndoAction action)
 {
     std::function<void(UndoAction&)> hook;

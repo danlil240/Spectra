@@ -438,7 +438,7 @@ TEST(AxisTextStyleUndo, OneStepRestoresTheWholeStyle)
     AxisStyle   after  = before;
     after.label_size   = 26.0f;
     after.tick_color   = Color{1.0f, 0.0f, 0.0f, 1.0f};
-    undoable_axis_style(&undo, ax, before, after);
+    undoable_axis_style(&undo, fig, ax, before, after);
     EXPECT_EQ(ax.axis_style().label_size, 26.0f);
     ASSERT_EQ(undo.undo_count(), 1u);
 
@@ -450,7 +450,7 @@ TEST(AxisTextStyleUndo, OneStepRestoresTheWholeStyle)
     EXPECT_EQ(ax.axis_style().tick_color.r, 1.0f);
 
     // No-op edits push nothing.
-    undoable_axis_style(&undo, ax, ax.axis_style(), ax.axis_style());
+    undoable_axis_style(&undo, fig, ax, ax.axis_style(), ax.axis_style());
     EXPECT_EQ(undo.undo_count(), 1u);
 }
 

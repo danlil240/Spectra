@@ -165,6 +165,10 @@ class WindowOps
     // changed structure builds it again.
     bool refused(ipc::RequestId request, uint32_t code);
 
+    // Figure @p figure_id takes no requests (refused with 403): its property
+    // edits stay in this window.
+    bool is_local(uint64_t figure_id) const { return local_figures_.contains(figure_id); }
+
     size_t queued() const { return queued_.size(); }
     size_t pending() const { return pending_.size(); }
 

@@ -19,6 +19,17 @@
 //
 // An action stays as it is (callbacks) when no ops were queued for it (its
 // state is not in the document: a 3D view, the UI) or it belongs to a plugin.
+//
+// A property edit made with edit() (ui/commands/doc_edit.hpp) does not wait
+// for the bridge: edited() queues its ops at once and makes the step of
+// their inverse on what the figure showed before the edit (a gesture's
+// values may have reached the backend already), and pushed() then leaves
+// the action alone (by_ops is set).  What changed outside the edit (a drag
+// without a step, auto-zoom) stays the bridge's.  queue() marks every op
+// queued before it, of any figure, not only the edited one: an op a
+// structure change queued without a push of its own, in the same pass
+// before the edit, then is in no step (structure changes push at once, so
+// there is none).
 
 #include <cstdint>
 #include <functional>
@@ -33,6 +44,7 @@
 namespace spectra
 {
 class Figure;
+struct DocEdit;
 struct UndoAction;
 }   // namespace spectra
 
@@ -58,6 +70,13 @@ class WindowUndo : public std::enable_shared_from_this<WindowUndo>
     // UndoManager::set_push_hook(): makes @p action a step when ops were
     // queued for it (see the top of this file).
     void pushed(UndoAction& action);
+
+    // UndoManager::set_edit_hook(): queues @p edit's ops for the backend and
+    // makes @p action the step of their inverse (see the top of this file).
+    // False when the figure is not a built one of this window's, or the
+    // backend takes no requests for it (edit() then keeps the step by
+    // pointer, and the figure's edits stay in this window).
+    bool edited(const DocEdit& edit, UndoAction& action);
 
     // A STATE_OPS: ops from another window are noted, so undo leaves what
     // they changed alone.

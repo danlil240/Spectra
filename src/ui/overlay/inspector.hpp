@@ -8,6 +8,7 @@
     #include <spectra/fwd.hpp>
     #include <string>
 
+    #include "core/live_objects.hpp"
     #include "ui/commands/plot_kind.hpp"
     #include "ui/input/selection_context.hpp"
     #include "ui/overlay/inspector_undo.hpp"
@@ -160,9 +161,9 @@ class Inspector
     // as one undo step once no widget is active any more.
     struct AxisStyleEdit
     {
-        AxesBase* axes = nullptr;
-        AxisStyle before;
-        bool      open = false;
+        LivePtr<AxesBase> axes = nullptr;
+        AxisStyle         before;
+        bool              open = false;
     };
     AxisStyleEdit axis_style_edit_;
 
@@ -172,14 +173,14 @@ class Inspector
     struct SeriesEdit
     {
         bool             open   = false;
-        Series*          series = nullptr;   // resolved again by id before use
+        LivePtr<Series>  series = nullptr;   // resolved again by id before use
         std::uint64_t    id     = 0;
         SeriesStyleState before;
     };
     struct AxesEdit
     {
         bool           open = false;
-        Axes*          axes = nullptr;
+        LivePtr<Axes>  axes = nullptr;
         AxesPropsState before;
     };
     struct FigureEdit
@@ -259,9 +260,9 @@ class Inspector
     // Drag-reorder state (deferred to avoid mid-iteration mutation)
     struct PendingMove
     {
-        AxesBase* axes = nullptr;
-        int       from = -1;
-        int       to   = -1;
+        LivePtr<AxesBase> axes = nullptr;
+        int               from = -1;
+        int               to   = -1;
     };
     PendingMove pending_move_;
 

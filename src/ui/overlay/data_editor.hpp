@@ -7,6 +7,8 @@
     #include <string>
     #include <unordered_map>
 
+    #include "core/live_objects.hpp"
+
 struct ImFont;
 
 namespace spectra
@@ -65,7 +67,7 @@ class DataEditor
     int selected_series_ = -1;
 
     // Row highlight state synchronized with canvas point selection.
-    const Series*         highlighted_series_      = nullptr;
+    LivePtr<const Series> highlighted_series_      = nullptr;
     size_t                highlighted_point_index_ = 0;
     PointSelectedCallback on_point_selected_;
     UndoManager*          undo_mgr_     = nullptr;

@@ -4,6 +4,8 @@
     #include <spectra/fwd.hpp>
     #include <string>
 
+    #include "core/live_objects.hpp"
+
 struct ImFont;
 
 namespace spectra
@@ -38,11 +40,11 @@ class PlotOverlayDialog
     void apply();
     void validate_function();
 
-    bool         open_     = false;
-    Mode         mode_     = Mode::HorizontalLine;
-    Figure*      figure_   = nullptr;
-    Axes*        axes_     = nullptr;
-    UndoManager* undo_mgr_ = nullptr;
+    bool          open_     = false;
+    Mode          mode_     = Mode::HorizontalLine;
+    Figure*       figure_   = nullptr;
+    LivePtr<Axes> axes_     = nullptr;
+    UndoManager*  undo_mgr_ = nullptr;
 
     double value_        = 0.0;
     double xmin_         = -1.0;

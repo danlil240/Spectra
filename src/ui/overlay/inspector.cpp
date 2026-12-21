@@ -1343,11 +1343,13 @@ void Inspector::draw_series_browser(Figure& fig)
         }
     }
 
-    // Apply deferred series reorder (safe: iteration is complete)
-    if (pending_move_.axes && pending_move_.from >= 0 && pending_move_.to >= 0)
+    // Apply deferred series reorder (safe: iteration is complete).  Axes
+    // destroyed meanwhile (the handle went null): drop the pending move.
+    if (pending_move_.from >= 0 && pending_move_.to >= 0)
     {
-        pending_move_.axes->move_series(static_cast<size_t>(pending_move_.from),
-                                        static_cast<size_t>(pending_move_.to));
+        if (AxesBase* ax = pending_move_.axes.get())
+            ax->move_series(static_cast<size_t>(pending_move_.from),
+                            static_cast<size_t>(pending_move_.to));
         pending_move_ = {};
     }
 }

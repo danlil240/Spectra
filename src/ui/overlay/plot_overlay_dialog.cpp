@@ -10,6 +10,7 @@
 
     #include "math/expression_engine.hpp"
     #include "math/expression_points.hpp"
+    #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/series_clipboard.hpp"
     #include "ui/commands/undo_manager.hpp"
     #include "ui/plot/plot_annotations.hpp"
@@ -20,8 +21,9 @@
 namespace spectra::ui
 {
 
-void PlotOverlayDialog::open(Axes* axes, Mode mode, UndoManager* undo)
+void PlotOverlayDialog::open(Figure* figure, Axes* axes, Mode mode, UndoManager* undo)
 {
+    figure_   = figure;
     axes_     = axes;
     mode_     = mode;
     undo_mgr_ = undo;
@@ -74,6 +76,7 @@ void PlotOverlayDialog::open(Axes* axes, Mode mode, UndoManager* undo)
 void PlotOverlayDialog::close()
 {
     open_     = false;
+    figure_   = nullptr;
     axes_     = nullptr;
     undo_mgr_ = nullptr;
 }
@@ -111,70 +114,53 @@ void PlotOverlayDialog::apply()
     UndoManager* undo    = undo_mgr_;
     Series*      created = nullptr;
     std::string  action_desc;
+    // The formula is compiled here, before anything is created, and reused
+    // by add_function_plot().
+    ExpressionEngine engine;
 
     switch (mode_)
     {
         case Mode::HorizontalLine:
-            created     = &add_horizontal_reference_line(*ax, value_);
             action_desc = "Add horizontal reference line";
             break;
         case Mode::VerticalLine:
-            created     = &add_vertical_reference_line(*ax, value_);
             action_desc = "Add vertical reference line";
             break;
         case Mode::Function:
         {
-            ExpressionEngine engine;
-            CompileOptions   options;
+            CompileOptions options;
             options.plain_names = true;
             if (!engine.compile(formula_, options).ok)
                 return;
-            samples_    = std::clamp(samples_, 2, 100000);
-            created     = &add_function_plot(*ax, engine, xmin_, xmax_, samples_, formula_);
             action_desc = std::string("Plot function: ") + formula_;
             break;
         }
     }
 
-    if (created && undo)
+    // One undo step by node ID: the step holds the inverse ops, no pointers.
+    const auto make = [&](StructureChange&)
     {
-        auto         snap       = SeriesClipboard::snapshot(*created);
-        const bool   is_ref     = created->is_reference_line();
-        const bool   excl_auto  = created->excluded_from_autoscale();
-        const bool   show_leg   = created->show_in_legend();
-        const double x_off      = created->x_offset();
-        const double y_off      = created->y_offset();
-        auto         cur_series = std::make_shared<Series*>(created);
+        switch (mode_)
+        {
+            case Mode::HorizontalLine:
+                created = &add_horizontal_reference_line(*ax, value_);
+                break;
+            case Mode::VerticalLine:
+                created = &add_vertical_reference_line(*ax, value_);
+                break;
+            case Mode::Function:
+                samples_ = std::clamp(samples_, 2, 100000);
+                created  = &add_function_plot(*ax, engine, xmin_, xmax_, samples_, formula_);
+                break;
+        }
+    };
 
-        undo->push(UndoAction{action_desc,
-                              [ax, cur_series]()
-                              {
-                                  if (!*cur_series)
-                                      return;
-                                  const auto& sv = ax->series();
-                                  for (size_t i = 0; i < sv.size(); ++i)
-                                  {
-                                      if (sv[i].get() == *cur_series)
-                                      {
-                                          ax->remove_series(i);
-                                          *cur_series = nullptr;
-                                          break;
-                                      }
-                                  }
-                              },
-                              [ax, cur_series, snap, is_ref, excl_auto, show_leg, x_off, y_off]()
-                              {
-                                  Series* s = SeriesClipboard::paste_to(*ax, snap);
-                                  if (s)
-                                  {
-                                      s->x_offset(x_off);
-                                      s->y_offset(y_off);
-                                      s->set_reference_line(is_ref);
-                                      s->set_excluded_from_autoscale(excl_auto);
-                                      s->set_show_in_legend(show_leg);
-                                  }
-                                  *cur_series = s;
-                              }});
+    if (undo && figure_)
+        edit_structure(undo, *figure_, action_desc, make);
+    else
+    {
+        StructureChange none;
+        make(none);
     }
 
     close();

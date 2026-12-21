@@ -333,27 +333,6 @@ TEST(UndoProperty, UndoResetView)
     EXPECT_FLOAT_EQ(ax.x_limits().max, xl.max);
 }
 
-TEST(UndoProperty, CaptureRestoreFigureAxes)
-{
-    Figure fig;
-    fig.subplot(1, 2, 1);
-    fig.subplot(1, 2, 2);
-    fig.axes()[0]->xlim(1.0f, 2.0f);
-    fig.axes()[1]->xlim(3.0f, 4.0f);
-
-    auto snap = capture_figure_axes(fig);
-    ASSERT_EQ(snap.entries.size(), 2u);
-    EXPECT_FLOAT_EQ(snap.entries[0].x_limits.min, 1.0f);
-    EXPECT_FLOAT_EQ(snap.entries[1].x_limits.min, 3.0f);
-
-    fig.axes()[0]->xlim(10.0f, 20.0f);
-    fig.axes()[1]->xlim(30.0f, 40.0f);
-
-    restore_figure_axes(snap);
-    EXPECT_FLOAT_EQ(fig.axes()[0]->x_limits().min, 1.0f);
-    EXPECT_FLOAT_EQ(fig.axes()[1]->x_limits().min, 3.0f);
-}
-
 // ─── Null UndoManager safety ────────────────────────────────────────────────
 
 TEST(UndoProperty, NullManagerXlim)

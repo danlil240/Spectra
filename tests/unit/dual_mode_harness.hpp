@@ -688,6 +688,13 @@ struct Replica
                 if (const auto u = weak.lock())
                     u->pushed(a);
             });
+        // main.cpp's edit hook: edit() and edit_structure() steps are ops.
+        mgr.set_edit_hook(
+            [weak = std::weak_ptr(undo)](const DocEdit& e, UndoAction& a)
+            {
+                const auto u = weak.lock();
+                return u && u->edited(e, a);
+            });
         host.figure_ids = [this]
         { return figure ? std::vector<FigureId>{REG_ID} : std::vector<FigureId>{}; };
         host.figure  = [this](FigureId f) { return f == REG_ID ? figure.get() : nullptr; };

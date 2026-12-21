@@ -169,10 +169,25 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     {
         // This window's figures, looked up in the registry: a step still
         // reaches its figure after the figure moved to another window.
-        OpsUndo::install(ui->undo_mgr,
-                         OpsUndo::Figures{[fm = ui->fig_mgr] { return fm->figure_ids(); },
-                                          [registry = options.registry](FigureId id)
-                                          { return registry->get(id); }});
+        ui->ops_undo =
+            OpsUndo::install(ui->undo_mgr,
+                             OpsUndo::Figures{[fm = ui->fig_mgr] { return fm->figure_ids(); },
+                                              [registry = options.registry](FigureId id)
+                                              { return registry->get(id); },
+                                              // Undo took an axes away (a subplot):
+                                              // no link or selection may keep it.
+                                              [ctx = ui.get()](FigureId, AxesBase* axes)
+                                              {
+                                                  if (auto* a2 = dynamic_cast<Axes*>(axes))
+                                                      ctx->axis_link_mgr.remove_from_all(a2);
+                                                  if (!ctx->imgui_ui)
+                                                      return;
+                                                  auto& sel = ctx->imgui_ui->selection_context();
+                                                  if (sel.axes_base == axes || sel.axes == axes)
+                                                      sel.clear();
+                                              }});
+        // Structure flips wait for the frame end (WindowRuntime::update()).
+        ui->ops_undo->set_deferred(true);
     }
 
     ui->figure_tabs = std::make_unique<TabBar>();

@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "ui/commands/ops_undo.hpp"
 #include "ui/commands/series_ops.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/input/selection_context.hpp"
@@ -60,6 +61,9 @@ struct Fixture
             }
         };
         host.undo = &undo;
+        // As the app: structure steps hold figure IDs (a closed figure's do
+        // nothing), not pointers.
+        OpsUndo::install(undo, OpsUndo::Figures{host.figure_ids, host.figure});
     }
 
     Axes&               ax(FigureId id) { return *figures[id]->axes_mut()[0]; }
@@ -211,6 +215,7 @@ TEST(SeriesOps, MoveToNewSubplotAddsARowAndIsOneUndoStep)
     EXPECT_EQ(made->series()[0]->label(), "a");
     EXPECT_EQ(f.undo.undo_count(), 1u);
     EXPECT_EQ(f.undo.undo_description(), "Move series to new subplot");
+    const uint64_t made_node = made->node_id();
 
     EXPECT_TRUE(f.undo.undo());
     ASSERT_EQ(f.ax(1).series().size(), 2u);
@@ -219,10 +224,12 @@ TEST(SeriesOps, MoveToNewSubplotAddsARowAndIsOneUndoStep)
     EXPECT_EQ(f.figures[1]->axes().size(), 1u);
     EXPECT_EQ(f.figures[1]->grid_rows(), 1);
 
-    // Redo brings the same subplot back with the series in it.
+    // Redo brings the subplot back (made again by node ID) with the series in
+    // it.
     EXPECT_TRUE(f.undo.redo());
     ASSERT_EQ(f.figures[1]->axes().size(), 2u);
-    EXPECT_EQ(f.figures[1]->axes()[1].get(), made);
+    made = f.figures[1]->axes_mut()[1].get();
+    EXPECT_EQ(made->node_id(), made_node);
     EXPECT_EQ(f.figures[1]->grid_rows(), 2);
     ASSERT_EQ(made->series().size(), 1u);
     EXPECT_EQ(made->series()[0]->label(), "a");
@@ -230,7 +237,8 @@ TEST(SeriesOps, MoveToNewSubplotAddsARowAndIsOneUndoStep)
 }
 
 // X3 with the app's deferred removal and shared x axes: undo still takes the
-// subplot out, and it leaves no share group pointing at it.
+// subplot out, and it leaves no share group pointing at it.  As in the app,
+// the undo (ops by node ID) waits for the frame end, after the removals.
 TEST(SeriesOps, UndoMoveToNewSubplotWithDeferredRemovalAndSharedX)
 {
     Fixture f;
@@ -239,16 +247,20 @@ TEST(SeriesOps, UndoMoveToNewSubplotWithDeferredRemovalAndSharedX)
     f.add_line(1, 5.0f, 6.0f, "b");
     std::vector<std::pair<AxesBase*, Series*>> pending;
     f.host.remove = [&](AxesBase* owner, Series* series) { pending.emplace_back(owner, series); };
-    AxesBase* detached   = nullptr;
-    f.host.axes_detached = [&](AxesBase* axes) { detached = axes; };
+    AxesBase*  detached = nullptr;
+    const auto ops      = OpsUndo::install(
+        f.undo,
+        OpsUndo::Figures{f.host.figure_ids, f.host.figure, [&](FigureId, AxesBase* axes) {
+                             detached = axes;
+                         }});
+    ops->set_deferred(true);
 
     Axes* made = series_ops::transfer_to_new_subplot(f.host, {f.ref(1), &a}, false, "Move");
     ASSERT_NE(made, nullptr);
     EXPECT_TRUE(f.ax(1).x_shared());
     EXPECT_TRUE(f.undo.undo());
-    EXPECT_EQ(detached, made);
-    EXPECT_EQ(f.figures[1]->axes().size(), 1u);
-    EXPECT_FALSE(f.ax(1).x_shared());   // the only subplot left
+    EXPECT_TRUE(ops->deferred());   // not before the frame end
+    EXPECT_EQ(f.figures[1]->axes().size(), 2u);
     // The deferred removals run on axes that are still alive.
     for (auto& [owner, series] : pending)
     {
@@ -260,6 +272,10 @@ TEST(SeriesOps, UndoMoveToNewSubplotWithDeferredRemovalAndSharedX)
                 break;
             }
     }
+    ops->apply_deferred();
+    EXPECT_EQ(detached, made);
+    EXPECT_EQ(f.figures[1]->axes().size(), 1u);
+    EXPECT_FALSE(f.ax(1).x_shared());   // the only subplot left
     ASSERT_EQ(f.ax(1).series().size(), 2u);
     EXPECT_EQ(f.ax(1).series()[0]->label(), "a");
 }
@@ -397,13 +413,15 @@ TEST(SeriesOps, FillNewSubplotIsOneStepAndLeavesNoEmptySubplot)
     EXPECT_EQ(made->series().size(), 1u);
     EXPECT_EQ(f.undo.undo_count(), 1u);
     EXPECT_EQ(f.undo.undo_description(), "Plot in New Subplot");
+    const uint64_t made_node = made->node_id();
 
     EXPECT_TRUE(f.undo.undo());
     EXPECT_EQ(f.figures[1]->axes().size(), 1u);
     EXPECT_EQ(f.figures[1]->grid_rows(), 1);
     EXPECT_TRUE(f.undo.redo());
     ASSERT_EQ(f.figures[1]->axes().size(), 2u);
-    EXPECT_EQ(f.figures[1]->axes()[1].get(), made);
+    made = f.figures[1]->axes_mut()[1].get();
+    EXPECT_EQ(made->node_id(), made_node);
     EXPECT_EQ(made->series().size(), 1u);
 }
 

@@ -15,6 +15,7 @@
 #include "pointer_move_replay.hpp"
 #include "window_ui_context.hpp"
 #include "zoom_level.hpp"
+#include "ui/commands/ops_undo.hpp"
 #include "ui/input/view_history.hpp"
 
 #include <limits>
@@ -774,6 +775,10 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
     // Now that all reads are done, perform the actual destruction.
     if (imgui_ui)
         imgui_ui->flush_deferred_series_removals();
+    // Undo and redo of structure steps (ui/commands/ops_undo.hpp) waited
+    // for this point too: nothing reads the figures' series now.
+    if (ui_ctx.ops_undo)
+        ui_ctx.ops_undo->apply_deferred();
 
     FigureId prev_dock_active = dock_system.active_figure_index();
 

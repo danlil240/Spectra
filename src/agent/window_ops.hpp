@@ -115,9 +115,14 @@ class WindowOps
     std::vector<ipc::SeriesOp> unmarked(uint64_t figure_id) const;
     void                       mark() { marked_ = queued_.size(); }
 
-    // Queues @p ops (an undo or redo of this window's, applied to the figure
-    // by the caller) for figure @p figure_id as they are, and marks them.
-    void queue(uint64_t figure_id, std::span<const ipc::SeriesOp> ops);
+    // Queues @p ops (an undo or redo of this window's, or a structure edit's
+    // ops, applied to the figure by the caller) for figure @p figure_id as
+    // they are, and marks them when @p marks (else they are unmarked() until
+    // the next mark(), with the ops queued before them).
+    void queue(uint64_t figure_id, std::span<const ipc::SeriesOp> ops, bool marks = true);
+
+    // A node ID of this window's free in @p figure, or 0 (no usable client).
+    uint64_t new_node_id(const Figure& figure);
 
     // Queues the ops that bring the shadow() to built figure @p figure: its
     // axes layout (layout()), then a Set for every saved property it shows
@@ -188,9 +193,6 @@ class WindowOps
     size_t pending() const { return pending_.size(); }
 
    private:
-    // A node ID of this window's free in @p figure, or 0 (no usable client).
-    uint64_t new_node_id(const Figure& figure);
-
     ipc::WindowId                                   client_  = 0;
     uint64_t                                        counter_ = 0;   // last given, low bits
     std::vector<std::pair<uint64_t, ipc::SeriesOp>> queued_;        // figure, op

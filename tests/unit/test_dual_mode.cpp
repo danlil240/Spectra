@@ -27,7 +27,9 @@
 #include <spectra/series_stats.hpp>
 
 #include "dual_mode_harness.hpp"
+#include "ui/commands/doc_edit.hpp"
 #include "ui/commands/series_ops.hpp"
+#include "ui/commands/y_axis_ops.hpp"
 #include "ui/commands/undoable_property.hpp"
 
 namespace spectra::test::dual
@@ -668,5 +670,71 @@ TEST(DualMode, NewSeriesAfterAWindowDelete)
     d.expect_same("undo delete b");
 }
 
+// Delete, add and move through the real commands, each undone and redone: the
+// model and the window agree.
+TEST(DualMode, StructureUndoRedo)
+{
+    Dual           d;
+    const uint32_t ax0 = d.subplot(2, 1, 1);
+    const uint32_t ax1 = d.subplot(2, 1, 2);
+    d.plot(ax0, line_spec("a"));
+    d.plot(ax0, line_spec("b"));
+    d.expect_same("plots");
+
+    d.ui([ax1](Ui& u)
+         { series_ops::transfer_series(u.host, {u.ref("b")}, u.axes_ref(ax1), false, "Move b"); });
+    d.expect_same("move b");
+    d.ui([](Ui& u) { u.undo.undo(); });
+    d.expect_same("undo move");
+    d.ui([](Ui& u) { u.undo.redo(); });
+    d.expect_same("redo move");
+
+    d.ui(
+        [](Ui& u)
+        {
+            Series& c = dynamic_cast<Axes&>(*u.axes(0)).line(X, Y).color(colors::red).label("c");
+            series_ops::record_added(u.host, u.axes_ref(0), {&c}, "Add c");
+        });
+    d.expect_same("add c");
+    d.ui([](Ui& u) { u.undo.undo(); });
+    d.expect_same("undo add");
+    d.ui([](Ui& u) { u.undo.redo(); });
+    d.expect_same("redo add");
+
+    // A reference line as the inspector adds it: one edit_structure() step.
+    d.ui(
+        [](Ui& u)
+        {
+            edit_structure(
+                &u.undo,
+                u.figure,
+                "Add d",
+                [&](StructureChange&)
+                { dynamic_cast<Axes&>(*u.axes(0)).line(X, Y).color(colors::blue).label("d"); });
+        });
+    d.expect_same("add d");
+    d.ui([](Ui& u) { u.undo.undo(); });
+    d.expect_same("undo add d");
+    d.ui([](Ui& u) { u.undo.redo(); });
+    d.expect_same("redo add d");
+
+    // a to the right Y axis: a Layout (the twin) and a Move.
+    d.ui([](Ui& u)
+         { y_axis_ops::move_to_side(u.host, {u.ref("a")}, y_axis_ops::Side::Right, "Right a"); });
+    d.expect_same("a to the right");
+    d.ui([](Ui& u) { u.undo.undo(); });
+    d.expect_same("undo right");
+    d.ui([](Ui& u) { u.undo.redo(); });
+    d.expect_same("redo right");
+
+    d.ui([](Ui& u) { series_ops::remove_series(u.host, {u.ref("a")}, "Delete a"); });
+    d.expect_same("delete a");
+    d.ui([](Ui& u) { u.undo.undo(); });
+    d.expect_same("undo delete");
+    d.ui([](Ui& u) { u.undo.redo(); });
+    d.expect_same("redo delete");
+}
+
 }   // namespace
+
 }   // namespace spectra::test::dual

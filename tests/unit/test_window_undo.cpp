@@ -532,6 +532,165 @@ TEST(WindowUndo, AStructureFlipWaitsForThePassEnd)
     EXPECT_FALSE(called);
 }
 
+// A delete made with edit_structure() queues its ops at once; its undo brings
+// the series back in place and its redo removes it again.
+TEST(WindowUndo, StructureEditDeleteIsOps)
+{
+    Window         w;
+    const uint64_t id = w.b.lines[1]->node_id();
+    ASSERT_NE(id, 0u);
+
+    ASSERT_TRUE(edit_structure(&w.mgr,
+                               w.b.fig,
+                               "Delete",
+                               [&](StructureChange&)
+                               { EXPECT_TRUE(w.b.fig.axes_mut()[0]->remove_series(1)); }));
+    EXPECT_TRUE(w.last_by_ops);
+    EXPECT_EQ(w.ops.queued(), 1u);
+    EXPECT_EQ(w.ops.bridge(FIG, w.b.fig, w.b.cache), 0u);
+    const auto req = answer(w.ops, w.b, 7);
+    ASSERT_EQ(req.ops.size(), 1u);
+    EXPECT_EQ(req.ops[0].kind, ipc::SeriesOp::Kind::Remove);
+    EXPECT_EQ(req.ops[0].series, id);
+
+    EXPECT_TRUE(w.mgr.undo());
+    EXPECT_FALSE(series_with(w.b.fig, id)) << "mid-frame: the Create waits for the pass end";
+    w.undo->apply_deferred();
+    EXPECT_TRUE(w.undo->take_rebuild().empty()) << "the Create applies in place";
+    EXPECT_TRUE(series_with(w.b.fig, id));
+    EXPECT_EQ(w.ops.bridge(FIG, w.b.fig, w.b.cache), 0u);
+    const auto back = answer(w.ops, w.b, 8);
+    ASSERT_EQ(back.ops.size(), 1u);
+    EXPECT_EQ(back.ops[0].kind, ipc::SeriesOp::Kind::Create);
+    EXPECT_EQ(back.ops[0].series, id);
+    expect_shows_cache(w.b.fig, w.b.cache);
+
+    EXPECT_TRUE(w.mgr.redo());
+    w.undo->apply_deferred();
+    EXPECT_FALSE(series_with(w.b.fig, id));
+    const auto again = answer(w.ops, w.b, 9);
+    ASSERT_EQ(again.ops.size(), 1u);
+    EXPECT_EQ(again.ops[0].kind, ipc::SeriesOp::Kind::Remove);
+    expect_shows_cache(w.b.fig, w.b.cache);
+}
+
+// An add made with edit_structure() is a Create naming the new node's ID;
+// undo removes it and redo creates it again with that ID.
+TEST(WindowUndo, StructureEditAddIsOpsAndRedoKeepsTheNodeId)
+{
+    Window  w;
+    Series* made = nullptr;
+    ASSERT_TRUE(edit_structure(
+        &w.mgr,
+        w.b.fig,
+        "Add",
+        [&](StructureChange&)
+        {
+            Axes& ax = *w.b.fig.axes_mut()[0];
+            made =
+                &ax.line(std::vector<float>{0.f, 1.f}, std::vector<float>{3.f, 4.f}).label("new");
+        }));
+    EXPECT_TRUE(w.last_by_ops);
+    EXPECT_EQ(w.ops.bridge(FIG, w.b.fig, w.b.cache), 0u);
+    const auto req = answer(w.ops, w.b, 7);
+    ASSERT_EQ(req.ops.size(), 1u);
+    EXPECT_EQ(req.ops[0].kind, ipc::SeriesOp::Kind::Create);
+    const uint64_t nid = req.ops[0].series;
+    EXPECT_NE(nid, 0u);
+    ASSERT_TRUE(made);
+    EXPECT_EQ(nid, made->node_id());
+
+    EXPECT_TRUE(w.mgr.undo());
+    w.undo->apply_deferred();
+    EXPECT_FALSE(series_with(w.b.fig, nid));
+    const auto back = answer(w.ops, w.b, 8);
+    ASSERT_EQ(back.ops.size(), 1u);
+    EXPECT_EQ(back.ops[0].kind, ipc::SeriesOp::Kind::Remove);
+    EXPECT_EQ(back.ops[0].series, nid);
+
+    EXPECT_TRUE(w.mgr.redo());
+    w.undo->apply_deferred();
+    Series* again = series_with(w.b.fig, nid);
+    ASSERT_TRUE(again);
+    EXPECT_EQ(again->label(), "new");
+    const auto redone = answer(w.ops, w.b, 9);
+    ASSERT_EQ(redone.ops.size(), 1u);
+    EXPECT_EQ(redone.ops[0].kind, ipc::SeriesOp::Kind::Create);
+    EXPECT_EQ(redone.ops[0].series, nid);
+    expect_shows_cache(w.b.fig, w.b.cache);
+}
+
+// A subplot added with edit_structure() brings a Layout and a Create; its undo
+// drops the subplot again with a Layout.
+TEST(WindowUndo, StructureEditNewSubplotUndoesWithALayout)
+{
+    Window w;
+    ASSERT_TRUE(edit_structure(&w.mgr,
+                               w.b.fig,
+                               "Subplot",
+                               [&](StructureChange&) {
+                                   w.b.fig.subplot(2, 1, 2).line(std::vector<float>{0.f, 1.f},
+                                                                 std::vector<float>{3.f, 4.f});
+                               }));
+    EXPECT_TRUE(w.last_by_ops);
+    const auto req    = answer(w.ops, w.b, 7);
+    bool       layout = false, create = false;
+    for (const auto& op : req.ops)
+    {
+        layout |= op.kind == ipc::SeriesOp::Kind::Layout;
+        create |= op.kind == ipc::SeriesOp::Kind::Create;
+    }
+    EXPECT_TRUE(layout) << "the axes' Layout is in the ops";
+    EXPECT_TRUE(create) << "the series' Create is in the ops";
+
+    EXPECT_TRUE(w.mgr.undo());
+    w.undo->apply_deferred();
+    EXPECT_EQ(w.b.fig.axes().size(), 1u);
+    const auto back        = answer(w.ops, w.b, 8);
+    bool       undo_layout = false;
+    for (const auto& op : back.ops)
+        undo_layout |= op.kind == ipc::SeriesOp::Kind::Layout;
+    EXPECT_TRUE(undo_layout) << "the undo is a Layout that drops the subplot";
+    expect_shows_cache(w.b.fig, w.b.cache);
+
+    EXPECT_TRUE(w.mgr.redo());
+    w.undo->apply_deferred();
+    EXPECT_EQ(w.b.fig.axes().size(), 2u);
+    answer(w.ops, w.b, 9);
+    expect_shows_cache(w.b.fig, w.b.cache);
+}
+
+// A structure step survives the figure being built again from the cache: its
+// undo applies to the new figure as ops.
+TEST(WindowUndo, StructureStepSurvivesAOneFigureRebuild)
+{
+    Window         w;
+    const uint64_t id = w.b.lines[1]->node_id();
+    ASSERT_TRUE(edit_structure(&w.mgr,
+                               w.b.fig,
+                               "Delete",
+                               [&](StructureChange&)
+                               { EXPECT_TRUE(w.b.fig.axes_mut()[0]->remove_series(1)); }));
+    answer(w.ops, w.b, 7);
+
+    // Only the figure that did not take a change is built again, as
+    // spectra-window does.
+    w.mgr.remove_if([](const UndoAction& x) { return !x.by_ops; });
+    auto again = agent::build_again(FIG, w.b.cache, w.ops);
+    ASSERT_TRUE(again);
+    w.live = again.get();
+    EXPECT_EQ(w.mgr.undo_count(), 1u) << "the step made of ops stays";
+
+    EXPECT_TRUE(w.mgr.undo());
+    w.undo->apply_deferred();
+    ASSERT_TRUE(series_with(*again, id)) << "the series is back in the new figure";
+    const auto req = answer(w.ops, w.b, 8);
+    ASSERT_EQ(req.ops.size(), 1u);
+    EXPECT_EQ(req.ops[0].kind, ipc::SeriesOp::Kind::Create);
+    EXPECT_EQ(req.ops[0].series, id);
+    expect_shows_cache(*again, w.b.cache);
+}
+
 // Series or axes taken out of one figure live drop the callback steps that
 // may point into it (its own, a plugin's, those of no owner), not another
 // figure's (agent::goes_with(), as spectra-window's hooks use it).

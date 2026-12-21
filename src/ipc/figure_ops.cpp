@@ -1645,7 +1645,10 @@ bool layout_op(const Figure& figure, std::span<const uint8_t> base, SeriesOp& ou
     return true;
 }
 
-bool property_ops(const Figure& figure, std::span<const uint8_t> base, std::vector<SeriesOp>& out)
+bool property_ops(const Figure&                  figure,
+                  std::span<const uint8_t>       base,
+                  std::vector<SeriesOp>&         out,
+                  std::span<const Series* const> skip)
 {
     auto value = doc::decode<doc::fb::FigureDocT>(base);
     if (!value)
@@ -1697,7 +1700,7 @@ bool property_ops(const Figure& figure, std::span<const uint8_t> base, std::vect
     // The series: their state, then their kind.
     std::unordered_map<uint64_t, const Series*> series_by_id;
     for (const Series* s : doc::document_series(figure))
-        if (s->node_id() != 0)
+        if (s->node_id() != 0 && std::ranges::find(skip, s) == skip.end())
             series_by_id[s->node_id()] = s;
     for (const auto& e : value->series)
     {
@@ -1722,6 +1725,164 @@ bool property_ops(const Figure& figure, std::span<const uint8_t> base, std::vect
         SPECTRA_DOC_SERIES_KIND(SPECTRA_IPC_DIFF_KIND)
 #undef SPECTRA_IPC_DIFF_KIND
     }
+    return true;
+}
+
+namespace
+{
+
+// True when @p series' samples are not those document @p before keeps for
+// its series @p k (the buffers as series_samples() cuts them).
+bool samples_differ(const FigureDocument& before, size_t k, const Series& series)
+{
+    std::vector<const std::vector<uint8_t>*> was;
+    for (const auto& b : before.samples)
+        if (b.series_index == k)
+        {
+            if (!b.append)
+                was.clear();
+            was.push_back(&b.data);
+        }
+    const auto now = series_samples(series, static_cast<uint32_t>(k));
+    if (now.size() != was.size())
+        return true;
+    for (size_t i = 0; i < now.size(); ++i)
+        if (now[i].data != *was[i])
+            return true;
+    return false;
+}
+
+}   // namespace
+
+bool structure_ops(const Figure&          figure,
+                   const FigureDocument&  before,
+                   std::vector<SeriesOp>& out,
+                   const StructureDiff&   diff,
+                   std::string*           error)
+{
+    const auto value = doc::decode<doc::fb::FigureDocT>(before.doc);
+    if (!value)
+        return fail(error, "the document does not decode");
+    const auto in = [](std::span<const Series* const> list, const Series* s)
+    { return std::ranges::find(list, s) != list.end(); };
+
+    // The figure: its axes, and its series by ID with their axes (not the
+    // leaving ones).
+    const std::vector<AxesBase*>                axes = figure_axes(figure);
+    std::set<uint64_t>                          axes_ids;
+    std::unordered_map<uint64_t, const Series*> live;
+    for (const AxesBase* a : axes)
+    {
+        if (a->node_id() == 0)
+            return fail(error, "an axes has no node ID");
+        axes_ids.insert(a->node_id());
+        for (const auto& s : a->series())
+        {
+            if (!s || in(diff.leaving, s.get()))
+                continue;
+            if (s->node_id() == 0)
+                return fail(error, "a series has no node ID");
+            if (!live.emplace(s->node_id(), s.get()).second)
+                return fail(error, "two series have ID " + std::to_string(s->node_id()));
+        }
+    }
+
+    // The series the document has and the figure does not show as they are.
+    std::vector<SeriesOp> ops;
+    for (size_t k = 0; k < value->series.size(); ++k)
+    {
+        const auto& e = value->series[k];
+        if (!e)
+            continue;
+        const auto found = live.find(e->id);
+        bool       gone  = found == live.end();
+        if (!gone)
+        {
+            const Series&  s = *found->second;
+            const uint64_t was_on =
+                e->axes < value->axes.size() && value->axes[e->axes] ? value->axes[e->axes]->id : 0;
+            gone = doc::capture_kind(s).type != e->kind.type || !axes_ids.count(was_on)
+                   || (in(diff.resampled, &s) && samples_differ(before, k, s));
+        }
+        if (gone)
+        {
+            SeriesOp op;
+            op.kind   = SeriesOp::Kind::Remove;
+            op.series = e->id;
+            ops.push_back(std::move(op));
+        }
+    }
+
+    // The 2D axes; a figure with 3D axes keeps the ones it had.
+    SeriesOp lay;
+    if (layout_op(figure, before.doc, lay))
+        ops.push_back(std::move(lay));
+    else
+    {
+        std::set<uint64_t> had;
+        for (const auto& e : value->axes)
+            if (e)
+                had.insert(e->id);
+        if (had != axes_ids)
+            return fail(error, "the axes of a figure with 3D axes changed");
+    }
+
+    std::vector<uint8_t> doc = before.doc;
+    std::string          why;
+    if (!ops.empty() && !apply_ops(doc, nullptr, ops, &why))
+        return fail(error, "the removals and layout do not apply: " + why);
+
+    // Every series at its place, in the figure's order: the places before it
+    // on its axes are right already.
+    for (const AxesBase* a : axes)
+    {
+        size_t place = 0;
+        for (const auto& s : a->series())
+        {
+            if (!s || in(diff.leaving, s.get()))
+                continue;
+            const size_t i   = place++;
+            const auto   now = doc::decode<doc::fb::FigureDocT>(doc);
+            if (!now)
+                return fail(error, "the document does not decode");
+            const auto at = doc_axes_index(*now, a->node_id());
+            if (!at)
+                return fail(error, "no axes has ID " + std::to_string(a->node_id()));
+            size_t listed = 0;
+            bool   there  = false;
+            for (const auto& e : now->series)
+                if (e && e->axes == *at && listed++ == i)
+                {
+                    there = e->id == s->node_id();
+                    break;
+                }
+            if (there)
+                continue;
+            SeriesOp op;
+            if (doc_series_index(*now, s->node_id()))
+            {
+                op.kind   = SeriesOp::Kind::Move;
+                op.series = s->node_id();
+                op.axes   = a->node_id();
+            }
+            else if (!create_op_for(figure, *s, op))
+                return fail(
+                    error,
+                    "series " + std::to_string(s->node_id()) + " does not fit in a message");
+            op.index = static_cast<uint32_t>(i);   // not counting the leaving ones
+            if (!apply_ops(doc, nullptr, std::span(&op, 1), &why))
+                return fail(error, "a series op does not apply: " + why);
+            ops.push_back(std::move(op));
+        }
+    }
+
+    std::vector<SeriesOp> props;
+    if (!property_ops(figure, doc, props, diff.leaving))
+        return fail(error, "the document does not decode");
+    ops.insert(ops.end(),
+               std::make_move_iterator(props.begin()),
+               std::make_move_iterator(props.end()));
+    out = std::move(ops);
     return true;
 }
 

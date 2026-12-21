@@ -30,10 +30,14 @@ WindowUndo::WindowUndo(WindowOps& ops, Figures figures) : ops_(ops), figures_(st
 
 void WindowUndo::pushed(UndoAction& action)
 {
-    // An edit()'s step (edited()): its ops are queued already, and the drift
+    // An edit()'s or edit_structure()'s step (edited()): its ops are queued
+    // already (a structure edit's unmarked, with its host's), and the drift
     // before it is left to the bridge.
     if (action.by_ops)
+    {
+        ops_.mark();
         return;
+    }
     const std::vector<uint64_t> ids = figures_.ids ? figures_.ids() : std::vector<uint64_t>{};
 
     // A plugin's action (an owner that is no figure of this window's) keeps
@@ -110,6 +114,8 @@ bool WindowUndo::edited(const DocEdit& edit, UndoAction& action)
         }
     if (!cache || ops_.is_local(id))
         return false;
+    if (edit.structure)
+        return structure_edited(id, *cache, edit, action);
 
     // The step undoes to what the figure showed before the edit
     // (edit.inverse, on edit.before), not to the backend's state: a gesture's
@@ -132,6 +138,73 @@ bool WindowUndo::edited(const DocEdit& edit, UndoAction& action)
     step->figure = id;
     step->stamp  = touches_.stamp();
     step->ops    = edit.inverse;
+
+    const auto flip = [self = weak_from_this(), step]
+    {
+        if (const auto undo = self.lock())
+            undo->flip(*step);
+    };
+    action.undo_fn = flip;
+    action.redo_fn = flip;
+    action.by_ops  = true;
+    return true;
+}
+
+bool WindowUndo::structure_edited(uint64_t                   id,
+                                  const ipc::FigureDocument& cache,
+                                  const DocEdit&             edit,
+                                  UndoAction&                action)
+{
+    // Flips waiting: the figure does not show the shadow, which has them.
+    // The bridge and pushed() take the edit's ops instead.
+    if (deferred(id))
+        return false;
+    const StructureChange& told = *edit.structure;
+    // New nodes get this window's IDs (its series_ops host named its own).
+    if (!name_nodes(edit.figure, told.leaving, [this](Figure& f) { return ops_.new_node_id(f); }))
+    {
+        SPECTRA_LOG_WARN("window",
+                         "figure {}: \"{}\": no node IDs for new nodes",
+                         id,
+                         action.description);
+        return false;
+    }
+
+    // What is not queued yet: the series_ops host queued the ops of the
+    // series it took out and put in, which the shadow has.
+    const ipc::FigureDocument  shadow = ops_.shadow_document(id, cache, true, false);
+    std::vector<ipc::SeriesOp> fresh;
+    std::string                why;
+    if (!ipc::structure_ops(edit.figure,
+                            shadow,
+                            fresh,
+                            ipc::StructureDiff{told.leaving, told.resampled},
+                            &why))
+    {
+        SPECTRA_LOG_WARN("window", "figure {}: no ops for \"{}\": {}", id, action.description, why);
+        return false;
+    }
+
+    // The step: the host's ops and these, on the document before them.
+    std::vector<ipc::SeriesOp> done = ops_.unmarked(id);
+    done.insert(done.end(), fresh.begin(), fresh.end());
+    if (done.empty())
+        return true;   // nothing changed: no step
+    const ipc::FigureDocument before = ops_.shadow_document(id, cache, true, true);
+    auto                      step   = std::make_shared<Step>();
+    if (!ipc::invert_ops(before, done, step->ops, &why))
+    {
+        SPECTRA_LOG_WARN("window",
+                         "figure {}: no undo ops for \"{}\": {}",
+                         id,
+                         action.description,
+                         why);
+        return false;
+    }
+    // Unmarked: pushed() marks them with the other figures' of this step.
+    ops_.queue(id, fresh, false);
+    step->figure = id;
+    step->stamp  = touches_.stamp();
 
     const auto flip = [self = weak_from_this(), step]
     {

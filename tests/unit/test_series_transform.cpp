@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "math/data_transform.hpp"
+#include "ui/commands/ops_undo.hpp"
 #include "ui/commands/series_transform.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/input/selection_context.hpp"
@@ -391,6 +392,85 @@ TEST(SeriesTransformUndo, CopyUndoRemovesCopiesAndRedoRecreatesThem)
 
     ASSERT_TRUE(undo.undo());
     EXPECT_EQ(p.top->series().size(), 2u);
+}
+
+// The by-ops path the app uses: the figure is named by hooks.figure_of, the
+// step holds node IDs (OpsUndo), no pointers.
+
+TEST(SeriesTransformUndo, OverwriteByNodeIdUndoesAndRedoes)
+{
+    TwoPlots    p;
+    UndoManager undo;
+    OpsUndo::install(
+        undo,
+        OpsUndo::Figures{[] { return std::vector<FigureId>{1}; },
+                         [&](FigureId id) -> Figure* { return id == 1 ? &p.fig : nullptr; }});
+    SeriesTransformHooks hooks;
+    hooks.figure_of = [&](Axes*) -> Figure* { return &p.fig; };
+    p.top->xlim(0.0, 3.0);
+    p.top->ylim(-1.0, 10.0);
+
+    apply_series_transform({{p.top, p.speed}},
+                           registry_spec("Derivative"),
+                           SeriesTransformMode::Overwrite,
+                           &undo,
+                           hooks);
+    ASSERT_EQ(undo.undo_count(), 1u);   // one step by node ID
+
+    ASSERT_TRUE(undo.undo());
+    // Undo makes the series again: find it by index, not by the old pointer.
+    ASSERT_EQ(p.top->series().size(), 2u);
+    const auto* speed = dynamic_cast<const LineSeries*>(p.top->series()[0].get());
+    ASSERT_NE(speed, nullptr);
+    EXPECT_EQ(speed->label(), "speed");
+    EXPECT_EQ(to_vec(speed->x_data()), (std::vector<float>{0, 1, 2, 3}));
+    EXPECT_EQ(to_vec(speed->y_data()), (std::vector<float>{0, 2, 4, 6}));
+    const auto* accel = dynamic_cast<const LineSeries*>(p.top->series()[1].get());
+    ASSERT_NE(accel, nullptr);
+    EXPECT_EQ(to_vec(accel->y_data()), (std::vector<float>{0, 1, 4, 9}));
+
+    ASSERT_TRUE(undo.redo());
+    ASSERT_EQ(p.top->series().size(), 2u);
+    const auto* speed2 = dynamic_cast<const LineSeries*>(p.top->series()[0].get());
+    ASSERT_NE(speed2, nullptr);
+    EXPECT_EQ(speed2->label(), "speed" + kDot + "d/dt");
+    ASSERT_EQ(speed2->y_data().size(), 3u);
+    for (float v : speed2->y_data())
+        EXPECT_FLOAT_EQ(v, 2.0f);
+}
+
+TEST(SeriesTransformUndo, CopyByNodeIdUndoesAndRedoes)
+{
+    TwoPlots    p;
+    UndoManager undo;
+    OpsUndo::install(
+        undo,
+        OpsUndo::Figures{[] { return std::vector<FigureId>{1}; },
+                         [&](FigureId id) -> Figure* { return id == 1 ? &p.fig : nullptr; }});
+    SeriesTransformHooks hooks;
+    hooks.figure_of = [&](Axes*) -> Figure* { return &p.fig; };
+
+    apply_series_transform({{p.top, p.speed}},
+                           registry_spec("Derivative"),
+                           SeriesTransformMode::Copy,
+                           &undo,
+                           hooks);
+    ASSERT_EQ(p.top->series().size(), 3u);   // the copy added next to the source
+    ASSERT_EQ(undo.undo_count(), 1u);
+
+    ASSERT_TRUE(undo.undo());
+    ASSERT_EQ(p.top->series().size(), 2u);   // the copy taken out again
+
+    ASSERT_TRUE(undo.redo());
+    ASSERT_EQ(p.top->series().size(), 3u);
+    const LineSeries* copy = nullptr;
+    for (const auto& s : p.top->series())
+        if (s->label() == "speed" + kDot + "d/dt")
+            copy = dynamic_cast<const LineSeries*>(s.get());
+    ASSERT_NE(copy, nullptr);
+    ASSERT_EQ(copy->y_data().size(), 3u);
+    for (float v : copy->y_data())
+        EXPECT_FLOAT_EQ(v, 2.0f);
 }
 
 TEST(SeriesTransformUndo, CopyUndoUsesRemovalHook)

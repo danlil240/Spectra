@@ -125,6 +125,12 @@ class WindowUndo : public std::enable_shared_from_this<WindowUndo>
         std::vector<uint8_t>       after;    // the shadow after the last flip
     };
 
+    // edited() for an edit_structure(): the ops its series_ops host queued
+    // and those still to queue (ipc::structure_ops() against the shadow).
+    bool structure_edited(uint64_t                   id,
+                          const ipc::FigureDocument& cache,
+                          const DocEdit&             edit,
+                          UndoAction&                action);
     void flip(Step& step);
     void rebuild(uint64_t figure_id);
 

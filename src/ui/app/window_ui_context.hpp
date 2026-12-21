@@ -58,6 +58,7 @@ namespace spectra
 {
 
 class PluginManager;
+class OpsUndo;
 
 // Per-window UI subsystem bundle.
 // Groups all UI objects that were previously stack-local in App::run()
@@ -118,7 +119,10 @@ struct WindowUIContext
     CommandRegistry cmd_registry;
     ShortcutManager shortcut_mgr;
     UndoManager     undo_mgr;
-    CommandPalette  cmd_palette;
+    // undo_mgr's edit hook when the window's undo steps are ops (in-process
+    // app): its structure flips wait for the frame end (apply_deferred()).
+    std::shared_ptr<OpsUndo> ops_undo;
+    CommandPalette           cmd_palette;
 
     TabDragController tab_drag_controller;
 

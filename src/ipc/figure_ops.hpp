@@ -21,6 +21,7 @@ namespace spectra
 {
 class Axes;
 class Figure;
+class Series;
 }   // namespace spectra
 
 namespace spectra::ipc
@@ -129,7 +130,41 @@ bool layout_op(const Figure& figure, std::span<const uint8_t> base, SeriesOp& ou
 // series (state, then kind) order.  Only PROP_SAVE properties are compared;
 // the Figure's width and height are skipped.  A node base does not have (no
 // ID) is skipped, and so is an axes' annotations when the counts differ.
-// False when @p base does not decode as a FigureDoc.
-bool property_ops(const Figure& figure, std::span<const uint8_t> base, std::vector<SeriesOp>& out);
+// False when @p base does not decode as a FigureDoc.  A series in @p skip is
+// not looked at (one taken out whose removal waits for the frame end).
+bool property_ops(const Figure&                  figure,
+                  std::span<const uint8_t>       base,
+                  std::vector<SeriesOp>&         out,
+                  std::span<const Series* const> skip = {});
+
+// What structure_ops() is told about the change it finds.
+struct StructureDiff
+{
+    // Series still listed by their axes that are gone (their removal waits
+    // for the end of the frame): not in the figure for the diff.
+    std::span<const Series* const> leaving;
+    // Series whose samples may have changed in place: their samples are
+    // compared with @p before's, and one that differs is made again (a
+    // Remove, then a Create with its samples).  Other series' samples are
+    // not looked at.
+    std::span<const Series* const> resampled;
+};
+
+// The ops that bring document @p before (with the samples of the series it
+// removes or makes again) to @p figure, in order: a Remove for each series
+// it no longer shows, whose kind changed, which is on an axes the layout
+// drops, or whose samples changed (StructureDiff::resampled); the Layout op
+// of its 2D axes (layout_op()); then, in the figure's order, a Create for
+// each series the document does not have and a Move for each one at another
+// axes or place; then the property changes (property_ops()).  Applied to
+// @p before they give the figure's structure.  False (reason in @p error)
+// when a node of the figure has node ID 0 (the caller names it first), the
+// axes of a figure with 3D axes changed, a series' samples do not fit in a
+// message, or the ops do not apply to @p before.
+bool structure_ops(const Figure&          figure,
+                   const FigureDocument&  before,
+                   std::vector<SeriesOp>& out,
+                   const StructureDiff&   diff  = {},
+                   std::string*           error = nullptr);
 
 }   // namespace spectra::ipc

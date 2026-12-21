@@ -35,8 +35,10 @@ Side side_of(const AxesBase* owner);
 // plotted in a 2D axes (host or twin) of an open figure.
 bool can_move(const series_ops::Host& host, const series_ops::SeriesRef& ref);
 
-// Called after a series changed axes (by the move, its undo or its redo), so
-// overlays pinned to the old axes (data tips) can follow it.
+// Called after the move changed a series' axes, so overlays pinned to the old
+// axes (data tips) can follow it.  Not by its undo or redo: they take the
+// series out and make it again by node ID (the axes' removal callbacks hear
+// that).
 using MovedFn = std::function<void(Series* series, Axes* from, Axes* to)>;
 
 // Move @p series to @p side, as one undo step named @p description.  Series

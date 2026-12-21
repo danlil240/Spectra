@@ -24,6 +24,9 @@
 // error: it is logged, and the step holds only the property changes of the
 // nodes that were there before (nothing is pushed when they do not invert).
 //
+// Series or axes added, removed or moved, a changed series type and edited
+// samples go through edit_structure() below instead.
+//
 // A gesture (a drag, a colour picker) is one edit: the caller puts the
 // property back where the gesture started and calls edit() once at its end
 // with a change that sets the final value.  Groups (UndoManager::begin_group)
@@ -31,6 +34,8 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -40,16 +45,34 @@
 namespace spectra
 {
 
+class Axes;
 class Figure;
+class Series;
 class UndoManager;
+
+// What a structure change tells edit_structure() about what it did.
+struct StructureChange
+{
+    // Series it took out of their axes that the axes still list until the
+    // end of the frame (series_ops::Host::remove defers the removal): gone.
+    std::vector<const Series*> leaving;
+    // Series whose samples it changed in place (the data editor): made again
+    // with their samples (a Remove and a Create of the same node ID).
+    std::vector<const Series*> resampled;
+};
 
 // What an edit hook gets (UndoManager::set_edit_hook()).
 struct DocEdit
 {
     Figure&                    figure;
-    ipc::FigureDocument        before;    // its document before the change (no samples)
+    ipc::FigureDocument        before;    // its document before the change (no samples but below)
     std::vector<ipc::SeriesOp> ops;       // the change: before -> the figure now
     std::vector<ipc::SeriesOp> inverse;   // what undoes it on `before`
+    // An edit_structure(): `before` has the samples, `ops` and `inverse` are
+    // empty, and the hook finds them (structure_edit_ops()), naming the new
+    // nodes with IDs of its own.  It may leave the action without callbacks
+    // when nothing changed.
+    const StructureChange* structure = nullptr;
 };
 
 // Runs @p change on @p fig, records it as Set ops by node ID and pushes one
@@ -63,11 +86,74 @@ bool edit(UndoManager*                 mgr,
           const std::function<void()>& change,
           const void*                  owner = nullptr);
 
-// The flip of a step of Set ops on @p fig (undo and redo alike): the ops
-// that still apply to the figure as it is now are applied, and their inverse
+// One entry point for a structure change (series or axes added, removed or
+// moved, a series' kind or samples changed), as edit() is for properties:
+// runs @p change on @p figures and pushes one undo step named @p label that
+// holds, per figure, the inverse of the ops that bring the figure's document
+// before the change (with its samples) to the figure after it
+// (ipc::structure_ops(): Remove, Layout, Create/Move in the final order,
+// then Set).  A change may span several figures (a move between figures).
+// The edit hook makes each figure's step as for edit() (in-process OpsUndo
+// flips the ops by FigureId at the frame end; a window queues them for the
+// backend, without the ops its series_ops host queued already, and names
+// new nodes with its own IDs); without one, the step flips the ops on the
+// figures by pointer.  New nodes get node IDs first.  Returns true when a
+// step was pushed: false when nothing changed, the change does not invert
+// (logged), a figure's samples do not fit in messages, or @p mgr is null
+// (the change still runs).
+bool edit_structure(UndoManager*                                 mgr,
+                    std::span<Figure* const>                     figures,
+                    std::string                                  label,
+                    const std::function<void(StructureChange&)>& change,
+                    const void*                                  owner = nullptr);
+
+inline bool edit_structure(UndoManager*                                 mgr,
+                           Figure&                                      fig,
+                           std::string                                  label,
+                           const std::function<void(StructureChange&)>& change,
+                           const void*                                  owner = nullptr)
+{
+    Figure* const one = &fig;
+    return edit_structure(mgr, std::span(&one, 1), std::move(label), change, owner);
+}
+
+// An edit_structure() called from inside another's change, on figures that
+// one has, runs its change only: the outer step holds it (and what it tells).
+//
+// edit_structure() of a change made already: @p befores are the documents
+// (with samples) of @p figs before it, in the same order.
+bool record_structure(UndoManager*                     mgr,
+                      std::span<Figure* const>         figs,
+                      std::vector<ipc::FigureDocument> befores,
+                      std::string                      label,
+                      const StructureChange&           told  = {},
+                      const void*                      owner = nullptr);
+
+// Gives every axes and series of @p fig with node ID 0 (but @p skip) one
+// from @p new_id, or, when it is empty, the next of the figure's own
+// (Figure::node_id_mark()).  False when @p new_id gives 0.
+bool name_nodes(Figure&                                 fig,
+                std::span<const Series* const>          skip,
+                const std::function<uint64_t(Figure&)>& new_id = {});
+
+// The ops of structure edit @p e (ipc::structure_ops() from e.before to the
+// figure now) and their inverse on e.before.  False, with the reason in
+// @p why, when they cannot be found or do not invert.
+bool structure_edit_ops(const DocEdit&              e,
+                        std::vector<ipc::SeriesOp>& ops,
+                        std::vector<ipc::SeriesOp>& inverse,
+                        std::string*                why = nullptr);
+
+// The flip of a step of ops on @p fig (undo and redo alike): the ops that
+// still apply to the figure as it is now are applied, and their inverse
 // replaces @p ops.  False, with the reason in @p why, when they do not invert
 // (@p ops empties: the step does nothing from then on) or do not apply (the
-// figure and @p ops stay).
-bool flip_ops(Figure& fig, std::vector<ipc::SeriesOp>& ops, std::string* why = nullptr);
+// figure and @p ops stay).  Structure ops destroy series and axes: flip them
+// where nothing in the UI points into the figure.  The axes a Layout op
+// takes away go to @p dropped when given (else they are destroyed).
+bool flip_ops(Figure&                             fig,
+              std::vector<ipc::SeriesOp>&         ops,
+              std::string*                        why     = nullptr,
+              std::vector<std::unique_ptr<Axes>>* dropped = nullptr);
 
 }   // namespace spectra

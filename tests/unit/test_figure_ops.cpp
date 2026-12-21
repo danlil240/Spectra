@@ -1458,6 +1458,152 @@ TEST(FigureOps, StrictRefusesMismatchedSamplesOpAlone)
     EXPECT_EQ(b->y_data()[0], 2.f);
 }
 
+// A Strict batch with a valid Samples op on a line series and a second
+// Samples op on the same series whose buffers are scatter: the second is
+// checked against the series the figure has, so the batch is refused as one
+// and the series keeps its points.
+TEST(FigureOps, StrictRefusesMismatchedSamplesOpAfterASamplesOp)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    const uint64_t b_id = id_of(fig, "b");
+    ASSERT_NE(b_id, 0u);
+    auto* b = dynamic_cast<LineSeries*>(axes_of(fig).series()[1].get());
+    ASSERT_NE(b, nullptr);
+
+    // Five points on a scratch figure: the first Samples op grows b to them.
+    Figure scratch;
+    Axes&  sax = scratch.subplot(1, 1, 1);
+    sax.line(std::vector<float>{0.f, 1.f, 2.f, 3.f, 4.f},
+             std::vector<float>{6.f, 7.f, 8.f, 9.f, 10.f});
+    ipc::SeriesOp samples_op;
+    samples_op.kind    = ipc::SeriesOp::Kind::Samples;
+    samples_op.series  = b_id;
+    samples_op.samples = doc::encode_samples(*sax.series()[0]);
+    ASSERT_EQ(samples_op.samples.size(), 1u);
+
+    // Scatter buffers do not fit the line series b.
+    Figure scatter_scratch;
+    Axes&  sx = scatter_scratch.subplot(1, 1, 1);
+    sx.scatter(std::vector<float>{0.f}, std::vector<float>{0.f});
+    ipc::SeriesOp scatter_op;
+    scatter_op.kind    = ipc::SeriesOp::Kind::Samples;
+    scatter_op.series  = b_id;
+    scatter_op.samples = doc::encode_samples(*sx.series()[0]);
+    ASSERT_EQ(scatter_op.samples.size(), 1u);
+
+    const std::vector<ipc::SeriesOp> ops{samples_op, scatter_op};
+    std::string                      why;
+    EXPECT_FALSE(ipc::apply_ops(fig, ops, ipc::OpsMode::Strict, &why));
+    EXPECT_FALSE(why.empty());
+    EXPECT_EQ(b->point_count(), 3u);
+    EXPECT_EQ(b->y_data()[0], 2.f);
+    EXPECT_EQ(b->y_data()[2], 4.f);
+}
+
+// The same two Samples ops on the same series, both fitting: they apply in
+// order, and the series keeps the points of the second.
+TEST(FigureOps, StrictAppliesTwoSamplesOpsOnTheSameSeries)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    const uint64_t c_id = id_of(fig, "c");
+    ASSERT_NE(c_id, 0u);
+    Series* const c_ptr = axes_of(fig).series()[2].get();
+    ASSERT_NE(c_ptr, nullptr);
+
+    // Five points on a scratch figure: the first Samples op grows c to them.
+    Figure scratch;
+    Axes&  sax = scratch.subplot(1, 1, 1);
+    sax.line(std::vector<float>{0.f, 1.f, 2.f, 3.f, 4.f},
+             std::vector<float>{6.f, 7.f, 8.f, 9.f, 10.f});
+    ipc::SeriesOp first_op;
+    first_op.kind    = ipc::SeriesOp::Kind::Samples;
+    first_op.series  = c_id;
+    first_op.samples = doc::encode_samples(*sax.series()[0]);
+    ASSERT_EQ(first_op.samples.size(), 1u);
+
+    // Two points on another scratch figure: the second Samples op shrinks
+    // c to them.
+    Figure second_scratch;
+    Axes&  sx = second_scratch.subplot(1, 1, 1);
+    sx.line(std::vector<float>{0.f, 1.f}, std::vector<float>{8.f, 9.f});
+    ipc::SeriesOp second_op;
+    second_op.kind    = ipc::SeriesOp::Kind::Samples;
+    second_op.series  = c_id;
+    second_op.samples = doc::encode_samples(*sx.series()[0]);
+    ASSERT_EQ(second_op.samples.size(), 1u);
+
+    const std::vector<ipc::SeriesOp> ops{first_op, second_op};
+    std::string                      why;
+    ipc::FigureDocument              doc_after = *d;
+    ASSERT_TRUE(ipc::apply_ops(doc_after, ops, &why)) << why;
+    ASSERT_TRUE(ipc::apply_ops(fig, ops, ipc::OpsMode::Strict, &why)) << why;
+
+    EXPECT_EQ(axes_of(fig).series()[2].get(), c_ptr);
+    auto* line = dynamic_cast<LineSeries*>(c_ptr);
+    ASSERT_NE(line, nullptr);
+    EXPECT_EQ(line->point_count(), 2u);
+    EXPECT_EQ(line->y_data()[1], 9.f);
+
+    auto after = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(after);
+    EXPECT_EQ(after->doc, doc_after.doc);
+    EXPECT_EQ(samples_by_series(after->samples), samples_by_series(doc_after.samples));
+}
+
+// A Strict batch that removes a series, makes one of another kind with the
+// same ID and replaces its samples: the Samples op is checked against the
+// series the batch makes, not against the removed line, so it applies.
+TEST(FigureOps, StrictSamplesOpAfterARemoveAndCreateApplies)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    const uint64_t a_id = id_of(fig, "a");
+    ASSERT_NE(a_id, 0u);
+
+    // The scatter the window made of "a", with its own node ID.
+    Figure         other;
+    Axes&          oax = other.subplot(1, 1, 1);
+    ScatterSeries& sc  = oax.scatter(std::vector<float>{0.f, 1.f}, std::vector<float>{1.f, 2.f});
+    sc.set_node_id(a_id);
+    auto od = ipc::capture_figure_document(other, 1);
+    ASSERT_TRUE(od);
+
+    ipc::SeriesOp create;
+    ASSERT_TRUE(ipc::create_op_for(other, sc, create));
+    create.axes  = axes_of(fig).node_id();
+    create.index = 0;
+
+    // Scatter buffers of three points for the new series: beyond the Create's
+    // two, so the Samples op shows.
+    Figure buffer_scratch;
+    Axes&  bx = buffer_scratch.subplot(1, 1, 1);
+    bx.scatter(std::vector<float>{0.f, 1.f, 2.f}, std::vector<float>{3.f, 4.f, 5.f});
+    ipc::SeriesOp samples_op;
+    samples_op.kind    = ipc::SeriesOp::Kind::Samples;
+    samples_op.series  = a_id;
+    samples_op.samples = doc::encode_samples(*bx.series()[0]);
+    ASSERT_EQ(samples_op.samples.size(), 1u);
+
+    const std::vector<ipc::SeriesOp> ops{remove_op(a_id), create, samples_op};
+    std::string                      why;
+    ipc::FigureDocument              doc_after = *d;
+    ASSERT_TRUE(ipc::apply_ops(doc_after, ops, &why)) << why;
+    ASSERT_TRUE(ipc::apply_ops(fig, ops, ipc::OpsMode::Strict, &why)) << why;
+
+    const auto* now = dynamic_cast<const ScatterSeries*>(axes_of(fig).series()[0].get());
+    ASSERT_TRUE(now);
+    EXPECT_EQ(now->node_id(), a_id);
+    EXPECT_EQ(now->point_count(), 3u);
+}
+
 // A Strict batch with a Samples op that shrinks a series and a Points op on
 // it past the new last point: the Points op is checked against the samples
 // the batch leaves, so the batch is refused as one and nothing is applied.

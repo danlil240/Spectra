@@ -1543,7 +1543,12 @@ bool apply_ops(Figure&                             figure,
             // its samples yet, so a Points op on such a series is checked
             // against those buffers.
             std::map<uint64_t, const SeriesOp*> last_samples;
-            bool                                ok = true;
+            // Series an op before removes or makes: the figure's series of
+            // that ID (if any) is not the one a later op changes.  A Samples
+            // op keeps its series, so each one on any other series is checked
+            // against the series as it is.
+            std::set<uint64_t> remade;
+            bool               ok = true;
             for (const SeriesOp& op : ops)
             {
                 if (op.kind == SeriesOp::Kind::Remove)
@@ -1556,6 +1561,7 @@ bool apply_ops(Figure&                             figure,
                     }
                     present.erase(op.series);
                     resampled.insert(op.series);
+                    remade.insert(op.series);
                     last_samples.erase(op.series);
                 }
                 else if (op.kind == SeriesOp::Kind::Samples || op.kind == SeriesOp::Kind::Points)
@@ -1605,7 +1611,7 @@ bool apply_ops(Figure&                             figure,
                             break;
                         }
                     }
-                    if (op.kind == SeriesOp::Kind::Samples && where && !resampled.count(op.series)
+                    if (op.kind == SeriesOp::Kind::Samples && where && !remade.count(op.series)
                         && !doc::replace_samples(op.samples,
                                                  *where->axes->series()[where->index],
                                                  true))
@@ -1651,6 +1657,7 @@ bool apply_ops(Figure&                             figure,
                         break;
                     }
                     present.insert(op.series);
+                    remade.insert(op.series);
                 }
             }
             if (!ok)

@@ -353,6 +353,12 @@ class InputHandler
     // the figure's axes to prevent heap-use-after-free.
     void clear_figure_cache(Figure* fig = nullptr);
 
+    // 2D axes @p ax of @p fig is about to be destroyed (a layout took it out;
+    // the figure stays): drops the pointers to it, its animations and the
+    // figure's view history (its entries name axes by pointer).  The handler
+    // keeps showing @p fig; its active axes is null when it was @p ax.
+    void forget_axes(const Figure* fig, Axes* ax);
+
    private:
     // Get viewport for a given axes (from figure layout)
     const Rect& viewport_for_axes(const AxesBase* axes) const;

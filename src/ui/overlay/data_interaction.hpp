@@ -279,6 +279,10 @@ class DataInteraction
     // pinned data markers or annotations belonging to other open tabs.
     void clear_figure_cache(Figure* fig = nullptr);
 
+    // 2D axes @p ax is about to be destroyed (a layout took it out of its
+    // figure, which stays): its markers, annotations and its series' tips go.
+    void forget_axes(const Axes* ax);
+
     // Series selection callback: fired when user left-clicks near a series (toggles selection).
     // Args: (Figure*, Axes*, int axes_index, Series*, int series_index)
     using SeriesSelectedCallback = std::function<void(Figure*, Axes*, int, Series*, int)>;

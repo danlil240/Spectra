@@ -700,10 +700,13 @@ struct Replica
                 ops.added(fid, *figure, s, moved, index, cache ? &*cache : nullptr);
         };
         host.undo = &mgr;
-        // main.cpp's structure hooks: undo actions with callbacks go when
-        // series or axes leave the built figure.
-        hooks.before = [this](uint64_t, Figure&, bool)
-        { mgr.remove_if([](const UndoAction& a) { return !a.by_ops; }); };
+        // main.cpp's structure hooks: undo actions with callbacks that may
+        // reach the figure go when series or axes leave it.
+        hooks.took_out = [this](uint64_t, Figure& f, const agent::Gone&)
+        {
+            mgr.remove_if([&f](const UndoAction& a)
+                          { return agent::goes_with(a, f, [](const void*) { return false; }); });
+        };
         undo->set_hooks(hooks);
     }
 
@@ -756,10 +759,12 @@ struct Replica
         return taken.rebuild;
     }
 
-    // The loop's first steps (main.cpp's loop top): the bridge, then the
-    // requests to send.  The user acted after the last settle().
+    // The loop's first steps (main.cpp's loop top): the undo flips' structure
+    // ops, the bridge, then the requests to send.  The user acted after the
+    // last settle().
     std::vector<ipc::ReqApplyOpsPayload> pass()
     {
+        undo->apply_deferred();
         if (figure && cache)
             ops.bridge(fid, *figure, *cache);
         return ops.take();

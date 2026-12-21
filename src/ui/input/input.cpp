@@ -466,6 +466,48 @@ void InputHandler::clear_figure_cache(Figure* fig)
     }
 }
 
+void InputHandler::forget_axes(const Figure* fig, Axes* ax)
+{
+    if (!ax)
+        return;
+    if (fig)
+        view_history_.forget(fig);
+    if (pending_view_figure_ == fig)
+    {
+        pending_view_entry_  = nullptr;
+        pending_view_figure_ = nullptr;
+    }
+    if (view_gesture_figure_ == fig)
+    {
+        view_gesture_open_   = false;
+        view_gesture_figure_ = nullptr;
+        view_gesture_before_.clear();
+    }
+    if (anim_ctrl_)
+        anim_ctrl_->cancel_for_axes(ax);
+    if (transition_engine_)
+        transition_engine_->cancel_for_axes(ax);
+
+    if (active_axes_ == ax || active_axes_base_ == ax || last_pressed_axes_ == ax
+        || measure_axes_ == ax)
+    {
+        // A gesture on it ends.
+        tip_dragging_ = false;
+        mode_         = InteractionMode::Idle;
+        gutter_drag_  = AxisGutter::None;
+    }
+    if (active_axes_ == ax)
+        active_axes_ = nullptr;
+    if (active_axes_base_ == ax)
+        active_axes_base_ = nullptr;
+    if (last_pressed_axes_ == ax)
+        last_pressed_axes_ = nullptr;
+    if (last_hover_axes_ == ax)
+        last_hover_axes_ = nullptr;
+    if (measure_axes_ == ax)
+        measure_axes_ = nullptr;
+}
+
 // ─── Mouse button ───────────────────────────────────────────────────────────
 
 void InputHandler::on_mouse_button(int button, int action, int mods, double x, double y)

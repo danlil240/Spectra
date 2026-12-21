@@ -728,6 +728,25 @@ void DataInteraction::clear_figure_cache(Figure* fig)
     }
 }
 
+void DataInteraction::forget_axes(const Axes* ax)
+{
+    if (!ax)
+        return;
+    annotations_.remove_for_axes(ax);
+    markers_.remove_for_axes(ax);
+    for (const auto& sp : ax->series())
+        if (sp)
+            notify_series_removed(sp.get());
+    drag_marker_ = -1;
+    if (active_axes_ == ax)
+        active_axes_ = nullptr;
+    if (region_axes_ == ax)
+    {
+        region_axes_ = nullptr;
+        region_.set_target_axes(nullptr);
+    }
+}
+
 // A redo of "Pin data tip" after its series was deleted put back a marker
 // pointing at freed memory, and the next frame's refresh_from_series() read it.
 void DataInteraction::restore_tip(size_t idx, const DataMarker& snap)

@@ -1007,13 +1007,24 @@ int main(int argc, char* argv[])
 #endif
     };
     // Undo actions with callbacks may hold pointers into a figure's axes and
-    // series (they carry no reliable figure: a plugin's token, or none), so
-    // they go when a figure loses series or axes; steps made of ops
+    // series: those that may reach @p fig go when it loses some
+    // (agent::goes_with(): all but those of other figures); steps made of ops
     // (agent/window_undo.hpp) reach none and stay.
-    const auto drop_callback_steps = [&]
+    const auto drop_callback_steps = [&](const spectra::Figure& fig)
     {
-        for_each_undo([](spectra::UndoManager& mgr)
-                      { mgr.remove_if([](const spectra::UndoAction& a) { return !a.by_ops; }); });
+        const auto other = [&](const void* token)
+        {
+            for (const spectra::FigureId rid : all_ids)
+                if (const spectra::Figure* f = registry.get(rid); f && f != &fig && f == token)
+                    return true;
+            return false;
+        };
+        for_each_undo(
+            [&](spectra::UndoManager& mgr)
+            {
+                mgr.remove_if([&](const spectra::UndoAction& a)
+                              { return spectra::agent::goes_with(a, fig, other); });
+            });
     };
     // Drops every window's UI pointers into @p fig's axes and series, as
     // WindowUIContext::clear_figure_caches() does but keeping the undo steps
@@ -1068,24 +1079,65 @@ int main(int argc, char* argv[])
         (void)fig;
 #endif
     };
-    // Ops that take series or axes out of a built figure (another window's,
-    // an undo's): the series reach their axes' series-removed callback (the
-    // renderer, data tips, the inspector); before a Layout, which may drop
-    // axes, the UI lets go of the figure's axes and comes back after it.
-    std::vector<spectra::WindowUIContext*> showing_layout;
-    const spectra::agent::StructureHooks   structure_hooks{
-        [&](uint64_t, spectra::Figure& fig, bool layout)
-        {
-            drop_callback_steps();
-            if (layout)
-                showing_layout = forget_figure(&fig);
-        },
-        [&](uint64_t, spectra::Figure& fig, bool layout)
-        {
-            if (layout)
-                show_in(showing_layout, &fig);
-            showing_layout.clear();
-        }};
+    // Ops took series or axes out of built figure @p fig (another window's,
+    // an undo's; between frames): every window's UI lets go of those only
+    // (data tips, selection, axis links, view models, the input handler),
+    // the rest of the figure's state stays.  The series reached their axes'
+    // series-removed callback already (the renderer); a window whose active
+    // axes went shows the figure's first.
+    const auto forget_gone = [&](spectra::Figure& fig, const spectra::agent::Gone& gone)
+    {
+        drop_callback_steps(fig);
+        for_each_ui(
+            [&](spectra::WindowUIContext& ui)
+            {
+#ifdef SPECTRA_USE_IMGUI
+                for (const spectra::Series* s : gone.series)
+                {
+                    if (ui.data_interaction)
+                        ui.data_interaction->notify_series_removed(s);
+                    if (ui.imgui_ui)
+                        ui.imgui_ui->notify_series_removed(s);
+                }
+                for (spectra::Axes* ax : gone.axes)
+                {
+                    ui.axis_link_mgr.remove_from_all(ax);
+                    if (ui.data_interaction)
+                        ui.data_interaction->forget_axes(ax);
+                    if (ui.imgui_ui)
+                        ui.imgui_ui->forget_axes(ax);
+                }
+                if (ui.fig_mgr)
+                    for (const spectra::FigureId rid : ui.fig_mgr->figure_ids())
+                        if (registry.get(rid) == &fig)
+                        {
+                            // Keyed by address: a new object there must not
+                            // take a gone one's view state.
+                            spectra::FigureState& st = ui.fig_mgr->state(rid);
+                            for (const spectra::Series* s : gone.series)
+                                st.remove_series_vm(const_cast<spectra::Series*>(s));
+                            for (spectra::Axes* ax : gone.axes)
+                            {
+                                st.remove_axes_vm(ax);
+                                st.home_limits_mut().erase(ax);
+                            }
+                        }
+#endif
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+                if (!gone.axes.empty())
+                {
+                    for (spectra::Axes* ax : gone.axes)
+                        ui.input_handler.forget_axes(&fig, ax);
+                    if (ui.input_handler.figure() == &fig && !ui.input_handler.active_axes())
+                        show_in({&ui}, &fig);
+                }
+#endif
+                (void)ui;
+            });
+    };
+    const spectra::agent::StructureHooks structure_hooks{
+        [&](uint64_t, spectra::Figure& fig, const spectra::agent::Gone& gone)
+        { forget_gone(fig, gone); }};
     window_undo->set_hooks(structure_hooks);
 
     // Figures (IPC ids) to build again from the cache, one by one, at the end
@@ -1129,7 +1181,7 @@ int main(int argc, char* argv[])
         }
 
         // Nothing may point into the old figure once it goes.
-        drop_callback_steps();
+        drop_callback_steps(*old);
         const auto       showing = forget_figure(old);
         auto             gone    = registry.replace(reg_id, std::move(fig));
         spectra::Figure* now     = registry.get(reg_id);
@@ -1245,6 +1297,11 @@ int main(int argc, char* argv[])
 
     while (!session.should_exit() && g_running.load(std::memory_order_relaxed))
     {
+        // An undo or redo of the last frame that changes a figure's structure
+        // applies now, between frames (nothing in the UI points into it),
+        // before the bridge compares the figures with the shadow.
+        window_undo->apply_deferred();
+
         // The user's axes layout and property edits since the last pass (the
         // bridge): each built figure against what the backend has with this
         // window's changes on top.

@@ -9,14 +9,57 @@
 #include <spectra/logger.hpp>
 #include <spectra/series.hpp>
 #include <string>
+#include <unordered_map>
 #include <utility>
 
 #include "agent/window_ops.hpp"
 #include "doc/doc_state.hpp"
 #include "ipc/figure_ops.hpp"
+#include "ui/commands/undo_manager.hpp"
 
 namespace spectra::agent
 {
+
+namespace
+{
+
+// Every series of @p figure (2D, twins, 3D) with its node ID.
+std::unordered_map<const Series*, uint64_t> series_of(const Figure& figure)
+{
+    std::unordered_map<const Series*, uint64_t> out;
+    const auto                                  add = [&out](const AxesBase& a)
+    {
+        for (const auto& s : a.series())
+            if (s)
+                out.emplace(s.get(), s->node_id());
+    };
+    for (const auto& a : figure.axes())
+        if (a)
+        {
+            add(*a);
+            if (const Axes* twin = a->twin())
+                add(*twin);
+        }
+    for (const auto& a : figure.all_axes())
+        if (a)
+            add(*a);
+    return out;
+}
+
+}   // namespace
+
+bool goes_with(const UndoAction&                       action,
+               const Figure&                           figure,
+               const std::function<bool(const void*)>& other_figure)
+{
+    if (action.by_ops)
+        return false;
+    if ((!action.owner && action.owners.empty()) || action.owned_by(&figure))
+        return true;
+    const auto other = [&other_figure](const void* token)
+    { return other_figure && other_figure(token); };
+    return (action.owner && !other(action.owner)) || !std::ranges::all_of(action.owners, other);
+}
 
 bool figure_shows(const Figure& figure, std::span<const uint8_t> bytes)
 {
@@ -93,6 +136,10 @@ bool apply_live(Figure&                        live,
     std::string          why;
     if (!ipc::apply_ops(prev, nullptr, ops, &why))
     {
+        // The figure has them already (this window's own, its request gone
+        // stale): only the properties may differ.
+        if (ipc::same_document_structure(before, after) && figure_shows(live, after))
+            return std::ranges::equal(before, after) || ipc::update_figure(live, before, after);
         SPECTRA_LOG_DEBUG("window",
                           "figure {}: the ops do not apply to what it shows: {}",
                           figure_id,
@@ -102,19 +149,35 @@ bool apply_live(Figure&                        live,
     if (!ipc::same_document_structure(prev, after))
         return false;
 
-    bool takes = false, layout = false;
-    for (const auto& op : ops)
-    {
-        layout = layout || op.kind == ipc::SeriesOp::Kind::Layout;
-        takes  = takes || layout || op.kind == ipc::SeriesOp::Kind::Remove
-                || op.kind == ipc::SeriesOp::Kind::Move;
-    }
-    if (takes && hooks && hooks->before)
-        hooks->before(figure_id, live, layout);
+    const bool takes = std::ranges::any_of(ops,
+                                           [](const ipc::SeriesOp& op)
+                                           {
+                                               return op.kind == ipc::SeriesOp::Kind::Remove
+                                                      || op.kind == ipc::SeriesOp::Kind::Move
+                                                      || op.kind == ipc::SeriesOp::Kind::Layout;
+                                           });
+    const bool tell  = takes && hooks && hooks->took_out;
+    // The series it has, with their node IDs: a series made at the address
+    // of one destroyed is told apart by its ID.
+    const std::unordered_map<const Series*, uint64_t> had =
+        tell ? series_of(live) : std::unordered_map<const Series*, uint64_t>{};
     // An op the figure shows already (this window's own) is skipped.
-    const bool applied = ipc::apply_ops(live, ops, ipc::OpsMode::Lenient, &why);
-    if (takes && hooks && hooks->after)
-        hooks->after(figure_id, live, layout);
+    std::vector<std::unique_ptr<Axes>> dropped;
+    const bool applied = ipc::apply_ops(live, ops, ipc::OpsMode::Lenient, &why, &dropped);
+    if (tell)
+    {
+        Gone       gone;
+        const auto now = series_of(live);
+        for (const auto& [s, id] : had)
+            if (const auto it = now.find(s); it == now.end() || it->second != id)
+                gone.series.push_back(s);
+        for (const auto& ax : dropped)
+            if (ax)
+                gone.axes.push_back(ax.get());
+        if (!gone.empty())
+            hooks->took_out(figure_id, live, gone);
+    }
+    dropped.clear();
     if (!applied)
     {
         SPECTRA_LOG_DEBUG("window", "figure {}: the ops do not apply to it: {}", figure_id, why);

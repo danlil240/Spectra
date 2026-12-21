@@ -19,9 +19,10 @@
 // cache: build_again().
 //
 // Ops that take series or axes out of a built figure destroy them: the
-// StructureHooks let the window drop what points into them first.  A series
-// taken out also reaches its axes' series-removed callback (the renderer,
-// data tips, the inspector), as a local delete does.
+// StructureHooks tell the window which ones, so that it drops what points
+// into them (and only that).  A series taken out also reaches its axes'
+// series-removed callback (the renderer, data tips, the inspector), as a
+// local delete does.
 //
 // src/agent/main.cpp and the tests' window harnesses use these, so that they
 // take the backend's messages the same way.
@@ -37,7 +38,10 @@
 
 namespace spectra
 {
+class Axes;
 class Figure;
+class Series;
+struct UndoAction;
 }   // namespace spectra
 
 namespace spectra::agent
@@ -45,15 +49,35 @@ namespace spectra::agent
 
 class WindowOps;
 
+// What ops took out of a built figure.
+struct Gone
+{
+    // The series no longer in it (a Remove, a Move to another axes, which
+    // makes the series again, the series of the axes below), by the address
+    // they had: keys to drop, never to read (most are destroyed already).
+    std::vector<const Series*> series;
+    // The axes a Layout took out: alive while the hook runs, destroyed after.
+    std::vector<Axes*> axes;
+
+    bool empty() const { return series.empty() && axes.empty(); }
+};
+
 struct StructureHooks
 {
-    // Ops that take series (Remove, Move) or axes (Layout: @p layout true)
-    // out of built figure @p figure of IPC id @p figure_id are about to
-    // reach it: drop what points into what they may destroy.
-    std::function<void(uint64_t figure_id, Figure& figure, bool layout)> before;
-    // They did (or some of them did, when one failed).
-    std::function<void(uint64_t figure_id, Figure& figure, bool layout)> after;
+    // Ops took series or axes out of built figure @p figure (IPC id
+    // @p figure_id): drop what points into them.  Not called when nothing
+    // went.
+    std::function<void(uint64_t figure_id, Figure& figure, const Gone& gone)> took_out;
 };
+
+// A callback undo step (UndoAction::by_ops false) may hold pointers into a
+// figure's axes and series: true when it goes with @p figure losing some.
+// It stays only when all its owners are other figures (@p other_figure true
+// for a figure of the window's other than @p figure); a step of no owner
+// or a plugin's cannot be told apart, and goes.  Steps made of ops stay.
+bool goes_with(const UndoAction&                       action,
+               const Figure&                           figure,
+               const std::function<bool(const void*)>& other_figure);
 
 // True when @p figure has the axes and series of FigureDoc @p doc: the same
 // grid, the axes in document order with the same node IDs, cells and twins,
@@ -66,7 +90,7 @@ bool figure_shows(const Figure& figure, std::span<const uint8_t> doc);
 // window's order): the ops as they are, then the properties that differ.
 // False when it does not get there (the ops do not apply to @p before or
 // @p live, or the result is not @p after's structure): build the figure
-// again.  @p hooks (may be null) run around ops that take series or axes out.
+// again.  @p hooks (may be null) hear what the ops took out of @p live.
 bool apply_live(Figure&                        live,
                 uint64_t                       figure_id,
                 std::span<const ipc::SeriesOp> ops,

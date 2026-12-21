@@ -55,7 +55,10 @@ void WindowUndo::pushed(UndoAction& action)
         const ipc::FigureDocument* cache = figures_.cache(id);
         if (!fig || !cache)
             continue;
-        ops_.bridge(id, *fig, *cache);
+        // A figure with flips waiting does not show the shadow yet: the
+        // bridge would take them back (its ops queued directly still count).
+        if (!deferred(id))
+            ops_.bridge(id, *fig, *cache);
         const std::vector<ipc::SeriesOp> done = ops_.unmarked(id);
         if (done.empty())
             continue;
@@ -148,8 +151,12 @@ void WindowUndo::flip(Step& step)
     if (!fig || !cache)
         return;   // the figure is not in this window (now)
 
-    // The user's edits so far go first, as their own ops.
-    ops_.bridge(step.figure, *fig, *cache);
+    // The user's edits so far go first, as their own ops (not while earlier
+    // flips wait: the figure does not show them, and the user cannot edit
+    // within one undo).
+    const auto waiting = std::ranges::find(deferred_, step.figure, &Deferred::figure);
+    if (waiting == deferred_.end())
+        ops_.bridge(step.figure, *fig, *cache);
     ops_.mark();
 
     const std::vector<ipc::SeriesOp> fresh = touches_.fresh(step.figure, step.stamp, step.ops);
@@ -176,14 +183,43 @@ void WindowUndo::flip(Step& step)
         return;
 
     ops_.queue(step.figure, kept);
-    const bool                 structure = std::ranges::any_of(kept,
+    std::vector<uint8_t> after = ops_.shadow(step.figure, *cache);
+    if (waiting != deferred_.end())
+    {
+        // After the flips waiting, in order.
+        waiting->ops.insert(waiting->ops.end(), kept.begin(), kept.end());
+        waiting->after = std::move(after);
+        return;
+    }
+    const bool structure = std::ranges::any_of(kept,
                                                [](const ipc::SeriesOp& op)
                                                { return op.kind != ipc::SeriesOp::Kind::Set; });
-    const std::vector<uint8_t> after     = ops_.shadow(step.figure, *cache);
-    const bool ok = structure ? apply_live(*fig, step.figure, kept, before.doc, after, &hooks_)
-                              : ipc::update_figure(*fig, before.doc, after);
-    if (!ok && std::ranges::find(rebuild_, step.figure) == rebuild_.end())
-        rebuild_.push_back(step.figure);
+    if (structure)
+        // Mid-frame: the series and axes they destroy wait for the pass end.
+        deferred_.push_back({step.figure, before.doc, std::move(kept), std::move(after)});
+    else if (!ipc::update_figure(*fig, before.doc, after))
+        rebuild(step.figure);
+}
+
+void WindowUndo::apply_deferred()
+{
+    for (const Deferred& d : std::exchange(deferred_, {}))
+    {
+        Figure* fig = figures_.figure ? figures_.figure(d.figure) : nullptr;
+        if (fig && !apply_live(*fig, d.figure, d.ops, d.before, d.after, &hooks_))
+            rebuild(d.figure);
+    }
+}
+
+bool WindowUndo::deferred(uint64_t figure_id) const
+{
+    return std::ranges::find(deferred_, figure_id, &Deferred::figure) != deferred_.end();
+}
+
+void WindowUndo::rebuild(uint64_t figure_id)
+{
+    if (std::ranges::find(rebuild_, figure_id) == rebuild_.end())
+        rebuild_.push_back(figure_id);
 }
 
 void WindowUndo::received(const ipc::StateOpsPayload& p, ipc::WindowId self)
@@ -195,6 +231,12 @@ void WindowUndo::received(const ipc::StateOpsPayload& p, ipc::WindowId self)
 std::vector<uint64_t> WindowUndo::take_rebuild()
 {
     return std::exchange(rebuild_, {});
+}
+
+void WindowUndo::forget(uint64_t figure_id)
+{
+    touches_.forget(figure_id);
+    std::erase_if(deferred_, [figure_id](const Deferred& d) { return d.figure == figure_id; });
 }
 
 }   // namespace spectra::agent

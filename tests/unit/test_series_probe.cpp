@@ -793,7 +793,7 @@ TEST(HoverHit, ChunkedLineSegment)
     // Between samples 40 and 41 on y = x.
     const auto np = hover_pick(fig, 405.0, 500.0 - 202.5);
     ASSERT_TRUE(np.found);
-    EXPECT_EQ(np.series, &cs);
+    EXPECT_EQ(np.series.get(), &cs);
     EXPECT_LT(np.distance_px, 1.0f);
     EXPECT_NEAR(np.data_x, 40.5, 0.05);
 }
@@ -809,7 +809,7 @@ TEST(HoverHit, DatetimeTooltipRows)
 
     const auto np = hover_pick(fig, 0.5, 250.0);
     ASSERT_TRUE(np.found);
-    EXPECT_EQ(np.axes, &ax);
+    EXPECT_EQ(np.axes.get(), &ax);
     EXPECT_EQ(row_value(tooltip_rows(np), "X"), "2024-03-05 14:30:12");
 }
 

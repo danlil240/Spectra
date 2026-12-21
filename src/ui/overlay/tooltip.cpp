@@ -40,7 +40,7 @@ std::vector<TooltipRow> tooltip_rows(const NearestPointResult& nearest)
             // A reference line (event marker, threshold) has one coordinate
             // that means something; where along the line the cursor sits is
             // not data, so no interpolated row and no slope.
-            if (const auto* ref = dynamic_cast<const LineSeries*>(nearest.series);
+            if (const auto* ref = dynamic_cast<const LineSeries*>(nearest.series.get());
                 ref && ref->is_reference_line() && ref->point_count() == 2)
             {
                 const auto xs = ref->x_data();
@@ -80,7 +80,7 @@ std::vector<TooltipRow> tooltip_rows(const NearestPointResult& nearest)
             break;
         case HoverHitKind::Bar:
         {
-            const auto* bars = dynamic_cast<const BarSeries*>(nearest.series);
+            const auto* bars = dynamic_cast<const BarSeries*>(nearest.series.get());
             const bool  vert = !bars || bars->orientation() == BarOrientation::Vertical;
             std::string pos  = vert ? x_str(nearest.data_x) : y_str(nearest.data_y);
             if (bars && nearest.point_index < bars->categories().size()
@@ -92,7 +92,7 @@ std::vector<TooltipRow> tooltip_rows(const NearestPointResult& nearest)
         }
         case HoverHitKind::Bin:
         {
-            const auto* hist  = dynamic_cast<const HistogramSeries*>(nearest.series);
+            const auto* hist  = dynamic_cast<const HistogramSeries*>(nearest.series.get());
             const bool  last  = hist && nearest.point_index + 1 >= hist->bin_counts().size();
             const char* label = "Count";
             if (hist && hist->cumulative())
@@ -107,7 +107,7 @@ std::vector<TooltipRow> tooltip_rows(const NearestPointResult& nearest)
         }
         case HoverHitKind::Pixel:
         {
-            const auto* img = dynamic_cast<const ImageSeries*>(nearest.series);
+            const auto* img = dynamic_cast<const ImageSeries*>(nearest.series.get());
             std::string xs  = x_str(nearest.data_x);
             std::string ys  = y_str(nearest.data_y);
             if (img && nearest.cell_col < img->x_categories().size())

@@ -1267,14 +1267,14 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 if (series_context_menu_enabled_ && np && np->found && np->series
                     && np->distance_px <= kSeriesContextSnapPx
                     && (!series_context_accepts_ || series_context_accepts_(np->series)))
-                    context_menu_series_ = const_cast<Series*>(np->series);
+                    context_menu_series_ = const_cast<Series*>(np->series.get());
 
                 // The clicked line is selected in every mode; in Select mode a
                 // line up to 40 px away is too (MATLAB-like), never deselected.
                 Series* pick = context_menu_series_;
                 if (!pick && np && interaction_mode_ == ToolMode::Select && np->found
                     && np->distance_px <= 40.0f && np->series)
-                    pick = const_cast<Series*>(np->series);
+                    pick = const_cast<Series*>(np->series.get());
                 select_for_menu(pick);
 
                 ImGui::OpenPopup("##axes_context_menu");

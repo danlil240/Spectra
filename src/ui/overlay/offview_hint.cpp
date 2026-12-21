@@ -290,7 +290,7 @@ void append_key(const Axes& axes, std::vector<std::uint64_t>& key)
     {
         if (!sp)
             continue;
-        key.push_back(reinterpret_cast<std::uintptr_t>(sp.get()));
+        key.push_back(sp->instance_id());
         key.push_back(sp->change_generation());
         key.push_back(sp->visible() ? 1u : 0u);
     }
@@ -322,7 +322,7 @@ const Result& OffViewTracker::get(const Axes& axes)
     ++use_counter_;
     Entry* entry = nullptr;
     for (Entry& e : entries_)
-        if (e.axes == &axes)
+        if (e.axes_id == axes.instance_id())
             entry = &e;
     if (!entry)
     {
@@ -336,8 +336,8 @@ const Result& OffViewTracker::get(const Axes& axes)
             entries_.erase(lru);
         }
         entries_.push_back({});
-        entry       = &entries_.back();
-        entry->axes = &axes;
+        entry          = &entries_.back();
+        entry->axes_id = axes.instance_id();
     }
     entry->last_used = use_counter_;
     if (entry->key != key || entry->key.empty())

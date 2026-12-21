@@ -531,7 +531,7 @@ CursorReadout DataInteraction::crosshair_cursor() const
     if (!c.valid || !crosshair_.enabled() || compare_shown || !tooltip_.enabled())
         return c;
     const NearestPointResult& n = nearest_;
-    if (!n.found || n.is_3d || !n.axes || n.axes != active_axes_
+    if (!n.found || n.is_3d || !n.axes || n.axes.get() != active_axes_.get()
         || (n.kind != HoverHitKind::Vertex && n.kind != HoverHitKind::Segment)
         || !(n.distance_px <= tooltip_.snap_radius()) || !std::isfinite(n.data_x)
         || !std::isfinite(n.data_y))
@@ -554,7 +554,7 @@ bool DataInteraction::draw_spikes_3d(ImDrawList* dl)
     // Only while a 3D point under the cursor is hovered (the tooltip's snap
     // radius), and not under an open popup (like the tooltip).
     if (!spikes3d_enabled_ || !nearest_.found || !nearest_.is_3d || !nearest_.axes3d
-        || nearest_.axes3d != active_axes3d_ || !theme_mgr_
+        || nearest_.axes3d.get() != active_axes3d_.get() || !theme_mgr_
         || !(nearest_.distance_px <= tooltip_.snap_radius_3d())
         || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
         return false;
@@ -616,7 +616,7 @@ bool DataInteraction::dispatch_series_selection_from_nearest()
         int s_idx = 0;
         for (auto& series_ptr : axes_base->series())
         {
-            if (series_ptr.get() == nearest_.series)
+            if (series_ptr.get() == nearest_.series.get())
             {
                 Axes* axes2d = dynamic_cast<Axes*>(axes_base);
                 if (on_series_selected_)
@@ -664,7 +664,7 @@ bool DataInteraction::dispatch_series_selection_from_nearest()
         on_point_selected_(last_figure_,
                            active_axes_,
                            0,
-                           const_cast<Series*>(nearest_.series),
+                           const_cast<Series*>(nearest_.series.get()),
                            0,
                            nearest_.point_index);
         return true;
@@ -739,9 +739,9 @@ void DataInteraction::forget_axes(const Axes* ax)
         if (sp)
             notify_series_removed(sp.get());
     drag_marker_ = -1;
-    if (active_axes_ == ax)
+    if (active_axes_.is(ax))
         active_axes_ = nullptr;
-    if (region_axes_ == ax)
+    if (region_axes_.is(ax))
     {
         region_axes_ = nullptr;
         region_.set_target_axes(nullptr);
@@ -2415,15 +2415,17 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
             float gap_px   = 0.0f;
             if (best.series && best.axes && best.kind == HoverHitKind::Vertex)
             {
-                extremum = measure::is_local_extremum(*best.series, best.point_index);
-                const AxisMapping vmap(*best.axes);
+                const Series* bs  = best.series;   // Resolve once: the loop below re-reads it
+                const Axes*   bax = best.axes;
+                extremum          = measure::is_local_extremum(*bs, best.point_index);
+                const AxisMapping vmap(*bax);
                 gap_px = std::numeric_limits<float>::max();
                 for (int d : {-1, 1})
                 {
                     if (d < 0 && best.point_index == 0)
                         continue;
                     double nx = 0.0, ny = 0.0;
-                    if (!measure::point_at(*best.series,
+                    if (!measure::point_at(*bs,
                                            d < 0 ? best.point_index - 1 : best.point_index + 1,
                                            nx,
                                            ny))
@@ -2518,7 +2520,7 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
     // Contour hit: report the level of the line under the cursor.
     if (best.found && best.kind == HoverHitKind::Contour)
     {
-        if (const auto* ct = dynamic_cast<const ContourSeries*>(best.series))
+        if (const auto* ct = dynamic_cast<const ContourSeries*>(best.series.get()))
         {
             if (const auto level = probe::contour_level_for_point(*ct, best.point_index))
             {
@@ -2531,11 +2533,14 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
     // dy/dx at the nearest point (2D line samples with monotonic x only).
     // Over the samples within a few pixels, so noise does not swamp it (S3-16).
     if (best.found && !best.is_3d && best.series && best.kind == HoverHitKind::Vertex)
+    {
+        const Series* bs = best.series;   // Resolve once: two reads below
         best.dy_dx_valid =
-            measure::point_derivative(*best.series,
+            measure::point_derivative(*bs,
                                       best.point_index,
                                       best.dy_dx,
                                       measure::slope_half_window(best.axes, best.data_x));
+    }
 
     return best;
 }

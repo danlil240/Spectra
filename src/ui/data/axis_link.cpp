@@ -9,16 +9,35 @@
 namespace spectra
 {
 
+namespace
+{
+
+// Drop members whose axes has been destroyed: weak refs that no longer resolve.
+template <class T>
+void prune_dead_members(std::vector<AxesRef<T>>& members)
+{
+    members.erase(std::remove_if(members.begin(),
+                                 members.end(),
+                                 [](const AxesRef<T>& r) { return r.get() == nullptr; }),
+                  members.end());
+}
+
+}   // namespace
+
 // ─── LinkGroup ───────────────────────────────────────────────────────────────
 
 bool LinkGroup::contains(const Axes* ax) const
 {
-    return std::find(members.begin(), members.end(), ax) != members.end();
+    return std::any_of(members.begin(),
+                       members.end(),
+                       [ax](const AxesRef<Axes>& r) { return r.is(ax); });
 }
 
 void LinkGroup::remove(const Axes* ax)
 {
-    members.erase(std::remove(members.begin(), members.end(), const_cast<Axes*>(ax)),
+    members.erase(std::remove_if(members.begin(),
+                                 members.end(),
+                                 [ax](const AxesRef<Axes>& r) { return r.is(ax); }),
                   members.end());
 }
 
@@ -87,6 +106,7 @@ void AxisLinkManager::remove_from_group(LinkGroupId id, Axes* ax)
     if (it == groups_.end())
         return;
     it->second.remove(ax);
+    prune_dead_members(it->second.members);
     // Remove empty groups
     if (it->second.members.empty())
     {
@@ -107,6 +127,7 @@ void AxisLinkManager::remove_from_all(Axes* ax)
         if (group.contains(ax))
         {
             group.remove(ax);
+            prune_dead_members(group.members);
             changed = true;
             if (group.members.empty())
             {
@@ -202,9 +223,11 @@ void AxisLinkManager::propagate_from(Axes* source, AxisLimits /*old_xlim*/, Axis
     {
         if (!group.contains(source))
             continue;
+        prune_dead_members(group.members);
 
-        for (Axes* peer : group.members)
+        for (const auto& ref : group.members)
         {
+            Axes* peer = ref.get();
             if (peer == source)
                 continue;
 
@@ -235,9 +258,11 @@ void AxisLinkManager::propagate_zoom(Axes* source, double data_x, double data_y,
     {
         if (!group.contains(source))
             continue;
+        prune_dead_members(group.members);
 
-        for (Axes* peer : group.members)
+        for (const auto& ref : group.members)
         {
+            Axes* peer = ref.get();
             if (peer == source)
                 continue;
 
@@ -274,9 +299,11 @@ void AxisLinkManager::propagate_pan(Axes* source, double dx, double dy)
     {
         if (!group.contains(source))
             continue;
+        prune_dead_members(group.members);
 
-        for (Axes* peer : group.members)
+        for (const auto& ref : group.members)
         {
+            Axes* peer = ref.get();
             if (peer == source)
                 continue;
 
@@ -309,9 +336,11 @@ void AxisLinkManager::propagate_limits(Axes* source, AxisLimits new_xlim, AxisLi
     {
         if (!group.contains(source))
             continue;
+        prune_dead_members(group.members);
 
-        for (Axes* peer : group.members)
+        for (const auto& ref : group.members)
         {
+            Axes* peer = ref.get();
             if (peer == source)
                 continue;
 
@@ -353,9 +382,10 @@ std::vector<Axes*> AxisLinkManager::linked_peers(const Axes* ax) const
     {
         if (!group.contains(ax))
             continue;
-        for (Axes* member : group.members)
+        for (const auto& ref : group.members)
         {
-            if (member != ax)
+            Axes* member = ref.get();
+            if (member != nullptr && member != ax)
             {
                 // Avoid duplicates (axes could be in multiple groups)
                 if (std::find(result.begin(), result.end(), member) == result.end())
@@ -373,9 +403,20 @@ bool AxisLinkManager::is_linked(const Axes* ax) const
     std::lock_guard lock(mutex_);
     for (const auto& [id, group] : groups_)
     {
-        if (group.contains(ax) && group.members.size() > 1)
+        if (group.contains(ax))
         {
-            return true;
+            // Count live members only: a destroyed member no longer links
+            // anything, exactly as remove_from_all() would have removed it.
+            size_t live = 0;
+            for (const auto& ref : group.members)
+            {
+                if (ref.get() != nullptr)
+                    ++live;
+            }
+            if (live > 1)
+            {
+                return true;
+            }
         }
     }
     return false;
@@ -420,8 +461,11 @@ std::string AxisLinkManager::serialize(const AxesToIndex& mapper) const
         ss << "{\"id\":" << id << R"(,"name":")" << group.name << "\""
            << ",\"axis\":" << static_cast<int>(group.axis) << ",\"members\":[";
         bool first_m = true;
-        for (const Axes* ax : group.members)
+        for (const auto& ref : group.members)
         {
+            const Axes* ax = ref.get();
+            if (ax == nullptr)
+                continue;   // Skip destroyed axes
             int idx = mapper(ax);
             if (idx < 0)
                 continue;   // Skip unmapped axes
@@ -669,6 +713,7 @@ void AxisLinkManager::remove_from_all_3d(Axes3D* ax)
         if (group.contains(ax))
         {
             group.remove(ax);
+            prune_dead_members(group.members);
             changed = true;
             if (group.members.empty())
                 empty_groups.push_back(id);
@@ -697,8 +742,10 @@ void AxisLinkManager::propagate_from_3d(Axes3D* source)
     {
         if (!group.contains(source))
             continue;
-        for (Axes3D* peer : group.members)
+        prune_dead_members(group.members);
+        for (const auto& ref : group.members)
         {
+            Axes3D* peer = ref.get();
             if (peer == source)
                 continue;
             if (has_flag(group.axis, LinkAxis::X))
@@ -718,7 +765,8 @@ void AxisLinkManager::propagate_from_3d(Axes3D* source)
 void AxisLinkManager::update_shared_cursor(const SharedCursor& cursor)
 {
     std::lock_guard lock(mutex_);
-    shared_cursor_ = cursor;
+    shared_cursor_        = cursor;
+    shared_cursor_source_ = cursor.source_axes;
 }
 
 SharedCursor AxisLinkManager::shared_cursor_for(const Axes* ax) const
@@ -727,17 +775,23 @@ SharedCursor AxisLinkManager::shared_cursor_for(const Axes* ax) const
         return {};
     std::lock_guard lock(mutex_);
 
-    if (!shared_cursor_.valid || !shared_cursor_.source_axes)
+    if (!shared_cursor_.valid)
+        return {};
+
+    // A source that was destroyed (or never set) means "no cursor"; the stored
+    // raw pointer in shared_cursor_ is never dereferenced.
+    const Axes* source = shared_cursor_source_.get();
+    if (source == nullptr)
         return {};
 
     // Source axes always sees its own cursor
-    if (shared_cursor_.source_axes == ax)
+    if (source == ax)
         return shared_cursor_;
 
     // Check if ax and the source are in any common group
     for (const auto& [_, group] : groups_)
     {
-        if (group.contains(ax) && group.contains(shared_cursor_.source_axes))
+        if (group.contains(ax) && group.contains(source))
         {
             return shared_cursor_;
         }
@@ -749,6 +803,7 @@ void AxisLinkManager::clear_shared_cursor()
 {
     std::lock_guard lock(mutex_);
     shared_cursor_ = {};
+    shared_cursor_source_.reset();
 }
 
 // ─── Internal ────────────────────────────────────────────────────────────────
@@ -765,9 +820,10 @@ std::vector<Axes*> AxisLinkManager::peers_in_group_unlocked(const LinkGroup& gro
                                                             const Axes*      ax) const
 {
     std::vector<Axes*> result;
-    for (Axes* member : group.members)
+    for (const auto& ref : group.members)
     {
-        if (member != ax)
+        Axes* member = ref.get();
+        if (member != nullptr && member != ax)
         {
             result.push_back(member);
         }
@@ -839,16 +895,23 @@ size_t unlink_axes(AxisLinkManager& mgr, const std::vector<Axes*>& axes, LinkAxi
         if (!has_flag(group.axis, axis))
             continue;
         std::vector<Axes*> hit;
-        for (Axes* m : group.members)
+        size_t             live = 0;
+        for (const auto& ref : group.members)
+        {
+            Axes* m = ref.get();
+            if (m == nullptr)
+                continue;
+            ++live;
             if (std::find(axes.begin(), axes.end(), m) != axes.end())
                 hit.push_back(m);
+        }
         if (hit.empty())
             continue;
         for (Axes* m : hit)
             mgr.remove_from_group(id, m);
         removed = std::max(removed, hit.size());
         // A group left with a single member links nothing.
-        if (const LinkGroup* left = mgr.group(id); left && left->members.size() < 2)
+        if (const LinkGroup* left = mgr.group(id); left && live - hit.size() < 2)
             mgr.remove_group(id);
 
         // Keep the dimensions that were not asked to be unlinked.

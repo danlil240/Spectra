@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <spectra/color.hpp>
 #include <spectra/series.hpp>
 
@@ -194,10 +195,59 @@ struct SeriesPushConstants
 // (see Backend::current_flight_frame()) are kept in this many copies.
 inline constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
 
-class Backend
+class Backend;
+
+// The draw-state calls of a render pass: what a series draw issues.  The
+// Backend runs them at once; a GpuCommandList (gpu_command_list.hpp) records
+// them and replays them into a Backend later, so the code that builds a
+// frame's draws and the code that issues them can be apart.
+class GpuCommandSink
+{
+   public:
+    virtual ~GpuCommandSink() = default;
+
+    virtual void bind_pipeline(PipelineHandle handle)               = 0;
+    virtual void bind_buffer(BufferHandle handle, uint32_t binding) = 0;
+    virtual void bind_index_buffer(BufferHandle handle)             = 0;
+    // Binds a texture's descriptor set as set 1 + binding (the Image2D
+    // pipeline reads its colormap lookup table from binding 1 = set 2).
+    virtual void bind_texture(TextureHandle handle, uint32_t binding)               = 0;
+    virtual void push_constants(const SeriesPushConstants& pc)                      = 0;
+    virtual void set_viewport(float x, float y, float width, float height)          = 0;
+    virtual void set_scissor(int32_t x, int32_t y, uint32_t width, uint32_t height) = 0;
+    virtual void set_line_width(float width)                                        = 0;
+    virtual void draw(uint32_t vertex_count, uint32_t first_vertex = 0)             = 0;
+    virtual void draw_instanced(uint32_t vertex_count,
+                                uint32_t instance_count,
+                                uint32_t first_vertex   = 0,
+                                uint32_t first_instance = 0)                        = 0;
+    virtual void draw_indexed(uint32_t index_count,
+                              uint32_t first_index   = 0,
+                              int32_t  vertex_offset = 0)                            = 0;
+    // Draws instance_count copies of an indexed mesh.  Backends without it draw
+    // a single instance.
+    virtual void draw_indexed_instanced(uint32_t index_count,
+                                        uint32_t instance_count,
+                                        uint32_t first_index    = 0,
+                                        int32_t  vertex_offset  = 0,
+                                        uint32_t first_instance = 0)
+    {
+        (void)first_instance;
+        if (instance_count > 0)
+            draw_indexed(index_count, first_index, vertex_offset);
+    }
+    // Code that needs the Backend itself (a plugin series' draw function):
+    // the Backend calls `fn` at once, a recording calls it at replay, in order
+    // with the calls around it.
+    virtual void with_backend(std::function<void(Backend&)> fn) = 0;
+};
+
+class Backend : public GpuCommandSink
 {
    public:
     virtual ~Backend() = default;
+
+    void with_backend(std::function<void(Backend&)> fn) override { fn(*this); }
 
     // Lifecycle
     virtual bool init(bool headless) = 0;
@@ -281,37 +331,7 @@ class Backend
     virtual void begin_render_pass(const Color& clear_color = colors::white) = 0;
     virtual void end_render_pass()                                           = 0;
 
-    // Drawing
-    virtual void bind_pipeline(PipelineHandle handle)               = 0;
-    virtual void bind_buffer(BufferHandle handle, uint32_t binding) = 0;
-    virtual void bind_index_buffer(BufferHandle handle)             = 0;
-    // Binds a texture's descriptor set as set 1 + binding (the Image2D
-    // pipeline reads its colormap lookup table from binding 1 = set 2).
-    virtual void bind_texture(TextureHandle handle, uint32_t binding)               = 0;
-    virtual void push_constants(const SeriesPushConstants& pc)                      = 0;
-    virtual void set_viewport(float x, float y, float width, float height)          = 0;
-    virtual void set_scissor(int32_t x, int32_t y, uint32_t width, uint32_t height) = 0;
-    virtual void set_line_width(float width)                                        = 0;
-    virtual void draw(uint32_t vertex_count, uint32_t first_vertex = 0)             = 0;
-    virtual void draw_instanced(uint32_t vertex_count,
-                                uint32_t instance_count,
-                                uint32_t first_vertex   = 0,
-                                uint32_t first_instance = 0)                        = 0;
-    virtual void draw_indexed(uint32_t index_count,
-                              uint32_t first_index   = 0,
-                              int32_t  vertex_offset = 0)                            = 0;
-    // Draws instance_count copies of an indexed mesh.  Backends without it draw
-    // a single instance.
-    virtual void draw_indexed_instanced(uint32_t index_count,
-                                        uint32_t instance_count,
-                                        uint32_t first_index    = 0,
-                                        int32_t  vertex_offset  = 0,
-                                        uint32_t first_instance = 0)
-    {
-        (void)first_instance;
-        if (instance_count > 0)
-            draw_indexed(index_count, first_index, vertex_offset);
-    }
+    // Drawing: the GpuCommandSink calls (bind_*, push_constants, set_*, draw*).
 
     // Readback (for offscreen/export)
     virtual bool readback_framebuffer(uint8_t* out_rgba, uint32_t width, uint32_t height) = 0;

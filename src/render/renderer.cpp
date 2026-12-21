@@ -1620,6 +1620,11 @@ void Renderer::render_axes(AxesBase&   axes,
                 && std::isfinite(line_view_.y_max) && line_view_.y_max > line_view_.y_min;
         }
 
+        // Phase 1 builds the axes' series draws into series_cmds_ (uploads run
+        // at once); phase 2 issues them.  Same calls, same order as drawing
+        // directly.
+        series_cmds_.clear();
+        cmd_sink_ = &series_cmds_;
         for (auto& series_ptr : axes.series())
         {
             if (!series_ptr)
@@ -1694,6 +1699,8 @@ void Renderer::render_axes(AxesBase&   axes,
 
             render_series(*series_ptr, viewport, vis_ptr, view_cx, view_cy);
         }
+        cmd_sink_ = nullptr;
+        series_cmds_.replay(backend_);
 
         line_view_ = LineView{};
     }

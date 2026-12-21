@@ -11,6 +11,7 @@
 #include "ui/app/window_ui_context.hpp"
 #include "ui/accessibility/accessible_summary.hpp"
 #include "ui/accessibility/sonification.hpp"
+#include "ui/commands/doc_edit.hpp"
 #include "ui/data/clipboard_export.hpp"
 #include "ui/data/html_table_export.hpp"
 #include "ui/figures/figure_manager.hpp"
@@ -53,6 +54,25 @@ std::string clock_now()
     char buf[16];
     std::snprintf(buf, sizeof(buf), "%02d:%02d:%02d", tm.tm_hour, tm.tm_min, tm.tm_sec);
     return buf;
+}
+
+// Keeps the samples of every series of @p fig (2D and 3D axes), so a change
+// that clears and rebuilds them (a spectrum redraw) still inverts.
+void keep_figure_samples(Figure& fig)
+{
+    // A widened grid leaves empty slots; a series kept twice is kept once.
+    const auto keep = [](const AxesBase* ax)
+    {
+        if (!ax)
+            return;
+        for (const auto& s : ax->series())
+            if (s)
+                keep_samples(*s);
+    };
+    for (const auto& ax : fig.axes())
+        keep(ax.get());
+    for (const auto& ax : fig.all_axes())
+        keep(ax.get());
 }
 }   // namespace
 #endif
@@ -128,7 +148,16 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                 if (!fig || it == sources->end())
                     return false;
                 std::string error;
-                if (!build_spectrum_figure(*fig, it->second, error, settings))
+                bool        drawn = false;
+                edit_structure(&ui_ctx.undo_mgr,
+                               *fig,
+                               "Spectrum options",
+                               [&](StructureChange&)
+                               {
+                                   keep_figure_samples(*fig);
+                                   drawn = build_spectrum_figure(*fig, it->second, error, settings);
+                               });
+                if (!drawn)
                 {
                     ui_ctx.toasts.error("Spectrum not redrawn", error);
                     return false;
@@ -245,8 +274,21 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
              SpectrumSource fresh = it->second;
              if (!plotted)
                  error = "its source series is no longer plotted";
-             if (!plotted || !refresh_spectrum_source(fresh, clock_now(), error)
-                 || !build_spectrum_figure(*fig, fresh, error, imgui->spectrum_settings()))
+             bool built = false;
+             if (plotted && refresh_spectrum_source(fresh, clock_now(), error))
+             {
+                 edit_structure(
+                     &ui_ctx.undo_mgr,
+                     *fig,
+                     "Refresh spectrum",
+                     [&](StructureChange&)
+                     {
+                         keep_figure_samples(*fig);
+                         built =
+                             build_spectrum_figure(*fig, fresh, error, imgui->spectrum_settings());
+                     });
+             }
+             if (!plotted || !built)
              {
                  ui_ctx.toasts.error("Spectrum not refreshed", error);
                  return;

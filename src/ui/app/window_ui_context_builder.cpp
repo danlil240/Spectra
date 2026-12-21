@@ -172,23 +172,29 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     {
         // This window's figures, looked up in the registry: a step still
         // reaches its figure after the figure moved to another window.
-        ui->ops_undo =
-            OpsUndo::install(ui->undo_mgr,
-                             OpsUndo::Figures{[fm = ui->fig_mgr] { return fm->figure_ids(); },
-                                              [registry = options.registry](FigureId id)
-                                              { return registry->get(id); },
-                                              // Undo took an axes away (a subplot):
-                                              // no link or selection may keep it.
-                                              [ctx = ui.get()](FigureId, AxesBase* axes)
-                                              {
-                                                  if (auto* a2 = dynamic_cast<Axes*>(axes))
-                                                      ctx->axis_link_mgr.remove_from_all(a2);
-                                                  if (!ctx->imgui_ui)
-                                                      return;
-                                                  auto& sel = ctx->imgui_ui->selection_context();
-                                                  if (sel.axes_base == axes || sel.axes == axes)
-                                                      sel.clear();
-                                              }});
+        ui->ops_undo = OpsUndo::install(
+            ui->undo_mgr,
+            OpsUndo::Figures{
+                [fm = ui->fig_mgr] { return fm->figure_ids(); },
+                [registry = options.registry](FigureId id) { return registry->get(id); },
+                // Undo took series or axes away: no
+                // window's UI may keep them.
+                [ctx = ui.get(), registry = options.registry, wm = options.window_manager](
+                    FigureId                       id,
+                    std::span<const Series* const> series,
+                    std::span<Axes* const>         axes)
+                {
+                    Figure* fig = registry->get(id);
+                    if (!fig)
+                        return;
+                    ctx->forget_nodes(*fig, series, axes);
+    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+                    if (wm)
+                        wm->forget_nodes(*fig, series, axes, ctx);
+    #else
+                    (void)wm;
+    #endif
+                }});
         // Structure flips wait for the frame end (WindowRuntime::update()).
         ui->ops_undo->set_deferred(true);
     }

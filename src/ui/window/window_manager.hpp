@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <spectra/fwd.hpp>
 #include "ui/app/window_ui_context_builder.hpp"
 #include "ui/commands/series_clipboard.hpp"
@@ -142,6 +143,13 @@ class WindowManager
 
     // Invalidate cached figure/axes pointers across all window UI contexts.
     void clear_figure_caches(Figure* fig);
+
+    // WindowUIContext::forget_nodes() in every window UI context but
+    // @p skip (one that did it already).
+    void forget_nodes(Figure&                        fig,
+                      std::span<const Series* const> series,
+                      std::span<Axes* const>         axes,
+                      const WindowUIContext*         skip = nullptr);
 
     // Set the screen position of a window (top-left corner).
     void set_window_position(WindowContext& wctx, int x, int y);

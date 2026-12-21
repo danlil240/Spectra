@@ -28,6 +28,7 @@
 
 #include <functional>
 #include <memory>
+#include <span>
 #include <vector>
 
 #include "ipc/message.hpp"
@@ -48,9 +49,15 @@ class OpsUndo : public std::enable_shared_from_this<OpsUndo>
     {
         std::function<std::vector<FigureId>()> ids;      // the window's figures
         std::function<Figure*(FigureId)>       figure;   // nullptr: closed
-        // A flip took @p axes out of figure @p id (it is destroyed after):
-        // drop what points into it (links, the selection).  May be empty.
-        std::function<void(FigureId id, AxesBase* axes)> axes_dropped = {};
+        // A flip took @p series and @p axes out of figure @p id: drop what
+        // points into them (every window's UI: data tips, selection, links,
+        // view models, the input handler).  The series by the address they
+        // had: keys to drop, never to read (most are destroyed already; a
+        // Move makes its series again).  The axes (a Layout's, twins too)
+        // are alive while it runs and destroyed after.  May be empty.
+        std::function<
+            void(FigureId id, std::span<const Series* const> series, std::span<Axes* const> axes)>
+            dropped = {};
     };
 
     // Use through std::make_shared: the steps hold weak pointers to it.
@@ -62,7 +69,8 @@ class OpsUndo : public std::enable_shared_from_this<OpsUndo>
     bool edited(const DocEdit& edit, UndoAction& action);
 
     // Makes an OpsUndo for @p figures and sets it as @p mgr's edit hook,
-    // which owns it.  Returns it (for tests).
+    // which owns it, and deferred() as its wait check (no undo or redo while
+    // flips wait).  Returns it (for tests).
     static std::shared_ptr<OpsUndo> install(UndoManager& mgr, Figures figures);
 
     // The app: a flip with structure ops (they destroy series and axes the

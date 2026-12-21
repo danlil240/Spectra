@@ -258,6 +258,122 @@ size_t doc_series_place(const doc::fb::FigureDocT& value, size_t a, size_t index
     return value.series.size();
 }
 
+// The samples @p kept holds for series @p k, from the last one that replaces
+// on (those before it no longer count).
+std::vector<const FigureSamples*> kept_samples(std::span<const FigureSamples> kept, size_t k)
+{
+    std::vector<const FigureSamples*> was;
+    for (const auto& b : kept)
+        if (b.series_index == k)
+        {
+            if (!b.append)
+                was.clear();
+            was.push_back(&b);
+        }
+    return was;
+}
+
+// A series of @p entry's type holding the samples @p was (a scratch copy a
+// Points op on a document rewrites), or null when they do not apply.
+std::unique_ptr<Series> scratch_series(const doc::fb::SeriesEntryT&          entry,
+                                       std::span<const FigureSamples* const> was)
+{
+    auto s = doc::new_document_series(entry);
+    if (!s)
+        return nullptr;
+    for (const FigureSamples* b : was)
+        if (!doc::apply_samples(b->data, *s))
+            return nullptr;
+    return s;
+}
+
+// Checks the buffers of a Samples or Points op, not against a series: false
+// with the reason in *why.
+bool check_resample(const SeriesOp& op, std::string* why)
+{
+    if (op.kind == SeriesOp::Kind::Samples)
+    {
+        if (op.samples.empty())
+            return fail(why, "a Samples op has no samples");
+        for (size_t k = 0; k < op.samples.size(); ++k)
+            if (!doc::verify_samples(op.samples[k]))
+                return fail(why, "samples " + std::to_string(k) + " do not verify");
+        return true;
+    }
+    if (op.samples.size() != 1 || !doc::points_in(op.samples[0]))
+        return fail(why, "the points of a Points op do not verify");
+    return true;
+}
+
+// A Samples or Points op on series @p k of a document (its entry @p entry)
+// and the samples @p kept with it: Samples replaces the series' samples;
+// Points rewrites them (on a scratch series) when the document keeps them,
+// else changes nothing.  False with the reason in *error, @p kept unchanged.
+bool doc_resample(const doc::fb::SeriesEntryT& entry,
+                  size_t                       k,
+                  std::vector<FigureSamples>&  kept,
+                  const SeriesOp&              op,
+                  std::string*                 error)
+{
+    if (!check_resample(op, error))
+        return false;
+    std::vector<FigureSamples> now;
+    if (op.kind == SeriesOp::Kind::Samples)
+    {
+        for (size_t i = 0; i < op.samples.size(); ++i)
+        {
+            FigureSamples s;
+            s.series_index = static_cast<uint32_t>(k);
+            s.append       = i > 0;
+            s.data         = op.samples[i];
+            now.push_back(std::move(s));
+        }
+    }
+    else
+    {
+        const auto was = kept_samples(kept, k);
+        if (was.empty())
+            return true;   // the document does not keep them
+        const auto s = scratch_series(entry, was);
+        if (!s)
+            return fail(error, "the series' samples do not apply to it");
+        if (!doc::apply_points(op.samples[0], op.index, *s))
+            return fail(error,
+                        "the points are not of series " + std::to_string(op.series)
+                            + "'s type or reach past its last point");
+        now = series_samples(*s, static_cast<uint32_t>(k));
+        if (now.empty())
+            return fail(error, "the series' samples do not fit in a message");
+    }
+    std::erase_if(kept, [k](const FigureSamples& s) { return s.series_index == k; });
+    for (auto& s : now)
+        kept.push_back(std::move(s));
+    return true;
+}
+
+// Applies a Samples or Points op to the series it names in @p figure, in
+// place (the Series object stays).  False with the reason in *why.
+bool apply_resample(Figure& figure, const SeriesOp& op, std::string* why)
+{
+    const auto where = find_series(figure, op.series);
+    if (!where)
+        return fail(why, "no series has ID " + std::to_string(op.series));
+    if (!check_resample(op, why))
+        return false;
+    Series& s = *where->axes->series()[where->index];
+    if (op.kind == SeriesOp::Kind::Points)
+    {
+        if (doc::apply_points(op.samples[0], op.index, s))
+            return true;
+        return fail(why,
+                    "the points are not of series " + std::to_string(op.series)
+                        + "'s type or reach past its last point");
+    }
+    if (doc::replace_samples(op.samples, s))
+        return true;
+    return fail(why, "the samples do not apply to series " + std::to_string(op.series));
+}
+
 // Checks a Set's property IDs against table S's and its state against S:
 // false with the reason in *why when an ID is not the table's or the state
 // does not verify.
@@ -1091,6 +1207,40 @@ bool doc_invert(const doc::fb::FigureDocT&     value,
             return doc_invert_set(value, op, out, error);
         case SeriesOp::Kind::Layout:
             return doc_invert_layout(value, op, out, error);
+        case SeriesOp::Kind::Samples:
+        case SeriesOp::Kind::Points:
+        {
+            // The same op with what the series had: its samples, or the
+            // points the op overwrites.
+            const auto found = doc_series_index(value, op.series);
+            if (!found)
+                return fail(error, "no series has ID " + std::to_string(op.series));
+            if (!check_resample(op, error))
+                return false;
+            const auto was = kept_samples(kept, *found);
+            if (was.empty())
+                return fail(error,
+                            "the document does not keep the samples of series "
+                                + std::to_string(op.series));
+            out.kind   = op.kind;
+            out.series = op.series;
+            if (op.kind == SeriesOp::Kind::Samples)
+            {
+                for (const FigureSamples* b : was)
+                    out.samples.push_back(b->data);
+                return true;
+            }
+            const auto s   = scratch_series(*value.series[*found], was);
+            auto       old = s ? doc::encode_points(*s, op.index, *doc::points_in(op.samples[0]))
+                               : std::vector<uint8_t>{};
+            if (old.empty())
+                return fail(error,
+                            "the points are not of series " + std::to_string(op.series)
+                                + "'s type or reach past its last point");
+            out.index = op.index;
+            out.samples.push_back(std::move(old));
+            return true;
+        }
     }
     return fail(error, "unknown op kind " + std::to_string(static_cast<uint8_t>(op.kind)));
 }
@@ -1253,6 +1403,15 @@ bool apply_ops(std::vector<uint8_t>&       doc,
                 return false;
             continue;
         }
+        if (op.kind == SeriesOp::Kind::Samples || op.kind == SeriesOp::Kind::Points)
+        {
+            const auto found = doc_series_index(*value, op.series);
+            if (!found)
+                return fail(error, "no series has ID " + std::to_string(op.series));
+            if (!doc_resample(*value->series[*found], *found, kept, op, error))
+                return false;
+            continue;
+        }
         // Create: the ID, the axes, the entry and the samples, then the place.
         bool taken = op.series == 0;
         for (const auto& e : value->series)
@@ -1346,7 +1505,10 @@ bool apply_ops(Figure&                             figure,
         {
             // Validate every op against the figure the ops before it leave.
             std::set<uint64_t> present = series_ids(figure);
-            bool               ok      = true;
+            // Series whose samples an op before changes (their points are
+            // not checked against the figure as it is).
+            std::set<uint64_t> resampled;
+            bool               ok = true;
             for (const SeriesOp& op : ops)
             {
                 if (op.kind == SeriesOp::Kind::Remove)
@@ -1358,6 +1520,35 @@ bool apply_ops(Figure&                             figure,
                         break;
                     }
                     present.erase(op.series);
+                    resampled.insert(op.series);
+                }
+                else if (op.kind == SeriesOp::Kind::Samples || op.kind == SeriesOp::Kind::Points)
+                {
+                    if (op.series == 0 || present.count(op.series) == 0)
+                    {
+                        why = "no series has ID " + std::to_string(op.series);
+                        ok  = false;
+                        break;
+                    }
+                    if (!check_resample(op, &why))
+                    {
+                        ok = false;
+                        break;
+                    }
+                    const auto where = find_series(figure, op.series);
+                    if (op.kind == SeriesOp::Kind::Points && where && !resampled.count(op.series)
+                        && !doc::apply_points(op.samples[0],
+                                              op.index,
+                                              *where->axes->series()[where->index],
+                                              true))
+                    {
+                        why = "the points are not of series " + std::to_string(op.series)
+                              + "'s type or reach past its last point";
+                        ok = false;
+                        break;
+                    }
+                    if (op.kind == SeriesOp::Kind::Samples)
+                        resampled.insert(op.series);
                 }
                 else if (op.kind == SeriesOp::Kind::Move)
                 {
@@ -1417,6 +1608,11 @@ bool apply_ops(Figure&                             figure,
                 if (!apply_layout(figure, op, dropped, &why))
                     return fail(error, std::move(why));
             }
+            else if (op.kind == SeriesOp::Kind::Samples || op.kind == SeriesOp::Kind::Points)
+            {
+                if (!apply_resample(figure, op, &why))
+                    return fail(error, std::move(why));
+            }
             else if (!apply_create(figure, op, &why))
                 return fail(error, std::move(why));
         }
@@ -1467,6 +1663,18 @@ bool apply_ops(Figure&                             figure,
         {
             std::string op_why;
             if (!apply_layout(figure, op, dropped, &op_why))
+            {
+                failed = true;
+                if (why.empty())
+                    why = std::move(op_why);
+            }
+            continue;
+        }
+        if (op.kind == SeriesOp::Kind::Samples || op.kind == SeriesOp::Kind::Points)
+        {
+            // Applied again, they give the same samples: no skip needed.
+            std::string op_why;
+            if (!apply_resample(figure, op, &op_why))
             {
                 failed = true;
                 if (why.empty())
@@ -1789,6 +1997,7 @@ bool structure_ops(const Figure&          figure,
 
     // The series the document has and the figure does not show as they are.
     std::vector<SeriesOp> ops;
+    std::set<uint64_t>    removed;
     for (size_t k = 0; k < value->series.size(); ++k)
     {
         const auto& e = value->series[k];
@@ -1801,8 +2010,7 @@ bool structure_ops(const Figure&          figure,
             const Series&  s = *found->second;
             const uint64_t was_on =
                 e->axes < value->axes.size() && value->axes[e->axes] ? value->axes[e->axes]->id : 0;
-            gone = doc::capture_kind(s).type != e->kind.type || !axes_ids.count(was_on)
-                   || (in(diff.resampled, &s) && samples_differ(before, k, s));
+            gone = doc::capture_kind(s).type != e->kind.type || !axes_ids.count(was_on);
         }
         if (gone)
         {
@@ -1810,6 +2018,7 @@ bool structure_ops(const Figure&          figure,
             op.kind   = SeriesOp::Kind::Remove;
             op.series = e->id;
             ops.push_back(std::move(op));
+            removed.insert(e->id);
         }
     }
 
@@ -1874,6 +2083,50 @@ bool structure_ops(const Figure&          figure,
                 return fail(error, "a series op does not apply: " + why);
             ops.push_back(std::move(op));
         }
+    }
+
+    // Samples changed in place, of series the document has and the ops above
+    // do not make again (a Create carries its samples): Samples, then Points.
+    const auto kept_series = [&](const Series* s) -> std::optional<size_t>
+    {
+        if (!s || in(diff.leaving, s) || s->node_id() == 0 || removed.count(s->node_id()))
+            return std::nullopt;
+        const auto it = live.find(s->node_id());
+        if (it == live.end() || it->second != s)
+            return std::nullopt;
+        return doc_series_index(*value, s->node_id());
+    };
+    std::set<uint64_t> resampled;
+    for (const Series* s : diff.resampled)
+    {
+        const auto k = kept_series(s);
+        if (!k || resampled.count(s->node_id()) || !samples_differ(before, *k, *s))
+            continue;
+        SeriesOp op;
+        op.kind   = SeriesOp::Kind::Samples;
+        op.series = s->node_id();
+        for (auto& b : series_samples(*s, static_cast<uint32_t>(*k)))
+            op.samples.push_back(std::move(b.data));
+        if (op.samples.empty())
+            return fail(error,
+                        "series " + std::to_string(s->node_id()) + " does not fit in a message");
+        resampled.insert(op.series);
+        ops.push_back(std::move(op));
+    }
+    for (const PointsEdit& p : diff.points)
+    {
+        if (!kept_series(p.series) || resampled.count(p.series->node_id()) || p.count == 0)
+            continue;
+        SeriesOp op;
+        op.kind   = SeriesOp::Kind::Points;
+        op.series = p.series->node_id();
+        op.index  = static_cast<uint32_t>(p.first);
+        op.samples.push_back(doc::encode_points(*p.series, p.first, p.count));
+        if (op.samples.front().empty() || p.first > std::numeric_limits<uint32_t>::max())
+            return fail(error,
+                        "points of series " + std::to_string(op.series)
+                            + " are not of a line or scatter, or past its last point");
+        ops.push_back(std::move(op));
     }
 
     std::vector<SeriesOp> props;

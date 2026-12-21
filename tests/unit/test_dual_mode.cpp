@@ -735,6 +735,67 @@ TEST(DualMode, StructureUndoRedo)
     d.expect_same("redo delete");
 }
 
+// A data editor cell edit (a Points op) and a transform's overwrite (a
+// Samples op) reach the backend and every window, and undo/redo agree
+// everywhere.
+TEST(DualMode, CellEditAndResampleUndoInPlace)
+{
+    Dual           d;
+    const uint32_t ax = d.subplot(1, 1, 1);
+    d.plot(ax, line_spec("a"));
+    d.plot(ax, line_spec("b"));
+    d.expect_same("plots");
+
+    // Cell edit: a Points op — "a"'s y[1] becomes 42, in place.
+    d.ui(
+        [](Ui& u)
+        {
+            LineSeries& s = dynamic_cast<LineSeries&>(*u.series("a"));
+            edit_structure(&u.undo,
+                           u.figure,
+                           "Edit Y[1]",
+                           [&](StructureChange& told)
+                           {
+                               keep_samples(s);
+                               EXPECT_TRUE(s.set_point_y(1, 42.f));
+                               told.points.push_back({&s, 1, 1});
+                           });
+        });
+    d.expect_same("cell edit");
+
+    d.ui([](Ui& u) { u.undo.undo(); });
+    d.expect_same("undo cell edit");
+
+    d.ui([](Ui& u) { u.undo.redo(); });
+    d.expect_same("redo cell edit");
+
+    // Transform overwrite: a Samples op — "b" gets 5 new points.
+    d.ui(
+        [](Ui& u)
+        {
+            LineSeries& s = dynamic_cast<LineSeries&>(*u.series("b"));
+            edit_structure(&u.undo,
+                           u.figure,
+                           "Resample b",
+                           [&](StructureChange& told)
+                           {
+                               keep_samples(s);
+                               const std::vector<float> x = {0.0f, 0.5f, 1.0f, 1.5f, 2.0f};
+                               const std::vector<float> y = {1.0f, 0.0f, 2.0f, 0.0f, 1.0f};
+                               s.set_x(x);
+                               s.set_y(y);
+                               told.resampled.push_back(&s);
+                           });
+        });
+    d.expect_same("resample");
+
+    d.ui([](Ui& u) { u.undo.undo(); });
+    d.expect_same("undo resample");
+
+    d.ui([](Ui& u) { u.undo.redo(); });
+    d.expect_same("redo resample");
+}
+
 }   // namespace
 
 }   // namespace spectra::test::dual

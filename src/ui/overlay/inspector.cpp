@@ -1195,6 +1195,7 @@ void Inspector::draw_series_browser(Figure& fig)
                     // deferred to the frame end leaves the series listed until then.
                     const auto take_out = [&](StructureChange& c)
                     {
+                        keep_samples(*deleted);   // the undo's Create holds them
                         if (on_series_deleted_)
                             on_series_deleted_(*ax_base, *deleted, false);
                         if (defer_removal_)

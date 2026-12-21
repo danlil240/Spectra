@@ -622,4 +622,196 @@ bool apply_samples(std::span<const uint8_t> bytes, Series& series)
     return true;
 }
 
+bool replace_samples(std::span<const std::vector<uint8_t>> buffers, Series& series)
+{
+    if (buffers.empty())
+        return false;
+    for (const auto& b : buffers)
+        if (!verify_samples(b))
+            return false;
+    // Box plots and violins only add boxes: one with data cannot start over.
+    if (const auto* bp = dynamic_cast<const BoxPlotSeries*>(&series);
+        bp && !bp->positions().empty())
+        return false;
+    if (const auto* vs = dynamic_cast<const ViolinSeries*>(&series); vs && !vs->violins().empty())
+        return false;
+    // A chunked line's buffers append: it starts empty, as a new one.
+    if (auto* c = dynamic_cast<ChunkedLineSeries*>(&series))
+    {
+        const auto* d = flatbuffers::GetRoot<fb::SeriesData>(buffers.front().data());
+        if (d->samples_type() != fb::SeriesSamples::ChunkedLineData)
+            return false;
+        c->set_data({}, {});
+    }
+    for (const auto& b : buffers)
+        if (!apply_samples(b, series))
+            return false;
+    return true;
+}
+
+namespace
+{
+
+// The x, y and z (empty for 2D) arrays of a points buffer, and its type.
+struct PointArrays
+{
+    fb::SeriesSamples      type = fb::SeriesSamples::NONE;
+    std::span<const float> x, y, z;
+};
+
+std::optional<PointArrays> point_arrays(std::span<const uint8_t> bytes)
+{
+    if (!verify_samples(bytes))
+        return std::nullopt;
+    const fb::SeriesData* d = flatbuffers::GetRoot<fb::SeriesData>(bytes.data());
+    PointArrays           p;
+    p.type = d->samples_type();
+    switch (p.type)
+    {
+        case fb::SeriesSamples::LineData:
+            p.x = span_of(d->samples_as_LineData()->x());
+            p.y = span_of(d->samples_as_LineData()->y());
+            break;
+        case fb::SeriesSamples::ScatterData:
+            p.x = span_of(d->samples_as_ScatterData()->x());
+            p.y = span_of(d->samples_as_ScatterData()->y());
+            break;
+        case fb::SeriesSamples::Line3DData:
+            p.x = span_of(d->samples_as_Line3DData()->x());
+            p.y = span_of(d->samples_as_Line3DData()->y());
+            p.z = span_of(d->samples_as_Line3DData()->z());
+            if (p.z.size() != p.x.size())
+                return std::nullopt;
+            break;
+        case fb::SeriesSamples::Scatter3DData:
+            p.x = span_of(d->samples_as_Scatter3DData()->x());
+            p.y = span_of(d->samples_as_Scatter3DData()->y());
+            p.z = span_of(d->samples_as_Scatter3DData()->z());
+            if (p.z.size() != p.x.size())
+                return std::nullopt;
+            break;
+        default:
+            return std::nullopt;
+    }
+    if (p.y.size() != p.x.size())
+        return std::nullopt;
+    return p;
+}
+
+// Writes @p p's points into @p s from @p first on (2D: x, y; 3D: x, y, z).
+template <class S>
+bool write_points(S& s, const PointArrays& p, size_t first, bool check_only)
+{
+    const size_t n = s.point_count();
+    if (first > n || p.x.size() > n - first)
+        return false;
+    if (check_only)
+        return true;
+    for (size_t i = 0; i < p.x.size(); ++i)
+    {
+        s.set_point_x(first + i, p.x[i]);
+        s.set_point_y(first + i, p.y[i]);
+        if constexpr (requires { s.set_point_z(size_t{}, 0.0f); })
+            s.set_point_z(first + i, p.z[i]);
+    }
+    return true;
+}
+
+}   // namespace
+
+std::vector<uint8_t> encode_points(const Series& series, size_t first, size_t count)
+{
+    const auto slice = [first, count](std::span<const float> v) -> std::span<const float>
+    {
+        return first > v.size() || count > v.size() - first ? std::span<const float>{}
+                                                            : v.subspan(first, count);
+    };
+    const auto fits = [first, count](size_t n) { return first <= n && count <= n - first; };
+    if (const auto* l = dynamic_cast<const LineSeries*>(&series))
+    {
+        if (!fits(l->point_count()))
+            return {};
+        return one<fb::LineData>(series,
+                                 [&](Builder& b)
+                                 {
+                                     auto x = floats(b, slice(l->x_data()));
+                                     auto y = floats(b, slice(l->y_data()));
+                                     return fb::CreateLineData(b, x, y);
+                                 });
+    }
+    if (const auto* sc = dynamic_cast<const ScatterSeries*>(&series))
+    {
+        if (!fits(sc->point_count()))
+            return {};
+        return one<fb::ScatterData>(series,
+                                    [&](Builder& b)
+                                    {
+                                        auto x = floats(b, slice(sc->x_data()));
+                                        auto y = floats(b, slice(sc->y_data()));
+                                        return fb::CreateScatterData(b, x, y);
+                                    });
+    }
+    if (const auto* l3 = dynamic_cast<const LineSeries3D*>(&series))
+    {
+        if (!fits(l3->point_count()))
+            return {};
+        return one<fb::Line3DData>(series,
+                                   [&](Builder& b)
+                                   {
+                                       auto x = floats(b, slice(l3->x_data()));
+                                       auto y = floats(b, slice(l3->y_data()));
+                                       auto z = floats(b, slice(l3->z_data()));
+                                       return fb::CreateLine3DData(b, x, y, z);
+                                   });
+    }
+    if (const auto* s3 = dynamic_cast<const ScatterSeries3D*>(&series))
+    {
+        if (!fits(s3->point_count()))
+            return {};
+        return one<fb::Scatter3DData>(series,
+                                      [&](Builder& b)
+                                      {
+                                          auto x = floats(b, slice(s3->x_data()));
+                                          auto y = floats(b, slice(s3->y_data()));
+                                          auto z = floats(b, slice(s3->z_data()));
+                                          return fb::CreateScatter3DData(b, x, y, z);
+                                      });
+    }
+    return {};
+}
+
+std::optional<size_t> points_in(std::span<const uint8_t> bytes)
+{
+    const auto p = point_arrays(bytes);
+    return p ? std::optional<size_t>(p->x.size()) : std::nullopt;
+}
+
+bool apply_points(std::span<const uint8_t> bytes, size_t first, Series& series, bool check_only)
+{
+    const auto p = point_arrays(bytes);
+    if (!p)
+        return false;
+    switch (p->type)
+    {
+        case fb::SeriesSamples::LineData:
+            if (auto* l = dynamic_cast<LineSeries*>(&series))
+                return write_points(*l, *p, first, check_only);
+            return false;
+        case fb::SeriesSamples::ScatterData:
+            if (auto* sc = dynamic_cast<ScatterSeries*>(&series))
+                return write_points(*sc, *p, first, check_only);
+            return false;
+        case fb::SeriesSamples::Line3DData:
+            if (auto* l3 = dynamic_cast<LineSeries3D*>(&series))
+                return write_points(*l3, *p, first, check_only);
+            return false;
+        case fb::SeriesSamples::Scatter3DData:
+            if (auto* s3 = dynamic_cast<ScatterSeries3D*>(&series))
+                return write_points(*s3, *p, first, check_only);
+            return false;
+        default:
+            return false;
+    }
+}
+
 }   // namespace spectra::doc

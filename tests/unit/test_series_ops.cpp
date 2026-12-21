@@ -250,8 +250,12 @@ TEST(SeriesOps, UndoMoveToNewSubplotWithDeferredRemovalAndSharedX)
     AxesBase*  detached = nullptr;
     const auto ops      = OpsUndo::install(
         f.undo,
-        OpsUndo::Figures{f.host.figure_ids, f.host.figure, [&](FigureId, AxesBase* axes) {
-                             detached = axes;
+        OpsUndo::Figures{f.host.figure_ids,
+                         f.host.figure,
+                         [&](FigureId, std::span<const Series* const>, std::span<Axes* const> axes)
+                         {
+                             if (!axes.empty())
+                                 detached = axes.front();
                          }});
     ops->set_deferred(true);
 
@@ -574,4 +578,90 @@ TEST(SeriesOps, UnsupportedTypesAreLeftAlone)
     EXPECT_FALSE(series_ops::can_snapshot(h));
     EXPECT_EQ(series_ops::remove_series(f.host, {{f.ref(1), &h}}, "Cut series"), 0u);
     EXPECT_EQ(f.ax(1).series().size(), 1u);
+}
+
+namespace
+{
+
+// The line series of `ax` with this label, or nullptr.  Series are found by
+// label: a cross-figure move or an undo re-creates them, so old pointers go
+// stale.
+LineSeries* by_label(const Axes& ax, const char* label)
+{
+    for (const auto& s : ax.series())
+        if (s->label() == label)
+            return dynamic_cast<LineSeries*>(s.get());
+    return nullptr;
+}
+
+}   // namespace
+
+// A move between figures undoes under the app's deferred structure flips:
+// the undo queues, and the figures change only at the frame end.
+TEST(SeriesOps, MoveBetweenFiguresUndoesUnderDeferredOpsUndo)
+{
+    Fixture f;
+    auto    ops = OpsUndo::install(f.undo, OpsUndo::Figures{f.host.figure_ids, f.host.figure});
+    ops->set_deferred(true);
+
+    f.add_line(1, 1.0f, 3.0f, "a");   // y = {1, 2, 3}
+    f.add_line(1, 5.0f, 6.0f, "b");
+
+    Series* a = by_label(f.ax(1), "a");
+    ASSERT_NE(a, nullptr);
+    EXPECT_EQ(series_ops::transfer_series(f.host, {{f.ref(1), a}}, f.ref(2), false, "Move series"),
+              1u);
+    EXPECT_EQ(labels_of(f.ax(1)), (std::vector<std::string>{"b"}));
+    LineSeries* moved = by_label(f.ax(2), "a");
+    ASSERT_NE(moved, nullptr);
+    EXPECT_FLOAT_EQ(moved->y_data()[0], 1.0f);
+    EXPECT_FLOAT_EQ(moved->y_data()[1], 2.0f);
+    EXPECT_FLOAT_EQ(moved->y_data()[2], 3.0f);
+
+    // The undo queues the flip; the figures change only at the frame end.
+    EXPECT_TRUE(f.undo.undo());
+    EXPECT_EQ(f.ax(2).series().size(), 1u);
+    ops->apply_deferred();
+    EXPECT_EQ(labels_of(f.ax(1)), (std::vector<std::string>{"a", "b"}));
+    LineSeries* a2 = by_label(f.ax(1), "a");   // made again: find it by label
+    ASSERT_NE(a2, nullptr);
+    EXPECT_FLOAT_EQ(a2->y_data()[0], 1.0f);
+    EXPECT_FLOAT_EQ(a2->y_data()[1], 2.0f);
+    EXPECT_FLOAT_EQ(a2->y_data()[2], 3.0f);
+    EXPECT_TRUE(f.ax(2).series().empty());
+
+    // Redo: back to the moved state.
+    EXPECT_TRUE(f.undo.redo());
+    ops->apply_deferred();
+    EXPECT_EQ(labels_of(f.ax(1)), (std::vector<std::string>{"b"}));
+    moved = by_label(f.ax(2), "a");
+    ASSERT_NE(moved, nullptr);
+    EXPECT_FLOAT_EQ(moved->y_data()[0], 1.0f);
+    EXPECT_FLOAT_EQ(moved->y_data()[1], 2.0f);
+    EXPECT_FLOAT_EQ(moved->y_data()[2], 3.0f);
+}
+
+// Removing a series undoes at its legend place, with its samples.
+TEST(SeriesOps, RemoveSeriesUndoesAtItsIndexWithSamples)
+{
+    Fixture f;
+    f.add_line(1, 0.0f, 1.0f, "a");   // y = {0, 0.5, 1}
+    f.add_line(1, 2.0f, 4.0f, "b");   // y = {2, 3, 4}
+    f.add_line(1, 6.0f, 8.0f, "c");   // y = {6, 7, 8}
+
+    LineSeries* b = by_label(f.ax(1), "b");
+    ASSERT_NE(b, nullptr);
+    EXPECT_EQ(series_ops::remove_series(f.host, {{f.ref(1), b}}, "Delete b"), 1u);
+    ASSERT_EQ(labels_of(f.ax(1)), (std::vector<std::string>{"a", "c"}));
+
+    EXPECT_TRUE(f.undo.undo());
+    ASSERT_EQ(labels_of(f.ax(1)), (std::vector<std::string>{"a", "b", "c"}));
+    LineSeries* b2 = by_label(f.ax(1), "b");
+    ASSERT_NE(b2, nullptr);
+    EXPECT_FLOAT_EQ(b2->y_data()[0], 2.0f);
+    EXPECT_FLOAT_EQ(b2->y_data()[1], 3.0f);
+    EXPECT_FLOAT_EQ(b2->y_data()[2], 4.0f);
+
+    EXPECT_TRUE(f.undo.redo());
+    EXPECT_EQ(labels_of(f.ax(1)), (std::vector<std::string>{"a", "c"}));
 }

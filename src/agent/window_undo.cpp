@@ -17,11 +17,17 @@ namespace spectra::agent
 namespace
 {
 
+// True when the inverse of @p ops needs samples: a Remove's (the Create that
+// undoes it carries them), a Samples' or a Points' (the samples before).
 bool has_remove(std::span<const ipc::SeriesOp> ops)
 {
     return std::ranges::any_of(ops,
                                [](const ipc::SeriesOp& op)
-                               { return op.kind == ipc::SeriesOp::Kind::Remove; });
+                               {
+                                   return op.kind == ipc::SeriesOp::Kind::Remove
+                                          || op.kind == ipc::SeriesOp::Kind::Samples
+                                          || op.kind == ipc::SeriesOp::Kind::Points;
+                               });
 }
 
 }   // namespace
@@ -101,6 +107,13 @@ void WindowUndo::pushed(UndoAction& action)
 
 bool WindowUndo::edited(const DocEdit& edit, UndoAction& action)
 {
+    if (edit.dropped)
+    {
+        // An edit_structure() made no step after all: the ops queued for it
+        // reach the backend in no step (the next push does not take them).
+        ops_.mark();
+        return true;
+    }
     if (!figures_.ids || !figures_.figure || !figures_.cache)
         return false;
     uint64_t                   id    = 0;
@@ -155,10 +168,13 @@ bool WindowUndo::structure_edited(uint64_t                   id,
                                   const DocEdit&             edit,
                                   UndoAction&                action)
 {
-    // Flips waiting: the figure does not show the shadow, which has them.
-    // The bridge and pushed() take the edit's ops instead.
-    if (deferred(id))
+    // Never a step by pointer here: its flip would not reach the backend and
+    // would destroy series mid-frame.  A failure leaves the edit without one.
+    const auto refuse = [&edit]
+    {
+        edit.refused = true;
         return false;
+    };
     const StructureChange& told = *edit.structure;
     // New nodes get this window's IDs (its series_ops host named its own).
     if (!name_nodes(edit.figure, told.leaving, [this](Figure& f) { return ops_.new_node_id(f); }))
@@ -167,42 +183,70 @@ bool WindowUndo::structure_edited(uint64_t                   id,
                          "figure {}: \"{}\": no node IDs for new nodes",
                          id,
                          action.description);
-        return false;
+        return refuse();
     }
 
-    // What is not queued yet: the series_ops host queued the ops of the
-    // series it took out and put in, which the shadow has.
-    const ipc::FigureDocument  shadow = ops_.shadow_document(id, cache, true, false);
-    std::vector<ipc::SeriesOp> fresh;
+    // The series_ops host queued the ops of the series it took out and put
+    // in (unmarked); the rest are found against the document the figure
+    // showed with them.  That is the shadow, unless flips wait: the figure
+    // does not show theirs yet (they are queued), so the edit's ops are
+    // found against what it showed before the edit, and queued after them
+    // (by node ID, as the flips' are).
+    const auto                 waiting = std::ranges::find(deferred_, id, &Deferred::figure);
+    std::vector<ipc::SeriesOp> done    = ops_.unmarked(id);
     std::string                why;
+    ipc::FigureDocument        base;
+    if (waiting == deferred_.end())
+        base = ops_.shadow_document(id, cache, true, false);
+    else
+    {
+        base = edit.before;
+        if (!done.empty() && !ipc::apply_ops(base, done, &why))
+        {
+            SPECTRA_LOG_WARN("window",
+                             "figure {}: \"{}\" does not apply to what it shows: {}",
+                             id,
+                             action.description,
+                             why);
+            return refuse();
+        }
+    }
+    std::vector<ipc::SeriesOp> fresh;
     if (!ipc::structure_ops(edit.figure,
-                            shadow,
+                            base,
                             fresh,
-                            ipc::StructureDiff{told.leaving, told.resampled},
+                            ipc::StructureDiff{told.leaving, told.resampled, told.points},
                             &why))
     {
         SPECTRA_LOG_WARN("window", "figure {}: no ops for \"{}\": {}", id, action.description, why);
-        return false;
+        return refuse();
     }
 
     // The step: the host's ops and these, on the document before them.
-    std::vector<ipc::SeriesOp> done = ops_.unmarked(id);
     done.insert(done.end(), fresh.begin(), fresh.end());
     if (done.empty())
         return true;   // nothing changed: no step
-    const ipc::FigureDocument before = ops_.shadow_document(id, cache, true, true);
-    auto                      step   = std::make_shared<Step>();
-    if (!ipc::invert_ops(before, done, step->ops, &why))
+    const ipc::FigureDocument before =
+        waiting == deferred_.end() ? ops_.shadow_document(id, cache, true, true) : edit.before;
+    auto step = std::make_shared<Step>();
+    if (!ipc::invert_ops(before, done, step->ops, &why) || !restores_samples(step->ops, &why))
     {
         SPECTRA_LOG_WARN("window",
                          "figure {}: no undo ops for \"{}\": {}",
                          id,
                          action.description,
                          why);
-        return false;
+        return refuse();
     }
     // Unmarked: pushed() marks them with the other figures' of this step.
     ops_.queue(id, fresh, false);
+    if (waiting != deferred_.end())
+    {
+        // The figure shows them already: applied after the flips at the
+        // pass end, they are skipped (the figure then shows the shadow).
+        waiting->ops.insert(waiting->ops.end(), done.begin(), done.end());
+        waiting->after = ops_.shadow(id, cache);
+    }
     step->figure = id;
     step->stamp  = touches_.stamp();
 

@@ -675,6 +675,7 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                 o.new_y     = std::move(p.y);
                 o.new_x_off = x_off;
                 o.new_label = name;
+                keep_samples(src);   // the undo's Samples op holds them
                 set_series_data(src, o.new_x, o.new_y, o.new_x_off, 0.0);
                 src.label(o.new_label);
                 told.resampled.push_back(&src);
@@ -738,8 +739,8 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
     const std::string label = spec.description.empty() ? "Apply transform" : spec.description;
     if (by_ops)
     {
-        // One step by node ID: overwritten series are made again with their
-        // samples (resampled), copies are taken out and made again.
+        // One step by node ID: overwritten series get their samples back in
+        // place (a Samples op each), copies are taken out and made again.
         edit_structure(undo, figs, label, apply_all);
         return result;
     }

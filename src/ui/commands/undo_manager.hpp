@@ -87,6 +87,16 @@ class UndoManager
     // Redo the last undone action. Returns false if nothing to redo.
     bool redo();
 
+    // undo() and redo() do nothing (return false) while @p waiting returns
+    // true: the in-process app's OpsUndo with structure flips waiting for the
+    // frame end (one structure undo or redo per frame, so flips keep the
+    // order of the steps).  Pushes are not held back: their steps are ops by
+    // node ID relative to the figure as it is, which flip in any order with
+    // the ones waiting.  Called on the undoing thread, outside the lock.
+    // Empty: never.
+    void set_wait_check(std::function<bool()> waiting);
+    bool waiting() const;
+
     // Check if undo/redo are available.
     bool can_undo() const;
     bool can_redo() const;
@@ -149,6 +159,7 @@ class UndoManager
    private:
     std::function<void(UndoAction&)> push_hook_;
     EditHook                         edit_hook_;
+    std::function<bool()>            wait_check_;
     std::atomic<int>                 running_{0};   // undo/redo callbacks running
 
     mutable std::mutex      mutex_;

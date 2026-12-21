@@ -278,15 +278,17 @@ impl flatbuffers::SimpleToVerifyInSlice for DiffOpType {}
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MIN_SERIES_OP_KIND: u8 = 0;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-pub const ENUM_MAX_SERIES_OP_KIND: u8 = 4;
+pub const ENUM_MAX_SERIES_OP_KIND: u8 = 6;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 #[allow(non_camel_case_types)]
-pub const ENUM_VALUES_SERIES_OP_KIND: [SeriesOpKind; 5] = [
+pub const ENUM_VALUES_SERIES_OP_KIND: [SeriesOpKind; 7] = [
   SeriesOpKind::REMOVE,
   SeriesOpKind::CREATE,
   SeriesOpKind::MOVE,
   SeriesOpKind::SET,
   SeriesOpKind::LAYOUT,
+  SeriesOpKind::SAMPLES,
+  SeriesOpKind::POINTS,
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -299,15 +301,19 @@ impl SeriesOpKind {
   pub const MOVE: Self = Self(2);
   pub const SET: Self = Self(3);
   pub const LAYOUT: Self = Self(4);
+  pub const SAMPLES: Self = Self(5);
+  pub const POINTS: Self = Self(6);
 
   pub const ENUM_MIN: u8 = 0;
-  pub const ENUM_MAX: u8 = 4;
+  pub const ENUM_MAX: u8 = 6;
   pub const ENUM_VALUES: &'static [Self] = &[
     Self::REMOVE,
     Self::CREATE,
     Self::MOVE,
     Self::SET,
     Self::LAYOUT,
+    Self::SAMPLES,
+    Self::POINTS,
   ];
   /// Returns the variant's name or "" if unknown.
   pub fn variant_name(self) -> Option<&'static str> {
@@ -317,6 +323,8 @@ impl SeriesOpKind {
       Self::MOVE => Some("MOVE"),
       Self::SET => Some("SET"),
       Self::LAYOUT => Some("LAYOUT"),
+      Self::SAMPLES => Some("SAMPLES"),
+      Self::POINTS => Some("POINTS"),
       _ => None,
     }
   }

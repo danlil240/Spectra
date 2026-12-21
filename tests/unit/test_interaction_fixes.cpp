@@ -21,6 +21,8 @@
     #include "ui/app/window_ui_context.hpp"
     #include "ui/app/window_ui_context_builder.hpp"
     #include "ui/commands/command_registry.hpp"
+    #include "ui/commands/doc_edit.hpp"
+    #include "ui/commands/ops_undo.hpp"
     #include "ui/commands/shortcut_manager.hpp"
     #include "ui/data/axis_link.hpp"
     #include "ui/imgui/imgui_integration.hpp"
@@ -269,7 +271,9 @@ class WindowUiFixture : public ::testing::Test
         options.active_figure_id         = &active_figure_id_;
         options.session                  = session_.get();
         options.create_imgui_integration = true;
-        ui_                              = build_window_ui_context(options);
+        if (with_ops_undo())
+            options.ops_undo = true;
+        ui_ = build_window_ui_context(options);
         ASSERT_NE(ui_, nullptr);
         ASSERT_NE(ui_->imgui_ui, nullptr);
         active_figure_ = figure_;
@@ -277,6 +281,10 @@ class WindowUiFixture : public ::testing::Test
         ui_->input_handler.set_figure(figure_);
         ui_->input_handler.set_active_axes(top());
     }
+
+    // The app's undo mode (OpsUndo, ui/commands/ops_undo.hpp): structure
+    // flips wait for the frame end.  OpsUndoUiFixture overrides it.
+    virtual bool with_ops_undo() const { return false; }
 
     void TearDown() override
     {
@@ -304,6 +312,12 @@ class WindowUiFixture : public ::testing::Test
     Figure*                          active_figure_    = nullptr;
     FigureId                         active_figure_id_ = INVALID_FIGURE_ID;
     FigureId                         initial_id_       = INVALID_FIGURE_ID;
+};
+
+class OpsUndoUiFixture : public WindowUiFixture
+{
+   protected:
+    bool with_ops_undo() const override { return true; }
 };
 
 }   // namespace
@@ -552,6 +566,72 @@ TEST_F(WindowUiFixture, SpacePausesAndResumesLiveFollowWhileTheClockRuns)
     EXPECT_TRUE(top()->is_presented_buffer_following());
     EXPECT_TRUE(ui_->timeline_editor.is_playing());
     EXPECT_DOUBLE_EQ(top()->x_limits().max, 25.0);
+}
+
+// ─── Ops undo drops pointers into destroyed nodes ────────────────────────────
+
+// B1: an in-process undo that destroys an axes leaves no UI pointer to it.
+// The structure flip waits for the frame end (apply_deferred()); its dropped
+// callback then forgets the axes in every pointer that may hold it: the input
+// handler, the imgui selection, the axis links and the data tips.
+TEST_F(OpsUndoUiFixture, UndoThatDropsAnAxesLeavesNoPointerToIt)
+{
+    ASSERT_NE(ui_->ops_undo, nullptr);
+    ASSERT_NE(ui_->data_interaction, nullptr);
+
+    auto&        input        = ui_->input_handler;
+    const size_t axes_before  = figure_->axes().size();
+    Axes*        added        = nullptr;
+    Series*      added_series = nullptr;
+    ASSERT_TRUE(edit_structure(&ui_->undo_mgr,
+                               *figure_,
+                               "Subplot",
+                               [&](StructureChange&)
+                               {
+                                   added = &figure_->subplot(3, 1, 3);
+                                   const std::vector<double> x{0.0, 1.0};
+                                   const std::vector<double> y{0.0, 1.0};
+                                   added_series = &added->line(x, y);
+                               }));
+    figure_->compute_layout();
+    ASSERT_EQ(figure_->axes().size(), axes_before + 1);
+    ASSERT_NE(added, nullptr);
+    ASSERT_NE(added_series, nullptr);
+
+    // Point every UI that may hold it into the new axes.  Its place is saved
+    // by value: the pointers are only ever compared after the undo, never read.
+    const auto old_vp = added->viewport();
+    input.set_active_axes(added);
+    input.set_viewport(old_vp.x, old_vp.y, old_vp.w, old_vp.h);
+    auto& sel     = ui_->imgui_ui->selection_context();
+    sel.axes      = added;
+    sel.axes_base = added;
+    sel.selected_series.push_back({added_series, added, added, 2, 0});
+    ui_->axis_link_mgr.link(top(), added, LinkAxis::X);
+    ui_->data_interaction->add_marker(0.5, 0.5, added_series, 0, added);
+    ASSERT_EQ(ui_->data_interaction->markers().size(), 1u);
+
+    // The undo queues the flip: the axes live until the frame end.
+    ASSERT_TRUE(ui_->undo_mgr.undo());
+    ASSERT_EQ(figure_->axes().size(), axes_before + 1);
+    ui_->ops_undo->apply_deferred();
+    EXPECT_EQ(figure_->axes().size(), axes_before);
+
+    // No pointer to the gone axes remains.
+    EXPECT_EQ(input.active_axes(), top());
+    EXPECT_EQ(sel.axes, nullptr);
+    EXPECT_EQ(sel.axes_base, nullptr);
+    EXPECT_TRUE(sel.selected_series.empty());
+    EXPECT_TRUE(ui_->axis_link_mgr.linked_peers(top()).empty());
+    EXPECT_TRUE(ui_->data_interaction->markers().empty());
+
+    // Mouse over where the axes was, and a frame: no crash on the old place.
+    const double mx = old_vp.x + old_vp.w * 0.5;
+    const double my = old_vp.y + old_vp.h * 0.5;
+    input.on_mouse_move(mx, my);
+    input.on_mouse_button(kLeft, kPress, kNoMods, mx, my);
+    input.on_mouse_button(kLeft, kRelease, kNoMods, mx, my);
+    frame_sync();
 }
 
 #endif   // SPECTRA_USE_IMGUI

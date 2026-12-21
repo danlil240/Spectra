@@ -418,7 +418,8 @@ TEST(SeriesTransformUndo, OverwriteByNodeIdUndoesAndRedoes)
     ASSERT_EQ(undo.undo_count(), 1u);   // one step by node ID
 
     ASSERT_TRUE(undo.undo());
-    // Undo makes the series again: find it by index, not by the old pointer.
+    // Undo restores the samples in place (OverwriteUndoesAndRedoesInPlace
+    // checks the object); found by index here.
     ASSERT_EQ(p.top->series().size(), 2u);
     const auto* speed = dynamic_cast<const LineSeries*>(p.top->series()[0].get());
     ASSERT_NE(speed, nullptr);
@@ -437,6 +438,54 @@ TEST(SeriesTransformUndo, OverwriteByNodeIdUndoesAndRedoes)
     ASSERT_EQ(speed2->y_data().size(), 3u);
     for (float v : speed2->y_data())
         EXPECT_FLOAT_EQ(v, 2.0f);
+}
+
+// B2: an overwrite's undo step restores the samples in place: the series
+// keeps its object (same pointer) and node ID through undo and redo.
+TEST(SeriesTransformUndo, OverwriteUndoesAndRedoesInPlace)
+{
+    TwoPlots    p;
+    UndoManager undo;
+    OpsUndo::install(
+        undo,
+        OpsUndo::Figures{[] { return std::vector<FigureId>{1}; },
+                         [&](FigureId id) -> Figure* { return id == 1 ? &p.fig : nullptr; }});
+    SeriesTransformHooks hooks;
+    hooks.figure_of = [&](Axes*) -> Figure* { return &p.fig; };
+
+    LineSeries* const src = p.speed;
+    const auto        x0  = to_vec(src->x_data());
+    const auto        y0  = to_vec(src->y_data());
+    const auto        n0  = src->x_data().size();
+
+    apply_series_transform({{p.top, src}},
+                           registry_spec("Derivative"),
+                           SeriesTransformMode::Overwrite,
+                           &undo,
+                           hooks);
+    ASSERT_EQ(undo.undo_count(), 1u);
+    ASSERT_EQ(p.top->series().size(), 2u);      // overwrite: no series made
+    ASSERT_EQ(p.top->series()[0].get(), src);   // still its own object
+    const auto x1 = to_vec(src->x_data());
+    const auto y1 = to_vec(src->y_data());
+    EXPECT_NE(y1, y0);               // the transform changed y
+    ASSERT_NE(src->node_id(), 0u);   // named by the edit
+    const auto id = src->node_id();
+
+    ASSERT_TRUE(undo.undo());
+    ASSERT_EQ(p.top->series().size(), 2u);
+    ASSERT_EQ(p.top->series()[0].get(), src);   // same pointer, not made again
+    EXPECT_EQ(src->node_id(), id);
+    EXPECT_EQ(to_vec(src->x_data()), x0);
+    EXPECT_EQ(to_vec(src->y_data()), y0);
+    EXPECT_EQ(src->y_data().size(), n0);
+
+    ASSERT_TRUE(undo.redo());
+    ASSERT_EQ(p.top->series().size(), 2u);
+    ASSERT_EQ(p.top->series()[0].get(), src);
+    EXPECT_EQ(src->node_id(), id);
+    EXPECT_EQ(to_vec(src->x_data()), x1);
+    EXPECT_EQ(to_vec(src->y_data()), y1);
 }
 
 TEST(SeriesTransformUndo, CopyByNodeIdUndoesAndRedoes)

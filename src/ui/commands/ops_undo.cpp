@@ -5,7 +5,9 @@
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/logger.hpp>
+#include <spectra/series.hpp>
 #include <string>
+#include <unordered_map>
 #include <utility>
 
 #include "ui/commands/doc_edit.hpp"
@@ -21,11 +23,20 @@ std::shared_ptr<OpsUndo> OpsUndo::install(UndoManager& mgr, Figures figures)
     auto undo = std::make_shared<OpsUndo>(std::move(figures));
     mgr.set_edit_hook([undo](const DocEdit& edit, UndoAction& action)
                       { return undo->edited(edit, action); });
+    // One structure undo or redo per frame: the next waits for the flips.
+    mgr.set_wait_check(
+        [weak = std::weak_ptr(undo)]
+        {
+            const auto u = weak.lock();
+            return u && u->deferred();
+        });
     return undo;
 }
 
 bool OpsUndo::edited(const DocEdit& edit, UndoAction& action)
 {
+    if (edit.dropped)
+        return true;   // nothing kept for a step
     if (!figures_.ids || !figures_.figure)
         return false;
     auto step  = std::make_shared<Step>();
@@ -52,6 +63,7 @@ bool OpsUndo::edited(const DocEdit& edit, UndoAction& action)
                              step->figure,
                              action.description,
                              why);
+            edit.refused = true;   // a step by pointer would fail the same way
             return false;
         }
         if (ops.empty())
@@ -93,18 +105,47 @@ void OpsUndo::flip(Step& step)
     Figure* fig = figures_.figure ? figures_.figure(step.figure) : nullptr;
     if (!fig)
         return;   // the figure is closed
+    // The series it has, with their node IDs and axes: a series made at the
+    // address of one destroyed is told apart by them (a Move to other axes
+    // makes its series again with the same ID: what pointed at it with its
+    // old axes, a selection entry, must let go too).
+    using Where          = std::pair<uint64_t, const AxesBase*>;
+    const auto series_of = [](Figure& f)
+    {
+        std::unordered_map<const Series*, Where> out;
+        f.for_each_axes(
+            [&](AxesBase* a)
+            {
+                for (const auto& s : a->series())
+                    if (s)
+                        out.emplace(s.get(), Where{s->node_id(), a});
+            });
+        return out;
+    };
+    const auto had =
+        figures_.dropped ? series_of(*fig) : std::unordered_map<const Series*, Where>{};
+
     std::string                        why;
     std::vector<std::unique_ptr<Axes>> dropped;
     if (!flip_ops(*fig, step.ops, &why, &dropped))
         SPECTRA_LOG_WARN("undo", "figure {}: undo step does not flip: {}", step.figure, why);
-    if (figures_.axes_dropped)
-        for (const auto& axes : dropped)
-            if (axes)
-            {
-                figures_.axes_dropped(step.figure, axes.get());
-                if (Axes* twin = axes->twin())
-                    figures_.axes_dropped(step.figure, twin);
-            }
+    if (!figures_.dropped)
+        return;
+    std::vector<const Series*> gone_series;
+    const auto                 now = series_of(*fig);
+    for (const auto& [s, where] : had)
+        if (const auto it = now.find(s); it == now.end() || it->second != where)
+            gone_series.push_back(s);
+    std::vector<Axes*> gone_axes;
+    for (const auto& axes : dropped)
+        if (axes)
+        {
+            gone_axes.push_back(axes.get());
+            if (Axes* twin = axes->twin())
+                gone_axes.push_back(twin);
+        }
+    if (!gone_series.empty() || !gone_axes.empty())
+        figures_.dropped(step.figure, gone_series, gone_axes);
 }
 
 }   // namespace spectra

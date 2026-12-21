@@ -15,8 +15,10 @@
 #include <spectra/figure_registry.hpp>
 #include <spectra/series.hpp>
 #include <spectra/style.hpp>
+#include <algorithm>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -81,6 +83,52 @@ struct Fixture
                                                           }});
         mgr.set_edit_hook([this](const DocEdit& e, UndoAction& a) { return undo->edited(e, a); });
         mgr.set_push_hook([this](UndoAction& a) { last_by_ops = a.by_ops; });
+    }
+
+    Series* series(size_t i) const { return ax->series()[i].get(); }
+    Figure& fig() { return *registry.get(ids[0]); }
+};
+
+// The same, installed through OpsUndo::install(): the manager's wait check is
+// OpsUndo's deferred() (no undo or redo while flips wait), and the dropped
+// callback records what every flip took out (the series by their old address,
+// the axes).
+struct Installed
+{
+    struct Drop
+    {
+        FigureId                   id = 0;
+        std::vector<const Series*> series;
+        std::vector<Axes*>         axes;
+    };
+
+    FigureRegistry           registry;
+    std::vector<FigureId>    ids;
+    Axes*                    ax = nullptr;
+    std::shared_ptr<OpsUndo> undo;
+    UndoManager              mgr;
+    std::vector<Drop>        drops;
+
+    explicit Installed()
+    {
+        auto fig = make_figure();
+        ax       = fig->axes_mut()[0].get();
+        ids.push_back(registry.register_figure(std::move(fig)));
+        undo = OpsUndo::install(mgr,
+                                OpsUndo::Figures{[this] { return ids; },
+                                                 [this](FigureId id) { return registry.get(id); },
+                                                 [this](FigureId                       id,
+                                                        std::span<const Series* const> series,
+                                                        std::span<Axes* const>         axes)
+                                                 {
+                                                     Drop d;
+                                                     d.id = id;
+                                                     for (const Series* s : series)
+                                                         d.series.push_back(s);
+                                                     for (Axes* a : axes)
+                                                         d.axes.push_back(a);
+                                                     drops.push_back(std::move(d));
+                                                 }});
     }
 
     Series* series(size_t i) const { return ax->series()[i].get(); }
@@ -533,4 +581,211 @@ TEST(OpsUndo, AutoscaleSwitchAndShareUndoByOps)
     EXPECT_EQ(fig.share_x(), ShareAxes::None);
     ASSERT_TRUE(app.mgr.redo());
     EXPECT_EQ(fig.share_x(), ShareAxes::All);
+}
+
+// The data editor's cell edit path (a Points op): undo rewrites the value in
+// place — the series keeps its object and node ID — and no flip reports it
+// taken out; redo rewrites the cell again.
+TEST(OpsUndo, PointsEditUndoesInPlace)
+{
+    Installed   app;
+    LineSeries* s = static_cast<LineSeries*>(app.series(0));
+
+    EXPECT_TRUE(edit_structure(&app.mgr,
+                               app.fig(),
+                               "Edit Y[1]",
+                               [s](StructureChange& told)
+                               {
+                                   keep_samples(*s);
+                                   EXPECT_TRUE(s->set_point_y(1, 42.f));
+                                   told.points.push_back({s, 1, 1});
+                               }));
+    EXPECT_EQ(app.mgr.undo_count(), 1u);
+    const uint64_t id = s->node_id();   // the edit named the nodes
+    ASSERT_NE(id, 0u);
+
+    ASSERT_TRUE(app.mgr.undo());
+    EXPECT_EQ(app.ax->series().size(), 2u);
+    EXPECT_EQ(app.ax->series()[0].get(), s);   // the same object at index 0
+    EXPECT_EQ(s->node_id(), id);
+    ASSERT_EQ(s->point_count(), 3u);
+    EXPECT_FLOAT_EQ(s->y_data()[1], YS[1]);
+    EXPECT_TRUE(app.drops.empty());   // nothing taken out
+
+    ASSERT_TRUE(app.mgr.redo());
+    EXPECT_EQ(app.ax->series()[0].get(), s);
+    EXPECT_FLOAT_EQ(s->y_data()[1], 42.f);
+}
+
+// One structure undo or redo per frame (M3): while a flip waits, undo() and
+// redo() do nothing; apply_deferred() applies the waiting flips at the frame
+// end, in order.
+TEST(OpsUndo, OneStructureUndoPerFrame)
+{
+    Installed app;
+    Axes*     ax = app.ax;
+    app.undo->set_deferred(true);
+
+    EXPECT_TRUE(
+        edit_structure(&app.mgr, app.fig(), "add", [ax](StructureChange&) { ax->line(XS, YS); }));
+    EXPECT_TRUE(
+        edit_structure(&app.mgr, app.fig(), "add", [ax](StructureChange&) { ax->line(XS, YS); }));
+    EXPECT_EQ(app.mgr.undo_count(), 2u);
+    EXPECT_EQ(ax->series().size(), 4u);
+
+    ASSERT_TRUE(app.mgr.undo());
+    EXPECT_TRUE(app.undo->deferred());
+    EXPECT_EQ(ax->series().size(), 4u);   // the flip waits
+    EXPECT_FALSE(app.mgr.undo());
+    EXPECT_FALSE(app.mgr.redo());
+
+    app.undo->apply_deferred();
+    EXPECT_FALSE(app.undo->deferred());
+    EXPECT_EQ(ax->series().size(), 3u);
+
+    ASSERT_TRUE(app.mgr.undo());
+    app.undo->apply_deferred();
+    EXPECT_EQ(ax->series().size(), 2u);
+
+    ASSERT_TRUE(app.mgr.redo());
+    EXPECT_FALSE(app.mgr.redo());   // waits for the flip
+    app.undo->apply_deferred();
+    EXPECT_EQ(ax->series().size(), 3u);
+}
+
+// A flip reports what it took out (B1): the figure's ID, the series by their
+// old address and the axes; an in-place Points edit's flip reports nothing.
+TEST(OpsUndo, FlipReportsWhatItTookOut)
+{
+    Installed app;
+    Axes*     ax   = app.ax;
+    Series*   made = nullptr;
+
+    EXPECT_TRUE(edit_structure(&app.mgr,
+                               app.fig(),
+                               "add",
+                               [ax, &made](StructureChange&) { made = &ax->line(XS, YS); }));
+    EXPECT_TRUE(app.drops.empty());
+    ASSERT_TRUE(app.mgr.undo());
+    ASSERT_EQ(app.drops.size(), 1u);
+    EXPECT_EQ(app.drops[0].id, app.ids[0]);
+    EXPECT_TRUE(std::find(app.drops[0].series.begin(), app.drops[0].series.end(), made)
+                != app.drops[0].series.end());
+    EXPECT_TRUE(app.drops[0].axes.empty());
+
+    LineSeries* s = static_cast<LineSeries*>(app.series(0));
+    EXPECT_TRUE(edit_structure(&app.mgr,
+                               app.fig(),
+                               "Edit Y[1]",
+                               [s](StructureChange& told)
+                               {
+                                   keep_samples(*s);
+                                   EXPECT_TRUE(s->set_point_y(1, 42.f));
+                                   told.points.push_back({s, 1, 1});
+                               }));
+    ASSERT_TRUE(app.mgr.undo());
+    EXPECT_EQ(app.drops.size(), 1u);   // the in-place edit took nothing out
+}
+
+// A leaving removal (told at the change, done by the axes at the frame end)
+// undoes at its index with its samples; redo removes it again.
+TEST(OpsUndo, LeavingRemovalUndoesAtItsIndexWithSamples)
+{
+    Installed                app;
+    Axes*                    ax = app.ax;
+    LineSeries*              s0 = static_cast<LineSeries*>(app.series(0));
+    const std::vector<float> xs{0.f, 1.f, 2.f, 3.f};
+    const std::vector<float> ys{10.f, 20.f, 30.f, 40.f};
+    s0->set_x(xs);
+    s0->set_y(ys);
+
+    EXPECT_TRUE(edit_structure(&app.mgr,
+                               app.fig(),
+                               "Delete",
+                               [s0](StructureChange& c) { c.leaving.push_back(s0); }));
+    EXPECT_EQ(app.mgr.undo_count(), 1u);
+    const uint64_t id = s0->node_id();   // the edit named the nodes
+    ASSERT_NE(id, 0u);
+    EXPECT_TRUE(ax->remove_series(0));   // the app's frame-end removal
+    EXPECT_EQ(ax->series().size(), 1u);
+
+    ASSERT_TRUE(app.mgr.undo());
+    ASSERT_EQ(ax->series().size(), 2u);
+    LineSeries* back = static_cast<LineSeries*>(app.series(0));
+    EXPECT_EQ(back->node_id(), id);
+    ASSERT_EQ(back->point_count(), 4u);
+    for (size_t i = 0; i < 4; ++i)
+    {
+        EXPECT_FLOAT_EQ(back->x_data()[i], xs[i]);
+        EXPECT_FLOAT_EQ(back->y_data()[i], ys[i]);
+    }
+
+    ASSERT_TRUE(app.mgr.redo());
+    EXPECT_EQ(ax->series().size(), 1u);
+}
+
+// A removal inside the change needs keep_samples() first: kept, its undo
+// brings it back at its index with its samples; not kept, the edit does not
+// invert and pushes no step (which would bring it back empty).
+TEST(OpsUndo, ImmediateRemovalNeedsKeepSamples)
+{
+    {
+        Installed                app;
+        Axes*                    ax = app.ax;
+        LineSeries*              s0 = static_cast<LineSeries*>(app.series(0));
+        const std::vector<float> ys{10.f, 20.f, 30.f};
+        s0->set_y(ys);   // distinct from series 1: proves it comes back at index 0
+        EXPECT_TRUE(edit_structure(&app.mgr,
+                                   app.fig(),
+                                   "Delete",
+                                   [ax, s0](StructureChange&)
+                                   {
+                                       keep_samples(*s0);
+                                       EXPECT_TRUE(ax->remove_series(0));
+                                   }));
+        EXPECT_EQ(app.mgr.undo_count(), 1u);
+        ASSERT_TRUE(app.mgr.undo());
+        ASSERT_EQ(ax->series().size(), 2u);
+        LineSeries* back = static_cast<LineSeries*>(app.series(0));
+        ASSERT_EQ(back->point_count(), 3u);
+        for (size_t i = 0; i < 3; ++i)
+            EXPECT_FLOAT_EQ(back->y_data()[i], ys[i]);
+    }
+    {
+        Installed app;
+        Axes*     ax = app.ax;
+        EXPECT_FALSE(edit_structure(&app.mgr,
+                                    app.fig(),
+                                    "Delete",
+                                    [ax](StructureChange&) { ax->remove_series(0); }));
+        EXPECT_EQ(app.mgr.undo_count(), 0u);
+        EXPECT_EQ(ax->series().size(), 1u);   // the change still ran
+    }
+}
+
+// An edit_structure() inside another's change on the same figure folds into
+// the outer step: one step for both additions, undone by one undo.
+TEST(OpsUndo, NestedEditStructureFoldsIntoOneStep)
+{
+    Installed    app;
+    Axes*        ax  = app.ax;
+    const size_t cnt = app.mgr.undo_count();
+
+    EXPECT_TRUE(edit_structure(&app.mgr,
+                               app.fig(),
+                               "outer",
+                               [&app, ax](StructureChange&)
+                               {
+                                   ax->line(XS, YS);
+                                   EXPECT_FALSE(edit_structure(&app.mgr,
+                                                               app.fig(),
+                                                               "inner",
+                                                               [ax](StructureChange&)
+                                                               { ax->line(XS, YS); }));
+                               }));
+    EXPECT_EQ(app.mgr.undo_count(), cnt + 1);
+    EXPECT_EQ(ax->series().size(), 4u);
+
+    ASSERT_TRUE(app.mgr.undo());
+    EXPECT_EQ(ax->series().size(), 2u);   // not deferred: the flips apply at once
 }

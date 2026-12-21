@@ -312,6 +312,9 @@ Pending make_absent(Transaction& t)
             continue;
         it.snap    = SeriesClipboard::snapshot(*live);
         it.node_id = live->node_id();
+        // The undo step's Create needs its samples (the step's
+        // edit_structure() keeps only those it is told of).
+        keep_samples(*live);
         if (t.host.removed)
             t.host.removed(*axes, *live, t.move);
         // Hidden first: an auto-fitted view re-fits to what remains even
@@ -364,10 +367,10 @@ size_t record_new(const Host&                   host,
     std::vector<ipc::FigureDocument> befores;
     for (Figure* fig : figs)
     {
-        // Captured, every node has an ID (a window's host named its own).
-        auto d = ipc::capture_figure_document(*fig, 0);
-        if (!d)
-            return 0;
+        // Encoded, every node has an ID (a window's host named its own).  No
+        // samples: the step's ops are Creates, undone by Removes.
+        ipc::FigureDocument d;
+        d.doc = ipc::encode_figure_doc(*fig);
         std::vector<ipc::SeriesOp> removes;
         for (const SeriesRef& ref : made)
             if (host.figure(ref.owner.figure) == fig)
@@ -377,9 +380,9 @@ size_t record_new(const Host&                   host,
                 op.series = ref.series->node_id();
                 removes.push_back(std::move(op));
             }
-        if (!ipc::apply_ops(*d, removes))
+        if (!ipc::apply_ops(d, removes))
             return 0;
-        befores.push_back(std::move(*d));
+        befores.push_back(std::move(d));
     }
     return record_structure(host.undo, figs, std::move(befores), description) ? made.size() : 0;
 }

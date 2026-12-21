@@ -40,6 +40,7 @@
 #include <vector>
 
 #include "ipc/figure_document.hpp"
+#include "ipc/figure_ops.hpp"
 #include "ipc/message.hpp"
 
 namespace spectra
@@ -50,15 +51,20 @@ class Figure;
 class Series;
 class UndoManager;
 
-// What a structure change tells edit_structure() about what it did.
+// What a structure change tells edit_structure() about what it did.  The
+// samples the step needs are those of the series it names here and with
+// keep_samples(): call keep_samples() before changing or destroying a
+// series' samples.
 struct StructureChange
 {
     // Series it took out of their axes that the axes still list until the
     // end of the frame (series_ops::Host::remove defers the removal): gone.
     std::vector<const Series*> leaving;
-    // Series whose samples it changed in place (the data editor): made again
-    // with their samples (a Remove and a Create of the same node ID).
+    // Series whose samples it replaced in place (a transform's overwrite):
+    // a Samples op each (the series keeps its object and node ID).
     std::vector<const Series*> resampled;
+    // Points it rewrote in place (the data editor): a Points op each.
+    std::vector<ipc::PointsEdit> points;
 };
 
 // What an edit hook gets (UndoManager::set_edit_hook()).
@@ -68,11 +74,20 @@ struct DocEdit
     ipc::FigureDocument        before;    // its document before the change (no samples but below)
     std::vector<ipc::SeriesOp> ops;       // the change: before -> the figure now
     std::vector<ipc::SeriesOp> inverse;   // what undoes it on `before`
-    // An edit_structure(): `before` has the samples, `ops` and `inverse` are
+    // An edit_structure(): `before` has the samples of the series the change
+    // named (StructureChange, keep_samples()), `ops` and `inverse` are
     // empty, and the hook finds them (structure_edit_ops()), naming the new
     // nodes with IDs of its own.  It may leave the action without callbacks
     // when nothing changed.
     const StructureChange* structure = nullptr;
+    // Set by a hook that has the figure but cannot make its step: the edit
+    // is not undoable (no step by pointer is made instead).
+    mutable bool refused = false;
+    // An edit_structure() step dropped after the hook made part of it (or
+    // its process queued ops for it): the hook forgets what it kept for the
+    // step (a window marks the ops queued, which reach the backend in no
+    // step) and returns.  `figure` is one of the step's figures.
+    bool dropped = false;
 };
 
 // Runs @p change on @p fig, records it as Set ops by node ID and pushes one
@@ -90,9 +105,9 @@ bool edit(UndoManager*                 mgr,
 // moved, a series' kind or samples changed), as edit() is for properties:
 // runs @p change on @p figures and pushes one undo step named @p label that
 // holds, per figure, the inverse of the ops that bring the figure's document
-// before the change (with its samples) to the figure after it
-// (ipc::structure_ops(): Remove, Layout, Create/Move in the final order,
-// then Set).  A change may span several figures (a move between figures).
+// before the change (with the samples of the series it names) to the figure
+// after it (ipc::structure_ops(): Remove, Layout, Create/Move in the final
+// order, Samples/Points, then Set).  A change may span several figures (a move between figures).
 // The edit hook makes each figure's step as for edit() (in-process OpsUndo
 // flips the ops by FigureId at the frame end; a window queues them for the
 // backend, without the ops its series_ops host queued already, and names
@@ -120,6 +135,18 @@ inline bool edit_structure(UndoManager*                                 mgr,
 // An edit_structure() called from inside another's change, on figures that
 // one has, runs its change only: the outer step holds it (and what it tells).
 //
+// The document before keeps no samples but those of the series the change
+// names: keep_samples() ones (as they were then) and `leaving` ones (as they
+// are after the change).  A series the change destroys at once or whose
+// samples it changes must be kept first, or its step does not invert.
+
+// Inside an edit_structure() change: the step's document before keeps the
+// samples @p series has now (a series of one of its figures since before the
+// change; nothing otherwise, or once kept already).  Call it before the
+// change destroys the series or changes its samples.
+void keep_samples(const Series& series);
+
+//
 // edit_structure() of a change made already: @p befores are the documents
 // (with samples) of @p figs before it, in the same order.
 bool record_structure(UndoManager*                     mgr,
@@ -143,6 +170,11 @@ bool structure_edit_ops(const DocEdit&              e,
                         std::vector<ipc::SeriesOp>& ops,
                         std::vector<ipc::SeriesOp>& inverse,
                         std::string*                why = nullptr);
+
+// False, with the reason in @p why, when an inverse op of a structure edit
+// makes a series again without samples: the edit took it out without
+// keep_samples(), and its undo would bring it back empty.
+bool restores_samples(std::span<const ipc::SeriesOp> inverse, std::string* why = nullptr);
 
 // The flip of a step of ops on @p fig (undo and redo alike): the ops that
 // still apply to the figure as it is now are applied, and their inverse

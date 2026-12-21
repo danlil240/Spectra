@@ -221,6 +221,10 @@ enum SeriesOpKind : uint8 {
     MOVE = 2,     // series `series` (with its data and properties) to `axes` at `index`
     SET = 3,      // properties `props` of a node to their values in `state`
     LAYOUT = 4,   // the figure's 2D axes, their grid cells and twins, as `entry`
+    // In place: the series keeps its node ID (and, in a window, its object).
+    SAMPLES = 5,  // series `series` takes `samples` (as CREATE's)
+    POINTS = 6,   // points [index, index + n) of series `series` take the n
+                  // points of samples[0]; the point count stays
 }
 
 table SamplesBuffer {
@@ -231,12 +235,13 @@ table SeriesOp {
     kind: SeriesOpKind = REMOVE;
     series: uint64 = 0;
     // CREATE, MOVE: the axes, and the series' place among that axes' series (past
-    // the end: last).
+    // the end: last).  POINTS: `index` is the first point it overwrites.
     axes: uint64 = 0;
     index: uint32 = 0;
     // CREATE: a doc_state.fbs SeriesEntry buffer (its `axes` is not used) and
     // samples buffers in the order they apply (the first replaces, the rest
-    // append).
+    // append).  SAMPLES: samples buffers as CREATE's (one at least).  POINTS:
+    // one SeriesData buffer whose x, y (and z) are the new points.
     entry: [ubyte];
     samples: [SamplesBuffer];
     // SET: the node's table (a PropertyNode value): FIGURE; AXES the axes

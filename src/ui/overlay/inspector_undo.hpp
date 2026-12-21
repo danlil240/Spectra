@@ -457,8 +457,8 @@ inline std::string push_axes_props_undo(UndoManager*          mgr,
     const std::string what = describe_axes_change(before, after);
     if (!mgr || what.empty())
         return what;
-    Axes* ptr = &ax;
-    mgr->push(UndoAction::property_change(
+    Axes*      ptr    = &ax;
+    UndoAction action = UndoAction::property_change(
         what,
         [live, ptr, before]()
         {
@@ -469,7 +469,13 @@ inline std::string push_axes_props_undo(UndoManager*          mgr,
         {
             if (Axes* t = find_live_axes(live, ptr))
                 apply_axes_props(*t, after);
-        }));
+        });
+    // A switch of autoscale mode (to Manual) freezes the limits where they
+    // are when it runs: as ops, OpsUndo's run of the undo at push time would
+    // fix them then, where the callback fixes them when the user undoes.  Such
+    // a step keeps its callbacks.
+    action.as_ops = before.autoscale == after.autoscale;
+    mgr->push(std::move(action));
     return what;
 }
 

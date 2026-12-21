@@ -22,7 +22,8 @@
 //
 // The action keeps its callbacks when its undo changed no document property,
 // changed a figure's structure (axes, series, grid, twins, annotation
-// counts), or redo did not give A back.
+// counts), or redo did not give A back (the figure is then put back to A by
+// ops, when only properties differ, so the push leaves it as the edit did).
 //
 // Undo and redo are the same flip of a step: the ops that still apply to the
 // figure as it is now are applied, and their inverse becomes the step.  The

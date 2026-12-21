@@ -20,6 +20,7 @@
 #include "ui/commands/ops_undo.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/commands/undoable_property.hpp"
+#include "ui/overlay/inspector_undo.hpp"
 
 using namespace spectra;
 
@@ -320,4 +321,92 @@ TEST(OpsUndo, ExplicitLimitsUndoAsTheCallbacksDo)
         EXPECT_DOUBLE_EQ(got->max, want->max);
     }
     EXPECT_EQ(app.ax->get_autoscale_mode(), ref_ax.get_autoscale_mode());
+}
+
+// Reset view does not opt in (auto_fit() leaves the limits autoscaled, which
+// its redo does not give back): the push leaves the figure as the action did.
+TEST(OpsUndo, ResetViewKeepsCallbacksAndLeavesTheFigure)
+{
+    Fixture app;
+    undoable_reset_view(&app.mgr, *app.registry.get(app.ids[0]));
+    EXPECT_FALSE(app.last_by_ops);
+
+    auto        ref    = make_figure();
+    Axes&       ref_ax = *ref->axes_mut()[0];
+    UndoManager plain;
+    undoable_reset_view(&plain, *ref);
+
+    ASSERT_EQ(app.ax->explicit_xlim().has_value(), ref_ax.explicit_xlim().has_value());
+    expect_xlim(*app.ax, ref_ax.x_limits().min, ref_ax.x_limits().max);
+    EXPECT_EQ(app.ax->get_autoscale_mode(), ref_ax.get_autoscale_mode());
+}
+
+// An opted-in action whose redo does not give the pushed state back keeps its
+// callbacks, and the figure is put back as the edit left it.
+TEST(OpsUndo, FailedRedoCheckPutsTheFigureBack)
+{
+    Fixture app;
+    Axes*   ax = app.ax;
+    ax->title("New");
+    app.mgr.push(UndoAction::property_change(
+        "retitle",
+        [ax]() { ax->title("T0"); },
+        [ax]() { ax->title("Other"); }));
+    EXPECT_FALSE(app.last_by_ops);
+    EXPECT_EQ(ax->title(), "New");
+    ASSERT_TRUE(app.mgr.undo());
+    EXPECT_EQ(ax->title(), "T0");
+}
+
+// The inspector's series style step with a colour that follows the palette:
+// undo gives the palette slot back, redo the explicit colour.
+TEST(OpsUndo, SeriesStyleWithPaletteColour)
+{
+    Fixture app;
+    Series* s = app.series(0);
+    s->set_auto_color_index(1);
+    const ui::SeriesStyleState before = ui::capture_series_style(*s);
+    s->set_color(Color{1.f, 0.f, 0.f});
+    const ui::SeriesStyleState after = ui::capture_series_style(*s);
+    ASSERT_NE(before.auto_color_index, after.auto_color_index);
+
+    EXPECT_FALSE(ui::push_series_style_undo(&app.mgr, *s, before, after).empty());
+    EXPECT_TRUE(app.last_by_ops);
+
+    ASSERT_TRUE(app.mgr.undo());
+    EXPECT_EQ(s->auto_color_index(), before.auto_color_index);
+    EXPECT_EQ(s->color_letter(), before.color_letter);
+    expect_color(s->color(), before.color);
+    ASSERT_TRUE(app.mgr.redo());
+    EXPECT_EQ(s->auto_color_index(), after.auto_color_index);
+    expect_color(s->color(), after.color);
+}
+
+// The inspector's axes step keeps its callbacks when the autoscale mode
+// changed (a switch freezes the limits when it runs); a figure's share_x
+// switch converts and undoes.
+TEST(OpsUndo, AutoscaleSwitchKeepsCallbacksShareConverts)
+{
+    Fixture                  app;
+    const ui::AxesPropsState before = ui::capture_axes_props(*app.ax);
+    const AutoscaleMode      to =
+        before.autoscale == AutoscaleMode::Manual ? AutoscaleMode::Padded : AutoscaleMode::Manual;
+    app.ax->autoscale_mode(to);
+    EXPECT_FALSE(
+        ui::push_axes_props_undo(&app.mgr, *app.ax, before, ui::capture_axes_props(*app.ax))
+            .empty());
+    EXPECT_FALSE(app.last_by_ops);
+    ASSERT_TRUE(app.mgr.undo());
+    EXPECT_EQ(app.ax->get_autoscale_mode(), before.autoscale);
+
+    Figure&                    fig     = *app.registry.get(app.ids[0]);
+    const ui::FigurePropsState fbefore = ui::capture_figure_props(fig);
+    fig.share_x(ShareAxes::All);
+    EXPECT_FALSE(
+        ui::push_figure_props_undo(&app.mgr, fig, fbefore, ui::capture_figure_props(fig)).empty());
+    EXPECT_TRUE(app.last_by_ops);
+    ASSERT_TRUE(app.mgr.undo());
+    EXPECT_EQ(fig.share_x(), ShareAxes::None);
+    ASSERT_TRUE(app.mgr.redo());
+    EXPECT_EQ(fig.share_x(), ShareAxes::All);
 }

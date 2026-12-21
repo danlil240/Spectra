@@ -42,6 +42,31 @@ bool is_document(const Figure& fig, std::span<const uint8_t> doc)
            && left.empty();
 }
 
+// Puts @p fig back to document @p doc when only properties differ: the ops
+// from it to the figure, inverted on it.  False (with @p why) when the
+// structure differs or the ops do not apply.
+bool restore_document(Figure& fig, std::span<const uint8_t> doc, std::string& why)
+{
+    if (!same_structure(doc, ipc::encode_figure_doc(fig)))
+    {
+        why = "its structure changed";
+        return false;
+    }
+    std::vector<ipc::SeriesOp> done;   // doc -> the figure
+    if (!ipc::property_ops(fig, doc, done))
+    {
+        why = "the document does not decode";
+        return false;
+    }
+    if (done.empty())
+        return true;
+    ipc::FigureDocument before;
+    before.doc.assign(doc.begin(), doc.end());
+    std::vector<ipc::SeriesOp> back;
+    return ipc::invert_ops(before, done, back, &why)
+           && ipc::apply_ops(fig, back, ipc::OpsMode::Strict, &why);
+}
+
 }   // namespace
 
 OpsUndo::OpsUndo(Figures figures) : figures_(std::move(figures)) {}
@@ -97,20 +122,33 @@ void OpsUndo::pushed(UndoAction& action)
         step->figure = s.id;
         steps.push_back(std::move(step));
     }
-    // Back to A.
+    // Back to A.  A figure redo does not give back is put back to A here, so
+    // the push leaves every figure as the edit did; the action then keeps
+    // its callbacks.
     action.redo_fn();
-    if (!ok || steps.empty())
-        return;
+    bool back = true;
     for (const Seen& s : seen)
-        if (!is_document(*s.fig, s.after))
-        {
+    {
+        if (is_document(*s.fig, s.after))
+            continue;
+        back = false;
+        std::string why;
+        if (restore_document(*s.fig, s.after, why))
             SPECTRA_LOG_WARN("undo",
-                             "figure {}: \"{}\" does not redo to where it was; it keeps its "
-                             "callbacks",
+                             "figure {}: \"{}\" does not redo to where it was; put back, it "
+                             "keeps its callbacks",
                              s.id,
                              action.description);
-            return;
-        }
+        else
+            SPECTRA_LOG_WARN("undo",
+                             "figure {}: \"{}\" does not redo to where it was and cannot be "
+                             "put back: {}",
+                             s.id,
+                             action.description,
+                             why);
+    }
+    if (!back || !ok || steps.empty())
+        return;
 
     const auto flip = [self = weak_from_this(), steps]
     {

@@ -472,11 +472,12 @@ inline void undoable_reset_view(UndoManager* mgr, Figure& fig)
     auto after = capture_figure_axes(fig);
     if (mgr)
     {
-        mgr->push(UndoAction::property_change(
-            "Reset view",
-            [before]() { restore_figure_axes(before); },
-            [after]() { restore_figure_axes(after); },
-            &fig));
+        // Not as ops: auto_fit() leaves the limits autoscaled, but the redo
+        // callback sets them explicit, so it never gives the pushed state back.
+        mgr->push(UndoAction{"Reset view",
+                             [before]() { restore_figure_axes(before); },
+                             [after]() { restore_figure_axes(after); },
+                             &fig});
     }
 }
 

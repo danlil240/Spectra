@@ -15,12 +15,45 @@
 #include <spectra/series_stats.hpp>
 
 #include "doc/doc_state.hpp"
+#include "doc/state_util.hpp"
 
 namespace spectra::doc
 {
 
 namespace
 {
+
+// What the C++ setters of @p props change besides them, in @p now (the
+// state of @p node with @p props copied in).  Most change nothing else.
+template <class S, class Prop, class Node>
+void follow_setters(S& /*now*/, const std::vector<Prop>& /*props*/, const Node& /*node*/)
+{
+}
+
+// Axes::autoscale_mode() drops the explicit limits when it sets an automatic
+// mode, and fixes the shown ones when it switches to Manual: so does a set of
+// AutoscaleMode, for each axis whose limits the same set does not give.
+void follow_setters(fb::AxesStateT& now, const std::vector<AxesProp>& props, const Axes& node)
+{
+    const auto has = [&](AxesProp p)
+    { return std::find(props.begin(), props.end(), p) != props.end(); };
+    if (!has(AxesProp::AutoscaleMode))
+        return;
+    const bool manual = now.autoscale_mode == fb::AutoscaleMode::Manual;
+    if (manual && node.autoscale_mode() == AutoscaleMode::Manual)
+        return;   // no switch
+    const auto follow = [&](AxesProp prop, std::unique_ptr<fb::Limits>& limits, AxisLimits shown)
+    {
+        if (has(prop))
+            return;
+        if (!manual)
+            limits.reset();
+        else if (!limits)
+            limits = detail::limits_state(shown);
+    };
+    follow(AxesProp::XLimits, now.x_limits, node.x_limits());
+    follow(AxesProp::YLimits, now.y_limits, node.y_limits());
+}
 
 template <class S, class Node>
 bool set_node(Node& node, std::span<const uint16_t> ids, std::span<const uint8_t> state)
@@ -42,6 +75,7 @@ bool set_node(Node& node, std::span<const uint16_t> ids, std::span<const uint8_t
         return false;
     S now = capture(node);
     copy_props(now, *src, props);
+    follow_setters(now, props, node);
     apply(now, node);
     return true;
 }

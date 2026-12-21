@@ -75,6 +75,11 @@ TEST(SetSamples, AddSeriesBuildsItsType)
         {"violin", [](const auto& e) { return e.kind.AsViolinState() != nullptr; }},
         {"image", [](const auto& e) { return e.kind.AsImageState() != nullptr; }},
         {"contour", [](const auto& e) { return e.kind.AsContourState() != nullptr; }},
+        {"chunked_line", [](const auto& e) { return e.kind.AsChunkedLineState() != nullptr; }},
+        {"shapes", [](const auto& e) { return e.kind.AsShapesState() != nullptr; }},
+        {"custom:plugin_type",
+         [](const auto& e)
+         { return e.kind.AsCustomState() != nullptr && e.plugin_type == "plugin_type"; }},
     };
     for (size_t i = 0; i < kinds.size(); ++i)
     {
@@ -92,8 +97,8 @@ TEST(SetSamples, AddSeriesBuildsItsType)
         {"line3d", [](const auto& e) { return e.kind.AsLine3DState() != nullptr; }},
         {"scatter3d", [](const auto& e) { return e.kind.AsScatter3DState() != nullptr; }},
         {"surface", [](const auto& e) { return e.kind.AsSurfaceState() != nullptr; }},
-        // A mesh draws as a line3d.
-        {"mesh", [](const auto& e) { return e.kind.AsLine3DState() != nullptr; }},
+        {"mesh", [](const auto& e) { return e.kind.AsMeshState() != nullptr; }},
+        {"shapes3d", [](const auto& e) { return e.kind.AsShapes3DState() != nullptr; }},
     };
     for (size_t i = 0; i < kinds3.size(); ++i)
     {

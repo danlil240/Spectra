@@ -147,7 +147,7 @@ HandleResult handle_req_create_axes(DaemonContext& ctx, ClientSlot& slot, const 
 
     ctx.fig_model.set_grid(req->figure_id, req->grid_rows, req->grid_cols);
 
-    auto axes_idx = ctx.fig_model.add_axes(req->figure_id, 0.0f, 1.0f, 0.0f, 1.0f, req->is_3d);
+    auto axes_idx = ctx.fig_model.add_axes(req->figure_id, req->is_3d);
 
     SPECTRA_LOG_DEBUG("daemon",
                       "Python: created axes {}{} in figure {}",

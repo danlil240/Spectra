@@ -402,19 +402,21 @@ void record_added(const Host&                 host,
     t->host = host;
     for (Series* s : created)
     {
-        if (!axes_owns_series(*axes, s) || !can_snapshot(*s))
+        if (!axes_owns_series(*axes, s))
+            continue;
+        // Every new series reaches the figure's other copies; only one that
+        // can be snapshot (and so removed and brought back) is an undo step.
+        if (host.added)
+            host.added(*axes, *s, false, place_without(*axes, s, {}));
+        if (!can_snapshot(*s))
             continue;
         Item it;
         it.owner = owner;
         it.cell  = cell_of(host, s);
         t->items.push_back(std::move(it));
     }
-    if (t->items.empty())
-        return;
-    if (host.added)
-        for (const Item& it : t->items)
-            host.added(*axes, *it.cell->live, false, place_without(*axes, it.cell->live, {}));
-    push(host, description, nullptr, t);
+    if (!t->items.empty())
+        push(host, description, nullptr, t);
 }
 
 size_t remove_series(const Host&                   host,

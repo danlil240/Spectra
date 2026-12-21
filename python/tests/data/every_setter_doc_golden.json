@@ -95,10 +95,6 @@
       "tick_size": 0.0,
       "title_size": 18.0,
       "x_datetime": true,
-      "x_limits": {
-       "lower": 0.0,
-       "upper": 1.0
-      },
       "x_tick_labels_visible": true,
       "x_time_origin": 0.0,
       "xscale": "Log10",
@@ -115,10 +111,6 @@
        ]
       },
       "y_datetime": false,
-      "y_limits": {
-       "lower": 0.0,
-       "upper": 1.0
-      },
       "y_tick_labels_visible": true,
       "yscale": "Sqrt",
       "yticks": {}
@@ -527,14 +519,6 @@
       },
       "tick_size": 0.0,
       "title_size": 14.0,
-      "x_limits": {
-       "lower": 0.0,
-       "upper": 1.0
-      },
-      "y_limits": {
-       "lower": 0.0,
-       "upper": 1.0
-      },
       "z_limits": {
        "lower": -1.0,
        "upper": 1.0

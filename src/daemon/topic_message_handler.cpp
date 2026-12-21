@@ -247,7 +247,7 @@ HandleResult handle_req_subscribe_topic(DaemonContext&      ctx,
 
         auto fid = ctx.fig_model.create_figure(req->name);
         ctx.graph.register_figure(fid, req->name);
-        ctx.fig_model.add_axes(fid, 0.0f, 1.0f, 0.0f, 1.0f, is_3d);
+        ctx.fig_model.add_axes(fid, is_3d);
         ctx.graph.assign_figure(fid, slot.window_id);
 
         auto assigned = ctx.graph.figures_for_window(slot.window_id);

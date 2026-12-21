@@ -121,11 +121,14 @@ std::vector<AxesBase*> document_axes(Figure& figure)
 }
 
 // See capture_document().  The figure owns its axes and series as non-const
-// objects; only this view of them is const.
+// objects; only this view of them is const.  New IDs follow the figure's
+// mark, which keeps the largest ID given or met: a removed node's ID is not
+// given again while the figure lives.
 void assign_node_ids(const Figure& figure)
 {
-    const std::vector<AxesBase*> axes    = document_axes(const_cast<Figure&>(figure));
-    uint64_t                     largest = 0;
+    auto&                        owner   = const_cast<Figure&>(figure);
+    const std::vector<AxesBase*> axes    = document_axes(owner);
+    uint64_t                     largest = figure.node_id_mark();
     auto                         note    = [&](uint64_t id)
     {
         if ((id >> NODE_COUNTER_BITS) == 0)
@@ -154,6 +157,7 @@ void assign_node_ids(const Figure& figure)
             if (s)
                 give(*s);
     }
+    owner.set_node_id_mark(largest);
 }
 
 // Gives @p object the properties that differ between @p prev and @p next (an

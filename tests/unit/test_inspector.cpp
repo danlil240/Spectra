@@ -844,6 +844,183 @@ TEST_F(InspectorImGui, EditIsRecordedWhenTheInspectorIsHiddenMidDrag)
     EXPECT_FLOAT_EQ(line.width(), w0);
 }
 
+// The bulk bar's Delete removes everything the one click lists as ONE undo
+// step named for the count, and undo brings them all back in order.
+TEST_F(InspectorImGui, BulkDeleteIsOneUndoStep)
+{
+    Figure             fig;
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f};
+    auto&              s0 = ax.line(x, x).label("alpha");
+    ax.line(x, x).label("beta");
+    auto& s2 = ax.line(x, x).label("gamma");
+
+    SeriesClipboard  clipboard;
+    UndoManager      undo;
+    SelectionContext ctx;
+    ctx.add_series(&fig, &ax, &ax, 0, &s0, 0);
+    ctx.add_series(&fig, &ax, &ax, 0, &s2, 2);
+    Inspector insp;
+    insp.set_context(ctx);
+    insp.set_series_clipboard(&clipboard);
+    insp.set_undo_manager(&undo);
+
+    ImGuiIO& io    = ImGui::GetIO();
+    auto     frame = [&]()
+    {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(400, 2000));
+        ImGui::Begin("inspector_test");
+        insp.draw(fig);
+        ImGui::End();
+        ImGui::Render();
+    };
+    // The bar's Delete button: its trash glyph and label in the error colour
+    // at the bar's alpha (the rows' trash glyphs are another alpha), as
+    // SeriesListDelete finds the rows' trash by colour.
+    auto delete_btn = [&]()
+    {
+        io.AddMousePosEvent(-100.0f, -100.0f);
+        frame();
+        const ImVec4 red  = ImVec4(theme().error.r, theme().error.g, theme().error.b, 0.85f);
+        const ImU32  want = ImGui::ColorConvertFloat4ToU32(red);
+        std::vector<std::array<float, 4>> boxes;
+        ImGuiContext*                     g = ImGui::GetCurrentContext();
+        for (ImGuiWindow* win : g->Windows)
+        {
+            for (const ImDrawVert& v : win->DrawList->VtxBuffer)
+            {
+                if (v.col != want)
+                    continue;
+                bool merged = false;
+                for (auto& b : boxes)
+                {
+                    if (std::fabs(v.pos.y - b[1]) < 12.0f || std::fabs(v.pos.y - b[3]) < 12.0f)
+                    {
+                        b      = {std::min(b[0], v.pos.x),
+                                  std::min(b[1], v.pos.y),
+                                  std::max(b[2], v.pos.x),
+                                  std::max(b[3], v.pos.y)};
+                        merged = true;
+                        break;
+                    }
+                }
+                if (!merged)
+                    boxes.push_back({v.pos.x, v.pos.y, v.pos.x, v.pos.y});
+            }
+        }
+        return boxes;
+    };
+    auto click = [&](float px, float py)
+    {
+        io.AddMousePosEvent(px, py);
+        frame();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        frame();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        frame();
+    };
+
+    for (int i = 0; i < 30; ++i)
+        frame();   // sections animate open
+    auto btns = delete_btn();
+    ASSERT_EQ(btns.size(), 1u);
+
+    click((btns[0][0] + btns[0][2]) * 0.5f, (btns[0][1] + btns[0][3]) * 0.5f);
+    ASSERT_EQ(ax.series().size(), 1u);
+    EXPECT_EQ(ax.series()[0]->label(), "beta");
+    ASSERT_EQ(undo.undo_count(), 1u);
+    EXPECT_EQ(undo.undo_description(), "Delete 2 series");
+    ASSERT_TRUE(undo.undo());
+    ASSERT_EQ(ax.series().size(), 3u);
+    EXPECT_EQ(ax.series()[0]->label(), "alpha");
+    EXPECT_EQ(ax.series()[1]->label(), "beta");
+    EXPECT_EQ(ax.series()[2]->label(), "gamma");
+}
+
+// Without a command registry the Style chips still apply with an undo step
+// (the style.<name> command's kind), and undo restores the previous style.
+TEST_F(InspectorImGui, StyleChipWithoutRegistryIsUndoable)
+{
+    Figure fig;
+    fig.subplot(1, 1, 1);
+
+    UndoManager      undo;
+    SelectionContext ctx;   // None: the figure page carries the STYLE section
+    Inspector        insp;
+    insp.set_context(ctx);
+    insp.set_undo_manager(&undo);
+
+    ImGuiIO& io    = ImGui::GetIO();
+    auto     frame = [&]()
+    {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(400, 2000));
+        ImGui::Begin("inspector_test");
+        insp.draw(fig);
+        ImGui::End();
+        ImGui::Render();
+    };
+    auto click = [&](float px, float py)
+    {
+        io.AddMousePosEvent(px, py);
+        frame();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        frame();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        frame();
+    };
+    // The chips' fills with the pointer away: the active one in the accent
+    // tint, the idle ones in the elevated surface (widgets::chip).
+    auto chip_pts = [&](const ImVec4& fill)
+    {
+        const ImU32         want = ImGui::ColorConvertFloat4ToU32(fill);
+        std::vector<ImVec2> pts;
+        ImGuiContext*       g = ImGui::GetCurrentContext();
+        for (ImGuiWindow* win : g->Windows)
+            for (const ImDrawVert& v : win->DrawList->VtxBuffer)
+                if (v.col == want)
+                    pts.emplace_back(v.pos.x, v.pos.y);
+        return pts;
+    };
+
+    for (int i = 0; i < 30; ++i)
+        frame();   // sections animate open
+    io.AddMousePosEvent(-100.0f, -100.0f);
+    frame();
+    const ImVec4 active_fill(theme().accent.r, theme().accent.g, theme().accent.b, 0.22f);
+    const ImVec4 idle_fill(theme().bg_elevated.r,
+                           theme().bg_elevated.g,
+                           theme().bg_elevated.b,
+                           0.55f);
+    const auto   act = chip_pts(active_fill);
+    ASSERT_FALSE(act.empty());
+    std::array<float, 4> a = {act[0].x, act[0].y, act[0].x, act[0].y};
+    for (const ImVec2& p : act)
+    {
+        a[0] = std::min(a[0], p.x);
+        a[1] = std::min(a[1], p.y);
+        a[2] = std::max(a[2], p.x);
+        a[3] = std::max(a[3], p.y);
+    }
+    // The idle chip right after the active one on its row.
+    float next_x = -1.0f;
+    for (const ImVec2& p : chip_pts(idle_fill))
+        if (p.y >= a[1] - 2.0f && p.y <= a[3] + 2.0f && p.x > a[2]
+            && (next_x < 0.0f || p.x < next_x))
+            next_x = p.x;
+    if (next_x < 0.0f)
+        GTEST_SKIP() << "no idle chip next to the active one";
+
+    click(next_x + 6.0f, (a[1] + a[3]) * 0.5f);
+    ASSERT_EQ(undo.undo_count(), 1u);
+    EXPECT_FALSE(fig.style_name().empty());
+    ASSERT_TRUE(undo.undo());
+    EXPECT_TRUE(fig.style_name().empty());
+}
+
 TEST_F(InspectorImGui, NarrowPanelStacksFieldRows)
 {
     // Lay out one slider row in a window of the given width; return the

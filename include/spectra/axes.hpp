@@ -109,6 +109,10 @@ class AxesBase
     std::uint64_t node_id() const { return node_id_; }
     void          set_node_id(std::uint64_t id) { node_id_ = id; }
 
+    // Unique in this process and never reused (unlike node_id(), which is 0
+    // until the figure's document is first captured).  Not copied.
+    std::uint64_t instance_id() const { return instance_id_; }
+
     /// Safely remove all series, notifying the renderer to defer GPU cleanup.
     /// Always prefer this over series_mut().clear().
     void clear_series();
@@ -251,6 +255,9 @@ class AxesBase
     SeriesRemovedCallback                on_series_removed_;
     DestroyedCallback                    on_destroyed_;
     EventSystem*                         event_system_ = nullptr;
+    // Process-unique, never reused, not copied: see instance_id().
+    static std::uint64_t next_instance_id();
+    std::uint64_t        instance_id_ = next_instance_id();
 };
 
 /// @brief A 2D coordinate system that owns line, scatter, statistical and shape series.

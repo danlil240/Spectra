@@ -170,6 +170,7 @@ set(SPECTRA_UNIT_TESTS
     test_ui_icons
     test_svg_export
     test_pdf_export
+    test_draw_list
     test_annotations
     test_resize_layout
     test_layout_manager
@@ -1204,6 +1205,7 @@ if(SPECTRA_BUILD_BENCHMARKS)
     add_spectra_bench(bench_render)
     add_spectra_bench(bench_frame_flow)
     add_spectra_bench(bench_ui)
+    add_spectra_bench(bench_vector_export)
 
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/bench/bench_phase2.cpp)
         add_spectra_bench(bench_phase2)

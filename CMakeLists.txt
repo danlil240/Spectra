@@ -315,6 +315,7 @@ file(GLOB_RECURSE SPECTRA_ANIM_SOURCES   src/anim/*.cpp)
 file(GLOB_RECURSE SPECTRA_IO_SOURCES     src/io/*.cpp)
 file(GLOB_RECURSE SPECTRA_DATA_SOURCES  src/data/*.cpp)
 file(GLOB_RECURSE SPECTRA_MATH_SOURCES  src/math/*.cpp)
+file(GLOB_RECURSE SPECTRA_DRAW_SOURCES  src/draw/*.cpp)
 file(GLOB_RECURSE SPECTRA_DOC_SOURCES   src/doc/*.cpp)
 file(GLOB_RECURSE SPECTRA_IPC_SOURCES   src/ipc/*.cpp)
 file(GLOB SPECTRA_DAEMON_SOURCES
@@ -503,6 +504,7 @@ add_library(spectra-core
     ${SPECTRA_IO_SOURCES}
     ${SPECTRA_DATA_SOURCES}
     ${SPECTRA_MATH_SOURCES}
+    ${SPECTRA_DRAW_SOURCES}
     ${SPECTRA_DOC_SOURCES}
     src/ui/overlay/knob_manager.cpp
     src/ui/camera/camera.cpp

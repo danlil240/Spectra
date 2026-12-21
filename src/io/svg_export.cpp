@@ -18,6 +18,7 @@
 #include <string_view>
 #include <vector>
 
+#include "draw/draw_list.hpp"
 #include "io/font_subset.hpp"
 #include "io/svg_export_internal.hpp"
 #include "io/text_metrics.hpp"
@@ -585,8 +586,12 @@ std::string svg_export_to_string(const Figure&        figure,
                                  const SvgStyle&      style,
                                  const SvgExportHost& host)
 {
+    // The scene is recorded once into a draw list; the SVG writer reads the list.
+    DrawList         list;
+    DrawListRecorder recorder(list, "SVG");
+    draw_vector_scene(figure, style, host, recorder);
     SvgWriter writer(style);
-    draw_vector_scene(figure, style, host, writer);
+    list.replay(writer);
     return writer.document(figure.width(), figure.height());
 }
 

@@ -28,6 +28,7 @@
 #include <utility>
 #include <vector>
 
+#include "draw/draw_list.hpp"
 #include "io/pdf_export_internal.hpp"
 #include "io/text_metrics.hpp"
 #include "io/vector_scene.hpp"
@@ -1087,7 +1088,11 @@ std::string pdf_export_to_string(std::span<const PdfPage> pages, const SvgExport
         PdfPageWriter writer(objs, res, w, h);
         if (!page.style.transparent_background)
             writer.background(page.style.background);
-        draw_vector_scene(fig, page.style, host, writer);
+        // The scene is recorded once into a draw list; the page writer reads the list.
+        DrawList         list;
+        DrawListRecorder recorder(list, "PDF");
+        draw_vector_scene(fig, page.style, host, recorder);
+        list.replay(writer);
         const int contents = objs.add(stream_object("", writer.content()));
         kids.push_back(objs.add("<< /Type /Page /Parent " + ref(tree) + " /MediaBox [0 0 "
                                 + pdf_num(w * PT_PER_PX, 2) + " " + pdf_num(h * PT_PER_PX, 2)

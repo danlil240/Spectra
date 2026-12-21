@@ -731,3 +731,79 @@ TEST_F(UiBridgeFixture, RenameSeriesLeavesNothing)
     EXPECT_EQ(s->label(), "renamed");
     EXPECT_EQ(pass(), 0u);
 }
+
+TEST_F(UiBridgeFixture, PlotAsHistogramLeavesNothing)
+{
+    // Data panel "Plot as Histogram" (the plot_as_converter of
+    // window_ui_context_builder.cpp): the provider's freshly plotted line gives
+    // way to the histogram right away — removed with a plain
+    // AxesBase::remove_series, which fires no hook and records no step — and
+    // plot_histograms() records the one "Plot as Histogram" step.  The line
+    // exists only inside that one call, so no step and no op may ever name it.
+    const auto& host   = ui_->imgui_ui->series_ops_host();
+    Axes*       target = top();
+
+    // 1. The provider's line, plotted directly: no hook, no undo step.
+    const std::vector<float> x{0.f, 1.f, 2.f, 3.f, 4.f};
+    const std::vector<float> y{1.f, 3.f, 2.f, 5.f, 4.f};
+    const size_t             steps = ui_->undo_mgr.undo_count();
+    Series* const            line  = &target->line(x, y);
+    EXPECT_EQ(ui_->undo_mgr.undo_count(), steps) << "plotting the line pushed a step";
+
+    // The converter's inputs, taken before the removal.
+    const auto        snap  = snapshot_as(*line, PlotKind::Histogram);
+    const std::string label = line->label();
+    ASSERT_TRUE(snap);
+
+    // 2. The converter removes the line right away, by pointer identity.
+    for (size_t i = 0; i < target->series().size(); ++i)
+        if (target->series()[i].get() == line)
+        {
+            ASSERT_TRUE(target->remove_series(i));
+            break;
+        }
+    EXPECT_EQ(ui_->undo_mgr.undo_count(), steps);
+
+    // 3. The histogram, as one step.  The converter passes the FigureManager's
+    // open / close; this figure has room for a subplot (two rows, no shared x),
+    // so the histogram goes on a new subplot and they are never called.
+    FigureId fig_id = INVALID_FIGURE_ID;
+    for (FigureId id : host.figure_ids())
+        if (Figure* f = host.figure(id); f && series_ops::figure_owns_axes(*f, target))
+            fig_id = id;
+    ASSERT_NE(fig_id, INVALID_FIGURE_ID);
+    const auto placed = plot_histograms(
+        host,
+        fig_id,
+        target,
+        {*snap},
+        label,
+        [](std::function<void(FigureId)>) {},
+        [](FigureId) {},
+        "Plot as Histogram");
+
+    EXPECT_EQ(ui_->undo_mgr.undo_count(), steps + 1) << "the histogram pushed no undo step";
+    ASSERT_EQ(placed.made.size(), 1u);
+    EXPECT_EQ(plot_kind_of(*placed.made.front()), PlotKind::Histogram);
+    // The line is gone and nothing else was left behind: the two fixture lines
+    // plus the one histogram, and no line on the axes it was plotted on.
+    EXPECT_EQ(target->series().size(), 1u);
+    size_t made = 0;
+    for (const auto& ax : figure_->axes())
+        made += ax->series().size();
+    EXPECT_EQ(made, 3u);
+    const size_t before = sent_ops_;
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_GT(sent_ops_, before);
+
+    // Undo takes the histogram — and the subplot it opened — away again.
+    ASSERT_TRUE(undo_step());
+    EXPECT_EQ(pass(), 0u);
+    size_t left = 0;
+    for (const auto& ax : figure_->axes())
+        left += ax->series().size();
+    EXPECT_EQ(left, 2u);
+    for (const auto& ax : figure_->axes())
+        for (const auto& s : ax->series())
+            EXPECT_NE(plot_kind_of(*s), PlotKind::Histogram) << "the histogram is gone";
+}

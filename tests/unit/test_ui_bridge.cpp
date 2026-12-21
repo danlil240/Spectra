@@ -1,0 +1,573 @@
+// test_ui_bridge.cpp — Discrete edits made through the real UI code of a window
+// process (shortcut keys, registered commands, inspector / menu helpers,
+// undo and redo) reach the backend as ops at once: the window bridge (the diff
+// of the live figure against the backend's document) finds NOTHING afterwards.
+//
+// The wiring mirrors src/agent/main.cpp: WindowOps + WindowUndo on the window's
+// UndoManager, the series structure hooks on the UI, and one pass() per edit
+// (apply_deferred, the bridge, take(), every queued op answered as the backend
+// applied it).  Test-first: a failure here is a UI path whose edit does not
+// become ops right away (or whose undo/redo leaves the bridge something).
+
+#include <gtest/gtest.h>
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include <spectra/axes.hpp>
+#include <spectra/color.hpp>
+#include <spectra/figure.hpp>
+#include <spectra/figure_registry.hpp>
+#include <spectra/series.hpp>
+
+#include "agent/window_ops.hpp"
+#include "agent/window_undo.hpp"
+#include "ipc/figure_document.hpp"
+#include "render/backend.hpp"
+#include "render/renderer.hpp"
+#include "ui/app/session_runtime.hpp"
+#include "ui/app/window_ui_context.hpp"
+#include "ui/app/window_ui_context_builder.hpp"
+#include "ui/commands/doc_edit.hpp"
+#include "ui/commands/plot_kind.hpp"
+#include "ui/commands/series_clipboard.hpp"
+#include "ui/commands/series_ops.hpp"
+#include "ui/commands/undoable_property.hpp"
+#include "ui/imgui/imgui_integration.hpp"
+#include "ui/theme/theme.hpp"
+
+using namespace spectra;
+
+namespace
+{
+constexpr uint64_t FIG  = 5;    // the window's figure, by IPC id
+constexpr uint64_t SELF = 11;   // this window's IPC id
+
+constexpr int kPress    = 1;
+constexpr int kNoMods   = 0;
+constexpr int kCtrlMods = 0x0002;
+constexpr int kKeyG     = 71;
+constexpr int kKeyZ     = 90;
+constexpr int kKeyY     = 89;
+
+// Backend that does nothing; enough to construct a Renderer / SessionRuntime.
+class NullBackend : public Backend
+{
+   public:
+    bool           init(bool) override { return true; }
+    void           shutdown() override {}
+    void           wait_idle() override {}
+    bool           create_surface(void*) override { return true; }
+    bool           create_swapchain(uint32_t, uint32_t) override { return true; }
+    bool           recreate_swapchain(uint32_t, uint32_t) override { return true; }
+    bool           create_offscreen_framebuffer(uint32_t, uint32_t) override { return true; }
+    PipelineHandle create_pipeline(PipelineType) override { return PipelineHandle{1}; }
+    BufferHandle   create_buffer(BufferUsage, size_t) override { return BufferHandle{1}; }
+    void           destroy_buffer(BufferHandle) override {}
+    void           upload_buffer(BufferHandle, const void*, size_t, size_t) override {}
+    TextureHandle  create_texture(uint32_t, uint32_t, const uint8_t*) override
+    {
+        return TextureHandle{1};
+    }
+    void     destroy_texture(TextureHandle) override {}
+    bool     begin_frame(FrameProfiler*) override { return true; }
+    void     end_frame(FrameProfiler*) override {}
+    void     begin_render_pass(const Color&) override {}
+    void     end_render_pass() override {}
+    void     bind_pipeline(PipelineHandle) override {}
+    void     bind_buffer(BufferHandle, uint32_t) override {}
+    void     bind_index_buffer(BufferHandle) override {}
+    void     bind_texture(TextureHandle, uint32_t) override {}
+    void     push_constants(const SeriesPushConstants&) override {}
+    void     set_viewport(float, float, float, float) override {}
+    void     set_scissor(int32_t, int32_t, uint32_t, uint32_t) override {}
+    void     set_line_width(float) override {}
+    void     draw(uint32_t, uint32_t) override {}
+    void     draw_instanced(uint32_t, uint32_t, uint32_t, uint32_t) override {}
+    void     draw_indexed(uint32_t, uint32_t, int32_t) override {}
+    bool     readback_framebuffer(uint8_t*, uint32_t, uint32_t) override { return false; }
+    uint32_t swapchain_width() const override { return 0; }
+    uint32_t swapchain_height() const override { return 0; }
+};
+
+class UiBridgeFixture : public ::testing::Test
+{
+   protected:
+    void SetUp() override
+    {
+        ui::ThemeManager::set_current(&theme_mgr_);
+        theme_mgr_.ensure_initialized();
+        renderer_ = std::make_unique<Renderer>(backend_, theme_mgr_);
+        session_  = std::make_unique<SessionRuntime>(backend_, *renderer_, registry_);
+
+        auto fig = std::make_unique<Figure>(FigureConfig{.width = 800, .height = 600});
+        for (int i = 1; i <= 2; ++i)
+        {
+            Axes& ax = fig->subplot(2, 1, i);
+            ax.line(std::vector<float>{0.f, 1.f, 2.f}, std::vector<float>{1.f, 2.f, 3.f});
+        }
+        fig->compute_layout();
+        figure_     = fig.get();
+        initial_id_ = registry_.register_figure(std::move(fig));
+
+        WindowUIContextBuildOptions options;
+        options.registry                 = &registry_;
+        options.theme_mgr                = &theme_mgr_;
+        options.initial_figure_id        = initial_id_;
+        options.active_figure            = &active_figure_;
+        options.active_figure_id         = &active_figure_id_;
+        options.session                  = session_.get();
+        options.create_imgui_integration = true;
+        options.series_clipboard         = &clipboard_;
+        // options.ops_undo stays false: the window process wires its own
+        // WindowUndo below, as src/agent/main.cpp does.
+        ui_ = build_window_ui_context(options);
+        ASSERT_NE(ui_, nullptr);
+        ASSERT_NE(ui_->imgui_ui, nullptr);
+        active_figure_ = figure_;
+
+        ui_->input_handler.set_figure(figure_);
+        ui_->input_handler.set_active_axes(top());
+
+        // The backend's state of the figure, captured after the series exist.
+        auto d = ipc::capture_figure_document(*figure_, FIG);
+        ASSERT_TRUE(d);
+        cache_ = std::move(*d);
+
+        // src/agent/main.cpp: WindowOps on this window, WindowUndo on its
+        // UndoManager, the series structure hooks on the UI.
+        ops_.set_client(SELF);
+        undo_ = std::make_shared<agent::WindowUndo>(
+            ops_,
+            agent::WindowUndo::Figures{[] { return std::vector<uint64_t>{FIG}; },
+                                       [this](uint64_t id) -> Figure*
+                                       { return id == FIG ? figure_ : nullptr; },
+                                       [this](uint64_t id) -> const ipc::FigureDocument*
+                                       { return id == FIG ? &cache_ : nullptr; }});
+        ui_->undo_mgr.set_push_hook([this](UndoAction& a) { undo_->pushed(a); });
+        ui_->undo_mgr.set_edit_hook([this](const DocEdit& e, UndoAction& a)
+                                    { return undo_->edited(e, a); });
+        ui_->imgui_ui->set_series_structure_hooks(
+            [this](AxesBase& owner, Series& s, bool)
+            {
+                if (series_ops::figure_owns_axes(*figure_, &owner))
+                    ops_.removed(FIG, s, &cache_);
+            },
+            [this](AxesBase& owner, Series& s, bool moved, size_t index)
+            {
+                if (series_ops::figure_owns_axes(*figure_, &owner))
+                    ops_.added(FIG, *figure_, s, moved, index, &cache_);
+            });
+
+        // The window loop's first pass finds nothing: the figure shows the cache.
+        EXPECT_EQ(pass(), 0u);
+        ASSERT_EQ(sent_ops_, 0u);
+    }
+
+    void TearDown() override
+    {
+        ui_.reset();
+        session_.reset();
+        renderer_.reset();
+        ui::ThemeManager::set_current(nullptr);
+    }
+
+    // One window-loop pass (src/agent/main.cpp): deferred undo flips, the
+    // bridge, then every queued op answered as the backend applied it.
+    // Returns the number of ops the bridge queued.
+    size_t pass()
+    {
+        undo_->apply_deferred();
+        const size_t n = ops_.bridge(FIG, *figure_, cache_);
+        for (auto& req : ops_.take())
+        {
+            const ipc::RequestId id = next_req_++;
+            ops_.sent(id, req);
+            ipc::StateOpsPayload p;
+            p.figure_id  = req.figure_id;
+            p.window_id  = SELF;
+            p.request_id = id;
+            p.ops        = req.ops;
+            EXPECT_EQ(ops_.receive(p, SELF, &cache_), agent::WindowOps::Received::InPlace);
+            sent_ops_ += req.ops.size();
+        }
+        return n;
+    }
+
+    Axes*   top() { return figure_->axes()[0].get(); }
+    Axes*   bottom() { return figure_->axes()[1].get(); }
+    Series* first_series() { return top()->series()[0].get(); }
+    bool press(int key, int mods = kNoMods) { return ui_->shortcut_mgr.on_key(key, kPress, mods); }
+    bool undo_step() { return ui_->undo_mgr.undo(); }
+    bool redo_step() { return ui_->undo_mgr.redo(); }
+
+    NullBackend                        backend_;
+    ui::ThemeManager                   theme_mgr_;
+    FigureRegistry                     registry_;
+    std::unique_ptr<Renderer>          renderer_;
+    std::unique_ptr<SessionRuntime>    session_;
+    std::unique_ptr<WindowUIContext>   ui_;
+    Figure*                            figure_           = nullptr;
+    Figure*                            active_figure_    = nullptr;
+    FigureId                           active_figure_id_ = INVALID_FIGURE_ID;
+    FigureId                           initial_id_       = INVALID_FIGURE_ID;
+    ipc::FigureDocument                cache_;
+    agent::WindowOps                   ops_;
+    std::shared_ptr<agent::WindowUndo> undo_;
+    ipc::RequestId                     next_req_ = ipc::RequestId{1} << 32;
+    size_t                             sent_ops_ = 0;
+    SeriesClipboard                    clipboard_;
+};
+
+}   // namespace
+
+// ─── The bridge is quiet before any edit ─────────────────────────────────────
+
+TEST_F(UiBridgeFixture, BridgeStaysQuietOnAnUntouchedFigure)
+{
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_EQ(sent_ops_, 0u);
+}
+
+// ─── Shortcut keys ───────────────────────────────────────────────────────────
+
+TEST_F(UiBridgeFixture, GridShortcutReachesTheBackendAtOnce)
+{
+    ASSERT_TRUE(press(kKeyG)) << "Ctrl-free G toggles the grid";
+    const size_t before = sent_ops_;
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_GT(sent_ops_, before);
+    ASSERT_TRUE(press(kKeyZ, kCtrlMods));
+    EXPECT_EQ(pass(), 0u);
+    ASSERT_TRUE(press(kKeyY, kCtrlMods));
+    EXPECT_EQ(pass(), 0u);
+}
+
+// ─── Registered commands ─────────────────────────────────────────────────────
+
+TEST_F(UiBridgeFixture, LegendCommandReachesTheBackendAtOnce)
+{
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.toggle_legend"));
+    const size_t before = sent_ops_;
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_GT(sent_ops_, before);
+    ASSERT_TRUE(undo_step());
+    EXPECT_EQ(pass(), 0u);
+    ASSERT_TRUE(redo_step());
+    EXPECT_EQ(pass(), 0u);
+}
+
+TEST_F(UiBridgeFixture, StyleCommandReachesTheBackendAtOnce)
+{
+    ASSERT_TRUE(ui_->cmd_registry.execute("style.paper"));
+    const size_t before = sent_ops_;
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_GT(sent_ops_, before);
+    ASSERT_TRUE(undo_step());
+    EXPECT_EQ(pass(), 0u);
+    ASSERT_TRUE(redo_step());
+    EXPECT_EQ(pass(), 0u);
+}
+
+TEST_F(UiBridgeFixture, HlineZeroCommandReachesTheBackendAtOnce)
+{
+    ASSERT_TRUE(ui_->cmd_registry.execute("plot.hline_zero"));
+    const size_t before = sent_ops_;
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_GT(sent_ops_, before);
+    ASSERT_TRUE(undo_step());
+    EXPECT_EQ(pass(), 0u);
+    ASSERT_TRUE(redo_step());
+    EXPECT_EQ(pass(), 0u);
+}
+
+TEST_F(UiBridgeFixture, AutofitLeavesTheBridgeQuiet)
+{
+    EXPECT_TRUE(ui_->cmd_registry.execute("view.autofit"));
+    EXPECT_EQ(pass(), 0u);
+}
+
+TEST_F(UiBridgeFixture, CrosshairToggleQueuesNoOps)
+{
+    // A pure-callback step (data_interaction state, not the document).
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.toggle_crosshair"));
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_EQ(sent_ops_, 0u);
+    EXPECT_TRUE(undo_step());
+    EXPECT_EQ(pass(), 0u);
+}
+
+TEST_F(UiBridgeFixture, ToolCommandQueuesNoOps)
+{
+    ASSERT_TRUE(ui_->cmd_registry.execute("tool.measure"));
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_EQ(sent_ops_, 0u);
+}
+
+// ─── Inspector / menu helpers (structure) ────────────────────────────────────
+
+TEST_F(UiBridgeFixture, CutSeriesHelperReachesTheBackendAtOnce)
+{
+    const series_ops::SeriesRef ref{series_ops::AxesRef{initial_id_, top()}, first_series()};
+    ASSERT_EQ(series_ops::remove_series(ui_->imgui_ui->series_ops_host(), {ref}, "Cut series"), 1u);
+    ui_->imgui_ui->flush_deferred_series_removals();
+    const size_t before = sent_ops_;
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_GT(sent_ops_, before);
+    ASSERT_TRUE(undo_step());
+    EXPECT_EQ(pass(), 0u);
+    ASSERT_TRUE(redo_step());
+    EXPECT_EQ(pass(), 0u);
+}
+
+TEST_F(UiBridgeFixture, TransferSeriesHelperReachesTheBackendAtOnce)
+{
+    const auto& host   = ui_->imgui_ui->series_ops_host();
+    const auto  target = series_ops::find_axes(host, bottom());
+    ASSERT_NE(target.axes, nullptr);
+    const series_ops::SeriesRef ref{series_ops::AxesRef{initial_id_, top()}, first_series()};
+    ASSERT_EQ(series_ops::transfer_series(host, {ref}, target, false, "Move series"), 1u);
+    ui_->imgui_ui->flush_deferred_series_removals();
+    const size_t before = sent_ops_;
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_GT(sent_ops_, before);
+    ASSERT_TRUE(undo_step());
+    EXPECT_EQ(pass(), 0u);
+    ASSERT_TRUE(redo_step());
+    EXPECT_EQ(pass(), 0u);
+}
+
+// ─── Inspector / menu helpers (properties) ───────────────────────────────────
+
+TEST_F(UiBridgeFixture, SetTitleHelperReachesTheBackendAtOnce)
+{
+    undoable_set_title(&ui_->undo_mgr, *figure_, *top(), "Title");
+    const size_t before = sent_ops_;
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_GT(sent_ops_, before);
+    ASSERT_TRUE(undo_step());
+    EXPECT_EQ(pass(), 0u);
+    ASSERT_TRUE(redo_step());
+    EXPECT_EQ(pass(), 0u);
+}
+
+TEST_F(UiBridgeFixture, SeriesColorHelperReachesTheBackendAtOnce)
+{
+    Color c = first_series()->color();
+    c.r     = 1.0f;
+    undoable_set_series_color(&ui_->undo_mgr, *figure_, *first_series(), c);
+    const size_t before = sent_ops_;
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_GT(sent_ops_, before);
+    ASSERT_TRUE(undo_step());
+    EXPECT_EQ(pass(), 0u);
+    ASSERT_TRUE(redo_step());
+    EXPECT_EQ(pass(), 0u);
+}
+
+TEST_F(UiBridgeFixture, LineWidthHelperReachesTheBackendAtOnce)
+{
+    auto* ls = dynamic_cast<LineSeries*>(first_series());
+    ASSERT_NE(ls, nullptr);
+    undoable_set_line_width(&ui_->undo_mgr, *figure_, *ls, 5.0f);
+    const size_t before = sent_ops_;
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_GT(sent_ops_, before);
+    ASSERT_TRUE(undo_step());
+    EXPECT_EQ(pass(), 0u);
+    ASSERT_TRUE(redo_step());
+    EXPECT_EQ(pass(), 0u);
+}
+
+TEST_F(UiBridgeFixture, XLimitEditReachesTheBackendAtOnce)
+{
+    undoable_xlim(&ui_->undo_mgr, *figure_, *top(), -1.0f, 3.0f);
+    const size_t before = sent_ops_;
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_GT(sent_ops_, before);
+    ASSERT_TRUE(undo_step());
+    EXPECT_EQ(pass(), 0u);
+    ASSERT_TRUE(redo_step());
+    EXPECT_EQ(pass(), 0u);
+}
+
+// ─── Batching and undo / redo chains ─────────────────────────────────────────
+
+TEST_F(UiBridgeFixture, BatchedEditsGoInOneRequest)
+{
+    undoable_toggle_grid(&ui_->undo_mgr, *figure_, *top());
+    undoable_toggle_border(&ui_->undo_mgr, *figure_, *top());
+    const size_t queued = ops_.queued();
+    EXPECT_GE(queued, 2u);
+    const size_t before = sent_ops_;
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_EQ(sent_ops_, before + queued);
+}
+
+TEST_F(UiBridgeFixture, UndoRedoChainOfThreeEdits)
+{
+    undoable_set_title(&ui_->undo_mgr, *figure_, *top(), "One");
+    undoable_toggle_grid(&ui_->undo_mgr, *figure_, *top());
+    undoable_set_xlabel(&ui_->undo_mgr, *figure_, *top(), "X");
+    for (int i = 0; i < 3; ++i)
+    {
+        ASSERT_TRUE(undo_step()) << i;
+        EXPECT_EQ(pass(), 0u) << i;
+    }
+    for (int i = 0; i < 3; ++i)
+    {
+        ASSERT_TRUE(redo_step()) << i;
+        EXPECT_EQ(pass(), 0u) << i;
+    }
+}
+
+// ─── Negative control: the fixture sees a missed edit ────────────────────────
+
+TEST_F(UiBridgeFixture, DirectWriteIsWhatTheBridgeFinds)
+{
+    // The SetTitleHelper setter, called directly: no edit(), so no ops were
+    // queued — only the bridge can still find the change.
+    top()->title("direct");
+    const size_t before = sent_ops_;
+    EXPECT_GT(pass(), 0u) << "the bridge must find the edit edit() would have queued";
+    EXPECT_GT(sent_ops_, before);
+    EXPECT_EQ(pass(), 0u) << "answered: the bridge is quiet again";
+}
+
+// ─── The is_initialized()-gated commands, at their post-gate functions ──────
+// series.copy / cut / paste / delete, Duplicate and plot.as_* return early
+// without a window; each test calls what the command body calls after the
+// gate, with the arguments it builds from the selection.
+
+TEST_F(UiBridgeFixture, PasteSeriesCommandPathReachesTheBackendAtOnce)
+{
+    auto*       clipboard = ui_->imgui_ui->series_clipboard();
+    const auto& host      = ui_->imgui_ui->series_ops_host();
+    clipboard->copy_multi({first_series()});   // series.copy
+    ASSERT_TRUE(clipboard->has_data());
+    const auto snaps = clipboard->peek_all();   // series.paste
+    const auto made =
+        series_ops::add_series(host, series_ops::find_axes(host, bottom()), snaps, "Paste series");
+    ASSERT_EQ(made.size(), 1u);
+    const size_t before = sent_ops_;
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_GT(sent_ops_, before);
+    ASSERT_TRUE(undo_step());
+    EXPECT_EQ(pass(), 0u);
+    ASSERT_TRUE(redo_step());
+    EXPECT_EQ(pass(), 0u);
+}
+
+TEST_F(UiBridgeFixture, DuplicateSeriesMenuPathReachesTheBackendAtOnce)
+{
+    const auto&                 host = ui_->imgui_ui->series_ops_host();
+    const series_ops::SeriesRef ref{series_ops::find_axes(host, top()), first_series()};
+    // The context-menu "Duplicate": one add_series() of a snapshot, same axes.
+    const auto made = series_ops::add_series(host,
+                                             ref.owner,
+                                             {SeriesClipboard::snapshot(*first_series())},
+                                             "Duplicate series");
+    ASSERT_EQ(made.size(), 1u);
+    const size_t before = sent_ops_;
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_GT(sent_ops_, before);
+    ASSERT_TRUE(undo_step());
+    EXPECT_EQ(pass(), 0u);
+    ASSERT_TRUE(redo_step());
+    EXPECT_EQ(pass(), 0u);
+}
+
+TEST_F(UiBridgeFixture, DeleteSeriesCommandPathReachesTheBackendAtOnce)
+{
+    const auto&                 host = ui_->imgui_ui->series_ops_host();
+    const series_ops::SeriesRef ref{series_ops::find_axes(host, top()), first_series()};
+    ASSERT_TRUE(series_ops::can_snapshot(*ref.series));
+    // series.delete on a line series: remove_series(..., "Delete series").
+    ASSERT_EQ(series_ops::remove_series(host, {ref}, "Delete series"), 1u);
+    ui_->imgui_ui->flush_deferred_series_removals();
+    const size_t before = sent_ops_;
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_GT(sent_ops_, before);
+    ASSERT_TRUE(undo_step());
+    EXPECT_EQ(pass(), 0u);
+    ASSERT_TRUE(redo_step());
+    EXPECT_EQ(pass(), 0u);
+}
+
+TEST_F(UiBridgeFixture, PlotAsScatterCommandPathReachesTheBackendAtOnce)
+{
+    // plot.as_scatter: imgui_ui->plot_series_as(), the function the command
+    // calls after the is_initialized() gate.
+    ASSERT_TRUE(ui_->imgui_ui->plot_series_as(*figure_,
+                                              {PlotAsTarget{top(), first_series()}},
+                                              PlotKind::Scatter));
+    // A replacement takes the place and node ID of the series it replaces, and
+    // the old series leaves at the end of the frame: flush it, as the window
+    // runtime does, before the bridge diffs.
+    ui_->imgui_ui->flush_deferred_series_removals();
+    const size_t before = sent_ops_;
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_GT(sent_ops_, before);
+    ASSERT_TRUE(undo_step());
+    ui_->imgui_ui->flush_deferred_series_removals();
+    EXPECT_EQ(pass(), 0u);
+    ASSERT_TRUE(redo_step());
+    ui_->imgui_ui->flush_deferred_series_removals();
+    EXPECT_EQ(pass(), 0u);
+}
+
+// ─── More commands by id ─────────────────────────────────────────────────────
+
+TEST_F(UiBridgeFixture, LogScaleToggleCommandReachesTheBackendAtOnce)
+{
+    ASSERT_TRUE(ui_->cmd_registry.execute("axes.toggle_x_log"));
+    const size_t before = sent_ops_;
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_GT(sent_ops_, before);
+    ASSERT_TRUE(undo_step());
+    EXPECT_EQ(pass(), 0u);
+    ASSERT_TRUE(redo_step());
+    EXPECT_EQ(pass(), 0u);
+}
+
+TEST_F(UiBridgeFixture, DarkPaperStyleCommandReachesTheBackendAtOnce)
+{
+    ASSERT_TRUE(ui_->cmd_registry.execute("style.dark-paper"));
+    const size_t before = sent_ops_;
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_GT(sent_ops_, before);
+    ASSERT_TRUE(undo_step());
+    EXPECT_EQ(pass(), 0u);
+    ASSERT_TRUE(redo_step());
+    EXPECT_EQ(pass(), 0u);
+}
+
+TEST_F(UiBridgeFixture, SeriesVisibilityHelperReachesTheBackendAtOnce)
+{
+    // No series hide / show command is registered; the undoable helper is
+    // the path the inspector takes.
+    undoable_toggle_series_visibility(&ui_->undo_mgr, *figure_, *first_series());
+    const size_t before = sent_ops_;
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_GT(sent_ops_, before);
+    ASSERT_TRUE(undo_step());
+    EXPECT_EQ(pass(), 0u);
+    ASSERT_TRUE(redo_step());
+    EXPECT_EQ(pass(), 0u);
+}
+
+TEST_F(UiBridgeFixture, ViewHomeAndResetKeepTheBridgeQuiet)
+{
+    // 2D view state (limits) is not document state — only the 3D framing is
+    // (commands_view.cpp: "The 3D framing is document state"; the 2D half goes
+    // through InputHandler::record_view_change). No home limits are recorded
+    // in the fixture, so view.home falls back to auto_fit(), and view.reset
+    // restores the old limits at once — neither changes what the document
+    // captures (see AutofitLeavesTheBridgeQuiet).
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.reset"));
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.home"));
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_EQ(sent_ops_, 0u);
+}

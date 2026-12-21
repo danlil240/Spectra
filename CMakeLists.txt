@@ -320,8 +320,8 @@ file(GLOB_RECURSE SPECTRA_IPC_SOURCES   src/ipc/*.cpp)
 file(GLOB SPECTRA_DAEMON_SOURCES
     src/daemon/session_graph.cpp
     src/daemon/process_manager.cpp
-    src/daemon/figure_model.cpp
-    src/daemon/figure_model_documents.cpp
+    src/daemon/figure_store.cpp
+    src/daemon/window_feed.cpp
     src/daemon/topic_registry.cpp
     src/agent/window_ops.cpp
     src/agent/window_replica.cpp
@@ -1286,8 +1286,8 @@ if(SPECTRA_BUILD_APPS AND SPECTRA_RUNTIME_MODE STREQUAL "multiproc")
             src/daemon/heartbeat_monitor.cpp
             src/daemon/session_graph.cpp
             src/daemon/process_manager.cpp
-            src/daemon/figure_model.cpp
-            src/daemon/figure_model_documents.cpp
+            src/daemon/figure_store.cpp
+            src/daemon/window_feed.cpp
             src/daemon/figure_export.cpp
         )
         target_link_libraries(spectra-backend PRIVATE ${_app_runtime})

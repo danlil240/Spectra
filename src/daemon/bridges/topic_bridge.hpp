@@ -8,7 +8,7 @@
 //
 // The sink decides how the samples reach the topic store:
 //   - spectra-backend: TopicIngestQueue (topic_ingest.hpp), drained by the
-//     daemon's event loop, which owns the FigureModel used for fan-out.
+//     daemon's event loop, which owns the FigureStore used for fan-out.
 //   - in-process apps: InprocTopicServer, whose registry is mutex-guarded and
 //     whose subscriber fan-out is already queued for the main thread.
 //

@@ -440,7 +440,7 @@ struct DiffOp
         // Text along the colorbar of an axes (AxesBase::colorbar_label):
         // str_val=label (empty removes it).  51-58 are left to other branches.
         SET_COLORBAR_LABEL = 59,
-        // Points appended to a series (FigureModel::append_series_data):
+        // Points appended to a series (FigureStore::append_series_data):
         // data=the appended floats, f1=x origin, f2=y origin, f3=the rolling
         // window in points (0 = none), f4=the series' point count after it.
         // The backend sends it to the windows as STATE_SAMPLES, never as a

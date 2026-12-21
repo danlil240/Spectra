@@ -1,6 +1,6 @@
-// model_edits.hpp — The old per-property setters of daemon::FigureModel are
+// model_edits.hpp — The old per-property setters of daemon::FigureStore are
 // gone: every property change is a REQ_SET_PROPERTIES change,
-// FigureModel::set_properties().  These helpers build the node's doc state
+// FigureStore::set_properties().  These helpers build the node's doc state
 // table, send the properties it lists, and report a refusal with
 // ADD_FAILURE().  Each takes the old setter's arguments minus its DiffOp and
 // returns whether the model took the change.
@@ -13,7 +13,7 @@
 
 #include <gtest/gtest.h>
 
-#include "daemon/figure_model.hpp"
+#include "daemon/figure_store.hpp"
 #include "doc/doc_state.hpp"
 #include "ipc/message.hpp"
 
@@ -23,7 +23,7 @@ namespace spectra::test
 // Sets the properties @p props (property IDs of the node's doc state table) of
 // node @p node — axes / series @p index, annotation @p annotation — to their
 // values in @p state.  False when the model refused, with ADD_FAILURE().
-inline bool set_props(daemon::FigureModel&  m,
+inline bool set_props(daemon::FigureStore&  m,
                       uint64_t              figure,
                       ipc::PropertyNode     node,
                       uint32_t              index,
@@ -40,7 +40,7 @@ inline bool set_props(daemon::FigureModel&  m,
 
 // --- Axes of a 2D axes ---
 
-inline bool set_colorbar_visible(daemon::FigureModel& m,
+inline bool set_colorbar_visible(daemon::FigureStore& m,
                                  uint64_t             figure,
                                  uint32_t             axes,
                                  bool                 visible)
@@ -55,7 +55,7 @@ inline bool set_colorbar_visible(daemon::FigureModel& m,
                      doc::encode(st));
 }
 
-inline bool set_colorbar_label(daemon::FigureModel& m,
+inline bool set_colorbar_label(daemon::FigureStore& m,
                                uint64_t             figure,
                                uint32_t             axes,
                                const std::string&   label)
@@ -70,7 +70,7 @@ inline bool set_colorbar_label(daemon::FigureModel& m,
                      doc::encode(st));
 }
 
-inline bool set_axis_xlabel(daemon::FigureModel& m,
+inline bool set_axis_xlabel(daemon::FigureStore& m,
                             uint64_t             figure,
                             uint32_t             axes,
                             const std::string&   label)
@@ -85,7 +85,7 @@ inline bool set_axis_xlabel(daemon::FigureModel& m,
                      doc::encode(st));
 }
 
-inline bool set_axis_ylabel(daemon::FigureModel& m,
+inline bool set_axis_ylabel(daemon::FigureStore& m,
                             uint64_t             figure,
                             uint32_t             axes,
                             const std::string&   label)
@@ -100,7 +100,7 @@ inline bool set_axis_ylabel(daemon::FigureModel& m,
                      doc::encode(st));
 }
 
-inline bool set_axis_title(daemon::FigureModel& m,
+inline bool set_axis_title(daemon::FigureStore& m,
                            uint64_t             figure,
                            uint32_t             axes,
                            const std::string&   title)
@@ -117,7 +117,7 @@ inline bool set_axis_title(daemon::FigureModel& m,
 
 // The scale / date-time mode of a 2D axes: each argument the new value or
 // KEEP (-1) to leave it as is; scales use the spectra::ScaleType values.
-inline bool set_axis_format(daemon::FigureModel& m,
+inline bool set_axis_format(daemon::FigureStore& m,
                             uint64_t             figure,
                             uint32_t             axes,
                             int                  x_scale,
@@ -152,7 +152,7 @@ inline bool set_axis_format(daemon::FigureModel& m,
 }
 
 // Fixed ticks of one axis (0 = x, 1 = y); @p set false = automatic.
-inline bool set_axis_ticks(daemon::FigureModel&     m,
+inline bool set_axis_ticks(daemon::FigureStore&     m,
                            uint64_t                 figure,
                            uint32_t                 axes,
                            int                      axis,
@@ -178,7 +178,7 @@ inline bool set_axis_ticks(daemon::FigureModel&     m,
 }
 
 // How the bar series of a 2D axes share a position (spectra::BarMode value).
-inline bool set_bar_mode(daemon::FigureModel& m, uint64_t figure, uint32_t axes, int bar_mode)
+inline bool set_bar_mode(daemon::FigureStore& m, uint64_t figure, uint32_t axes, int bar_mode)
 {
     doc::fb::AxesStateT st;
     st.bar_mode = static_cast<doc::fb::BarMode>(bar_mode);
@@ -192,7 +192,7 @@ inline bool set_bar_mode(daemon::FigureModel& m, uint64_t figure, uint32_t axes,
 
 // --- Axes of a 3D axes ---
 
-inline bool update_axes_light_3d(daemon::FigureModel& m,
+inline bool update_axes_light_3d(daemon::FigureStore& m,
                                  uint64_t             figure,
                                  uint32_t             axes,
                                  uint8_t              light_mode,
@@ -212,7 +212,7 @@ inline bool update_axes_light_3d(daemon::FigureModel& m,
 
 // --- The figure ---
 
-inline bool set_figure_title(daemon::FigureModel& m, uint64_t figure, const std::string& title)
+inline bool set_figure_title(daemon::FigureStore& m, uint64_t figure, const std::string& title)
 {
     doc::fb::FigureStateT st;
     st.tab_title = title;
@@ -224,7 +224,7 @@ inline bool set_figure_title(daemon::FigureModel& m, uint64_t figure, const std:
                      doc::encode(st));
 }
 
-inline bool set_figure_suptitle(daemon::FigureModel& m,
+inline bool set_figure_suptitle(daemon::FigureStore& m,
                                 uint64_t             figure,
                                 const std::string&   suptitle)
 {
@@ -238,7 +238,7 @@ inline bool set_figure_suptitle(daemon::FigureModel& m,
                      doc::encode(st));
 }
 
-inline bool set_figure_layout(daemon::FigureModel& m,
+inline bool set_figure_layout(daemon::FigureStore& m,
                               uint64_t             figure,
                               bool                 constrained,
                               ShareAxes            share_x,
@@ -260,7 +260,7 @@ inline bool set_figure_layout(daemon::FigureModel& m,
 
 // --- Annotations of a 2D axes ---
 
-inline bool add_annotation(daemon::FigureModel& m,
+inline bool add_annotation(daemon::FigureStore& m,
                            uint64_t             figure,
                            uint32_t             axes,
                            float                x,
@@ -282,7 +282,7 @@ inline bool add_annotation(daemon::FigureModel& m,
     return ok;
 }
 
-inline bool set_annotation(daemon::FigureModel& m,
+inline bool set_annotation(daemon::FigureStore& m,
                            uint64_t             figure,
                            uint32_t             axes,
                            uint32_t             annotation,
@@ -307,7 +307,7 @@ inline bool set_annotation(daemon::FigureModel& m,
 
 // --- Series ---
 
-inline bool set_series_color(daemon::FigureModel& m,
+inline bool set_series_color(daemon::FigureStore& m,
                              uint64_t             figure,
                              uint32_t             series,
                              float                r,
@@ -328,7 +328,7 @@ inline bool set_series_color(daemon::FigureModel& m,
 }
 
 // Colour a series with a MATLAB format letter (r g b c m y k w).
-inline bool set_series_color_letter(daemon::FigureModel& m,
+inline bool set_series_color_letter(daemon::FigureStore& m,
                                     uint64_t             figure,
                                     uint32_t             series,
                                     char                 letter)
@@ -346,7 +346,7 @@ inline bool set_series_color_letter(daemon::FigureModel& m,
 }
 
 // Give a series a data-palette slot ("C<n>" colours, theme-aware).
-inline bool set_series_palette_index(daemon::FigureModel& m,
+inline bool set_series_palette_index(daemon::FigureStore& m,
                                      uint64_t             figure,
                                      uint32_t             series,
                                      int32_t              slot)
@@ -363,7 +363,7 @@ inline bool set_series_palette_index(daemon::FigureModel& m,
                      doc::encode(st));
 }
 
-inline bool set_series_visible(daemon::FigureModel& m,
+inline bool set_series_visible(daemon::FigureStore& m,
                                uint64_t             figure,
                                uint32_t             series,
                                bool                 visible)
@@ -378,7 +378,7 @@ inline bool set_series_visible(daemon::FigureModel& m,
                      doc::encode(st));
 }
 
-inline bool set_series_label(daemon::FigureModel& m,
+inline bool set_series_label(daemon::FigureStore& m,
                              uint64_t             figure,
                              uint32_t             series,
                              const std::string&   label)
@@ -393,7 +393,7 @@ inline bool set_series_label(daemon::FigureModel& m,
                      doc::encode(st));
 }
 
-inline bool set_opacity(daemon::FigureModel& m, uint64_t figure, uint32_t series, float opacity)
+inline bool set_opacity(daemon::FigureStore& m, uint64_t figure, uint32_t series, float opacity)
 {
     doc::fb::SeriesStateT st;
     st.opacity = opacity;
@@ -406,7 +406,7 @@ inline bool set_opacity(daemon::FigureModel& m, uint64_t figure, uint32_t series
 }
 
 // Series line / marker style (spectra::LineStyle / MarkerStyle values).
-inline bool set_series_line_style(daemon::FigureModel& m,
+inline bool set_series_line_style(daemon::FigureStore& m,
                                   uint64_t             figure,
                                   uint32_t             series,
                                   uint8_t              style)
@@ -421,7 +421,7 @@ inline bool set_series_line_style(daemon::FigureModel& m,
                      doc::encode(st));
 }
 
-inline bool set_series_marker_style(daemon::FigureModel& m,
+inline bool set_series_marker_style(daemon::FigureStore& m,
                                     uint64_t             figure,
                                     uint32_t             series,
                                     uint8_t              style)
@@ -438,7 +438,7 @@ inline bool set_series_marker_style(daemon::FigureModel& m,
 
 // --- A series' own (kind) table ---
 
-inline bool set_line_width(daemon::FigureModel& m, uint64_t figure, uint32_t series, float width)
+inline bool set_line_width(daemon::FigureStore& m, uint64_t figure, uint32_t series, float width)
 {
     doc::fb::LineStateT st;
     st.width = width;
@@ -450,7 +450,7 @@ inline bool set_line_width(daemon::FigureModel& m, uint64_t figure, uint32_t ser
                      doc::encode(st));
 }
 
-inline bool set_marker_size(daemon::FigureModel& m, uint64_t figure, uint32_t series, float size)
+inline bool set_marker_size(daemon::FigureStore& m, uint64_t figure, uint32_t series, float size)
 {
     doc::fb::ScatterStateT st;
     st.size = size;
@@ -463,7 +463,7 @@ inline bool set_marker_size(daemon::FigureModel& m, uint64_t figure, uint32_t se
 }
 
 // 3D style of a line series (depth shade).
-inline bool update_series_style_3d(daemon::FigureModel& m,
+inline bool update_series_style_3d(daemon::FigureStore& m,
                                    uint64_t             figure,
                                    uint32_t             series,
                                    bool                 depth_shade)
@@ -479,7 +479,7 @@ inline bool update_series_style_3d(daemon::FigureModel& m,
 }
 
 // Colormap of a scatter (a spectra::ColormapType value).
-inline bool update_series_colormap(daemon::FigureModel& m,
+inline bool update_series_colormap(daemon::FigureStore& m,
                                    uint64_t             figure,
                                    uint32_t             series,
                                    uint8_t              colormap)

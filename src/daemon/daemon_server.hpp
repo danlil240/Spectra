@@ -12,11 +12,12 @@
 #include "../ipc/message.hpp"
 #include "../ipc/transport.hpp"
 #include "client_router.hpp"
-#include "figure_model.hpp"
+#include "figure_store.hpp"
 #include "process_manager.hpp"
 #include "publish_pacer.hpp"
 #include "session_graph.hpp"
 #include "topic_registry.hpp"
+#include "window_feed.hpp"
 
 namespace spectra::daemon
 {
@@ -50,7 +51,8 @@ class SamplesChunkAssembler;
 struct DaemonContext
 {
     SessionGraph&            graph;
-    FigureModel&             fig_model;
+    FigureStore&             store;
+    WindowFeed&              feed;   // what the windows were sent of store's figures
     ProcessManager&          proc_mgr;
     std::vector<ClientSlot>& clients;
     std::atomic<bool>&       running;
@@ -84,7 +86,8 @@ bool send_state_snapshot(ipc::Connection&                 conn,
 bool send_figures(ipc::Connection&             conn,
                   ipc::WindowId                wid,
                   ipc::SessionId               sid,
-                  FigureModel&                 model,
+                  const FigureStore&           store,
+                  WindowFeed&                  feed,
                   const std::vector<uint64_t>& figure_ids);
 
 bool send_state_diff(ipc::Connection&             conn,
@@ -116,7 +119,7 @@ bool send_resp_ok(ipc::Connection& conn,
 
 // Sends the windows the changes @p diff made to the model: each window that
 // shows a changed figure gets that figure's update (a document or samples,
-// FigureModel::window_updates()), and every window a STATE_DIFF with the ops
+// WindowFeed::window_updates()), and every window a STATE_DIFF with the ops
 // that are not part of a document.  @p skip_window (a window whose own change
 // this is) gets no properties-only document, but the samples and structure
 // changes all the same.  @p changed names figures changed without an op.

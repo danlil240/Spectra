@@ -9,7 +9,7 @@
 
 #include <vector>
 
-#include "daemon/figure_model.hpp"
+#include "daemon/figure_store.hpp"
 #include "ipc/codec.hpp"
 #include "ipc/message.hpp"
 #include "model_edits.hpp"
@@ -48,7 +48,7 @@ TEST(WindowAgentSettings, ApplyToFreshThemeManagerAppliesSavedTheme)
 TEST(WindowAgentSeries, ExplicitColorReachesTheWindow)
 {
     // python/spectra/_easy.py: color="blue" -> (0.2, 0.4, 1.0, 1.0)
-    spectra::daemon::FigureModel model;
+    spectra::daemon::FigureStore model;
     auto                         fid = model.create_figure("f");
     model.add_axes(fid);
     uint32_t i0 = 0;

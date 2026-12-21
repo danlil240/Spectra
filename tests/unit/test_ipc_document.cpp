@@ -18,7 +18,8 @@
 #include <spectra/series_shapes3d.hpp>
 #include <spectra/series_stats.hpp>
 
-#include "daemon/figure_model.hpp"
+#include "daemon/figure_store.hpp"
+#include "daemon/window_feed.hpp"
 #include "doc/doc_state.hpp"
 #include "doc_compare.hpp"
 #include "doc_fixture.hpp"
@@ -376,7 +377,8 @@ TEST(IpcDocument, LateWindowGetsTheLatestFigure)
     ASSERT_TRUE(first.has_value());
 
     // The backend, as for an app: the snapshot names the figure with a stub.
-    daemon::FigureModel       model;
+    daemon::FigureStore       model;
+    daemon::WindowFeed        feed{model};
     ipc::StateSnapshotPayload snap;
     snap.figures.emplace_back().figure_id = FIGURE_ID;
     ASSERT_EQ(model.load_snapshot(snap), std::vector<uint64_t>{FIGURE_ID});
@@ -408,7 +410,7 @@ TEST(IpcDocument, LateWindowGetsTheLatestFigure)
     }
 
     // The late window.
-    const auto docs = model.documents({FIGURE_ID});
+    const auto docs = feed.documents({FIGURE_ID});
     ASSERT_EQ(docs.size(), 1u);
     ipc::DocumentReceiver at_window;
     auto got = receive(at_window, ipc::document_messages(docs[0], 1, 3, model.revision()));

@@ -5,7 +5,7 @@ axes, series metadata) to a JSON file and restore it later, even after
 the backend has been restarted.
 
 This is a client-side convenience; the authoritative state always lives
-in the backend's FigureModel.
+in the backend's FigureStore.
 """
 
 import json

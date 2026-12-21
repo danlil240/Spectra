@@ -100,7 +100,7 @@ HandleResult handle_hello(DaemonContext& ctx, ClientSlot& slot, const ipc::Messa
             send_assign_figures(*slot.conn, wid, ctx.graph.session_id(), assigned, assigned[0]);
         }
 
-        send_figures(*slot.conn, wid, ctx.graph.session_id(), ctx.fig_model, assigned);
+        send_figures(*slot.conn, wid, ctx.graph.session_id(), ctx.store, ctx.feed, assigned);
 
         std::cerr << "[spectra-backend] Assigned window_id=" << wid << " with " << assigned.size()
                   << " figures\n";
@@ -218,7 +218,7 @@ HandleResult handle_req_detach_figure(DaemonContext& ctx, ClientSlot& slot, cons
               << detach->screen_x << "," << detach->screen_y << ")\n";
 
     // Verify the figure exists
-    if (!ctx.fig_model.has_figure(detach->figure_id))
+    if (!ctx.store.has_figure(detach->figure_id))
     {
         std::cerr << "[spectra-backend] Figure " << detach->figure_id
                   << " not found, ignoring detach\n";
@@ -291,22 +291,22 @@ HandleResult handle_evt_input(DaemonContext& ctx, ClientSlot& /*slot*/, const ip
     if (!input)
         return HandleResult::Continue;
 
-    // All model mutations go through the backend's FigureModel.
+    // All model mutations go through the backend's FigureStore.
     ipc::StateDiffPayload diff;
-    auto                  base_rev = ctx.fig_model.revision();
+    auto                  base_rev = ctx.store.revision();
 
     switch (input->input_type)
     {
         case ipc::EvtInputPayload::InputType::SCROLL:
         {
             double x_min = 0, x_max = 0, y_min = 0, y_max = 0;
-            if (ctx.fig_model.accepts_requests(input->figure_id)
-                && ctx.fig_model.get_axis_limits(input->figure_id,
-                                                 input->axes_index,
-                                                 x_min,
-                                                 x_max,
-                                                 y_min,
-                                                 y_max))
+            if (ctx.store.accepts_requests(input->figure_id)
+                && ctx.store.get_axis_limits(input->figure_id,
+                                             input->axes_index,
+                                             x_min,
+                                             x_max,
+                                             y_min,
+                                             y_max))
             {
                 double zoom = 1.0 - input->y * 0.1;
                 if (zoom < 0.1)
@@ -314,17 +314,17 @@ HandleResult handle_evt_input(DaemonContext& ctx, ClientSlot& /*slot*/, const ip
                 if (zoom > 10.0)
                     zoom = 10.0;
                 // Zooming by hand stops a topic-fed axes from following its data.
-                ctx.fig_model.set_follow_data(input->figure_id, input->axes_index, false);
+                ctx.store.set_follow_data(input->figure_id, input->axes_index, false);
                 double cx = (x_min + x_max) * 0.5;
                 double cy = (y_min + y_max) * 0.5;
                 double hw = (x_max - x_min) * 0.5 * zoom;
                 double hh = (y_max - y_min) * 0.5 * zoom;
-                auto   op = ctx.fig_model.set_axis_limits(input->figure_id,
-                                                        input->axes_index,
-                                                        cx - hw,
-                                                        cx + hw,
-                                                        cy - hh,
-                                                        cy + hh);
+                auto   op = ctx.store.set_axis_limits(input->figure_id,
+                                                    input->axes_index,
+                                                    cx - hw,
+                                                    cx + hw,
+                                                    cy - hh,
+                                                    cy + hh);
                 diff.ops.push_back(op);
             }
             break;
@@ -335,11 +335,10 @@ HandleResult handle_evt_input(DaemonContext& ctx, ClientSlot& /*slot*/, const ip
             if (input->key == 'G' || input->key == 'g')
             {
                 bool cur = false;
-                if (ctx.fig_model.accepts_requests(input->figure_id)
-                    && ctx.fig_model.get_grid_visible(input->figure_id, input->axes_index, cur))
+                if (ctx.store.accepts_requests(input->figure_id)
+                    && ctx.store.get_grid_visible(input->figure_id, input->axes_index, cur))
                 {
-                    auto op =
-                        ctx.fig_model.set_grid_visible(input->figure_id, input->axes_index, !cur);
+                    auto op = ctx.store.set_grid_visible(input->figure_id, input->axes_index, !cur);
                     diff.ops.push_back(op);
                 }
             }
@@ -357,7 +356,7 @@ HandleResult handle_evt_input(DaemonContext& ctx, ClientSlot& /*slot*/, const ip
     if (!diff.ops.empty())
     {
         diff.base_revision = base_rev;
-        diff.new_revision  = ctx.fig_model.revision();
+        diff.new_revision  = ctx.store.revision();
         broadcast_diff_to_all(ctx, diff);
     }
     return HandleResult::Continue;
@@ -376,14 +375,14 @@ HandleResult handle_state_snapshot(DaemonContext& ctx, ClientSlot& slot, const i
     std::cerr << "[spectra-backend] STATE_SNAPSHOT: received " << incoming->figures.size()
               << " figure(s) from app\n";
 
-    auto new_ids = ctx.fig_model.load_snapshot(*incoming);
+    auto new_ids = ctx.store.load_snapshot(*incoming);
 
     // Figures the app sent as documents (protocol 2) come as stubs here.
     for (uint64_t id : new_ids)
     {
         auto doc = slot.unclaimed_documents.find(id);
         if (doc != slot.unclaimed_documents.end())
-            ctx.fig_model.attach_document(id, std::move(doc->second));
+            ctx.store.attach_document(id, std::move(doc->second));
     }
     slot.unclaimed_documents.clear();
 
@@ -452,19 +451,19 @@ HandleResult handle_state_snapshot(DaemonContext& ctx, ClientSlot& slot, const i
 
 HandleResult handle_state_diff(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg)
 {
-    // Decode, apply to FigureModel, and forward.
+    // Decode, apply to the FigureStore, and forward.
     auto incoming_diff = ipc::decode_state_diff(msg.payload);
     if (!incoming_diff || incoming_diff->ops.empty())
         return HandleResult::Continue;
 
-    auto base_rev = ctx.fig_model.revision();
+    auto base_rev = ctx.store.revision();
     for (const auto& op : incoming_diff->ops)
-        ctx.fig_model.apply_diff_op(op);
+        ctx.store.apply_diff_op(op);
 
     ipc::StateDiffPayload fwd_diff;
     fwd_diff.ops           = incoming_diff->ops;
     fwd_diff.base_revision = base_rev;
-    fwd_diff.new_revision  = ctx.fig_model.revision();
+    fwd_diff.new_revision  = ctx.store.revision();
 
     // App → windows; a window's own change → the other windows (as
     // documents) and the app.
@@ -515,36 +514,36 @@ HandleResult handle_document_message(DaemonContext& ctx, ClientSlot& slot, const
                 SPECTRA_LOG_WARN("daemon", "an app sent a kept-samples document; ignored");
                 break;
             }
-            if (!ctx.fig_model.is_document_figure(id))
+            if (!ctx.store.is_document_figure(id))
             {
                 slot.unclaimed_documents[id] = std::move(event->document);
                 break;
             }
             // A structure change of a figure the windows have.
-            ctx.fig_model.attach_document(id, event->document);
+            ctx.store.attach_document(id, event->document);
             forward(
                 [&](ClientSlot& c)
                 {
                     for (const auto& m : ipc::document_messages(event->document,
                                                                 sid,
                                                                 c.window_id,
-                                                                ctx.fig_model.revision()))
+                                                                ctx.store.revision()))
                         c.conn->send(m);
                 });
             break;
         case Kind::Properties:
-            if (ctx.fig_model.set_document_properties(id, event->document.doc))
+            if (ctx.store.set_document_properties(id, event->document.doc))
                 forward(
                     [&](ClientSlot& c)
                     {
                         c.conn->send(ipc::properties_message(event->document,
                                                              sid,
                                                              c.window_id,
-                                                             ctx.fig_model.revision()));
+                                                             ctx.store.revision()));
                     });
             break;
         case Kind::Samples:
-            if (ctx.fig_model.store_document_samples(id, event->samples))
+            if (ctx.store.store_document_samples(id, event->samples))
                 forward(
                     [&](ClientSlot& c)
                     { c.conn->send(ipc::samples_message(id, event->samples, sid, c.window_id)); });
@@ -563,16 +562,16 @@ HandleResult handle_req_apply_ops(DaemonContext& ctx, ClientSlot& slot, const ip
         return HandleResult::Continue;
     }
     std::string why;
-    if (!ctx.fig_model.accepts_requests(req->figure_id, &why))
+    if (!ctx.store.accepts_requests(req->figure_id, &why))
     {
         send_resp_err(*slot.conn,
                       sid,
                       msg.header.request_id,
-                      ctx.fig_model.has_figure(req->figure_id) ? 403 : 404,
+                      ctx.store.has_figure(req->figure_id) ? 403 : 404,
                       why);
         return HandleResult::Continue;
     }
-    if (!ctx.fig_model.apply_ops(req->figure_id, req->ops, &why))
+    if (!ctx.store.apply_ops(req->figure_id, req->ops, &why))
     {
         SPECTRA_LOG_WARN("daemon",
                          "window {}: change to figure {} refused: {}",
@@ -584,7 +583,7 @@ HandleResult handle_req_apply_ops(DaemonContext& ctx, ClientSlot& slot, const ip
     }
     ipc::StateOpsPayload out;
     out.figure_id  = req->figure_id;
-    out.revision   = ctx.fig_model.revision();
+    out.revision   = ctx.store.revision();
     out.window_id  = slot.window_id;
     out.request_id = msg.header.request_id;
     out.ops        = std::move(req->ops);

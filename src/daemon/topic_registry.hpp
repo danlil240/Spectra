@@ -63,7 +63,7 @@ class TopicRegistry
     // Push samples. Returns subscribers to fan out to (copied under the lock).
     // 'samples' uses the same interleaved layout as the IPC payload (2 doubles
     // per Scalar2D sample, 3 doubles per Scalar3D sample). 'kind_out' yields
-    // the topic kind so the caller can convert to the figure_model float layout.
+    // the topic kind so the caller can convert to the figure store float layout.
     // Returns false if the topic is unknown, or if samples.size() is not a
     // multiple of the topic's stride (the samples are then dropped so the
     // interleaved ring never becomes misaligned).

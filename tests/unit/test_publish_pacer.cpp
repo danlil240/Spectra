@@ -20,12 +20,13 @@
 #include <vector>
 
 #include "daemon/daemon_server.hpp"
-#include "daemon/figure_model.hpp"
+#include "daemon/figure_store.hpp"
 #include "daemon/process_manager.hpp"
 #include "daemon/publish_pacer.hpp"
 #include "daemon/python_message_handler.hpp"
 #include "daemon/session_graph.hpp"
 #include "daemon/topic_registry.hpp"
+#include "daemon/window_feed.hpp"
 #include "doc/doc_state.hpp"
 #include "ipc/codec.hpp"
 #include "ipc/figure_document.hpp"
@@ -117,14 +118,15 @@ bool readable(int fd)
 struct PacedBackend
 {
     daemon::SessionGraph            graph;
-    daemon::FigureModel             model;
+    daemon::FigureStore             model;
+    daemon::WindowFeed              feed{model};
     daemon::ProcessManager          processes;
     std::vector<daemon::ClientSlot> clients;
     std::atomic<bool>               running{true};
     daemon::TopicRegistry           topics;
     PublishPacer                    pacer;
     daemon::DaemonContext
-        ctx{graph, model, processes, clients, running, topics, false, nullptr, {}, &pacer};
+        ctx{graph, model, feed, processes, clients, running, topics, false, nullptr, {}, &pacer};
 
     Clock::time_point t{};   // the pacer's clock
 
@@ -154,7 +156,7 @@ struct PacedBackend
         }
         graph.assign_figure(figure, wid);
         // The window has the figure, as it gets it on REQ_SHOW.
-        for (const auto& m : ipc::document_messages(model.documents({figure}).at(0), 1, 1, 1))
+        for (const auto& m : ipc::document_messages(feed.documents({figure}).at(0), 1, 1, 1))
             copy.feed(m);
     }
 
@@ -230,7 +232,7 @@ struct PacedBackend
     void expect_level()
     {
         ASSERT_TRUE(copy.figure);
-        EXPECT_EQ(copy.cache.doc, model.documents({figure}).at(0).doc);
+        EXPECT_EQ(copy.cache.doc, feed.documents({figure}).at(0).doc);
         const auto mine   = ipc::figure_series(*copy.figure);
         const auto theirs = ipc::figure_series(*model.live_figure(figure));
         ASSERT_EQ(mine.size(), theirs.size());

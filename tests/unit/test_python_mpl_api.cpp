@@ -14,7 +14,7 @@
 #include <vector>
 
 #include "daemon/figure_export.hpp"
-#include "daemon/figure_model.hpp"
+#include "daemon/figure_store.hpp"
 #include "doc/doc_state.hpp"
 #include "doc_compare.hpp"
 #include "ipc/codec.hpp"
@@ -30,7 +30,7 @@ namespace
 
 // The backend's document and samples, as a window rebuilds them: a Figure
 // built from the model's FigureDocument.
-Figure rebuild(const daemon::FigureModel& model, uint64_t figure)
+Figure rebuild(const daemon::FigureStore& model, uint64_t figure)
 {
     auto d = model.document(figure, true);
     EXPECT_TRUE(d.has_value());
@@ -67,7 +67,7 @@ TEST(PythonMplApi, BandAndStemRebuildThroughDocument)
     const std::vector<float> hi = {1.0f, 1.5f, 2.0f, 2.5f};
     const std::vector<float> y  = {0.5f, 2.0f, -1.0f, 3.0f};
 
-    daemon::FigureModel model;
+    daemon::FigureStore model;
     const auto          fid  = model.create_figure("mpl");
     const auto          axes = model.add_axes(fid);
     uint32_t            sidx = 99;
@@ -145,7 +145,7 @@ TEST(PythonMplApi, BandAndStemRebuildThroughDocument)
 
 TEST(PythonMplApi, MalformedBandPayloadKeepsSlot)
 {
-    daemon::FigureModel model;
+    daemon::FigureStore model;
     const auto          fid  = model.create_figure("mpl");
     const auto          axes = model.add_axes(fid);
     uint32_t            sidx = 99;
@@ -193,9 +193,9 @@ TEST(PythonMplApi, MalformedBandPayloadKeepsSlot)
 
 // A Python client creates a "bar" series: its samples and category state go
 // through the model; a window rebuilds a native BarSeries from the document.
-TEST(PythonMplApi, PythonBarSeriesThroughFigureModel)
+TEST(PythonMplApi, PythonBarSeriesThroughFigureStore)
 {
-    daemon::FigureModel model;
+    daemon::FigureStore model;
     const auto          fid  = model.create_figure("bars");
     const auto          axes = model.add_axes(fid, 0.0, 4.0, 0.0, 10.0);
     uint32_t            sidx = 99;
@@ -242,7 +242,7 @@ TEST(PythonMplApi, PythonBarSeriesThroughFigureModel)
 
 TEST(PythonMplApi, SetAxisFormatKeepsOtherFields)
 {
-    daemon::FigureModel model;
+    daemon::FigureStore model;
     const auto          fid = model.create_figure("scales");
     const auto          ax  = model.add_axes(fid);
 

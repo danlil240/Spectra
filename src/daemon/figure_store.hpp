@@ -18,14 +18,24 @@
 namespace spectra::daemon
 {
 
-// Authoritative figure model owned by the backend daemon.
-// All mutations go through this class; it tracks revisions and can
-// produce STATE_SNAPSHOT and STATE_DIFF payloads.
-// Thread-safe — all public methods lock the internal mutex.
-class FigureModel
+// The backend's figures: one core Figure each (the one the windows show),
+// changed in place by the clients' requests as the C++ API would change it.
+// Next to each Figure the store keeps only what the Figure does not hold: the
+// client numbering of its axes and series (creation order; the Figure orders
+// series axes by axes), the type each series was created as, the series that
+// are not built, and the axes that follow topic data.
+//
+// What the windows were sent is not the store's: a WindowFeed (window_feed.hpp)
+// keeps it, told of each change through Observer.
+//
+// Thread-safe: every public method takes the store's lock; the observer is
+// called with it held.
+class FigureStore
 {
    public:
-    FigureModel() = default;
+    FigureStore()                              = default;
+    FigureStore(const FigureStore&)            = delete;
+    FigureStore& operator=(const FigureStore&) = delete;
 
     // --- Figure lifecycle ---
 
@@ -106,8 +116,8 @@ class FigureModel
     // REQ_ADD_ANNOTATION: append an annotation to a 2D axes with the
     // AnnotationState properties @p props set from @p state (the others keep
     // a new annotation's defaults).  Nothing is added when the change does
-    // not apply; @p why then says why.  Publish with window_updates(...,
-    // {figure_id}).
+    // not apply; @p why then says why.  Publish with
+    // WindowFeed::window_updates(..., {figure_id}).
     bool add_annotation(uint64_t                  figure_id,
                         uint32_t                  axes_index,
                         std::span<const uint16_t> props,
@@ -164,11 +174,11 @@ class FigureModel
     // type, offsets included.  A box plot or violin that has data is built
     // again at its place with the new samples (same slot, node ID and
     // properties).  The windows get the samples whole: publish with
-    // window_updates(..., {figure_id}).  False, with nothing changed, the
-    // reason in @p why and the status for the client in @p code (404: no
-    // such figure or series; 403: an app's figure; 400: a buffer that does
-    // not verify or is for another type).  A series that is not built (a 3D
-    // type on a 2D axes) takes any valid buffer and stays as it is.
+    // WindowFeed::window_updates(..., {figure_id}).  False, with nothing
+    // changed, the reason in @p why and the status for the client in @p code
+    // (404: no such figure or series; 403: an app's figure; 400: a buffer
+    // that does not verify or is for another type).  A series that is not
+    // built (a 3D type on a 2D axes) takes any valid buffer and stays as it is.
     bool set_series_samples(uint64_t                 figure_id,
                             uint32_t                 series_index,
                             std::span<const uint8_t> bytes,
@@ -200,33 +210,66 @@ class FigureModel
     bool add_knob(const ipc::SnapshotKnobState& knob);
     bool set_knob_value(const std::string& name, float value);
 
+    // REQ_SET_PROPERTIES: sets the properties @p props (property IDs of the
+    // node's doc state table) of one node of a figure this store draws to
+    // their values in @p state, a buffer of that table.  @p index is the axes
+    // or series in client numbering; @p annotation an annotation of axes
+    // @p index.  False, with the figure unchanged and the reason in @p why,
+    // for an unknown or app figure, a node it does not have, a series that is
+    // not built, or a state that does not verify or names a property the
+    // table lacks.  Publish the change with
+    // WindowFeed::window_updates(..., {figure_id}).
+    bool set_properties(uint64_t                  figure_id,
+                        ipc::PropertyNode         node,
+                        uint32_t                  index,
+                        uint32_t                  annotation,
+                        std::span<const uint16_t> props,
+                        std::span<const uint8_t>  state,
+                        std::string*              why);
+
+    // REQ_APPLY_OPS from a window: applies @p ops (by node ID) to the Figure
+    // of a figure this store draws, all or none, and (through the observer)
+    // to what the windows were sent, as each window applies the STATE_OPS
+    // that follows to its cache.  A removed series keeps its slot, marked
+    // removed, so that clients' series numbers stay; a created series takes
+    // the slot a window removed it from (an undo, a replacement), or a new
+    // slot at the end (a new series: a window's paste or plot), typed as the
+    // series the window built; a moved series keeps its slot, with its new
+    // axes.  Bumps the revision.  False, with nothing changed and the reason
+    // in @p why, for an unknown or app figure, or an op that does not apply
+    // to the Figure or to what the windows were sent (ipc::apply_ops()).
+    bool apply_ops(uint64_t figure_id, std::span<const ipc::SeriesOp> ops, std::string* why);
+
+    // Whether series @p series_index of @p figure_id was removed by a window
+    // (apply_ops()): requests that name it are refused.
+    bool series_removed(uint64_t figure_id, uint32_t series_index) const;
+
     // --- Snapshot / Diff ---
 
     // A STATE_SNAPSHOT of all figures (or a subset by ID): each figure's id,
     // title, window group and live FPS, and the knobs.  The figures
-    // themselves reach the windows as documents (documents()).
+    // themselves reach the windows as documents (WindowFeed::documents()).
     ipc::StateSnapshotPayload snapshot() const;
     ipc::StateSnapshotPayload snapshot(const std::vector<uint64_t>& figure_ids) const;
 
     // Replace all figures from an incoming StateSnapshotPayload (app → backend
     // push): empty figures with the snapshot's ids and titles, which
-    // attach_document() fills, and its knobs.  Returns the figure IDs.
+    // attach_document() builds from the app's documents, and its knobs.
+    // Returns the figure IDs.
     std::vector<uint64_t> load_snapshot(const ipc::StateSnapshotPayload& snap);
 
-    // Apply a DiffOp to the model (used when receiving EVT_INPUT mutations).
+    // Apply a DiffOp to the store (used when receiving EVT_INPUT mutations).
     // Returns true if the op was applied successfully.
     bool apply_diff_op(const ipc::DiffOp& op);
 
     // Current revision number.
     ipc::Revision revision() const;
 
-    // --- What the windows get (protocol 1.2) ---
+    // --- An app's figures (protocol 1.2) ---
     //
-    // A figure's state is a core Figure: the one the windows show, which
-    // reaches them as a document (STATE_DOCUMENT and its samples).  The
-    // requests above change it in place; an app's figure is built from the
-    // document the app pushed (a "document figure", whose axes and series
-    // snapshot() leaves out and the requests of other clients do not reach).
+    // An app's figure is built from the document the app pushed (a
+    // "document figure", whose axes and series snapshot() leaves out and the
+    // requests of other clients do not reach).
 
     // Gives figure @p figure_id (from load_snapshot()) the document its app
     // pushed.  False when there is no such figure or the document does not
@@ -237,90 +280,14 @@ class FigureModel
     // Samples for one series of a document figure.
     bool store_document_samples(uint64_t figure_id, ipc::FigureSamples samples);
     bool is_document_figure(uint64_t figure_id) const;
-    // The documents of @p figure_ids, samples included, for windows that do
-    // not have them yet.
-    std::vector<ipc::FigureDocument> documents(const std::vector<uint64_t>& figure_ids);
+
     // Figure @p figure_id's document, with every series' samples when
     // @p samples, for a client or an export; what the windows were sent stays
     // as it is.  nullopt when there is no such figure, or (@p samples) when a
     // series has more samples than a message holds.
     std::optional<ipc::FigureDocument> document(uint64_t figure_id, bool samples) const;
-    // One figure's change for the windows that show it: messages whose
-    // window id the sender fills in.
-    struct WindowUpdate
-    {
-        uint64_t                  figure_id = 0;
-        std::vector<ipc::Message> messages;
-        // messages[0] is a properties-only document: the window a change
-        // came from has those properties already and may skip it.  It still
-        // takes the rest (samples, structure), which the next structure
-        // change's index map counts on.
-        bool properties_first = false;
-    };
-    // For each figure the ops of @p diff (already applied) changed, the
-    // messages that bring a window's copy up to date: a properties-only
-    // document, the samples of the series whose data changed, or the whole
-    // document when the structure changed.  @p rest gets the ops that are
-    // not part of a figure's document (knobs, playback, live redraw, ops on
-    // unknown figures); they still go out as STATE_DIFF.
-    // Figures @p shown says no window shows get nothing (a window that
-    // shows one later asks for its document).  @p changed names figures a
-    // request changed without an op (set_properties()).
-    std::vector<WindowUpdate> window_updates(const ipc::StateDiffPayload&         diff,
-                                             ipc::SessionId                       sid,
-                                             ipc::StateDiffPayload&               rest,
-                                             const std::function<bool(uint64_t)>& shown,
-                                             std::span<const uint64_t>            changed = {});
-    // window_updates() in two steps, so that a figure's update can be sent
-    // later: the figures @p diff and @p changed changed, in order (the ops
-    // outside documents go to @p rest) ...
-    std::vector<uint64_t> changed_figures(const ipc::StateDiffPayload& diff,
-                                          ipc::StateDiffPayload&       rest,
-                                          std::span<const uint64_t>    changed = {}) const;
-    // ... and the messages for @p figure_ids: everything they changed since
-    // their last update (the properties, the structure with the index map
-    // from what the windows have, replaced series and the points appended
-    // since), however many requests that took.  Unknown figures get nothing.
-    std::vector<WindowUpdate> window_updates(std::span<const uint64_t>            figure_ids,
-                                             ipc::SessionId                       sid,
-                                             const std::function<bool(uint64_t)>& shown);
-
-    // REQ_SET_PROPERTIES: sets the properties @p props (property IDs of the
-    // node's doc state table) of one node of a figure this model draws to
-    // their values in @p state, a buffer of that table.  @p index is the axes
-    // or series in client numbering; @p annotation an annotation of axes
-    // @p index.  False, with the figure unchanged and the reason in @p why,
-    // for an unknown or app figure, a node it does not have, a series that is
-    // not built, or a state that does not verify or names a property the
-    // table lacks.  Publish the change with window_updates(..., {figure_id}).
-    bool set_properties(uint64_t                  figure_id,
-                        ipc::PropertyNode         node,
-                        uint32_t                  index,
-                        uint32_t                  annotation,
-                        std::span<const uint16_t> props,
-                        std::span<const uint8_t>  state,
-                        std::string*              why);
-    // REQ_APPLY_OPS from a window: applies @p ops (by node ID) to the Figure
-    // of a figure this model draws, all or none, and to what the windows were
-    // sent (sent_doc, sent_series), as each window applies the STATE_OPS that
-    // follows to its cache.  A removed series keeps its slot, marked removed,
-    // so that clients' series numbers stay; a created series takes the slot
-    // a window removed it from (an undo, a replacement), or a new slot at the
-    // end (a new series: a window's paste or plot), typed as the series the
-    // window built; a moved series keeps its slot, with its new axes.  Bumps
-    // the revision.  False, with nothing changed and the reason in @p why,
-    // for an unknown or app figure, or an op that does not apply to the
-    // Figure or to what the windows were sent (ipc::apply_ops()).
-    bool apply_ops(uint64_t figure_id, std::span<const ipc::SeriesOp> ops, std::string* why);
-    // Whether series of @p figure_id have replaced samples the windows were
-    // not sent yet (a contour whose extent replaced its coordinates): publish
-    // them with window_updates(..., {figure_id}).
-    bool samples_waiting(uint64_t figure_id) const;
-    // Whether series @p series_index of @p figure_id was removed by a window
-    // (apply_ops()): requests that name it are refused.
-    bool series_removed(uint64_t figure_id, uint32_t series_index) const;
     // The Figure of @p figure_id, for export; null when there is no such
-    // figure.  Valid until the next model call.
+    // figure.  Valid until the next store call.
     const Figure* live_figure(uint64_t figure_id);
 
     // --- Queries ---
@@ -351,10 +318,70 @@ class FigureModel
                          double&  y_min,
                          double&  y_max) const;
 
+    // --- What a WindowFeed sees ---
+
+    // A figure as the windows get it.
+    struct FigureView
+    {
+        uint64_t      id           = 0;
+        const Figure* figure       = nullptr;   // never null
+        uint32_t      window_group = 0;
+        float         live_fps     = 0.0f;
+        bool          from_app     = false;   // an app's document figure
+    };
+    // The figures, under the store's lock (read()).
+    class Reader
+    {
+       public:
+        std::optional<FigureView> find(uint64_t figure_id) const;
+        ipc::Revision             revision() const;
+
+       private:
+        friend class FigureStore;
+        explicit Reader(const FigureStore& store) : store_(store) {}
+        const FigureStore& store_;
+    };
+    // Calls @p fn with the store locked.
+    void read(const std::function<void(const Reader&)>& fn) const;
+
+    // Told of the changes the windows get other than through a figure's
+    // document: series samples, and series built again.  Called with the
+    // store's lock held, so an observer that reads the store only through
+    // read() and these calls is guarded by that lock.  Series are named by
+    // Series::instance_id().
+    class Observer
+    {
+       public:
+        virtual ~Observer() = default;
+        // Figure @p figure_id is new, removed or built again: forget it.
+        virtual void figure_reset(uint64_t figure_id) = 0;
+        // Series @p series has new samples, which the windows get whole.
+        virtual void samples_replaced(uint64_t figure_id, uint64_t series) = 0;
+        // @p points points were appended to series @p series, which then
+        // keeps its newest @p keep (0: all).
+        virtual void points_appended(uint64_t figure_id,
+                                     uint64_t series,
+                                     size_t   points,
+                                     uint32_t keep) = 0;
+        // Series @p from is now series @p to (built again, or moved to
+        // other axes), or is gone (@p to 0).
+        virtual void series_replaced(uint64_t figure_id, uint64_t from, uint64_t to) = 0;
+        // apply_ops(): whether @p ops apply to what the windows were sent;
+        // false, with the reason in @p why, refuses them.  ops_applied()
+        // follows when they applied to the Figure too.
+        virtual bool ops_check(uint64_t                       figure_id,
+                               std::span<const ipc::SeriesOp> ops,
+                               std::string*                   why)                           = 0;
+        virtual void ops_applied(uint64_t figure_id, const Figure& figure) = 0;
+    };
+    // One observer at a time (null: none).
+    void set_observer(Observer* observer);
+
    private:
     mutable std::mutex mu_;
     ipc::Revision      revision_       = 0;
     uint64_t           next_figure_id_ = 1;
+    Observer*          observer_       = nullptr;
 
     // A series in the order its clients number them (creation order across
     // the figure; the Figure orders them axes by axes).
@@ -395,18 +422,9 @@ class FigureModel
         std::vector<AxesBase*>  axes;
         std::vector<SeriesSlot> series;
 
-        // What the windows were last sent (document and series, by instance
-        // id in document order), and what changed since.
-        std::vector<uint8_t>  sent_doc;
-        std::vector<uint64_t> sent_series;
-        std::vector<uint64_t> new_samples;   // series whose samples were replaced
-        struct Appended
-        {
-            uint64_t id     = 0;
-            size_t   points = 0;   // appended since the last send
-            uint32_t keep   = 0;   // rolling window (0 = none)
-        };
-        std::vector<Appended> appended;
+        // An app's figure: the document its properties last came in, which
+        // the next one updates.
+        std::vector<uint8_t> app_doc;
     };
 
     std::unordered_map<uint64_t, FigureData> figures_;
@@ -436,23 +454,10 @@ class FigureModel
     // properties, node ID and the samples @p bytes (a box plot or violin
     // takes its data once).  Null, with nothing changed, when the samples
     // do not apply.
-    static Series* rebuild_with_samples(FigureData&              fd,
-                                        SeriesSlot&              slot,
-                                        std::span<const uint8_t> bytes);
-    // New samples / appended points of a series, for the next window update.
-    static void note_samples(FigureData& fd, const Series* s);
-    static void note_appended(FigureData& fd, const Series& s, size_t points, uint32_t keep);
-    // @p fd's document as of now, samples included; the windows then have it.
-    std::optional<ipc::FigureDocument> capture(FigureData& fd);
-    // A structure change for the windows, which have fd.sent_doc: the
-    // document @p doc of series @p ids, @p from (series i keeps the samples of
-    // the windows' series from[i], -1 = none) and the samples of the new and
-    // changed series.  Records it as sent.  nullopt when a series does not
-    // fit in a message.
-    std::optional<ipc::FigureDocument> restructure(FigureData&                  fd,
-                                                   const std::vector<uint64_t>& ids,
-                                                   std::vector<uint8_t>         doc,
-                                                   std::vector<int32_t>&        from);
+    Series* rebuild_with_samples(FigureData& fd, SeriesSlot& slot, std::span<const uint8_t> bytes);
+    // Tell the observer (when there is one).
+    void note_samples(const FigureData& fd, const Series* s);
+    void note_reset(uint64_t figure_id);
 };
 
 }   // namespace spectra::daemon

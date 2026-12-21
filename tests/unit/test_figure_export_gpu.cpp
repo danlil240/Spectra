@@ -15,7 +15,7 @@
 #include <vector>
 
 #include "daemon/figure_export.hpp"
-#include "daemon/figure_model.hpp"
+#include "daemon/figure_store.hpp"
 #include "support/series_samples.hpp"
 
 using namespace spectra;
@@ -87,7 +87,7 @@ class FigureExportGpu : public ::testing::Test
 
     fs::path            dir_;
     fs::path            cfg_dir_;
-    daemon::FigureModel model_;
+    daemon::FigureStore model_;
     uint64_t            fid_ = 0;
 };
 

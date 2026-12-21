@@ -95,11 +95,11 @@ void append_topic_samples_to_subscribers(DaemonContext&                        c
     const auto   fdata      = to_float_vector(samples);
     for (const auto& s : subs)
     {
-        if (!ctx.fig_model.has_figure(s.figure_id))
+        if (!ctx.store.has_figure(s.figure_id))
             continue;
         diff.ops.push_back(
-            ctx.fig_model.append_series_data(s.figure_id, s.series_index, fdata, max_points));
-        for (auto& op : ctx.fig_model.fit_followed_axes(s.figure_id, s.axes_index))
+            ctx.store.append_series_data(s.figure_id, s.series_index, fdata, max_points));
+        for (auto& op : ctx.store.fit_followed_axes(s.figure_id, s.axes_index))
             diff.ops.push_back(std::move(op));
     }
 }
@@ -115,12 +115,12 @@ void drain_topic_ingest(DaemonContext& ctx, TopicIngestQueue& queue)
         std::cerr << "[spectra-backend] Bridge topic declared: " << name << "\n";
 
     ipc::StateDiffPayload diff;
-    diff.base_revision = ctx.fig_model.revision();
+    diff.base_revision = ctx.store.revision();
     for (const auto& t : result.fanout)
         append_topic_samples_to_subscribers(ctx, t.name, t.samples, t.subs, diff);
     if (!diff.ops.empty())
     {
-        diff.new_revision = ctx.fig_model.revision();
+        diff.new_revision = ctx.store.revision();
         broadcast_diff_to_agents(ctx, diff);
     }
     if (result.topic_list_changed)
@@ -211,11 +211,11 @@ HandleResult handle_req_publish_topic_samples(DaemonContext&      ctx,
     if (!subs.empty() && !req->samples.empty())
     {
         ipc::StateDiffPayload diff;
-        diff.base_revision = ctx.fig_model.revision();
+        diff.base_revision = ctx.store.revision();
         append_topic_samples_to_subscribers(ctx, req->name, req->samples, subs, diff);
         if (!diff.ops.empty())
         {
-            diff.new_revision = ctx.fig_model.revision();
+            diff.new_revision = ctx.store.revision();
             broadcast_diff_to_agents(ctx, diff);
         }
     }
@@ -245,14 +245,19 @@ HandleResult handle_req_subscribe_topic(DaemonContext&      ctx,
         auto kind  = ctx.topics.kind_of(req->name).value_or(ipc::TopicKind::Scalar2D);
         bool is_3d = (kind == ipc::TopicKind::Scalar3D);
 
-        auto fid = ctx.fig_model.create_figure(req->name);
+        auto fid = ctx.store.create_figure(req->name);
         ctx.graph.register_figure(fid, req->name);
-        ctx.fig_model.add_axes(fid, is_3d);
+        ctx.store.add_axes(fid, is_3d);
         ctx.graph.assign_figure(fid, slot.window_id);
 
         auto assigned = ctx.graph.figures_for_window(slot.window_id);
         send_assign_figures(*slot.conn, slot.window_id, ctx.graph.session_id(), assigned, fid);
-        send_figures(*slot.conn, slot.window_id, ctx.graph.session_id(), ctx.fig_model, assigned);
+        send_figures(*slot.conn,
+                     slot.window_id,
+                     ctx.graph.session_id(),
+                     ctx.store,
+                     ctx.feed,
+                     assigned);
 
         req->figure_id  = fid;
         req->axes_index = 0;
@@ -261,13 +266,13 @@ HandleResult handle_req_subscribe_topic(DaemonContext&      ctx,
                   << " for topic drag-drop: " << req->name << "\n";
     }
 
-    if (std::string why; !ctx.fig_model.accepts_requests(req->figure_id, &why))
+    if (std::string why; !ctx.store.accepts_requests(req->figure_id, &why))
     {
         // An unknown figure, or one its app draws.
         send_resp_err(*slot.conn,
                       ctx.graph.session_id(),
                       msg.header.request_id,
-                      ctx.fig_model.has_figure(req->figure_id) ? 403 : 404,
+                      ctx.store.has_figure(req->figure_id) ? 403 : 404,
                       why);
         return HandleResult::Continue;
     }
@@ -281,7 +286,7 @@ HandleResult handle_req_subscribe_topic(DaemonContext&      ctx,
         return HandleResult::Continue;
     }
 
-    ipc::Revision         base_revision = ctx.fig_model.revision();
+    ipc::Revision         base_revision = ctx.store.revision();
     ipc::StateDiffPayload subscription_diff;
     uint32_t              series_index = req->series_index;
     // Auto-create a series on the target axes when sentinel is used.
@@ -292,13 +297,13 @@ HandleResult handle_req_subscribe_topic(DaemonContext&      ctx,
 
         uint32_t              new_index = 0;
         ipc::StateDiffPayload diff;
-        auto                  op = ctx.fig_model.add_series_with_diff(req->figure_id,
-                                                     req->name,
-                                                     type,
-                                                     req->axes_index,
-                                                     new_index);
+        auto                  op = ctx.store.add_series_with_diff(req->figure_id,
+                                                 req->name,
+                                                 type,
+                                                 req->axes_index,
+                                                 new_index);
         diff.ops.push_back(std::move(op));
-        diff.new_revision  = ctx.fig_model.revision();
+        diff.new_revision  = ctx.store.revision();
         diff.base_revision = diff.new_revision > 0 ? diff.new_revision - 1 : 0;
         broadcast_diff_to_agents(ctx, diff);
         series_index = new_index;
@@ -321,20 +326,20 @@ HandleResult handle_req_subscribe_topic(DaemonContext&      ctx,
 
     if (!retained_samples.empty())
     {
-        auto op = ctx.fig_model.set_series_points(req->figure_id,
-                                                  series_index,
-                                                  to_float_vector(retained_samples));
+        auto op = ctx.store.set_series_points(req->figure_id,
+                                              series_index,
+                                              to_float_vector(retained_samples));
         subscription_diff.ops.push_back(std::move(op));
     }
     // The axes follows the topic's data until someone sets its limits.
-    ctx.fig_model.set_follow_data(req->figure_id, req->axes_index, true);
-    for (auto& op : ctx.fig_model.fit_followed_axes(req->figure_id, req->axes_index))
+    ctx.store.set_follow_data(req->figure_id, req->axes_index, true);
+    for (auto& op : ctx.store.fit_followed_axes(req->figure_id, req->axes_index))
         subscription_diff.ops.push_back(std::move(op));
 
     if (!subscription_diff.ops.empty())
     {
         subscription_diff.base_revision = base_revision;
-        subscription_diff.new_revision  = ctx.fig_model.revision();
+        subscription_diff.new_revision  = ctx.store.revision();
         broadcast_diff_to_agents(ctx, subscription_diff);
     }
 

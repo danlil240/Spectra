@@ -24,7 +24,7 @@
 #include <typeinfo>
 #include <vector>
 
-#include "daemon/figure_model.hpp"
+#include "daemon/figure_store.hpp"
 #include "doc/doc_state.hpp"
 #include "doc_compare.hpp"
 #include "ipc/figure_document.hpp"
@@ -289,7 +289,7 @@ TEST(MultiprocSnapshot, StatFillStyleTravelsWithTheDocument)
 
 TEST(MultiprocSnapshot, MalformedStatsPayloadKeepsSlot)
 {
-    daemon::FigureModel model;
+    daemon::FigureStore model;
     const auto          fid  = model.create_figure("stats");
     const auto          axes = model.add_axes(fid);
     uint32_t            sidx = 99;
@@ -355,7 +355,7 @@ TEST(MultiprocSnapshot, MalformedStatsPayloadKeepsSlot)
 
 TEST(MultiprocSnapshot, MismatchedDimensionSeriesDoNotShiftLiveIndices)
 {
-    daemon::FigureModel model;
+    daemon::FigureStore model;
     const auto          fid = model.create_figure("mixed");
     model.set_grid(fid, 1, 2);
     const auto ax2d = model.add_axes(fid);

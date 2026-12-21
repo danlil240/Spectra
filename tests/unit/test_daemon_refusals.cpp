@@ -18,12 +18,13 @@
 #include <vector>
 
 #include "daemon/daemon_server.hpp"
-#include "daemon/figure_model.hpp"
+#include "daemon/figure_store.hpp"
 #include "daemon/process_manager.hpp"
 #include "daemon/python_message_handler.hpp"
 #include "daemon/session_graph.hpp"
 #include "daemon/topic_message_handler.hpp"
 #include "daemon/topic_registry.hpp"
+#include "daemon/window_feed.hpp"
 #include "doc/doc_state.hpp"
 #include "ipc/codec.hpp"
 #include "ipc/figure_document.hpp"
@@ -56,13 +57,14 @@ bool roomy_socketpair(int fds[2])
 struct FakeBackend
 {
     daemon::SessionGraph            graph;
-    daemon::FigureModel             model;
+    daemon::FigureStore             model;
+    daemon::WindowFeed              feed{model};
     daemon::ProcessManager          processes;
     std::vector<daemon::ClientSlot> clients;
     std::atomic<bool>               running{true};
     daemon::TopicRegistry           topics;
     daemon::DaemonContext
-        ctx{graph, model, processes, clients, running, topics, false, nullptr, {}, nullptr};
+        ctx{graph, model, feed, processes, clients, running, topics, false, nullptr, {}, nullptr};
 
     // The Python client's end; the backend's end is clients[0].
     std::unique_ptr<ipc::Connection> python;
@@ -136,7 +138,7 @@ struct FakeBackend
 
     std::vector<uint8_t> document(uint64_t id)
     {
-        const auto docs = model.documents({id});
+        const auto docs = feed.documents({id});
         return docs.empty() ? std::vector<uint8_t>{} : docs[0].doc;
     }
 };
@@ -174,7 +176,7 @@ ipc::ReqAddAnnotationPayload note(uint64_t figure_id, uint32_t axes = 0)
     return p;
 }
 
-std::string axes_title_of(daemon::FigureModel& model, uint64_t figure_id)
+std::string axes_title_of(daemon::FigureStore& model, uint64_t figure_id)
 {
     const Figure* fig = model.live_figure(figure_id);
     return fig && !fig->axes().empty() && fig->axes()[0] ? fig->axes()[0]->get_title() : "";

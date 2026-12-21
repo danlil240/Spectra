@@ -25,7 +25,7 @@ HandleResult handle_state_diff(DaemonContext& ctx, ClientSlot& slot, const ipc::
 // STATE_DOCUMENT, STATE_SAMPLES and STATE_DOCUMENT_END from an app.
 HandleResult handle_document_message(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg);
 // REQ_APPLY_OPS from a window: its structure change, applied to the model
-// (FigureModel::apply_ops()) and sent as STATE_OPS to every window that shows
+// (FigureStore::apply_ops()) and sent as STATE_OPS to every window that shows
 // the figure, the sender too; or refused with RESP_ERR (400 bad payload, 403
 // an app's figure, 404 unknown figure, 409 the ops do not apply).
 HandleResult handle_req_apply_ops(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg);

@@ -1,7 +1,8 @@
-#include "figure_model.hpp"
+#include "figure_store.hpp"
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -10,6 +11,7 @@
 #include <spectra/chunked_series.hpp>
 #include <spectra/color.hpp>
 #include <spectra/custom_series.hpp>
+#include <spectra/logger.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
 #include <spectra/series_image.hpp>
@@ -18,22 +20,24 @@
 #include <spectra/series_stats.hpp>
 #include <spectra/style.hpp>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 
 #include "../doc/doc_state.hpp"
 #include "../ipc/annotation_state.hpp"
 #include "../ipc/colormap_state.hpp"
+#include "../ipc/figure_ops.hpp"
 #include "../ipc/style_state.hpp"
 
 namespace spectra::daemon
 {
 
 // The backend's state of a figure is a core Figure: every request below
-// changes it in place, as the C++ API would.  Next to it the model keeps
+// changes it in place, as the C++ API would.  Next to it the store keeps
 // only what the Figure does not hold: the client numbering of its axes and
 // series (creation order; the Figure orders series axes by axes), the type
-// each series was created as, the series that are not built, and what the
-// windows were last sent.
+// each series was created as and the series that are not built.  What the
+// windows were sent is the observer's (WindowFeed).
 
 namespace
 {
@@ -194,7 +198,7 @@ ipc::DiffOp series_op(ipc::DiffOp::Type type, uint64_t figure_id, uint32_t serie
 
 // --- Internal lookups (lock held) ---
 
-FigureModel::FigureData* FigureModel::owned(uint64_t figure_id)
+FigureStore::FigureData* FigureStore::owned(uint64_t figure_id)
 {
     auto it = figures_.find(figure_id);
     if (it == figures_.end() || it->second.from_app || !it->second.live)
@@ -202,12 +206,12 @@ FigureModel::FigureData* FigureModel::owned(uint64_t figure_id)
     return &it->second;
 }
 
-AxesBase* FigureModel::axes_at(FigureData& fd, uint32_t index)
+AxesBase* FigureStore::axes_at(FigureData& fd, uint32_t index)
 {
     return index < fd.axes.size() ? fd.axes[index] : nullptr;
 }
 
-Series* FigureModel::series_by_id(FigureData& fd, const SeriesSlot& slot)
+Series* FigureStore::series_by_id(FigureData& fd, const SeriesSlot& slot)
 {
     if (slot.id == 0)
         return nullptr;
@@ -220,12 +224,12 @@ Series* FigureModel::series_by_id(FigureData& fd, const SeriesSlot& slot)
     return nullptr;
 }
 
-Series* FigureModel::series_at(FigureData& fd, uint32_t index)
+Series* FigureStore::series_at(FigureData& fd, uint32_t index)
 {
     return index < fd.series.size() ? series_by_id(fd, fd.series[index]) : nullptr;
 }
 
-int32_t FigureModel::axes_index_of(const FigureData& fd, const AxesBase* ax)
+int32_t FigureStore::axes_index_of(const FigureData& fd, const AxesBase* ax)
 {
     for (size_t i = 0; i < fd.axes.size(); ++i)
         if (fd.axes[i] == ax)
@@ -233,7 +237,7 @@ int32_t FigureModel::axes_index_of(const FigureData& fd, const AxesBase* ax)
     return -1;
 }
 
-Series* FigureModel::rebuild_with_samples(FigureData&              fd,
+Series* FigureStore::rebuild_with_samples(FigureData&              fd,
                                           SeriesSlot&              slot,
                                           std::span<const uint8_t> bytes)
 {
@@ -269,37 +273,26 @@ Series* FigureModel::rebuild_with_samples(FigureData&              fd,
     slot.id = s.instance_id();
     // ... and in what the windows have: they get its samples, and no
     // structure change (same node ID, same type).
-    std::replace(fd.sent_series.begin(), fd.sent_series.end(), old_id, s.instance_id());
-    std::erase(fd.new_samples, old_id);
-    std::erase_if(fd.appended, [old_id](const auto& a) { return a.id == old_id; });
+    if (observer_)
+        observer_->series_replaced(fd.id, old_id, s.instance_id());
     return &s;
 }
 
-void FigureModel::note_samples(FigureData& fd, const Series* s)
+void FigureStore::note_samples(const FigureData& fd, const Series* s)
 {
-    if (s
-        && std::find(fd.new_samples.begin(), fd.new_samples.end(), s->instance_id())
-               == fd.new_samples.end())
-        fd.new_samples.push_back(s->instance_id());
+    if (observer_ && s)
+        observer_->samples_replaced(fd.id, s->instance_id());
 }
 
-void FigureModel::note_appended(FigureData& fd, const Series& s, size_t points, uint32_t keep)
+void FigureStore::note_reset(uint64_t figure_id)
 {
-    for (auto& a : fd.appended)
-    {
-        if (a.id == s.instance_id())
-        {
-            a.points += points;
-            a.keep = keep;
-            return;
-        }
-    }
-    fd.appended.push_back({s.instance_id(), points, keep});
+    if (observer_)
+        observer_->figure_reset(figure_id);
 }
 
 // The ops the requests above make (the backend's own: no client sends them
 // as STATE_DIFF any more; windows change figures with REQ_APPLY_OPS).
-bool FigureModel::apply(FigureData& fd, const ipc::DiffOp& op)
+bool FigureStore::apply(FigureData& fd, const ipc::DiffOp& op)
 {
     using T      = ipc::DiffOp::Type;
     AxesBase* a  = op.axes_index < fd.axes.size() ? fd.axes[op.axes_index] : nullptr;
@@ -356,7 +349,7 @@ bool FigureModel::apply(FigureData& fd, const ipc::DiffOp& op)
 
 // --- Figure lifecycle ---
 
-uint64_t FigureModel::create_figure(const std::string& title, uint32_t width, uint32_t height)
+uint64_t FigureStore::create_figure(const std::string& title, uint32_t width, uint32_t height)
 {
     std::lock_guard lock(mu_);
     uint64_t        id = next_figure_id_++;
@@ -369,17 +362,19 @@ uint64_t FigureModel::create_figure(const std::string& title, uint32_t width, ui
     fd.live->set_tab_title(title);
     figures_[id] = std::move(fd);
     figure_order_.push_back(id);
+    note_reset(id);
     bump_revision();
     return id;
 }
 
-bool FigureModel::remove_figure(uint64_t figure_id)
+bool FigureStore::remove_figure(uint64_t figure_id)
 {
     std::lock_guard lock(mu_);
     auto            it = figures_.find(figure_id);
     if (it == figures_.end())
         return false;
     figures_.erase(it);
+    note_reset(figure_id);
     figure_order_.erase(std::remove(figure_order_.begin(), figure_order_.end(), figure_id),
                         figure_order_.end());
     bump_revision();
@@ -388,7 +383,7 @@ bool FigureModel::remove_figure(uint64_t figure_id)
 
 // --- Axes management ---
 
-void FigureModel::set_grid(uint64_t figure_id, int32_t rows, int32_t cols)
+void FigureStore::set_grid(uint64_t figure_id, int32_t rows, int32_t cols)
 {
     std::lock_guard lock(mu_);
     FigureData*     fd = owned(figure_id);
@@ -400,7 +395,7 @@ void FigureModel::set_grid(uint64_t figure_id, int32_t rows, int32_t cols)
                  std::clamp(std::max<int32_t>(cols, fig.grid_cols()), 1, MAX_GRID_DIM));
 }
 
-bool FigureModel::get_grid(uint64_t figure_id, int32_t& rows, int32_t& cols) const
+bool FigureStore::get_grid(uint64_t figure_id, int32_t& rows, int32_t& cols) const
 {
     std::lock_guard lock(mu_);
     auto            it = figures_.find(figure_id);
@@ -411,12 +406,12 @@ bool FigureModel::get_grid(uint64_t figure_id, int32_t& rows, int32_t& cols) con
     return true;
 }
 
-uint32_t FigureModel::add_axes(uint64_t figure_id, bool is_3d)
+uint32_t FigureStore::add_axes(uint64_t figure_id, bool is_3d)
 {
     return new_axes(figure_id, is_3d, nullptr);
 }
 
-uint32_t FigureModel::add_axes(uint64_t figure_id,
+uint32_t FigureStore::add_axes(uint64_t figure_id,
                                double   x_min,
                                double   x_max,
                                double   y_min,
@@ -427,7 +422,7 @@ uint32_t FigureModel::add_axes(uint64_t figure_id,
     return new_axes(figure_id, is_3d, limits);
 }
 
-uint32_t FigureModel::new_axes(uint64_t figure_id, bool is_3d, const double* limits)
+uint32_t FigureStore::new_axes(uint64_t figure_id, bool is_3d, const double* limits)
 {
     std::lock_guard lock(mu_);
     FigureData*     fd = owned(figure_id);
@@ -479,7 +474,7 @@ uint32_t FigureModel::new_axes(uint64_t figure_id, bool is_3d, const double* lim
     return static_cast<uint32_t>(fd->axes.size() - 1);
 }
 
-int32_t FigureModel::add_twin_axes(uint64_t figure_id, uint32_t host_index, bool* created)
+int32_t FigureStore::add_twin_axes(uint64_t figure_id, uint32_t host_index, bool* created)
 {
     if (created)
         *created = false;
@@ -505,7 +500,7 @@ int32_t FigureModel::add_twin_axes(uint64_t figure_id, uint32_t host_index, bool
     return static_cast<int32_t>(fd->axes.size() - 1);
 }
 
-ipc::DiffOp FigureModel::set_axis_limits(uint64_t figure_id,
+ipc::DiffOp FigureStore::set_axis_limits(uint64_t figure_id,
                                          uint32_t axes_index,
                                          double   x_min,
                                          double   x_max,
@@ -532,7 +527,7 @@ ipc::DiffOp FigureModel::set_axis_limits(uint64_t figure_id,
     return op;
 }
 
-ipc::DiffOp FigureModel::set_axis_zlimits(uint64_t figure_id,
+ipc::DiffOp FigureStore::set_axis_zlimits(uint64_t figure_id,
                                           uint32_t axes_index,
                                           double   z_min,
                                           double   z_max)
@@ -549,7 +544,7 @@ ipc::DiffOp FigureModel::set_axis_zlimits(uint64_t figure_id,
 
 // --- Topic-fed axes ---
 
-void FigureModel::set_follow_data(uint64_t figure_id, uint32_t axes_index, bool follow)
+void FigureStore::set_follow_data(uint64_t figure_id, uint32_t axes_index, bool follow)
 {
     std::lock_guard lock(mu_);
     FigureData*     fd = owned(figure_id);
@@ -563,7 +558,7 @@ void FigureModel::set_follow_data(uint64_t figure_id, uint32_t axes_index, bool 
         list.erase(found);
 }
 
-bool FigureModel::follows_data(uint64_t figure_id, uint32_t axes_index) const
+bool FigureStore::follows_data(uint64_t figure_id, uint32_t axes_index) const
 {
     std::lock_guard lock(mu_);
     auto            it = figures_.find(figure_id);
@@ -573,7 +568,7 @@ bool FigureModel::follows_data(uint64_t figure_id, uint32_t axes_index) const
     return std::find(list.begin(), list.end(), axes_index) != list.end();
 }
 
-std::vector<ipc::DiffOp> FigureModel::fit_followed_axes(uint64_t figure_id, uint32_t axes_index)
+std::vector<ipc::DiffOp> FigureStore::fit_followed_axes(uint64_t figure_id, uint32_t axes_index)
 {
     struct Range
     {
@@ -667,7 +662,7 @@ std::vector<ipc::DiffOp> FigureModel::fit_followed_axes(uint64_t figure_id, uint
     return ops;
 }
 
-bool FigureModel::set_figure_style(uint64_t figure_id, const std::string& name, ipc::DiffOp* op_out)
+bool FigureStore::set_figure_style(uint64_t figure_id, const std::string& name, ipc::DiffOp* op_out)
 {
     std::lock_guard   lock(mu_);
     FigureData*       fd = owned(figure_id);
@@ -682,7 +677,7 @@ bool FigureModel::set_figure_style(uint64_t figure_id, const std::string& name, 
 
 // --- Axes properties ---
 
-ipc::DiffOp FigureModel::set_grid_visible(uint64_t figure_id, uint32_t axes_index, bool visible)
+ipc::DiffOp FigureStore::set_grid_visible(uint64_t figure_id, uint32_t axes_index, bool visible)
 {
     std::lock_guard lock(mu_);
     auto            op = axes_op(ipc::DiffOp::Type::SET_GRID_VISIBLE, figure_id, axes_index);
@@ -695,7 +690,7 @@ ipc::DiffOp FigureModel::set_grid_visible(uint64_t figure_id, uint32_t axes_inde
 
 // --- Text annotations (2D axes) ---
 
-bool FigureModel::add_annotation(uint64_t                  figure_id,
+bool FigureStore::add_annotation(uint64_t                  figure_id,
                                  uint32_t                  axes_index,
                                  std::span<const uint16_t> props,
                                  std::span<const uint8_t>  state,
@@ -728,7 +723,7 @@ bool FigureModel::add_annotation(uint64_t                  figure_id,
     return true;
 }
 
-bool FigureModel::clear_annotations(uint64_t figure_id, uint32_t axes_index, ipc::DiffOp* op_out)
+bool FigureStore::clear_annotations(uint64_t figure_id, uint32_t axes_index, ipc::DiffOp* op_out)
 {
     std::lock_guard   lock(mu_);
     FigureData*       fd = owned(figure_id);
@@ -745,7 +740,7 @@ bool FigureModel::clear_annotations(uint64_t figure_id, uint32_t axes_index, ipc
     return true;
 }
 
-size_t FigureModel::annotation_count(uint64_t figure_id, uint32_t axes_index) const
+size_t FigureStore::annotation_count(uint64_t figure_id, uint32_t axes_index) const
 {
     std::lock_guard lock(mu_);
     auto            it = figures_.find(figure_id);
@@ -755,7 +750,7 @@ size_t FigureModel::annotation_count(uint64_t figure_id, uint32_t axes_index) co
     return ax ? ax->annotations().size() : 0;
 }
 
-bool FigureModel::has_axes(uint64_t figure_id, uint32_t axes_index) const
+bool FigureStore::has_axes(uint64_t figure_id, uint32_t axes_index) const
 {
     std::lock_guard lock(mu_);
     auto            it = figures_.find(figure_id);
@@ -763,7 +758,7 @@ bool FigureModel::has_axes(uint64_t figure_id, uint32_t axes_index) const
            && it->second.axes[axes_index] != nullptr;
 }
 
-bool FigureModel::set_properties(uint64_t                  figure_id,
+bool FigureStore::set_properties(uint64_t                  figure_id,
                                  ipc::PropertyNode         node,
                                  uint32_t                  index,
                                  uint32_t                  annotation,
@@ -840,7 +835,7 @@ bool FigureModel::set_properties(uint64_t                  figure_id,
             Series*     s    = series_by_id(*fd, slot);
             if (!s)
             {
-                // The model keeps the name.
+                // The store keeps the name.
                 const auto st = doc::decode<doc::fb::SeriesStateT>(state);
                 const bool label_only =
                     node == ipc::PropertyNode::Series
@@ -882,7 +877,7 @@ bool FigureModel::set_properties(uint64_t                  figure_id,
 
 // --- Series management ---
 
-std::string FigureModel::series_kind(const Series& s)
+std::string FigureStore::series_kind(const Series& s)
 {
     // A chunked line is a line to clients.
     if (dynamic_cast<const LineSeries*>(&s) || dynamic_cast<const ChunkedLineSeries*>(&s))
@@ -922,7 +917,7 @@ std::string FigureModel::series_kind(const Series& s)
     return "";
 }
 
-FigureModel::SeriesSlot FigureModel::slot_for_window_series(const Series& s)
+FigureStore::SeriesSlot FigureStore::slot_for_window_series(const Series& s)
 {
     SeriesSlot slot;
     slot.type = series_kind(s);
@@ -930,7 +925,7 @@ FigureModel::SeriesSlot FigureModel::slot_for_window_series(const Series& s)
     return slot;
 }
 
-uint32_t FigureModel::add_series(uint64_t           figure_id,
+uint32_t FigureStore::add_series(uint64_t           figure_id,
                                  const std::string& name,
                                  const std::string& type)
 {
@@ -939,7 +934,7 @@ uint32_t FigureModel::add_series(uint64_t           figure_id,
     return index;
 }
 
-ipc::DiffOp FigureModel::add_series_with_diff(uint64_t           figure_id,
+ipc::DiffOp FigureStore::add_series_with_diff(uint64_t           figure_id,
                                               const std::string& name,
                                               const std::string& type,
                                               uint32_t           axes_index,
@@ -978,7 +973,7 @@ ipc::DiffOp FigureModel::add_series_with_diff(uint64_t           figure_id,
     return op;
 }
 
-bool FigureModel::set_series_color_values(uint64_t           figure_id,
+bool FigureStore::set_series_color_values(uint64_t           figure_id,
                                           uint32_t           series_index,
                                           std::vector<float> values,
                                           ipc::DiffOp*       op_out)
@@ -996,7 +991,7 @@ bool FigureModel::set_series_color_values(uint64_t           figure_id,
     return true;
 }
 
-ipc::DiffOp FigureModel::remove_series(uint64_t figure_id, uint32_t series_index, bool* removed_out)
+ipc::DiffOp FigureStore::remove_series(uint64_t figure_id, uint32_t series_index, bool* removed_out)
 {
     std::lock_guard lock(mu_);
     FigureData*     fd      = owned(figure_id);
@@ -1021,7 +1016,7 @@ ipc::DiffOp FigureModel::remove_series(uint64_t figure_id, uint32_t series_index
     return series_op(ipc::DiffOp::Type::REMOVE_SERIES, figure_id, series_index);
 }
 
-bool FigureModel::set_series_samples(uint64_t                 figure_id,
+bool FigureStore::set_series_samples(uint64_t                 figure_id,
                                      uint32_t                 series_index,
                                      std::span<const uint8_t> bytes,
                                      std::string*             why,
@@ -1069,7 +1064,7 @@ bool FigureModel::set_series_samples(uint64_t                 figure_id,
     return true;
 }
 
-ipc::DiffOp FigureModel::set_series_points(uint64_t                  figure_id,
+ipc::DiffOp FigureStore::set_series_points(uint64_t                  figure_id,
                                            uint32_t                  series_index,
                                            const std::vector<float>& data)
 {
@@ -1109,13 +1104,13 @@ ipc::DiffOp FigureModel::set_series_points(uint64_t                  figure_id,
     return op;
 }
 
-ipc::DiffOp FigureModel::append_series_data(uint64_t                  figure_id,
+ipc::DiffOp FigureStore::append_series_data(uint64_t                  figure_id,
                                             uint32_t                  series_index,
                                             const std::vector<float>& data,
                                             size_t                    max_points)
 {
     std::lock_guard lock(mu_);
-    // The windows get the appended points only (FigureModel::window_updates()).
+    // The windows get the appended points only (WindowFeed::window_updates()).
     auto op        = series_op(ipc::DiffOp::Type::APPEND_SERIES_DATA, figure_id, series_index);
     op.data        = data;
     op.f3          = static_cast<double>(max_points);
@@ -1140,7 +1135,8 @@ ipc::DiffOp FigureModel::append_series_data(uint64_t                  figure_id,
             s->append(data[i], data[i + 1]);
         if (keep > 0 && line)
             line->trim_to_max_points(keep);
-        note_appended(*fd, *s, data.size() / 2, keep);
+        if (observer_)
+            observer_->points_appended(fd->id, s->instance_id(), data.size() / 2, keep);
     }
     else if (sc && data.size() % 2 == 0)
     {
@@ -1193,14 +1189,14 @@ ipc::DiffOp FigureModel::append_series_data(uint64_t                  figure_id,
     return op;
 }
 
-void FigureModel::set_live_fps(uint64_t figure_id, float fps)
+void FigureStore::set_live_fps(uint64_t figure_id, float fps)
 {
     std::lock_guard lock(mu_);
     if (FigureData* fd = owned(figure_id))
         fd->live_fps = fps;
 }
 
-bool FigureModel::add_knob(const ipc::SnapshotKnobState& knob)
+bool FigureStore::add_knob(const ipc::SnapshotKnobState& knob)
 {
     std::lock_guard lock(mu_);
     for (const auto& k : knobs_)
@@ -1213,7 +1209,7 @@ bool FigureModel::add_knob(const ipc::SnapshotKnobState& knob)
     return true;
 }
 
-bool FigureModel::set_knob_value(const std::string& name, float value)
+bool FigureStore::set_knob_value(const std::string& name, float value)
 {
     std::lock_guard lock(mu_);
     for (auto& k : knobs_)
@@ -1230,9 +1226,11 @@ bool FigureModel::set_knob_value(const std::string& name, float value)
 
 // --- Load snapshot (app → backend push) ---
 
-std::vector<uint64_t> FigureModel::load_snapshot(const ipc::StateSnapshotPayload& snap)
+std::vector<uint64_t> FigureStore::load_snapshot(const ipc::StateSnapshotPayload& snap)
 {
     std::lock_guard lock(mu_);
+    for (const auto& [id, fd] : figures_)
+        note_reset(id);
     figures_.clear();
     figure_order_.clear();
     knobs_ = snap.knobs;   // store knob definitions
@@ -1255,6 +1253,7 @@ std::vector<uint64_t> FigureModel::load_snapshot(const ipc::StateSnapshotPayload
         fd.live->set_tab_title(fig.title);
         figures_[id] = std::move(fd);
         figure_order_.push_back(id);
+        note_reset(id);
         ids.push_back(id);
     }
     bump_revision();
@@ -1263,19 +1262,19 @@ std::vector<uint64_t> FigureModel::load_snapshot(const ipc::StateSnapshotPayload
 
 // --- Snapshot ---
 
-ipc::StateSnapshotPayload FigureModel::snapshot() const
+ipc::StateSnapshotPayload FigureStore::snapshot() const
 {
     std::lock_guard lock(mu_);
     return snapshot_locked(figure_order_);
 }
 
-ipc::StateSnapshotPayload FigureModel::snapshot(const std::vector<uint64_t>& figure_ids) const
+ipc::StateSnapshotPayload FigureStore::snapshot(const std::vector<uint64_t>& figure_ids) const
 {
     std::lock_guard lock(mu_);
     return snapshot_locked(figure_ids);
 }
 
-ipc::StateSnapshotPayload FigureModel::snapshot_locked(
+ipc::StateSnapshotPayload FigureStore::snapshot_locked(
     const std::vector<uint64_t>& figure_ids) const
 {
     ipc::StateSnapshotPayload snap;
@@ -1300,7 +1299,7 @@ ipc::StateSnapshotPayload FigureModel::snapshot_locked(
 
 // --- Apply diff ---
 
-bool FigureModel::apply_diff_op(const ipc::DiffOp& op)
+bool FigureStore::apply_diff_op(const ipc::DiffOp& op)
 {
     std::lock_guard lock(mu_);
     if (op.type == ipc::DiffOp::Type::SET_KNOB_VALUE)
@@ -1325,31 +1324,31 @@ bool FigureModel::apply_diff_op(const ipc::DiffOp& op)
 
 // --- Queries ---
 
-ipc::Revision FigureModel::revision() const
+ipc::Revision FigureStore::revision() const
 {
     std::lock_guard lock(mu_);
     return revision_;
 }
 
-size_t FigureModel::figure_count() const
+size_t FigureStore::figure_count() const
 {
     std::lock_guard lock(mu_);
     return figures_.size();
 }
 
-std::vector<uint64_t> FigureModel::all_figure_ids() const
+std::vector<uint64_t> FigureStore::all_figure_ids() const
 {
     std::lock_guard lock(mu_);
     return figure_order_;
 }
 
-bool FigureModel::has_figure(uint64_t figure_id) const
+bool FigureStore::has_figure(uint64_t figure_id) const
 {
     std::lock_guard lock(mu_);
     return figures_.contains(figure_id);
 }
 
-bool FigureModel::accepts_requests(uint64_t figure_id, std::string* why) const
+bool FigureStore::accepts_requests(uint64_t figure_id, std::string* why) const
 {
     std::lock_guard lock(mu_);
     auto            it = figures_.find(figure_id);
@@ -1369,7 +1368,7 @@ bool FigureModel::accepts_requests(uint64_t figure_id, std::string* why) const
     return true;
 }
 
-std::string FigureModel::series_type(uint64_t figure_id, uint32_t series_index) const
+std::string FigureStore::series_type(uint64_t figure_id, uint32_t series_index) const
 {
     std::lock_guard lock(mu_);
     auto            it = figures_.find(figure_id);
@@ -1378,13 +1377,13 @@ std::string FigureModel::series_type(uint64_t figure_id, uint32_t series_index) 
     return it->second.series[series_index].type;
 }
 
-bool FigureModel::has_structured_data(uint64_t figure_id, uint32_t series_index) const
+bool FigureStore::has_structured_data(uint64_t figure_id, uint32_t series_index) const
 {
     const std::string t = series_type(figure_id, series_index);
     return !t.empty() && t != "line" && t != "scatter" && t != "line3d" && t != "scatter3d";
 }
 
-bool FigureModel::get_axis_limits(uint64_t figure_id,
+bool FigureStore::get_axis_limits(uint64_t figure_id,
                                   uint32_t axes_index,
                                   double&  x_min,
                                   double&  x_max,
@@ -1404,7 +1403,7 @@ bool FigureModel::get_axis_limits(uint64_t figure_id,
     return true;
 }
 
-bool FigureModel::get_grid_visible(uint64_t figure_id, uint32_t axes_index, bool& visible) const
+bool FigureStore::get_grid_visible(uint64_t figure_id, uint32_t axes_index, bool& visible) const
 {
     std::lock_guard lock(mu_);
     auto            it = figures_.find(figure_id);
@@ -1413,6 +1412,446 @@ bool FigureModel::get_grid_visible(uint64_t figure_id, uint32_t axes_index, bool
         return false;
     visible = it->second.axes[axes_index]->grid_enabled();
     return true;
+}
+
+// --- An app's figures ---
+
+bool FigureStore::attach_document(uint64_t figure_id, ipc::FigureDocument document)
+{
+    std::lock_guard lock(mu_);
+    auto            it = figures_.find(figure_id);
+    if (it == figures_.end())
+        return false;
+    document.figure_id = figure_id;
+    auto live          = ipc::build_figure(document);
+    if (!live)
+        return false;
+    FigureData& fd  = it->second;
+    fd.live         = std::move(live);
+    fd.app_doc      = std::move(document.doc);
+    fd.from_app     = true;
+    fd.window_group = document.window_group;
+    fd.live_fps     = document.live_fps;
+    fd.axes.clear();
+    fd.series.clear();
+    fd.follow_axes.clear();
+    note_reset(figure_id);
+    bump_revision();
+    return true;
+}
+
+bool FigureStore::set_document_properties(uint64_t figure_id, std::vector<uint8_t> doc)
+{
+    std::lock_guard lock(mu_);
+    auto            it = figures_.find(figure_id);
+    if (it == figures_.end() || !it->second.from_app || !it->second.live)
+        return false;
+    FigureData& fd = it->second;
+    if (!ipc::update_figure(*fd.live, fd.app_doc, doc))
+    {
+        SPECTRA_LOG_WARN("daemon",
+                         "figure {}: the app's properties do not apply to its figure",
+                         figure_id);
+        return false;
+    }
+    fd.app_doc = std::move(doc);
+    bump_revision();
+    return true;
+}
+
+bool FigureStore::store_document_samples(uint64_t figure_id, ipc::FigureSamples samples)
+{
+    std::lock_guard lock(mu_);
+    auto            it = figures_.find(figure_id);
+    if (it == figures_.end() || !it->second.from_app || !it->second.live)
+        return false;
+    FigureData& fd = it->second;
+    if (!ipc::apply_figure_samples(*fd.live, samples))
+    {
+        // A series that takes no new samples in place (a box plot or violin
+        // that has data): the figure is built again from its document with
+        // them, as a window builds it from its cache.
+        auto d = ipc::capture_figure_document(*fd.live, figure_id);
+        if (!d)
+            return false;
+        d->store(std::move(samples));
+        auto rebuilt = ipc::build_figure(*d);
+        if (!rebuilt)
+            return false;
+        fd.live = std::move(rebuilt);
+    }
+    bump_revision();
+    return true;
+}
+
+bool FigureStore::is_document_figure(uint64_t figure_id) const
+{
+    std::lock_guard lock(mu_);
+    auto            it = figures_.find(figure_id);
+    return it != figures_.end() && it->second.from_app;
+}
+
+std::optional<ipc::FigureDocument> FigureStore::document(uint64_t figure_id, bool samples) const
+{
+    std::lock_guard lock(mu_);
+    auto            it = figures_.find(figure_id);
+    if (it == figures_.end() || !it->second.live)
+        return std::nullopt;
+    const FigureData&                  fd = it->second;
+    std::optional<ipc::FigureDocument> d;
+    if (samples)
+        d = ipc::capture_figure_document(*fd.live, fd.id);
+    else
+    {
+        d.emplace();
+        d->figure_id = fd.id;
+        d->doc       = ipc::encode_figure_doc(*fd.live);
+    }
+    if (d)
+    {
+        d->window_group = fd.window_group;
+        d->live_fps     = fd.live_fps;
+    }
+    return d;
+}
+
+const Figure* FigureStore::live_figure(uint64_t figure_id)
+{
+    std::lock_guard lock(mu_);
+    auto            it = figures_.find(figure_id);
+    return it == figures_.end() ? nullptr : it->second.live.get();
+}
+
+// --- A window's ops ---
+
+bool FigureStore::apply_ops(uint64_t                       figure_id,
+                            std::span<const ipc::SeriesOp> ops,
+                            std::string*                   why)
+{
+    std::lock_guard lock(mu_);
+    FigureData*     fd = owned(figure_id);
+    if (!fd)
+    {
+        if (why)
+            *why = "figure " + std::to_string(figure_id) + " is unknown or drawn by its app";
+        return false;
+    }
+
+    // The slot each op touches, simulating in order (nothing changes yet):
+    // a Remove marks the slot of the live series it names; a Create takes
+    // the slot a window removed that series from, or a new slot past the
+    // end (a new series: pasted, plotted in a window); a Move keeps its
+    // series' slot.  -1: no slot (the op changes nothing of the store's).
+    std::vector<bool>     sim_removed(fd->series.size());
+    std::vector<uint64_t> sim_node(fd->series.size());
+    for (size_t i = 0; i < fd->series.size(); ++i)
+    {
+        sim_removed[i] = fd->series[i].removed;
+        sim_node[i]    = fd->series[i].node_id;
+    }
+    std::unordered_map<uint64_t, size_t> live_slot;   // node ID -> slot, live series
+    for (const Series* s : ipc::figure_series(*fd->live))
+    {
+        if (s->node_id() == 0)
+            continue;
+        for (size_t i = 0; i < fd->series.size(); ++i)
+            if (!fd->series[i].removed && fd->series[i].id == s->instance_id())
+                live_slot[s->node_id()] = i;
+    }
+    std::vector<int> op_slot(ops.size(), -1);
+    // The kind of the series each Remove takes out of the Figure as it is
+    // now ("" for one a Create of these ops makes): a Create that brings
+    // back another kind (a plot-kind change) gives its slot the new one.
+    std::vector<std::string> removed_kind(ops.size());
+    for (size_t k = 0; k < ops.size(); ++k)
+    {
+        const ipc::SeriesOp& op = ops[k];
+        if (op.kind == ipc::SeriesOp::Kind::Set)
+            continue;   // no slot changes (followed after the ops apply)
+        if (op.series == 0)
+            continue;   // a Layout takes no series slot; the rest are refused below
+        if (op.kind == ipc::SeriesOp::Kind::Remove)
+        {
+            auto it = live_slot.find(op.series);
+            if (it == live_slot.end())
+                continue;
+            op_slot[k]              = static_cast<int>(it->second);
+            sim_removed[it->second] = true;
+            sim_node[it->second]    = op.series;
+            live_slot.erase(it);
+            for (const Series* s : ipc::figure_series(*fd->live))
+                if (s->node_id() == op.series)
+                    removed_kind[k] = series_kind(*s);
+        }
+        else if (op.kind == ipc::SeriesOp::Kind::Move)
+        {
+            if (auto it = live_slot.find(op.series); it != live_slot.end())
+                op_slot[k] = static_cast<int>(it->second);
+        }
+        else
+        {
+            for (size_t i = 0; i < sim_removed.size(); ++i)
+                if (sim_removed[i] && sim_node[i] == op.series)
+                    op_slot[k] = static_cast<int>(i);
+            if (op_slot[k] >= 0)
+                sim_removed[static_cast<size_t>(op_slot[k])] = false;
+            else
+            {
+                // A new slot past the end, which later ops may name.
+                op_slot[k] = static_cast<int>(sim_removed.size());
+                sim_removed.push_back(false);
+                sim_node.push_back(op.series);
+            }
+            live_slot[op.series] = static_cast<size_t>(op_slot[k]);
+        }
+    }
+
+    // What the windows were sent, then the Figure: all or none, each with
+    // the reason already in @p why.
+    if (observer_ && !observer_->ops_check(figure_id, ops, why))
+        return false;
+    // A contour whose extent a Set replaces its node coordinates with: they
+    // are samples, which the windows get again.  By node ID: the ops may
+    // build the series again.
+    std::vector<uint64_t> had_coords;
+    for (const ipc::SeriesOp& op : ops)
+        if (op.kind == ipc::SeriesOp::Kind::Set
+            && op.node == static_cast<uint8_t>(ipc::PropertyNode::SeriesKind))
+            for (const Series* s : ipc::figure_series(*fd->live))
+                if (const auto* c = dynamic_cast<const ContourSeries*>(s);
+                    c && s->node_id() == op.series && c->explicit_coordinates())
+                    had_coords.push_back(op.series);
+    std::vector<std::unique_ptr<Axes>> dropped;
+    if (!ipc::apply_ops(*fd->live, ops, ipc::OpsMode::Strict, why, &dropped))
+        return false;
+    // A Layout op rearranged the figure's axes: the ones it removed go null
+    // here (their client number stays taken; calls on them fail as on an
+    // unknown axes), and the 2D axes it added follow at the end, in document
+    // order.  Before the commit below: live_series() and axes_index_of() must
+    // find series the ops created into a new axes.
+    for (AxesBase*& ax : fd->axes)
+        for (const auto& gone : dropped)
+            if (gone.get() == ax)
+            {
+                ax = nullptr;
+                break;
+            }
+    auto append = [&](Axes* ax)
+    {
+        if (!ax || fd->axes.size() >= MAX_AXES)
+            return;
+        const bool known =
+            std::any_of(fd->axes.begin(), fd->axes.end(), [ax](AxesBase* e) { return e == ax; });
+        if (!known)
+            fd->axes.push_back(ax);
+    };
+    for (size_t i = 0; i < fd->live->axes().size(); ++i)
+    {
+        Axes* host = fd->live->axes()[i].get();
+        if (!host)
+            continue;
+        append(host);
+        append(host->twin());
+    }
+
+    // The live series with node ID @p node and its axes' client index (-1:
+    // none), after the ops.
+    auto live_series = [&](uint64_t node, int32_t& axes_index) -> const Series*
+    {
+        axes_index = -1;
+        for (AxesBase* ax : fd->axes)
+        {
+            if (!ax)
+                continue;
+            for (const auto& sp : ax->series())
+                if (sp && sp->node_id() == node)
+                {
+                    axes_index = axes_index_of(*fd, ax);
+                    return sp.get();
+                }
+        }
+        for (const Series* s : ipc::figure_series(*fd->live))
+            if (s->node_id() == node)
+                return s;
+        return nullptr;
+    };
+    // Unsent samples of a series that is now another instance (rebuilt by a
+    // Create or a Move to other axes) follow it; of a removed one (0) go.
+    auto retarget = [&](uint64_t from, uint64_t to)
+    {
+        if (observer_ && from != 0 && from != to)
+            observer_->series_replaced(fd->id, from, to);
+    };
+
+    // Commit, in op order.
+    for (size_t k = 0; k < ops.size(); ++k)
+    {
+        const ipc::SeriesOp& op = ops[k];
+        if (op_slot[k] < 0)
+            continue;   // no slot for it: nothing of the store's to change
+        const size_t at = static_cast<size_t>(op_slot[k]);
+        if (op.kind == ipc::SeriesOp::Kind::Remove)
+        {
+            SeriesSlot& slot = fd->series[at];
+            if (slot.removed)
+                continue;   // an earlier op of these already removed it
+            retarget(slot.id, 0);
+            slot.removed = true;
+            slot.node_id = op.series;
+            slot.id      = 0;
+            if (!removed_kind[k].empty())
+                slot.removed_kind = removed_kind[k];
+            continue;
+        }
+
+        // Create, Move: the slot takes the series the Figure has now (none
+        // when a later op of these removes it again).
+        int32_t       axes_index = -1;
+        const Series* made       = live_series(op.series, axes_index);
+        if (at == fd->series.size())
+        {
+            // A new series (a window's paste, plot, copy): a new slot,
+            // typed and labelled as the series the window built, or as its
+            // entry says when a later op removes it again.
+            std::unique_ptr<Series> built;
+            const Series*           kind = made;
+            if (!kind)
+                if (const auto entry = doc::decode<doc::fb::SeriesEntryT>(op.entry))
+                    kind = (built = doc::new_document_series(*entry)).get();
+            SeriesSlot slot   = kind ? slot_for_window_series(*kind) : SeriesSlot{};
+            slot.removed      = true;   // taken below
+            slot.node_id      = op.series;
+            slot.removed_kind = kind ? series_kind(*kind) : std::string{};
+            if (axes_index >= 0)
+                slot.axes_index = static_cast<uint32_t>(axes_index);
+            fd->series.push_back(std::move(slot));
+        }
+        if (at >= fd->series.size())
+            continue;   // cannot happen: new slots come in op order
+        SeriesSlot& slot = fd->series[at];
+        if (!made)
+            continue;
+        if (op.kind == ipc::SeriesOp::Kind::Create && slot.removed && !slot.removed_kind.empty()
+            && slot.removed_kind != series_kind(*made))
+        {
+            // Another kind of series in its place (a plot-kind change): the
+            // slot keeps its number and axes, the rest is the new series'.
+            SeriesSlot fresh = slot_for_window_series(*made);
+            fresh.axes_index = slot.axes_index;
+            slot             = std::move(fresh);
+            slot.removed     = true;   // taken below
+        }
+        const uint64_t was = slot.id;
+        slot.removed       = false;
+        slot.id            = made->instance_id();
+        if (axes_index >= 0)
+            slot.axes_index = static_cast<uint32_t>(axes_index);
+        if (op.kind == ipc::SeriesOp::Kind::Move)
+            retarget(was, slot.id);
+    }
+
+    // Property sets: what the store keeps beside the Figure follows, as for
+    // a client's set_properties().
+    for (const ipc::SeriesOp& op : ops)
+    {
+        if (op.kind != ipc::SeriesOp::Kind::Set)
+            continue;
+        auto has = [&op](auto prop)
+        {
+            return std::find(op.props.begin(), op.props.end(), static_cast<uint16_t>(prop))
+                   != op.props.end();
+        };
+        const auto node = static_cast<ipc::PropertyNode>(op.node);
+        if (node == ipc::PropertyNode::Axes)
+        {
+            // Limits a window sets stop a topic-fed axes from following its
+            // data.
+            for (AxesBase* ax : fd->axes)
+            {
+                if (!ax || ax->node_id() != op.axes)
+                    continue;
+                const bool is3d = dynamic_cast<Axes3D*>(ax) != nullptr;
+                const bool limits =
+                    is3d ? has(doc::Axes3DProp::XLimits) || has(doc::Axes3DProp::YLimits)
+                               || has(doc::Axes3DProp::ZLimits)
+                         : has(doc::AxesProp::XLimits) || has(doc::AxesProp::YLimits);
+                const int32_t index = axes_index_of(*fd, ax);
+                if (limits && index >= 0)
+                    fd->follow_axes.erase(std::remove(fd->follow_axes.begin(),
+                                                      fd->follow_axes.end(),
+                                                      static_cast<uint32_t>(index)),
+                                          fd->follow_axes.end());
+            }
+            continue;
+        }
+        if (node != ipc::PropertyNode::Series && node != ipc::PropertyNode::SeriesKind)
+            continue;
+        int32_t       axes_index = -1;
+        const Series* s          = live_series(op.series, axes_index);
+        if (!s)
+            continue;
+        if (node == ipc::PropertyNode::SeriesKind)
+        {
+            if (const auto* c = dynamic_cast<const ContourSeries*>(s);
+                c && !c->explicit_coordinates()
+                && std::find(had_coords.begin(), had_coords.end(), op.series) != had_coords.end())
+                note_samples(*fd, s);
+            continue;
+        }
+        for (SeriesSlot& slot : fd->series)
+        {
+            if (slot.removed || slot.id != s->instance_id())
+                continue;
+            if (has(doc::SeriesProp::Label))
+                slot.name = s->label();
+        }
+    }
+
+    if (observer_)
+        observer_->ops_applied(figure_id, *fd->live);
+    bump_revision();
+    return true;
+}
+
+bool FigureStore::series_removed(uint64_t figure_id, uint32_t series_index) const
+{
+    std::lock_guard lock(mu_);
+    auto            it = figures_.find(figure_id);
+    if (it == figures_.end())
+        return false;
+    const auto& series = it->second.series;
+    return series_index < series.size() && series[series_index].removed;
+}
+
+// --- What a WindowFeed sees ---
+
+std::optional<FigureStore::FigureView> FigureStore::Reader::find(uint64_t figure_id) const
+{
+    auto it = store_.figures_.find(figure_id);
+    if (it == store_.figures_.end() || !it->second.live)
+        return std::nullopt;
+    const FigureData& fd = it->second;
+    return FigureView{fd.id, fd.live.get(), fd.window_group, fd.live_fps, fd.from_app};
+}
+
+ipc::Revision FigureStore::Reader::revision() const
+{
+    return store_.revision_;
+}
+
+void FigureStore::read(const std::function<void(const Reader&)>& fn) const
+{
+    std::lock_guard lock(mu_);
+    fn(Reader(*this));
+}
+
+void FigureStore::set_observer(Observer* observer)
+{
+    std::lock_guard lock(mu_);
+    // One feed per store: a second would replace the first, and destroying
+    // either would detach the other.
+    assert(!observer || !observer_);
+    observer_ = observer;
 }
 
 }   // namespace spectra::daemon

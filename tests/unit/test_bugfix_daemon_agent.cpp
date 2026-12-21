@@ -12,10 +12,10 @@
 #include <span>
 #include <vector>
 
-#include "daemon/figure_model.hpp"
+#include "daemon/figure_store.hpp"
 #include "daemon/topic_registry.hpp"
 
-using spectra::daemon::FigureModel;
+using spectra::daemon::FigureStore;
 using spectra::daemon::TopicRegistry;
 using spectra::daemon::TopicSubscription;
 namespace ipc = spectra::ipc;
@@ -31,11 +31,11 @@ std::vector<float> floats(std::span<const float> s)
 
 }   // namespace
 
-// ─── FigureModel::remove_series ─────────────────────────────────────────────
+// ─── FigureStore::remove_series ─────────────────────────────────────────────
 
 TEST(BugfixDaemonAgent, RemoveSeriesInRangeShiftsAndBumpsRevision)
 {
-    FigureModel model;
+    FigureStore model;
     auto        fid = model.create_figure("f");
     model.add_axes(fid);
     uint32_t a = 0;
@@ -62,7 +62,7 @@ TEST(BugfixDaemonAgent, RemoveSeriesInRangeShiftsAndBumpsRevision)
 
 TEST(BugfixDaemonAgent, RemoveSeriesOutOfRangeIsNoOp)
 {
-    FigureModel model;
+    FigureStore model;
     auto        fid = model.create_figure("f");
     model.add_series(fid, "a", "line");
 
@@ -82,11 +82,11 @@ TEST(BugfixDaemonAgent, RemoveSeriesOutOfRangeIsNoOp)
     EXPECT_EQ(model.revision(), rev);
 }
 
-// ─── FigureModel::get_grid ──────────────────────────────────────────────────
+// ─── FigureStore::get_grid ──────────────────────────────────────────────────
 
 TEST(BugfixDaemonAgent, GetGridReflectsGrownGrid)
 {
-    FigureModel model;
+    FigureStore model;
     auto        fid  = model.create_figure("f");
     int32_t     rows = 0;
     int32_t     cols = 0;
@@ -102,11 +102,11 @@ TEST(BugfixDaemonAgent, GetGridReflectsGrownGrid)
     EXPECT_FALSE(model.get_grid(fid + 1, rows, cols));
 }
 
-// ─── FigureModel::append_series_data rolling window ─────────────────────────
+// ─── FigureStore::append_series_data rolling window ─────────────────────────
 
 TEST(BugfixDaemonAgent, AppendSeriesDataUnboundedByDefault)
 {
-    FigureModel model;
+    FigureStore model;
     auto        fid = model.create_figure("f");
     model.add_axes(fid);
     uint32_t si = 0;
@@ -128,7 +128,7 @@ TEST(BugfixDaemonAgent, AppendSeriesDataUnboundedByDefault)
 
 TEST(BugfixDaemonAgent, AppendSeriesDataTrimsToMaxPoints2D)
 {
-    FigureModel model;
+    FigureStore model;
     auto        fid = model.create_figure("f");
     model.add_axes(fid);
     uint32_t si = 0;
@@ -152,7 +152,7 @@ TEST(BugfixDaemonAgent, AppendSeriesDataTrimsToMaxPoints2D)
 
 TEST(BugfixDaemonAgent, AppendSeriesDataTrimsToMaxPoints3D)
 {
-    FigureModel model;
+    FigureStore model;
     auto        fid = model.create_figure("f");
     model.add_axes(fid, 0, 1, 0, 1, true);
     uint32_t si = 0;
@@ -172,7 +172,7 @@ TEST(BugfixDaemonAgent, AppendSeriesDataTrimsToMaxPoints3D)
 
 TEST(TopicFollow, FitsAxesOnlyWhileFollowing)
 {
-    FigureModel model;
+    FigureStore model;
     auto        fid = model.create_figure("f");
     model.add_axes(fid);   // autoscaled, no explicit limits
     uint32_t si = 0;
@@ -205,7 +205,7 @@ TEST(TopicFollow, FitsAxesOnlyWhileFollowing)
 
 TEST(TopicFollow, Fits3DAxesIncludingZ)
 {
-    FigureModel model;
+    FigureStore model;
     auto        fid = model.create_figure("f");
     model.add_axes(fid, true);   // autoscaled: z is fitted too
     uint32_t si = 0;
@@ -222,7 +222,7 @@ TEST(TopicFollow, Fits3DAxesIncludingZ)
 
 TEST(TopicFollow, IgnoresOtherAxesAndNonFiniteData)
 {
-    FigureModel model;
+    FigureStore model;
     auto        fid = model.create_figure("f");
     model.add_axes(fid);
     model.add_axes(fid);

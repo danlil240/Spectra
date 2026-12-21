@@ -210,7 +210,8 @@ int main(int argc, char* argv[])
     }
 
     SessionGraph   graph;
-    FigureModel    fig_model;
+    FigureStore    store;
+    WindowFeed     feed(store);
     ProcessManager proc_mgr;
     proc_mgr.set_agent_path(agent_path);
     proc_mgr.set_socket_path(socket_path);
@@ -223,7 +224,8 @@ int main(int argc, char* argv[])
     SamplesChunkAssembler samples_chunks;
     PublishPacer          pacer;
     DaemonContext         ctx{graph,
-                      fig_model,
+                      store,
+                      feed,
                       proc_mgr,
                       clients,
                       g_running,
@@ -237,7 +239,7 @@ int main(int argc, char* argv[])
 
     // --- Topic bridges (UDP JSON/CSV) ---
     // Bridge threads only push into ingest_queue; this loop drains it, so the
-    // FigureModel and client connections stay single-threaded.
+    // figure store and client connections stay single-threaded.
     TopicIngestQueue               ingest_queue;
     std::unique_ptr<UdpJsonBridge> udp_bridge;
     const uint64_t                 udp_bridge_owner = BRIDGE_OWNER_ID_BASE + 1;

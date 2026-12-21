@@ -22,7 +22,8 @@
 #include <spectra/series_stats.hpp>
 
 #include "agent/window_replica.hpp"
-#include "daemon/figure_model.hpp"
+#include "daemon/figure_store.hpp"
+#include "daemon/window_feed.hpp"
 #include "doc/doc_state.hpp"
 #include "ipc/annotation_state.hpp"
 #include "ipc/axes_format_state.hpp"
@@ -232,7 +233,7 @@ std::string explain(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b
 
 // A figure with every kind of axes and series the old snapshot carries,
 // built through the model's API.
-uint64_t load_rich_figure(daemon::FigureModel& model)
+uint64_t load_rich_figure(daemon::FigureStore& model)
 {
     const uint64_t           id = model.create_figure("rich");
     const std::vector<float> x{0.f, 1.f, 2.f, 3.f, 4.f};
@@ -416,15 +417,17 @@ size_t point_count_of(const Series& s)
 // A model figure, a window that shows it, and the reference Figure.
 struct Harness
 {
-    daemon::FigureModel&    model;
+    daemon::FigureStore&    model;
+    daemon::WindowFeed&     feed;
     uint64_t                id = 0;
     Window                  window;
     std::unique_ptr<Figure> ref;                    // changed through the C++ API only
     int                     allowed_rebuilds = 0;   // for the next step only
 
-    Harness(daemon::FigureModel& m, uint64_t figure_id) : model(m), id(figure_id)
+    Harness(daemon::FigureStore& m, daemon::WindowFeed& f, uint64_t figure_id)
+        : model(m), feed(f), id(figure_id)
     {
-        const auto docs = model.documents({id});
+        const auto docs = feed.documents({id});
         EXPECT_EQ(docs.size(), 1u);
         if (docs.empty())
             return;
@@ -438,7 +441,7 @@ struct Harness
     {
         ipc::StateDiffPayload diff, rest;
         diff.ops = std::move(ops);
-        for (auto& u : model.window_updates(diff, 1, rest, [](uint64_t) { return true; }, changed))
+        for (auto& u : feed.window_updates(diff, 1, rest, [](uint64_t) { return true; }, changed))
         {
             EXPECT_EQ(u.figure_id, id);
             window.feed(u.messages);
@@ -694,12 +697,13 @@ struct Harness
 
 struct DaemonDocuments : ::testing::Test
 {
-    daemon::FigureModel      model;
+    daemon::FigureStore      model;
+    daemon::WindowFeed       feed{model};
     std::unique_ptr<Harness> h;
 
     void SetUp() override
     {
-        h = std::make_unique<Harness>(model, load_rich_figure(model));
+        h = std::make_unique<Harness>(model, feed, load_rich_figure(model));
         ASSERT_TRUE(h->window.figure);
         h->expect_same("the first document");
     }
@@ -1152,10 +1156,10 @@ TEST_F(DaemonDocuments, AFigureNoWindowShowsIsSentWhenShown)
     diff.ops = {};
     const std::vector<uint64_t> changed{id};
     EXPECT_TRUE(
-        model.window_updates(diff, 1, rest, [](uint64_t) { return false; }, changed).empty());
+        feed.window_updates(diff, 1, rest, [](uint64_t) { return false; }, changed).empty());
     H.r2(0).title("unseen");
     Window late;
-    late.feed(ipc::document_messages(model.documents({id}).at(0), 1, 1, 1));
+    late.feed(ipc::document_messages(feed.documents({id}).at(0), 1, 1, 1));
     ASSERT_TRUE(late.figure);
     EXPECT_TRUE(state_of(*late.figure) == state_of(*H.ref));
 }
@@ -1403,7 +1407,7 @@ TEST_F(DaemonDocuments, EveryOtherOp)
 // The figures a client builds from nothing, as the Python handlers do.
 TEST(DaemonFigures, AClientsFigureMatchesTheCppApi)
 {
-    daemon::FigureModel model;
+    daemon::FigureStore model;
     const uint64_t      id = model.create_figure("client");
     model.set_grid(id, 1, 2);
     const uint32_t a0 = model.add_axes(id, 0, 1, 0, 1, false);
@@ -1465,7 +1469,7 @@ TEST(DaemonFigures, AClientsFigureMatchesTheCppApi)
 // Requests do not reach an app's figure: the model refuses them and says why.
 TEST(DaemonFigures, AnAppsFigureRefusesRequests)
 {
-    daemon::FigureModel model;
+    daemon::FigureStore model;
     const uint64_t      id = model.create_figure("app");
     Figure              fig;
     fig.subplot(1, 1, 1).line(std::vector<float>{0.f, 1.f}, std::vector<float>{1.f, 0.f});
@@ -1538,7 +1542,7 @@ TEST(WindowCache, AChunkedLineResentWholeBuildsTheSame)
 // samples in place, builds itself again with them, and keeps them.
 TEST(AppFigures, NewBoxDataIsKept)
 {
-    daemon::FigureModel model;
+    daemon::FigureStore model;
     const uint64_t      id = model.create_figure("app");
     Figure              fig;
     auto&               box = fig.subplot(1, 1, 1).box_plot();
@@ -1582,7 +1586,7 @@ TEST_F(DaemonDocuments, AWindowRemovesASeries)
 
     const int full = h->window.full;
     for (auto& u :
-         h->model.window_updates(std::vector<uint64_t>{h->id}, 1, [](uint64_t) { return true; }))
+         h->feed.window_updates(std::vector<uint64_t>{h->id}, 1, [](uint64_t) { return true; }))
         h->window.feed(u.messages);
     EXPECT_EQ(h->window.full, full) << "the updates carried a whole document";
     h->expect_same("after the removal");
@@ -1625,7 +1629,7 @@ TEST_F(DaemonDocuments, AnUndoCreatesItAgain)
 
     const int full = h->window.full;
     for (auto& u :
-         h->model.window_updates(std::vector<uint64_t>{h->id}, 1, [](uint64_t) { return true; }))
+         h->feed.window_updates(std::vector<uint64_t>{h->id}, 1, [](uint64_t) { return true; }))
         h->window.feed(u.messages);
     EXPECT_EQ(h->window.full, full) << "the updates carried a whole document";
     h->expect_same("after the undo");
@@ -1704,7 +1708,7 @@ TEST_F(DaemonDocuments, AWindowMovesASeries)
 
     const int full = h->window.full;
     for (auto& u :
-         h->model.window_updates(std::vector<uint64_t>{h->id}, 1, [](uint64_t) { return true; }))
+         h->feed.window_updates(std::vector<uint64_t>{h->id}, 1, [](uint64_t) { return true; }))
         h->window.feed(u.messages);
     EXPECT_EQ(h->window.full, full) << "the updates carried a whole document";
     h->expect_same("after the move");
@@ -1794,7 +1798,7 @@ TEST_F(DaemonDocuments, AWindowsPropertyEditsReachTheModel)
 
     const int full = h->window.full;
     for (auto& u :
-         h->model.window_updates(std::vector<uint64_t>{h->id}, 1, [](uint64_t) { return true; }))
+         h->feed.window_updates(std::vector<uint64_t>{h->id}, 1, [](uint64_t) { return true; }))
         h->window.feed(u.messages);
     EXPECT_EQ(h->window.full, full) << "the updates carried a whole document";
     h->expect_same("after the window's edits");
@@ -1831,7 +1835,7 @@ TEST_F(DaemonDocuments, AWindowsSetOnADatalessSeriesIsApplied)
     model.add_axes(id);
     uint32_t s = 0;
     model.add_series_with_diff(id, "later", "box", 0, s);
-    Harness w(model, id);
+    Harness w(model, feed, id);
     ASSERT_TRUE(w.window.figure);
     BoxPlotSeries* ws = nullptr;
     for (const Series* x : ipc::figure_series(*w.window.figure))
@@ -1901,7 +1905,7 @@ TEST_F(DaemonDocuments, AWindowsNewSeriesTakesANewSlot)
 
     int full = h->window.full;
     for (auto& u :
-         h->model.window_updates(std::vector<uint64_t>{h->id}, 1, [](uint64_t) { return true; }))
+         h->feed.window_updates(std::vector<uint64_t>{h->id}, 1, [](uint64_t) { return true; }))
         h->window.feed(u.messages);
     EXPECT_EQ(h->window.full, full) << "the updates carried a whole document";
     h->expect_same("after the paste");
@@ -1928,7 +1932,7 @@ TEST_F(DaemonDocuments, AWindowsNewSeriesTakesANewSlot)
 
     full = h->window.full;
     for (auto& u :
-         h->model.window_updates(std::vector<uint64_t>{h->id}, 1, [](uint64_t) { return true; }))
+         h->feed.window_updates(std::vector<uint64_t>{h->id}, 1, [](uint64_t) { return true; }))
         h->window.feed(u.messages);
     EXPECT_EQ(h->window.full, full) << "the updates carried a whole document";
     h->expect_same("after the paste and its undo");
@@ -1957,7 +1961,7 @@ TEST_F(DaemonDocuments, AWindowsContourExtentSendsItsNewSamples)
     std::string why;
     ASSERT_TRUE(h->model.apply_ops(h->id, paste, &why)) << why;
     for (auto& u :
-         h->model.window_updates(std::vector<uint64_t>{h->id}, 1, [](uint64_t) { return true; }))
+         h->feed.window_updates(std::vector<uint64_t>{h->id}, 1, [](uint64_t) { return true; }))
         h->window.feed(u.messages);
     h->expect_same("after the contour's paste");
 
@@ -1977,15 +1981,15 @@ TEST_F(DaemonDocuments, AWindowsContourExtentSendsItsNewSamples)
     EXPECT_EQ(ops[0].node, static_cast<uint8_t>(ipc::PropertyNode::SeriesKind));
     ASSERT_TRUE(ipc::apply_ops(h->window.cache, ops));
     h->window.doc = h->window.cache.doc;
-    EXPECT_FALSE(h->model.samples_waiting(h->id));
+    EXPECT_FALSE(h->feed.samples_waiting(h->id));
     ASSERT_TRUE(h->model.apply_ops(h->id, ops, &why)) << why;
-    EXPECT_TRUE(h->model.samples_waiting(h->id)) << "the old coordinates stay in the windows";
+    EXPECT_TRUE(h->feed.samples_waiting(h->id)) << "the old coordinates stay in the windows";
 
     const int full = h->window.full;
     for (auto& u :
-         h->model.window_updates(std::vector<uint64_t>{h->id}, 1, [](uint64_t) { return true; }))
+         h->feed.window_updates(std::vector<uint64_t>{h->id}, 1, [](uint64_t) { return true; }))
         h->window.feed(u.messages);
-    EXPECT_FALSE(h->model.samples_waiting(h->id));
+    EXPECT_FALSE(h->feed.samples_waiting(h->id));
     EXPECT_EQ(h->window.full, full) << "the updates carried a whole document";
     h->expect_same("after the contour's extent");
     auto rebuilt = ipc::build_figure(h->window.cache);
@@ -2076,7 +2080,7 @@ TEST_F(DaemonDocuments, APlotKindChangeRetypesTheSlot)
 
     const int full = h->window.full;
     for (auto& u :
-         h->model.window_updates(std::vector<uint64_t>{h->id}, 1, [](uint64_t) { return true; }))
+         h->feed.window_updates(std::vector<uint64_t>{h->id}, 1, [](uint64_t) { return true; }))
         h->window.feed(u.messages);
     EXPECT_EQ(h->window.full, full) << "the updates carried a whole document";
     h->expect_same("after the kind change");
@@ -2095,7 +2099,7 @@ TEST_F(DaemonDocuments, WindowLayoutAddsAnAxesWithTheNextClientIndex)
     model.add_axes(id);
     uint32_t s = 0;
     model.add_series_with_diff(id, "first", "line", 0, s);
-    Harness w(model, id);
+    Harness w(model, feed, id);
     ASSERT_TRUE(w.window.figure);
 
     // The window adds a second axes to its own figure, with an ID of its own.
@@ -2124,7 +2128,7 @@ TEST_F(DaemonDocuments, WindowLayoutRemovingAnAxesKeepsTheOthersNumbers)
     model.add_axes(id);
     uint32_t s = 0;
     model.add_series_with_diff(id, "first", "line", 0, s);
-    Harness w(model, id);
+    Harness w(model, feed, id);
     ASSERT_TRUE(w.window.figure);
     ASSERT_EQ(w.layout().axes.size(), 2u);
 
@@ -2156,7 +2160,7 @@ TEST_F(DaemonDocuments, AddAxesAfterAWindowLayoutTakesAFreeCell)
     const uint64_t id = model.create_figure("layout");
     model.add_axes(id);
     model.add_axes(id);
-    Harness w(model, id);
+    Harness w(model, feed, id);
     ASSERT_TRUE(w.window.figure);
 
     // The window removes the second axes (Figure has no removal of its own).
@@ -2187,7 +2191,7 @@ TEST_F(DaemonDocuments, WindowLayoutTwinsGetTheirOwnClientNumber)
     model.add_axes(id);
     uint32_t s = 0;
     model.add_series_with_diff(id, "first", "line", 0, s);
-    Harness w(model, id);
+    Harness w(model, feed, id);
     ASSERT_TRUE(w.window.figure);
 
     // The window gives the axes a twin, with an ID of its own, and sends the
@@ -2231,7 +2235,7 @@ TEST_F(DaemonDocuments, WindowLayoutTwinsGetTheirOwnClientNumber)
 // An app's figure refuses ops too: the model has no Figure of its own to change.
 TEST(DaemonFigures, AnAppsFigureRefusesOps)
 {
-    daemon::FigureModel model;
+    daemon::FigureStore model;
     const uint64_t      id = model.create_figure("app");
     Figure              fig;
     fig.subplot(1, 1, 1).line(std::vector<float>{0.f, 1.f}, std::vector<float>{1.f, 0.f});

@@ -1,5 +1,5 @@
 // Dual-mode behaviour: each scenario runs in-process and in server mode (the
-// backend's FigureModel and window replicas), and every copy of the figure
+// backend's FigureStore and window replicas), and every copy of the figure
 // must equal the in-process one.  See dual_mode_harness.hpp.
 
 #include <gtest/gtest.h>
@@ -204,7 +204,7 @@ TEST(DualMode, EverySeriesType)
         std::cout << "[ sent     ] " << s << "\n";
 }
 
-// A bare subplot: no explicit limits in a backend axes (FigureModel::add_axes)
+// A bare subplot: no explicit limits in a backend axes (FigureStore::add_axes)
 // nor in an app's subplot().
 TEST(DualMode, BareSubplotLimits)
 {

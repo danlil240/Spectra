@@ -19,8 +19,9 @@
 #include <spectra/series_image.hpp>
 #include <spectra/series_stats.hpp>
 
-#include "daemon/figure_model.hpp"
+#include "daemon/figure_store.hpp"
 #include "daemon/python_message_handler.hpp"
+#include "daemon/window_feed.hpp"
 #include "doc/doc_state.hpp"
 #include "ipc/codec.hpp"
 #include "ipc/message.hpp"
@@ -31,8 +32,9 @@ namespace doc = spectra::doc;
 namespace fb  = doc::fb;
 namespace ipc = spectra::ipc;
 
-using spectra::daemon::FigureModel;
+using spectra::daemon::FigureStore;
 using spectra::daemon::SamplesChunkAssembler;
+using spectra::daemon::WindowFeed;
 using spectra::test::doc_of;
 using spectra::test::samples_in;
 using spectra::test::samples_of;
@@ -42,7 +44,7 @@ namespace
 {
 
 // Adds a series of @p type to axes 0 and returns its index.
-uint32_t add_series(FigureModel& model, uint64_t figure_id, const std::string& type)
+uint32_t add_series(FigureStore& model, uint64_t figure_id, const std::string& type)
 {
     uint32_t index = 0;
     model.add_series_with_diff(figure_id, "s", type, 0, index);
@@ -61,7 +63,7 @@ TEST(SetSamples, AddSeriesBuildsItsType)
 {
     using KindCheck = std::function<bool(const fb::SeriesEntryT&)>;
 
-    FigureModel    model;
+    FigureStore    model;
     const uint64_t fig = model.create_figure("f");
     model.add_axes(fig);
     const std::vector<std::pair<std::string, KindCheck>> kinds = {
@@ -90,7 +92,7 @@ TEST(SetSamples, AddSeriesBuildsItsType)
         EXPECT_TRUE(kinds[i].second(*d->series[i])) << kinds[i].first;
     }
 
-    FigureModel    model3;
+    FigureStore    model3;
     const uint64_t fig3 = model3.create_figure("f");
     model3.add_axes(fig3, 0, 1, 0, 1, true);
     const std::vector<std::pair<std::string, KindCheck>> kinds3 = {
@@ -112,7 +114,7 @@ TEST(SetSamples, AddSeriesBuildsItsType)
 
     // A 3D type on a 2D axes: a slot with no series.  It has no document
     // entry, yet takes a valid buffer of its type.
-    FigureModel    unbuilt;
+    FigureStore    unbuilt;
     const uint64_t fig_u = unbuilt.create_figure("f");
     unbuilt.add_axes(fig_u);
     const uint32_t idx = add_series(unbuilt, fig_u, "line3d");
@@ -134,7 +136,7 @@ TEST(SetSamples, AddSeriesBuildsItsType)
 
 TEST(SetSamples, LineTakesSamplesAndOffsets)
 {
-    FigureModel    model;
+    FigureStore    model;
     const uint64_t fig = model.create_figure("f");
     model.add_axes(fig);
     const uint32_t idx = add_series(model, fig, "line");
@@ -167,7 +169,7 @@ TEST(SetSamples, LineTakesSamplesAndOffsets)
 TEST(SetSamples, BarHistogramImageContourSurface)
 {
     {
-        FigureModel    model;
+        FigureStore    model;
         const uint64_t fig = model.create_figure("f");
         model.add_axes(fig);
         const uint32_t idx = add_series(model, fig, "bar");
@@ -187,7 +189,7 @@ TEST(SetSamples, BarHistogramImageContourSurface)
         EXPECT_EQ(d->heights, (std::vector<float>{3.f, 4.f, 5.f}));
     }
     {
-        FigureModel    model;
+        FigureStore    model;
         const uint64_t fig = model.create_figure("f");
         model.add_axes(fig);
         const uint32_t idx = add_series(model, fig, "histogram");
@@ -206,7 +208,7 @@ TEST(SetSamples, BarHistogramImageContourSurface)
         EXPECT_EQ(d->values, (std::vector<float>{1.f, 2.f, 3.f, 4.f}));
     }
     {
-        FigureModel    model;
+        FigureStore    model;
         const uint64_t fig = model.create_figure("f");
         model.add_axes(fig);
         const uint32_t idx = add_series(model, fig, "image");
@@ -227,7 +229,7 @@ TEST(SetSamples, BarHistogramImageContourSurface)
         EXPECT_EQ(d->values.size(), 6u);
     }
     {
-        FigureModel    model;
+        FigureStore    model;
         const uint64_t fig = model.create_figure("f");
         model.add_axes(fig);
         const uint32_t idx = add_series(model, fig, "contour");
@@ -248,7 +250,7 @@ TEST(SetSamples, BarHistogramImageContourSurface)
         EXPECT_EQ(d->z, (std::vector<float>{1.f, 2.f, 3.f, 4.f, 5.f, 6.f}));
     }
     {
-        FigureModel    model;
+        FigureStore    model;
         const uint64_t fig = model.create_figure("f");
         model.add_axes(fig, 0, 1, 0, 1, true);
         const uint32_t idx = add_series(model, fig, "surface");
@@ -272,7 +274,7 @@ TEST(SetSamples, BarHistogramImageContourSurface)
 
 TEST(SetSamples, BoxTakesSamplesTwice)
 {
-    FigureModel    model;
+    FigureStore    model;
     const uint64_t fig = model.create_figure("f");
     model.add_axes(fig);
     add_series(model, fig, "line");
@@ -324,7 +326,7 @@ TEST(SetSamples, BoxTakesSamplesTwice)
 
 TEST(SetSamples, WrongTypeRefused)
 {
-    FigureModel    model;
+    FigureStore    model;
     const uint64_t fig = model.create_figure("f");
     model.add_axes(fig);
     const uint32_t idx = add_series(model, fig, "line");
@@ -363,7 +365,7 @@ TEST(SetSamples, WrongTypeRefused)
 
 TEST(SetSamples, UnknownFigureOrSeries)
 {
-    FigureModel    model;
+    FigureStore    model;
     const uint64_t fig = model.create_figure("f");
     model.add_axes(fig);
     add_series(model, fig, "line");
@@ -386,7 +388,7 @@ TEST(SetSamples, UnknownFigureOrSeries)
 TEST(SetSamples, KindPropertiesBeforeSamplesStay)
 {
     {
-        FigureModel    model;
+        FigureStore    model;
         const uint64_t fig = model.create_figure("f");
         model.add_axes(fig);
         const uint32_t idx = add_series(model, fig, "bar");
@@ -415,7 +417,7 @@ TEST(SetSamples, KindPropertiesBeforeSamplesStay)
         EXPECT_FLOAT_EQ(kind->bar_width, 0.25f);
     }
     {
-        FigureModel    model;
+        FigureStore    model;
         const uint64_t fig = model.create_figure("f");
         model.add_axes(fig);
         const uint32_t idx = add_series(model, fig, "histogram");
@@ -447,7 +449,7 @@ TEST(SetSamples, KindPropertiesBeforeSamplesStay)
 
 TEST(SetSamples, ChunkedTransfer)
 {
-    FigureModel    model;
+    FigureStore    model;
     const uint64_t fig = model.create_figure("f");
     model.add_axes(fig);
     const uint32_t idx = add_series(model, fig, "line");
@@ -524,14 +526,15 @@ TEST(SetSamples, ChunkedTransfer)
 
 TEST(SetSamples, WindowUpdateCarriesSamples)
 {
-    FigureModel    model;
+    FigureStore    model;
+    WindowFeed     feed{model};
     const uint64_t fig = model.create_figure("f");
     model.add_axes(fig);
     const uint32_t idx = add_series(model, fig, "line");
 
     const auto shown = [](uint64_t) { return true; };
     // The first update is the window's initial sync; ignore it.
-    (void)model.window_updates(std::vector<uint64_t>{fig}, 1, shown);
+    (void)feed.window_updates(std::vector<uint64_t>{fig}, 1, shown);
 
     fb::SeriesDataT sd;
     fb::LineDataT   line;
@@ -541,7 +544,7 @@ TEST(SetSamples, WindowUpdateCarriesSamples)
     std::string why;
     ASSERT_TRUE(model.set_series_samples(fig, idx, series_data(sd), &why)) << why;
 
-    const auto updates = model.window_updates(std::vector<uint64_t>{fig}, 1, shown);
+    const auto updates = feed.window_updates(std::vector<uint64_t>{fig}, 1, shown);
     ASSERT_EQ(updates.size(), 1u);
     const ipc::Message* found = nullptr;
     for (const auto& m : updates[0].messages)
@@ -564,7 +567,7 @@ TEST(SetSamples, WindowUpdateCarriesSamples)
 TEST(SetSamples, EmptyLineDataSetsStreamOrigin)
 {
     {
-        FigureModel    model;
+        FigureStore    model;
         const uint64_t fig = model.create_figure("f");
         model.add_axes(fig);
         const uint32_t idx = add_series(model, fig, "line");
@@ -591,7 +594,7 @@ TEST(SetSamples, EmptyLineDataSetsStreamOrigin)
         EXPECT_DOUBLE_EQ(l->x_offset(), 1.7e9);
     }
     {
-        FigureModel    model;
+        FigureStore    model;
         const uint64_t fig = model.create_figure("f");
         model.add_axes(fig);
         const uint32_t idx = add_series(model, fig, "scatter");
@@ -620,7 +623,7 @@ TEST(SetSamples, EmptyLineDataSetsStreamOrigin)
 
 TEST(SetSamples, ScatterKeepsOrReplacesColorValues)
 {
-    FigureModel    model;
+    FigureStore    model;
     const uint64_t fig = model.create_figure("f");
     model.add_axes(fig);
     const uint32_t idx = add_series(model, fig, "scatter");
@@ -679,7 +682,7 @@ TEST(SetSamples, ScatterKeepsOrReplacesColorValues)
 
 TEST(SetSamples, PointArraysOfDifferentLengthsRefused)
 {
-    FigureModel    model;
+    FigureStore    model;
     const uint64_t fig = model.create_figure("f");
     model.add_axes(fig);
     const uint32_t line = add_series(model, fig, "line");

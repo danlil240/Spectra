@@ -1,5 +1,5 @@
 // Text annotations (Axes::text / Axes::annotate) over IPC: state mapping,
-// packed property/diff layout, daemon FigureModel documents and the
+// packed property/diff layout, daemon FigureStore documents and the
 // incremental diff helper.
 
 #include <gtest/gtest.h>
@@ -8,7 +8,7 @@
 
 #include <vector>
 
-#include "daemon/figure_model.hpp"
+#include "daemon/figure_store.hpp"
 #include "ipc/annotation_state.hpp"
 #include "ipc/codec.hpp"
 #include "ipc/figure_document.hpp"
@@ -109,7 +109,7 @@ TEST(TextAnnotationIpc, AxesAnnotationsMapToState)
 
 TEST(TextAnnotationIpc, SnapshotUsesTabTitle)
 {
-    daemon::FigureModel model;
+    daemon::FigureStore model;
     model.create_figure("Telemetry");
     EXPECT_EQ(model.snapshot().figures[0].title, "Telemetry");
 }
@@ -151,9 +151,9 @@ TEST(TextAnnotationIpc, DiffAnnotationsReproducesTarget)
     EXPECT_TRUE(ipc::diff_annotations(before, before, 1, 0).empty());
 }
 
-TEST(TextAnnotationIpc, FigureModelAddSetClear)
+TEST(TextAnnotationIpc, FigureStoreAddSetClear)
 {
-    daemon::FigureModel model;
+    daemon::FigureStore model;
     auto                fid = model.create_figure("f");
     model.add_axes(fid);
 

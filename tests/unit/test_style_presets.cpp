@@ -23,7 +23,7 @@
 #include "core/axis_scale.hpp"
 #include "doc/doc_state.hpp"
 #include "io/vector_writer.hpp"
-#include "daemon/figure_model.hpp"
+#include "daemon/figure_store.hpp"
 #include "ipc/codec.hpp"
 #include "ipc/message.hpp"
 #include "ipc/style_state.hpp"
@@ -637,7 +637,7 @@ TEST(ExportPreviewThreading, NestedThemeManagerIsThreadScoped)
 
 TEST(StylePresetsIpc, SnapshotCarriesStyleName)
 {
-    daemon::FigureModel model;
+    daemon::FigureStore model;
     const uint64_t      id = model.create_figure("f", 640, 480);
     model.add_axes(id, 0, 1, 0, 1, false);
     uint32_t si = 0;
@@ -673,9 +673,9 @@ TEST(StylePresetsIpc, StyleDiffOpRoundTrip)
     EXPECT_EQ(decoded->ops[0].figure_id, 3u);
 }
 
-TEST(StylePresetsIpc, FigureModelRestylesAndStylesNewItems)
+TEST(StylePresetsIpc, FigureStoreRestylesAndStylesNewItems)
 {
-    daemon::FigureModel model;
+    daemon::FigureStore model;
     const uint64_t      id = model.create_figure("f", 640, 480);
     model.add_axes(id, 0, 1, 0, 1, false);
     uint32_t si = 0;

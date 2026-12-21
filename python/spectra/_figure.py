@@ -69,7 +69,7 @@ class Figure:
 
     @title.setter
     def title(self, value: str) -> None:
-        # The window tab's title (FigureModel::set_figure_title).
+        # The window tab's title (FigureStore::set_properties).
         self._set_or_update({"tab_title": value})
         self._title = value
 

@@ -51,16 +51,17 @@ bool send_state_snapshot(ipc::Connection&                 conn,
 bool send_figures(ipc::Connection&             conn,
                   ipc::WindowId                wid,
                   ipc::SessionId               sid,
-                  FigureModel&                 model,
+                  const FigureStore&           store,
+                  WindowFeed&                  feed,
                   const std::vector<uint64_t>& figure_ids)
 {
-    const ipc::Revision rev = model.revision();
-    for (const auto& d : model.documents(figure_ids))
+    const ipc::Revision rev = store.revision();
+    for (const auto& d : feed.documents(figure_ids))
         for (const auto& m : ipc::document_messages(d, sid, wid, rev))
             if (!conn.send(m))
                 return false;
     // The documents carry the figures: the snapshot only lists them.
-    return send_state_snapshot(conn, wid, sid, model.snapshot(figure_ids));
+    return send_state_snapshot(conn, wid, sid, store.snapshot(figure_ids));
 }
 
 bool send_state_diff(ipc::Connection&             conn,
@@ -189,7 +190,7 @@ void send_to_windows(DaemonContext&               ctx,
         for (uint64_t id : figure_ids)
             ctx.pacer->sent(id, t);
     }
-    auto updates = ctx.fig_model.window_updates(figure_ids, sid, shown);
+    auto updates = ctx.feed.window_updates(figure_ids, sid, shown);
     for (auto& c : ctx.clients)
     {
         if (!is_window(c))
@@ -223,7 +224,7 @@ void publish_to_windows(DaemonContext&               ctx,
     ipc::StateDiffPayload rest;
     rest.base_revision = diff.base_revision;
     rest.new_revision  = diff.new_revision;
-    auto ids           = ctx.fig_model.changed_figures(diff, rest, changed);
+    auto ids           = ctx.feed.changed_figures(diff, rest, changed);
 
     PublishPacer* pacer = ctx.pacer;
     if (pacer && pacer->deferring && rest.ops.empty() && skip_window == ipc::INVALID_WINDOW)
@@ -258,7 +259,7 @@ void send_state_ops(DaemonContext& ctx, const ipc::StateOpsPayload& p)
     // Samples the ops replaced (a contour's coordinates, after a Set of its
     // extent) follow them to every window, the sender's too: its cache holds
     // the old ones.
-    if (ctx.fig_model.samples_waiting(p.figure_id))
+    if (ctx.feed.samples_waiting(p.figure_id))
     {
         if (ctx.pacer)
             flush_waiting(ctx);

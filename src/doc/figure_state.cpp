@@ -63,8 +63,13 @@ void apply(const fb::FigureStateT& s, Figure& figure)
     if (figure.share_y() != static_cast<ShareAxes>(s.share_y))
         figure.share_y(static_cast<ShareAxes>(s.share_y));
     // Only the sheet's name: the axes keep their own (saved) style.
-    const StyleSheet* sheet = s.style_name.empty() ? nullptr : style::find(s.style_name);
-    figure.set_style_sheet(sheet ? std::optional<StyleSheet>(*sheet) : std::nullopt);
+    // Only a changed name: the figure's sheet may be a customised copy (the
+    // settings' plot defaults) that the built-in one of that name would replace.
+    if (figure.style_name() != s.style_name)
+    {
+        const StyleSheet* sheet = s.style_name.empty() ? nullptr : style::find(s.style_name);
+        figure.set_style_sheet(sheet ? std::optional<StyleSheet>(*sheet) : std::nullopt);
+    }
 
     FigureStyle& st        = figure.style();
     st.palette             = s.palette;

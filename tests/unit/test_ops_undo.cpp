@@ -12,6 +12,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/figure_registry.hpp>
 #include <spectra/series.hpp>
+#include <spectra/style.hpp>
 #include <memory>
 #include <optional>
 #include <string>
@@ -288,6 +289,27 @@ TEST(OpsUndo, FigureUndoKeepsManualShares)
     EXPECT_TRUE(b.x_shared());
     ASSERT_TRUE(app.mgr.redo());
     EXPECT_TRUE(a.x_shared());
+}
+
+// Undoing a figure property keeps a customised style sheet (the settings'
+// plot defaults are a copy named "default"): the name did not change, so the
+// built-in sheet of that name does not replace it.
+TEST(OpsUndo, FigureUndoKeepsCustomStyleSheet)
+{
+    Fixture    app;
+    Figure&    f = *app.registry.get(app.ids[0]);
+    StyleSheet sheet;
+    sheet.name       = "default";
+    sheet.line_width = 7.5f;
+    f.set_style_sheet(sheet);
+
+    undoable_toggle_legend(&app.mgr, f);
+    EXPECT_TRUE(app.last_by_ops);
+    ASSERT_TRUE(app.mgr.undo());
+    ASSERT_TRUE(f.style_sheet().has_value());
+    EXPECT_FLOAT_EQ(f.style_sheet()->line_width, 7.5f);
+    ASSERT_TRUE(app.mgr.redo());
+    EXPECT_FLOAT_EQ(f.style_sheet()->line_width, 7.5f);
 }
 
 // The step of a closed figure does nothing.

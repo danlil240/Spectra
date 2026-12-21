@@ -746,7 +746,7 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
                     {
                         if (m.selected && m.series)
                         {
-                            hl_series = m.series;
+                            hl_series = m.series.get();
                             hl_index  = m.point_index;
                             break;
                         }

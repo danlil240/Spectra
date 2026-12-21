@@ -1111,16 +1111,16 @@ int main(int argc, char* argv[])
                     for (const spectra::FigureId rid : ui.fig_mgr->figure_ids())
                         if (registry.get(rid) == &fig)
                         {
-                            // Keyed by address: a new object there must not
-                            // take a gone one's view state.
+                            // View state is keyed by instance ID (never
+                            // reused): a gone axes' entry can never be picked
+                            // up by a new object, and the view models need no
+                            // removal call.  Only the home limits are dropped
+                            // here — the axes are alive while this hook runs;
+                            // the series are already destroyed, and reading
+                            // their ID would be a use-after-free.
                             spectra::FigureState& st = ui.fig_mgr->state(rid);
-                            for (const spectra::Series* s : gone.series)
-                                st.remove_series_vm(const_cast<spectra::Series*>(s));
                             for (spectra::Axes* ax : gone.axes)
-                            {
-                                st.remove_axes_vm(ax);
-                                st.home_limits_mut().erase(ax);
-                            }
+                                st.forget_home(ax);
                         }
 #endif
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)

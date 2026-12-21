@@ -1838,6 +1838,41 @@ TEST(OverlaySnapshot, CaptureKeepsOnlyTheFiguresOwnOverlays)
     EXPECT_EQ(opened.capture_overlay_snapshot(*fig_b).annotations.size(), 1u);
 }
 
+// An overlay whose axes or series is gone belongs to no figure: a figure
+// destroyed without remove_for_*() must not leak its annotations and tips into
+// another figure's snapshot.
+TEST(OverlaySnapshot, AnOverlayWhoseTargetIsGoneBelongsToNoFigure)
+{
+    ui::ThemeManager theme;   // annotations pick their colour from the theme
+    ui::ThemeManager::set_current(&theme);
+    theme.ensure_initialized();
+    struct ResetTheme
+    {
+        ~ResetTheme() { ui::ThemeManager::set_current(nullptr); }
+    } reset_theme;
+
+    auto fig_a = figure_with_line();
+    auto fig_b = figure_with_line();
+    fig_b->subplot(1, 1, 1);
+    const Axes*   ax_a = fig_a->axes()[0].get();
+    const Series* s_a  = ax_a->series()[0].get();
+
+    DataInteraction di;
+    di.add_marker(1.0, 2.0, s_a, 1, ax_a);   // tip on F1's axes and series
+    di.add_marker(3.0, 4.0, s_a, 2);         // tip on F1's series only
+    di.annotations().add(1.0f, 1.0f, ax_a);
+    di.annotations().annotations_mut().back().text = "peak A";
+    for (auto& a : di.annotations().annotations_mut())
+        a.editing = false;
+
+    // F1 is destroyed without remove_for_axes(): its axes and series die.
+    fig_a.reset();
+
+    const OverlaySnapshot b = di.capture_overlay_snapshot(*fig_b);
+    EXPECT_TRUE(b.annotations.empty()) << "the annotation on the dead axes leaked into F2";
+    EXPECT_TRUE(b.markers.empty()) << "the tips of the dead series leaked into F2";
+}
+
 TEST_F(FileModelFixture, EditingDataTipsAndAnnotationsMarksTheDocument)
 {
     const FigureId id = registry_.register_figure(figure_with_line());

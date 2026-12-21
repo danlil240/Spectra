@@ -1115,7 +1115,7 @@ TEST(DataInteractionUndo, RedoOfAPinDoesNotBringBackATipOfADeletedSeries)
     ASSERT_TRUE(undo.undo());
     ASSERT_TRUE(undo.redo());
     ASSERT_EQ(di.markers().size(), 1u);
-    EXPECT_EQ(di.markers()[0].series, &t);
+    EXPECT_EQ(di.markers()[0].series.get(), &t);
     ImGui::DestroyContext();
 }
 
@@ -1144,8 +1144,8 @@ TEST(DataInteractionTips, AddTipNearXUsesRightAxisSeriesInTheirUnits)
     // The selected series is on the right axis: the tip goes there.
     ASSERT_TRUE(di.add_tip_near_x(ax, &temp, 2.0));
     ASSERT_EQ(di.markers().size(), 1u);
-    EXPECT_EQ(di.markers()[0].series, &temp);
-    EXPECT_EQ(di.markers()[0].axes, &tw);
+    EXPECT_EQ(di.markers()[0].series.get(), &temp);
+    EXPECT_EQ(di.markers()[0].axes.get(), &tw);
     EXPECT_DOUBLE_EQ(di.markers()[0].data_y, 22.0);
 
     // Zooming about it uses its height in the left axis' units.
@@ -1159,7 +1159,7 @@ TEST(DataInteractionTips, AddTipNearXUsesRightAxisSeriesInTheirUnits)
     ax.clear_series();
     ASSERT_TRUE(di.add_tip_near_x(ax, nullptr, 1.0));
     ASSERT_EQ(di.markers().size(), 1u);
-    EXPECT_EQ(di.markers()[0].series, &temp);
+    EXPECT_EQ(di.markers()[0].series.get(), &temp);
     ImGui::DestroyContext();
 }
 
@@ -1248,7 +1248,7 @@ TEST(DataInteractionUndo, StepUndoFindsTheTipByItsSeriesNotItsIndex)
     di.remove_marker(0);   // A removed outside the history; B is now index 0
     ASSERT_TRUE(undo.undo());
     ASSERT_EQ(di.markers().size(), 1u);
-    EXPECT_EQ(di.markers()[0].series, &s2);
+    EXPECT_EQ(di.markers()[0].series.get(), &s2);
     EXPECT_EQ(di.markers()[0].point_index, 1u);   // found by series id, not index
     ImGui::DestroyContext();
 }
@@ -1437,12 +1437,12 @@ TEST(DataInteractionUndo, AnnotationUndoAfterATabSwitchReachesItsFigure)
     t.di.update(t.cur, t.b);
     ASSERT_TRUE(t.undo.undo());   // the remove
     ASSERT_EQ(t.di.annotations().count(), 1u);
-    EXPECT_EQ(t.di.annotations().annotations()[0].axes, &t.ax_a);
+    EXPECT_EQ(t.di.annotations().annotations()[0].axes.get(), &t.ax_a);
     ASSERT_TRUE(t.undo.undo());   // the add
     EXPECT_EQ(t.di.annotations().count(), 0u);
     ASSERT_TRUE(t.undo.redo());
     ASSERT_EQ(t.di.annotations().count(), 1u);
-    EXPECT_EQ(t.di.annotations().annotations()[0].axes, &t.ax_a);
+    EXPECT_EQ(t.di.annotations().annotations()[0].axes.get(), &t.ax_a);
 }
 
 // Without a figure lookup, a step acts only while its figure is current: it
@@ -1478,8 +1478,8 @@ TEST(DataInteractionUndo, TipUndoAfterATabSwitchReachesItsFigure)
     EXPECT_TRUE(t.di.markers().empty());
     ASSERT_TRUE(t.undo.redo());
     ASSERT_EQ(t.di.markers().size(), 1u);
-    EXPECT_EQ(t.di.markers()[0].series, &t.s_a);
-    EXPECT_EQ(t.di.markers()[0].axes, &t.ax_a);
+    EXPECT_EQ(t.di.markers()[0].series.get(), &t.s_a);
+    EXPECT_EQ(t.di.markers()[0].axes.get(), &t.ax_a);
 }
 
 #endif

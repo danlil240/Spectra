@@ -135,19 +135,30 @@ void FigureViewModel::set_custom_title(const std::string& title)
 
 void FigureViewModel::set_home_limit(Axes* ax, const InitialLimits& lim)
 {
-    home_limits_[ax] = lim;
+    home_limits_[ax->instance_id()] = lim;
     notify_changed(ChangeField::HomeLimits);
+}
+
+const FigureViewModel::InitialLimits* FigureViewModel::home_limits_for(const Axes* ax) const
+{
+    const auto it = home_limits_.find(ax->instance_id());
+    return it != home_limits_.end() ? &it->second : nullptr;
+}
+
+void FigureViewModel::forget_home(const Axes* ax)
+{
+    home_limits_.erase(ax->instance_id());
 }
 
 void FigureViewModel::set_home_camera(const Axes3D* ax, const Camera& camera)
 {
     if (ax)
-        home_cameras_[ax] = camera;
+        home_cameras_[ax->instance_id()] = camera;
 }
 
 const Camera* FigureViewModel::home_camera(const Axes3D* ax) const
 {
-    const auto it = home_cameras_.find(ax);
+    const auto it = home_cameras_.find(ax->instance_id());
     return it != home_cameras_.end() ? &it->second : nullptr;
 }
 
@@ -196,28 +207,29 @@ void FigureViewModel::notify_changed(ChangeField field)
 void FigureViewModel::set_model(Figure* m)
 {
     model_ = m;
-    for (auto& [ax, vm] : axes_vms_)
+    for (auto& [id, vm] : axes_vms_)
         vm.set_figure(m);
-    for (auto& [s, vm] : series_vms_)
+    for (auto& [id, vm] : series_vms_)
         vm.set_figure(m);
 }
 
 void FigureViewModel::set_undo_manager(UndoManager* mgr)
 {
     undo_mgr_ = mgr;
-    for (auto& [ax, vm] : axes_vms_)
+    for (auto& [id, vm] : axes_vms_)
         vm.set_undo_manager(mgr);
-    for (auto& [s, vm] : series_vms_)
+    for (auto& [id, vm] : series_vms_)
         vm.set_undo_manager(mgr);
 }
 
 AxesViewModel& FigureViewModel::get_or_create_axes_vm(Axes* ax)
 {
-    auto it = axes_vms_.find(ax);
+    const std::uint64_t id = ax->instance_id();
+    auto                it = axes_vms_.find(id);
     if (it != axes_vms_.end())
         return it->second;
 
-    auto [inserted, _] = axes_vms_.emplace(ax, AxesViewModel(ax));
+    auto [inserted, _] = axes_vms_.emplace(id, AxesViewModel(ax));
     inserted->second.set_undo_manager(undo_mgr_);
     inserted->second.set_figure(model_);
     return inserted->second;
@@ -225,11 +237,12 @@ AxesViewModel& FigureViewModel::get_or_create_axes_vm(Axes* ax)
 
 SeriesViewModel& FigureViewModel::get_or_create_series_vm(Series* s)
 {
-    auto it = series_vms_.find(s);
+    const std::uint64_t id = s->instance_id();
+    auto                it = series_vms_.find(id);
     if (it != series_vms_.end())
         return it->second;
 
-    auto [inserted, _] = series_vms_.emplace(s, SeriesViewModel(s));
+    auto [inserted, _] = series_vms_.emplace(id, SeriesViewModel(s));
     inserted->second.set_undo_manager(undo_mgr_);
     inserted->second.set_figure(model_);
     return inserted->second;
@@ -237,24 +250,24 @@ SeriesViewModel& FigureViewModel::get_or_create_series_vm(Series* s)
 
 AxesViewModel* FigureViewModel::find_axes_vm(Axes* ax)
 {
-    auto it = axes_vms_.find(ax);
+    auto it = axes_vms_.find(ax->instance_id());
     return it != axes_vms_.end() ? &it->second : nullptr;
 }
 
 SeriesViewModel* FigureViewModel::find_series_vm(Series* s)
 {
-    auto it = series_vms_.find(s);
+    auto it = series_vms_.find(s->instance_id());
     return it != series_vms_.end() ? &it->second : nullptr;
 }
 
 void FigureViewModel::remove_axes_vm(Axes* ax)
 {
-    axes_vms_.erase(ax);
+    axes_vms_.erase(ax->instance_id());
 }
 
 void FigureViewModel::remove_series_vm(Series* s)
 {
-    series_vms_.erase(s);
+    series_vms_.erase(s->instance_id());
 }
 
 }   // namespace spectra

@@ -888,7 +888,7 @@ TEST(WindowOps, ADataTipOnASeriesRemovedLiveIsCleared)
     p.ops        = {op};
     EXPECT_FALSE(agent::receive_ops(ops, p, SELF, &b.cache, &b.fig));
     ASSERT_EQ(di.markers().size(), 1u);
-    EXPECT_EQ(di.markers()[0].series, survivor);
+    EXPECT_EQ(di.markers()[0].series.get(), survivor);
     expect_shows_cache(b.fig, b.cache, "remove");
 }
 #endif

@@ -8,6 +8,7 @@
     #include <vector>
 
     #include "axis_mapping.hpp"
+    #include "core/live_objects.hpp"
 
 struct ImDrawList;
 struct ImFont;
@@ -25,15 +26,15 @@ class Axes;
 // A persistent text annotation pinned to a data coordinate on the plot.
 struct Annotation
 {
-    double      data_x = 0.0;                         // Data-space X coordinate (anchor point)
-    double      data_y = 0.0;                         // Data-space Y coordinate (anchor point)
-    std::string text;                                 // User-entered annotation text
-    Color       color = colors::white;                // Accent color (left bar)
-    Color       text_color{0.0f, 0.0f, 0.0f, 0.0f};   // a==0 -> use theme text_primary
-    const Axes* axes     = nullptr;                   // Owning axes (for multi-subplot)
-    float       offset_x = 0.0f;                      // Screen-space drag offset from anchor (px)
-    float       offset_y = -40.0f;                    // Default: above the anchor point
-    bool        editing  = false;                     // True while inline text editing is active
+    double              data_x = 0.0;            // Data-space X coordinate (anchor point)
+    double              data_y = 0.0;            // Data-space Y coordinate (anchor point)
+    std::string         text;                    // User-entered annotation text
+    Color               color = colors::white;   // Accent color (left bar)
+    Color               text_color{0.0f, 0.0f, 0.0f, 0.0f};   // a==0 -> use theme text_primary
+    AxesRef<const Axes> axes;                                 // Owning axes (for multi-subplot)
+    float               offset_x = 0.0f;     // Screen-space drag offset from anchor (px)
+    float               offset_y = -40.0f;   // Default: above the anchor point
+    bool                editing  = false;    // True while inline text editing is active
 };
 
 // Manages a collection of text annotations on the plot canvas.
@@ -63,6 +64,8 @@ class AnnotationManager
 
     // Remove all annotations belonging to the given axes.
     void remove_for_axes(const Axes* axes);
+    // Drop annotations whose axes no longer exists.
+    void prune();
 
     // Clear all annotations.
     void clear();

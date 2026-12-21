@@ -281,13 +281,13 @@ TEST_F(WindowUIContextBuilderTest, CaptureHomeLimitsStoresAxesExtents)
 
     capture_figure_home_limits(registry_, *ui_ctx->fig_mgr);
 
-    const auto& vm = ui_ctx->fig_mgr->state(primary_id_);
-    const auto  it = vm.home_limits().find(&ax);
-    ASSERT_NE(it, vm.home_limits().end());
-    EXPECT_DOUBLE_EQ(it->second.x.min, 1.0);
-    EXPECT_DOUBLE_EQ(it->second.x.max, 5.0);
-    EXPECT_DOUBLE_EQ(it->second.y.min, -2.0);
-    EXPECT_DOUBLE_EQ(it->second.y.max, 3.0);
+    const auto& vm  = ui_ctx->fig_mgr->state(primary_id_);
+    const auto* lim = vm.home_limits_for(&ax);
+    ASSERT_NE(lim, nullptr);
+    EXPECT_DOUBLE_EQ(lim->x.min, 1.0);
+    EXPECT_DOUBLE_EQ(lim->x.max, 5.0);
+    EXPECT_DOUBLE_EQ(lim->y.min, -2.0);
+    EXPECT_DOUBLE_EQ(lim->y.max, 3.0);
 }
 
 // S5-27: the Statistics table is a command the palette finds for "stats"

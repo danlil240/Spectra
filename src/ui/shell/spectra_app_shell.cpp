@@ -581,7 +581,8 @@ void SpectraNavRail::draw_markers_popover()
                 // Series colour dot
                 const ImVec2         p  = ImGui::GetCursorScreenPos();
                 const float          r  = row_h * 0.18f;
-                const spectra::Color sc = m.series ? m.series->color() : m.color;
+                const Series*        s  = m.series.get();
+                const spectra::Color sc = s ? s->color() : m.color;
                 ImGui::GetWindowDrawList()->AddCircleFilled(
                     ImVec2(p.x + r + 2.0f, p.y + row_h * 0.5f),
                     r,
@@ -589,13 +590,14 @@ void SpectraNavRail::draw_markers_popover()
                 ImGui::Dummy(ImVec2(r * 2.0f + 6.0f, row_h));
                 ImGui::SameLine();
 
+                const Axes* ax = m.axes.get();
                 std::string text =
                     marker_series_name(m) + "   "
                     + (m.is_3d ? format_compact_value(m.data_x)
-                               : ui::format_axis_value(m.axes, ui::ReadoutAxis::X, m.data_x, 5))
+                               : ui::format_axis_value(ax, ui::ReadoutAxis::X, m.data_x, 5))
                     + ", "
                     + (m.is_3d ? format_compact_value(m.data_y)
-                               : ui::format_axis_value(m.axes, ui::ReadoutAxis::Y, m.data_y, 5));
+                               : ui::format_axis_value(ax, ui::ReadoutAxis::Y, m.data_y, 5));
                 if (m.is_3d)
                     text += ", " + format_compact_value(m.data_z);
                 const float trash_w = row_h;

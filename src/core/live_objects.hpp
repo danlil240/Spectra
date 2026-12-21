@@ -39,8 +39,9 @@ class AxesRef
     explicit      operator bool() const { return get() != nullptr; }
     void          reset() { id_ = 0; }
     bool          operator==(const AxesRef&) const = default;
-    /// Same object as p (compares IDs; p may be gone).
-    bool is(const AxesBase* p) const { return p != nullptr && id_ != 0 && p->instance_id() == id_; }
+    /// The object this ref names is alive at @p p.  Never reads *p, so @p p may
+    /// point to an object already destroyed (cleanup code passes those).
+    bool is(const AxesBase* p) const { return p != nullptr && id_ != 0 && live_axes(id_) == p; }
 
    private:
     std::uint64_t id_ = 0;
@@ -65,8 +66,9 @@ class SeriesRef
     explicit      operator bool() const { return get() != nullptr; }
     void          reset() { id_ = 0; }
     bool          operator==(const SeriesRef&) const = default;
-    /// Same object as p (compares IDs; p may be gone).
-    bool is(const Series* p) const { return p != nullptr && id_ != 0 && p->instance_id() == id_; }
+    /// The object this ref names is alive at @p p.  Never reads *p, so @p p may
+    /// point to an object already destroyed (cleanup code passes those).
+    bool is(const Series* p) const { return p != nullptr && id_ != 0 && live_series(id_) == p; }
 
    private:
     std::uint64_t id_ = 0;

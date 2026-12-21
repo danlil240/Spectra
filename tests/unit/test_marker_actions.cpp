@@ -70,14 +70,14 @@ TEST_F(MarkerActions, ClearAllIsUndoableAndKeepsOtherFigures)
 {
     EXPECT_EQ(clear_figure_markers_undoable(di_, fig_, &undo_, current()), 3u);
     ASSERT_EQ(di_.markers().size(), 1u);
-    EXPECT_EQ(di_.markers()[0].series, os_);
+    EXPECT_EQ(di_.markers()[0].series.get(), os_);
     EXPECT_EQ(undo_.undo_description(), "Clear data tips");
 
     ASSERT_TRUE(undo_.undo());
     ASSERT_EQ(di_.markers().size(), 4u);
     // Original order is restored.
     EXPECT_EQ(di_.markers()[0].point_index, 1u);
-    EXPECT_EQ(di_.markers()[1].series, os_);
+    EXPECT_EQ(di_.markers()[1].series.get(), os_);
     EXPECT_EQ(di_.markers()[2].point_index, 2u);
     EXPECT_EQ(di_.markers()[3].point_index, 4u);
 
@@ -99,7 +99,7 @@ TEST_F(MarkerActions, RemoveOneIsUndoable)
     EXPECT_EQ(di_.markers()[2].point_index, 4u);
     ASSERT_TRUE(undo_.undo());
     ASSERT_EQ(di_.markers().size(), 4u);
-    EXPECT_EQ(di_.markers()[2].series, s2_);
+    EXPECT_EQ(di_.markers()[2].series.get(), s2_);
     ASSERT_TRUE(undo_.redo());
     EXPECT_EQ(di_.markers().size(), 3u);
     EXPECT_FALSE(remove_marker_undoable(di_, 99, &undo_, current()));

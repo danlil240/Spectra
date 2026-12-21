@@ -272,13 +272,15 @@ TEST(FigureViewModelTest, HomeLimitAccessor)
     Axes*           ax_ptr = fig.axes()[0].get();
     vm.set_home_limit(ax_ptr, {ax_ptr->x_limits(), ax_ptr->y_limits()});
 
-    ASSERT_EQ(vm.home_limits().size(), 1u);
-    auto it = vm.home_limits().find(ax_ptr);
-    ASSERT_NE(it, vm.home_limits().end());
-    EXPECT_FLOAT_EQ(it->second.x.min, 0.0f);
-    EXPECT_FLOAT_EQ(it->second.x.max, 10.0f);
-    EXPECT_FLOAT_EQ(it->second.y.min, -5.0f);
-    EXPECT_FLOAT_EQ(it->second.y.max, 5.0f);
+    const auto* lim = vm.home_limits_for(ax_ptr);
+    ASSERT_NE(lim, nullptr);
+    EXPECT_FLOAT_EQ(lim->x.min, 0.0f);
+    EXPECT_FLOAT_EQ(lim->x.max, 10.0f);
+    EXPECT_FLOAT_EQ(lim->y.min, -5.0f);
+    EXPECT_FLOAT_EQ(lim->y.max, 5.0f);
+
+    vm.forget_home(ax_ptr);
+    EXPECT_EQ(vm.home_limits_for(ax_ptr), nullptr);
 }
 
 // ─── Per-Figure View State ───────────────────────────────────────────────────
@@ -286,7 +288,9 @@ TEST(FigureViewModelTest, HomeLimitAccessor)
 TEST(FigureViewModelTest, DefaultPerFigureViewState)
 {
     FigureViewModel vm;
-    EXPECT_TRUE(vm.home_limits().empty());
+    Figure          fig;
+    auto&           ax = fig.subplot(1, 1, 1);
+    EXPECT_EQ(vm.home_limits_for(&ax), nullptr);
     EXPECT_FLOAT_EQ(vm.cached_data_min(), 0.0f);
     EXPECT_FLOAT_EQ(vm.cached_data_max(), 0.0f);
     EXPECT_EQ(vm.cached_zoom_series_count(), 0u);
@@ -412,6 +416,39 @@ TEST(FigureViewModelTest, DocumentPropertiesUndoAsEdits)
     ASSERT_TRUE(undo.redo());
     EXPECT_DOUBLE_EQ(ax.x_limits().min, 2.0);
     EXPECT_DOUBLE_EQ(ax.x_limits().max, 5.0);
+}
+
+// The sub-view-model maps are keyed by instance ID, never reused: a destroyed
+// axes' or series' entry can never be picked up by a new object, even one at
+// the same address, and no remove_*_vm call is needed to keep it correct.
+TEST(FigureViewModelTest, DestroyedObjectsGetFreshViewModels)
+{
+    FigureViewModel vm(1, nullptr);
+
+    auto  ax1         = std::make_unique<Axes>();
+    auto& old_axes_vm = vm.get_or_create_axes_vm(ax1.get());
+    old_axes_vm.set_is_hovered(true);
+    old_axes_vm.set_scroll_y(7.0f);
+    ax1.reset();   // destroyed; no remove_axes_vm call
+
+    auto  ax2         = std::make_unique<Axes>();
+    auto& new_axes_vm = vm.get_or_create_axes_vm(ax2.get());
+    EXPECT_EQ(new_axes_vm.model(), ax2.get());
+    EXPECT_FALSE(new_axes_vm.is_hovered());
+    EXPECT_FLOAT_EQ(new_axes_vm.scroll_y(), 0.0f);
+    // The same live object still maps to its own view model.
+    EXPECT_EQ(&vm.get_or_create_axes_vm(ax2.get()), &new_axes_vm);
+
+    auto  s1            = std::make_unique<Series>();
+    auto& old_series_vm = vm.get_or_create_series_vm(s1.get());
+    old_series_vm.set_is_selected(true);
+    s1.reset();   // destroyed; no remove_series_vm call
+
+    auto  s2            = std::make_unique<Series>();
+    auto& new_series_vm = vm.get_or_create_series_vm(s2.get());
+    EXPECT_EQ(new_series_vm.model(), s2.get());
+    EXPECT_FALSE(new_series_vm.is_selected());
+    EXPECT_EQ(&vm.get_or_create_series_vm(s2.get()), &new_series_vm);
 }
 
 }   // namespace spectra

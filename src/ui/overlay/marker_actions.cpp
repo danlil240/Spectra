@@ -29,8 +29,8 @@ bool series_in(const AxesBase& axes, const Series* s)
 
 const AxesBase* owning_axes(const DataMarker& m, const Figure& figure)
 {
-    const AxesBase* want =
-        m.is_3d ? static_cast<const AxesBase*>(m.axes3d) : static_cast<const AxesBase*>(m.axes);
+    const AxesBase* want = m.is_3d ? static_cast<const AxesBase*>(m.axes3d.get())
+                                   : static_cast<const AxesBase*>(m.axes.get());
     if (!want)
         return nullptr;
     const AxesBase* found = nullptr;
@@ -119,7 +119,7 @@ void remove_saved(DataInteraction&                   di,
 bool marker_in_figure(const DataMarker& m, const Figure& figure)
 {
     const AxesBase* axes = owning_axes(m, figure);
-    return axes != nullptr && series_in(*axes, m.series);
+    return axes != nullptr && series_in(*axes, m.series.get());
 }
 
 const Series* find_series_by_id(const Figure& figure, std::uint64_t id)
@@ -207,7 +207,7 @@ bool remove_marker_undoable(DataInteraction& di,
     if (idx >= di.markers().size())
         return false;
     const DataMarker      m = di.markers()[idx];
-    std::vector<SavedTip> saved{{idx, m, m.series ? m.series->instance_id() : 0}};
+    std::vector<SavedTip> saved{{idx, m, m.series.id()}};
     di.remove_marker(idx);
     if (undo)
     {
@@ -245,7 +245,7 @@ size_t clear_figure_markers_undoable(DataInteraction& di,
     for (size_t i : indices)
     {
         const DataMarker m = di.markers()[i];
-        saved.push_back({i, m, m.series ? m.series->instance_id() : 0});
+        saved.push_back({i, m, m.series.id()});
     }
     for (auto it = indices.rbegin(); it != indices.rend(); ++it)
         di.remove_marker(*it);
@@ -281,7 +281,7 @@ bool center_view_on_marker(const DataMarker&   m,
         return false;
     Axes* axes = nullptr;
     for (auto& a : figure.axes_mut())
-        if (a.get() == m.axes)
+        if (m.axes.is(a.get()))
             axes = a.get();
     if (!axes)
         return false;

@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <gtest/gtest.h>
+#include <memory>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
@@ -428,5 +429,66 @@ TEST(RegionStatsRows, MinAndMaxWithTheirX)
     // Nothing inside: the box bounds, labelled as the box.
     rows = spectra::region_stats_rows(spectra::RegionStatistics{}, 1.0, 2.0, 3.0, 4.0);
     EXPECT_TRUE(has("Box X: [1, 2]"));
+}
+
+// The selector holds weak handles (AxesRef / SeriesRef), never raw pointers
+// across frames: a destroyed target axes or a removed series is never
+// dereferenced, and the region goes inactive with its axes.
+TEST(RegionSelectWeakHandles, TargetAxesDestroyedGoesInactive)
+{
+    auto axes = std::make_unique<Axes>();
+    axes->xlim(0.0f, 10.0f);
+    axes->ylim(0.0f, 10.0f);
+    axes->set_viewport(Rect{0.0f, 0.0f, 800.0f, 600.0f});
+    std::vector<float> x = {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f};
+    std::vector<float> y = {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f};
+    axes->line(x, y);
+
+    const AxisMapping     m(*axes);   // copies the limits: safe after the axes dies
+    spectra::RegionSelect rs;
+    rs.set_target_axes(axes.get());
+    rs.begin(m.to_screen_x(0.5), m.to_screen_y(4.5), m);
+    rs.update_drag(m.to_screen_x(5.5), m.to_screen_y(-0.5), m);
+    rs.finish(axes.get());
+    ASSERT_TRUE(rs.has_selection());
+    ASSERT_GT(rs.selected_points().size(), 0u);
+
+    axes.reset();   // destroyed without set_target_axes(nullptr)
+
+    // The next update / query does not crash, and the region is inactive.
+    rs.update_drag(m.to_screen_x(5.5), m.to_screen_y(-0.5), m);
+    EXPECT_FALSE(rs.has_selection());
+    EXPECT_EQ(rs.selected_points().size(), 0u);   // the series died with the axes
+}
+
+TEST(RegionSelectWeakHandles, PointsOfARemovedSeriesAreNotReported)
+{
+    auto axes = std::make_unique<Axes>();
+    axes->xlim(0.0f, 10.0f);
+    axes->ylim(0.0f, 10.0f);
+    axes->set_viewport(Rect{0.0f, 0.0f, 800.0f, 600.0f});
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f, 3.0f};
+    std::vector<float> y1 = {0.0f, 1.0f, 2.0f, 3.0f};
+    std::vector<float> y2 = {3.0f, 3.0f, 3.0f, 3.0f};
+    axes->line(x, y1).label("keep");
+    axes->line(x, y2).label("remove");
+
+    const AxisMapping     m(*axes);
+    spectra::RegionSelect rs;
+    rs.begin(m.to_screen_x(-0.5), m.to_screen_y(3.5), m);
+    rs.update_drag(m.to_screen_x(3.5), m.to_screen_y(-0.5), m);
+    rs.finish(axes.get());
+    ASSERT_TRUE(rs.has_selection());
+    ASSERT_EQ(rs.selected_points().size(), 8u);   // 4 points from each series
+
+    EXPECT_TRUE(axes->remove_series(1));   // the "remove" series is destroyed
+
+    const auto live = rs.selected_points();
+    EXPECT_EQ(live.size(), 4u);
+    for (const auto& p : live)
+    {
+        ASSERT_NE(p.series.get(), nullptr);
+        EXPECT_EQ(p.series.get()->label(), "keep");
+    }
 }
 #endif

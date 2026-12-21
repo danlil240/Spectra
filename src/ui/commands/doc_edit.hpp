@@ -101,6 +101,17 @@ bool edit(UndoManager*                 mgr,
           const std::function<void()>& change,
           const void*                  owner = nullptr);
 
+// edit() of a property change made already: @p before is
+// ipc::encode_figure_doc(fig) from before it.  For a gesture whose first
+// write happens before the caller knows it is one (a slider dragged across
+// frames): encode the document at its first write, record at its end.  False
+// as for edit(), and when @p before is empty.
+bool record_edit(UndoManager*         mgr,
+                 Figure&              fig,
+                 std::vector<uint8_t> before,
+                 std::string          label,
+                 const void*          owner = nullptr);
+
 // One entry point for a structure change (series or axes added, removed or
 // moved, a series' kind or samples changed), as edit() is for properties:
 // runs @p change on @p figures and pushes one undo step named @p label that

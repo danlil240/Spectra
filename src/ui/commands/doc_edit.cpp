@@ -57,10 +57,22 @@ bool edit(UndoManager*                 mgr,
         return false;
     }
 
-    DocEdit e{fig, {}, {}, {}};
-    e.before.doc = ipc::encode_figure_doc(fig);
+    std::vector<uint8_t> before = ipc::encode_figure_doc(fig);
     if (change)
         change();
+    return record_edit(mgr, fig, std::move(before), std::move(label), owner);
+}
+
+bool record_edit(UndoManager*         mgr,
+                 Figure&              fig,
+                 std::vector<uint8_t> before,
+                 std::string          label,
+                 const void*          owner)
+{
+    if (!mgr || before.empty())
+        return false;
+    DocEdit e{fig, {}, {}, {}};
+    e.before.doc = std::move(before);
     if (!ipc::property_ops(fig, e.before.doc, e.ops))
         return false;   // our own encoding: does not happen
     switch (how_differs(e.before.doc, ipc::encode_figure_doc(fig)))

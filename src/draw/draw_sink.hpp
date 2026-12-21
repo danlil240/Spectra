@@ -9,6 +9,7 @@
 
 #include <span>
 
+#include "draw/data_map.hpp"
 #include "draw/draw_types.hpp"
 
 namespace spectra
@@ -47,6 +48,10 @@ class DrawSink
     rect(int indent, double x, double y, double w, double h, double rx, const VectorStyle& s) = 0;
     // An instance of a define_marker() symbol at (x, y).
     virtual void use_marker(int indent, int marker, double x, double y, const VectorStyle& s) = 0;
+    // Markers at the points of a series: the default maps every finite point
+    // to pixels (dropping points outside the viewport plus m.margin) and calls
+    // use_marker() for it.  Recorders record the series instead of the points.
+    virtual void marker_series(int indent, int marker, const MarkerSeries& m, const VectorStyle& s);
     // An RGBA8 raster (top row first, straight alpha) of px_w x px_h pixels
     // stretched over the rectangle (x, y, w, h).  `pixelated` scales it without
     // smoothing (one block per pixel); `opacity` multiplies its alpha.

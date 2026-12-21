@@ -2,6 +2,7 @@
 #include <atomic>
 #include <gtest/gtest.h>
 #include <spectra/axes.hpp>
+#include <spectra/axes3d.hpp>
 #include <spectra/figure.hpp>
 #include <thread>
 
@@ -867,4 +868,113 @@ TEST(AxisLinkActions, LinkAcrossFigures)
     ax(*fig_a, 0).xlim(10.0, 110.0);
     mgr.propagate_limits(&ax(*fig_a, 0), ax(*fig_a, 0).x_limits(), ax(*fig_a, 0).y_limits());
     EXPECT_DOUBLE_EQ(ax(*fig_b, 0).x_limits().min, 10.0);
+}
+
+// ─── Destroyed members (groups hold weak refs, never raw pointers) ───────────
+
+TEST(AxisLinkDestroyed, PropagatesAfterMemberDestroyedWithoutRemoveFromAll)
+{
+    auto a0 = std::make_unique<Axes>();
+    auto a1 = std::make_unique<Axes>();
+    auto a2 = std::make_unique<Axes>();
+    a0->xlim(0.0, 10.0);
+    a0->ylim(-1.0, 1.0);
+    AxisLinkManager mgr;
+    mgr.link(a0.get(), a1.get(), LinkAxis::X);
+    mgr.link(a0.get(), a2.get(), LinkAxis::Both);
+
+    // Destroy a1 WITHOUT remove_from_all(): the group must never write to it.
+    a1.reset();
+
+    mgr.propagate_limits(a0.get(), {-3.0, 7.0}, {-4.0, 4.0});
+    EXPECT_DOUBLE_EQ(a2->x_limits().min, -3.0);
+    EXPECT_DOUBLE_EQ(a2->x_limits().max, 7.0);
+    EXPECT_DOUBLE_EQ(a2->y_limits().min, -4.0);
+    EXPECT_DOUBLE_EQ(a2->y_limits().max, 4.0);
+
+    mgr.propagate_pan(a0.get(), 2.0, 0.0);
+    EXPECT_DOUBLE_EQ(a2->x_limits().min, -1.0);
+    EXPECT_DOUBLE_EQ(a2->x_limits().max, 9.0);
+
+    // Zoom about (5, 0) with factor 0.5: X [-1, 9] -> [2, 7], Y [-4, 4] -> [-2, 2].
+    mgr.propagate_zoom(a0.get(), 5.0, 0.0, 0.5);
+    EXPECT_DOUBLE_EQ(a2->x_limits().min, 2.0);
+    EXPECT_DOUBLE_EQ(a2->x_limits().max, 7.0);
+    EXPECT_DOUBLE_EQ(a2->y_limits().min, -2.0);
+    EXPECT_DOUBLE_EQ(a2->y_limits().max, 2.0);
+
+    // Queries on the live axes still work.
+    EXPECT_TRUE(mgr.is_linked(a0.get()));
+    EXPECT_TRUE(mgr.is_linked(a2.get()));
+    EXPECT_EQ(mgr.groups_for(a0.get()).size(), 2u);
+    auto peers = mgr.linked_peers(a0.get());
+    EXPECT_EQ(peers.size(), 1u);
+    EXPECT_EQ(peers[0], a2.get());
+}
+
+TEST(AxisLinkDestroyed, SingleLiveMemberAfterDestroyBehavesLikeRemoveFromAll)
+{
+    auto            a0 = std::make_unique<Axes>();
+    auto            a1 = std::make_unique<Axes>();
+    AxisLinkManager mgr;
+    auto            id = mgr.link(a0.get(), a1.get(), LinkAxis::X);
+
+    a1.reset();
+    mgr.propagate_limits(a0.get(), {0.0, 5.0}, {-1.0, 1.0});   // must not crash
+
+    // Same as remove_from_all(): one live member left, group kept, nothing linked.
+    EXPECT_FALSE(mgr.is_linked(a0.get()));
+    EXPECT_EQ(mgr.group_count(), 1u);
+    const LinkGroup* g = mgr.group(id);
+    ASSERT_NE(g, nullptr);
+    EXPECT_EQ(g->members.size(), 1u);   // the dead ref was pruned
+}
+
+TEST(AxisLinkDestroyed, PropagateFrom3dAfterMemberDestroyed)
+{
+    auto a = std::make_unique<Axes3D>();
+    auto b = std::make_unique<Axes3D>();
+    auto c = std::make_unique<Axes3D>();
+    a->xlim(0.0, 10.0);
+    a->ylim(0.0, 10.0);
+    a->zlim(0.0, 10.0);
+    AxisLinkManager mgr;
+    mgr.link_3d(a.get(), b.get(), LinkAxis::All);
+    mgr.link_3d(a.get(), c.get(), LinkAxis::All);   // joins the same group
+
+    // Destroy b WITHOUT remove_from_all_3d().
+    b.reset();
+
+    a->xlim(-1.0, 5.0);
+    a->ylim(2.0, 8.0);
+    a->zlim(-2.0, 2.0);
+    mgr.propagate_from_3d(a.get());
+
+    EXPECT_DOUBLE_EQ(c->x_limits().min, -1.0);
+    EXPECT_DOUBLE_EQ(c->x_limits().max, 5.0);
+    EXPECT_DOUBLE_EQ(c->y_limits().min, 2.0);
+    EXPECT_DOUBLE_EQ(c->y_limits().max, 8.0);
+    EXPECT_DOUBLE_EQ(c->z_limits().min, -2.0);
+    EXPECT_DOUBLE_EQ(c->z_limits().max, 2.0);
+}
+
+TEST(AxisLinkDestroyed, StoredCursorWithDestroyedSourceReportsNoCursor)
+{
+    auto            a0 = std::make_unique<Axes>();
+    auto            a1 = std::make_unique<Axes>();
+    AxisLinkManager mgr;
+    mgr.link(a0.get(), a1.get(), LinkAxis::X);
+
+    SharedCursor sc;
+    sc.valid       = true;
+    sc.data_x      = 5.0f;
+    sc.source_axes = a0.get();
+    mgr.update_shared_cursor(sc);
+    EXPECT_TRUE(mgr.shared_cursor_for(a1.get()).valid);
+
+    // Destroy the source WITHOUT clear_shared_cursor(): no cursor is reported
+    // (the default-constructed "no cursor" the API returns today).
+    a0.reset();
+    auto result = mgr.shared_cursor_for(a1.get());
+    EXPECT_FALSE(result.valid);
 }

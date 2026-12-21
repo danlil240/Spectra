@@ -9,7 +9,7 @@
 #include <cstdio>
 #include <limits>
 
-#include "core/figure_lookup.hpp"
+#include "core/live_objects.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
@@ -351,17 +351,9 @@ bool MavlinkLive::tick(std::span<Figure* const> figures, std::span<Figure* const
         if (std::find(shown.begin(), shown.end(), fig) != shown.end())
             added += n;
     }
-    // A feed whose series is gone from every figure is dropped: its ID is
-    // never taken again, so the entry can only ever be stale.  (update() alone
-    // cannot decide this: a feed may belong to a figure not passed to it.)
-    std::erase_if(feeds_,
-                  [&figures](const auto& f)
-                  {
-                      for (Figure* fig : figures)
-                          if (fig && find_series(*fig, f.first))
-                              return false;
-                      return true;
-                  });
+    // A feed whose series was destroyed is dropped: its ID is never taken
+    // again, so the entry can only ever be stale.
+    std::erase_if(feeds_, [](const auto& f) { return live_series(f.first) == nullptr; });
 
     bool changed = connections_.size() != last_states_.size();
     last_states_.resize(connections_.size());

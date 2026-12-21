@@ -1,6 +1,7 @@
 #pragma once
 
-// Conversions shared by the hand-mapping files (src/doc/*_state.cpp).
+// Conversions shared by the mapping files (src/doc/*_state.cpp and
+// generated/doc_state_mapping.cpp).
 
 #include <memory>
 #include <optional>

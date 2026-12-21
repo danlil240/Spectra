@@ -29,6 +29,16 @@
 //   accepts only some strings (a style name).
 // - An enum with cpp_type mirrors that C++ enum value for value; the generated
 //   tests check it.
+// - The mapping between a node field and its C++ object is generated
+//   (generated/doc_state_mapping.cpp): the object's getter and setter named
+//   like the field, or the ones `get` / `set` name; `member` names a data
+//   member read and assigned instead ("axis_style().tick_color").  `get` and
+//   `member` are expressions on the object; a bare name is a getter call.  An
+//   enum casts to its cpp_type, a Color or Vec3 converts, an absent Limits
+//   calls `clear` (clear_ + the setter's name by default), and `clamp` bounds
+//   a number to its range before the setter sees it.  A field that needs more
+//   (a setter of several fields, an order, a guard) is `map: "manual"` and
+//   mapped by hand in src/doc/*_state.cpp.
 
 namespace spectra.doc.fb;
 
@@ -39,6 +49,12 @@ attribute "node";       // table: a document node, mapped to the named C++ class
 attribute "cpp_type";   // enum: the C++ enum it mirrors
 attribute "range";      // number: "lo hi", the values the C++ setter keeps
 attribute "sample";     // string: a value the C++ setter accepts, for the tests
+attribute "get";        // node field: the C++ getter (default: the field name)
+attribute "set";        // node field: the C++ setter (default: the field name)
+attribute "member";     // node field: a C++ data member instead of get / set
+attribute "clear";      // node field, absent Limits: what clears it (clear_ + set)
+attribute "clamp";      // node field, number: clamped to its range when applied
+attribute "map";        // node field: "manual", mapped by hand
 
 // ─── Values ──────────────────────────────────────────────────────────────────
 
@@ -267,29 +283,38 @@ table TextBox
 // A figure (spectra::Figure).  Its axes and series are in FigureDoc.
 table FigureState (node: "spectra::Figure")
 {
-    width: uint = 1500 (save, undo, affects: "layout");    // pixels, also the export size
-    height: uint = 900 (save, undo, affects: "layout");
-    tab_title: string (save, undo, affects: "none");
+    // pixels, also the export size; set_size() takes both
+    width: uint = 1500 (save, undo, affects: "layout", map: "manual");
+    height: uint = 900 (save, undo, affects: "layout", map: "manual");
+    tab_title: string (save, undo, affects: "none", set: "set_tab_title");
     suptitle: string (save, undo, affects: "layout");
-    share_x: ShareAxes = None (save, undo, affects: "view");
-    share_y: ShareAxes = None (save, undo, affects: "view");
-    style_name: string (save, undo, affects: "none", sample: "paper");   // for axes added later
-    palette: string (save, undo, affects: "style");        // empty = the app's palette
-    background: Color (save, undo, affects: "style");      // absent = the theme's canvas
-    margin_top: float = 40 (save, undo, affects: "layout");
-    margin_bottom: float = 60 (save, undo, affects: "layout");
-    margin_left: float = 70 (save, undo, affects: "layout");
-    margin_right: float = 20 (save, undo, affects: "layout");
-    subplot_hgap: float = 40 (save, undo, affects: "layout");
-    subplot_vgap: float = 50 (save, undo, affects: "layout");
-    min_subplot_height: float = 150 (save, undo, affects: "layout");
-    constrained_layout: bool = true (save, undo, affects: "layout");
-    legend_position: LegendPosition = Best (save, undo, affects: "layout");
-    legend_visible: bool = true (save, undo, affects: "layout");
-    legend_font_size: float = 0 (save, undo, affects: "layout");   // 0 = the font's size
-    legend_padding: float = 8 (save, undo, affects: "layout");
-    legend_fill: Color (save, undo, affects: "style");     // absent = the theme's
-    legend_border: Color (save, undo, affects: "style");   // absent = the theme's
+    // Set only when changed (figure_state.cpp)
+    share_x: ShareAxes = None (save, undo, affects: "view", map: "manual");
+    share_y: ShareAxes = None (save, undo, affects: "view", map: "manual");
+    // for axes added later; a style sheet, set only when changed
+    style_name: string (save, undo, affects: "none", sample: "paper", map: "manual");
+    palette: string (save, undo, affects: "style", member: "style().palette");   // empty = the app's
+    // absent = the theme's canvas (FigureStyle::background_override)
+    background: Color (save, undo, affects: "style", map: "manual");
+    margin_top: float = 40 (save, undo, affects: "layout", member: "style().margin_top");
+    margin_bottom: float = 60 (save, undo, affects: "layout", member: "style().margin_bottom");
+    margin_left: float = 70 (save, undo, affects: "layout", member: "style().margin_left");
+    margin_right: float = 20 (save, undo, affects: "layout", member: "style().margin_right");
+    subplot_hgap: float = 40 (save, undo, affects: "layout", member: "style().subplot_hgap");
+    subplot_vgap: float = 50 (save, undo, affects: "layout", member: "style().subplot_vgap");
+    min_subplot_height: float = 150
+        (save, undo, affects: "layout", member: "style().min_subplot_height");
+    constrained_layout: bool = true
+        (save, undo, affects: "layout", member: "style().constrained_layout");
+    legend_position: LegendPosition = Best
+        (save, undo, affects: "layout", member: "legend().position");
+    legend_visible: bool = true (save, undo, affects: "layout", member: "legend().visible");
+    // 0 = the font's size
+    legend_font_size: float = 0 (save, undo, affects: "layout", member: "legend().font_size");
+    legend_padding: float = 8 (save, undo, affects: "layout", member: "legend().padding");
+    // absent = the theme's (LegendConfig::has_bg_color / has_border_color)
+    legend_fill: Color (save, undo, affects: "style", map: "manual");
+    legend_border: Color (save, undo, affects: "style", map: "manual");
 }
 
 // 2D axes (spectra::Axes).  Its annotations, twin and grid cell are in
@@ -301,47 +326,59 @@ table AxesState (node: "spectra::Axes")
     title: string (save, undo, affects: "layout");
     xlabel: string (save, undo, affects: "layout");
     ylabel: string (save, undo, affects: "layout");
-    x_limits: Limits (save, undo, affects: "view");   // absent = autoscaled
-    y_limits: Limits (save, undo, affects: "view");
-    autoscale_mode: AutoscaleMode = Padded (save, undo, affects: "view");
+    // absent = autoscaled.  Manual: set after the live window and the mode.
+    x_limits: Limits (save, undo, affects: "view", map: "manual");
+    y_limits: Limits (save, undo, affects: "view", map: "manual");
+    autoscale_mode: AutoscaleMode = Padded (save, undo, affects: "view", map: "manual");
     xscale: ScaleType = Linear (save, undo, affects: "layout");
     yscale: ScaleType = Linear (save, undo, affects: "layout");
-    x_datetime: bool = false (save, undo, affects: "layout");
-    y_datetime: bool = false (save, undo, affects: "layout");
-    x_time_origin: double = 0 (save, undo, affects: "none");
-    grid: bool = true (save, undo, affects: "style");
-    minor_grid: bool = true (save, undo, affects: "style");
-    minor_ticks: bool = false (save, undo, affects: "style");
-    border: bool = true (save, undo, affects: "style");
-    despine: bool = false (save, undo, affects: "style");
+    x_datetime: bool = false
+        (save, undo, affects: "layout", get: "xaxis_datetime", set: "xaxis_datetime");
+    y_datetime: bool = false
+        (save, undo, affects: "layout", get: "yaxis_datetime", set: "yaxis_datetime");
+    x_time_origin: double = 0
+        (save, undo, affects: "none", get: "xaxis_time_origin", set: "xaxis_time_origin");
+    grid: bool = true (save, undo, affects: "style", get: "grid_enabled");
+    minor_grid: bool = true (save, undo, affects: "style", get: "minor_grid_enabled");
+    minor_ticks: bool = false (save, undo, affects: "style", get: "minor_ticks_enabled");
+    border: bool = true (save, undo, affects: "style", get: "border_enabled", set: "show_border");
+    despine: bool = false (save, undo, affects: "style", get: "despined");
     tick_direction: TickDirection = Out (save, undo, affects: "layout");
-    x_tick_labels_visible: bool = true (save, undo, affects: "layout");
-    y_tick_labels_visible: bool = true (save, undo, affects: "layout");
-    xticks: Ticks (save, undo, affects: "layout");   // absent = automatic
-    yticks: Ticks (save, undo, affects: "layout");
+    // set_tick_labels_visible() takes both
+    x_tick_labels_visible: bool = true (save, undo, affects: "layout", map: "manual");
+    y_tick_labels_visible: bool = true (save, undo, affects: "layout", map: "manual");
+    xticks: Ticks (save, undo, affects: "layout", map: "manual");   // absent = automatic
+    yticks: Ticks (save, undo, affects: "layout", map: "manual");
     bar_mode: BarMode = Grouped (save, undo, affects: "style");
-    colorbar_visible: bool = false (save, undo, affects: "layout");
-    colorbar_label: string (save, undo, affects: "layout");
-    tick_color: Color (native_inline, save, undo, affects: "style");    // alpha 0 = theme
-    label_color: Color (native_inline, save, undo, affects: "style");
-    grid_color: Color (native_inline, save, undo, affects: "style");
-    tick_length: float = 5 (save, undo, affects: "layout");
-    label_size: float = 15 (save, undo, affects: "layout");   // <= 0 = theme
-    title_size: float = 18 (save, undo, affects: "layout");
-    grid_width: float = 1 (save, undo, affects: "style");
-    tick_size: float = 0 (save, undo, affects: "layout");
-    default_line_width: float = 2 (save, undo, affects: "none");   // of new series
-    default_marker_size: float = 6 (save, undo, affects: "none");
-    readout_x_name: string (save, undo, affects: "none");
-    readout_y_name: string (save, undo, affects: "none");
-    readout_slope: bool = true (save, undo, affects: "none");
+    colorbar_visible: bool = false (save, undo, affects: "layout", set: "show_colorbar");
+    colorbar_label: string (save, undo, affects: "layout", set: "set_colorbar_label");
+    // alpha 0 = theme
+    tick_color: Color
+        (native_inline, save, undo, affects: "style", member: "axis_style().tick_color");
+    label_color: Color
+        (native_inline, save, undo, affects: "style", member: "axis_style().label_color");
+    grid_color: Color
+        (native_inline, save, undo, affects: "style", member: "axis_style().grid_color");
+    tick_length: float = 5 (save, undo, affects: "layout", member: "axis_style().tick_length");
+    // <= 0 = theme
+    label_size: float = 15 (save, undo, affects: "layout", member: "axis_style().label_size");
+    title_size: float = 18 (save, undo, affects: "layout", member: "axis_style().title_size");
+    grid_width: float = 1 (save, undo, affects: "style", member: "axis_style().grid_width");
+    tick_size: float = 0 (save, undo, affects: "layout", member: "axis_style().tick_size");
+    // Of new series; set_series_defaults() takes both
+    default_line_width: float = 2 (save, undo, affects: "none", map: "manual");
+    default_marker_size: float = 6 (save, undo, affects: "none", map: "manual");
+    // readout() takes the three
+    readout_x_name: string (save, undo, affects: "none", map: "manual");
+    readout_y_name: string (save, undo, affects: "none", map: "manual");
+    readout_slope: bool = true (save, undo, affects: "none", map: "manual");
     // Live time window (Axes::presented_buffer): show the latest seconds of x
     // data and follow new data; 0 = none.  Whether it follows right now is
     // window state (a pan pauses it).
-    live_window: float = 0 (save, undo, affects: "view", range: "0 1e30");
+    live_window: float = 0 (save, undo, affects: "view", range: "0 1e30", map: "manual");
     // Its pinned right edge (set_presented_buffer_right_edge); absent = the
     // latest sample.
-    live_window_edge: Coordinate (save, undo, affects: "view");
+    live_window_edge: Coordinate (save, undo, affects: "view", map: "manual");
 }
 
 // 3D axes (spectra::Axes3D).  The camera position follows from its orbit
@@ -352,54 +389,72 @@ table Axes3DState (node: "spectra::Axes3D")
     xlabel: string (save, undo, affects: "layout");
     ylabel: string (save, undo, affects: "layout");
     zlabel: string (save, undo, affects: "layout");
-    x_limits: Limits (save, undo, affects: "view");   // absent = autoscaled
-    y_limits: Limits (save, undo, affects: "view");
-    z_limits: Limits (save, undo, affects: "view");
+    // absent = autoscaled
+    x_limits: Limits (save, undo, affects: "view", get: "explicit_xlim", set: "xlim");
+    y_limits: Limits (save, undo, affects: "view", get: "explicit_ylim", set: "ylim");
+    z_limits: Limits (save, undo, affects: "view", get: "explicit_zlim", set: "zlim");
     equal_aspect: bool = false (save, undo, affects: "view");
-    grid: bool = true (save, undo, affects: "style");
-    grid_planes: ubyte = 7 (save, undo, affects: "style");   // Axes3D::GridPlane bits
+    grid: bool = true (save, undo, affects: "style", get: "grid_enabled");
+    // Axes3D::GridPlane bits
+    grid_planes: ubyte = 7 (save, undo, affects: "style", set: "set_grid_planes");
     box_style: BoxStyle = Back (save, undo, affects: "style");
-    colorbar_visible: bool = false (save, undo, affects: "layout");
-    colorbar_label: string (save, undo, affects: "layout");
-    lighting: bool = true (save, undo, affects: "style");
+    colorbar_visible: bool = false (save, undo, affects: "layout", set: "show_colorbar");
+    colorbar_label: string (save, undo, affects: "layout", set: "set_colorbar_label");
+    lighting: bool = true
+        (save, undo, affects: "style", get: "lighting_enabled", set: "lighting_enabled");
     light_mode: LightMode = Fixed (save, undo, affects: "style");
-    light_dir: Vec3 (save, undo, affects: "style");    // absent = (1, 1, 1)
+    light_dir: Vec3 (save, undo, affects: "style", map: "manual");   // absent = (1, 1, 1)
     fog: float = 0 (save, undo, affects: "style", range: "0 1");
-    camera_projection: Projection = Perspective (save, undo, affects: "view");
-    camera_up_axis: UpAxis = Z (save, undo, affects: "view");
-    camera_target: Vec3 (native_inline, save, undo, affects: "view");
-    camera_azimuth: float = 45 (save, undo, affects: "view");
-    camera_elevation: float = 30 (save, undo, affects: "view");
-    camera_distance: float = 13.2000008 (save, undo, affects: "view");   // 2.2 box widths, in float
-    camera_fov: float = 45 (save, undo, affects: "view");
-    camera_near_clip: float = 0.01 (save, undo, affects: "view");
-    camera_far_clip: float = 1000 (save, undo, affects: "view");
-    camera_ortho_size: float = 10 (save, undo, affects: "view");
-    tick_color: Color (native_inline, save, undo, affects: "style");    // alpha 0 = theme
-    label_color: Color (native_inline, save, undo, affects: "style");
-    grid_color: Color (native_inline, save, undo, affects: "style");
-    label_size: float = 15 (save, undo, affects: "layout");   // <= 0 = theme
-    title_size: float = 18 (save, undo, affects: "layout");
-    tick_size: float = 0 (save, undo, affects: "layout");
-    default_line_width: float = 2 (save, undo, affects: "none");   // of new series
-    default_marker_size: float = 6 (save, undo, affects: "none");
+    // The camera: apply() then moves it to its orbit (axes3d_state.cpp).
+    camera_projection: Projection = Perspective (save, undo, affects: "view",
+        get: "camera().projection_mode", set: "camera().set_projection");
+    camera_up_axis: UpAxis = Z
+        (save, undo, affects: "view", get: "camera().up_axis", set: "camera().set_up_axis");
+    camera_target: Vec3 (native_inline, save, undo, affects: "view", member: "camera().target");
+    camera_azimuth: float = 45 (save, undo, affects: "view", member: "camera().azimuth");
+    camera_elevation: float = 30 (save, undo, affects: "view", member: "camera().elevation");
+    // 2.2 box widths, in float
+    camera_distance: float = 13.2000008
+        (save, undo, affects: "view", member: "camera().distance");
+    camera_fov: float = 45 (save, undo, affects: "view", member: "camera().fov");
+    camera_near_clip: float = 0.01 (save, undo, affects: "view", member: "camera().near_clip");
+    camera_far_clip: float = 1000 (save, undo, affects: "view", member: "camera().far_clip");
+    camera_ortho_size: float = 10 (save, undo, affects: "view", member: "camera().ortho_size");
+    // alpha 0 = theme
+    tick_color: Color
+        (native_inline, save, undo, affects: "style", member: "axis_style().tick_color");
+    label_color: Color
+        (native_inline, save, undo, affects: "style", member: "axis_style().label_color");
+    grid_color: Color
+        (native_inline, save, undo, affects: "style", member: "axis_style().grid_color");
+    // <= 0 = theme
+    label_size: float = 15 (save, undo, affects: "layout", member: "axis_style().label_size");
+    title_size: float = 18 (save, undo, affects: "layout", member: "axis_style().title_size");
+    tick_size: float = 0 (save, undo, affects: "layout", member: "axis_style().tick_size");
+    // Of new series; set_series_defaults() takes both
+    default_line_width: float = 2 (save, undo, affects: "none", map: "manual");
+    default_marker_size: float = 6 (save, undo, affects: "none", map: "manual");
 }
 
 // Text on 2D axes (spectra::TextAnnotation), at data coordinates.
 table AnnotationState (node: "spectra::TextAnnotation")
 {
-    x: float = 0 (save, undo, affects: "style");
-    y: float = 0 (save, undo, affects: "style");
-    text: string (save, undo, affects: "style");
-    color: Color (save, undo, affects: "style");      // absent = the theme's text colour
+    // The constructor takes these three: apply() rebuilds the annotation.
+    x: float = 0 (save, undo, affects: "style", map: "manual");
+    y: float = 0 (save, undo, affects: "style", map: "manual");
+    text: string (save, undo, affects: "style", map: "manual");
+    // absent = the theme's text colour
+    color: Color (save, undo, affects: "style", map: "manual");
     font_size: float = 0 (save, undo, affects: "style");   // 0 = axis-label size
     halign: HAlign = Left (save, undo, affects: "style");
     valign: VAlign = Bottom (save, undo, affects: "style");
-    arrow_to: Vec2 (save, undo, affects: "style");    // absent = no arrow
+    arrow_to: Vec2 (save, undo, affects: "style", map: "manual");    // absent = no arrow
     visible: bool = true (save, undo, affects: "style");
-    box: TextBox (save, undo, affects: "style");      // absent = no box
-    halo: bool = false (save, undo, affects: "style");
-    halo_color: Color (save, undo, affects: "style"); // absent = the theme's background
+    box: TextBox (save, undo, affects: "style", map: "manual");      // absent = no box
+    // Setting a halo colour turns the halo on: halo after halo_color.
+    halo: bool = false (save, undo, affects: "style", map: "manual");
+    // absent = the theme's background
+    halo_color: Color (save, undo, affects: "style", map: "manual");
     halo_width: float = 2 (save, undo, affects: "style");
     rotation: float = 0 (save, undo, affects: "style");   // degrees, counter-clockwise
 }
@@ -412,16 +467,21 @@ table AnnotationState (node: "spectra::TextAnnotation")
 table SeriesState (node: "spectra::Series")
 {
     label: string (save, undo, affects: "layout");
-    color: ColorSource (save, undo, affects: "style");
+    // A palette slot, a letter or a colour (series_state.cpp)
+    color: ColorSource (save, undo, affects: "style", map: "manual");
     visible: bool = true (save, undo, affects: "view");
     line_style: LineStyle = Solid (save, undo, affects: "style");
     marker_style: MarkerStyle = None (save, undo, affects: "style");
     marker_size: float = 6 (save, undo, affects: "style");
     opacity: float = 1 (save, undo, affects: "style");
-    excluded_from_autoscale: bool = false (save, undo, affects: "view");
-    show_in_legend: bool = true (save, undo, affects: "layout");
-    reference_line: bool = false (save, undo, affects: "none");   // hline() / vline()
-    data_binding: string (save, undo, affects: "none");            // topic://, csv://, ...
+    excluded_from_autoscale: bool = false
+        (save, undo, affects: "view", set: "set_excluded_from_autoscale");
+    show_in_legend: bool = true (save, undo, affects: "layout", set: "set_show_in_legend");
+    // hline() / vline()
+    reference_line: bool = false
+        (save, undo, affects: "none", get: "is_reference_line", set: "set_reference_line");
+    // topic://, csv://, ...
+    data_binding: string (save, undo, affects: "none", set: "set_data_binding");
 }
 
 table LineState (node: "spectra::LineSeries")
@@ -431,48 +491,61 @@ table LineState (node: "spectra::LineSeries")
     dense_mode: DenseLineMode = Auto (save, undo, affects: "style");
 }
 
+// The colormap fields of every type are mapped by hand: the map, then its
+// direction and range (series_state.cpp).
+
 table ScatterState (node: "spectra::ScatterSeries")
 {
     size: float = 6 (save, undo, affects: "style");
-    colormap: ColormapSource (save, undo, affects: "style");
-    colormap_reversed: bool = false (save, undo, affects: "style");
-    colormap_range: Range (save, undo, affects: "style");   // absent = the data range
+    colormap: ColormapSource (save, undo, affects: "style", map: "manual");
+    colormap_reversed: bool = false (save, undo, affects: "style", map: "manual");
+    // absent = the data range
+    colormap_range: Range (save, undo, affects: "style", map: "manual");
 }
 
 table ChunkedLineState (node: "spectra::ChunkedLineSeries")
 {
     width: float = 2 (save, undo, affects: "style");
-    lod: bool = false (save, undo, affects: "none");
-    memory_budget: ulong = 0 (save, undo, affects: "none");   // bytes, 0 = unlimited
-    chunk_size: ulong = 1048576 (save, undo, affects: "none", range: "0 16777216");
-    max_visible_points: ulong = 65536 (save, undo, affects: "none");
-    prefetch_margin: float = 0.1 (save, undo, affects: "none");
+    lod: bool = false (save, undo, affects: "none", get: "lod_enabled", set: "enable_lod");
+    // bytes, 0 = unlimited
+    memory_budget: ulong = 0 (save, undo, affects: "none", set: "set_memory_budget");
+    // Clamped: a count from a file or message sizes an allocation.
+    chunk_size: ulong = 1048576
+        (save, undo, affects: "none", range: "0 16777216", clamp, set: "set_chunk_size");
+    max_visible_points: ulong = 65536
+        (save, undo, affects: "none", set: "set_max_visible_points");
+    prefetch_margin: float = 0.1 (save, undo, affects: "none", set: "set_prefetch_margin");
 }
 
 table ImageState (node: "spectra::ImageSeries")
 {
-    extent: Extent (save, undo, affects: "view");   // absent = follows the grid size
-    colormap: ColormapSource (save, undo, affects: "style");
-    colormap_reversed: bool = false (save, undo, affects: "style");
-    colormap_range: Range (save, undo, affects: "style");
+    // absent = follows the grid size; set after node_aligned, which it depends on
+    extent: Extent (save, undo, affects: "view", map: "manual");
+    colormap: ColormapSource (save, undo, affects: "style", map: "manual");
+    colormap_reversed: bool = false (save, undo, affects: "style", map: "manual");
+    colormap_range: Range (save, undo, affects: "style", map: "manual");
     interpolation: Interpolation = Nearest (save, undo, affects: "style");
     origin: ImageOrigin = Upper (save, undo, affects: "style");
     node_aligned: bool = false (save, undo, affects: "view");
     levels: [float] (save, undo, affects: "style");   // filled-contour bands, empty = continuous
-    show_values: bool = false (save, undo, affects: "style");
-    value_decimals: int = 2 (save, undo, affects: "style", range: "0 9");
+    // show_values() takes both
+    show_values: bool = false (save, undo, affects: "style", map: "manual");
+    value_decimals: int = 2 (save, undo, affects: "style", range: "0 9", map: "manual");
     x_categories: [string] (save, undo, affects: "layout");
     y_categories: [string] (save, undo, affects: "layout");
 }
 
 table ContourState (node: "spectra::ContourSeries")
 {
-    extent: Extent (save, undo, affects: "view");   // absent = node coordinates
-    level_count: int = 8 (save, undo, affects: "style", range: "1 1000");
-    levels: [float] (save, undo, affects: "style");   // explicit, empty = level_count levels
-    colormap: ColormapSource (save, undo, affects: "style");
-    colormap_reversed: bool = false (save, undo, affects: "style");
-    colormap_range: Range (save, undo, affects: "style");
+    // absent = node coordinates, which explicit coordinates replace
+    extent: Extent (save, undo, affects: "view", map: "manual");
+    // levels(n) clears the explicit levels: level_count first
+    level_count: int = 8 (save, undo, affects: "style", range: "1 1000", map: "manual");
+    // explicit, empty = level_count levels
+    levels: [float] (save, undo, affects: "style", map: "manual");
+    colormap: ColormapSource (save, undo, affects: "style", map: "manual");
+    colormap_reversed: bool = false (save, undo, affects: "style", map: "manual");
+    colormap_range: Range (save, undo, affects: "style", map: "manual");
     width: float = 1.5 (save, undo, affects: "style");
 }
 
@@ -497,7 +570,7 @@ table BoxPlotState (node: "spectra::BoxPlotSeries")
 table ViolinState (node: "spectra::ViolinSeries")
 {
     violin_width: float = 0.8 (save, undo, affects: "view");
-    resolution: int = 50 (save, undo, affects: "style", range: "2 100000");
+    resolution: int = 50 (save, undo, affects: "style", range: "2 100000", clamp);
     show_box: bool = true (save, undo, affects: "style");
     gradient: bool = false (save, undo, affects: "style");
     fill_alpha: float = 0.88 (save, undo, affects: "style", range: "0 1");
@@ -507,7 +580,7 @@ table ViolinState (node: "spectra::ViolinSeries")
 
 table HistogramState (node: "spectra::HistogramSeries")
 {
-    bins: int = 30 (save, undo, affects: "view", range: "1 1000000");
+    bins: int = 30 (save, undo, affects: "view", range: "1 1000000", clamp);
     cumulative: bool = false (save, undo, affects: "view");
     density: bool = false (save, undo, affects: "view");
     gradient: bool = false (save, undo, affects: "style");
@@ -537,7 +610,7 @@ table StemState (node: "spectra::StemSeries")
 
 table ShapesState (node: "spectra::ShapeSeries")
 {
-    shapes: [ShapeDef] (save, undo, affects: "view");
+    shapes: [ShapeDef] (save, undo, affects: "view", map: "manual");
 }
 
 // A plugin series: its type name is in SeriesEntry, its bytes beside the document.
@@ -556,17 +629,18 @@ table Scatter3DState (node: "spectra::ScatterSeries3D")
 {
     size: float = 6 (save, undo, affects: "style");
     blend_mode: BlendMode = Alpha (save, undo, affects: "style");
-    colormap: ColormapSource (save, undo, affects: "style");
-    colormap_reversed: bool = false (save, undo, affects: "style");
-    colormap_range: Range (save, undo, affects: "style");
+    colormap: ColormapSource (save, undo, affects: "style", map: "manual");
+    colormap_reversed: bool = false (save, undo, affects: "style", map: "manual");
+    colormap_range: Range (save, undo, affects: "style", map: "manual");
     depth_shade: bool = true (save, undo, affects: "style");
 }
 
 table SurfaceState (node: "spectra::SurfaceSeries")
 {
-    colormap: ColormapSource (save, undo, affects: "style");
-    colormap_reversed: bool = false (save, undo, affects: "style");
-    colormap_range: Range (save, undo, affects: "style");   // absent = the z range
+    colormap: ColormapSource (save, undo, affects: "style", map: "manual");
+    colormap_reversed: bool = false (save, undo, affects: "style", map: "manual");
+    // absent = the z range
+    colormap_range: Range (save, undo, affects: "style", map: "manual");
     ambient: float = 0 (save, undo, affects: "style");      // 0 = the shader's
     specular: float = 0 (save, undo, affects: "style");
     shininess: float = 0 (save, undo, affects: "style");
@@ -574,12 +648,14 @@ table SurfaceState (node: "spectra::SurfaceSeries")
     double_sided: bool = true (save, undo, affects: "style");
     wireframe: bool = false (save, undo, affects: "style");
     colormap_alpha: bool = false (save, undo, affects: "style");
-    colormap_alpha_min: float = 0.1 (save, undo, affects: "style");
-    colormap_alpha_max: float = 1 (save, undo, affects: "style");
+    // colormap_alpha_range() takes both
+    colormap_alpha_min: float = 0.1 (save, undo, affects: "style", map: "manual");
+    colormap_alpha_max: float = 1 (save, undo, affects: "style", map: "manual");
     show_edges: bool = false (save, undo, affects: "style");
-    edge_color: Color (save, undo, affects: "style");       // absent = (0, 0, 0, 0.35)
+    // absent = (0, 0, 0, 0.35), the default the object has
+    edge_color: Color (save, undo, affects: "style", map: "manual");
     contour_projection: bool = false (save, undo, affects: "style");
-    contour_levels: int = 10 (save, undo, affects: "style", range: "1 1000");
+    contour_levels: int = 10 (save, undo, affects: "style", range: "1 1000", clamp);
 }
 
 table MeshState (node: "spectra::MeshSeries")
@@ -594,7 +670,7 @@ table MeshState (node: "spectra::MeshSeries")
 
 table Shapes3DState (node: "spectra::ShapeSeries3D")
 {
-    shapes: [ShapeDef3D] (save, undo, affects: "view");
+    shapes: [ShapeDef3D] (save, undo, affects: "view", map: "manual");
     ambient: float = 0 (save, undo, affects: "style");
     specular: float = 0 (save, undo, affects: "style");
     shininess: float = 0 (save, undo, affects: "style");

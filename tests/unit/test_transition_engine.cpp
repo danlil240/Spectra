@@ -1,6 +1,7 @@
 #include <chrono>
 #include <cmath>
 #include <gtest/gtest.h>
+#include <memory>
 #include <spectra/animator.hpp>
 #include <spectra/axes.hpp>
 #include <spectra/color.hpp>
@@ -602,6 +603,75 @@ TEST(TransitionEngineUnified, GetPendingTargetNone)
 
     AxisLimits out_x, out_y;
     EXPECT_FALSE(te.get_pending_target(&ax, out_x, out_y));
+}
+
+// ─── Axes destroyed while animating ─────────────────────────────────────────
+
+TEST(TransitionEngineUnified, AnimationOnDestroyedAxesIsDropped)
+{
+    TransitionEngine te;
+    auto             ax = std::make_unique<Axes>();
+    ax->xlim(0.0f, 10.0f);
+    ax->ylim(0.0f, 10.0f);
+
+    te.animate_limits(*ax, {2.0f, 8.0f}, {2.0f, 8.0f}, 1.0f, ease::linear);
+    te.animate_inertial_pan(*ax, 5.0f, 5.0f, 1.0f);
+    EXPECT_EQ(te.active_count(), 2u);
+
+    // Destroy the axes while its animations are running; update() must not
+    // touch it and must drop both animations instead.
+    ax.reset();
+    te.update(0.01f);
+
+    EXPECT_FALSE(te.has_active_animations());
+    EXPECT_EQ(te.active_count(), 0u);
+}
+
+TEST(TransitionEngineUnified, LiveAxesAnimationSurvivesSiblingDestruction)
+{
+    TransitionEngine te;
+    auto             doomed = std::make_unique<Axes>();
+    auto             live   = std::make_unique<Axes>();
+    doomed->xlim(0.0f, 10.0f);
+    doomed->ylim(0.0f, 10.0f);
+    live->xlim(0.0f, 10.0f);
+    live->ylim(0.0f, 10.0f);
+
+    te.animate_limits(*doomed, {2.0f, 8.0f}, {2.0f, 8.0f}, 1.0f, ease::linear);
+    te.animate_inertial_pan(*doomed, 1.0f, 0.0f, 1.0f);
+    te.animate_limits(*live, {1.0f, 9.0f}, {1.0f, 9.0f}, 1.0f, ease::linear);
+
+    doomed.reset();
+    te.update(0.01f);
+
+    // Only the live axes' limit animation remains.
+    EXPECT_EQ(te.active_count(), 1u);
+
+    te.update(1.0f);
+    EXPECT_FALSE(te.has_active_animations());
+    EXPECT_FLOAT_EQ(live->x_limits().min, 1.0f);
+    EXPECT_FLOAT_EQ(live->x_limits().max, 9.0f);
+}
+
+TEST(TransitionEngineUnified, CancelAndPendingTargetOnLiveAxes)
+{
+    TransitionEngine te;
+    Axes             ax;
+    ax.xlim(0.0f, 10.0f);
+    ax.ylim(0.0f, 10.0f);
+
+    te.animate_limits(ax, {2.0f, 8.0f}, {3.0f, 7.0f}, 1.0f, ease::linear);
+
+    AxisLimits out_x, out_y;
+    EXPECT_TRUE(te.get_pending_target(&ax, out_x, out_y));
+    EXPECT_FLOAT_EQ(out_x.min, 2.0f);
+    EXPECT_FLOAT_EQ(out_y.max, 7.0f);
+
+    te.cancel_for_axes(&ax);
+    te.update(0.01f);
+
+    EXPECT_FALSE(te.get_pending_target(&ax, out_x, out_y));
+    EXPECT_EQ(te.active_count(), 0u);
 }
 
 // ─── Mixed animation types ──────────────────────────────────────────────────

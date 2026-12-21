@@ -207,3 +207,69 @@ TEST(AnimationController, CancelForCameraAndGcCameraAnims)
     EXPECT_NEAR(cam2.azimuth, 120.0f, 1e-3f);
     EXPECT_NEAR(cam1.azimuth, 45.0f, 1e-3f);   // unchanged because cancelled
 }
+
+// ─── Axes destroyed while animating ─────────────────────────────────────────
+
+TEST(AnimationController, AnimationOnDestroyedAxesIsDropped)
+{
+    AnimationController ctrl;
+    auto                ax = make_axes(0, 10, 0, 10);
+
+    ctrl.animate_axis_limits(*ax, {2, 8}, {2, 8}, 1.0f, ease::linear);
+    ctrl.animate_inertial_pan(*ax, 5.0f, 5.0f, 1.0f);
+    EXPECT_EQ(ctrl.active_count(), 2u);
+
+    // Destroy the axes while its animations are running; update() must not
+    // touch it and must drop both animations instead.
+    ax.reset();
+    ctrl.update(0.01f);
+
+    EXPECT_FALSE(ctrl.has_active_animations());
+    EXPECT_EQ(ctrl.active_count(), 0u);
+}
+
+TEST(AnimationController, LiveAxesAnimationSurvivesSiblingDestruction)
+{
+    AnimationController ctrl;
+    auto                doomed = make_axes(0, 10, 0, 10);
+    auto                live   = make_axes(0, 10, 0, 10);
+
+    ctrl.animate_axis_limits(*doomed, {2, 8}, {2, 8}, 1.0f, ease::linear);
+    ctrl.animate_inertial_pan(*doomed, 1.0f, 0.0f, 1.0f);
+    ctrl.animate_axis_limits(*live, {1, 9}, {1, 9}, 1.0f, ease::linear);
+
+    doomed.reset();
+    ctrl.update(0.01f);
+
+    // Only the live axes' limit animation remains.
+    EXPECT_EQ(ctrl.active_count(), 1u);
+
+    ctrl.update(1.0f);
+    EXPECT_FALSE(ctrl.has_active_animations());
+    EXPECT_FLOAT_EQ(live->x_limits().min, 1.0f);
+    EXPECT_FLOAT_EQ(live->x_limits().max, 9.0f);
+}
+
+TEST(AnimationController, CancelAndPendingTargetOnLiveAxes)
+{
+    AnimationController ctrl;
+    auto                ax1 = make_axes(0, 10, 0, 10);
+    auto                ax2 = make_axes(0, 10, 0, 10);
+
+    ctrl.animate_axis_limits(*ax1, {2, 8}, {3, 7}, 1.0f, ease::linear);
+    ctrl.animate_axis_limits(*ax2, {4, 6}, {4, 6}, 1.0f, ease::linear);
+
+    AxisLimits out_x, out_y;
+    EXPECT_TRUE(ctrl.get_pending_target(ax1.get(), out_x, out_y));
+    EXPECT_FLOAT_EQ(out_x.min, 2.0f);
+    EXPECT_FLOAT_EQ(out_x.max, 8.0f);
+    EXPECT_FLOAT_EQ(out_y.min, 3.0f);
+    EXPECT_FLOAT_EQ(out_y.max, 7.0f);
+
+    ctrl.cancel_for_axes(ax1.get());
+    ctrl.update(0.01f);
+
+    EXPECT_FALSE(ctrl.get_pending_target(ax1.get(), out_x, out_y));
+    EXPECT_TRUE(ctrl.get_pending_target(ax2.get(), out_x, out_y));
+    EXPECT_EQ(ctrl.active_count(), 1u);
+}

@@ -7,8 +7,10 @@
     #include <spectra/axes.hpp>
     #include <spectra/fwd.hpp>
     #include <string>
+    #include <vector>
 
     #include "core/live_objects.hpp"
+    #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/plot_kind.hpp"
     #include "ui/input/selection_context.hpp"
     #include "ui/overlay/inspector_undo.hpp"
@@ -189,9 +191,22 @@ class Inspector
         Figure*          figure = nullptr;
         FigurePropsState before;
     };
-    SeriesEdit    series_edit_;
-    AxesEdit      axes_edit_;
-    FigureEdit    figure_edit_;
+    SeriesEdit series_edit_;
+    AxesEdit   axes_edit_;
+    FigureEdit figure_edit_;
+    // A property write of the figure being drawn with no hand-written before
+    // state (3D axes, 3D / colormap / material series fields): the document is
+    // encoded at the gesture's first write and recorded with record_edit() by
+    // commit_pending_edits() once no widget is active.
+    struct DocGesture
+    {
+        bool                 open   = false;
+        Figure*              figure = nullptr;
+        std::vector<uint8_t> before;
+        std::string          label;
+        PropKeys             touched;   // what the gesture's own writes changed
+    };
+    DocGesture    doc_edit_;
     LiveFiguresFn live_figures_;
     // Series whose properties were shown last; still shown after a deselect.
     std::uint64_t last_series_id_ = 0;
@@ -211,6 +226,7 @@ class Inspector
     void track_series_edit(Series& s, const SeriesStyleState& before);
     void track_axes_edit(Axes& ax, const AxesPropsState& before);
     void track_figure_edit(Figure& fig, const FigurePropsState& before);
+    void doc_write(const char* label, const std::function<void()>& write);
     void commit_pending_edits(Figure& drawn);
     // "Scale" combo (Linear / Log) of the X AXIS / Y AXIS sections.
     void                           draw_scale_field(Axes& ax, bool x_axis);

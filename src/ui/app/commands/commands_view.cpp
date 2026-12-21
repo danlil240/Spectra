@@ -270,7 +270,11 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                     [&, command_axes]()
                     {
                         if (active_figure)
-                            add_subplot(*active_figure, command_axes(), false);
+                            edit_structure(&undo_mgr,
+                                           *active_figure,
+                                           "Add subplot below",
+                                           [&](StructureChange&)
+                                           { add_subplot(*active_figure, command_axes(), false); });
                     }});
     cmds.push_back({"figure.add_subplot_right",
                     "Add Subplot Right",
@@ -280,7 +284,11 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                     [&, command_axes]()
                     {
                         if (active_figure)
-                            add_subplot(*active_figure, command_axes(), true);
+                            edit_structure(&undo_mgr,
+                                           *active_figure,
+                                           "Add subplot right",
+                                           [&](StructureChange&)
+                                           { add_subplot(*active_figure, command_axes(), true); });
                     }});
 
     // ─── Toggle Grid ─────────────────────────────────────────────────────

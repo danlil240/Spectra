@@ -292,6 +292,67 @@ TEST(OpsUndo, StructureChangeInAnEditUndoesOnlyProperties)
     EXPECT_EQ(ax->series().size(), 3u);
 }
 
+// A gesture recorded at its end from the document at its first write (a
+// slider dragged across frames): one step, from the start to the end value.
+TEST(OpsUndo, RecordEditMakesOneStepOfAGesture)
+{
+    Fixture              app;
+    Axes*                ax     = app.ax;
+    const size_t         steps  = app.mgr.undo_count();
+    std::vector<uint8_t> before = ipc::encode_figure_doc(app.fig());
+    ax->title("A");
+    ax->title("B");
+    EXPECT_TRUE(record_edit(&app.mgr, app.fig(), std::move(before), "retitle"));
+    EXPECT_TRUE(app.last_by_ops);
+    EXPECT_EQ(app.mgr.undo_count(), steps + 1);
+    ASSERT_TRUE(app.mgr.undo());
+    EXPECT_EQ(ax->title(), "T0");
+    ASSERT_TRUE(app.mgr.redo());
+    EXPECT_EQ(ax->title(), "B");
+    // Nothing to compare with, or nothing changed: no step.
+    EXPECT_FALSE(record_edit(&app.mgr, app.fig(), {}, "empty"));
+    EXPECT_FALSE(record_edit(&app.mgr, app.fig(), ipc::encode_figure_doc(app.fig()), "same"));
+    EXPECT_EQ(app.mgr.undo_count(), steps + 1);
+}
+
+// A change that is not the gesture's own (another window's ops applied
+// between two of its writes) stays out of its step when the gesture names the
+// properties it wrote, as the inspector does.
+TEST(OpsUndo, RecordEditKeepsOnlyTheGesturesOwnProperties)
+{
+    Fixture              app;
+    Axes*                ax     = app.ax;
+    const std::string    label0 = ax->xlabel();
+    std::vector<uint8_t> before = ipc::encode_figure_doc(app.fig());
+    PropKeys             touched;
+    const auto           write = [&](const char* title)
+    {
+        const std::vector<uint8_t> pre = ipc::encode_figure_doc(app.fig());
+        ax->title(title);
+        std::vector<ipc::SeriesOp> wrote;
+        ASSERT_TRUE(ipc::property_ops(app.fig(), pre, wrote));
+        add_prop_keys(wrote, touched);
+    };
+    write("A");
+    ax->xlabel("remote");   // not the gesture's
+    write("B");
+    ASSERT_TRUE(record_edit(&app.mgr, app.fig(), std::move(before), "retitle", nullptr, &touched));
+    ASSERT_TRUE(app.mgr.undo());
+    EXPECT_EQ(ax->title(), "T0");
+    EXPECT_EQ(ax->xlabel(), "remote");
+    ASSERT_TRUE(app.mgr.redo());
+    EXPECT_EQ(ax->title(), "B");
+    EXPECT_EQ(ax->xlabel(), "remote");
+    EXPECT_NE(label0, "remote");
+    // Only foreign changes: no step.
+    const size_t steps = app.mgr.undo_count();
+    PropKeys     none;
+    before = ipc::encode_figure_doc(app.fig());
+    ax->xlabel("remote 2");
+    EXPECT_FALSE(record_edit(&app.mgr, app.fig(), std::move(before), "none", nullptr, &none));
+    EXPECT_EQ(app.mgr.undo_count(), steps);
+}
+
 // A series added without a push is no change of the next edit's: that edit
 // still becomes ops, and its undo keeps the series.
 TEST(OpsUndo, StructureDriftDoesNotStopConversion)

@@ -15,6 +15,7 @@
     #include "../data_sidebar/data_sidebar.hpp"
     #include "axes_context_menu_model.hpp"
     #include "ui/commands/axis_scale_actions.hpp"
+    #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/y_axis_ops.hpp"
     #include "ui/overlay/inspector_undo.hpp"
     #include "ui/overlay/submenu_placement.hpp"
@@ -747,40 +748,49 @@ void ImGuiIntegration::draw_transform_params_dialog()
 
         if (type == TransformType::FFT && !targets.targets.empty())
         {
-            // Place FFT spectra in a dedicated subplot with Frequency (Hz) axis
-            const int rows   = static_cast<int>(current_figure_->axes().size()) + 1;
-            Axes&     fft_ax = current_figure_->subplot(rows, 1, rows);
-            fft_ax.xlabel("Frequency (Hz)");
-            fft_ax.ylabel(params.fft_db ? "Magnitude (dB)" : "Magnitude");
-            fft_ax.grid(true);
-            for (const auto& t : targets.targets)
-            {
-                if (!t.series)
-                    continue;
-                std::span<const float> sx;
-                std::span<const float> sy;
-                if (auto* ls = dynamic_cast<const LineSeries*>(t.series))
+            // The new subplot and its spectra are one structure edit (one undo
+            // step); nothing is destroyed, so no samples need keeping.
+            edit_structure(
+                undo_manager_,
+                *current_figure_,
+                "Transform: FFT",
+                [&](StructureChange&)
                 {
-                    sx = ls->x_data();
-                    sy = ls->y_data();
-                }
-                else if (auto* ss = dynamic_cast<const ScatterSeries*>(t.series))
-                {
-                    sx = ss->x_data();
-                    sy = ss->y_data();
-                }
-                if (sx.empty() || sy.empty())
-                    continue;
-                std::vector<float> fx, fy;
-                xform.apply_y(sx, sy, fx, fy);
-                if (!fx.empty())
-                {
-                    std::string lbl =
-                        t.series->label().empty() ? "FFT" : (t.series->label() + " (FFT)");
-                    fft_ax.line(fx, fy).label(lbl);
-                }
-            }
-            fft_ax.auto_fit();
+                    // Place FFT spectra in a dedicated subplot with Frequency (Hz) axis
+                    const int rows   = static_cast<int>(current_figure_->axes().size()) + 1;
+                    Axes&     fft_ax = current_figure_->subplot(rows, 1, rows);
+                    fft_ax.xlabel("Frequency (Hz)");
+                    fft_ax.ylabel(params.fft_db ? "Magnitude (dB)" : "Magnitude");
+                    fft_ax.grid(true);
+                    for (const auto& t : targets.targets)
+                    {
+                        if (!t.series)
+                            continue;
+                        std::span<const float> sx;
+                        std::span<const float> sy;
+                        if (auto* ls = dynamic_cast<const LineSeries*>(t.series))
+                        {
+                            sx = ls->x_data();
+                            sy = ls->y_data();
+                        }
+                        else if (auto* ss = dynamic_cast<const ScatterSeries*>(t.series))
+                        {
+                            sx = ss->x_data();
+                            sy = ss->y_data();
+                        }
+                        if (sx.empty() || sy.empty())
+                            continue;
+                        std::vector<float> fx, fy;
+                        xform.apply_y(sx, sy, fx, fy);
+                        if (!fx.empty())
+                        {
+                            std::string lbl =
+                                t.series->label().empty() ? "FFT" : (t.series->label() + " (FFT)");
+                            fft_ax.line(fx, fy).label(lbl);
+                        }
+                    }
+                    fft_ax.auto_fit();
+                });
         }
         else if (!targets.targets.empty())
         {
@@ -1588,8 +1598,12 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             if (series_item(target->visible() ? "Hide" : "Show", "visible", false))
             {
                 ui::log_ui_action("axes_context_menu", "series_visibility", "ok");
-                ui::change_visibility_refit(series_owner,
-                                            [&]() { target->visible(!target->visible()); });
+                // The label names the step: visible() flips inside the change.
+                std::string label = target->visible() ? "Hide series" : "Show series";
+                series_ops::change_visibility(series_ops_host_,
+                                              series_owner,
+                                              std::move(label),
+                                              [&]() { target->visible(!target->visible()); });
             }
             if (series_item("Rename...", "rename", false))
             {
@@ -1605,8 +1619,10 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             if (data_interaction_ && series_owner && series_item("Solo", "solo", false))
             {
                 ui::log_ui_action("axes_context_menu", "series_solo", "ok");
-                ui::change_visibility_refit(
+                series_ops::change_visibility(
+                    series_ops_host_,
                     series_owner,
+                    "Solo series",
                     [&]() { data_interaction_->legend().solo().toggle(*series_owner, *target); });
             }
             if (target_ref.owner.axes && series_ops::can_snapshot(*target))
@@ -2308,8 +2324,11 @@ void ImGuiIntegration::draw_series_rename_popup(Figure& figure)
         return;
     }
 
-    // The series may have been removed while the popup was open.
-    if (!rename_series_ || !find_series_owner(figure, rename_series_))
+    // The series may have been removed while the popup was open.  Resolve it
+    // once into a local (every use of a LivePtr takes the lock).
+    Series*   s     = rename_series_;
+    AxesBase* owner = s ? find_series_owner(figure, s) : nullptr;
+    if (!s || !owner)
     {
         rename_series_ = nullptr;
         ImGui::CloseCurrentPopup();
@@ -2330,7 +2349,22 @@ void ImGuiIntegration::draw_series_rename_popup(Figure& figure)
     {
         // An empty name would leave the series out of the legend: keep the old one.
         if (apply && rename_buf_[0] != '\0')
-            rename_series_->label(rename_buf_);
+        {
+            // One undo step of the figure that owns the series; without one
+            // (or an undo manager) the plain label write, as before.
+            const std::string new_label(rename_buf_);
+            const auto        ref = series_ops::find_axes(series_ops_host_, owner);
+            Figure*           fig = nullptr;
+            if (ref.axes && series_ops_host_.figure)
+                fig = series_ops_host_.figure(ref.figure);
+            if (fig)
+                edit(undo_manager_,
+                     *fig,
+                     "Rename series",
+                     [s, new_label]() { s->label(new_label); });
+            else
+                s->label(new_label);
+        }
         rename_series_ = nullptr;
         ImGui::CloseCurrentPopup();
     }

@@ -472,6 +472,24 @@ size_t remove_series(const Host&                   host,
     return n;
 }
 
+bool change_visibility(const Host&                  host,
+                       AxesBase*                    owner,
+                       std::string                  label,
+                       const std::function<void()>& change)
+{
+    const AxesRef r   = find_axes(host, owner);
+    Figure*       fig = r.axes && host.figure ? host.figure(r.figure) : nullptr;
+    if (!fig)
+    {
+        ui::change_visibility_refit(owner, change);
+        return false;
+    }
+    return edit(host.undo,
+                *fig,
+                std::move(label),
+                [&]() { ui::change_visibility_refit(owner, change); });
+}
+
 std::vector<Series*> replace_series(const Host&                     host,
                                     const std::vector<Replacement>& replacements,
                                     const std::string&              description)

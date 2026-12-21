@@ -909,8 +909,14 @@ void LegendInteraction::toggle_series(Series& s)
     state.user_visible   = !state.user_visible;
     state.target_opacity = state.user_visible ? 1.0f : HIDDEN_OPACITY;
     // Apply to the series; a view that was auto-fitted re-fits to what is
-    // still visible (a zoomed or panned view stays).
-    ui::change_visibility_refit(drawing_axes_, [&]() { s.visible(state.user_visible); });
+    // still visible (a zoomed or panned view stays).  The owner makes the
+    // change one undoable edit when it has a hook.
+    const std::string label  = state.user_visible ? "Show series" : "Hide series";
+    auto              change = [&]() { s.visible(state.user_visible); };
+    if (visibility_edit_)
+        visibility_edit_(drawing_axes_, label, change);
+    else
+        ui::change_visibility_refit(drawing_axes_, change);
 }
 
 Color LegendInteraction::selected_row_fill(const ui::ThemeColors& tc)
@@ -1037,12 +1043,26 @@ bool LegendInteraction::draw_entry_row(Series&         s,
         if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && drawing_axes_)
         {
             // Double-click: solo this series (again: restore).  The first
-            // click of the pair toggled it; take that back first.
-            if (last_toggled_id_ == s.instance_id())
-                toggle_series(s);
-            last_toggled_id_   = 0;
-            suppress_click_id_ = s.instance_id();
-            ui::change_visibility_refit(drawing_axes_, [&]() { solo_.toggle(*drawing_axes_, s); });
+            // click of the pair toggled it; take that back in the same
+            // change, so the solo is one step after the click's.
+            const bool take_back = last_toggled_id_ == s.instance_id();
+            last_toggled_id_     = 0;
+            suppress_click_id_   = s.instance_id();
+            auto change          = [&]()
+            {
+                if (take_back)
+                {
+                    auto& state          = get_state(&s);
+                    state.user_visible   = !state.user_visible;
+                    state.target_opacity = state.user_visible ? 1.0f : HIDDEN_OPACITY;
+                    s.visible(state.user_visible);
+                }
+                solo_.toggle(*drawing_axes_, s);
+            };
+            if (visibility_edit_)
+                visibility_edit_(drawing_axes_, "Solo series", change);
+            else
+                ui::change_visibility_refit(drawing_axes_, change);
             clicked = true;
         }
         if (hovered)

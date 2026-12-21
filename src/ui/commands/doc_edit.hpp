@@ -35,8 +35,10 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <set>
 #include <span>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "ipc/figure_document.hpp"
@@ -100,6 +102,31 @@ bool edit(UndoManager*                 mgr,
           std::string                  label,
           const std::function<void()>& change,
           const void*                  owner = nullptr);
+
+// One property of one node, as a Set op names it: (node table, axes, series,
+// annotation, property ID).
+using PropKey  = std::tuple<uint8_t, uint64_t, uint64_t, uint32_t, uint16_t>;
+using PropKeys = std::set<PropKey>;
+
+// Adds the property of every Set op in @p ops to @p keys.
+void add_prop_keys(std::span<const ipc::SeriesOp> ops, PropKeys& keys);
+
+// edit() of a property change made already: @p before is
+// ipc::encode_figure_doc(fig) from before it.  For a gesture whose first
+// write happens before the caller knows it is one (a slider dragged across
+// frames): encode the document at its first write, record at its end.  False
+// as for edit(), and when @p before is empty.
+//
+// @p only: when set, the step holds only these properties.  A gesture spans
+// frames, and another window's ops can change the figure meanwhile; the
+// gesture collects the properties its own writes changed (add_prop_keys()),
+// so those remote changes are not made part of its step.
+bool record_edit(UndoManager*         mgr,
+                 Figure&              fig,
+                 std::vector<uint8_t> before,
+                 std::string          label,
+                 const void*          owner = nullptr,
+                 const PropKeys*      only  = nullptr);
 
 // One entry point for a structure change (series or axes added, removed or
 // moved, a series' kind or samples changed), as edit() is for properties:

@@ -267,6 +267,41 @@ TEST_F(ViewCommandsUndo, DateTimeToggleUndoRestoresTheSeriesOffset)
     ui_.undo_mgr.undo();   // must not crash
 }
 
+// figure.add_subplot_below / _right each add one subplot in one undo step:
+// undo removes the new axes, redo adds it back.  ("right" widens the grid,
+// so axes() keeps null slots: count the live ones.)
+TEST_F(ViewCommandsUndo, AddSubplotIsOneUndoStep)
+{
+    auto f = std::make_unique<Figure>(FigureConfig{900, 700});
+    f->subplot(1, 1, 1).line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{0.0f, 1.0f});
+    Figure& fig       = add(std::move(f));
+    auto    live_axes = [&fig]()
+    {
+        size_t n = 0;
+        for (const auto& a : fig.axes())
+            if (a)
+                ++n;
+        return n;
+    };
+    ASSERT_EQ(live_axes(), 1u);
+
+    run("figure.add_subplot_below");
+    EXPECT_EQ(live_axes(), 2u);
+    EXPECT_EQ(ui_.undo_mgr.undo_count(), 1u);
+    ui_.undo_mgr.undo();
+    EXPECT_EQ(live_axes(), 1u);
+    ui_.undo_mgr.redo();
+    EXPECT_EQ(live_axes(), 2u);
+
+    run("figure.add_subplot_right");
+    EXPECT_EQ(live_axes(), 3u);
+    EXPECT_EQ(ui_.undo_mgr.undo_count(), 2u);
+    ui_.undo_mgr.undo();
+    EXPECT_EQ(live_axes(), 2u);
+    ui_.undo_mgr.redo();
+    EXPECT_EQ(live_axes(), 3u);
+}
+
 #else
 TEST(ViewCommandsUndo, NeedsImGui)
 {

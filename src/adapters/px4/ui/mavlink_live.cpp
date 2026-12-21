@@ -9,6 +9,8 @@
 #include <cstdio>
 #include <limits>
 
+#include "core/live_objects.hpp"
+
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
 
@@ -260,11 +262,10 @@ LineSeries* MavlinkLive::plot(uint32_t           id,
     auto&      line  = ax.line();
     line.label(channel + "." + field);
     Feed feed;
-    feed.instance   = line.instance_id();
     feed.connection = id;
     feed.channel    = channel;
     feed.field      = field;
-    auto& stored = feeds_[&line] = std::move(feed);
+    auto& stored = feeds_[line.instance_id()] = std::move(feed);
     pump(line, stored);   // the history the bridge still holds
 
     if (first)
@@ -320,14 +321,9 @@ size_t MavlinkLive::update(Figure& figure)
     {
         for (const auto& sp : ax.series())
         {
-            const auto it = feeds_.find(sp.get());
+            const auto it = feeds_.find(sp->instance_id());
             if (it == feeds_.end())
                 continue;
-            if (it->second.instance != sp->instance_id())
-            {
-                feeds_.erase(it);   // another series now lives at that address
-                continue;
-            }
             added += pump(*sp, it->second);
         }
     };
@@ -355,6 +351,9 @@ bool MavlinkLive::tick(std::span<Figure* const> figures, std::span<Figure* const
         if (std::find(shown.begin(), shown.end(), fig) != shown.end())
             added += n;
     }
+    // A feed whose series was destroyed is dropped: its ID is never taken
+    // again, so the entry can only ever be stale.
+    std::erase_if(feeds_, [](const auto& f) { return live_series(f.first) == nullptr; });
 
     bool changed = connections_.size() != last_states_.size();
     last_states_.resize(connections_.size());

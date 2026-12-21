@@ -113,7 +113,7 @@ TransitionEngine::AnimId TransitionEngine::animate_inertial_pan(Axes& axes,
     // Cancel any existing inertial pan on this axes
     for (auto& a : inertial_anims_)
     {
-        if (a.axes == &axes && !a.finished)
+        if (a.axes.is(&axes) && !a.finished)
         {
             a.finished = true;
         }
@@ -196,12 +196,12 @@ void TransitionEngine::cancel_for_axes_unlocked(Axes* axes)
 {
     for (auto& a : limit_anims_)
     {
-        if (a.axes == axes)
+        if (a.axes.is(axes))
             a.finished = true;
     }
     for (auto& a : inertial_anims_)
     {
-        if (a.axes == axes)
+        if (a.axes.is(axes))
             a.finished = true;
     }
 }
@@ -284,6 +284,14 @@ void TransitionEngine::update(float dt)
         if (a.finished)
             continue;
 
+        // Drop the animation if its axes was destroyed; never touch a dead axes.
+        Axes* live = a.axes.get();
+        if (live == nullptr)
+        {
+            a.finished = true;
+            continue;
+        }
+
         a.elapsed += dt;
         float t     = std::clamp(a.elapsed / a.duration, 0.0f, 1.0f);
         float eased = a.easing(t);
@@ -293,14 +301,14 @@ void TransitionEngine::update(float dt)
         float ymin = a.start_y.min + (a.target_y.min - a.start_y.min) * eased;
         float ymax = a.start_y.max + (a.target_y.max - a.start_y.max) * eased;
 
-        a.axes->xlim(xmin, xmax);
-        a.axes->ylim(ymin, ymax);
+        live->xlim(xmin, xmax);
+        live->ylim(ymin, ymax);
 
         if (t >= 1.0f)
         {
             // Snap to exact target
-            a.axes->xlim(a.target_x.min, a.target_x.max);
-            a.axes->ylim(a.target_y.min, a.target_y.max);
+            live->xlim(a.target_x.min, a.target_x.max);
+            live->ylim(a.target_y.min, a.target_y.max);
             a.finished = true;
         }
     }
@@ -310,6 +318,14 @@ void TransitionEngine::update(float dt)
     {
         if (a.finished)
             continue;
+
+        // Drop the animation if its axes was destroyed; never touch a dead axes.
+        Axes* live = a.axes.get();
+        if (live == nullptr)
+        {
+            a.finished = true;
+            continue;
+        }
 
         a.elapsed += dt;
         float t = std::clamp(a.elapsed / a.duration, 0.0f, 1.0f);
@@ -322,11 +338,11 @@ void TransitionEngine::update(float dt)
         // Apply velocity as displacement this frame, in axis space (log
         // axes glide by decades / octaves and never cross zero).
         const AxisLimits xlim =
-            translate_limits(a.axes->xscale(), a.axes->x_limits(), static_cast<double>(vx) * dt);
+            translate_limits(live->xscale(), live->x_limits(), static_cast<double>(vx) * dt);
         const AxisLimits ylim =
-            translate_limits(a.axes->yscale(), a.axes->y_limits(), static_cast<double>(vy) * dt);
-        a.axes->xlim(xlim.min, xlim.max);
-        a.axes->ylim(ylim.min, ylim.max);
+            translate_limits(live->yscale(), live->y_limits(), static_cast<double>(vy) * dt);
+        live->xlim(xlim.min, xlim.max);
+        live->ylim(ylim.min, ylim.max);
 
         if (t >= 1.0f)
         {
@@ -429,7 +445,7 @@ bool TransitionEngine::get_pending_target(const Axes* axes,
     std::lock_guard lock(mutex_);
     for (const auto& a : limit_anims_)
     {
-        if (a.axes == axes && !a.finished)
+        if (a.axes.is(axes) && !a.finished)
         {
             out_x = a.target_x;
             out_y = a.target_y;

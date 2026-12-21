@@ -366,6 +366,42 @@ TEST(MavlinkLive, RemovedSeriesAndConnectionsStopBeingFed)
     EXPECT_EQ(ax.series().size(), 1u);   // the plotted data stays
 }
 
+// A series removed from its axes while its feed exists: update() never
+// touches the freed series (the feed is keyed by its ID, which no new series
+// takes), the feed is dropped once no figure holds that series any more, and
+// a series added afterwards starts with its own feed -- the bridge's whole
+// history, not the removed feed's cursor.
+TEST(MavlinkLive, ARemovedSeriesLeavesNoFeedForTheNextSeries)
+{
+    Rig rig;
+    rig.bridge->begin_listening();
+    rig.run(10);
+    Figure      fig;
+    Axes&       ax = fig.subplot(1, 1, 1);
+    std::string error;
+    ASSERT_NE(rig.live.plot(rig.id, "ATTITUDE", "roll", ax, error), nullptr);
+    EXPECT_EQ(rig.live.feed_count(), 1u);
+
+    rig.run(5);
+    EXPECT_EQ(rig.live.update(fig), 5u);   // the feed is now at frame 15
+
+    ASSERT_TRUE(ax.remove_series(0));      // frees the series; the feed keeps its ID
+    EXPECT_EQ(rig.live.update(fig), 0u);   // nothing fed, the freed series untouched
+    Figure* const figs[] = {&fig};
+    rig.live.tick(figs);
+    EXPECT_EQ(rig.live.feed_count(), 0u);   // its series is gone from every figure
+
+    rig.run(5);
+    LineSeries* fresh = rig.live.plot(rig.id, "ATTITUDE", "roll", ax, error);
+    ASSERT_NE(fresh, nullptr) << error;
+    // Its own feed from cursor 0: all 20 frames of the bridge, not the 5
+    // newest the removed feed's cursor would have skipped.
+    EXPECT_EQ(fresh->point_count(), 20u);
+    rig.run(5);
+    EXPECT_EQ(rig.live.update(fig), 5u);
+    EXPECT_EQ(fresh->point_count(), 25u);
+}
+
 TEST(MavlinkLive, TickAsksForADrawOnNewDataAndStateChanges)
 {
     Rig rig;

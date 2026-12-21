@@ -32,6 +32,25 @@ inline constexpr bool is_wide_float_v = std::is_floating_point_v<T> && (sizeof(T
 template <typename... Ts>
 inline constexpr bool wants_f64_overload_v =
     (std::is_arithmetic_v<Ts> && ...) && (is_wide_float_v<Ts> || ...);
+
+// Keeps one Series in the process-wide live table of src/core/live_objects.hpp
+// while the Series::live_ member lives: its constructor registers (series, id),
+// its destructor erases id.  Every constructor registers through the default
+// member initializer `live_{this, instance_id_}` — the copy constructor leaves
+// instance_id_ to its default member initializer, so a copy gets a fresh id and
+// registers itself, never the source's pointer — so copy and move of the entry
+// are deleted.  Defined in src/core/live_objects.cpp.
+class LiveSeries
+{
+   public:
+    LiveSeries(Series* series, std::uint64_t id);
+    ~LiveSeries();
+    LiveSeries(const LiveSeries&)            = delete;
+    LiveSeries& operator=(const LiveSeries&) = delete;
+
+   private:
+    std::uint64_t id_;
+};
 }   // namespace detail
 
 // Custom deleter for PendingSeriesData (allows incomplete type in unique_ptr).
@@ -387,10 +406,13 @@ class Series
     std::string          data_binding_;   ///< layout binding URI, "" = none
     SeriesDirtyFlag      dirty_{true};
     static std::uint64_t next_instance_id();
-    std::uint64_t        instance_id_  = next_instance_id();   // not copied: see instance_id()
-    std::uint64_t        node_id_      = 0;                    // not copied: see node_id()
-    EventSystem*         event_system_ = nullptr;
-    AxesBase*            owning_axes_  = nullptr;
+    std::uint64_t        instance_id_ = next_instance_id();   // not copied: see instance_id()
+    // Registers this series in the process-wide live table (src/core/live_objects.hpp)
+    // while it lives: see detail::LiveSeries.  Not copied: a copy gets its own entry.
+    detail::LiveSeries live_{this, instance_id_};
+    std::uint64_t      node_id_      = 0;   // not copied: see node_id()
+    EventSystem*       event_system_ = nullptr;
+    AxesBase*          owning_axes_  = nullptr;
 
     /// Thread-safe data buffering (opt-in).
     bool                                                         thread_safe_ = false;

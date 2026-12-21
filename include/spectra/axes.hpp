@@ -21,6 +21,27 @@ namespace spectra
 
 struct AxesShareGroup;
 
+namespace detail
+{
+// Keeps one AxesBase in the process-wide live table of src/core/live_objects.hpp
+// while the AxesBase::live_ member lives: its constructor registers (axes, id),
+// its destructor erases id.  Every constructor registers through the default
+// member initializer `live_{this, instance_id_}` — a copy would get a fresh
+// instance_id_ and register that, never the source's pointer — so copy and move
+// of the entry are deleted.  Defined in src/core/live_objects.cpp.
+class LiveAxes
+{
+   public:
+    LiveAxes(AxesBase* axes, std::uint64_t id);
+    ~LiveAxes();
+    LiveAxes(const LiveAxes&)            = delete;
+    LiveAxes& operator=(const LiveAxes&) = delete;
+
+   private:
+    std::uint64_t id_;
+};
+}   // namespace detail
+
 /// @brief How Axes::auto_fit() chooses axis limits.
 enum class AutoscaleMode
 {
@@ -108,6 +129,10 @@ class AxesBase
     /// the document gives them one (capturing the figure does).
     std::uint64_t node_id() const { return node_id_; }
     void          set_node_id(std::uint64_t id) { node_id_ = id; }
+
+    // Unique in this process and never reused (unlike node_id(), which is 0
+    // until the figure's document is first captured).  Not copied.
+    std::uint64_t instance_id() const { return instance_id_; }
 
     /// Safely remove all series, notifying the renderer to defer GPU cleanup.
     /// Always prefer this over series_mut().clear().
@@ -251,6 +276,12 @@ class AxesBase
     SeriesRemovedCallback                on_series_removed_;
     DestroyedCallback                    on_destroyed_;
     EventSystem*                         event_system_ = nullptr;
+    // Process-unique, never reused, not copied: see instance_id().
+    static std::uint64_t next_instance_id();
+    std::uint64_t        instance_id_ = next_instance_id();
+    // Registers these axes in the process-wide live table (src/core/live_objects.hpp)
+    // while they live: see detail::LiveAxes.
+    detail::LiveAxes live_{this, instance_id_};
 };
 
 /// @brief A 2D coordinate system that owns line, scatter, statistical and shape series.

@@ -6,6 +6,8 @@
 #include <spectra/camera.hpp>
 #include <vector>
 
+#include "core/live_objects.hpp"
+
 namespace spectra
 {
 
@@ -68,25 +70,25 @@ class AnimationController
    private:
     struct LimitAnim
     {
-        AnimId     id;
-        Axes*      axes;
-        AxisLimits start_x, start_y;
-        AxisLimits target_x, target_y;
-        float      elapsed  = 0.0f;
-        float      duration = 0.15f;
-        EasingFn   easing   = ease::ease_out;
-        bool       finished = false;
+        AnimId        id;
+        AxesRef<Axes> axes;
+        AxisLimits    start_x, start_y;
+        AxisLimits    target_x, target_y;
+        float         elapsed  = 0.0f;
+        float         duration = 0.15f;
+        EasingFn      easing   = ease::ease_out;
+        bool          finished = false;
     };
 
     struct InertialPanAnim
     {
-        AnimId id;
-        Axes*  axes;
-        float  vx_data;   // initial velocity in axis-space units/sec
-        float  vy_data;
-        float  elapsed  = 0.0f;
-        float  duration = 0.3f;
-        bool   finished = false;
+        AnimId        id;
+        AxesRef<Axes> axes;
+        float         vx_data;   // initial velocity in axis-space units/sec
+        float         vy_data;
+        float         elapsed  = 0.0f;
+        float         duration = 0.3f;
+        bool          finished = false;
     };
 
     struct CameraAnim

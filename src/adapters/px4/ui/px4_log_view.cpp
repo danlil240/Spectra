@@ -28,11 +28,45 @@ void for_each_axes(Figure& figure, Fn&& fn)
             fn(*axp);
 }
 
-bool holds_any(const Axes& ax, std::span<Series* const> series)
+// Whether `ax` or its twin holds the series with this instance ID.
+bool held_by(const Axes& ax, std::uint64_t id)
 {
-    return std::any_of(series.begin(),
-                       series.end(),
-                       [&ax](const Series* s) { return axes_hold(ax, s); });
+    for (const auto& sp : ax.series())
+        if (sp->instance_id() == id)
+            return true;
+    if (const Axes* twin = ax.twin())
+        for (const auto& sp : twin->series())
+            if (sp->instance_id() == id)
+                return true;
+    return false;
+}
+
+bool holds_any(const Axes& ax, const std::vector<std::uint64_t>& ids)
+{
+    return std::any_of(ids.begin(), ids.end(), [&ax](std::uint64_t id) { return held_by(ax, id); });
+}
+
+// The series with these instance IDs, of `ax` or its twin, in `ids` order.
+std::vector<Series*> series_with(const Axes& ax, const std::vector<std::uint64_t>& ids)
+{
+    std::vector<Series*> out;
+    out.reserve(ids.size());
+    for (std::uint64_t id : ids)
+    {
+        const Axes* holders[] = {&ax, ax.twin()};
+        for (const Axes* h : holders)
+        {
+            if (!h)
+                continue;
+            for (const auto& sp : h->series())
+                if (sp->instance_id() == id)
+                {
+                    out.push_back(sp.get());
+                    break;
+                }
+        }
+    }
+    return out;
 }
 
 }   // namespace
@@ -56,7 +90,7 @@ LineSeries* Px4LogView::plot_field(Axes&              ax,
     LineSeries* line  = plot_px4_field(ax, fields_, topic, path, multi_id, error);
     if (!line)
         return nullptr;
-    plotted_[line] = {topic, path, multi_id};
+    plotted_[line->instance_id()] = {topic, path, multi_id};
     if (first && ax.xlabel().empty())
         ax.xlabel("Time (s)");
     decorate(ax);
@@ -68,7 +102,7 @@ Px4PresetPlot Px4LogView::plot_preset(Figure& figure, std::vector<SubplotGroup> 
 {
     Px4PresetPlot out = plot_px4_preset(figure, std::move(groups), fields_);
     for (const auto& f : out.fields)
-        plotted_[f.series] = {f.topic, f.path, f.multi_id};
+        plotted_[f.series->instance_id()] = {f.topic, f.path, f.multi_id};
     for (Axes* ax : out.time_axes)
         decorate(*ax);
     return out;
@@ -80,13 +114,13 @@ void Px4LogView::adopt(Axes&         ax,
                        std::string   path,
                        uint8_t       multi_id)
 {
-    plotted_[&s] = {std::move(topic), std::move(path), multi_id};
+    plotted_[s.instance_id()] = {std::move(topic), std::move(path), multi_id};
     decorate(ax);
 }
 
 const Px4LogView::PlottedField* Px4LogView::plotted_field(const Series* s) const
 {
-    const auto it = plotted_.find(s);
+    const auto it = plotted_.find(s->instance_id());
     return it == plotted_.end() ? nullptr : &it->second;
 }
 
@@ -94,15 +128,18 @@ const Px4LogView::PlottedField* Px4LogView::plotted_field(const Series* s) const
 
 void Px4LogView::redecorate(Axes& ax, AxesDecor& d)
 {
-    remove_series_from(ax, d.series);
-    d.series = add_timeline(ax, timeline_, show_modes_, show_events_);
+    std::vector<Series*> old = series_with(ax, d.series);
+    remove_series_from(ax, old);
+    d.series.clear();
+    for (Series* s : add_timeline(ax, timeline_, show_modes_, show_events_))
+        d.series.push_back(s->instance_id());
     d.modes  = show_modes_;
     d.events = show_events_;
 }
 
 void Px4LogView::decorate(Axes& ax)
 {
-    AxesDecor& d = decor_[&ax];
+    AxesDecor& d = decor_[ax.instance_id()];
     // Already there (a second field on the same axes): leave it.
     if (!d.series.empty() && holds_any(ax, d.series) && d.modes == show_modes_
         && d.events == show_events_)
@@ -112,7 +149,7 @@ void Px4LogView::decorate(Axes& ax)
 
 bool Px4LogView::decorates(const Axes& ax) const
 {
-    return decor_.count(&ax) != 0;
+    return decor_.count(ax.instance_id()) != 0;
 }
 
 void Px4LogView::update(Figure& figure)
@@ -120,23 +157,22 @@ void Px4LogView::update(Figure& figure)
     for_each_axes(figure,
                   [this](Axes& ax)
                   {
-                      const auto it = decor_.find(&ax);
+                      const auto it = decor_.find(ax.instance_id());
                       if (it == decor_.end())
                           return;
                       AxesDecor& d = it->second;
-                      // Its decorations were removed with the rest of the plot,
-                      // or this is a new axes where a closed one used to be.
+                      // Its decorations were removed with the rest of the plot.
                       if (!d.series.empty() && !holds_any(ax, d.series))
                       {
                           decor_.erase(it);
                           return;
                       }
-                      // Forget decorations removed by hand, so a series that
-                      // later reuses their address is never taken for one.
-                      std::erase_if(d.series, [&ax](const Series* s) { return !axes_hold(ax, s); });
+                      // Forget decorations removed by hand.
+                      std::erase_if(d.series, [&ax](std::uint64_t id) { return !held_by(ax, id); });
                       if (d.modes != show_modes_ || d.events != show_events_)
                           redecorate(ax, d);
-                      refit_mode_bands(ax, d.series);
+                      const std::vector<Series*> held = series_with(ax, d.series);
+                      refit_mode_bands(ax, held);
                   });
 }
 

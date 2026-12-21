@@ -321,6 +321,13 @@ bool doc_resample(const doc::fb::SeriesEntryT& entry,
     std::vector<FigureSamples> now;
     if (op.kind == SeriesOp::Kind::Samples)
     {
+        // The samples must be of the series' type (a type this build does
+        // not know is not checked).
+        if (auto probe = doc::new_document_series(entry))
+            for (const auto& b : op.samples)
+                if (!doc::apply_samples(b, *probe))
+                    return fail(error,
+                                "the samples do not apply to series " + std::to_string(op.series));
         for (size_t i = 0; i < op.samples.size(); ++i)
         {
             FigureSamples s;
@@ -1492,10 +1499,20 @@ bool apply_ops(Figure&                             figure,
     {
         // A Layout op rearranges the axes as a whole: the list is checked
         // against the figure as a document, and refused as one refuses it.
+        // So is a list with a Samples or Points op and other ops: the
+        // document applies each op to the series and samples the ops before
+        // it leave (made, removed, moved, resampled), which checks on the
+        // figure as it is cannot see.  A single Samples or Points op is
+        // checked on its series below, without copying the figure.
         bool layout = false;
+        bool sample = false;
         for (const SeriesOp& op : ops)
+        {
             layout = layout || op.kind == SeriesOp::Kind::Layout;
-        if (layout)
+            sample =
+                sample || op.kind == SeriesOp::Kind::Samples || op.kind == SeriesOp::Kind::Points;
+        }
+        if (layout || (sample && ops.size() > 1))
         {
             // With the samples, so that Points ops are checked against the
             // samples the ops before them leave (a figure whose samples
@@ -1512,6 +1529,9 @@ bool apply_ops(Figure&                             figure,
                 if (!apply_ops(d, nullptr, ops, &w))
                     return fail(error, std::move(w));
             }
+        }
+        if (layout)
+        {
             // The document takes any samples: a Samples op on a series of the
             // figure that no op before it removed or made must fit the series.
             std::set<uint64_t> remade;

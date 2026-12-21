@@ -1002,7 +1002,7 @@ void Inspector::draw_series_browser(Figure& fig)
             float name_w = x_btns - x_name - 4.0f;
             float cy     = row_min.y + row_h * 0.5f;   // vertical center
 
-            bool is_selected = (ctx_.type == SelectionType::Series && ctx_.is_selected(s.get()));
+            bool is_selected = (ctx_.type == SelectionType::Series && ctx_.is_selected(*s));
 
             // ── Selection border (rounded, not filled) ──
             if (is_selected)

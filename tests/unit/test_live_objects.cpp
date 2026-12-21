@@ -270,3 +270,34 @@ TEST(LiveObjects, LivePtrSeriesResolvesUntilRemoved)
     EXPECT_FALSE(sp);
     EXPECT_EQ(sp.get(), nullptr);
 }
+
+// LivePtr<T> — the UI-member form: pointer syntax, nullptr once the object dies.
+TEST(LiveObjects, LivePtrResolvesUntilTheObjectDies)
+{
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+
+    LivePtr<AxesBase> axes(&ax);
+    EXPECT_EQ(axes.get(), static_cast<AxesBase*>(&ax));
+    EXPECT_TRUE(axes.is(&ax));
+
+    LivePtr<Series> series;
+    {
+        LineSeries& s = ax.line(std::vector<float>{0.f, 1.f}, std::vector<float>{1.f, 2.f});
+        series        = &s;
+        EXPECT_EQ(series.get(), static_cast<Series*>(&s));
+        EXPECT_TRUE(series.is(&s));
+        Series* as_raw = series;   // converts to a raw T*
+        EXPECT_EQ(as_raw, static_cast<Series*>(&s));
+        ASSERT_TRUE(ax.remove_series(0));   // destroys s
+    }
+    EXPECT_EQ(series.get(), nullptr);   // the series is destroyed
+    EXPECT_NE(axes.get(), nullptr);     // the axes lives on
+
+    {
+        Axes dead;
+        axes = &dead;
+        EXPECT_TRUE(axes.is(&dead));
+    }
+    EXPECT_EQ(axes.get(), nullptr);   // destroyed with its axes
+}

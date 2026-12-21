@@ -848,11 +848,14 @@ PlotAsTargets resolve_plot_as_targets(const ui::SelectionContext& sel, Figure* f
     {
         for (const auto& e : sel.selected_series)
         {
-            Axes* ax = e.axes ? e.axes : dynamic_cast<Axes*>(e.axes_base);
+            Axes*   ax = e.axes;
+            Series* s  = e.series;
+            if (!ax)
+                ax = dynamic_cast<Axes*>(e.axes_base.get());
             // The owner is checked first: only a live axes may be read.
-            if (!owns(ax) || !e.series || !lists(*ax, e.series) || !is_target(e.series))
+            if (!owns(ax) || !s || !lists(*ax, s) || !is_target(s))
                 continue;
-            out.targets.push_back({ax, e.series});
+            out.targets.push_back({ax, s});
         }
         if (!out.targets.empty())
         {

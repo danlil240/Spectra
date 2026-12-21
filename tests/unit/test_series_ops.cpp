@@ -496,9 +496,11 @@ TEST(SeriesOps, LiveSelectionDropsStaleEntries)
     sel.selected_series.push_back({&stray_series, &f.ax(1), &f.ax(1), 0, 7});
     sel.selected_series.push_back({&a, &stray_axes, &stray_axes, 3, 0});
     sel.selected_series.push_back({nullptr, nullptr, nullptr, -1, -1});
-    // A dangling pointer: never read, only compared.
-    sel.selected_series.push_back(
-        {reinterpret_cast<Series*>(static_cast<uintptr_t>(0x10)), &f.ax(1), &f.ax(1), 0, 9});
+    // A series that dies before the check: its entry resolves to nothing and
+    // is never read.
+    auto& d = f.add_line(1, 4.0f, 5.0f, "d");
+    sel.selected_series.push_back({&d, &f.ax(1), &f.ax(1), 0, 9});
+    f.ax(1).remove_series(2);   // `d` is gone
 
     const auto live = series_ops::live_selection(f.host, sel);
     ASSERT_EQ(live.size(), 2u);
@@ -522,6 +524,61 @@ TEST(SeriesOps, LiveSelectionAfterSeriesWasRemoved)
     EXPECT_EQ(series_ops::remove_series(f.host, {{f.ref(1), sel.series}}, "Cut series"), 0u);
     EXPECT_EQ(f.ax(1).series().size(), 1u);
     EXPECT_EQ(f.undo.undo_count(), 0u);
+}
+
+TEST(SeriesOps, PruneDropsGoneSeriesAndPromotesLast)
+{
+    Fixture f;
+    auto&   a = f.add_line(1, 0.0f, 1.0f, "a");
+    auto&   b = f.add_line(1, 2.0f, 3.0f, "b");
+
+    ui::SelectionContext sel;
+    sel.select_series(f.figures[1].get(), &f.ax(1), 0, &a, 0);
+    sel.add_series(f.figures[1].get(), &f.ax(1), &f.ax(1), 0, &b, 1);
+    ASSERT_EQ(sel.selected_count(), 2u);
+
+    f.ax(1).remove_series(0);   // `a` is gone; its entry must drop itself
+    sel.prune();
+    ASSERT_EQ(sel.selected_count(), 1u);
+    EXPECT_EQ(sel.type, ui::SelectionType::Series);
+    EXPECT_EQ(sel.series.get(), &b);   // the last entry is primary now
+    EXPECT_EQ(sel.series_index, 1);
+}
+
+TEST(SeriesOps, PruneClearsWhenLastSeriesGone)
+{
+    Fixture f;
+    auto&   a = f.add_line(1, 0.0f, 1.0f, "a");
+
+    ui::SelectionContext sel;
+    sel.select_series(f.figures[1].get(), &f.ax(1), 0, &a, 0);
+    f.ax(1).remove_series(0);   // `a` is gone
+    sel.prune();
+    EXPECT_EQ(sel.type, ui::SelectionType::None);
+}
+
+TEST(SeriesOps, PruneClearsWhenSelectedAxesDestroyed)
+{
+    Fixture              f;
+    auto                 ax = std::make_unique<Axes>();
+    ui::SelectionContext sel;
+    sel.select_axes(f.figures[1].get(), ax.get(), 0);
+    sel.axes_base = ax.get();
+    ax.reset();   // the axes is gone
+    sel.prune();
+    EXPECT_EQ(sel.type, ui::SelectionType::None);
+}
+
+TEST(SeriesOps, IsSelectedIgnoresStalePointer)
+{
+    Fixture f;
+    auto&   a = f.add_line(1, 0.0f, 1.0f, "a");
+
+    ui::SelectionContext sel;
+    sel.select_series(f.figures[1].get(), &f.ax(1), 0, &a, 0);
+    f.ax(1).remove_series(0);   // `a` is gone; only its stale address is passed
+    const Series* stale = &a;
+    EXPECT_FALSE(sel.is_selected(stale));
 }
 
 TEST(SeriesOps, LiveSelectionAfterFigureClosed)

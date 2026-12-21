@@ -84,8 +84,9 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                         {
                             for (const auto& e : imgui_ui->selection_context().selected_series)
                             {
-                                if (e.series && e.series->visible())
-                                    options.only_series.push_back(e.series);
+                                const Series* s = e.series;
+                                if (s && s->visible())
+                                    options.only_series.push_back(s);
                             }
                         }
                         CsvExportDialog::copy_table(*active_figure,

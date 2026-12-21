@@ -203,8 +203,8 @@ std::vector<CommandDescriptor> make_series_commands(CommandContext& ctx)
              AxesBase*   target = nullptr;
              if (sel.type == ui::SelectionType::Series || sel.type == ui::SelectionType::Axes)
              {
-                 AxesBase* wanted =
-                     sel.axes_base ? sel.axes_base : static_cast<AxesBase*>(sel.axes);
+                 AxesBase* wanted = sel.axes_base.get() ? sel.axes_base.get()
+                                                        : static_cast<AxesBase*>(sel.axes.get());
                  if (sel.figure == current_fig
                      && series_ops::figure_owns_axes(*current_fig, wanted))
                      target = wanted;

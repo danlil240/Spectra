@@ -276,8 +276,11 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
             if (imgui_ui)
             {
                 for (const auto& e : imgui_ui->selection_context().selected_series)
-                    if (e.series)
-                        out.push_back(e.series);
+                {
+                    const Series* s = e.series;
+                    if (s)
+                        out.push_back(s);
+                }
             }
             return out;
         };

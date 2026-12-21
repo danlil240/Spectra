@@ -3429,7 +3429,7 @@ class QAAgent
         fprintf(stderr,
                 "[QA]   series_removed: selection type=%d, series=%p\n",
                 static_cast<int>(sel.type),
-                static_cast<void*>(sel.series));
+                static_cast<void*>(sel.series.get()));
 
         size_t before_count = ax.series().size();
 

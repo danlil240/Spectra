@@ -50,6 +50,7 @@ namespace spectra::ui
 void Inspector::set_context(const SelectionContext& ctx)
 {
     ctx_ = ctx;
+    ctx_.prune();
 }
 
 void Inspector::set_fonts(ImFont* body, ImFont* heading, ImFont* title)
@@ -71,6 +72,7 @@ void Inspector::edit_drawn(std::string label, const std::function<void()>& chang
 
 void Inspector::draw(Figure& figure)
 {
+    ctx_.prune();
     drawn_figure_ = &figure;
     // An edit of the previous frames ends once its widget was released.
     commit_pending_edits(figure);
@@ -114,7 +116,7 @@ void Inspector::draw(Figure& figure)
                 draw_axes_properties(*ctx_.axes, ctx_.axes_index);
                 draw_axes_legend_section(figure);
             }
-            else if (auto* ax3d = dynamic_cast<Axes3D*>(ctx_.axes_base))
+            else if (auto* ax3d = dynamic_cast<Axes3D*>(ctx_.axes_base.get()))
             {
                 draw_axes3d_properties(*ax3d, ctx_.axes_index);
             }
@@ -726,7 +728,8 @@ void Inspector::draw_series_browser(Figure& fig)
             // Paste into selected axes if available, else first axes
             AxesBase* target = nullptr;
             if (ctx_.type == SelectionType::Series || ctx_.type == SelectionType::Axes)
-                target = ctx_.axes_base ? ctx_.axes_base : static_cast<AxesBase*>(ctx_.axes);
+                target = ctx_.axes_base.get() ? ctx_.axes_base.get()
+                                              : static_cast<AxesBase*>(ctx_.axes.get());
             if (!target)
             {
                 if (!fig.all_axes().empty())
@@ -846,8 +849,11 @@ void Inspector::draw_series_browser(Figure& fig)
         {
             std::vector<const Series*> to_copy;
             for (const auto& e : ctx_.selected_series)
-                if (e.series)
-                    to_copy.push_back(e.series);
+            {
+                const Series* s = e.series;
+                if (s)
+                    to_copy.push_back(s);
+            }
             clipboard_->copy_multi(to_copy);
         }
         if (ImGui::IsItemHovered())
@@ -868,11 +874,15 @@ void Inspector::draw_series_browser(Figure& fig)
         {
             std::vector<const Series*> to_cut;
             for (const auto& e : ctx_.selected_series)
-                if (e.series && e.axes_base)
+            {
+                Series*   s  = e.series;
+                AxesBase* ab = e.axes_base;
+                if (s && ab)
                 {
-                    to_cut.push_back(e.series);
-                    pending_cuts.push_back({e.axes_base, e.series});
+                    to_cut.push_back(s);
+                    pending_cuts.push_back({ab, s});
                 }
+            }
             clipboard_->cut_multi(to_cut);
         }
         if (ImGui::IsItemHovered())
@@ -887,8 +897,12 @@ void Inspector::draw_series_browser(Figure& fig)
                      red))
         {
             for (const auto& e : ctx_.selected_series)
-                if (e.series && e.axes_base)
-                    pending_deletes.push_back({e.axes_base, e.series});
+            {
+                Series*   s  = e.series;
+                AxesBase* ab = e.axes_base;
+                if (s && ab)
+                    pending_deletes.push_back({ab, s});
+            }
         }
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Delete all selected series");

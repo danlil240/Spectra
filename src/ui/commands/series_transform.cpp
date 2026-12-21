@@ -300,11 +300,14 @@ SeriesTransformTargets resolve_transform_targets(const ui::SelectionContext& sel
     {
         for (const auto& e : sel.selected_series)
         {
-            Axes* ax = e.axes ? e.axes : dynamic_cast<Axes*>(e.axes_base);
-            if (!ax || !e.series || !figure_owns(*figure, ax) || !index_of(*ax, e.series))
+            Axes*   ax = e.axes;
+            Series* s  = e.series;
+            if (!ax)
+                ax = dynamic_cast<Axes*>(e.axes_base.get());
+            if (!ax || !s || !figure_owns(*figure, ax) || !index_of(*ax, s))
                 continue;
-            if (is_transform_target(e.series))
-                out.targets.push_back({ax, e.series});
+            if (is_transform_target(s))
+                out.targets.push_back({ax, s});
         }
         if (!out.targets.empty())
         {

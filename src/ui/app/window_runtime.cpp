@@ -1178,8 +1178,9 @@ bool WindowRuntime::render(WindowUIContext& ui_ctx, FrameState& fs, FrameProfile
                 sel_ptrs.reserve(sel.selected_series.size());
                 for (const auto& e : sel.selected_series)
                 {
-                    if (e.series)
-                        sel_ptrs.push_back(e.series);
+                    const Series* s = e.series;
+                    if (s)
+                        sel_ptrs.push_back(s);
                 }
                 renderer_.set_selected_series(sel_ptrs);
             }

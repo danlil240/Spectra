@@ -1140,17 +1140,21 @@ void ImGuiIntegration::move_series_y_axis(const series_ops::SeriesRef& target, b
 
 void ImGuiIntegration::on_series_changed_axes(Series* series, Axes* from, Axes* to)
 {
-    auto follow = [&](Series* s, Axes*& ax, AxesBase*& ab)
+    auto follows = [&](const Series* s, const Axes* ax, const AxesBase* ab)
+    { return s == series && (ax == from || ab == from); };
+    if (follows(selection_ctx_.series, selection_ctx_.axes, selection_ctx_.axes_base))
     {
-        if (s == series && (ax == from || ab == from))
-        {
-            ax = to;
-            ab = to;
-        }
-    };
-    follow(selection_ctx_.series, selection_ctx_.axes, selection_ctx_.axes_base);
+        selection_ctx_.axes      = to;
+        selection_ctx_.axes_base = to;
+    }
     for (auto& e : selection_ctx_.selected_series)
-        follow(e.series, e.axes, e.axes_base);
+    {
+        if (follows(e.series, e.axes, e.axes_base))
+        {
+            e.axes      = to;
+            e.axes_base = to;
+        }
+    }
     if (data_interaction_)
         data_interaction_->retarget_series_axes(series, from, to);
 }

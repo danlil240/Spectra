@@ -12,6 +12,7 @@
 #include "ui/app/commands/command_descriptor.hpp"
 #include "ui/app/commands/command_groups.hpp"
 #include "ui/app/window_ui_context.hpp"
+#include "ui/commands/undo_manager.hpp"
 #include "ui/figures/figure_registry.hpp"
 #include "ui/settings/settings_store.hpp"
 #include "ui/theme/theme.hpp"
@@ -180,4 +181,17 @@ TEST_F(ThemeToggleCommands, PaletteCommandSwitchesAndUndoes)
     EXPECT_EQ(saves_, 0);
     ASSERT_TRUE(ui_.undo_mgr.undo());
     EXPECT_EQ(tm_.current_data_palette_name(), "default");
+}
+
+// The theme and the data palette are the app's, in no figure's document:
+// their steps are UI state, so a window keeps their callbacks.
+TEST_F(ThemeToggleCommands, ThemeAndPaletteStepsAreUiState)
+{
+    std::vector<const void*> owners;
+    ui_.undo_mgr.set_push_hook([&owners](UndoAction& a) { owners.push_back(a.owner); });
+    run("theme.toggle");
+    run("palette.viridis");
+    ASSERT_EQ(owners.size(), 2u);
+    EXPECT_EQ(owners[0], &UI_STATE_OWNER);
+    EXPECT_EQ(owners[1], &UI_STATE_OWNER);
 }

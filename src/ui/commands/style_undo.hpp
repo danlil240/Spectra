@@ -4,8 +4,9 @@
 //
 // A style touches the figure (background, palette, legend font), every axes
 // (grid, minor grid / ticks, spines, tick direction / length, font sizes,
-// new-series defaults) and the width / marker size of existing series, so undo
-// restores a snapshot of all of it.
+// new-series defaults) and the width / marker size of existing series: all of
+// it document state, so its undo is an edit() (Set ops by node ID).  The
+// snapshot below remains for callers that restore it themselves.
 
 #include <cstdint>
 #include <functional>
@@ -18,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include "ui/commands/doc_edit.hpp"
 #include "ui/commands/undo_manager.hpp"
 
 namespace spectra
@@ -193,21 +195,15 @@ inline bool restore_figure_style(const FigureStyleSnapshot& snap,
 }
 
 /// Apply @p style to @p fig and push one undo step for it (when @p mgr is set).
-/// Pass @p lookup whenever the figure can be closed while the step is in the
-/// undo history.
-inline void undoable_apply_style(UndoManager*             mgr,
-                                 Figure&                  fig,
-                                 const StyleSheet&        style,
-                                 const StyleFigureLookup& lookup = {})
+/// Every field a style sheet sets is in the figure's document, so it is an
+/// edit(): its step holds Set ops by node ID, reaches the figure by its ID in
+/// the app (nothing once it is closed) and outlives a window's rebuild.
+inline void undoable_apply_style(UndoManager* mgr, Figure& fig, const StyleSheet& style)
 {
-    FigureStyleSnapshot before = capture_figure_style(fig, lookup);
-    fig.apply_style(style);
-    if (!mgr)
-        return;
-    FigureStyleSnapshot after = capture_figure_style(fig, lookup);
-    mgr->push(UndoAction{"Apply " + style::display_name(style.name) + " style",
-                         [before, lookup]() { restore_figure_style(before, lookup); },
-                         [after, lookup]() { restore_figure_style(after, lookup); }});
+    edit(mgr,
+         fig,
+         "Apply " + style::display_name(style.name) + " style",
+         [&]() { fig.apply_style(style); });
 }
 
 }   // namespace spectra

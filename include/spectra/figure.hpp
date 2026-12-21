@@ -193,7 +193,6 @@ struct FigureAnimState
     float time = 0.0f;
 };
 
-<<<<<<< HEAD
 namespace detail
 {
 // Figure::instance_id(): every Figure object gets a fresh one, also a figure
@@ -212,12 +211,12 @@ class FigureInstanceId
     std::uint64_t        value_;
 };
 }   // namespace detail
-== == == =
-    /// @brief How a spectrum figure was made (Data > Show Spectrum / Show Spectrogram).
-    ///
-    /// The figure only keeps it, so it is saved and undone with the figure; the
-    /// app's spectrum code gives the numbers their meaning.
-    struct FigureSpectrum
+
+/// @brief How a spectrum figure was made (Data > Show Spectrum / Show Spectrogram).
+///
+/// The figure only keeps it, so it is saved and undone with the figure; the
+/// app's spectrum code gives the numbers their meaning.
+struct FigureSpectrum
 {
     uint8_t     view    = 0;       ///< 0 spectrum, 1 spectrogram
     uint8_t     window  = 0;       ///< 0 Hann, 1 Hamming, 2 Rectangular
@@ -231,8 +230,6 @@ class FigureInstanceId
 
     bool operator==(const FigureSpectrum&) const = default;
 };
->>>>>>> 63427f68 (wip: spectrum state in the figure document)
-
 /// @brief A canvas holding a grid of 2D and 3D axes; the top-level object you plot into.
 ///
 /// Create figures through App::figure() (or spectra::figure() in the Easy API), add axes with
@@ -301,19 +298,13 @@ class Figure
     std::uint64_t node_id_mark() const { return node_id_mark_; }
     void          set_node_id_mark(std::uint64_t mark) { node_id_mark_ = mark; }
 
-<<<<<<< HEAD
     /// Process-unique and never reused, unlike the figure's address: UI state
     /// kept across frames names a figure by it, so a figure made later at the
     /// same address is not taken for it.  Not copied.
     std::uint64_t instance_id() const { return instance_id_.value(); }
-    == == == =
-        /// How the figure was made when it is a spectrum figure; empty otherwise.
-        const std::optional<FigureSpectrum> & spectrum() const
-    {
-        return spectrum_;
-    }
+    /// How the figure was made when it is a spectrum figure; empty otherwise.
+    const std::optional<FigureSpectrum>& spectrum() const { return spectrum_; }
     void set_spectrum(std::optional<FigureSpectrum> spectrum) { spectrum_ = std::move(spectrum); }
->>>>>>> 63427f68 (wip: spectrum state in the figure document)
 
     /// @brief All 2D axes, in creation order.
     const std::vector<std::unique_ptr<Axes>>& axes() const { return axes_; }
@@ -484,12 +475,11 @@ class Figure
     ShareAxes   share_x_ = ShareAxes::None;
     ShareAxes   share_y_ = ShareAxes::None;
 
-    std::uint64_t                            node_id_mark_ = 0;
+    std::uint64_t node_id_mark_ = 0;
 
-<<<<<<< HEAD
-    detail::FigureInstanceId                 instance_id_;
-    == == == = std::optional<FigureSpectrum> spectrum_;
->>>>>>> 63427f68 (wip: spectrum state in the figure document)
+    detail::FigureInstanceId instance_id_;
+
+    std::optional<FigureSpectrum> spectrum_;
 };
 
 /// @brief Render @p figure offscreen now and write it to @p path.

@@ -1359,6 +1359,81 @@ TEST(FigureOps, SamplesOpReplacesInPlace)
     EXPECT_EQ(samples_by_series(after->samples), samples_by_series(doc_after.samples));
 }
 
+// A Strict batch with a valid op before a Samples op whose buffers do not fit
+// the series: the batch is refused as one, and nothing is applied.
+TEST(FigureOps, StrictRefusesMismatchedSamplesOpWithoutApplyingTheBatch)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    const uint64_t a_id = id_of(fig, "a");
+    const uint64_t b_id = id_of(fig, "b");
+    ASSERT_NE(a_id, 0u);
+    ASSERT_NE(b_id, 0u);
+    auto* a = dynamic_cast<LineSeries*>(axes_of(fig).series()[0].get());
+    auto* b = dynamic_cast<LineSeries*>(axes_of(fig).series()[1].get());
+    ASSERT_NE(a, nullptr);
+    ASSERT_NE(b, nullptr);
+
+    // A valid Points op rewriting a's first point.
+    Figure scratch;
+    Axes&  sax = scratch.subplot(1, 1, 1);
+    sax.line(std::vector<float>{1.f}, std::vector<float>{99.f});
+    ipc::SeriesOp points_op;
+    points_op.kind    = ipc::SeriesOp::Kind::Points;
+    points_op.series  = a_id;
+    points_op.index   = 0;
+    points_op.samples = {doc::encode_points(*sax.series()[0], 0, 1)};
+
+    // A scatter buffer does not fit the line series b.
+    Figure scatter_scratch;
+    Axes&  sx = scatter_scratch.subplot(1, 1, 1);
+    sx.scatter(std::vector<float>{0.f}, std::vector<float>{0.f});
+    ipc::SeriesOp samples_op;
+    samples_op.kind    = ipc::SeriesOp::Kind::Samples;
+    samples_op.series  = b_id;
+    samples_op.samples = doc::encode_samples(*sx.series()[0]);
+    ASSERT_EQ(samples_op.samples.size(), 1u);
+
+    const std::vector<ipc::SeriesOp> ops{points_op, samples_op};
+    std::string                      why;
+    EXPECT_FALSE(ipc::apply_ops(fig, ops, ipc::OpsMode::Strict, &why));
+    EXPECT_FALSE(why.empty());
+    EXPECT_EQ(a->y_data()[0], 1.f);   // the Points op did not apply
+    EXPECT_EQ(b->y_data()[0], 2.f);   // b is unchanged
+}
+
+// The mismatched Samples op alone is refused in Strict, leaving the series
+// unchanged.
+TEST(FigureOps, StrictRefusesMismatchedSamplesOpAlone)
+{
+    Figure fig;
+    build(fig);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    const uint64_t b_id = id_of(fig, "b");
+    ASSERT_NE(b_id, 0u);
+    auto* b = dynamic_cast<LineSeries*>(axes_of(fig).series()[1].get());
+    ASSERT_NE(b, nullptr);
+
+    Figure scatter_scratch;
+    Axes&  sx = scatter_scratch.subplot(1, 1, 1);
+    sx.scatter(std::vector<float>{0.f}, std::vector<float>{0.f});
+    ipc::SeriesOp samples_op;
+    samples_op.kind    = ipc::SeriesOp::Kind::Samples;
+    samples_op.series  = b_id;
+    samples_op.samples = doc::encode_samples(*sx.series()[0]);
+    ASSERT_EQ(samples_op.samples.size(), 1u);
+
+    const std::vector<ipc::SeriesOp> ops{samples_op};
+    std::string                      why;
+    EXPECT_FALSE(ipc::apply_ops(fig, ops, ipc::OpsMode::Strict, &why));
+    EXPECT_FALSE(why.empty());
+    EXPECT_EQ(b->point_count(), 3u);
+    EXPECT_EQ(b->y_data()[0], 2.f);
+}
+
 // The inverses of the two in-place ops: Points with the points overwritten,
 // Samples with the samples before.  A document that keeps no samples refuses
 // the Points inverse.

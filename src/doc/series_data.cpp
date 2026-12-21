@@ -358,7 +358,7 @@ bool same_size(size_t n, std::initializer_list<size_t> others)
     return std::all_of(others.begin(), others.end(), [n](size_t m) { return m == n; });
 }
 
-bool apply_one(const fb::SeriesData& d, Series& s)
+bool apply_one(const fb::SeriesData& d, Series& s, bool check_only)
 {
     switch (d.samples_type())
     {
@@ -370,6 +370,8 @@ bool apply_one(const fb::SeriesData& d, Series& s)
             auto* v = d.samples_as_LineData();
             if (!l || dynamic_cast<ChunkedLineSeries*>(&s))
                 return false;
+            if (check_only)
+                return true;
             l->set_x(span_of(v->x())).set_y(span_of(v->y()));
             return true;
         }
@@ -379,6 +381,8 @@ bool apply_one(const fb::SeriesData& d, Series& s)
             auto* v  = d.samples_as_ScatterData();
             if (!sc)
                 return false;
+            if (check_only)
+                return true;
             // Per-point values: present ones (empty too) replace the old,
             // absent ones keep them (a client sets them on their own).
             sc->set_x(span_of(v->x())).set_y(span_of(v->y()));
@@ -392,6 +396,8 @@ bool apply_one(const fb::SeriesData& d, Series& s)
             auto* v = d.samples_as_ChunkedLineData();
             if (!c || span_of(v->x()).size() != span_of(v->y()).size())
                 return false;
+            if (check_only)
+                return true;
             if (!span_of(v->x()).empty())
                 c->append_batch(span_of(v->x()), span_of(v->y()));
             return true;
@@ -405,6 +411,8 @@ bool apply_one(const fb::SeriesData& d, Series& s)
             if (!im || v->channels() != ch
                 || px.size() != static_cast<size_t>(v->cols()) * v->rows() * ch)
                 return false;
+            if (check_only)
+                return true;
             if (ch == 4)
                 im->set_rgba(px, v->cols(), v->rows(), 4);
             else
@@ -423,6 +431,8 @@ bool apply_one(const fb::SeriesData& d, Series& s)
             const bool coords = v->x_coords() || v->y_coords();
             if (coords && (xs.size() != v->cols() || ys.size() != v->rows()))
                 return false;
+            if (check_only)
+                return true;
             ct->set_data(z, v->cols(), v->rows());
             if (coords)
                 ct->set_coordinates(xs, ys);
@@ -436,6 +446,8 @@ bool apply_one(const fb::SeriesData& d, Series& s)
             if (!bd
                 || !same_size(x.size(), {span_of(v->lower()).size(), span_of(v->upper()).size()}))
                 return false;
+            if (check_only)
+                return true;
             bd->set_data(x, span_of(v->lower()), span_of(v->upper()));
             return true;
         }
@@ -445,6 +457,8 @@ bool apply_one(const fb::SeriesData& d, Series& s)
             auto* v  = d.samples_as_BoxPlotData();
             if (!bp || !bp->positions().empty())
                 return false;
+            if (check_only)
+                return true;
             if (v->boxes())
                 for (const fb::BoxStats* box : *v->boxes())
                 {
@@ -467,6 +481,8 @@ bool apply_one(const fb::SeriesData& d, Series& s)
             auto* v  = d.samples_as_ViolinData();
             if (!vs || !vs->violins().empty())
                 return false;
+            if (check_only)
+                return true;
             if (v->violins())
                 for (const fb::ViolinValues* vio : *v->violins())
                     vs->add_violin(vio->position(), span_of(vio->values()));
@@ -477,6 +493,8 @@ bool apply_one(const fb::SeriesData& d, Series& s)
             auto* h = dynamic_cast<HistogramSeries*>(&s);
             if (!h)
                 return false;
+            if (check_only)
+                return true;
             h->set_data(span_of(d.samples_as_HistogramData()->values()), h->bins());
             return true;
         }
@@ -487,6 +505,8 @@ bool apply_one(const fb::SeriesData& d, Series& s)
             const auto p  = span_of(v->positions());
             if (!br || p.size() != span_of(v->heights()).size())
                 return false;
+            if (check_only)
+                return true;
             br->set_data(p, span_of(v->heights()));
             return true;
         }
@@ -497,6 +517,8 @@ bool apply_one(const fb::SeriesData& d, Series& s)
             const auto x  = span_of(v->x());
             if (!st || x.size() != span_of(v->y()).size())
                 return false;
+            if (check_only)
+                return true;
             st->set_data(x, span_of(v->y()));
             return true;
         }
@@ -507,6 +529,8 @@ bool apply_one(const fb::SeriesData& d, Series& s)
             const auto bytes = span_of(v->bytes());
             if (!cs)
                 return false;
+            if (check_only)
+                return true;
             cs->set_data(bytes.data(), bytes.size(), static_cast<size_t>(v->element_count()));
             return true;
         }
@@ -516,6 +540,8 @@ bool apply_one(const fb::SeriesData& d, Series& s)
             auto* v  = d.samples_as_Line3DData();
             if (!l3)
                 return false;
+            if (check_only)
+                return true;
             l3->set_x(span_of(v->x())).set_y(span_of(v->y())).set_z(span_of(v->z()));
             return true;
         }
@@ -525,6 +551,8 @@ bool apply_one(const fb::SeriesData& d, Series& s)
             auto* v  = d.samples_as_Scatter3DData();
             if (!s3)
                 return false;
+            if (check_only)
+                return true;
             // Per-point values: present ones (empty too) replace the old,
             // absent ones keep them.
             s3->set_x(span_of(v->x())).set_y(span_of(v->y())).set_z(span_of(v->z()));
@@ -543,6 +571,8 @@ bool apply_one(const fb::SeriesData& d, Series& s)
             const auto z  = span_of(v->z());
             if (!sf || z.size() != x.size() * y.size())
                 return false;
+            if (check_only)
+                return true;
             sf->set_data(x, y, z);
             return true;
         }
@@ -557,6 +587,8 @@ bool apply_one(const fb::SeriesData& d, Series& s)
             const size_t count = vtx.size() / 6;
             if (std::any_of(idx.begin(), idx.end(), [count](uint32_t i) { return i >= count; }))
                 return false;
+            if (check_only)
+                return true;
             m->set_vertices(vtx);
             m->set_indices(idx);
             return true;
@@ -609,20 +641,22 @@ bool client_samples_ok(std::span<const uint8_t> bytes)
     }
 }
 
-bool apply_samples(std::span<const uint8_t> bytes, Series& series)
+bool apply_samples(std::span<const uint8_t> bytes, Series& series, bool check_only)
 {
     flatbuffers::Verifier verifier(bytes.data(), bytes.size());
     if (!verifier.VerifyBuffer<fb::SeriesData>(nullptr))
         return false;
     const fb::SeriesData* d = flatbuffers::GetRoot<fb::SeriesData>(bytes.data());
-    if (!apply_one(*d, series))
+    if (!apply_one(*d, series, check_only))
         return false;
+    if (check_only)
+        return true;
     series.x_offset(d->x_offset());
     series.y_offset(d->y_offset());
     return true;
 }
 
-bool replace_samples(std::span<const std::vector<uint8_t>> buffers, Series& series)
+bool replace_samples(std::span<const std::vector<uint8_t>> buffers, Series& series, bool check_only)
 {
     if (buffers.empty())
         return false;
@@ -641,10 +675,11 @@ bool replace_samples(std::span<const std::vector<uint8_t>> buffers, Series& seri
         const auto* d = flatbuffers::GetRoot<fb::SeriesData>(buffers.front().data());
         if (d->samples_type() != fb::SeriesSamples::ChunkedLineData)
             return false;
-        c->set_data({}, {});
+        if (!check_only)
+            c->set_data({}, {});
     }
     for (const auto& b : buffers)
-        if (!apply_samples(b, series))
+        if (!apply_samples(b, series, check_only))
             return false;
     return true;
 }

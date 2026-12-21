@@ -1505,8 +1505,8 @@ bool apply_ops(Figure&                             figure,
         {
             // Validate every op against the figure the ops before it leave.
             std::set<uint64_t> present = series_ids(figure);
-            // Series whose samples an op before changes (their points are
-            // not checked against the figure as it is).
+            // Series whose samples an op before changes (their points and
+            // samples are not checked against the figure as it is).
             std::set<uint64_t> resampled;
             bool               ok = true;
             for (const SeriesOp& op : ops)
@@ -1545,6 +1545,15 @@ bool apply_ops(Figure&                             figure,
                         why = "the points are not of series " + std::to_string(op.series)
                               + "'s type or reach past its last point";
                         ok = false;
+                        break;
+                    }
+                    if (op.kind == SeriesOp::Kind::Samples && where && !resampled.count(op.series)
+                        && !doc::replace_samples(op.samples,
+                                                 *where->axes->series()[where->index],
+                                                 true))
+                    {
+                        why = "the samples do not apply to series " + std::to_string(op.series);
+                        ok  = false;
                         break;
                     }
                     if (op.kind == SeriesOp::Kind::Samples)

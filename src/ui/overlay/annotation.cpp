@@ -81,8 +81,14 @@ void AnnotationManager::remove_for_axes(const Axes* axes)
 {
     annotations_.erase(std::remove_if(annotations_.begin(),
                                       annotations_.end(),
-                                      [axes](const Annotation& a) { return a.axes == axes; }),
+                                      [axes](const Annotation& a) { return a.axes.is(axes); }),
                        annotations_.end());
+}
+
+void AnnotationManager::prune()
+{
+    std::erase_if(annotations_,
+                  [](const Annotation& a) { return a.axes.id() != 0 && !a.axes.get(); });
 }
 
 void AnnotationManager::clear()
@@ -168,7 +174,10 @@ int AnnotationManager::hit_test(float              screen_x,
     for (size_t i = 0; i < annotations_.size(); ++i)
     {
         const auto& a = annotations_[i];
-        if (filter_axes && a.axes != filter_axes)
+        // An annotation whose axes is gone is never hit-tested.
+        if (a.axes.id() != 0 && !a.axes.get())
+            continue;
+        if (filter_axes && !a.axes.is(filter_axes))
             continue;
 
         // Anchors a log axis cannot draw (x or y <= 0) have no screen position.
@@ -233,7 +242,10 @@ void AnnotationManager::draw(const AxisMapping& map,
     {
         auto& a = annotations_[i];
 
-        if (filter_axes && a.axes != filter_axes)
+        // An annotation whose axes is gone is never drawn.
+        if (a.axes.id() != 0 && !a.axes.get())
+            continue;
+        if (filter_axes && !a.axes.is(filter_axes))
             continue;
 
         // Anchors a log axis cannot draw (x or y <= 0) have no screen position.

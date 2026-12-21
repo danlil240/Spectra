@@ -794,7 +794,7 @@ void DataInteraction::take_tip(const StepFigure& on,
     if (!s)
         return;
     const DataMarker* m = markers_.marker(hint);
-    if (m && m->series == s && m->point_index == snap.point_index)
+    if (m && m->series.is(s) && m->point_index == snap.point_index)
     {
         markers_.remove(hint);
         return;
@@ -802,7 +802,7 @@ void DataInteraction::take_tip(const StepFigure& on,
     for (size_t i = 0; i < markers_.count(); ++i)
     {
         const DataMarker* t = markers_.marker(i);
-        if (t && t->series == s && t->point_index == snap.point_index)
+        if (t && t->series.is(s) && t->point_index == snap.point_index)
         {
             markers_.remove(i);
             return;
@@ -823,7 +823,7 @@ void DataInteraction::move_tip(const StepFigure& on,
     if (!s)
         return;
     const DataMarker* m = markers_.marker(hint);
-    if (m && m->series == s && m->point_index == from_pt)
+    if (m && m->series.is(s) && m->point_index == from_pt)
     {
         markers_.move_to_point(hint, to_pt);
         return;
@@ -831,7 +831,7 @@ void DataInteraction::move_tip(const StepFigure& on,
     for (size_t i = 0; i < markers_.count(); ++i)
     {
         const DataMarker* t = markers_.marker(i);
-        if (t && t->series == s && t->point_index == from_pt)
+        if (t && t->series.is(s) && t->point_index == from_pt)
         {
             markers_.move_to_point(i, to_pt);
             return;
@@ -844,7 +844,7 @@ UndoAction DataInteraction::tip_step(std::string       label,
                                      size_t            idx,
                                      const DataMarker& snap)
 {
-    const std::uint64_t sid   = snap.series ? snap.series->instance_id() : 0;
+    const std::uint64_t sid   = snap.series.id();
     const StepFigure    on    = step_figure(last_figure_);
     const auto          alive = alive_.watch();
     auto                take  = [this, alive, on, idx, snap, sid]()
@@ -878,7 +878,7 @@ void DataInteraction::restore_annotation(const StepFigure& on,
                                          std::uint64_t     axes_node)
 {
     snap.editing = false;
-    if (snap.axes)
+    if (snap.axes.id() != 0)   // had axes: a dead ref must not slip through to the insert
     {
         const Figure* fig = resolve(on, last_figure_);
         const Axes*   ax  = fig ? axes_by_node(*fig, axes_node) : nullptr;
@@ -895,7 +895,7 @@ void DataInteraction::take_annotation(const StepFigure& on,
                                       std::uint64_t     axes_node)
 {
     const Axes* wanted = nullptr;
-    if (snap.axes)
+    if (snap.axes.id() != 0)   // had axes: look the node up, even when the ref is dead
     {
         const Figure* fig = resolve(on, last_figure_);
         wanted            = fig ? axes_by_node(*fig, axes_node) : nullptr;
@@ -904,7 +904,10 @@ void DataInteraction::take_annotation(const StepFigure& on,
     }
     // The text is typed after the add, so it is not compared.
     auto match = [wanted, &snap](const Annotation& a)
-    { return a.axes == wanted && a.data_x == snap.data_x && a.data_y == snap.data_y; };
+    {
+        const bool same_axes = wanted ? a.axes.is(wanted) : a.axes.id() == 0;
+        return same_axes && a.data_x == snap.data_x && a.data_y == snap.data_y;
+    };
     if (hint < annotations_.count() && match(annotations_.annotations()[hint]))
     {
         annotations_.remove(hint);
@@ -944,7 +947,7 @@ bool DataInteraction::try_toggle_datatip_at_nearest()
         for (size_t i = 0; i < markers_.count(); ++i)
         {
             const auto& m = markers_.markers()[i];
-            if (m.series == nearest_.series && m.point_index == nearest_.point_index)
+            if (m.series.is(nearest_.series) && m.point_index == nearest_.point_index)
             {
                 removed_snap = m;
                 removed_idx  = i;
@@ -989,7 +992,7 @@ bool DataInteraction::try_toggle_datatip_at_nearest()
         for (size_t i = 0; i < markers_.count(); ++i)
         {
             const auto& m = markers_.markers()[i];
-            if (m.series == nearest_.series && m.point_index == nearest_.point_index)
+            if (m.series.is(nearest_.series) && m.point_index == nearest_.point_index)
             {
                 removed_snap = m;
                 removed_idx  = i;
@@ -1256,7 +1259,8 @@ void DataInteraction::update_marker_drag(double screen_x, double screen_y)
         drag_marker_ >= 0 ? markers_.marker(static_cast<size_t>(drag_marker_)) : nullptr;
     if (!m || !m->series || !m->axes)
         return;
-    const auto idx = measure::drag_index(*m->series, AxisMapping(*m->axes), screen_x, screen_y);
+    const auto idx =
+        measure::drag_index(*m->series.get(), AxisMapping(*m->axes.get()), screen_x, screen_y);
     if (idx && *idx != m->point_index)
         markers_.move_to_point(static_cast<size_t>(drag_marker_), *idx);
 }
@@ -1282,7 +1286,7 @@ void DataInteraction::end_marker_drag(double screen_x, double screen_y, bool mov
             const size_t from_pt = drag_start_point_;
             const size_t to_pt   = m->point_index;
             // The series is live here; the step holds its id, not the pointer.
-            const std::uint64_t sid   = m->series->instance_id();
+            const std::uint64_t sid   = m->series.id();
             const StepFigure    on    = step_figure(last_figure_);
             const auto          alive = alive_.watch();
             undo_mgr_->push(UndoAction{"Move data tip",
@@ -1363,7 +1367,7 @@ bool DataInteraction::add_tip_near_x(Axes& axes, const Series* series, double x)
     for (size_t i = 0; i < markers_.count(); ++i)
     {
         const DataMarker& m = markers_.markers()[i];
-        if (!m.is_3d && m.series == target && m.point_index == best)
+        if (!m.is_3d && m.series.is(target) && m.point_index == best)
         {
             markers_.select_only(i);
             return true;
@@ -1387,7 +1391,7 @@ bool DataInteraction::selected_tip_position(const Axes& axes, double& x, double&
 {
     for (const DataMarker& m : markers_.markers())
     {
-        if (m.selected && !m.is_3d && m.axes == &axes)
+        if (m.selected && !m.is_3d && m.axes.is(&axes))
         {
             x = m.data_x;
             y = m.data_y;
@@ -1395,7 +1399,7 @@ bool DataInteraction::selected_tip_position(const Axes& axes, double& x, double&
         }
         // A tip on the right Y axis: its height in the left axis' units, so
         // zooming the left axis about it (the right one follows) keeps it put.
-        if (m.selected && !m.is_3d && m.axes && m.axes == axes.twin())
+        if (m.selected && !m.is_3d && m.axes && m.axes.is(axes.twin()))
         {
             const Axes&      tw = *axes.twin();
             const AxisLimits tl = tw.y_limits();
@@ -1438,13 +1442,14 @@ bool DataInteraction::step_selected_markers(int delta, bool to_extremum)
         if (last_figure_ && !marker_in_figure(*m, *last_figure_))
             continue;
         any = true;
-        if (auto next = to_extremum
-                            ? measure::next_local_extremum(*m->series, m->point_index, delta)
-                            : measure::step_index(*m->series, m->point_index, effective_delta))
+        if (auto next =
+                to_extremum
+                    ? measure::next_local_extremum(*m->series.get(), m->point_index, delta)
+                    : measure::step_index(*m->series.get(), m->point_index, effective_delta))
         {
             if (*next != m->point_index)
             {
-                moves.push_back({i, m->series->instance_id(), m->point_index, *next});
+                moves.push_back({i, m->series.id(), m->point_index, *next});
                 markers_.move_to_point(i, *next);
             }
         }
@@ -1539,7 +1544,7 @@ void DataInteraction::draw_marker_deltas(Figure& figure, ImDrawList* dl)
         int               count = 0;
         for (const auto& m : markers_.markers())
         {
-            if (m.is_3d || !m.selected || m.axes != axes_ptr)
+            if (m.is_3d || !m.selected || !m.axes.is(axes_ptr))
                 continue;
             ++count;
             (a ? b : a) = &m;
@@ -1863,10 +1868,10 @@ bool DataInteraction::on_mouse_click_annotate(int button, double screen_x, doubl
             Annotation   snap = annotations_.annotations()[uidx];
             // capture_document gives the axes their node ids; snap.axes is live here.
             std::uint64_t node = 0;
-            if (snap.axes && last_figure_)
+            if (const Axes* ax = snap.axes.get(); ax && last_figure_)
             {
                 doc::capture_document(*last_figure_);
-                node = snap.axes->node_id();
+                node = ax->node_id();
             }
             annotations_.remove(uidx);
             if (undo_mgr_)
@@ -1922,10 +1927,10 @@ bool DataInteraction::on_mouse_click_annotate(int button, double screen_x, doubl
             const Annotation snap = annotations_.annotations()[idx];
             // capture_document gives the axes their node ids; snap.axes is live here.
             std::uint64_t node = 0;
-            if (snap.axes && last_figure_)
+            if (const Axes* ax = snap.axes.get(); ax && last_figure_)
             {
                 doc::capture_document(*last_figure_);
-                node = snap.axes->node_id();
+                node = ax->node_id();
             }
             const auto       alive = alive_.watch();
             const StepFigure on    = step_figure(last_figure_);
@@ -2581,18 +2586,19 @@ uint64_t fnv_mix(uint64_t h, const T& v)
 // with every figure, as before.
 bool DataInteraction::marker_belongs_to(const DataMarker& m, const Figure& figure)
 {
-    if (m.axes)
-        return figure_owns_axes(figure, m.axes);
-    if (m.axes3d)
-        return figure_owns_axes(figure, m.axes3d);
-    if (m.series)
-        return figure_owns_series(figure, m.series);
+    if (const Axes* ax = m.axes.get())
+        return figure_owns_axes(figure, ax);
+    if (const Axes3D* ax3d = m.axes3d.get())
+        return figure_owns_axes(figure, ax3d);
+    if (const Series* s = m.series.get())
+        return figure_owns_series(figure, s);
     return true;
 }
 
 bool DataInteraction::annotation_belongs_to(const Annotation& a, const Figure& figure)
 {
-    return !a.axes || figure_owns_axes(figure, a.axes);
+    const Axes* ax = a.axes.get();
+    return !ax || figure_owns_axes(figure, ax);
 }
 
 uint64_t DataInteraction::overlay_fingerprint(const Figure& figure) const
@@ -2687,31 +2693,34 @@ OverlaySnapshot DataInteraction::capture_overlay_snapshot(const Figure& figure) 
         if (!marker_belongs_to(m, figure))
             continue;
         OverlaySnapshot::MarkerEntry me;
-        me.data_x       = m.data_x;
-        me.data_y       = m.data_y;
-        me.data_z       = m.data_z;
-        me.is_3d        = m.is_3d;
-        me.series_label = m.series_label;
-        me.point_index  = m.point_index;
+        me.data_x          = m.data_x;
+        me.data_y          = m.data_y;
+        me.data_z          = m.data_z;
+        me.is_3d           = m.is_3d;
+        me.series_label    = m.series_label;
+        me.point_index     = m.point_index;
+        const Axes*   ax   = m.axes.get();
+        const Axes3D* ax3d = m.axes3d.get();
+        const Series* s    = m.series.get();
         if (m.is_3d)
         {
-            me.axes_index   = resolve_axes3d_index(m.axes3d);
-            me.series_index = resolve_series_index(m.axes3d, m.series);
+            me.axes_index   = resolve_axes3d_index(ax3d);
+            me.series_index = resolve_series_index(ax3d, s);
         }
-        else if (m.axes && m.axes->is_twin())
+        else if (ax && ax->is_twin())
         {
             // A tip on the right Y axis (twinx): its host's index, and the
             // series counted after the host's own (an older reader falls back
             // to the label).
-            const Axes* host = m.axes->twin_host();
-            const int   si   = resolve_series_index(m.axes, m.series);
+            const Axes* host = ax->twin_host();
+            const int   si   = resolve_series_index(ax, s);
             me.axes_index    = resolve_axes_index(host);
             me.series_index  = si < 0 ? -1 : static_cast<int>(host->series().size()) + si;
         }
         else
         {
-            me.axes_index   = resolve_axes_index(m.axes);
-            me.series_index = resolve_series_index(m.axes, m.series);
+            me.axes_index   = resolve_axes_index(ax);
+            me.series_index = resolve_series_index(ax, s);
         }
         snap.markers.push_back(std::move(me));
     }
@@ -2729,7 +2738,7 @@ OverlaySnapshot DataInteraction::capture_overlay_snapshot(const Figure& figure) 
         ae.text_color = ann.text_color;
         ae.offset_x   = ann.offset_x;
         ae.offset_y   = ann.offset_y;
-        ae.axes_index = resolve_axes_index(ann.axes);
+        ae.axes_index = resolve_axes_index(ann.axes.get());
         snap.annotations.push_back(std::move(ae));
     }
 

@@ -299,4 +299,50 @@ TEST_F(LogOverlayImGuiTest, BoxSelectHitsPointsWhereTheyAreDrawn)
     EXPECT_EQ(hits, 0u);
 }
 
+// A tip whose series was removed from its axes (the axes own it) stays in the
+// manager until pruned, but no query path touches the dead series.
+TEST_F(LogOverlayImGuiTest, MarkerOnSeriesRemovedFromItsAxesIsSkipped)
+{
+    LogAxes            t;
+    std::vector<float> x = {10.0f};
+    std::vector<float> y = {4.0f};
+    Series&            s = t.ax.line(x, y);
+    DataMarkerManager  markers;
+    markers.set_theme_manager(&theme_);   // draw() reads the palette up front
+    markers.add(10.0, 4.0, &s, 0, &t.ax);
+    ASSERT_EQ(markers.count(), 1u);
+
+    ASSERT_TRUE(t.ax.remove_series(0));   // no remove_for_series call
+
+    const AxisMapping m(t.ax);
+    EXPECT_EQ(markers.hit_test(mid_x(), mid_y(), m, 6.0f), -1);
+    markers.draw(m);   // must not touch the dead series
+    EXPECT_EQ(markers.count(), 1u);
+
+    markers.prune();
+    EXPECT_EQ(markers.count(), 0u);
+}
+
+// An annotation whose axes was destroyed keeps its entry until pruned, but
+// draw and hit-test skip it instead of dereferencing the dead axes.
+TEST_F(LogOverlayImGuiTest, AnnotationOnDestroyedAxesIsSkipped)
+{
+    LogAxes           t;
+    auto              gone = std::make_unique<Axes>();
+    AnnotationManager mgr;
+    mgr.set_theme_manager(&theme_);
+    mgr.add(10.0, 4.0, gone.get());
+    ASSERT_EQ(mgr.count(), 1u);
+
+    gone.reset();   // axes destroyed; the annotation's axes ref is dead
+
+    const AxisMapping m(t.ax);
+    EXPECT_EQ(mgr.hit_test(mid_x(), mid_y(), m, 6.0f), -1);
+    mgr.draw(m);   // must not touch the dead axes
+    EXPECT_EQ(mgr.count(), 1u);
+
+    mgr.prune();
+    EXPECT_EQ(mgr.count(), 0u);
+}
+
 #endif   // SPECTRA_TEST_LOG_OVERLAYS

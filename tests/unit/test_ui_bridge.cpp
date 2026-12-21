@@ -571,3 +571,52 @@ TEST_F(UiBridgeFixture, ViewHomeAndResetKeepTheBridgeQuiet)
     EXPECT_EQ(pass(), 0u);
     EXPECT_EQ(sent_ops_, 0u);
 }
+
+// ─── The edit-API paths of feat/ui-edits ──────────────────────────────────────
+// Subplots, visibility and the legend hook now go through edit() / edit_structure
+// themselves; the bridge must stay quiet and the undo steps answered.
+
+TEST_F(UiBridgeFixture, AddSubplotBelowCommandReachesTheBackendAtOnce)
+{
+    // figure.add_subplot_below: edit_structure() of a new 2D axes — a Layout
+    // change; the bridge must still find nothing afterwards.
+    ASSERT_TRUE(ui_->cmd_registry.execute("figure.add_subplot_below"));
+    const size_t before = sent_ops_;
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_GT(sent_ops_, before);
+    ASSERT_TRUE(undo_step());
+    EXPECT_EQ(pass(), 0u);
+    ASSERT_TRUE(redo_step());
+    EXPECT_EQ(pass(), 0u);
+}
+
+TEST_F(UiBridgeFixture, AddSubplotRightCommandReachesTheBackendAtOnce)
+{
+    // figure.add_subplot_right: the same edit_structure() Layout path, side by
+    // side.
+    ASSERT_TRUE(ui_->cmd_registry.execute("figure.add_subplot_right"));
+    const size_t before = sent_ops_;
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_GT(sent_ops_, before);
+    ASSERT_TRUE(undo_step());
+    EXPECT_EQ(pass(), 0u);
+    ASSERT_TRUE(redo_step());
+    EXPECT_EQ(pass(), 0u);
+}
+
+TEST_F(UiBridgeFixture, ChangeVisibilitySeriesOpReachesTheBackendAtOnce)
+{
+    // series_ops::change_visibility(): the function the legend hook (and the
+    // inspector) calls to show / hide one series as an undoable edit().
+    const auto& host = ui_->imgui_ui->series_ops_host();
+    Series*     s    = first_series();
+    ASSERT_TRUE(
+        series_ops::change_visibility(host, top(), "Hide series", [s] { s->visible(false); }));
+    const size_t before = sent_ops_;
+    EXPECT_EQ(pass(), 0u);
+    EXPECT_GT(sent_ops_, before);
+    ASSERT_TRUE(undo_step());
+    EXPECT_EQ(pass(), 0u);
+    ASSERT_TRUE(redo_step());
+    EXPECT_EQ(pass(), 0u);
+}

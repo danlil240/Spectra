@@ -176,11 +176,14 @@ void WindowUndo::flip(Step& step)
         return;
 
     ops_.queue(step.figure, kept);
-    const bool structure = std::ranges::any_of(kept,
+    const bool                 structure = std::ranges::any_of(kept,
                                                [](const ipc::SeriesOp& op)
                                                { return op.kind != ipc::SeriesOp::Kind::Set; });
-    if (structure || !ipc::update_figure(*fig, before.doc, ops_.shadow(step.figure, *cache)))
-        rebuild_ = true;
+    const std::vector<uint8_t> after     = ops_.shadow(step.figure, *cache);
+    const bool ok = structure ? apply_live(*fig, step.figure, kept, before.doc, after, &hooks_)
+                              : ipc::update_figure(*fig, before.doc, after);
+    if (!ok && std::ranges::find(rebuild_, step.figure) == rebuild_.end())
+        rebuild_.push_back(step.figure);
 }
 
 void WindowUndo::received(const ipc::StateOpsPayload& p, ipc::WindowId self)
@@ -189,9 +192,9 @@ void WindowUndo::received(const ipc::StateOpsPayload& p, ipc::WindowId self)
         touches_.note(p.figure_id, p.ops);
 }
 
-bool WindowUndo::take_rebuild()
+std::vector<uint64_t> WindowUndo::take_rebuild()
 {
-    return std::exchange(rebuild_, false);
+    return std::exchange(rebuild_, {});
 }
 
 }   // namespace spectra::agent

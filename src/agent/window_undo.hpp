@@ -13,9 +13,10 @@
 // Undo and redo are the same flip of a step: the ops it holds, without what
 // someone else changed since the step was last flipped or made
 // (ipc::OpsTouches), and without those that no longer apply, go to the
-// backend; their inverse becomes the step.  Property changes apply to the
-// built figure in place; structure changes build it again (the UI holds
-// pointers into it), as another window's do.
+// backend; their inverse becomes the step.  They apply to the built figure
+// where it is, as another window's do (agent/window_replica.hpp): property
+// changes in place, structure ops as they are; only a figure that does not
+// take them is built again.
 //
 // An action stays as it is (callbacks) when no ops were queued for it (its
 // state is not in the document: a 3D view, the UI) or it belongs to a plugin.
@@ -37,6 +38,7 @@
 #include <span>
 #include <vector>
 
+#include "agent/window_replica.hpp"
 #include "ipc/figure_document.hpp"
 #include "ipc/message.hpp"
 #include "ipc/ops_touches.hpp"
@@ -82,9 +84,13 @@ class WindowUndo : public std::enable_shared_from_this<WindowUndo>
     // they changed alone.
     void received(const ipc::StateOpsPayload& p, ipc::WindowId self);
 
-    // A flip changed structure: the figures must be built again from the
-    // cache (once; the flag clears).
-    bool take_rebuild();
+    // Run around a flip's ops that take series or axes out of a built
+    // figure (agent/window_replica.hpp).
+    void set_hooks(StructureHooks hooks) { hooks_ = std::move(hooks); }
+
+    // The figures (IPC ids) a flip could not change in place: they must be
+    // built again from the cache (once; the list empties).
+    std::vector<uint64_t> take_rebuild();
 
     // Figure @p figure_id is gone from this window.
     void forget(uint64_t figure_id) { touches_.forget(figure_id); }
@@ -99,10 +105,11 @@ class WindowUndo : public std::enable_shared_from_this<WindowUndo>
 
     void flip(Step& step);
 
-    WindowOps&      ops_;
-    Figures         figures_;
-    ipc::OpsTouches touches_;
-    bool            rebuild_ = false;
+    WindowOps&            ops_;
+    Figures               figures_;
+    StructureHooks        hooks_;
+    ipc::OpsTouches       touches_;
+    std::vector<uint64_t> rebuild_;
 };
 
 }   // namespace spectra::agent

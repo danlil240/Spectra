@@ -26,15 +26,16 @@
 // from the cache drops them.
 //
 // The window changes its own figure at once and keeps that change until the
-// backend answers.  Every STATE_OPS goes to the window's cache.  The built
-// figure's structure is not changed in place (the UI holds pointers into
-// it): its own ops are there already; another window's structure ops, or its
-// own after a rebuild from the cache dropped them, build it again.  Property
-// changes from elsewhere (others' Set ops, a client's properties) are applied
-// in place by the caller, which moves the figure from the shadow before the
-// change to the shadow after it: this window's unanswered edits stay on top.
-// A refused request builds the figure again from the cache, the backend's
-// state.
+// backend answers.  Every STATE_OPS goes to the window's cache.  Its own
+// answered ops are in the built figure already; another window's structure
+// ops, or its own after a rebuild of the figure from the cache dropped them,
+// the caller applies to the built figure as they are
+// (agent/window_replica.hpp).  Property changes from elsewhere (others' Set
+// ops, a client's properties) are applied in place by the caller, which
+// moves the figure from the shadow before the change to the shadow after it:
+// this window's unanswered edits stay on top.  Only a figure that cannot be
+// brought there is built again from the cache, and so is one whose request
+// the backend refused (its state).
 
 #include <cstdint>
 #include <optional>
@@ -142,28 +143,42 @@ class WindowOps
     std::vector<ipc::ReqApplyOpsPayload> take();
     void sent(ipc::RequestId request, const ipc::ReqApplyOpsPayload& payload);
 
+    // What the built figure needs after a STATE_OPS (receive()).
+    enum class Received
+    {
+        // Nothing but properties: the caller moves the built figure from the
+        // shadow() before receive() to the one after it.  Also this window's
+        // own answer, whose ops the figure shows already.
+        InPlace,
+        // Structure ops the built figure does not show (another window's, or
+        // this window's from a request sent before the figure's last
+        // rebuilt()): the caller applies them to it, then moves it to the
+        // shadow() after (agent/window_replica.hpp).
+        ApplyLive,
+        // The cache did not take the ops (logged; the backend's mistake):
+        // build the figure again from the cache.
+        CacheFailed,
+    };
+
     // A STATE_OPS for figure p.figure_id: applies it to @p cache (nullptr when
     // the window does not have the figure: nothing to do; the request is
     // answered all the same) and answers this window's request when
-    // p.window_id is @p self.  True when the figures must be built again from
-    // the cache: the ops change structure (not only Set) and came from
-    // another window or from a request sent before the last rebuild(), or the
-    // cache did not take them (logged; the backend's mistake).  Otherwise
-    // the caller moves the built figure from the shadow() before this call
-    // to the one after it.
-    bool receive(const ipc::StateOpsPayload& p, ipc::WindowId self, ipc::FigureDocument* cache);
+    // p.window_id is @p self.
+    Received receive(const ipc::StateOpsPayload& p, ipc::WindowId self, ipc::FigureDocument* cache);
 
-    // The window built its figures again from the cache: they no longer show
-    // the changes of the requests not answered yet.
+    // The window built its figures again from the cache (all of them, or
+    // only figure @p figure_id): they no longer show the changes of the
+    // requests not answered yet.
     void rebuilt();
+    void rebuilt(uint64_t figure_id);
 
     // A RESP_ERR @p code for @p request: true when the request was one of
-    // these and the figures must be built again from the cache (the series it
-    // removed are no longer this window's to create again).  403 is a figure
-    // that takes no requests (drawn by its app): its property edits stay in
-    // this window from now on (bridge() skips it) and only a request that
-    // changed structure builds it again.
-    bool refused(ipc::RequestId request, uint32_t code);
+    // these and its figure (in @p figure when given) must be built again
+    // from the cache (the series it removed are no longer this window's to
+    // create again).  403 is a figure that takes no requests (drawn by its
+    // app): its property edits stay in this window from now on (bridge()
+    // skips it) and only a request that changed structure builds it again.
+    bool refused(ipc::RequestId request, uint32_t code, uint64_t* figure = nullptr);
 
     // Figure @p figure_id takes no requests (refused with 403): its property
     // edits stay in this window.
@@ -191,7 +206,7 @@ class WindowOps
         std::vector<uint64_t>      removed;         // its Remove ops' series
         std::vector<uint64_t>      created;         // its Create ops' series
         std::vector<ipc::SeriesOp> ops;             // all of them, for shadow()
-        bool                       stale = false;   // a rebuild() came after it
+        bool                       stale = false;   // a rebuilt() of its figure came after it
     };
     std::unordered_map<ipc::RequestId, Pending> pending_;
 };

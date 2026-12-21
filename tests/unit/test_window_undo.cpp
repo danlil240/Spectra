@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "agent/window_ops.hpp"
+#include "agent/window_replica.hpp"
 #include "agent/window_undo.hpp"
 #include "doc/doc_state.hpp"
 #include "ipc/figure_document.hpp"
@@ -139,8 +140,29 @@ ipc::ReqApplyOpsPayload answer(agent::WindowOps& ops, Built& b, ipc::RequestId i
     p.window_id  = SELF;
     p.request_id = id;
     p.ops        = req.ops;
-    EXPECT_FALSE(ops.receive(p, SELF, &b.cache));
+    EXPECT_EQ(ops.receive(p, SELF, &b.cache), agent::WindowOps::Received::InPlace);
     return req;
+}
+
+// Document and samples of @p f, for comparing two figures.
+std::pair<std::vector<uint8_t>, std::vector<std::vector<uint8_t>>> state_of(const Figure& f)
+{
+    auto d = ipc::capture_figure_document(f, FIG);
+    EXPECT_TRUE(d);
+    if (!d)
+        return {};
+    std::vector<std::vector<uint8_t>> s;
+    for (auto& x : d->samples)
+        s.push_back(std::move(x.data));
+    return {std::move(d->doc), std::move(s)};
+}
+
+// The built figure @p live shows what the cache builds: the backend's state.
+void expect_shows_cache(const Figure& live, const ipc::FigureDocument& cache)
+{
+    auto built = ipc::build_figure(cache);
+    ASSERT_TRUE(built);
+    EXPECT_TRUE(state_of(live) == state_of(*built)) << "the figure is not the cache's";
 }
 
 }   // namespace
@@ -292,7 +314,7 @@ TEST(WindowUndo, AnotherWindowsChangeIsLeftAlone)
 
     w.undo->received(other, SELF);
     const auto before = w.ops.shadow(FIG, w.b.cache);
-    EXPECT_FALSE(w.ops.receive(other, SELF, &w.b.cache));
+    EXPECT_EQ(w.ops.receive(other, SELF, &w.b.cache), agent::WindowOps::Received::InPlace);
     const auto after = w.ops.shadow(FIG, w.b.cache);
     ASSERT_TRUE(ipc::update_figure(w.b.fig, before, after));
 
@@ -304,7 +326,8 @@ TEST(WindowUndo, AnotherWindowsChangeIsLeftAlone)
 }
 
 // A delete undoes with a Create of the series, with its node ID and the
-// samples the cache held before the delete.
+// samples the cache held before the delete; the Create applies to the built
+// figure where it is (no rebuild), which then shows the backend's state.
 TEST(WindowUndo, DeleteUndoesWithACreate)
 {
     Window w;
@@ -328,7 +351,8 @@ TEST(WindowUndo, DeleteUndoesWithACreate)
 
     EXPECT_TRUE(w.mgr.undo());
     EXPECT_FALSE(called);
-    EXPECT_TRUE(w.undo->take_rebuild()) << "a structure change rebuilds";
+    EXPECT_TRUE(w.undo->take_rebuild().empty()) << "the Create applies in place";
+    EXPECT_TRUE(series_with(w.b.fig, id)) << "the series is back in the built figure";
     const auto req = answer(w.ops, w.b, 8);
     ASSERT_EQ(req.ops.size(), 1u);
     const ipc::SeriesOp& create = req.ops[0];
@@ -337,6 +361,7 @@ TEST(WindowUndo, DeleteUndoesWithACreate)
     ASSERT_EQ(create.samples.size(), want.size());
     for (size_t i = 0; i < want.size(); ++i)
         EXPECT_EQ(create.samples[i], want[i]);
+    expect_shows_cache(w.b.fig, w.b.cache);
 }
 
 // A step survives the figure being built again from the cache as a rebuild
@@ -363,6 +388,68 @@ TEST(WindowUndo, AStepOutlivesARebuild)
     const auto req = answer(w.ops, w.b, 8);
     ASSERT_EQ(req.ops.size(), 1u);
     EXPECT_EQ(req.ops[0].kind, ipc::SeriesOp::Kind::Set);
+}
+
+// spectra-window builds again only the figure that did not take a change:
+// the other figures' steps stay (and the rebuilt figure's own steps made of
+// ops), and undo as ops on their figures, which are the same objects.
+TEST(WindowUndo, OtherFiguresStepsSurviveAOneFigureRebuild)
+{
+    constexpr uint64_t FIG_B = FIG + 1;
+    Built              a, b;
+    build(a, 2);
+    build(b, 2);
+    b.cache.figure_id = FIG_B;
+    Figure* a_live    = &a.fig;
+
+    agent::WindowOps ops;
+    ops.set_client(SELF);
+    UndoManager mgr;
+    const auto  undo = std::make_shared<agent::WindowUndo>(
+        ops,
+        agent::WindowUndo::Figures{
+            [] { return std::vector<uint64_t>{FIG, FIG_B}; },
+            [&](uint64_t id) -> Figure*
+            { return id == FIG ? a_live : (id == FIG_B ? &b.fig : nullptr); },
+            [&](uint64_t id) -> const ipc::FigureDocument*
+            { return id == FIG ? &a.cache : (id == FIG_B ? &b.cache : nullptr); }});
+    mgr.set_push_hook([&](UndoAction& x) { undo->pushed(x); });
+    mgr.set_edit_hook([&](const DocEdit& e, UndoAction& x) { return undo->edited(e, x); });
+
+    // A step on B, then one on A.
+    LineSeries* line     = b.lines[0];
+    const Color original = line->color();
+    ASSERT_TRUE(edit(&mgr, b.fig, "colour", [&] { line->color(Color(0.9f, 0.1f, 0.2f, 1.f)); }));
+    EXPECT_EQ(answer(ops, b, 7).figure_id, FIG_B);
+    const float width = a.lines[0]->width();
+    ASSERT_TRUE(edit(&mgr, a.fig, "width", [&] { a.lines[0]->width(width + 3.f); }));
+    EXPECT_EQ(answer(ops, a, 8).figure_id, FIG);
+    // A callback step (no figure of its own) goes with any rebuild.
+    bool called = false;
+    push_tracked(mgr, called);
+    ASSERT_EQ(mgr.undo_count(), 3u);
+
+    // A is built again on its own, as spectra-window does.
+    mgr.remove_if([](const UndoAction& x) { return !x.by_ops; });
+    auto again = agent::build_again(FIG, a.cache, ops);
+    ASSERT_TRUE(again);
+    a_live = again.get();
+    EXPECT_EQ(mgr.undo_count(), 2u) << "the steps made of ops stay";
+
+    // A's step undoes on its new figure, B's on B, the same objects.
+    EXPECT_TRUE(mgr.undo());
+    auto* s = dynamic_cast<LineSeries*>(series_with(*again, a.lines[0]->node_id()));
+    ASSERT_TRUE(s);
+    EXPECT_FLOAT_EQ(s->width(), width);
+    EXPECT_EQ(answer(ops, a, 9).figure_id, FIG);
+    EXPECT_TRUE(mgr.undo());
+    expect_color(line->color(), original);
+    const auto back = answer(ops, b, 10);
+    EXPECT_EQ(back.figure_id, FIG_B);
+    ASSERT_EQ(back.ops.size(), 1u);
+    EXPECT_EQ(back.ops[0].series, line->node_id());
+    EXPECT_FALSE(called);
+    EXPECT_TRUE(undo->take_rebuild().empty());
 }
 
 // An action with no ops queued for it keeps its callbacks.

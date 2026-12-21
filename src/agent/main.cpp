@@ -19,6 +19,7 @@
 #include "../ipc/codec.hpp"
 #include "../ipc/figure_document.hpp"
 #include "agent/window_ops.hpp"
+#include "agent/window_replica.hpp"
 #include "agent/window_undo.hpp"
 #include "../ipc/message.hpp"
 #include "../ipc/transport.hpp"
@@ -172,55 +173,6 @@ bool send_ipc(spectra::ipc::Connection& conn,
 
 // The figures the backend sent as documents (protocol 2), by IPC figure id.
 using DocumentCache = std::unordered_map<uint64_t, spectra::ipc::FigureDocument>;
-
-// Takes a document event into @p cache and, where it can, into the built
-// figure @p live (nullptr when it is not built).  New properties move the
-// figure from its shadow before to its shadow after (@p ops: this window's
-// unanswered edits stay on top; nullptr: none).  True when the figures must
-// be built again from the cache.
-bool apply_document_event(DocumentCache&                          cache,
-                          spectra::ipc::DocumentReceiver::Event&& e,
-                          spectra::Figure*                        live,
-                          const spectra::agent::WindowOps*        ops)
-{
-    using Kind        = spectra::ipc::DocumentReceiver::Event::Kind;
-    const uint64_t id = e.document.figure_id;
-    if (e.kind == Kind::Full)
-    {
-        if (e.series_from)
-        {
-            auto had = cache.find(id);
-            if (had == cache.end()
-                || !spectra::ipc::keep_samples(had->second, e.document, *e.series_from))
-                // Only the backend's own mistake gets here: the series that
-                // kept their samples are empty in this window.
-                SPECTRA_LOG_WARN("window",
-                                 "figure {}: the series map does not fit what this window has",
-                                 id);
-        }
-        cache[id] = std::move(e.document);
-        return true;
-    }
-    auto it = cache.find(id);
-    if (it == cache.end())
-        return false;   // a change for a figure this window does not have
-    if (e.kind == Kind::Properties)
-    {
-        if (!ops)
-        {
-            const bool updated =
-                !live || spectra::ipc::update_figure(*live, it->second.doc, e.document.doc);
-            it->second.doc = std::move(e.document.doc);
-            return !updated;
-        }
-        const std::vector<uint8_t> before = ops->shadow(id, it->second);
-        it->second.doc                    = std::move(e.document.doc);
-        return live && !spectra::ipc::update_figure(*live, before, ops->shadow(id, it->second));
-    }
-    const bool applied = !live || spectra::ipc::apply_figure_samples(*live, e.samples);
-    it->second.store(std::move(e.samples));
-    return !applied;
-}
 
 // SET_LIVE_FPS: whether figure op.figure_id streams live, and at what rate.
 // Takes it into the built figure @p live (nullptr when it is not built) and
@@ -495,7 +447,22 @@ int main(int argc, char* argv[])
             if (spectra::ipc::DocumentReceiver::handles(msg.header.type))
             {
                 if (auto e = document_receiver.receive(msg))
-                    apply_document_event(document_cache, std::move(*e), nullptr, nullptr);
+                {
+                    // Nothing is built yet: into the cache only.
+                    const uint64_t id     = e->document.figure_id;
+                    auto           it     = document_cache.find(id);
+                    const bool     cached = it != document_cache.end();
+                    if (cached || e->kind == spectra::ipc::DocumentReceiver::Event::Kind::Full)
+                    {
+                        if (!cached)
+                            it = document_cache.try_emplace(id).first;
+                        spectra::agent::take_document(it->second,
+                                                      cached,
+                                                      std::move(*e),
+                                                      nullptr,
+                                                      nullptr);
+                    }
+                }
             }
             else if (msg.header.type == spectra::ipc::MessageType::CMD_ASSIGN_FIGURES)
             {
@@ -1020,6 +987,189 @@ int main(int argc, char* argv[])
             mgr.set_push_hook(undo_hook);
             mgr.set_edit_hook(edit_hook);
         });
+
+    // ── The built figures as live replicas (agent/window_replica.hpp) ────
+    // Every window's UI (torn-off ones too).
+    const auto for_each_ui = [&](auto&& fn)
+    {
+        std::unordered_set<spectra::WindowUIContext*> seen;
+        const auto                                    visit = [&](spectra::WindowUIContext* ui)
+        {
+            if (ui && seen.insert(ui).second)
+                fn(*ui);
+        };
+        visit(ui_ctx_ptr);
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+        if (window_mgr)
+            for (auto* wctx : window_mgr->windows())
+                if (wctx)
+                    visit(wctx->ui_ctx.get());
+#endif
+    };
+    // Undo actions with callbacks may hold pointers into a figure's axes and
+    // series (they carry no reliable figure: a plugin's token, or none), so
+    // they go when a figure loses series or axes; steps made of ops
+    // (agent/window_undo.hpp) reach none and stay.
+    const auto drop_callback_steps = [&]
+    {
+        for_each_undo([](spectra::UndoManager& mgr)
+                      { mgr.remove_if([](const spectra::UndoAction& a) { return !a.by_ops; }); });
+    };
+    // Drops every window's UI pointers into @p fig's axes and series, as
+    // WindowUIContext::clear_figure_caches() does but keeping the undo steps
+    // (drop_callback_steps()).  Returns the windows whose input handler
+    // showed @p fig: show_in() points them at it (or its new build) again.
+    const auto forget_figure = [&](spectra::Figure* fig)
+    {
+        std::vector<spectra::WindowUIContext*> showing;
+        for_each_ui(
+            [&](spectra::WindowUIContext& ui)
+            {
+#ifdef SPECTRA_USE_IMGUI
+                if (ui.data_interaction)
+                    ui.data_interaction->clear_figure_cache(fig);
+                for (auto& ax : fig->axes_mut())
+                    if (ax)
+                        ui.axis_link_mgr.remove_from_all(ax.get());
+                for (auto& ab : fig->all_axes_mut())
+                    if (auto* a3 = dynamic_cast<spectra::Axes3D*>(ab.get()))
+                        ui.axis_link_mgr.remove_from_all_3d(a3);
+                if (ui.imgui_ui)
+                    ui.imgui_ui->clear_figure_cache(fig);
+#endif
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+                if (ui.input_handler.figure() == fig)
+                    showing.push_back(&ui);
+                ui.input_handler.clear_figure_cache(fig);
+#endif
+                (void)ui;
+                (void)fig;
+            });
+        return showing;
+    };
+    const auto show_in =
+        [&](const std::vector<spectra::WindowUIContext*>& uis, spectra::Figure* fig)
+    {
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+        for (auto* ui : uis)
+        {
+            ui->input_handler.set_figure(fig);
+            if (!fig->axes().empty() && fig->axes()[0])
+            {
+                ui->input_handler.set_active_axes(fig->axes()[0].get());
+                const auto& vp = fig->axes()[0]->viewport();
+                ui->input_handler.set_viewport(vp.x, vp.y, vp.w, vp.h);
+            }
+            else
+                ui->input_handler.set_active_axes(nullptr);
+        }
+#else
+        (void)uis;
+        (void)fig;
+#endif
+    };
+    // Ops that take series or axes out of a built figure (another window's,
+    // an undo's): the series reach their axes' series-removed callback (the
+    // renderer, data tips, the inspector); before a Layout, which may drop
+    // axes, the UI lets go of the figure's axes and comes back after it.
+    std::vector<spectra::WindowUIContext*> showing_layout;
+    const spectra::agent::StructureHooks   structure_hooks{
+        [&](uint64_t, spectra::Figure& fig, bool layout)
+        {
+            drop_callback_steps();
+            if (layout)
+                showing_layout = forget_figure(&fig);
+        },
+        [&](uint64_t, spectra::Figure& fig, bool layout)
+        {
+            if (layout)
+                show_in(showing_layout, &fig);
+            showing_layout.clear();
+        }};
+    window_undo->set_hooks(structure_hooks);
+
+    // Figures (IPC ids) to build again from the cache, one by one, at the end
+    // of this pass: the backend's change did not apply to them in place.
+    std::vector<uint64_t> rebuild_ids;
+    // Builds figure @p id again from its cache in place of the built one,
+    // under the same registry ID (its tab, dock pane and window stay); the
+    // other figures are left as they are.  False when it is not built or its
+    // cache does not build: the caller builds them all again.
+    const auto rebuild_one = [&](uint64_t id) -> bool
+    {
+        size_t slot = built_figures.size();
+        for (size_t i = 0; i < built_figures.size() && i < all_ids.size(); ++i)
+            if (id != 0 && built_figures[i] == id)
+            {
+                slot = i;
+                break;
+            }
+        const auto d = document_cache.find(id);
+        if (slot == built_figures.size() || slot >= all_ids.size() || d == document_cache.end())
+            return false;
+        const spectra::FigureId reg_id = all_ids[slot];
+        spectra::Figure*        old    = registry.get(reg_id);
+        if (!old)
+            return false;
+        auto fig = spectra::agent::build_again(id, d->second, window_ops);
+        if (!fig)
+            return false;
+        const uint32_t sw = backend->swapchain_width();
+        const uint32_t sh = backend->swapchain_height();
+        if (sw > 0 && sh > 0)
+            fig->set_size(sw, sh);
+        float fps = d->second.live_fps;
+        for (const auto& snap : figure_cache)
+            if (snap.figure_id == id)
+                fps = std::max(fps, snap.live_fps);
+        if (fps > 0.0f)
+        {
+            fig->anim_.live_streaming = true;
+            fig->anim_.fps            = fps;
+        }
+
+        // Nothing may point into the old figure once it goes.
+        drop_callback_steps();
+        const auto       showing = forget_figure(old);
+        auto             gone    = registry.replace(reg_id, std::move(fig));
+        spectra::Figure* now     = registry.get(reg_id);
+        for_each_ui(
+            [&](spectra::WindowUIContext& ui)
+            {
+#ifdef SPECTRA_USE_IMGUI
+                if (ui.per_window_active_figure == old)
+                    ui.per_window_active_figure = now;
+                if (ui.fig_mgr)
+                {
+                    const auto ids = ui.fig_mgr->figure_ids();
+                    if (std::find(ids.begin(), ids.end(), reg_id) != ids.end())
+                    {
+                        // Its view state is keyed by the old axes and
+                        // series: a fresh one, with the tab's title.
+                        spectra::FigureState& st = ui.fig_mgr->state(reg_id);
+                        spectra::FigureState  fresh(reg_id, now);
+                        fresh.set_custom_title(st.custom_title());
+                        fresh.set_is_modified(st.is_modified());
+                        fresh.set_undo_manager(st.undo_manager());
+                        st = std::move(fresh);
+                    }
+                }
+#endif
+                (void)ui;
+            });
+        if (frame_state.active_figure == old)
+            frame_state.active_figure = now;
+        if (active_figure == old)
+            active_figure = now;
+        show_in(showing, now);
+        // Its GPU data goes: the figure's own (deferred until the frames in
+        // flight are done), its axes' and series' as they are destroyed (the
+        // renderer watches them).
+        if (renderer_ptr)
+            renderer_ptr->notify_figure_removed(gone.get());
+        gone.reset();
+        return true;
+    };
 #ifdef SPECTRA_USE_IMGUI
     {
         // The IPC id and built figure of the figure that owns @p owner.
@@ -1119,12 +1269,14 @@ int main(int argc, char* argv[])
             if (conn->send(m))
                 window_ops.sent(m.header.request_id, req);
             else
-                cache_dirty = true;   // not sent: show the backend's state again
+                // Not sent: show the backend's state of the figure again.
+                rebuild_ids.push_back(req.figure_id);
         }
-        // An undo or redo that changed structure: build the figures again, after
-        // its ops went out (the rebuild leaves them for the answer to show).
-        if (window_undo->take_rebuild())
-            cache_dirty = true;
+        // An undo or redo that did not apply to its figure in place: build it
+        // again, after its ops went out (the rebuild leaves them for the
+        // answer to show).
+        for (const uint64_t id : window_undo->take_rebuild())
+            rebuild_ids.push_back(id);
 
             // ── Drain all pending IPC messages (non-blocking) ────────────────
 #ifndef _WIN32
@@ -1179,9 +1331,22 @@ int main(int argc, char* argv[])
                     auto e = document_receiver.receive(msg);
                     if (!e)
                         break;
-                    spectra::Figure* live = built_figure(e->document.figure_id);
-                    if (apply_document_event(document_cache, std::move(*e), live, &window_ops))
-                        cache_dirty = true;
+                    const uint64_t id     = e->document.figure_id;
+                    auto           it     = document_cache.find(id);
+                    const bool     cached = it != document_cache.end();
+                    if (cached || e->kind == spectra::ipc::DocumentReceiver::Event::Kind::Full)
+                    {
+                        if (!cached)
+                            it = document_cache.try_emplace(id).first;
+                        spectra::Figure* live = built_figure(id);
+                        if (spectra::agent::take_document(it->second,
+                                                          cached,
+                                                          std::move(*e),
+                                                          live,
+                                                          &window_ops)
+                                .rebuild)
+                            rebuild_ids.push_back(id);
+                    }
                     // Wake the event loop to draw the change (an idle window
                     // only redraws when something marks it dirty).
                     session.redraw_tracker().mark_dirty("ipc_document");
@@ -1252,21 +1417,17 @@ int main(int argc, char* argv[])
                     spectra::ipc::FigureDocument* cache =
                         d == document_cache.end() ? nullptr : &d->second;
                     spectra::Figure* live = built_figure(p->figure_id);
-                    // Property sets apply in place, under this window's
-                    // unanswered edits.
-                    const std::vector<uint8_t> before =
-                        cache && live ? window_ops.shadow(p->figure_id, *cache)
-                                      : std::vector<uint8_t>{};
                     window_undo->received(*p, ipc_window_id);
-                    if (window_ops.receive(*p, ipc_window_id, cache))
-                        cache_dirty = true;
-                    else if (cache && live)
-                    {
-                        // Unchanged for this window's own answered requests.
-                        const std::vector<uint8_t> after = window_ops.shadow(p->figure_id, *cache);
-                        if (after != before && !spectra::ipc::update_figure(*live, before, after))
-                            cache_dirty = true;
-                    }
+                    // Into the built figure where it is: properties in
+                    // place, under this window's unanswered edits; another
+                    // window's structure ops as they are.
+                    if (spectra::agent::receive_ops(window_ops,
+                                                    *p,
+                                                    ipc_window_id,
+                                                    cache,
+                                                    live,
+                                                    &structure_hooks))
+                        rebuild_ids.push_back(p->figure_id);
                     session.redraw_tracker().mark_dirty("ipc_ops");
                     break;
                 }
@@ -1275,17 +1436,18 @@ int main(int argc, char* argv[])
                     break;
                 case spectra::ipc::MessageType::RESP_ERR:
                 {
-                    const auto     err   = spectra::ipc::decode_resp_err(msg.payload);
-                    const uint32_t code  = err ? err->code : 0u;
-                    const size_t   was   = window_ops.pending();
-                    const bool     again = window_ops.refused(msg.header.request_id, code);
+                    const auto     err    = spectra::ipc::decode_resp_err(msg.payload);
+                    const uint32_t code   = err ? err->code : 0u;
+                    const size_t   was    = window_ops.pending();
+                    uint64_t       figure = 0;
+                    const bool     again = window_ops.refused(msg.header.request_id, code, &figure);
                     if (window_ops.pending() != was && code != 403)
                         SPECTRA_LOG_WARN("window",
                                          "the backend refused this window's change ({}): {}",
                                          code,
                                          err ? err->message : std::string());
                     if (again)
-                        cache_dirty = true;
+                        rebuild_ids.push_back(figure);
                     break;
                 }
 
@@ -1369,6 +1531,27 @@ int main(int argc, char* argv[])
             }
         }
 #endif
+
+        // ── Build again the figures that did not take a change ───────────
+        // One by one; the others stay as they are.  A figure that is not
+        // built, or does not build, builds them all again.
+        if (!cache_dirty && !rebuild_ids.empty())
+        {
+            std::vector<uint64_t> done;
+            for (const uint64_t id : rebuild_ids)
+            {
+                if (std::find(done.begin(), done.end(), id) != done.end())
+                    continue;
+                done.push_back(id);
+                if (!rebuild_one(id))
+                {
+                    cache_dirty = true;
+                    break;
+                }
+            }
+            session.redraw_tracker().mark_dirty("ipc_figure_rebuild");
+        }
+        rebuild_ids.clear();
 
         // ── Apply full rebuild if snapshot changed ───────────────────────
         if (cache_dirty)

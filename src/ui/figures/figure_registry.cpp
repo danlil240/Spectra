@@ -86,6 +86,16 @@ std::unique_ptr<Figure> FigureRegistry::release(IdType id)
     return fig;
 }
 
+std::unique_ptr<Figure> FigureRegistry::replace(IdType id, std::unique_ptr<Figure> fig)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto                        it = figures_.find(id);
+    if (it == figures_.end() || !fig)
+        return nullptr;
+    std::swap(it->second, fig);
+    return fig;
+}
+
 void FigureRegistry::clear()
 {
     std::lock_guard<std::mutex> lock(mutex_);

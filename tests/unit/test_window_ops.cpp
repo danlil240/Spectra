@@ -1,22 +1,32 @@
 // A window's structure changes (agent::WindowOps): what it queues for the
 // backend (Remove, Create, Move as series leave and come into axes), and what it answers when the
-// backend's STATE_OPS come back (its own request answered, another window's
-// or a stale one rebuilding the figures), and a refused request forgetting
-// the removal.
+// backend's STATE_OPS come back (its own request answered, another window's structural ops applied
+// to the built figures live (agent::receive_ops), a figure that cannot take them rebuilt from the
+// cache alone), and a refused request forgetting the removal.
 
 #include <gtest/gtest.h>
 
 #include <spectra/axes.hpp>
 #include <spectra/color.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/figure_registry.hpp>
 #include <spectra/series.hpp>
 #include <algorithm>
+#include <memory>
+#include <utility>
 #include <vector>
 
 #include "agent/window_ops.hpp"
+#include "agent/window_replica.hpp"
 #include "doc/doc_state.hpp"
 #include "ipc/figure_document.hpp"
 #include "ipc/figure_ops.hpp"
+
+#if defined(SPECTRA_USE_IMGUI) && __has_include(<imgui.h>)
+    #define SPECTRA_TEST_DATA_TIPS 1
+    #include "ui/app/series_removal_wiring.hpp"
+    #include "ui/overlay/data_interaction.hpp"
+#endif
 
 using namespace spectra;
 
@@ -84,6 +94,54 @@ uint64_t series_axes(const ipc::FigureDocument& cache, uint64_t id)
         if (s && s->id == id && s->axes < d->axes.size() && d->axes[s->axes])
             return d->axes[s->axes]->id;
     return 0;
+}
+
+// One more than the largest node ID in the cache's document: a fresh node ID.
+uint64_t fresh_node_id(const ipc::FigureDocument& cache)
+{
+    const auto d  = doc::decode<doc::fb::FigureDocT>(cache.doc);
+    uint64_t   id = 0;
+    if (d)
+    {
+        for (const auto& e : d->axes)
+            if (e && e->id >= id)
+                id = e->id + 1;
+        for (const auto& s : d->series)
+            if (s && s->id >= id)
+                id = s->id + 1;
+    }
+    return id;
+}
+
+// The series with node ID @p id in @p f, or nullptr.
+const Series* find_series(const Figure& f, uint64_t id)
+{
+    for (const auto& ax : f.axes())
+        for (const auto& s : ax->series())
+            if (s && s->node_id() == id)
+                return s.get();
+    return nullptr;
+}
+
+// Document and samples of @p f, for comparing two figures.
+std::pair<std::vector<uint8_t>, std::vector<std::vector<uint8_t>>> state_of(const Figure& f)
+{
+    auto d = ipc::capture_figure_document(f, FIG);
+    EXPECT_TRUE(d);
+    if (!d)
+        return {};
+    std::vector<std::vector<uint8_t>> s;
+    for (auto& x : d->samples)
+        s.push_back(std::move(x.data));
+    return {std::move(d->doc), std::move(s)};
+}
+
+// The built figure shows what its cache builds (the backend's state).
+void expect_shows_cache(const Figure& live, const ipc::FigureDocument& cache, const char* what)
+{
+    auto built = ipc::build_figure(cache);
+    ASSERT_TRUE(built) << what;
+    EXPECT_TRUE(state_of(live) == state_of(*built)) << what << ": the figure is not the cache's";
 }
 
 }   // namespace
@@ -168,21 +226,26 @@ TEST(WindowOps, ReceiveAnswersOwnRequestAndRebuildsOtherwise)
     p.window_id  = SELF;
     p.request_id = 7;
     p.ops        = reqs[0].ops;
-    EXPECT_FALSE(ops.receive(p, SELF, &b.cache));
+    EXPECT_EQ(ops.receive(p, SELF, &b.cache), agent::WindowOps::Received::InPlace);
     EXPECT_FALSE(cache_has(b.cache, b.lines[0]->node_id()));
     EXPECT_EQ(ops.pending(), 0u);
 
-    // After rebuilt(): an own answer rebuilds.
+    // After rebuilt() of another figure: still answered in place.
     ops.removed(FIG, *b.lines[1], &b.cache);
     reqs = ops.take();
     ASSERT_EQ(reqs.size(), 1u);
     ops.sent(8, reqs[0]);
-    ops.rebuilt();
+    ops.rebuilt(FIG + 1);
+    EXPECT_EQ(ops.pending(), 1u);
+
+    // After rebuilt() of its figure: the figure no longer shows the own
+    // request's ops, so they apply to it live.
+    ops.rebuilt(FIG);
     p.request_id = 8;
     p.ops        = reqs[0].ops;
-    EXPECT_TRUE(ops.receive(p, SELF, &b.cache));
+    EXPECT_EQ(ops.receive(p, SELF, &b.cache), agent::WindowOps::Received::ApplyLive);
 
-    // Another window's structure ops rebuild.
+    // Another window's structure ops apply live.
     Built b2;
     build(b2, 1);
     ipc::StateOpsPayload other;
@@ -192,8 +255,11 @@ TEST(WindowOps, ReceiveAnswersOwnRequestAndRebuildsOtherwise)
     other.ops.resize(1);
     other.ops[0].kind   = ipc::SeriesOp::Kind::Remove;
     other.ops[0].series = b2.lines[0]->node_id();
-    EXPECT_TRUE(ops.receive(other, SELF, &b2.cache));
+    EXPECT_EQ(ops.receive(other, SELF, &b2.cache), agent::WindowOps::Received::ApplyLive);
     EXPECT_FALSE(cache_has(b2.cache, b2.lines[0]->node_id()));
+
+    // Ops the cache does not take (the series is gone): build it again.
+    EXPECT_EQ(ops.receive(other, SELF, &b2.cache), agent::WindowOps::Received::CacheFailed);
 }
 
 // refused() of a sent request forgets its removal (added() then queues
@@ -208,7 +274,9 @@ TEST(WindowOps, RefusedForgetsTheRemoval)
     ASSERT_EQ(reqs.size(), 1u);
     ops.sent(7, reqs[0]);
 
-    EXPECT_TRUE(ops.refused(7, 409));
+    uint64_t figure = 0;
+    EXPECT_TRUE(ops.refused(7, 409, &figure));
+    EXPECT_EQ(figure, FIG) << "the figure to build again";
     EXPECT_EQ(ops.pending(), 0u);
     ops.added(FIG, b.fig, *b.lines[0], false, 0);
     EXPECT_EQ(ops.queued(), 0u);
@@ -388,7 +456,7 @@ TEST(WindowOps, UnansweredEditsStayOnTop)
     ASSERT_EQ(other.ops.size(), 2u);
 
     const auto before = ops.shadow(FIG, b.cache);
-    EXPECT_FALSE(ops.receive(other, SELF, &b.cache));
+    EXPECT_EQ(ops.receive(other, SELF, &b.cache), agent::WindowOps::Received::InPlace);
     const auto after = ops.shadow(FIG, b.cache);
     ASSERT_TRUE(ipc::update_figure(b.fig, before, after));
     EXPECT_EQ(b.lines[1]->label(), "theirs");
@@ -402,7 +470,7 @@ TEST(WindowOps, UnansweredEditsStayOnTop)
     p.window_id  = SELF;
     p.request_id = 7;
     p.ops        = reqs[0].ops;
-    EXPECT_FALSE(ops.receive(p, SELF, &b.cache));
+    EXPECT_EQ(ops.receive(p, SELF, &b.cache), agent::WindowOps::Received::InPlace);
     EXPECT_EQ(ops.pending(), 0u);
     EXPECT_EQ(ops.shadow(FIG, b.cache), b.cache.doc);
     EXPECT_EQ(ops.bridge(FIG, b.fig, b.cache), 0u);
@@ -471,7 +539,8 @@ TEST(WindowOps, AStaleEditStaysOnTopOfTheRebuild)
     p.request_id      = 7;
     p.ops             = reqs[0].ops;
     const auto before = ops.shadow(FIG, b.cache);
-    EXPECT_FALSE(ops.receive(p, SELF, &b.cache)) << "a stale Set-only answer rebuilds";
+    EXPECT_EQ(ops.receive(p, SELF, &b.cache), agent::WindowOps::Received::InPlace)
+        << "a stale Set-only answer rebuilds";
     EXPECT_EQ(ops.shadow(FIG, b.cache), before) << "the answer moved the figure";
     EXPECT_EQ(ops.bridge(FIG, *rebuilt, b.cache), 0u);
     EXPECT_EQ(series_with(*rebuilt, b.lines[0]->node_id())->label(), original);
@@ -584,7 +653,7 @@ TEST(WindowOps, ReleasingATwinWithASeriesRemovesItFirst)
     p.window_id  = SELF;
     p.request_id = 7;
     p.ops        = reqs[0].ops;
-    EXPECT_FALSE(ops.receive(p, SELF, &cache));
+    EXPECT_EQ(ops.receive(p, SELF, &cache), agent::WindowOps::Received::InPlace);
     EXPECT_EQ(ops.bridge(FIG, *built, cache), 2u);
     reqs = ops.take();
     ASSERT_EQ(reqs.size(), 1u);
@@ -598,9 +667,9 @@ TEST(WindowOps, ReleasingATwinWithASeriesRemovesItFirst)
     EXPECT_EQ(series_axes(updated, sid), tid);
 }
 
-// Another window's Layout op rebuilds this window's figures and reaches its
-// cache: the new axes are there.
-TEST(WindowOps, AnotherWindowsLayoutRebuilds)
+// Another window's Layout op is for the built figure to apply live and
+// reaches the cache: the new axes are there.
+TEST(WindowOps, AnotherWindowsLayoutAppliesLive)
 {
     Built b;
     build(b, 1);
@@ -625,7 +694,7 @@ TEST(WindowOps, AnotherWindowsLayoutRebuilds)
     p.window_id  = OTHER;
     p.request_id = 3;
     p.ops.push_back(op);
-    EXPECT_TRUE(ops.receive(p, SELF, &b.cache));
+    EXPECT_EQ(ops.receive(p, SELF, &b.cache), agent::WindowOps::Received::ApplyLive);
     const auto ids = cache_axes(b.cache);
     EXPECT_NE(std::find(ids.begin(), ids.end(), fresh_id), ids.end());
 }
@@ -644,3 +713,182 @@ TEST(WindowOps, A3DFigureSendsNoLayout)
         for (const auto& op : r.ops)
             EXPECT_NE(op.kind, ipc::SeriesOp::Kind::Layout);
 }
+
+// Another window's structure ops (Create, Remove, Move, Layout) apply to the
+// built figure as it is and reach the cache: no rebuild, and the figures'
+// objects (axes, series) stay the same.
+TEST(WindowOps, AnotherWindowsStructureOpsApplyLive)
+{
+    Built b;
+    build(b, 3);
+    agent::WindowOps ops;
+    Axes*            ax0     = b.fig.axes()[0].get();
+    const Series*    kept    = b.lines[2];
+    const uint64_t   kept_id = kept->node_id();
+    uint64_t         request = 0;
+
+    // A payload with one op from another window.
+    auto payload = [&](const ipc::SeriesOp& op)
+    {
+        ipc::StateOpsPayload p;
+        p.figure_id  = FIG;
+        p.window_id  = OTHER;
+        p.request_id = ++request;
+        p.ops        = {op};
+        return p;
+    };
+
+    // Create: another window adds a line with a fresh node ID.
+    {
+        auto theirs = ipc::build_figure(b.cache);
+        ASSERT_TRUE(theirs);
+        auto& s =
+            theirs->axes()[0]->line(std::vector<float>{0.f, 1.f}, std::vector<float>{1.f, 2.f});
+        s.set_node_id(fresh_node_id(b.cache));
+        ipc::SeriesOp op;
+        ASSERT_TRUE(ipc::create_op_for(*theirs, s, op));
+        auto p = payload(op);
+        EXPECT_FALSE(agent::receive_ops(ops, p, SELF, &b.cache, &b.fig));
+        expect_shows_cache(b.fig, b.cache, "create");
+    }
+
+    // Remove: another window removes the first line.
+    {
+        ipc::SeriesOp op;
+        op.kind   = ipc::SeriesOp::Kind::Remove;
+        op.series = b.lines[0]->node_id();
+        auto p    = payload(op);
+        EXPECT_FALSE(agent::receive_ops(ops, p, SELF, &b.cache, &b.fig));
+        expect_shows_cache(b.fig, b.cache, "remove");
+    }
+
+    // Move: another window reorders within the axes.
+    {
+        auto theirs = ipc::build_figure(b.cache);
+        ASSERT_TRUE(theirs);
+        Axes& tax = *theirs->axes()[0];
+        ASSERT_TRUE(tax.move_series(0, tax.series().size() - 1));
+        ipc::SeriesOp op;
+        ASSERT_TRUE(ipc::move_op_for(*theirs, *tax.series().back(), op));
+        auto p = payload(op);
+        EXPECT_FALSE(agent::receive_ops(ops, p, SELF, &b.cache, &b.fig));
+        expect_shows_cache(b.fig, b.cache, "move");
+    }
+
+    // Layout: another window adds a second axes.
+    {
+        auto theirs = ipc::build_figure(b.cache);
+        ASSERT_TRUE(theirs);
+        Axes& fresh = theirs->subplot(2, 1, 2);
+        fresh.set_node_id(fresh_node_id(b.cache));
+        ipc::SeriesOp op;
+        ASSERT_TRUE(ipc::layout_op(*theirs, b.cache.doc, op));
+        auto p = payload(op);
+        EXPECT_FALSE(agent::receive_ops(ops, p, SELF, &b.cache, &b.fig));
+        expect_shows_cache(b.fig, b.cache, "layout");
+    }
+
+    // Nothing was rebuilt: the axes and the kept series are the same objects.
+    EXPECT_EQ(b.fig.axes()[0].get(), ax0);
+    EXPECT_EQ(find_series(b.fig, kept_id), kept);
+}
+
+// A failed live apply rebuilds that figure only (spectra-window's per-figure
+// rebuild): the other figure keeps its place, pointer, axes and limits.
+TEST(WindowOps, AFailedLiveApplyRebuildsOnlyThatFigure)
+{
+    // A figure like build()'s, captured with IPC ID @p id.
+    auto make = [](uint64_t id)
+    {
+        auto  fig = std::make_unique<Figure>();
+        Axes& ax  = fig->subplot(1, 1, 1);
+        for (int i = 0; i < 2; ++i)
+            ax.line(std::vector<float>{0.f, 1.f}, std::vector<float>{1.f, 2.f});
+        auto d = ipc::capture_figure_document(*fig, id);
+        EXPECT_TRUE(d);
+        ipc::FigureDocument cache;
+        if (d)
+            cache = std::move(*d);
+        return std::pair<std::unique_ptr<Figure>, ipc::FigureDocument>{std::move(fig),
+                                                                       std::move(cache)};
+    };
+
+    auto                a = make(FIG);
+    auto                b = make(FIG + 1);
+    FigureRegistry      reg;
+    const auto          ida     = reg.register_figure(std::move(a.first));
+    const auto          idb     = reg.register_figure(std::move(b.first));
+    ipc::FigureDocument cache_a = std::move(a.second);
+
+    // B gets fixed x limits and a known place.
+    Axes*   bax  = reg.get(idb)->axes()[0].get();
+    Figure* bptr = reg.get(idb);
+    bax->xlim(-3, 7);
+
+    // A's live apply fails: one of its series is gone from the built figure
+    // (removed locally; the cache still has it), and another window moves it.
+    const uint64_t gone = reg.get(ida)->axes()[0]->series()[0]->node_id();
+    ASSERT_TRUE(reg.get(ida)->axes()[0]->remove_series(0));
+    auto theirs = ipc::build_figure(cache_a);
+    ASSERT_TRUE(theirs);
+    Axes& tax = *theirs->axes()[0];
+    ASSERT_TRUE(tax.move_series(0, tax.series().size() - 1));
+    ipc::SeriesOp op;
+    ASSERT_TRUE(ipc::move_op_for(*theirs, *tax.series().back(), op));
+    EXPECT_EQ(op.series, gone);
+    agent::WindowOps     ops;
+    ipc::StateOpsPayload p;
+    p.figure_id  = FIG;
+    p.window_id  = OTHER;
+    p.request_id = 5;
+    p.ops        = {op};
+    EXPECT_TRUE(agent::receive_ops(ops, p, SELF, &cache_a, reg.get(ida)));
+
+    // Rebuild A only, as spectra-window does.
+    auto again = agent::build_again(FIG, cache_a, ops);
+    ASSERT_TRUE(again);
+    auto old = reg.replace(ida, std::move(again));
+    ASSERT_TRUE(old);
+
+    expect_shows_cache(*reg.get(ida), cache_a, "A");
+    // B is untouched.
+    EXPECT_EQ(reg.get(idb), bptr);
+    EXPECT_EQ(reg.get(idb)->axes()[0].get(), bax);
+    const auto xl = reg.get(idb)->axes()[0]->explicit_xlim();
+    ASSERT_TRUE(xl);
+    EXPECT_DOUBLE_EQ(xl->min, -3.0);
+    EXPECT_DOUBLE_EQ(xl->max, 7.0);
+    EXPECT_EQ(reg.all_ids().size(), 2u);
+    EXPECT_EQ(reg.all_ids(), (std::vector<FigureRegistry::IdType>{ida, idb}));
+}
+
+#ifdef SPECTRA_TEST_DATA_TIPS
+// A data tip on a series another window removes live is cleared, as on a
+// local removal; the figure still shows the cache.
+TEST(WindowOps, ADataTipOnASeriesRemovedLiveIsCleared)
+{
+    Built b;
+    build(b, 2);
+    agent::WindowOps ops;
+    DataInteraction  di;
+    wire_series_removed_callbacks(b.fig, [&di](const Series* s) { di.notify_series_removed(s); });
+    di.add_marker(1.0, 2.0, b.lines[0], 1, b.fig.axes()[0].get());
+    di.add_marker(0.0, 1.0, b.lines[1], 0, b.fig.axes()[0].get());
+    ASSERT_EQ(di.markers().size(), 2u);
+    const Series* survivor = b.lines[1];
+
+    // Another window removes the first line.
+    ipc::SeriesOp op;
+    op.kind   = ipc::SeriesOp::Kind::Remove;
+    op.series = b.lines[0]->node_id();
+    ipc::StateOpsPayload p;
+    p.figure_id  = FIG;
+    p.window_id  = OTHER;
+    p.request_id = 4;
+    p.ops        = {op};
+    EXPECT_FALSE(agent::receive_ops(ops, p, SELF, &b.cache, &b.fig));
+    ASSERT_EQ(di.markers().size(), 1u);
+    EXPECT_EQ(di.markers()[0].series, survivor);
+    expect_shows_cache(b.fig, b.cache, "remove");
+}
+#endif

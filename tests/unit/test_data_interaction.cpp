@@ -20,6 +20,7 @@
 
     #include "ui/overlay/data_interaction.hpp"
     #include "ui/commands/undo_manager.hpp"
+    #include "ui/theme/theme.hpp"
 #endif
 
 // DataInteraction and its components are ImGui-guarded.
@@ -1158,6 +1159,197 @@ TEST(DataInteractionTips, AddTipNearXUsesRightAxisSeriesInTheirUnits)
     ASSERT_TRUE(di.add_tip_near_x(ax, nullptr, 1.0));
     ASSERT_EQ(di.markers().size(), 1u);
     EXPECT_EQ(di.markers()[0].series, &temp);
+    ImGui::DestroyContext();
+}
+
+// Pinning a tip pushes a step owned by &UI_STATE_OWNER: window state, not
+// document state, so a window process's push hook keeps its callbacks.
+TEST(DataInteractionUndo, TipStepsAreUiState)
+{
+    Figure             fig({.width = 900, .height = 600});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f, 3.0f};
+    std::vector<float> y  = {0.0f, 1.0f, 4.0f, 9.0f};
+    auto&              s  = ax.line(x, y);
+
+    ImGui::CreateContext();
+    ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+    DataInteraction di;
+    UndoManager     undo;
+    di.set_undo_manager(&undo);
+    std::vector<const void*> owners;
+    undo.set_push_hook([&](UndoAction& a) { owners.push_back(a.owner); });
+    CursorReadout cur;
+    di.update(cur, fig);
+
+    ASSERT_TRUE(di.add_tip_near_x(ax, &s, 2.0));
+    ASSERT_EQ(owners.size(), 1u);
+    EXPECT_EQ(owners[0], static_cast<const void*>(&UI_STATE_OWNER));
+    ImGui::DestroyContext();
+}
+
+// Undo/redo of a tip step after the DataInteraction is destroyed does nothing
+// and still reports success: the step's alive token has expired.
+TEST(DataInteractionUndo, TipUndoAfterTheOverlayIsGoneDoesNothing)
+{
+    Figure             fig({.width = 900, .height = 600});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f, 3.0f};
+    std::vector<float> y  = {0.0f, 1.0f, 4.0f, 9.0f};
+    auto&              s  = ax.line(x, y);
+
+    ImGui::CreateContext();
+    ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+    auto        di           = std::make_unique<DataInteraction>();
+    UndoManager undo;
+    di->set_undo_manager(&undo);
+    CursorReadout cur;
+    di->update(cur, fig);
+
+    ASSERT_TRUE(di->add_tip_near_x(ax, &s, 2.0));
+    di.reset();   // overlay gone: the step's alive token expires
+    EXPECT_TRUE(undo.undo());
+    EXPECT_TRUE(undo.redo());
+    ImGui::DestroyContext();
+}
+
+// "Step data tip" undo finds the tip by its series id: after tip A (index 0)
+// is removed outside the history, B sits at index 0 and undo still moves it
+// back to its old point.
+TEST(DataInteractionUndo, StepUndoFindsTheTipByItsSeriesNotItsIndex)
+{
+    Figure             fig({.width = 900, .height = 600});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f};
+    std::vector<float> y  = {0.0f, 10.0f, 20.0f, 30.0f, 40.0f, 50.0f};
+    auto&              s1 = ax.line(x, y);
+    auto&              s2 = ax.line(x, y);
+
+    ImGui::CreateContext();
+    ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+    DataInteraction di;
+    UndoManager     undo;
+    di.set_undo_manager(&undo);
+    CursorReadout cur;
+    di.update(cur, fig);
+
+    di.add_marker(1.0, 10.0, &s1, 0, &ax);   // tip A, index 0
+    di.add_marker(1.0, 10.0, &s2, 1, &ax);   // tip B, index 1
+    DataMarker b = di.markers()[1];
+    b.selected   = true;
+    di.remove_marker(1);
+    di.insert_marker(1, b);   // only B is selected
+
+    ASSERT_TRUE(di.step_selected_markers(1));
+    ASSERT_EQ(di.markers().size(), 2u);
+    ASSERT_EQ(di.markers()[1].point_index, 2u);   // B stepped 1 -> 2
+
+    di.remove_marker(0);   // A removed outside the history; B is now index 0
+    ASSERT_TRUE(undo.undo());
+    ASSERT_EQ(di.markers().size(), 1u);
+    EXPECT_EQ(di.markers()[0].series, &s2);
+    EXPECT_EQ(di.markers()[0].point_index, 1u);   // found by series id, not index
+    ImGui::DestroyContext();
+}
+
+// Adding an annotation pushes a UI-state step: undo removes it, redo puts it
+// back on the same axes (by node id) at the same data position.
+TEST(DataInteractionUndo, AnnotationAddUndoesAndRedoes)
+{
+    Figure             fig({.width = 900, .height = 600});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f, 3.0f};
+    std::vector<float> y  = {0.0f, 1.0f, 4.0f, 9.0f};
+    ax.line(x, y);
+    ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+    ax.xlim(0.0, 3.0);
+    ax.ylim(0.0, 10.0);
+
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.DisplaySize = ImVec2(900.0f, 600.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            fw = 0, fh = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &fw, &fh);
+    ImGui::NewFrame();   // hit_test reads ImGui::GetFont(): it needs an open frame
+    ui::ThemeManager theme;
+    ui::ThemeManager::set_current(&theme);   // AnnotationManager::add reads the accent
+    DataInteraction di;
+    UndoManager     undo;
+    di.set_undo_manager(&undo);
+    std::vector<const void*> owners;
+    undo.set_push_hook([&](UndoAction& a) { owners.push_back(a.owner); });
+    CursorReadout cur;
+    cur.valid    = true;
+    cur.screen_x = 450.0;
+    cur.screen_y = 300.0;
+    di.update(cur, fig);
+
+    ASSERT_TRUE(di.on_mouse_click_annotate(0, 450.0, 300.0));
+    ASSERT_EQ(di.annotations().count(), 1u);
+    const Annotation a0 = di.annotations().annotations()[0];
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(di.annotations().count(), 0u);
+    ASSERT_TRUE(undo.redo());
+    ASSERT_EQ(di.annotations().count(), 1u);
+    const Annotation& a1 = di.annotations().annotations()[0];
+    EXPECT_DOUBLE_EQ(a1.data_x, a0.data_x);
+    EXPECT_DOUBLE_EQ(a1.data_y, a0.data_y);
+    EXPECT_EQ(a1.axes, a0.axes);
+    ASSERT_EQ(owners.size(), 1u);
+    EXPECT_EQ(owners[0], static_cast<const void*>(&UI_STATE_OWNER));
+    ui::ThemeManager::set_current(nullptr);
+    ImGui::EndFrame();
+    ImGui::DestroyContext();
+}
+
+// Redoing "Add annotation" after its axes is gone does nothing: the step holds
+// the axes' node id and finds nothing in the current figure.
+TEST(DataInteractionUndo, AnnotationRedoAfterItsAxesIsGoneDoesNothing)
+{
+    Figure             fig({.width = 900, .height = 600});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f, 3.0f};
+    std::vector<float> y  = {0.0f, 1.0f, 4.0f, 9.0f};
+    ax.line(x, y);
+    ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+    ax.xlim(0.0, 3.0);
+    ax.ylim(0.0, 10.0);
+
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.DisplaySize = ImVec2(900.0f, 600.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            fw = 0, fh = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &fw, &fh);
+    ImGui::NewFrame();   // hit_test reads ImGui::GetFont(): it needs an open frame
+    ui::ThemeManager theme;
+    ui::ThemeManager::set_current(&theme);   // AnnotationManager::add reads the accent
+    DataInteraction di;
+    UndoManager     undo;
+    di.set_undo_manager(&undo);
+    CursorReadout cur;
+    cur.valid    = true;
+    cur.screen_x = 450.0;
+    cur.screen_y = 300.0;
+    di.update(cur, fig);
+
+    ASSERT_TRUE(di.on_mouse_click_annotate(0, 450.0, 300.0));
+    ASSERT_EQ(di.annotations().count(), 1u);
+    ASSERT_TRUE(undo.undo());
+    ASSERT_EQ(di.annotations().count(), 0u);
+
+    fig.axes_mut().clear();   // axes gone; all_axes_ must stay consistent
+    fig.all_axes_mut().clear();
+    di.update(cur, fig);
+    ASSERT_TRUE(undo.redo());
+    EXPECT_EQ(di.annotations().count(), 0u);
+    ui::ThemeManager::set_current(nullptr);
+    ImGui::EndFrame();
     ImGui::DestroyContext();
 }
 

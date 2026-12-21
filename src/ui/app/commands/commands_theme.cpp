@@ -54,6 +54,8 @@ void switch_theme(ui::ThemeManager&  tm,
     if (tm.current_theme_name() == old_theme)
         return;
     tm.apply_to_imgui();
+    // The theme is the app's, in no figure's document: the step keeps its
+    // callbacks (UI_STATE_OWNER), and the ThemeManager outlives every window.
     ui::ThemeManager* tm_ptr = &tm;
     undo_mgr.push(UndoAction{description,
                              [old_theme, tm_ptr]()
@@ -65,7 +67,8 @@ void switch_theme(ui::ThemeManager&  tm,
                              {
                                  tm_ptr->set_theme(theme);
                                  tm_ptr->apply_to_imgui();
-                             }});
+                             },
+                             &UI_STATE_OWNER});
 }
 
 }   // namespace
@@ -130,7 +133,8 @@ std::vector<CommandDescriptor> make_theme_commands(CommandContext& ctx)
                             undo_ptr->push(UndoAction{
                                 "Use " + name + " data palette",
                                 [old_palette, tm_ptr]() { tm_ptr->set_data_palette(old_palette); },
-                                [id, tm_ptr]() { tm_ptr->set_data_palette(id); }});
+                                [id, tm_ptr]() { tm_ptr->set_data_palette(id); },
+                                &UI_STATE_OWNER});
                         }});
     }
 

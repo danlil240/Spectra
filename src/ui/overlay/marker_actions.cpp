@@ -10,6 +10,7 @@
 
     #include "core/axis_scale.hpp"
     #include "data_interaction.hpp"
+    #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/undo_manager.hpp"
 
 namespace spectra
@@ -57,37 +58,48 @@ int find_marker(const DataInteraction& di, const DataMarker& m)
     return -1;
 }
 
+// A tip removed for undo, held by the id of its series (an address can be
+// reused by a later series).
+struct SavedTip
+{
+    size_t        index;
+    DataMarker    tip;
+    std::uint64_t series_id;
+};
+
 // Re-insert @p saved (index, marker) pairs, ascending by index, that still
 // belong to the current figure and are not already present.
-void restore_markers(DataInteraction&                                  di,
-                     const std::vector<std::pair<size_t, DataMarker>>& saved,
-                     const CurrentFigureFn&                            current_figure)
+void restore_markers(DataInteraction&             di,
+                     const std::vector<SavedTip>& saved,
+                     const CurrentFigureFn&       current_figure)
 {
     Figure* fig = current_figure ? current_figure() : nullptr;
     if (!fig)
         return;
-    for (const auto& [idx, m] : saved)
-        if (marker_in_figure(m, *fig) && find_marker(di, m) < 0)
-            di.insert_marker(idx, m);
-}
-
-void remove_saved(DataInteraction& di, const std::vector<std::pair<size_t, DataMarker>>& saved)
-{
-    for (const auto& entry : saved)
+    for (const auto& s : saved)
     {
-        const int i = find_marker(di, entry.second);
-        if (i >= 0)
-            di.remove_marker(static_cast<size_t>(i));
+        const std::optional<DataMarker> live = rebind_tip(s.tip, s.series_id, *fig);
+        if (live && marker_in_figure(*live, *fig) && find_marker(di, *live) < 0)
+            di.insert_marker(s.index, *live);
     }
 }
 
-// Live axes @p axes_index of figure @p id, or nullptr once either is gone.
-Axes* resolve_axes(const FigureLookup& lookup, FigureId id, size_t axes_index)
+void remove_saved(DataInteraction&             di,
+                  const std::vector<SavedTip>& saved,
+                  const CurrentFigureFn&       current_figure)
 {
-    Figure* fig = lookup.resolve ? lookup.resolve(id) : nullptr;
-    if (!fig || axes_index >= fig->axes().size())
-        return nullptr;
-    return fig->axes_mut()[axes_index].get();
+    Figure* fig = current_figure ? current_figure() : nullptr;
+    if (!fig)
+        return;
+    for (const auto& s : saved)
+    {
+        const std::optional<DataMarker> live = rebind_tip(s.tip, s.series_id, *fig);
+        if (!live)
+            continue;
+        const int i = find_marker(di, *live);
+        if (i >= 0)
+            di.remove_marker(static_cast<size_t>(i));
+    }
 }
 
 }   // namespace
@@ -96,6 +108,65 @@ bool marker_in_figure(const DataMarker& m, const Figure& figure)
 {
     const AxesBase* axes = owning_axes(m, figure);
     return axes != nullptr && series_in(*axes, m.series);
+}
+
+const Series* find_series_by_id(const Figure& figure, std::uint64_t id)
+{
+    if (id == 0)
+        return nullptr;
+    auto in_axes = [id](const AxesBase& a) -> const Series*
+    {
+        for (const auto& sp : a.series())
+            if (sp && sp->instance_id() == id)
+                return sp.get();
+        return nullptr;
+    };
+    for (const auto& a : figure.axes())
+        if (const Series* s = in_axes(*a))
+            return s;
+    for (const auto& a : figure.all_axes())
+        if (const Series* s = in_axes(*a))
+            return s;
+    return nullptr;
+}
+
+std::optional<DataMarker> rebind_tip(DataMarker tip, std::uint64_t series_id, const Figure& figure)
+{
+    if (series_id == 0)
+        return std::nullopt;
+    auto rebind = [&tip, series_id](const AxesBase& a) -> std::optional<DataMarker>
+    {
+        const Series* live = nullptr;
+        for (const auto& sp : a.series())
+            if (sp && sp->instance_id() == series_id)
+            {
+                live = sp.get();
+                break;
+            }
+        if (!live)
+            return std::nullopt;
+        if (tip.is_3d)
+        {
+            tip.axes3d = dynamic_cast<const Axes3D*>(&a);
+            if (!tip.axes3d)
+                return std::nullopt;
+        }
+        else
+        {
+            tip.axes = dynamic_cast<const Axes*>(&a);
+            if (!tip.axes)
+                return std::nullopt;
+        }
+        tip.series = live;
+        return tip;
+    };
+    for (const auto& a : figure.axes())
+        if (auto out = rebind(*a))
+            return out;
+    for (const auto& a : figure.all_axes())
+        if (auto out = rebind(*a))
+            return out;
+    return std::nullopt;
 }
 
 std::vector<size_t> figure_marker_indices(const std::vector<DataMarker>& markers,
@@ -120,15 +191,27 @@ bool remove_marker_undoable(DataInteraction& di,
 {
     if (idx >= di.markers().size())
         return false;
-    std::vector<std::pair<size_t, DataMarker>> saved{{idx, di.markers()[idx]}};
+    const DataMarker      m = di.markers()[idx];
+    std::vector<SavedTip> saved{{idx, m, m.series ? m.series->instance_id() : 0}};
     di.remove_marker(idx);
     if (undo)
     {
-        DataInteraction* dip = &di;
+        DataInteraction* dip   = &di;
+        const auto       alive = di.alive();
         undo->push(UndoAction{"Remove data tip",
-                              [dip, saved, current_figure]()
-                              { restore_markers(*dip, saved, current_figure); },
-                              [dip, saved]() { remove_saved(*dip, saved); }});
+                              [dip, saved, current_figure, alive]()
+                              {
+                                  if (alive.expired())
+                                      return;
+                                  restore_markers(*dip, saved, current_figure);
+                              },
+                              [dip, saved, current_figure, alive]()
+                              {
+                                  if (alive.expired())
+                                      return;
+                                  remove_saved(*dip, saved, current_figure);
+                              },
+                              &UI_STATE_OWNER});
     }
     return true;
 }
@@ -141,19 +224,33 @@ size_t clear_figure_markers_undoable(DataInteraction& di,
     const std::vector<size_t> indices = figure_marker_indices(di.markers(), figure);
     if (indices.empty())
         return 0;
-    std::vector<std::pair<size_t, DataMarker>> saved;
+    std::vector<SavedTip> saved;
     saved.reserve(indices.size());
     for (size_t i : indices)
-        saved.emplace_back(i, di.markers()[i]);
+    {
+        const DataMarker m = di.markers()[i];
+        saved.push_back({i, m, m.series ? m.series->instance_id() : 0});
+    }
     for (auto it = indices.rbegin(); it != indices.rend(); ++it)
         di.remove_marker(*it);
     if (undo)
     {
-        DataInteraction* dip = &di;
+        DataInteraction* dip   = &di;
+        const auto       alive = di.alive();
         undo->push(UndoAction{saved.size() == 1 ? "Clear data tip" : "Clear data tips",
-                              [dip, saved, current_figure]()
-                              { restore_markers(*dip, saved, current_figure); },
-                              [dip, saved]() { remove_saved(*dip, saved); }});
+                              [dip, saved, current_figure, alive]()
+                              {
+                                  if (alive.expired())
+                                      return;
+                                  restore_markers(*dip, saved, current_figure);
+                              },
+                              [dip, saved, current_figure, alive]()
+                              {
+                                  if (alive.expired())
+                                      return;
+                                  remove_saved(*dip, saved, current_figure);
+                              },
+                              &UI_STATE_OWNER});
     }
     return saved.size();
 }
@@ -165,16 +262,10 @@ bool center_view_on_marker(const DataMarker&   m,
 {
     if (m.is_3d || !marker_in_figure(m, figure))
         return false;
-    Axes*  axes       = nullptr;
-    size_t axes_index = 0;
-    for (size_t i = 0; i < figure.axes().size(); ++i)
-    {
-        if (figure.axes()[i].get() == m.axes)
-        {
-            axes       = figure.axes_mut()[i].get();
-            axes_index = i;
-        }
-    }
+    Axes* axes = nullptr;
+    for (auto& a : figure.axes_mut())
+        if (a.get() == m.axes)
+            axes = a.get();
     if (!axes)
         return false;
 
@@ -190,25 +281,19 @@ bool center_view_on_marker(const DataMarker&   m,
     if (!(std::isfinite(new_x.min) && std::isfinite(new_x.max) && new_x.min < new_x.max
           && std::isfinite(new_y.min) && std::isfinite(new_y.max) && new_y.min < new_y.max))
         return false;
-    axes->xlim(new_x.min, new_x.max);
-    axes->ylim(new_y.min, new_y.max);
-
-    const FigureId id = lookup ? lookup.id_of(&figure) : INVALID_FIGURE_ID;
-    if (undo && id != 0 && id != INVALID_FIGURE_ID)
-    {
-        auto apply = [resolve = lookup.resolve, id, axes_index](AxisLimits x, AxisLimits y)
-        {
-            FigureLookup l{nullptr, resolve};
-            if (Axes* ax = resolve_axes(l, id, axes_index))
-            {
-                ax->xlim(x.min, x.max);
-                ax->ylim(y.min, y.max);
-            }
-        };
-        undo->push(UndoAction{"Go to data tip",
-                              [apply, old_x, old_y]() { apply(old_x, old_y); },
-                              [apply, new_x, new_y]() { apply(new_x, new_y); }});
-    }
+    // A view edit: its step holds the limits as ops by node ID, which the
+    // app's step applies to the figure by its FigureId (nothing once closed).
+    // Without a lookup the figure may be one no step can reach: no undo.
+    const FigureId id       = lookup ? lookup.id_of(&figure) : INVALID_FIGURE_ID;
+    const bool     undoable = undo && id != 0 && id != INVALID_FIGURE_ID;
+    edit(undoable ? undo : nullptr,
+         figure,
+         "Go to data tip",
+         [&]()
+         {
+             axes->xlim(new_x.min, new_x.max);
+             axes->ylim(new_y.min, new_y.max);
+         });
     return true;
 }
 

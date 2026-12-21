@@ -67,9 +67,12 @@ void rename_figure_undoable(FigureManager&     fig_mgr,
         if (fm->get_figure(id))
             fm->set_title(id, t);
     };
+    // The tab title is the window's (FigureState), in no document: the step
+    // keeps its callbacks (UI_STATE_OWNER), which find the figure by its ID.
     undo->push(UndoAction{"Rename figure",
                           [apply, before]() { apply(before); },
-                          [apply, title]() { apply(title); }});
+                          [apply, title]() { apply(title); },
+                          &UI_STATE_OWNER});
 }
 #endif
 

@@ -28,6 +28,7 @@
 #include "ipc/message.hpp"
 #include "ipc/style_state.hpp"
 #include "render/renderer.hpp"
+#include "ui/commands/ops_undo.hpp"
 #include "ui/commands/style_undo.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/settings/export_settings.hpp"
@@ -284,15 +285,18 @@ TEST(StylePresets, UndoSkipsSeriesRemovedAfterwards)
 
 TEST(StylePresets, UndoIsANoOpOnceTheFigureIsClosed)
 {
-    auto              fig   = std::make_unique<Figure>();
-    Figure*           raw   = fig.get();
-    bool              alive = true;
-    StyleFigureLookup lookup;
-    lookup.id_of   = [&](const Figure* f) -> FigureId { return alive && f == raw ? 7 : 0; };
-    lookup.resolve = [&](FigureId id) -> Figure* { return alive && id == 7 ? raw : nullptr; };
+    auto    fig   = std::make_unique<Figure>();
+    Figure* raw   = fig.get();
+    bool    alive = true;
     fig->subplot(1, 1, 1).line(ramp(3), ramp(3));
     UndoManager undo;
-    undoable_apply_style(&undo, *fig, *style::find("paper"), lookup);
+    // As in the app: the step reaches the figure by its ID through OpsUndo.
+    OpsUndo::install(
+        undo,
+        OpsUndo::Figures{[&] { return alive ? std::vector<FigureId>{7} : std::vector<FigureId>{}; },
+                         [&](FigureId id) -> Figure* { return alive && id == 7 ? raw : nullptr; }});
+    undoable_apply_style(&undo, *fig, *style::find("paper"));
+    ASSERT_TRUE(undo.can_undo());
     fig.reset();
     alive = false;
     EXPECT_TRUE(undo.undo());   // runs, touches nothing

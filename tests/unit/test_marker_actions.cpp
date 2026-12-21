@@ -8,6 +8,7 @@
 #include <spectra/figure.hpp>
 #include <vector>
 
+#include "ui/commands/ops_undo.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/overlay/data_interaction.hpp"
 #include "ui/overlay/marker_actions.hpp"
@@ -167,6 +168,16 @@ TEST_F(MarkerActions, CenterViewUndoAfterFigureClosedIsSafe)
         auto it = figures.find(id);
         return it == figures.end() ? nullptr : it->second.get();
     };
+    // As in the app: the step reaches the figure by its ID through OpsUndo.
+    OpsUndo::install(undo_,
+                     OpsUndo::Figures{[&]
+                                      {
+                                          std::vector<FigureId> ids;
+                                          for (auto& [id, p] : figures)
+                                              ids.push_back(id);
+                                          return ids;
+                                      },
+                                      lookup.resolve});
 
     ASSERT_TRUE(center_view_on_marker(di.markers()[0], *f, &undo_, lookup));
     ASSERT_TRUE(undo_.can_undo());
@@ -226,4 +237,42 @@ TEST_F(MarkerActions, CenterViewRejectsTipOfAnotherFigure)
 {
     EXPECT_FALSE(center_view_on_marker(di_.markers()[1], fig_, &undo_));
     EXPECT_FALSE(undo_.can_undo());
+}
+
+// Remove / clear push steps owned by &UI_STATE_OWNER: window state, not
+// document state, so a window process's push hook keeps their callbacks.
+TEST_F(MarkerActions, RemoveAndClearAreUiState)
+{
+    std::vector<const void*> owners;
+    undo_.set_push_hook([&](UndoAction& a) { owners.push_back(a.owner); });
+    ASSERT_TRUE(remove_marker_undoable(di_, 2, &undo_, current()));
+    EXPECT_EQ(clear_figure_markers_undoable(di_, fig_, &undo_, current()), 2u);
+    ASSERT_EQ(owners.size(), 2u);
+    EXPECT_EQ(owners[0], static_cast<const void*>(&UI_STATE_OWNER));
+    EXPECT_EQ(owners[1], static_cast<const void*>(&UI_STATE_OWNER));
+}
+
+// Undo/redo after the DataInteraction is destroyed does nothing and still
+// reports success: the step's alive token has expired.
+TEST_F(MarkerActions, UndoAfterTheOverlayIsGoneDoesNothing)
+{
+    auto di = std::make_unique<DataInteraction>();
+    di->add_marker(1.0, 10.0, s1_, 1, ax1_);
+    ASSERT_TRUE(remove_marker_undoable(*di, 0, &undo_, current()));
+    di.reset();   // overlay gone: the step's alive token expires
+    EXPECT_TRUE(undo_.undo());
+    EXPECT_TRUE(undo_.redo());
+}
+
+// find_series_by_id / rebind_tip resolve a tip's series by its id: a series of
+// another figure is not found, and the rebind sets the series' live axes.
+TEST_F(MarkerActions, FindSeriesByIdAndRebindTip)
+{
+    EXPECT_EQ(find_series_by_id(fig_, s1_->instance_id()), s1_);
+    EXPECT_EQ(find_series_by_id(fig_, os_->instance_id()), nullptr);
+    const std::optional<DataMarker> reb = rebind_tip(di_.markers()[0], s1_->instance_id(), fig_);
+    ASSERT_TRUE(reb.has_value());
+    EXPECT_EQ(reb->series, s1_);
+    EXPECT_EQ(reb->axes, ax1_);
+    EXPECT_FALSE(rebind_tip(di_.markers()[1], os_->instance_id(), fig_).has_value());
 }

@@ -22,11 +22,14 @@
 //
 // A property edit made with edit() (ui/commands/doc_edit.hpp) does not wait
 // for the bridge: edited() queues its ops at once and makes the step of
-// their inverse, and pushed() then leaves the action alone (by_ops is set).
-// What changed outside the edit (a drag, auto-zoom) stays the bridge's.
-// queue() marks every op queued before it too: an op a structure change
-// queued without a push of its own, in the same pass before the edit, then
-// is in no step (structure changes push at once, so there is none).
+// their inverse on what the figure showed before the edit (a gesture's
+// values may have reached the backend already), and pushed() then leaves
+// the action alone (by_ops is set).  What changed outside the edit (a drag
+// without a step, auto-zoom) stays the bridge's.  queue() marks every op
+// queued before it, of any figure, not only the edited one: an op a
+// structure change queued without a push of its own, in the same pass
+// before the edit, then is in no step (structure changes push at once, so
+// there is none).
 
 #include <cstdint>
 #include <functional>

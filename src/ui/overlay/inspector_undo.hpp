@@ -17,6 +17,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <spectra/axes.hpp>
 #include <spectra/color.hpp>
 #include <spectra/figure.hpp>
@@ -205,6 +206,11 @@ struct AxesPropsState
     TickDirection tick_dir    = TickDirection::Out;
     AutoscaleMode autoscale   = AutoscaleMode::Padded;
     BarMode       bar_mode    = BarMode::Grouped;
+    // The explicit limits: set back only with a switch of autoscale mode
+    // (which freezes or clears them), so a pan or zoom during an edit of
+    // other fields is not in its step.  No part of describe_axes_change().
+    std::optional<AxisLimits> xlim;
+    std::optional<AxisLimits> ylim;
 };
 
 inline AxesPropsState capture_axes_props(const Axes& ax)
@@ -221,6 +227,8 @@ inline AxesPropsState capture_axes_props(const Axes& ax)
     st.tick_dir    = ax.tick_direction();
     st.autoscale   = ax.get_autoscale_mode();
     st.bar_mode    = ax.bar_mode();
+    st.xlim        = ax.explicit_xlim();
+    st.ylim        = ax.explicit_ylim();
     return st;
 }
 
@@ -245,7 +253,19 @@ inline void apply_axes_props(Axes& ax, const AxesPropsState& st)
     if (ax.tick_direction() != st.tick_dir)
         ax.tick_direction(st.tick_dir);
     if (ax.get_autoscale_mode() != st.autoscale)
+    {
+        // Manual freezes the limits it finds, an automatic mode clears them:
+        // the state's own limits go with the mode.
         ax.autoscale_mode(st.autoscale);
+        if (st.xlim)
+            ax.xlim(st.xlim->min, st.xlim->max);
+        else if (ax.explicit_xlim())
+            ax.clear_xlim();
+        if (st.ylim)
+            ax.ylim(st.ylim->min, st.ylim->max);
+        else if (ax.explicit_ylim())
+            ax.clear_ylim();
+    }
     if (ax.bar_mode() != st.bar_mode)
         ax.bar_mode(st.bar_mode);
 }
@@ -468,38 +488,23 @@ inline std::string push_series_style_undo(UndoManager*            mgr,
     return what;
 }
 
+// A switch of autoscale mode is exact too: the states hold the explicit
+// limits, which apply_axes_props() sets back with the mode, and the step's
+// ops hold mode and limits (applied in that order).  The reset to @p before
+// and the change to @p after each set the limits again, so an axes'
+// limits-changed event fires for both (the undoable_* helpers make their
+// change once: one event).
 inline std::string push_axes_props_undo(UndoManager*          mgr,
                                         Figure&               fig,
                                         Axes&                 ax,
                                         const AxesPropsState& before,
-                                        const AxesPropsState& after,
-                                        const LiveFiguresFn&  live = {})
+                                        const AxesPropsState& after)
 {
     const std::string what = describe_axes_change(before, after);
     if (!mgr || what.empty())
         return what;
-    if (before.autoscale == after.autoscale)
-    {
-        apply_axes_props(ax, before);
-        edit(mgr, fig, what, [&] { apply_axes_props(ax, after); });
-        return what;
-    }
-    // A switch of autoscale mode (to Manual) freezes the limits where they
-    // are when it runs: the callback freezes them when the user undoes, where
-    // ops would hold the limits of the time of the edit.  Such a step keeps
-    // its callbacks (a window process makes them ops when it is pushed).
-    Axes* ptr = &ax;
-    mgr->push(UndoAction{what,
-                         [live, ptr, before]()
-                         {
-                             if (Axes* t = find_live_axes(live, ptr))
-                                 apply_axes_props(*t, before);
-                         },
-                         [live, ptr, after]()
-                         {
-                             if (Axes* t = find_live_axes(live, ptr))
-                                 apply_axes_props(*t, after);
-                         }});
+    apply_axes_props(ax, before);
+    edit(mgr, fig, what, [&] { apply_axes_props(ax, after); });
     return what;
 }
 

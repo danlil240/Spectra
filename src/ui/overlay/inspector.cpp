@@ -208,12 +208,7 @@ void Inspector::commit_pending_edits(Figure& drawn)
         Axes*   ax  = find_live_axes(live, axes_edit_.axes);
         Figure* fig = figure_of_axes(live, axes_edit_.axes);
         if (ax && fig)
-            push_axes_props_undo(undo_mgr_,
-                                 *fig,
-                                 *ax,
-                                 axes_edit_.before,
-                                 capture_axes_props(*ax),
-                                 live_figures_);
+            push_axes_props_undo(undo_mgr_, *fig, *ax, axes_edit_.before, capture_axes_props(*ax));
         axes_edit_ = {};
     }
     if (figure_edit_.open)

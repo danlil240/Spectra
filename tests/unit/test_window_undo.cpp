@@ -209,6 +209,39 @@ TEST(WindowUndo, EditQueuesItsOpsAtOnce)
     EXPECT_EQ(again.ops[0].kind, ipc::SeriesOp::Kind::Set);
 }
 
+// A gesture over several frames (a drag): the bridge sends its values as they
+// come, then the commit sets the start value back and edit()s the final one.
+// The step undoes to the start value, in the figure and in the request sent
+// (after it the backend's state is the figure's: the bridge finds nothing).
+TEST(WindowUndo, GestureUndoesToItsStartValue)
+{
+    Window      w;
+    LineSeries* line  = w.b.lines[0];
+    const float start = line->width();
+    const float end   = start + 3.f;
+    line->width(end);
+    EXPECT_EQ(w.ops.bridge(FIG, w.b.fig, w.b.cache), 1u);
+    answer(w.ops, w.b, 7);
+
+    line->width(start);   // the commit: back to where the gesture started
+    EXPECT_TRUE(edit(&w.mgr, w.b.fig, "width", [&] { line->width(end); }));
+    EXPECT_TRUE(w.last_by_ops);
+    answer(w.ops, w.b, 8);
+
+    EXPECT_TRUE(w.mgr.undo());
+    EXPECT_FLOAT_EQ(line->width(), start);
+    const auto back = answer(w.ops, w.b, 9);
+    ASSERT_EQ(back.ops.size(), 1u);
+    EXPECT_EQ(back.ops[0].kind, ipc::SeriesOp::Kind::Set);
+    EXPECT_EQ(back.ops[0].series, line->node_id());
+    EXPECT_EQ(w.ops.bridge(FIG, w.b.fig, w.b.cache), 0u) << "the backend has the start value";
+
+    EXPECT_TRUE(w.mgr.redo());
+    EXPECT_FLOAT_EQ(line->width(), end);
+    ASSERT_EQ(answer(w.ops, w.b, 10).ops.size(), 1u);
+    EXPECT_EQ(w.ops.bridge(FIG, w.b.fig, w.b.cache), 0u) << "the backend has the end value";
+}
+
 // What changed before an edit without a push of its own (a drag, say) is no
 // part of the edit's step: the bridge finds it, and the step's undo leaves it.
 TEST(WindowUndo, DriftBeforeAnEditStaysTheBridges)

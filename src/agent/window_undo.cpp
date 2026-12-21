@@ -108,23 +108,27 @@ bool WindowUndo::edited(const DocEdit& edit, UndoAction& action)
     if (!cache || ops_.is_local(id))
         return false;
 
-    // The inverse on the document the backend will apply the ops to: what
-    // the window shows of it, without the drift the bridge has not queued.
-    const ipc::FigureDocument before = ops_.shadow_document(id, *cache, false, false);
-    auto                      step   = std::make_shared<Step>();
-    std::string               why;
-    if (!ipc::invert_ops(before, edit.ops, step->ops, &why))
+    // The step undoes to what the figure showed before the edit
+    // (edit.inverse, on edit.before), not to the backend's state: a gesture's
+    // values (a drag, a colour picker, typed text) reached the backend
+    // frame by frame through the bridge, so the shadow may hold the final
+    // value already.  The shadow only checks that the ops' nodes are there.
+    ipc::FigureDocument shadow = ops_.shadow_document(id, *cache, false, false);
+    std::string         why;
+    if (!ipc::apply_ops(shadow, edit.ops, &why))
     {
         SPECTRA_LOG_WARN("window",
-                         "figure {}: no undo ops for \"{}\": {}",
+                         "figure {}: \"{}\" does not apply to the backend's state: {}",
                          id,
                          action.description,
                          why);
         return false;
     }
     ops_.queue(id, edit.ops);
+    auto step    = std::make_shared<Step>();
     step->figure = id;
     step->stamp  = touches_.stamp();
+    step->ops    = edit.inverse;
 
     const auto flip = [self = weak_from_this(), step]
     {

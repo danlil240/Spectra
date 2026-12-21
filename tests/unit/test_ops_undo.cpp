@@ -467,25 +467,48 @@ TEST(OpsUndo, SeriesStyleWithPaletteColour)
     expect_color(s->color(), after.color);
 }
 
-// The inspector's axes step keeps its callbacks when the autoscale mode
-// changed (a switch freezes the limits when it runs); a figure's share_x
-// switch converts and undoes.
-TEST(OpsUndo, AutoscaleSwitchKeepsCallbacksShareConverts)
+// The inspector's axes step of an autoscale switch is ops and exact: the
+// mode and the explicit limits come back both ways (a switch to Manual
+// freezes the limits, one to an automatic mode clears them).  A figure's
+// share_x switch is ops too.
+TEST(OpsUndo, AutoscaleSwitchAndShareUndoByOps)
 {
-    Fixture                  app;
-    const ui::AxesPropsState before = ui::capture_axes_props(*app.ax);
-    const AutoscaleMode      to =
-        before.autoscale == AutoscaleMode::Manual ? AutoscaleMode::Padded : AutoscaleMode::Manual;
-    app.ax->autoscale_mode(to);
-    EXPECT_FALSE(ui::push_axes_props_undo(&app.mgr,
-                                          app.fig(),
-                                          *app.ax,
-                                          before,
-                                          ui::capture_axes_props(*app.ax))
-                     .empty());
-    EXPECT_FALSE(app.last_by_ops);
+    Fixture app(true);
+    Axes&   ax = *app.ax;
+    ASSERT_NE(ax.get_autoscale_mode(), AutoscaleMode::Manual);
+    ASSERT_FALSE(ax.explicit_xlim().has_value());
+    const ui::AxesPropsState before = ui::capture_axes_props(ax);
+    ax.autoscale_mode(AutoscaleMode::Manual);   // freezes the limits
+    ASSERT_TRUE(ax.explicit_xlim().has_value());
+    const AxisLimits frozen = *ax.explicit_xlim();
+    EXPECT_FALSE(
+        ui::push_axes_props_undo(&app.mgr, app.fig(), ax, before, ui::capture_axes_props(ax))
+            .empty());
+    EXPECT_TRUE(app.last_by_ops);
     ASSERT_TRUE(app.mgr.undo());
-    EXPECT_EQ(app.ax->get_autoscale_mode(), before.autoscale);
+    EXPECT_EQ(ax.get_autoscale_mode(), before.autoscale);
+    EXPECT_FALSE(ax.explicit_xlim().has_value());
+    EXPECT_FALSE(ax.explicit_ylim().has_value());
+    ASSERT_TRUE(app.mgr.redo());
+    EXPECT_EQ(ax.get_autoscale_mode(), AutoscaleMode::Manual);
+    ASSERT_TRUE(ax.explicit_xlim().has_value());
+    expect_xlim(ax, frozen.min, frozen.max);
+
+    // Manual with limits of a pan (no step of its own), back to automatic.
+    ax.xlim(2.0, 5.0);
+    const ui::AxesPropsState manual = ui::capture_axes_props(ax);
+    ax.autoscale_mode(before.autoscale);   // clears the limits
+    EXPECT_FALSE(
+        ui::push_axes_props_undo(&app.mgr, app.fig(), ax, manual, ui::capture_axes_props(ax))
+            .empty());
+    EXPECT_TRUE(app.last_by_ops);
+    ASSERT_TRUE(app.mgr.undo());
+    EXPECT_EQ(ax.get_autoscale_mode(), AutoscaleMode::Manual);
+    ASSERT_TRUE(ax.explicit_xlim().has_value());
+    expect_xlim(ax, 2.0, 5.0);
+    ASSERT_TRUE(app.mgr.redo());
+    EXPECT_EQ(ax.get_autoscale_mode(), before.autoscale);
+    EXPECT_FALSE(ax.explicit_xlim().has_value());
 
     Figure&                    fig     = *app.registry.get(app.ids[0]);
     const ui::FigurePropsState fbefore = ui::capture_figure_props(fig);

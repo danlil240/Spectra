@@ -508,10 +508,69 @@ void InputHandler::forget_axes(const Figure* fig, Axes* ax)
         measure_axes_ = nullptr;
 }
 
+void InputHandler::drop_dead_targets()
+{
+    // Objects can die between frames (an undo, another window's ops): every
+    // axes member is a LivePtr that resolves to nullptr once its axes is
+    // gone.  Drop the dead ones and end a gesture that was on one (the way
+    // forget_axes() did); when the active axes died, show the figure's first
+    // (the fallback WindowUIContext::forget_nodes() used to run).  Nothing
+    // is allocated when nothing died.  The view history keeps its entries:
+    // they name axes by pointer and already skip dead ones.
+    const bool active_died  = active_axes_.id() != 0 && !active_axes_.get();
+    const bool base_died    = active_axes_base_.id() != 0 && !active_axes_base_.get();
+    const bool pressed_died = last_pressed_axes_.id() != 0 && !last_pressed_axes_.get();
+    const bool measure_died = measure_axes_.id() != 0 && !measure_axes_.get();
+    const bool drag3d_died  = drag3d_axes_.id() != 0 && !drag3d_axes_.get();
+    const bool hover_died   = last_hover_axes_.id() != 0 && !last_hover_axes_.get();
+
+    if (active_died || base_died || pressed_died || measure_died || drag3d_died)
+    {
+        // A gesture on the dead axes ends.
+        tip_dragging_ = false;
+        mode_         = InteractionMode::Idle;
+        gutter_drag_  = AxisGutter::None;
+        if (drag3d_died)
+        {
+            is_3d_orbit_drag_ = false;
+            is_3d_pan_drag_   = false;
+        }
+    }
+
+    if (active_died)
+        active_axes_ = nullptr;
+    if (base_died)
+        active_axes_base_ = nullptr;
+    if (pressed_died)
+        last_pressed_axes_ = nullptr;
+    if (measure_died)
+        measure_axes_ = nullptr;
+    if (drag3d_died)
+        drag3d_axes_ = nullptr;
+    if (hover_died)
+        last_hover_axes_ = nullptr;
+
+    // A 2D active axes sets both members; a 3D one only active_axes_base_.
+    if ((active_died || base_died) && !active_axes_.get() && !active_axes_base_.get() && figure_)
+    {
+        Axes* first = figure_->axes().empty() ? nullptr : figure_->axes()[0].get();
+        set_active_axes(first);
+        if (first)
+        {
+            const auto& vp = first->viewport();
+            set_viewport(vp.x, vp.y, vp.w, vp.h);
+        }
+    }
+
+    std::erase_if(auto_ortho_axes_, [](const auto& ref) { return !ref.get(); });
+}
+
 // ─── Mouse button ───────────────────────────────────────────────────────────
 
 void InputHandler::on_mouse_button(int button, int action, int mods, double x, double y)
 {
+    drop_dead_targets();
+
     // Update modifier state from the authoritative GLFW mods bitmask
     mods_ = mods;
 
@@ -750,6 +809,8 @@ void InputHandler::clear_cursor_readout()
 
 void InputHandler::on_mouse_move(double x, double y)
 {
+    drop_dead_targets();
+
     SPECTRA_LOG_TRACE(
         "input",
         "Mouse move event - pos: (" + std::to_string(x) + ", " + std::to_string(y) + ")");
@@ -927,6 +988,8 @@ void InputHandler::on_scroll(double x_offset,
                              double cursor_y,
                              int    mods)
 {
+    drop_dead_targets();
+
     if (!point_in_interaction_rect(cursor_x, cursor_y))
         return;
 
@@ -1038,6 +1101,8 @@ void InputHandler::on_scroll(double x_offset,
 
 void InputHandler::on_key(int key, int action, int mods)
 {
+    drop_dead_targets();
+
     // Track modifier state for use in mouse callbacks
     mods_ = mods;
     // X11 reports the modifier state from before the event, so an Alt press
@@ -1402,6 +1467,8 @@ void InputHandler::screen_to_data(double  screen_x,
 
 void InputHandler::update(float dt)
 {
+    drop_dead_targets();
+
     if (transition_engine_)
     {
         transition_engine_->update(dt);

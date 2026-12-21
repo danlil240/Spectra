@@ -39,6 +39,7 @@
 #include <vector>
 
 #include "agent/window_ops.hpp"
+#include "agent/window_replica.hpp"
 #include "agent/window_undo.hpp"
 #include "daemon/figure_model.hpp"
 #include "daemon/python_message_handler.hpp"
@@ -666,6 +667,7 @@ struct Replica
     std::shared_ptr<agent::WindowUndo> undo;
     UndoManager                        mgr;
     series_ops::Host                   host;
+    agent::StructureHooks              hooks;
     bool                               dirty    = false;
     int                                rebuilds = 0;
 
@@ -698,6 +700,14 @@ struct Replica
                 ops.added(fid, *figure, s, moved, index, cache ? &*cache : nullptr);
         };
         host.undo = &mgr;
+        // main.cpp's structure hooks: undo actions with callbacks that may
+        // reach the figure go when series or axes leave it.
+        hooks.took_out = [this](uint64_t, Figure& f, const agent::Gone&)
+        {
+            mgr.remove_if([&f](const UndoAction& a)
+                          { return agent::goes_with(a, f, [](const void*) { return false; }); });
+        };
+        undo->set_hooks(hooks);
     }
 
     // A message from the backend.
@@ -725,61 +735,46 @@ struct Replica
     {
         if (p.figure_id != fid)
             return;
-        ipc::FigureDocument*       c = cache ? &*cache : nullptr;
-        const std::vector<uint8_t> before =
-            c && figure ? ops.shadow(fid, *c) : std::vector<uint8_t>{};
         undo->received(p, id);
-        if (ops.receive(p, id, c))
+        if (agent::receive_ops(ops, p, id, cache ? &*cache : nullptr, figure.get(), &hooks))
             dirty = true;
-        else if (c && figure)
-        {
-            const std::vector<uint8_t> after = ops.shadow(fid, *c);
-            if (after != before && !ipc::update_figure(*figure, before, after))
-                dirty = true;
-        }
     }
 
-    // main.cpp's apply_document_event() for this window's one figure: true
-    // when the figure must be built again from the cache.
+    // main.cpp's document events for this window's one figure: true when the
+    // figure must be built again from the cache.
     bool document_event(ipc::DocumentReceiver::Event&& e)
     {
         using Kind = ipc::DocumentReceiver::Event::Kind;
         if (e.document.figure_id != fid)
             return false;
-        if (e.kind == Kind::Full)
-        {
-            if (e.series_from && (!cache || !ipc::keep_samples(*cache, e.document, *e.series_from)))
-                ADD_FAILURE() << "window " << id << ": the series map does not fit its cache";
-            cache = std::move(e.document);
-            return true;
-        }
-        if (!cache)
+        const bool cached = cache.has_value();
+        if (!cached && e.kind != Kind::Full)
             return false;
-        if (e.kind == Kind::Properties)
-        {
-            const std::vector<uint8_t> before = ops.shadow(fid, *cache);
-            cache->doc                        = std::move(e.document.doc);
-            return figure && !ipc::update_figure(*figure, before, ops.shadow(fid, *cache));
-        }
-        const bool applied = !figure || ipc::apply_figure_samples(*figure, e.samples);
-        cache->store(std::move(e.samples));
-        return !applied;
+        if (!cached)
+            cache.emplace();
+        const agent::DocumentTaken taken =
+            agent::take_document(*cache, cached, std::move(e), figure.get(), &ops);
+        if (!taken.map_fits)
+            ADD_FAILURE() << "window " << id << ": the series map does not fit its cache";
+        return taken.rebuild;
     }
 
-    // The loop's first steps (main.cpp's loop top): the bridge, then the
-    // requests to send.  The user acted after the last settle().
+    // The loop's first steps (main.cpp's loop top): the undo flips' structure
+    // ops, the bridge, then the requests to send.  The user acted after the
+    // last settle().
     std::vector<ipc::ReqApplyOpsPayload> pass()
     {
+        undo->apply_deferred();
         if (figure && cache)
             ops.bridge(fid, *figure, *cache);
         return ops.take();
     }
 
-    // After the requests went out: an undo flip that changed structure asks
-    // for a rebuild.
+    // After the requests went out: an undo flip that did not apply in place
+    // asks for a rebuild.
     void after_send()
     {
-        if (undo->take_rebuild())
+        if (!undo->take_rebuild().empty())
             dirty = true;
     }
 
@@ -791,21 +786,18 @@ struct Replica
         dirty = false;
     }
 
-    // main.cpp's cache_dirty branch.
+    // main.cpp's rebuild of one figure (rebuild_one()).
     void rebuild()
     {
-        mgr.remove_if([](const UndoAction& a) { return !a.by_ops; });
-        figure = ipc::build_figure(*cache);
         ++rebuilds;
-        if (!figure)
+        auto again = agent::build_again(fid, *cache, ops);
+        if (!again)
         {
             ADD_FAILURE() << "window " << id << ": the cache does not build";
             return;
         }
-        ops.rebuilt();
-        const std::vector<uint8_t> shadow = ops.shadow(fid, *cache);
-        if (shadow != cache->doc && !ipc::update_figure(*figure, cache->doc, shadow))
-            ADD_FAILURE() << "window " << id << ": its edits do not apply again";
+        mgr.remove_if([](const UndoAction& a) { return !a.by_ops; });
+        figure = std::move(again);
     }
 };
 

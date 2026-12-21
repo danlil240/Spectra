@@ -13,9 +13,14 @@
 // Undo and redo are the same flip of a step: the ops it holds, without what
 // someone else changed since the step was last flipped or made
 // (ipc::OpsTouches), and without those that no longer apply, go to the
-// backend; their inverse becomes the step.  Property changes apply to the
-// built figure in place; structure changes build it again (the UI holds
-// pointers into it), as another window's do.
+// backend; their inverse becomes the step.  They apply to the built figure
+// where it is, as another window's do (agent/window_replica.hpp): property
+// changes in place at once; structure ops, which destroy series and axes,
+// at apply_deferred() (the top of the window's next pass), since undo runs
+// mid-frame (a menu, a shortcut) while the UI may hold pointers into them.
+// Until then that figure's later flips wait too, and no bridge reaches it
+// (it would take the ops back).  Only a figure that does not take them is
+// built again.
 //
 // An action stays as it is (callbacks) when no ops were queued for it (its
 // state is not in the document: a 3D view, the UI) or it belongs to a plugin.
@@ -37,6 +42,7 @@
 #include <span>
 #include <vector>
 
+#include "agent/window_replica.hpp"
 #include "ipc/figure_document.hpp"
 #include "ipc/message.hpp"
 #include "ipc/ops_touches.hpp"
@@ -82,12 +88,25 @@ class WindowUndo : public std::enable_shared_from_this<WindowUndo>
     // they changed alone.
     void received(const ipc::StateOpsPayload& p, ipc::WindowId self);
 
-    // A flip changed structure: the figures must be built again from the
-    // cache (once; the flag clears).
-    bool take_rebuild();
+    // Hear what a flip's ops took out of a built figure
+    // (agent/window_replica.hpp).
+    void set_hooks(StructureHooks hooks) { hooks_ = std::move(hooks); }
+
+    // The structure ops of the flips since the last call, applied to their
+    // built figures: call it where nothing in the UI points into a figure
+    // (between frames), before the bridge.  A figure that does not take them
+    // goes to take_rebuild().
+    void apply_deferred();
+
+    // True while figure @p figure_id has flips waiting for apply_deferred().
+    bool deferred(uint64_t figure_id) const;
+
+    // The figures (IPC ids) a flip could not change in place: they must be
+    // built again from the cache (once; the list empties).
+    std::vector<uint64_t> take_rebuild();
 
     // Figure @p figure_id is gone from this window.
-    void forget(uint64_t figure_id) { touches_.forget(figure_id); }
+    void forget(uint64_t figure_id);
 
    private:
     struct Step
@@ -97,12 +116,24 @@ class WindowUndo : public std::enable_shared_from_this<WindowUndo>
         std::vector<ipc::SeriesOp> ops;          // what undoes (or redoes) it
     };
 
-    void flip(Step& step);
+    // A figure's flips waiting for apply_deferred().
+    struct Deferred
+    {
+        uint64_t                   figure = 0;
+        std::vector<uint8_t>       before;   // the shadow the figure shows
+        std::vector<ipc::SeriesOp> ops;      // the flips' ops, in order
+        std::vector<uint8_t>       after;    // the shadow after the last flip
+    };
 
-    WindowOps&      ops_;
-    Figures         figures_;
-    ipc::OpsTouches touches_;
-    bool            rebuild_ = false;
+    void flip(Step& step);
+    void rebuild(uint64_t figure_id);
+
+    WindowOps&            ops_;
+    Figures               figures_;
+    StructureHooks        hooks_;
+    ipc::OpsTouches       touches_;
+    std::vector<Deferred> deferred_;
+    std::vector<uint64_t> rebuild_;
 };
 
 }   // namespace spectra::agent

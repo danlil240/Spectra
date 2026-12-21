@@ -742,3 +742,50 @@ TEST(SeriesOps, RemoveSeriesUndoesAtItsIndexWithSamples)
     EXPECT_TRUE(f.undo.redo());
     EXPECT_EQ(labels_of(f.ax(1)), (std::vector<std::string>{"a", "c"}));
 }
+
+// Showing / hiding series (legend click, context menu) is one undoable step;
+// an auto-fitted view stays fitted, and undo brings the limits back.
+TEST(SeriesOps, ChangeVisibilityIsUndoableAndRefits)
+{
+    Fixture f;
+    f.add_line(1, 0.0f, 1.0f, "a");                           // y = {0, 0.5, 1}
+    LineSeries&  b        = f.add_line(1, 5.0f, 6.0f, "b");   // y = {5, 5.5, 6}
+    const double both_max = f.ax(1).y_limits().max;
+    ASSERT_GE(both_max, 5.0);
+
+    EXPECT_TRUE(series_ops::change_visibility(f.host,
+                                              &f.ax(1),
+                                              "Hide series",
+                                              [&]() { b.visible(false); }));
+    EXPECT_FALSE(b.visible());
+    EXPECT_EQ(f.undo.undo_count(), 1u);
+    EXPECT_EQ(f.undo.undo_description(), "Hide series");
+    // The auto-fitted view refits to the series left visible.
+    EXPECT_LT(f.ax(1).y_limits().max, both_max);
+
+    EXPECT_TRUE(f.undo.undo());
+    EXPECT_TRUE(b.visible());
+    EXPECT_GE(f.ax(1).y_limits().max, 5.0);
+
+    EXPECT_TRUE(f.undo.redo());
+    EXPECT_FALSE(b.visible());
+    // Redo re-applies the step: the view refits to what stays visible.
+    EXPECT_LT(f.ax(1).y_limits().max, both_max);
+}
+
+// An owner in no open figure: the change still runs, no step is pushed.
+TEST(SeriesOps, ChangeVisibilityWithoutFigureRunsAndPushesNoStep)
+{
+    Fixture            f;
+    Axes               standalone;
+    std::vector<float> x = {0.0f, 1.0f, 2.0f};
+    std::vector<float> y = {0.0f, 0.5f, 1.0f};
+    LineSeries&        s = standalone.line(x, y);
+
+    EXPECT_FALSE(series_ops::change_visibility(f.host,
+                                               &standalone,
+                                               "Hide series",
+                                               [&]() { s.visible(false); }));
+    EXPECT_FALSE(s.visible());
+    EXPECT_EQ(f.undo.undo_count(), 0u);
+}

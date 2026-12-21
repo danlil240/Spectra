@@ -5,6 +5,7 @@
     #include <algorithm>
     #include <cstddef>
     #include <cstdint>
+    #include <functional>
     #include <spectra/color.hpp>
     #include <spectra/figure.hpp>
     #include <spectra/series.hpp>
@@ -166,6 +167,13 @@ class LegendInteraction
 
     void set_theme_manager(ui::ThemeManager* tm) { theme_mgr_ = tm; }
 
+    // How a visibility change from the legend is made (a click shows / hides,
+    // a double-click solos): the owner makes it one undoable edit.  Unset: the
+    // change runs with ui::change_visibility_refit only.
+    using VisibilityEdit =
+        std::function<void(AxesBase* axes, std::string label, const std::function<void()>& change)>;
+    void set_visibility_edit(VisibilityEdit fn) { visibility_edit_ = std::move(fn); }
+
     // ─── "+N more" cell (summarised legends) ────────────────────────────
 
     // State of the "+N more" cell drawn by the last draw() of a legend, for
@@ -289,6 +297,7 @@ class LegendInteraction
     AxesBase*                  drawing_axes_      = nullptr;   // axes of the legend being drawn
     LegendSolo                 solo_;
     ContextRequest             context_request_;
+    VisibilityEdit             visibility_edit_;
     bool                       elide_middle_ = false;
     std::vector<const Series*> selected_series_;
 

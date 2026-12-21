@@ -1588,8 +1588,12 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             if (series_item(target->visible() ? "Hide" : "Show", "visible", false))
             {
                 ui::log_ui_action("axes_context_menu", "series_visibility", "ok");
-                ui::change_visibility_refit(series_owner,
-                                            [&]() { target->visible(!target->visible()); });
+                // The label names the step: visible() flips inside the change.
+                std::string label = target->visible() ? "Hide series" : "Show series";
+                series_ops::change_visibility(series_ops_host_,
+                                              series_owner,
+                                              std::move(label),
+                                              [&]() { target->visible(!target->visible()); });
             }
             if (series_item("Rename...", "rename", false))
             {
@@ -1605,8 +1609,10 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             if (data_interaction_ && series_owner && series_item("Solo", "solo", false))
             {
                 ui::log_ui_action("axes_context_menu", "series_solo", "ok");
-                ui::change_visibility_refit(
+                series_ops::change_visibility(
+                    series_ops_host_,
                     series_owner,
+                    "Solo series",
                     [&]() { data_interaction_->legend().solo().toggle(*series_owner, *target); });
             }
             if (target_ref.owner.axes && series_ops::can_snapshot(*target))

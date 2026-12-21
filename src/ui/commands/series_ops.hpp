@@ -140,6 +140,15 @@ size_t remove_series(const Host&                   host,
                      const std::vector<SeriesRef>& series,
                      const std::string&            description);
 
+// Shows / hides series of @p owner (@p change does it) as one undoable
+// edit() of the figure that owns @p owner, keeping an auto-fitted 2D view
+// fitted (ui::change_visibility_refit).  Without a figure or undo manager
+// the change still runs.  True when a step was pushed.
+bool change_visibility(const Host&                  host,
+                       AxesBase*                    owner,
+                       std::string                  label,
+                       const std::function<void()>& change);
+
 // Replace series by new ones made from snapshots (Plot as > Scatter: the
 // same data drawn another way), as one undo step.  Each new series takes the
 // place of the one it replaces in its axes' list (legend order).  Returns the

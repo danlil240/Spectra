@@ -3,7 +3,9 @@
 #ifdef SPECTRA_USE_IMGUI
 
     #include <cstddef>
+    #include <cstdint>
     #include <functional>
+    #include <optional>
     #include <spectra/fwd.hpp>
     #include <string>
     #include <vector>
@@ -41,6 +43,16 @@ struct FigureLookup
 // lives in that axes.  Pointers are only compared, never dereferenced.
 bool marker_in_figure(const DataMarker& m, const Figure& figure);
 
+// The series with Series::instance_id() @p id in @p figure (2D or 3D axes),
+// or nullptr once it is gone.  Undo steps hold a tip's series by this id: an
+// address can be reused by a later series.
+const Series* find_series_by_id(const Figure& figure, std::uint64_t id);
+
+// @p tip with its series and its axes (axes, or axes3d for a 3D tip) set to
+// the live ones of @p figure that hold the series @p series_id; std::nullopt
+// once that series is gone.
+std::optional<DataMarker> rebind_tip(DataMarker tip, std::uint64_t series_id, const Figure& figure);
+
 // Indices into @p markers of the tips that belong to @p figure.
 std::vector<size_t> figure_marker_indices(const std::vector<DataMarker>& markers,
                                           const Figure&                  figure);
@@ -64,9 +76,10 @@ size_t clear_figure_markers_undoable(DataInteraction& di,
 
 // Pan the 2D axes of @p m (looked up in @p figure) so the tip is centred,
 // keeping the visible span in axis space (log / signed-sqrt aware, see
-// core/axis_scale.hpp).  With @p undo and a valid @p lookup an undoable entry
-// is pushed; it stores the figure id and axes index and re-resolves them, so
-// undoing after the figure was closed does nothing.  Returns false for 3D
+// core/axis_scale.hpp).  With @p undo and a valid @p lookup it is a view edit
+// (edit(), ui/commands/doc_edit.hpp): its step holds the limits as ops by node
+// ID and the figure by its ID, so undoing after the figure was closed does
+// nothing.  Without a lookup no step is pushed.  Returns false for 3D
 // tips, tips not in @p figure, or a centre the axis cannot show.
 bool center_view_on_marker(const DataMarker&   m,
                            Figure&             figure,

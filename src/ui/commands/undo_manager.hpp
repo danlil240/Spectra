@@ -39,6 +39,13 @@ struct UndoAction
     bool owned_by(const void* token) const;
 };
 
+// Owner (&UI_STATE_OWNER) of an action that changes no document state (data
+// tips, a theme, a tab title): a window process's push hook keeps its
+// callbacks instead of making the figures' unsent changes its ops.  Its
+// callbacks hold IDs and look them up when they run, doing nothing once the
+// object is gone.
+inline constexpr char UI_STATE_OWNER = 0;
+
 struct DocEdit;   // ui/commands/doc_edit.hpp
 
 // Manages an undo/redo stack for property changes.

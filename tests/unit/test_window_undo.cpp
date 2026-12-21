@@ -26,7 +26,9 @@
 #include "ipc/figure_ops.hpp"
 #include "ui/commands/axis_scale_actions.hpp"
 #include "ui/commands/doc_edit.hpp"
+#include "ui/commands/style_undo.hpp"
 #include "ui/commands/undo_manager.hpp"
+#include "ui/overlay/marker_actions.hpp"
 #include "ui/viewmodel/series_view_model.hpp"
 
 using namespace spectra;
@@ -728,4 +730,113 @@ TEST(WindowUndo, SeriesViewModelVisibilityIsAnEdit)
     EXPECT_TRUE(w.mgr.redo());
     EXPECT_FALSE(s->visible());
     answer(w.ops, w.b, 9);
+}
+
+// ─── Converted undo sites (PR 3b) ────────────────────────────────────────────
+
+// A style sheet (undoable_apply_style) is one edit: its ops are queued at
+// once and its step reaches the series and figure of a rebuilt figure.
+TEST(WindowUndo, StyleApplyIsAnEditThatOutlivesARebuild)
+{
+    Window            w;
+    const float       width = w.b.lines[0]->width();
+    const StyleSheet* talk  = style::find("talk");
+    ASSERT_TRUE(talk);
+    ASSERT_NE(talk->line_width, width);
+    undoable_apply_style(&w.mgr, w.b.fig, *talk);
+    EXPECT_TRUE(w.last_by_ops);
+    EXPECT_EQ(w.ops.bridge(FIG, w.b.fig, w.b.cache), 0u);
+    answer(w.ops, w.b, 7);
+
+    auto rebuilt = ipc::build_figure(w.b.cache);
+    ASSERT_TRUE(rebuilt);
+    w.live     = rebuilt.get();
+    auto* line = dynamic_cast<LineSeries*>(series_with(*rebuilt, w.b.lines[0]->node_id()));
+    ASSERT_TRUE(line);
+    EXPECT_EQ(line->width(), talk->line_width);
+    EXPECT_EQ(rebuilt->style_name(), "talk");
+
+    EXPECT_TRUE(w.mgr.undo());
+    EXPECT_EQ(line->width(), width);
+    EXPECT_TRUE(rebuilt->style_name().empty());
+    answer(w.ops, w.b, 8);
+    EXPECT_TRUE(w.mgr.redo());
+    EXPECT_EQ(line->width(), talk->line_width);
+    EXPECT_EQ(rebuilt->style_name(), "talk");
+    answer(w.ops, w.b, 9);
+}
+
+#ifdef SPECTRA_USE_IMGUI
+// "Go to data tip" (center_view_on_marker) is a view edit: the limits go to
+// the backend as ops at once, and undo reaches a rebuilt figure.
+TEST(WindowUndo, GoToDataTipIsAnEditThatOutlivesARebuild)
+{
+    Window w;
+    Axes&  ax = *w.b.fig.axes_mut()[0];
+    // Known limits, sent as their own edit so no drift is left to bridge.
+    edit(&w.mgr,
+         w.b.fig,
+         "limits",
+         [&]()
+         {
+             ax.xlim(0.0, 2.0);
+             ax.ylim(0.0, 4.0);
+         });
+    answer(w.ops, w.b, 6);
+
+    DataMarker tip;
+    tip.series      = w.b.lines[0];
+    tip.axes        = &ax;
+    tip.point_index = 0;
+    tip.data_x      = 0.0;   // the line's first point (0, 1)
+    tip.data_y      = 1.0;
+    FigureLookup lookup;
+    lookup.id_of   = [&w](const Figure* f) -> FigureId { return f == &w.b.fig ? FIG : 0; };
+    lookup.resolve = [&w](FigureId id) -> Figure* { return id == FIG ? w.live : nullptr; };
+    ASSERT_TRUE(center_view_on_marker(tip, w.b.fig, &w.mgr, lookup));
+    EXPECT_TRUE(w.last_by_ops);
+    EXPECT_EQ(w.ops.bridge(FIG, w.b.fig, w.b.cache), 0u);
+    answer(w.ops, w.b, 7);
+
+    auto rebuilt = ipc::build_figure(w.b.cache);
+    ASSERT_TRUE(rebuilt);
+    w.live      = rebuilt.get();
+    Axes& again = *rebuilt->axes_mut()[0];
+    EXPECT_DOUBLE_EQ(again.x_limits().min, -1.0);
+    EXPECT_DOUBLE_EQ(again.x_limits().max, 1.0);
+    EXPECT_DOUBLE_EQ(again.y_limits().min, -1.0);
+    EXPECT_DOUBLE_EQ(again.y_limits().max, 3.0);
+
+    EXPECT_TRUE(w.mgr.undo());
+    EXPECT_DOUBLE_EQ(again.x_limits().min, 0.0);
+    EXPECT_DOUBLE_EQ(again.x_limits().max, 2.0);
+    EXPECT_DOUBLE_EQ(again.y_limits().min, 0.0);
+    EXPECT_DOUBLE_EQ(again.y_limits().max, 4.0);
+    answer(w.ops, w.b, 8);
+    EXPECT_TRUE(w.mgr.redo());
+    EXPECT_DOUBLE_EQ(again.x_limits().min, -1.0);
+    answer(w.ops, w.b, 9);
+}
+#endif
+
+// An action owned by UI_STATE_OWNER (data tips, the theme, a tab title)
+// keeps its callbacks even with unsent figure changes, and leaves those
+// changes alone (they stay the bridge's).
+TEST(WindowUndo, AUiStateActionKeepsItsCallbacks)
+{
+    Window      w;
+    const Color drift(0.9f, 0.1f, 0.2f, 1.f);
+    w.b.lines[0]->color(drift);
+    bool       called = false;
+    UndoAction a;
+    a.description = "Pin data tip";
+    a.owner       = &UI_STATE_OWNER;
+    a.undo_fn     = [&called]() { called = true; };
+    a.redo_fn     = [&called]() { called = true; };
+    w.mgr.push(std::move(a));
+    EXPECT_FALSE(w.last_by_ops);
+    EXPECT_TRUE(w.ops.unmarked(FIG).empty());
+    EXPECT_TRUE(w.mgr.undo());
+    EXPECT_TRUE(called);
+    expect_color(w.b.lines[0]->color(), drift);
 }

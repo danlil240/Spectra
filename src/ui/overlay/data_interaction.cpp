@@ -21,6 +21,7 @@
     #include "core/figure_layout.hpp"
     #include "axes3d_pick.hpp"
     #include "crosshair_mapping.hpp"
+    #include "doc/doc_state.hpp"
     #include "series_probe.hpp"
     #include "marker_actions.hpp"
     #include "measure_math.hpp"
@@ -747,19 +748,174 @@ void DataInteraction::forget_axes(const Axes* ax)
     }
 }
 
-// A redo of "Pin data tip" after its series was deleted put back a marker
-// pointing at freed memory, and the next frame's refresh_from_series() read it.
-void DataInteraction::restore_tip(size_t idx, const DataMarker& snap)
+// Undo / redo helpers for tips and annotations.  The steps hold IDs (never
+// pointers): their figure (StepFigure), and in it the series
+// (Series::instance_id()) or axes (Axes::node_id()).  They look them up when
+// they run and do nothing once they are gone.
+DataInteraction::StepFigure DataInteraction::step_figure(const Figure* fig) const
 {
-    if (last_figure_ && marker_in_figure(snap, *last_figure_))
-        markers_.insert(idx, snap);
+    StepFigure on;
+    on.fig = fig;
+    if (fig && figure_lookup_)
+        on.id = figure_lookup_.id_of(fig);
+    return on;
 }
 
-void DataInteraction::take_tip(size_t idx, const DataMarker& snap)
+Figure* DataInteraction::resolve(const StepFigure& on, Figure* current) const
 {
-    const DataMarker* m = markers_.marker(idx);
-    if (m && m->series == snap.series && m->point_index == snap.point_index)
-        markers_.remove(idx);
+    if (on.id != 0 && on.id != INVALID_FIGURE_ID && figure_lookup_)
+        return figure_lookup_.resolve(on.id);
+    // No ID: only the figure the step was made on, while it is the current one.
+    return on.fig && current == on.fig ? current : nullptr;
+}
+
+void DataInteraction::restore_tip(const StepFigure& on,
+                                  size_t            hint,
+                                  const DataMarker& snap,
+                                  std::uint64_t     series_id)
+{
+    const Figure* fig = resolve(on, last_figure_);
+    if (!fig)
+        return;
+    const std::optional<DataMarker> live = rebind_tip(snap, series_id, *fig);
+    if (live && marker_in_figure(*live, *fig))
+        markers_.insert(hint, *live);
+}
+
+void DataInteraction::take_tip(const StepFigure& on,
+                               size_t            hint,
+                               const DataMarker& snap,
+                               std::uint64_t     series_id)
+{
+    const Figure* fig = resolve(on, last_figure_);
+    if (!fig)
+        return;
+    const Series* s = find_series_by_id(*fig, series_id);
+    if (!s)
+        return;
+    const DataMarker* m = markers_.marker(hint);
+    if (m && m->series == s && m->point_index == snap.point_index)
+    {
+        markers_.remove(hint);
+        return;
+    }
+    for (size_t i = 0; i < markers_.count(); ++i)
+    {
+        const DataMarker* t = markers_.marker(i);
+        if (t && t->series == s && t->point_index == snap.point_index)
+        {
+            markers_.remove(i);
+            return;
+        }
+    }
+}
+
+void DataInteraction::move_tip(const StepFigure& on,
+                               size_t            hint,
+                               std::uint64_t     series_id,
+                               size_t            from_pt,
+                               size_t            to_pt)
+{
+    const Figure* fig = resolve(on, last_figure_);
+    if (!fig)
+        return;
+    const Series* s = find_series_by_id(*fig, series_id);
+    if (!s)
+        return;
+    const DataMarker* m = markers_.marker(hint);
+    if (m && m->series == s && m->point_index == from_pt)
+    {
+        markers_.move_to_point(hint, to_pt);
+        return;
+    }
+    for (size_t i = 0; i < markers_.count(); ++i)
+    {
+        const DataMarker* t = markers_.marker(i);
+        if (t && t->series == s && t->point_index == from_pt)
+        {
+            markers_.move_to_point(i, to_pt);
+            return;
+        }
+    }
+}
+
+UndoAction DataInteraction::tip_step(std::string       label,
+                                     bool              pin,
+                                     size_t            idx,
+                                     const DataMarker& snap)
+{
+    const std::uint64_t sid   = snap.series ? snap.series->instance_id() : 0;
+    const StepFigure    on    = step_figure(last_figure_);
+    const auto          alive = alive_.watch();
+    auto                take  = [this, alive, on, idx, snap, sid]()
+    {
+        if (!alive.expired())
+            take_tip(on, idx, snap, sid);
+    };
+    auto restore = [this, alive, on, idx, snap, sid]()
+    {
+        if (!alive.expired())
+            restore_tip(on, idx, snap, sid);
+    };
+    if (pin)
+        return UndoAction{std::move(label), take, restore, &UI_STATE_OWNER};
+    return UndoAction{std::move(label), restore, take, &UI_STATE_OWNER};
+}
+
+const Axes* DataInteraction::axes_by_node(const Figure& fig, std::uint64_t node)
+{
+    if (node == 0)
+        return nullptr;
+    for (const auto& a : fig.axes())
+        if (a && a->node_id() == node)   // a sparse subplot grid has empty slots
+            return a.get();
+    return nullptr;
+}
+
+void DataInteraction::restore_annotation(const StepFigure& on,
+                                         size_t            hint,
+                                         Annotation        snap,
+                                         std::uint64_t     axes_node)
+{
+    snap.editing = false;
+    if (snap.axes)
+    {
+        const Figure* fig = resolve(on, last_figure_);
+        const Axes*   ax  = fig ? axes_by_node(*fig, axes_node) : nullptr;
+        if (!ax)
+            return;
+        snap.axes = ax;
+    }
+    annotations_.insert(hint, snap);
+}
+
+void DataInteraction::take_annotation(const StepFigure& on,
+                                      size_t            hint,
+                                      const Annotation& snap,
+                                      std::uint64_t     axes_node)
+{
+    const Axes* wanted = nullptr;
+    if (snap.axes)
+    {
+        const Figure* fig = resolve(on, last_figure_);
+        wanted            = fig ? axes_by_node(*fig, axes_node) : nullptr;
+        if (!wanted)
+            return;
+    }
+    // The text is typed after the add, so it is not compared.
+    auto match = [wanted, &snap](const Annotation& a)
+    { return a.axes == wanted && a.data_x == snap.data_x && a.data_y == snap.data_y; };
+    if (hint < annotations_.count() && match(annotations_.annotations()[hint]))
+    {
+        annotations_.remove(hint);
+        return;
+    }
+    for (size_t i = 0; i < annotations_.count(); ++i)
+        if (match(annotations_.annotations()[i]))
+        {
+            annotations_.remove(i);
+            return;
+        }
 }
 
 bool DataInteraction::try_toggle_datatip_at_nearest()
@@ -775,17 +931,9 @@ bool DataInteraction::try_toggle_datatip_at_nearest()
         if (!undo_mgr_)
             return;
         if (added)
-        {
-            undo_mgr_->push(UndoAction{"Pin data tip",
-                                       [this, idx, snap]() { take_tip(idx, snap); },
-                                       [this, idx, snap]() { restore_tip(idx, snap); }});
-        }
+            undo_mgr_->push(tip_step("Pin data tip", true, idx, snap));
         else
-        {
-            undo_mgr_->push(UndoAction{"Remove data tip",
-                                       [this, idx, snap]() { restore_tip(idx, snap); },
-                                       [this, idx, snap]() { take_tip(idx, snap); }});
-        }
+            undo_mgr_->push(tip_step("Remove data tip", false, idx, snap));
     };
 
     if (nearest_.is_3d && nearest_.axes3d)
@@ -1075,9 +1223,7 @@ void DataInteraction::click_marker(size_t idx, int mods)
         markers_.remove(idx);
         if (undo_mgr_)
         {
-            undo_mgr_->push(UndoAction{"Remove data tip",
-                                       [this, idx, snap]() { restore_tip(idx, snap); },
-                                       [this, idx, snap]() { take_tip(idx, snap); }});
+            undo_mgr_->push(tip_step("Remove data tip", false, idx, snap));
         }
         return;
     }
@@ -1135,10 +1281,24 @@ void DataInteraction::end_marker_drag(double screen_x, double screen_y, bool mov
         {
             const size_t from_pt = drag_start_point_;
             const size_t to_pt   = m->point_index;
-            undo_mgr_->push(
-                UndoAction{"Move data tip",
-                           [this, uidx, from_pt]() { markers_.move_to_point(uidx, from_pt); },
-                           [this, uidx, to_pt]() { markers_.move_to_point(uidx, to_pt); }});
+            // The series is live here; the step holds its id, not the pointer.
+            const std::uint64_t sid   = m->series->instance_id();
+            const StepFigure    on    = step_figure(last_figure_);
+            const auto          alive = alive_.watch();
+            undo_mgr_->push(UndoAction{"Move data tip",
+                                       [this, alive, on, uidx, sid, from_pt, to_pt]()
+                                       {
+                                           if (alive.expired())
+                                               return;
+                                           move_tip(on, uidx, sid, to_pt, from_pt);
+                                       },
+                                       [this, alive, on, uidx, sid, from_pt, to_pt]()
+                                       {
+                                           if (alive.expired())
+                                               return;
+                                           move_tip(on, uidx, sid, from_pt, to_pt);
+                                       },
+                                       &UI_STATE_OWNER});
         }
     }
     // A dragged tip becomes the selection (arrow keys fine-tune it).
@@ -1218,9 +1378,7 @@ bool DataInteraction::add_tip_near_x(Axes& axes, const Series* series, double x)
     if (undo_mgr_)
     {
         const DataMarker snap = markers_.markers()[idx];
-        undo_mgr_->push(UndoAction{"Pin data tip",
-                                   [this, idx, snap]() { take_tip(idx, snap); },
-                                   [this, idx, snap]() { restore_tip(idx, snap); }});
+        undo_mgr_->push(tip_step("Pin data tip", true, idx, snap));
     }
     return true;
 }
@@ -1263,8 +1421,15 @@ bool DataInteraction::step_selected_markers(int delta, bool to_extremum)
     if (ImGui::GetCurrentContext() && ImGui::GetIO().KeyShift)
         effective_delta *= 10;
 
-    bool                                            any = false;
-    std::vector<std::tuple<size_t, size_t, size_t>> moves;
+    bool any = false;
+    struct Move
+    {
+        size_t        idx;
+        std::uint64_t sid;
+        size_t        from_pt;
+        size_t        to_pt;
+    };
+    std::vector<Move> moves;
     for (size_t i = 0; i < markers_.count(); ++i)
     {
         const DataMarker* m = markers_.marker(i);
@@ -1279,24 +1444,31 @@ bool DataInteraction::step_selected_markers(int delta, bool to_extremum)
         {
             if (*next != m->point_index)
             {
-                moves.emplace_back(i, m->point_index, *next);
+                moves.push_back({i, m->series->instance_id(), m->point_index, *next});
                 markers_.move_to_point(i, *next);
             }
         }
     }
     if (undo_mgr_ && !moves.empty())
     {
+        const auto       alive = alive_.watch();
+        const StepFigure on    = step_figure(last_figure_);
         undo_mgr_->push(UndoAction{"Step data tip",
-                                   [this, moves]()
+                                   [this, alive, on, moves]()
                                    {
-                                       for (const auto& [idx, from_pt, to_pt] : moves)
-                                           markers_.move_to_point(idx, from_pt);
+                                       if (alive.expired())
+                                           return;
+                                       for (auto it = moves.rbegin(); it != moves.rend(); ++it)
+                                           move_tip(on, it->idx, it->sid, it->to_pt, it->from_pt);
                                    },
-                                   [this, moves]()
+                                   [this, alive, on, moves]()
                                    {
-                                       for (const auto& [idx, from_pt, to_pt] : moves)
-                                           markers_.move_to_point(idx, to_pt);
-                                   }});
+                                       if (alive.expired())
+                                           return;
+                                       for (const auto& mv : moves)
+                                           move_tip(on, mv.idx, mv.sid, mv.from_pt, mv.to_pt);
+                                   },
+                                   &UI_STATE_OWNER});
     }
     return any;
 }
@@ -1689,13 +1861,32 @@ bool DataInteraction::on_mouse_click_annotate(int button, double screen_x, doubl
         {
             const size_t uidx = static_cast<size_t>(idx);
             Annotation   snap = annotations_.annotations()[uidx];
+            // capture_document gives the axes their node ids; snap.axes is live here.
+            std::uint64_t node = 0;
+            if (snap.axes && last_figure_)
+            {
+                doc::capture_document(*last_figure_);
+                node = snap.axes->node_id();
+            }
             annotations_.remove(uidx);
             if (undo_mgr_)
             {
+                const auto       alive = alive_.watch();
+                const StepFigure on    = step_figure(last_figure_);
                 undo_mgr_->push(UndoAction{"Remove annotation",
-                                           [this, uidx, snap]()
-                                           { annotations_.insert(uidx, snap); },
-                                           [this, uidx]() { annotations_.remove(uidx); }});
+                                           [this, alive, on, uidx, snap, node]()
+                                           {
+                                               if (alive.expired())
+                                                   return;
+                                               restore_annotation(on, uidx, snap, node);
+                                           },
+                                           [this, alive, on, uidx, snap, node]()
+                                           {
+                                               if (alive.expired())
+                                                   return;
+                                               take_annotation(on, uidx, snap, node);
+                                           },
+                                           &UI_STATE_OWNER});
             }
             return true;
         }
@@ -1729,14 +1920,29 @@ bool DataInteraction::on_mouse_click_annotate(int button, double screen_x, doubl
         if (undo_mgr_)
         {
             const Annotation snap = annotations_.annotations()[idx];
+            // capture_document gives the axes their node ids; snap.axes is live here.
+            std::uint64_t node = 0;
+            if (snap.axes && last_figure_)
+            {
+                doc::capture_document(*last_figure_);
+                node = snap.axes->node_id();
+            }
+            const auto       alive = alive_.watch();
+            const StepFigure on    = step_figure(last_figure_);
             undo_mgr_->push(UndoAction{"Add annotation",
-                                       [this, idx]() { annotations_.remove(idx); },
-                                       [this, idx, snap]()
+                                       [this, alive, on, idx, snap, node]()
                                        {
-                                           Annotation copy = snap;
-                                           copy.editing    = false;
-                                           annotations_.insert(idx, std::move(copy));
-                                       }});
+                                           if (alive.expired())
+                                               return;
+                                           take_annotation(on, idx, snap, node);
+                                       },
+                                       [this, alive, on, idx, snap, node]()
+                                       {
+                                           if (alive.expired())
+                                               return;
+                                           restore_annotation(on, idx, snap, node);
+                                       },
+                                       &UI_STATE_OWNER});
         }
         return true;
     }

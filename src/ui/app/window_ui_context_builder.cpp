@@ -67,9 +67,12 @@ void rename_figure_undoable(FigureManager&     fig_mgr,
         if (fm->get_figure(id))
             fm->set_title(id, t);
     };
+    // The tab title is the window's (FigureState), in no document: the step
+    // keeps its callbacks (UI_STATE_OWNER), which find the figure by its ID.
     undo->push(UndoAction{"Rename figure",
                           [apply, before]() { apply(before); },
-                          [apply, title]() { apply(title); }});
+                          [apply, title]() { apply(title); },
+                          &UI_STATE_OWNER});
 }
 #endif
 
@@ -562,6 +565,17 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     ui->data_interaction->set_theme_manager(options.theme_mgr);
     ui->data_interaction->set_axis_link_manager(&ui->axis_link_mgr);
     ui->data_interaction->set_undo_manager(&ui->undo_mgr);
+    if (fig_mgr_ptr)
+    {
+        // Tip and annotation undo steps find their own figure by its ID,
+        // also after a tab switch (nothing once it is closed).
+        FigureLookup lookup;
+        lookup.id_of = [fig_mgr_ptr](const Figure* fig) -> FigureId
+        { return fig_mgr_ptr->registry().find_id(fig); };
+        lookup.resolve = [fig_mgr_ptr](FigureId id) -> Figure*
+        { return fig_mgr_ptr->get_figure(id); };
+        ui->data_interaction->set_figure_lookup(std::move(lookup));
+    }
     if (ui->imgui_ui)
     {
         ui->imgui_ui->set_data_interaction(ui->data_interaction.get());

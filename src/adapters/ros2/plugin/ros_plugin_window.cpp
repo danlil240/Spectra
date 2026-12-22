@@ -5,7 +5,7 @@
 #include <cstdlib>
 #include <string_view>
 
-#include "core/plugin_guard.hpp"
+#include "plugin_guard.hpp"
 #include "ros_bag_plots.hpp"
 #include "ros_plugin.hpp"
 #include "ros_topic_provider.hpp"

@@ -19,7 +19,7 @@
 #include <memory>
 #include <string>
 
-#include "core/plugin_guard.hpp"
+#include "plugin_guard.hpp"
 #include "ros_core.hpp"
 #include "ros_plugin_bag.hpp"
 #include "ui/workspace/native_plugin.hpp"

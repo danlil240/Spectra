@@ -1,6 +1,7 @@
 #include "ros_app_shell.hpp"
 
 #include "core/label_layout.hpp"
+#include "core/series_columns.hpp"
 #include "default_plot_field.hpp"
 #include "plot_area_visibility.hpp"
 #include "plot_loading_state.hpp"
@@ -2394,7 +2395,7 @@ void RosAppShell::draw_plot_area(bool* p_open)
                         for (int i = 0; no_data_yet && i < n_series; ++i)
                         {
                             const SeriesEntry* entry = subplot_mgr_->slot_series(s, i);
-                            if (entry && entry->series && !entry->series->y_data().empty())
+                            if (entry && entry->series && entry->series->point_count() > 0)
                                 no_data_yet = false;
                         }
                         if (no_data_yet)
@@ -2756,11 +2757,11 @@ void RosAppShell::draw_subplot_legend(int slot)
 
         // Current value + min/max
         ImGui::SameLine(0.0f, spectra::ui::tokens::SPACE_3);
-        auto y_data = entry->series->y_data();
+        const auto y_data = y_samples(*entry->series);
         if (!y_data.empty())
         {
             // With a bag open the number is the value at the playhead.
-            float       stored     = y_data.back();
+            double      stored     = y_data[y_data.size() - 1];
             const auto* slot_entry = subplot_mgr_->slot_entry_pub(slot);
             const bool  time_x     = slot_entry && slot_entry->axis_mode == AxisMode::TimeSeries;
             if (playhead_readout_applies(core_->bag_player() && core_->bag_player()->is_open(),
@@ -2769,26 +2770,19 @@ void RosAppShell::draw_subplot_legend(int slot)
             {
                 // Stored x values are offsets from x_offset().
                 const auto at_playhead = series_value_at(
-                    entry->series->x_data(),
+                    x_samples(*entry->series),
                     y_data,
                     workspace_state_.clock.playhead_sec - entry->series->x_offset());
                 if (at_playhead)
                     stored = *at_playhead;
             }
-            float vmin = stored;
-            float vmax = stored;
-            for (float v : y_data)
-            {
-                if (v < vmin)
-                    vmin = v;
-                if (v > vmax)
-                    vmax = v;
-            }
+            const double y_off  = entry->series->y_offset();   // stored values are relative to it
+            const auto   extent = entry->series->columns().y_bounds(y_off);
+            const double vmin   = extent.has ? extent.min : stored;
+            const double vmax   = extent.has ? extent.max : stored;
             ImGui::PushStyleColor(
                 ImGuiCol_Text,
                 ImVec4(th.text_primary.r, th.text_primary.g, th.text_primary.b, 0.95f));
-            // Stored y values are offsets from y_offset().
-            const double y_off = entry->series->y_offset();
             ImGui::TextUnformatted(std::format("{:.3g}", y_off + stored).c_str());
             ImGui::PopStyleColor();
             ImGui::SameLine(0.0f, spectra::ui::tokens::SPACE_2);

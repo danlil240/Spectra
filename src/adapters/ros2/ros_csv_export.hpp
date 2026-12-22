@@ -35,7 +35,7 @@
 // Thread-safety:
 //   All export methods read LineSeries data that is owned by RosPlotManager.
 //   They must be called from the render thread (same thread as poll()).
-//   The underlying LineSeries x_data()/y_data() spans are NOT thread-safe
+//   The samples of the underlying LineSeries are NOT thread-safe
 //   against concurrent poll() — do not call export while poll() is running.
 
 #include <cstddef>

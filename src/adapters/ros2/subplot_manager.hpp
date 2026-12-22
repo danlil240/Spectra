@@ -66,7 +66,7 @@
 #include "ros2_bridge.hpp"
 #include "ros_plot_manager.hpp"   // DirectWriteContext
 #include "ros_time_source.hpp"
-#include "series_precision.hpp"
+#include "time_tick.hpp"
 
 // AxisLinkManager lives under src/ui/data/ — not a public include header.
 // We forward-declare here and include the .hpp from subplot_manager.cpp.
@@ -115,9 +115,6 @@ class SeriesTransform
     // Change the setting only; the data of the series is left as it is.
     void assign(double scale, double offset);
 
-    // Keep the newest samples of a live time series precise; once per frame, UI thread.
-    void recenter(spectra::LineSeries& series) { precision_.recenter(series); }
-
     // User-chosen label without the scale suffix; empty = default.  UI thread only.
     std::string custom_label;
 
@@ -125,7 +122,6 @@ class SeriesTransform
     mutable std::mutex mutex_;
     double             scale_{1.0};
     double             offset_{0.0};
-    SeriesPrecision    precision_;
 };
 
 // " x 0.1 + 2" for (0.1, 2), " - 3" for (1, -3); empty for (1, 0).

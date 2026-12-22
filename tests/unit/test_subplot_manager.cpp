@@ -1593,23 +1593,19 @@ TEST_F(SubplotManagerTest, ShowTimeWithoutPlotsIsRefused)
     EXPECT_FALSE(mgr.show_time(1.0, true));
 }
 
-TEST_F(SubplotManagerTest, TransformKeepsTheOffsetOfAPreciseSeries)
+TEST_F(SubplotManagerTest, ATransformKeepsThePrecisionOfASeries)
 {
     spectra::LineSeries series;
     SeriesTransform     t;
     for (int i = 0; i < 200; ++i)
-    {
         t.append(series, i * 1.0, 31.26 + i * 1e-7);
-        t.recenter(series);
-    }
     series.commit_pending();
-    const auto y_at = [&](size_t i)
-    { return series.y_offset() + static_cast<double>(series.y_data()[i]); };
-    EXPECT_NEAR(y_at(199), 31.26 + 199e-7, 2e-9);
+    const auto y_at = [&](size_t i) { return series.y_offset() + series.y_at(i); };
+    EXPECT_NEAR(y_at(199), 31.26 + 199e-7, 1e-12);
 
     t.rescale(series, 10.0, 1.0);
     series.commit_pending();
-    EXPECT_NEAR(y_at(199), 10.0 * (31.26 + 199e-7) + 1.0, 1e-5);
+    EXPECT_NEAR(y_at(199), 10.0 * (31.26 + 199e-7) + 1.0, 1e-9);
 }
 
 int main(int argc, char** argv)

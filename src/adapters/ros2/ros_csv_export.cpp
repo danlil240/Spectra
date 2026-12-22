@@ -250,15 +250,13 @@ CsvExportResult RosCsvExport::export_plots(const std::vector<int>& plot_ids,
 
 void RosCsvExport::copy_samples(const spectra::LineSeries& series, SeriesData& out)
 {
-    const auto xs = series.x_data();
-    const auto ys = series.y_data();
-    const auto n  = std::min(xs.size(), ys.size());
+    const size_t n = series.point_count();
     out.x.resize(n);
     out.y.resize(n);
     for (size_t i = 0; i < n; ++i)
     {
-        out.x[i] = series.x_offset() + static_cast<double>(xs[i]);
-        out.y[i] = series.y_offset() + static_cast<double>(ys[i]);
+        out.x[i] = series.x_offset() + series.x_at(i);
+        out.y[i] = series.y_offset() + series.y_at(i);
     }
 }
 

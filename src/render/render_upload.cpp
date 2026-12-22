@@ -222,6 +222,8 @@ bool Renderer::upload_line_geometry(LineSeries&    line,
     store_line_points(gpu, line, upload_scratch_.data(), line_count);
 
     gpu.uploaded_count    = total;
+    gpu.stream            = {};
+    gpu.first_slot        = 0;
     gpu.origin_x          = origin_x;
     gpu.origin_y          = origin_y;
     gpu.upload_xscale     = xscale;
@@ -348,6 +350,16 @@ void Renderer::upload_series_data(Series&   series,
                                   ScaleType xscale,
                                   ScaleType yscale)
 {
+    upload_series_data(series, origin_x, origin_y, xscale, yscale, /*keep_origin=*/false);
+}
+
+void Renderer::upload_series_data(Series&   series,
+                                  double    origin_x,
+                                  double    origin_y,
+                                  ScaleType xscale,
+                                  ScaleType yscale,
+                                  bool      keep_origin)
+{
     // Map a logical (offset-applied) data value into axis space relative to
     // the upload origin.  Identity + subtraction on linear axes.
     auto map_x = [&](double x) { return static_cast<float>(to_axis_space(xscale, x) - origin_x); };
@@ -445,6 +457,7 @@ void Renderer::upload_series_data(Series&   series,
             // Emptied (or iso-line levels outside the data): stop drawing the
             // previous upload.
             gpu.uploaded_count    = 0;
+            gpu.stream            = {};
             gpu.fill_vertex_count = 0;
             gpu.outlier_count     = 0;
             series.clear_dirty();
@@ -454,7 +467,38 @@ void Renderer::upload_series_data(Series&   series,
         const bool use_scatter_colormap =
             geometry.values.size() >= count && scatter_colormap_pipeline_;
         const size_t stride_floats = use_scatter_colormap ? 4 : 2;
-        size_t       byte_size     = count * stride_floats * sizeof(float);
+        const double xoff          = geometry.x_origin(series);
+        const double yoff          = geometry.y_origin(series);
+
+        // A stream whose earlier points are in the buffer: add the new ones.
+        // (The phases of a dashed line need all points on the CPU.)
+        const LineStyle      dash = series.plot_style().line_style;
+        const StreamPosition at   = geometry.stream;
+        const bool           append =
+            keep_origin && gpu.ssbo && at.edition != 0 && at.edition == gpu.stream.edition
+            && stride_floats == 2 && gpu.ssbo_stride_floats == 2 && gpu.upload_xscale == xscale
+            && gpu.upload_yscale == yscale && gpu.stream_xoff == xoff && gpu.stream_yoff == yoff
+            && (dash == LineStyle::Solid || dash == LineStyle::None) && at.first >= gpu.stream.first
+            && at.first <= gpu.stream_end && at.first + count >= gpu.stream_end
+            && at.first + count - gpu.stream.first <= gpu.ssbo_capacity;
+        if (append)
+        {
+            origin_x = gpu.origin_x;
+            origin_y = gpu.origin_y;
+        }
+        else
+        {
+            gpu.stream      = at;
+            gpu.stream_end  = at.first;
+            gpu.stream_xoff = xoff;
+            gpu.stream_yoff = yoff;
+        }
+        // Points [done, count) go to the buffer, from slot `slot` on.
+        const size_t done = append ? static_cast<size_t>(gpu.stream_end - at.first) : 0;
+        const size_t slot = append ? static_cast<size_t>(gpu.stream_end - gpu.stream.first) : 0;
+        gpu.first_slot    = append ? static_cast<uint32_t>(at.first - gpu.stream.first) : 0;
+        gpu.stream_end    = at.first + count;
+
         if (!gpu.ssbo || gpu.ssbo_capacity < count || gpu.ssbo_stride_floats != stride_floats)
         {
             if (gpu.ssbo)
@@ -470,7 +514,7 @@ void Renderer::upload_series_data(Series&   series,
             gpu.ssbo_stride_floats = stride_floats;
         }
 
-        size_t floats_needed = count * stride_floats;
+        const size_t floats_needed = (count - done) * stride_floats;
         if (upload_scratch_.size() < floats_needed)
             upload_scratch_.resize(floats_needed);
         // Camera-relative upload: subtract origin in double precision
@@ -478,16 +522,14 @@ void Renderer::upload_series_data(Series&   series,
         // catastrophic cancellation at deep zoom.
         // The series offsets (logical x = x_offset + stored float, same for
         // y) fold into the effective origin: uploaded = (x + xoff) - origin_x.
-        const double xoff = geometry.x_origin(series);
-        const double yoff = geometry.y_origin(series);
-        const auto   put  = [&](const data::SampleView& samples, size_t component, auto&& map)
+        const auto put = [&](const data::SampleView& samples, size_t component, auto&& map)
         {
-            samples.for_each_run(0,
+            samples.for_each_run(done,
                                  count,
-                                 [&](auto run, size_t at)
+                                 [&](auto run, size_t first)
                                  {
-                                     float* out =
-                                         upload_scratch_.data() + at * stride_floats + component;
+                                     float* out = upload_scratch_.data()
+                                                  + (first - done) * stride_floats + component;
                                      for (size_t i = 0; i < run.size(); ++i)
                                          out[i * stride_floats] = map(static_cast<double>(run[i]));
                                  });
@@ -503,13 +545,19 @@ void Renderer::upload_series_data(Series&   series,
             }
         }
 
-        backend_.upload_buffer(gpu.ssbo, upload_scratch_.data(), byte_size);
+        if (floats_needed > 0)
+            backend_.upload_buffer(gpu.ssbo,
+                                   upload_scratch_.data(),
+                                   floats_needed * sizeof(float),
+                                   slot * stride_floats * sizeof(float));
         gpu.uploaded_count = count;
         gpu.origin_x       = origin_x;
         gpu.origin_y       = origin_y;
         gpu.upload_xscale  = xscale;
         gpu.upload_yscale  = yscale;
-        if (stride_floats == 2)
+        if (append)
+            std::vector<float>().swap(gpu.line_points);   // of a dashed line before
+        else if (stride_floats == 2)
             store_line_points(gpu, series, upload_scratch_.data(), count);
 
         // Upload fill geometry for statistical series (interleaved {x,y,alpha} vertex buffer)

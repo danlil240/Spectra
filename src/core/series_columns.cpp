@@ -1,5 +1,6 @@
 #include "core/series_columns.hpp"
 
+#include <atomic>
 #include <cmath>
 #include <spectra/series.hpp>
 
@@ -25,8 +26,8 @@ SeriesColumns& SeriesColumns::operator=(const SeriesColumns& other)
     x_.picked = other.x_.picked;
     y_.picked = other.y_.picked;
     x_sorted_ = other.x_sorted_;
-    x_.forget_derived();
-    y_.forget_derived();
+    changed(x_);
+    changed(y_);
     return *this;
 }
 
@@ -37,13 +38,25 @@ void SeriesColumns::Axis::forget_derived()
     copy_begin = column.first_index();
 }
 
+std::uint64_t SeriesColumns::new_edition()
+{
+    static std::atomic<std::uint64_t> last{0};
+    return ++last;
+}
+
+void SeriesColumns::changed(Axis& axis)
+{
+    axis.forget_derived();
+    edition_ = new_edition();
+}
+
 template <typename T>
 void SeriesColumns::replace_x(std::span<const T> x)
 {
     x_.column.clear();
     x_.column.append(x);
     x_.picked = 0.0;
-    x_.forget_derived();
+    changed(x_);
     // x and y stay in step, chunk by chunk.
     y_.column.align_front();
 
@@ -56,7 +69,7 @@ void SeriesColumns::replace_y(std::span<const T> y)
     y_.column.clear();
     y_.column.append(y);
     y_.picked = 0.0;
-    y_.forget_derived();
+    changed(y_);
     x_.column.align_front();
 }
 
@@ -95,7 +108,7 @@ bool SeriesColumns::set_x_at(std::size_t index, double value)
     if (index >= x.size())
         return false;
     x.set(index, value);
-    x_.forget_derived();
+    changed(x_);
     if (std::isnan(value) || (index > 0 && x[index - 1] > value)
         || (index + 1 < x.size() && value > x[index + 1]))
         x_sorted_ = false;
@@ -107,7 +120,7 @@ bool SeriesColumns::set_y_at(std::size_t index, double value)
     if (index >= y_.column.size())
         return false;
     y_.column.set(index, value);
-    y_.forget_derived();
+    changed(y_);
     return true;
 }
 
@@ -151,7 +164,7 @@ std::size_t SeriesColumns::erase_from(std::size_t keep)
             rest.push_back(column[i]);
         column.erase_back(column.size() - keep);
         column.append(rest);
-        axis->forget_derived();
+        changed(*axis);
     }
     return count - keep;
 }
@@ -241,6 +254,29 @@ data::SampleView x_samples(const ScatterSeries& s)
 data::SampleView y_samples(const ScatterSeries& s)
 {
     return s.columns().y();
+}
+
+namespace
+{
+
+StreamPosition position(const detail::SeriesColumns& c)
+{
+    // Only one of the columns was replaced: they count from different samples.
+    if (c.x().first_index() != c.y().first_index())
+        return {};
+    return {c.edition(), c.x().first_index()};
+}
+
+}   // namespace
+
+StreamPosition stream_position(const LineSeries& s)
+{
+    return position(s.columns());
+}
+
+StreamPosition stream_position(const ScatterSeries& s)
+{
+    return position(s.columns());
 }
 
 }   // namespace spectra

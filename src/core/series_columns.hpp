@@ -108,6 +108,12 @@ class SeriesColumns
     [[nodiscard]] data::Bounds x_bounds(double offset) const { return bounds(x_, offset); }
     [[nodiscard]] data::Bounds y_bounds(double offset) const { return bounds(y_, offset); }
 
+    // Changes when samples are replaced, edited or removed from the end, and no
+    // two series ever have the same one.  While it stays, the points only got
+    // more at the end and fewer at the start: the sample at a stream index
+    // (first_index() of the columns + position) is the same.
+    [[nodiscard]] std::uint64_t edition() const { return edition_; }
+
     // Allocated bytes, float copies included.
     [[nodiscard]] std::size_t memory_bytes() const;
 
@@ -125,6 +131,9 @@ class SeriesColumns
         // After samples changed other than at the end.
         void forget_derived();
     };
+
+    // After samples of `axis` changed other than at the end.
+    void changed(Axis& axis);
 
     template <typename T>
     void replace_x(std::span<const T> x);
@@ -151,7 +160,10 @@ class SeriesColumns
     Axis               x_;
     Axis               y_;
     bool               x_sorted_ = true;
+    std::uint64_t      edition_  = new_edition();
     mutable std::mutex mutex_;
+
+    static std::uint64_t new_edition();
 };
 
 }   // namespace detail
@@ -162,5 +174,15 @@ data::SampleView x_samples(const LineSeries& s);
 data::SampleView y_samples(const LineSeries& s);
 data::SampleView x_samples(const ScatterSeries& s);
 data::SampleView y_samples(const ScatterSeries& s);
+
+// Where the points of a series are in the stream of its appends.  Equal editions:
+// the points at the same stream index are the same (SeriesColumns::edition()).
+struct StreamPosition
+{
+    std::uint64_t edition = 0;   // 0: not known
+    std::uint64_t first   = 0;   // stream index of the first point
+};
+StreamPosition stream_position(const LineSeries& s);
+StreamPosition stream_position(const ScatterSeries& s);
 
 }   // namespace spectra

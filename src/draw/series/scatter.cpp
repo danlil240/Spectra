@@ -11,8 +11,9 @@ SeriesGeometry geometry(const Series& s)
 {
     const auto&    scatter = static_cast<const ScatterSeries&>(s);
     SeriesGeometry g;
-    g.x = x_samples(scatter).first(scatter.point_count());
-    g.y = y_samples(scatter).first(scatter.point_count());
+    g.x      = x_samples(scatter).first(scatter.point_count());
+    g.y      = y_samples(scatter).first(scatter.point_count());
+    g.stream = stream_position(scatter);
     if (scatter.has_colormap())
         g.values = scatter.color_values_data();
     return g;

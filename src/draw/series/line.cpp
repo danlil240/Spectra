@@ -11,8 +11,9 @@ SeriesGeometry geometry(const Series& s)
 {
     const auto&    line = static_cast<const LineSeries&>(s);
     SeriesGeometry g;
-    g.x = x_samples(line).first(line.point_count());
-    g.y = y_samples(line).first(line.point_count());
+    g.x      = x_samples(line).first(line.point_count());
+    g.y      = y_samples(line).first(line.point_count());
+    g.stream = stream_position(line);
     return g;
 }
 

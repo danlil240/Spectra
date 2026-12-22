@@ -29,6 +29,9 @@ summarise the main changes rather than listing every commit.
   frame while data is appended, also at 10 million points, where it was 330 ms. Level of detail no
   longer changes which points are drawn, only how fast they are found; without it 10 million points
   take 20 ms.
+- Appending to a line or scatter plot sends only the new points to the GPU. A scatter plot of
+  10 million points takes about 1 ms of CPU time per frame while data is appended, where it was
+  18 ms; drawing that many markers still takes the GPU about as long as before.
 - Zooming into a chunked line of more than 65,536 points shows the samples themselves instead of
   the points chosen for the whole series.
 - Chunked lines keep `double` samples exactly when `float` cannot hold them: a stream of Unix times

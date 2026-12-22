@@ -13,6 +13,7 @@
 #include <spectra/series.hpp>
 #include <vector>
 
+#include "core/series_columns.hpp"
 #include "data/sample_view.hpp"
 #include "draw/series_draws.hpp"
 
@@ -41,6 +42,10 @@ struct SeriesGeometry
     // relative to a value near them, which floats resolve.
     double x_shift = 0.0;
     double y_shift = 0.0;
+
+    // Where the points are in the stream of the series' appends: with the same
+    // edition as before, only the new ones have to be uploaded.
+    StreamPosition stream;
 
     // Only the points of the x range that was asked for: ask again when the view
     // moves.

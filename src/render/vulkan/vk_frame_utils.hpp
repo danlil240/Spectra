@@ -103,4 +103,32 @@ inline UboSlotReuse classify_ubo_slot_reuse(uint64_t last_use,
     return UboSlotReuse::WaitForGpu;
 }
 
+// The bytes in which one copy of a buffer may differ from the current one.  Kept
+// as a single range: a buffer that grows at its end has all of them there.
+struct StaleRange
+{
+    uint64_t begin = 0;
+    uint64_t end   = 0;
+
+    void add(uint64_t from, uint64_t to)
+    {
+        if (from >= to)
+            return;
+        begin = begin < end ? std::min(begin, from) : from;
+        end   = std::max(end, to);
+    }
+
+    // The copy becomes the current one with [from, to) about to be written: calls
+    // copy(a, b) for each stale part outside of it.  Nothing is stale afterwards.
+    template <typename Copy>
+    void take_outside(uint64_t from, uint64_t to, Copy&& copy)
+    {
+        if (begin < std::min(end, from))
+            copy(begin, std::min(end, from));
+        if (std::max(begin, to) < end)
+            copy(std::max(begin, to), end);
+        begin = end = 0;
+    }
+};
+
 }   // namespace spectra::vk

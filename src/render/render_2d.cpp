@@ -198,6 +198,7 @@ bool Renderer::draw_series_primitives(const Series&                    series,
                     range = line_segments_to_draw(gpu, range);
                 if (range.seg_count == 0)
                     break;
+                range.first_seg += gpu.first_slot;
                 pc.line_width = p.size;
                 // Translucent segments build up where they overlap.  A solid line
                 // is drawn as one coverage texture instead: hundreds of 8-bit
@@ -229,6 +230,8 @@ bool Renderer::draw_series_primitives(const Series&                    series,
                         break;
                     first += gpu.marker_base;
                 }
+                if (!outliers)
+                    first += gpu.first_slot;
                 draw_series_markers(gpu,
                                     pc,
                                     p,

@@ -142,6 +142,17 @@ class Renderer
                             ScaleType xscale = ScaleType::Linear,
                             ScaleType yscale = ScaleType::Linear);
 
+   private:
+    // keep_origin: the points of the last upload may stay in the buffer, with the
+    // origin they were uploaded for, when the series only got more points.
+    void upload_series_data(Series&   series,
+                            double    origin_x,
+                            double    origin_y,
+                            ScaleType xscale,
+                            ScaleType yscale,
+                            bool      keep_origin);
+
+   public:
     // Notify the renderer that a Series object is about to be destroyed.
     // Moves its GPU resources into a deferred-deletion queue so they are
     // not freed while the GPU is still using them.
@@ -567,13 +578,21 @@ class Renderer
         size_t       uploaded_count = 0;
         size_t       ssbo_capacity =
             0;   // Allocated element capacity (>= uploaded_count); floats for Mesh/Shape3D
-        size_t       ssbo_stride_floats = 0;
-        BufferHandle index_buffer;
-        size_t       index_count = 0;
-        BufferHandle fill_buffer;   // Vertex buffer for filled triangles
-        size_t       fill_vertex_count    = 0;
-        size_t       fill_vertex_capacity = 0;   // Allocated vertex capacity
-        BufferHandle outlier_buffer;             // SSBO for box plot outlier points
+        size_t ssbo_stride_floats = 0;
+        // The ssbo holds a stream of points: the first one drawn is at
+        // first_slot, points dropped by the series lie before it.  With the same
+        // edition and offsets, only samples from stream_end on are new.
+        uint32_t       first_slot = 0;
+        StreamPosition stream;            // of slot 0; edition 0: not a stream
+        uint64_t       stream_end  = 0;   // stream index after the last point uploaded
+        double         stream_xoff = 0.0;
+        double         stream_yoff = 0.0;
+        BufferHandle   index_buffer;
+        size_t         index_count = 0;
+        BufferHandle   fill_buffer;   // Vertex buffer for filled triangles
+        size_t         fill_vertex_count    = 0;
+        size_t         fill_vertex_capacity = 0;   // Allocated vertex capacity
+        BufferHandle   outlier_buffer;             // SSBO for box plot outlier points
         // 3D series: line-list indices into ssbo (Series3DGeometry::edges) and
         // the vertices of lines on the floor of the box.
         BufferHandle aux_index_buffer;

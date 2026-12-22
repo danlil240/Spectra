@@ -1624,24 +1624,7 @@ void Px4AppShell::restore_pending_live()
 
 std::string Px4AppShell::sanitize_preset_name(const std::string& name)
 {
-    std::string out;
-    for (const char ch : name)
-    {
-        const auto c = static_cast<unsigned char>(ch);
-        if (std::isalnum(c) || c >= 0x80 || c == ' ' || c == '-' || c == '_' || c == '.')
-            out += ch;
-        else if (c >= 0x20)
-            out += '_';
-    }
-    const auto keep = [](char c) { return c != ' ' && c != '.'; };
-    const auto b    = std::find_if(out.begin(), out.end(), keep);
-    const auto e    = std::find_if(out.rbegin(), out.rend(), keep).base();
-    if (b >= e)
-        return {};
-    out = std::string(b, e);
-    if (out.size() > 64)
-        out.resize(64);
-    return out;
+    return spectra::px4::sanitize_preset_name(name);
 }
 
 bool Px4AppShell::save_preset(const std::string& name)

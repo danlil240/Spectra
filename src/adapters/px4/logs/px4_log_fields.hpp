@@ -59,6 +59,8 @@ class Px4LogFields : public Px4TopicLister
     explicit Px4LogFields(const logs::ULogLogReader& index);
 
     bool valid() const;
+    // The parsed log; only when valid().
+    const ULogReader& reader() const { return *ulog_; }
 
     // Every topic key of the log, sorted: "name", and "name[N]" for the
     // instances other than 0 (see split_topic_key()).

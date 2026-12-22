@@ -11,6 +11,7 @@
 #include "px4_preset_rate_tracking.hpp"
 #include "px4_preset_vibration.hpp"
 
+#include <cctype>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -98,6 +99,28 @@ std::vector<std::string> list_preset_files(const std::string& dir)
     }
     std::sort(names.begin(), names.end());
     return names;
+}
+
+std::string sanitize_preset_name(const std::string& name)
+{
+    std::string out;
+    for (const char ch : name)
+    {
+        const auto c = static_cast<unsigned char>(ch);
+        if (std::isalnum(c) || c >= 0x80 || c == ' ' || c == '-' || c == '_' || c == '.')
+            out += ch;
+        else if (c >= 0x20)
+            out += '_';
+    }
+    const auto keep = [](char c) { return c != ' ' && c != '.'; };
+    const auto b    = std::find_if(out.begin(), out.end(), keep);
+    const auto e    = std::find_if(out.rbegin(), out.rend(), keep).base();
+    if (b >= e)
+        return {};
+    out = std::string(b, e);
+    if (out.size() > 64)
+        out.resize(64);
+    return out;
 }
 
 size_t resolve_preset_fields(std::vector<SubplotGroup>& groups,

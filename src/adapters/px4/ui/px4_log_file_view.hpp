@@ -11,6 +11,8 @@
 // is the Log Browser's file id.
 
 #include <cstdint>
+#include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -41,13 +43,21 @@ namespace spectra::px4
 class Px4LogFileView final : public ui::logs::LogFileView
 {
    public:
+    // Live fields of the window, for layouts that hold some.
+    struct Live
+    {
+        DescribeLiveFn       describe;
+        Px4LogView::LiveSink plot;
+    };
+
     // `reader` and `panel` outlive the view.  `presets_dir`: the folder of
     // saved presets.
     Px4LogFileView(ui::logs::LogBrowserPanel& panel,
                    const logs::ULogLogReader& reader,
                    uint32_t                   file_id,
                    std::string                name,
-                   std::string                presets_dir);
+                   std::string                presets_dir,
+                   Live                       live = {});
     ~Px4LogFileView() override;
 
     Px4LogView&       log() { return view_; }
@@ -61,6 +71,11 @@ class Px4LogFileView final : public ui::logs::LogFileView
                            const std::string& path,
                            uint8_t            multi_id,
                            Axes*              target = nullptr);
+    // The same into a new subplot at the bottom of `figure` (null: a new figure).
+    LineSeries* plot_field_in_new_subplot(const std::string& topic,
+                                          const std::string& path,
+                                          uint8_t            multi_id,
+                                          Figure*            figure);
     // A field, or every field of a topic (empty `field`), dragged from the
     // ULog panel.  Returns how many series were added.
     size_t plot_payload(const Px4FieldDragPayload& payload, Axes* target = nullptr);
@@ -70,6 +85,46 @@ class Px4LogFileView final : public ui::logs::LogFileView
     // Draws the preset `name` into a new figure (the panel's FigureFactory).
     bool               apply_preset(const std::string& name);
     const std::string& presets_dir() const { return presets_dir_; }
+    // Draws `groups` into a new figure titled "`name` - <log>".
+    bool draw_layout(const std::string& name, std::vector<SubplotGroup> groups);
+    // The layout of `figure`, and saving it as a preset (replacing one of that
+    // name).  Built-in presets cannot be renamed or deleted.
+    std::vector<SubplotGroup> layout_of(const Figure& figure) const;
+    bool                      save_preset(const std::string& name, const Figure& figure);
+    bool                      rename_preset(const std::string& from, const std::string& to);
+    bool                      delete_preset(const std::string& name);
+
+    // ─── Time origin ─────────────────────────────────────────────────────
+
+    // What X = 0 is on the plots of this log.  False (status set) when the log
+    // has no such time.
+    bool       set_time_origin(TimeOrigin origin);
+    TimeOrigin time_origin() const { return origin_; }
+    bool       has_time_origin(TimeOrigin origin) const;
+    // Moves this log's plots `seconds` further to the left.
+    void   set_manual_offset(double seconds);
+    double manual_offset() const { return manual_offset_; }
+
+    // ─── Comparison ──────────────────────────────────────────────────────
+
+    // Shows another open ULog against this one: its topics below this log's,
+    // its fields next to this log's in presets, and in the plots of `figure`
+    // (null: none yet).  0 ends it and takes them off `figure`.
+    bool            set_comparison(uint32_t file_id, Figure* figure);
+    Px4LogFileView* comparison() const;
+    // Both logs start at their first arming.
+    bool align_at_arming();
+
+    // ─── Derived plots ───────────────────────────────────────────────────
+
+    // Plots an expression over logged fields ("topic.field * 2") in a new
+    // subplot of `figure` (null: a new figure).  False with `error` set.
+    bool add_formula(const std::string& label,
+                     const std::string& expression,
+                     Figure*            figure,
+                     std::string&       error);
+    // North over East, in a new subplot; once per figure.
+    bool add_trajectory(Figure* figure);
 
     // Writes the fields of this log plotted in `figure` to `path` as CSV.
     bool export_csv(const Figure& figure, const std::string& path);
@@ -84,18 +139,42 @@ class Px4LogFileView final : public ui::logs::LogFileView
     void update_figure(Figure& figure) override { view_.update(figure); }
 
    private:
-    ui::logs::LogBrowserPanel& browser_;
-    Px4LogView                 view_;
-    uint32_t                   file_id_ = 0;
-    std::string                name_;
-    std::string                presets_dir_;
-    std::vector<std::string>   preset_menu_;             // read when the menu opens
-    Figure*                    draw_figure_ = nullptr;   // draw()'s figure, only while it runs
+    // An empty subplot of `figure`, or of a new figure titled `title`.
+    Axes*                 new_subplot(Figure* figure, const std::string& title);
+    void                  apply_time_offset();
+    std::optional<double> origin_offset(TimeOrigin origin) const;
+    // Tells the ULog panel which log is compared, if any.
+    void sync_comparison();
+    void draw_preset_menu(Figure* figure);
+    void draw_time_menu();
+    void draw_compare_menu(Figure* figure);
+    void draw_add_menu(Figure* figure);
+
+    ui::logs::LogBrowserPanel&                          browser_;
+    Px4LogView                                          view_;
+    uint32_t                                            file_id_ = 0;
+    std::string                                         name_;
+    std::string                                         presets_dir_;
+    Live                                                live_;
+    TimeOrigin                                          origin_ = TimeOrigin::Boot;
+    mutable std::map<TimeOrigin, std::optional<double>> origin_offsets_;
+    double                                              manual_offset_ = 0.0;
+    uint32_t                                            compare_id_    = 0;   // Log Browser file id
+    uint32_t                 shown_compare_ = 0;   // as the ULog panel was told
+    std::vector<std::string> preset_menu_;         // read when the menu opens
+    std::vector<std::string> saved_menu_;          // those in the presets folder
+    std::string              rename_from_;
+    char                     name_buf_[128]    = {};
+    char                     formula_buf_[512] = {};
+    char                     label_buf_[128]   = {};
+    std::string              popup_error_;
+    Figure*                  draw_figure_ = nullptr;   // draw()'s figure, only while it runs
 };
 
 // Makes a Px4LogFileView for each PX4 ULog the Log Browser opens.  An empty
 // `presets_dir` means Px4Session::default_presets_dir().
-ui::logs::LogFileViewFactory make_ulog_file_view_factory(std::string presets_dir = {});
+ui::logs::LogFileViewFactory make_ulog_file_view_factory(std::string          presets_dir = {},
+                                                         Px4LogFileView::Live live        = {});
 
 // The PX4 view of `file_id`, or null (not open, or not a ULog).
 Px4LogFileView* find_px4_file_view(const ui::logs::LogBrowserPanel& panel, uint32_t file_id);

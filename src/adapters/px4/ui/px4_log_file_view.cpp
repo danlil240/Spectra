@@ -7,17 +7,24 @@
 #include <spectra/series.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <utility>
 
+#include "adapters/px4/logs/px4_derived.hpp"
+#include "adapters/px4/logs/px4_instances.hpp"
 #include "adapters/px4/logs/px4_presets.hpp"
 #include "adapters/px4/logs/px4_session.hpp"
 #include "adapters/px4/ui/ulog_file_panel.hpp"
 #include "io/logs/ulog_log_reader.hpp"
+#include "ui/figures/subplot_ops.hpp"
 #include "ui/logs/log_browser_panel.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
+
+    #include "ui/theme/theme_imgui.hpp"
 #endif
 
 namespace spectra::px4
@@ -27,9 +34,10 @@ Px4LogFileView::Px4LogFileView(ui::logs::LogBrowserPanel& panel,
                                const logs::ULogLogReader& reader,
                                uint32_t                   file_id,
                                std::string                name,
-                               std::string                presets_dir)
+                               std::string                presets_dir,
+                               Live                       live)
     : browser_(panel), view_(reader), file_id_(file_id), name_(std::move(name)),
-      presets_dir_(std::move(presets_dir))
+      presets_dir_(std::move(presets_dir)), live_(std::move(live))
 {
     ULogFilePanel& ulog = view_.panel();
     ulog.set_drag_source_id(file_id_);
@@ -42,14 +50,19 @@ Px4LogFileView::Px4LogFileView(ui::logs::LogBrowserPanel& panel,
                int                array_idx,
                uint8_t            multi_id,
                uint8_t            log_id,
-               bool /*new_subplot*/)
+               bool               new_subplot)
         {
-            if (log_id != 0)   // no comparison log here
-                return;
             const std::string path =
                 array_idx >= 0 ? field + "[" + std::to_string(array_idx) + "]" : field;
-            plot_field(topic, path, multi_id);
+            Px4LogFileView* from = log_id != 0 ? comparison() : this;
+            if (!from)
+                return;
+            if (new_subplot)
+                from->plot_field_in_new_subplot(topic, path, multi_id, draw_figure_);
+            else
+                from->plot_field(topic, path, multi_id);
         });
+    ulog.set_new_subplot_supported(true);
     ulog.set_seek_callback(
         [this](double t)
         {
@@ -71,8 +84,18 @@ LineSeries* Px4LogFileView::plot_field(const std::string& topic,
         browser_.set_status("No plot to add " + topic + "." + path + " to", true);
         return nullptr;
     }
+    // One set of flight modes per plot: that of the log it shows already.
+    bool other = false;
+    for (const auto& f : browser_.files())
+        if (const Px4LogFileView* v = find_px4_file_view(browser_, f.id);
+            v && v != this && v->view_.decorates(*ax))
+            other = true;
+    Px4LogView::FieldStyle style;
+    style.decorate = !other;
+    if (other)
+        style.label = kComparisonPrefix + px4_default_field_label(topic, path, multi_id);
     std::string error;
-    LineSeries* line = view_.plot_field(*ax, topic, path, multi_id, error);
+    LineSeries* line = view_.plot_field(*ax, topic, path, multi_id, error, style);
     if (!line)
     {
         browser_.set_status(error, true);
@@ -84,8 +107,45 @@ LineSeries* Px4LogFileView::plot_field(const std::string& topic,
     return line;
 }
 
+LineSeries* Px4LogFileView::plot_field_in_new_subplot(const std::string& topic,
+                                                      const std::string& path,
+                                                      uint8_t            multi_id,
+                                                      Figure*            figure)
+{
+    Axes* ax = new_subplot(figure, topic + " - " + name_);
+    return ax ? plot_field(topic, path, multi_id, ax) : nullptr;
+}
+
+Axes* Px4LogFileView::new_subplot(Figure* figure, const std::string& title)
+{
+    if (!figure)
+        figure = browser_.new_figure(title);
+    if (!figure)
+    {
+        browser_.set_status("No figure to plot in", true);
+        return nullptr;
+    }
+    if (figure->axes().empty())
+        return &figure->subplot(1, 1, 1);
+    for (auto& ax : figure->axes_mut())
+        if (ax && ax->series().empty())
+            return ax.get();
+    Axes* ax = add_subplot(*figure, figure->axes().back().get(), /*right=*/false);
+    if (!ax)
+        browser_.set_status("This figure takes no further plots", true);
+    return ax;
+}
+
 size_t Px4LogFileView::plot_payload(const Px4FieldDragPayload& payload, Axes* target)
 {
+    if (payload.log_id != 0)
+    {
+        // Dragged from the comparison log's topics.
+        Px4LogFileView*     other = comparison();
+        Px4FieldDragPayload own   = payload;
+        own.log_id                = 0;
+        return other ? other->plot_payload(own, target) : 0;
+    }
     // The payload buffers are always NUL-terminated.
     const std::string topic(payload.topic);
     const std::string field(payload.field);
@@ -151,17 +211,31 @@ bool Px4LogFileView::apply_preset(const std::string& name)
         return false;
     }
 
+    return draw_layout(name, std::move(s.groups));
+}
+
+bool Px4LogFileView::draw_layout(const std::string& name, std::vector<SubplotGroup> groups)
+{
+    Px4LogFileView* const other = comparison();
     // Nothing to draw: say so without leaving an empty figure behind.
-    const Px4LogFields& log = view_.fields();
+    const auto holds = [](const Px4LogFields& log)
     {
-        std::vector<SubplotGroup> probe = s.groups;
+        return [&log](const std::string& topic, uint8_t multi_id, const std::string& path)
+        { return log.has_field(topic, multi_id, path); };
+    };
+    const auto best = [](const Px4LogFields& log)
+    { return [&log](const std::string& topic) { return log.best_instance(topic); }; };
+    const HasFieldFn nothing = [](const std::string&, uint8_t, const std::string&)
+    { return false; };
+    {
+        std::vector<SubplotGroup> probe = groups;
         resolve_preset_fields(
             probe,
-            [&log](const std::string& topic, uint8_t multi_id, const std::string& path)
-            { return log.has_field(topic, multi_id, path); },
+            holds(view_.fields()),
             /*drop_missing=*/true,
-            {},
-            [&log](const std::string& topic) { return log.best_instance(topic); });
+            other ? HasFieldFn(holds(other->view_.fields())) : nothing,
+            best(view_.fields()),
+            other ? BestInstanceFn(best(other->view_.fields())) : BestInstanceFn());
         if (probe.empty())
         {
             browser_.set_status(name_ + " has none of the fields of preset " + name, true);
@@ -175,13 +249,288 @@ bool Px4LogFileView::apply_preset(const std::string& name)
         browser_.set_status("No figure to draw preset " + name + " in", true);
         return false;
     }
-    const Px4PresetPlot out = view_.plot_preset(*figure, std::move(s.groups));
-    std::string         msg = name + ": " + std::to_string(out.groups) + " plots";
+    const Px4PresetPlot out =
+        view_.plot_preset(*figure, std::move(groups), other ? &other->view_ : nullptr, live_.plot);
+    std::string msg = name + ": " + std::to_string(out.groups) + " plots";
     if (out.missing > 0)
         msg += ", " + std::to_string(out.missing) + " fields not in this log";
     if (!out.warnings.empty())
         msg += ". " + out.warnings.front();
     browser_.set_status(std::move(msg), false);
+    return true;
+}
+
+std::vector<SubplotGroup> Px4LogFileView::layout_of(const Figure& figure) const
+{
+    const Px4LogFileView* other = comparison();
+    return capture_px4_layout(figure, &view_, other ? &other->view_ : nullptr, live_.describe);
+}
+
+bool Px4LogFileView::save_preset(const std::string& name, const Figure& figure)
+{
+    const std::string clean = sanitize_preset_name(name);
+    if (clean.empty())
+    {
+        browser_.set_status("Enter a name for the preset", true);
+        return false;
+    }
+    Px4Session s;   // a preset is a layout, not a log
+    s.groups = layout_of(figure);
+    if (s.groups.empty())
+    {
+        browser_.set_status("The current figure shows no field of " + name_, true);
+        return false;
+    }
+    std::string error;
+    if (presets_dir_.empty()
+        || !s.save((std::filesystem::path(presets_dir_) / (clean + ".json")).string(), error))
+    {
+        browser_.set_status("Could not save preset " + clean + ": " + error, true);
+        return false;
+    }
+    browser_.set_status("Saved preset " + clean, false);
+    return true;
+}
+
+bool Px4LogFileView::rename_preset(const std::string& from, const std::string& to)
+{
+    const std::string clean = sanitize_preset_name(to);
+    if (clean == from)
+        return true;
+    const auto names = list_preset_files(presets_dir_);
+    if (clean.empty() || std::find(names.begin(), names.end(), clean) != names.end())
+    {
+        browser_.set_status("Pick a name no other preset has", true);
+        return false;
+    }
+    const std::filesystem::path dir(presets_dir_);
+    std::error_code             ec;
+    std::filesystem::rename(dir / (from + ".json"), dir / (clean + ".json"), ec);
+    browser_.set_status(ec ? "Could not rename preset " + from + ": " + ec.message()
+                           : "Renamed preset " + from + " to " + clean,
+                        static_cast<bool>(ec));
+    return !ec;
+}
+
+bool Px4LogFileView::delete_preset(const std::string& name)
+{
+    const auto names = list_preset_files(presets_dir_);
+    if (std::find(names.begin(), names.end(), name) == names.end())
+        return false;
+    std::error_code ec;
+    const bool      gone =
+        std::filesystem::remove(std::filesystem::path(presets_dir_) / (name + ".json"), ec);
+    browser_.set_status(gone ? "Deleted preset " + name : "Could not delete preset " + name, !gone);
+    return gone;
+}
+
+// ─── Time origin ─────────────────────────────────────────────────────────
+
+std::optional<double> Px4LogFileView::origin_offset(TimeOrigin origin) const
+{
+    // Kept: UTC reads the GPS topic, and the menu asks in every frame.
+    auto it = origin_offsets_.find(origin);
+    if (it == origin_offsets_.end())
+        it =
+            origin_offsets_
+                .emplace(origin, origin_offset_s(view_.fields().reader(), view_.timeline(), origin))
+                .first;
+    return it->second;
+}
+
+bool Px4LogFileView::has_time_origin(TimeOrigin origin) const
+{
+    return origin_offset(origin).has_value();
+}
+
+bool Px4LogFileView::set_time_origin(TimeOrigin origin)
+{
+    if (!has_time_origin(origin))
+    {
+        browser_.set_status(
+            name_
+                + (origin == TimeOrigin::Arming ? " has no arming event"
+                                                : " has no GPS sample with a UTC time"),
+            true);
+        return false;
+    }
+    origin_ = origin;
+    apply_time_offset();
+    return true;
+}
+
+void Px4LogFileView::set_manual_offset(double seconds)
+{
+    manual_offset_ = std::isfinite(seconds) ? seconds : 0.0;
+    apply_time_offset();
+}
+
+void Px4LogFileView::apply_time_offset()
+{
+    const double offset = origin_offset(origin_).value_or(0.0) + manual_offset_;
+    view_.set_time_offset(
+        offset,
+        origin_ == TimeOrigin::Boot ? "Time (s)" : time_origin_axis_label(origin_));
+    view_.panel().set_time_offset(offset);
+}
+
+// ─── Comparison ──────────────────────────────────────────────────────────
+
+Px4LogFileView* Px4LogFileView::comparison() const
+{
+    return compare_id_ == 0 ? nullptr : find_px4_file_view(browser_, compare_id_);
+}
+
+bool Px4LogFileView::set_comparison(uint32_t file_id, Figure* figure)
+{
+    if (file_id == file_id_)
+        return false;
+    // The fields of the log compared so far leave the plots of this log.
+    if (Px4LogFileView* old = comparison(); old && figure)
+        for (auto& ax : figure->axes_mut())
+        {
+            if (!ax || !view_.decorates(*ax))
+                continue;
+            for (Axes* holder : {ax.get(), ax->twin()})
+            {
+                if (!holder)
+                    continue;
+                std::vector<Series*> gone;
+                for (const auto& s : holder->series())
+                    if (old->view_.plotted_field(s.get()))
+                        gone.push_back(s.get());
+                remove_series_from(*holder, gone);
+            }
+        }
+    compare_id_           = file_id;
+    Px4LogFileView* other = comparison();
+    if (!other)
+    {
+        compare_id_ = 0;
+        return file_id == 0;
+    }
+    if (figure)
+        for (Axes* ax : view_.time_axes(*figure))
+            for (Axes* holder : {ax, ax->twin()})
+            {
+                if (!holder)
+                    continue;
+                struct Wanted
+                {
+                    Px4LogView::PlottedField field;
+                    std::string              label;
+                };
+                std::vector<Wanted> wanted;
+                for (const auto& s : holder->series())
+                    if (const auto* f = view_.plotted_field(s.get()))
+                        wanted.push_back({*f, kComparisonPrefix + s->label()});
+                for (const Wanted& w : wanted)
+                {
+                    const uint8_t id = other->view_.fields().best_instance(w.field.topic);
+                    std::string   error;
+                    if (other->view_.fields().has_field(w.field.topic, id, w.field.path))
+                        other->view_.plot_field(*holder,
+                                                w.field.topic,
+                                                w.field.path,
+                                                id,
+                                                error,
+                                                {w.label, w.field.scale, /*decorate=*/false});
+                }
+            }
+    browser_.set_status("Comparing " + name_ + " with " + other->name_, false);
+    return true;
+}
+
+bool Px4LogFileView::align_at_arming()
+{
+    Px4LogFileView* other = comparison();
+    if (!other)
+    {
+        browser_.set_status("Open a second ULog to compare with first", true);
+        return false;
+    }
+    if (!has_time_origin(TimeOrigin::Arming))
+        return set_time_origin(TimeOrigin::Arming);   // says why
+    if (!other->set_time_origin(TimeOrigin::Arming))
+        return false;
+    other->set_manual_offset(0.0);
+    set_manual_offset(0.0);
+    return set_time_origin(TimeOrigin::Arming);
+}
+
+void Px4LogFileView::sync_comparison()
+{
+    Px4LogFileView* other = comparison();
+    const uint32_t  now   = other ? compare_id_ : 0;
+    if (now == shown_compare_)
+        return;
+    compare_id_ = shown_compare_ = now;
+    if (other)
+        view_.panel().set_comparison(&other->view_.fields().reader(),
+                                     &other->view_.fields(),
+                                     other->name_);
+    else
+        view_.panel().set_comparison(nullptr, nullptr, {});
+}
+
+// ─── Derived plots ───────────────────────────────────────────────────────
+
+bool Px4LogFileView::add_formula(const std::string& label,
+                                 const std::string& expression,
+                                 Figure*            figure,
+                                 std::string&       error)
+{
+    const size_t first = expression.find_first_not_of(" \t");
+    if (first == std::string::npos)
+    {
+        error = "Enter a formula";
+        return false;
+    }
+    const std::string text =
+        expression.substr(first, expression.find_last_not_of(" \t") - first + 1);
+    std::vector<double> times;
+    std::vector<float>  values;
+    if (!view_.fields().evaluate_formula_text(text, times, values, error))
+        return false;
+    // Without a label the plot names the fields, not the whole expression.
+    const std::string name = label.empty() ? formula_short_label(text) : label;
+    Axes*             ax   = new_subplot(figure, name + " - " + name_);
+    if (!ax)
+    {
+        error = browser_.status();
+        return false;
+    }
+    if (!view_.plot_field(*ax, kFormulaTopic, text, 0, error, {name}))
+        return false;
+    ax->title(name);
+    ax->ylabel(name);
+    ax->grid(true);
+    browser_.set_status("Plotted " + name, false);
+    return true;
+}
+
+bool Px4LogFileView::add_trajectory(Figure* figure)
+{
+    if (!view_.fields().has_field("vehicle_local_position",
+                                  view_.fields().best_instance("vehicle_local_position"),
+                                  "x"))
+    {
+        browser_.set_status(name_ + " has no vehicle_local_position", true);
+        return false;
+    }
+    if (figure)
+        for (const auto& ax : figure->axes())
+            if (const SubplotGroup* g = ax ? view_.derived_group(*ax) : nullptr;
+                g && g->kind == SubplotKind::Trajectory)
+            {
+                browser_.set_status("The trajectory is shown already", false);
+                return true;
+            }
+    Axes* ax = new_subplot(figure, "Trajectory - " + name_);
+    if (!ax)
+        return false;
+    view_.plot_group(*ax, px4_trajectory_group(view_.fields()));
+    browser_.set_status("Plotted the trajectory of " + name_, false);
     return true;
 }
 
@@ -226,6 +575,147 @@ void Px4LogFileView::draw(Figure*) {}
 
 #else
 
+void Px4LogFileView::draw_preset_menu(Figure* figure)
+{
+    for (const auto& name : preset_menu_)
+        if (ImGui::MenuItem(name.c_str()))
+            apply_preset(name);
+    ImGui::Separator();
+
+    ImGui::BeginDisabled(figure == nullptr);
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
+    const bool        enter = ImGui::InputTextWithHint("##preset_name",
+                                                "Name for these plots",
+                                                name_buf_,
+                                                sizeof(name_buf_),
+                                                ImGuiInputTextFlags_EnterReturnsTrue);
+    const std::string clean = sanitize_preset_name(name_buf_);
+    const bool        exists =
+        std::find(saved_menu_.begin(), saved_menu_.end(), clean) != saved_menu_.end();
+    ImGui::SameLine();
+    // Enter never replaces a preset; the button says that it does.
+    if ((ImGui::Button(exists ? "Replace" : "Save") || (enter && !exists)) && figure)
+        if (save_preset(name_buf_, *figure))
+            ImGui::CloseCurrentPopup();
+    ImGui::EndDisabled();
+
+    if (saved_menu_.empty())
+        return;
+    if (ImGui::BeginMenu("Rename"))
+    {
+        for (const auto& name : saved_menu_)
+        {
+            if (!ImGui::BeginMenu(name.c_str()))
+                continue;
+            if (rename_from_ != name)
+            {
+                rename_from_ = name;
+                std::snprintf(label_buf_, sizeof(label_buf_), "%s", name.c_str());
+            }
+            if (ImGui::InputText("##rename",
+                                 label_buf_,
+                                 sizeof(label_buf_),
+                                 ImGuiInputTextFlags_EnterReturnsTrue)
+                && rename_preset(name, label_buf_))
+                ImGui::CloseCurrentPopup();
+            ImGui::EndMenu();
+        }
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Delete"))
+    {
+        for (const auto& name : saved_menu_)
+            if (ImGui::MenuItem(name.c_str()))
+                delete_preset(name);
+        ImGui::EndMenu();
+    }
+}
+
+void Px4LogFileView::draw_time_menu()
+{
+    for (const TimeOrigin origin :
+         {TimeOrigin::Boot, TimeOrigin::LogStart, TimeOrigin::Arming, TimeOrigin::Utc})
+        if (ImGui::MenuItem(time_origin_name(origin),
+                            nullptr,
+                            origin_ == origin,
+                            has_time_origin(origin)))
+            set_time_origin(origin);
+    ImGui::Separator();
+    double shift = manual_offset_;
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
+    if (ImGui::InputDouble("Shift left [s]", &shift, 0.1, 1.0, "%.3f"))
+        set_manual_offset(shift);
+}
+
+void Px4LogFileView::draw_compare_menu(Figure* figure)
+{
+    bool any = false;
+    for (const auto& f : browser_.files())
+    {
+        if (f.id == file_id_ || !find_px4_file_view(browser_, f.id))
+            continue;
+        any = true;
+        ImGui::PushID(static_cast<int>(f.id));
+        if (ImGui::MenuItem(f.name.c_str(), nullptr, compare_id_ == f.id))
+            set_comparison(compare_id_ == f.id ? 0 : f.id, figure);
+        ImGui::PopID();
+    }
+    if (!any)
+        ImGui::TextDisabled("Open a second ULog to compare with this one");
+    ImGui::Separator();
+    if (ImGui::MenuItem("Align both at arming", nullptr, false, comparison() != nullptr))
+        align_at_arming();
+}
+
+void Px4LogFileView::draw_add_menu(Figure* figure)
+{
+    if (ImGui::MenuItem("Trajectory (North / East)"))
+        add_trajectory(figure);
+    ImGui::Separator();
+    const float width = ImGui::GetFontSize() * 26.0f;
+    ImGui::SetNextItemWidth(width);
+    bool plot = ImGui::InputTextWithHint("Formula",
+                                         "vehicle_local_position.vx * 2",
+                                         formula_buf_,
+                                         sizeof(formula_buf_),
+                                         ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::SetNextItemWidth(width);
+    if (ImGui::BeginCombo("Insert field", "topic.field", ImGuiComboFlags_HeightLarge))
+    {
+        for (const auto& key : view_.fields().available_topics())
+        {
+            const auto [topic, multi_id] = Px4LogFields::split_topic_key(key);
+            if (!ImGui::TreeNode(key.c_str()))
+                continue;
+            for (const auto& field : view_.fields().topic_fields(topic, multi_id))
+                if (ImGui::Selectable(field.c_str()))
+                {
+                    std::string text(formula_buf_);
+                    if (!text.empty() && text.back() != ' ' && text.back() != '(')
+                        text += ' ';
+                    text += key + "." + field;
+                    std::snprintf(formula_buf_, sizeof(formula_buf_), "%s", text.c_str());
+                }
+            ImGui::TreePop();
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::SetNextItemWidth(width);
+    plot |= ImGui::InputTextWithHint("Label",
+                                     "optional",
+                                     label_buf_,
+                                     sizeof(label_buf_),
+                                     ImGuiInputTextFlags_EnterReturnsTrue);
+    if (!popup_error_.empty())
+        ImGui::TextColored(ui::to_imvec4(ui::theme().error), "%s", popup_error_.c_str());
+    if (ImGui::Button("Plot formula") || plot)
+    {
+        popup_error_.clear();
+        if (add_formula(label_buf_, formula_buf_, figure, popup_error_))
+            ImGui::CloseCurrentPopup();
+    }
+}
+
 void Px4LogFileView::draw(Figure* figure)
 {
     // For the callbacks the ULog panel runs while it draws (seek to a message).
@@ -236,18 +726,21 @@ void Px4LogFileView::draw(Figure* figure)
         ~ClearFigure() { f = nullptr; }
     } clear_figure{draw_figure_};
 
+    sync_comparison();
+
     if (ImGui::Button("Preset..."))
     {
         preset_menu_ = preset_names();
+        saved_menu_  = list_preset_files(presets_dir_);
+        name_buf_[0] = '\0';
+        rename_from_.clear();
         ImGui::OpenPopup("##px4_presets");
     }
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Draw a plot preset of this log in a new figure");
+        ImGui::SetTooltip("Draw a plot preset of this log in a new figure, or save these plots");
     if (ImGui::BeginPopup("##px4_presets"))
     {
-        for (const auto& name : preset_menu_)
-            if (ImGui::MenuItem(name.c_str()))
-                apply_preset(name);
+        draw_preset_menu(figure);
         ImGui::EndPopup();
     }
 
@@ -279,6 +772,39 @@ void Px4LogFileView::draw(Figure* figure)
             "Write the fields of this log plotted in the current figure to a CSV file\n"
             "(time in seconds since boot, one row per logged timestamp)");
 
+    if (ImGui::Button((std::string("Time: ") + time_origin_name(origin_) + "###time").c_str()))
+        ImGui::OpenPopup("##px4_time");
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("What time 0 is on the plots of this log");
+    if (ImGui::BeginPopup("##px4_time"))
+    {
+        draw_time_menu();
+        ImGui::EndPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Compare..."))
+        ImGui::OpenPopup("##px4_compare");
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Draw another open ULog against this one");
+    if (ImGui::BeginPopup("##px4_compare"))
+    {
+        draw_compare_menu(figure);
+        ImGui::EndPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Add..."))
+    {
+        popup_error_.clear();
+        ImGui::OpenPopup("##px4_add");
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Plot a formula over logged fields, or the trajectory");
+    if (ImGui::BeginPopup("##px4_add"))
+    {
+        draw_add_menu(figure);
+        ImGui::EndPopup();
+    }
+
     // With one log the panel fills the window; with several each gets a fixed height.
     const float height =
         browser_.files().size() == 1 ? 0.0f : ImGui::GetTextLineHeightWithSpacing() * 24.0f;
@@ -289,18 +815,24 @@ void Px4LogFileView::draw(Figure* figure)
 
 #endif   // SPECTRA_USE_IMGUI
 
-ui::logs::LogFileViewFactory make_ulog_file_view_factory(std::string presets_dir)
+ui::logs::LogFileViewFactory make_ulog_file_view_factory(std::string          presets_dir,
+                                                         Px4LogFileView::Live live)
 {
     if (presets_dir.empty())
         presets_dir = Px4Session::default_presets_dir();
-    return
-        [presets_dir](ui::logs::LogBrowserPanel&   panel,
-                      const ui::logs::LogFileInfo& file) -> std::unique_ptr<ui::logs::LogFileView>
+    return [presets_dir, live](
+               ui::logs::LogBrowserPanel&   panel,
+               const ui::logs::LogFileInfo& file) -> std::unique_ptr<ui::logs::LogFileView>
     {
         const auto* ulog = dynamic_cast<const logs::ULogLogReader*>(file.reader);
         if (!ulog)
             return nullptr;
-        return std::make_unique<Px4LogFileView>(panel, *ulog, file.id, file.name, presets_dir);
+        return std::make_unique<Px4LogFileView>(panel,
+                                                *ulog,
+                                                file.id,
+                                                file.name,
+                                                presets_dir,
+                                                live);
     };
 }
 

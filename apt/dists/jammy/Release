@@ -2,13 +2,13 @@ Origin: Spectra
 Label: Spectra
 Suite: stable
 Codename: jammy
-Date: Fri, 18 Dec 2026 07:50:09 UTC
+Date: Tue, 22 Dec 2026 20:30:27 UTC
 Architectures: amd64 arm64
 Components: main
 Description: Spectra plotting library APT repository (Ubuntu 22.04 Jammy)
 MD5Sum:
- 6ca1cf0020f3433d5acd5e1e29fbbe47 1234 main/binary-amd64/Packages
- 65c5586e5e4d697dd4781f843413279b 609 main/binary-amd64/Packages.gz
+ c262ee9af2369785e2962abde53cda07 1234 main/binary-amd64/Packages
+ 4228d58e3ee8af0a26605eb324bce4bf 611 main/binary-amd64/Packages.gz
  391eb304b856b1bdff677fbd7f1e08b0 157 main/binary-amd64/Release
  d41d8cd98f00b204e9800998ecf8427e 0 main/binary-arm64/Packages
  7029066c27ac6f5ef18d660d5741979a 20 main/binary-arm64/Packages.gz
@@ -17,8 +17,8 @@ MD5Sum:
  7029066c27ac6f5ef18d660d5741979a 20 main/source/Sources.gz
  f9d18cc852212c82d57ac64ea056f622 158 main/source/Release
 SHA1:
- fb0ff3f956bad052562707f954b2ba679f1248cf 1234 main/binary-amd64/Packages
- 22b306e952bc7d497e2bfa5fe13f652b7158278a 609 main/binary-amd64/Packages.gz
+ 39d9192b3bbbc111c0b28c1f10272a267f962bd6 1234 main/binary-amd64/Packages
+ afb18b237db9a2c5a60ffc8bb66e8790474115be 611 main/binary-amd64/Packages.gz
  bbee963519b47ebc77247479af3d5d9db7cd95c3 157 main/binary-amd64/Release
  da39a3ee5e6b4b0d3255bfef95601890afd80709 0 main/binary-arm64/Packages
  46c6643f07aa7f6bfe7118de926b86defc5087c4 20 main/binary-arm64/Packages.gz
@@ -27,8 +27,8 @@ SHA1:
  46c6643f07aa7f6bfe7118de926b86defc5087c4 20 main/source/Sources.gz
  1b6d7f75f27bfd70099d4333f0d1d2f2cbd57402 158 main/source/Release
 SHA256:
- ca1080e8ad5edb7b5e6a8540ed99361c032bc629b62cb223d5528efd2877a77f 1234 main/binary-amd64/Packages
- a519337d3f2ffda14759803fbb50c877911a63c50c5239b049aa905f3cdf152a 609 main/binary-amd64/Packages.gz
+ 95722d6681c295305d7bf4c72b317f0af6812083a6ad77a0812b598a1ed29944 1234 main/binary-amd64/Packages
+ 87a5a7b0f5fbe021314a220b1c8e1a80f034959d44d5a478e4def45a58f07d2d 611 main/binary-amd64/Packages.gz
  8f527356f8dca6034044246ff0881bcae33878563e9c16163c9492dcb77d0079 157 main/binary-amd64/Release
  e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 0 main/binary-arm64/Packages
  59869db34853933b239f1e2219cf7d431da006aa919635478511fabbfc8849d2 20 main/binary-arm64/Packages.gz

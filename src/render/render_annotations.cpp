@@ -23,7 +23,7 @@
 
 #include "core/colorbar_layout.hpp"
 #include "renderer.hpp"
-#include "draw/scatter_marker.hpp"
+#include "draw/legend.hpp"
 #include "core/legend_layout.hpp"
 #include "ui/theme/theme.hpp"
 
@@ -33,11 +33,6 @@ namespace spectra
 namespace
 {
 
-// Legend entry geometry (pixels).  The swatch column is wide enough to show a
-// line's dash pattern; markers and fill squares are centred in it.
-constexpr float SWATCH_W      = 22.0f;
-constexpr float SWATCH_GAP    = 6.0f;
-constexpr float FILL_SWATCH   = 10.0f;
 constexpr float CORNER_RADIUS = 4.0f;
 constexpr float HIDDEN_ALPHA  = 0.15f;   // same dimming as the ImGui legend
 
@@ -80,45 +75,6 @@ LegendFont legend_font(float font_size)
         return {};
     const auto sf = TextRenderer::scaled_font(font_size);
     return {sf.preset, sf.scale, font_size};
-}
-
-enum class SwatchKind
-{
-    Line,     // short line in the series' line style (+ marker if it has one)
-    Marker,   // a single marker
-    Fill,     // filled square (bars, histograms, bands, box/violin, shapes)
-};
-
-SwatchKind swatch_kind(const Series& s)
-{
-    if (dynamic_cast<const ScatterSeries*>(&s) || dynamic_cast<const ScatterSeries3D*>(&s))
-        return SwatchKind::Marker;
-    if (dynamic_cast<const LineSeries3D*>(&s))
-        return SwatchKind::Line;
-    if (const auto* surf = dynamic_cast<const SurfaceSeries*>(&s); surf && surf->wireframe())
-        return SwatchKind::Line;
-    if (const auto* mesh = dynamic_cast<const MeshSeries*>(&s); mesh && mesh->wireframe())
-        return SwatchKind::Line;
-    if (dynamic_cast<const LineSeries*>(&s) || dynamic_cast<const ChunkedLineSeries*>(&s)
-        || dynamic_cast<const StemSeries*>(&s))
-    {
-        const auto& st = s.plot_style();
-        return (st.has_line() || !st.has_marker()) ? SwatchKind::Line : SwatchKind::Marker;
-    }
-    return SwatchKind::Fill;
-}
-
-float series_line_width(const Series& s)
-{
-    if (const auto* l = dynamic_cast<const LineSeries*>(&s))
-        return l->width();
-    if (const auto* c = dynamic_cast<const ChunkedLineSeries*>(&s))
-        return c->width();
-    if (const auto* l3 = dynamic_cast<const LineSeries3D*>(&s))
-        return l3->width();
-    if (dynamic_cast<const SurfaceSeries*>(&s) || dynamic_cast<const MeshSeries*>(&s))
-        return 1.5f;   // wireframe
-    return 2.0f;
 }
 
 }   // namespace
@@ -334,97 +290,56 @@ void set_color(SeriesPushConstants& pc, const Color& c)
 
 }   // namespace
 
-void Renderer::build_legend(AxesBase& axes, const LegendConfig& requested)
+void Renderer::build_legend(AxesBase& axes, const LegendConfig& config)
 {
     if (!text_renderer_.is_initialized())
         return;
-    // A Best legend the figure layout moved outside (legend_layout::auto_outside).
-    LegendConfig config = requested;
-    config.position     = legend_layout::effective_position(axes, requested);
 
     const std::vector<Series*> entries = legend_layout::legend_entries(axes);
     if (entries.empty())
         return;
 
-    const auto& tc    = plot_colors();
-    const Rect& vp    = axes.viewport();
-    const Rect  area  = legend_layout::legend_area(axes, config.position);
-    const float pad_x = config.padding + 2.0f;   // as LegendInteraction
-    const float pad_y = config.padding;
+    const auto&              tc = plot_colors();
+    std::vector<std::string> labels;
+    labels.reserve(entries.size());
+    for (const Series* s : entries)
+        labels.push_back(legend_layout::entry_label(axes, *s));
 
-    // A static image cannot scroll, so every entry must be represented: see
-    // legend_layout::compute_legend_grid for the policy (tighter rows, then
-    // an explicit "+N more" cell; inside legends are capped to a share of the
-    // plot area).  Shrink-to-fit rule shared with the SVG
-    // exporter (see legend_layout::compute_static_grid): only the automatic
-    // size may fall back to the smaller tick font before entries are
-    // summarised; an explicitly requested font_size is always honoured.
-    struct Fit
+    // Only the automatic size may fall back to the smaller tick font before
+    // entries are summarised; an explicit font_size is always honoured.
+    std::vector<LegendFont> fonts{legend_font(config.font_size)};
+    if (fonts[0].pixel_px <= 0.0f)
+        fonts.push_back(LegendFont{FontSize::Tick, 1.0f, 0.0f});
+    std::vector<TextMeasure> measures;
+    for (const LegendFont& f : fonts)
     {
-        LegendFont                font;
-        legend_layout::GridLayout grid;
-    };
-    auto fit_with = [&](const LegendFont& f)
-    {
-        float max_label_w = 0.0f;
-        float th          = f.pixel_px;
-        for (const Series* s : entries)
-        {
-            const auto ext = text_renderer_.measure_text(legend_layout::entry_label(axes, *s),
-                                                         f.preset,
-                                                         f.scale);
-            max_label_w    = std::max(max_label_w, ext.width);
-            if (f.pixel_px <= 0.0f)
-                th = std::max(th, ext.height);
-        }
-        const int   n = static_cast<int>(entries.size());
-        const float overflow_w =
-            text_renderer_.measure_text(legend_layout::overflow_text(n), f.preset, f.scale).width;
-        const float cw = SWATCH_W + SWATCH_GAP + max_label_w;
-        const auto  g  = legend_layout::compute_legend_grid(n,
-                                                          cw,
-                                                          th + 6.0f,
-                                                          th + 2.0f,
-                                                          overflow_w,
-                                                          pad_x,
-                                                          pad_y,
-                                                          legend_layout::COL_GAP,
-                                                          area,
-                                                          config.position);
-        return Fit{f, g};
-    };
-    Fit fit = fit_with(legend_font(config.font_size));
-    if (fit.grid.overflow > 0 && fit.font.pixel_px <= 0.0f && fit.font.preset != FontSize::Tick)
-    {
-        Fit small = fit_with(LegendFont{FontSize::Tick, 1.0f, 0.0f});
-        if (small.grid.shown > fit.grid.shown)
-            fit = small;
+        float line_height = f.pixel_px;
+        if (line_height <= 0.0f)
+            for (const auto& label : labels)
+                line_height =
+                    std::max(line_height,
+                             text_renderer_.measure_text(label, f.preset, f.scale).height);
+        measures.push_back({[this, f](const std::string& t)
+                            { return text_renderer_.measure_text(t, f.preset, f.scale).width; },
+                            line_height});
     }
-    const FontSize font       = fit.font.preset;
-    const float    font_scale = fit.font.scale;
-    const auto&    grid       = fit.grid;
-    const float    row_h      = grid.cell_h;
-    const float    col_w      = grid.cell_w;
-    if (grid.rows <= 0)
+    const auto prev   = legend_best_corner_.find(&axes);
+    const auto legend = layout_static_legend(
+        axes,
+        config,
+        labels,
+        measures,
+        prev != legend_best_corner_.end() ? prev->second : LegendPosition::None);
+    if (!legend)
         return;
+    if (config.position == LegendPosition::Best && legend->corner != LegendPosition::OutsideRight)
+        legend_best_corner_[&axes] = legend->corner;
+    const FontSize font       = fonts[legend->font].preset;
+    const float    font_scale = fonts[legend->font].scale;
+    const auto&    grid       = legend->grid;
+    const float    row_h      = grid.cell_h;
+    const Rect&    box        = legend->box;
 
-    auto                 it   = legend_best_corner_.find(&axes);
-    const LegendPosition prev = it != legend_best_corner_.end() ? it->second : LegendPosition::None;
-    const LegendPosition corner =
-        legend_layout::resolve_position(axes, vp, grid.width, grid.height, config.position, prev);
-    if (config.position == LegendPosition::Best)
-        legend_best_corner_[&axes] = corner;
-    const Rect region = corner == LegendPosition::OutsideRight ? area : vp;
-    if (!legend_layout::fits(region, grid.width, grid.height, corner))
-        return;   // not even one row fits this (tiny) axes
-    const Rect box = legend_layout::place(region, corner, grid.width, grid.height);
-
-    // Labels longer than their column are ellipsized (UTF-8 safe) so the
-    // legend never runs past its axes (audit S04).  The 0.5 px slack absorbs
-    // float error from re-deriving the column width, so the widest label
-    // that sized the column is never cut.
-    const float label_w = legend_layout::column_width(grid, pad_x, legend_layout::COL_GAP)
-                          - SWATCH_W - SWATCH_GAP + 0.5f;
     const char* ellipsis = text_renderer_.has_glyph(0x2026, font) ? "\xE2\x80\xA6" : "...";
     auto        measure  = [this, font_scale](const std::string& t, FontSize fs)
     { return text_renderer_.measure_text(t, fs, font_scale).width; };
@@ -466,82 +381,72 @@ void Renderer::build_legend(AxesBase& axes, const LegendConfig& requested)
                                              theme_color(tc.bg_canvas, theme_mgr_));
     for (size_t i = 0; i < static_cast<size_t>(grid.shown); ++i)
     {
-        const int     row = static_cast<int>(i) % grid.rows;
-        const int     col = static_cast<int>(i) / grid.rows;
-        const Series& s   = *entries[i];
-        const float x  = box.x + pad_x + static_cast<float>(col) * (col_w + legend_layout::COL_GAP);
-        const float y  = box.y + pad_y + static_cast<float>(row) * row_h;
-        const float cy = y + row_h * 0.5f;
+        const Series& s    = *entries[i];
+        const auto [x, cy] = legend->cell(static_cast<int>(i));
 
         const float vis_alpha = s.visible() ? 1.0f : HIDDEN_ALPHA;
         Color       sc        = ui::adapt_series_color_to_theme(legend_layout::swatch_color(s), tc);
-        if (const auto* scat = dynamic_cast<const ScatterSeries*>(&s); scat && scat->has_colormap())
-            sc = colorbar_layout::sample(scat->cmap(), colorbar_layout::Mapping::Scatter, 0.6f);
-        sc = series_view_color(sc);
+        sc                    = series_view_color(sc);
         sc.a *= s.opacity() * vis_alpha;
 
-        const auto&         st = s.plot_style();
+        using namespace legend_swatch_size;
+        const LegendSwatch  swatch = legend_swatch(s);
+        const float         cx     = x + WIDTH * 0.5f;
         SeriesPushConstants pc{};
         set_color(pc, sc);
-        pc.opacity = 1.0f;
+        pc.opacity  = 1.0f;
+        auto marker = [&](MarkerStyle style, float my, float size)
+        {
+            SeriesPushConstants mpc{};
+            set_color(mpc, sc);
+            mpc.opacity     = 1.0f;
+            mpc.marker_type = static_cast<uint32_t>(style);
+            mpc.point_size  = size;
+            mpc.marker_size = size;
+            add(AnnotationDraw::Kind::Marker, b.point(cx, my), 1, mpc);
+        };
 
-        switch (swatch_kind(s))
+        switch (swatch.kind)
         {
             case SwatchKind::Line:
             {
-                const float lw = std::clamp(series_line_width(s), 1.0f, 4.0f);
+                const float lw = std::clamp(swatch.line_width, 1.0f, 4.0f);
                 pc.line_width  = lw;
-                pc.line_style  = static_cast<uint32_t>(st.line_style);
-                if (st.line_style != LineStyle::Solid && st.line_style != LineStyle::None)
+                pc.line_style  = static_cast<uint32_t>(swatch.line_style);
+                if (swatch.line_style != LineStyle::Solid && swatch.line_style != LineStyle::None)
                 {
                     // Shorter-than-usual dashes so a pattern repeat fits the swatch.
-                    const DashPattern dp = get_dash_pattern(st.line_style, lw * 0.6f);
+                    const DashPattern dp = get_dash_pattern(swatch.line_style, lw * 0.6f);
                     for (int k = 0; k < dp.count && k < 8; ++k)
                         pc.dash_pattern[k] = dp.segments[k];
                     pc.dash_total = dp.total;
                     pc.dash_count = dp.count;
                 }
-                const uint32_t seg = b.segment(x, cy, x + SWATCH_W, cy);
-                add(AnnotationDraw::Kind::Segment, seg, 2, pc);
-                if (st.has_marker())
-                {
-                    SeriesPushConstants mpc{};
-                    set_color(mpc, sc);
-                    mpc.opacity     = 1.0f;
-                    mpc.marker_type = static_cast<uint32_t>(st.marker_style);
-                    mpc.point_size  = std::clamp(st.marker_size, 4.0f, 10.0f);
-                    mpc.marker_size = mpc.point_size;
-                    add(AnnotationDraw::Kind::Marker, b.point(x + SWATCH_W * 0.5f, cy), 1, mpc);
-                }
+                add(AnnotationDraw::Kind::Segment, b.segment(x, cy, x + WIDTH, cy), 2, pc);
+                if (swatch.marker != MarkerStyle::None)
+                    marker(swatch.marker, cy, std::clamp(swatch.marker_size, 4.0f, 10.0f));
                 break;
             }
             case SwatchKind::Marker:
-            {
-                uint32_t marker = static_cast<uint32_t>(st.marker_style);
-                float    size   = st.marker_size;
-                if (const auto* scat = dynamic_cast<const ScatterSeries*>(&s))
-                {
-                    size = scat->size();
-                    if (marker == 0)   // same default as render_series()
-                        marker = static_cast<uint32_t>(bg_luma > 0.80f ? MarkerStyle::FilledCircle
-                                                                       : MarkerStyle::Circle);
-                }
-                else if (const auto* s3 = dynamic_cast<const ScatterSeries3D*>(&s))
-                {
-                    size   = s3->size();   // same marker as the 3D scatter draw
-                    marker = resolve_scatter_marker(s3->marker_style(), false, bg_luma).marker_type;
-                }
-                pc.marker_type = marker;
-                pc.point_size  = std::clamp(size, 5.0f, 10.0f);
-                pc.marker_size = pc.point_size;
-                add(AnnotationDraw::Kind::Marker, b.point(x + SWATCH_W * 0.5f, cy), 1, pc);
+                marker(swatch.marker != MarkerStyle::None ? swatch.marker
+                       : dynamic_cast<const ScatterSeries3D*>(&s)
+                           ? MarkerStyle::FilledCircle   // as the 3D scatter draws it
+                           : default_legend_marker(bg_luma),
+                       cy,
+                       std::clamp(swatch.marker_size, 5.0f, 10.0f));
                 break;
-            }
+            case SwatchKind::Stem:
+                pc.line_width = STEM_WIDTH;
+                add(AnnotationDraw::Kind::Segment,
+                    b.segment(cx, cy + STEM_BELOW, cx, cy - STEM_ABOVE),
+                    2,
+                    pc);
+                marker(MarkerStyle::FilledCircle, cy - STEM_ABOVE, STEM_HEAD);
+                break;
             case SwatchKind::Fill:
             {
-                const float    sx    = x + (SWATCH_W - FILL_SWATCH) * 0.5f;
                 const uint32_t first = b.vertex_count();
-                b.rounded_fill(Rect{sx, cy - FILL_SWATCH * 0.5f, FILL_SWATCH, FILL_SWATCH}, 2.0f);
+                b.rounded_fill(Rect{cx - FILL * 0.5f, cy - FILL * 0.5f, FILL, FILL}, FILL_RADIUS);
                 add(AnnotationDraw::Kind::Triangles, first, b.vertex_count() - first, pc);
                 break;
             }
@@ -549,14 +454,10 @@ void Renderer::build_legend(AxesBase& axes, const LegendConfig& requested)
 
         Color text = text_base;
         text.a *= vis_alpha;
-        const FittedText label = fit_text_to_width(legend_layout::entry_label(axes, s),
-                                                   label_w,
-                                                   font,
-                                                   font,
-                                                   measure,
-                                                   ellipsis);
+        const FittedText label =
+            fit_text_to_width(labels[i], legend->label_width, font, font, measure, ellipsis);
         text_renderer_.draw_text(label.text,
-                                 x + SWATCH_W + SWATCH_GAP,
+                                 x + WIDTH + GAP,
                                  cy,
                                  font,
                                  pack_rgba(text),
@@ -568,10 +469,7 @@ void Renderer::build_legend(AxesBase& axes, const LegendConfig& requested)
     // ── Overflow indicator: the last cell reports entries that did not fit ──
     if (grid.overflow > 0)
     {
-        const int   row = grid.shown % grid.rows;
-        const int   col = grid.shown / grid.rows;
-        const float x  = box.x + pad_x + static_cast<float>(col) * (col_w + legend_layout::COL_GAP);
-        const float cy = box.y + pad_y + static_cast<float>(row) * row_h + row_h * 0.5f;
+        const auto [x, cy]     = legend->cell(grid.shown);
         const std::string text = legend_layout::overflow_text(grid.overflow);
         text_renderer_.draw_text(text,
                                  x,
@@ -584,9 +482,10 @@ void Renderer::build_legend(AxesBase& axes, const LegendConfig& requested)
 
         // Hover target: the whole cell (at least as wide as its text).
         LegendOverflowCell cell;
-        cell.axes   = &axes;
-        cell.cell   = Rect{x, cy - row_h * 0.5f, std::max(col_w, measure(text, font)), row_h};
-        cell.hidden = legend_layout::overflow_tooltip_lines(entries, grid.shown);
+        cell.axes = &axes;
+        cell.cell = Rect{x, cy - row_h * 0.5f, std::max(grid.cell_w, measure(text, font)), row_h};
+        cell.hidden =
+            legend_layout::overflow_tooltip_lines(std::span<const std::string>(labels), grid.shown);
         const size_t hidden_total = entries.size() - static_cast<size_t>(grid.shown);
         const size_t keyed =
             cell.hidden.size() == hidden_total ? hidden_total : cell.hidden.size() - 1;
@@ -632,7 +531,7 @@ void Renderer::build_overflow_tooltip(const LegendOverflowCell& cell,
     constexpr float PAD    = 8.0f;
     constexpr float GAP    = 6.0f;
     constexpr float KEY    = 10.0f;   // colour key square, as the window legend swatch
-    const float     text_x = cell.colors.empty() ? 0.0f : KEY + SWATCH_GAP;
+    const float     text_x = cell.colors.empty() ? 0.0f : KEY + legend_swatch_size::GAP;
     float           tw     = 0.0f;
     for (const auto& s : cell.hidden)
         tw = std::max(tw, text_renderer_.measure_text(line(s), font, font_scale).width);

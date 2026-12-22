@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <span>
 #include <string>
 #include <spectra/axes.hpp>
@@ -980,17 +981,25 @@ inline std::string entry_label(const AxesBase& axes, const Series& s)
     return on_right_axis(axes, &s) ? s.label() + RIGHT_AXIS_SUFFIX : s.label();
 }
 
-// Base (un-themed) swatch colour of a series.  Colormapped surfaces are drawn
-// from their colormap, not series.color(), so their swatch shows the middle
-// of the map (as in the SVG exporter).
-inline Color swatch_color(const Series& s)
+// Series coloured by a colormap show its middle in the legend, not their own
+// colour, which is never drawn.  Nothing for the other series.
+inline std::optional<Color> swatch_colormap_color(const Series& s)
 {
+    if (const auto* scatter = dynamic_cast<const ScatterSeries*>(&s);
+        scatter && scatter->has_colormap())
+        return scatter->cmap().sample(0.5f);
     if (const auto* surf = dynamic_cast<const SurfaceSeries*>(&s);
         surf && surf->colormap_type() != ColormapType::None)
         return surf->cmap().sample(0.5f);
     if (const auto* s3 = dynamic_cast<const ScatterSeries3D*>(&s); s3 && s3->has_colormap())
         return s3->cmap().sample(0.5f);
-    return s.color();
+    return std::nullopt;
+}
+
+// Swatch colour of a series before it is adapted to the theme.
+inline Color swatch_color(const Series& s)
+{
+    return swatch_colormap_color(s).value_or(s.color());
 }
 
 // Width of one legend column of grid `g` (compute_grid may have narrowed it

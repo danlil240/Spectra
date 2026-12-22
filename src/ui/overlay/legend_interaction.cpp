@@ -25,6 +25,7 @@
     #include "ui/theme/icons.hpp"
     #include "ui/theme/theme.hpp"
     #include "core/legend_layout.hpp"
+    #include "draw/legend.hpp"
     #include "render/text_fit.hpp"
 
 namespace spectra
@@ -47,43 +48,6 @@ template <typename C>
 ImU32 to_u32(const C& c, float alpha_scale = 1.0f)
 {
     return ImGui::ColorConvertFloat4ToU32(ImVec4(c.r, c.g, c.b, c.a * alpha_scale));
-}
-
-// What a legend row shows for a series (the same split as the PNG / SVG
-// legends): a line sample in the series' dash pattern (+ its marker), a single
-// marker, or a filled square for bars, histograms, bands, surfaces...
-enum class SwatchKind
-{
-    Line,
-    Marker,
-    Fill,
-};
-
-SwatchKind swatch_kind(const Series& s)
-{
-    if (dynamic_cast<const ScatterSeries*>(&s) || dynamic_cast<const ScatterSeries3D*>(&s))
-        return SwatchKind::Marker;
-    if (dynamic_cast<const LineSeries3D*>(&s))
-        return SwatchKind::Line;
-    if (dynamic_cast<const LineSeries*>(&s) || dynamic_cast<const ChunkedLineSeries*>(&s)
-        || dynamic_cast<const StemSeries*>(&s))
-    {
-        const auto& st = s.plot_style();
-        return (st.has_line() || !st.has_marker()) ? SwatchKind::Line : SwatchKind::Marker;
-    }
-    return SwatchKind::Fill;
-}
-
-float sample_line_width(const Series& s)
-{
-    float w = 2.0f;
-    if (const auto* l = dynamic_cast<const LineSeries*>(&s))
-        w = l->width();
-    else if (const auto* c = dynamic_cast<const ChunkedLineSeries*>(&s))
-        w = c->width();
-    else if (const auto* l3 = dynamic_cast<const LineSeries3D*>(&s))
-        w = l3->width();
-    return std::clamp(w, 1.5f, 4.0f);
 }
 
 }   // namespace
@@ -232,24 +196,37 @@ namespace
 // (@p x, row centre @p cy).
 void draw_series_swatch(ImDrawList* dl, const Series& s, float x, float cy, ImU32 col)
 {
-    const auto& st = s.plot_style();
-    switch (swatch_kind(s))
+    const LegendSwatch swatch = legend_swatch(s);
+    const float        cx     = x + SWATCH_SIZE * 0.5f;
+    switch (swatch.kind)
     {
         case SwatchKind::Line:
-            draw_line_sample(dl, x, x + SWATCH_SIZE, cy, st.line_style, sample_line_width(s), col);
-            if (st.has_marker())
+            draw_line_sample(dl,
+                             x,
+                             x + SWATCH_SIZE,
+                             cy,
+                             swatch.line_style,
+                             std::clamp(swatch.line_width, 1.5f, 4.0f),
+                             col);
+            if (swatch.marker != MarkerStyle::None)
                 draw_marker_sample(dl,
-                                   ImVec2(x + SWATCH_SIZE * 0.5f, cy),
-                                   std::clamp(st.marker_size, 5.0f, 9.0f) * 0.5f,
-                                   st.marker_style,
+                                   ImVec2(cx, cy),
+                                   std::clamp(swatch.marker_size, 5.0f, 9.0f) * 0.5f,
+                                   swatch.marker,
                                    col);
             break;
         case SwatchKind::Marker:
-            draw_marker_sample(dl,
-                               ImVec2(x + SWATCH_SIZE * 0.5f, cy),
-                               4.0f,
-                               st.has_marker() ? st.marker_style : MarkerStyle::FilledCircle,
-                               col);
+            draw_marker_sample(dl, ImVec2(cx, cy), 4.0f, swatch.marker, col);
+            break;
+        case SwatchKind::Stem:
+            dl->AddLine(ImVec2(cx, cy + legend_swatch_size::STEM_BELOW),
+                        ImVec2(cx, cy - legend_swatch_size::STEM_ABOVE),
+                        col,
+                        legend_swatch_size::STEM_WIDTH);
+            dl->AddCircleFilled(ImVec2(cx, cy - legend_swatch_size::STEM_ABOVE),
+                                legend_swatch_size::STEM_HEAD * 0.5f,
+                                col,
+                                12);
             break;
         case SwatchKind::Fill:
         {

@@ -55,6 +55,7 @@
 #include "draw/axes_frame.hpp"
 #include "draw/axes_labels.hpp"
 #include "draw/data_map.hpp"
+#include "draw/legend.hpp"
 #include "draw/scatter_marker.hpp"
 #include "draw/series_module.hpp"
 #include <limits>
@@ -402,15 +403,6 @@ ScatterMarker scatter_marker(MarkerStyle ms, bool has_colormap, const SvgStyle& 
     if (p.marker_type == DEFAULT_SCATTER_MARKER_CODE)
         return {MarkerStyle::FilledCircle, p.edge_mix};
     return {ms, 0.0f};
-}
-
-// Legend swatch of a 2D scatter without an explicit marker (render_annotations.cpp):
-// filled discs on light backgrounds, rings on dark ones.
-MarkerStyle legend_scatter_marker(MarkerStyle ms, const SvgStyle& st)
-{
-    if (ms != MarkerStyle::None)
-        return ms;
-    return luma(st.background) > 0.80f ? MarkerStyle::FilledCircle : MarkerStyle::Circle;
 }
 
 // ─── Markers (one symbol per style+size, instanced per point) ───────────────
@@ -1576,92 +1568,24 @@ void emit_fitted_label(VectorWriter&      w,
 
 // ─── Legend ─────────────────────────────────────────────────────────────────
 
-enum class SwatchKind
-{
-    Line,
-    Marker,
-    Fill,
-    Stem
-};
-
 struct LegendEntry
 {
-    std::string label;
-    SwatchKind  kind;
-    Color       color;
-    float       alpha;
-    float       fill_alpha  = 1.0f;
-    LineStyle   line_style  = LineStyle::Solid;
-    float       line_width  = 2.0f;
-    MarkerStyle marker      = MarkerStyle::None;
-    float       marker_size = 6.0f;
+    std::string  label;
+    LegendSwatch swatch;   // with the marker resolved
+    Color        color;
+    float        alpha;
 };
 
-LegendEntry legend_entry_for(const Series& s, const SvgStyle& st)
+LegendEntry legend_entry_for(const AxesBase& axes, const Series& s, const SvgStyle& st)
 {
-    LegendEntry e{s.label(), SwatchKind::Fill, theme_series_color(s, st), series_alpha(s)};
-    const auto& style   = s.plot_style();
-    const auto* line    = dynamic_cast<const LineSeries*>(&s);
-    const auto* chunked = dynamic_cast<const ChunkedLineSeries*>(&s);
-    if (line || chunked)
-    {
-        e.kind        = style.has_line() ? SwatchKind::Line : SwatchKind::Marker;
-        e.line_style  = style.line_style;
-        e.line_width  = line ? line->width() : chunked->width();
-        e.marker      = style.marker_style;
-        e.marker_size = style.marker_size;
-    }
-    else if (auto* l3 = dynamic_cast<const LineSeries3D*>(&s))
-    {
-        e.kind       = SwatchKind::Line;
-        e.line_width = l3->width();
-    }
-    else if (auto* sc = dynamic_cast<const ScatterSeries*>(&s))
-    {
-        e.kind        = SwatchKind::Marker;
-        e.marker      = legend_scatter_marker(style.marker_style, st);
-        e.marker_size = sc->size();
-        if (sc->has_colormap())
-            e.color = scatter_colormap(sc->cmap(), 0.5f);
-    }
-    else if (auto* s3 = dynamic_cast<const ScatterSeries3D*>(&s))
-    {
-        // Legend draws the 3D default dot without its edge tint: a plain disc.
-        e.kind        = SwatchKind::Marker;
-        e.marker      = scatter_marker(s3->marker_style(), false, st).style;
-        e.marker_size = s3->size();
-        if (s3->has_colormap())
-            e.color = s3->cmap().sample(0.5f);
-    }
-    else if (dynamic_cast<const StemSeries*>(&s))
-        e.kind = SwatchKind::Stem;
-    else if (auto* band = dynamic_cast<const BandSeries*>(&s))
-        e.fill_alpha = band->fill_opacity();
-    else if (auto* surf = dynamic_cast<const SurfaceSeries*>(&s))
-    {
-        if (surf->colormap_type() != ColormapType::None)
-            e.color = surf->cmap().sample(0.5f);
-        if (surf->wireframe())
-        {
-            e.kind       = SwatchKind::Line;
-            e.line_width = 1.5f;
-        }
-    }
-    else if (auto* mesh = dynamic_cast<const MeshSeries*>(&s); mesh && mesh->wireframe())
-    {
-        e.kind       = SwatchKind::Line;
-        e.line_width = 1.5f;
-    }
-    else if (auto* bar = dynamic_cast<const BarSeries*>(&s))
-        e.fill_alpha = bar->fill_alpha();
-    else if (auto* hist = dynamic_cast<const HistogramSeries*>(&s))
-        e.fill_alpha = hist->fill_alpha();
-    else if (auto* box = dynamic_cast<const BoxPlotSeries*>(&s))
-        e.fill_alpha = box->fill_alpha();
-    else if (auto* violin = dynamic_cast<const ViolinSeries*>(&s))
-        e.fill_alpha = violin->fill_alpha();
-    else if (dynamic_cast<const ShapeSeries*>(&s))
-        e.fill_alpha = 0.50f;
+    LegendEntry e{legend_layout::entry_label(axes, s),
+                  legend_swatch(s),
+                  legend_layout::swatch_colormap_color(s).value_or(theme_series_color(s, st)),
+                  series_alpha(s)};
+    if (e.swatch.kind == SwatchKind::Marker && e.swatch.marker == MarkerStyle::None)
+        e.swatch.marker = dynamic_cast<const ScatterSeries3D*>(&s)
+                              ? MarkerStyle::FilledCircle   // as the 3D scatter draws it
+                              : default_legend_marker(luma(st.background));
     return e;
 }
 
@@ -1707,79 +1631,33 @@ std::string fit_label(std::string_view text, float max_w, float font_px, bool& t
     return candidate(lo);
 }
 
-void emit_legend(SceneContext&       c,
-                 const AxesBase&     axes,
-                 const Rect&         vp,
-                 const LegendConfig& requested)
+void emit_legend(SceneContext& c, const AxesBase& axes, const LegendConfig& cfg)
 {
-    if (!requested.visible || requested.position == LegendPosition::None)
+    if (!cfg.visible || cfg.position == LegendPosition::None)
         return;
-    // A Best legend the figure layout moved outside (legend_layout::auto_outside).
-    LegendConfig cfg            = requested;
-    cfg.position                = legend_layout::effective_position(axes, requested);
-    const SvgStyle&          st = c.style;
+    const SvgStyle& st = c.style;
+    // Hidden series are not drawn, so they get no legend entry either (the
+    // renderer's legend dims them: a click there shows them again).
     std::vector<LegendEntry> entries;
-    // Hidden series are not drawn, so they get no legend entry either.  A
-    // twinx() twin's series follow its host's (legend_layout::legend_entries).
+    std::vector<std::string> labels;
     for (const Series* s : legend_layout::legend_entries(axes))
     {
-        if (s->visible())
-        {
-            entries.push_back(legend_entry_for(*s, st));
-            entries.back().label = legend_layout::entry_label(axes, *s);
-        }
+        if (!s->visible())
+            continue;
+        entries.push_back(legend_entry_for(axes, *s, st));
+        labels.push_back(entries.back().label);
     }
-    if (entries.empty())
+
+    const float       font_px = cfg.font_size > 0.0f ? cfg.font_size : 12.5f;
+    const TextMeasure font{[font_px](const std::string& t)
+                           { return measure_text_width(t, font_px); },
+                           font_px};
+    const auto        legend =
+        layout_static_legend(axes, cfg, labels, std::span(&font, 1), LegendPosition::None);
+    if (!legend)
         return;
-
-    // Explicit sizes are honoured exactly (no shrink-to-fit); see the font
-    // size rule at legend_layout::compute_static_grid.
-    const float     font_px  = cfg.font_size > 0.0f ? cfg.font_size : 12.5f;
-    const float     pad_x    = cfg.padding + 2.0f;
-    const float     pad_y    = cfg.padding;
-    const float     row_h    = font_px + 6.0f;
-    constexpr float swatch_w = 22.0f;
-    constexpr float gap      = 6.0f;
-    constexpr float margin   = 12.0f;
-    constexpr float col_gap  = 14.0f;
-
-    float max_label_w = 0.0f;
-    for (const auto& e : entries)
-        max_label_w = std::max(max_label_w, measure_text_width(e.label, font_px));
-    const int   n          = static_cast<int>(entries.size());
-    const float overflow_w = measure_text_width(legend_layout::overflow_text(n), font_px);
-    // A static export cannot scroll: the same legend_layout::compute_legend_grid
-    // policy as the GPU/PNG legend (tighter rows, then a "+N more" cell, and an
-    // inside legend capped to a share of the plot area), and
-    // the box (and every label) stays inside the axes (audit S03/S04).
-    // OutsideRight lays out in the strip reserved right of the axes.
-    const bool  outside = cfg.position == LegendPosition::OutsideRight;
-    const Rect  area    = outside ? legend_layout::legend_area(axes, cfg.position) : vp;
-    const auto  grid    = legend_layout::compute_legend_grid(n,
-                                                         swatch_w + gap + max_label_w,
-                                                         row_h,
-                                                         font_px + 2.0f,
-                                                         overflow_w,
-                                                         pad_x,
-                                                         pad_y,
-                                                         col_gap,
-                                                         area,
-                                                         cfg.position);
-    const float w       = grid.width;
-    const float h       = grid.height;
-    const float col_w   = legend_layout::column_width(grid, pad_x, col_gap);
-    if (grid.rows <= 0 || !legend_layout::fits(area, w, h, cfg.position))
-        return;   // not even one row fits this (tiny) axes
-
-    LegendPosition pos = cfg.position;
-    if (pos == LegendPosition::Best)
-    {
-        if (auto* a2 = dynamic_cast<const Axes*>(&axes))
-            pos = legend_layout::choose_best_corner(*a2, vp, w, h, margin, LegendPosition::None);
-        else
-            pos = legend_layout::resolve_position(axes, vp, w, h, LegendPosition::Best);
-    }
-    const Rect r = legend_layout::place(area, pos, w, h);
+    const Rect& r    = legend->box;
+    const auto& grid = legend->grid;
 
     // Same rule as LegendInteraction (LegendConfig::uses_bg_color / uses_border_color).
     const Color bg     = cfg.uses_bg_color() ? cfg.bg_color : st.legend_bg;
@@ -1791,66 +1669,65 @@ void emit_legend(SceneContext&       c,
         box.stroke_opacity       = border.a;
         box.stroke_width         = 1.0f;
         box.opacity_before_width = true;
-        c.w.rect(6, r.x, r.y, w, h, 6.0, box);
+        c.w.rect(6, r.x, r.y, r.w, r.h, 4.0, box);
     }
 
     // Custom box fill: labels switch to a contrasting ink when theirs is unreadable.
-    const Color label_ink  = cfg.uses_bg_color()
-                                 ? legend_layout::label_ink(st.text_secondary,
+    const Color label_ink = cfg.uses_bg_color()
+                                ? legend_layout::label_ink(st.text_secondary,
                                                            Color{bg.r, bg.g, bg.b, bg.a * 0.92f},
                                                            st.background)
-                                 : st.text_secondary;
-    const float label_w    = col_w - swatch_w - gap + 0.5f;   // 0.5: float slack
-    auto        swatch_use = [&](const LegendEntry& e, float lo, float hi, float x, float y)
+                                : st.text_secondary;
+    using namespace legend_swatch_size;
+    for (int i = 0; i < grid.shown; ++i)
     {
-        VectorStyle s;
-        s.color   = e.color;
-        s.opacity = e.alpha;
-        c.w.use_marker(6, c.marker_symbol(e.marker, std::clamp(e.marker_size, lo, hi)), x, y, s);
-    };
-    for (size_t i = 0; i < static_cast<size_t>(grid.shown); ++i)
-    {
-        const auto& e   = entries[i];
-        const int   idx = static_cast<int>(i);
-        const int   col = idx / grid.rows;
-        const int   row = idx % grid.rows;
-        const float ex  = r.x + pad_x + static_cast<float>(col) * (col_w + col_gap);
-        const float ey  = r.y + pad_y + (static_cast<float>(row) + 0.5f) * grid.cell_h;
-        const float cx  = ex + swatch_w * 0.5f;
+        const LegendEntry&  e      = entries[static_cast<size_t>(i)];
+        const LegendSwatch& swatch = e.swatch;
+        const auto [ex, ey]        = legend->cell(i);
+        const float cx             = ex + WIDTH * 0.5f;
+        auto        marker         = [&](MarkerStyle style, float y, float size)
+        {
+            VectorStyle s;
+            s.color   = e.color;
+            s.opacity = e.alpha;
+            c.w.use_marker(6, c.marker_symbol(style, size), cx, y, s);
+        };
 
-        switch (e.kind)
+        switch (swatch.kind)
         {
             case SwatchKind::Line:
             {
-                const float lw = std::clamp(e.line_width, 1.0f, 4.0f);
-                VectorStyle s  = stroke_style(e.color, lw, e.alpha);
-                s.dash         = dash_array(e.line_style, std::min(lw, 1.5f));
+                const float lw = std::clamp(swatch.line_width, 1.0f, 4.0f);
+                VectorStyle s  = stroke_style(e.color, lw + LINE_AA_EXTRA_PX, e.alpha);
+                s.dash         = dash_array(swatch.line_style, std::min(lw, 1.5f));
                 s.cap          = VectorLineCap::Round;
-                c.w.line(6, ex, ey, ex + swatch_w, ey, s);
-                if (e.marker != MarkerStyle::None)
-                    swatch_use(e, 4.0f, 10.0f, cx, ey);
+                c.w.line(6, ex, ey, ex + WIDTH, ey, s);
+                if (swatch.marker != MarkerStyle::None)
+                    marker(swatch.marker, ey, std::clamp(swatch.marker_size, 4.0f, 10.0f));
                 break;
             }
             case SwatchKind::Marker:
-                swatch_use(e, 5.0f, 10.0f, cx, ey);
+                marker(swatch.marker, ey, std::clamp(swatch.marker_size, 5.0f, 10.0f));
                 break;
             case SwatchKind::Stem:
-                c.w.line(6, cx, ey + 6.0f, cx, ey - 3.0f, stroke_style(e.color, 1.5f, e.alpha));
-                c.w.circle(6, cx, ey - 3.0f, 3.0, fill_style(e.color, e.alpha));
+                c.w.line(6,
+                         cx,
+                         ey + STEM_BELOW,
+                         cx,
+                         ey - STEM_ABOVE,
+                         stroke_style(e.color, STEM_WIDTH + LINE_AA_EXTRA_PX, e.alpha));
+                marker(MarkerStyle::FilledCircle, ey - STEM_ABOVE, STEM_HEAD);
                 break;
             case SwatchKind::Fill:
             {
-                VectorStyle s    = fill_style(e.color, e.alpha * std::max(e.fill_alpha, 0.35f));
-                s.cls            = "swatch-fill";
-                s.stroke         = VectorPaint::rgb(e.color);
-                s.stroke_width   = 1.0f;
-                s.stroke_opacity = e.alpha;
-                c.w.rect(6, ex + 3.0f, ey - 5.0f, swatch_w - 6.0f, 10.0, 2.0, s);
+                VectorStyle s = fill_style(e.color, e.alpha);
+                s.cls         = "swatch-fill";
+                c.w.rect(6, cx - FILL * 0.5f, ey - FILL * 0.5f, FILL, FILL, FILL_RADIUS, s);
                 break;
             }
         }
         bool              truncated = false;
-        const std::string label     = fit_label(e.label, label_w, font_px, truncated);
+        const std::string label     = fit_label(e.label, legend->label_width, font_px, truncated);
         if (truncated)   // full text as a hover tooltip in SVG viewers
         {
             VectorGroup g;
@@ -1858,7 +1735,7 @@ void emit_legend(SceneContext&       c,
             g.tooltip = e.label;
             c.w.begin_group(g);
         }
-        emit_text(c.w, label, ex + swatch_w + gap, ey, font_px, label_ink, "start", VAlign::Middle);
+        emit_text(c.w, label, ex + WIDTH + GAP, ey, font_px, label_ink, "start", VAlign::Middle);
         if (truncated)
             c.w.end_group();
     }
@@ -1867,22 +1744,20 @@ void emit_legend(SceneContext&       c,
         // Every hidden entry's name (uncapped: a static file has no other
         // way to show them) as the cell's accessible name / hover tooltip in
         // SVG viewers; the visible cell keeps the plain "+N more" text.
-        std::vector<std::string> labels;
-        labels.reserve(entries.size());
-        for (const auto& e : entries)
-            labels.push_back(e.label);
         std::string tip;
         for (const auto& line :
-             legend_layout::overflow_tooltip_lines(labels, grid.shown, static_cast<int>(n)))
+             legend_layout::overflow_tooltip_lines(std::span<const std::string>(labels),
+                                                   grid.shown,
+                                                   static_cast<int>(labels.size())))
             tip += (tip.empty() ? "" : "\n") + line;
         VectorGroup og = named_group(6, "legend-overflow");
         og.tooltip     = tip;
         c.w.begin_group(og);
-        const int idx = grid.shown;
+        const auto [ox, oy] = legend->cell(grid.shown);
         emit_text(c.w,
                   legend_layout::overflow_text(grid.overflow),
-                  r.x + pad_x + static_cast<float>(idx / grid.rows) * (col_w + col_gap),
-                  r.y + pad_y + (static_cast<float>(idx % grid.rows) + 0.5f) * grid.cell_h,
+                  ox,
+                  oy,
                   font_px,
                   label_ink,
                   "start",
@@ -2225,7 +2100,7 @@ void emit_axes_2d(SceneContext& c, const Axes& axes, const LegendConfig& legend)
     if (const Axes* twin = axes.twin())
         emit_axes_2d(c, *twin, legend);
     if (!right_y)
-        emit_legend(c, axes, vp, legend);
+        emit_legend(c, axes, legend);
     c.w.end_group();
 }
 
@@ -3241,7 +3116,7 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const LegendConfig& legen
         c.w.end_group();
     }
 
-    emit_legend(c, axes, vp, legend);
+    emit_legend(c, axes, legend);
     c.w.end_group();
 }
 

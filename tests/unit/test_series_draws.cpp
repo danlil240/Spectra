@@ -619,6 +619,70 @@ TEST(SeriesDraws, HalosAreWiderThanTheirLine)
     EXPECT_FLOAT_EQ(d[5].pc.line_width, 8.0f);
 }
 
+TEST(SeriesDraws, HaloDotsCoverTheSamplesInView)
+{
+    Figure fig({.width = 400, .height = 300});
+    auto&  ax   = fig.subplot(1, 1, 1);
+    auto&  line = ax.line(ramp(1001), wave(1001));   // 100 samples per unit
+    ax.xlim(4.0, 5.0);
+
+    GpuFrame frame;
+    frame.renderer.set_selected_series({&line});
+    frame.draw(fig);
+    auto d = frame.backend.series_draws();
+    ASSERT_EQ(pipelines(d), "line scatter line");
+    EXPECT_NEAR(d[1].first_instance, 399.0, 1.0);
+    EXPECT_NEAR(d[1].instances, 103.0, 2.0);
+
+    // The corners of steps are no samples: no dots.
+    line.draw_style(DrawStyle::StepsPost);
+    frame.draw(fig);
+    EXPECT_EQ(pipelines(frame.backend.series_draws()), "line line");
+}
+
+TEST(SeriesDraws, StepMarkersSitOnTheSamples)
+{
+    const auto d =
+        draws_of([](Axes& ax) { ax.plot(kX, kY, "o-").draw_style(DrawStyle::StepsPost); });
+    ASSERT_EQ(pipelines(d), "line scatter");
+    EXPECT_EQ(d[0].vertices, 8u * 6);   // two segments per step
+    // The samples follow the 9 vertices of the steps in the same buffer.
+    EXPECT_GE(d[1].first_instance, 9u);
+    EXPECT_EQ(d[1].instances, 5u);
+}
+
+TEST(SeriesDraws, AChunkedLineKeepsItsPrecisionWhenZoomedIn)
+{
+    Figure fig({.width = 400, .height = 300});
+    auto&  ax = fig.subplot(1, 1, 1);
+    ax.chunked_line().set_data(ramp(1001), wave(1001));
+    ax.xlim(0.0, 10.0);
+    ax.ylim(-1.0, 1.0);
+    GpuFrame frame;
+    frame.draw(fig);
+
+    // Points are uploaded relative to the view centre; one that is many view
+    // widths away leaves too few digits.
+    ax.xlim(5.3, 5.3002);
+    frame.draw(fig);
+    const auto d = frame.backend.series_draws();
+    ASSERT_EQ(pipelines(d), "line");
+    EXPECT_NEAR(d[0].pc.data_offset_x, 0.0, 1e-3);
+}
+
+TEST(SeriesDraws, AChunkedLineOfOnePointShowsItsMarker)
+{
+    const auto d = draws_of(
+        [](Axes& ax)
+        {
+            const std::vector<float> x = {1.0f};
+            const std::vector<float> y = {2.0f};
+            ax.chunked_line().set_data(x, y).marker_style(MarkerStyle::Circle);
+        });
+    ASSERT_EQ(pipelines(d), "scatter");
+    EXPECT_EQ(d[0].instances, 1u);
+}
+
 TEST(SeriesDraws, LinesDrawTheSamplesInView)
 {
     const auto d = draws_of(
@@ -738,6 +802,27 @@ TEST(SeriesDraws, ChunkedLinesAreExported)
     ASSERT_EQ(width.size(), 1u) << svg;
     EXPECT_NEAR(width[0], 4.0, 1e-3) << "3 px and the 1 px every exported line gets";
     EXPECT_NE(svg.find("class=\"markers\""), std::string::npos);
+}
+
+TEST(SeriesDraws, AChunkedLineIsExportedLikeALine)
+{
+    auto svg = [](bool chunked)
+    {
+        Figure  fig({.width = 400, .height = 300});
+        auto&   ax = fig.subplot(1, 1, 1);
+        Series& s  = chunked ? static_cast<Series&>(ax.chunked_line().set_data(kX, kY).width(3.0f))
+                             : static_cast<Series&>(ax.line(kX, kY).width(3.0f));
+        s.label("signal").line_style(LineStyle::Dashed).marker_style(MarkerStyle::Square);
+        ax.xlim(0.0, 6.0);
+        ax.ylim(0.0, 6.0);
+        fig.legend().visible  = true;
+        fig.legend().position = LegendPosition::TopLeft;
+        fig.compute_layout();
+        return SvgExporter::to_string(fig);
+    };
+    const std::string line = svg(false);
+    ASSERT_NE(line.find("class=\"legend\""), std::string::npos);
+    EXPECT_EQ(svg(true), line);   // line, markers and legend entry
 }
 
 TEST(SeriesDraws, SvgDensityMarkersFadeAsOnScreen)

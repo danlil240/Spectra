@@ -25,6 +25,7 @@
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
 #include <spectra/camera.hpp>
+#include <spectra/chunked_series.hpp>
 #include <spectra/custom_series.hpp>
 #include <spectra/export.hpp>
 #include <spectra/figure.hpp>
@@ -1598,12 +1599,14 @@ struct LegendEntry
 LegendEntry legend_entry_for(const Series& s, const SvgStyle& st)
 {
     LegendEntry e{s.label(), SwatchKind::Fill, theme_series_color(s, st), series_alpha(s)};
-    const auto& style = s.plot_style();
-    if (auto* ls = dynamic_cast<const LineSeries*>(&s))
+    const auto& style   = s.plot_style();
+    const auto* line    = dynamic_cast<const LineSeries*>(&s);
+    const auto* chunked = dynamic_cast<const ChunkedLineSeries*>(&s);
+    if (line || chunked)
     {
         e.kind        = style.has_line() ? SwatchKind::Line : SwatchKind::Marker;
         e.line_style  = style.line_style;
-        e.line_width  = ls->width();
+        e.line_width  = line ? line->width() : chunked->width();
         e.marker      = style.marker_style;
         e.marker_size = style.marker_size;
     }

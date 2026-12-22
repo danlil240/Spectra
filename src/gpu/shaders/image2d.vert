@@ -18,7 +18,7 @@ layout(set = 0, binding = 0) uniform FrameUBO {
 };
 
 // Per-series push constant — must match SeriesPushConstants in backend.hpp.
-// Image use of the fields (see Renderer::render_series, SeriesType::Image2D):
+// Image use of the fields (see Renderer::draw_series_image):
 //   dash_pattern[0..1] = quad x0, x1; dash_pattern[2..3] = y0, y1 (relative
 //   to the view centre, like every other 2D vertex); dash_pattern[4..5] =
 //   vmin, vmax; dash_count = flags; color.a = opacity.

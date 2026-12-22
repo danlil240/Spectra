@@ -76,6 +76,14 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- Python sliders work again: `sp.ifplot()`, `sp.ihline()` and `sp.ivline()` follow their sliders.
+  The thread that reads the sliders stopped on its first pass. A slider added when the figure's
+  window is open already (`sp.plot(...)`, then `sp.ihline(...)`) appears in that window too.
+- Python `ax.line()` without limits fits the data also with `ax.hline()` / `ax.vline()` on the same
+  axes, whose lines no longer count as data, and on the second y axis of `ax.twinx()`, which stayed
+  at 0 to 1.
+- Add Horizontal Line and Add Vertical Line use the typed value when you click Add. Before, only
+  Enter took it, and Add drew the line at the default value.
 - Switching an axes to an automatic limits mode now clears the limits of the axes that share an axis
   with it too: a `twinx()` twin's x limits and those of `sharex()`/`sharey()` members. They kept
   them, so shared axes showed different views, and a figure rebuilt from them showed the host at the

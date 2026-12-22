@@ -1020,7 +1020,6 @@ TEST_F(DaemonDocuments, StructureChangesKeepTheWindowsSamples)
            [&]
            {
                auto& t = H.r2(ax).twinx();
-               t.ylim(0, 1);
                t.clear_xticks();
            });
     small("adding a twin");
@@ -1373,7 +1372,6 @@ TEST_F(DaemonDocuments, EveryOtherOp)
            [&]
            {
                auto& t = H.r2(last2d).twinx();
-               t.ylim(0, 1);
                t.clear_xticks();
            });
     uint32_t on_twin = 0;

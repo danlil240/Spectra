@@ -580,6 +580,10 @@ class Series:
             self._figure_id, P.NODE_SERIES, self._index, "SeriesState", values
         )
 
+    def _mark_reference_line(self) -> None:
+        """An hline() / vline(): its +/-1e12 span is not data to fit the view to."""
+        self._set_properties({"excluded_from_autoscale": True, "reference_line": True})
+
     def _set_or_update(self, values: dict) -> None:
         """REQ_SET_PROPERTIES on SeriesState."""
         self._set_properties(values)

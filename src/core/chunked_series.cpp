@@ -30,6 +30,8 @@ struct ChunkedLineSeries::Impl
     QueryStats  last_stats;
     DataBounds  bounds;
     bool        bounds_dirty = false;   // empty series: default bounds are exact
+    double      picked_x     = 0.0;     // origins append_f64() picked, 0 = none
+    double      picked_y     = 0.0;
 
     Impl() = default;
 
@@ -105,9 +107,22 @@ ChunkedLineSeries::~ChunkedLineSeries() = default;
 
 // ── Data ingestion ──
 
+// Before float data replaces the samples: it is not relative to an origin that
+// an append picked.  Offsets the program set stay.
+void ChunkedLineSeries::drop_picked_origin()
+{
+    if (impl_->picked_x != 0.0 && x_offset_ == impl_->picked_x)
+        x_offset_ = 0.0;
+    if (impl_->picked_y != 0.0 && y_offset_ == impl_->picked_y)
+        y_offset_ = 0.0;
+    impl_->picked_x = 0.0;
+    impl_->picked_y = 0.0;
+}
+
 ChunkedLineSeries& ChunkedLineSeries::set_data(std::span<const float> x, std::span<const float> y)
 {
     assert(x.size() == y.size());
+    drop_picked_origin();
     impl_->x.clear();
     impl_->y.clear();
     impl_->x.append(x);
@@ -146,6 +161,7 @@ ChunkedLineSeries& ChunkedLineSeries::load_binary(const std::string& path,
     if (interleaved.size() < count * 2)
         return *this;
 
+    drop_picked_origin();
     impl_->x.clear();
     impl_->y.clear();
 
@@ -192,6 +208,7 @@ ChunkedLineSeries& ChunkedLineSeries::load_binary_columns(const std::string& pat
     if (actual == 0)
         return *this;
 
+    drop_picked_origin();
     impl_->x.clear();
     impl_->y.clear();
     impl_->x.append(x_span.subspan(0, actual));
@@ -215,8 +232,14 @@ void ChunkedLineSeries::append(float x, float y)
 
 void ChunkedLineSeries::append_f64(double x, double y)
 {
-    const bool empty = impl_->x.empty();
-    const auto p     = detail::to_stored_point(x, y, empty, empty, x_offset_, y_offset_);
+    const bool   empty = impl_->x.empty();
+    const double xoff  = x_offset_;
+    const double yoff  = y_offset_;
+    const auto   p     = detail::to_stored_point(x, y, empty, empty, x_offset_, y_offset_);
+    if (x_offset_ != xoff)
+        impl_->picked_x = x_offset_;
+    if (y_offset_ != yoff)
+        impl_->picked_y = y_offset_;
     append(p.x, p.y);
 }
 

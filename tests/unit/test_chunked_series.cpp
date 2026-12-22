@@ -352,3 +352,24 @@ TEST(ChunkedLineSeries, DoubleAppendsKeepAnOffsetThatIsSetAndSmallValues)
     EXPECT_DOUBLE_EQ(small.y_offset(), 0.0);
     EXPECT_FLOAT_EQ(small.x_range(1, 1)[0], 5000.0f);
 }
+
+TEST(ChunkedLineSeries, NewDataDropsAnOriginThatAnAppendPicked)
+{
+    const std::vector<float> x = {1.0f, 2.0f};
+    const std::vector<float> y = {101'325.0f, 101'300.0f};
+
+    ChunkedLineSeries picked;
+    picked.append(5000.0, 101'325.0);
+    ASSERT_NE(picked.y_offset(), 0.0);
+    picked.set_data(x, y);
+    EXPECT_DOUBLE_EQ(picked.x_offset(), 0.0);
+    EXPECT_DOUBLE_EQ(picked.y_offset(), 0.0);
+
+    // An offset the program set belongs to the data it sets next.
+    ChunkedLineSeries set;
+    set.x_offset(5000.0).y_offset(100.0);
+    set.append(5001.0, 101.0);
+    set.set_data(x, y);
+    EXPECT_DOUBLE_EQ(set.x_offset(), 5000.0);
+    EXPECT_DOUBLE_EQ(set.y_offset(), 100.0);
+}

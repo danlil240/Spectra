@@ -825,6 +825,25 @@ TEST(SeriesDraws, AChunkedLineIsExportedLikeALine)
     EXPECT_EQ(svg(true), line);   // line, markers and legend entry
 }
 
+TEST(SeriesDraws, AStreamedChunkedLineOfUnixTimesIsExportedLikeALine)
+{
+    auto svg = [](bool chunked)
+    {
+        Figure  fig({.width = 400, .height = 300});
+        auto&   ax = fig.subplot(1, 1, 1);
+        Series& s =
+            chunked ? static_cast<Series&>(ax.chunked_line()) : static_cast<Series&>(ax.line());
+        for (int i = 0; i < 20; ++i)
+            s.append(1'700'000'000.0 + i * 0.05, 101'325.0 + (i % 5));
+        ax.autoscale_mode(AutoscaleMode::Tight);
+        EXPECT_NEAR(ax.x_limits().min, 1'700'000'000.0, 1e-3);
+        EXPECT_NEAR(ax.x_limits().max, 1'700'000'000.95, 1e-3);
+        fig.compute_layout();
+        return SvgExporter::to_string(fig);
+    };
+    EXPECT_EQ(svg(true), svg(false));
+}
+
 TEST(SeriesDraws, SvgDensityMarkersFadeAsOnScreen)
 {
     auto fill = [](Axes& ax)

@@ -1,6 +1,8 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
+#include <limits>
 #include <cctype>
 #include <gtest/gtest.h>
 #include <spectra/axes.hpp>
@@ -11,6 +13,7 @@
 
 #include "math/data_transform.hpp"
 #include "ui/commands/ops_undo.hpp"
+#include "ui/commands/series_combine.hpp"
 #include "ui/commands/series_transform.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/input/selection_context.hpp"
@@ -567,12 +570,285 @@ TEST(SeriesTransformApply, NothingToDoPushesNoUndo)
     EXPECT_FALSE(make_registry_transform_spec("no-such-transform", unknown));
 }
 
+// ─── New subplot ────────────────────────────────────────────────────────────
+
+namespace
+{
+
+SeriesTransformHooks hooks_for(Figure& fig)
+{
+    SeriesTransformHooks hooks;
+    hooks.figure_of = [&fig](Axes*) -> Figure* { return &fig; };
+    return hooks;
+}
+
+std::vector<float> y_of(const Series& s)
+{
+    const auto* l = dynamic_cast<const LineSeries*>(&s);
+    return l ? to_vec(l->y_data()) : std::vector<float>{};
+}
+
+}   // namespace
+
+TEST(SeriesTransformSubplot, HoldsAllResultsAndLeavesTheSource)
+{
+    TwoPlots p;
+    p.top->xlabel("Time (s)");
+    p.top->xlim(1.0, 2.0);
+    p.top->ylim(1.0, 2.0);
+    p.speed->x_offset(100.0);
+
+    const auto result = apply_series_transform({{p.top, p.speed}, {p.top, p.accel}},
+                                               registry_spec("Derivative"),
+                                               SeriesTransformMode::NewSubplot,
+                                               nullptr,
+                                               hooks_for(p.fig));
+    EXPECT_EQ(result.applied, 2u);
+    ASSERT_EQ(p.fig.axes().size(), 3u);
+    Axes* made = p.fig.axes()[2].get();
+    EXPECT_EQ(result.subplot, made);
+    ASSERT_EQ(made->series().size(), 2u);
+    EXPECT_EQ(made->series()[0]->label(), "speed" + kDot + "d/dt");
+    EXPECT_EQ(made->series()[0]->x_offset(), 100.0);
+    EXPECT_EQ(y_of(*made->series()[0]), (std::vector<float>{2, 2, 2}));
+    EXPECT_EQ(made->series()[1]->label(), "accel" + kDot + "d/dt");
+    EXPECT_EQ(made->xlabel(), "Time (s)");
+    EXPECT_EQ(made->ylabel(), "Speed (m/s)" + kDot + "d/dt");
+
+    EXPECT_EQ(p.top->series().size(), 2u);
+    EXPECT_EQ(p.speed->label(), "speed");
+    EXPECT_EQ(p.top->x_limits().min, 1.0);   // the source plot keeps its view
+    EXPECT_EQ(p.top->x_limits().max, 2.0);
+}
+
+TEST(SeriesTransformSubplot, IsOneUndoStep)
+{
+    TwoPlots    p;
+    UndoManager undo;
+    OpsUndo::install(
+        undo,
+        OpsUndo::Figures{[] { return std::vector<FigureId>{1}; },
+                         [&](FigureId id) -> Figure* { return id == 1 ? &p.fig : nullptr; }});
+    apply_series_transform({{p.top, p.speed}, {p.top, p.accel}},
+                           registry_spec("Negate"),
+                           SeriesTransformMode::NewSubplot,
+                           &undo,
+                           hooks_for(p.fig));
+    ASSERT_EQ(p.fig.axes().size(), 3u);
+    ASSERT_EQ(undo.undo_count(), 1u);
+
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(p.fig.axes().size(), 2u);
+    EXPECT_EQ(p.fig.grid_rows(), 2);
+    EXPECT_EQ(p.fig.axes()[0]->series().size(), 2u);
+
+    ASSERT_TRUE(undo.redo());
+    ASSERT_EQ(p.fig.axes().size(), 3u);
+    ASSERT_EQ(p.fig.axes()[2]->series().size(), 2u);
+    EXPECT_EQ(y_of(*p.fig.axes()[2]->series()[0]), (std::vector<float>{0, -2, -4, -6}));
+}
+
+// The new subplot is in the column of the source, and the grid keeps its columns.
+TEST(SeriesTransformSubplot, KeepsTheGridColumn)
+{
+    Figure fig;
+    add_line(fig.subplot(1, 2, 1), "left", {0, 1}, {0, 1});
+    Axes& right = fig.subplot(1, 2, 2);
+    auto& s     = add_line(right, "right", {0, 1}, {0, 1});
+    apply_series_transform({{&right, &s}},
+                           registry_spec("Negate"),
+                           SeriesTransformMode::NewSubplot,
+                           nullptr,
+                           hooks_for(fig));
+    EXPECT_EQ(fig.grid_cols(), 2);
+    EXPECT_EQ(fig.grid_rows(), 2);
+    ASSERT_EQ(fig.axes().size(), 4u);
+    ASSERT_NE(fig.axes()[3], nullptr);
+    EXPECT_EQ(fig.axes()[3]->series().size(), 1u);
+}
+
+TEST(SeriesTransformSubplot, NothingIsAppliedWithoutAFigure)
+{
+    TwoPlots   p;
+    const auto result = apply_series_transform({{p.top, p.speed}},
+                                               registry_spec("Negate"),
+                                               SeriesTransformMode::NewSubplot,
+                                               nullptr);
+    EXPECT_EQ(result.applied, 0u);
+    EXPECT_EQ(p.top->series().size(), 2u);
+}
+
+// ─── Combine ────────────────────────────────────────────────────────────────
+
+namespace
+{
+
+// The combined series, added last to the first target's plot.
+const Series* combine_in_plot(const std::vector<SeriesTransformTarget>& targets,
+                              SeriesCombineOp                           op,
+                              SeriesTransformMode    mode   = SeriesTransformMode::Copy,
+                              SeriesTransformResult* result = nullptr)
+{
+    SeriesTransformSpec spec;
+    if (!make_combine_spec(targets, op, spec))
+        return nullptr;
+    const auto r = apply_series_transform(targets, spec, mode, nullptr);
+    if (result)
+        *result = r;
+    return r.created.size() == 1 ? r.created[0] : nullptr;
+}
+
+}   // namespace
+
+TEST(SeriesCombine, EveryOperation)
+{
+    struct Case
+    {
+        SeriesCombineOp    op;
+        std::string        name;
+        std::vector<float> y;
+    };
+    const float             root = std::sqrt(2.0f);
+    const std::vector<Case> cases{
+        {SeriesCombineOp::Difference, "speed - accel", {0, 1, 0, -3}},
+        {SeriesCombineOp::ReverseDifference, "accel - speed", {0, -1, 0, 3}},
+        {SeriesCombineOp::Sum, "speed + accel", {0, 3, 8, 15}},
+        {SeriesCombineOp::Mean, "mean(speed, accel)", {0, 1.5f, 4, 7.5f}},
+        {SeriesCombineOp::Min, "min(speed, accel)", {0, 1, 4, 6}},
+        {SeriesCombineOp::Max, "max(speed, accel)", {0, 2, 4, 9}},
+        {SeriesCombineOp::Product, "speed * accel", {0, 2, 16, 54}},
+        {SeriesCombineOp::Magnitude,
+         "magnitude(speed, accel)",
+         {0, std::sqrt(5.0f), 4 * root, std::sqrt(117.0f)}},
+    };
+    for (const auto& c : cases)
+    {
+        TwoPlots      p;
+        const Series* out = combine_in_plot({{p.top, p.speed}, {p.top, p.accel}}, c.op);
+        ASSERT_NE(out, nullptr) << c.name;
+        EXPECT_EQ(out->label(), c.name);
+        ASSERT_EQ(p.top->series().size(), 3u);
+        EXPECT_EQ(p.top->series()[2].get(), out) << "added last";
+        const auto y = y_of(*out);
+        ASSERT_EQ(y.size(), 4u) << c.name;
+        for (size_t i = 0; i < 4; ++i)
+            EXPECT_NEAR(y[i], c.y[i], 1e-5f) << c.name << " sample " << i;
+    }
+}
+
+TEST(SeriesCombine, RatioLeavesAGapWhereTheSecondIsZero)
+{
+    TwoPlots              p;
+    SeriesTransformResult result;
+    const Series*         out = combine_in_plot({{p.top, p.speed}, {p.top, p.accel}},
+                                        SeriesCombineOp::Ratio,
+                                        SeriesTransformMode::Copy,
+                                        &result);
+    ASSERT_NE(out, nullptr);
+    const auto y = y_of(*out);
+    EXPECT_TRUE(std::isnan(y[0]));
+    EXPECT_FLOAT_EQ(y[1], 2.0f);
+    EXPECT_EQ(result.gaps, 1u);
+}
+
+// A replaced source would lose one of the series the result came from.
+TEST(SeriesCombine, NeverReplacesASource)
+{
+    TwoPlots p;
+    ASSERT_NE(combine_in_plot({{p.top, p.speed}, {p.top, p.accel}},
+                              SeriesCombineOp::Sum,
+                              SeriesTransformMode::Overwrite),
+              nullptr);
+    EXPECT_EQ(p.top->series().size(), 3u);
+    EXPECT_EQ(to_vec(p.speed->y_data()), (std::vector<float>{0, 2, 4, 6}));
+}
+
+// Different rates, a datetime-sized x offset, a y offset and a partial
+// overlap: matched on absolute time, a gap where one has no data.
+TEST(SeriesCombine, MatchesByAbsoluteTime)
+{
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    auto&  a  = add_line(ax, "a", {0, 1, 2, 3, 4}, {0, 1, 2, 3, 4});
+    auto&  b  = add_line(ax, "b", {0, 2}, {10, 12});
+    a.x_offset(1.7e9);
+    b.x_offset(1.7e9 + 1.0);   // 1 s .. 3 s of a
+    b.y_offset(5.0);
+    SeriesTransformResult result;
+    const Series*         out = combine_in_plot({{&ax, &a}, {&ax, &b}},
+                                        SeriesCombineOp::ReverseDifference,
+                                        SeriesTransformMode::Copy,
+                                        &result);
+    ASSERT_NE(out, nullptr);
+    EXPECT_EQ(out->x_offset(), 1.7e9);
+    const auto y = y_of(*out);
+    ASSERT_EQ(y.size(), 5u);
+    EXPECT_TRUE(std::isnan(y[0]));
+    EXPECT_FLOAT_EQ(y[1], 14.0f);
+    EXPECT_FLOAT_EQ(y[2], 14.0f);
+    EXPECT_FLOAT_EQ(y[3], 14.0f);
+    EXPECT_TRUE(std::isnan(y[4]));
+    EXPECT_EQ(transform_gaps_message(result, "Combine"),
+              "2 of 5 samples (not every series has a value there) have no value and are left as "
+              "gaps");
+}
+
+TEST(SeriesCombine, MinOfAMissingValueIsAGap)
+{
+    Figure      fig;
+    Axes&       ax  = fig.subplot(1, 1, 1);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    auto&       a   = add_line(ax, "a", {0, 1}, {1, 1});
+    auto&       b   = add_line(ax, "b", {0, 1}, {nan, 0});
+    const auto* out = combine_in_plot({{&ax, &a}, {&ax, &b}}, SeriesCombineOp::Min);
+    ASSERT_NE(out, nullptr);
+    EXPECT_TRUE(std::isnan(y_of(*out)[0]));
+    EXPECT_FLOAT_EQ(y_of(*out)[1], 0.0f);
+}
+
+TEST(SeriesCombine, NamesStayReadable)
+{
+    Figure                             fig;
+    Axes&                              ax = fig.subplot(1, 1, 1);
+    std::vector<SeriesTransformTarget> t;
+    for (const char* name : {"a + b", "", "c", "d"})
+        t.push_back({&ax, &add_line(ax, name, {0, 1}, {1, 2})});
+    SeriesTransformSpec spec;
+    ASSERT_TRUE(make_combine_spec({t[0], t[1]}, SeriesCombineOp::Difference, spec));
+    EXPECT_EQ(spec.series_name, "(a + b) - series 2");
+    ASSERT_TRUE(make_combine_spec(t, SeriesCombineOp::Sum, spec));
+    EXPECT_EQ(spec.series_name, "sum of 4 series");
+}
+
+TEST(SeriesCombine, MenuNeedsTheRightNumberOfSeries)
+{
+    TwoPlots                           p;
+    std::vector<SeriesTransformTarget> t{{p.top, p.speed}};
+    for (const auto& e : combine_menu_entries(t))
+        EXPECT_FALSE(e.enabled) << e.label;
+
+    t.push_back({p.top, p.accel});
+    auto entries = combine_menu_entries(t);
+    for (const auto& e : entries)
+        EXPECT_TRUE(e.enabled) << e.label;
+    EXPECT_EQ(entries[0].label, "speed - accel");
+    EXPECT_EQ(entries[1].label, "accel - speed");
+
+    t.push_back({p.bottom, p.temp});
+    entries = combine_menu_entries(t);
+    EXPECT_FALSE(entries[0].enabled);
+    EXPECT_NE(entries[0].tooltip.find("exactly two"), std::string::npos);
+    EXPECT_TRUE(entries[3].enabled) << entries[3].label;
+    SeriesTransformSpec spec;
+    EXPECT_FALSE(make_combine_spec(t, SeriesCombineOp::Difference, spec));
+}
+
 // ─── Persisted mode ─────────────────────────────────────────────────────────
 
 TEST(SeriesTransformSetting, DefaultsToCopyAndRoundTrips)
 {
     using ui::settings::SettingsStore;
-    EXPECT_FALSE(ui::settings::SettingsData{}.transform_overwrite);
+    EXPECT_EQ(ui::settings::SettingsData{}.transform_output, SeriesTransformMode::Copy);
 
     const auto path =
         std::filesystem::temp_directory_path()
@@ -580,13 +856,27 @@ TEST(SeriesTransformSetting, DefaultsToCopyAndRoundTrips)
            + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".json");
     {
         SettingsStore store;
-        store.data_mut().transform_overwrite = true;
+        store.data_mut().transform_output = SeriesTransformMode::NewSubplot;
         ASSERT_TRUE(store.save(path.string()));
     }
     SettingsStore loaded;
     ASSERT_TRUE(loaded.load(path.string()));
-    EXPECT_TRUE(loaded.data().transform_overwrite);
+    EXPECT_EQ(loaded.data().transform_output, SeriesTransformMode::NewSubplot);
     std::filesystem::remove(path);
+}
+
+// A settings file of an older version: "Overwrite current series" was on.
+TEST(SeriesTransformSetting, ReadsTheOldOverwriteKey)
+{
+    const auto path =
+        std::filesystem::temp_directory_path()
+        / ("spectra_transform_old_setting_"
+           + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".json");
+    std::ofstream(path) << "{\"ui\": {\"transform_overwrite\": true}}";
+    ui::settings::SettingsStore loaded;
+    ASSERT_TRUE(loaded.load(path.string()));
+    std::filesystem::remove(path);
+    EXPECT_EQ(loaded.data().transform_output, SeriesTransformMode::Overwrite);
 }
 
 // ─── Custom formula dialog ──────────────────────────────────────────────────
@@ -597,9 +887,9 @@ TEST(SeriesTransformDialog, FormulaAppliesToPreselectedSeriesWithUndo)
     TwoPlots                  p;
     UndoManager               undo;
     ui::CustomTransformDialog dlg;
-    bool                      overwrite = false;
+    SeriesTransformMode       output = SeriesTransformMode::Copy;
     dlg.set_undo_manager(&undo);
-    dlg.set_overwrite_binding([&]() { return overwrite; }, [&](bool v) { overwrite = v; });
+    dlg.set_output_binding([&]() { return output; }, [&](SeriesTransformMode m) { output = m; });
     dlg.open(&p.fig);
 
     ui::SelectionContext sel;
@@ -618,7 +908,7 @@ TEST(SeriesTransformDialog, FormulaAppliesToPreselectedSeriesWithUndo)
     ASSERT_TRUE(undo.undo());
     EXPECT_EQ(p.bottom->series().size(), 1u);
 
-    overwrite = true;
+    output = SeriesTransformMode::Overwrite;
     ASSERT_TRUE(dlg.apply());
     EXPECT_EQ(to_vec(p.temp->y_data()), (std::vector<float>{10, 10, 12, 12}));
     ASSERT_TRUE(undo.undo());
@@ -704,18 +994,14 @@ TEST(SeriesTransformDialog, SeriesAtDifferentRatesAreMatchedByTime)
         dlg.open(&fig);
         dlg.set_formula("s0_y - s1_y");
         ASSERT_TRUE(dlg.formula_valid());
-        ASSERT_TRUE(dlg.apply());   // a copy next to a and one next to b
-        ASSERT_EQ(ax.series().size(), 4u);
-        for (const auto& sp : ax.series())
-        {
-            if (sp->label().find(kDot) == std::string::npos)
-                continue;
-            const auto* out = dynamic_cast<const LineSeries*>(sp.get());
-            ASSERT_NE(out, nullptr);
-            ASSERT_FALSE(out->y_data().empty());
-            for (size_t i = 0; i < out->y_data().size(); ++i)
-                EXPECT_NEAR(out->y_data()[i], 1.0f, 1e-6f) << sp->label() << " point " << i;
-        }
+        ASSERT_TRUE(dlg.apply());   // one result, on a's points
+        ASSERT_EQ(ax.series().size(), 3u);
+        const auto* out = dynamic_cast<const LineSeries*>(ax.series()[2].get());
+        ASSERT_NE(out, nullptr);
+        EXPECT_EQ(out->label(), "s0_y - s1_y");
+        ASSERT_EQ(out->y_data().size(), at.size());
+        for (size_t i = 0; i < out->y_data().size(); ++i)
+            EXPECT_NEAR(out->y_data()[i], 1.0f, 1e-6f) << "point " << i;
     }
 
     // An x offset is part of the time: b shifted by +1 s covers 1..3 s, so on
@@ -733,7 +1019,7 @@ TEST(SeriesTransformDialog, SeriesAtDifferentRatesAreMatchedByTime)
     ASSERT_TRUE(dlg.formula_valid());
     ASSERT_TRUE(dlg.apply());
     ASSERT_EQ(ax.series().size(), 3u);
-    const auto* out = dynamic_cast<const LineSeries*>(ax.series()[1].get());
+    const auto* out = dynamic_cast<const LineSeries*>(ax.series()[2].get());
     ASSERT_NE(out, nullptr);
     ASSERT_EQ(out->y_data().size(), 9u);
     for (size_t i = 0; i < 4; ++i)
@@ -772,6 +1058,190 @@ TEST(SeriesTransformDialog, SeriesAreNamedByLabel)
     const auto* out = dynamic_cast<const LineSeries*>(ax.series()[2].get());
     ASSERT_NE(out, nullptr);
     EXPECT_EQ(to_vec(out->y_data()), (std::vector<float>{50, 68, 86}));
+}
+
+TEST(SeriesTransformDialog, AFormulaOfOtherSeriesGivesOneResult)
+{
+    TwoPlots                  p;
+    UndoManager               undo;
+    ui::CustomTransformDialog dlg;
+    SeriesTransformMode       output = SeriesTransformMode::Overwrite;
+    dlg.set_undo_manager(&undo);
+    dlg.set_series_transform_hooks(hooks_for(p.fig));
+    dlg.set_output_binding([&]() { return output; }, [&](SeriesTransformMode m) { output = m; });
+    dlg.open(&p.fig);   // speed and accel are chosen
+
+    dlg.set_formula("speed - accel");
+    ASSERT_TRUE(dlg.gives_one_result());
+    ASSERT_EQ(dlg.current_targets().size(), 1u);
+    EXPECT_EQ(dlg.current_targets()[0].series, p.speed);
+    ASSERT_TRUE(dlg.apply());
+    ASSERT_EQ(p.top->series().size(), 3u);
+    EXPECT_EQ(p.top->series()[2]->label(), "speed - accel");
+    EXPECT_EQ(y_of(*p.top->series()[2]), (std::vector<float>{0, 1, 0, -3}));
+    EXPECT_EQ(p.speed->label(), "speed") << "never replaces a source";
+
+    // In a new subplot, with the name typed for it.
+    output = SeriesTransformMode::NewSubplot;
+    dlg.set_name("error");
+    ASSERT_TRUE(dlg.apply());
+    ASSERT_EQ(p.fig.axes().size(), 3u);
+    ASSERT_EQ(p.fig.axes()[2]->series().size(), 1u);
+    EXPECT_EQ(p.fig.axes()[2]->series()[0]->label(), "error");
+    EXPECT_TRUE(p.fig.axes()[2]->ylabel().empty()) << "the units are not known";
+}
+
+TEST(SeriesTransformDialog, AFormulaOfYRunsOnEachChosenSeries)
+{
+    TwoPlots                  p;
+    ui::CustomTransformDialog dlg;
+    dlg.open(&p.fig);
+    dlg.set_formula("y - accel");
+    EXPECT_FALSE(dlg.gives_one_result());
+    EXPECT_EQ(dlg.current_targets().size(), 2u);
+    dlg.set_formula("sin(x)");
+    EXPECT_FALSE(dlg.gives_one_result()) << "names no series";
+}
+
+// Two of three selected: the dialog used to fall back to the whole plot.
+TEST(SeriesTransformDialog, PreselectKeepsExactlyTheSelectedSeries)
+{
+    TwoPlots p;
+    add_line(*p.top, "third", {0, 1}, {0, 1});
+    ui::CustomTransformDialog dlg;
+    dlg.open(&p.fig);
+    ui::SelectionContext sel;
+    sel.select_series(&p.fig, p.top, 0, p.accel, 1);
+    sel.add_series(&p.fig, p.bottom, p.bottom, 1, p.temp, 0);
+    dlg.preselect(resolve_transform_targets(sel, &p.fig, nullptr));
+    const auto targets = dlg.current_targets();
+    ASSERT_EQ(targets.size(), 2u);
+    EXPECT_EQ(targets[0].series, p.accel);
+    EXPECT_EQ(targets[1].series, p.temp);
+    EXPECT_EQ(dlg.starters().front(), "accel - temp");
+}
+
+// What a series button inserts always means that series.
+TEST(SeriesTransformDialog, InsertedNamesMeanTheirSeries)
+{
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    const std::vector<std::string>
+        labels{"speed", "", "x", "pi", "speed", "[deg]", "s0_y", "2nd run", "\xC2\xB0", "sin"};
+    for (size_t k = 0; k < labels.size(); ++k)
+        add_line(ax, labels[k], {0, 1}, {static_cast<float>(k), static_cast<float>(k)});
+    ui::CustomTransformDialog dlg;
+    dlg.open(&fig);
+    EXPECT_EQ(dlg.insert_name(0), "speed");
+    EXPECT_EQ(dlg.insert_name(1), "s1_y");
+    EXPECT_EQ(dlg.insert_name(4), "s4_y") << "the first series has this name";
+    EXPECT_EQ(dlg.insert_name(5), "deg");
+    for (size_t k = 0; k < labels.size(); ++k)
+    {
+        dlg.set_formula(dlg.insert_name(k));
+        ASSERT_TRUE(dlg.formula_valid()) << dlg.insert_name(k) << ": " << dlg.validation_error();
+        const auto p = dlg.preview();
+        ASSERT_EQ(p.y.size(), 2u);
+        EXPECT_FLOAT_EQ(p.y[0], static_cast<float>(k)) << dlg.insert_name(k);
+    }
+}
+
+TEST(SeriesTransformDialog, TextIsInsertedAtTheCursor)
+{
+    auto insert = [](std::string f, size_t begin, size_t end, const std::string& text)
+    {
+        const size_t at = ui::insert_into_formula(f, begin, end, text);
+        return f.substr(0, at) + "|" + f.substr(at);
+    };
+    EXPECT_EQ(insert("", 0, 0, "a"), "a|");
+    EXPECT_EQ(insert("a - ", 4, 4, "b"), "a - b|");
+    EXPECT_EQ(insert("a", 1, 1, "b"), "a + b|");
+    EXPECT_EQ(insert("a ", 2, 2, "b"), "a + b|");
+    EXPECT_EQ(insert("abs()", 4, 4, "a"), "abs(a|)");
+    EXPECT_EQ(insert("max(, 1)", 4, 4, "a"), "max(a|, 1)");
+    EXPECT_EQ(insert("a - b", 0, 1, "c"), "c| - b") << "replaces the selection";
+    EXPECT_EQ(insert("b", 0, 0, "a"), "a| + b");
+    EXPECT_EQ(insert("y > 0 ? y : 0", 8, 9, "a"), "y > 0 ? a| : 0");
+    EXPECT_EQ(insert("a", 9, 12, "b"), "a + b|") << "past the end";
+
+    TwoPlots                  p;
+    ui::CustomTransformDialog dlg;
+    dlg.open(&p.fig);
+    dlg.set_formula("abs()");
+    dlg.set_cursor(4, 4);
+    dlg.insert_at_cursor("speed");
+    dlg.insert_at_cursor("accel");
+    EXPECT_EQ(dlg.formula(), "abs(speed + accel)");
+}
+
+TEST(SeriesTransformDialog, PreviewIsWhatApplyGives)
+{
+    TwoPlots p;
+    p.speed->x_offset(1.7e9);
+    p.speed->y_offset(1.0);
+    p.accel->visible(false);
+    ui::CustomTransformDialog dlg;
+    dlg.open(&p.fig);
+    dlg.set_formula("sqrt(y - 3) + x");
+    const auto preview = dlg.preview();
+    EXPECT_EQ(preview.source, "speed");
+    EXPECT_EQ(preview.samples, 4u);
+    EXPECT_EQ(preview.gaps, 1u);
+    ASSERT_TRUE(dlg.apply());
+    const auto applied = y_of(*p.top->series()[1]);
+    ASSERT_EQ(applied.size(), preview.y.size());
+    EXPECT_TRUE(std::isnan(applied[0]) && std::isnan(preview.y[0]));
+    for (size_t i = 1; i < applied.size(); ++i)
+        EXPECT_EQ(applied[i], preview.y[i]);
+}
+
+TEST(SeriesTransformDialog, PreviewOfALongSeriesIsBounded)
+{
+    Figure             fig;
+    std::vector<float> x(ui::FormulaPreview::MAX_SAMPLES + 5000);
+    for (size_t i = 0; i < x.size(); ++i)
+        x[i] = static_cast<float>(i);
+    add_line(fig.subplot(1, 1, 1), "long", x, x);
+    ui::CustomTransformDialog dlg;
+    dlg.open(&fig);
+    dlg.set_formula("long * 2");
+    const auto preview = dlg.preview();
+    EXPECT_EQ(preview.samples, x.size());
+    EXPECT_EQ(preview.y.size(), ui::FormulaPreview::MAX_SAMPLES);
+    EXPECT_EQ(preview.gaps, 0u);
+}
+
+TEST(SeriesTransformDialog, ReferenceLinesAndEmptySeriesAreNotOffered)
+{
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    ax.line().label("empty");
+    ui::CustomTransformDialog dlg;
+    dlg.open(&fig);
+    dlg.set_formula("y * 2");
+    EXPECT_TRUE(dlg.current_targets().empty());
+    EXPECT_FALSE(dlg.apply());
+    dlg.set_formula("empty * 2");
+    EXPECT_TRUE(dlg.formula_valid());
+    EXPECT_FALSE(dlg.apply());
+    EXPECT_EQ(ax.series().size(), 1u);
+}
+
+// A preset of other series, run from the menu on two selected series, made
+// the same series twice.
+TEST(SeriesTransformDialog, OneResultPresetGivesOneSeriesFromTheMenu)
+{
+    const std::string name = "OneResultPreset_test";
+    TwoPlots          p;
+    ASSERT_TRUE(ui::register_formula_preset(name, "speed - accel", false, &p.fig));
+    const auto result = apply_series_transform({{p.top, p.speed}, {p.top, p.accel}},
+                                               registry_spec(name),
+                                               SeriesTransformMode::Copy,
+                                               nullptr);
+    EXPECT_EQ(result.applied, 1u);
+    EXPECT_EQ(p.top->series().back()->label(), name);
+    TransformRegistry::instance().unregister_transform(name);
+    clear_origin_transform(name);
 }
 
 // A saved cross-series preset applied from the Transforms menu matched s0 by

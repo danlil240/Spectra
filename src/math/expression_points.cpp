@@ -119,6 +119,40 @@ ExpressionPoints::ExpressionPoints(ExpressionEngine&                 engine,
     engine.reset_state();
 }
 
+std::vector<double> values_at_times(const ExpressionSeriesData& series,
+                                    std::span<const float>      x,
+                                    double                      x_offset)
+{
+    ExpressionEngine engine;
+    engine.compile("s0_y", {.plain_names = true});
+    ExpressionPoints points(engine, {series});
+    points.set_target(x, x_offset);
+    std::vector<double> out(x.size());
+    for (size_t i = 0; i < x.size(); ++i)
+        out[i] = points.evaluate(static_cast<double>(x[i]), kNaN, i, x.size());
+    return out;
+}
+
+bool ExpressionPoints::reads_target_y() const
+{
+    return std::any_of(slots_.begin(),
+                       slots_.end(),
+                       [](const Slot& s) { return s.source == Source::Y; });
+}
+
+std::vector<size_t> ExpressionPoints::series_read() const
+{
+    std::vector<size_t> out;
+    for (const Slot& s : slots_)
+    {
+        const bool reads = s.source == Source::SeriesX || s.source == Source::SeriesY
+                           || s.source == Source::SeriesCount;
+        if (reads && std::find(out.begin(), out.end(), s.series) == out.end())
+            out.push_back(s.series);
+    }
+    return out;
+}
+
 std::string ExpressionPoints::unknown_names_error() const
 {
     if (unknown_.empty())

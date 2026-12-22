@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <span>
 #include <spectra/fwd.hpp>
@@ -20,13 +21,15 @@ struct SelectionContext;
 // ─── Series transform application ───────────────────────────────────────────
 //
 // Shared by the Transforms menu and the Custom Formula dialog: decides which
-// series a transform applies to, applies it either in place (overwrite) or as
-// a new series next to the source (copy), and records one undoable action.
+// series a transform applies to, applies it in place (overwrite), as a new
+// series next to the source (copy) or in a new subplot below the source's
+// plot, and records one undoable action.
 
-enum class SeriesTransformMode
+enum class SeriesTransformMode : uint8_t
 {
-    Copy,        // add "<name> · <suffix>" next to the source, source untouched
-    Overwrite,   // replace the source data and append the suffix to its name
+    Copy,         // add "<name> · <suffix>" next to the source, source untouched
+    Overwrite,    // replace the source data and append the suffix to its name
+    NewSubplot,   // the copies go in one new subplot below the first source's plot
 };
 
 struct SeriesTransformTarget
@@ -89,6 +92,16 @@ struct SeriesTransformSpec
     bool changes_units = false;
     // Output x is a new absolute domain (FFT frequencies): x offset is cleared.
     bool x_absolute = false;
+    // Not empty: the transform makes one series of its own from several (A - B),
+    // with this whole name, on the samples of the first target; the other
+    // targets are not transformed.  It is added after the plot's series, and
+    // never replaces one (Overwrite acts as Copy).
+    std::string series_name;
+    // Axis labels of a new subplot; empty: taken from the source's plot (the
+    // y label gets the suffix, or is left out for a named result, when
+    // `changes_units` is set).
+    std::string x_label;
+    std::string y_label;
 };
 
 // Spec for a TransformRegistry entry (built-in or registered by name).
@@ -98,7 +111,11 @@ bool make_registry_transform_spec(const std::string& name, SeriesTransformSpec& 
 // A TransformRegistry entry registered by the host that also has an
 // origin-aware form (SeriesTransformSpec::fn_at): make_registry_transform_spec()
 // uses it for `name`.  The registry's own callback has no x offset to give.
-void set_origin_transform(const std::string& name, SeriesTransformSpec::FnAt fn);
+// `one_result`: it makes one series called `name` (SeriesTransformSpec::
+// series_name) however many series it is applied to.
+void set_origin_transform(const std::string&        name,
+                          SeriesTransformSpec::FnAt fn,
+                          bool                      one_result = false);
 void clear_origin_transform(const std::string& name);
 
 // Short suffix for a registry transform name ("Derivative" -> "d/dt").
@@ -140,15 +157,17 @@ struct SeriesTransformHooks
     // (no pointers; undo of a copy removes it through the undo manager's
     // hook, which the app defers to the frame end).  Without it the step
     // holds the axes and series (and remove_series is used).
+    // SeriesTransformMode::NewSubplot needs it.
     std::function<Figure*(Axes*)> figure_of;
 };
 
 struct SeriesTransformResult
 {
-    size_t               applied = 0;   // targets transformed
-    std::vector<Series*> created;       // copies added (copy mode)
-    std::vector<Axes*>   rescaled;      // axes whose view was auto-fitted
-    std::vector<Axes*>   relabeled;     // axes whose y label got the suffix
+    size_t               applied = 0;         // targets transformed
+    std::vector<Series*> created;             // copies added (copy mode)
+    std::vector<Axes*>   rescaled;            // axes whose view was auto-fitted
+    std::vector<Axes*>   relabeled;           // axes whose y label got the suffix
+    Axes*                subplot = nullptr;   // the new subplot (NewSubplot)
     // Samples that had a value and have none after the transform (Log10 of a
     // value <= 0, sqrt of a negative): left as gaps in the line.  `samples`
     // counts the samples of the series that kept their length.
@@ -164,6 +183,10 @@ std::string transform_gaps_message(const SeriesTransformResult& result, const st
 // Applies `spec` to `targets` and pushes one action to `undo` (when non-null
 // and something changed).  Undo restores data, offsets, names, labels and the
 // previous view, or removes the created copies; redo re-applies.
+//
+// With SeriesTransformMode::NewSubplot nothing is applied when the figure is
+// not known (SeriesTransformHooks::figure_of) or has 3D axes, whose layout
+// takes no subplot; the source plots keep their view.
 //
 // Autoscale rule: an affected axes is auto-fitted when, after the transform,
 // the visible data extends outside the current view or spans less than a

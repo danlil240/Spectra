@@ -27,6 +27,7 @@
     #include "ui/figures/spectrum_figure.hpp"
     #include "ui/input/input.hpp"
     #include "ui/input/plot_cursor.hpp"
+    #include "ui/commands/series_combine.hpp"
     #include "ui/overlay/custom_transform_dialog.hpp"
     #include "ui/overlay/plot_overlay_dialog.hpp"
     #include "ui/overlay/statistics_panel.hpp"
@@ -281,15 +282,17 @@ class ImGuiIntegration
     // rail's Transform button does (automation / design review).
     void open_transform_dialog();
 
-    // Transforms menu / dialog: overwrite the series (true) or add a
-    // transformed copy (false, default).  Persisted in the settings store.
-    bool transform_overwrite() const { return transform_overwrite_; }
-    void set_transform_overwrite(bool overwrite);
+    // Transforms menu / dialogs: where the result goes (default: a copy in
+    // the same plot).  Persisted in the settings store.
+    SeriesTransformMode transform_output() const { return transform_output_; }
+    void                set_transform_output(SeriesTransformMode mode);
     // Keeps the Plugins panel's custom scan folders in the settings.
     void save_plugin_scan_dirs();
     // Applies a TransformRegistry transform to the current targets (selected
     // series, else the only series of the current plot) as one undoable step.
     void apply_menu_transform(const std::string& name);
+    // Transforms > Combine: one series from the selected ones.
+    void apply_menu_combine(SeriesCombineOp op);
     // The Transforms menu: targets caption, transforms, Custom Formula and
     // Show Spectrum / Spectrogram of the selected series.
     std::vector<MenuItem> transforms_menu_items();
@@ -1034,6 +1037,12 @@ class ImGuiIntegration
     void draw_knobs_panel();
     void draw_csv_dialog();
     void draw_custom_transform_dialog();
+    // apply_series_transform() with the output choice, and what the user is
+    // told about it (gaps, no subplot).  `name`: see transform_gaps_message().
+    void run_transform(const std::vector<SeriesTransformTarget>& targets,
+                       const SeriesTransformSpec&                spec,
+                       SeriesTransformMode                       mode,
+                       const std::string&                        name);
     // Pill at the top of the canvas naming the active CVD preview, with "Off".
     void draw_cvd_preview_badge();
     void draw_plot_overlay_dialog();
@@ -1292,7 +1301,7 @@ class ImGuiIntegration
     ui::settings::SettingsStore*            settings_store_ = nullptr;
     std::function<bool(const std::string&)> open_file_handler_;
     std::vector<std::string>                pending_open_paths_;
-    bool                                    transform_overwrite_ = false;
+    SeriesTransformMode                     transform_output_ = SeriesTransformMode::Copy;
 
     // Tab bar (not owned)
     TabBar* tab_bar_ = nullptr;

@@ -700,6 +700,15 @@ void ImGuiIntegration::draw_transform_params_dialog()
             xform_param_fft_fs_ = 0.0f;
     }
 
+    if (xform_param_name_ != "FFT")
+    {
+        ImGui::Spacing();
+        ImGui::TextUnformatted("Put the result in");
+        SeriesTransformMode output = transform_output_;
+        if (ui::draw_transform_output_choice(output))
+            set_transform_output(output);
+    }
+
     ImGui::Separator();
     const auto& colors = ui::theme();
     ImGui::PushStyleColor(ImGuiCol_Button, ui::to_imvec4(colors.accent));
@@ -746,53 +755,7 @@ void ImGuiIntegration::draw_transform_params_dialog()
             targets.targets.clear();   // never guess which series (S2-08)
         DataTransform xform(type, params);
 
-        if (type == TransformType::FFT && !targets.targets.empty())
-        {
-            // The new subplot and its spectra are one structure edit (one undo
-            // step); nothing is destroyed, so no samples need keeping.
-            edit_structure(
-                undo_manager_,
-                *current_figure_,
-                "Transform: FFT",
-                [&](StructureChange&)
-                {
-                    // Place FFT spectra in a dedicated subplot with Frequency (Hz) axis
-                    const int rows   = static_cast<int>(current_figure_->axes().size()) + 1;
-                    Axes&     fft_ax = current_figure_->subplot(rows, 1, rows);
-                    fft_ax.xlabel("Frequency (Hz)");
-                    fft_ax.ylabel(params.fft_db ? "Magnitude (dB)" : "Magnitude");
-                    fft_ax.grid(true);
-                    for (const auto& t : targets.targets)
-                    {
-                        if (!t.series)
-                            continue;
-                        std::span<const float> sx;
-                        std::span<const float> sy;
-                        if (auto* ls = dynamic_cast<const LineSeries*>(t.series))
-                        {
-                            sx = ls->x_data();
-                            sy = ls->y_data();
-                        }
-                        else if (auto* ss = dynamic_cast<const ScatterSeries*>(t.series))
-                        {
-                            sx = ss->x_data();
-                            sy = ss->y_data();
-                        }
-                        if (sx.empty() || sy.empty())
-                            continue;
-                        std::vector<float> fx, fy;
-                        xform.apply_y(sx, sy, fx, fy);
-                        if (!fx.empty())
-                        {
-                            std::string lbl =
-                                t.series->label().empty() ? "FFT" : (t.series->label() + " (FFT)");
-                            fft_ax.line(fx, fy).label(lbl);
-                        }
-                    }
-                    fft_ax.auto_fit();
-                });
-        }
-        else if (!targets.targets.empty())
+        if (!targets.targets.empty())
         {
             SeriesTransformSpec spec;
             spec.fn = [xform](std::span<const float> x_in,
@@ -800,16 +763,20 @@ void ImGuiIntegration::draw_transform_params_dialog()
                               std::vector<float>&    x_out,
                               std::vector<float>&    y_out)
             { xform.apply_y(x_in, y_in, x_out, y_out); };
-            spec.suffix        = xform.description();
-            spec.description   = "Transform: " + xform.description();
-            spec.changes_units = (type == TransformType::FFT);
-            const auto mode =
-                transform_overwrite_ ? SeriesTransformMode::Overwrite : SeriesTransformMode::Copy;
-            apply_series_transform(targets.targets,
-                                   spec,
-                                   mode,
-                                   undo_manager_,
-                                   series_transform_hooks());
+            spec.suffix      = xform.description();
+            spec.description = "Transform: " + xform.description();
+            auto mode        = transform_output_;
+            if (type == TransformType::FFT)
+            {
+                // Frequencies never go on the time axes (S5-21).
+                mode             = SeriesTransformMode::NewSubplot;
+                spec.suffix      = "FFT";
+                spec.description = "Transform: FFT";
+                spec.x_absolute  = true;
+                spec.x_label     = "Frequency (Hz)";
+                spec.y_label     = params.fft_db ? "Magnitude (dB)" : "Magnitude";
+            }
+            run_transform(targets.targets, spec, mode, xform_param_name_);
         }
         xform_param_open_ = false;
     }

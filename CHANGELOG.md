@@ -11,8 +11,23 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Added
+
+- Transforms > Combine Selected Series makes one series from several: A - B, B - A, A / B, sum,
+  mean, minimum, maximum, product and magnitude. Series are matched by time, at different rates
+  too; where one has no data the result has a gap.
+- Every transform, the Custom Formula dialog included, can put its result in a new subplot below
+  the source (Put Result In: Same Plot, New Subplot, Replace Source). It replaces "Overwrite
+  current series"; a saved overwrite choice becomes Replace Source.
+
 ### Changed
 
+- Custom Formula dialog: the figure's series are buttons that insert their name at the cursor,
+  starters such as `speed - target` are made from them, and a plot shows the result while typing.
+  A formula that names series and does not use `y` gives one series, not one per target. Any set
+  of series can be chosen to apply a formula to, and the ones selected in the plot are.
+- The transform "Difference" (between neighbouring samples) is called "Step Difference".
+- FFT puts its subplot below the source plot and keeps the columns of the figure.
 - In the app, undoing an inspector or property edit (colour, width, limits, title, labels, axis
   and figure properties) finds its axes and series by ID instead of holding pointers to them, so
   it still reaches a series that was cut and pasted back, and does nothing once its figure is

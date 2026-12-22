@@ -12,6 +12,7 @@
     #include "../logs/log_browser_panel.hpp"
     #include "../topics/topics_panel.hpp"
     #include "ui/commands/series_ops.hpp"
+    #include "ui/commands/series_combine.hpp"
     #include "ui/commands/series_transform.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/settings/settings_panel.hpp"
@@ -1171,11 +1172,6 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
     auto                  names = TransformRegistry::instance().available_transforms();
     xform_items.reserve(names.size() + 6);
 
-    MenuItem overwrite_item("Overwrite current series",
-                            [this]() { set_transform_overwrite(!transform_overwrite_); });
-    overwrite_item.checked   = [this]() { return transform_overwrite_; };
-    overwrite_item.keep_open = true;
-    xform_items.push_back(std::move(overwrite_item));
     xform_items.emplace_back(describe_transform_targets(targets), nullptr);
     if (targets.needs_selection())
     {
@@ -1206,10 +1202,56 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
         select_all.keep_open = true;
         xform_items.push_back(std::move(select_all));
     }
-    xform_items.emplace_back(transform_overwrite_ ? "Replaces the series data (Ctrl+Z undoes)"
-                                                  : "Adds a transformed copy (Ctrl+Z undoes)",
-                             nullptr);
+
+    // Where every transform below puts its result; clicking keeps the menu open.
+    {
+        MenuItem heading("Put Result In", nullptr);
+        heading.heading = true;
+        xform_items.push_back(std::move(heading));
+        struct Output
+        {
+            SeriesTransformMode mode;
+            const char*         label;
+            const char*         tooltip;
+        };
+        static constexpr Output OUTPUTS[] = {
+            {SeriesTransformMode::Copy,
+             "Same Plot",
+             "Adds the result to the plot; the source stays"},
+            {SeriesTransformMode::NewSubplot,
+             "New Subplot",
+             "Puts the result in a new subplot below; the source stays"},
+            {SeriesTransformMode::Overwrite,
+             "Replace Source",
+             "Changes the data of the source series (Ctrl+Z undoes)"},
+        };
+        for (const auto& o : OUTPUTS)
+        {
+            MenuItem item(o.label, [this, mode = o.mode]() { set_transform_output(mode); });
+            item.checked   = [this, mode = o.mode]() { return transform_output_ == mode; };
+            item.tooltip   = [tip = o.tooltip]() -> std::string { return tip; };
+            item.keep_open = true;
+            xform_items.push_back(std::move(item));
+        }
+    }
     xform_items.emplace_back("", nullptr);
+
+    // One series from several selected ones.
+    {
+        const std::vector<SeriesTransformTarget> selected =
+            targets.from_selection ? targets.targets : std::vector<SeriesTransformTarget>{};
+        MenuItem combine("Combine Selected Series");
+        for (const auto& entry : combine_menu_entries(selected))
+        {
+            MenuItem item(entry.label,
+                          entry.enabled ? std::function<void()>([this, op = entry.op]()
+                                                                { apply_menu_combine(op); })
+                                        : nullptr);
+            item.tooltip = [tip = entry.tooltip]() { return tip; };
+            combine.children.push_back(std::move(item));
+        }
+        xform_items.push_back(std::move(combine));
+    }
 
     // Grouped under headings (Math, Scale, Calculus, Signal, Plugins), each
     // item saying what it does on hover (S5-23).
@@ -1289,8 +1331,8 @@ void ImGuiIntegration::set_settings_store(ui::settings::SettingsStore* store)
     settings_store_ = store;
     if (!settings_store_)
         return;
-    transform_overwrite_ = settings_store_->data().transform_overwrite;
-    plugin_scan_dirs_    = settings_store_->data().plugin_scan_dirs;
+    transform_output_ = settings_store_->data().transform_output;
+    plugin_scan_dirs_ = settings_store_->data().plugin_scan_dirs;
     // Saved Custom Formula presets are back in the Transforms menu (S5-33).
     for (const auto& p : settings_store_->data().formula_presets)
         ui::register_formula_preset(p.name, p.formula, p.to_x);
@@ -1304,12 +1346,12 @@ void ImGuiIntegration::save_plugin_scan_dirs()
     settings_store_->notify_change();
 }
 
-void ImGuiIntegration::set_transform_overwrite(bool overwrite)
+void ImGuiIntegration::set_transform_output(SeriesTransformMode mode)
 {
-    transform_overwrite_ = overwrite;
-    if (settings_store_ && settings_store_->data().transform_overwrite != overwrite)
+    transform_output_ = mode;
+    if (settings_store_ && settings_store_->data().transform_output != mode)
     {
-        settings_store_->data_mut().transform_overwrite = overwrite;
+        settings_store_->data_mut().transform_output = mode;
         settings_store_->notify_change();
     }
 }
@@ -1335,9 +1377,49 @@ SeriesTransformHooks ImGuiIntegration::series_transform_hooks()
     {
         const series_ops::Host&   host = series_ops_host();
         const series_ops::AxesRef ref  = series_ops::find_axes(host, ax);
-        return ref.axes && host.figure ? host.figure(ref.figure) : nullptr;
+        if (Figure* fig = ref.axes && host.figure ? host.figure(ref.figure) : nullptr)
+            return fig;
+        // A host without a figure registry (headless): the figure on screen.
+        if (current_figure_)
+            for (const auto& own : current_figure_->axes())
+                if (own && own.get() == ax)
+                    return current_figure_;
+        return nullptr;
     };
     return hooks;
+}
+
+void ImGuiIntegration::run_transform(const std::vector<SeriesTransformTarget>& targets,
+                                     const SeriesTransformSpec&                spec,
+                                     SeriesTransformMode                       mode,
+                                     const std::string&                        name)
+{
+    const auto result =
+        apply_series_transform(targets, spec, mode, undo_manager_, series_transform_hooks());
+    SPECTRA_LOG_INFO("transform", "{}: applied to {} series", spec.description, result.applied);
+    if (!toasts_)
+        return;
+    if (result.applied == 0 && mode == SeriesTransformMode::NewSubplot)
+        toasts_->warning(
+            "No subplot added",
+            "The result has no samples, or the figure has 3D plots, which take no subplot");
+    // Samples without a value (Log10 of values <= 0) are gaps: say so (S5-22).
+    if (const auto gaps = transform_gaps_message(result, name); !gaps.empty())
+        toasts_->warning(
+            (spec.series_name.empty() ? name : spec.series_name) + ": some samples have no value",
+            gaps);
+}
+
+void ImGuiIntegration::apply_menu_combine(SeriesCombineOp op)
+{
+    if (!current_figure_)
+        return;
+    const auto targets =
+        resolve_transform_targets(selection_ctx_, current_figure_, transform_current_plot());
+    SeriesTransformSpec spec;
+    if (!targets.from_selection || !make_combine_spec(targets.targets, op, spec))
+        return;   // the menu item is disabled
+    run_transform(targets.targets, spec, transform_output_, "Combine");
 }
 
 void ImGuiIntegration::apply_menu_transform(const std::string& name)
@@ -1357,21 +1439,7 @@ void ImGuiIntegration::apply_menu_transform(const std::string& name)
     SeriesTransformSpec spec;
     if (!make_registry_transform_spec(name, spec))
         return;
-    const auto mode =
-        transform_overwrite_ ? SeriesTransformMode::Overwrite : SeriesTransformMode::Copy;
-    const auto result = apply_series_transform(targets.targets,
-                                               spec,
-                                               mode,
-                                               undo_manager_,
-                                               series_transform_hooks());
-    SPECTRA_LOG_INFO("transform",
-                     "Applied transform {} to {} series ({})",
-                     name,
-                     result.applied,
-                     transform_overwrite_ ? "overwrite" : "copy");
-    // Samples without a value (Log10 of values <= 0) are gaps: say so (S5-22).
-    if (const auto gaps = transform_gaps_message(result, name); !gaps.empty() && toasts_)
-        toasts_->warning(name + ": some samples have no value", gaps);
+    run_transform(targets.targets, spec, transform_output_, name);
 }
 
 void ImGuiIntegration::open_transform_dialog()
@@ -1380,8 +1448,9 @@ void ImGuiIntegration::open_transform_dialog()
         return;
     custom_transform_dialog_.set_fonts(font_body_, font_heading_, font_title_);
     custom_transform_dialog_.set_undo_manager(undo_manager_);
-    custom_transform_dialog_.set_overwrite_binding([this]() { return transform_overwrite_; },
-                                                   [this](bool v) { set_transform_overwrite(v); });
+    custom_transform_dialog_.set_output_binding([this]() { return transform_output_; },
+                                                [this](SeriesTransformMode m)
+                                                { set_transform_output(m); });
     custom_transform_dialog_.set_series_transform_hooks(series_transform_hooks());
     custom_transform_dialog_.set_settings_store(settings_store_);
     custom_transform_dialog_.set_toast_queue(toasts_);

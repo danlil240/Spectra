@@ -63,6 +63,12 @@ struct ExpressionSeriesData
 // either end, and a leading digit gets a '_' in front.  "" for an empty label.
 std::string series_formula_name(std::string_view label);
 
+// `series`' y at the times x_offset + x[i], matched as a formula's s<k>_y is:
+// interpolated, NaN outside the series' range.
+std::vector<double> values_at_times(const ExpressionSeriesData& series,
+                                    std::span<const float>      x,
+                                    double                      x_offset);
+
 class ExpressionPoints
 {
    public:
@@ -71,6 +77,13 @@ class ExpressionPoints
 
     // Names of the formula this binding cannot supply (each evaluates to NaN).
     const std::vector<std::string>& unknown_names() const { return unknown_; }
+
+    // True when the formula reads the point's own y.
+    bool reads_target_y() const;
+
+    // The series the formula reads (s<k>_x / _y / _n or a name), each once, in
+    // the order the formula names them.
+    std::vector<size_t> series_read() const;
 
     // "Unknown name 'yy'. Use x, t, y, i, n, s0_y ... s2_y" or "" when every
     // name is known.

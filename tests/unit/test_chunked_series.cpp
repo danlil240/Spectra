@@ -103,13 +103,13 @@ TEST(ChunkedLineSeries, EraseBeforeEmpty)
 TEST(ChunkedLineSeries, LodToggle)
 {
     ChunkedLineSeries series;
-    EXPECT_FALSE(series.lod_enabled());
-
-    series.enable_lod(true);
     EXPECT_TRUE(series.lod_enabled());
 
     series.enable_lod(false);
     EXPECT_FALSE(series.lod_enabled());
+
+    series.enable_lod(true);
+    EXPECT_TRUE(series.lod_enabled());
 }
 
 TEST(ChunkedLineSeries, MemoryBudget)
@@ -532,6 +532,7 @@ TEST(ChunkedLineSeries, LodDoesNotChangeWhatIsShown)
     std::mt19937      rng(7);
     ChunkedLineSeries with, without;
     with.enable_lod(true).set_chunk_size(500);
+    without.enable_lod(false);
     double t = EPOCH;
     for (int step = 0; step < 120; ++step)
     {
@@ -556,6 +557,8 @@ TEST(ChunkedLineSeries, LodDoesNotChangeWhatIsShown)
     ASSERT_GT(with.point_count(), 3000u);
     (void)with.visible_points(t - 20.0, t, 100);
     EXPECT_TRUE(with.last_query_stats().cache_hit);
+    (void)without.visible_points(t - 20.0, t, 100);
+    EXPECT_FALSE(without.last_query_stats().cache_hit);
 }
 
 TEST(ChunkedLineSeries, VisiblePointsReachTheEdgesAndKeepPeaks)

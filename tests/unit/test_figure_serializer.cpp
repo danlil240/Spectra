@@ -530,7 +530,7 @@ TEST_F(FigureSerializerTest, CopyKeepsChunkedLineSeries)
     const auto x = ramp(300, 0.5f);
     const auto y = ramp(300, -2.0f);
     cl.set_data(x, y);
-    cl.width(3.5f).enable_lod(true).set_max_visible_points(1000).set_prefetch_margin(0.25f);
+    cl.width(3.5f).enable_lod(false).set_max_visible_points(1000).set_prefetch_margin(0.25f);
     cl.label("stream").color(Color{0.9f, 0.1f, 0.1f, 1.0f});
 
     Figure dst({640, 480});
@@ -542,7 +542,7 @@ TEST_F(FigureSerializerTest, CopyKeepsChunkedLineSeries)
     EXPECT_EQ(out->x_range(0, 300), x);
     EXPECT_EQ(out->y_range(0, 300), y);
     EXPECT_FLOAT_EQ(out->width(), 3.5f);
-    EXPECT_TRUE(out->lod_enabled());
+    EXPECT_FALSE(out->lod_enabled());
     EXPECT_EQ(out->max_visible_points(), 1000u);
     EXPECT_FLOAT_EQ(out->prefetch_margin(), 0.25f);
     EXPECT_EQ(out->chunk_size(), 64u);

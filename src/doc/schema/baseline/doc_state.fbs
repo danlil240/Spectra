@@ -446,7 +446,7 @@ table ScatterState (node: "spectra::ScatterSeries")
 table ChunkedLineState (node: "spectra::ChunkedLineSeries")
 {
     width: float = 2 (save, undo, affects: "style");
-    lod: bool = false (save, undo, affects: "none");
+    lod: bool = true (save, undo, affects: "none");
     memory_budget: ulong = 0 (save, undo, affects: "none");   // bytes, 0 = unlimited
     chunk_size: ulong = 1048576 (save, undo, affects: "none", range: "0 16777216");
     max_visible_points: ulong = 65536 (save, undo, affects: "none");

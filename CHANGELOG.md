@@ -25,10 +25,10 @@ summarise the main changes rather than listing every commit.
 
 ### Changed
 
-- Chunked lines (`ChunkedLineSeries`) with level of detail (`enable_lod(true)`) take about 1 ms per
-  frame while data is appended, also at 10 million points, where it was 330 ms. Level of detail no
-  longer changes which points are drawn, only how fast they are found; without it 10 million points
-  take 20 ms.
+- Chunked lines (`ChunkedLineSeries`) take about 1 ms per frame while data is appended, also at
+  10 million points, where it was 330 ms with level of detail. Level of detail no longer changes
+  which points are drawn, only how fast they are found, and is now on by default. It takes about a
+  quarter more memory; `enable_lod(false)` turns it off, and 10 million points then take 20 ms.
 - Appending to a line or scatter plot sends only the new points to the GPU. A scatter plot of
   10 million points takes about 1 ms of CPU time per frame while data is appended, where it was
   18 ms; drawing that many markers still takes the GPU about as long as before.

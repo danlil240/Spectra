@@ -1334,6 +1334,60 @@ TEST(RosCsvExportHeader, NamesWithTheSeparatorAreQuoted)
         << result.to_string();
 }
 
+// Hours after the start one rounding step of the time is more than 1e-12 s.
+TEST(ExportSeries, OneMessageIsOneRowAfterHours)
+{
+    std::vector<double> a;
+    std::vector<double> b;
+    for (int i = 0; i < 10; ++i)
+    {
+        a.push_back(20'000.1 + i * 1e-3);
+        b.push_back(std::nextafter(a.back(), 1e9));
+    }
+    const std::vector<double> y(a.size(), 1.0);
+    const auto r = RosCsvExport().export_series({make_series("a", a, y), make_series("b", b, y)});
+    ASSERT_TRUE(r.ok) << r.error;
+    ASSERT_EQ(r.row_count, a.size());
+    for (const auto& row : r.row_data)
+    {
+        EXPECT_EQ(row[3], "1.000000000");
+        EXPECT_EQ(row[4], "1.000000000");
+    }
+}
+
+// The same through the lines: one starts later and one has lost its oldest
+// samples, so they store X relative to different offsets.
+TEST(ExportSeries, OneMessageIsOneRowWithDifferentOffsets)
+{
+    spectra::LineSeries a;
+    spectra::LineSeries b;
+    spectra::LineSeries c;
+    constexpr int       kMessages = 3000;
+    for (int i = 0; i < kMessages; ++i)
+    {
+        const double x = 0.123456789 + i * 10.0001;   // more than 8 hours
+        a.append(x, 1.0);
+        b.append(x, 2.0);
+        if (i >= 701)
+            c.append(x, 3.0);
+    }
+    b.erase_before(0.123456789 + 300.5 * 10.0001);
+    ASSERT_NE(a.x_offset(), c.x_offset());
+
+    RosCsvExport::SeriesData columns[3];
+    RosCsvExport::copy_samples(a, columns[0]);
+    RosCsvExport::copy_samples(b, columns[1]);
+    RosCsvExport::copy_samples(c, columns[2]);
+    const auto r = RosCsvExport().export_series({columns[0], columns[1], columns[2]});
+    ASSERT_TRUE(r.ok) << r.error;
+    ASSERT_EQ(r.row_count, size_t{kMessages});
+    for (size_t i = 0; i < r.row_count; ++i)
+    {
+        ASSERT_EQ(r.row_data[i][4].empty(), i < 301) << i;
+        ASSERT_EQ(r.row_data[i][5].empty(), i < 701) << i;
+    }
+}
+
 // The add-on's export: X starts at zero, the file has the ROS time.
 TEST(RosFigureCsv, RosTimesOfTwoLinesWithoutTheirBreaks)
 {

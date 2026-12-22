@@ -237,14 +237,18 @@ CsvExportResult RosCsvExport::build_result(const std::vector<SeriesData>& series
         return result;
     }
 
-    // Sort + deduplicate X values (within float epsilon).
+    // X values closer than this are one time. Lines store X relative to their own
+    // offset, so the time of one message differs between them by a rounding error.
+    constexpr double MATCH_EPS = 0.5e-9;   // half a nanosecond
+
+    // Sort + deduplicate X values.
     std::sort(all_x.begin(), all_x.end());
     {
         std::vector<double> deduped;
         deduped.reserve(all_x.size());
         for (double v : all_x)
         {
-            if (deduped.empty() || std::abs(v - deduped.back()) > 1e-12)
+            if (deduped.empty() || std::abs(v - deduped.back()) > MATCH_EPS)
                 deduped.push_back(v);
         }
         all_x = std::move(deduped);
@@ -267,8 +271,6 @@ CsvExportResult RosCsvExport::build_result(const std::vector<SeriesData>& series
     //
     //         We use a per-series cursor since all series' X is sorted.
     // ---------------------------------------------------------------------------
-
-    constexpr double MATCH_EPS = 1e-9;   // ~1 nanosecond in seconds
 
     // Per-series lookup index (sorted input assumed — see SeriesData invariant).
     std::vector<size_t> cursors(series.size(), 0);

@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <spectra/axes.hpp>
 #include <spectra/camera.hpp>
 #include <spectra/figure.hpp>
@@ -402,6 +403,23 @@ void RosPluginWindow::reconnect_saved_plots()
                   });
     if (count == 0)
         host_.toasts().info("No saved ROS plots to reconnect", "");
+}
+
+void RosPluginWindow::resume_lost_lines()
+{
+    std::map<uint64_t, RosPlotSpec>& lost = plugin_.lost_lines();
+    if (lost.empty())
+        return;
+    for_each_line(all_figures(),
+                  [&](LineSeries& line, Axes& ax)
+                  {
+                      const auto entry = lost.extract(line.instance_id());
+                      if (entry.empty() || spec_of(line))
+                          return;
+                      std::string error;
+                      if (!plots_->resume(line, ax, entry.mapped(), error))
+                          set_status(error, true);
+                  });
 }
 
 BindingResult RosPluginWindow::bind_line(LineSeries& line, Axes& ax, const RosPlotSpec& spec)

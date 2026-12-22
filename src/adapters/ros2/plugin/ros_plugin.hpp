@@ -71,6 +71,12 @@ class RosPlugin final : public NativePlugin
     // The bag being recorded (one per process); null before start().
     RosRecording* recording() { return recording_.get(); }
 
+    // Live lines a window no longer has, by Series::instance_id(): the window
+    // that has one (its tab was moved, a closed one reopened, the add-on
+    // switched on again) goes on feeding it.
+    std::map<uint64_t, RosPlotSpec>& lost_lines() { return lost_lines_; }
+    void                             add_lost_line(uint64_t instance, const RosPlotSpec& spec);
+
     // The 3D scene is shown: the first time, an empty one gets a grid.
     void add_default_display();
 
@@ -115,6 +121,8 @@ class RosPlugin final : public NativePlugin
     std::optional<RosStartArgs>                          start_;
     bool                                                 start_taken_{false};
     bool                                                 default_display_done_{false};
+
+    std::map<uint64_t, RosPlotSpec> lost_lines_;
 
     // The last session.  A window that closes and all of them going (the app
     // quits, the add-on is switched off) look alike, so a detached window's

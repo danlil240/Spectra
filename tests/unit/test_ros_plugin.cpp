@@ -257,13 +257,13 @@ class RosPluginTest : public ::testing::Test
         std::ofstream(path) << text << "]}";
         return path;
     }
-    // Publishes on `topic` and passes window i until `line` has samples.
-    bool receives(int i, const std::string& topic, const LineSeries& line)
+    // Publishes on `topic` and passes window i until `line` has `count` samples.
+    bool receives(int i, const std::string& topic, const LineSeries& line, size_t count = 3)
     {
         auto       node  = rclcpp::Node::make_shared("ros_plugin_receives_pub");
         auto       pub   = node->create_publisher<std_msgs::msg::Float64>(topic, 10);
         const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-        while (line.point_count() < 3 && std::chrono::steady_clock::now() < until)
+        while (line.point_count() < count && std::chrono::steady_clock::now() < until)
         {
             std_msgs::msg::Float64 msg;
             msg.data = 2.0;
@@ -271,7 +271,7 @@ class RosPluginTest : public ::testing::Test
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
             pass(i);
         }
-        return line.point_count() >= 3;
+        return line.point_count() >= count;
     }
 
     WindowHost& window(int i)
@@ -775,6 +775,36 @@ TEST_F(RosPluginTest, LastSessionSurvivesTheSwitch)
     load().attach_window(window(1));
     pass(1);
     EXPECT_EQ(bindings(1), (Bindings{{"ros:///ros_switch/a#data"}, {"ros:///ros_switch/b#data"}}));
+}
+
+// A tab dragged to another window, and the add-on switched off and on: the
+// lines go on with the samples they have.
+TEST_F(RosPluginTest, LiveLinesGoOnInAnotherWindow)
+{
+    host_.args                 = std::vector<std::string>{"--topics", "/ros_move/a:data"};
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    loader.attach_window(window(1));
+    pass(0);
+    LineSeries* line = first_line(0);
+    ASSERT_NE(line, nullptr);
+    ASSERT_TRUE(receives(0, "/ros_move/a", *line));
+
+    const FigureId id = ui_[0]->fig_mgr->active_index();
+    ui_[1]->fig_mgr->add_figure(id, ui_[0]->fig_mgr->remove_figure(id));
+    pass(0);
+    pass(1);
+    const size_t moved = line->point_count();
+    ASSERT_GE(moved, 3u);
+    EXPECT_TRUE(receives(1, "/ros_move/a", *line, moved + 3));
+
+    ASSERT_TRUE(loader.set_enabled("ROS 2", false));
+    ASSERT_TRUE(loader.set_enabled("ROS 2", true));
+    pass(1);
+    const size_t back = line->point_count();
+    ASSERT_GE(back, moved);
+    EXPECT_TRUE(receives(1, "/ros_move/a", *line, back + 3));
+    EXPECT_EQ(loader.status()[0].problem, "");
 }
 
 // A plugin of the main app restores nothing and writes no session.

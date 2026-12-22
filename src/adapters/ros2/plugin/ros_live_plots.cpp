@@ -76,6 +76,11 @@ RosLivePlots::RosLivePlots(RosCore& core, int64_t origin_ns)
 
 RosLivePlots::~RosLivePlots()
 {
+    if (lost_)
+    {
+        for (const auto& [series, feed] : feeds_)
+            lost_(feed.instance, feed.spec);
+    }
     feeds_.clear();
     topics_.clear();   // each subscriber waits for its callbacks
 }
@@ -409,6 +414,27 @@ bool RosLivePlots::bind(LineSeries& line, Axes& ax, const RosPlotSpec& spec, std
     return true;
 }
 
+bool RosLivePlots::resume(LineSeries& line, Axes& ax, const RosPlotSpec& spec, std::string& error)
+{
+    if (!bind(line, ax, spec, error))
+        return false;
+    const size_t count = line.point_count();
+    Feed&        feed  = feeds_.at(&line);
+    if (count == 0)
+        return true;
+    if (spec.is_xy())
+    {
+        feed.point_times.assign(count, now_s());
+        return true;
+    }
+    // The rate of the last samples, for the gap until the next one.
+    for (size_t i = count - std::min<size_t>(count, 16); i < count; ++i)
+        feed.gap.gap_before(line.x_offset() + line.x_at(i));
+    feed.last_t   = line.x_offset() + line.x_at(count - 1);
+    feed.has_last = true;
+    return true;
+}
+
 const RosPlotSpec* RosLivePlots::spec_of(const LineSeries& line) const
 {
     const auto it = feeds_.find(&line);
@@ -733,6 +759,8 @@ bool RosLivePlots::tick(std::span<Figure* const> shown, std::span<Figure* const>
             }
             for (std::string& topic : it->second.spec.topics())
                 touched.push_back(std::move(topic));
+            if (lost_)
+                lost_(it->second.instance, it->second.spec);
             auto gone = it++;
             drop_feed(gone);
         }

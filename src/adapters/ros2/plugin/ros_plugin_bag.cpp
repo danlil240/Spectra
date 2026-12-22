@@ -76,6 +76,7 @@ bool RosPluginBag::open(const std::string& path, std::string& error)
     }
     path_ = path;
     ++generation_;
+    lines_.clear();
 
     // The TF tree shows the bag's frames, not the live graph's.
     core_.tf().stop();
@@ -117,6 +118,7 @@ void RosPluginBag::close()
     player->close();
     path_.clear();
     ++generation_;
+    lines_.clear();
 
     for (RosPanels* panels : windows_)
     {

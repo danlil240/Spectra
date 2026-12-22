@@ -218,6 +218,8 @@ void draw_guarded(PluginErrors& errors, const char* where, Fn&& fn)
 RosPluginWindow::RosPluginWindow(RosPlugin& plugin, WindowHost& host) : plugin_(plugin), host_(host)
 {
     plots_ = std::make_unique<RosLivePlots>(plugin_.core(), plugin_.origin_ns());
+    plots_->set_lost_handler([&plugin](uint64_t instance, const RosPlotSpec& spec)
+                             { plugin.add_lost_line(instance, spec); });
     if (RosPluginBag* bag = plugin_.bag())
         bag_plots_ = std::make_unique<RosBagPlots>(plugin_.core(), *bag);
     plots_panel_ = std::make_unique<RosPlotsPanel>(
@@ -754,6 +756,7 @@ bool RosPluginWindow::background_tick()
     state_tick(now_s);
     update_frame_menu(now_s);
 
+    resume_lost_lines();
     const std::vector<Figure*> shown = host_.shown_figures();
     const std::vector<Figure*> all   = all_figures();
     bool                       fed   = plots_->tick(shown, all);
@@ -965,7 +968,7 @@ void RosPluginWindow::set_time_source(TimeSource source)
 {
     plots_->set_time_source(source, all_figures());
     if (bag_plots_)
-        bag_plots_->set_time_source(source);
+        bag_plots_->set_time_source(source, all_figures());
 }
 
 void RosPluginWindow::fill_waiting_from_bag()

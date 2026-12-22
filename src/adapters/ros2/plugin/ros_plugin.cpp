@@ -28,6 +28,9 @@ constexpr const char* kSessionExtension = "spectra-ros-session";
 
 constexpr std::chrono::seconds kAutosavePeriod{5};
 
+// Most lost lines were closed for good: the oldest are forgotten.
+constexpr size_t kMaxLostLines = 1000;
+
 // Never leaves a half-written file under `path`.
 bool write_text(const std::string& path, const std::string& text)
 {
@@ -179,6 +182,13 @@ bool RosPlugin::open_from_app(uint32_t window_id, const std::string& path)
     guarded(errors_, "ROS open bag", [&] { window->host().open_path(storage); });
     reoffering_ = false;
     return true;
+}
+
+void RosPlugin::add_lost_line(uint64_t instance, const RosPlotSpec& spec)
+{
+    lost_lines_[instance] = spec;
+    if (lost_lines_.size() > kMaxLostLines)
+        lost_lines_.erase(lost_lines_.begin());
 }
 
 void RosPlugin::add_default_display()

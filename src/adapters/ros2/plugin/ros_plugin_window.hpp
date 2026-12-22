@@ -141,6 +141,8 @@ class RosPluginWindow final : public RosPanelActions
     // Lines that show the samples a file was saved with go on, live or from
     // the open bag.
     void reconnect_saved_plots();
+    // Live lines that came with a figure of another window go on.
+    void resume_lost_lines();
     // The settings whose change is an edit of the file.
     std::string watched_settings() const;
     void        state_tick(double now_s);

@@ -28,6 +28,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <span>
@@ -104,6 +105,14 @@ class RosLivePlots
     // Feeds the empty `line` of `ax` instead of adding one (the line of a
     // layout), waiting for its topics.  False when it cannot be plotted.
     bool bind(LineSeries& line, Axes& ax, const RosPlotSpec& spec, std::string& error);
+    // As bind(), for a line that was live and whose samples stay: they go on.
+    bool resume(LineSeries& line, Axes& ax, const RosPlotSpec& spec, std::string& error);
+    // Told of a live line that is no longer in the window's figures (its tab
+    // went to another window, say), and of every one when this goes.
+    void set_lost_handler(std::function<void(uint64_t instance, const RosPlotSpec& spec)> lost)
+    {
+        lost_ = std::move(lost);
+    }
     // Every topic it reads has a known type.
     bool topics_known(const RosPlotSpec& spec) const;
     // What a live line shows; null for any other line.
@@ -238,6 +247,8 @@ class RosLivePlots
     double                                  history_s_{kDefaultHistorySeconds};
     TimeSource                              time_{TimeSource::Receive};
     std::string                             error_;
+
+    std::function<void(uint64_t, const RosPlotSpec&)> lost_;
 };
 
 }   // namespace spectra::adapters::ros2

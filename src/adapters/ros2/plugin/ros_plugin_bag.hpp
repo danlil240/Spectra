@@ -11,8 +11,11 @@
 // Threading: app thread (the player's callbacks run on it, from advance()).
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
+
+#include "ros_plot_spec.hpp"
 
 namespace spectra::adapters::ros2
 {
@@ -43,6 +46,10 @@ class RosPluginBag
     std::string topic_type(const std::string& topic) const;
     // Changes whenever a bag is opened or closed.
     uint64_t generation() const { return generation_; }
+    // What the lines of the open bag show, by Series::instance_id().  One list
+    // for all windows: a line stays the bag's when its tab goes to another.
+    std::map<uint64_t, RosPlotSpec>&       lines() { return lines_; }
+    const std::map<uint64_t, RosPlotSpec>& lines() const { return lines_; }
 
     // Once per process tick: the player's step, and the playhead to the panels.
     void advance(double dt);
@@ -61,6 +68,8 @@ class RosPluginBag
     std::vector<RosPanels*> windows_;
     std::string             path_;
     uint64_t                generation_ = 0;
+
+    std::map<uint64_t, RosPlotSpec> lines_;
 };
 
 // The storage file of a bag folder (its first .db3 or .mcap); empty when none.

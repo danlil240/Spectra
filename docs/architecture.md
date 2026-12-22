@@ -71,8 +71,10 @@ Two settings are involved, and they are easy to confuse:
 - **Run time** — every `App` runs **in-process** (UI, plot state and renderer in one process) unless a
   backend socket is given via `AppConfig::socket_path` or the `SPECTRA_SOCKET` environment variable;
   then it runs in **multiproc** mode and talks to `spectra-backend` over IPC. Both code paths are always
-  compiled (see `App::run()` in `src/ui/app/app.cpp`). The Python client always uses the multiproc path
-  and auto-launches the backend.
+  compiled (see `App::run()` in `src/ui/app/app.cpp`). The Python client uses the multiproc path
+  and auto-launches the backend, except with `Session(transport="local")` or `SPECTRA_TRANSPORT=local`:
+  then `daemon::LocalClient` (in `libspectra_embed`) answers the same requests, with the same handlers,
+  in the Python process. It has no windows and no topics.
 
 ![Python IPC sequence](images/diagrams/python-ipc-sequence.png)
 

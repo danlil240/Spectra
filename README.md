@@ -365,7 +365,9 @@ A Spectra program can run in two ways, and both are always compiled in:
   renderer live in one process.
 - **Multi-process** — a `spectra-backend` daemon owns the session and `spectra-window`
   processes draw the windows, connected over a versioned IPC protocol. The Python package and
-  topic publishers use this mode, and start the backend automatically when needed.
+  topic publishers use this mode, and start the backend automatically when needed. In Python,
+  `Session(transport="local")` or `SPECTRA_TRANSPORT=local` draws in the calling process instead:
+  no backend and no windows, for scripts that only save figures or show them in a notebook.
 
 At runtime an app uses multi-process mode only when it is given a backend socket (the
 `SPECTRA_SOCKET` environment variable or `AppConfig::socket_path`); otherwise it runs

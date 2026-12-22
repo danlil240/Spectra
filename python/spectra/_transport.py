@@ -1,8 +1,12 @@
-"""Socket I/O + message framing for the Spectra IPC protocol."""
+"""Message framing for the Spectra IPC protocol: over a socket, or in this process."""
 
+import ctypes
 import select
 import socket
-from typing import Optional
+import threading
+import time
+from collections import deque
+from typing import Deque, Optional
 
 from . import _protocol as P
 from . import _codec as codec
@@ -81,6 +85,13 @@ class Transport:
         if self._sock is None:
             return -1
         return self._sock.fileno()
+
+    def wait_readable(self, timeout: float) -> bool:
+        """Wait up to ``timeout`` seconds for a message to arrive.
+
+        Raises ValueError or OSError when the connection is closed.
+        """
+        return bool(select.select([self.fileno()], [], [], timeout)[0])
 
     def send(
         self,
@@ -199,3 +210,127 @@ class Transport:
                 raise ConnectionError("Connection closed mid-message")
             buf.extend(chunk)
         return bytes(buf)
+
+
+class LocalTransport:
+    """The backend inside this process: ``Transport``'s methods without a socket.
+
+    A request is answered while it is sent.  Nothing arrives on its own, because
+    there are no windows and no other clients.
+    """
+
+    __slots__ = ("_lib", "_client", "_seq", "_replies", "_lock")
+
+    def __init__(self) -> None:
+        from ._embed import _load_lib
+
+        try:
+            self._lib = _load_lib()
+            request = self._lib.spectra_client_request
+        except (OSError, AttributeError) as e:
+            raise ConnectionError(
+                f"A session in this process needs a current libspectra_embed: {e}"
+            ) from e
+        self._lib.spectra_client_create.argtypes = []
+        self._lib.spectra_client_create.restype = ctypes.c_void_p
+        self._lib.spectra_client_destroy.argtypes = [ctypes.c_void_p]
+        self._lib.spectra_client_destroy.restype = None
+        request.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+            ctypes.POINTER(ctypes.c_size_t),
+        ]
+        request.restype = ctypes.c_void_p
+        self._lib.spectra_client_free_reply.argtypes = [ctypes.c_void_p]
+        self._lib.spectra_client_free_reply.restype = None
+        self._seq = 0
+        self._replies: Deque[dict] = deque()
+        # close() in one thread must not free the client under another's request.
+        self._lock = threading.Lock()
+        self._client = self._lib.spectra_client_create()
+        if not self._client:
+            raise ConnectionError(f"Could not start a session in this process: {self._why()}")
+
+    def _why(self) -> str:
+        self._lib.spectra_last_error.restype = ctypes.c_char_p
+        return (self._lib.spectra_last_error() or b"unknown error").decode("utf-8", "replace")
+
+    def close(self) -> None:
+        with self._lock:
+            if self._client:
+                self._lib.spectra_client_destroy(self._client)
+            self._client = None
+
+    @property
+    def is_open(self) -> bool:
+        return bool(self._client)
+
+    def is_alive(self) -> bool:
+        return self.is_open
+
+    def set_timeout(self, seconds: Optional[float]) -> None:
+        """No effect: requests are answered by this process."""
+
+    def get_timeout(self) -> Optional[float]:
+        return None
+
+    def fileno(self) -> int:
+        return -1
+
+    def wait_readable(self, timeout: float) -> bool:
+        if not self.is_open:
+            raise ValueError("The session is closed")
+        if not self._replies:
+            time.sleep(timeout)
+        return bool(self._replies)
+
+    def send(
+        self,
+        msg_type: int,
+        payload: bytes = b"",
+        request_id: int = 0,
+        session_id: int = 0,
+        window_id: int = 0,
+    ) -> int:
+        """Run a request; recv() returns its answers. Returns the sequence number."""
+        self._seq += 1
+        message = codec.encode_header(
+            msg_type=msg_type,
+            payload_len=len(payload),
+            seq=self._seq,
+            request_id=request_id,
+            session_id=session_id,
+            window_id=window_id,
+        ) + payload
+        size = ctypes.c_size_t(0)
+        with self._lock:
+            if not self._client:
+                raise ConnectionError("Not connected")
+            reply = self._lib.spectra_client_request(
+                self._client, message, len(message), ctypes.byref(size)
+            )
+            if not reply:
+                raise ProtocolError(f"The request was not understood: {self._why()}")
+            try:
+                data = ctypes.string_at(reply, size.value)
+            finally:
+                self._lib.spectra_client_free_reply(reply)
+        at = 0
+        while at < len(data):
+            header = codec.decode_header(data[at : at + P.HEADER_SIZE])
+            if header is None:
+                raise ProtocolError("Invalid message header (bad magic)")
+            at += P.HEADER_SIZE
+            end = at + header["payload_len"]
+            self._replies.append({"header": header, "payload": data[at:end]})
+            at = end
+        return self._seq
+
+    def recv(self) -> Optional[dict]:
+        """The next answer. Raises TimeoutError when there is none to wait for."""
+        if self._replies:
+            return self._replies.popleft()
+        if not self.is_open:
+            raise ConnectionError("Not connected")
+        raise TimeoutError("The request was not answered")

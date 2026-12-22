@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <spectra/series.hpp>
+#include <spectra/spectra_embed_c.h>
 
 #include <string>
 #include <thread>
@@ -206,4 +207,39 @@ TEST_F(LocalClientTest, TakesRequestsFromSeveralThreads)
     const auto list = ipc::decode_resp_figure_list(ask(MessageType::REQ_LIST_FIGURES).payload);
     ASSERT_TRUE(list);
     EXPECT_EQ(list->figure_ids.size(), 200u);
+}
+
+// The same through the C functions the Python client uses.
+TEST(LocalClientC, AnswersWholeMessagesOnly)
+{
+    SpectraClient* client = spectra_client_create();
+    ASSERT_NE(client, nullptr);
+    ipc::Message m;
+    m.header.type       = MessageType::REQ_CREATE_FIGURE;
+    m.header.request_id = 7;
+    m.payload           = ipc::encode_req_create_figure({});
+    const auto wire     = ipc::encode_message(m);
+
+    size_t   size  = 0;
+    uint8_t* reply = spectra_client_request(client, wire.data(), wire.size(), &size);
+    ASSERT_NE(reply, nullptr) << spectra_last_error();
+    const auto header = ipc::decode_header({reply, size});
+    ASSERT_TRUE(header);
+    EXPECT_EQ(header->type, MessageType::RESP_FIGURE_CREATED);
+    EXPECT_EQ(header->request_id, 7u);
+    EXPECT_EQ(size, ipc::HEADER_SIZE + header->payload_len);
+    spectra_client_free_reply(reply);
+
+    for (const size_t cut : {size_t{0}, size_t{10}, ipc::HEADER_SIZE, wire.size() - 1})
+    {
+        if (cut == wire.size())
+            continue;
+        EXPECT_EQ(spectra_client_request(client, wire.data(), cut, &size), nullptr) << cut;
+        EXPECT_EQ(size, 0u);
+        EXPECT_STRNE(spectra_last_error(), "");
+    }
+    EXPECT_EQ(spectra_client_request(nullptr, wire.data(), wire.size(), &size), nullptr);
+    spectra_client_free_reply(nullptr);
+    spectra_client_destroy(client);
+    spectra_client_destroy(nullptr);
 }

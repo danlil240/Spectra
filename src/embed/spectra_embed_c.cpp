@@ -10,12 +10,15 @@
 #include <spectra/series_image.hpp>
 #include <spectra/plot_style.hpp>
 
+#include "../daemon/local_client.hpp"
+#include "../ipc/codec.hpp"
 #include "embed_detail.hpp"
 
 #include <algorithm>
 #include <cstring>
 #include <memory>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -25,6 +28,11 @@
 // the owning SpectraEmbed, which owns the wrappers themselves (see below).
 
 struct SpectraEmbed;
+
+struct SpectraClient
+{
+    spectra::daemon::LocalClient client;
+};
 
 struct SpectraFigure
 {
@@ -1982,6 +1990,55 @@ extern "C"
     {
         auto body = [&]() { delete[] pixels; };
         c_guard_void(body);
+    }
+
+    // ── In-process client ───────────────────────────────────────────────────────
+
+    SpectraClient* spectra_client_create(void)
+    {
+        return c_guard<SpectraClient*>(nullptr, [] { return new SpectraClient; });
+    }
+
+    void spectra_client_destroy(SpectraClient* client)
+    {
+        c_guard_void([&] { delete client; });
+    }
+
+    uint8_t* spectra_client_request(SpectraClient* client,
+                                    const uint8_t* message,
+                                    size_t         size,
+                                    size_t*        reply_size)
+    {
+        if (reply_size)
+            *reply_size = 0;
+        auto body = [&]() -> uint8_t*
+        {
+            if (!client || !message || !reply_size)
+                throw std::invalid_argument("spectra_client_request: null argument");
+            const auto header = spectra::ipc::decode_header({message, size});
+            if (!header || size - spectra::ipc::HEADER_SIZE != header->payload_len)
+                throw std::invalid_argument("spectra_client_request: not one whole message");
+            spectra::ipc::Message request;
+            request.header = *header;
+            request.payload.assign(message + spectra::ipc::HEADER_SIZE, message + size);
+
+            std::vector<uint8_t> all;
+            for (const auto& reply : client->client.request(request))
+            {
+                const auto wire = spectra::ipc::encode_message(reply);
+                all.insert(all.end(), wire.begin(), wire.end());
+            }
+            auto* out = new uint8_t[all.size() + 1];
+            std::copy(all.begin(), all.end(), out);
+            *reply_size = all.size();
+            return out;
+        };
+        return c_guard<uint8_t*>(nullptr, body);
+    }
+
+    void spectra_client_free_reply(uint8_t* reply)
+    {
+        c_guard_void([&] { delete[] reply; });
     }
 
 }   // extern "C"

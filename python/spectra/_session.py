@@ -2,11 +2,11 @@
 
 import os
 import threading
-from typing import Optional, List, TYPE_CHECKING
+from typing import List, Optional, Union, TYPE_CHECKING
 
 from . import _protocol as P
 from . import _codec as codec
-from ._transport import Transport
+from ._transport import LocalTransport, Transport
 from ._launcher import resolve_socket_path, ensure_backend
 from ._errors import (
     ConnectionError,
@@ -72,21 +72,35 @@ class Session:
 
         s = Session()                        # auto-launch backend
         s = Session(socket="/path/to.sock")  # explicit socket
+        s = Session(transport="local")       # in this process, no backend
         fig = s.figure()
         ax = fig.subplot(1, 1, 1)
         line = ax.line(x, y)
         fig.show()
         s.show()                             # block until all windows closed
         s.close()
+
+    A ``transport="local"`` session draws in this process: figures can be saved
+    and shown inline, but not in windows, and there are no topics.  It needs
+    libspectra_embed (part of the Linux wheels).  ``SPECTRA_TRANSPORT=local``
+    chooses it for sessions that name neither a transport nor a socket.
     """
 
     def __init__(
         self,
         socket: Optional[str] = None,
         auto_launch: bool = True,
+        transport: Optional[str] = None,
     ) -> None:
-        self._socket_path = resolve_socket_path(socket)
-        self._transport: Optional[Transport] = None
+        if transport is None:
+            transport = (not socket and os.environ.get("SPECTRA_TRANSPORT")) or "socket"
+        if transport not in ("socket", "local"):
+            raise ValueError(f"transport must be 'socket' or 'local', not {transport!r}")
+        self._local = transport == "local"
+        if self._local and socket:
+            raise ValueError("a session in this process (transport='local') has no socket")
+        self._socket_path = "" if self._local else resolve_socket_path(socket)
+        self._transport: Union[Transport, LocalTransport, None] = None
         self._session_id: int = 0
         self._backend_mode: str = ""
         self._next_request_id: int = 0
@@ -100,6 +114,10 @@ class Session:
         # sent so far (grows with large payloads; see _reply_timeout()).
         self._busy_until = 0.0
         self._data_bytes = 0  # series data sent so far (export timeout heuristic)
+
+        if self._local:
+            self._connect()
+            return
 
         # Connect with retry. When auto_launch is on, re-invoke
         # ensure_backend() on each retry so that a dying backend whose
@@ -152,6 +170,9 @@ class Session:
             f"Failed to start after {max_attempts} attempts: {last_err}"
         ) from last_err
 
+    def _open_transport(self) -> Union[Transport, LocalTransport]:
+        return LocalTransport() if self._local else Transport.connect(self._socket_path)
+
     def _connect(self) -> None:
         """Connect to the backend and perform HELLO/WELCOME handshake.
 
@@ -159,7 +180,7 @@ class Session:
         """
         log.debug("connecting to %s", self._socket_path)
         try:
-            self._transport = Transport.connect(self._socket_path)
+            self._transport = self._open_transport()
 
             # Send HELLO
             hello_payload = codec.encode_hello(client_type="python")
@@ -261,15 +282,17 @@ class Session:
         background threads (e.g. live streaming) cannot interleave recv()
         calls on the same socket.
         """
-        if self._transport is None or not self._transport.is_open:
+        # close() in another thread takes self._transport away.
+        transport = self._transport
+        if transport is None or not transport.is_open:
             raise ConnectionError("Not connected to backend")
 
         with self._lock:
             req_id = self._next_req_id_unlocked()
             log.debug("_request send type=0x%04X req_id=%d", msg_type, req_id)
             timeout = self._reply_timeout(msg_type, len(payload))
-            self._transport.set_timeout(timeout)
-            self._transport.send(
+            transport.set_timeout(timeout)
+            transport.send(
                 msg_type=msg_type,
                 payload=payload,
                 request_id=req_id,
@@ -279,7 +302,7 @@ class Session:
             # Read responses until we get one matching our request_id
             while True:
                 try:
-                    msg = self._transport.recv()
+                    msg = transport.recv()
                 except TimeoutError as exc:
                     raise TimeoutError(
                         f"The Spectra backend did not answer {_message_name(msg_type)} within "
@@ -410,7 +433,7 @@ class Session:
         """
         if self._transport is None or not self._transport.is_open:
             # Need to re-establish transport first
-            self._transport = Transport.connect(self._socket_path)
+            self._transport = self._open_transport()
             hello_payload = codec.encode_hello(client_type="python")
             self._transport.send(msg_type=P.HELLO, payload=hello_payload)
             welcome = welcome_or_raise(self._transport.recv(), "reconnect handshake")
@@ -473,7 +496,6 @@ class Session:
             if not fig._visible and not fig._shown_once:
                 fig.show()
 
-        import select
         import time
 
         log.debug("show() blocking, live_threads=%d, figures=%d",
@@ -494,8 +516,7 @@ class Session:
 
             # No live threads — do our own event drain.
             try:
-                ready, _, _ = select.select([self._transport.fileno()], [], [],
-                                            self._animator_wait(0.1))
+                ready = self._transport.wait_readable(self._animator_wait(0.1))
             except (ValueError, OSError):
                 break
 

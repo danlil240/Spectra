@@ -26,8 +26,6 @@ def ipc_sleep(session: "Session", duration: float) -> None:
     Falls back to plain sleep if the lock is held by another thread
     (e.g. the main thread doing a _request() or show() recv).
     """
-    import select
-
     if session._transport is None or not session._transport.is_open:
         time.sleep(duration)
         return
@@ -42,7 +40,7 @@ def ipc_sleep(session: "Session", duration: float) -> None:
 
         timeout = min(remaining, 0.05, session._animator_wait(0.05))  # poll at 20 Hz
         try:
-            ready, _, _ = select.select([session._transport.fileno()], [], [], timeout)
+            ready = session._transport.wait_readable(timeout)
         except (ValueError, OSError):
             break
 
@@ -57,7 +55,7 @@ def ipc_sleep(session: "Session", duration: float) -> None:
                 # Another thread's request may have read what select() saw:
                 # look again, or recv() would wait for the next message with
                 # the lock held.
-                if not select.select([session._transport.fileno()], [], [], 0)[0]:
+                if not session._transport.wait_readable(0):
                     continue
                 msg = session._transport.recv()
             except ValueError:   # closed meanwhile

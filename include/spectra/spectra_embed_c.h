@@ -39,6 +39,7 @@ extern "C"
     typedef struct SpectraFigure SpectraFigure;
     typedef struct SpectraAxes   SpectraAxes;
     typedef struct SpectraSeries SpectraSeries;
+    typedef struct SpectraClient SpectraClient;
 
     /* ── Enumerations (mirror the C++ core) ──────────────────────────────── */
 
@@ -593,6 +594,27 @@ extern "C"
 
     /* Free a pixel buffer returned by spectra_render_*() functions. */
     void spectra_free_pixels(uint8_t* pixels);
+
+    /* ── In-process client ─────────────────────────────────────────────────── */
+
+    /* What spectra-backend does for one Python or Rust client, inside the calling
+     * process: the same messages, on figures of its own.  No window can be shown
+     * and there are no topics; such requests are answered with error 501. */
+
+    /* Returns NULL on failure (see spectra_last_error()). */
+    SpectraClient* spectra_client_create(void);
+    void           spectra_client_destroy(SpectraClient* client);
+
+    /* Handles one message (header and payload as on the socket) and returns the
+     * answers, one after the other in the same form, in a buffer to release with
+     * spectra_client_free_reply().  *reply_size is its size, 0 when there is no
+     * answer.  Returns NULL when `message` is not one whole message.
+     * May be called from any thread; one request runs at a time. */
+    uint8_t* spectra_client_request(SpectraClient* client,
+                                    const uint8_t* message,
+                                    size_t         size,
+                                    size_t*        reply_size);
+    void     spectra_client_free_reply(uint8_t* reply);
 
     /* ── Constants ─────────────────────────────────────────────────────────── */
 

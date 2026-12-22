@@ -3,6 +3,7 @@
 // links no PX4 code.
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
@@ -490,6 +491,17 @@ TEST_F(Px4PluginTest, AnotherComparisonStartsUnaligned)
     const std::string s = saved_session();
     EXPECT_NE(s.find("second.ulg"), std::string::npos) << s;
     EXPECT_EQ(s.find("3.25"), std::string::npos) << s;
+}
+
+TEST_F(Px4PluginTest, TheSameComparisonKeepsItsAlignment)
+{
+    std::ofstream(dir_ / "px4_session.json") << nlohmann::json{{"version", 1},
+                                                               {"last_file", kLog},
+                                                               {"comparison_file", second_log()},
+                                                               {"comparison_manual_offset_s", 3.25},
+                                                               {"groups", nlohmann::json::array()}};
+    restart({kLog, "--compare", second_log()});
+    EXPECT_NE(saved_session().find("3.25"), std::string::npos);
 }
 
 // The window that kept the session is closed: the next one with a log does.

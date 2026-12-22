@@ -445,7 +445,14 @@ class Px4Window
             cfg.rate_requests = last.rate_requests;
         // A log on the command line takes the place of the last one, and its plots
         // when some are of a log.  Another comparison starts unaligned.
-        if (!cfg.compare_file.empty())
+        const auto same_file = [](const std::string& a, const std::string& b)
+        {
+            std::error_code differs;
+            return std::filesystem::equivalent(a, b, differs) && !differs;
+        };
+        if (!cfg.compare_file.empty()
+            && !(same_file(cfg.compare_file, last.comparison_file)
+                 && (cfg.ulog_file.empty() || same_file(cfg.ulog_file, last.last_file))))
         {
             last.time_origin                = TimeOrigin::Boot;
             last.comparison_time_origin     = TimeOrigin::Boot;

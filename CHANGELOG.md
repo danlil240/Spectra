@@ -49,6 +49,8 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- A backend that a Rust program started ended only when it was stopped by hand. Now it ends with the
+  last window and client, as with Python.
 - Opening a ROS 2 `.db3` bag in Spectra with the ROS 2 plugin loaded said "Cannot open" while the
   bag was open in the player, and did not list the bag in the Log Browser.
 

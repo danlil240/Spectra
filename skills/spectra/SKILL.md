@@ -1,6 +1,6 @@
 ---
 name: spectra
-description: Plot data with Spectra, the GPU plotting library and app (pip package spectra-plot, `import spectra`, `spectra/easy.hpp`, Rust crate spectra-plot). Use when the user wants Spectra charts, live or streaming plots, CSV/MCAP/ULog files opened in the Spectra app, a running Spectra window controlled or screenshotted over MCP, or figures exported to PNG, SVG, PDF or video from Python, C++ or Rust.
+description: Plot data with Spectra, the GPU plotting library and app (pip package spectra-plot, `import spectra`, `spectra/easy.hpp`, Rust crate spectra-plot). Use when the user wants Spectra charts, live or streaming plots, CSV/MCAP/ULog files opened in the Spectra app, a running Spectra window controlled or screenshotted over MCP, or figures exported to PNG, SVG, PDF, video or an interactive .spectra file from Python, C++ or Rust.
 ---
 
 # Using Spectra
@@ -24,6 +24,7 @@ https://github.com/danlil240/Spectra/blob/main/CHANGELOG.md for renamed calls.
 | Live data from a running process | `sp.live`, `append`, topics, or the UDP bridge (see Live data) |
 | You to operate the app: arrange plots, analyse, restyle, screenshot | the built-in MCP server (see Drive the app) |
 | Image files only, on a server or in CI | headless export (see Export) |
+| A Spectra figure file to open and browse later (`.spectra`) | a layout written by your script (see Save a .spectra file) |
 
 ## Install and check
 
@@ -176,6 +177,23 @@ A layout file (**File > Export > Shareable Layout**) saves a dashboard with the 
 its data but not the data. A workspace (**File > Save**) saves the data too. Both use the
 `.spectra` extension.
 
+## Save a .spectra file
+
+When the user asks for a "Spectra figure", a "figure file" or something to browse, they mean a
+`.spectra` file that opens in the app with zoom, pan and all tabs, not a PNG. `savefig` cannot
+write one, and Python, C++ and Rust have no call for it. Two ways work:
+
+- **You write the file, no window needed:** save the data as CSV and write a small JSON layout
+  that points at it. It holds any number of tabs, subplots, colours and limits. Copy the script in
+  [references/data-and-live.md](references/data-and-live.md#write-a-spectra-file-from-a-script).
+  The user opens it with `spectra --layout compare.spectra`. The same page shows how to turn it
+  into a single file with the data inside.
+- **The user saves it:** run a normal plot script that ends in `sp.show()`, and ask them to press
+  Ctrl+S in the window. That saves every tab with its data.
+
+Do not build a multi-plot figure with the MCP tool `add_series` (it only reaches the first
+axes), and do not write the binary workspace format or talk to the socket by hand.
+
 ## Live data
 
 Pick by where the data comes from:
@@ -281,6 +299,9 @@ the command list, a client without MCP support, and how to get through file dial
 | Python on native Windows fails | Not supported; use WSL2. |
 | `find_package(spectra)` cannot find Vulkan | `sudo apt install libvulkan-dev`. |
 | A topic plot stays empty | The topic name must match exactly; list topics in the app's Topics panel. Python's `subscribe_topic` needs the publisher to have declared the topic first. |
+| `import spectra` works but `sp.plot` is missing | Broken install: Python found an empty `spectra` folder. Check `spectra.__file__` (it must not be `None`), then `pip install --force-reinstall spectra-plot`. |
+| `TypeError: non-string passed to CreateString` | `label=None` is not accepted on 0.6.0. Leave `label` out. |
+| A few spikes flatten the rest of the plot | Set `ylim` from the data that matters and tell the user what is cut off. |
 | Session plot shows only 0..1 | `ax.line` / `set_data` do not fit limits; use `ax.plot` or set limits. |
 
 Report bugs at https://github.com/danlil240/Spectra/issues with `spectra --version`, the OS

@@ -37,6 +37,78 @@ CSV files are looked up next to the layout first. File > Data Bindings lists eac
 its status. Only 2D line and scatter series are restored. Series made from code have no
 binding unless the C++ code calls `series.set_data_binding(uri)`.
 
+## Write a .spectra file from a script
+
+This writes one tab per scenario with a 2x3 grid, one CSV per tab, and the layout that ties them
+together. No window or running app is needed.
+
+```python
+import json
+from pathlib import Path
+import numpy as np
+
+out = Path("figure"); out.mkdir(exist_ok=True)
+panels = ["x", "y", "z", "vx", "vy", "vz"]
+colors = {"truth": (0.6, 0.6, 0.6), "filter A": (0.12, 0.47, 0.71), "filter B": (0.17, 0.63, 0.17)}
+
+figures = []
+for sc in (1, 2):                                             # one tab each
+    t = np.linspace(0, 60, 2000)
+    columns, axes, series = {"t": t}, [], []
+    for i, panel in enumerate(panels):
+        for k, (label, (r, g, b)) in enumerate(colors.items()):
+            column = f"{panel}_{k}"
+            columns[column] = np.sin(t / (3 + i) + sc) + 0.1 * k     # your data here
+            series.append({
+                "name": label, "type": "line", "axes_index": i,      # which subplot, from 0
+                "color_r": r, "color_g": g, "color_b": b, "color_a": 1,
+                "line_width": 2, "line_style": 1, "visible": True, "opacity": 1,
+                "binding": f"csv://sc{sc}.csv?x=t#{column}",
+            })
+        ys = np.concatenate([columns[f"{panel}_{k}"] for k in range(len(colors))])
+        pad = 0.05 * (np.nanmax(ys) - np.nanmin(ys)) or 1
+        axes.append({"title": panel, "x_label": "t (s)", "grid_visible": True,
+                     "x_min": float(t[0]), "x_max": float(t[-1]),
+                     "y_min": float(np.nanmin(ys) - pad), "y_max": float(np.nanmax(ys) + pad)})
+    np.savetxt(out / f"sc{sc}.csv", np.column_stack(list(columns.values())),
+               delimiter=",", header=",".join(columns), comments="")
+    figures.append({"custom_tab_title": f"Scenario {sc}", "width": 1440, "height": 864,
+                    "grid_rows": 2, "grid_cols": 3, "axes": axes, "series": series})
+
+layout = {"version": 4, "layout_only": True, "layout_version": 1,
+          "active_figure_index": 0, "figures": figures}
+(out / "compare.spectra").write_text(json.dumps(layout, indent=1))
+```
+
+Open it with `spectra --layout figure/compare.spectra`. Keep the CSV files beside it.
+
+- Always set the colours: a series without them is white. The app is dark by default, so avoid
+  black lines.
+- Always set the limits: a layout does not fit itself to the data.
+- `"type": "scatter"` with `"marker_style": 1` and `"marker_size": 6` draws points. Other types
+  are not restored from a layout.
+
+**One file with the data inside:** open the layout with automation on, save it as a workspace, and
+give the user only the new file. `call` is the helper in [app-control.md](app-control.md).
+
+```bash
+export SPECTRA_MCP_TOKEN="$(openssl rand -hex 32)"
+SPECTRA_AUTOMATION=1 spectra --layout figure/compare.spectra &
+```
+
+```text
+call("get_state")                                        # every tab and series is listed
+call("execute_command", command_id="file.save")
+call("wait_frames", count=10)
+call("key_press", key=65, modifiers=2)                   # select the suggested path
+call("text_input", text="/absolute/path/compare_full.spectra")
+call("wait_frames", count=5)
+call("key_press", key=257)                               # Enter
+call("wait_frames", count=20)
+```
+
+Check that the file exists, then `spectra compare_full.spectra` opens it anywhere.
+
 ## Topics
 
 A topic is a named stream of samples. Publishers find the running app or backend by

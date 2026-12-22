@@ -76,7 +76,7 @@ print(call("capture_screenshot", path="plot.png")["path"])   # open this file an
 | `get_figure_info` | `figure_id` | Axes limits, and each series' label, type, visibility and point count |
 | `create_figure` | `width`, `height` | New figure; returns `figure_id` |
 | `switch_figure` | `figure_id` | Make a figure active |
-| `add_series` | `figure_id`, `type`, `x`, `y`, `label`, `bins` | Add `line`, `scatter`, `bar` or `histogram` data. Histograms use `y`. Always goes to the first axes. Without `x`/`y` it plots a sample sine |
+| `add_series` | `figure_id`, `type`, `x`, `y`, `label`, `bins` | Add `line`, `scatter`, `bar` or `histogram` data. Histograms use `y`. Always goes to the first axes, so it cannot fill subplots: use a layout for that (see [data-and-live.md](data-and-live.md#write-a-spectra-file-from-a-script)). Without `x`/`y` it plots a sample sine |
 | `list_commands` | | Every command id with its label, shortcut and enabled flag |
 | `execute_command` | `command_id` | Run a command on the active figure |
 | `list_menus` | | Menu entries and whether they are enabled |

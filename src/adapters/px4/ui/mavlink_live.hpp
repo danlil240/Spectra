@@ -133,6 +133,11 @@ class MavlinkLive
     double history_seconds() const { return history_s_; }
     void   set_history_seconds(double s) { history_s_ = s; }
 
+    // What connections made from now on may send (see Px4Bridge): a ground
+    // station heartbeat (default no) and message rate requests (default yes).
+    void set_default_send_heartbeat(bool on) { send_heartbeat_ = on; }
+    void set_default_rate_requests(bool on) { rate_requests_ = on; }
+
     // ─── UI ──────────────────────────────────────────────────────────────
 
     bool is_visible() const { return visible_; }
@@ -169,8 +174,10 @@ class MavlinkLive
     std::vector<px4::TelemetryMessage>       scratch_;
     std::vector<LinkState>                   last_states_;   // seen by tick()
     std::chrono::steady_clock::time_point    last_refresh_{};
-    double                                   view_s_    = 30.0;
-    double                                   history_s_ = 600.0;
+    double                                   view_s_         = 30.0;
+    double                                   history_s_      = 600.0;
+    bool                                     send_heartbeat_ = false;
+    bool                                     rate_requests_  = true;
 
     bool        visible_ = false;
     char        link_buf_[256];

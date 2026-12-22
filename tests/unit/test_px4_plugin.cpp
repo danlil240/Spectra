@@ -7,7 +7,9 @@
 #include <spectra/figure_registry.hpp>
 
 #include <memory>
+#include <optional>
 #include <string>
+#include <vector>
 
 #include "render/backend.hpp"
 #include "render/renderer.hpp"
@@ -77,18 +79,23 @@ class NullBackend : public Backend
 class TestHost final : public NativePluginHost
 {
    public:
-    logs::LogReaderRegistry& log_readers() override { return log_readers_; }
-    DataSourceRegistry&      data_sources() override { return data_sources_; }
-    FileOpenHandlers&        file_open_handlers() override { return files_; }
-    std::string              config_dir() const override { return "/tmp"; }
-    std::string_view         build_id() const override { return build_id_; }
-    void                     request_redraw(const char*) override { ++redraws; }
+    logs::LogReaderRegistry&                log_readers() override { return log_readers_; }
+    DataSourceRegistry&                     data_sources() override { return data_sources_; }
+    FileOpenHandlers&                       file_open_handlers() override { return files_; }
+    std::string                             config_dir() const override { return "/tmp"; }
+    std::string_view                        build_id() const override { return build_id_; }
+    void                                    request_redraw(const char*) override { ++redraws; }
+    std::optional<std::vector<std::string>> launch_args(std::string_view name) const override
+    {
+        return name == "PX4" ? args_ : std::nullopt;
+    }
 
-    std::string             build_id_ = SPECTRA_BUILD_ID;
-    int                     redraws   = 0;
-    logs::LogReaderRegistry log_readers_;
-    DataSourceRegistry      data_sources_;
-    FileOpenHandlers        files_;
+    std::string                             build_id_ = SPECTRA_BUILD_ID;
+    int                                     redraws   = 0;
+    std::optional<std::vector<std::string>> args_;
+    logs::LogReaderRegistry                 log_readers_;
+    DataSourceRegistry                      data_sources_;
+    FileOpenHandlers                        files_;
 };
 
 class Px4PluginTest : public ::testing::Test
@@ -149,6 +156,22 @@ class Px4PluginTest : public ::testing::Test
                + (ui.data_sidebar.model().find_provider("mavlink") != nullptr);
     }
 
+    // What the app wires to a window's Log Browser: figures for its presets and
+    // File > Open.
+    void wire_files(int i)
+    {
+        ui::logs::LogBrowserPanel& logs = ui_[i]->log_browser_panel;
+        logs.set_figure_factory(
+            [this, i](const std::string& title) -> Figure*
+            {
+                figure_titles_.push_back(title);
+                const FigureId id = ui_[i]->fig_mgr->create_figure(FigureConfig{});
+                return registry_.get(id);
+            });
+        ui_[i]->open_file_fn = [&logs](const std::string& path) { return logs.open_file(path); };
+    }
+
+    std::vector<std::string>            figure_titles_;
     NullBackend                         backend_;
     ui::ThemeManager                    theme_mgr_;
     FigureRegistry                      registry_;
@@ -207,4 +230,58 @@ TEST_F(Px4PluginTest, AttachingTwiceIsHarmless)
     loader.attach_window(w);
     loader.attach_window(w);
     EXPECT_EQ(px4_items(*ui_[0]), 3);
+}
+
+// spectra --addon PX4 flight.ulg --connect: the window opens the log, draws the
+// usual plots, connects, and is named after the log.
+TEST_F(Px4PluginTest, StartedForPx4ItOpensTheCommandLine)
+{
+    const std::string log      = SPECTRA_SOURCE_DIR "/tests/data/ulog/px4_fixture.ulg";
+    host_.args_                = {{log, "--link", "udp://:0", "--window-s", "20", "--chunked"}};
+    NativePluginLoader& loader = load();
+    WindowHost&         w      = window(0);
+    wire_files(0);
+    loader.attach_window(w);
+    EXPECT_EQ(ui_[0]->title_app_name, "Spectra PX4");
+    ui_[0]->run_background_ticks();
+
+    ui::logs::LogBrowserPanel* logs = w.log_browser();
+    ASSERT_EQ(logs->files().size(), 1u);
+    EXPECT_EQ(ui_[0]->title_document(), "px4_fixture.ulg");
+    EXPECT_EQ(figure_titles_, std::vector<std::string>{"Flight Overview - px4_fixture.ulg"});
+    ASSERT_TRUE(ui_[0]->app_shell->panels().find("px4.mavlink")->visible());
+
+    // Only once, and each log the user opens later gets its plots too.
+    ui_[0]->run_background_ticks();
+    EXPECT_EQ(figure_titles_.size(), 1u);
+    ASSERT_TRUE(logs->open_file(log));
+    ui_[0]->run_background_ticks();
+    EXPECT_EQ(figure_titles_.size(), 2u);
+    EXPECT_EQ(loader.status()[0].problem, "");
+
+    loader.detach_window(w);
+    EXPECT_EQ(ui_[0]->title_app_name, "Spectra");
+}
+
+// In a Spectra started for itself, opening a log draws nothing by itself.
+TEST_F(Px4PluginTest, InSpectraALogIsOnlyListed)
+{
+    NativePluginLoader& loader = load();
+    WindowHost&         w      = window(0);
+    wire_files(0);
+    loader.attach_window(w);
+    ASSERT_TRUE(w.open_path(SPECTRA_SOURCE_DIR "/tests/data/ulog/px4_fixture.ulg"));
+    ui_[0]->run_background_ticks();
+    EXPECT_TRUE(figure_titles_.empty());
+    EXPECT_EQ(ui_[0]->title_app_name, "Spectra");
+}
+
+TEST_F(Px4PluginTest, ACommandLineItCannotReadIsReported)
+{
+    host_.args_                = {{"--link", "carrier-pigeon://x"}};
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    ui_[0]->run_background_ticks();
+    ASSERT_EQ(ui_[0]->toasts.size(), 1u);
+    EXPECT_NE(ui_[0]->toasts.toasts()[0].detail.find("--link"), std::string::npos);
 }

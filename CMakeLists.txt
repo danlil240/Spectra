@@ -1087,6 +1087,7 @@ if((SPECTRA_PX4_PLUGIN OR SPECTRA_USE_PX4) AND NOT EMSCRIPTEN)
         src/adapters/px4/ui/px4_log_plots.cpp
         src/adapters/px4/ui/mavlink_live.cpp
         src/adapters/px4/ui/mavlink_provider.cpp
+        src/adapters/px4/px4_launch.cpp
         src/adapters/px4/px4_plugin.cpp
     )
     if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3) AND DEFINED imgui_SOURCE_DIR)

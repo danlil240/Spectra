@@ -35,8 +35,15 @@ std::atomic<size_t> g_bytes{0};
 
 }   // namespace
 
+// Not inlined: GCC would see free() on a pointer from operator new and warn.
+#if defined(__GNUC__)
+    #define NOT_INLINED __attribute__((noinline))
+#else
+    #define NOT_INLINED
+#endif
+
 // Counts what is allocated between start and stop (every thread's).
-void* operator new(std::size_t n)
+NOT_INLINED void* operator new(std::size_t n)
 {
     if (g_counting.load(std::memory_order_relaxed))
         g_bytes.fetch_add(n, std::memory_order_relaxed);
@@ -44,21 +51,21 @@ void* operator new(std::size_t n)
         return p;
     throw std::bad_alloc();
 }
-void* operator new(std::size_t n, const std::nothrow_t&) noexcept
+NOT_INLINED void* operator new(std::size_t n, const std::nothrow_t&) noexcept
 {
     if (g_counting.load(std::memory_order_relaxed))
         g_bytes.fetch_add(n, std::memory_order_relaxed);
     return std::malloc(n ? n : 1);
 }
-void operator delete(void* p, const std::nothrow_t&) noexcept
+NOT_INLINED void operator delete(void* p, const std::nothrow_t&) noexcept
 {
     std::free(p);
 }
-void operator delete(void* p) noexcept
+NOT_INLINED void operator delete(void* p) noexcept
 {
     std::free(p);
 }
-void operator delete(void* p, std::size_t) noexcept
+NOT_INLINED void operator delete(void* p, std::size_t) noexcept
 {
     std::free(p);
 }
@@ -224,7 +231,9 @@ TEST(UndoMemory, APointEditInAWindowToo)
                 p.request_id = request;
                 p.ops        = req.ops;
                 if (answered)
+                {
                     EXPECT_EQ(ops.receive(p, SELF, &*cache), agent::WindowOps::Received::InPlace);
+                }
             }
         };
         const auto cost = [&](auto&& f)

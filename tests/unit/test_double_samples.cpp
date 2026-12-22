@@ -65,7 +65,9 @@ struct Points
 template <class S>
 Points points_of(const S& s)
 {
-    Points p{.x_offset = s.x_offset(), .y_offset = s.y_offset()};
+    Points p;
+    p.x_offset = s.x_offset();
+    p.y_offset = s.y_offset();
     for (size_t i = 0; i < s.point_count(); ++i)
     {
         p.x.push_back(s.x_at(i));

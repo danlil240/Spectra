@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Spectra ROS
+GenericName=ROS 2 Topic Plotter
+Comment=Plot ROS 2 topics and bags
+Icon=spectra-ros
+Exec=spectra-ros
+Terminal=false
+Categories=Science;DataVisualization;Engineering;
+Keywords=ROS;ROS2;robotics;rosbag;topic;telemetry;

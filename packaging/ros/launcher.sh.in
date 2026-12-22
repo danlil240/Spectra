@@ -1,0 +1,22 @@
+#!/bin/sh
+# Starts @SPECTRA_ROS_PROGRAM@, which was built for ROS 2 @SPECTRA_ROS_DISTRO@.
+# The program finds the ROS libraries through the environment that ROS's
+# setup.sh sets, so source it when no ROS 2 is sourced yet.
+
+distro="@SPECTRA_ROS_DISTRO@"
+setup="@SPECTRA_ROS_SETUP@"
+
+if [ -z "${ROS_DISTRO:-}" ]; then
+    if [ ! -r "$setup" ]; then
+        echo "@SPECTRA_ROS_PROGRAM@: needs ROS 2 $distro, but there is no $setup." >&2
+        echo "Install ROS 2 $distro, or source its setup file first." >&2
+        exit 1
+    fi
+    . "$setup"
+elif [ "$ROS_DISTRO" != "$distro" ]; then
+    echo "@SPECTRA_ROS_PROGRAM@: built for ROS 2 $distro, but ROS 2 $ROS_DISTRO is sourced." >&2
+    exit 1
+fi
+
+here=$(dirname "$(readlink -f "$0")")
+exec "$here/@SPECTRA_ROS_REL_LIBEXEC@/@SPECTRA_ROS_PROGRAM@" "$@"

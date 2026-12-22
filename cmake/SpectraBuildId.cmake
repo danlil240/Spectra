@@ -2,7 +2,8 @@
 # of Spectra.  A native plugin (a shared library that uses Spectra's C++ code
 # through the symbols the spectra executable exports) loads only into the
 # build it was compiled with, so the id covers everything that changes that
-# ABI: version, commit, compiler, ImGui version, window toolkit and build type.
+# ABI: version, commit, compiler, ImGui version, window toolkit, options that
+# change classes in Spectra's headers, and build type.
 # No timestamps: two jobs building the same commit with the same toolchain
 # produce the same id.
 
@@ -25,7 +26,7 @@ function(spectra_write_build_id imgui_header)
     endif()
 
     set(_toolkit "")
-    foreach(_opt SPECTRA_USE_GLFW SPECTRA_USE_SDL3 SPECTRA_USE_IMGUI)
+    foreach(_opt SPECTRA_USE_GLFW SPECTRA_USE_SDL3 SPECTRA_USE_IMGUI SPECTRA_USE_FFMPEG)
         if(${_opt})
             string(APPEND _toolkit "1")
         else()

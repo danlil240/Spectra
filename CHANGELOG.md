@@ -25,6 +25,18 @@ summarise the main changes rather than listing every commit.
 
 ### Changed
 
+- Chunked lines (`ChunkedLineSeries`) with level of detail (`enable_lod(true)`) take about 1 ms per
+  frame while data is appended, also at 10 million points, where it was 330 ms. Level of detail no
+  longer changes which points are drawn, only how fast they are found; without it 10 million points
+  take 20 ms.
+- Zooming into a chunked line of more than 65,536 points shows the samples themselves instead of
+  the points chosen for the whole series.
+- Chunked lines keep `double` samples exactly when `float` cannot hold them: a stream of Unix times
+  at 1 kHz still has every timestamp after 24 hours, on screen, in exports and in data tips. Such
+  samples take twice the memory, so a memory budget holds half as many of them.
+- `ChunkedLineSeries::x_chunk()` and `y_chunk()` return a `ChunkView` instead of a
+  `std::span<const float>`; use `operator[]`, or `floats()` / `doubles()`. New: `append_batch()` for
+  doubles, `x_at()`, `y_at()`, `lower_index()` and `visible_points()`.
 - Custom Formula dialog: the figure's series are buttons that insert their name at the cursor,
   starters such as `speed - target` are made from them, and a plot shows the result while typing.
   A formula that names series and does not use `y` gives one series, at the timestamps of all of

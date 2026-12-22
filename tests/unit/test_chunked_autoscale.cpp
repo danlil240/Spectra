@@ -244,6 +244,23 @@ TEST(ChunkedAutoscale, PresentedBufferFollowsChunkedLatestXAndWindowsY)
     EXPECT_DOUBLE_EQ(ax.y_limits().max, 30.0);
 }
 
+// The first value is the origin, and the data then crosses zero: the smallest
+// positive value is not one of the stored extremes.
+TEST(ChunkedAutoscale, LogAxisOfAStreamWithAPickedOrigin)
+{
+    Axes  ax;
+    auto& cs = ax.chunked_line();
+    for (double y : {5000.0, -200.0, 3.5, 40.0})
+        cs.append(static_cast<double>(cs.point_count()), y);
+    ASSERT_EQ(cs.y_offset(), 5000.0);
+    const auto b = cs.data_bounds();
+    ASSERT_TRUE(b.has_y_positive);
+    EXPECT_DOUBLE_EQ(b.y_min_positive + cs.y_offset(), 3.5);
+    ax.yscale(ScaleType::Log10);
+    ax.autoscale_mode(AutoscaleMode::Tight);
+    EXPECT_DOUBLE_EQ(ax.y_limits().min, 3.5);
+}
+
 TEST(ChunkedAutoscale, DataBoundsCacheMatchesSamples)
 {
     ChunkedLineSeries  cs;

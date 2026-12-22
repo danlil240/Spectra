@@ -377,10 +377,9 @@ set(SPECTRA_UNIT_TESTS
     test_plugin_guard
     test_plugin_diagnostics
     test_plugin_manifest
-    test_chunked_array
+    test_column
     test_mapped_file
-    test_lod_cache
-    test_lod_cache_metrics
+    test_minmax_levels
     test_chunked_series
     test_chunked_autoscale
     test_pending_series_data

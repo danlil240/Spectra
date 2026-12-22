@@ -422,10 +422,17 @@ void Renderer::upload_series_data(Series&   series,
     {
         if (module->rebuild)
             module->rebuild(series);
-        const SeriesGeometry geometry = module->geometry(series);
-        const float*         x_data   = geometry.x.data();
-        const float*         y_data   = geometry.y.data();
-        const size_t         count    = std::min(geometry.x.size(), geometry.y.size());
+        constexpr double     ALL      = std::numeric_limits<double>::infinity();
+        const SeriesGeometry geometry = geometry_in_view(*module,
+                                                         series,
+                                                         line_view_.valid ? line_view_.x_min : -ALL,
+                                                         line_view_.valid ? line_view_.x_max : ALL);
+        gpu.view_points               = geometry.of_view;
+        gpu.view_x_min                = line_view_.x_min;
+        gpu.view_x_max                = line_view_.x_max;
+        const float* x_data           = geometry.x.data();
+        const float* y_data           = geometry.y.data();
+        const size_t count            = std::min(geometry.x.size(), geometry.y.size());
 
         if (count == 0)
         {
@@ -465,8 +472,8 @@ void Renderer::upload_series_data(Series&   series,
         // catastrophic cancellation at deep zoom.
         // The series offsets (logical x = x_offset + stored float, same for
         // y) fold into the effective origin: uploaded = (x + xoff) - origin_x.
-        const double xoff = series.x_offset();
-        const double yoff = series.y_offset();
+        const double xoff = geometry.x_origin(series);
+        const double yoff = geometry.y_origin(series);
         for (size_t i = 0; i < count; ++i)
         {
             const size_t base         = i * stride_floats;

@@ -651,6 +651,11 @@ class Renderer
         uint32_t  line_vertex_count = 0;
         uint32_t  marker_base       = 0;
         uint32_t  marker_count      = 0;
+        // The points uploaded are those of one view (SeriesGeometry::of_view),
+        // which had these x limits.
+        bool   view_points = false;
+        double view_x_min  = 0.0;
+        double view_x_max  = 0.0;
         // View the decimated geometry was built for (re-decimate when it changes).
         double   decim_x_min   = 0.0;
         double   decim_x_max   = 0.0;

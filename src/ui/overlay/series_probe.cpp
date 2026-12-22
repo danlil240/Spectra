@@ -28,45 +28,14 @@ struct SpanSamples
     float  y(size_t i) const { return ys[i]; }
 };
 
-// Random access to a chunked series: chunk i holds samples
-// [starts[i], starts[i + 1]); x and y share the chunk layout.
+// Random access to the samples of a chunked series, in full precision.
 struct ChunkedSamples
 {
     const ChunkedLineSeries& s;
-    std::vector<size_t>      starts;   // chunk start indices + total at the end
 
-    explicit ChunkedSamples(const ChunkedLineSeries& series) : s(series)
-    {
-        const size_t n = s.storage_chunk_count();
-        starts.reserve(n + 1);
-        size_t total = 0;
-        for (size_t c = 0; c < n; ++c)
-        {
-            starts.push_back(total);
-            total += std::min(s.x_chunk(c).size(), s.y_chunk(c).size());
-        }
-        starts.push_back(total);
-    }
-
-    size_t size() const { return starts.back(); }
-
-    std::pair<size_t, size_t> locate(size_t i) const
-    {
-        // Last chunk whose start is <= i.
-        const auto it = std::upper_bound(starts.begin(), starts.end() - 1, i);
-        const auto c  = static_cast<size_t>(it - starts.begin()) - 1;
-        return {c, i - starts[c]};
-    }
-    float x(size_t i) const
-    {
-        const auto [c, k] = locate(i);
-        return s.x_chunk(c)[k];
-    }
-    float y(size_t i) const
-    {
-        const auto [c, k] = locate(i);
-        return s.y_chunk(c)[k];
-    }
+    size_t size() const { return s.point_count(); }
+    double x(size_t i) const { return s.x_at(i); }
+    double y(size_t i) const { return s.y_at(i); }
 };
 
 // First index whose x is > lx (x sorted ascending).
@@ -103,7 +72,7 @@ size_t lower_index(const Samples& d, double lx)
     return lo;
 }
 
-bool finite_xy(float x, float y)
+bool finite_xy(double x, double y)
 {
     return std::isfinite(x) && std::isfinite(y);
 }

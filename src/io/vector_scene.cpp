@@ -1087,9 +1087,11 @@ void emit_module_series(SceneContext&       c,
                             .opacity    = s.opacity()},
                  draws);
 
-    const SeriesGeometry g    = module.geometry(src);
-    const double         xoff = s.x_offset();
-    const double         yoff = s.y_offset();
+    const double         x0   = from_axis_space(m.xscale, m.x_min);
+    const double         x1   = from_axis_space(m.xscale, m.x_max);
+    const SeriesGeometry g    = geometry_in_view(module, src, std::min(x0, x1), std::max(x0, x1));
+    const double         xoff = g.x_origin(s);
+    const double         yoff = g.y_origin(s);
     for (const SeriesPrimitive& p : draws.items())
     {
         const bool outliers = p.points == SeriesPrimitive::Points::Outliers;

@@ -416,13 +416,13 @@ bool Renderer::draw_density_line(const Series&              line,
 
     if (!gpu.density_texture || !(gpu.density_key == key))
     {
-        const SeriesGeometry g    = gpu.module->geometry(line);
+        const SeriesGeometry g    = geometry_in_view(*gpu.module, line, v.x_min, v.x_max);
         const auto           xs   = g.x;
         const auto           ys   = g.y;
         const size_t         n    = std::min(xs.size(), ys.size());
         const size_t         end  = std::min(n, static_cast<size_t>(first_pt) + pt_count);
-        const double         xoff = line.x_offset();
-        const double         yoff = line.y_offset();
+        const double         xoff = g.x_origin(line);
+        const double         yoff = g.y_origin(line);
         const double         sx   = static_cast<double>(v.columns) / (ax1 - ax0);
         const double         sy   = static_cast<double>(v.rows) / (ay1 - ay0);
         auto                 px   = [&](size_t i)

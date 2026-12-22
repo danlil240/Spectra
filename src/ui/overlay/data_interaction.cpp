@@ -2241,51 +2241,15 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
             {
                 // Chunked storage: binary search the snap window in the
                 // sorted samples, then scan just that window.
-                const size_t                        chunks = cs->storage_chunk_count();
-                std::vector<std::span<const float>> xs, ys;
-                std::vector<size_t>                 starts;
-                size_t                              total = 0;
-                for (size_t c = 0; c < chunks; ++c)
-                {
-                    xs.push_back(cs->x_chunk(c));
-                    ys.push_back(cs->y_chunk(c));
-                    starts.push_back(total);
-                    total += std::min(xs.back().size(), ys.back().size());
-                }
+                const size_t total = cs->point_count();
                 if (total == 0)
                     continue;
-                auto locate = [&](size_t i)
-                {
-                    const auto it = std::upper_bound(starts.begin(), starts.end(), i);
-                    const auto c  = static_cast<size_t>(it - starts.begin()) - 1;
-                    return std::pair<size_t, size_t>{c, i - starts[c]};
-                };
-                auto get_x = [&](size_t i)
-                {
-                    const auto [c, k] = locate(i);
-                    return xs[c][k];
-                };
-                auto get_y = [&](size_t i)
-                {
-                    const auto [c, k] = locate(i);
-                    return ys[c][k];
-                };
+                auto         get_x = [&](size_t i) { return cs->x_at(i); };
+                auto         get_y = [&](size_t i) { return cs->y_at(i); };
                 const double xoff  = s->x_offset();
-                auto         lower = [&](double v)
-                {
-                    size_t lo = 0, hi = total;
-                    while (lo < hi)
-                    {
-                        const size_t mid = lo + (hi - lo) / 2;
-                        if (static_cast<double>(get_x(mid)) < v)
-                            lo = mid + 1;
-                        else
-                            hi = mid;
-                    }
-                    return lo;
-                };
-                size_t b = lower(win_lo - xoff);
-                size_t e = lower(win_hi - xoff);
+                auto         lower = [&](double v) { return cs->lower_index(v); };
+                size_t       b     = lower(win_lo - xoff);
+                size_t       e     = lower(win_hi - xoff);
                 if (b > 0)
                     --b;
                 if (e < total)

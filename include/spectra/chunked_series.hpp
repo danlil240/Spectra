@@ -7,13 +7,6 @@
 #include <string>
 #include <vector>
 
-namespace spectra::data
-{
-class ChunkedArray;
-class MappedFile;
-class LodCache;
-}   // namespace spectra::data
-
 namespace spectra
 {
 
@@ -25,9 +18,14 @@ namespace spectra
 ///   - Efficient streaming append without reallocation
 ///   - Multi-resolution rendering via an LoD decimation pyramid
 ///   - Rolling-window memory budgets for long-running streams
+///   - Timestamps that stay exact however long the stream runs
 ///
-/// The renderer automatically detects this type and uploads only the visible,
-/// decimated subset to the GPU instead of the entire dataset.
+/// The renderer and the vector exports read only the samples in view, reduced
+/// to their minima and maxima where there are more than can be told apart.
+///
+/// Samples are stored relative to x_offset() / y_offset(), as floats; samples
+/// from the double-precision append() that a float cannot hold exactly are
+/// stored as doubles (8 bytes instead of 4, from that chunk on).
 class ChunkedLineSeries : public Series
 {
    public:
@@ -68,8 +66,10 @@ class ChunkedLineSeries : public Series
     using Series::append;
     void append(float x, float y) override;
 
-    /// Append a batch of points.
+    /// Append a batch of points.  Floats are relative to the offsets; doubles are
+    /// absolute, as in append(double, double).
     void append_batch(std::span<const float> x, std::span<const float> y);
+    void append_batch(std::span<const double> x, std::span<const double> y);
 
     /// Remove all points with x < x_threshold (assumes x sorted ascending).
     /// Returns the number of points removed.
@@ -78,18 +78,19 @@ class ChunkedLineSeries : public Series
 
     // ── Configuration ──
 
-    /// Enable/disable level-of-detail cache.  When enabled, a decimation
-    /// pyramid is built on next data change, allowing the renderer to use
-    /// a coarser version when zoomed out.
+    /// Enable/disable the level-of-detail cache: minima and maxima of buckets of
+    /// samples, kept up to date as points are appended.  It makes drawing long
+    /// series fast and does not change what is drawn.
     ChunkedLineSeries& enable_lod(bool enable);
     [[nodiscard]] bool lod_enabled() const;
 
     /// Set a memory budget for streaming mode.  When the total data exceeds
     /// this budget, the oldest chunks are dropped.  0 = unlimited (default).
+    /// Chunks of doubles take twice the bytes, so half as many points fit.
     ChunkedLineSeries&        set_memory_budget(std::size_t bytes);
     [[nodiscard]] std::size_t memory_budget() const;
 
-    /// Set the chunk size (number of floats per chunk).
+    /// Set the chunk size (number of points per chunk).
     ChunkedLineSeries&        set_chunk_size(std::size_t size);
     [[nodiscard]] std::size_t chunk_size() const;
 
@@ -105,9 +106,21 @@ class ChunkedLineSeries : public Series
     /// Estimated memory consumption in bytes (x + y chunked arrays).
     [[nodiscard]] std::size_t memory_bytes() const override;
 
-    /// Read a range of x values into a vector.
+    /// Read a range of stored values into a vector, rounded to float (see x_at()
+    /// for the exact values).
     [[nodiscard]] std::vector<float> x_range(std::size_t offset, std::size_t count) const;
     [[nodiscard]] std::vector<float> y_range(std::size_t offset, std::size_t count) const;
+
+    /// Stored value of point @p index (< point_count()) in full precision;
+    /// add x_offset() / y_offset() for the absolute value.
+    [[nodiscard]] double x_at(std::size_t index) const;
+    [[nodiscard]] double y_at(std::size_t index) const;
+
+    /// True while the x values never go down and none is NaN.
+    [[nodiscard]] bool x_is_sorted() const;
+
+    /// First point with a stored x >= @p x, or point_count() (x sorted).
+    [[nodiscard]] std::size_t lower_index(double x) const;
 
     /// Full-data bounds over finite samples, in stored (un-offset) coordinates.
     /// Each axis is summarised independently; non-finite values are skipped.
@@ -119,25 +132,60 @@ class ChunkedLineSeries : public Series
         double x_max          = 0.0;
         double y_min          = 0.0;
         double y_max          = 0.0;
-        bool   has_x_positive = false;   // at least one finite x > 0
-        bool   has_y_positive = false;   // at least one finite y > 0
-        double x_min_positive = 0.0;     // smallest finite x > 0
-        double y_min_positive = 0.0;     // smallest finite y > 0
+        bool   has_x_positive = false;   // at least one finite x with x + x_offset() > 0
+        bool   has_y_positive = false;   // at least one finite y with y + y_offset() > 0
+        double x_min_positive = 0.0;     // the smallest of these x (stored value)
+        double y_min_positive = 0.0;     // the smallest of these y (stored value)
     };
 
-    /// Cached full-data bounds.  Recomputed lazily (without copying) after
-    /// set_data/erase; appends update the cache incrementally, so repeated
-    /// calls per frame are O(1).
+    /// Cached full-data bounds.  Appending and erasing old points reads only
+    /// the points at the two ends again.
     [[nodiscard]] DataBounds data_bounds() const;
 
-    /// Zero-copy access to the underlying storage.  x and y share the same
-    /// chunk layout, so x_chunk(i)[k] pairs with y_chunk(i)[k].
-    [[nodiscard]] std::size_t            storage_chunk_count() const;
-    [[nodiscard]] std::span<const float> x_chunk(std::size_t index) const;
-    [[nodiscard]] std::span<const float> y_chunk(std::size_t index) const;
+    /// The stored values of one storage chunk, without a copy: floats() or
+    /// doubles() has them, the other is empty.
+    class ChunkView
+    {
+       public:
+        ChunkView() = default;
+        ChunkView(std::span<const float> floats, std::span<const double> doubles)
+            : floats_(floats), doubles_(doubles)
+        {
+        }
 
-    /// Query visible data for the given x-range, returning at most `max_points`.
-    /// Uses the LoD cache if available, otherwise falls back to min-max decimation.
+        [[nodiscard]] std::size_t size() const { return floats_.size() + doubles_.size(); }
+        [[nodiscard]] bool        empty() const { return size() == 0; }
+        [[nodiscard]] double      operator[](std::size_t i) const
+        {
+            return doubles_.empty() ? static_cast<double>(floats_[i]) : doubles_[i];
+        }
+        [[nodiscard]] std::span<const float>  floats() const { return floats_; }
+        [[nodiscard]] std::span<const double> doubles() const { return doubles_; }
+
+       private:
+        std::span<const float>  floats_;
+        std::span<const double> doubles_;
+    };
+
+    /// x and y share the same chunk layout, so x_chunk(i)[k] pairs with
+    /// y_chunk(i)[k].
+    [[nodiscard]] std::size_t storage_chunk_count() const;
+    [[nodiscard]] ChunkView   x_chunk(std::size_t index) const;
+    [[nodiscard]] ChunkView   y_chunk(std::size_t index) const;
+
+    /// True while some points are stored as doubles.
+    [[nodiscard]] bool has_doubles() const;
+
+    /// Points that show the series between the absolute x values @p x_min and
+    /// @p x_max: all of them, or the minimum and maximum of each bucket of points
+    /// if there are more than @p max_points.  The nearest point on either side is
+    /// included, so a line reaches the edges.  Unsorted x: the whole series.
+    [[nodiscard]] std::vector<std::size_t> visible_points(double      x_min,
+                                                          double      x_max,
+                                                          std::size_t max_points) const;
+
+    /// Query visible data for the given range of stored x, returning at most
+    /// `max_points` (but at least the minimum and maximum) rounded to float.
     struct VisibleData
     {
         std::vector<float> x;
@@ -216,12 +264,16 @@ class ChunkedLineSeries : public Series
     ChunkedLineSeries& format(std::string_view fmt);
 
    protected:
-    void append_f64(double x, double y) override;
+    void        append_f64(double x, double y) override;
+    std::size_t erase_before_f64(double x_threshold) override;
 
    private:
-    void rebuild_lod_if_needed() const;
-    void enforce_memory_budget();
-    void drop_picked_origin();
+    void        data_replaced();
+    void        data_appended();
+    void        enforce_memory_budget();
+    void        drop_picked_origin();
+    void        push_absolute(double x, double y);
+    std::size_t erase_first(std::size_t count);
 
     struct Impl;
     mutable std::unique_ptr<Impl> impl_;

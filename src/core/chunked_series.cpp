@@ -4,102 +4,148 @@
 #include <cassert>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 #include "core/data_origin.hpp"
-#include "data/chunked_array.hpp"
-#include "data/decimation.hpp"
-#include "data/lod_cache.hpp"
+#include "data/block_bounds.hpp"
+#include "data/column.hpp"
 #include "data/mapped_file.hpp"
+#include "data/minmax_levels.hpp"
 
 namespace spectra
 {
 
 struct ChunkedLineSeries::Impl
 {
-    data::ChunkedArray x;
-    data::ChunkedArray y;
-    data::LodCache     lod;
+    data::Column x;
+    data::Column y;
+
+    // Derived from the columns; each catches up when it is asked.
+    data::MinMaxLevels levels;   // of y, while lod_enabled
+    data::BlockBounds  x_bounds;
+    data::BlockBounds  y_bounds;
 
     bool        lod_enabled        = false;
     std::size_t memory_budget      = 0;   // 0 = unlimited
     float       line_width         = 2.0f;
-    bool        lod_dirty          = true;
-    uint64_t    lod_generation     = 0;
     std::size_t max_visible_points = 65536;
     float       prefetch_margin    = 0.1f;
     QueryStats  last_stats;
-    DataBounds  bounds;
-    bool        bounds_dirty = false;   // empty series: default bounds are exact
-    double      picked_x     = 0.0;     // origins append_f64() picked, 0 = none
-    double      picked_y     = 0.0;
+    double      picked_x = 0.0;   // origins append_f64() picked, 0 = none
+    double      picked_y = 0.0;
 
-    Impl() = default;
+    bool        x_sorted  = true;   // of the first sorted_to points
+    std::size_t sorted_to = 0;
 
-    // Fold values into the cached bounds (only valid while !bounds_dirty).
-    static void consume(float v, bool& has, double& lo, double& hi, bool& has_pos, double& lo_pos)
+    void clear()
     {
-        if (!std::isfinite(v))
-            return;
-        const double d = static_cast<double>(v);
-        if (!has)
+        x.clear();
+        y.clear();
+        levels.clear();
+        x_bounds.clear();
+        y_bounds.clear();
+        x_sorted  = true;
+        sorted_to = 0;
+    }
+
+    std::size_t erase_front(std::size_t count)
+    {
+        count = x.erase_front(count);
+        y.erase_front(count);
+        sorted_to -= std::min(sorted_to, count);
+        return count;
+    }
+
+    bool sorted()
+    {
+        for (; x_sorted && sorted_to < x.size(); ++sorted_to)
         {
-            lo = hi = d;
-            has     = true;
+            const double v = x[sorted_to];
+            // NaN compares false: not sorted.
+            x_sorted = sorted_to == 0 ? !std::isnan(v) : v >= x[sorted_to - 1];
         }
-        else
+        return x_sorted;
+    }
+
+    // First point in [from, size) for which `before` is false.
+    template <typename Before>
+    std::size_t partition(std::size_t from, Before&& before) const
+    {
+        std::size_t lo = from;
+        std::size_t hi = x.size();
+        while (lo < hi)
         {
-            lo = std::min(lo, d);
-            hi = std::max(hi, d);
+            const std::size_t mid = lo + (hi - lo) / 2;
+            if (before(x[mid]))
+                lo = mid + 1;
+            else
+                hi = mid;
         }
-        if (d > 0.0 && (!has_pos || d < lo_pos))
-        {
-            lo_pos  = d;
-            has_pos = true;
-        }
+        return lo;
     }
 
-    void consume_x(std::span<const float> v)
-    {
-        for (float f : v)
-            consume(f,
-                    bounds.has_x,
-                    bounds.x_min,
-                    bounds.x_max,
-                    bounds.has_x_positive,
-                    bounds.x_min_positive);
-    }
-
-    void consume_y(std::span<const float> v)
-    {
-        for (float f : v)
-            consume(f,
-                    bounds.has_y,
-                    bounds.y_min,
-                    bounds.y_max,
-                    bounds.has_y_positive,
-                    bounds.y_min_positive);
-    }
-
-    // Call after appending values; keeps the cache valid when it already was.
-    void bounds_appended(std::span<const float> xv, std::span<const float> yv)
-    {
-        if (bounds_dirty)
-            return;
-        consume_x(xv);
-        consume_y(yv);
-    }
-
-    void recompute_bounds()
-    {
-        bounds = DataBounds{};
-        for (std::size_t i = 0; i < x.chunk_count(); ++i)
-            consume_x(x.chunk_data(i));
-        for (std::size_t i = 0; i < y.chunk_count(); ++i)
-            consume_y(y.chunk_data(i));
-        bounds_dirty = false;
-    }
-    explicit Impl(std::size_t chunk_size) : x(chunk_size), y(chunk_size) {}
+    // Points of [lo, hi) to draw with a budget; `ends` keeps lo and hi - 1.
+    std::vector<std::size_t> select(std::size_t lo, std::size_t hi, std::size_t max, bool ends);
 };
+
+std::vector<std::size_t> ChunkedLineSeries::Impl::select(std::size_t lo,
+                                                         std::size_t hi,
+                                                         std::size_t max,
+                                                         bool        ends)
+{
+    std::vector<std::size_t> out;
+    last_stats                 = {};
+    last_stats.points_in_range = hi - lo;
+    if (hi - lo <= max)
+    {
+        out.resize(hi - lo);
+        for (std::size_t i = lo; i < hi; ++i)
+            out[i - lo] = i;
+        last_stats.points_returned = out.size();
+        return out;
+    }
+
+    if (lod_enabled)
+        levels.update(y);
+
+    // Buckets of 2^shift points, two points each, aligned to the stream index:
+    // they stay the same points while data is appended and the view moves.
+    const std::uint64_t base    = y.first_index();
+    const std::uint64_t begin   = base + lo;
+    const std::uint64_t end     = base + hi;
+    const std::size_t   budget  = ends ? max - std::min<std::size_t>(max, 2) : max;
+    unsigned            shift   = 1;
+    const auto          buckets = [&] { return ((end - 1) >> shift) - (begin >> shift) + 1; };
+    while (buckets() > 1 && 2 * buckets() > budget)
+        ++shift;
+
+    out.reserve(2 * buckets() + 2);
+    if (ends)
+        out.push_back(lo);
+    const auto add = [&](std::uint64_t i)
+    {
+        const auto at = static_cast<std::size_t>(i - base);
+        if (out.empty() || out.back() != at)
+            out.push_back(at);
+    };
+    for (std::uint64_t b = begin >> shift; b <= (end - 1) >> shift; ++b)
+    {
+        const data::MinMax m =
+            levels.find(y, std::max(begin, b << shift), std::min(end, (b + 1) << shift));
+        add(std::min(m.lo, m.hi));
+        add(std::max(m.lo, m.hi));
+    }
+    if (ends)
+        add(end - 1);
+
+    if (levels.level_count() > 0 && shift >= data::MinMaxLevels::FIRST_SHIFT)
+    {
+        last_stats.lod_level_used = shift - data::MinMaxLevels::FIRST_SHIFT + 1;
+        last_stats.cache_hit      = true;
+    }
+    last_stats.points_returned = out.size();
+    return out;
+}
 
 ChunkedLineSeries::ChunkedLineSeries() : impl_(std::make_unique<Impl>()) {}
 
@@ -119,17 +165,20 @@ void ChunkedLineSeries::drop_picked_origin()
     impl_->picked_y = 0.0;
 }
 
+// New data comes in place of all samples.
+void ChunkedLineSeries::data_replaced()
+{
+    drop_picked_origin();
+    impl_->clear();
+    dirty_ = true;
+}
+
 ChunkedLineSeries& ChunkedLineSeries::set_data(std::span<const float> x, std::span<const float> y)
 {
     assert(x.size() == y.size());
-    drop_picked_origin();
-    impl_->x.clear();
-    impl_->y.clear();
+    data_replaced();
     impl_->x.append(x);
     impl_->y.append(y);
-    impl_->lod_dirty    = true;
-    impl_->bounds_dirty = true;
-    dirty_              = true;
     return *this;
 }
 
@@ -161,9 +210,7 @@ ChunkedLineSeries& ChunkedLineSeries::load_binary(const std::string& path,
     if (interleaved.size() < count * 2)
         return *this;
 
-    drop_picked_origin();
-    impl_->x.clear();
-    impl_->y.clear();
+    data_replaced();
 
     // De-interleave
     for (std::size_t i = 0; i < count; ++i)
@@ -172,9 +219,6 @@ ChunkedLineSeries& ChunkedLineSeries::load_binary(const std::string& path,
         impl_->y.push_back(interleaved[i * 2 + 1]);
     }
 
-    impl_->lod_dirty    = true;
-    impl_->bounds_dirty = true;
-    dirty_              = true;
     return *this;
 }
 
@@ -208,39 +252,44 @@ ChunkedLineSeries& ChunkedLineSeries::load_binary_columns(const std::string& pat
     if (actual == 0)
         return *this;
 
-    drop_picked_origin();
-    impl_->x.clear();
-    impl_->y.clear();
+    data_replaced();
     impl_->x.append(x_span.subspan(0, actual));
     impl_->y.append(y_span.subspan(0, actual));
 
-    impl_->lod_dirty    = true;
-    impl_->bounds_dirty = true;
-    dirty_              = true;
     return *this;
+}
+
+void ChunkedLineSeries::data_appended()
+{
+    dirty_ = true;
+    enforce_memory_budget();
 }
 
 void ChunkedLineSeries::append(float x, float y)
 {
     impl_->x.push_back(x);
     impl_->y.push_back(y);
-    impl_->bounds_appended(std::span<const float>(&x, 1), std::span<const float>(&y, 1));
-    impl_->lod_dirty = true;
-    dirty_           = true;
-    enforce_memory_budget();
+    data_appended();
 }
 
-void ChunkedLineSeries::append_f64(double x, double y)
+void ChunkedLineSeries::push_absolute(double x, double y)
 {
     const bool   empty = impl_->x.empty();
     const double xoff  = x_offset_;
     const double yoff  = y_offset_;
-    const auto   p     = detail::to_stored_point(x, y, empty, empty, x_offset_, y_offset_);
+    detail::pick_stream_origins(x, y, empty, empty, x_offset_, y_offset_);
     if (x_offset_ != xoff)
         impl_->picked_x = x_offset_;
     if (y_offset_ != yoff)
         impl_->picked_y = y_offset_;
-    append(p.x, p.y);
+    impl_->x.push_back(x - x_offset_);
+    impl_->y.push_back(y - y_offset_);
+}
+
+void ChunkedLineSeries::append_f64(double x, double y)
+{
+    push_absolute(x, y);
+    data_appended();
 }
 
 void ChunkedLineSeries::append_batch(std::span<const float> x, std::span<const float> y)
@@ -248,38 +297,34 @@ void ChunkedLineSeries::append_batch(std::span<const float> x, std::span<const f
     assert(x.size() == y.size());
     impl_->x.append(x);
     impl_->y.append(y);
-    impl_->bounds_appended(x, y);
-    impl_->lod_dirty = true;
-    dirty_           = true;
-    enforce_memory_budget();
+    data_appended();
+}
+
+void ChunkedLineSeries::append_batch(std::span<const double> x, std::span<const double> y)
+{
+    assert(x.size() == y.size());
+    for (std::size_t i = 0; i < x.size(); ++i)
+        push_absolute(x[i], y[i]);
+    data_appended();
 }
 
 std::size_t ChunkedLineSeries::erase_before(float x_threshold)
 {
-    if (impl_->x.empty())
+    return erase_first(lower_index(x_threshold));
+}
+
+std::size_t ChunkedLineSeries::erase_before_f64(double x_threshold)
+{
+    return erase_first(lower_index(x_threshold - x_offset_));
+}
+
+std::size_t ChunkedLineSeries::erase_first(std::size_t count)
+{
+    if (count == 0)
         return 0;
-
-    // Binary search for the first element >= x_threshold.
-    std::size_t lo = 0;
-    std::size_t hi = impl_->x.size();
-    while (lo < hi)
-    {
-        std::size_t mid = lo + (hi - lo) / 2;
-        if (impl_->x[mid] < x_threshold)
-            lo = mid + 1;
-        else
-            hi = mid;
-    }
-
-    if (lo == 0)
-        return 0;
-
-    impl_->x.erase_front(lo);
-    impl_->y.erase_front(lo);
-    impl_->lod_dirty    = true;
-    impl_->bounds_dirty = true;
-    dirty_              = true;
-    return lo;
+    impl_->erase_front(count);
+    dirty_ = true;
+    return count;
 }
 
 // ── Configuration ──
@@ -287,8 +332,8 @@ std::size_t ChunkedLineSeries::erase_before(float x_threshold)
 ChunkedLineSeries& ChunkedLineSeries::enable_lod(bool enable)
 {
     impl_->lod_enabled = enable;
-    if (enable)
-        impl_->lod_dirty = true;
+    if (!enable)
+        impl_->levels.clear();
     return *this;
 }
 
@@ -311,18 +356,10 @@ std::size_t ChunkedLineSeries::memory_budget() const
 
 ChunkedLineSeries& ChunkedLineSeries::set_chunk_size(std::size_t size)
 {
-    // Rebuild arrays with new chunk size
     if (size == 0)
-        size = data::ChunkedArray::DEFAULT_CHUNK_SIZE;
-
-    if (impl_->x.chunk_size() == size)
-        return *this;
-
-    auto old_x = impl_->x.read_vec(0, impl_->x.size());
-    auto old_y = impl_->y.read_vec(0, impl_->y.size());
-
-    impl_->x = data::ChunkedArray(old_x, size);
-    impl_->y = data::ChunkedArray(old_y, size);
+        size = data::Column::DEFAULT_CHUNK_SIZE;
+    impl_->x.set_chunk_size(size);
+    impl_->y.set_chunk_size(size);
     return *this;
 }
 
@@ -352,148 +389,123 @@ std::size_t ChunkedLineSeries::point_count() const
 
 std::size_t ChunkedLineSeries::memory_bytes() const
 {
-    return impl_->x.memory_bytes() + impl_->y.memory_bytes() + impl_->lod.memory_bytes();
+    return impl_->x.memory_bytes() + impl_->y.memory_bytes() + impl_->levels.memory_bytes();
 }
 
 ChunkedLineSeries::DataBounds ChunkedLineSeries::data_bounds() const
 {
-    if (impl_->bounds_dirty)
-        impl_->recompute_bounds();
-    return impl_->bounds;
+    const data::Bounds& x = impl_->x_bounds.update(impl_->x, x_offset_);
+    const data::Bounds& y = impl_->y_bounds.update(impl_->y, y_offset_);
+    return {.has_x          = x.has,
+            .has_y          = y.has,
+            .x_min          = x.min,
+            .x_max          = x.max,
+            .y_min          = y.min,
+            .y_max          = y.max,
+            .has_x_positive = x.has_positive,
+            .has_y_positive = y.has_positive,
+            .x_min_positive = x.min_positive,
+            .y_min_positive = y.min_positive};
 }
 
 std::size_t ChunkedLineSeries::storage_chunk_count() const
 {
-    return std::min(impl_->x.chunk_count(), impl_->y.chunk_count());
+    return impl_->x.chunk_count();
 }
 
-std::span<const float> ChunkedLineSeries::x_chunk(std::size_t index) const
+ChunkedLineSeries::ChunkView ChunkedLineSeries::x_chunk(std::size_t index) const
 {
-    return index < impl_->x.chunk_count() ? impl_->x.chunk_data(index) : std::span<const float>{};
+    const auto c = impl_->x.chunk(index);
+    return {c.floats, c.doubles};
 }
 
-std::span<const float> ChunkedLineSeries::y_chunk(std::size_t index) const
+ChunkedLineSeries::ChunkView ChunkedLineSeries::y_chunk(std::size_t index) const
 {
-    return index < impl_->y.chunk_count() ? impl_->y.chunk_data(index) : std::span<const float>{};
+    const auto c = impl_->y.chunk(index);
+    return {c.floats, c.doubles};
 }
 
 std::vector<float> ChunkedLineSeries::x_range(std::size_t offset, std::size_t count) const
 {
-    return impl_->x.read_vec(offset, count);
+    return impl_->x.read_floats(offset, count);
 }
 
 std::vector<float> ChunkedLineSeries::y_range(std::size_t offset, std::size_t count) const
 {
-    return impl_->y.read_vec(offset, count);
+    return impl_->y.read_floats(offset, count);
+}
+
+double ChunkedLineSeries::x_at(std::size_t index) const
+{
+    return impl_->x[index];
+}
+
+double ChunkedLineSeries::y_at(std::size_t index) const
+{
+    return impl_->y[index];
+}
+
+bool ChunkedLineSeries::has_doubles() const
+{
+    return impl_->x.has_doubles() || impl_->y.has_doubles();
+}
+
+bool ChunkedLineSeries::x_is_sorted() const
+{
+    return impl_->sorted();
+}
+
+std::size_t ChunkedLineSeries::lower_index(double x) const
+{
+    return impl_->partition(0, [x](double v) { return v < x; });
+}
+
+std::vector<std::size_t> ChunkedLineSeries::visible_points(double      x_min,
+                                                           double      x_max,
+                                                           std::size_t max_points) const
+{
+    std::size_t lo = 0;
+    std::size_t hi = impl_->x.size();
+    if (impl_->sorted())
+    {
+        const double from = x_min - x_offset_;
+        const double to   = x_max - x_offset_;
+        lo                = impl_->partition(0, [from](double v) { return v < from; });
+        hi                = impl_->partition(lo, [to](double v) { return v <= to; });
+        lo -= lo > 0 ? 1 : 0;
+        hi += hi < impl_->x.size() ? 1 : 0;
+    }
+    return impl_->select(lo, hi, max_points, true);
 }
 
 ChunkedLineSeries::VisibleData ChunkedLineSeries::visible_data(float       x_min,
                                                                float       x_max,
                                                                std::size_t max_points) const
 {
-    if (impl_->x.empty())
-        return {};
-
     // Use the configured default when the caller passed the sentinel value
-    const std::size_t effective_max =
-        (max_points == USE_MAX_VISIBLE_POINTS) ? impl_->max_visible_points : max_points;
+    if (max_points == USE_MAX_VISIBLE_POINTS)
+        max_points = impl_->max_visible_points;
 
-    // Try LoD cache first (requires full data for query)
-    if (impl_->lod_enabled)
-    {
-        rebuild_lod_if_needed();
-        if (!impl_->lod.empty())
-        {
-            auto all_x = impl_->x.read_vec(0, impl_->x.size());
-            auto all_y = impl_->y.read_vec(0, impl_->y.size());
-
-            auto result = impl_->lod.query_with_stats(all_x, all_y, x_min, x_max, effective_max);
-
-            impl_->last_stats.lod_level_used  = result.stats.lod_level_used;
-            impl_->last_stats.points_returned = result.stats.points_returned;
-            impl_->last_stats.points_in_range = result.stats.points_in_range;
-            impl_->last_stats.cache_hit       = result.stats.cache_hit;
-
-            return {
-                std::vector<float>(result.x.begin(), result.x.end()),
-                std::vector<float>(result.y.begin(), result.y.end()),
-                result.level,
-            };
-        }
-    }
-
-    // No LoD — binary search on ChunkedArray to find visible range without
-    // copying the entire dataset.
-    std::size_t n = impl_->x.size();
-
-    // Binary search for lower bound (first element >= x_min)
     std::size_t lo = 0;
-    std::size_t hi = n;
-    while (lo < hi)
+    std::size_t hi = impl_->x.size();
+    if (impl_->sorted())
     {
-        std::size_t mid = lo + (hi - lo) / 2;
-        if (impl_->x[mid] < x_min)
-            lo = mid + 1;
-        else
-            hi = mid;
-    }
-    std::size_t lo_idx = lo;
-
-    // Binary search for upper bound (first element > x_max)
-    lo = lo_idx;
-    hi = n;
-    while (lo < hi)
-    {
-        std::size_t mid = lo + (hi - lo) / 2;
-        if (impl_->x[mid] <= x_max)
-            lo = mid + 1;
-        else
-            hi = mid;
-    }
-    std::size_t hi_idx = lo;
-
-    std::size_t visible_count = hi_idx - lo_idx;
-    if (visible_count == 0)
-    {
-        impl_->last_stats = {};
-        return {};
+        const double from = x_min;
+        const double to   = x_max;
+        lo                = impl_->partition(0, [from](double v) { return v < from; });
+        hi                = impl_->partition(lo, [to](double v) { return v <= to; });
     }
 
-    // Read only the visible range
-    auto vis_x = impl_->x.read_vec(lo_idx, visible_count);
-    auto vis_y = impl_->y.read_vec(lo_idx, visible_count);
-
-    if (visible_count <= effective_max)
-    {
-        impl_->last_stats.lod_level_used  = 0;
-        impl_->last_stats.points_returned = visible_count;
-        impl_->last_stats.points_in_range = visible_count;
-        impl_->last_stats.cache_hit       = false;
-        return {
-            std::move(vis_x),
-            std::move(vis_y),
-            0,
-        };
-    }
-
-    // Decimate to fit budget
-    // At least one bucket so a budget of 1 still yields a representative point.
-    auto decimated =
-        data::min_max_decimate(vis_x, vis_y, std::max<std::size_t>(1, effective_max / 2));
+    const auto  points = impl_->select(lo, hi, max_points, false);
     VisibleData out;
-    out.x.reserve(decimated.size());
-    out.y.reserve(decimated.size());
-    for (auto& [dx, dy] : decimated)
+    out.x.reserve(points.size());
+    out.y.reserve(points.size());
+    for (const std::size_t i : points)
     {
-        out.x.push_back(dx);
-        out.y.push_back(dy);
+        out.x.push_back(static_cast<float>(impl_->x[i]));
+        out.y.push_back(static_cast<float>(impl_->y[i]));
     }
-    out.lod_level = 0;   // Ad-hoc decimation, not a cached level
-
-    impl_->last_stats.lod_level_used  = 0;
-    impl_->last_stats.points_returned = out.x.size();
-    impl_->last_stats.points_in_range = visible_count;
-    impl_->last_stats.cache_hit       = false;
+    out.lod_level = impl_->last_stats.lod_level_used;
     return out;
 }
 
@@ -536,24 +548,11 @@ ChunkedLineSeries& ChunkedLineSeries::format(std::string_view fmt)
 
 // ── Private ──
 
-void ChunkedLineSeries::rebuild_lod_if_needed() const
-{
-    if (!impl_->lod_dirty)
-        return;
-
-    auto all_x = impl_->x.read_vec(0, impl_->x.size());
-    auto all_y = impl_->y.read_vec(0, impl_->y.size());
-
-    impl_->lod.build(all_x, all_y);
-    impl_->lod_dirty = false;
-}
-
 void ChunkedLineSeries::enforce_memory_budget()
 {
     if (impl_->memory_budget == 0)
         return;
 
-    bool dropped = false;
     // Never drop the last (partially filled) chunk: memory is accounted per
     // allocated chunk, so a budget smaller than one chunk per array would
     // otherwise wipe the whole series on every append.
@@ -564,16 +563,8 @@ void ChunkedLineSeries::enforce_memory_budget()
         std::size_t drop = impl_->x.front_chunk_count();
         if (drop == 0)
             break;
-        impl_->x.erase_front(drop);
-        impl_->y.erase_front(drop);
-        dropped = true;
-    }
-
-    if (dropped)
-    {
-        impl_->lod_dirty    = true;
-        impl_->bounds_dirty = true;
-        dirty_              = true;
+        impl_->erase_front(drop);
+        dirty_ = true;
     }
 }
 

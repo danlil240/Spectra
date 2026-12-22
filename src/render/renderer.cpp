@@ -1533,6 +1533,9 @@ void Renderer::render_axes(AxesBase&   axes,
                             || gpu.decim_columns != line_view_.columns)))
                     need_upload = true;
             }
+            if (axes2d && gpu.view_points
+                && (gpu.view_x_min != line_view_.x_min || gpu.view_x_max != line_view_.x_max))
+                need_upload = true;
             if (!need_upload && axes2d && gpu.uploaded_count > 0)
             {
                 double drift_x  = std::abs(gpu.origin_x - view_cx);

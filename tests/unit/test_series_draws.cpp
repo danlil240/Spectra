@@ -9,11 +9,14 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <new>
+#include <numeric>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -842,6 +845,174 @@ TEST(SeriesDraws, AStreamedChunkedLineOfUnixTimesIsExportedLikeALine)
         return SvgExporter::to_string(fig);
     };
     EXPECT_EQ(svg(true), svg(false));
+}
+
+namespace
+{
+
+// Keeps the points of the last series buffer, relative to the upload origin.
+struct PointsBackend : DrawLogBackend
+{
+    std::vector<float> points;
+    size_t             point_uploads = 0;
+
+    BufferHandle create_buffer(BufferUsage usage, size_t bytes) override
+    {
+        const BufferHandle h = DrawLogBackend::create_buffer(usage, bytes);
+        if (usage == BufferUsage::Storage)
+            storage_.insert(h.id);
+        return h;
+    }
+    void upload_buffer(BufferHandle h, const void* data, size_t bytes, size_t offset) override
+    {
+        DrawLogBackend::upload_buffer(h, data, bytes, offset);
+        if (!storage_.contains(h.id))
+            return;
+        ++point_uploads;
+        points.resize(bytes / sizeof(float));
+        std::memcpy(points.data(), data, points.size() * sizeof(float));
+    }
+
+   private:
+    std::set<uint64_t> storage_;
+};
+
+constexpr double DAY_LATER = 1'700'000'000.0 + 86'400.0;
+
+// 1 kHz over the ten seconds a day after the stream's first sample.
+void fill_day_long_stream(ChunkedLineSeries& s)
+{
+    s.append(1'700'000'000.0, 0.0);
+    for (int i = 0; i < 10'000; ++i)
+        s.append(DAY_LATER + i * 1e-3, i % 2 ? 1.0 : -1.0);
+}
+
+}   // namespace
+
+// A float relative to the series' one offset steps by 8 ms after a day.
+TEST(SeriesDraws, ADayLongStreamDrawsEveryMillisecond)
+{
+    Figure fig({.width = 1200, .height = 800});
+    auto&  ax = fig.subplot(1, 1, 1);
+    fill_day_long_stream(ax.chunked_line());
+    ax.xlim(DAY_LATER + 5.0, DAY_LATER + 5.1);
+    ax.ylim(-2.0, 2.0);
+    fig.legend().visible = false;
+    fig.compute_layout();
+
+    PointsBackend    backend;
+    ui::ThemeManager theme;
+    Renderer         renderer{backend, theme};
+    ASSERT_TRUE(renderer.init());
+    renderer.render_figure_content(fig);
+    ASSERT_GE(backend.points.size(), 200u);
+    ASSERT_LE(backend.points.size(), 210u) << "only the points in view";
+    for (size_t i = 2; i < backend.points.size(); i += 2)
+        ASSERT_NEAR(backend.points[i] - backend.points[i - 2], 1e-3, 2e-5) << i;
+
+    // The same view needs no upload, another one does.
+    const size_t uploads = backend.point_uploads;
+    renderer.render_figure_content(fig);
+    EXPECT_EQ(backend.point_uploads, uploads);
+    ax.xlim(DAY_LATER + 7.0, DAY_LATER + 7.2);
+    renderer.render_figure_content(fig);
+    EXPECT_EQ(backend.point_uploads, uploads + 1);
+    EXPECT_GE(backend.points.size(), 400u);
+
+    // Out of view and back.
+    ax.xlim(DAY_LATER + 100.0, DAY_LATER + 101.0);
+    renderer.render_figure_content(fig);
+    ax.xlim(DAY_LATER + 7.0, DAY_LATER + 7.2);
+    renderer.render_figure_content(fig);
+    EXPECT_GE(backend.points.size(), 400u);
+
+    // SVG: 1 ms is 1 % of the plot's width, and no two points share an x.
+    ax.xlim(DAY_LATER + 5.0, DAY_LATER + 5.1);
+    const std::string svg = SvgExporter::to_string(fig);
+    const auto        tag = svg.find("class=\"line\"");
+    ASSERT_NE(tag, std::string::npos);
+    const auto  d    = svg.find(" d=\"", tag);
+    std::string path = svg.substr(d + 4, svg.find('"', d + 4) - d - 4);
+    std::replace(path.begin(), path.end(), 'M', ' ');   // "Mx y x y ...": pairs
+    std::istringstream numbers(path);
+    std::set<double>   xs;
+    size_t             count = 0;
+    for (double x = 0, y = 0; numbers >> x >> y; ++count)
+        xs.insert(x);
+    EXPECT_GE(count, 100u);
+    EXPECT_EQ(xs.size(), count);
+}
+
+// More points than are drawn at once: zooming in shows the samples themselves.
+TEST(SeriesDraws, ZoomingIntoALongChunkedLineShowsItsSamples)
+{
+    Figure             fig({.width = 1200, .height = 800});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x(300'000);
+    std::vector<float> y(x.size());
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        x[i] = static_cast<float>(i);
+        y[i] = static_cast<float>(i % 100);
+    }
+    ax.chunked_line().enable_lod(true).set_data(x, y);
+    fig.legend().visible = false;
+    ax.xlim(0.0, 300'000.0);
+    fig.compute_layout();
+
+    PointsBackend    backend;
+    ui::ThemeManager theme;
+    Renderer         renderer{backend, theme};
+    ASSERT_TRUE(renderer.init());
+    renderer.render_figure_content(fig);
+    EXPECT_LE(backend.points.size() / 2, 65'536u);
+    EXPECT_GE(backend.points.size() / 2, 16'000u);
+    ax.xlim(1000.0, 1100.0);
+    renderer.render_figure_content(fig);
+    EXPECT_EQ(backend.points.size() / 2, 103u) << "101 in view and one on each side";
+}
+
+// The limits of a log axis are data values, not positions on the axis.
+TEST(SeriesDraws, ALongChunkedLineOnALogAxisDrawsTheSamplesInView)
+{
+    Figure             fig({.width = 1200, .height = 800});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x(200'000);
+    std::iota(x.begin(), x.end(), 1.0f);
+    ax.chunked_line().set_data(x, std::vector<float>(x.size(), 1.0f));
+    ax.xscale(ScaleType::Log10);
+    ax.xlim(1000.0, 2000.0);
+    ax.ylim(0.0, 2.0);
+    fig.legend().visible = false;
+    fig.compute_layout();
+
+    PointsBackend    backend;
+    ui::ThemeManager theme;
+    Renderer         renderer{backend, theme};
+    ASSERT_TRUE(renderer.init());
+    renderer.render_figure_content(fig);
+    ASSERT_EQ(backend.points.size() / 2, 1003u) << "1000 ... 2000 and one on each side";
+    // Relative to the centre of the view, in decades.
+    const double centre = 0.5 * (std::log10(1000.0) + std::log10(2000.0));
+    EXPECT_NEAR(backend.points[2], std::log10(1000.0) - centre, 1e-5);
+    EXPECT_NEAR(backend.points[2 * 1001], std::log10(2000.0) - centre, 1e-5);
+
+    // The export draws the same stretch.
+    const std::string svg = SvgExporter::to_string(fig);
+    const auto        tag = svg.find("class=\"line\"");
+    ASSERT_NE(tag, std::string::npos);
+    const auto  d    = svg.find(" d=\"", tag);
+    std::string path = svg.substr(d + 4, svg.find('"', d + 4) - d - 4);
+    std::replace(path.begin(), path.end(), 'M', ' ');
+    std::istringstream numbers(path);
+    double             first = NAN;
+    double             last  = NAN;
+    for (double px = 0, py = 0; numbers >> px >> py; last = px)
+        if (std::isnan(first))
+            first = px;
+    const Rect vp = ax.viewport();
+    EXPECT_NEAR(first, vp.x, 3.0);
+    EXPECT_NEAR(last, vp.x + vp.w, 3.0);
 }
 
 TEST(SeriesDraws, SvgDensityMarkersFadeAsOnScreen)

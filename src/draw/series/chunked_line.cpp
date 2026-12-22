@@ -1,6 +1,8 @@
 #include <limits>
 #include <spectra/chunked_series.hpp>
+#include <vector>
 
+#include "core/data_origin.hpp"
 #include "draw/series/modules.hpp"
 
 namespace spectra
@@ -9,19 +11,48 @@ namespace spectra
 namespace
 {
 
-// Points taken from the level-of-detail cache for the whole series.
+// Most points drawn at once.
 constexpr size_t MAX_POINTS = 65536;
+
+SeriesGeometry geometry_in(const Series& series, double x_min, double x_max)
+{
+    const auto&    s = static_cast<const ChunkedLineSeries&>(series);
+    SeriesGeometry g;
+    if (s.point_count() <= MAX_POINTS && !s.has_doubles())
+    {
+        g.owned[0] = s.x_range(0, s.point_count());
+        g.owned[1] = s.y_range(0, s.point_count());
+    }
+    else
+    {
+        const auto          points = s.visible_points(x_min, x_max, MAX_POINTS);
+        std::vector<double> xs;
+        std::vector<double> ys;
+        xs.reserve(points.size());
+        ys.reserve(points.size());
+        for (const size_t i : points)
+        {
+            xs.push_back(s.x_at(i));
+            ys.push_back(s.y_at(i));
+        }
+        if (s.has_doubles())
+        {
+            g.x_shift = detail::choose_data_origin(xs);
+            g.y_shift = detail::choose_data_origin(ys);
+        }
+        g.owned[0] = detail::to_float_offsets(xs, g.x_shift);
+        g.owned[1] = detail::to_float_offsets(ys, g.y_shift);
+        g.of_view  = true;
+    }
+    g.x = g.owned[0];
+    g.y = g.owned[1];
+    return g;
+}
 
 SeriesGeometry geometry(const Series& s)
 {
-    constexpr float ALL = std::numeric_limits<float>::max();
-    auto points = static_cast<const ChunkedLineSeries&>(s).visible_data(-ALL, ALL, MAX_POINTS);
-    SeriesGeometry g;
-    g.owned[0] = std::move(points.x);
-    g.owned[1] = std::move(points.y);
-    g.x        = g.owned[0];
-    g.y        = g.owned[1];
-    return g;
+    constexpr double ALL = std::numeric_limits<double>::infinity();
+    return geometry_in(s, -ALL, ALL);
 }
 
 // The counts are those of the series; geometry() may have fewer points.
@@ -50,11 +81,12 @@ void halo(const SeriesView& view, SeriesDraws& out)
 }   // namespace
 
 const SeriesModule CHUNKED_LINE_MODULE = {
-    .name     = "chunked line",
-    .matches  = series_module::matches<ChunkedLineSeries>,
-    .geometry = geometry,
-    .build    = build,
-    .halo     = halo,
+    .name        = "chunked line",
+    .matches     = series_module::matches<ChunkedLineSeries>,
+    .geometry    = geometry,
+    .build       = build,
+    .geometry_in = geometry_in,
+    .halo        = halo,
 };
 
 }   // namespace spectra

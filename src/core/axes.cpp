@@ -902,53 +902,17 @@ static void consume_finite_value(float value, AxisExtent& extent, double offset 
 }
 
 // Fold one axis of a chunked series' cached summary into `extent`.  Logical
-// value = stored float + offset.  The min/max carry over directly; the
-// smallest positive logical value only needs a sample scan in the rare case
-// where a non-zero offset moves the stored range across zero.
-static void consume_chunked_axis(const ChunkedLineSeries& cs,
-                                 bool                     y_axis,
-                                 double                   offset,
-                                 AxisExtent&              extent)
+// value = stored value + offset.
+static void consume_chunked_axis(const ChunkedLineSeries& cs, bool y_axis, AxisExtent& extent)
 {
-    const auto   b       = cs.data_bounds();
-    const bool   has     = y_axis ? b.has_y : b.has_x;
-    const double lo      = y_axis ? b.y_min : b.x_min;
-    const double hi      = y_axis ? b.y_max : b.x_max;
-    const bool   has_pos = y_axis ? b.has_y_positive : b.has_x_positive;
-    const double lo_pos  = y_axis ? b.y_min_positive : b.x_min_positive;
-    if (!has)
+    const auto b = cs.data_bounds();
+    if (y_axis ? !b.has_y : !b.has_x)
         return;
-
-    extent.consume(lo + offset);
-    extent.consume(hi + offset);
-
-    if (offset == 0.0)
-    {
-        if (has_pos)
-            extent.consume(lo_pos);
-        return;
-    }
-    if (lo + offset > 0.0 || hi + offset <= 0.0)
-        return;   // smallest positive is lo + offset, or there is none
-
-    double best     = 0.0;
-    bool   has_best = false;
-    for (std::size_t i = 0; i < cs.storage_chunk_count(); ++i)
-    {
-        for (float v : y_axis ? cs.y_chunk(i) : cs.x_chunk(i))
-        {
-            if (!std::isfinite(v))
-                continue;
-            const double d = static_cast<double>(v) + offset;
-            if (d > 0.0 && (!has_best || d < best))
-            {
-                best     = d;
-                has_best = true;
-            }
-        }
-    }
-    if (has_best)
-        extent.consume(best);
+    const double offset = y_axis ? cs.y_offset() : cs.x_offset();
+    extent.consume((y_axis ? b.y_min : b.x_min) + offset);
+    extent.consume((y_axis ? b.y_max : b.x_max) + offset);
+    if (y_axis ? b.has_y_positive : b.has_x_positive)
+        extent.consume((y_axis ? b.y_min_positive : b.x_min_positive) + offset);
 }
 
 // Value of `v` when every finite sample equals it (NaN when there are none or
@@ -1121,8 +1085,8 @@ static void data_extent_raw(const std::vector<std::unique_ptr<Series>>& series,
             try_xy(sh->x_data(), sh->y_data());
         if (auto* cs = dynamic_cast<const ChunkedLineSeries*>(s.get()))
         {
-            consume_chunked_axis(*cs, false, xoff, x);
-            consume_chunked_axis(*cs, true, yoff, y);
+            consume_chunked_axis(*cs, false, x);
+            consume_chunked_axis(*cs, true, y);
         }
         consume_sticky_extent(*s, x, y);
         if (zoom_center)
@@ -1400,9 +1364,20 @@ static bool windowed_y_extent(const std::vector<std::unique_ptr<Series>>& series
             consume_xy(sh->x_data(), sh->y_data());
         if (auto* cs = dynamic_cast<const ChunkedLineSeries*>(s.get()))
         {
-            // x and y share one chunk layout: scan pairs in place, no copy.
-            for (std::size_t i = 0; i < cs->storage_chunk_count(); ++i)
-                consume_xy(cs->x_chunk(i), cs->y_chunk(i));
+            const bool        sorted = cs->x_is_sorted();
+            const std::size_t n      = cs->point_count();
+            for (std::size_t i = sorted ? cs->lower_index(window_min - current_xoff) : 0; i < n;
+                 ++i)
+            {
+                const double x = cs->x_at(i) + current_xoff;
+                if (sorted && x > window_max)
+                    break;
+                const double y = cs->y_at(i) + current_yoff;
+                if (!std::isfinite(x) || !std::isfinite(y) || x < window_min || x > window_max)
+                    continue;
+                y_ext.consume(y);
+                has_y = true;
+            }
         }
     }
 

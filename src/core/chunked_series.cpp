@@ -26,7 +26,7 @@ struct ChunkedLineSeries::Impl
     data::BlockBounds  x_bounds;
     data::BlockBounds  y_bounds;
 
-    bool        lod_enabled        = false;
+    bool        lod_enabled        = true;
     std::size_t memory_budget      = 0;   // 0 = unlimited
     float       line_width         = 2.0f;
     std::size_t max_visible_points = 65536;

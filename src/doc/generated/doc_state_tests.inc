@@ -1365,7 +1365,7 @@ TEST(DocStateChunkedLine, Width)
 TEST(DocStateChunkedLine, Lod)
 {
     spectra::doc::fb::ChunkedLineStateT s;
-    s.lod = true;
+    s.lod = false;
     check_property(s, ChunkedLineProp::Lod);
 }
 
@@ -1401,7 +1401,7 @@ TEST(DocStateChunkedLine, AllProperties)
 {
     spectra::doc::fb::ChunkedLineStateT s;
     s.width = 3.5f;
-    s.lod = true;
+    s.lod = false;
     s.memory_budget = 1;
     s.chunk_size = 1048577;
     s.max_visible_points = 65537;
@@ -1413,7 +1413,7 @@ TEST(DocStateChunkedLine, ResetsToDefaults)
 {
     spectra::doc::fb::ChunkedLineStateT s;
     s.width = 3.5f;
-    s.lod = true;
+    s.lod = false;
     s.memory_budget = 1;
     s.chunk_size = 1048577;
     s.max_visible_points = 65537;

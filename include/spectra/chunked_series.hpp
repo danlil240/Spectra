@@ -80,7 +80,8 @@ class ChunkedLineSeries : public Series
 
     /// Enable/disable the level-of-detail cache: minima and maxima of buckets of
     /// samples, kept up to date as points are appended.  It makes drawing long
-    /// series fast and does not change what is drawn.
+    /// series fast, does not change what is drawn and takes about a quarter more
+    /// memory.  On by default.
     ChunkedLineSeries& enable_lod(bool enable);
     [[nodiscard]] bool lod_enabled() const;
 

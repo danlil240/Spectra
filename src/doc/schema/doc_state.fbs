@@ -525,7 +525,7 @@ table ScatterState (node: "spectra::ScatterSeries")
 table ChunkedLineState (node: "spectra::ChunkedLineSeries")
 {
     width: float = 2 (save, undo, affects: "style");
-    lod: bool = false (save, undo, affects: "none", get: "lod_enabled", set: "enable_lod");
+    lod: bool = true (save, undo, affects: "none", get: "lod_enabled", set: "enable_lod");
     // bytes, 0 = unlimited
     memory_budget: ulong = 0 (save, undo, affects: "none", set: "set_memory_budget");
     // Clamped: a count from a file or message sizes an allocation.

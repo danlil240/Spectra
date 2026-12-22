@@ -8858,7 +8858,7 @@ impl<'a> ChunkedLineState<'a> {
     // Safety:
     // Created from valid Table for this object
     // which contains a valid value in this slot
-    unsafe { self._tab.get::<bool>(ChunkedLineState::VT_LOD, Some(false)).unwrap()}
+    unsafe { self._tab.get::<bool>(ChunkedLineState::VT_LOD, Some(true)).unwrap()}
   }
   #[inline]
   pub fn memory_budget(&self) -> u64 {
@@ -8920,7 +8920,7 @@ impl<'a> Default for ChunkedLineStateArgs {
   fn default() -> Self {
     ChunkedLineStateArgs {
       width: 2.0,
-      lod: false,
+      lod: true,
       memory_budget: 0,
       chunk_size: 1048576,
       max_visible_points: 65536,
@@ -8940,7 +8940,7 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> ChunkedLineStateBuilder<'a, 'b,
   }
   #[inline]
   pub fn add_lod(&mut self, lod: bool) {
-    self.fbb_.push_slot::<bool>(ChunkedLineState::VT_LOD, lod, false);
+    self.fbb_.push_slot::<bool>(ChunkedLineState::VT_LOD, lod, true);
   }
   #[inline]
   pub fn add_memory_budget(&mut self, memory_budget: u64) {

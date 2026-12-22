@@ -59,7 +59,8 @@ inline void build_fixture_figure(Figure& fig)
     a.scatter(x, y).label("scatter").color(Color{0.9f, 0.1f, 0.1f, 1.0f}).size(9.0f);
     a.band(x, y, fixture_ramp(8, 0.5f, 2.0f)).fill_opacity(0.5f);
     a.stem(x, y).baseline(1.0f).show_heads(false);
-    a.chunked_line().set_data(x, y);
+    // Off, as in the saved files: it was the default then.
+    a.chunked_line().set_data(x, y).enable_lod(false);
     a.shapes().rect(0.0f, 0.0f, 1.0f, 1.0f).circle(2.0f, 2.0f, 0.5f);
     a.series_mut().push_back(std::make_unique<CustomSeries>("plugin_type"));
 
@@ -108,7 +109,7 @@ inline void add_sample_variety(Figure& fig)
                          std::vector<float>{0.0f, 0.5f, 2.0f});
     d.imshow({}, 0, 0).set_rgba(fixture_ramp(2 * 2 * 4, 0.05f), 2, 2, 4);
     auto& c = d.chunked_line();
-    c.append_batch(x, y);
+    c.enable_lod(false).append_batch(x, y);
     c.x_offset(-2.0);
 
     if (auto* a3 =

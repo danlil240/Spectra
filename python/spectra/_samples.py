@@ -43,9 +43,14 @@ def _flat(values) -> List[float]:
 
 
 def _builder(*values) -> flatbuffers.Builder:
-    """A builder with room for @p values as float64: growing copies all of it."""
-    size = sum(getattr(v, "size", None) or len(v) for v in values if v is not None)
-    return flatbuffers.Builder(256 + 8 * size)
+    """A builder with room for @p values: growing copies all of it.  float32
+    arrays take 4 bytes a value, others up to 8; at the 2 GB a builder can hold
+    the guess is cut, since the values may still fit as float32."""
+    size = 256
+    for v in values:
+        if v is not None:
+            size += getattr(v, "nbytes", None) or 8 * len(v)
+    return flatbuffers.Builder(min(size, flatbuffers.Builder.MAX_BUFFER_SIZE // 2))
 
 
 def _vec(builder: flatbuffers.Builder, values) -> int:

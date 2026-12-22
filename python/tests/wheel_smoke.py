@@ -11,7 +11,8 @@ It checks that:
   * the bundled spectra, spectra-backend and spectra-window are present and executable,
   * the launcher resolves the bundled backend (no download fallback),
   * a figure can be created, plotted and shown through the bundled daemon,
-  * on Linux, the bundled libspectra_wheel renders a frame in-process.
+  * on Linux, the bundled libspectra_wheel renders a frame in-process, also for a
+    session without a backend.
 """
 import os
 import sys
@@ -92,6 +93,21 @@ def main() -> int:
             print(f"FAIL: embed render returned {len(pixels)} bytes")
             return 1
         print(f"bundled embed library renders: {lib}")
+
+        import tempfile
+
+        local = sp.Session(transport="local")
+        fig = local.figure("local")
+        fig.subplot(1, 1, 1).line([0.0, 1.0, 2.0], [0.0, 1.0, 4.0])
+        with tempfile.TemporaryDirectory() as tmp:
+            png = os.path.join(tmp, "local.png")
+            fig.savefig(png)
+            with open(png, "rb") as f:
+                if f.read(8) != b"\x89PNG\r\n\x1a\n":
+                    print("FAIL: a local session saved no PNG")
+                    return 1
+        local.close()
+        print("a session without a backend saves figures")
     print("SMOKE OK")
     return 0
 

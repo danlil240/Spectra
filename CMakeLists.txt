@@ -1282,17 +1282,8 @@ if(SPECTRA_BUILD_APPS AND SPECTRA_RUNTIME_MODE STREQUAL "multiproc")
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/daemon/main.cpp)
         add_executable(spectra-backend
             src/daemon/main.cpp
-            src/daemon/daemon_server.cpp
             src/daemon/agent_message_handler.cpp
-            src/daemon/python_message_handler.cpp
-            src/daemon/topic_message_handler.cpp
-            src/daemon/topic_registry.cpp
             src/daemon/heartbeat_monitor.cpp
-            src/daemon/session_graph.cpp
-            src/daemon/process_manager.cpp
-            src/daemon/figure_store.cpp
-            src/daemon/window_feed.cpp
-            src/daemon/figure_export.cpp
         )
         target_link_libraries(spectra-backend PRIVATE ${_app_runtime})
         target_compile_features(spectra-backend PRIVATE cxx_std_20)

@@ -1,25 +1,7 @@
 // Unit tests for RosCsvExport (E1).
 //
-// These tests do NOT require a ROS2 executor or ImGui context.
-// All logic is exercised through the pure C++ interface using
-// hand-crafted RosPlotManager + LineSeries data injected via a
-// thin test harness (no spinning required).
-//
-// Test structure:
-//   SplitTimestamp         (8)
-//   FormatValue            (5)
-//   FormatInt64            (3)
-//   MakeColumnName         (6)
-//   TimestampHeaders       (2)
-//   FormatTimestampCells   (5)
-//   Construction           (3)
-//   ConfigSetters          (4)
-//   ExportSingleSeries     (10)
-//   ExportRangeFilter      (7)
-//   ExportMultiSeries      (8)
-//   CsvExportResultToString(7)
-//   SaveToFile             (4)
-//   EdgeCases              (6)
+// No ROS 2 executor or ImGui context: the samples come from LineSeries the
+// tests fill.
 
 #include <algorithm>
 #include <cctype>
@@ -28,15 +10,16 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <limits>
+#include <span>
 #include <sstream>
 #include <string>
 #include <vector>
 
 #include <gtest/gtest.h>
 
+#include "plugin/ros_figure_csv.hpp"
 #include "ros_csv_export.hpp"
-#include "ros_export_controller.hpp"
-#include "ros_plot_manager.hpp"
 
 // Pull in non-ROS headers only (no rclcpp needed for these tests).
 #include <spectra/figure.hpp>
@@ -45,238 +28,59 @@
 using namespace spectra::adapters::ros2;
 
 // ---------------------------------------------------------------------------
-// Helpers — build a minimal RosPlotManager-backed environment without a ROS2
-// node.  We use the fact that PlotHandle's series pointer is a plain
-// spectra::LineSeries*, so we can inject data directly without going through
-// the full add_plot() pipeline.
-//
-// TestPlotManager wraps RosPlotManager but exposes a register_test_handle()
-// method that directly populates a PlotEntry via the public handle(id) API.
-//
-// Instead, we subclass nothing — we just build a standalone Figure/LineSeries
-// and test RosCsvExport's static helpers directly, plus we test via a real
-// RosPlotManager whose test entries are seeded through the public API.
-//
-// For the export tests we need a running plot entry. The simplest approach is
-// to use a MockPlotManager that presents a PlotHandle pointing at a real
-// LineSeries without the ROS2 node overhead.  Since RosCsvExport only calls
-// mgr_.handle(id) and h.series->x_data()/y_data(), we can inject via a
-// custom subclass.
+// Helpers
 // ---------------------------------------------------------------------------
 
-// A RosPlotManager that lets tests register synthetic handles.
-class TestExportManager
+// The lines of a test, by id.
+class TestLines
 {
    public:
-    struct FakePlot
+    int add(const std::string&        topic,
+            const std::string&        field_path,
+            const std::vector<float>& x,
+            const std::vector<float>& y)
     {
-        int                              id;
-        std::string                      topic;
-        std::string                      field_path;
-        std::unique_ptr<spectra::Figure> figure;
-        spectra::LineSeries*             series{nullptr};
-    };
-
-    PlotHandle handle(int id) const
-    {
-        for (const auto& p : plots_)
-        {
-            if (p->id == id)
-            {
-                PlotHandle h;
-                h.id          = p->id;
-                h.topic       = p->topic;
-                h.field_path  = p->field_path;
-                h.figure      = p->figure.get();
-                h.axes        = nullptr;
-                h.series      = p->series;
-                h.base_series = p->series;
-                return h;
-            }
-        }
-        PlotHandle bad;
-        bad.id = -1;
-        return bad;
+        spectra::LineSeries line;
+        line.set_x(x);
+        line.set_y(y);
+        RosCsvExport::SeriesData& column = columns_.emplace_back();
+        column.column_name               = RosCsvExport::make_column_name(topic, field_path);
+        RosCsvExport::copy_samples(line, column);
+        return static_cast<int>(columns_.size()) - 1;
     }
 
-    int add(const std::string& topic,
-            const std::string& field_path,
-            std::vector<float> x_vals,
-            std::vector<float> y_vals)
-    {
-        auto entry        = std::make_unique<FakePlot>();
-        entry->id         = next_id_++;
-        entry->topic      = topic;
-        entry->field_path = field_path;
-        spectra::FigureConfig fig_cfg;
-        fig_cfg.width  = 800;
-        fig_cfg.height = 600;
-        entry->figure  = std::make_unique<spectra::Figure>(fig_cfg);
-
-        auto& axes = entry->figure->subplot(1, 1, 1);
-        auto& ls   = axes.line();
-        ls.set_x(x_vals);
-        ls.set_y(y_vals);
-        entry->series = &ls;
-
-        int id = entry->id;
-        plots_.push_back(std::move(entry));
-        return id;
-    }
+    const RosCsvExport::SeriesData& at(int id) const { return columns_.at(id); }
 
    private:
-    std::vector<std::unique_ptr<FakePlot>> plots_;
-    int                                    next_id_{1};
+    std::vector<RosCsvExport::SeriesData> columns_;
 };
-
-// Thin wrapper that satisfies RosCsvExport's constructor constraint while
-// delegating handle() to TestExportManager.
-//
-// Since RosCsvExport holds RosPlotManager& by reference, we cannot swap it
-// at runtime.  Instead we test the static helpers and build_result path by
-// constructing a RosCsvExport manually with a real (empty) RosPlotManager,
-// then use a separate test harness for the higher-level export methods.
-//
-// For higher-level export tests (ExportSingleSeries, ExportMultiSeries etc.)
-// we provide a helper that builds the CSV directly from the TestExportManager
-// by replicating the export logic — or, better, by using a friend-accessor
-// approach.  Since RosCsvExport is not designed with test-injection points in
-// its constructor, we test via a helper class that duplicates the CSV building
-// using only the public static helpers.
 
 class CsvExportTestHarness
 {
    public:
     CsvExportConfig config;
 
-    explicit CsvExportTestHarness() = default;
-
-    // Export all data from a TestExportManager plot.
-    CsvExportResult export_plot(TestExportManager&      mgr,
+    CsvExportResult export_plot(const TestLines&        lines,
                                 int                     id,
                                 RosCsvExport::RangeMode mode  = RosCsvExport::RangeMode::Full,
                                 double                  x_min = 0.0,
                                 double                  x_max = 0.0) const
     {
-        return export_plots(mgr, {id}, mode, x_min, x_max);
+        return export_plots(lines, {id}, mode, x_min, x_max);
     }
 
-    CsvExportResult export_plots(TestExportManager&      mgr,
+    CsvExportResult export_plots(const TestLines&        lines,
                                  const std::vector<int>& ids,
                                  RosCsvExport::RangeMode mode  = RosCsvExport::RangeMode::Full,
                                  double                  x_min = 0.0,
                                  double                  x_max = 0.0) const
     {
-        CsvExportResult bad;
-        bad.ok = false;
-
-        if (ids.empty())
-        {
-            bad.error = "No plot IDs provided";
-            return bad;
-        }
-
-        // Collect series data.
-        struct SD
-        {
-            std::string        column_name;
-            std::vector<float> x;
-            std::vector<float> y;
-        };
-        std::vector<SD> sds;
-
-        for (int id : ids)
-        {
-            PlotHandle h = mgr.handle(id);
-            if (!h.valid())
-            {
-                bad.error = "Plot id " + std::to_string(id) + " not found";
-                return bad;
-            }
-            SD sd;
-            sd.column_name = RosCsvExport::make_column_name(h.topic, h.field_path);
-            auto xs        = h.series->x_data();
-            auto ys        = h.series->y_data();
-            sd.x.assign(xs.begin(), xs.end());
-            sd.y.assign(ys.begin(), ys.end());
-            sds.push_back(std::move(sd));
-        }
-
-        // Collect union of X values.
-        std::vector<double> all_x;
-        for (const auto& sd : sds)
-        {
-            for (float xf : sd.x)
-            {
-                double xd = static_cast<double>(xf);
-                if (mode == RosCsvExport::RangeMode::Visible && (xd < x_min || xd > x_max))
-                    continue;
-                all_x.push_back(xd);
-            }
-        }
-        std::sort(all_x.begin(), all_x.end());
-        {
-            std::vector<double> deduped;
-            for (double v : all_x)
-                if (deduped.empty() || std::abs(v - deduped.back()) > 1e-12)
-                    deduped.push_back(v);
-            all_x = std::move(deduped);
-        }
-
-        // Build headers.
-        auto hdrs = RosCsvExport::timestamp_headers();
-        for (const auto& sd : sds)
-            hdrs.push_back(sd.column_name);
-
-        CsvExportResult result;
-        result.separator_    = config.separator;
-        result.line_ending_  = config.line_ending;
-        result.write_header_ = config.write_header;
-        result.headers       = hdrs;
-        result.column_count  = hdrs.size();
-
-        if (all_x.empty())
-        {
-            result.ok        = true;
-            result.row_count = 0;
-            return result;
-        }
-
-        constexpr double    MATCH_EPS = 1e-9;
-        std::vector<size_t> cursors(sds.size(), 0);
-
-        for (double row_x : all_x)
-        {
-            std::vector<std::string> row;
-
-            int64_t sec = 0, nsec = 0;
-            RosCsvExport::split_timestamp(row_x, 0, sec, nsec);
-            row.push_back(RosCsvExport::format_int64(sec));
-            row.push_back(RosCsvExport::format_int64(nsec));
-            row.push_back(RosCsvExport::format_value(row_x, config.wall_clock_precision));
-
-            for (size_t si = 0; si < sds.size(); ++si)
-            {
-                const auto& sd  = sds[si];
-                size_t&     cur = cursors[si];
-
-                while (cur < sd.x.size() && static_cast<double>(sd.x[cur]) < row_x - MATCH_EPS)
-                    ++cur;
-
-                if (cur < sd.x.size()
-                    && std::abs(static_cast<double>(sd.x[cur]) - row_x) <= MATCH_EPS)
-                    row.push_back(RosCsvExport::format_value(static_cast<double>(sd.y[cur]),
-                                                             config.precision));
-                else
-                    row.push_back(config.missing_value);
-            }
-
-            result.row_data.push_back(std::move(row));
-        }
-
-        result.ok        = true;
-        result.row_count = result.row_data.size();
-        return result;
+        std::vector<RosCsvExport::SeriesData> columns;
+        for (const int id : ids)
+            columns.push_back(lines.at(id));
+        RosCsvExport exporter;
+        exporter.config() = config;
+        return exporter.export_series(columns, mode, x_min, x_max);
     }
 };
 
@@ -467,9 +271,6 @@ TEST(FormatTimestampCells, ExactSecond)
     CsvExportConfig cfg;
     cfg.wall_clock_precision = 3;
 
-    // We need a RosCsvExport instance — use a dummy pattern.
-    // Since RosCsvExport requires RosPlotManager& we can't construct one
-    // without a real bridge.  Instead we test the static path by hand.
     int64_t sec = 0, nsec = 0;
     RosCsvExport::split_timestamp(10.0, 0, sec, nsec);
     EXPECT_EQ(sec, 10);
@@ -576,8 +377,8 @@ TEST(ConfigSetters, WriteHeaderFalse)
 
 TEST(ExportSingleSeries, EmptySeriesYieldsOkZeroRows)
 {
-    TestExportManager mgr;
-    int               id = mgr.add("/topic", "data", {}, {});
+    TestLines mgr;
+    int       id = mgr.add("/topic", "data", {}, {});
 
     CsvExportTestHarness h;
     auto                 r = h.export_plot(mgr, id);
@@ -590,8 +391,8 @@ TEST(ExportSingleSeries, EmptySeriesYieldsOkZeroRows)
 
 TEST(ExportSingleSeries, SinglePointRow)
 {
-    TestExportManager mgr;
-    int               id = mgr.add("/imu", "linear_acceleration.x", {1.0f}, {9.81f});
+    TestLines mgr;
+    int       id = mgr.add("/imu", "linear_acceleration.x", {1.0f}, {9.81f});
 
     CsvExportTestHarness h;
     auto                 r = h.export_plot(mgr, id);
@@ -605,8 +406,8 @@ TEST(ExportSingleSeries, SinglePointRow)
 
 TEST(ExportSingleSeries, ValueColumnIndex3)
 {
-    TestExportManager mgr;
-    int               id = mgr.add("/t", "f", {2.0f}, {3.14f});
+    TestLines mgr;
+    int       id = mgr.add("/t", "f", {2.0f}, {3.14f});
 
     CsvExportTestHarness h;
     auto                 r = h.export_plot(mgr, id);
@@ -618,8 +419,8 @@ TEST(ExportSingleSeries, ValueColumnIndex3)
 
 TEST(ExportSingleSeries, MultipleRows)
 {
-    TestExportManager mgr;
-    int               id = mgr.add("/t", "v", {0.0f, 1.0f, 2.0f}, {10.0f, 20.0f, 30.0f});
+    TestLines mgr;
+    int       id = mgr.add("/t", "v", {0.0f, 1.0f, 2.0f}, {10.0f, 20.0f, 30.0f});
 
     CsvExportTestHarness h;
     auto                 r = h.export_plot(mgr, id);
@@ -629,7 +430,7 @@ TEST(ExportSingleSeries, MultipleRows)
 
 TEST(ExportSingleSeries, RowsAreSortedByTimestamp)
 {
-    TestExportManager mgr;
+    TestLines mgr;
     // LineSeries is appended in order; x_data() preserves insertion order.
     int id = mgr.add("/t", "v", {3.0f, 1.0f, 2.0f}, {30.0f, 10.0f, 20.0f});
 
@@ -647,8 +448,8 @@ TEST(ExportSingleSeries, RowsAreSortedByTimestamp)
 
 TEST(ExportSingleSeries, HeaderContainsColumnName)
 {
-    TestExportManager mgr;
-    int               id = mgr.add("/imu", "angular_velocity.z", {1.0f}, {0.5f});
+    TestLines mgr;
+    int       id = mgr.add("/imu", "angular_velocity.z", {1.0f}, {0.5f});
 
     CsvExportTestHarness h;
     auto                 r = h.export_plot(mgr, id);
@@ -659,8 +460,8 @@ TEST(ExportSingleSeries, HeaderContainsColumnName)
 
 TEST(ExportSingleSeries, HeaderCountIs4)
 {
-    TestExportManager mgr;
-    int               id = mgr.add("/t", "f", {1.0f}, {1.0f});
+    TestLines mgr;
+    int       id = mgr.add("/t", "f", {1.0f}, {1.0f});
 
     CsvExportTestHarness h;
     auto                 r = h.export_plot(mgr, id);
@@ -669,19 +470,10 @@ TEST(ExportSingleSeries, HeaderCountIs4)
     EXPECT_EQ(r.headers.size(), 4u);
 }
 
-TEST(ExportSingleSeries, InvalidIdReturnsError)
-{
-    TestExportManager    mgr;
-    CsvExportTestHarness h;
-    auto                 r = h.export_plot(mgr, 9999);
-    EXPECT_FALSE(r.ok);
-    EXPECT_FALSE(r.error.empty());
-}
-
 TEST(ExportSingleSeries, PrecisionApplied)
 {
-    TestExportManager mgr;
-    int               id = mgr.add("/t", "v", {1.0f}, {3.141592653f});
+    TestLines mgr;
+    int       id = mgr.add("/t", "v", {1.0f}, {3.141592653f});
 
     CsvExportTestHarness h;
     h.config.precision = 3;
@@ -694,8 +486,8 @@ TEST(ExportSingleSeries, PrecisionApplied)
 
 TEST(ExportSingleSeries, WallClockColumnMatchesTimestamp)
 {
-    TestExportManager mgr;
-    int               id = mgr.add("/t", "v", {5.0f}, {1.0f});
+    TestLines mgr;
+    int       id = mgr.add("/t", "v", {5.0f}, {1.0f});
 
     CsvExportTestHarness h;
     h.config.wall_clock_precision = 1;
@@ -712,7 +504,7 @@ TEST(ExportSingleSeries, WallClockColumnMatchesTimestamp)
 
 TEST(ExportRangeFilter, FullModeIncludesAll)
 {
-    TestExportManager mgr;
+    TestLines mgr;
     int id = mgr.add("/t", "v", {1.0f, 2.0f, 3.0f, 4.0f, 5.0f}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
 
     CsvExportTestHarness h;
@@ -722,7 +514,7 @@ TEST(ExportRangeFilter, FullModeIncludesAll)
 
 TEST(ExportRangeFilter, VisibleModeFiltersBelow)
 {
-    TestExportManager mgr;
+    TestLines mgr;
     int id = mgr.add("/t", "v", {1.0f, 2.0f, 3.0f, 4.0f, 5.0f}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
 
     CsvExportTestHarness h;
@@ -732,8 +524,8 @@ TEST(ExportRangeFilter, VisibleModeFiltersBelow)
 
 TEST(ExportRangeFilter, VisibleModeFiltersAbove)
 {
-    TestExportManager mgr;
-    int               id = mgr.add("/t", "v", {1.0f, 2.0f, 3.0f}, {1.0f, 2.0f, 3.0f});
+    TestLines mgr;
+    int       id = mgr.add("/t", "v", {1.0f, 2.0f, 3.0f}, {1.0f, 2.0f, 3.0f});
 
     CsvExportTestHarness h;
     auto                 r = h.export_plot(mgr, id, RosCsvExport::RangeMode::Visible, 0.0, 2.0);
@@ -742,8 +534,8 @@ TEST(ExportRangeFilter, VisibleModeFiltersAbove)
 
 TEST(ExportRangeFilter, ExactBoundaryIncluded)
 {
-    TestExportManager mgr;
-    int               id = mgr.add("/t", "v", {1.0f, 2.0f, 3.0f}, {1.0f, 2.0f, 3.0f});
+    TestLines mgr;
+    int       id = mgr.add("/t", "v", {1.0f, 2.0f, 3.0f}, {1.0f, 2.0f, 3.0f});
 
     CsvExportTestHarness h;
     auto                 r = h.export_plot(mgr, id, RosCsvExport::RangeMode::Visible, 1.0, 3.0);
@@ -752,8 +544,8 @@ TEST(ExportRangeFilter, ExactBoundaryIncluded)
 
 TEST(ExportRangeFilter, EmptyRangeYieldsZeroRows)
 {
-    TestExportManager mgr;
-    int               id = mgr.add("/t", "v", {1.0f, 2.0f}, {1.0f, 2.0f});
+    TestLines mgr;
+    int       id = mgr.add("/t", "v", {1.0f, 2.0f}, {1.0f, 2.0f});
 
     CsvExportTestHarness h;
     auto                 r = h.export_plot(mgr, id, RosCsvExport::RangeMode::Visible, 5.0, 10.0);
@@ -763,8 +555,8 @@ TEST(ExportRangeFilter, EmptyRangeYieldsZeroRows)
 
 TEST(ExportRangeFilter, RangeDataValuesCorrect)
 {
-    TestExportManager mgr;
-    int               id = mgr.add("/t", "v", {1.0f, 2.0f, 3.0f}, {10.0f, 20.0f, 30.0f});
+    TestLines mgr;
+    int       id = mgr.add("/t", "v", {1.0f, 2.0f, 3.0f}, {10.0f, 20.0f, 30.0f});
 
     CsvExportTestHarness h;
     auto                 r = h.export_plot(mgr, id, RosCsvExport::RangeMode::Visible, 2.0, 3.0);
@@ -776,8 +568,8 @@ TEST(ExportRangeFilter, RangeDataValuesCorrect)
 
 TEST(ExportRangeFilter, TimestampSecCorrectInRange)
 {
-    TestExportManager mgr;
-    int               id = mgr.add("/t", "v", {10.5f, 11.5f}, {1.0f, 2.0f});
+    TestLines mgr;
+    int       id = mgr.add("/t", "v", {10.5f, 11.5f}, {1.0f, 2.0f});
 
     CsvExportTestHarness h;
     auto                 r = h.export_plot(mgr, id, RosCsvExport::RangeMode::Visible, 10.0, 11.0);
@@ -793,9 +585,9 @@ TEST(ExportRangeFilter, TimestampSecCorrectInRange)
 
 TEST(ExportMultiSeries, TwoSeriesSameX)
 {
-    TestExportManager mgr;
-    int               id1 = mgr.add("/t1", "v1", {1.0f, 2.0f}, {10.0f, 20.0f});
-    int               id2 = mgr.add("/t2", "v2", {1.0f, 2.0f}, {100.0f, 200.0f});
+    TestLines mgr;
+    int       id1 = mgr.add("/t1", "v1", {1.0f, 2.0f}, {10.0f, 20.0f});
+    int       id2 = mgr.add("/t2", "v2", {1.0f, 2.0f}, {100.0f, 200.0f});
 
     CsvExportTestHarness h;
     auto                 r = h.export_plots(mgr, {id1, id2});
@@ -806,9 +598,9 @@ TEST(ExportMultiSeries, TwoSeriesSameX)
 
 TEST(ExportMultiSeries, HeaderContainsBothColumns)
 {
-    TestExportManager mgr;
-    int               id1 = mgr.add("/a", "x", {1.0f}, {1.0f});
-    int               id2 = mgr.add("/b", "y", {1.0f}, {2.0f});
+    TestLines mgr;
+    int       id1 = mgr.add("/a", "x", {1.0f}, {1.0f});
+    int       id2 = mgr.add("/b", "y", {1.0f}, {2.0f});
 
     CsvExportTestHarness h;
     auto                 r = h.export_plots(mgr, {id1, id2});
@@ -820,9 +612,9 @@ TEST(ExportMultiSeries, HeaderContainsBothColumns)
 
 TEST(ExportMultiSeries, MissingValueOnMismatchedX)
 {
-    TestExportManager mgr;
-    int               id1 = mgr.add("/t1", "v1", {1.0f, 2.0f, 3.0f}, {1.0f, 2.0f, 3.0f});
-    int               id2 = mgr.add("/t2", "v2", {2.0f}, {99.0f});   // only at t=2
+    TestLines mgr;
+    int       id1 = mgr.add("/t1", "v1", {1.0f, 2.0f, 3.0f}, {1.0f, 2.0f, 3.0f});
+    int       id2 = mgr.add("/t2", "v2", {2.0f}, {99.0f});   // only at t=2
 
     CsvExportTestHarness h;
     h.config.missing_value = "N/A";
@@ -841,10 +633,10 @@ TEST(ExportMultiSeries, MissingValueOnMismatchedX)
 
 TEST(ExportMultiSeries, UnionOfXCovers3Series)
 {
-    TestExportManager mgr;
-    int               id1 = mgr.add("/t1", "v1", {1.0f}, {1.0f});
-    int               id2 = mgr.add("/t2", "v2", {2.0f}, {2.0f});
-    int               id3 = mgr.add("/t3", "v3", {3.0f}, {3.0f});
+    TestLines mgr;
+    int       id1 = mgr.add("/t1", "v1", {1.0f}, {1.0f});
+    int       id2 = mgr.add("/t2", "v2", {2.0f}, {2.0f});
+    int       id3 = mgr.add("/t3", "v3", {3.0f}, {3.0f});
 
     CsvExportTestHarness h;
     auto                 r = h.export_plots(mgr, {id1, id2, id3});
@@ -854,28 +646,18 @@ TEST(ExportMultiSeries, UnionOfXCovers3Series)
 
 TEST(ExportMultiSeries, EmptyIdsReturnsError)
 {
-    TestExportManager    mgr;
+    TestLines            mgr;
     CsvExportTestHarness h;
     auto                 r = h.export_plots(mgr, {});
     EXPECT_FALSE(r.ok);
     EXPECT_FALSE(r.error.empty());
 }
 
-TEST(ExportMultiSeries, InvalidOneIdReturnsError)
-{
-    TestExportManager    mgr;
-    int                  id1 = mgr.add("/t", "v", {1.0f}, {1.0f});
-    CsvExportTestHarness h;
-    auto                 r = h.export_plots(mgr, {id1, 9999});
-    EXPECT_FALSE(r.ok);
-    EXPECT_FALSE(r.error.empty());
-}
-
 TEST(ExportMultiSeries, ValuesCorrectForBothSeries)
 {
-    TestExportManager mgr;
-    int               id1 = mgr.add("/a", "x", {1.0f}, {42.0f});
-    int               id2 = mgr.add("/b", "y", {1.0f}, {-7.5f});
+    TestLines mgr;
+    int       id1 = mgr.add("/a", "x", {1.0f}, {42.0f});
+    int       id2 = mgr.add("/b", "y", {1.0f}, {-7.5f});
 
     CsvExportTestHarness h;
     auto                 r = h.export_plots(mgr, {id1, id2});
@@ -887,7 +669,7 @@ TEST(ExportMultiSeries, ValuesCorrectForBothSeries)
 
 TEST(ExportMultiSeries, DuplicateXDeduped)
 {
-    TestExportManager mgr;
+    TestLines mgr;
     // Both series have the same X values — union should have 2 rows, not 4.
     int id1 = mgr.add("/t1", "v1", {1.0f, 2.0f}, {10.0f, 20.0f});
     int id2 = mgr.add("/t2", "v2", {1.0f, 2.0f}, {100.0f, 200.0f});
@@ -910,8 +692,8 @@ TEST(CsvExportResultToString, EmptyResultReturnsEmpty)
 
 TEST(CsvExportResultToString, HeaderPresent)
 {
-    TestExportManager mgr;
-    int               id = mgr.add("/t", "v", {1.0f}, {1.0f});
+    TestLines mgr;
+    int       id = mgr.add("/t", "v", {1.0f}, {1.0f});
 
     CsvExportTestHarness h;
     auto                 r = h.export_plot(mgr, id);
@@ -924,8 +706,8 @@ TEST(CsvExportResultToString, HeaderPresent)
 
 TEST(CsvExportResultToString, SeparatorUsedBetweenColumns)
 {
-    TestExportManager mgr;
-    int               id = mgr.add("/t", "v", {1.0f}, {1.0f});
+    TestLines mgr;
+    int       id = mgr.add("/t", "v", {1.0f}, {1.0f});
 
     CsvExportTestHarness h;
     h.config.separator = ';';
@@ -938,8 +720,8 @@ TEST(CsvExportResultToString, SeparatorUsedBetweenColumns)
 
 TEST(CsvExportResultToString, TabSeparator)
 {
-    TestExportManager mgr;
-    int               id = mgr.add("/t", "v", {2.0f}, {5.0f});
+    TestLines mgr;
+    int       id = mgr.add("/t", "v", {2.0f}, {5.0f});
 
     CsvExportTestHarness h;
     h.config.separator = '\t';
@@ -951,8 +733,8 @@ TEST(CsvExportResultToString, TabSeparator)
 
 TEST(CsvExportResultToString, NoHeaderWhenDisabled)
 {
-    TestExportManager mgr;
-    int               id = mgr.add("/t", "v", {1.0f}, {1.0f});
+    TestLines mgr;
+    int       id = mgr.add("/t", "v", {1.0f}, {1.0f});
 
     CsvExportTestHarness h;
     h.config.write_header = false;
@@ -964,8 +746,8 @@ TEST(CsvExportResultToString, NoHeaderWhenDisabled)
 
 TEST(CsvExportResultToString, RowCountMatchesNewlines)
 {
-    TestExportManager mgr;
-    int               id = mgr.add("/t", "v", {1.0f, 2.0f, 3.0f}, {1.0f, 2.0f, 3.0f});
+    TestLines mgr;
+    int       id = mgr.add("/t", "v", {1.0f, 2.0f, 3.0f}, {1.0f, 2.0f, 3.0f});
 
     CsvExportTestHarness h;
     auto                 r = h.export_plot(mgr, id);
@@ -978,8 +760,8 @@ TEST(CsvExportResultToString, RowCountMatchesNewlines)
 
 TEST(CsvExportResultToString, ZeroRowsOnlyHeader)
 {
-    TestExportManager mgr;
-    int               id = mgr.add("/t", "v", {}, {});
+    TestLines mgr;
+    int       id = mgr.add("/t", "v", {}, {});
 
     CsvExportTestHarness h;
     auto                 r = h.export_plot(mgr, id);
@@ -991,8 +773,8 @@ TEST(CsvExportResultToString, ZeroRowsOnlyHeader)
 
 TEST(CsvExportResultToString, CustomLineEnding)
 {
-    TestExportManager mgr;
-    int               id = mgr.add("/t", "v", {1.0f}, {1.0f});
+    TestLines mgr;
+    int       id = mgr.add("/t", "v", {1.0f}, {1.0f});
 
     CsvExportTestHarness h;
     h.config.line_ending = "\r\n";
@@ -1021,8 +803,8 @@ TEST(SaveToFile, EmptyPathReturnsFalse)
 
 TEST(SaveToFile, WritesAndCanBeRead)
 {
-    TestExportManager mgr;
-    int               id = mgr.add("/sensor", "value", {1.0f, 2.0f}, {10.0f, 20.0f});
+    TestLines mgr;
+    int       id = mgr.add("/sensor", "value", {1.0f, 2.0f}, {10.0f, 20.0f});
 
     CsvExportTestHarness h;
     auto                 r = h.export_plot(mgr, id);
@@ -1042,8 +824,8 @@ TEST(SaveToFile, WritesAndCanBeRead)
 
 TEST(SaveToFile, ContentMatchesToString)
 {
-    TestExportManager mgr;
-    int               id = mgr.add("/t", "v", {5.0f}, {42.0f});
+    TestLines mgr;
+    int       id = mgr.add("/t", "v", {5.0f}, {42.0f});
 
     CsvExportTestHarness h;
     auto                 r = h.export_plot(mgr, id);
@@ -1064,7 +846,7 @@ TEST(SaveToFile, ContentMatchesToString)
 
 TEST(EdgeCases, SingleSeriesNoPoints)
 {
-    TestExportManager    mgr;
+    TestLines            mgr;
     int                  id = mgr.add("/t", "v", {}, {});
     CsvExportTestHarness h;
     auto                 r = h.export_plot(mgr, id);
@@ -1074,7 +856,7 @@ TEST(EdgeCases, SingleSeriesNoPoints)
 
 TEST(EdgeCases, LargeTimestampSec)
 {
-    TestExportManager mgr;
+    TestLines mgr;
     // ~2024 epoch seconds ≈ 1.7e9
     int                  id = mgr.add("/t", "v", {1720000000.0f}, {1.0f});
     CsvExportTestHarness h;
@@ -1088,7 +870,7 @@ TEST(EdgeCases, LargeTimestampSec)
 
 TEST(EdgeCases, NegativeValue)
 {
-    TestExportManager    mgr;
+    TestLines            mgr;
     int                  id = mgr.add("/t", "v", {1.0f}, {-999.5f});
     CsvExportTestHarness h;
     auto                 r = h.export_plot(mgr, id);
@@ -1098,7 +880,7 @@ TEST(EdgeCases, NegativeValue)
 
 TEST(EdgeCases, PrecisionZeroTruncates)
 {
-    TestExportManager    mgr;
+    TestLines            mgr;
     int                  id = mgr.add("/t", "v", {1.0f}, {3.7f});
     CsvExportTestHarness h;
     h.config.precision = 0;
@@ -1109,7 +891,7 @@ TEST(EdgeCases, PrecisionZeroTruncates)
 
 TEST(EdgeCases, MissingValueEmptyByDefault)
 {
-    TestExportManager    mgr;
+    TestLines            mgr;
     int                  id1 = mgr.add("/t1", "v1", {1.0f, 2.0f}, {1.0f, 2.0f});
     int                  id2 = mgr.add("/t2", "v2", {3.0f}, {3.0f});   // no overlap with id1
     CsvExportTestHarness h;
@@ -1121,10 +903,10 @@ TEST(EdgeCases, MissingValueEmptyByDefault)
 
 TEST(EdgeCases, ColumnCountAlwaysTimestampPlusN)
 {
-    TestExportManager mgr;
-    int               id1 = mgr.add("/a", "x", {1.0f}, {1.0f});
-    int               id2 = mgr.add("/b", "y", {1.0f}, {2.0f});
-    int               id3 = mgr.add("/c", "z", {1.0f}, {3.0f});
+    TestLines mgr;
+    int       id1 = mgr.add("/a", "x", {1.0f}, {1.0f});
+    int       id2 = mgr.add("/b", "y", {1.0f}, {2.0f});
+    int       id3 = mgr.add("/c", "z", {1.0f}, {3.0f});
 
     CsvExportTestHarness h;
     auto                 r1 = h.export_plots(mgr, {id1});
@@ -1137,7 +919,7 @@ TEST(EdgeCases, ColumnCountAlwaysTimestampPlusN)
 }
 
 // ---------------------------------------------------------------------------
-// export_series() � series the caller collected itself (the shell's SubplotManager)
+// export_series() � series the caller collected itself
 // ---------------------------------------------------------------------------
 
 namespace
@@ -1184,7 +966,7 @@ TEST(ExportSeries, SeriesOffsetsAreInTheExportedValues)
     EXPECT_EQ(r.row_count, 2u);
 }
 
-TEST(ExportSeries, WorksWithoutPlotManager)
+TEST(ExportSeries, OneSeriesWithTimestampColumns)
 {
     RosCsvExport exporter;
     auto         r = exporter.export_series({make_series("a", {1.0f, 2.0f}, {10.0f, 20.0f})});
@@ -1193,14 +975,6 @@ TEST(ExportSeries, WorksWithoutPlotManager)
     EXPECT_EQ(r.column_count, 4u);
     ASSERT_EQ(r.headers.size(), 4u);
     EXPECT_EQ(r.headers[3], "a");
-}
-
-TEST(ExportSeries, PlotManagerPathReportsMissingManager)
-{
-    RosCsvExport exporter;
-    auto         r = exporter.export_plot(1);
-    EXPECT_FALSE(r.ok);
-    EXPECT_FALSE(r.error.empty());
 }
 
 TEST(ExportSeries, TimeOriginShiftsTimestampCells)
@@ -1227,97 +1001,6 @@ TEST(ExportSeries, RowsAreTheUnionOfTimestamps)
     EXPECT_EQ(r.row_data[2][3], "");   // a has no sample at t=3
 }
 
-// ---------------------------------------------------------------------------
-// RosExportController � helpers that need no ROS graph
-// ---------------------------------------------------------------------------
-
-TEST(ExportController, MakeExportPathUsesPrefixStampAndExtension)
-{
-    const std::time_t when = 1700000000;
-    const auto path = RosExportController::make_export_path("/tmp/out", "plots", ".csv", when);
-    EXPECT_EQ(path.rfind("/tmp/out/plots_", 0), 0u);
-    EXPECT_EQ(path.substr(path.size() - 4), ".csv");
-    // 8 digits, '_', 6 digits between the prefix and the extension.
-    const std::string stamp = path.substr(std::string("/tmp/out/plots_").size(), 15);
-    ASSERT_EQ(stamp.size(), 15u);
-    EXPECT_EQ(stamp[8], '_');
-    for (std::size_t i = 0; i < stamp.size(); ++i)
-    {
-        if (i != 8)
-        {
-            EXPECT_TRUE(std::isdigit(static_cast<unsigned char>(stamp[i]))) << stamp;
-        }
-    }
-}
-
-TEST(ExportController, MakeExportPathKeepsTrailingSlash)
-{
-    const auto path = RosExportController::make_export_path("/tmp/out/", "x", ".tsv", 1700000000);
-    EXPECT_EQ(path.find("//"), std::string::npos);
-}
-
-TEST(ExportController, UniqueColumnNameDisambiguatesRepeats)
-{
-    const auto base = RosCsvExport::make_column_name("/t", "x");
-    EXPECT_EQ(RosExportController::unique_column_name("/t", "x", 1, {}), base);
-    const auto second = RosExportController::unique_column_name("/t", "x", 2, {base});
-    EXPECT_EQ(second, base + " (plot 2)");
-    const auto third = RosExportController::unique_column_name("/t", "x", 2, {base, second});
-    EXPECT_NE(third, second);
-    EXPECT_NE(third, base);
-}
-
-TEST(ExportController, DefaultExportDirIsNeverEmpty)
-{
-    EXPECT_FALSE(RosExportController::default_export_dir().empty());
-}
-
-TEST(ExportController, ExportCsvSeriesWritesFile)
-{
-    namespace fs       = std::filesystem;
-    const fs::path dir = fs::temp_directory_path() / "spectra_ros_export_ctl_test";
-    fs::remove_all(dir);
-    const std::string path = (dir / "nested" / "out.csv").string();
-
-    RosExportController ctl;
-    const auto          out = ctl.export_csv_series({make_series("a", {1.0f, 2.0f}, {5.0f, 6.0f}),
-                                                     make_series("b", {1.0f, 2.0f}, {7.0f, 8.0f})},
-                                           path,
-                                           0.0);
-    ASSERT_TRUE(out.ok) << out.error;
-    EXPECT_EQ(out.rows, 2u);
-    EXPECT_EQ(out.series, 2u);
-    EXPECT_EQ(out.columns, 5u);
-
-    std::ifstream in(path);
-    ASSERT_TRUE(in.good());
-    std::string header;
-    std::getline(in, header);
-    EXPECT_EQ(header, "timestamp_sec,timestamp_nsec,wall_clock,a,b");
-    std::string row;
-    ASSERT_TRUE(static_cast<bool>(std::getline(in, row)));
-    EXPECT_NE(row.find("5.000000000,7.000000000"), std::string::npos) << row;
-    fs::remove_all(dir);
-}
-
-TEST(ExportController, ExportCsvSeriesRejectsEmptyInput)
-{
-    RosExportController ctl;
-    EXPECT_FALSE(ctl.export_csv_series({}, "/tmp/never.csv", 0.0).ok);
-    EXPECT_FALSE(ctl.export_csv_series({make_series("a", {1.0f}, {1.0f})}, "", 0.0).ok);
-}
-
-TEST(ExportController, ExportWithoutPlotsFailsCleanly)
-{
-    RosExportController ctl;   // never bound
-    const auto          out = ctl.export_csv("/tmp/never.csv", ExportScope::All);
-    EXPECT_FALSE(out.ok);
-    EXPECT_FALSE(out.error.empty());
-    EXPECT_FALSE(out.message().empty());
-    EXPECT_FALSE(ctl.recording());
-    EXPECT_TRUE(ctl.record_chip_text().empty());
-}
-
 TEST(RosCsvExportHeader, NamesWithTheSeparatorAreQuoted)
 {
     RosCsvExport::SeriesData sd;
@@ -1329,4 +1012,87 @@ TEST(RosCsvExportHeader, NamesWithTheSeparatorAreQuoted)
     ASSERT_TRUE(result.ok) << result.error;
     EXPECT_NE(result.to_string().find(",\"norm($/a.x, $/a.y)\""), std::string::npos)
         << result.to_string();
+}
+
+// Hours after the start one rounding step of the time is more than 1e-12 s.
+TEST(ExportSeries, OneMessageIsOneRowAfterHours)
+{
+    std::vector<double> a;
+    std::vector<double> b;
+    for (int i = 0; i < 10; ++i)
+    {
+        a.push_back(20'000.1 + i * 1e-3);
+        b.push_back(std::nextafter(a.back(), 1e9));
+    }
+    const std::vector<double> y(a.size(), 1.0);
+    const auto r = RosCsvExport().export_series({make_series("a", a, y), make_series("b", b, y)});
+    ASSERT_TRUE(r.ok) << r.error;
+    ASSERT_EQ(r.row_count, a.size());
+    for (const auto& row : r.row_data)
+    {
+        EXPECT_EQ(row[3], "1.000000000");
+        EXPECT_EQ(row[4], "1.000000000");
+    }
+}
+
+// The same through the lines: one starts later and one has lost its oldest
+// samples, so they store X relative to different offsets.
+TEST(ExportSeries, OneMessageIsOneRowWithDifferentOffsets)
+{
+    spectra::LineSeries a;
+    spectra::LineSeries b;
+    spectra::LineSeries c;
+    constexpr int       kMessages = 3000;
+    for (int i = 0; i < kMessages; ++i)
+    {
+        const double x = 0.123456789 + i * 10.0001;   // more than 8 hours
+        a.append(x, 1.0);
+        b.append(x, 2.0);
+        if (i >= 701)
+            c.append(x, 3.0);
+    }
+    b.erase_before(0.123456789 + 300.5 * 10.0001);
+    ASSERT_NE(a.x_offset(), c.x_offset());
+
+    RosCsvExport::SeriesData columns[3];
+    RosCsvExport::copy_samples(a, columns[0]);
+    RosCsvExport::copy_samples(b, columns[1]);
+    RosCsvExport::copy_samples(c, columns[2]);
+    const auto r = RosCsvExport().export_series({columns[0], columns[1], columns[2]});
+    ASSERT_TRUE(r.ok) << r.error;
+    ASSERT_EQ(r.row_count, size_t{kMessages});
+    for (size_t i = 0; i < r.row_count; ++i)
+    {
+        ASSERT_EQ(r.row_data[i][4].empty(), i < 301) << i;
+        ASSERT_EQ(r.row_data[i][5].empty(), i < 701) << i;
+    }
+}
+
+// The add-on's export: X starts at zero, the file has the ROS time.
+TEST(RosFigureCsv, RosTimesOfTwoLinesWithoutTheirBreaks)
+{
+    constexpr int64_t         kOrigin = 1'700'000'000'123'456'789;
+    const double              nan     = std::numeric_limits<double>::quiet_NaN();
+    spectra::LineSeries       a;
+    spectra::LineSeries       b;
+    const std::vector<double> xa{0.0, 0.5, 1.0};
+    const std::vector<double> ya{1.0, nan, 3.0};
+    const std::vector<double> xb{0.0};
+    const std::vector<double> yb{7.0};
+    a.set_x(std::span<const double>(xa));
+    a.set_y(std::span<const double>(ya));
+    b.set_x(std::span<const double>(xb));
+    b.set_y(std::span<const double>(yb));
+    const RosCsvLine lines[] = {{&a, "/a/data", kOrigin}, {&b, "/b/data", kOrigin + 1'000'000'000}};
+    const auto       csv     = ros_lines_csv(lines);
+    ASSERT_TRUE(csv.ok) << csv.error;
+    ASSERT_EQ(csv.row_count, 2u);
+    EXPECT_EQ(csv.row_data[0][0], "1700000000");
+    EXPECT_EQ(csv.row_data[0][1], "123456789");
+    EXPECT_EQ(csv.row_data[0][4], "");
+    EXPECT_EQ(csv.row_data[1][0], "1700000001");
+    EXPECT_EQ(csv.row_data[1][1], "123456789");
+    EXPECT_EQ(csv.row_data[1][3], "3.000000000");
+    EXPECT_EQ(csv.row_data[1][4], "7.000000000");
+    EXPECT_FALSE(ros_lines_csv({}).ok);
 }

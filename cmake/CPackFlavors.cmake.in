@@ -72,7 +72,7 @@ elseif(SPECTRA_CPACK_FLAVOR STREQUAL "px4" OR SPECTRA_CPACK_FLAVOR STREQUAL "ros
         set(CPACK_PACKAGE_INSTALL_DIRECTORY "Spectra ROS")
         set(CPACK_PACKAGE_INSTALL_REGISTRY_KEY "Spectra ROS")
         # dpkg-shlibdeps finds no package for a ROS library (ROS packages carry
-        # no shlibs files), so name what spectra-ros and the plugin link, and
+        # no shlibs files), so name what spectra-ros-analyze and the plugin link, and
         # the storage plugins that read .db3 and .mcap bags.
         # ros-environment sets ROS_DISTRO, which the app checks before it
         # loads the plugin.

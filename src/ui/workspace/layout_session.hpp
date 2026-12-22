@@ -39,7 +39,10 @@ class LayoutSession
     // owned; clear it before the provider goes away.
     void                 set_ulog_provider(UlogBindingProvider* provider) { ulog_ = provider; }
     UlogBindingProvider* ulog_provider() const { return ulog_; }
-    BindingResolver      resolver() { return BindingResolver(topics_, &csv_, ulog_); }
+    // Resolves the bindings of an add-on's own URI scheme ("ros"); an empty
+    // @p fn takes it back.
+    void            set_binding_provider(const std::string& scheme, BindingFn fn);
+    BindingResolver resolver() { return BindingResolver(topics_, &csv_, ulog_, &addon_bindings_); }
 
     void set_open_handler(OpenFn fn) { open_fn_ = std::move(fn); }
     bool open(const std::string& path) { return open_fn_ ? open_fn_(path) : false; }
@@ -88,6 +91,7 @@ class LayoutSession
     TopicBindingProvider*          topics_   = nullptr;
     UlogBindingProvider*           ulog_     = nullptr;
     FileCsvBindingProvider         csv_;
+    BindingFns                     addon_bindings_;
     RecentLayouts                  recent_;
     OpenFn                         open_fn_;
     std::vector<std::string>       pending_opens_;

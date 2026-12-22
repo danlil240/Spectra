@@ -144,8 +144,6 @@ class RosPanels
     void draw_topic_list(bool* p_open);
     void draw_topic_echo(bool* p_open);
     void draw_topic_stats(bool* p_open);
-    // The plot Topic Stats offers its series controls for (-1 = none).
-    void set_stats_plot_slot(std::function<int()> slot) { stats_plot_slot_ = std::move(slot); }
     void draw_bag_info(bool* p_open);
     void draw_bag_playback(bool* p_open);
     void draw_log_viewer(bool* p_open);
@@ -235,8 +233,8 @@ class RosPanels
 
     // Topics of the open bag: the Topic Monitor counts them from playback.
     std::unordered_set<std::string> bag_topic_names_;
-
-    std::function<int()> stats_plot_slot_;
+    // Frames until Bag Playback comes to the front, after a bag was opened.
+    int raise_playback_{0};
 
     uint64_t arrival_listener_{0};
     uint64_t topic_listener_{0};

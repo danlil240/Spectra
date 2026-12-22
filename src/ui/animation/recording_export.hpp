@@ -219,6 +219,9 @@ class RecordingSession
 
     // Frame buffer (RGBA, width * height * 4 bytes)
     std::vector<uint8_t> frame_buffer_;
+    // The picture encoded last, and its file: a repeated one is not encoded again.
+    std::vector<uint8_t> last_frame_;
+    std::string          last_png_;
 
     // Timing
     float start_wall_time_ = 0.0f;
@@ -230,6 +233,7 @@ class RecordingSession
     struct GifState
     {
         std::vector<std::vector<uint8_t>> frames;                  // Indexed frames
+        std::vector<uint32_t>             repeats;                 // How often each one is shown
         std::vector<uint8_t>              global_palette;          // RGB palette bytes
         std::vector<Color>                global_palette_colors;   // Cached palette Colors
         bool                              palette_computed = false;

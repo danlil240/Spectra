@@ -15,6 +15,7 @@ endif()
 add_library(spectra_ros_plugin MODULE
     ros_plugin.cpp
     ros_plugin_window.cpp
+    ros_plugin_window_state.cpp
     stb_image_impl.cpp
     ${CMAKE_SOURCE_DIR}/third_party/tinyfiledialogs.cpp
     $<TARGET_OBJECTS:spectra_ros_core_objects>
@@ -46,7 +47,7 @@ file(CONFIGURE OUTPUT ${_ros_plugin_manifest}
   \"build_id\": \"@SPECTRA_BUILD_ID@\",
   \"requires_env\": {\"ROS_DISTRO\": \"@_ros_distro@\"},
   \"requires_hint\": \"ROS 2 @_ros_distro@: source /opt/ros/@_ros_distro@/setup.bash\",
-  \"file_extensions\": [\"db3\", \"mcap\"],
+  \"file_extensions\": [\"db3\", \"mcap\", \"spectra-ros-session\"],
   \"opens_directories\": true,
   \"description\": \"ROS 2 topics, TF, 3D scene, bags, parameters and services\"
 }

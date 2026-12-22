@@ -1497,49 +1497,6 @@ TEST(SessionV3, VersionOneFileLoadsWithDefaults)
 }
 
 // ===========================================================================
-// Suite: launch choice
-// ===========================================================================
-
-TEST(StartupSession, NoFlagsWithoutAutosaveStartsEmpty)
-{
-    EXPECT_FALSE(ros2::choose_startup_session("", false, "/cfg/auto.json", false).has_value());
-}
-
-TEST(StartupSession, NoFlagsWithAutosaveRestoresIt)
-{
-    const auto choice = ros2::choose_startup_session("", false, "/cfg/auto.json", true);
-    ASSERT_TRUE(choice.has_value());
-    EXPECT_EQ(*choice, "/cfg/auto.json");
-}
-
-TEST(StartupSession, SessionFlagWinsOverAutosave)
-{
-    const auto choice = ros2::choose_startup_session("/p/a.session", false, "/cfg/auto.json", true);
-    ASSERT_TRUE(choice.has_value());
-    EXPECT_EQ(*choice, "/p/a.session");
-}
-
-TEST(StartupSession, SessionFlagWinsWithoutAutosave)
-{
-    const auto choice =
-        ros2::choose_startup_session("/p/a.session", false, "/cfg/auto.json", false);
-    ASSERT_TRUE(choice.has_value());
-    EXPECT_EQ(*choice, "/p/a.session");
-}
-
-TEST(StartupSession, NoRestoreStartsEmptyEvenWithAutosave)
-{
-    EXPECT_FALSE(ros2::choose_startup_session("", true, "/cfg/auto.json", true).has_value());
-}
-
-TEST(StartupSession, SessionFlagStillLoadsWithNoRestore)
-{
-    const auto choice = ros2::choose_startup_session("/p/a.session", true, "/cfg/auto.json", true);
-    ASSERT_TRUE(choice.has_value());
-    EXPECT_EQ(*choice, "/p/a.session");
-}
-
-// ===========================================================================
 // Suite: write_session / read_session leave the recent list alone
 // ===========================================================================
 

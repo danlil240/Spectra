@@ -94,6 +94,10 @@ class WindowHostImpl final : public WindowHost
     {
         ui_.layout_session.set_ulog_provider(provider);
     }
+    void set_binding_provider(const std::string& scheme, BindingFn fn) override
+    {
+        ui_.layout_session.set_binding_provider(scheme, std::move(fn));
+    }
     void set_app_identity(std::string name, std::function<std::string()> document) override
     {
         ui_.document.set_ask_untitled(name.empty());

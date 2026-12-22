@@ -5,7 +5,7 @@
 // A "session" captures everything needed to reconstruct the user's current
 // workspace when spectra-ros is next launched:
 //
-//   - Active subscriptions (RosPlotManager / SubplotManager plots):
+//   - Active subscriptions (plots):
 //       topic, field_path, message type, subplot slot, time-window
 //   - Expression plots (ExpressionPlot entries):
 //       expression string, variable→topic/field bindings, label
@@ -26,11 +26,10 @@
 //   - Each entry: { "path": "...", "node": "...", "saved_at": "<ISO8601>" }
 //
 // Autosave:
-//   RosAppShell writes ros_autosave.session.json (config dir) on clean exit and
-//   when the plot layout changes, and restores it at launch when no --session
-//   is given (choose_startup_session).  It never writes to a loaded session
-//   file; only an explicit Save does.  RosSessionManager::auto_save() remains
-//   as a helper that saves to the last-used path.
+//   The add-on writes ros_autosave.session.json (config dir) for windows started
+//   as spectra-ros and restores it at the next start.  It never writes to a
+//   loaded session file.  RosSessionManager::auto_save() saves to the last-used
+//   path.
 //
 // Thread-safety:
 //   All RosSessionManager methods must be called from the render thread.
@@ -89,7 +88,7 @@ struct SeriesStyleEntry
 };
 
 // ---------------------------------------------------------------------------
-// SubscriptionEntry — one active plot (RosPlotManager or SubplotManager slot)
+// SubscriptionEntry — one active plot
 // ---------------------------------------------------------------------------
 
 struct SubscriptionEntry
@@ -102,8 +101,8 @@ struct SubscriptionEntry
     // Empty = auto-detect on restore.
     std::string type_name;
 
-    // 0 = RosPlotManager standalone plot (no subplot grid)
-    // >0 = 1-based SubplotManager slot index
+    // 0 = a plot of its own (no subplot grid)
+    // >0 = 1-based slot of the grid
     int subplot_slot{0};
 
     // Per-plot scroll/time-window override (seconds).
@@ -156,7 +155,7 @@ struct ExpressionEntry
     };
     std::vector<VarBinding> bindings;
 
-    // 0 = standalone; >0 = SubplotManager slot.
+    // 0 = a plot of its own; >0 = 1-based slot of the grid.
     int subplot_slot{0};
 
     // Which clock places the input samples, and the look of the series.
@@ -346,32 +345,6 @@ struct LoadResult
 // SessionMergeOptions — import content from another session without replacing
 // layout / panels (Phase B7).
 // ---------------------------------------------------------------------------
-
-struct SessionMergeOptions
-{
-    bool subscriptions      = true;
-    bool expressions        = true;
-    bool expression_presets = true;
-    bool displays           = false;
-};
-
-// Merge `incoming` into `base`.  Layout, panels, imgui, and camera come from
-// `base`.  Duplicate subscriptions (topic + field + slot) are skipped.
-RosSession merge_sessions(const RosSession&   base,
-                          const RosSession&   incoming,
-                          SessionMergeOptions options = {});
-
-// ---------------------------------------------------------------------------
-// Launch choice
-// ---------------------------------------------------------------------------
-
-// Which session file a launch should load.  `--session FILE` wins; otherwise
-// `--no-restore` starts empty; otherwise the autosave is used when it exists.
-// nullopt = start empty.
-std::optional<std::string> choose_startup_session(const std::string& session_file,
-                                                  bool               no_restore,
-                                                  const std::string& autosave_path,
-                                                  bool               autosave_exists);
 
 // ---------------------------------------------------------------------------
 // RosSessionManager — save / load / recent-list management

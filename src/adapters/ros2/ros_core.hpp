@@ -136,6 +136,10 @@ class RosCore
     const std::string& fixed_frame() const { return fixed_frame_; }
     void               set_fixed_frame(std::string frame) { fixed_frame_ = std::move(frame); }
 
+    // The frames to choose from, sorted, without a leading '/': those of TF,
+    // of the scene and the fixed one.
+    std::vector<std::string> known_frames() const;
+
     DisplayContext display_context(SceneImageStore* images);
 
     // The ROS type of `topic`: from the open bag first, then from discovery.

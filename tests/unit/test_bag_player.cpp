@@ -22,10 +22,7 @@
 #include "bag_player.hpp"
 #include "ui/bag_playback_panel.hpp"
 
-// Forward-declare the mock manager used in logic-only tests.
-// We need RosPlotManager + MessageIntrospector headers.
 #include "message_introspector.hpp"
-#include "ros_plot_manager.hpp"
 #include "ros2_bridge.hpp"
 
 #ifdef SPECTRA_ROS2_BAG
@@ -153,11 +150,7 @@ static void remove_bag(const std::string& dir)
 #endif   // SPECTRA_ROS2_BAG
 
 // ---------------------------------------------------------------------------
-// Minimal stubs for RosPlotManager / MessageIntrospector / Ros2Bridge so
-// logic-only tests can construct a BagPlayer without a live ROS2 graph.
-//
-// We re-use the real classes because their constructors don't start a node
-// unless bridge.init() / bridge.start_spin() are called.
+// Logic-only tests: a BagPlayer needs a MessageIntrospector and no ROS 2 graph.
 // ---------------------------------------------------------------------------
 
 // Fixture used for pure-logic (no-bag) tests.
@@ -166,15 +159,11 @@ class BagPlayerLogicTest : public ::testing::Test
    protected:
     void SetUp() override
     {
-        // bridge_ stays uninitialized — BagPlayer won't try to add subscriptions.
         intr_   = std::make_unique<MessageIntrospector>();
-        mgr_    = std::make_unique<RosPlotManager>(bridge_, *intr_);
-        player_ = std::make_unique<BagPlayer>(*mgr_, *intr_);
+        player_ = std::make_unique<BagPlayer>(*intr_);
     }
 
-    Ros2Bridge                           bridge_;   // default-constructed, not spinning
     std::unique_ptr<MessageIntrospector> intr_;
-    std::unique_ptr<RosPlotManager>      mgr_;
     std::unique_ptr<BagPlayer>           player_;
 };
 
@@ -194,22 +183,13 @@ TEST_F(BagPlayerLogicTest, ConstructionDefaults)
     EXPECT_EQ(player_->timeline_editor(), nullptr);
 }
 
-// A process-wide player (one per ROS core) has no plot manager to hand.
-TEST(BagPlayerCtor, NeedsOnlyTheIntrospector)
-{
-    MessageIntrospector intr;
-    BagPlayer           player(intr);
-    EXPECT_FALSE(player.is_open());
-    EXPECT_TRUE(player.is_stopped());
-}
-
 TEST_F(BagPlayerLogicTest, ConstructionWithConfig)
 {
     BagPlayerConfig cfg;
     cfg.rate                 = 2.0;
     cfg.loop                 = true;
     cfg.max_inject_per_frame = 500;
-    BagPlayer p2(*mgr_, *intr_, cfg);
+    BagPlayer p2(*intr_, cfg);
     EXPECT_DOUBLE_EQ(p2.rate(), 2.0);
     EXPECT_TRUE(p2.loop());
     EXPECT_EQ(p2.max_inject_per_frame(), 500u);
@@ -331,7 +311,7 @@ TEST_F(BagPlayerLogicTest, ConfigRateClampedOnConstruct)
 {
     BagPlayerConfig cfg;
     cfg.rate = 0.0001;
-    BagPlayer p(*mgr_, *intr_, cfg);
+    BagPlayer p(*intr_, cfg);
     EXPECT_DOUBLE_EQ(p.rate(), BagPlayer::MIN_RATE);
 }
 
@@ -569,10 +549,8 @@ TEST(BagPlaybackPanelTest, ConstructionNullPlayer)
 
 TEST(BagPlaybackPanelTest, SetPlayer)
 {
-    Ros2Bridge          bridge;
     MessageIntrospector intr;
-    RosPlotManager      mgr(bridge, intr);
-    BagPlayer           player(mgr, intr);
+    BagPlayer           player(intr);
 
     BagPlaybackPanel panel;
     panel.set_player(&player);
@@ -662,21 +640,17 @@ class BagPlayerBagTest : public ::testing::Test
     void SetUp() override
     {
         intr_   = std::make_unique<MessageIntrospector>();
-        mgr_    = std::make_unique<RosPlotManager>(bridge_, *intr_);
-        player_ = std::make_unique<BagPlayer>(*mgr_, *intr_);
+        player_ = std::make_unique<BagPlayer>(*intr_);
     }
 
     void TearDown() override
     {
         player_.reset();
-        mgr_.reset();
         intr_.reset();
         remove_bag(bag_dir_);
     }
 
-    Ros2Bridge                           bridge_;
     std::unique_ptr<MessageIntrospector> intr_;
-    std::unique_ptr<RosPlotManager>      mgr_;
     std::unique_ptr<BagPlayer>           player_;
     std::string                          bag_dir_;
 };

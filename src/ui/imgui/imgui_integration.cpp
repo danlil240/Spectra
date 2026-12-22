@@ -567,6 +567,7 @@ void ImGuiIntegration::new_frame()
     ImGui_ImplSDL3_NewFrame();
     #endif
     restyle_if_theme_changed();
+    enable_docking_for_panels();
     ImGui::NewFrame();
 
     // Update layout with current window size and delta time
@@ -701,6 +702,14 @@ void ImGuiIntegration::restyle_if_theme_changed()
     applied_theme_version_ = version;
 }
 
+// Dear ImGui wants docking on before the frame that docks: a window whose first
+// frame already shows a docked panel aborted on its second one.
+void ImGuiIntegration::enable_docking_for_panels()
+{
+    if (app_shell_ && app_shell_->wants_dock_space())
+        enable_docking();
+}
+
 void ImGuiIntegration::new_frame_headless(const HeadlessFrameInput& input)
 {
     if (!initialized_)
@@ -725,6 +734,7 @@ void ImGuiIntegration::new_frame_headless(const HeadlessFrameInput& input)
 
     ImGui_ImplVulkan_NewFrame();
     restyle_if_theme_changed();
+    enable_docking_for_panels();
     ImGui::NewFrame();
 
     // Update layout with current display size and delta time

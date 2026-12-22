@@ -6,9 +6,11 @@
 #include <rclcpp/rclcpp.hpp>
 #include <stdexcept>
 #include <system_error>
+#include <utility>
 
 #include "ros_bag_log_reader.hpp"
 #include "ros_plugin_window.hpp"
+#include "ros_session.hpp"
 #include "ui/app/file_open_handlers.hpp"
 #include "spectra/build_id.hpp"
 #include "ui/workspace/plugin_api.hpp"
@@ -20,6 +22,8 @@ namespace
 {
 // The process's ROS work runs at most this often, however many windows tick.
 constexpr std::chrono::milliseconds kProcessTickPeriod{4};
+
+constexpr const char* kSessionExtension = "spectra-ros-session";
 }   // namespace
 
 NativePluginCreateResult RosPlugin::create(NativePluginHost& host)
@@ -62,15 +66,29 @@ bool RosPlugin::start()
         "ROS 2",
         [&]
         {
+            RosCoreConfig cfg;
+            cfg.node_name = "spectra";
+            std::vector<const char*> argv{"spectra"};
+            if (const auto args = host_.launch_args(kName))
+            {
+                start_           = parse_ros_start_args(*args);
+                cfg.node_name    = start_->config.node_name;
+                cfg.use_sim_time = start_->config.sim_time;
+                for (const std::string& arg : start_->config.ros_args)
+                    argv.push_back(arg.c_str());
+            }
+            const std::vector<std::string> favorites = RosSessionManager().load_favorites();
+            favorites_.insert(favorites.begin(), favorites.end());
             // Without signal handlers: Ctrl+C stays the app's.
             if (!rclcpp::ok())
             {
-                rclcpp::init(0, nullptr, rclcpp::InitOptions(), rclcpp::SignalHandlerOptions::None);
+                rclcpp::init(static_cast<int>(argv.size()),
+                             argv.data(),
+                             rclcpp::InitOptions(),
+                             rclcpp::SignalHandlerOptions::None);
                 started_rclcpp_ = true;
             }
-            RosCoreConfig cfg;
-            cfg.node_name = "spectra";
-            core_         = std::make_unique<RosCore>(cfg);
+            core_ = std::make_unique<RosCore>(cfg);
             core_->set_error_handler(
                 [this](std::string_view where, std::string_view what)
                 {
@@ -78,19 +96,20 @@ bool RosPlugin::start()
                     host_.request_redraw("ROS error");
                 });
             if (!core_->init(0, nullptr))
-                throw std::runtime_error("the node /spectra did not start");
+                throw std::runtime_error("the node /" + cfg.node_name + " did not start");
             if (!core_->start())
                 throw std::runtime_error("the ROS executor did not start");
             last_tick_ = std::chrono::steady_clock::now();
             origin_ns_ = core_->bridge()->node()->now().nanoseconds();
             bag_       = std::make_unique<RosPluginBag>(*core_);
+            recording_ = std::make_unique<RosRecording>(*core_);
 #ifdef SPECTRA_ROS2_BAG
             // Bags: the Log Browser reads .db3 files, and the app's open path
             // offers bags to the player first.
             register_ros_bag_log_reader(host_.log_readers());
             log_reader_registered_ = true;
             file_handler_          = host_.file_open_handlers().add(
-                {"db3", "mcap"},
+                {"db3", "mcap", kSessionExtension},
                 true,
                 [this](uint32_t window_id, const std::string& path)
                 {
@@ -114,6 +133,11 @@ bool RosPlugin::open_from_app(uint32_t window_id, const std::string& path)
     RosPluginWindow* window = it == windows_.end() ? nullptr : it->second.get();
     if (!window)
         return false;
+    if (path.ends_with(std::string(".") + kSessionExtension))
+    {
+        window->open_session(path);
+        return true;
+    }
     std::error_code   ec;
     const bool        folder  = std::filesystem::is_directory(path, ec);
     const std::string storage = folder ? bag_storage_file(path) : path;
@@ -135,6 +159,28 @@ bool RosPlugin::open_from_app(uint32_t window_id, const std::string& path)
     guarded(errors_, "ROS open bag", [&] { window->host().open_path(storage); });
     reoffering_ = false;
     return true;
+}
+
+void RosPlugin::add_default_display()
+{
+    if (!std::exchange(default_display_done_, true) && core_->displays().empty())
+        core_->add_display(core_->display_registry().create("grid"));
+}
+
+void RosPlugin::toggle_favorite(const std::string& topic)
+{
+    if (!favorites_.erase(topic))
+        favorites_.insert(topic);
+    if (!RosSessionManager().save_favorites({favorites_.begin(), favorites_.end()}))
+        SPECTRA_LOG_WARN("ros", "Could not save the favourite topics");
+}
+
+std::optional<RosStartArgs> RosPlugin::take_start()
+{
+    if (start_taken_)
+        return std::nullopt;
+    start_taken_ = true;
+    return start_;
 }
 
 void RosPlugin::attach_window(WindowHost& window)
@@ -175,6 +221,8 @@ void RosPlugin::shutdown()
     if (log_reader_registered_)
         unregister_ros_bag_log_reader(host_.log_readers());
     log_reader_registered_ = false;
+    if (recording_)
+        guarded(errors_, "ROS shutdown", [&] { recording_.reset(); });
     if (bag_)
         guarded(errors_, "ROS shutdown", [&] { bag_.reset(); });
     if (core_)

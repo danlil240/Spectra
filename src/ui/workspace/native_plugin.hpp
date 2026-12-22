@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "ui/workspace/addon_settings.hpp"
+#include "ui/workspace/binding_resolver.hpp"
 #include "ui/workspace/plugin_api.hpp"   // SPECTRA_PLUGIN_API
 
 namespace spectra
@@ -31,7 +32,6 @@ class FigureManager;
 class FileOpenHandlers;
 class Renderer;
 class ShortcutManager;
-class UlogBindingProvider;
 class UndoManager;
 namespace logs
 {
@@ -135,6 +135,11 @@ class WindowHost
     // with a file of its own shows that file.  Closing it does not ask to save
     // a window that never had a file.  An empty name gives all of it back.
     virtual void set_app_identity(std::string name, std::function<std::string()> document) = 0;
+
+    // Resolves the data bindings of series of layouts opened in this window
+    // whose URI has the plugin's own scheme ("ros" for "ros://..."); the
+    // series carries the URI in Series::data_binding().  Empty takes it back.
+    virtual void set_binding_provider(const std::string& /*scheme*/, BindingFn /*fn*/) {}
 
     // Opens `path` as File > Open would (plugins' file handlers first, then
     // the built-in types).  False when nothing opened it.

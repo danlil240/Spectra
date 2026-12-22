@@ -13,9 +13,8 @@
 //   - Preset save/load/delete with a scrollable list
 //   - Syntax reference
 //
-// The editor owns no plot.  Apply hands the expression to the application
-// shell, which adds a series to a plot (SubplotManager::add_expression_series)
-// and answers with an error text, or an empty one when it worked.
+// The editor owns no plot.  Apply hands the expression to its owner,
+// which adds a line to a plot and answers with an error text, or an empty one when it worked.
 //
 // All ImGui code is gated on SPECTRA_USE_IMGUI.  Without ImGui the class
 // still compiles but draw() is a no-op.

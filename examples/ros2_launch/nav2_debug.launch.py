@@ -19,7 +19,6 @@ Arguments
     session    : str   = <nav2_debug preset>
     rate       : str   = 1.0
     loop       : str   = false
-    window     : str   = 1600x900
     node_name  : str   = spectra_nav2_debug
 """
 
@@ -52,7 +51,6 @@ def generate_launch_description():
     session   = LaunchConfiguration("session")
     rate      = LaunchConfiguration("rate")
     loop      = LaunchConfiguration("loop")
-    window    = LaunchConfiguration("window")
     node_name = LaunchConfiguration("node_name")
 
     return LaunchDescription([
@@ -77,11 +75,6 @@ def generate_launch_description():
             description="Loop playback when the bag reaches the end (true/false)",
         ),
         DeclareLaunchArgument(
-            "window",
-            default_value="1600x900",
-            description="Initial window resolution as WxH",
-        ),
-        DeclareLaunchArgument(
             "node_name",
             default_value="spectra_nav2_debug",
             description="ROS2 node name for the spectra-ros adapter",
@@ -93,7 +86,6 @@ def generate_launch_description():
                 "--session",   session,
                 "--rate",      rate,
                 "--loop",      loop,
-                "--window",    window,
                 "--node-name", node_name,
                 "--layout",    "rviz-plot",
             ],

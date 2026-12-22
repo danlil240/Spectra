@@ -14,17 +14,30 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <memory>
 #include <rclcpp/rclcpp.hpp>
+#include <geometry_msgs/msg/point_stamped.hpp>
 #include <std_msgs/msg/float64.hpp>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "bag_player.hpp"
+#include "plugin/ros_bag_transport.hpp"
+#include "plugin/ros_expressions.hpp"
 #include "plugin/ros_live_plots.hpp"
+#include "plugin/ros_plots_panel.hpp"
+#include "plugin/ros_recording.hpp"
 #include "plugin/ros_topic_provider.hpp"
 #include "ros_core.hpp"
 #include "topic_subscription_hub.hpp"
+#ifdef SPECTRA_ROS2_BAG
+    #include "float64_test_bag.hpp"
+#endif
+#ifdef SPECTRA_USE_IMGUI
+    #include <imgui.h>
+#endif
 
 using namespace spectra;
 using namespace spectra::adapters::ros2;
@@ -69,9 +82,10 @@ class RosTopicProviderTest : public ::testing::Test
 
     // A Float64 publisher, once discovery knows its topic (and the core has
     // passed the event on).
-    rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr publisher(const std::string& topic)
+    template <class Msg = std_msgs::msg::Float64>
+    typename rclcpp::Publisher<Msg>::SharedPtr publisher(const std::string& topic)
     {
-        auto pub = pub_node_->create_publisher<std_msgs::msg::Float64>(topic, 100);
+        auto pub = pub_node_->create_publisher<Msg>(topic, 100);
         EXPECT_TRUE(wait_for(
             [&]
             {
@@ -335,6 +349,364 @@ TEST_F(RosTopicProviderTest, RemovedSeriesStopsItsFeed)
     EXPECT_EQ(other.point_count(), 0u);
 }
 
+TEST_F(RosTopicProviderTest, PlotOfAnUnknownTopicWaitsForIt)
+{
+    RosLivePlots plots(*core_, origin_ns_);
+    Figure       fig;
+    Axes&        ax      = fig.subplot(1, 1, 1);
+    Figure*      shown[] = {&fig};
+    std::string  error;
+
+    // plot() refuses it; plot_when_ready() adds the empty line at once.
+    EXPECT_EQ(plots.plot("/tp/later", "data", ax, error), nullptr);
+    EXPECT_NE(error, "");
+    error.clear();
+    LineSeries* named   = plots.plot_when_ready("/tp/later", "data", ax, error);
+    LineSeries* unnamed = plots.plot_when_ready("/tp/later", "", ax, error);
+    ASSERT_NE(named, nullptr) << error;
+    ASSERT_NE(unnamed, nullptr) << error;
+    EXPECT_EQ(named->label(), "/tp/later/data");
+    EXPECT_EQ(unnamed->label(), "/tp/later");
+    EXPECT_EQ(plots.waiting().size(), 2u);
+    plots.tick(shown);
+    EXPECT_EQ(plots.waiting().size(), 2u);
+
+    auto pub = publisher("/tp/later");
+    plots.tick(shown);
+    EXPECT_TRUE(plots.waiting().empty());
+    EXPECT_EQ(unnamed->label(), "/tp/later/data");
+    wait_matched(pub);
+    publish(pub, 1.0);
+    publish(pub, 2.0);
+    EXPECT_TRUE(tick_until(plots, fig, *named, 2));
+    EXPECT_TRUE(tick_until(plots, fig, *unnamed, 2));
+    EXPECT_EQ(plots.take_error(), "");
+}
+
+TEST_F(RosTopicProviderTest, WaitingPlotWithAWrongFieldSaysSo)
+{
+    RosLivePlots plots(*core_, origin_ns_);
+    Figure       fig;
+    Figure*      shown[] = {&fig};
+    std::string  error;
+    ASSERT_NE(plots.plot_when_ready("/tp/wrong", "nope", fig.subplot(1, 1, 1), error), nullptr);
+    auto pub = publisher("/tp/wrong");
+    plots.tick(shown);
+    EXPECT_TRUE(plots.waiting().empty());
+    EXPECT_EQ(plots.feed_count(), 0u);
+    EXPECT_EQ(plots.take_error(), "No numeric field nope in /tp/wrong");
+    EXPECT_EQ(plots.take_error(), "");
+}
+
+TEST_F(RosTopicProviderTest, RemovedWaitingLineIsForgotten)
+{
+    RosLivePlots plots(*core_, origin_ns_);
+    Figure       fig;
+    Axes&        ax      = fig.subplot(1, 1, 1);
+    Figure*      shown[] = {&fig};
+    std::string  error;
+    ASSERT_NE(plots.plot_when_ready("/tp/never", "x", ax, error), nullptr);
+    ax.clear_series();
+    plots.tick(shown);
+    EXPECT_TRUE(plots.waiting().empty());
+}
+
+TEST_F(RosTopicProviderTest, NewLiveAxesFollowTheChosenWindow)
+{
+    RosLivePlots plots(*core_, origin_ns_);
+    Figure       fig;
+    Axes&        ax = fig.subplot(1, 1, 1);
+    std::string  error;
+    plots.set_view_seconds(5.0);
+    ASSERT_NE(plots.plot_when_ready("/tp/view", "x", ax, error), nullptr);
+    EXPECT_FLOAT_EQ(ax.presented_buffer_seconds(), 5.0f);
+    plots.set_view_seconds(0.0);
+    EXPECT_EQ(plots.view_seconds(), 1.0);
+}
+
+TEST_F(RosTopicProviderTest, TimeWindowChangeReachesTheLiveAxes)
+{
+    RosLivePlots plots(*core_, origin_ns_);
+    Figure       fig;
+    Axes&        live  = fig.subplot(2, 1, 1);
+    Axes&        other = fig.subplot(2, 1, 2);
+    other.line();
+    other.presented_buffer(3.0f);
+    Figure*     all[] = {&fig};
+    std::string error;
+    ASSERT_NE(plots.plot_when_ready("/tp/view2", "x", live, error), nullptr);
+    plots.set_view_seconds(12.0, all);
+    EXPECT_FLOAT_EQ(live.presented_buffer_seconds(), 12.0f);
+    EXPECT_FLOAT_EQ(other.presented_buffer_seconds(), 3.0f);   // not a ROS plot
+}
+
+TEST_F(RosTopicProviderTest, ScaleAppliesToOldAndNewSamples)
+{
+    auto         pub = publisher("/tp/scale");
+    RosLivePlots plots(*core_, origin_ns_);
+    Figure       fig;
+    Figure*      all[] = {&fig};
+    std::string  error;
+    LineSeries*  line = plots.plot("/tp/scale", "data", fig.subplot(1, 1, 1), error);
+    ASSERT_NE(line, nullptr) << error;
+    wait_matched(pub);
+    publish(pub, 10.0);
+    ASSERT_TRUE(tick_until(plots, fig, *line, 1));
+
+    EXPECT_FALSE(plots.set_scale(*line, 0.0, 1.0));
+    ASSERT_TRUE(plots.set_scale(*line, 2.0, 1.0));
+    EXPECT_EQ(line->label(), "/tp/scale/data x 2 + 1");
+    publish(pub, 20.0);
+    ASSERT_TRUE(tick_until(plots, fig, *line, 2));
+    EXPECT_DOUBLE_EQ(line->y_offset() + line->y_at(0), 21.0);
+    EXPECT_DOUBLE_EQ(line->y_offset() + line->y_at(1), 41.0);
+
+    // Back to the raw values; a name the user gave stays.
+    line->label("speed");
+    ASSERT_TRUE(plots.set_scale(*line, 1.0, 0.0));
+    EXPECT_EQ(line->label(), "speed");
+    EXPECT_DOUBLE_EQ(line->y_offset() + line->y_at(0), 10.0);
+
+    const auto listed = plots.plots(all);
+    ASSERT_EQ(listed.size(), 1u);
+    EXPECT_EQ(listed[0].series, line);
+    EXPECT_EQ(listed[0].spec.topic, "/tp/scale");
+    EXPECT_FALSE(listed[0].waiting);
+    LineSeries& plain = fig.subplot(1, 1, 1).line();
+    EXPECT_FALSE(plots.set_scale(plain, 2.0, 0.0));
+}
+
+TEST_F(RosTopicProviderTest, HeaderStampPlacesSamples)
+{
+    auto         pub = publisher<geometry_msgs::msg::PointStamped>("/tp/stamp");
+    RosLivePlots plots(*core_, origin_ns_);
+    Figure       fig;
+    Figure*      all[] = {&fig};
+    std::string  error;
+    LineSeries*  line = plots.plot("/tp/stamp", "point.x", fig.subplot(1, 1, 1), error);
+    ASSERT_NE(line, nullptr) << error;
+    ASSERT_TRUE(wait_for([&] { return pub->get_subscription_count() > 0; }));
+
+    // Stamped 100 s before the plots' start.
+    const auto send = [&](double offset_s, double x)
+    {
+        geometry_msgs::msg::PointStamped msg;
+        const int64_t                    ns = origin_ns_ + static_cast<int64_t>(offset_s * 1e9);
+        msg.header.stamp.sec                = static_cast<int32_t>(ns / 1'000'000'000);
+        msg.header.stamp.nanosec            = static_cast<uint32_t>(ns % 1'000'000'000);
+        msg.point.x                         = x;
+        pub->publish(msg);
+    };
+    send(-100.0, 1.0);
+    ASSERT_TRUE(tick_until(plots, fig, *line, 1));
+    EXPECT_GE(line->x_offset() + line->x_at(0), 0.0);   // by arrival
+
+    // The other clock: the line starts again, on the stamps.
+    plots.set_time_source(TimeSource::HeaderStamp, all);
+    EXPECT_EQ(line->point_count(), 0u);
+    send(-99.0, 2.0);
+    send(-98.9, 3.0);
+    ASSERT_TRUE(tick_until(plots, fig, *line, 2));
+    EXPECT_NEAR(line->x_offset() + line->x_at(0), -99.0, 1e-3);
+    EXPECT_NEAR(line->x_offset() + line->x_at(1), -98.9, 1e-3);
+
+    // Too far from the clock: "if near" falls back to the arrival.
+    plots.set_time_source(TimeSource::Auto, all);
+    send(-98.0, 4.0);
+    ASSERT_TRUE(tick_until(plots, fig, *line, 1));
+    EXPECT_GE(line->x_offset() + line->x_at(0), 0.0);
+}
+
+TEST_F(RosTopicProviderTest, XyPairsTheFieldsOfOneMessage)
+{
+    auto              pub = publisher<geometry_msgs::msg::PointStamped>("/tp/xy");
+    RosLivePlots      plots(*core_, origin_ns_);
+    Figure            fig;
+    Axes&             ax = fig.subplot(1, 2, 1);
+    std::string       error;
+    const RosPlotSpec spec{.topic = "/tp/xy", .field = "point.y", .x_field = "point.x"};
+    LineSeries*       line = plots.plot(spec, ax, error);
+    ASSERT_NE(line, nullptr) << error;
+    EXPECT_EQ(line->label(), "/tp/xy/point.y vs point.x");
+    EXPECT_EQ(ax.xlabel(), "point.x");
+    EXPECT_FALSE(ax.has_presented_buffer());
+    // Time and XY do not share a plot.
+    EXPECT_EQ(plots.plot("/tp/xy", "point.x", ax, error), nullptr);
+    EXPECT_NE(error, "");
+
+    ASSERT_TRUE(wait_for([&] { return pub->get_subscription_count() > 0; }));
+    for (int i = 0; i < 4; ++i)
+    {
+        geometry_msgs::msg::PointStamped msg;
+        msg.point.x = 3.0 - i;   // X may go back
+        msg.point.y = 10.0 * i;
+        pub->publish(msg);
+    }
+    ASSERT_TRUE(tick_until(plots, fig, *line, 4));
+    for (size_t i = 0; i < 4; ++i)
+    {
+        EXPECT_NEAR(line->x_offset() + line->x_at(i), 3.0 - static_cast<double>(i), 1e-6);
+        EXPECT_NEAR(line->y_offset() + line->y_at(i), 10.0 * static_cast<double>(i), 1e-6);
+    }
+}
+
+TEST_F(RosTopicProviderTest, ExpressionOverTwoTopics)
+{
+    auto           pa = publisher("/tp/ea");
+    auto           pb = publisher("/tp/eb");
+    RosLivePlots   plots(*core_, origin_ns_);
+    RosExpressions expressions(*core_, {});
+    std::string    error;
+    EXPECT_FALSE(expressions.resolve("1 + 2", error).has_value());
+    EXPECT_FALSE(expressions.resolve("$/tp/none.data", error).has_value());
+    EXPECT_NE(error.find("$/tp/none.data"), std::string::npos);
+    EXPECT_NE(expressions.bind({"b", "/tp/eb", "nope", ""}), "");
+    EXPECT_EQ(expressions.bind({"b", "/tp/eb", "data", ""}), "");
+
+    const auto spec = expressions.resolve("$/tp/ea.data * 10 + $b", error);
+    ASSERT_TRUE(spec.has_value()) << error;
+    EXPECT_EQ(spec->topics(), (std::vector<std::string>{"/tp/ea", "/tp/eb"}));
+
+    Figure      fig;
+    LineSeries* line = plots.plot(*spec, fig.subplot(1, 1, 1), error);
+    ASSERT_NE(line, nullptr) << error;
+    EXPECT_EQ(line->label(), "$/tp/ea.data * 10 + $b");
+    wait_matched(pa);
+    wait_matched(pb);
+    publish(pb, 5.0);
+    Figure* shown[] = {&fig};
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    plots.tick(shown);
+    EXPECT_EQ(line->point_count(), 0u);   // the first variable drives it
+    publish(pa, 1.0);
+    ASSERT_TRUE(tick_until(plots, fig, *line, 1));
+    EXPECT_DOUBLE_EQ(line->y_offset() + line->y_at(0), 15.0);
+
+    // Without the line, both topics are let go.
+    fig.subplot(1, 1, 1).clear_series();
+    plots.tick(shown);
+    EXPECT_EQ(plots.state("/tp/ea", 0.0), RosLivePlots::State::Stopped);
+    EXPECT_EQ(plots.state("/tp/eb", 0.0), RosLivePlots::State::Stopped);
+}
+
+TEST_F(RosTopicProviderTest, HistoryEndsAtTheLimitUnlessOnScreen)
+{
+    auto         pub = publisher("/tp/hist");
+    RosLivePlots plots(*core_, origin_ns_);
+    plots.set_view_seconds(1.0);
+    plots.set_history_seconds(1.0);
+    Figure      fig;
+    Axes&       following = fig.subplot(3, 1, 1);
+    Axes&       paused    = fig.subplot(3, 1, 2);
+    std::string error;
+    LineSeries* cut  = plots.plot("/tp/hist", "data", following, error);
+    LineSeries* kept = plots.plot("/tp/hist", "data", paused, error);
+    ASSERT_TRUE(cut && kept) << error;
+    paused.xlim(0.0, 100.0);
+    ASSERT_FALSE(paused.is_presented_buffer_following());
+
+    wait_matched(pub);
+    publish(pub, 1.0);
+    ASSERT_TRUE(tick_until(plots, fig, *cut, 1));
+    std::this_thread::sleep_for(std::chrono::milliseconds(1300));
+    publish(pub, 2.0);
+    ASSERT_TRUE(tick_until(plots, fig, *kept, 2));
+    ASSERT_EQ(cut->point_count(), 1u);
+    EXPECT_DOUBLE_EQ(cut->y_offset() + cut->y_at(0), 2.0);
+    EXPECT_EQ(kept->point_count(), 2u);
+
+    plots.set_history_seconds(0.0);   // no limit
+    std::this_thread::sleep_for(std::chrono::milliseconds(1300));
+    publish(pub, 3.0);
+    EXPECT_TRUE(tick_until(plots, fig, *cut, 2));
+}
+
+#ifdef SPECTRA_ROS2_BAG
+TEST_F(RosTopicProviderTest, RecordingBecomesABagOnePerProcess)
+{
+    namespace fs     = std::filesystem;
+    const fs::path d = fs::temp_directory_path() / "spectra_recording_test";
+    fs::remove_all(d);
+    auto         pub = publisher("/tp/rec");
+    RosRecording recording(*core_);
+    EXPECT_FALSE(recording.active());
+
+    std::string               error;
+    const RosRecordingOptions options{.path = d.string(), .topics = {"/tp/rec"}};
+    ASSERT_TRUE(recording.start(options, error)) << error;
+    EXPECT_TRUE(recording.active());
+    EXPECT_EQ(recording.topic_count(), 1u);
+    EXPECT_FALSE(recording.start(options, error));   // one at a time
+    EXPECT_NE(error.find("Already recording"), std::string::npos);
+
+    wait_matched(pub);
+    for (double v : {1.0, 2.0, 3.0})
+        publish(pub, v);
+    EXPECT_TRUE(wait_for([&] { return recording.messages() >= 3; }));
+    recording.stop();
+    EXPECT_FALSE(recording.active());
+    EXPECT_EQ(recording.path(), d.string());
+    EXPECT_EQ(recording.take_error(), "");
+
+    BagPlayer player(*core_->introspector());
+    ASSERT_TRUE(player.open(d.string())) << player.last_error();
+    ASSERT_EQ(player.metadata().topics.size(), 1u);
+    EXPECT_EQ(player.metadata().topics[0].name, "/tp/rec");
+    player.close();
+
+    // An existing folder is never written into.
+    EXPECT_FALSE(recording.start(options, error));
+    EXPECT_NE(error.find("exists already"), std::string::npos);
+    fs::remove_all(d);
+}
+
+TEST_F(RosTopicProviderTest, BagKeysPlayAndStep)
+{
+    using Action = RosBagTransport::Action;
+    EXPECT_EQ(RosBagTransport::action_for("anim.toggle_play"), Action::PlayPause);
+    EXPECT_EQ(RosBagTransport::action_for("view.home"), Action::Start);
+    EXPECT_EQ(RosBagTransport::action_for("view.follow_live"), Action::End);
+    EXPECT_EQ(RosBagTransport::action_for("view.pan_left"), Action::StepBack);
+    EXPECT_EQ(RosBagTransport::action_for("view.pan_right"), Action::StepForward);
+    EXPECT_EQ(RosBagTransport::action_for("file.save"), Action::None);
+
+    // 11 messages, 1 s apart: 10 s.
+    const auto bag = float64_test_bag::write("transport",
+                                             "/b/x",
+                                             std::vector<double>(11, 1.0),
+                                             1'000'000'000'000,
+                                             1'000'000'000);
+    ASSERT_FALSE(bag.storage.empty());
+    BagPlayer player(*core_->introspector());
+    ASSERT_TRUE(player.open(bag.storage)) << player.last_error();
+    ASSERT_NEAR(player.duration_sec(), 10.0, 1e-6);
+
+    Figure fig;
+    Axes&  other = fig.subplot(2, 1, 1);
+    Axes&  shown = fig.subplot(2, 1, 2);
+    other.xlim(0.0, 1000.0);
+    shown.xlim(2.0, 6.0);
+    shown.set_viewport({0.0f, 0.0f, 400.0f, 100.0f});
+    Figure*         figures[] = {&fig};
+    RosBagTransport transport([&](const Axes& ax) { return &ax == &shown; });
+
+    transport.run(Action::PlayPause, player, figures);
+    EXPECT_TRUE(player.is_playing());
+    transport.run(Action::PlayPause, player, figures);
+    EXPECT_FALSE(player.is_playing());
+    transport.run(Action::End, player, figures);
+    EXPECT_NEAR(player.playhead_sec(), 10.0, 1e-6);
+    transport.run(Action::Start, player, figures);
+    EXPECT_NEAR(player.playhead_sec(), 0.0, 1e-6);
+    transport.run(Action::StepForward, player, figures);   // 1 % of the 4 s on screen
+    EXPECT_NEAR(player.playhead_sec(), 0.04, 1e-6);
+    transport.run(Action::StepForward, player, {});   // no plot: 1 % of the bag
+    EXPECT_NEAR(player.playhead_sec(), 0.14, 1e-6);
+    transport.run(Action::StepBack, player, figures);
+    EXPECT_NEAR(player.playhead_sec(), 0.10, 1e-6);
+}
+#endif
+
 TEST_F(RosTopicProviderTest, StartFromTheSidebarSubscribesWithoutPlotting)
 {
     auto             pub = publisher("/tp/run");
@@ -389,3 +761,69 @@ int main(int argc, char** argv)
     rclcpp::shutdown();
     return rc;
 }
+
+#ifdef SPECTRA_USE_IMGUI
+// The number fields of the Live Plots panel: a value applies when the user is
+// done with it, not digit by digit.
+TEST_F(RosTopicProviderTest, LivePlotsPanelAppliesATypedTimeWindow)
+{
+    RosLivePlots  plots(*core_, origin_ns_);
+    int           changes = 0;
+    RosPlotsPanel panel(*core_,
+                        plots,
+                        {.figures         = [] { return std::vector<Figure*>{}; },
+                         .set_time_source = [](TimeSource) {},
+                         .plot            = [](const RosPlotSpec&) {},
+                         .changed         = [&] { ++changes; }});
+
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1280.0f, 800.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.IniFilename = nullptr;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            w = 0, h = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &w, &h);
+    const auto frame = [&]
+    {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+        ImGui::SetNextWindowSize(ImVec2(500.0f, 500.0f));
+        panel.draw(nullptr);
+        ImGui::Render();
+    };
+    frame();
+    frame();
+    // The first field, right below the title bar.
+    const ImGuiStyle& style = ImGui::GetStyle();
+    io.AddMousePosEvent(style.WindowPadding.x + 20.0f,
+                        ImGui::GetFrameHeight() * 1.5f + style.WindowPadding.y);
+    frame();
+    io.AddMouseButtonEvent(0, true);
+    frame();
+    io.AddMouseButtonEvent(0, false);
+    frame();
+    EXPECT_TRUE(io.WantTextInput);
+    io.AddKeyEvent(ImGuiMod_Ctrl, true);
+    io.AddKeyEvent(ImGuiKey_A, true);
+    frame();
+    io.AddKeyEvent(ImGuiKey_A, false);
+    io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    frame();
+    const double before = plots.view_seconds();
+    io.AddInputCharactersUTF8("12");
+    for (int i = 0; i < 4; ++i)
+        frame();
+    EXPECT_DOUBLE_EQ(plots.view_seconds(), before);
+    EXPECT_EQ(changes, 0);
+    io.AddKeyEvent(ImGuiKey_Enter, true);
+    frame();
+    io.AddKeyEvent(ImGuiKey_Enter, false);
+    frame();
+    frame();
+    EXPECT_DOUBLE_EQ(plots.view_seconds(), 12.0);
+    EXPECT_EQ(changes, 1);
+    ImGui::DestroyContext();
+}
+#endif

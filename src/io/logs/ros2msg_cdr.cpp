@@ -578,7 +578,7 @@ bool decode_cdr(const Schema&              schema,
         (std::to_integer<unsigned>(data[0]) << 8) | std::to_integer<unsigned>(data[1]);
     if (id > 0x0001)
     {
-        char hex[8];
+        char hex[2 * sizeof(id) + 1];
         std::snprintf(hex, sizeof(hex), "%04x", id);
         return set_error("unsupported CDR encapsulation 0x" + std::string(hex)
                          + " (only XCDR1 is supported)");

@@ -27,7 +27,7 @@ Ubuntu/Debian source-build dependencies:
 sudo apt install build-essential cmake git libvulkan-dev libglfw3-dev glslang-tools
 ```
 
-If you are building a headless configuration, you can omit `libglfw3-dev` and configure with `-DSPECTRA_USE_GLFW=OFF -DSPECTRA_USE_IMGUI=OFF`.
+To draw without a display, build as usual and set `AppConfig::headless`: figures are then drawn offscreen and saved, and no window opens.
 
 ```bash
 # Clone the repository
@@ -257,10 +257,8 @@ In the Spectra app the **File** menu works on the window's `.spectra` file:
 | Close Figure | Ctrl+W | Closes the active figure; the last one returns to the start page. |
 | Exit | Ctrl+Q | Quits. |
 
-`spectra-px4` starts this app with the PX4 add-on, so its menus and keys are the ones
-above. `spectra-ros` uses the same menu bar (File, Edit, View, Plot, the app's own menus,
-Tools, Help) and the same keys: Ctrl+O opens a session, Ctrl+S / Ctrl+Shift+S save it.
-F12 takes a screenshot of the window in all three apps, and **Help > Keyboard Shortcuts and Mouse
+`spectra-px4` and `spectra-ros` start this app with their add-on, so its menus and keys are the ones
+above. F12 takes a screenshot of the window, and **Help > Keyboard Shortcuts and Mouse
 Gestures** (F1) lists every key.
 
 A dot in the window title and on a tab marks unsaved changes. Closing the window or

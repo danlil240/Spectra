@@ -107,11 +107,12 @@ static void write_float64_bag(const std::string& bag_path,
                               int64_t            start_ts_ns,
                               int64_t            step_ns,
                               double             value_start = 0.0,
-                              double             value_step  = 1.0)
+                              double             value_step  = 1.0,
+                              const char*        storage     = "sqlite3")
 {
     rosbag2_storage::StorageOptions opts;
     opts.uri        = bag_path;
-    opts.storage_id = "sqlite3";
+    opts.storage_id = storage;
 
     rosbag2_cpp::Writer writer;
     writer.open(opts);
@@ -340,6 +341,23 @@ TEST_F(BagReaderTest, Metadata_StorageId_Sqlite3)
 // ---------------------------------------------------------------------------
 // Suite: Topic listing
 // ---------------------------------------------------------------------------
+
+TEST_F(BagReaderTest, OpensTheFolderOfAnMcapBag)
+{
+    const std::string bag_path = alloc_temp_dir("McapFolder");
+    try
+    {
+        write_float64_bag(bag_path, "/mcap", 3, 1'000'000'000LL, 100'000'000LL, 0.0, 1.0, "mcap");
+    }
+    catch (const std::exception& e)
+    {
+        GTEST_SKIP() << "no MCAP storage plugin: " << e.what();
+    }
+
+    ASSERT_TRUE(reader_.open(bag_path)) << reader_.last_error();
+    EXPECT_EQ(reader_.metadata().storage_id, "mcap");
+    EXPECT_TRUE(reader_.has_topic("/mcap"));
+}
 
 TEST_F(BagReaderTest, TopicCount_SingleTopic)
 {

@@ -502,7 +502,7 @@ void TopicStatsOverlay::draw_inline()
     spectra::ui::widgets::end_card();
 }
 
-void TopicStatsOverlay::draw(bool* p_open, int active_subplot_slot)
+void TopicStatsOverlay::draw(bool* p_open)
 {
     if (!ImGui::GetCurrentContext())
         return;
@@ -512,8 +512,6 @@ void TopicStatsOverlay::draw(bool* p_open, int active_subplot_slot)
         return;
     }
     draw_inline();
-    if (series_controls_)
-        series_controls_(active_subplot_slot);
     spectra::ui::shell::end_panel();
 }
 
@@ -527,7 +525,7 @@ void TopicStatsOverlay::draw_stat_row(const char* /*label*/,
 
 void TopicStatsOverlay::draw_inline() {}
 
-void TopicStatsOverlay::draw(bool* /*p_open*/, int /*active_subplot_slot*/) {}
+void TopicStatsOverlay::draw(bool* /*p_open*/) {}
 
 #endif   // SPECTRA_USE_IMGUI
 

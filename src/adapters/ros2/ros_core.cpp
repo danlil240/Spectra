@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <set>
 #include <span>
+#include <string_view>
 
 #include "display/grid_display.hpp"
 #include "display/image_display.hpp"
@@ -254,6 +256,24 @@ void RosCore::shutdown()
         topic_events_.clear();
     }
     initialized_ = false;
+}
+
+std::vector<std::string> RosCore::known_frames() const
+{
+    std::set<std::string> frames;
+    const auto            add = [&](std::string_view frame)
+    {
+        if (frame.starts_with('/'))
+            frame.remove_prefix(1);
+        if (!frame.empty())
+            frames.emplace(frame);
+    };
+    for (const std::string& frame : tf_.buffer().all_frames())
+        add(frame);
+    for (const auto& entity : scene_.entities())
+        add(entity.frame_id);
+    add(fixed_frame_);
+    return {frames.begin(), frames.end()};
 }
 
 std::string RosCore::topic_type(const std::string& topic) const

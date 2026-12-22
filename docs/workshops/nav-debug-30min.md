@@ -70,9 +70,8 @@ Headless CSV for a field:
 ## 5. Automated regression
 
 ```bash
-xvfb-run -a ./build/tests/spectra_ros_qa_agent \
-  --scenario nav_spatiotemporal \
-  --seed 42 \
+xvfb-run -a -s "-screen 0 1600x1000x24" python3 tests/qa/ros_qa.py \
+  --scenario bag \
   --output-dir /tmp/ros_qa_nav
 ```
 
@@ -87,5 +86,5 @@ xvfb-run -a ./build/tests/spectra_ros_qa_agent \
 
 ## Next steps
 
-- Record your own Nav2 bag and **Import Session (merge)** extra plots from `bag_review`.
+- Record your own Nav2 bag and open the `bag_review` session with File > Open to add its plots.
 - Live stack: `examples/ros2_launch/nav_dashboard.launch.py` with the same display types.

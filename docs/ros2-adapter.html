@@ -244,7 +244,7 @@
           <ol class="step-list">
             <li>
               <div>
-                <strong>Source ROS2 and build <code>spectra-ros</code></strong>
+                <strong>Source ROS2 and build Spectra with the ROS 2 add-on</strong>
                 <div class="cmd-block">
                   <span class="comment"># One-time setup: your ROS 2 distro, e.g. jazzy or lyrical</span><br>
                   source /opt/ros/&lt;distro&gt;/setup.bash<br>
@@ -252,7 +252,7 @@
                   &nbsp;&nbsp;<span class="flag">-DSPECTRA_USE_ROS2=ON</span> \<br>
                   &nbsp;&nbsp;<span class="flag">-DSPECTRA_ROS2_BAG=ON</span> \<br>
                   &nbsp;&nbsp;-DCMAKE_BUILD_TYPE=Release<br>
-                  cmake --build build --target spectra-ros -j$(nproc)
+                  cmake --build build -j$(nproc)
                 </div>
               </div>
             </li>
@@ -271,7 +271,7 @@
                 <div class="cmd-block">
                   <span class="comment"># Fastest path — subscribe + plot at startup</span><br>
                   ./build/spectra-ros --topics /cmd_vel:linear.x<br><br>
-                  <span class="comment"># Or open the default cockpit and drag a field from Topic Monitor</span><br>
+                  <span class="comment"># Or start with the default panels and drag a field onto a plot</span><br>
                   ./build/spectra-ros
                 </div>
               </div>
@@ -279,16 +279,15 @@
           </ol>
 
           <p style="margin-top:1.2rem;color:var(--muted)">
-            Default layout opens <strong>Topic Monitor</strong> (left),
-            <strong>Plot Area</strong> (center), <strong>Topic Echo</strong> (bottom), and
-            <strong>Topic Statistics</strong> (right). Select a topic in the monitor — the stats
-            panel shows a hint until you pick a field to plot.
+            The default layout opens <strong>Topic Monitor</strong>, <strong>Topic Echo</strong> and
+            <strong>Topic Statistics</strong> beside the plots.
           </p>
 
           <div class="callout" style="margin-top:1.2rem">
             <strong>Session presets.</strong> Checked-in layouts live under
             <code>sessions/presets/</code>. Load at startup with
-            <code>--session</code> — no manual dock setup required.
+            <code>--session</code>, or open them with <em>File &gt; Open</em>. Layouts and
+            workspaces of Spectra keep ROS plots and settings too.
             <div class="cmd-block" style="margin-top:0.6rem">
               ./build/spectra-ros --session sessions/presets/tuning.spectra-ros-session
             </div>
@@ -311,18 +310,21 @@
             On Linux, the same build also produces a plugin for the main <code>spectra</code> app
             (<code>lib/spectra/plugins/libspectra_ros.so</code>, option
             <code>SPECTRA_BUILD_ROS_PLUGIN</code>). Start <code>spectra</code> with ROS 2 sourced and
-            every window gets a <strong>ROS</strong> menu with the panels of <code>spectra-ros</code>,
+            every window gets a <strong>ROS</strong> menu with the ROS panels,
             docked in the window. Without ROS 2 sourced the app starts as usual, and the Plugins panel
             says what is missing.
           </p>
           <ul>
             <li>The Data sidebar lists ROS 2 topics with their numeric fields. Pick a field, or drag
-              it onto a plot, to plot it live (the newest 30 s, with 10 minutes of history).</li>
+              it onto a plot, to plot it live (the newest 30 s, with 10 minutes of history).
+              ROS > Live Plots sets both, and the scale and offset of each line.</li>
             <li>Bags (<code>.db3</code>, <code>.mcap</code> or a bag folder) open with File &gt; Open, by drag
               and drop, on the command line or with ROS &gt; Open Bag.</li>
             <li>One node, <code>/spectra</code>, serves all windows.</li>
           </ul>
-          <p><code>spectra-ros</code> still runs as its own app. From Spectra 0.8.0 on, both come as a
+          <p><code>spectra-ros</code> starts Spectra for ROS 2: it checks its options and runs
+            <code>spectra --addon "ROS 2" OPTIONS...</code>, which shows the ROS panels and brings the
+            last session back. From Spectra 0.8.0 on, the add-on is a
             package for ROS 2 Jazzy on Ubuntu 24.04: with the ROS 2 package source and Spectra's
             <a href="https://github.com/danlil240/Spectra/blob/main/packaging/apt/README.md">APT repository</a>
             set up, run <code>sudo apt install spectra-ros</code>. It installs the
@@ -433,7 +435,7 @@
             <div class="arch-box">
               <h4>Render Thread</h4>
               <ul>
-                <li><code>RosPlotManager</code> — polls ring buffers</li>
+                <li><code>RosLivePlots</code> — polls ring buffers</li>
                 <li>Appends to Spectra <code>LineSeries</code> each frame</li>
                 <li><code>ScrollController</code> — auto-scroll window</li>
                 <li>ImGui panels — all UI rendering</li>
@@ -457,10 +459,8 @@
         <div class="container">
           <h2>Panel Overview</h2>
           <p class="section-intro">
-            All panels are dockable and resizable within the
-            <code>spectra-ros</code> layout. The default layout places the
-            topic monitor on the left, the plot area in the center, the
-            inspector on the right, and the log/bag controls at the bottom.
+            The panels are in the <strong>ROS</strong> menu and dock in Spectra's window.
+            <em>ROS &gt; Panel Layout</em> shows a set of them at once.
           </p>
 
           <div class="feature-grid">
@@ -487,10 +487,10 @@
                 <li>Drag numeric field from echo panel to axes</li>
                 <li>Right-click: "Plot in current axes / new subplot"</li>
                 <li>Auto-scroll time window (1 s – 3 600 s, default 30 s)</li>
-                <li>Panning pauses auto-scroll; Home resumes</li>
-                <li>The mouse wheel sets the time window; Shift + wheel zooms Y</li>
-                <li>Memory indicator + automatic data pruning</li>
-                <li>Configurable N×M subplot grid with shared X / linked axes</li>
+                <li>Panning pauses auto-scroll; End resumes</li>
+                <li>Old samples are dropped after the history you set (10 minutes)</li>
+                <li>XY plots of two fields, and samples placed by their header stamp</li>
+                <li><code>--rows</code> and <code>--cols</code> make a subplot grid with a shared X axis</li>
               </ul>
             </article>
 
@@ -560,22 +560,20 @@
               <p class="phase-label">Phase E</p>
               <h3>Export Tools</h3>
               <ul>
-                <li>Screenshot (F12) → PNG with timestamp name</li>
-                <li>Video recording via existing Spectra RecordingSession</li>
-                <li>Plot data as CSV, copy as TSV (Ctrl+C), and live bag recording</li>
+                <li>Everything in Spectra's File &gt; Export: PNG, SVG, PDF, CSV</li>
+                <li>CSV with the ROS timestamps (ROS menu)</li>
+                <li>Record live topics into a bag (ROS menu)</li>
               </ul>
             </article>
 
             <article class="card">
               <p class="phase-label">Phase C</p>
               <h3>Expression Fields</h3>
-              <p><strong>Expression plots are not functional in this release.</strong></p>
               <ul>
-                <li>Computed topic streams: <code>sqrt($imu.accel.x^2 + ...)</code></li>
+                <li>Plots of a formula over topic fields, live or from a bag</li>
                 <li>Operators: <code>+ − * / ^ sqrt abs sin cos atan2 log exp</code></li>
                 <li>Expression editor with inline error feedback</li>
                 <li>Save / load named presets</li>
-                <li>Same plot bridge as raw fields</li>
               </ul>
             </article>
 
@@ -602,19 +600,16 @@
         <div class="container">
           <h2>Live Plotting</h2>
           <p class="section-intro">
-            Subscribing a field creates a <code>LineSeries</code> in the active
-            axes. The render thread polls the ring buffer each frame and appends
-            new samples at zero-copy cost.
+            A live field is a line in a normal Spectra figure, so everything Spectra does
+            with a line (style, markers, statistics, export) works on it.
           </p>
 
           <div class="panel-grid">
             <article class="card">
               <h3>Subscribing a Field</h3>
               <p>
-                In the Topic Echo panel, expand a message type to see its numeric
-                fields. <strong>Drag any numeric leaf</strong> onto a plot axes or
-                the empty background to create a new series. Right-click for
-                placement options.
+                Pick a numeric field in the Data sidebar or the Topic Monitor, or
+                <strong>drag it</strong> onto a plot.
               </p>
               <p style="margin-top:0.75rem">
                 Alternatively, use the <strong>CLI</strong>:
@@ -631,29 +626,22 @@
                 Configurable range: <strong>1 s – 3 600 s</strong> (default 30 s).
               </p>
               <ul>
-                <li>Mouse wheel → longer or shorter window on all plots; Y is left alone</li>
-                <li>Shift + wheel, or the wheel over the Y axis → zoom Y of that plot</li>
-                <li>Pointer over a curve → tooltip with the time, the value and the slope there</li>
-                <li>Pan → auto-scroll pauses, indicator shown; the wheel then zooms both axes</li>
+                <li><em>ROS &gt; Live Plots</em> → the time window, the history that is kept, and the
+                    scale and offset of each line</li>
+                <li>Mouse wheel → a longer or shorter window; the plot keeps scrolling</li>
+                <li>Pan → auto-scroll pauses</li>
                 <li>Click a row of the Log Viewer → the plots show that moment (with a bag
                     open the playhead goes there too)</li>
-                <li>Press <strong>Home</strong> to resume auto-scroll</li>
-                <li>Data outside 2× the window is pruned to bound memory</li>
-                <li>Current memory usage shown in the status bar</li>
+                <li>Press <strong>End</strong> to resume auto-scroll</li>
               </ul>
             </article>
 
             <article class="card">
               <h3>Multi-Subplot Layout</h3>
               <p>
-                Add subplots from the toolbar (<strong>+</strong> button) or
-                by dragging fields to an empty area below existing plots.
+                <code>--rows 2 --cols 2</code> starts with a grid that the topics fill one by one,
+                with linked X axes. In the window, right-click a plot to add a subplot, as in any figure.
               </p>
-              <ul>
-                <li>Shared X axis via <code>AxisLinkManager</code></li>
-                <li>Shared cursor shows interpolated Y across all linked plots</li>
-                <li>Remove subplot via right-click context menu</li>
-              </ul>
             </article>
 
             <article class="card">
@@ -679,11 +667,9 @@
       <section class="section" id="expressions">
         <div class="container">
           <h2>Expression Fields</h2>
-          <p><strong>Not functional in this release:</strong> expressions compile but plot nothing, and the editor panel is hidden.</p>
           <p class="section-intro">
-            Create computed data streams by combining raw topic fields with
-            math expressions. Expressions are evaluated per-sample on the
-            render thread using the built-in <code>ExpressionEngine</code>.
+            <em>ROS &gt; Expression Editor</em> plots a formula over fields of topics, live or from the
+            open bag.
           </p>
 
           <div class="panel-grid">
@@ -741,6 +727,7 @@
               <h3>Opening a Bag</h3>
               <ul>
                 <li>CLI: <code>./spectra-ros --bag /path/to/file.db3</code></li>
+                <li><em>File &gt; Open</em>, or <em>ROS &gt; Open Bag</em></li>
                 <li>Drag-and-drop a <code>.db3</code> / <code>.mcap</code> file onto the window</li>
               </ul>
               <p style="margin-top:0.75rem">
@@ -756,7 +743,8 @@
                 <li><strong>Play / Pause</strong> — Bag Playback panel</li>
                 <li><strong>Stop</strong> — resets to beginning</li>
                 <li><strong>Step forward / back</strong> — one message at a time</li>
-                <li><strong>Seek</strong> — click the scrub bar or drag the playhead</li>
+                <li><strong>Seek</strong> — click the scrub bar or a plot of the bag, or drag the playhead</li>
+                <li><strong>Keys</strong> — Space, Left, Right, Home and End while a bag is open</li>
                 <li><strong>Rate</strong> — 0.1× to 10×, slider in the toolbar</li>
                 <li><strong>Loop</strong> — toggle button; restarts at beginning</li>
               </ul>
@@ -780,17 +768,12 @@
             </article>
 
             <article class="card">
-              <h3>Playback + Live Overlap</h3>
+              <h3>Playback</h3>
               <p>
-                Bag messages are fed through the same
-                <code>RosPlotManager</code> pipeline as live subscriptions.
-                You can run a bag alongside live topics simultaneously — the
-                plot series auto-color by source.
+                A field of a bag is plotted whole, from its first message to its last, with the
+                playhead on it. Playback feeds the 3D scene, the TF tree and Topic Echo; it does
+                not publish the messages to other nodes.
               </p>
-              <div class="callout" style="margin-top:0.7rem">
-                Seeking during playback re-inserts all messages from the new
-                position, pruning stale data automatically.
-              </div>
             </article>
           </div>
         </div>
@@ -955,22 +938,20 @@
           <h2>Export Tools</h2>
           <div class="feature-grid">
             <article class="card">
-              <h3>Screenshot &amp; Video</h3>
+              <h3>Images</h3>
               <ul>
-                <li><strong>F12</strong> / <strong>Tools → Screenshot</strong> — saves timestamped PNG immediately</li>
-                <li><strong>Tools → Record Video…</strong> — opens recording dialog</li>
-                <li>Supports PNG sequence, GIF, and MP4 (via ffmpeg)</li>
-                <li>Configurable FPS, duration, resolution</li>
-                <li>Progress bar + ETA indicator during export</li>
+                <li><strong>F12</strong> — screenshot of the window</li>
+                <li><strong>File → Export</strong> — PNG, SVG or PDF of the figure</li>
               </ul>
             </article>
             <article class="card">
               <h3>CSV, TSV &amp; Bag Recording</h3>
               <ul>
-                <li><strong>File → Export → CSV Data…</strong> (or <strong>Export → CSV…</strong> in the plot toolbar) — writes the selected plot, or all plots, to a path typed into an in-app dialog; plots with a custom X axis are skipped</li>
-                <li><strong>Edit → Copy Plot Data as TSV</strong> / <strong>Ctrl+C</strong> with the Plot Area focused — copies the same data to the clipboard</li>
-                <li><strong>Record</strong> button / <strong>Tools → Record Bag…</strong> — live mode only; records the plotted topics (or a chosen set) to a <code>.db3</code> bag from a background writer thread. If the writer queue overflows, messages are dropped and the count is shown next to the button</li>
-                <li>Automation: <code>ros.export.csv_quick</code>, <code>ros.export.csv_all_quick</code> and <code>ros.record.quick</code> write to <code>$SPECTRA_ROS_EXPORT_DIR</code> (default: the temp directory)</li>
+                <li><strong>File → Export → CSV Data…</strong> — the figure's lines, with the time as plotted</li>
+                <li><strong>ROS → Export CSV with ROS Time…</strong> — the ROS lines of the figure with their absolute timestamps</li>
+                <li><strong>Copy Data to Clipboard (TSV)</strong> / <strong>Ctrl+Shift+D</strong> — the same data for a spreadsheet</li>
+                <li><strong>ROS → Record Bag</strong> — records all or chosen live topics into an MCAP or SQLite bag, and shows how many messages were dropped if the disk is too slow</li>
+                <li><strong>ROS → Record Video</strong> — a video of the window (MP4 when <code>ffmpeg</code> is installed, GIF or numbered pictures)</li>
               </ul>
             </article>
           </div>
@@ -1038,12 +1019,17 @@
               <tr>
                 <td><code>--topics</code> / <code>-t</code></td>
                 <td><code>--topics /cmd_vel:linear.x /imu/data:angular_velocity.z</code></td>
-                <td>Subscribe and plot topic or <code>topic:field_path</code> at startup</td>
+                <td>Subscribe and plot topic or <code>topic:field_path</code> at startup. A topic nobody publishes yet is waited for</td>
               </tr>
               <tr>
                 <td><code>--bag</code> / <code>-b</code></td>
                 <td><code>--bag /path/to/recording.db3</code></td>
-                <td>Open a rosbag immediately on launch</td>
+                <td>Open a rosbag immediately on launch. <code>--rate</code> sets its playback speed, <code>--loop true</code> plays it again when it ends</td>
+              </tr>
+              <tr>
+                <td><code>--sim-time</code></td>
+                <td><code>--sim-time</code></td>
+                <td>Run on simulated time (<code>/clock</code>)</td>
               </tr>
               <tr>
                 <td><code>--session</code> / <code>-s</code></td>
@@ -1053,12 +1039,12 @@
               <tr>
                 <td><code>--no-restore</code></td>
                 <td><code>--no-restore</code></td>
-                <td>Start empty. Without <code>--session</code>, <code>--topics</code> or this flag the app restores its autosave (<code>ros_autosave.session.json</code> in the config directory)</td>
+                <td>Start empty. Without <code>--session</code>, <code>--topics</code> or this flag the last session comes back (<code>ros_autosave.session.json</code> in the config directory)</td>
               </tr>
               <tr>
                 <td><code>--layout</code> / <code>-l</code></td>
                 <td><code>--layout plot-only</code></td>
-                <td><code>default</code>, <code>plot-only</code>, <code>monitor</code>, <code>rviz</code>, <code>rviz-plot</code></td>
+                <td>The ROS panels to show: <code>default</code>, <code>plot-only</code>, <code>debug</code>, <code>monitor</code>, <code>bag-review</code>, <code>rviz</code>, <code>rviz-plot</code></td>
               </tr>
               <tr>
                 <td><code>--window-s</code> / <code>-w</code></td>
@@ -1074,6 +1060,11 @@
                 <td><code>--rows</code> / <code>--cols</code></td>
                 <td><code>--rows 2 --cols 2</code></td>
                 <td>Initial subplot grid dimensions</td>
+              </tr>
+              <tr>
+                <td><code>--ros-args</code></td>
+                <td><code>--ros-args -r /odom:=/robot1/odom</code></td>
+                <td>Arguments for ROS itself: remappings, parameters</td>
               </tr>
             </tbody>
           </table>
@@ -1092,27 +1083,21 @@
         <div class="container">
           <h2>UI Workspace &amp; 3D Studio</h2>
           <p>
-            <code>spectra-ros</code> uses a single ImGui dockspace with layout presets
-            (<strong>Default</strong>, <strong>Monitor</strong>, <strong>RViz</strong>,
-            <strong>RVizPlot</strong>, <strong>BagReview</strong>). Panel layout persists in
-            <code>.spectra-ros-session</code> files under <code>imgui_layout</code>.
+            The ROS panels dock in Spectra's window beside the figures; drag them where you want
+            them.
           </p>
           <ul>
             <li>
-              <strong>Plot workflow:</strong> expand a topic in Topic Monitor, drag a numeric field
-              onto a subplot (highlight on hover), or double-click a field to plot in &lt;10 s.
+              <strong>Plot workflow:</strong> expand a topic in Topic Monitor or the Data sidebar and
+              drag a numeric field onto a subplot, or double-click it.
             </li>
             <li>
               <strong>Topic Echo pin:</strong> use <em>Pin</em> to stop auto-following Topic Monitor
               selection.
             </li>
             <li>
-              <strong>Topic Statistics:</strong> per-series color, width, visibility, and remove
-              controls when the selected topic is plotted.
-            </li>
-            <li>
-              <strong>Scene Viewport:</strong> Top / Front / Side views, Fit, Measure tool, fixed
-              frame selector in the menu bar.
+              <strong>Scene Viewport:</strong> Top / Front / Side views, Fit, Measure tool;
+              <em>ROS &gt; Fixed Frame</em> chooses the frame.
             </li>
             <li>
               <strong>Displays:</strong> RViz-style plugins: Grid, TF, robot model, markers (all
@@ -1146,7 +1131,7 @@
             </li>
           </ul>
           <p>
-            Run visual QA: <code>spectra_ros_qa_agent --design-review --output-dir /tmp/ros_qa</code>
+            Run visual QA: <code>xvfb-run -a python3 tests/qa/ros_qa.py --output-dir /tmp/ros_qa</code>
           </p>
         </div>
       </section>
@@ -1156,30 +1141,18 @@
         <div class="container">
           <h2>Menus and Keyboard Shortcuts</h2>
           <p>
-            The menu bar is the same as in Spectra and spectra-px4: <em>File, Edit, View, Plot,
-            Tools, Help</em>. Bags and sessions are in File (a session is this app's
-            document, so it uses the Open / Save / Save As keys), layout presets in View,
-            and Help has the shortcut sheet (F1), the documentation and About. A key does
-            the same thing here as in Spectra. Single-letter keys act on the Plot Area
-            while it has focus.
+            Menus and keys are those of Spectra; F1 lists them all. The ROS menu adds the panels, bags,
+            recording, the live plot settings and the fixed frame. While a bag is open, these keys
+            control it:
           </p>
           <table class="shortcut-table">
             <thead>
               <tr><th>Shortcut</th><th>Action</th></tr>
             </thead>
             <tbody>
-              <tr><td>Space</td><td>Pause / resume plot scrolling</td></tr>
-              <tr><td>Home</td><td>Resume auto-scroll (if paused by zoom/pan)</td></tr>
-              <tr><td>G</td><td>Toggle grid on active plot</td></tr>
-              <tr><td>R</td><td>Reset plot display</td></tr>
-              <tr><td>A</td><td>Auto-fit Y on active plot</td></tr>
-              <tr><td>Ctrl+O</td><td>Open session</td></tr>
-              <tr><td>Ctrl+S</td><td>Save session</td></tr>
-              <tr><td>Ctrl+Shift+S</td><td>Save session as</td></tr>
-              <tr><td>Ctrl+C</td><td>Copy plot data as TSV (Plot Area focused)</td></tr>
-              <tr><td>F12</td><td>Save screenshot as timestamped PNG</td></tr>
-              <tr><td>Ctrl+K</td><td>Open command palette</td></tr>
-              <tr><td>F1</td><td>All keyboard shortcuts and mouse gestures</td></tr>
+              <tr><td>Space</td><td>Play / pause the bag</td></tr>
+              <tr><td>Left / Right</td><td>Step back / forward</td></tr>
+              <tr><td>Home / End</td><td>Go to the start / end of the bag</td></tr>
             </tbody>
           </table>
         </div>

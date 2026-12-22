@@ -645,6 +645,41 @@ TEST(RecordingSessionGIF, BasicGifExport)
     fs::remove(path);
 }
 
+// A picture that repeats is stored once and shown longer.
+TEST(RecordingSessionGIF, ARepeatedPictureIsShownLonger)
+{
+    namespace fs           = std::filesystem;
+    const std::string path = (fs::temp_directory_path() / "spectra_test_repeats.gif").string();
+
+    RecordingSession rs;
+    RecordingConfig  cfg;
+    cfg.output_path = path;
+    cfg.format      = RecordingFormat::GIF;
+    cfg.width       = 8;
+    cfg.height      = 8;
+    cfg.fps         = 10.0f;
+    cfg.end_time    = 0.6f;
+    // Frames 0 to 3 are the same, 4 and 5 differ.
+    ASSERT_TRUE(
+        rs.begin(cfg,
+                 [](uint32_t frame, float, uint8_t* rgba, uint32_t w, uint32_t h)
+                 {
+                     std::memset(rgba, frame < 4 ? 40 : 40 * static_cast<int>(frame), w * h * 4);
+                     return true;
+                 }));
+    ASSERT_TRUE(rs.run_all());
+
+    std::ifstream        in(path, std::ios::binary);
+    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
+    in.close();
+    fs::remove(path);
+    std::vector<int> delays;   // of the graphic control extensions, in 10 ms
+    for (size_t i = 0; i + 7 < bytes.size(); ++i)
+        if (bytes[i] == 0x21 && bytes[i + 1] == 0xF9 && bytes[i + 2] == 0x04)
+            delays.push_back(bytes[i + 4] | bytes[i + 5] << 8);
+    EXPECT_EQ(delays, (std::vector<int>{40, 10, 10}));
+}
+
 // ─── Edge Cases ──────────────────────────────────────────────────────────────
 
 TEST(RecordingSessionEdgeCases, SingleFrame)

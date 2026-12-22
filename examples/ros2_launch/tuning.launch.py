@@ -13,7 +13,6 @@ Usage
 Arguments
 ---------
     session    : str  = <install>/share/spectra/ros/sessions/presets/tuning.spectra-ros-session
-    window     : str  = 1600x900
     node_name  : str  = spectra_tuning
 """
 
@@ -37,7 +36,6 @@ def _default_session_path():
 
 def generate_launch_description():
     session   = LaunchConfiguration("session")
-    window    = LaunchConfiguration("window")
     node_name = LaunchConfiguration("node_name")
 
     return LaunchDescription([
@@ -45,11 +43,6 @@ def generate_launch_description():
             "session",
             default_value=_default_session_path(),
             description="Path to tuning .spectra-ros-session preset",
-        ),
-        DeclareLaunchArgument(
-            "window",
-            default_value="1600x900",
-            description="Initial window resolution as WxH",
         ),
         DeclareLaunchArgument(
             "node_name",
@@ -60,7 +53,6 @@ def generate_launch_description():
             cmd=[
                 "spectra-ros",
                 "--session", session,
-                "--window", window,
                 "--node-name", node_name,
                 "--layout", "default",
             ],

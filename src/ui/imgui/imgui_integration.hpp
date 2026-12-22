@@ -1132,6 +1132,7 @@ class ImGuiIntegration
     // ThemeManager::theme_version() last applied to this window's ImGui style.
     uint32_t applied_theme_version_ = ~0u;
     void     restyle_if_theme_changed();
+    void     enable_docking_for_panels();
     void     apply_startup_panels();
 
     // Adapter chrome suppression flags (all default true — safe for normal builds)

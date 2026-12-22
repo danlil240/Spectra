@@ -119,7 +119,8 @@ Plugins extend **Series** types and UI overlays without modifying core.
 
 | Symbol | Location | Role |
 |--------|----------|------|
-| `RosAppShell` | `src/adapters/ros2/ui/` | ROS-aware app shell and panels. |
+| ROS 2 plugin | `src/adapters/ros2/plugin/` | ROS menu, panels and plots of the main app; `spectra-ros` only starts it. |
+| ROS panels | `src/adapters/ros2/ui/` | Topic, bag, TF, parameter and service panels. |
 | ROS message adapters | `src/adapters/ros2/messages/` | Topic → **Series** data path. |
 | PX4 / ULog | `src/adapters/px4/` | Add-on of the app: flight-log view and live MAVLink. `spectra-px4` starts the app with it. |
 

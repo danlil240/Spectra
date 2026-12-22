@@ -70,5 +70,5 @@ link in docs."
 | Reference bag | `tests/data/ros_bags/nav2_debug` |
 | Session preset | `sessions/presets/nav2_debug.spectra-ros-session` |
 | Workshop doc | `docs/workshops/nav-debug-30min.md` |
-| QA scenario | `spectra_ros_qa_agent --scenario nav_spatiotemporal` |
+| QA scenario | `tests/qa/ros_qa.py --scenario bag` |
 | B-roll terminal | `docs/marketing/nav-debug-video-script.md` (this file) |

@@ -1258,6 +1258,9 @@ endif()
 # exported executable), before tests/.
 if(SPECTRA_BUILD_ROS_PLUGIN AND TARGET spectra_ros_core_objects AND TARGET spectra-app)
     add_subdirectory(src/adapters/ros2/plugin)
+    if(TARGET spectra-ros)
+        add_dependencies(spectra-ros spectra-app spectra_ros_plugin)   # what it starts
+    endif()
 endif()
 
 # The PX4 plugin of spectra and spectra-window.

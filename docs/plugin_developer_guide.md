@@ -670,6 +670,10 @@ spectra_native_plugin_entry();   // {SPECTRA_BUILD_ID, create}
   about saving a window that never had a file), `add_status_segment()`,
   `toasts()`, `undo()`, `axis_links()`, and `set_ulog_provider()` for layouts
   with `ulog://` bindings.
+- `WindowHost::set_binding_provider("ros", fn)` makes the plugin's series come
+  back with a layout: give each one a URI of the plugin's own scheme
+  (`Series::set_data_binding("ros://...")`), and `fn` fills the empty series, or
+  arranges that it is filled later, when a layout with such a URI is opened.
 - `shutdown()` runs after every window is detached. The library stays loaded
   until the process exits.
 - Everything runs on the main thread, except `request_redraw()`, which any

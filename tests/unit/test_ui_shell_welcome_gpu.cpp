@@ -31,6 +31,8 @@
     #include "ui/workspace/document_session.hpp"
     #include "ui/workspace/workspace_document.hpp"
     #include "ui/shell/menu_bar.hpp"
+    #include "ui/shell/panel.hpp"
+    #include "ui/shell/spectra_app_shell.hpp"
     #include "ui/theme/theme.hpp"
 
 using namespace spectra;
@@ -79,6 +81,58 @@ TEST(UiShellWelcomeGpu, CommandPaletteDrawsWithoutAFigure)
         const auto names = ui.fallback_menu_bar().menu_names();
         ASSERT_FALSE(names.empty());
         EXPECT_EQ(names.front(), "File");
+    }
+
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
+// An add-on's panel that is shown before the window's first frame (a start
+// layout): Dear ImGui aborted on the second frame, because docking was switched
+// on during the first.
+TEST(UiShellWelcomeGpu, PanelDockedInTheFirstFrameKeepsRunning)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+
+    {
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ui::shell::SpectraAppShell shell(&ui);
+        ui.set_app_shell(&shell);
+        ui::shell::PanelInfo info;
+        info.id              = "ext.panel";
+        info.title           = "Ext panel";
+        info.slot            = ui::shell::DockSlot::Left;
+        info.default_visible = true;
+        shell.panels().add(std::make_unique<ui::shell::CallbackPanel>(info,
+                                                                      [](bool* open)
+                                                                      {
+                                                                          ImGui::Begin("Ext panel",
+                                                                                       open);
+                                                                          ImGui::End();
+                                                                      }));
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+
+        for (int frame = 0; frame < 3; ++frame)
+        {
+            ImGuiIntegration::HeadlessFrameInput fi{};
+            fi.display_w = 800.0f;
+            fi.display_h = 600.0f;
+            ui.new_frame_headless(fi);
+            ui.build_empty_ui();
+            ImGui::EndFrame();
+        }
+        const ImGuiWindow* w = ImGui::FindWindowByName("Ext panel");
+        ASSERT_NE(w, nullptr);
+        EXPECT_TRUE(w->DockIsActive);
+        ui.set_app_shell(nullptr);
     }
 
     ui::ThemeManager::set_current(nullptr);

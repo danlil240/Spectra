@@ -330,6 +330,8 @@ inline bool scored_geometry(const Series& s, ScoredGeometry& g, size_t max_sampl
     {
         const size_t stride =
             std::max<size_t>(1, cl->point_count() / std::max<size_t>(1, max_samples));
+        g.sampled_x.reserve(cl->point_count() / stride + 1);
+        g.sampled_y.reserve(cl->point_count() / stride + 1);
         size_t next = 0;   // index in the chunk of the next point to take
         for (size_t i = 0; i < cl->storage_chunk_count(); ++i)
         {

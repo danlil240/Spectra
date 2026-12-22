@@ -1571,22 +1571,17 @@ void emit_fitted_label(VectorWriter&      w,
 struct LegendEntry
 {
     std::string  label;
-    LegendSwatch swatch;   // with the marker resolved
+    LegendSwatch swatch;
     Color        color;
     float        alpha;
 };
 
 LegendEntry legend_entry_for(const AxesBase& axes, const Series& s, const SvgStyle& st)
 {
-    LegendEntry e{legend_layout::entry_label(axes, s),
-                  legend_swatch(s),
-                  legend_layout::swatch_colormap_color(s).value_or(theme_series_color(s, st)),
-                  series_alpha(s)};
-    if (e.swatch.kind == SwatchKind::Marker && e.swatch.marker == MarkerStyle::None)
-        e.swatch.marker = dynamic_cast<const ScatterSeries3D*>(&s)
-                              ? MarkerStyle::FilledCircle   // as the 3D scatter draws it
-                              : default_legend_marker(luma(st.background));
-    return e;
+    return {legend_layout::entry_label(axes, s),
+            legend_swatch(s),
+            legend_layout::swatch_colormap_color(s).value_or(theme_series_color(s, st)),
+            series_alpha(s)};
 }
 
 // Longest UTF-8 prefix of `text` (cut on codepoint boundaries, trailing
@@ -1716,7 +1711,8 @@ void emit_legend(SceneContext& c, const AxesBase& axes, const LegendConfig& cfg)
                          cx,
                          ey - STEM_ABOVE,
                          stroke_style(e.color, STEM_WIDTH + LINE_AA_EXTRA_PX, e.alpha));
-                marker(MarkerStyle::FilledCircle, ey - STEM_ABOVE, STEM_HEAD);
+                if (swatch.marker != MarkerStyle::None)
+                    marker(swatch.marker, ey - STEM_ABOVE, STEM_HEAD);
                 break;
             case SwatchKind::Fill:
             {

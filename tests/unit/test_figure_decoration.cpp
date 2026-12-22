@@ -350,7 +350,10 @@ TEST(FigureDecoration, LegendSwatchShowsHowTheSeriesIsDrawn)
     EXPECT_EQ(legend_swatch(ax.plot(kX, kY, "s")).kind, SwatchKind::Marker);
     EXPECT_EQ(legend_swatch(ax.chunked_line().width(5.0f)).line_width, 5.0f);
     EXPECT_EQ(legend_swatch(ax.scatter(kX, kY).size(9.0f)).marker_size, 9.0f);
+    EXPECT_EQ(legend_swatch(ax.scatter(kX, kY)).marker, MarkerStyle::FilledCircle);
     EXPECT_EQ(legend_swatch(ax.stem(kX, kY)).kind, SwatchKind::Stem);
+    EXPECT_EQ(legend_swatch(ax.stem(kX, kY)).marker, MarkerStyle::FilledCircle);
+    EXPECT_EQ(legend_swatch(ax.stem(kX, kY).show_heads(false)).marker, MarkerStyle::None);
     EXPECT_EQ(legend_swatch(ax.bar(kX, kY)).kind, SwatchKind::Fill);
 
     auto&                    solid = fig.subplot3d(1, 2, 2);
@@ -403,7 +406,7 @@ TEST(FigureDecoration, ColormappedScatterShowsTheMiddleOfItsColormapInTheLegend)
     EXPECT_EQ(swatch(true), swatch(false));
 }
 
-TEST(FigureDecoration, FillSwatchIsTheSameSizeInTheWindowAndTheExport)
+TEST(FigureDecoration, ExportedFillSwatchIsASmallSquare)
 {
     Figure fig({.width = 600, .height = 400});
     fig.subplot(1, 1, 1).bar(kX, kY).label("bar");
@@ -450,6 +453,37 @@ TEST(FigureDecoration, BestLegendAvoidsAChunkedLine)
     };
     EXPECT_NE(corner(false), LegendPosition::TopRight);
     EXPECT_EQ(corner(true), corner(false));
+}
+
+// Only some points of a long line are scored: the same ones from many chunks.
+TEST(FigureDecoration, LegendScoresAChunkedLineLikeALine)
+{
+    std::vector<float> x(30000), y(x.size());
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        x[i] = static_cast<float>(i);
+        y[i] = std::sin(static_cast<float>(i) * 0.001f) * static_cast<float>(i);
+    }
+    Figure fig({.width = 600, .height = 400});
+    auto&  line = fig.subplot(1, 2, 1);
+    line.line(x, y);
+    auto& chunked = fig.subplot(1, 2, 2);
+    chunked.chunked_line().set_chunk_size(1000).set_data(x, y);
+    for (Axes* ax : {&line, &chunked})
+    {
+        ax->xlim(0.0, 30000.0);
+        ax->ylim(-30000.0, 30000.0);
+    }
+    fig.compute_layout();
+    const Rect vp    = line.viewport();
+    size_t     total = 0;
+    for (const LegendPosition corner : legend_layout::BEST_CANDIDATES)
+    {
+        const size_t score = legend_layout::overlap_score(line, vp, corner, 90.0f, 60.0f, 12.0f);
+        EXPECT_EQ(legend_layout::overlap_score(chunked, vp, corner, 90.0f, 60.0f, 12.0f), score);
+        total += score;
+    }
+    EXPECT_GT(total, 0u);
 }
 
 TEST(FigureDecoration, ScreenShapeTextFollowsItsSeries)

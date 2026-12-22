@@ -34,8 +34,9 @@ namespace spectra
 namespace
 {
 // Row metrics shared with the figure layout's outside strip (OUTSIDE_SWATCH_W).
-constexpr float SWATCH_SIZE      = legend_layout::WINDOW_SWATCH_W;
-constexpr float FILL_SWATCH      = 10.0f;   // square of a fill-type series, centred in the column
+constexpr float SWATCH_SIZE = legend_layout::WINDOW_SWATCH_W;
+constexpr float FILL_SWATCH =
+    legend_swatch_size::FILL;   // square of a fill-type series, centred in the column
 constexpr float SWATCH_GAP       = legend_layout::WINDOW_SWATCH_GAP;
 constexpr float EYE_WIDTH        = legend_layout::WINDOW_EYE_W;
 constexpr float MAX_LABEL_BUDGET = 300.0f;   // legend box label width before ellipsizing
@@ -223,10 +224,11 @@ void draw_series_swatch(ImDrawList* dl, const Series& s, float x, float cy, ImU3
                         ImVec2(cx, cy - legend_swatch_size::STEM_ABOVE),
                         col,
                         legend_swatch_size::STEM_WIDTH);
-            dl->AddCircleFilled(ImVec2(cx, cy - legend_swatch_size::STEM_ABOVE),
-                                legend_swatch_size::STEM_HEAD * 0.5f,
-                                col,
-                                12);
+            if (swatch.marker != MarkerStyle::None)
+                dl->AddCircleFilled(ImVec2(cx, cy - legend_swatch_size::STEM_ABOVE),
+                                    legend_swatch_size::STEM_HEAD * 0.5f,
+                                    col,
+                                    12);
             break;
         case SwatchKind::Fill:
         {
@@ -234,7 +236,7 @@ void draw_series_swatch(ImDrawList* dl, const Series& s, float x, float cy, ImU3
             dl->AddRectFilled(ImVec2(sx, cy - FILL_SWATCH * 0.5f),
                               ImVec2(sx + FILL_SWATCH, cy + FILL_SWATCH * 0.5f),
                               col,
-                              2.0f);
+                              legend_swatch_size::FILL_RADIUS);
             break;
         }
     }

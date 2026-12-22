@@ -97,8 +97,9 @@ summarise the main changes rather than listing every commit.
 - The highlight of a selected chunked line follows the line's width and style, a chunked line of one
   point shows its marker, and zooming far into a chunked line keeps its precision.
 - The legend shows a series the same way in the window, in PNG images and in SVG and PDF files: a
-  stem series has a stem, a wireframe surface or mesh a line, a colormapped scatter the middle of
-  its colormap, and filled series the same plain square.
+  stem series has a stem, a scatter series without a marker style a disc (a ring on dark
+  backgrounds before, unlike the plot), a wireframe surface or mesh a line, a colormapped scatter
+  the middle of its colormap, and filled series the same plain square.
 - SVG and PDF exports contain the label of a colorbar.
 - `LegendPosition::Best` keeps clear of chunked lines; it did not see them.
 - The text of a hidden shape series is hidden on screen too, and follows the series' `x_offset()` /

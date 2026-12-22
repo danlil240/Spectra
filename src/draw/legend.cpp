@@ -48,8 +48,11 @@ LegendSwatch legend_swatch(const Series& s)
         out.marker      = s3->marker_style();
         out.marker_size = s3->size();
     }
-    else if (dynamic_cast<const StemSeries*>(&s))
-        out.kind = SwatchKind::Stem;
+    else if (const auto* stem = dynamic_cast<const StemSeries*>(&s))
+    {
+        out.kind   = SwatchKind::Stem;
+        out.marker = stem->show_heads() ? MarkerStyle::FilledCircle : MarkerStyle::None;
+    }
     else
     {
         const auto* surface = dynamic_cast<const SurfaceSeries*>(&s);
@@ -60,12 +63,10 @@ LegendSwatch legend_swatch(const Series& s)
             out.line_width = WIREFRAME_WIDTH;
         }
     }
+    // A scatter without a marker style is drawn as discs.
+    if (out.kind == SwatchKind::Marker && out.marker == MarkerStyle::None)
+        out.marker = MarkerStyle::FilledCircle;
     return out;
-}
-
-MarkerStyle default_legend_marker(float background_luma)
-{
-    return background_luma > 0.80f ? MarkerStyle::FilledCircle : MarkerStyle::Circle;
 }
 
 StaticLegend::Cell StaticLegend::cell(int index) const

@@ -372,8 +372,6 @@ void Renderer::build_legend(AxesBase& axes, const LegendConfig& config)
     }
 
     // ── Entries (column-major, like LegendInteraction) ──
-    const float bg_luma =
-        0.2126f * tc.bg_canvas.r + 0.7152f * tc.bg_canvas.g + 0.0722f * tc.bg_canvas.b;
     Color text_base = theme_color(tc.text_secondary, theme_mgr_);
     if (config.uses_bg_color())   // custom box fill: keep labels readable on it
         text_base = legend_layout::label_ink(text_base,
@@ -428,12 +426,7 @@ void Renderer::build_legend(AxesBase& axes, const LegendConfig& config)
                 break;
             }
             case SwatchKind::Marker:
-                marker(swatch.marker != MarkerStyle::None ? swatch.marker
-                       : dynamic_cast<const ScatterSeries3D*>(&s)
-                           ? MarkerStyle::FilledCircle   // as the 3D scatter draws it
-                           : default_legend_marker(bg_luma),
-                       cy,
-                       std::clamp(swatch.marker_size, 5.0f, 10.0f));
+                marker(swatch.marker, cy, std::clamp(swatch.marker_size, 5.0f, 10.0f));
                 break;
             case SwatchKind::Stem:
                 pc.line_width = STEM_WIDTH;
@@ -441,7 +434,8 @@ void Renderer::build_legend(AxesBase& axes, const LegendConfig& config)
                     b.segment(cx, cy + STEM_BELOW, cx, cy - STEM_ABOVE),
                     2,
                     pc);
-                marker(MarkerStyle::FilledCircle, cy - STEM_ABOVE, STEM_HEAD);
+                if (swatch.marker != MarkerStyle::None)
+                    marker(swatch.marker, cy - STEM_ABOVE, STEM_HEAD);
                 break;
             case SwatchKind::Fill:
             {

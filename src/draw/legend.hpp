@@ -27,21 +27,17 @@ enum class SwatchKind : uint8_t
     Stem,     // vertical line with a head
 };
 
-// The colour is legend_layout::swatch_color().
+// The colour is legend_layout::swatch_color(), adapted to the background.
 struct LegendSwatch
 {
     SwatchKind  kind        = SwatchKind::Fill;
     LineStyle   line_style  = LineStyle::Solid;
     float       line_width  = 2.0f;
-    MarkerStyle marker      = MarkerStyle::None;   // None: the default scatter dot
+    MarkerStyle marker      = MarkerStyle::None;   // on the line, alone, or the head of a stem
     float       marker_size = 6.0f;
 };
 
 LegendSwatch legend_swatch(const Series& s);
-
-// Marker of a 2D scatter that did not pick one: a disc on light backgrounds, a
-// ring on dark ones.
-MarkerStyle default_legend_marker(float background_luma);
 
 // Swatch sizes of the static legends (pixels).  The swatch column is wide
 // enough to show a line's dash pattern; the other kinds are centred in it.

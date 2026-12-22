@@ -261,7 +261,7 @@ inline std::vector<Tick> compute_ticks(double vmin, double vmax)
 }
 
 // A colorbar as drawn: its bar, ticks (short lines to the right of the bar with
-// a label after them) and the axes' label.
+// a label after them).  AxesBase::colorbar_label() goes at label_center().
 struct PlacedTick
 {
     double      y = 0.0;

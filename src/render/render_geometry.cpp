@@ -1064,10 +1064,6 @@ void Renderer::render_figure_background(Figure& figure)
     backend_.draw(6);
 }
 
-// 2D grid lines of every axes in screen space, scissored to each viewport.
-// Drawn after the figure background and before any series so plotted data
-// (opaque bars, heatmaps, fills, plugin series) always covers the grid
-// instead of the grid being stroked on top of it.
 static void append_lines(std::vector<float>& out, const std::vector<FrameLine>& lines)
 {
     out.reserve(out.size() + lines.size() * 4);
@@ -1079,6 +1075,10 @@ static void append_lines(std::vector<float>& out, const std::vector<FrameLine>& 
                     static_cast<float>(l.y1)});
 }
 
+// 2D grid lines of every axes in screen space, scissored to each viewport.
+// Drawn after the figure background and before any series so plotted data
+// (opaque bars, heatmaps, fills, plugin series) always covers the grid
+// instead of the grid being stroked on top of it.
 void Renderer::render_grid_2d(Figure& figure)
 {
     const float    fw     = static_cast<float>(figure.width());

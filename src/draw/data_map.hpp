@@ -1,8 +1,8 @@
 #pragma once
 
-// The 2D data -> pixel mapping of a vector export: the viewport rectangle and
-// the axis-space limits every emitter maps through.  It lives in draw/ because
-// the recorded marker series (draw/draw_list.hpp) carries it; io/ uses it too.
+// The 2D data -> pixel mapping of an axes: its viewport rectangle and axis-space
+// limits.  The vector export maps everything through it, the renderer what it
+// draws around the data and the texts.
 
 #include <span>
 
@@ -11,7 +11,7 @@
 namespace spectra
 {
 
-// Data -> SVG pixel coordinates.  SVG is Y-down, data is Y-up.  Limits are in
+// Data -> figure pixels.  Those are Y-down, data is Y-up.  Limits are in
 // axis space (log of the data on log axes).
 struct DataMap2D
 {

@@ -5,7 +5,7 @@
 //
 //  * Left margin: grows when the y tick labels (+ y axis label) of a 2D axes
 //    need more room than Margins::left, measured with the real metrics of the
-//    plot font (Inter, io/text_metrics), so the raster renderer and the SVG
+//    plot font (Inter, core/text_metrics), so the raster renderer and the SVG
 //    exporter — which both read the resulting viewport — agree.  All axes of
 //    a grid column grow by the same amount so their left edges stay aligned.
 //  * Top / bottom margins: grow per grid row when the title, x tick labels or

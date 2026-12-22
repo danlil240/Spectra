@@ -10,7 +10,6 @@
 #include <variant>
 #include <vector>
 
-#include "data_origin.hpp"
 #include "series_columns.hpp"
 #include "spinlock.hpp"
 
@@ -132,11 +131,15 @@ class PendingSeriesData
         // 1. Full replace, with the offset the new data came with.
         if (pending_x_)
         {
+            if (std::holds_alternative<std::vector<float>>(*pending_x_))
+                columns.drop_picked_x(x_offset);
             std::visit([&](const auto& x) { columns.set_x(std::span(x)); }, *pending_x_);
             changed = true;
         }
         if (pending_y_)
         {
+            if (std::holds_alternative<std::vector<float>>(*pending_y_))
+                columns.drop_picked_y(y_offset);
             std::visit([&](const auto& y) { columns.set_y(std::span(y)); }, *pending_y_);
             changed = true;
         }
@@ -171,19 +174,9 @@ class PendingSeriesData
         for (const PendingAppend& a : appends_)
         {
             if (a.absolute)
-            {
-                detail::pick_stream_origins(a.x,
-                                            a.y,
-                                            columns.x().empty(),
-                                            columns.y().empty(),
-                                            x_offset,
-                                            y_offset);
-                columns.append(a.x - x_offset, a.y - y_offset);
-            }
+                columns.append_absolute(a.x, a.y, x_offset, y_offset);
             else
-            {
                 columns.append(static_cast<float>(a.x), static_cast<float>(a.y));
-            }
             changed = true;
         }
         appends_.clear();

@@ -81,6 +81,23 @@ TEST(ZoomExtent, IgnoresReferenceLineSentinels)
     EXPECT_DOUBLE_EQ(zoom_level_for_ranges(hi - lo, 11.0), 1.0);
 }
 
+TEST(ZoomExtent, KnownBoundsGiveTheSameExtent)
+{
+    const auto extent = [](const std::vector<float>& values)
+    {
+        data::Bounds bounds;
+        for (const float v : values)
+            if (std::isfinite(v))
+                bounds.add(static_cast<double>(v), 0.0);
+        float lo = std::numeric_limits<float>::infinity();
+        float hi = -std::numeric_limits<float>::infinity();
+        accumulate_zoom_extent(values, bounds, lo, hi);
+        return std::pair(lo, hi);
+    };
+    EXPECT_EQ(extent({3.0f, std::nanf(""), -2.0f}), std::pair(-2.0f, 3.0f));
+    EXPECT_EQ(extent({-1e12f, 3.0f, 4.0f, 1e12f}), std::pair(3.0f, 4.0f));
+}
+
 TEST(ZoomExtent, OnlySentinelsLeavesExtentEmpty)
 {
     float lo = std::numeric_limits<float>::infinity();

@@ -72,6 +72,13 @@ class SeriesColumns
     void set_y(std::span<const double> y) { replace_y(y); }
     void append(float x, float y) { push(x, y); }
     void append(double x, double y) { push(x, y); }
+    // Append of absolute values.  The first one may pick the series' offsets
+    // (pick_stream_origins).
+    void append_absolute(double x, double y, double& x_offset, double& y_offset);
+    // Before floats replace the samples: they are not relative to an offset that
+    // an append picked.  Offsets the program set stay.
+    void drop_picked_x(double& x_offset) { drop_picked(x_, x_offset); }
+    void drop_picked_y(double& y_offset) { drop_picked(y_, y_offset); }
 
     // Replace one sample; false if there is none at `index`.
     bool set_x_at(std::size_t index, double value);
@@ -108,6 +115,7 @@ class SeriesColumns
     struct Axis
     {
         data::Column column;
+        double       picked = 0.0;   // offset an append picked, 0 = none
 
         // Derived, guarded by mutex_.
         mutable data::BlockBounds  bounds;
@@ -125,6 +133,12 @@ class SeriesColumns
     template <typename T>
     void push(T x, T y);
 
+    static void drop_picked(Axis& axis, double& offset)
+    {
+        if (axis.picked != 0.0 && offset == axis.picked)
+            offset = 0.0;
+        axis.picked = 0.0;
+    }
     [[nodiscard]] data::SampleView points_x() const
     {
         return data::SampleView(x_.column).first(point_count());

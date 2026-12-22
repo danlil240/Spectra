@@ -3,9 +3,10 @@
 #include <functional>
 #include <spectra/fwd.hpp>
 #include <spectra/series.hpp>
-#include <span>
 #include <string>
 #include <vector>
+
+#include "data/sample_view.hpp"
 
 namespace spectra
 {
@@ -19,12 +20,18 @@ namespace spectra
 //   ...
 //
 // Missing values (when series have different lengths) are left empty.
-// One exported value of a column stored as `offset` + float: the shortest
-// text that reads back to the stored float when there is no offset, else
-// offset + value with the digits export_digits_for_column() chose for the
-// column.  CSV, Copy Data and the HTML table all write values this way.
-int         export_digits_for_column(double offset, std::span<const float> stored);
-std::string format_export_value(float stored, double offset, int digits);
+// How the values of a column, stored relative to `offset`, are written: the
+// shortest text that reads back to the same value, or for floats with an offset
+// as many digits as their precision is worth.  CSV, Copy Data and the HTML table
+// all write values this way.
+struct ExportColumnFormat
+{
+    double offset  = 0.0;
+    int    digits  = 0;       // significant digits, 0 = shortest
+    bool   doubles = false;   // some values are not floats
+};
+ExportColumnFormat export_format_for_column(double offset, const data::SampleView& stored);
+std::string        format_export_value(double stored, const ExportColumnFormat& format);
 
 std::string series_to_tsv(const std::vector<const Series*>& series);
 

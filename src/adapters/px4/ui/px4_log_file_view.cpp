@@ -79,7 +79,7 @@ LineSeries* Px4LogFileView::plot_field(const std::string& topic,
         return nullptr;
     }
     browser_.set_status(
-        "Plotted " + line->label() + " (" + std::to_string(line->y_data().size()) + " samples)",
+        "Plotted " + line->label() + " (" + std::to_string(line->point_count()) + " samples)",
         false);
     return line;
 }

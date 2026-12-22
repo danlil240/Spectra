@@ -183,3 +183,25 @@ TEST(ClipboardExport, OffsetValuesRoundTripExactly)
     EXPECT_EQ(cells[0], "1700000000");
     EXPECT_EQ(cells[1], "47.3977419");
 }
+
+TEST(ClipboardExport, ALongStreamOfDoublesIsWrittenExactly)
+{
+    std::vector<double> x = {1.7e9};
+    std::vector<double> y = {0.1};
+    for (int i = 0; i < 50; ++i)
+    {
+        x.push_back(1.7e9 + 86400.0 + i * 1e-3);
+        y.push_back(-0.1 * i);
+    }
+    LineSeries ls;
+    for (size_t i = 0; i < x.size(); ++i)
+        ls.append(x[i], y[i]);
+    const auto cells = data_cells(series_to_tsv({&ls}));
+    ASSERT_EQ(cells.size(), 2 * x.size());
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        EXPECT_NEAR(std::strtod(cells[2 * i].c_str(), nullptr), x[i], 1e-6) << cells[2 * i];
+        EXPECT_EQ(std::strtod(cells[2 * i + 1].c_str(), nullptr), y[i]) << cells[2 * i + 1];
+    }
+    EXPECT_EQ(cells[1], "0.1");
+}

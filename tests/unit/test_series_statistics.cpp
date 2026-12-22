@@ -56,6 +56,18 @@ TEST(SeriesStatisticsCompute, SkipsNaNAndAppliesTheOffset)
     EXPECT_DOUBLE_EQ(st.xmax, 5.0);
 }
 
+TEST(SeriesStatisticsCompute, ALongStreamKeepsItsTimes)
+{
+    LineSeries s;
+    s.append(1.7e9, 0.1);
+    for (int i = 0; i < 10; ++i)
+        s.append(1.7e9 + 86400.0 + i * 1e-3, 0.1);
+    const SeriesStatistics st = compute_series_statistics(s);
+    EXPECT_NEAR(st.xmax, 1.7e9 + 86400.009, 1e-6);
+    EXPECT_EQ(st.ymax, 0.1);
+    EXPECT_EQ(compute_series_statistics(s, XRange{1.7e9 + 86400.0045, 1.8e9}).count, 5u);
+}
+
 TEST(SeriesStatisticsCompute, AnXRangeKeepsOnlyTheSamplesInside)
 {
     Figure     fig({.width = 400, .height = 300});

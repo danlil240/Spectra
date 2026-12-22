@@ -408,6 +408,35 @@ TYPED_TEST(DayLongSeries, FloatReadersGetTheRoundedSamples)
     EXPECT_EQ(n, s.point_count());
 }
 
+// A stream picks an offset from its first sample; floats that then replace the
+// samples are not relative to it.
+TYPED_TEST(DayLongSeries, FloatsAfterAStreamAreWhereTheySay)
+{
+    const std::vector<float> x = {1.0f, 2.0f};
+    const std::vector<float> y = {5.0f, 6.0f};
+    for (const bool thread_safe : {false, true})
+    {
+        SCOPED_TRACE(thread_safe);
+        TypeParam s;
+        s.set_thread_safe(thread_safe);
+        s.append(EPOCH, 2000.0);
+        s.commit_pending();
+        ASSERT_EQ(s.x_offset(), EPOCH);
+        ASSERT_EQ(s.y_offset(), 2000.0);
+        s.set_x(x);
+        s.set_y(y);
+        s.commit_pending();
+        EXPECT_EQ(s.x_offset() + s.x_at(1), 2.0);
+        EXPECT_EQ(s.y_offset() + s.y_at(1), 6.0);
+
+        // An offset that the program set stays.
+        s.x_offset(100.0);
+        s.set_x(x);
+        s.commit_pending();
+        EXPECT_EQ(s.x_offset(), 100.0);
+    }
+}
+
 TYPED_TEST(DayLongSeries, AutoscaleSeesTheNewestSample)
 {
     const auto [x, y] = a_day();

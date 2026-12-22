@@ -220,6 +220,7 @@ LineSeries& LineSeries::set_x(std::span<const float> x)
         pending_->replace_x(x);
         return *this;
     }
+    columns_->drop_picked_x(x_offset_);
     columns_->set_x(x);
     dirty_ = true;
     return *this;
@@ -232,6 +233,7 @@ LineSeries& LineSeries::set_y(std::span<const float> y)
         pending_->replace_y(y);
         return *this;
     }
+    columns_->drop_picked_y(y_offset_);
     columns_->set_y(y);
     dirty_ = true;
     return *this;
@@ -283,13 +285,7 @@ void LineSeries::append_f64(double x, double y)
         pending_->append_f64(x, y);
         return;
     }
-    detail::pick_stream_origins(x,
-                                y,
-                                columns_->x().empty(),
-                                columns_->y().empty(),
-                                x_offset_,
-                                y_offset_);
-    columns_->append(x - x_offset_, y - y_offset_);
+    columns_->append_absolute(x, y, x_offset_, y_offset_);
     dirty_ = true;
 }
 
@@ -447,6 +443,7 @@ ScatterSeries& ScatterSeries::set_x(std::span<const float> x)
         pending_->replace_x(x);
         return *this;
     }
+    columns_->drop_picked_x(x_offset_);
     columns_->set_x(x);
     dirty_ = true;
     return *this;
@@ -459,6 +456,7 @@ ScatterSeries& ScatterSeries::set_y(std::span<const float> y)
         pending_->replace_y(y);
         return *this;
     }
+    columns_->drop_picked_y(y_offset_);
     columns_->set_y(y);
     dirty_ = true;
     return *this;
@@ -510,13 +508,7 @@ void ScatterSeries::append_f64(double x, double y)
         pending_->append_f64(x, y);
         return;
     }
-    detail::pick_stream_origins(x,
-                                y,
-                                columns_->x().empty(),
-                                columns_->y().empty(),
-                                x_offset_,
-                                y_offset_);
-    columns_->append(x - x_offset_, y - y_offset_);
+    columns_->append_absolute(x, y, x_offset_, y_offset_);
     dirty_ = true;
 }
 

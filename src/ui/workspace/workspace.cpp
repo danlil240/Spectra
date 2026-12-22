@@ -1358,13 +1358,13 @@ WorkspaceData Workspace::capture(const std::vector<Figure*>& figures,
                     ss.dense_mode  = static_cast<int>(ls->dense_mode());
                     ss.line_width  = ls->width();
                     ss.marker_size = ls->marker_size();
-                    ss.point_count = ls->x_data().size();
+                    ss.point_count = ls->point_count();
                 }
                 else if (auto* sc = dynamic_cast<ScatterSeries*>(s.get()))
                 {
                     ss.type        = "scatter";
                     ss.marker_size = sc->size();
-                    ss.point_count = sc->x_data().size();
+                    ss.point_count = sc->point_count();
                 }
                 else if (auto* ls3 = dynamic_cast<LineSeries3D*>(s.get()))
                 {

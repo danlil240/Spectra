@@ -2729,10 +2729,10 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
 
 // Series data and statistics: ui/data/series_statistics.hpp, shared with the
 // Statistics table.
-static void get_series_data(const Series&           s,
-                            std::span<const float>& x_data,
-                            std::span<const float>& y_data,
-                            size_t&                 count)
+static void get_series_data(const Series&     s,
+                            data::SampleView& x_data,
+                            data::SampleView& y_data,
+                            size_t&           count)
 {
     series_xy_data(s, x_data, y_data, count);
 }
@@ -2776,9 +2776,9 @@ void Inspector::draw_histogram_bins_field(HistogramSeries& hist)
 
 void Inspector::draw_series_statistics(const Series& s)
 {
-    std::span<const float> x_data;
-    std::span<const float> y_data;
-    size_t                 count = 0;
+    data::SampleView x_data;
+    data::SampleView y_data;
+    size_t           count = 0;
     get_series_data(s, x_data, y_data, count);
 
     // Point count with badge
@@ -2893,9 +2893,9 @@ void Inspector::draw_series_statistics(const Series& s)
 
 void Inspector::draw_series_sparkline(const Series& s)
 {
-    std::span<const float> x_data;
-    std::span<const float> y_data;
-    size_t                 count = 0;
+    data::SampleView x_data;
+    data::SampleView y_data;
+    size_t           count = 0;
     get_series_data(s, x_data, y_data, count);
 
     if (y_data.empty())
@@ -2909,7 +2909,8 @@ void Inspector::draw_series_sparkline(const Series& s)
     std::vector<float> downsampled;
     if (count <= MAX_SPARKLINE)
     {
-        downsampled.assign(y_data.begin(), y_data.end());
+        for (size_t i = 0; i < y_data.size(); ++i)
+            downsampled.push_back(static_cast<float>(y_data[i]));
     }
     else
     {
@@ -2917,7 +2918,7 @@ void Inspector::draw_series_sparkline(const Series& s)
         for (size_t i = 0; i < MAX_SPARKLINE; ++i)
         {
             size_t src = i * count / MAX_SPARKLINE;
-            downsampled.push_back(y_data[src]);
+            downsampled.push_back(static_cast<float>(y_data[src]));
         }
     }
 
@@ -2946,24 +2947,27 @@ void Inspector::draw_axes_statistics(const Axes& ax)
         if (s->visible())
             visible_series++;
 
-        std::span<const float> x_data;
-        std::span<const float> y_data;
-        size_t                 count = 0;
+        data::SampleView x_data;
+        data::SampleView y_data;
+        size_t           count = 0;
         get_series_data(*s, x_data, y_data, count);
         total_points += count;
 
-        if (!x_data.empty())
+        const auto extend = [](const data::SampleView& v, double offset, double& lo, double& hi)
         {
-            auto [xmin_it, xmax_it] = std::minmax_element(x_data.begin(), x_data.end());
-            global_xmin             = std::min(global_xmin, static_cast<double>(*xmin_it));
-            global_xmax             = std::max(global_xmax, static_cast<double>(*xmax_it));
-        }
-        if (!y_data.empty())
-        {
-            auto [ymin_it, ymax_it] = std::minmax_element(y_data.begin(), y_data.end());
-            global_ymin             = std::min(global_ymin, static_cast<double>(*ymin_it));
-            global_ymax             = std::max(global_ymax, static_cast<double>(*ymax_it));
-        }
+            v.for_each_run(0,
+                           v.size(),
+                           [&](auto run, size_t)
+                           {
+                               for (const double sample : run)
+                               {
+                                   lo = std::min(lo, offset + sample);
+                                   hi = std::max(hi, offset + sample);
+                               }
+                           });
+        };
+        extend(x_data, s->x_offset(), global_xmin, global_xmax);
+        extend(y_data, s->y_offset(), global_ymin, global_ymax);
     }
 
     widgets::stat_row("Visible", std::format("{} / {}", visible_series, total_series).c_str());

@@ -974,28 +974,30 @@ TEST(SeriesDraws, ADayLongLineAndScatterDrawEveryMillisecond)
         for (size_t i = 5001; i < 5101; ++i)
             ASSERT_NEAR(backend.points[2 * i + 2] - backend.points[2 * i], 1e-3, 2e-5) << i;
 
-        std::set<double> xs;
-        size_t           count = 0;
-        if (!scatter)
+        // SVG: the points of the line's path, or one <use> per marker.
+        const std::string   svg = SvgExporter::to_string(fig);
+        std::vector<double> drawn;
+        if (scatter)
         {
-            const std::string svg = SvgExporter::to_string(fig);
-            const auto        tag = svg.find("class=\"line\"");
+            const std::string use = "<use xlink:href=\"#mk";
+            for (auto at = svg.find(use); at != std::string::npos; at = svg.find(use, at + 1))
+                drawn.push_back(std::stod(svg.substr(svg.find(" x=\"", at) + 4, 32)));
+        }
+        else
+        {
+            const auto tag = svg.find("class=\"line\"");
             ASSERT_NE(tag, std::string::npos);
             const auto  d    = svg.find(" d=\"", tag);
             std::string path = svg.substr(d + 4, svg.find('"', d + 4) - d - 4);
             std::replace(path.begin(), path.end(), 'M', ' ');
             std::istringstream numbers(path);
-            const Rect         vp = ax.viewport();
             for (double x = 0, y = 0; numbers >> x >> y;)
-            {
-                if (x < vp.x || x > vp.x + vp.w)
-                    continue;
-                xs.insert(x);
-                ++count;
-            }
-            EXPECT_GE(count, 100u);
-            EXPECT_EQ(xs.size(), count);
+                drawn.push_back(x);
         }
+        const Rect vp = ax.viewport();
+        std::erase_if(drawn, [&vp](double x) { return x < vp.x || x > vp.x + vp.w; });
+        EXPECT_GE(drawn.size(), 100u);
+        EXPECT_EQ(std::set<double>(drawn.begin(), drawn.end()).size(), drawn.size());
     }
 }
 

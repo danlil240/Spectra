@@ -3,6 +3,8 @@
 #include <cmath>
 #include <spectra/series.hpp>
 
+#include "core/data_origin.hpp"
+
 namespace spectra
 {
 
@@ -20,6 +22,8 @@ SeriesColumns& SeriesColumns::operator=(const SeriesColumns& other)
         return *this;
     x_.column = other.x_.column;
     y_.column = other.y_.column;
+    x_.picked = other.x_.picked;
+    y_.picked = other.y_.picked;
     x_sorted_ = other.x_sorted_;
     x_.forget_derived();
     y_.forget_derived();
@@ -38,6 +42,7 @@ void SeriesColumns::replace_x(std::span<const T> x)
 {
     x_.column.clear();
     x_.column.append(x);
+    x_.picked = 0.0;
     x_.forget_derived();
     // x and y stay in step, chunk by chunk.
     y_.column.align_front();
@@ -50,6 +55,7 @@ void SeriesColumns::replace_y(std::span<const T> y)
 {
     y_.column.clear();
     y_.column.append(y);
+    y_.picked = 0.0;
     y_.forget_derived();
     x_.column.align_front();
 }
@@ -70,6 +76,18 @@ template void SeriesColumns::replace_y(std::span<const float>);
 template void SeriesColumns::replace_y(std::span<const double>);
 template void SeriesColumns::push(float, float);
 template void SeriesColumns::push(double, double);
+
+void SeriesColumns::append_absolute(double x, double y, double& x_offset, double& y_offset)
+{
+    const double x_before = x_offset;
+    const double y_before = y_offset;
+    pick_stream_origins(x, y, x_.column.empty(), y_.column.empty(), x_offset, y_offset);
+    if (x_offset != x_before)
+        x_.picked = x_offset;
+    if (y_offset != y_before)
+        y_.picked = y_offset;
+    push(x - x_offset, y - y_offset);
+}
 
 bool SeriesColumns::set_x_at(std::size_t index, double value)
 {

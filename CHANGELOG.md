@@ -35,9 +35,10 @@ summarise the main changes rather than listing every commit.
   at 1 kHz still has every timestamp after 24 hours, on screen, in exports and in data tips. Such
   samples take twice the memory, so a memory budget holds half as many of them.
 - Lines and scatter plots keep `double` samples exactly too, relative to the series' offsets, and
-  axis limits, drawing, SVG and PDF, data tips, measuring and box selection use them. Before, a
-  line at 1 kHz lost timestamps after about 4.6 hours. Such samples take twice the memory. Saved
-  files, copying, statistics and the Python and Rust clients still round them to `float`.
+  axis limits, drawing, SVG and PDF, data tips, measuring, box selection, Copy Data, CSV, HTML
+  tables and statistics use them. Before, a line at 1 kHz lost timestamps after about 4.6 hours.
+  Such samples take twice the memory. Saved files, transforms, pasted series and the Python and
+  Rust clients still round them to `float`.
 - `LineSeries` and `ScatterSeries` have `x_at()`, `y_at()`, `x_chunk()` and `y_chunk()`, which read
   the stored samples. `x_data()` and `y_data()` still give one `float` array; for doubles and for
   series of more than about a million points that is a copy, made when it is first asked for.

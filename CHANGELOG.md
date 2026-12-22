@@ -43,6 +43,7 @@ summarise the main changes rather than listing every commit.
 
 - Opening a ROS 2 `.db3` bag in Spectra with the ROS 2 plugin loaded said "Cannot open" while the
   bag was open in the player, and did not list the bag in the Log Browser.
+- The folder of a ROS 2 bag recorded as MCAP did not open, only the `.mcap` file in it did.
 - The example launch files in `examples/ros2_launch` passed `--window`, which `spectra-ros` does not
   have, and several topics as one argument it could not read. They now plot what they say; their
   `window` argument is gone.

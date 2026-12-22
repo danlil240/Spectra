@@ -227,6 +227,36 @@ class RosPluginTest : public ::testing::Test
             return nullptr;
         return dynamic_cast<LineSeries*>(fig->axes_mut()[0]->series_mut()[0].get());
     }
+    // What the lines of window i show, figure by figure.
+    using Bindings = std::vector<std::vector<std::string>>;
+    Bindings bindings(int i)
+    {
+        Bindings out;
+        for (const FigureId id : ui_[i]->fig_mgr->figure_ids())
+        {
+            out.emplace_back();
+            for (const auto& ax : ui_[i]->fig_mgr->get_figure(id)->axes())
+                for (const auto& s : ax->series())
+                    out.back().push_back(s->data_binding());
+        }
+        return out;
+    }
+    // A session with one figure per topic, each with the topic's `data`.
+    std::string session_file(const std::vector<std::string>& topics)
+    {
+        const auto figure = [](const std::string& topic)
+        {
+            return R"("version": 3, "subplot_rows": 1, "subplot_cols": 1, "subscriptions": )"
+                   R"([{"topic": ")"
+                   + topic + R"(", "field_path": "data", "subplot_slot": 1}])";
+        };
+        std::string text = "{" + figure(topics.at(0)) + R"(, "more_figures": [)";
+        for (size_t i = 1; i < topics.size(); ++i)
+            text += (i > 1 ? ", {" : "{") + figure(topics[i]) + "}";
+        const std::string path = (config_ / "test.spectra-ros-session").string();
+        std::ofstream(path) << text << "]}";
+        return path;
+    }
     // Publishes on `topic` and passes window i until `line` has samples.
     bool receives(int i, const std::string& topic, const LineSeries& line)
     {
@@ -658,6 +688,30 @@ TEST_F(RosPluginTest, LastSessionComesBackUnlessTopicsAreNamed)
     EXPECT_EQ(ui_[0]->fig_mgr->count(), 0u);
     EXPECT_EQ(shown_panels(0).size(), 3u);
     EXPECT_TRUE(errors(0).empty());
+}
+
+// Every figure of a session is a tab of its own, also with --topics and when
+// it comes back as the last session.
+TEST_F(RosPluginTest, FiguresOfASessionStayApart)
+{
+    host_.args = std::vector<std::string>{"--session",
+                                          session_file({"/ros_two/a", "/ros_two/b"}),
+                                          "--topics",
+                                          "/ros_two/c:data"};
+    load().attach_window(window(0));
+    pass(0);
+    const Bindings all = {{"ros:///ros_two/a#data"},
+                          {"ros:///ros_two/b#data"},
+                          {"ros:///ros_two/c#data"}};
+    EXPECT_EQ(bindings(0), all);
+    loader_->detach_window(*hosts_[0]);
+    loader_->shutdown();
+
+    host_.args = std::vector<std::string>{};
+    load().attach_window(window(1));
+    pass(1);
+    EXPECT_EQ(bindings(1), all);
+    EXPECT_TRUE(errors(1).empty());
 }
 
 // A plugin of the main app restores nothing and writes no session.

@@ -6,6 +6,7 @@
 #include <spectra/series3d.hpp>
 #include <spectra/window_defaults.hpp>
 #include <sstream>
+#include <utility>
 
 #include "tab_bar.hpp"
 #include "../workspace/figure_serializer.hpp"
@@ -585,24 +586,22 @@ bool FigureManager::process_pending()
 {
     bool changed = false;
 
-    if (pending_create_)
+    if (pending_create_ || !pending_create_callbacks_.empty())
     {
-        Figure*      current = active_figure();
         FigureConfig cfg;
-        if (current)
+        if (const Figure* current = active_figure())
         {
             cfg.width  = current->width();
             cfg.height = current->height();
         }
-        const FigureId created = create_figure(cfg);
-        pending_create_        = false;
-        changed                = true;
-        // Callbacks may queue again: run a moved-out copy.
-        auto callbacks = std::move(pending_create_callbacks_);
-        pending_create_callbacks_.clear();
-        for (auto& cb : callbacks)
-            if (cb)
-                cb(created);
+        if (std::exchange(pending_create_, false))
+            create_figure(cfg);
+        // Every callback gets a figure of its own.  They may queue again: run
+        // a moved-out copy.
+        const auto callbacks = std::exchange(pending_create_callbacks_, {});
+        for (const auto& cb : callbacks)
+            cb(create_figure(cfg));
+        changed = true;
     }
 
     if (pending_close_ != INVALID_FIGURE_ID)
@@ -631,9 +630,10 @@ bool FigureManager::process_pending()
 
 void FigureManager::queue_create(std::function<void(FigureId)> on_created)
 {
-    pending_create_ = true;
     if (on_created)
         pending_create_callbacks_.push_back(std::move(on_created));
+    else
+        pending_create_ = true;
 }
 
 void FigureManager::queue_close(FigureId index)

@@ -25,6 +25,14 @@ LayoutSession::LayoutSession() : recent_(RecentLayouts::default_path())
     recent_.load();
 }
 
+void LayoutSession::set_binding_provider(const std::string& scheme, BindingFn fn)
+{
+    if (fn)
+        addon_bindings_[scheme] = std::move(fn);
+    else
+        addon_bindings_.erase(scheme);
+}
+
 void LayoutSession::poll()
 {
     if (!open_fn_ || pending_opens_.empty())

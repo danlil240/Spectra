@@ -144,7 +144,7 @@ class InprocTopicServer final : public daemon::TopicSink, public TopicBindingPro
     struct PendingBatch
     {
         daemon::TopicSubscription sub;
-        std::vector<float>        xy;   // interleaved x, y
+        std::vector<double>       xy;   // interleaved x, y
     };
     mutable std::mutex        pending_mu_;
     std::vector<PendingBatch> pending_;

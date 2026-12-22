@@ -247,6 +247,8 @@ class ChunkedLineSeries : public Series
     std::size_t erase_before_f64(double x_threshold) override;
 
    private:
+    friend struct detail::StoredSamples;
+
     void        data_replaced();
     void        data_appended();
     void        enforce_memory_budget();

@@ -13021,6 +13021,8 @@ impl<'a> flatbuffers::Follow<'a> for LineData<'a> {
 impl<'a> LineData<'a> {
   pub const VT_X: flatbuffers::VOffsetT = 4;
   pub const VT_Y: flatbuffers::VOffsetT = 6;
+  pub const VT_X64: flatbuffers::VOffsetT = 8;
+  pub const VT_Y64: flatbuffers::VOffsetT = 10;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -13032,6 +13034,8 @@ impl<'a> LineData<'a> {
     args: &'args LineDataArgs<'args>
   ) -> flatbuffers::WIPOffset<LineData<'bldr>> {
     let mut builder = LineDataBuilder::new(_fbb);
+    if let Some(x) = args.y64 { builder.add_y64(x); }
+    if let Some(x) = args.x64 { builder.add_x64(x); }
     if let Some(x) = args.y { builder.add_y(x); }
     if let Some(x) = args.x { builder.add_x(x); }
     builder.finish()
@@ -13052,6 +13056,20 @@ impl<'a> LineData<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, f32>>>(LineData::VT_Y, None)}
   }
+  #[inline]
+  pub fn x64(&self) -> Option<flatbuffers::Vector<'a, f64>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, f64>>>(LineData::VT_X64, None)}
+  }
+  #[inline]
+  pub fn y64(&self) -> Option<flatbuffers::Vector<'a, f64>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, f64>>>(LineData::VT_Y64, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for LineData<'_> {
@@ -13063,6 +13081,8 @@ impl flatbuffers::Verifiable for LineData<'_> {
     v.visit_table(pos)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f32>>>("x", Self::VT_X, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f32>>>("y", Self::VT_Y, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f64>>>("x64", Self::VT_X64, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f64>>>("y64", Self::VT_Y64, false)?
      .finish();
     Ok(())
   }
@@ -13070,6 +13090,8 @@ impl flatbuffers::Verifiable for LineData<'_> {
 pub struct LineDataArgs<'a> {
     pub x: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f32>>>,
     pub y: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f32>>>,
+    pub x64: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f64>>>,
+    pub y64: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f64>>>,
 }
 impl<'a> Default for LineDataArgs<'a> {
   #[inline]
@@ -13077,6 +13099,8 @@ impl<'a> Default for LineDataArgs<'a> {
     LineDataArgs {
       x: None,
       y: None,
+      x64: None,
+      y64: None,
     }
   }
 }
@@ -13093,6 +13117,14 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> LineDataBuilder<'a, 'b, A> {
   #[inline]
   pub fn add_y(&mut self, y: flatbuffers::WIPOffset<flatbuffers::Vector<'b , f32>>) {
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(LineData::VT_Y, y);
+  }
+  #[inline]
+  pub fn add_x64(&mut self, x64: flatbuffers::WIPOffset<flatbuffers::Vector<'b , f64>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(LineData::VT_X64, x64);
+  }
+  #[inline]
+  pub fn add_y64(&mut self, y64: flatbuffers::WIPOffset<flatbuffers::Vector<'b , f64>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(LineData::VT_Y64, y64);
   }
   #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> LineDataBuilder<'a, 'b, A> {
@@ -13114,6 +13146,8 @@ impl core::fmt::Debug for LineData<'_> {
     let mut ds = f.debug_struct("LineData");
       ds.field("x", &self.x());
       ds.field("y", &self.y());
+      ds.field("x64", &self.x64());
+      ds.field("y64", &self.y64());
       ds.finish()
   }
 }
@@ -13136,6 +13170,8 @@ impl<'a> ScatterData<'a> {
   pub const VT_X: flatbuffers::VOffsetT = 4;
   pub const VT_Y: flatbuffers::VOffsetT = 6;
   pub const VT_COLOR_VALUES: flatbuffers::VOffsetT = 8;
+  pub const VT_X64: flatbuffers::VOffsetT = 10;
+  pub const VT_Y64: flatbuffers::VOffsetT = 12;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -13147,6 +13183,8 @@ impl<'a> ScatterData<'a> {
     args: &'args ScatterDataArgs<'args>
   ) -> flatbuffers::WIPOffset<ScatterData<'bldr>> {
     let mut builder = ScatterDataBuilder::new(_fbb);
+    if let Some(x) = args.y64 { builder.add_y64(x); }
+    if let Some(x) = args.x64 { builder.add_x64(x); }
     if let Some(x) = args.color_values { builder.add_color_values(x); }
     if let Some(x) = args.y { builder.add_y(x); }
     if let Some(x) = args.x { builder.add_x(x); }
@@ -13175,6 +13213,20 @@ impl<'a> ScatterData<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, f32>>>(ScatterData::VT_COLOR_VALUES, None)}
   }
+  #[inline]
+  pub fn x64(&self) -> Option<flatbuffers::Vector<'a, f64>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, f64>>>(ScatterData::VT_X64, None)}
+  }
+  #[inline]
+  pub fn y64(&self) -> Option<flatbuffers::Vector<'a, f64>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, f64>>>(ScatterData::VT_Y64, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for ScatterData<'_> {
@@ -13187,6 +13239,8 @@ impl flatbuffers::Verifiable for ScatterData<'_> {
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f32>>>("x", Self::VT_X, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f32>>>("y", Self::VT_Y, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f32>>>("color_values", Self::VT_COLOR_VALUES, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f64>>>("x64", Self::VT_X64, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f64>>>("y64", Self::VT_Y64, false)?
      .finish();
     Ok(())
   }
@@ -13195,6 +13249,8 @@ pub struct ScatterDataArgs<'a> {
     pub x: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f32>>>,
     pub y: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f32>>>,
     pub color_values: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f32>>>,
+    pub x64: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f64>>>,
+    pub y64: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f64>>>,
 }
 impl<'a> Default for ScatterDataArgs<'a> {
   #[inline]
@@ -13203,6 +13259,8 @@ impl<'a> Default for ScatterDataArgs<'a> {
       x: None,
       y: None,
       color_values: None,
+      x64: None,
+      y64: None,
     }
   }
 }
@@ -13225,6 +13283,14 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> ScatterDataBuilder<'a, 'b, A> {
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ScatterData::VT_COLOR_VALUES, color_values);
   }
   #[inline]
+  pub fn add_x64(&mut self, x64: flatbuffers::WIPOffset<flatbuffers::Vector<'b , f64>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ScatterData::VT_X64, x64);
+  }
+  #[inline]
+  pub fn add_y64(&mut self, y64: flatbuffers::WIPOffset<flatbuffers::Vector<'b , f64>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ScatterData::VT_Y64, y64);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> ScatterDataBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     ScatterDataBuilder {
@@ -13245,6 +13311,8 @@ impl core::fmt::Debug for ScatterData<'_> {
       ds.field("x", &self.x());
       ds.field("y", &self.y());
       ds.field("color_values", &self.color_values());
+      ds.field("x64", &self.x64());
+      ds.field("y64", &self.y64());
       ds.finish()
   }
 }
@@ -13266,6 +13334,8 @@ impl<'a> flatbuffers::Follow<'a> for ChunkedLineData<'a> {
 impl<'a> ChunkedLineData<'a> {
   pub const VT_X: flatbuffers::VOffsetT = 4;
   pub const VT_Y: flatbuffers::VOffsetT = 6;
+  pub const VT_X64: flatbuffers::VOffsetT = 8;
+  pub const VT_Y64: flatbuffers::VOffsetT = 10;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -13277,6 +13347,8 @@ impl<'a> ChunkedLineData<'a> {
     args: &'args ChunkedLineDataArgs<'args>
   ) -> flatbuffers::WIPOffset<ChunkedLineData<'bldr>> {
     let mut builder = ChunkedLineDataBuilder::new(_fbb);
+    if let Some(x) = args.y64 { builder.add_y64(x); }
+    if let Some(x) = args.x64 { builder.add_x64(x); }
     if let Some(x) = args.y { builder.add_y(x); }
     if let Some(x) = args.x { builder.add_x(x); }
     builder.finish()
@@ -13297,6 +13369,20 @@ impl<'a> ChunkedLineData<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, f32>>>(ChunkedLineData::VT_Y, None)}
   }
+  #[inline]
+  pub fn x64(&self) -> Option<flatbuffers::Vector<'a, f64>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, f64>>>(ChunkedLineData::VT_X64, None)}
+  }
+  #[inline]
+  pub fn y64(&self) -> Option<flatbuffers::Vector<'a, f64>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, f64>>>(ChunkedLineData::VT_Y64, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for ChunkedLineData<'_> {
@@ -13308,6 +13394,8 @@ impl flatbuffers::Verifiable for ChunkedLineData<'_> {
     v.visit_table(pos)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f32>>>("x", Self::VT_X, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f32>>>("y", Self::VT_Y, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f64>>>("x64", Self::VT_X64, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f64>>>("y64", Self::VT_Y64, false)?
      .finish();
     Ok(())
   }
@@ -13315,6 +13403,8 @@ impl flatbuffers::Verifiable for ChunkedLineData<'_> {
 pub struct ChunkedLineDataArgs<'a> {
     pub x: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f32>>>,
     pub y: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f32>>>,
+    pub x64: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f64>>>,
+    pub y64: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f64>>>,
 }
 impl<'a> Default for ChunkedLineDataArgs<'a> {
   #[inline]
@@ -13322,6 +13412,8 @@ impl<'a> Default for ChunkedLineDataArgs<'a> {
     ChunkedLineDataArgs {
       x: None,
       y: None,
+      x64: None,
+      y64: None,
     }
   }
 }
@@ -13338,6 +13430,14 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> ChunkedLineDataBuilder<'a, 'b, 
   #[inline]
   pub fn add_y(&mut self, y: flatbuffers::WIPOffset<flatbuffers::Vector<'b , f32>>) {
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ChunkedLineData::VT_Y, y);
+  }
+  #[inline]
+  pub fn add_x64(&mut self, x64: flatbuffers::WIPOffset<flatbuffers::Vector<'b , f64>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ChunkedLineData::VT_X64, x64);
+  }
+  #[inline]
+  pub fn add_y64(&mut self, y64: flatbuffers::WIPOffset<flatbuffers::Vector<'b , f64>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ChunkedLineData::VT_Y64, y64);
   }
   #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> ChunkedLineDataBuilder<'a, 'b, A> {
@@ -13359,6 +13459,8 @@ impl core::fmt::Debug for ChunkedLineData<'_> {
     let mut ds = f.debug_struct("ChunkedLineData");
       ds.field("x", &self.x());
       ds.field("y", &self.y());
+      ds.field("x64", &self.x64());
+      ds.field("y64", &self.y64());
       ds.finish()
   }
 }

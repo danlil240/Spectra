@@ -85,7 +85,21 @@ class PendingSeriesData
         set_pending();
     }
 
-    void append(float x, float y)
+    // Full replace with values as the series stores them; its offsets stay.
+    void replace_stored(std::vector<double>&& x, std::vector<double>&& y)
+    {
+        SpinLockGuard guard(lock_);
+        pending_x_ = std::move(x);
+        pending_y_ = std::move(y);
+        pending_x_offset_.reset();
+        pending_y_offset_.reset();
+        set_pending();
+    }
+
+    void append(float x, float y) { append_stored(x, y); }
+
+    // Append of values relative to the offsets.
+    void append_stored(double x, double y)
     {
         SpinLockGuard guard(lock_);
         appends_.push_back({x, y, false});
@@ -176,7 +190,7 @@ class PendingSeriesData
             if (a.absolute)
                 columns.append_absolute(a.x, a.y, x_offset, y_offset);
             else
-                columns.append(static_cast<float>(a.x), static_cast<float>(a.y));
+                columns.append(a.x, a.y);
             changed = true;
         }
         appends_.clear();
@@ -229,8 +243,8 @@ class PendingSeriesData
     std::optional<double>  pending_x_offset_;
     std::optional<double>  pending_y_offset_;
 
-    // Append accumulator.  Float appends keep their exact float values
-    // (widened losslessly); `absolute` marks double appends.
+    // Append accumulator.  Float values widen losslessly, and the column stores
+    // them as floats again; `absolute` marks append_f64().
     struct PendingAppend
     {
         double x;

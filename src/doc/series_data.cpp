@@ -13,6 +13,9 @@
 #include <spectra/series_shapes3d.hpp>
 #include <spectra/series_stats.hpp>
 
+#include "core/series_columns.hpp"
+#include "core/stored_samples.hpp"
+#include "data/sample_view.hpp"
 #include "doc/doc_state.hpp"
 
 namespace spectra::doc
@@ -29,10 +32,65 @@ using Vec = flatbuffers::Vector<T>;
 
 // Arrays of one buffer, leaving room under FlatBuffers' 2 GB for the rest.
 constexpr size_t MAX_SAMPLE_BYTES = (size_t{1} << 31) - (size_t{64} << 20);
+constexpr size_t MAX_BLOCK_POINTS = MAX_SAMPLE_BYTES / 32;
 
 Off<Vec<float>> floats(Builder& b, std::span<const float> v)
 {
     return b.CreateVector(v.data(), v.size());
+}
+
+// Whether a float cannot hold one of the samples exactly.
+bool needs_doubles(const data::SampleView& v)
+{
+    bool found = false;
+    v.for_each_run(0,
+                   v.size(),
+                   [&found](auto run, size_t)
+                   {
+                       if constexpr (std::is_same_v<decltype(run), std::span<const double>>)
+                           found = found || !std::all_of(run.begin(), run.end(), data::fits_float);
+                   });
+    return found;
+}
+
+template <class T>
+Off<Vec<T>> copied(Builder& b, const data::SampleView& v)
+{
+    T*         out = nullptr;
+    const auto off = b.CreateUninitializedVector(v.size(), &out);
+    v.for_each_run(0,
+                   v.size(),
+                   [out](auto run, size_t at)
+                   {
+                       std::transform(run.begin(),
+                                      run.end(),
+                                      out + at,
+                                      [](auto value) { return static_cast<T>(value); });
+                   });
+    return off;
+}
+
+// One axis of a line or scatter: in the schema's float array, or in its double
+// one when the samples need it.
+struct Axis
+{
+    Off<Vec<float>>  f32;
+    Off<Vec<double>> f64;
+};
+
+Axis axis(Builder& b, const data::SampleView& v)
+{
+    Axis a;
+    if (needs_doubles(v))
+        a.f64 = copied<double>(b, v);
+    else
+        a.f32 = copied<float>(b, v);
+    return a;
+}
+
+size_t axis_bytes(const data::SampleView& v)
+{
+    return v.size() * (needs_doubles(v) ? sizeof(double) : sizeof(float));
 }
 
 // Absent vectors read as empty.
@@ -40,6 +98,30 @@ template <class T>
 std::span<const T> span_of(const Vec<T>* v)
 {
     return v ? std::span<const T>(v->data(), v->size()) : std::span<const T>{};
+}
+
+using Stored = spectra::detail::StoredSamples;
+using spectra::detail::size_of;
+using spectra::detail::value_at;
+
+// The samples of an axis: its doubles when it has them.
+Stored::Values values_of(const Vec<float>* f32, const Vec<double>* f64)
+{
+    if (f64)
+        return {.floats = {}, .doubles = span_of(f64)};
+    return {.floats = span_of(f32), .doubles = {}};
+}
+
+// x and y of a LineData, ScatterData or ChunkedLineData.
+template <class T>
+Stored::Values x_of(const T* v)
+{
+    return values_of(v->x(), v->x64());
+}
+template <class T>
+Stored::Values y_of(const T* v)
+{
+    return values_of(v->y(), v->y64());
 }
 
 // Without samples (NONE) the union is left out, its type too: a type without
@@ -73,25 +155,55 @@ std::vector<uint8_t> one(const Series& s, Write&& write)
 template <class Write>
 bool write_chunked(const ChunkedLineSeries& s, size_t block, Write&& write)
 {
-    const size_t n   = s.point_count();
-    size_t       off = 0;
+    const data::SampleView xs  = Stored::x(s);
+    const data::SampleView ys  = Stored::y(s);
+    const size_t           n   = s.point_count();
+    size_t                 off = 0;
     do
     {
-        const size_t       k   = std::min(block, n - off);
-        std::vector<float> xs  = s.x_range(off, k);
-        std::vector<float> ys  = s.y_range(off, k);
-        const auto         buf = one<fb::ChunkedLineData>(s,
-                                                  [&](Builder& b)
-                                                  {
-                                                      auto x = floats(b, xs);
-                                                      auto y = floats(b, ys);
-                                                      return fb::CreateChunkedLineData(b, x, y);
-                                                  });
+        const size_t k   = std::min(block, n - off);
+        const auto   buf = one<fb::ChunkedLineData>(
+            s,
+            [&](Builder& b)
+            {
+                const Axis x = axis(b, xs.subview(off, k));
+                const Axis y = axis(b, ys.subview(off, k));
+                return fb::CreateChunkedLineData(b, x.f32, y.f32, x.f64, y.f64);
+            });
         if (!write(std::span<const uint8_t>(buf)))
             return false;
         off += k;
     } while (off < n);
     return true;
+}
+
+// Points [first, first + count) of a line or scatter as one buffer.
+std::vector<uint8_t> encode_xy(const LineSeries& s, size_t first, size_t count)
+{
+    return one<fb::LineData>(s,
+                             [&](Builder& b)
+                             {
+                                 const Axis x = axis(b, x_samples(s).subview(first, count));
+                                 const Axis y = axis(b, y_samples(s).subview(first, count));
+                                 return fb::CreateLineData(b, x.f32, y.f32, x.f64, y.f64);
+                             });
+}
+
+std::vector<uint8_t> encode_xy(const ScatterSeries& s,
+                               size_t               first,
+                               size_t               count,
+                               bool                 with_colors = false)
+{
+    return one<fb::ScatterData>(s,
+                                [&](Builder& b)
+                                {
+                                    const Axis x = axis(b, x_samples(s).subview(first, count));
+                                    const Axis y = axis(b, y_samples(s).subview(first, count));
+                                    // Absent colour values keep the reader's.
+                                    const auto c = with_colors ? floats(b, s.color_values_data())
+                                                               : Off<Vec<float>>();
+                                    return fb::CreateScatterData(b, x.f32, y.f32, c, x.f64, y.f64);
+                                });
 }
 
 // Bytes of the arrays one buffer of @p s holds (a chunked line: none, it is
@@ -102,9 +214,12 @@ size_t array_bytes(const Series& s)
     size_t n = 0;
     auto   f = [&n](size_t count, size_t size = sizeof(float)) { n += count * size; };
     if (const auto* l = dynamic_cast<const LineSeries*>(&s))
-        f(l->x_data().size() + l->y_data().size());
+        f(axis_bytes(x_samples(*l)) + axis_bytes(y_samples(*l)), 1);
     else if (const auto* sc = dynamic_cast<const ScatterSeries*>(&s))
-        f(sc->x_data().size() + sc->y_data().size() + sc->color_values_data().size());
+    {
+        f(axis_bytes(x_samples(*sc)) + axis_bytes(y_samples(*sc)), 1);
+        f(sc->color_values_data().size());
+    }
     else if (const auto* im = dynamic_cast<const ImageSeries*>(&s))
         f(im->data().size());
     else if (const auto* ct = dynamic_cast<const ContourSeries*>(&s))
@@ -141,8 +256,8 @@ size_t array_bytes(const Series& s)
 std::vector<std::vector<uint8_t>> encode_samples(const Series& series, size_t block_points)
 {
     const Series& s = series;
-    // A chunked line's points are 8 bytes; keep each block well inside a buffer.
-    const size_t block = std::clamp<size_t>(block_points, 1, MAX_SAMPLE_BYTES / 16);
+    // A point is up to 16 bytes; keep each block well inside a buffer.
+    const size_t block = std::clamp<size_t>(block_points, 1, MAX_BLOCK_POINTS);
 
     if (const auto* c = dynamic_cast<const ChunkedLineSeries*>(&s))
     {
@@ -162,19 +277,20 @@ std::vector<std::vector<uint8_t>> encode_samples(const Series& series, size_t bl
         return {one<fb::LineData>(s,
                                   [&](Builder& b)
                                   {
-                                      auto x = floats(b, l->x_data());
-                                      auto y = floats(b, l->y_data());
-                                      return fb::CreateLineData(b, x, y);
+                                      const Axis x = axis(b, x_samples(*l));
+                                      const Axis y = axis(b, y_samples(*l));
+                                      return fb::CreateLineData(b, x.f32, y.f32, x.f64, y.f64);
                                   })};
     if (const auto* sc = dynamic_cast<const ScatterSeries*>(&s))
-        return {one<fb::ScatterData>(s,
-                                     [&](Builder& b)
-                                     {
-                                         auto x = floats(b, sc->x_data());
-                                         auto y = floats(b, sc->y_data());
-                                         auto c = floats(b, sc->color_values_data());
-                                         return fb::CreateScatterData(b, x, y, c);
-                                     })};
+        return {
+            one<fb::ScatterData>(s,
+                                 [&](Builder& b)
+                                 {
+                                     const Axis x = axis(b, x_samples(*sc));
+                                     const Axis y = axis(b, y_samples(*sc));
+                                     const auto c = floats(b, sc->color_values_data());
+                                     return fb::CreateScatterData(b, x.f32, y.f32, c, x.f64, y.f64);
+                                 })};
     if (const auto* im = dynamic_cast<const ImageSeries*>(&s))
         return {one<fb::ImageData>(s,
                                    [&](Builder& b)
@@ -335,12 +451,23 @@ std::vector<std::vector<uint8_t>> encode_samples(const Series& series, size_t bl
     return {};   // a series type without samples here
 }
 
+bool samples_need_doubles(const Series& series)
+{
+    if (const auto* c = dynamic_cast<const ChunkedLineSeries*>(&series))
+        return needs_doubles(Stored::x(*c)) || needs_doubles(Stored::y(*c));
+    if (const auto* l = dynamic_cast<const LineSeries*>(&series))
+        return needs_doubles(x_samples(*l)) || needs_doubles(y_samples(*l));
+    if (const auto* sc = dynamic_cast<const ScatterSeries*>(&series))
+        return needs_doubles(x_samples(*sc)) || needs_doubles(y_samples(*sc));
+    return false;
+}
+
 bool write_samples(const Series&                                        series,
                    const std::function<bool(std::span<const uint8_t>)>& write,
                    size_t                                               block_points)
 {
     if (const auto* c = dynamic_cast<const ChunkedLineSeries*>(&series))
-        return write_chunked(*c, std::clamp<size_t>(block_points, 1, MAX_SAMPLE_BYTES / 16), write);
+        return write_chunked(*c, std::clamp<size_t>(block_points, 1, MAX_BLOCK_POINTS), write);
     const auto buffers = encode_samples(series, block_points);
     if (buffers.empty())
         return false;
@@ -372,7 +499,7 @@ bool apply_one(const fb::SeriesData& d, Series& s, bool check_only)
                 return false;
             if (check_only)
                 return true;
-            l->set_x(span_of(v->x())).set_y(span_of(v->y()));
+            Stored::set(*l, x_of(v), y_of(v));
             return true;
         }
         case fb::SeriesSamples::ScatterData:
@@ -385,7 +512,7 @@ bool apply_one(const fb::SeriesData& d, Series& s, bool check_only)
                 return true;
             // Per-point values: present ones (empty too) replace the old,
             // absent ones keep them (a client sets them on their own).
-            sc->set_x(span_of(v->x())).set_y(span_of(v->y()));
+            Stored::set(*sc, x_of(v), y_of(v));
             if (v->color_values())
                 sc->color_values(span_of(v->color_values()));
             return true;
@@ -394,12 +521,12 @@ bool apply_one(const fb::SeriesData& d, Series& s, bool check_only)
         {
             auto* c = dynamic_cast<ChunkedLineSeries*>(&s);
             auto* v = d.samples_as_ChunkedLineData();
-            if (!c || span_of(v->x()).size() != span_of(v->y()).size())
+            if (!c || size_of(x_of(v)) != size_of(y_of(v)))
                 return false;
             if (check_only)
                 return true;
-            if (!span_of(v->x()).empty())
-                c->append_batch(span_of(v->x()), span_of(v->y()));
+            if (size_of(x_of(v)) > 0)
+                Stored::append(*c, x_of(v), y_of(v));
             return true;
         }
         case fb::SeriesSamples::ImageData:
@@ -617,12 +744,12 @@ bool client_samples_ok(std::span<const uint8_t> bytes)
         case fb::SeriesSamples::LineData:
         {
             auto* v = d->samples_as_LineData();
-            return span_of(v->x()).size() == span_of(v->y()).size();
+            return size_of(x_of(v)) == size_of(y_of(v));
         }
         case fb::SeriesSamples::ScatterData:
         {
             auto* v = d->samples_as_ScatterData();
-            return span_of(v->x()).size() == span_of(v->y()).size();
+            return size_of(x_of(v)) == size_of(y_of(v));
         }
         case fb::SeriesSamples::Line3DData:
         {
@@ -691,7 +818,8 @@ namespace
 struct PointArrays
 {
     fb::SeriesSamples      type = fb::SeriesSamples::NONE;
-    std::span<const float> x, y, z;
+    Stored::Values         x, y;
+    std::span<const float> z;
 };
 
 std::optional<PointArrays> point_arrays(std::span<const uint8_t> bytes)
@@ -704,31 +832,31 @@ std::optional<PointArrays> point_arrays(std::span<const uint8_t> bytes)
     switch (p.type)
     {
         case fb::SeriesSamples::LineData:
-            p.x = span_of(d->samples_as_LineData()->x());
-            p.y = span_of(d->samples_as_LineData()->y());
+            p.x = x_of(d->samples_as_LineData());
+            p.y = y_of(d->samples_as_LineData());
             break;
         case fb::SeriesSamples::ScatterData:
-            p.x = span_of(d->samples_as_ScatterData()->x());
-            p.y = span_of(d->samples_as_ScatterData()->y());
+            p.x = x_of(d->samples_as_ScatterData());
+            p.y = y_of(d->samples_as_ScatterData());
             break;
         case fb::SeriesSamples::Line3DData:
-            p.x = span_of(d->samples_as_Line3DData()->x());
-            p.y = span_of(d->samples_as_Line3DData()->y());
-            p.z = span_of(d->samples_as_Line3DData()->z());
-            if (p.z.size() != p.x.size())
+            p.x.floats = span_of(d->samples_as_Line3DData()->x());
+            p.y.floats = span_of(d->samples_as_Line3DData()->y());
+            p.z        = span_of(d->samples_as_Line3DData()->z());
+            if (p.z.size() != size_of(p.x))
                 return std::nullopt;
             break;
         case fb::SeriesSamples::Scatter3DData:
-            p.x = span_of(d->samples_as_Scatter3DData()->x());
-            p.y = span_of(d->samples_as_Scatter3DData()->y());
-            p.z = span_of(d->samples_as_Scatter3DData()->z());
-            if (p.z.size() != p.x.size())
+            p.x.floats = span_of(d->samples_as_Scatter3DData()->x());
+            p.y.floats = span_of(d->samples_as_Scatter3DData()->y());
+            p.z        = span_of(d->samples_as_Scatter3DData()->z());
+            if (p.z.size() != size_of(p.x))
                 return std::nullopt;
             break;
         default:
             return std::nullopt;
     }
-    if (p.y.size() != p.x.size())
+    if (size_of(p.y) != size_of(p.x))
         return std::nullopt;
     return p;
 }
@@ -737,17 +865,22 @@ std::optional<PointArrays> point_arrays(std::span<const uint8_t> bytes)
 template <class S>
 bool write_points(S& s, const PointArrays& p, size_t first, bool check_only)
 {
-    const size_t n = s.point_count();
-    if (first > n || p.x.size() > n - first)
+    const size_t n     = s.point_count();
+    const size_t count = size_of(p.x);
+    if (first > n || count > n - first)
         return false;
     if (check_only)
         return true;
-    for (size_t i = 0; i < p.x.size(); ++i)
+    for (size_t i = 0; i < count; ++i)
     {
-        s.set_point_x(first + i, p.x[i]);
-        s.set_point_y(first + i, p.y[i]);
         if constexpr (requires { s.set_point_z(size_t{}, 0.0f); })
+        {
+            s.set_point_x(first + i, p.x.floats[i]);
+            s.set_point_y(first + i, p.y.floats[i]);
             s.set_point_z(first + i, p.z[i]);
+        }
+        else
+            Stored::set_point(s, first + i, value_at(p.x, i), value_at(p.y, i));
     }
     return true;
 }
@@ -763,29 +896,9 @@ std::vector<uint8_t> encode_points(const Series& series, size_t first, size_t co
     };
     const auto fits = [first, count](size_t n) { return first <= n && count <= n - first; };
     if (const auto* l = dynamic_cast<const LineSeries*>(&series))
-    {
-        if (!fits(l->point_count()))
-            return {};
-        return one<fb::LineData>(series,
-                                 [&](Builder& b)
-                                 {
-                                     auto x = floats(b, slice(l->x_data()));
-                                     auto y = floats(b, slice(l->y_data()));
-                                     return fb::CreateLineData(b, x, y);
-                                 });
-    }
+        return fits(l->point_count()) ? encode_xy(*l, first, count) : std::vector<uint8_t>{};
     if (const auto* sc = dynamic_cast<const ScatterSeries*>(&series))
-    {
-        if (!fits(sc->point_count()))
-            return {};
-        return one<fb::ScatterData>(series,
-                                    [&](Builder& b)
-                                    {
-                                        auto x = floats(b, slice(sc->x_data()));
-                                        auto y = floats(b, slice(sc->y_data()));
-                                        return fb::CreateScatterData(b, x, y);
-                                    });
-    }
+        return fits(sc->point_count()) ? encode_xy(*sc, first, count) : std::vector<uint8_t>{};
     if (const auto* l3 = dynamic_cast<const LineSeries3D*>(&series))
     {
         if (!fits(l3->point_count()))
@@ -815,10 +928,44 @@ std::vector<uint8_t> encode_points(const Series& series, size_t first, size_t co
     return {};
 }
 
+std::vector<std::vector<uint8_t>> encode_point_blocks(const Series& series, size_t block_points)
+{
+    const auto split = [block_points](const auto& s, auto&& encode)
+    {
+        const size_t n     = s.point_count();
+        const size_t block = std::clamp<size_t>(block_points, 1, MAX_BLOCK_POINTS);
+        std::vector<std::vector<uint8_t>> out;
+        for (size_t at = 0; at < n; at += block)
+            out.push_back(encode(at, std::min(block, n - at)));
+        return out;
+    };
+    if (const auto* l = dynamic_cast<const LineSeries*>(&series))
+        return split(*l, [l](size_t at, size_t n) { return encode_xy(*l, at, n); });
+    if (const auto* sc = dynamic_cast<const ScatterSeries*>(&series))
+        return split(*sc, [sc](size_t at, size_t n) { return encode_xy(*sc, at, n, at == 0); });
+    return {};
+}
+
+bool append_points(std::span<const uint8_t> bytes, Series& series)
+{
+    const auto p = point_arrays(bytes);
+    if (!p)
+        return false;
+    auto* line    = dynamic_cast<LineSeries*>(&series);
+    auto* scatter = dynamic_cast<ScatterSeries*>(&series);
+    if (p->type == fb::SeriesSamples::LineData && line)
+        Stored::append(*line, p->x, p->y);
+    else if (p->type == fb::SeriesSamples::ScatterData && scatter)
+        Stored::append(*scatter, p->x, p->y);
+    else
+        return false;
+    return true;
+}
+
 std::optional<size_t> points_in(std::span<const uint8_t> bytes)
 {
     const auto p = point_arrays(bytes);
-    return p ? std::optional<size_t>(p->x.size()) : std::nullopt;
+    return p ? std::optional<size_t>(size_of(p->x)) : std::nullopt;
 }
 
 fb::SeriesSamples samples_type_of(std::span<const uint8_t> bytes)

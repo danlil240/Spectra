@@ -52,7 +52,8 @@ class LiveSeries
     std::uint64_t id_;
 };
 
-class SeriesColumns;   // src/core/series_columns.hpp
+class SeriesColumns;    // src/core/series_columns.hpp
+struct StoredSamples;   // src/core/stored_samples.hpp
 
 // Owns the samples of a series; a copy of the series has its own.
 class SeriesColumnsPtr
@@ -642,6 +643,8 @@ class LineSeries : public Series
     size_t erase_after_f64(double x_threshold) override;
 
    private:
+    friend struct detail::StoredSamples;
+
     void   set_x_f64(std::span<const double> x);
     void   set_y_f64(std::span<const double> y);
     size_t erased(size_t count);
@@ -847,6 +850,8 @@ class ScatterSeries : public Series
     void append_f64(double x, double y) override;
 
    private:
+    friend struct detail::StoredSamples;
+
     void set_x_f64(std::span<const double> x);
     void set_y_f64(std::span<const double> y);
 

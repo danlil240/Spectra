@@ -25,10 +25,8 @@ fn session(tag: &str) -> Option<Session> {
     )
 }
 
-/// Figure `id` as the backend holds it (`REQ_GET_DOCUMENT` with samples):
-/// its `FigureDoc`, then each samples block, as Debug text.
-fn document(s: &Session, id: u64) -> String {
-    use crate::generated::doc;
+/// The reply to a `REQ_GET_DOCUMENT` with samples for figure `id`.
+fn get_document(s: &Session, id: u64) -> Vec<u8> {
     let mut fbb = flatbuffers::FlatBufferBuilder::with_capacity(32);
     let root = fb::ReqGetDocumentPayload::create(
         &mut fbb,
@@ -43,7 +41,15 @@ fn document(s: &Session, id: u64) -> String {
     let resp = s.request(p::REQ_GET_DOCUMENT, &req).unwrap();
     assert_eq!(resp.header.msg_type, p::RESP_DOCUMENT);
     assert_eq!(resp.payload[0], p::PAYLOAD_FORMAT_FLATBUFFERS);
-    let reply = flatbuffers::root::<fb::RespDocumentPayload>(&resp.payload[1..]).unwrap();
+    resp.payload[1..].to_vec()
+}
+
+/// Figure `id` as the backend holds it: its `FigureDoc`, then each samples
+/// block, as Debug text.
+fn document(s: &Session, id: u64) -> String {
+    use crate::generated::doc;
+    let resp = get_document(s, id);
+    let reply = flatbuffers::root::<fb::RespDocumentPayload>(&resp).unwrap();
     assert_eq!(reply.figure_id(), id);
     // Verified: the document must pass Rust's strict union checks too.
     let figure = flatbuffers::root::<doc::FigureDoc>(reply.doc().unwrap().bytes()).unwrap();
@@ -282,6 +288,43 @@ fn check_golden(name: &str, text: &str) {
     for (g, w) in got.iter().zip(&want) {
         assert_eq!(g, w, "differs from tests/data/{name}");
     }
+}
+
+/// The x values of the figure's only series, a line or scatter of doubles.
+fn x_values(s: &Session, id: u64) -> Vec<f64> {
+    use crate::generated::doc;
+    let resp = get_document(s, id);
+    let reply = flatbuffers::root::<fb::RespDocumentPayload>(&resp).unwrap();
+    let block = reply.samples().unwrap().get(0).data().unwrap();
+    let data = flatbuffers::root::<doc::SeriesData>(block.bytes()).unwrap();
+    let x = match data.samples_type() {
+        doc::SeriesSamples::LineData => data.samples_as_line_data().unwrap().x64(),
+        _ => data.samples_as_scatter_data().unwrap().x64(),
+    };
+    let origin = data.x_offset();
+    x.unwrap().iter().map(|v| origin + v).collect()
+}
+
+/// 24 hours after the first sample at 1 kHz: `f32` offsets merged there.
+#[test]
+fn the_backend_keeps_epoch_milliseconds_exact() {
+    let Some(s) = session("epoch") else {
+        eprintln!("SPECTRA_BACKEND_PATH not set: skipping");
+        return;
+    };
+    let mut t = vec![1.7e9];
+    t.extend((0..200).map(|i| 1.7e9 + 86_400.0 + i as f64 * 1e-3));
+    let y: Vec<f64> = (0..t.len()).map(|i| i as f64).collect();
+
+    let set = s.figure("set").unwrap();
+    set.subplot(1, 1, 1).unwrap().scatter(&t, &y).unwrap();
+    assert_eq!(x_values(&s, set.id()), t);
+
+    let streamed = s.figure("streamed").unwrap();
+    let ax = streamed.subplot(1, 1, 1).unwrap();
+    let line = ax.line(&[0.0f64; 0], &[0.0f64; 0]).unwrap();
+    line.append(&t, &y).unwrap();
+    assert_eq!(x_values(&s, streamed.id()), t);
 }
 
 #[test]

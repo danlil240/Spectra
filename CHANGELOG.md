@@ -37,8 +37,11 @@ summarise the main changes rather than listing every commit.
 - Lines and scatter plots keep `double` samples exactly too, relative to the series' offsets, and
   axis limits, drawing, SVG and PDF, data tips, measuring, box selection, Copy Data, CSV, HTML
   tables and statistics use them. Before, a line at 1 kHz lost timestamps after about 4.6 hours.
-  Such samples take twice the memory. Saved files, transforms, pasted series and the Python and
-  Rust clients still round them to `float`.
+  Such samples take twice the memory.
+- Saved figures and workspaces, windows, topics and the Python and Rust clients carry `double`
+  samples exactly where `float` cannot hold them, instead of rounding them. A file with such samples
+  has format version 9, which 0.6.0 and older do not open; other files stay at version 8. Such
+  samples take twice the space in the file and on the connection.
 - `LineSeries` and `ScatterSeries` have `x_at()`, `y_at()`, `x_chunk()` and `y_chunk()`, which read
   the stored samples. `x_data()` and `y_data()` still give one `float` array; for doubles and for
   series of more than about a million points that is a copy, made when it is first asked for.

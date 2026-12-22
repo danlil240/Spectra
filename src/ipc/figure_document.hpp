@@ -14,6 +14,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "data/sample_view.hpp"
 #include "ipc/message.hpp"
 
 namespace spectra
@@ -28,6 +29,10 @@ namespace spectra::ipc
 // The samples buffers of a ChunkedLineSeries are cut at this many points, so
 // no message comes near MAX_PAYLOAD_SIZE.
 inline constexpr size_t DOCUMENT_SAMPLE_BLOCK = size_t{1} << 20;
+
+// A line or scatter of more points than this comes in blocks of as many: 16
+// bytes a point as doubles, so one buffer would not fit in a message.
+inline constexpr size_t DOCUMENT_POINT_BLOCK = size_t{1} << 23;
 
 struct FigureSamples
 {
@@ -62,18 +67,18 @@ std::vector<uint8_t> encode_figure_doc(const Figure& figure);
 std::vector<const Series*> figure_series(const Figure& figure);
 
 // The samples of @p series, series @p index of its figure's document: one or
-// more blocks of at most DOCUMENT_SAMPLE_BLOCK points (the first replaces,
-// the others append).  Empty when a block does not fit in a message.
+// more blocks of at most DOCUMENT_SAMPLE_BLOCK (DOCUMENT_POINT_BLOCK) points
+// (the first replaces, the others append).  Empty when a block does not fit in a message.
 std::vector<FigureSamples> series_samples(const Series& series, uint32_t index);
 
 // Points @p xs / @p ys appended to series @p index, a line or scatter series
 // (@p like gives the type), as STATE_SAMPLES blocks that append and then keep
 // the newest @p keep_points points (0 = all).  Empty for another series type.
-std::vector<FigureSamples> appended_samples(const Series&          like,
-                                            uint32_t               index,
-                                            std::span<const float> xs,
-                                            std::span<const float> ys,
-                                            uint32_t               keep_points);
+std::vector<FigureSamples> appended_samples(const Series&           like,
+                                            uint32_t                index,
+                                            const data::SampleView& xs,
+                                            const data::SampleView& ys,
+                                            uint32_t                keep_points);
 
 // A new figure from @p d.  nullptr when the document does not verify or does
 // not build, or a samples buffer does not apply.

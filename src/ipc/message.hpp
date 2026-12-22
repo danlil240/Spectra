@@ -670,9 +670,11 @@ struct ReqCloseFigurePayload
 // Python → Backend: append data to existing series (streaming).
 struct ReqAppendDataPayload
 {
-    uint64_t           figure_id    = 0;
-    uint32_t           series_index = 0;
-    std::vector<float> data;   // interleaved x,y pairs to append
+    uint64_t figure_id    = 0;
+    uint32_t series_index = 0;
+    // Interleaved x,y pairs to append.  On the wire as floats when these hold
+    // every value exactly, else as doubles.
+    std::vector<double> data;
 };
 
 // The node of a figure a REQ_SET_PROPERTIES names (spectra_ipc.fbs).

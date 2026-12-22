@@ -103,40 +103,29 @@ def _interleave_xy(
     return result
 
 
-def _interleave_numpy(*columns):
-    """Interleave equal-length columns into one contiguous little-endian float32 array."""
-    np = _numpy()
-    n = len(columns[0])
-    out = np.empty((n, len(columns)), dtype="<f4")
-    with np.errstate(over="ignore", invalid="ignore"):
-        for i, c in enumerate(columns):
-            out[:, i] = c
-    return out.ravel()
-
-
 def _try_interleave_numpy(
     x: Union[List[float], "object"],
     y: Union[List[float], "object"],
-) -> tuple:
-    """Interleave two NumPy arrays into float32 bytes. Returns (raw_bytes, count) or None.
+):
+    """Two NumPy arrays interleaved into one float64 array, or None.
 
     None when numpy is missing, either input is not an ndarray or the lengths
     differ (the caller then falls back to the list path, which reports the
-    mismatch).  Series.set_data()/append() convert inputs to float64 arrays
-    first whenever numpy is installed, so a multi-million-point series costs
-    one vectorised copy instead of a Python loop.
+    mismatch).  Series.append() converts inputs to float64 arrays first whenever
+    numpy is installed, so a multi-million-point append costs one vectorised
+    copy instead of a Python loop.
     """
     np = _numpy()
     if np is None or not isinstance(x, np.ndarray) or not isinstance(y, np.ndarray):
         return None
     _check_1d_ndarray(x, "x")
     _check_1d_ndarray(y, "y")
-    xf = x.reshape(-1)
-    yf = y.reshape(-1)
-    if xf.shape != yf.shape:
+    if x.size != y.size:
         return None
-    interleaved = _interleave_numpy(xf, yf)
-    return interleaved.tobytes(), int(interleaved.size)
+    out = np.empty((x.size, 2), dtype=np.float64)
+    out[:, 0] = x.reshape(-1)
+    out[:, 1] = y.reshape(-1)
+    return out.ravel()
 
 
 def _float32_exact(v: float) -> bool:
@@ -147,7 +136,7 @@ def _float32_exact(v: float) -> bool:
 
 
 def _choose_data_origin(values) -> float:
-    """Origin for storing ``values`` as float32 offsets without losing precision.
+    """Origin that keeps ``values`` well within float32 when stored as offsets.
 
     Python port of ``detail::choose_data_origin`` (src/core/data_origin.hpp):
     0 while float32 holds the values well relative to their spread, otherwise
@@ -339,9 +328,9 @@ class Series:
         self._index = series_index
         self._type = series_type
         self._label = label
-        # Double-precision data origins (x, y): values are sent as float32
-        # offsets from them, so large values such as epoch timestamps keep
-        # their precision.  Mirrors the backend's per-series x/y origin.
+        # Data origins (x, y): values are sent as offsets from them, so large
+        # values such as epoch timestamps draw precisely on a float32 GPU.
+        # Mirrors the backend's per-series x/y origin.
         self._origin = (0.0, 0.0)
         self._has_data = False
         # Per-point colour values last set by set_color_values (list of
@@ -384,8 +373,9 @@ class Series:
         CHUNK_SIZE (~128 MiB) are split into multiple chunked messages, which
         the backend reassembles before applying to the figure model.
 
-        Values too large for float32 precision (e.g. epoch timestamps) are
-        sent as offsets from a double-precision origin stored in the buffer.
+        The values keep their double precision; those too large for float32
+        (e.g. epoch timestamps) are sent as offsets from an origin stored in the
+        buffer.
         """
         self._xdata, self._ydata = x, y
         xa, ya = _as_float64(x), _as_float64(y)
@@ -511,24 +501,14 @@ class Series:
             x, y = xs, ys
         x = _shift(x, self._origin[0])
         y = _shift(y, self._origin[1])
-        # Try numpy fast path
-        np_result = _try_interleave_numpy(x, y)
-        if np_result is not None:
-            raw_bytes, count = np_result
-            payload = codec.encode_req_append_data_raw(
-                figure_id=self._figure_id,
-                series_index=self._index,
-                raw_bytes=raw_bytes,
-                count=count,
-            )
-        else:
-            interleaved = _interleave_xy(x, y)
-            payload = codec.encode_req_append_data(
-                figure_id=self._figure_id,
-                series_index=self._index,
-                data=interleaved,
-            )
-
+        data = _try_interleave_numpy(x, y)
+        if data is None:
+            data = _interleave_xy(x, y)
+        payload = codec.encode_req_append_data(
+            figure_id=self._figure_id,
+            series_index=self._index,
+            data=data,
+        )
         self._session._request(P.REQ_APPEND_DATA, payload)
 
     def set_data_xyz(

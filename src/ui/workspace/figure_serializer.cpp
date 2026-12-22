@@ -46,7 +46,10 @@ static constexpr uint32_t MAGIC = 0x53504346;   // "SPCF" — Spectra Figure
 // v8: TAG_DOCUMENT and TAG_SERIES_SAMPLES (src/doc/schema/doc_state.fbs)
 // replace the figure, axes and series chunks; the overlay chunks stay.  The
 // reader keeps reading every older version.
-static constexpr uint32_t VERSION = 8;
+// v9: lines and scatters may hold doubles (LineData.x64).  A v8 reader would
+// show those as empty, so only a file that has some is marked v9.
+static constexpr uint32_t VERSION            = 9;
+static constexpr uint32_t VERSION_NO_DOUBLES = 8;
 
 // A chunk's length is a u32.
 static constexpr size_t MAX_CHUNK_BYTES = std::numeric_limits<uint32_t>::max();
@@ -615,7 +618,12 @@ bool FigureSerializer::save(std::ostream& f, const Figure& figure, const Overlay
 
     // Header
     w.write_u32(MAGIC);
-    w.write_u32(VERSION);
+    const std::vector<const Series*> series = doc::document_series(figure);
+    w.write_u32(std::any_of(series.begin(),
+                            series.end(),
+                            [](const Series* s) { return doc::samples_need_doubles(*s); })
+                    ? VERSION
+                    : VERSION_NO_DOUBLES);
 
     // The document (every property of the figure, its axes and series), then
     // the samples of each series, by its position in the document.
@@ -627,7 +635,6 @@ bool FigureSerializer::save(std::ostream& f, const Figure& figure, const Overlay
         w.write_bytes(bytes.data(), bytes.size());
         w.end_chunk(pos);
     }
-    const std::vector<const Series*> series = doc::document_series(figure);
     for (size_t i = 0; i < series.size(); ++i)
     {
         // One buffer at a time: a chunked line is never copied whole.

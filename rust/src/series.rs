@@ -128,9 +128,14 @@ fn chunks(len: usize, chunk: usize) -> Vec<(usize, usize)> {
         .collect()
 }
 
-/// `values` as f32 offsets from `origin` (the `interleave` shift, uninterleaved).
-fn shifted(values: &[f64], origin: f64) -> Vec<f32> {
-    values.iter().map(|&v| (v - origin) as f32).collect()
+/// `values` as offsets from `origin` (the `interleave` shift, uninterleaved).
+fn shifted(values: &[f64], origin: f64) -> Vec<f64> {
+    values.iter().map(|&v| v - origin).collect()
+}
+
+/// `values` as f32, for the 3D series (their samples are floats).
+fn floats(values: &[f64]) -> Vec<f32> {
+    values.iter().map(|&v| v as f32).collect()
 }
 
 /// `values` sorted ascending, with values within 1e-6 of the last kept one
@@ -174,7 +179,7 @@ pub(crate) struct SeriesState {
     pub index: AtomicU32,
     pub kind: SeriesKind,
     pub label: Mutex<String>,
-    /// Double-precision (x, y) origin; values are sent as f32 offsets from it.
+    /// Double-precision (x, y) origin; values are sent as offsets from it.
     pub origin: Mutex<(f64, f64)>,
     /// The per-point colour values `set_color_values` last sent, for the next
     /// `set_data` whose point count matches (cleared with empty values).
@@ -303,8 +308,9 @@ impl Series {
 
     /// Replace the x/y data of a 2D line or scatter series.
     ///
-    /// Values too large for `f32` precision (e.g. Unix timestamps) are sent as
-    /// offsets from a double-precision origin that the backend keeps.
+    /// The values keep their double precision; those too large for `f32` (e.g.
+    /// Unix timestamps) are sent as offsets from an origin that the backend
+    /// keeps.
     pub fn set_data(
         &self,
         x: &(impl Values + ?Sized),
@@ -439,7 +445,7 @@ impl Series {
                 z.len()
             )));
         }
-        let (xs, ys, zs) = (shifted(&x, 0.0), shifted(&y, 0.0), shifted(&z, 0.0));
+        let (xs, ys, zs) = (floats(&x), floats(&y), floats(&z));
         let buf = match self.kind() {
             SeriesKind::Scatter3d => samples::scatter3d(&xs, &ys, &zs, 0.0, 0.0),
             SeriesKind::Surface => {

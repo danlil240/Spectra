@@ -309,14 +309,14 @@ void InprocTopicServer::queue_pending(const std::string&                        
 {
     if (subs.empty() || samples.empty())
         return;
-    const size_t       stride = daemon::TopicRegistry::stride_for(kind);
-    const size_t       n      = samples.size() / stride;
-    std::vector<float> xy;
+    const size_t        stride = daemon::TopicRegistry::stride_for(kind);
+    const size_t        n      = samples.size() / stride;
+    std::vector<double> xy;
     xy.reserve(n * 2);
     for (size_t k = 0; k < n; ++k)
     {
-        xy.push_back(static_cast<float>(samples[k * stride]));
-        xy.push_back(static_cast<float>(samples[k * stride + 1]));
+        xy.push_back(samples[k * stride]);
+        xy.push_back(samples[k * stride + 1]);
     }
 
     std::lock_guard lock(pending_mu_);
@@ -580,11 +580,7 @@ void InprocTopicServer::subscribe_from_panel(const ui::topics::SubscribeRequest&
         const size_t stride = daemon::TopicRegistry::stride_for(kind);
         const size_t n      = retained_samples.size() / stride;
         for (size_t k = 0; k < n; ++k)
-        {
-            auto x = static_cast<float>(retained_samples[k * stride]);
-            auto y = static_cast<float>(retained_samples[k * stride + 1]);
-            ls.append(x, y);
-        }
+            ls.append(retained_samples[k * stride], retained_samples[k * stride + 1]);
     }
 
     // Enable continuous auto-zoom on the subscribed axes so the user
@@ -648,8 +644,7 @@ TopicBindingProvider::Result InprocTopicServer::bind_topic(const std::string& to
 
     const size_t stride = daemon::TopicRegistry::stride_for(kind);
     for (size_t k = 0; k + 1 < retained_samples.size(); k += stride)
-        series.append(static_cast<float>(retained_samples[k]),
-                      static_cast<float>(retained_samples[k + 1]));
+        series.append(retained_samples[k], retained_samples[k + 1]);
 
     if (auto* ax = dynamic_cast<Axes*>(owner))
         ax->set_topic_auto_zoom(true);   // follow live data until the user pans

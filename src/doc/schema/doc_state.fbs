@@ -742,10 +742,20 @@ table FigureDoc
 // values, not nodes: no property IDs, no undo.  A reader checks the sizes
 // before handing them to the setters.
 
-table LineData { x: [float]; y: [float]; }
-table ScatterData { x: [float]; y: [float]; color_values: [float]; }   // color_values: n or none
+// Lines and scatters: an axis whose samples a float cannot hold exactly comes in
+// x64 / y64, and its x / y is absent.  A reader takes x64 when it is there.
+table LineData { x: [float]; y: [float]; x64: [double]; y64: [double]; }
+// color_values: n or none.
+table ScatterData
+{
+    x: [float];
+    y: [float];
+    color_values: [float];
+    x64: [double];
+    y64: [double];
+}
 // A chunked line may come in several buffers, appended in order.
-table ChunkedLineData { x: [float]; y: [float]; }
+table ChunkedLineData { x: [float]; y: [float]; x64: [double]; y64: [double]; }
 // values: rows * cols * channels, row-major, RGBA interleaved when channels = 4.
 table ImageData { cols: uint; rows: uint; channels: ubyte = 1; values: [float]; }
 // z: rows * cols, row-major from the bottom row.  x_coords / y_coords (cols,

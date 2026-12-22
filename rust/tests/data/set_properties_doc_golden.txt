@@ -619,6 +619,8 @@ samples 0 append false: SeriesData {
                 1.0,
             ],
         ),
+        x64: None,
+        y64: None,
     },
 }
 samples 1 append false: SeriesData {
@@ -638,6 +640,8 @@ samples 1 append false: SeriesData {
                 2.0,
             ],
         ),
+        x64: None,
+        y64: None,
     },
 }
 samples 2 append false: SeriesData {
@@ -657,6 +661,8 @@ samples 2 append false: SeriesData {
                 3.0,
             ],
         ),
+        x64: None,
+        y64: None,
     },
 }
 samples 3 append false: SeriesData {
@@ -679,6 +685,8 @@ samples 3 append false: SeriesData {
         color_values: Some(
             [],
         ),
+        x64: None,
+        y64: None,
     },
 }
 samples 4 append false: SeriesData {
@@ -698,6 +706,8 @@ samples 4 append false: SeriesData {
                 6.0,
             ],
         ),
+        x64: None,
+        y64: None,
     },
 }
 samples 5 append false: SeriesData {
@@ -717,6 +727,8 @@ samples 5 append false: SeriesData {
                 1.0,
             ],
         ),
+        x64: None,
+        y64: None,
     },
 }
 samples 6 append false: SeriesData {
@@ -1175,6 +1187,8 @@ samples 0 append false: SeriesData {
                 1.0,
             ],
         ),
+        x64: None,
+        y64: None,
     },
 }
 samples 1 append false: SeriesData {

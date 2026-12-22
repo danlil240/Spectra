@@ -60,6 +60,44 @@ def _vec(builder: flatbuffers.Builder, values) -> int:
     return builder.EndVector()
 
 
+def fits_float32(values) -> bool:
+    """Whether float32 holds every one of @p values (1-D) exactly."""
+    try:
+        import numpy as np
+    except ImportError:
+        return all(v != v or _r32(v) == v for v in map(float, values))
+    arr = np.asarray(values, dtype=np.float64)
+    with np.errstate(over="ignore", invalid="ignore"):
+        return bool(np.all((arr.astype(np.float32) == arr) | np.isnan(arr)))
+
+
+def vec64(builder: flatbuffers.Builder, values) -> int:
+    """A float64 vector of @p values (1-D)."""
+    try:
+        import numpy as np
+    except ImportError:
+        builder.StartVector(8, len(values), 8)
+        for v in reversed(values):
+            builder.PrependFloat64(float(v))
+        return builder.EndVector()
+    return builder.CreateNumpyVector(np.ascontiguousarray(values, dtype=np.float64))
+
+
+def _xy(builder: flatbuffers.Builder, x, y):
+    """The x and y samples of a line or scatter: ((x, y), (x64, y64)) offsets.
+    Each axis is written as float32, or as float64 when that would round it;
+    the other offset is 0."""
+    pairs = [(_vec(builder, v), 0) if fits_float32(v) else (0, vec64(builder, v))
+             for v in (x, y)]
+    return tuple(zip(*pairs))
+
+
+def _add_offsets(builder: flatbuffers.Builder, first_slot: int, offsets) -> None:
+    for slot, off in enumerate(offsets, first_slot):
+        if off:
+            builder.PrependUOffsetTRelativeSlot(slot, off, 0)
+
+
 def _finish(builder: flatbuffers.Builder, samples_type: int, samples_off: int,
             x_offset: float, y_offset: float) -> bytes:
     """Finish the buffer: SeriesData with its union member at slot 3."""
@@ -73,29 +111,26 @@ def _finish(builder: flatbuffers.Builder, samples_type: int, samples_off: int,
 
 
 def line(x, y, x_offset: float = 0.0, y_offset: float = 0.0) -> bytes:
-    """LineData {x, y} (union type 1)."""
+    """LineData {x, y, x64, y64} (union type 1)."""
     builder = flatbuffers.Builder(64)
-    x_off = _vec(builder, x)
-    y_off = _vec(builder, y)
-    builder.StartObject(2)
-    builder.PrependUOffsetTRelativeSlot(0, x_off, 0)
-    builder.PrependUOffsetTRelativeSlot(1, y_off, 0)
+    f32, f64 = _xy(builder, x, y)
+    builder.StartObject(4)
+    _add_offsets(builder, 0, f32)
+    _add_offsets(builder, 2, f64)
     return _finish(builder, 1, builder.EndObject(), x_offset, y_offset)
 
 
 def scatter(x, y, x_offset: float = 0.0, y_offset: float = 0.0,
             color_values=None) -> bytes:
-    """ScatterData {x, y, color_values} (union type 2).  color_values is
-    omitted unless given; later updates go by REQ_SET_COLOR_VALUES."""
+    """ScatterData {x, y, color_values, x64, y64} (union type 2).  color_values
+    is omitted unless given; later updates go by REQ_SET_COLOR_VALUES."""
     builder = flatbuffers.Builder(64)
-    x_off = _vec(builder, x)
-    y_off = _vec(builder, y)
+    f32, f64 = _xy(builder, x, y)
     c_off = _vec(builder, color_values) if color_values is not None else 0
-    builder.StartObject(3)
-    builder.PrependUOffsetTRelativeSlot(0, x_off, 0)
-    builder.PrependUOffsetTRelativeSlot(1, y_off, 0)
-    if c_off:
-        builder.PrependUOffsetTRelativeSlot(2, c_off, 0)
+    builder.StartObject(5)
+    _add_offsets(builder, 0, f32)
+    _add_offsets(builder, 2, (c_off,))
+    _add_offsets(builder, 3, f64)
     return _finish(builder, 2, builder.EndObject(), x_offset, y_offset)
 
 

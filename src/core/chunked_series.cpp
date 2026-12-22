@@ -9,6 +9,7 @@
 #include "core/data_origin.hpp"
 #include "data/block_bounds.hpp"
 #include "data/column.hpp"
+#include "core/stored_samples.hpp"
 #include "data/mapped_file.hpp"
 #include "data/minmax_levels.hpp"
 
@@ -306,6 +307,30 @@ void ChunkedLineSeries::append_batch(std::span<const double> x, std::span<const 
     for (std::size_t i = 0; i < x.size(); ++i)
         push_absolute(x[i], y[i]);
     data_appended();
+}
+
+void detail::StoredSamples::append(ChunkedLineSeries& s, const Values& x, const Values& y)
+{
+    const auto add = [](data::Column& column, const Values& v)
+    {
+        if (v.doubles.empty())
+            column.append(v.floats);
+        else
+            column.append(v.doubles);
+    };
+    add(s.impl_->x, x);
+    add(s.impl_->y, y);
+    s.data_appended();
+}
+
+data::SampleView detail::StoredSamples::x(const ChunkedLineSeries& s)
+{
+    return s.impl_->x;
+}
+
+data::SampleView detail::StoredSamples::y(const ChunkedLineSeries& s)
+{
+    return s.impl_->y;
 }
 
 std::size_t ChunkedLineSeries::erase_before(float x_threshold)

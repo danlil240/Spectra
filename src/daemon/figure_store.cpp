@@ -23,6 +23,8 @@
 #include <unordered_map>
 #include <utility>
 
+#include "../core/series_columns.hpp"
+#include "../core/stored_samples.hpp"
 #include "../doc/doc_state.hpp"
 #include "../ipc/annotation_state.hpp"
 #include "../ipc/colormap_state.hpp"
@@ -137,7 +139,8 @@ Series* add_typed_series(AxesBase& ax, const std::string& type)
 }
 
 // Keeps the newest @p keep of @p v's points (all when keep is 0).
-void keep_newest(std::vector<float>& v, size_t keep)
+template <typename T>
+void keep_newest(std::vector<T>& v, size_t keep)
 {
     if (keep > 0 && v.size() > keep)
         v.erase(v.begin(), v.end() - static_cast<std::ptrdiff_t>(keep));
@@ -163,16 +166,31 @@ bool limits_of(const AxesBase* ax, AxisLimits& x, AxisLimits& y, AxisLimits* z =
     return false;
 }
 
-template <size_t N>
-std::array<std::vector<float>, N> deinterleave(const std::vector<float>& data)
+template <size_t N, typename T>
+std::array<std::vector<T>, N> deinterleave(const std::vector<double>& data)
 {
-    std::array<std::vector<float>, N> out;
-    const size_t                      n = data.size() / N;
+    std::array<std::vector<T>, N> out;
+    const size_t                  n = data.size() / N;
     for (auto& v : out)
         v.resize(n);
     for (size_t i = 0; i < n; ++i)
         for (size_t k = 0; k < N; ++k)
-            out[k][i] = data[i * N + k];
+            out[k][i] = static_cast<T>(data[i * N + k]);
+    return out;
+}
+
+using Stored = detail::StoredSamples;
+
+Stored::Values doubles(const std::vector<double>& v)
+{
+    return {.floats = {}, .doubles = v};
+}
+
+std::vector<double> all(const data::SampleView& v)
+{
+    std::vector<double> out(v.size());
+    for (size_t i = 0; i < out.size(); ++i)
+        out[i] = v[i];
     return out;
 }
 
@@ -614,7 +632,7 @@ std::vector<ipc::DiffOp> FigureStore::fit_followed_axes(uint64_t figure_id, uint
         else if (auto* a2 = dynamic_cast<Axes*>(ax))
             pinned_xy = a2->explicit_xlim() && a2->explicit_ylim();
         // Only point series: bars, surfaces and the like are not fed by topics.
-        auto add2 = [&](const Series& s, std::span<const float> xs, std::span<const float> ys)
+        auto add2 = [&](const Series& s, const data::SampleView& xs, const data::SampleView& ys)
         {
             const size_t n = std::min(xs.size(), ys.size());
             for (size_t i = 0; i < n; ++i)
@@ -637,9 +655,9 @@ std::vector<ipc::DiffOp> FigureStore::fit_followed_axes(uint64_t figure_id, uint
         for (const auto& p : ax->series())
         {
             if (auto* line = dynamic_cast<const LineSeries*>(p.get()))
-                add2(*line, line->x_data(), line->y_data());
+                add2(*line, x_samples(*line), y_samples(*line));
             else if (auto* sc = dynamic_cast<const ScatterSeries*>(p.get()))
-                add2(*sc, sc->x_data(), sc->y_data());
+                add2(*sc, x_samples(*sc), y_samples(*sc));
             else if (auto* l3 = dynamic_cast<const LineSeries3D*>(p.get()))
                 add3(l3->x_data(), l3->y_data(), l3->z_data());
             else if (auto* s3 = dynamic_cast<const ScatterSeries3D*>(p.get()))
@@ -1064,9 +1082,9 @@ bool FigureStore::set_series_samples(uint64_t                 figure_id,
     return true;
 }
 
-ipc::DiffOp FigureStore::set_series_points(uint64_t                  figure_id,
-                                           uint32_t                  series_index,
-                                           const std::vector<float>& data)
+ipc::DiffOp FigureStore::set_series_points(uint64_t                   figure_id,
+                                           uint32_t                   series_index,
+                                           const std::vector<double>& data)
 {
     std::lock_guard lock(mu_);
     auto            op = series_op(ipc::DiffOp::Type::SET_SERIES_DATA, figure_id, series_index);
@@ -1077,22 +1095,22 @@ ipc::DiffOp FigureStore::set_series_points(uint64_t                  figure_id,
     op.axes_index = fd->series[series_index].axes_index;
     if (auto* line = dynamic_cast<LineSeries*>(s))
     {
-        auto [xs, ys] = deinterleave<2>(data);
-        line->set_x(xs).set_y(ys);
+        const auto [xs, ys] = deinterleave<2, double>(data);
+        Stored::set(*line, doubles(xs), doubles(ys));
     }
     else if (auto* sc = dynamic_cast<ScatterSeries*>(s))
     {
-        auto [xs, ys] = deinterleave<2>(data);
-        sc->set_x(xs).set_y(ys);
+        const auto [xs, ys] = deinterleave<2, double>(data);
+        Stored::set(*sc, doubles(xs), doubles(ys));
     }
     else if (auto* l3 = dynamic_cast<LineSeries3D*>(s))
     {
-        auto [xs, ys, zs] = deinterleave<3>(data);
+        auto [xs, ys, zs] = deinterleave<3, float>(data);
         l3->set_x(xs).set_y(ys).set_z(zs);
     }
     else if (auto* s3 = dynamic_cast<ScatterSeries3D*>(s))
     {
-        auto [xs, ys, zs] = deinterleave<3>(data);
+        auto [xs, ys, zs] = deinterleave<3, float>(data);
         s3->set_x(xs).set_y(ys).set_z(zs);
     }
     else
@@ -1104,15 +1122,15 @@ ipc::DiffOp FigureStore::set_series_points(uint64_t                  figure_id,
     return op;
 }
 
-ipc::DiffOp FigureStore::append_series_data(uint64_t                  figure_id,
-                                            uint32_t                  series_index,
-                                            const std::vector<float>& data,
-                                            size_t                    max_points)
+ipc::DiffOp FigureStore::append_series_data(uint64_t                   figure_id,
+                                            uint32_t                   series_index,
+                                            const std::vector<double>& data,
+                                            size_t                     max_points)
 {
     std::lock_guard lock(mu_);
     // The windows get the appended points only (WindowFeed::window_updates()).
-    auto op        = series_op(ipc::DiffOp::Type::APPEND_SERIES_DATA, figure_id, series_index);
-    op.data        = data;
+    auto op = series_op(ipc::DiffOp::Type::APPEND_SERIES_DATA, figure_id, series_index);
+    op.data.assign(data.begin(), data.end());
     op.f3          = static_cast<double>(max_points);
     FigureData* fd = owned(figure_id);
     Series*     s  = fd ? series_at(*fd, series_index) : nullptr;
@@ -1131,8 +1149,11 @@ ipc::DiffOp FigureStore::append_series_data(uint64_t                  figure_id,
     {
         // A line, or a scatter without a rolling window: the points are
         // appended here and in the windows.
-        for (size_t i = 0; i + 1 < data.size(); i += 2)
-            s->append(data[i], data[i + 1]);
+        const auto [xs, ys] = deinterleave<2, double>(data);
+        if (line)
+            Stored::append(*line, doubles(xs), doubles(ys));
+        else
+            Stored::append(*sc, doubles(xs), doubles(ys));
         if (keep > 0 && line)
             line->trim_to_max_points(keep);
         if (observer_)
@@ -1141,8 +1162,8 @@ ipc::DiffOp FigureStore::append_series_data(uint64_t                  figure_id,
     else if (sc && data.size() % 2 == 0)
     {
         // A scatter's rolling window: the windows take its samples whole.
-        std::vector<float> xs(sc->x_data().begin(), sc->x_data().end());
-        std::vector<float> ys(sc->y_data().begin(), sc->y_data().end());
+        std::vector<double> xs = all(x_samples(*sc));
+        std::vector<double> ys = all(y_samples(*sc));
         for (size_t i = 0; i + 1 < data.size(); i += 2)
         {
             xs.push_back(data[i]);
@@ -1150,7 +1171,7 @@ ipc::DiffOp FigureStore::append_series_data(uint64_t                  figure_id,
         }
         keep_newest(xs, keep);
         keep_newest(ys, keep);
-        sc->set_x(xs).set_y(ys);
+        Stored::set(*sc, doubles(xs), doubles(ys));
         note_samples(*fd, s);
     }
     else if ((l3 || s3) && data.size() % 3 == 0)
@@ -1163,9 +1184,9 @@ ipc::DiffOp FigureStore::append_series_data(uint64_t                  figure_id,
             std::vector<float> zs(p.z_data().begin(), p.z_data().end());
             for (size_t i = 0; i + 2 < data.size(); i += 3)
             {
-                xs.push_back(data[i]);
-                ys.push_back(data[i + 1]);
-                zs.push_back(data[i + 2]);
+                xs.push_back(static_cast<float>(data[i]));
+                ys.push_back(static_cast<float>(data[i + 1]));
+                zs.push_back(static_cast<float>(data[i + 2]));
             }
             keep_newest(xs, keep);
             keep_newest(ys, keep);

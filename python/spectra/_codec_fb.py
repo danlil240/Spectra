@@ -13,6 +13,7 @@ from typing import List, Optional, Tuple
 import flatbuffers
 
 from . import _protocol as P
+from ._samples import fits_float32, vec64
 
 # Make absolute imports of the form `from spectra.ipc.fb.X import X` (emitted
 # by `flatc --python` when one FlatBuffers table references another) resolve
@@ -194,17 +195,20 @@ def encode_fb_req_add_series(
     return _finalize(builder)
 
 
-def encode_fb_req_append_data(
-    figure_id: int, series_index: int, data: List[float]
-) -> bytes:
-    has_data = len(data) > 0
-    builder = flatbuffers.Builder(256 + len(data) * 4)
-    if has_data:
+def encode_fb_req_append_data(figure_id: int, series_index: int, data) -> bytes:
+    """Values go as float32, or as float64 when that would round one."""
+    as_floats = fits_float32(data)
+    builder = flatbuffers.Builder(256 + len(data) * (4 if as_floats else 8))
+    if not as_floats:
+        data_off = vec64(builder, data)
+    elif len(data) > 0:
         data_off = _create_float_vector(builder, data)
     FBReqAppendData.Start(builder)
     FBReqAppendData.AddFigureId(builder, figure_id)
     FBReqAppendData.AddSeriesIndex(builder, series_index)
-    if has_data:
+    if not as_floats:
+        FBReqAppendData.AddData64(builder, data_off)
+    elif len(data) > 0:
         FBReqAppendData.AddData(builder, data_off)
     root = builder.EndObject()
     builder.Finish(root)
@@ -616,7 +620,8 @@ def decode_fb_req_append_data(data: bytes) -> dict:
     return {
         "figure_id": fb.FigureId(),
         "series_index": fb.SeriesIndex(),
-        "data": [fb.Data(i) for i in range(fb.DataLength())],
+        "data": [fb.Data64(i) for i in range(fb.Data64Length())]
+        or [fb.Data(i) for i in range(fb.DataLength())],
     }
 
 

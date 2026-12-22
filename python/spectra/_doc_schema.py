@@ -164,6 +164,8 @@ OBJECTS = {
     "ChunkedLineData": (False, 1, 0, (
         ("x", 0, 4, "Vector", 'Float', None),
         ("y", 1, 6, "Vector", 'Float', None),
+        ("x64", 2, 8, "Vector", 'Double', None),
+        ("y64", 3, 10, "Vector", 'Double', None),
     )),
     "ChunkedLineState": (False, 1, 0, (
         ("width", 0, 4, "Float", None, None),
@@ -296,6 +298,8 @@ OBJECTS = {
     "LineData": (False, 1, 0, (
         ("x", 0, 4, "Vector", 'Float', None),
         ("y", 1, 6, "Vector", 'Float', None),
+        ("x64", 2, 8, "Vector", 'Double', None),
+        ("y64", 3, 10, "Vector", 'Double', None),
     )),
     "LineState": (False, 1, 0, (
         ("width", 0, 4, "Float", None, None),
@@ -356,6 +360,8 @@ OBJECTS = {
         ("x", 0, 4, "Vector", 'Float', None),
         ("y", 1, 6, "Vector", 'Float', None),
         ("color_values", 2, 8, "Vector", 'Float', None),
+        ("x64", 3, 10, "Vector", 'Double', None),
+        ("y64", 4, 12, "Vector", 'Double', None),
     )),
     "ScatterState": (False, 1, 0, (
         ("size", 0, 4, "Float", None, None),

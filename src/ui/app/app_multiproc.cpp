@@ -581,10 +581,9 @@ void App::run_multiproc()
         {
             if (s->is_dirty())
             {
-                auto blocks = doc::encode_samples(*s, ipc::DOCUMENT_SAMPLE_BLOCK);
-                for (size_t b = 0; b < blocks.size(); ++b)
+                for (auto& block : ipc::series_samples(*s, index))
                     conn->send(ipc::samples_message(sent.figure_id,
-                                                    {index, b > 0, std::move(blocks[b])},
+                                                    std::move(block),
                                                     session_id,
                                                     window_id));
                 const_cast<Series*>(s)->clear_dirty();

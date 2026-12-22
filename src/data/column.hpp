@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -8,6 +9,12 @@
 
 namespace spectra::data
 {
+
+/// True when a float holds @p v exactly (or it is NaN).
+inline bool fits_float(double v)
+{
+    return std::isnan(v) || static_cast<double>(static_cast<float>(v)) == v;
+}
 
 /// A growing column of samples in chunks of a fixed size.  An append never moves
 /// the samples of a full chunk, and dropping old ones frees whole chunks.

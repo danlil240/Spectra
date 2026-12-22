@@ -4,6 +4,7 @@
 
 #include <flatbuffers/flatbuffers.h>
 
+#include "data/column.hpp"
 #include "spectra_ipc_generated.h"
 
 namespace spectra::ipc
@@ -842,15 +843,21 @@ std::optional<ReqExportFigurePayload> decode_fb_req_export_figure(std::span<cons
 
 std::vector<uint8_t> encode_fb_req_append_data(const ReqAppendDataPayload& p)
 {
-    flatbuffers::FlatBufferBuilder fbb(256 + static_cast<size_t>(p.data.size()) * 4);
-    flatbuffers::Offset<flatbuffers::Vector<float>> data_off;
-    if (!p.data.empty())
-        data_off = fbb.CreateVector(p.data);
+    const bool as_floats = std::all_of(p.data.begin(), p.data.end(), data::fits_float);
+    flatbuffers::FlatBufferBuilder                   fbb(256 + p.data.size() * (as_floats ? 4 : 8));
+    flatbuffers::Offset<flatbuffers::Vector<float>>  data_off;
+    flatbuffers::Offset<flatbuffers::Vector<double>> data64_off;
+    if (!as_floats)
+        data64_off = fbb.CreateVector(p.data);
+    else if (!p.data.empty())
+        data_off = fbb.CreateVector(std::vector<float>(p.data.begin(), p.data.end()));
 
     fb::ReqAppendDataPayloadBuilder b(fbb);
     b.add_figure_id(p.figure_id);
     b.add_series_index(p.series_index);
-    if (!p.data.empty())
+    if (!as_floats)
+        b.add_data64(data64_off);
+    else if (!p.data.empty())
         b.add_data(data_off);
     fbb.Finish(b.Finish());
     return finalize(fbb);
@@ -866,12 +873,10 @@ std::optional<ReqAppendDataPayload> decode_fb_req_append_data(std::span<const ui
     ReqAppendDataPayload p;
     p.figure_id    = fb->figure_id();
     p.series_index = fb->series_index();
-    if (fb->data())
-    {
-        p.data.reserve(fb->data()->size());
-        for (auto v2 : *fb->data())
-            p.data.push_back(v2);
-    }
+    if (fb->data64())
+        p.data.assign(fb->data64()->begin(), fb->data64()->end());
+    else if (fb->data())
+        p.data.assign(fb->data()->begin(), fb->data()->end());
     return p;
 }
 

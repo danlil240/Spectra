@@ -66,14 +66,12 @@ std::vector<ipc::FigureSamples> newest_points(const Series& s,
     }
     if (points == 0 || points > xs.size() || xs.size() != ys.size())
         return {};
-    const auto newest = [points](const data::SampleView& v)
-    {
-        std::vector<float> out(points);
-        for (size_t i = 0; i < points; ++i)
-            out[i] = static_cast<float>(v[v.size() - points + i]);
-        return out;
-    };
-    return ipc::appended_samples(s, index, newest(xs), newest(ys), keep);
+    const size_t from = xs.size() - points;
+    return ipc::appended_samples(s,
+                                 index,
+                                 xs.subview(from, points),
+                                 ys.subview(from, points),
+                                 keep);
 }
 
 }   // namespace

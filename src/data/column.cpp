@@ -19,11 +19,6 @@ int power_of_two(std::size_t n)
     return std::has_single_bit(n) ? std::countr_zero(n) : -1;
 }
 
-bool fits_float(double v)
-{
-    return std::isnan(v) || static_cast<double>(static_cast<float>(v)) == v;
-}
-
 template <typename T>
 void drop_front(std::vector<T>& values, std::size_t count)
 {

@@ -21,6 +21,7 @@
 #include "math/data_transform.hpp"
 #include "render/renderer.hpp"
 #include "ui/app/render_to_file.hpp"
+#include "ui/app/run_mode.hpp"
 #include "io/svg_export_internal.hpp"
 #include "render/series_type_registry.hpp"
 #include "render/vulkan/vk_backend.hpp"
@@ -117,12 +118,7 @@ App::App(const AppConfig& config) : config_(config)
                      "Initializing Spectra application (headless: "
                          + std::string(config_.headless ? "true" : "false") + ")");
 
-    bool multiproc = !config_.socket_path.empty();
-    if (!multiproc)
-    {
-        const char* env = std::getenv("SPECTRA_SOCKET");
-        multiproc       = ((env != nullptr) && env[0] != '\0');
-    }
+    const bool multiproc = runs_through_backend(config_);
     SPECTRA_LOG_INFO("app", "Runtime mode: " + std::string(multiproc ? "multiproc" : "inproc"));
 
 #ifdef SPECTRA_USE_SDL3

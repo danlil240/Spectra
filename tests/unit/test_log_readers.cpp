@@ -15,6 +15,7 @@
 #include "ulog_builder.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -549,13 +550,16 @@ constexpr uint64_t T0_NS = 1'700'000'000'000'000'000ull;
 
 std::string write_mcap_fixture(const std::string& name,
                                bool               chunked,
-                               mcap::Compression  compression = mcap::Compression::None)
+                               mcap::Compression  compression = mcap::Compression::None,
+                               bool               summary     = true,
+                               int                messages    = 5)
 {
     const std::string       path = temp_path(name);
     mcap::McapWriter        writer;
     mcap::McapWriterOptions opts("spectra-test");
     opts.compression = compression;
     opts.noChunking  = !chunked;
+    opts.noSummary   = !summary;
     EXPECT_TRUE(writer.open(path, opts).ok());
 
     mcap::Schema json_schema("Telemetry", "jsonschema", "{}");
@@ -573,7 +577,7 @@ std::string write_mcap_fixture(const std::string& name,
     mcap::Channel pb_ch("/proto", "protobuf", pb_schema.id);
     writer.addChannel(pb_ch);
 
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < messages; ++i)
     {
         const uint64_t t = T0_NS + static_cast<uint64_t>(i) * 100'000'000ull;   // 10 Hz
 
@@ -695,6 +699,54 @@ TEST(McapLogReader, ReadsLz4Chunks)
     expect_compressed_fixture_reads(mcap::Compression::Lz4, "lz4.mcap");
 }
     #endif
+
+// What a recorder leaves that was stopped hard: no summary at the end.
+TEST(McapLogReader, AFileWithoutASummaryReadsTheSame)
+{
+    for (bool chunked : {false, true})
+    {
+        const auto path =
+            write_mcap_fixture("no_summary.mcap", chunked, mcap::Compression::None, false);
+        const auto full = write_mcap_fixture("summary.mcap", chunked);
+
+        McapLogReader reader;
+        McapLogReader expected;
+        ASSERT_TRUE(reader.open(path)) << reader.last_error();
+        ASSERT_TRUE(expected.open(full)) << expected.last_error();
+
+        EXPECT_EQ(reader.warnings(), expected.warnings()) << "chunked " << chunked;
+        ASSERT_EQ(reader.fields().size(), expected.fields().size());
+        for (size_t i = 0; i < reader.fields().size(); ++i)
+        {
+            LogSeries got;
+            LogSeries want;
+            ASSERT_TRUE(reader.read(i, got));
+            ASSERT_TRUE(expected.read(i, want));
+            EXPECT_EQ(reader.fields()[i].path, expected.fields()[i].path);
+            EXPECT_EQ(got.time, want.time);
+            EXPECT_EQ(got.values, want.values);
+        }
+        std::filesystem::remove(path);
+        std::filesystem::remove(full);
+    }
+}
+
+TEST(McapLogReader, ReportsHowFarItIsWithoutASummary)
+{
+    for (bool summary : {false, true})
+    {
+        const auto path =
+            write_mcap_fixture("progress.mcap", false, mcap::Compression::None, summary, 2000);
+        std::atomic<uint64_t> read{0};
+        McapLogReader         reader;
+        reader.set_load_hooks({.bytes_read = &read, .cancel = nullptr});
+        ASSERT_TRUE(reader.open(path)) << reader.last_error();
+        const auto size = std::filesystem::file_size(path);
+        EXPECT_GT(read.load(), size / 2) << "summary " << summary;
+        EXPECT_LE(read.load(), size) << "summary " << summary;
+        std::filesystem::remove(path);
+    }
+}
 
 TEST(McapLogReader, RejectsNonMcapFiles)
 {

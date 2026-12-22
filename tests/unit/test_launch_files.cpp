@@ -9,7 +9,9 @@
 #include <string>
 #include <vector>
 
+#include "env_guard.hpp"
 #include "ui/app/launch_files.hpp"
+#include "ui/app/run_mode.hpp"
 #include "ui/workspace/native_plugin_manifest.hpp"
 #include "ui/figures/empty_axes_hint.hpp"
 
@@ -345,4 +347,18 @@ TEST(EmptyAxesHint, ShownOnlyForLargeAxesWithoutSeries)
     const std::vector<float> y = {1.0f, 2.0f};
     ax.line(x, y);
     EXPECT_FALSE(axes_shows_empty_hint(ax));
+}
+
+TEST(RunMode, AnAddOnsCommandLineIgnoresTheSocketVariable)
+{
+    spectra::test::set_env("SPECTRA_SOCKET", "/tmp/spectra-somewhere.sock");
+    EXPECT_TRUE(runs_through_backend({}));
+    AppConfig addon;
+    addon.addon_args = {"px4", "flight.ulg"};
+    EXPECT_FALSE(runs_through_backend(addon));
+    addon.socket_path = "/tmp/spectra-asked-for.sock";
+    EXPECT_TRUE(runs_through_backend(addon));
+
+    spectra::test::unset_env("SPECTRA_SOCKET");
+    EXPECT_FALSE(runs_through_backend({}));
 }

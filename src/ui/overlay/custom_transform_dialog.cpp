@@ -1106,6 +1106,30 @@ FormulaPreview CustomTransformDialog::preview() const
     return out;
 }
 
+const FormulaPreview& CustomTransformDialog::shown_preview(double now)
+{
+    const auto targets = current_targets();
+    if (targets.empty())
+        return preview_ = {};
+
+    const Series&     src = *targets.front().series;
+    const std::string key = std::string(formula_buf_) + (apply_to_x_ ? "\nx" : "\ny")
+                            + std::to_string(src.instance_id());
+    // Generations only go up, so any change of any series raises the highest.
+    std::uint64_t data = 0;
+    for (const auto& info : series_info_)
+        if (const auto* s = info.series.get())
+            data = std::max(data, s->change_generation());
+    if (key != preview_key_ || (data != preview_data_ && now - preview_time_ > 0.25))
+    {
+        preview_      = preview();
+        preview_key_  = key;
+        preview_data_ = data;
+        preview_time_ = now;
+    }
+    return preview_;
+}
+
 void CustomTransformDialog::draw_preview()
 {
     const auto& colors = ui::theme();
@@ -1114,28 +1138,7 @@ void CustomTransformDialog::draw_preview()
     if (!formula_valid_ || targets.empty())
         return;
 
-    // Computed again when the formula or the series changed; at most four
-    // times a second when only the data grew.
-    const Series&     src = *targets.front().series;
-    const std::string key = std::string(formula_buf_) + (apply_to_x_ ? "\nx" : "\ny")
-                            + std::to_string(src.instance_id());
-    size_t samples = 0;
-    for (const auto& info : series_info_)
-    {
-        if (const auto* l = dynamic_cast<const LineSeries*>(info.series.get()))
-            samples += l->point_count();
-        else if (const auto* c = dynamic_cast<const ScatterSeries*>(info.series.get()))
-            samples += c->point_count();
-    }
-    const double now = ImGui::GetTime();
-    if (key != preview_key_ || (samples != preview_samples_ && now - preview_time_ > 0.25))
-    {
-        preview_         = preview();
-        preview_key_     = key;
-        preview_samples_ = samples;
-        preview_time_    = now;
-    }
-    const FormulaPreview& p = preview_;
+    const FormulaPreview& p = shown_preview(ImGui::GetTime());
 
     section_label("PREVIEW");
     const ImVec2 size(ImGui::GetContentRegionAvail().x, 90.0f);

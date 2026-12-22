@@ -142,6 +142,11 @@ class CustomTransformDialog
     // The result on the first of current_targets(); empty when there is none.
     FormulaPreview preview() const;
 
+    // preview() as the dialog shows it at time `now` (seconds): computed again
+    // when the formula changed, and at most four times a second when only the
+    // data did.
+    const FormulaPreview& shown_preview(double now);
+
     // Applies the formula as the Apply button does; false when nothing applied.
     bool apply();
     // After apply(): "3999 of 3999 samples have no value and are left as gaps"
@@ -216,8 +221,8 @@ class CustomTransformDialog
     // four times a second when only the data did (a live series).
     FormulaPreview preview_;
     std::string    preview_key_;
-    size_t         preview_samples_ = 0;
-    double         preview_time_    = 0.0;
+    std::uint64_t  preview_data_ = 0;   // the newest change_generation() it shows
+    double         preview_time_ = 0.0;
 
     UndoManager*                             undo_manager_ = nullptr;
     std::function<SeriesTransformMode()>     get_output_;

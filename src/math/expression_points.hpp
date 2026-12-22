@@ -136,9 +136,10 @@ class ExpressionPoints
     };
 
     Match match(size_t k);
-    // Series k's sample at `time` (interpolated), or NaN outside its range and
-    // in a hole.  `time` is known to within `resolution`.
-    double at_time(size_t k, std::span<const float> values, double time, double resolution);
+    // Series k's sample at `rel`, a time relative to its x offset
+    // (interpolated), or NaN outside its range and in a hole.  `rel` is known
+    // to within `resolution`.
+    double at_time(size_t k, std::span<const float> values, double rel, double resolution);
 
     ExpressionEngine*                 engine_;
     std::vector<ExpressionSeriesData> series_;

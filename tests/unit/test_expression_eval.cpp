@@ -482,6 +482,47 @@ TEST(ExprEval, MergedTimesOfOneClockWithTwoOffsets)
             ASSERT_FALSE(std::isnan(v));
 }
 
+// At a date's offset (1.7e9) a double holds times to 2.4e-7 s, coarser than a
+// small x does: every sample of both series still has its own value.
+TEST(ExprEval, MergedTimesAtADateOffsetKeepEverySample)
+{
+    const std::vector<float> ax = {0.01f, 0.02f};
+    const std::vector<float> bx = {0.0f, 0.015f, 0.03f};
+    const std::vector<float> ay = {1.0f, 2.0f};
+    const auto               merged =
+        merged_times(std::vector<ExpressionSeriesData>{{ax, ay, 1.7e9}, {bx, bx, 1.7e9}}, 1.7e9);
+    ASSERT_TRUE(merged);
+    ASSERT_EQ(*merged, (std::vector<float>{0.0f, 0.01f, 0.015f, 0.02f, 0.03f}));
+    const auto a = values_at_times({ax, ay, 1.7e9}, *merged, 1.7e9);
+    EXPECT_TRUE(std::isnan(a[0]));
+    EXPECT_DOUBLE_EQ(a[1], 1.0);
+    EXPECT_NEAR(a[2], 1.5, 1e-5);
+    EXPECT_DOUBLE_EQ(a[3], 2.0);
+    EXPECT_TRUE(std::isnan(a[4]));
+}
+
+// One clock logged as doubles, stored with two date offsets: the rounding of
+// the dates does not make two instants of one, nor a gap at either end.
+TEST(ExprEval, MergedTimesOfOneClockWithTwoDateOffsets)
+{
+    const double       a_off = 1.7e9 + 0.1;
+    const double       b_off = 1.7e9 + 0.37;
+    std::vector<float> ax, bx;
+    for (int k = 0; k < 500; ++k)
+    {
+        const double t = 1.7e9 + 0.5 + 0.001 * k;
+        ax.push_back(static_cast<float>(t - a_off));
+        bx.push_back(static_cast<float>(t - b_off));
+    }
+    const std::vector<ExpressionSeriesData> series{{ax, ax, a_off}, {bx, bx, b_off}};
+    const auto                              merged = merged_times(series, a_off);
+    ASSERT_TRUE(merged);
+    ASSERT_EQ(merged->size(), ax.size());
+    for (const auto& s : series)
+        for (const double v : values_at_times(s, *merged, a_off))
+            ASSERT_FALSE(std::isnan(v));
+}
+
 TEST(ExprEval, MergedTimesNeedATimeAxis)
 {
     const std::vector<float> loop = {0.0f, 1.0f, 0.0f};   // an x-y curve

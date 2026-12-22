@@ -305,14 +305,13 @@ ExpressionPoints::Match ExpressionPoints::match(size_t k)
 
 double ExpressionPoints::at_time(size_t                 k,
                                  std::span<const float> values,
-                                 double                 time,
+                                 double                 rel,
                                  double                 resolution)
 {
     const ExpressionSeriesData& s = series_[k];
     const size_t                n = std::min(s.x.size(), values.size());
     if (n == 0)
         return kNaN;
-    const double rel = time - s.x_offset;
     if (!(rel >= s.x[0] && rel <= s.x[n - 1]))
     {
         // Outside the series, or NaN time.  Its own first and last sample can
@@ -352,9 +351,7 @@ double ExpressionPoints::at_time(size_t                 k,
 
 double ExpressionPoints::evaluate(double x, double y, size_t i, size_t n)
 {
-    const double time       = has_target_ && i < target_x_.size()
-                                  ? target_offset_ + static_cast<double>(target_x_[i])
-                                  : x;
+    const double time = has_target_ && i < target_x_.size() ? static_cast<double>(target_x_[i]) : x;
     const double resolution = has_target_ && i < target_x_.size() ? float_step(target_x_[i]) : 0.0;
     for (size_t k = 0; k < slots_.size(); ++k)
     {
@@ -386,7 +383,11 @@ double ExpressionPoints::evaluate(double x, double y, size_t i, size_t n)
                 }
                 else
                 {
-                    v = at_time(slot.series, values, time, resolution);
+                    // Offsets first: at a date's offset the sum of offset and
+                    // x is coarser than a small x, and would miss a sample.
+                    const double rel =
+                        has_target_ ? target_offset_ - s.x_offset + time : time - s.x_offset;
+                    v = at_time(slot.series, values, rel, resolution);
                 }
                 // s<k>_x is in the frame of `x`: relative to the target
                 // series' x offset (absolute without a target).  Transforms

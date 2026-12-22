@@ -769,12 +769,13 @@ void ImGuiIntegration::draw_transform_params_dialog()
             if (type == TransformType::FFT)
             {
                 // Frequencies never go on the time axes (S5-21).
-                mode             = SeriesTransformMode::NewSubplot;
-                spec.suffix      = "FFT";
-                spec.description = "Transform: FFT";
-                spec.x_absolute  = true;
-                spec.x_label     = "Frequency (Hz)";
-                spec.y_label     = params.fft_db ? "Magnitude (dB)" : "Magnitude";
+                mode               = SeriesTransformMode::NewSubplot;
+                spec.changes_units = true;
+                spec.suffix        = "FFT";
+                spec.description   = "Transform: FFT";
+                spec.x_absolute    = true;
+                spec.x_label       = "Frequency (Hz)";
+                spec.y_label       = params.fft_db ? "Magnitude (dB)" : "Magnitude";
             }
             run_transform(targets.targets, spec, mode, xform_param_name_);
         }

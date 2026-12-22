@@ -728,7 +728,17 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                 else if (!named && !from.ylabel().empty())
                     made->ylabel(from.ylabel() + " \xC2\xB7 " + spec.suffix);
                 made->grid(from.grid_enabled());
-                made->auto_fit();
+                // It joined the shared axes of the figure, if any: other units
+                // and an x of its own have no place there.  An axis that stays
+                // shared shows the view the others have.
+                if (spec.x_absolute)
+                    made->unshare_x();
+                if (spec.changes_units)
+                    made->unshare_y();
+                if (!made->x_shared())
+                    made->clear_xlim();
+                if (!made->y_shared())
+                    made->clear_ylim();
             });
         return result;
     }

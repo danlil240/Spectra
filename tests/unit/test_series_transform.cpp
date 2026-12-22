@@ -648,6 +648,64 @@ TEST(SeriesTransformSubplot, IsOneUndoStep)
     EXPECT_EQ(y_of(*p.fig.axes()[2]->series()[0]), (std::vector<float>{0, -2, -4, -6}));
 }
 
+// The figure's subplots share their axes: the result shows the same time, and
+// the zoom of the source stays.
+TEST(SeriesTransformSubplot, KeepsTheViewOfSharedAxes)
+{
+    TwoPlots p;
+    p.fig.share_x(ShareAxes::All);
+    p.fig.share_y(ShareAxes::All);
+    p.top->xlim(1.0, 2.0);
+    p.top->ylim(1.0, 3.0);
+    const auto result = apply_series_transform({{p.top, p.speed}},
+                                               registry_spec("Negate"),
+                                               SeriesTransformMode::NewSubplot,
+                                               nullptr,
+                                               hooks_for(p.fig));
+    ASSERT_NE(result.subplot, nullptr);
+    EXPECT_EQ(p.top->x_limits().min, 1.0);
+    EXPECT_EQ(p.top->x_limits().max, 2.0);
+    EXPECT_EQ(p.top->y_limits().min, 1.0);
+    EXPECT_EQ(p.top->y_limits().max, 3.0);
+    EXPECT_TRUE(result.subplot->x_shared());
+    EXPECT_EQ(result.subplot->x_limits().max, 2.0);
+}
+
+// Values in other units, and frequencies on x, do not belong on shared axes.
+TEST(SeriesTransformSubplot, OtherUnitsLeaveTheSharedAxes)
+{
+    TwoPlots p;
+    p.fig.share_x(ShareAxes::All);
+    p.fig.share_y(ShareAxes::All);
+    p.top->xlim(1.0, 2.0);
+    p.top->ylim(1.0, 3.0);
+    SeriesTransformSpec spec;
+    spec.suffix        = "FFT";
+    spec.x_absolute    = true;
+    spec.changes_units = true;
+    spec.fn            = [](std::span<const float>,
+                 std::span<const float>,
+                 std::vector<float>& x,
+                 std::vector<float>& y)
+    {
+        x = {0, 50, 100};
+        y = {0, 500, 1000};
+    };
+    const auto result = apply_series_transform({{p.top, p.speed}},
+                                               spec,
+                                               SeriesTransformMode::NewSubplot,
+                                               nullptr,
+                                               hooks_for(p.fig));
+    ASSERT_NE(result.subplot, nullptr);
+    EXPECT_FALSE(result.subplot->x_shared());
+    EXPECT_FALSE(result.subplot->y_shared());
+    EXPECT_GE(result.subplot->x_limits().max, 100.0);
+    EXPECT_GE(result.subplot->y_limits().max, 1000.0);
+    EXPECT_TRUE(p.top->x_shared()) << "the others still share theirs";
+    EXPECT_EQ(p.top->x_limits().max, 2.0);
+    EXPECT_EQ(p.top->y_limits().max, 3.0);
+}
+
 // The new subplot is in the column of the source, and the grid keeps its columns.
 TEST(SeriesTransformSubplot, KeepsTheGridColumn)
 {
@@ -1277,6 +1335,24 @@ TEST(SeriesTransformDialog, OneResultHasTheTimesOfEverySeriesItNames)
     dlg.preselect(resolve_transform_targets(sel, &fig, nullptr));
     dlg.set_formula("y - b");
     EXPECT_EQ(dlg.preview().y, (std::vector<float>{6, 12}));
+}
+
+// Data replaced by as many samples (an animation) is new data; it is computed
+// again at most four times a second.
+TEST(SeriesTransformDialog, ShownPreviewFollowsTheData)
+{
+    TwoPlots                  p;
+    ui::CustomTransformDialog dlg;
+    dlg.open(&p.fig);
+    dlg.set_formula("speed * 2");
+    EXPECT_EQ(dlg.shown_preview(10.0).y, (std::vector<float>{0, 4, 8, 12}));
+    dynamic_cast<LineSeries*>(p.speed)->set_y(std::vector<float>{1, 1, 1, 1});
+    EXPECT_EQ(dlg.shown_preview(10.1).y, (std::vector<float>{0, 4, 8, 12}));
+    EXPECT_EQ(dlg.shown_preview(10.5).y, (std::vector<float>{2, 2, 2, 2}));
+    p.speed->y_offset(3.0);
+    EXPECT_EQ(dlg.shown_preview(11.0).y, (std::vector<float>{8, 8, 8, 8}));
+    dlg.set_formula("speed * 3");
+    EXPECT_EQ(dlg.shown_preview(11.0).y, (std::vector<float>{12, 12, 12, 12}));
 }
 
 TEST(SeriesTransformDialog, PreviewOfALongSeriesIsBounded)

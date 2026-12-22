@@ -26,6 +26,7 @@
 #include "core/image_colormap.hpp"
 #include "core/label_layout.hpp"
 #include "draw/axes_frame.hpp"
+#include "draw/axes_labels.hpp"
 #include "text_fit.hpp"
 #include "core/annotation_layout.hpp"
 #include "ui/imgui/axes3d_renderer.hpp"
@@ -211,112 +212,22 @@ void Renderer::render_plot_text(Figure& figure)
             return text_renderer_.measure_text(t, sf.preset, sf.scale).width;
         };
 
-        auto x_ticks = axes.compute_x_ticks();
-        auto y_ticks = axes.compute_y_ticks();
-        // Inner axes of a shared column / row draw no tick labels (figure layout).
-        if (!axes.x_tick_labels_visible())
-        {
-            x_ticks.labels.clear();
-            x_ticks.positions.clear();
-            x_ticks.offset_label.clear();
-        }
-        if (!axes.y_tick_labels_visible())
-        {
-            y_ticks.labels.clear();
-            y_ticks.positions.clear();
-            y_ticks.offset_label.clear();
-        }
-
-        // X tick labels — skip labels that would overlap
-        {
-            float       last_x_right = -1e30f;
-            const float label_gap    = tm.px(6.0f);
-            for (size_t i = 0; i < x_ticks.positions.size(); ++i)
-            {
-                float px     = data_to_px_x(x_ticks.positions[i]);
-                auto  ext    = text_renderer_.measure_text(x_ticks.labels[i], tf.preset, tf.scale);
-                float x_left = px - ext.width * 0.5f;
-                if (x_left < last_x_right + label_gap && i > 0)
-                    continue;
-                text_renderer_.draw_text(x_ticks.labels[i],
-                                         px,
-                                         vp.y + vp.h + tl + pad,
-                                         tf.preset,
-                                         ax_tick_col,
-                                         TextAlign::Center,
-                                         TextVAlign::Top,
-                                         tf.scale);
-                last_x_right = px + ext.width * 0.5f;
-            }
-        }
-
-        // Y tick labels — skip labels that would overlap.
-        // Ticks are in ascending data order = ascending screen-Y bottom-to-top.
-        // Iterate in reverse (high data → low data = top-to-bottom on screen).
-        // Track last_y_bottom: skip next label if its top is within gap of last bottom.
-        float max_y_tick_width = 0.0f;
-        {
-            float       last_y_bottom = -1e30f;
-            const float label_gap     = tm.px(4.0f);
-            for (int i = static_cast<int>(y_ticks.positions.size()) - 1; i >= 0; --i)
-            {
-                float py    = data_to_px_y(y_ticks.positions[i]);
-                auto  ext   = text_renderer_.measure_text(y_ticks.labels[i], tf.preset, tf.scale);
-                float y_top = py - ext.height * 0.5f;
-                float y_bottom = py + ext.height * 0.5f;
-                // Skip if this label's top is above the bottom of the last drawn label
-                // (i.e. would overlap going downward).
-                // Always draw the topmost tick (i == size-1, first in this loop).
-                if (y_top < last_y_bottom + label_gap
-                    && i < static_cast<int>(y_ticks.positions.size()) - 1)
-                    continue;
-                text_renderer_.draw_text(y_ticks.labels[i],
-                                         right_y ? vp.x + vp.w + tl + pad : vp.x - tl - pad,
-                                         py,
-                                         tf.preset,
-                                         ax_tick_col,
-                                         right_y ? TextAlign::Left : TextAlign::Right,
-                                         TextVAlign::Middle,
-                                         tf.scale);
-                last_y_bottom    = y_bottom;
-                max_y_tick_width = std::max(max_y_tick_width, ext.width);
-            }
-        }
-
-        // Shared offset / multiplier of the tick labels ("×10⁻⁶", "+1.7×10⁹"):
-        // x below the right end of the tick labels, y above the top of the axis.
-        const float tick_text_h = text_renderer_.measure_text("0", tf.preset, tf.scale).height;
-        const float x_label_row = vp.y + vp.h + tl + pad + tick_text_h + tm.px(4.0f);
-        // The offsets share their rows with the X label / title: keep their width free so
-        // the centred labels are fitted beside them instead of drawn over them.
-        float x_offset_reserve = 0.0f;
-        float y_offset_reserve = 0.0f;
-        if (!x_ticks.offset_label.empty())
-        {
-            x_offset_reserve = offset_annotation_reserve(
-                text_renderer_.measure_text(x_ticks.offset_label, tf.preset, tf.scale).width);
-            text_renderer_.draw_text(x_ticks.offset_label,
-                                     vp.x + vp.w,
-                                     x_label_row,
+        // Tick labels and their shared offsets.
+        const TickLabels tick_text =
+            tick_labels(axes,
+                        map,
+                        {[&](const std::string& t)
+                         { return text_renderer_.measure_text(t, tf.preset, tf.scale).width; },
+                         text_renderer_.measure_text("0", tf.preset, tf.scale).height});
+        for (const PlacedText& t : tick_text.texts)
+            text_renderer_.draw_text(t.text,
+                                     t.x,
+                                     t.y,
                                      tf.preset,
                                      ax_tick_col,
-                                     TextAlign::Right,
-                                     TextVAlign::Top,
+                                     static_cast<TextAlign>(t.halign),
+                                     static_cast<TextVAlign>(t.valign),
                                      tf.scale);
-        }
-        if (!y_ticks.offset_label.empty())
-        {
-            y_offset_reserve = offset_annotation_reserve(
-                text_renderer_.measure_text(y_ticks.offset_label, tf.preset, tf.scale).width);
-            text_renderer_.draw_text(y_ticks.offset_label,
-                                     right_y ? vp.x + vp.w : vp.x,
-                                     vp.y - tm.px(4.0f),
-                                     tf.preset,
-                                     ax_tick_col,
-                                     right_y ? TextAlign::Right : TextAlign::Left,
-                                     TextVAlign::Bottom,
-                                     tf.scale);
-        }
 
         // A fitted label's font: its tier's AxisStyle size times the fit's shrink factor.
         auto label_font = [&](const FittedLabel& fit)
@@ -329,16 +240,17 @@ void Renderer::render_plot_text(Figure& figure)
         // X axis label (ellipsized to the axes width left of the X offset)
         if (!axes.get_xlabel().empty())
         {
-            const CenteredLabelSlot slot = centered_label_slot(vp.x, vp.w, 0.0f, x_offset_reserve);
-            const FittedLabel       fit  = fit_axes_xlabel(axes.get_xlabel(),
+            const CenteredLabelSlot slot =
+                centered_label_slot(vp.x, vp.w, 0.0f, tick_text.x_offset_reserve);
+            const FittedLabel fit = fit_axes_xlabel(axes.get_xlabel(),
                                                     vp.w,
-                                                    x_offset_reserve,
+                                                    tick_text.x_offset_reserve,
                                                     axes_label_measure,
                                                     label_ellipsis);
-            const auto              sf   = label_font(fit);
-            const auto ext = text_renderer_.measure_text(fit.text, sf.preset, sf.scale);
-            float      cx  = centered_label_x(vp.x, vp.w, slot, ext.width);
-            float      py  = x_label_row;
+            const auto        sf  = label_font(fit);
+            const auto        ext = text_renderer_.measure_text(fit.text, sf.preset, sf.scale);
+            float             cx  = centered_label_x(vp.x, vp.w, slot, ext.width);
+            float             py  = tick_text.x_label_row;
             text_renderer_.draw_text(fit.text,
                                      cx,
                                      py,
@@ -366,9 +278,10 @@ void Renderer::render_plot_text(Figure& figure)
             const auto  sf        = label_font(fit);
             const auto  label_ext = text_renderer_.measure_text(fit.text, sf.preset, sf.scale);
             const float label_gap = tm.px(6.0f);   // gap between widest tick label and axis label
-            const float out = tl + pad + max_y_tick_width + label_gap + label_ext.height * 0.5f;
-            float       center_x       = right_y ? vp.x + vp.w + out : vp.x - out;
-            float       center_y       = vp.y + vp.h * 0.5f;
+            const float out =
+                tl + pad + tick_text.y_labels_width + label_gap + label_ext.height * 0.5f;
+            float           center_x   = right_y ? vp.x + vp.w + out : vp.x - out;
+            float           center_y   = vp.y + vp.h * 0.5f;
             constexpr float neg_90_deg = -1.5707963f;   // -π/2
             text_renderer_.draw_text_rotated(fit.text,
                                              center_x,
@@ -401,13 +314,14 @@ void Renderer::render_plot_text(Figure& figure)
             // Long titles shrink smoothly to the label size, then get ellipsized, so they
             // never spill into neighbouring subplots or past the window edge.
             // The Y offset sits at the top-left on the title's row: fit beside it.
-            const CenteredLabelSlot slot = centered_label_slot(vp.x, vp.w, y_offset_reserve, 0.0f);
-            const FittedLabel       fit  = fit_axes_title(axes.get_title(),
+            const CenteredLabelSlot slot =
+                centered_label_slot(vp.x, vp.w, tick_text.y_offset_reserve, 0.0f);
+            const FittedLabel fit = fit_axes_title(axes.get_title(),
                                                    vp.w,
-                                                   y_offset_reserve,
+                                                   tick_text.y_offset_reserve,
                                                    title_measure,
                                                    label_ellipsis);
-            auto                    sf   = TextRenderer::scaled_font(tm.title_font_px(fit.font));
+            auto              sf  = TextRenderer::scaled_font(tm.title_font_px(fit.font));
             sf.scale *= fit.scale;
             auto  ext = text_renderer_.measure_text(fit.text, sf.preset, sf.scale);
             float cx  = centered_label_x(vp.x, vp.w, slot, ext.width);

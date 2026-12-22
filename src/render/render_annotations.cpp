@@ -142,8 +142,7 @@ void Renderer::render_annotations(Figure& figure)
         const Rect& vp = axes->viewport();
         if (vp.y + vp.h < 0.0f || vp.y > fh)
             return;   // scrolled off-screen
-        if (colorbar_layout::wants_colorbar(*axes))
-            build_colorbar(*axes);
+        build_colorbar(*axes);
     };
     for (auto& axes_ptr : figure.axes())
         colorbar_for(axes_ptr.get());
@@ -694,15 +693,11 @@ void Renderer::build_overflow_tooltip(const LegendOverflowCell& cell,
 
 void Renderer::build_colorbar(AxesBase& axes)
 {
-    const auto source = colorbar_layout::find_source(axes);
-    if (!source)
+    const auto colorbar = colorbar_layout::layout(axes);
+    if (!colorbar)
         return;
-
-    const bool  is_3d = dynamic_cast<Axes3D*>(&axes) != nullptr;
-    const Rect  bar   = colorbar_layout::bar_rect(axes.viewport(), is_3d);
-    const auto& tc    = plot_colors();
-    if (bar.h < 4.0f)
-        return;
+    const Rect& bar = colorbar->bar;
+    const auto& tc  = plot_colors();
 
     AnnotationBuilder b{annotation_vertex_scratch_, annotation_point_scratch_};
 
@@ -716,26 +711,23 @@ void Renderer::build_colorbar(AxesBase& axes)
         const float         y1 = bar.y + bar.h - band_h * static_cast<float>(i);
         const float         y0 = (i == bands - 1) ? bar.y : y1 - band_h;
         SeriesPushConstants pc{};
-        set_color(pc, series_view_color(colorbar_layout::sample_source(*source, t)));
+        set_color(pc, series_view_color(colorbar_layout::sample_source(colorbar->source, t)));
         const uint32_t first = b.vertex_count();
         b.quad(bar.x, y0, bar.x + bar.w, y1);
         annotation_draws_.push_back({AnnotationDraw::Kind::Triangles, first, 6, pc});
     }
 
     // ── Outline + tick marks + tick labels ──
-    const auto     ticks = colorbar_layout::compute_ticks(source->vmin, source->vmax);
     const uint32_t first = b.vertex_count();
     b.line(bar.x, bar.y, bar.x + bar.w, bar.y);
     b.line(bar.x + bar.w, bar.y, bar.x + bar.w, bar.y + bar.h);
     b.line(bar.x + bar.w, bar.y + bar.h, bar.x, bar.y + bar.h);
     b.line(bar.x, bar.y + bar.h, bar.x, bar.y);
-    const double   range    = source->vmax - source->vmin;
     const uint32_t tick_col = pack_rgba(theme_color(tc.tick_label, theme_mgr_));
-    for (const auto& tick : ticks)
+    const float    x        = bar.x + bar.w;
+    for (const auto& tick : colorbar->ticks)
     {
-        const double t = range != 0.0 ? (tick.value - source->vmin) / range : 0.5;
-        const float  y = bar.y + static_cast<float>(1.0 - std::clamp(t, 0.0, 1.0)) * bar.h;
-        const float  x = bar.x + bar.w;
+        const float y = static_cast<float>(tick.y);
         b.line(x, y, x + colorbar_layout::TICK_LENGTH, y);
         if (text_renderer_.is_initialized())
             text_renderer_.draw_text(tick.label,

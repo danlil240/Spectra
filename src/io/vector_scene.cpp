@@ -53,6 +53,7 @@
 #include "core/image_colormap.hpp"
 #include "core/label_layout.hpp"
 #include "draw/axes_frame.hpp"
+#include "draw/axes_labels.hpp"
 #include "draw/data_map.hpp"
 #include "draw/scatter_marker.hpp"
 #include "draw/series_module.hpp"
@@ -274,13 +275,6 @@ float label_width(const std::string& text, LabelFont f)
 {
     return measure_text_width(text, label_font_px(f));
 }
-
-enum class VAlign
-{
-    Top,
-    Middle,
-    Bottom
-};
 
 float baseline_offset(VAlign v, float font_px)
 {
@@ -1352,6 +1346,11 @@ VectorAnchor anchor_of(std::string_view anchor)
     return VectorAnchor::Start;
 }
 
+const char* anchor_name(HAlign a)
+{
+    return a == HAlign::Left ? "start" : a == HAlign::Center ? "middle" : "end";
+}
+
 void emit_text(VectorWriter&    w,
                std::string_view text,
                double           x,
@@ -2101,14 +2100,6 @@ void emit_axes_2d(SceneContext& c, const Axes& axes, const LegendConfig& legend)
     // The title is fitted at sizes no larger than its own (AxisTextMetrics::title_font_px).
     const auto title_width = [&tm](const std::string& t, LabelFont f)
     { return measure_text_width(t, tm.title_font_px(f)); };
-    auto x_ticks = axes.compute_x_ticks();
-    if (right_y)
-        x_ticks = TickResult{};
-    const auto y_ticks = axes.compute_y_ticks();
-    // Inner axes of a shared column / row draw no tick labels (figure layout).
-    const TickResult  no_ticks;
-    const TickResult& x_tick_text = axes.x_tick_labels_visible() ? x_ticks : no_ticks;
-    const TickResult& y_tick_text = axes.y_tick_labels_visible() ? y_ticks : no_ticks;
     {
         const AxesFrame frame = axes_frame(axes, m);
         std::string     d;
@@ -2134,83 +2125,15 @@ void emit_axes_2d(SceneContext& c, const Axes& axes, const LegendConfig& legend)
         }
     }
 
-    // Tick labels, skipping ones that would overlap (as the renderer does).
-    const float tick_padding     = tm.px(5.0f);
-    float       max_y_tick_width = 0.0f;
+    // Tick labels and their shared offsets.
+    const float      tick_padding = tm.px(5.0f);
+    const TickLabels tick_text    = tick_labels(
+        axes,
+        m,
+        {[tick_px](const std::string& t) { return measure_text_width(t, tick_px); }, tick_px});
     c.w.begin_group(named_group(4, "tick-labels"));
-    {
-        float last_right = -1e30f;
-        for (size_t i = 0; i < x_tick_text.positions.size() && i < x_tick_text.labels.size(); ++i)
-        {
-            const auto  px = static_cast<float>(m.map_x(x_tick_text.positions[i]));
-            const float w  = measure_text_width(x_tick_text.labels[i], tick_px);
-            if (i > 0 && px - w * 0.5f < last_right + tm.px(6.0f))
-                continue;
-            emit_text(c.w,
-                      x_tick_text.labels[i],
-                      px,
-                      vp.y + vp.h + tl + tick_padding,
-                      tick_px,
-                      tick_col,
-                      "middle",
-                      VAlign::Top);
-            last_right = px + w * 0.5f;
-        }
-    }
-    {
-        float     last_bottom = -1e30f;
-        const int n =
-            static_cast<int>(std::min(y_tick_text.positions.size(), y_tick_text.labels.size()));
-        for (int i = n - 1; i >= 0; --i)
-        {
-            const auto idx = static_cast<size_t>(i);
-            const auto py  = static_cast<float>(m.map_y(y_tick_text.positions[idx]));
-            if (py - tick_px * 0.5f < last_bottom + tm.px(4.0f) && i < n - 1)
-                continue;
-            emit_text(c.w,
-                      y_tick_text.labels[idx],
-                      right_y ? vp.x + vp.w + tl + tick_padding : vp.x - tl - tick_padding,
-                      py,
-                      tick_px,
-                      tick_col,
-                      right_y ? "start" : "end",
-                      VAlign::Middle);
-            last_bottom = py + tick_px * 0.5f;
-            max_y_tick_width =
-                std::max(max_y_tick_width, measure_text_width(y_tick_text.labels[idx], tick_px));
-        }
-    }
-    // Shared offset / multiplier of the tick labels ("x10^-6", "+1.7x10^9"):
-    // x below the right end of the tick labels, y above the top of the axis
-    // (render_geometry.cpp).
-    const float x_label_row = vp.y + vp.h + tl + tick_padding + tick_px + tm.px(4.0f);
-    // The offsets share their rows with the X label / title: keep their width free.
-    const float x_offset_reserve =
-        x_tick_text.offset_label.empty()
-            ? 0.0f
-            : offset_annotation_reserve(measure_text_width(x_tick_text.offset_label, tick_px));
-    const float y_offset_reserve =
-        y_tick_text.offset_label.empty()
-            ? 0.0f
-            : offset_annotation_reserve(measure_text_width(y_tick_text.offset_label, tick_px));
-    if (!x_tick_text.offset_label.empty())
-        emit_text(c.w,
-                  x_tick_text.offset_label,
-                  vp.x + vp.w,
-                  x_label_row,
-                  tick_px,
-                  tick_col,
-                  "end",
-                  VAlign::Top);
-    if (!y_tick_text.offset_label.empty())
-        emit_text(c.w,
-                  y_tick_text.offset_label,
-                  right_y ? vp.x + vp.w : vp.x,
-                  vp.y - tm.px(4.0f),
-                  tick_px,
-                  tick_col,
-                  right_y ? "end" : "start",
-                  VAlign::Bottom);
+    for (const PlacedText& t : tick_text.texts)
+        emit_text(c.w, t.text, t.x, t.y, tick_px, tick_col, anchor_name(t.halign), t.valign);
     c.w.end_group();
 
     // Axis labels and title, fitted by the rules shared with the GPU/raster text path
@@ -2220,15 +2143,16 @@ void emit_axes_2d(SceneContext& c, const Axes& axes, const LegendConfig& legend)
     if (!axes.get_xlabel().empty())
     {
         const FittedLabel fit =
-            fit_axes_xlabel(axes.get_xlabel(), vp.w, x_offset_reserve, axes_label_width);
-        const CenteredLabelSlot slot = centered_label_slot(vp.x, vp.w, 0.0f, x_offset_reserve);
+            fit_axes_xlabel(axes.get_xlabel(), vp.w, tick_text.x_offset_reserve, axes_label_width);
+        const CenteredLabelSlot slot =
+            centered_label_slot(vp.x, vp.w, 0.0f, tick_text.x_offset_reserve);
         const float cx = centered_label_x(vp.x, vp.w, slot, axes_label_width(fit.text, fit.font));
         emit_fitted_label(c.w,
                           fit,
                           tm.font_px(fit.font),
                           axes.get_xlabel(),
                           cx,
-                          x_label_row,
+                          tick_text.x_label_row,
                           label_col,
                           "middle",
                           VAlign::Top);
@@ -2236,8 +2160,8 @@ void emit_axes_2d(SceneContext& c, const Axes& axes, const LegendConfig& legend)
     if (!axes.get_ylabel().empty())
     {
         const FittedLabel fit = fit_axes_ylabel(axes.get_ylabel(), vp.h, axes_label_width);
-        const float       out =
-            tl + tick_padding + max_y_tick_width + tm.px(6.0f) + tm.font_px(fit.font) * 0.5f;
+        const float       out = tl + tick_padding + tick_text.y_labels_width + tm.px(6.0f)
+                          + tm.font_px(fit.font) * 0.5f;
         const float cx = right_y ? vp.x + vp.w + out : vp.x - out;
         const float cy = vp.y + vp.h * 0.5f;
         emit_fitted_label(c.w,
@@ -2254,9 +2178,10 @@ void emit_axes_2d(SceneContext& c, const Axes& axes, const LegendConfig& legend)
     if (!axes.get_title().empty())
     {
         const FittedLabel fit =
-            fit_axes_title(axes.get_title(), vp.w, y_offset_reserve, title_width);
-        const CenteredLabelSlot slot = centered_label_slot(vp.x, vp.w, y_offset_reserve, 0.0f);
-        const float             cx =
+            fit_axes_title(axes.get_title(), vp.w, tick_text.y_offset_reserve, title_width);
+        const CenteredLabelSlot slot =
+            centered_label_slot(vp.x, vp.w, tick_text.y_offset_reserve, 0.0f);
+        const float cx =
             centered_label_x(vp.x, vp.w, slot, title_width(fit.text, fit.font) * fit.scale);
         emit_fitted_label(
             c.w,
@@ -3324,15 +3249,13 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const LegendConfig& legen
 // draws right of the plot area (render_annotations.cpp build_colorbar), from
 // the shared colorbar_layout geometry.  The gradient is a 1-pixel-wide raster
 // (bottom = vmin), so banded and continuous colormaps cost the same.
-void emit_colorbar(SceneContext& c, const AxesBase& axes, bool is_3d)
+void emit_colorbar(SceneContext& c, const AxesBase& axes)
 {
-    if (!colorbar_layout::wants_colorbar(axes))
+    const auto colorbar = colorbar_layout::layout(axes);
+    if (!colorbar)
         return;
-    const auto source = colorbar_layout::find_source(axes);
-    const Rect bar    = colorbar_layout::bar_rect(axes.viewport(), is_3d);
-    if (!source || bar.h < 4.0f)
-        return;
-    const SvgStyle& st = c.style;
+    const Rect&     bar = colorbar->bar;
+    const SvgStyle& st  = c.style;
 
     c.w.begin_group(named_group(2, "colorbar"));
 
@@ -3342,7 +3265,7 @@ void emit_colorbar(SceneContext& c, const AxesBase& axes, bool is_3d)
     {
         // Row 0 is the top of the bar (vmax).
         const float t       = 1.0f - (static_cast<float>(row) + 0.5f) / static_cast<float>(ROWS);
-        const Color cc      = colorbar_layout::sample_source(*source, t);
+        const Color cc      = colorbar_layout::sample_source(colorbar->source, t);
         auto        to_byte = [](float v)
         { return static_cast<uint8_t>(std::lround(clamp01(v) * 255.0f)); };
         rgba[row * 4 + 0] = to_byte(cc.r);
@@ -3356,13 +3279,10 @@ void emit_colorbar(SceneContext& c, const AxesBase& axes, bool is_3d)
     outline.fill        = VectorPaint::none();
     c.w.rect(4, bar.x, bar.y, bar.w, bar.h, 0.0, outline);
 
-    const auto   ticks = colorbar_layout::compute_ticks(source->vmin, source->vmax);
-    const double range = source->vmax - source->vmin;
-    for (const auto& tick : ticks)
+    const double x = bar.x + bar.w;
+    for (const auto& tick : colorbar->ticks)
     {
-        const double t = range != 0.0 ? (tick.value - source->vmin) / range : 0.5;
-        const double y = bar.y + (1.0 - std::clamp(t, 0.0, 1.0)) * bar.h;
-        const double x = bar.x + bar.w;
+        const double y = tick.y;
         c.w.line(4,
                  x,
                  y,
@@ -3451,14 +3371,14 @@ void draw_vector_scene(const Figure&        figure,
         if (!axes_ptr)
             continue;
         emit_axes_2d(c, *axes_ptr, figure.legend());
-        emit_colorbar(c, *axes_ptr, false);
+        emit_colorbar(c, *axes_ptr);
     }
     for (const auto& base : figure.all_axes())
     {
         if (auto* a3 = dynamic_cast<const Axes3D*>(base.get()))
         {
             emit_axes_3d(c, *a3, figure.legend());
-            emit_colorbar(c, *a3, true);
+            emit_colorbar(c, *a3);
         }
     }
 }

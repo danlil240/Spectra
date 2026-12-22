@@ -1,0 +1,178 @@
+# Python patterns
+
+## Figure files without a window
+
+```python
+import numpy as np
+import spectra as sp
+
+sp.use_inline()                    # same as SPECTRA_DISPLAY=inline; call before plotting
+x = np.linspace(0, 10, 200)
+sp.figure("Report")
+sp.errorbar(x[::20], np.sin(x[::20]), yerr=0.1, label="measured")
+sp.plot(x, np.sin(x), "k--", label="model")
+sp.savefig("report.png", width=1920, height=1080)
+sp.savefig("report.pdf")
+```
+
+Call `sp.figure()` before each new chart in a script. Otherwise the next plot call draws into
+the current axes.
+
+## Every plot call
+
+Each also takes `color=` ("red", "#1f77b4", "tab:orange" or an RGB tuple) and `label=`.
+
+| Call | Draws |
+|---|---|
+| `plot(y)`, `plot(x, y, "r--o")`, `plot(df)`, `plotn(y1, y2, labels=[...])` | Lines |
+| `scatter(x, y, size=, marker=, c=values, cmap=)` | Points, optionally coloured by value |
+| `step(x, y)`, `stairs(values)`, `stem(x, y)` | Steps and stems |
+| `errorbar(x, y, yerr=, xerr=, fmt=, capsize=)` | Error bars |
+| `fill_between(x, y1, y2)` | A band |
+| `bar(x, heights, stacked=)`, `barh(...)` | Bars. `x` may be names |
+| `hist(data, bins=, density=, cumulative=)` | Histogram |
+| `boxplot([a, b])`, `violin_plot([a, b])` | Distributions |
+| `imshow(grid, cmap=, vmin=, vmax=, extent=)`, `heatmap(grid, col_names=, row_names=)` | Grids |
+| `contour(X, Y, Z, levels=)`, `contourf(...)` | Contours |
+| `fplot(func, xmin, xmax)` | A Python function |
+| `hline(y)`, `vline(x)` | Reference lines |
+| `plot3(x, y, z)`, `scatter3(x, y, z)`, `surf(X, Y, Z, cmap=, edges=, contours=)` | 3D |
+| `text(x, y, "note")`, `annotate("peak", xy=, xytext=)` | Notes |
+
+Axes and figures: `title`, `suptitle`, `xlabel`, `ylabel`, `xlim`, `ylim`, `xticks`, `yticks`,
+`xscale("log")`, `yscale`, `grid`, `legend`, `colorbar(label=)`, `twinx()`, `subplot`,
+`subplots(rows, cols, sharex=)`, `subplot3d`, `figure`, `tab`, `gcf`, `gca`, `clear`, `close`,
+`close_all`. Labels accept mathtext such as `$\alpha_1$`. Datetime x values give a date axis.
+
+```python
+import numpy as np
+import spectra as sp
+
+rng = np.random.default_rng(0)
+x = np.linspace(0.1, 10, 80)
+xx, yy = np.meshgrid(np.linspace(-2, 2, 60), np.linspace(-2, 2, 60))
+zz = np.exp(-xx**2 - yy**2)
+
+sp.style.use("paper")                 # default, paper, talk, minimal, dark-paper
+sp.figure("Gallery", width=1500, height=900)
+sp.subplot(2, 3, 1); sp.scatter(x, np.sin(x), c=x, cmap="viridis", size=6); sp.colorbar(label="x")
+sp.subplot(2, 3, 2); sp.bar(["a", "b", "c"], [3, 7, 2])
+sp.subplot(2, 3, 3); sp.boxplot([rng.normal(0, 1, 200), rng.normal(1, 2, 200)])
+sp.subplot(2, 3, 4); sp.contourf(xx, yy, zz, levels=10)
+sp.subplot(2, 3, 5); sp.plot(x, x, "b-", label="left"); sp.twinx(); sp.plot(x, np.exp(x), "r-", label="right")
+sp.subplot(2, 3, 6); sp.loglog(x, x**3); sp.annotate("start", xy=(0.1, 0.001), xytext=(0.3, 1))
+sp.savefig("gallery.png")
+
+sp.figure("Surface")
+sp.surf(xx, yy, zz, cmap="plasma", edges=True)
+sp.savefig("surface.png")
+```
+
+## matplotlib-style code
+
+```python
+import spectra.pyplot as plt
+
+fig, (left, right) = plt.subplots(1, 2, figsize=(10, 4))
+left.plot([0, 1, 2, 3], [0, 1, 4, 9], label="x^2")
+left.set_title("Line")
+right.scatter([1, 2, 3], [3, 1, 2])
+fig.savefig("two_panels.png", dpi=150)
+```
+
+With the pandas backend, save through the axes that pandas returns:
+
+```python
+import pandas as pd
+
+pd.options.plotting.backend = "spectra"
+df = pd.DataFrame({"a": [1, 3, 2], "b": [2, 1, 4]})
+ax = df.plot(kind="line", title="Columns")
+ax.figure.savefig("columns.png")
+```
+
+## Sliders
+
+Do not use `sp.ifplot`, `sp.ihline` or `sp.ivline` on 0.6.0: the slider appears but moving it
+does not update the plot. Sliders work from C++ (`spectra::knob`) and Rust (`Figure::add_knob`).
+
+## Update loop with a session
+
+```python
+import math
+import spectra as sp
+
+session = sp.Session()
+fig = session.figure("Wave")
+ax = fig.subplot(1, 1, 1)
+x = [i * 0.1 for i in range(100)]
+line = ax.line(x, [0.0] * len(x), label="wave")
+ax.set_xlim(0, 10)                 # ax.line does not fit the axes
+ax.set_ylim(-1.2, 1.2)
+fig.show()
+
+pacer = sp.FramePacer(fps=30)
+t = 0.0
+while fig.is_visible:              # false once the user closes the window
+    t += pacer.pace(session)
+    line.set_data(x, [math.sin(v + t) for v in x])
+session.close()
+```
+
+## Change plots after they are drawn
+
+Every plot call returns a series:
+
+```python
+import spectra as sp
+
+session = sp.Session()
+fig = session.figure("Edit", width=1200, height=700)
+ax = fig.subplot(1, 1, 1)
+series = ax.plot([0, 1, 2], [0, 1, 4], label="a")
+series = series[0] if isinstance(series, (list, tuple)) else series
+series.set_color(0.9, 0.2, 0.2)       # RGB from 0 to 1
+series.set_line_width(3)
+series.set_line_style("--")
+series.set_marker_style("o")
+series.set_opacity(0.8)
+series.set_label("renamed")
+with ax.batch() as b:                 # one round trip for several changes
+    b.set_xlabel("time")
+    b.set_ylabel("value")
+    b.set_xlim(0, 2)
+fig.apply_style("talk")
+png = fig.to_png()                    # PNG bytes, to show or send without a file
+series.set_visible(False)
+ax.clear()                            # or ax.remove_series(series.index)
+session.close()
+```
+
+`sp.save_session(session, "s.json")` and `sp.restore_session(session, "s.json")` keep the figure
+structure but not the data.
+
+## Images without a backend
+
+`spectra.embed` renders inside your process and returns pixels, which suits a web endpoint.
+`render`, `render_multi`, `scatter`, `histogram` and `render_bar` take `width`, `height`,
+`title`, `xlabel`, `ylabel` and `save`. The Linux wheel includes the library it needs; on macOS
+it has to be built from source (`SPECTRA_EMBED_LIB`).
+
+```python
+import spectra.embed as spe
+
+image = spe.render([0, 1, 2, 3], [0, 1, 4, 9], width=800, height=600, title="Squares",
+                   save="embed.png")
+print(image.width, image.height, len(image.data))     # RGBA bytes
+```
+
+## Jupyter and Qt
+
+- Jupyter: `sp.plot` shows a PNG under the cell. For a canvas you can pan and zoom, run
+  `pip install "spectra-plot[notebook]"`, create `sp.EmbedSurface(900, 420)`, plot on
+  `surface.figure().subplot(1, 1, 1)` and make `surface` the last line of the cell.
+- Qt (PyQt or PySide): `from spectra.backends.backend_qtagg import FigureCanvasSpectra,
+  NavigationToolbarSpectra`. See
+  https://github.com/danlil240/Spectra/blob/main/python/examples/qt_minimal.py
+
+More scripts: https://github.com/danlil240/Spectra/tree/main/python/examples

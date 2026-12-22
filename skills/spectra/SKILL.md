@@ -9,7 +9,7 @@ Spectra draws 2D and 3D plots on the GPU with Vulkan. It ships as a desktop app 
 and as libraries for Python, C++20 and Rust. This skill covers using Spectra in the user's own
 code and data work. It does not cover developing Spectra itself.
 
-Written for Spectra 0.6.0. If `spectra --version` prints something newer, check
+Written for Spectra 0.7.0. If `spectra --version` prints something newer, check
 https://github.com/danlil240/Spectra/blob/main/CHANGELOG.md for renamed calls.
 
 ## Pick the route first
@@ -64,7 +64,7 @@ Spectra, and install the backend with pip or apt (the crate starts `spectra-back
 `PATH`):
 
 ```bash
-cargo add spectra-plot --git https://github.com/danlil240/Spectra --tag v0.6.0
+cargo add spectra-plot --git https://github.com/danlil240/Spectra --tag v0.7.0
 ```
 
 ## Python
@@ -302,7 +302,7 @@ the command list, a client without MCP support, and how to get through file dial
 | `find_package(spectra)` cannot find Vulkan | `sudo apt install libvulkan-dev`. |
 | A topic plot stays empty | The topic name must match exactly; list topics in the app's Topics panel. Python's `subscribe_topic` needs the publisher to have declared the topic first. |
 | `import spectra` works but `sp.plot` is missing | Broken install: Python found an empty `spectra` folder. Check `spectra.__file__` (it must not be `None`), then `pip install --force-reinstall spectra-plot`. |
-| `TypeError: non-string passed to CreateString` | `label=None` is not accepted on 0.6.0. Leave `label` out. |
+| `TypeError: non-string passed to CreateString` | `label=None` is not accepted. Leave `label` out. |
 | A few spikes flatten the rest of the plot | Set `ylim` from the data that matters and tell the user what is cut off. |
 | Session plot shows only 0..1 | `ax.line` / `set_data` do not fit limits; use `ax.plot` or set limits. |
 

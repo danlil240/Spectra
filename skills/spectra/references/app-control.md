@@ -126,7 +126,7 @@ After the first save, `file.save` writes to the same file without asking.
   plain PNG, `capture_screenshot` is one call.
 - Opening a CSV shows a column picker: take a `capture_window` and click **Plot N series**.
 - Close leftover dialogs with their Cancel button; Escape does not close all of them.
-- On 0.6.0 a value typed into **Add Horizontal/Vertical Line** through `text_input` is ignored
+- On 0.6.0 and older a value typed into **Add Horizontal/Vertical Line** through `text_input` is ignored
   and the default is used. Add the line with `add_series` and two points instead.
 
 ## Live data in the app
@@ -140,7 +140,7 @@ A topic published by any process shows up in the running app:
 
 ## Commands
 
-`list_commands` is the authority. These are the ones in 0.6.0, without the add-on commands.
+`list_commands` is the authority. These are the ones in 0.7.0, without the add-on commands.
 
 | Area | Command ids |
 |---|---|

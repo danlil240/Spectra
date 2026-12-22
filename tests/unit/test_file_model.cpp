@@ -22,6 +22,7 @@
     #include <string>
     #include <vector>
 
+    #include "io/logs/log_reader_registry.hpp"
     #include "render/backend.hpp"
     #include "render/renderer.hpp"
     #include "ui/app/session_runtime.hpp"
@@ -1604,6 +1605,50 @@ TEST_F(FileModelFixture, DamagedFigureInWorkspaceIsReportedAndNotAdopted)
     EXPECT_EQ(ui.fig_mgr->count(), 1u);
     EXPECT_TRUE(ui.document.path().empty());
     EXPECT_EQ(ui.toasts.toasts().back().kind, ui::ToastKind::Warning);
+    fs::remove_all(dir);
+}
+
+namespace
+{
+class FakeBagReader : public logs::LogReader
+{
+   public:
+    std::string_view format_name() const override { return "Bag"; }
+    bool             open(const std::string& path) override
+    {
+        path_ = path;
+        return true;
+    }
+    const std::vector<logs::LogField>& fields() const override { return fields_; }
+    bool read(size_t, logs::LogSeries&) const override { return fail("empty"); }
+
+   private:
+    std::vector<logs::LogField> fields_;
+};
+}   // namespace
+
+// A .db3 bag opens in the Log Browser when the ROS 2 plugin registered its
+// reader; without one the message says which tool opens it.  The message used
+// to come up in both cases, beside the plugin's player that had the bag open.
+TEST_F(FileModelFixture, Ros2BagOpensInTheLogBrowserWhenAReaderIsThere)
+{
+    const fs::path dir = fresh_dir("bag");
+    const auto     bag = (dir / "imu_0.db3").string();
+    std::ofstream(bag) << "x";
+    auto& ui = build(INVALID_FIGURE_ID);
+    ASSERT_TRUE(ui.open_file_fn);
+
+    EXPECT_FALSE(ui.open_file_fn(bag));
+    ASSERT_FALSE(ui.toasts.toasts().empty());
+    EXPECT_EQ(ui.toasts.toasts().back().kind, ui::ToastKind::Error);
+    const size_t toasts = ui.toasts.toasts().size();
+
+    logs::LogReaderRegistry readers;
+    readers.register_format({"Bag", {"db3"}}, [] { return std::make_unique<FakeBagReader>(); });
+    ui.log_browser_panel.set_registry(&readers);
+    EXPECT_TRUE(ui.open_file_fn(bag));
+    EXPECT_EQ(ui.toasts.toasts().size(), toasts);
+    ui.log_browser_panel.set_registry(nullptr);
     fs::remove_all(dir);
 }
 

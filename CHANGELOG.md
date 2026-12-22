@@ -11,6 +11,11 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Fixed
+
+- Opening a ROS 2 `.db3` bag in Spectra with the ROS 2 plugin loaded said "Cannot open" while the
+  bag was open in the player, and did not list the bag in the Log Browser.
+
 ## [0.7.0] - 2026-12-22
 
 Samples are kept as `double` where `float` cannot hold them, and plots that grow only cost what the

@@ -14,8 +14,8 @@ summarise the main changes rather than listing every commit.
 ### Added
 
 - A `spectra-ros` package for ROS 2 Jazzy on Ubuntu 24.04 with every release (`.deb` asset and APT
-  repository): the `spectra-ros` app with a menu entry, `spectra-ros-analyze`, and the ROS menu in
-  Spectra. It installs the ROS packages it needs.
+  repository): the ROS menu in Spectra, `spectra-ros` with a menu entry, and `spectra-ros-analyze`.
+  It installs the ROS packages it needs.
 - The installed `spectra-ros` and `spectra-ros-analyze` start in a shell without ROS 2 sourced, and
   name the distro they need when another one is sourced.
 - Spectra also loads add-ons from `~/.config/spectra/addons`, so an AppImage or an unpacked archive can
@@ -38,8 +38,13 @@ summarise the main changes rather than listing every commit.
 - Plots of a ROS bag show the playhead: drag it to scrub, click the plot to jump there. While a bag is
   open, Space plays and pauses it, Left and Right step, Home and End go to its ends.
 - The time of a message in the ROS Log Viewer shows on the plots, and moves the open bag there.
+
 ### Changed
 
+- `spectra-ros` is no longer an application of its own: it checks its options and starts Spectra with the
+  ROS 2 add-on. The options are the same; `--window-s` and wrong values are now checked, and an unknown
+  option is an error. Its session files and its last session still open. Menus and keys are Spectra's,
+  so sessions are saved as layouts or workspaces, and video recording is gone.
 - **Linux packages:** the PX4 parts of Spectra (flight modes, events, parameters and presets for ULog
   files, live MAVLink) moved from the `spectra` package to `spectra-px4`. Install it to keep them:
   `sudo apt install spectra-px4`. Without it Spectra still opens and plots ULog files. The AppImage,

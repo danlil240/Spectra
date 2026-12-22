@@ -14,6 +14,9 @@
 namespace spectra::adapters::ros2
 {
 
+// The add-on's name: its manifest's, and `spectra --addon NAME`.
+inline constexpr const char* kRosAddonName = "ROS 2";
+
 // The time window a live plot can show, in seconds.
 inline constexpr double kMinViewSeconds     = 1.0;
 inline constexpr double kMaxViewSeconds     = 3600.0;

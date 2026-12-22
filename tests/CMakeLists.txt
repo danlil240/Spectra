@@ -3086,6 +3086,12 @@ if(NOT WIN32)
             COMMAND ${SPECTRA_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/ros_launcher_test.sh
                     ${CMAKE_SOURCE_DIR}/packaging/ros/launcher.sh.in)
         set_tests_properties(ros_launcher PROPERTIES LABELS "packaging" TIMEOUT 60)
+        if(TARGET spectra-ros)
+            add_test(NAME ros_start_program
+                COMMAND ${SPECTRA_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/ros_start_program_test.sh
+                        $<TARGET_FILE:spectra-ros>)
+            set_tests_properties(ros_start_program PROPERTIES LABELS "ros2" TIMEOUT 60)
+        endif()
     endif()
 endif()
 

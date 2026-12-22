@@ -374,15 +374,14 @@ endif()
 
 # spectra-ros standalone executable
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/main.cpp)
+    # Only starts spectra: no ROS or Spectra library.
     add_executable(spectra-ros
         main.cpp
+        plugin/ros_start_config.cpp
     )
-    target_link_libraries(spectra-ros PRIVATE spectra_ros2_adapter)
     target_compile_features(spectra-ros PRIVATE cxx_std_20)
     target_include_directories(spectra-ros PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
-        ${spectra_SOURCE_DIR}/src
-        ${spectra_BINARY_DIR}/generated
     )
     if(_spectra_ros_ld_library_path AND _spectra_ros_ament_prefix_path)
         set_target_properties(spectra-ros PROPERTIES
@@ -393,6 +392,7 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/main.cpp)
 # the real binary, so it starts without a sourced ROS 2 shell.
 export LD_LIBRARY_PATH=\"${_spectra_ros_ld_library_path}\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}\"
 export AMENT_PREFIX_PATH=\"${_spectra_ros_ament_prefix_path}\${AMENT_PREFIX_PATH:+:\$AMENT_PREFIX_PATH}\"
+export ROS_DISTRO=\"\${ROS_DISTRO:-$ENV{ROS_DISTRO}}\"
 exec \"\$(dirname \"\$0\")/.spectra-ros-real/spectra-ros\" \"\$@\"
 ")
         file(CHMOD "${spectra_BINARY_DIR}/spectra-ros" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)

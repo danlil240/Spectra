@@ -37,8 +37,7 @@ class SceneImageStore;
 class RosPlugin final : public NativePlugin
 {
    public:
-    // The manifest's name (plugin/CMakeLists.txt).
-    static constexpr const char* kName = "ROS 2";
+    static constexpr const char* kName = kRosAddonName;
 
     // Starts ROS (rclcpp without signal handlers when nothing started it yet,
     // then the core).  Refuses with the reason when ROS cannot start.

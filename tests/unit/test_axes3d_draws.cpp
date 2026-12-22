@@ -612,6 +612,70 @@ TEST(Axes3DDraws, ShapesOfTheirOwnColourAreDimmedToo)
     EXPECT_EQ(parts, 2u);
 }
 
+// The axis arrows are lit in the space of the box, the series in that of the data.
+TEST(Axes3DDraws, SeriesAreLitByTheLightOfTheAxes)
+{
+    for (const bool headlight : {true, false})
+    {
+        Figure fig({.width = 1200, .height = 800});
+        auto&  ax = cell(fig, 1);
+        ax.surface(kGrid, kGrid, heights());
+        ax.zlim(-100.0, 100.0);
+        if (headlight)
+            ax.light_mode(LightMode::Headlight);
+        else
+            ax.light_dir(0.0f, 0.0f, 0.0f);   // the default direction
+        GpuFrame   frame(fig);
+        const vec3 light    = shader_light_dir(ax);
+        size_t     surfaces = 0;
+        for (const LoggedDraw& d : frame.backend.draws)
+            if (d.pipeline == PipelineType::Surface3D)
+            {
+                ++surfaces;
+                EXPECT_NEAR(d.light[0], light.x, 1e-5) << headlight;
+                EXPECT_NEAR(d.light[1], light.y, 1e-5) << headlight;
+                EXPECT_NEAR(d.light[2], light.z, 1e-5) << headlight;
+            }
+        EXPECT_EQ(surfaces, 1u);
+    }
+}
+
+// mesh3d.frag: a marker_size of 0 is the default, 32.
+TEST(Axes3DDraws, MarkerSizeIsNoShininess)
+{
+    Figure fig({.width = 1200, .height = 800});
+    auto&  mesh = cell(fig, 1).mesh(kMeshVertices, kMeshIndices);
+    mesh.marker_size(12.0f);
+    GpuFrame frame(fig);
+    auto     shininess = [&]
+    {
+        for (const LoggedDraw& d : frame.backend.draws)
+            if (d.pipeline == PipelineType::Mesh3D && d.pc.marker_type == 0)
+                return d.pc.marker_size;
+        return -1.0f;
+    };
+    EXPECT_EQ(shininess(), 0.0f);
+    mesh.shininess(50.0f);
+    frame.draw(fig);
+    EXPECT_EQ(shininess(), 50.0f);
+}
+
+TEST(Axes3DDraws, GapsDoNotLoseThePlaceOfASeries)
+{
+    const float              gap = NAN;
+    const std::vector<float> x{1.0f, gap, 3.0f};
+    LineSeries3D             line(x, x, x);
+    EXPECT_EQ(line.compute_centroid().x, 2.0);
+    EXPECT_EQ(line.compute_centroid().z, 2.0);
+    const std::vector<float> grid{0.0f, 2.0f};
+    SurfaceSeries            surface(grid, grid, std::vector<float>{1.0f, gap, 1.0f, 4.0f});
+    EXPECT_EQ(surface.compute_centroid().z, 2.0);
+    std::vector<float> vertices = kMeshVertices;
+    vertices[2]                 = gap;
+    const MeshSeries mesh(vertices, kMeshIndices);
+    EXPECT_TRUE(std::isfinite(mesh.compute_centroid().z));
+}
+
 // A plugin's shader reads the colour, the opacity or both.
 TEST(Axes3DDraws, PluginSeriesGetTheirOpacity)
 {

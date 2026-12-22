@@ -116,6 +116,11 @@ summarise the main changes rather than listing every commit.
 - A 3D mesh whose vertices are emptied disappears; it stayed on screen.
 - `opacity()` is applied once in windows and PNG images. It was applied twice, so a line, marker,
   bar or surface at 0.5 was drawn at 0.25; SVG and PDF files were right.
+- A 3D surface, mesh or shape is lit on screen by the light of its axes: a headlight came from the
+  wrong side unless the three axes had the same length in data units, and `light_dir(0, 0, 0)`
+  turned the light off instead of giving the default direction. Its highlights have the default
+  shininess, 32, unless `shininess()` is set; they took the series' marker size, 6.
+- A gap (NaN) in a translucent 3D series no longer mixes up which series is drawn in front.
 - Pointing at a legend entry fades images, plugin series and 3D shapes with a colour of their own
   too, like the other series.
 

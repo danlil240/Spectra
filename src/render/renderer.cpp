@@ -1235,7 +1235,7 @@ void Renderer::render_axes(AxesBase&   axes,
     if (auto* axes3d = dynamic_cast<Axes3D*>(&axes))
     {
         const Axes3DView view = axes3d_view(*axes3d);
-        render_axes3d_frame(*axes3d, view);
+        render_axes3d_frame(*axes3d, view, ubo);
 
         const Camera& cam       = view.camera;
         const vec3    cam_pos   = cam.position;

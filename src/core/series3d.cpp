@@ -19,22 +19,27 @@ void assign_coord(std::vector<float>& out, std::span<const float> in, SeriesDirt
     dirty.store(true, std::memory_order_release);
 }
 
+// Mean of the finite values of one coordinate, so that a gap in the data does not
+// lose the place of the whole series.
+double finite_mean(std::span<const float> values, size_t count, size_t stride = 1)
+{
+    float  sum = 0.0f;
+    size_t n   = 0;
+    for (size_t i = 0; i < count; ++i)
+        if (const float v = values[i * stride]; std::isfinite(v))
+        {
+            sum += v;
+            ++n;
+        }
+    return n > 0 ? sum / static_cast<float>(n) : 0.0f;
+}
+
 vec3 compute_centroid_xyz(const std::vector<float>& x,
                           const std::vector<float>& y,
                           const std::vector<float>& z)
 {
     const size_t n = std::min({x.size(), y.size(), z.size()});
-    if (n == 0)
-        return {0.0f, 0.0f, 0.0f};
-
-    vec3 sum{0.0f, 0.0f, 0.0f};
-    for (size_t i = 0; i < n; ++i)
-    {
-        sum.x += x[i];
-        sum.y += y[i];
-        sum.z += z[i];
-    }
-    return sum / static_cast<float>(n);
+    return {finite_mean(x, n), finite_mean(y, n), finite_mean(z, n)};
 }
 
 void get_bounds_xyz(const std::vector<float>& x,
@@ -469,19 +474,9 @@ vec3 SurfaceSeries::compute_centroid() const
         return {0.0f, 0.0f, 0.0f};
     }
 
-    float x_sum = 0.0f;
-    float y_sum = 0.0f;
-    float z_sum = 0.0f;
-    for (float x : x_grid_)
-        x_sum += x;
-    for (float y : y_grid_)
-        y_sum += y;
-    for (float z : z_values_)
-        z_sum += z;
-
-    return {x_sum / static_cast<float>(x_grid_.size()),
-            y_sum / static_cast<float>(y_grid_.size()),
-            z_sum / static_cast<float>(z_values_.size())};
+    return {finite_mean(x_grid_, x_grid_.size()),
+            finite_mean(y_grid_, y_grid_.size()),
+            finite_mean(z_values_, z_values_.size())};
 }
 
 void SurfaceSeries::get_bounds(vec3& min_out, vec3& max_out) const
@@ -581,20 +576,11 @@ std::vector<uint32_t> MeshSeries::unique_edges(std::span<const uint32_t> tri_ind
 
 vec3 MeshSeries::compute_centroid() const
 {
-    if (vertices_.size() < 6)
+    const std::span<const float> v = vertices_;
+    const size_t                 n = v.size() / 6;
+    if (n == 0)
         return {0.0f, 0.0f, 0.0f};
-
-    vec3   sum{0.0f, 0.0f, 0.0f};
-    size_t vertex_count = vertices_.size() / 6;
-
-    for (size_t i = 0; i < vertex_count; ++i)
-    {
-        sum.x += vertices_[i * 6 + 0];
-        sum.y += vertices_[i * 6 + 1];
-        sum.z += vertices_[i * 6 + 2];
-    }
-
-    return sum / static_cast<float>(vertex_count);
+    return {finite_mean(v, n, 6), finite_mean(v.subspan(1), n, 6), finite_mean(v.subspan(2), n, 6)};
 }
 
 void MeshSeries::get_bounds(vec3& min_out, vec3& max_out) const

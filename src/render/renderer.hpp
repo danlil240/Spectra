@@ -331,8 +331,9 @@ class Renderer
                      uint32_t    fig_width,
                      uint32_t    fig_height,
                      const Rect* scissor = nullptr);
-    // Grid planes, box, tick marks and arrows of a 3D axes.
-    void render_axes3d_frame(Axes3D& axes, const Axes3DView& view);
+    // Grid planes, box, tick marks and arrows of a 3D axes.  `ubo` is the frame
+    // UBO of its series, bound again at the end.
+    void render_axes3d_frame(Axes3D& axes, const Axes3DView& view, const FrameUBO& ubo);
 
     // Visible x-range for 2D culling (nullopt = draw all)
     struct VisibleRange
@@ -388,7 +389,7 @@ class Renderer
                                    float  far_clip,
                                    float* m);
 
-    void render_arrows(Axes3D& axes, const Axes3DView& view);
+    void render_arrows(Axes3D& axes, const Axes3DView& view, const FrameUBO& ubo);
     // Fills the depth cue fields of a 3D axes' frame UBO (its view must be set).
     void set_depth_cue(FrameUBO& ubo, const Axes3D& axes);
 

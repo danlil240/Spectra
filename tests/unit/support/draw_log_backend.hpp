@@ -34,6 +34,7 @@ struct LoggedDraw
     float               line_width = 1.0f;
     bool                indexed    = false;   // vertices / first: of the index buffer
     uint64_t            indices    = 0;       // the index buffer
+    float               light[3]   = {};      // FrameUBO::light_dir
     std::string         geometry;             // the vertices drawn (DrawLogBackend::log_geometry)
 };
 
@@ -219,8 +220,10 @@ class DrawLogBackend : public Backend
     {
         return PipelineHandle{next_id_++};
     }
-    BufferHandle create_buffer(BufferUsage, size_t) override
+    BufferHandle create_buffer(BufferUsage usage, size_t bytes) override
     {
+        if (usage == BufferUsage::Uniform && bytes == sizeof(FrameUBO))
+            ubos_[next_id_];
         live_.insert(next_id_);
         return BufferHandle{next_id_++};
     }
@@ -228,6 +231,9 @@ class DrawLogBackend : public Backend
     void upload_buffer(BufferHandle h, const void* data, size_t bytes, size_t offset) override
     {
         uploads += std::format("buffer {} {}+{} {:x}\n", h.id, offset, bytes, hash(data, bytes));
+        if (const auto ubo = ubos_.find(h.id);
+            ubo != ubos_.end() && offset + bytes <= sizeof(FrameUBO))
+            std::memcpy(reinterpret_cast<char*>(&ubo->second) + offset, data, bytes);
         if (!log_geometry)
             return;
         auto& content = content_[h.id];
@@ -268,6 +274,8 @@ class DrawLogBackend : public Backend
     {
         check(h.id);
         state_.buffer = h.id;
+        if (const auto ubo = ubos_.find(h.id); ubo != ubos_.end())
+            std::copy_n(ubo->second.light_dir, 3, state_.light);
     }
     void bind_index_buffer(BufferHandle h) override
     {
@@ -390,6 +398,7 @@ class DrawLogBackend : public Backend
     std::unordered_map<uint64_t, PipelineType>         pipelines_;
     std::unordered_set<uint64_t>                       live_;   // buffers and textures
     uint64_t                                           next_id_ = 1;
+    std::unordered_map<uint64_t, FrameUBO>             ubos_;
     std::unordered_map<uint64_t, std::vector<uint8_t>> content_;   // with log_geometry
 };
 

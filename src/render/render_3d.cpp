@@ -47,7 +47,7 @@ static void set_pc_color_3d(float dst[4], const ui::Color& src, const ui::ThemeM
     dst[3] = src.a;
 }
 
-void Renderer::render_axes3d_frame(Axes3D& axes, const Axes3DView& view)
+void Renderer::render_axes3d_frame(Axes3D& axes, const Axes3DView& view, const FrameUBO& ubo)
 {
     auto&          gpu  = axes_gpu_data_[&axes];
     const uint32_t slot = backend_.current_flight_frame() % FRAME_BUFFER_SLOTS;
@@ -127,10 +127,10 @@ void Renderer::render_axes3d_frame(Axes3D& axes, const Axes3DView& view)
          ui::Color(grid.r * 0.8f, grid.g * 0.8f, grid.b * 0.8f, grid.a),
          1.5f,
          [&] { return tick_marks(view, axis_ticks()); });
-    render_arrows(axes, view);
+    render_arrows(axes, view, ubo);
 }
 
-void Renderer::render_arrows(Axes3D& axes, const Axes3DView& view)
+void Renderer::render_arrows(Axes3D& axes, const Axes3DView& view, const FrameUBO& ubo)
 {
     auto&                          gpu    = axes_gpu_data_[&axes];
     const std::array<AxisArrow, 3> arrows = axis_arrows(view);
@@ -343,39 +343,20 @@ void Renderer::render_arrows(Axes3D& axes, const Axes3DView& view)
         backend_.upload_buffer(gpu.arrow_tri_buffer[slot], arrow_tri_scratch_.data(), tri_bytes);
         gpu.arrow_tri_vertex_count[slot] = tri_vert_count;
 
-        // Swap model matrix to identity for arrow rendering (geometry already
-        // in normalized space). Preserve the rest of the UBO (projection, view,
-        // camera_pos, light_dir).
-        FrameUBO      arrow_ubo{};
-        const Camera& cam = view.camera;
-        std::memcpy(arrow_ubo.projection, view.projection.m, sizeof(arrow_ubo.projection));
-        std::memcpy(arrow_ubo.view, view.view.m, sizeof(arrow_ubo.view));
-        // Identity model matrix (geometry is already in normalized space)
-        mat4 identity = mat4_identity();
-        std::memcpy(arrow_ubo.model, identity.m, 16 * sizeof(float));
-        arrow_ubo.viewport_width  = axes.viewport().w;
-        arrow_ubo.viewport_height = axes.viewport().h;
-        arrow_ubo.near_plane      = cam.near_clip;
-        arrow_ubo.far_plane       = cam.far_clip;
-        arrow_ubo.camera_pos[0]   = cam.position.x;
-        arrow_ubo.camera_pos[1]   = cam.position.y;
-        arrow_ubo.camera_pos[2]   = cam.position.z;
-        if (axes.lighting_enabled())
+        // The arrows are in box space: identity model matrix, and a headlight is
+        // simply the direction towards the camera.
+        FrameUBO   arrow_ubo = ubo;
+        const mat4 identity  = mat4_identity();
+        std::memcpy(arrow_ubo.model, identity.m, sizeof(arrow_ubo.model));
+        const vec3 to_cam = view.camera.position - view.camera.target;
+        if (axes.lighting_enabled() && axes.light_mode() == LightMode::Headlight
+            && vec3_length_sq(to_cam) > 1e-12)
         {
-            // The arrows are in box space (identity model): a headlight is
-            // simply the direction towards the camera.
-            vec3 ld = axes.light_dir();
-            if (axes.light_mode() == LightMode::Headlight)
-            {
-                const vec3 to_cam = cam.position - cam.target;
-                if (vec3_length_sq(to_cam) > 1e-12)
-                    ld = vec3_normalize(to_cam);
-            }
-            arrow_ubo.light_dir[0] = ld.x;
-            arrow_ubo.light_dir[1] = ld.y;
-            arrow_ubo.light_dir[2] = ld.z;
+            const vec3 ld          = vec3_normalize(to_cam);
+            arrow_ubo.light_dir[0] = static_cast<float>(ld.x);
+            arrow_ubo.light_dir[1] = static_cast<float>(ld.y);
+            arrow_ubo.light_dir[2] = static_cast<float>(ld.z);
         }
-        set_depth_cue(arrow_ubo, axes);
 
         backend_.upload_buffer(frame_ubo_buffer_, &arrow_ubo, sizeof(FrameUBO));
         backend_.bind_buffer(frame_ubo_buffer_, 0);
@@ -405,11 +386,8 @@ void Renderer::render_arrows(Axes3D& axes, const Axes3DView& view)
             backend_.draw(VERTS_PER_ARROW, i * VERTS_PER_ARROW);
         }
 
-        // Restore the original data-space model UBO so subsequent rendering
-        // (grid, series) uses the correct non-uniform scale.
-        FrameUBO restore_ubo = arrow_ubo;
-        std::memcpy(restore_ubo.model, view.model.m, 16 * sizeof(float));
-        backend_.upload_buffer(frame_ubo_buffer_, &restore_ubo, sizeof(FrameUBO));
+        // Back to data space for the series.
+        backend_.upload_buffer(frame_ubo_buffer_, &ubo, sizeof(FrameUBO));
         backend_.bind_buffer(frame_ubo_buffer_, 0);
     }
 }
@@ -466,13 +444,10 @@ void Renderer::draw_series3d_primitives(SeriesGpuData&             gpu,
         pc.color[3]            = p.color.a;
         if (p.lit)
         {
-            pc._pad2[0] = p.material.ambient;
-            pc._pad2[1] = p.material.specular;
-            if (p.material.shininess > 0.0f)
-            {
-                pc.marker_size = p.material.shininess;
-                pc.marker_type = 0;
-            }
+            pc._pad2[0]    = p.material.ambient;
+            pc._pad2[1]    = p.material.specular;
+            pc.marker_size = p.material.shininess;
+            pc.marker_type = 0;
         }
         switch (p.kind)
         {

@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <limits>
 #include <utility>
 
 #include "adapters/px4/logs/px4_derived.hpp"
@@ -20,6 +21,8 @@
 #include "io/logs/ulog_log_reader.hpp"
 #include "ui/figures/subplot_ops.hpp"
 #include "ui/logs/log_browser_panel.hpp"
+#include "ui/overlay/canvas_overlay_layer.hpp"
+#include "ui/overlay/crosshair_mapping.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
@@ -574,6 +577,51 @@ void Px4LogFileView::field_plotted(Axes& ax, LineSeries& line, const spectra::lo
 void Px4LogFileView::draw(Figure*) {}
 
 #else
+
+void Px4LogFileView::draw_mode_names(const Figure& figure) const
+{
+    const Px4LogView::ModeStrip strip = view_.mode_strip(figure);
+    if (!strip.axes)
+        return;
+    const Axes&      ax        = *strip.axes;
+    const Rect&      vp        = ax.viewport();
+    const AxisLimits xl        = ax.x_limits();
+    const float      font_size = ImGui::GetFontSize() * 0.85f;
+    const float      strip_h   = std::floor(font_size + 4.0f);
+    if (vp.w < 40.0f || vp.h < strip_h * 3.0f || !(xl.max > xl.min))
+        return;
+    ImDrawList* dl   = ui::canvas_overlay_draw_list();
+    ImFont*     font = ImGui::GetFont();
+    if (!dl || !font)
+        return;
+    const ImU32 text =
+        ImGui::ColorConvertFloat4ToU32(ui::to_imvec4(ui::theme().text_primary, 0.9f));
+    dl->PushClipRect(ImVec2(vp.x, vp.y), ImVec2(vp.x + vp.w, vp.y + vp.h), true);
+    for (const auto& [span, band] : strip.bands)
+    {
+        const double offset = view_.time_offset();
+        const float  x0 =
+            static_cast<float>(crosshair_mapping::data_to_screen_x(ax, span->t0 - offset));
+        const float x1 =
+            static_cast<float>(crosshair_mapping::data_to_screen_x(ax, span->t1 - offset));
+        const float l = std::max(x0, vp.x);
+        const float r = std::min(x1, vp.x + vp.w);
+        if (!(r - l >= 6.0f))
+            continue;
+        // The band's own colour, a little stronger.
+        const Color c = band->color();
+        dl->AddRectFilled(ImVec2(l, vp.y),
+                          ImVec2(r, vp.y + strip_h),
+                          ImGui::ColorConvertFloat4ToU32(ImVec4(c.r, c.g, c.b, 0.38f)));
+        const ImVec2 size = font->CalcTextSizeA(font_size,
+                                                std::numeric_limits<float>::max(),
+                                                0.0f,
+                                                span->name.c_str());
+        if (size.x + 8.0f <= r - l)   // too narrow for its name: the colour still marks it
+            dl->AddText(font, font_size, ImVec2(l + 4.0f, vp.y + 2.0f), text, span->name.c_str());
+    }
+    dl->PopClipRect();
+}
 
 void Px4LogFileView::draw_preset_menu(Figure* figure)
 {

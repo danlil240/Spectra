@@ -278,6 +278,29 @@ TEST(MavlinkLive, APlotStartsWithTheHistoryAndFollowsNewData)
     EXPECT_EQ(nan_count(*s), 0u);
 }
 
+TEST(MavlinkLive, AFieldOfASavedLayoutWaitsForItsChannel)
+{
+    Rig    rig;
+    Figure figure{spectra::FigureConfig{}};
+    Axes&  ax   = figure.subplot(1, 1, 1);
+    auto&  line = rig.live.plot_when_received("ATTITUDE", "roll", ax, "Roll x2", 2.0f);
+    rig.live.update(figure);
+    EXPECT_EQ(line.point_count(), 0u);
+    const auto field = rig.live.live_field(line);
+    ASSERT_TRUE(field.has_value());
+    EXPECT_EQ(field->channel, "ATTITUDE");
+    EXPECT_EQ(field->field, "roll");
+    EXPECT_FLOAT_EQ(field->scale, 2.0f);
+
+    rig.run(5);
+    rig.live.update(figure);
+    const auto got = points(line);
+    ASSERT_EQ(got.size(), 5u);
+    EXPECT_NEAR(got[4].second, 8.0, 1e-6);
+    EXPECT_EQ(line.label(), "Roll x2");
+    EXPECT_FALSE(rig.live.live_field(ax.line()).has_value());
+}
+
 TEST(MavlinkLive, ALostLinkBreaksTheLine)
 {
     Rig rig;

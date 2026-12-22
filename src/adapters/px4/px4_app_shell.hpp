@@ -53,10 +53,13 @@ class UndoManager;
 class WindowManager;
 }   // namespace spectra
 
+namespace spectra::px4
+{
+class Px4UlogBindingProvider;
+}
+
 namespace spectra::adapters::px4
 {
-
-class Px4UlogBindingProvider;
 
 // SeriesKey, AutoPlotField and SubplotGroup are in adapters/px4/logs/px4_plot_groups.hpp.
 

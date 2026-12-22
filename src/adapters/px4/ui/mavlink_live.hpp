@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -107,6 +108,24 @@ class MavlinkLive
                      Axes&              ax,
                      std::string&       error);
 
+    // The same for a field that may not be there yet (a saved layout): the line
+    // stays empty until a connection receives `channel`.  `label` empty: the
+    // default; the samples are multiplied by `scale`.
+    LineSeries& plot_when_received(const std::string& channel,
+                                   const std::string& field,
+                                   Axes&              ax,
+                                   const std::string& label = {},
+                                   float              scale = 1.0f);
+
+    struct LiveField
+    {
+        std::string channel;
+        std::string field;
+        float       scale{1.0f};
+    };
+    // What a series shows; nullopt when it is not a live one.
+    std::optional<LiveField> live_field(const Series& s) const;
+
     // Once per frame for the figure on screen: appends new samples to its live
     // series and drops those older than history_seconds().  Returns the number
     // of samples appended.
@@ -137,6 +156,8 @@ class MavlinkLive
     // station heartbeat (default no) and message rate requests (default yes).
     void set_default_send_heartbeat(bool on) { send_heartbeat_ = on; }
     void set_default_rate_requests(bool on) { rate_requests_ = on; }
+    bool default_send_heartbeat() const { return send_heartbeat_; }
+    bool default_rate_requests() const { return rate_requests_; }
 
     // ─── UI ──────────────────────────────────────────────────────────────
 
@@ -155,9 +176,10 @@ class MavlinkLive
    private:
     struct Feed
     {
-        uint32_t        connection = 0;
+        uint32_t        connection = 0;   // 0: the first that receives the channel
         std::string     channel;
         std::string     field;
+        float           scale  = 1.0f;
         uint64_t        cursor = 0;
         LiveGapDetector gap;
         double          last_t   = 0.0;

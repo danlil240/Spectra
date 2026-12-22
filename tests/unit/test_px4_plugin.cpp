@@ -4,11 +4,19 @@
 
 #include <gtest/gtest.h>
 
+#include <spectra/axes.hpp>
+#include <spectra/figure.hpp>
 #include <spectra/figure_registry.hpp>
+#include <spectra/series.hpp>
 
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "render/backend.hpp"
@@ -82,7 +90,7 @@ class TestHost final : public NativePluginHost
     logs::LogReaderRegistry&                log_readers() override { return log_readers_; }
     DataSourceRegistry&                     data_sources() override { return data_sources_; }
     FileOpenHandlers&                       file_open_handlers() override { return files_; }
-    std::string                             config_dir() const override { return "/tmp"; }
+    std::string                             config_dir() const override { return config_dir_; }
     std::string_view                        build_id() const override { return build_id_; }
     void                                    request_redraw(const char*) override { ++redraws; }
     std::optional<std::vector<std::string>> launch_args(std::string_view name) const override
@@ -91,7 +99,8 @@ class TestHost final : public NativePluginHost
     }
 
     std::string                             build_id_ = SPECTRA_BUILD_ID;
-    int                                     redraws   = 0;
+    std::string                             config_dir_;
+    int                                     redraws = 0;
     std::optional<std::vector<std::string>> args_;
     logs::LogReaderRegistry                 log_readers_;
     DataSourceRegistry                      data_sources_;
@@ -103,6 +112,12 @@ class Px4PluginTest : public ::testing::Test
    protected:
     void SetUp() override
     {
+        dir_ = std::filesystem::temp_directory_path()
+               / (std::string("spectra_px4_plugin_")
+                  + ::testing::UnitTest::GetInstance()->current_test_info()->name());
+        std::filesystem::remove_all(dir_);
+        std::filesystem::create_directories(dir_);
+        host_.config_dir_ = dir_.string();
         ui::ThemeManager::set_current(&theme_mgr_);
         theme_mgr_.ensure_initialized();
         renderer_ = std::make_unique<Renderer>(backend_, theme_mgr_);
@@ -118,6 +133,8 @@ class Px4PluginTest : public ::testing::Test
         session_.reset();
         renderer_.reset();
         ui::ThemeManager::set_current(nullptr);
+        std::error_code ec;
+        std::filesystem::remove_all(dir_, ec);
     }
 
     WindowHost& window(int i)
@@ -171,6 +188,40 @@ class Px4PluginTest : public ::testing::Test
         ui_[i]->open_file_fn = [&logs](const std::string& path) { return logs.open_file(path); };
     }
 
+    // A second flight: the fixture under another name.
+    std::string second_log()
+    {
+        const auto copy = dir_ / "second.ulg";
+        std::filesystem::copy_file(kLog, copy, std::filesystem::copy_options::overwrite_existing);
+        return copy.string();
+    }
+
+    std::string session_text() const
+    {
+        std::ifstream f(dir_ / "px4_session.json");
+        return {std::istreambuf_iterator<char>(f), {}};
+    }
+
+    // Ends the program and starts it again with `args`; the window is new too.
+    WindowHost& restart(std::vector<std::string> args)
+    {
+        if (loader_)
+            loader_->shutdown();
+        loader_.reset();
+        hosts_[0].reset();
+        ui_[0].reset();
+        figure_titles_.clear();
+        host_.args_   = std::move(args);
+        WindowHost& w = window(0);
+        wire_files(0);
+        load().attach_window(w);
+        ui_[0]->run_background_ticks();
+        return w;
+    }
+
+    static constexpr const char* kLog = SPECTRA_SOURCE_DIR "/tests/data/ulog/px4_fixture.ulg";
+
+    std::filesystem::path               dir_;
     std::vector<std::string>            figure_titles_;
     NullBackend                         backend_;
     ui::ThemeManager                    theme_mgr_;
@@ -284,4 +335,91 @@ TEST_F(Px4PluginTest, ACommandLineItCannotReadIsReported)
     ui_[0]->run_background_ticks();
     ASSERT_EQ(ui_[0]->toasts.size(), 1u);
     EXPECT_NE(ui_[0]->toasts.toasts()[0].detail.find("--link"), std::string::npos);
+}
+
+// spectra --addon PX4 a.ulg --compare b.ulg: both logs in one set of plots.
+TEST_F(Px4PluginTest, ComparesTwoLogsFromTheCommandLine)
+{
+    WindowHost& w = restart({kLog, "--compare", second_log()});
+    ASSERT_EQ(w.log_browser()->files().size(), 2u);
+    EXPECT_EQ(ui_[0]->title_document(), "px4_fixture.ulg");
+    ASSERT_EQ(figure_titles_, std::vector<std::string>{"Flight Overview - px4_fixture.ulg"});
+    const auto figures = registry_.all_ids();
+    ASSERT_FALSE(figures.empty());
+    size_t own = 0, compared = 0;
+    for (const auto& ax : registry_.get(figures.back())->axes())
+        for (const auto& s : ax->series())
+            if (!s->is_reference_line())
+                ++(s->label().rfind("B: ", 0) == 0 ? compared : own);
+    EXPECT_GT(own, 0u);
+    EXPECT_EQ(compared, own);   // the same flight twice
+    EXPECT_EQ(loader_->status()[0].problem, "");
+}
+
+// What was open comes back at the next start without arguments.
+TEST_F(Px4PluginTest, TheLastSessionComesBack)
+{
+    restart({kLog, "--compare", second_log(), "--window-s", "25"});
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));   // looked at once a second
+    ui_[0]->run_background_ticks();
+    const std::string saved = session_text();
+    EXPECT_NE(saved.find("px4_fixture.ulg"), std::string::npos) << saved;
+    EXPECT_NE(saved.find("second.ulg"), std::string::npos) << saved;
+    EXPECT_NE(saved.find("\"fields\""), std::string::npos) << saved;
+
+    WindowHost& again = restart({});
+    EXPECT_EQ(again.log_browser()->files().size(), 2u);
+    EXPECT_EQ(ui_[0]->title_document(), "px4_fixture.ulg");
+    EXPECT_EQ(figure_titles_, std::vector<std::string>{"Last session - px4_fixture.ulg"});
+    EXPECT_EQ(loader_->status()[0].problem, "");
+}
+
+// A session whose log was deleted starts empty, and the next log gets its usual plots.
+TEST_F(Px4PluginTest, ASessionWithoutItsLogStartsEmpty)
+{
+    std::ofstream(dir_ / "px4_session.json") << R"({"version": 1, "last_file": "/no/such.ulg",
+        "groups": [{"title": "x", "fields": [{"topic": "vehicle_attitude", "field": "roll"}]}]})";
+    WindowHost& w = restart({});
+    EXPECT_TRUE(w.log_browser()->files().empty());
+    EXPECT_TRUE(figure_titles_.empty());
+    ASSERT_TRUE(w.open_path(kLog));
+    ui_[0]->run_background_ticks();
+    EXPECT_EQ(figure_titles_, std::vector<std::string>{"Flight Overview - px4_fixture.ulg"});
+}
+
+TEST_F(Px4PluginTest, LivePlotsOfTheLastSessionWaitForTheVehicle)
+{
+    std::ofstream(dir_ / "px4_session.json") << R"({"version": 1, "last_file": "",
+        "groups": [{"title": "Roll", "fields": [
+            {"topic": "ATTITUDE", "field": "roll", "live": true}]}]})";
+    restart({});
+    EXPECT_EQ(figure_titles_, std::vector<std::string>{"Live"});
+    const auto figures = registry_.all_ids();
+    ASSERT_FALSE(figures.empty());
+    const auto& axes = registry_.get(figures.back())->axes();
+    ASSERT_EQ(axes.size(), 1u);
+    ASSERT_EQ(axes[0]->series().size(), 1u);
+    EXPECT_EQ(axes[0]->title(), "Roll");
+}
+
+TEST_F(Px4PluginTest, ADamagedSessionIsReportedAndLeftAside)
+{
+    std::ofstream(dir_ / "px4_session.json") << "{ not json";
+    restart({kLog});
+    EXPECT_EQ(figure_titles_, std::vector<std::string>{"Flight Overview - px4_fixture.ulg"});
+    ASSERT_EQ(ui_[0]->toasts.size(), 1u);
+    EXPECT_EQ(ui_[0]->toasts.toasts()[0].title, "Session not restored");
+}
+
+TEST_F(Px4PluginTest, SpectraItselfKeepsNoPx4Session)
+{
+    NativePluginLoader& loader = load();
+    WindowHost&         w      = window(0);
+    wire_files(0);
+    loader.attach_window(w);
+    ASSERT_TRUE(w.open_path(kLog));
+    ui_[0]->run_background_ticks();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    ui_[0]->run_background_ticks();
+    EXPECT_FALSE(std::filesystem::exists(dir_ / "px4_session.json"));
 }

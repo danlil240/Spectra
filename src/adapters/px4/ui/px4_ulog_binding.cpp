@@ -1,4 +1,4 @@
-#include "px4_ulog_binding.hpp"
+#include "adapters/px4/ui/px4_ulog_binding.hpp"
 
 #include <spectra/series.hpp>
 
@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace spectra::adapters::px4
+namespace spectra::px4
 {
 
 bool Px4UlogBindingProvider::split_topic(const std::string& text,
@@ -53,15 +53,15 @@ spectra::BindingResult Px4UlogBindingProvider::bind_ulog(const std::string& topi
     if (!line)
         return fail("only line series can take ULog data");
 
-    const Px4PlotManager* mgr = source_ ? source_() : nullptr;
-    if (!mgr || !mgr->has_ulog_data())
+    const Px4LogFields log = source_ ? source_() : Px4LogFields{};
+    if (!log.valid())
         return fail("no ULog is open");
 
     std::vector<double> times;
     std::vector<float>  values;
-    if (!mgr->extract_ulog_field(topic, field, -1, multi_id, times, values))
+    if (!log.read(topic, field, -1, multi_id, times, values))
     {
-        const bool has_topic = !mgr->topic_fields(topic, multi_id).empty();
+        const bool has_topic = !log.topic_fields(topic, multi_id).empty();
         return fail(has_topic ? "no field '" + field + "' in ULog topic " + topic_text
                               : "no topic " + topic_text + " in the open ULog");
     }
@@ -70,4 +70,4 @@ spectra::BindingResult Px4UlogBindingProvider::bind_ulog(const std::string& topi
             std::to_string(values.size()) + " samples from " + topic_text + "." + field};
 }
 
-}   // namespace spectra::adapters::px4
+}   // namespace spectra::px4

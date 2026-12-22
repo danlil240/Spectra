@@ -9,7 +9,7 @@
 #include "px4_app_shell.hpp"
 #include "adapters/px4/logs/px4_presets.hpp"
 #include "adapters/px4/logs/px4_session.hpp"
-#include "px4_ulog_binding.hpp"
+#include "adapters/px4/ui/px4_ulog_binding.hpp"
 
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>

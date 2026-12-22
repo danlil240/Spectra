@@ -1085,6 +1085,7 @@ if((SPECTRA_PX4_PLUGIN OR SPECTRA_USE_PX4) AND NOT EMSCRIPTEN)
     add_library(spectra_px4 STATIC
         ${_spectra_px4_sources}
         src/adapters/px4/ui/px4_log_plots.cpp
+        src/adapters/px4/ui/px4_ulog_binding.cpp
         src/adapters/px4/ui/mavlink_live.cpp
         src/adapters/px4/ui/mavlink_provider.cpp
         src/adapters/px4/px4_launch.cpp
@@ -1121,7 +1122,6 @@ if(SPECTRA_USE_PX4 AND TARGET spectra_px4)
     add_library(spectra_px4_adapter
         src/adapters/px4/px4_adapter.cpp
         src/adapters/px4/px4_plot_manager.cpp
-        src/adapters/px4/px4_ulog_binding.cpp
         src/adapters/px4/px4_app_shell.cpp
         src/adapters/px4/px4_app_shell_menus.cpp
         src/adapters/px4/ui/live_connection_panel.cpp

@@ -6,7 +6,7 @@
 #include "adapters/px4/logs/px4_presets.hpp"
 #include "adapters/px4/logs/px4_session.hpp"
 #include "adapters/px4/ui/px4_log_plots.hpp"
-#include "px4_ulog_binding.hpp"
+#include "adapters/px4/ui/px4_ulog_binding.hpp"
 
 #include <spectra/axes.hpp>
 #include <spectra/chunked_series.hpp>
@@ -1662,14 +1662,14 @@ Px4UlogBindingProvider& Px4AppShell::ulog_binding_provider()
 {
     if (!ulog_binding_)
         ulog_binding_ = std::make_unique<Px4UlogBindingProvider>(
-            [this]() -> const Px4PlotManager*
+            [this]() -> Px4LogFields
             {
                 if (!reader_.is_open() || plots_.empty())
-                    return nullptr;
+                    return {};
                 Px4PlotManager& mgr = plots_.front()->mgr;
                 if (!mgr.has_ulog_data())
                     mgr.load_ulog(reader_);
-                return &mgr;
+                return mgr.log_fields();
             });
     return *ulog_binding_;
 }

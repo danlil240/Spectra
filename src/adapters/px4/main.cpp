@@ -27,7 +27,7 @@
 
 #include "px4_adapter.hpp"
 #include "px4_app_shell.hpp"
-#include "px4_ulog_binding.hpp"
+#include "adapters/px4/ui/px4_ulog_binding.hpp"
 
 #include <spectra/app.hpp>
 #include <spectra/figure.hpp>

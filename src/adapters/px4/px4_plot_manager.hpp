@@ -92,6 +92,9 @@ struct LiveDelta
 class Px4PlotManager : public Px4TopicLister
 {
    public:
+    // The fields of the loaded log; not valid() without one.
+    Px4LogFields log_fields() const { return {ulog_, index_.get()}; }
+
     Px4PlotManager();
     ~Px4PlotManager();
 
@@ -238,8 +241,6 @@ class Px4PlotManager : public Px4TopicLister
     void bump_revision() { ++revision_; }
     void refresh_ulog_field(PlotField& f);
     void append_live_samples(PlotField& f, const std::vector<TelemetryMessage>& msgs);
-
-    Px4LogFields log_fields() const { return {ulog_, index_.get()}; }
 
     const ULogReader*                    ulog_{nullptr};
     std::unique_ptr<logs::ULogLogReader> index_;   // field index over *ulog_

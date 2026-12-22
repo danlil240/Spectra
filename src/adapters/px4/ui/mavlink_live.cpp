@@ -280,8 +280,49 @@ LineSeries* MavlinkLive::plot(uint32_t           id,
     return &line;
 }
 
+LineSeries& MavlinkLive::plot_when_received(const std::string& channel,
+                                            const std::string& field,
+                                            Axes&              ax,
+                                            const std::string& label,
+                                            float              scale)
+{
+    const bool first = ax.series().empty();
+    auto&      line  = ax.line();
+    line.label(label.empty() ? channel + "." + field : label);
+    Feed feed;
+    feed.channel               = channel;
+    feed.field                 = field;
+    feed.scale                 = scale;
+    feeds_[line.instance_id()] = std::move(feed);
+    if (first)
+    {
+        if (ax.xlabel().empty())
+            ax.xlabel("Time (s)");
+        ax.presented_buffer(static_cast<float>(view_s_));
+    }
+    return line;
+}
+
+std::optional<MavlinkLive::LiveField> MavlinkLive::live_field(const Series& s) const
+{
+    const auto it = feeds_.find(s.instance_id());
+    if (it == feeds_.end())
+        return std::nullopt;
+    return LiveField{it->second.channel, it->second.field, it->second.scale};
+}
+
 size_t MavlinkLive::pump(Series& s, Feed& feed)
 {
+    if (feed.connection == 0)
+        for (const auto& candidate : connections_)
+        {
+            const auto fields = channel_fields(*candidate, feed.channel);
+            if (std::find(fields.begin(), fields.end(), feed.field) != fields.end())
+            {
+                feed.connection = candidate->id;
+                break;
+            }
+        }
     const Connection* c = find(feed.connection);
     if (!c)
         return 0;
@@ -304,7 +345,7 @@ size_t MavlinkLive::pump(Series& s, Feed& feed)
             continue;   // out of order: the series keeps its X sorted
         if (feed.gap.gap_before(t) && feed.has_last)
             s.append(0.5 * (feed.last_t + t), nan);   // a break in the line
-        s.append(t, it->value);
+        s.append(t, it->value * feed.scale);
         feed.last_t   = t;
         feed.has_last = true;
         ++added;

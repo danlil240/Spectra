@@ -288,6 +288,28 @@ void Px4LogView::decorate(Axes& ax)
     redecorate(ax, d);
 }
 
+Px4LogView::ModeStrip Px4LogView::mode_strip(const Figure& figure) const
+{
+    ModeStrip out;
+    if (!show_modes_ || timeline_.spans.empty())
+        return out;
+    for (const auto& axp : figure.axes())
+    {
+        const auto it = axp ? decor_.find(axp->instance_id()) : decor_.end();
+        // The bands come first, one per span (see add_timeline()).
+        if (it == decor_.end() || !it->second.modes
+            || it->second.series.size() < timeline_.spans.size())
+            continue;
+        out.axes = axp.get();
+        for (size_t i = 0; i < timeline_.spans.size(); ++i)
+            for (const auto& s : axp->series())
+                if (s->instance_id() == it->second.series[i])
+                    out.bands.push_back({&timeline_.spans[i], s.get()});
+        return out;
+    }
+    return out;
+}
+
 bool Px4LogView::decorates(const Axes& ax) const
 {
     return decor_.count(ax.instance_id()) != 0;

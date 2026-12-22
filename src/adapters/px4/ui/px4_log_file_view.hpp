@@ -115,6 +115,10 @@ class Px4LogFileView final : public ui::logs::LogFileView
     // Both logs start at their first arming.
     bool align_at_arming();
 
+    // Writes the flight modes' names along the top of the first time plot of a
+    // figure on screen.  Within an ImGui frame.
+    void draw_mode_names(const Figure& figure) const;
+
     // ─── Derived plots ───────────────────────────────────────────────────
 
     // Plots an expression over logged fields ("topic.field * 2") in a new

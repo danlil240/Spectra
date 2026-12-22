@@ -222,6 +222,7 @@ void RosLivePlots::set_time_source(TimeSource source, std::span<Figure* const> f
         if (feed.spec.time == source)
             continue;
         feed.spec.time = source;
+        plot.series->set_data_binding(plot_binding(feed.spec));
         if (feed.spec.is_xy())
             continue;
         feed.restart();
@@ -294,6 +295,7 @@ bool RosLivePlots::set_scale(LineSeries& line, double scale, double offset)
     spec.offset         = offset;
     if (own_name)   // a name the user gave stays
         line.label(plot_label(spec));
+    line.set_data_binding(plot_binding(spec));
     return true;
 }
 
@@ -376,7 +378,63 @@ LineSeries* RosLivePlots::plot_when_ready(const std::string& topic,
 
 LineSeries* RosLivePlots::plot_when_ready(const RosPlotSpec& spec, Axes& ax, std::string& error)
 {
+    Feed       feed;
+    const bool first = ax.series().empty();
+    if (!make_feed(spec, ax, feed, error))
+        return nullptr;
+    LineSeries& line = ax.line();
+    line.label(plot_label(feed.spec));
+    if (first && !spec.is_xy())
+        follow_live(ax);
+    attach(line, ax, std::move(feed));
+    ax.auto_fit();
+    return &line;
+}
+
+bool RosLivePlots::bind(LineSeries& line, Axes& ax, const RosPlotSpec& spec, std::string& error)
+{
+    release(line.instance_id());
     Feed feed;
+    if (!make_feed(spec, ax, feed, error))
+        return false;
+    const bool only_live =
+        std::all_of(ax.series().begin(),
+                    ax.series().end(),
+                    [&](const auto& s) { return s.get() == &line || feeds_.count(s.get()) != 0; });
+    if (only_live && !spec.is_xy() && !ax.has_presented_buffer())
+        follow_live(ax);
+    if (line.label().empty())
+        line.label(plot_label(feed.spec));
+    attach(line, ax, std::move(feed));
+    return true;
+}
+
+const RosPlotSpec* RosLivePlots::spec_of(const LineSeries& line) const
+{
+    const auto it = feeds_.find(&line);
+    return it != feeds_.end() && it->second.instance == line.instance_id() ? &it->second.spec
+                                                                           : nullptr;
+}
+
+void RosLivePlots::attach(LineSeries& line, Axes& ax, Feed feed)
+{
+    if (feed.spec.is_xy())
+    {
+        if (ax.xlabel().empty())
+            ax.xlabel(feed.spec.x_field);
+        if (ax.ylabel().empty())
+            ax.ylabel(feed.spec.field);
+    }
+    feed.instance = line.instance_id();
+    line.set_data_binding(plot_binding(feed.spec));
+    feeds_[&line] = std::move(feed);
+}
+
+bool RosLivePlots::make_feed(const RosPlotSpec& spec,
+                             const Axes&        ax,
+                             Feed&              feed,
+                             std::string&       error)
+{
     feed.spec = spec;
     if (spec.is_expression())
     {
@@ -387,7 +445,7 @@ LineSeries* RosLivePlots::plot_when_ready(const RosPlotSpec& spec, Axes& ax, std
         {
             error = !compiled.ok ? compiled.error
                                  : "The expression needs a topic and field for each $variable";
-            return nullptr;
+            return false;
         }
     }
     for (const auto& sp : ax.series())
@@ -396,30 +454,10 @@ LineSeries* RosLivePlots::plot_when_ready(const RosPlotSpec& spec, Axes& ax, std
         if (it != feeds_.end() && it->second.spec.is_xy() != spec.is_xy())
         {
             error = "Lines over time and XY lines need plots of their own";
-            return nullptr;
+            return false;
         }
     }
-    if (topics_known(spec) && !connect(feed, error))
-        return nullptr;
-
-    const bool  first = ax.series().empty();
-    LineSeries& line  = ax.line();
-    line.label(plot_label(feed.spec));
-    feed.instance = line.instance_id();
-    if (spec.is_xy())
-    {
-        if (ax.xlabel().empty())
-            ax.xlabel(spec.x_field);
-        if (ax.ylabel().empty())
-            ax.ylabel(feed.spec.field);
-    }
-    else if (first)
-    {
-        follow_live(ax);
-    }
-    feeds_[&line] = std::move(feed);
-    ax.auto_fit();
-    return &line;
+    return !topics_known(spec) || connect(feed, error);
 }
 
 std::vector<RosLivePlots::Waiting> RosLivePlots::waiting() const
@@ -479,7 +517,10 @@ void RosLivePlots::connect_waiting(std::span<Figure* const> figures)
                               {
                                   for (const auto& sp : ax.series())
                                   {
-                                      if (sp.get() == it->first && sp->label() == name)
+                                      if (sp.get() != it->first)
+                                          continue;
+                                      sp->set_data_binding(plot_binding(feed.spec));
+                                      if (sp->label() == name)
                                           sp->label(plot_label(feed.spec));
                                   }
                               });

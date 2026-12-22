@@ -269,6 +269,7 @@ list(APPEND SPECTRA_ROS_CORE_SOURCES
     plugin/ros_plot_spec.cpp
     plugin/ros_plots_panel.cpp
     plugin/ros_expressions.cpp
+    plugin/ros_saved_state.cpp
     expression_series.cpp
     ui/expression_editor.cpp
     plugin/ros_recording.cpp

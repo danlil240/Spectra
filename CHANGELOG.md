@@ -27,6 +27,10 @@ summarise the main changes rather than listing every commit.
 - ROS menu > Live Plots sets the time window and the history of live ROS plots, and the scale and
   offset of each line.
 - ROS menu > Record Bag records all or chosen topics into an MCAP or SQLite bag.
+- Layouts and workspaces keep the ROS plots, their clock, the fixed frame and the displays of the 3D
+  view. A layout's ROS plots receive data again; for a saved workspace, use ROS menu > Reconnect Saved
+  Plots. File > Open also opens the `.spectra-ros-session` files of `spectra-ros`.
+- `spectra --addon "ROS 2"` brings the last session back; favourite topics are remembered.
 - ROS menu > Expression Editor plots a formula over fields of ROS topics, live or from the open bag.
   Live Plots makes XY plots of two fields of a topic, and can place samples by their header stamp.
 - Plots of a ROS bag show the playhead: drag it to scrub, click the plot to jump there. While a bag is

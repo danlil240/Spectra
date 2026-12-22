@@ -157,8 +157,17 @@ bool RosBagPlots::fill(LineSeries& line, Axes& ax, const RosPlotSpec& wanted, st
         ax.xlabel(spec.is_xy() ? spec.x_field : "Time (s)");
     if (spec.is_xy() && ax.ylabel().empty())
         ax.ylabel(spec.field);
+    line.set_data_binding(plot_binding(spec));
     request(line.instance_id(), spec);
     return true;
+}
+
+const RosPlotSpec* RosBagPlots::spec_of(const LineSeries& line) const
+{
+    if (!bag_.is_open() || bag_generation_ != bag_.generation())
+        return nullptr;
+    const auto it = lines_.find(line.instance_id());
+    return it == lines_.end() ? nullptr : &it->second;
 }
 
 void RosBagPlots::request(uint64_t instance, const RosPlotSpec& spec)
@@ -240,6 +249,7 @@ void RosBagPlots::show(LineSeries& line, Axes& ax, const Pending& read)
     }
     for (double& v : y)
         v = v * spec.scale + spec.offset;
+    line.set_data_binding(plot_binding(spec));
     line.set_x(std::span<const double>(x));
     line.set_y(std::span<const double>(y));
     // The whole recording, not a following window of live data.

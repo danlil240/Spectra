@@ -101,6 +101,14 @@ class RosLivePlots
                                 Axes&              ax,
                                 std::string&       error);
 
+    // Feeds the empty `line` of `ax` instead of adding one (the line of a
+    // layout), waiting for its topics.  False when it cannot be plotted.
+    bool bind(LineSeries& line, Axes& ax, const RosPlotSpec& spec, std::string& error);
+    // Every topic it reads has a known type.
+    bool topics_known(const RosPlotSpec& spec) const;
+    // What a live line shows; null for any other line.
+    const RosPlotSpec* spec_of(const LineSeries& line) const;
+
     // The lines still waiting for their topic.
     struct Waiting
     {
@@ -206,8 +214,9 @@ class RosLivePlots
     void   release_unused(const std::string& topic);
     void   drop_feed(std::unordered_map<const Series*, Feed>::iterator it);
     void   release_unused(const std::vector<std::string>& topics);
-    // Every topic it reads has a known type.
-    bool topics_known(const RosPlotSpec& spec) const;
+    // A feed for `spec` on `ax`, connected when its topics are known.
+    bool make_feed(const RosPlotSpec& spec, const Axes& ax, Feed& feed, std::string& error);
+    void attach(LineSeries& line, Axes& ax, Feed feed);
     // Subscribes the feed's topics (their types are known), starts the fields.
     bool    connect(Feed& feed, std::string& error);
     void    connect_waiting(std::span<Figure* const> figures);

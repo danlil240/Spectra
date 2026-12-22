@@ -54,6 +54,7 @@ constexpr const char* kExpressionId     = "ros.expression_editor";
 constexpr const char* kExpressionTitle  = "Expression Editor";
 constexpr const char* kRecordId         = "ros.bag_record";
 constexpr const char* kRecordTitle      = "Record Bag";
+constexpr const char* kReconnectCommand = "ros.reconnect_plots";
 constexpr const char* kMenu             = "ROS";
 
 // The ROS menu: panel toggles by section, in this order.
@@ -220,7 +221,7 @@ RosPluginWindow::RosPluginWindow(RosPlugin& plugin, WindowHost& host) : plugin_(
                                            [this, spec](Figure& fig)
                                            { add_plot(spec, {}, fig.subplot(1, 1, 1)); });
                                    },
-                               .changed = {}});
+                               .changed = [this] { host_.file_settings_changed(); }});
     expressions_ = std::make_unique<RosExpressions>(
         plugin_.core(),
         RosExpressions::Actions{
@@ -294,6 +295,26 @@ RosPluginWindow::RosPluginWindow(RosPlugin& plugin, WindowHost& host) : plugin_(
                                 transport_->draw(*player, host_.shown_figures());
                         });
             });
+        host_.set_binding_provider(
+            kPlotBindingScheme,
+            [this, &errors](const std::string& uri, Series& series, FigureId figure, uint32_t)
+            {
+                return guarded_value(errors,
+                                     "ROS layout plot",
+                                     BindingResult{},
+                                     [&] { return resolve_binding(uri, series, figure); });
+            });
+        host_.add_file_settings(
+            RosPlugin::kName,
+            [this, &errors](AddonSettings::Target target)
+            {
+                return guarded_value(errors,
+                                     "ROS file settings",
+                                     std::string(),
+                                     [&] { return file_settings(target); });
+            },
+            [this, &errors](const std::string& text)
+            { guarded(errors, "ROS file settings", [&] { restore_file_settings(text); }); });
         if (plugin_.is_app())
         {
             host_.set_app_identity("Spectra ROS",
@@ -320,6 +341,14 @@ RosPluginWindow::RosPluginWindow(RosPlugin& plugin, WindowHost& host) : plugin_(
 RosPluginWindow::~RosPluginWindow()
 {
     PluginErrors& errors = plugin_.errors();
+    // Not when the app closed the figures first: the last write has them.
+    guarded(errors,
+            "ROS last session",
+            [&]
+            {
+                if (!all_figures().empty())
+                    save_last_session();
+            });
     // Nothing of this window is drawn or ticked after this.
     guarded(errors, "ROS detach window", [&] { unregister_all(); });
     // The GPU is idle: the backend frees these once no frame uses them.
@@ -348,6 +377,7 @@ std::vector<std::string> RosPluginWindow::command_ids()
     for (const BagCommand& cmd : bag_commands())
         ids.push_back(cmd.id);
     ids.push_back(kRecordCommand);
+    ids.push_back(kReconnectCommand);
     ids.push_back("ros.open_bag");
     ids.push_back("ros.open_bag_folder");
     ids.push_back("ros.close_bag");
@@ -510,6 +540,9 @@ void RosPluginWindow::register_commands_and_menu()
                     else
                         start_recording({});
                 });
+    add_command(kReconnectCommand,
+                "Reconnect Saved ROS Plots",
+                [this] { reconnect_saved_plots(); });
     add_command("ros.open_bag", "Open ROS Bag...", [this] { open_bag_dialog(false); });
     add_command("ros.open_bag_folder", "Open ROS Bag Folder...", [this] { open_bag_dialog(true); });
     add_command("ros.close_bag", "Close ROS Bag", [this] { request_close_bag(); });
@@ -555,6 +588,11 @@ void RosPluginWindow::register_commands_and_menu()
         layouts.submenu.push_back(std::move(item));
     }
     menu.add(std::move(layouts));
+    MenuAction reconnect;
+    reconnect.label      = "Reconnect Saved Plots";
+    reconnect.command_id = kReconnectCommand;
+    reconnect.on_click   = run(reconnect.command_id);
+    menu.add(std::move(reconnect));
     menu.add_separator();
 
     MenuAction open_bag;
@@ -595,6 +633,8 @@ void RosPluginWindow::unregister_all()
     for (const std::string& id : panel_ids_)
         host_.panels().remove(id);
 #endif
+    host_.remove_file_settings(RosPlugin::kName);   // asks for the settings once more
+    host_.set_binding_provider(kPlotBindingScheme, {});
     panel_ids_.clear();
     if (RosPluginBag* bag = plugin_.bag(); bag && panels_)
         bag->remove_window(*panels_);
@@ -656,6 +696,7 @@ bool RosPluginWindow::background_tick()
                              : 1.0f / 60.0f;
     last_poll_s_       = now_s;
     panels_->poll(now_s, dt);
+    state_tick(now_s);
 
     const std::vector<Figure*> shown = host_.shown_figures();
     const std::vector<Figure*> all   = all_figures();
@@ -759,34 +800,42 @@ void RosPluginWindow::apply_start(const RosStartArgs& start)
     const RosStartConfig& cfg = start.config;
     if (!start.error.empty())
         host_.toasts().error("ROS start options", start.error);
-    if (cfg.window_s)
-        plots_->set_view_seconds(*cfg.window_s, all_figures());
 
-    // A session brings its own panels.
-    if (cfg.session.empty() || !open_session(cfg.session, cfg.window_s))
-    {
-        if (!cfg.layout.empty())
-            show_layout(cfg.layout);
-        else
-            show_layout(cfg.bag.empty() ? "default" : "bag-review");
-    }
-
-    // Before the plots, so that they show the recording.
+    // First, so that the plots show the recording.
+    bool bag_open = false;
     if (!cfg.bag.empty())
     {
         std::string   error;
         RosPluginBag* bag = plugin_.bag();
-        if (!bag || !bag->open(cfg.bag, error))
+        bag_open          = bag && bag->open(cfg.bag, error);
+        if (!bag_open)
             host_.toasts().error("Could not open the bag", error);
+    }
+
+    // A list of topics is the set of plots the user wants; otherwise the last
+    // session comes back.
+    const bool session  = !cfg.session.empty() && open_session(cfg.session);
+    const bool restored = !session && cfg.session.empty() && !cfg.no_restore && cfg.topics.empty()
+                          && restore_last_session();
+    keeps_last_session_ = true;
+    last_autosave_s_    = steady_seconds();
+    if (!session && !cfg.layout.empty())
+        show_layout(cfg.layout);
+    else if (!session && !restored)
+        show_layout(cfg.bag.empty() ? "default" : "bag-review");
+    if (cfg.window_s)
+        plots_->set_view_seconds(*cfg.window_s, all_figures());
+    if (bag_open)
+    {
+        if (restored)
+            bag_opened(cfg.bag);   // the last session may have no bag panel
         else
-        {
-            BagPlayer* player = plugin_.core().bag_player();
-            if (cfg.bag_rate)
-                player->set_rate(*cfg.bag_rate);
-            if (cfg.bag_loop)
-                player->set_loop(*cfg.bag_loop);
             set_status("Opened ROS bag " + cfg.bag, false);
-        }
+        BagPlayer* player = plugin_.core().bag_player();
+        if (cfg.bag_rate)
+            player->set_rate(*cfg.bag_rate);
+        if (cfg.bag_loop)
+            player->set_loop(*cfg.bag_loop);
     }
 
     if (cfg.topics.empty() && cfg.rows * cfg.cols == 1)
@@ -806,52 +855,7 @@ void RosPluginWindow::apply_start(const RosStartArgs& start)
                              colon == std::string::npos ? std::string() : arg.substr(colon + 1),
                              fig.subplot(cfg.rows, cfg.cols, cell));
             }
-        });
-}
-
-bool RosPluginWindow::open_session(const std::string& path, std::optional<double> window_s)
-{
-    LoadResult file = RosSessionManager().read_session(path);
-    if (!file.ok)
-    {
-        host_.toasts().error("Could not open the session", file.error);
-        return false;
-    }
-    if (window_s)
-        file.session.time_window_s = *window_s;
-    apply_session(file.session);
-    session_path_ = path;
-    return true;
-}
-
-void RosPluginWindow::apply_session(const RosSession& session)
-{
-#ifdef SPECTRA_USE_IMGUI
-    for (const std::string& id : panel_ids_)
-    {
-        if (id != kDisplayWindowsId)
-            host_.panels().set_visible(id, session.panels.visible(id));
-    }
-#endif
-    plots_->set_view_seconds(session.time_window_s, all_figures());
-    plots_->set_history_seconds(
-        session.pruning_enabled
-            ? std::max(kDefaultHistorySeconds, session.time_window_s + session.prune_buffer_s)
-            : 0.0);
-    if (session.subscriptions.empty())
-        return;
-    with_new_figure(
-        [this, session](Figure& fig)
-        {
-            const int rows = std::clamp(session.subplot_rows, 1, kMaxGridCells);
-            const int cols = std::clamp(session.subplot_cols, 1, kMaxGridCells);
-            for (int i = 1; i <= rows * cols; ++i)
-                fig.subplot(rows, cols, i);
-            for (const SubscriptionEntry& entry : session.subscriptions)
-            {
-                const int cell = std::clamp(entry.subplot_slot, 1, rows * cols);
-                plot_or_wait(entry.topic, entry.field_path, fig.subplot(rows, cols, cell));
-            }
+            link_time_axes(fig);
         });
 }
 
@@ -1218,13 +1222,12 @@ void RosPluginWindow::open_bag_dialog(bool folder)
 
 bool RosPluginWindow::is_favorite_topic(const std::string& topic) const
 {
-    return favorites_.count(topic) != 0;
+    return plugin_.favorites().count(topic) != 0;
 }
 
 void RosPluginWindow::toggle_favorite_topic(const std::string& topic)
 {
-    if (!favorites_.erase(topic))
-        favorites_.insert(topic);
+    plugin_.toggle_favorite(topic);
 }
 
 }   // namespace spectra::adapters::ros2

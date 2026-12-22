@@ -18,6 +18,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 
 #include "plugin_guard.hpp"
@@ -36,6 +37,9 @@ class SceneImageStore;
 class RosPlugin final : public NativePlugin
 {
    public:
+    // The manifest's name (plugin/CMakeLists.txt).
+    static constexpr const char* kName = "ROS 2";
+
     // Starts ROS (rclcpp without signal handlers when nothing started it yet,
     // then the core).  Refuses with the reason when ROS cannot start.
     static NativePluginCreateResult create(NativePluginHost& host);
@@ -60,6 +64,9 @@ class RosPlugin final : public NativePlugin
     int64_t origin_ns() const { return origin_ns_; }
     // The open bag (one per process); null before start().
     RosPluginBag* bag() { return bag_.get(); }
+    // The user's favourite topics, kept in the config folder.
+    const std::set<std::string>& favorites() const { return favorites_; }
+    void                         toggle_favorite(const std::string& topic);
     // The bag being recorded (one per process); null before start().
     RosRecording* recording() { return recording_.get(); }
 
@@ -74,6 +81,7 @@ class RosPlugin final : public NativePlugin
     // file in its Log Browser too (false).  A bag folder opens the same way and
     // its storage file goes to the Log Browser (true).  Anything else, or a
     // window without ROS panels (the plugin switched off): false.
+    // A .spectra-ros-session file opens its panels and plots (true).
     bool open_from_app(uint32_t window_id, const std::string& path);
 
     // The window whose images the scene's image displays use this frame (the
@@ -93,6 +101,7 @@ class RosPlugin final : public NativePlugin
     RosPluginWindow*                                     scene_owner_{nullptr};
     std::chrono::steady_clock::time_point                last_tick_{};
     int64_t                                              origin_ns_{0};
+    std::set<std::string>                                favorites_;
     std::optional<RosStartArgs>                          start_;
     bool                                                 start_taken_{false};
     uint64_t                                             file_handler_{0};

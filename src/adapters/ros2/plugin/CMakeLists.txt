@@ -15,6 +15,7 @@ endif()
 add_library(spectra_ros_plugin MODULE
     ros_plugin.cpp
     ros_plugin_window.cpp
+    ros_plugin_window_state.cpp
     stb_image_impl.cpp
     ${CMAKE_SOURCE_DIR}/third_party/tinyfiledialogs.cpp
     $<TARGET_OBJECTS:spectra_ros_core_objects>

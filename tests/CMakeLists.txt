@@ -2358,6 +2358,22 @@ if(SPECTRA_USE_ROS2)
     add_test(NAME unit_test_ros_start_config COMMAND unit_test_ros_start_config)
     set_tests_properties(unit_test_ros_start_config PROPERTIES LABELS "ros2")
 
+    # What the ROS add-on stores of its plots and settings.
+    add_executable(unit_test_ros_saved_state
+        ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_saved_state.cpp
+    )
+    target_link_libraries(unit_test_ros_saved_state PRIVATE
+        spectra_ros2_adapter
+        GTest::gtest_main
+    )
+    target_compile_features(unit_test_ros_saved_state PRIVATE cxx_std_20)
+    target_include_directories(unit_test_ros_saved_state PRIVATE
+        ${CMAKE_SOURCE_DIR}/src
+        ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+    )
+    add_test(NAME unit_test_ros_saved_state COMMAND unit_test_ros_saved_state)
+    set_tests_properties(unit_test_ros_saved_state PROPERTIES LABELS "ros2")
+
     # The main app's live ROS plots and the Data sidebar's "ROS 2 topics".
     add_executable(unit_test_ros_topic_provider
         ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_topic_provider.cpp

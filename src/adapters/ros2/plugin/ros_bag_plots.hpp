@@ -67,6 +67,9 @@ class RosBagPlots
     // topic the bag turned out to have.
     bool fill(LineSeries& line, Axes& ax, const RosPlotSpec& spec, std::string& error);
 
+    // What a line of the open bag shows; null for any other line.
+    const RosPlotSpec* spec_of(const LineSeries& line) const;
+
     // The lines of the open bag are read again, placed by `source`.
     void set_time_source(TimeSource source);
 

@@ -3,7 +3,7 @@
 // Px4Timeline — flight modes and events of a loaded ULog, as plain data.
 //
 // Built once per loaded log by build_px4_timeline() (no ImGui, no figures);
-// Px4AppShell draws it on the plots as bands and vertical lines.
+// add_timeline() (px4_log_plots.hpp) draws it on the plots as bands and vertical lines.
 
 #include "adapters/px4/logs/px4_ulog.hpp"
 
@@ -204,8 +204,3 @@ const char* time_origin_key(TimeOrigin origin);
 TimeOrigin  time_origin_from_key(const std::string& key);
 
 }   // namespace spectra::px4
-
-namespace spectra::adapters::px4
-{
-using namespace spectra::px4;
-}

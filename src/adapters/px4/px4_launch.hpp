@@ -29,13 +29,11 @@ struct Px4AppConfig
 
     // What the live link may send (see Px4Bridge).  The *_from_cli flags keep
     // the session from changing them.
-    bool     send_heartbeat{false};
-    bool     rate_requests{true};
-    bool     send_heartbeat_from_cli{false};
-    bool     rate_requests_from_cli{false};
-    double   time_window_s{60.0};
-    uint32_t window_width{1400};
-    uint32_t window_height{800};
+    bool   send_heartbeat{false};
+    bool   rate_requests{true};
+    bool   send_heartbeat_from_cli{false};
+    bool   rate_requests_from_cli{false};
+    double time_window_s{60.0};
 
     // When true, use ChunkedLineSeries for plotting (efficient for large
     // ULog files and long-running live sessions).  Default: false.
@@ -44,24 +42,9 @@ struct Px4AppConfig
     // Memory budget (bytes) for chunked series.  0 = unlimited.
     size_t chunked_memory_budget{0};
 
-    // Where File > Open Recent is persisted.  Empty keeps the list in memory
-    // only; parse_px4_args() fills in Px4RecentFiles::default_path().
-    std::string recent_files_path;
-
-    // Where the session (groups, Link X, last log) is autosaved and restored:
-    // px4_session.json beside px4_recent.json.  Empty turns the session off.
-    std::string session_path;
-    // Folder of layout presets (Plots > Save Layout as Preset).  Empty turns
-    // presets off.
-    std::string presets_dir;
-
     // True when --window-s was given: the session's history window then does
     // not override it.
     bool window_from_cli{false};
-
-    // Prefix of the labels of comparison-log series, so two flights can be
-    // told apart on one axes.
-    std::string comparison_label_prefix{"B: "};
 
     // --export-csv OUT: write the fields of `export_csv` from `ulog_file` to
     // OUT and exit without opening a window.  Empty means the normal app.
@@ -83,8 +66,3 @@ Px4AppConfig parse_px4_args(const std::vector<std::string>& args, std::string& e
 bool is_ulog_path(const std::string& path);
 
 }   // namespace spectra::px4
-
-namespace spectra::adapters::px4
-{
-using namespace spectra::px4;
-}

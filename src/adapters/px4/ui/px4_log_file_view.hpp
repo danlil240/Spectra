@@ -1,8 +1,8 @@
 #pragma once
 
 // Px4LogFileView — the PX4 add-on's view of a ULog in the main app's Log
-// Browser (a ui::logs::LogFileView, see px4_plugin.hpp).  It shows what
-// spectra-px4 shows for a log file: the ULog panel (topics, metadata, info,
+// Browser (a ui::logs::LogFileView, see px4_plugin.hpp).  It shows
+// the ULog panel (topics, metadata, info,
 // parameters, logged messages), fields plotted with their derived signals,
 // flight-mode bands and event lines on their plots, presets drawn into a new
 // figure, and CSV export of the plotted fields (see Px4LogView).

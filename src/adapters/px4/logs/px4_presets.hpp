@@ -78,8 +78,3 @@ size_t resolve_preset_fields(std::vector<SubplotGroup>& groups,
                              const BestInstanceFn&      best_instance_comparison = {});
 
 }   // namespace spectra::px4
-
-namespace spectra::adapters::px4
-{
-using namespace spectra::px4;
-}

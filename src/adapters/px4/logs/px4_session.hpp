@@ -55,15 +55,10 @@ struct Px4Session
     std::string to_json_text() const;
     bool        from_json_text(const std::string& text, std::string& error);
 
-    // <config dir>/px4_session.json, beside px4_recent.json.
+    // <config dir>/px4_session.json.
     static std::string default_path();
     // <config dir>/presets, the folder of layout presets.
     static std::string default_presets_dir();
 };
 
 }   // namespace spectra::px4
-
-namespace spectra::adapters::px4
-{
-using namespace spectra::px4;
-}

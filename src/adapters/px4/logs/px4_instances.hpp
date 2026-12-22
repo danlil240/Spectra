@@ -36,8 +36,3 @@ std::string px4_default_field_label(const std::string& topic,
                                     uint8_t            multi_id);
 
 }   // namespace spectra::px4
-
-namespace spectra::adapters::px4
-{
-using namespace spectra::px4;
-}

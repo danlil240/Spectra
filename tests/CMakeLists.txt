@@ -2700,250 +2700,36 @@ if(SPECTRA_USE_ROS2)
 
 endif()
 
-# PX4 / ULog adapter tests — only built when SPECTRA_USE_PX4 is ON.
-# Pure C++ — no PX4 hardware, no MAVLink network, no ImGui context needed.
-if(SPECTRA_USE_PX4)
-    # PX4 panel helpers — Parameters sorting and stable live-row widget IDs.
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_px4_panel_helpers.cpp)
-        add_executable(unit_test_px4_panel_helpers
-            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_px4_panel_helpers.cpp
-        )
-        target_link_libraries(unit_test_px4_panel_helpers PRIVATE
-            spectra_px4_adapter
-            GTest::gtest_main
-        )
-        target_compile_features(unit_test_px4_panel_helpers PRIVATE cxx_std_20)
-        target_include_directories(unit_test_px4_panel_helpers PRIVATE
-            ${CMAKE_SOURCE_DIR}/src
-            ${CMAKE_SOURCE_DIR}/src/adapters/px4
-        )
-        add_test(NAME unit_test_px4_panel_helpers COMMAND unit_test_px4_panel_helpers)
-        set_tests_properties(unit_test_px4_panel_helpers PROPERTIES LABELS "px4")
-    endif()
-
-    # Px4PlotManager tests — field management and data extraction.
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_px4_plot_manager.cpp)
-        add_executable(unit_test_px4_plot_manager
-            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_px4_plot_manager.cpp
-        )
-        target_link_libraries(unit_test_px4_plot_manager PRIVATE
-            spectra_px4_adapter
-            GTest::gtest
-        )
-        target_compile_features(unit_test_px4_plot_manager PRIVATE cxx_std_20)
-        target_include_directories(unit_test_px4_plot_manager PRIVATE
-            ${CMAKE_SOURCE_DIR}/src
-            ${CMAKE_SOURCE_DIR}/src/adapters/px4
-            ${CMAKE_CURRENT_SOURCE_DIR}/util
-        )
-        target_compile_definitions(unit_test_px4_plot_manager PRIVATE
-            SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-        )
-        add_test(NAME unit_test_px4_plot_manager COMMAND unit_test_px4_plot_manager)
-        set_tests_properties(unit_test_px4_plot_manager PROPERTIES LABELS "px4")
-    endif()
-
-    # Px4Bridge tests — state machine and telemetry channel ring buffer.
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_px4_bridge.cpp)
-        add_executable(unit_test_px4_bridge
-            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_px4_bridge.cpp
-        )
-        target_link_libraries(unit_test_px4_bridge PRIVATE
-            spectra_px4_adapter
-            GTest::gtest
-        )
-        target_compile_features(unit_test_px4_bridge PRIVATE cxx_std_20)
-        target_include_directories(unit_test_px4_bridge PRIVATE
-            ${CMAKE_SOURCE_DIR}/src
-            ${CMAKE_SOURCE_DIR}/src/adapters/px4
-            ${CMAKE_CURRENT_SOURCE_DIR}/util
-        )
-        target_compile_definitions(unit_test_px4_bridge PRIVATE
-            SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-        )
-        add_test(NAME unit_test_px4_bridge COMMAND unit_test_px4_bridge)
-        set_tests_properties(unit_test_px4_bridge PROPERTIES LABELS "px4")
-    endif()
-
-    # MAVLink table and frames; UDP, TCP and serial links over loopback.
-    foreach(_mavlink_test IN ITEMS mavlink_codec mavlink_transport)
-        add_executable(unit_test_${_mavlink_test}
-            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_${_mavlink_test}.cpp
-        )
-        target_link_libraries(unit_test_${_mavlink_test} PRIVATE
-            spectra_px4_adapter
-            GTest::gtest_main
-        )
-        target_compile_features(unit_test_${_mavlink_test} PRIVATE cxx_std_20)
-        target_include_directories(unit_test_${_mavlink_test} PRIVATE
-            ${CMAKE_SOURCE_DIR}/src
-            ${CMAKE_SOURCE_DIR}/src/adapters/px4
-            ${CMAKE_CURRENT_SOURCE_DIR}/util
-        )
-        if(WIN32)
-            target_link_libraries(unit_test_${_mavlink_test} PRIVATE ws2_32)
-        endif()
-        add_test(NAME unit_test_${_mavlink_test} COMMAND unit_test_${_mavlink_test})
-        set_tests_properties(unit_test_${_mavlink_test} PROPERTIES LABELS "px4")
-    endforeach()
-
-    # Px4AppShell tests — argument parsing and offline ULog open flow.
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_px4_app_shell.cpp)
-        add_executable(unit_test_px4_app_shell
-            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_px4_app_shell.cpp
-        )
-        target_link_libraries(unit_test_px4_app_shell PRIVATE
-            spectra_px4_adapter
-            GTest::gtest
-        )
-        target_compile_features(unit_test_px4_app_shell PRIVATE cxx_std_20)
-        target_include_directories(unit_test_px4_app_shell PRIVATE
-            ${CMAKE_SOURCE_DIR}/src
-            ${CMAKE_SOURCE_DIR}/src/adapters/px4
-            ${CMAKE_CURRENT_SOURCE_DIR}/util
-        )
-        target_compile_definitions(unit_test_px4_app_shell PRIVATE
-            SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-        )
-        add_test(NAME unit_test_px4_app_shell COMMAND unit_test_px4_app_shell)
-        set_tests_properties(unit_test_px4_app_shell PROPERTIES LABELS "px4")
-    endif()
-
-    # Px4Session � session file, restore / autosave and layout presets.
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_px4_session.cpp)
-        add_executable(unit_test_px4_session
-            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_px4_session.cpp
-        )
-        target_link_libraries(unit_test_px4_session PRIVATE
-            spectra_px4_adapter
-            GTest::gtest_main
-        )
-        target_compile_features(unit_test_px4_session PRIVATE cxx_std_20)
-        target_include_directories(unit_test_px4_session PRIVATE
-            ${CMAKE_SOURCE_DIR}/src
-            ${CMAKE_SOURCE_DIR}/src/adapters/px4
-        )
-        add_test(NAME unit_test_px4_session COMMAND unit_test_px4_session)
-        set_tests_properties(unit_test_px4_session PROPERTIES LABELS "px4")
-    endif()
-
-    # Built-in presets (JSON data, any_of alternatives, twin axes) and the
-    # ulog:// binding resolver.
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_px4_presets.cpp)
-        add_executable(unit_test_px4_presets
-            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_px4_presets.cpp
-        )
-        target_link_libraries(unit_test_px4_presets PRIVATE
-            spectra_px4_adapter
-            GTest::gtest_main
-        )
-        target_compile_features(unit_test_px4_presets PRIVATE cxx_std_20)
-        target_include_directories(unit_test_px4_presets PRIVATE
-            ${CMAKE_SOURCE_DIR}/src
-            ${CMAKE_SOURCE_DIR}/src/adapters/px4
-        )
-        add_test(NAME unit_test_px4_presets COMMAND unit_test_px4_presets)
-        set_tests_properties(unit_test_px4_presets PROPERTIES LABELS "px4")
-    endif()
-
-    # Derived signals and user formulas - quaternion to Euler, resampling,
-    # tracking error, formulas, and their use through the plot manager, the
-    # Attitude Tracking preset, the session file and Px4AppShell::add_formula.
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_px4_derived.cpp)
-        add_executable(unit_test_px4_derived
-            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_px4_derived.cpp
-        )
-        target_link_libraries(unit_test_px4_derived PRIVATE
-            spectra_px4_adapter
-            GTest::gtest_main
-        )
-        target_compile_features(unit_test_px4_derived PRIVATE cxx_std_20)
-        target_include_directories(unit_test_px4_derived PRIVATE
-            ${CMAKE_SOURCE_DIR}/src
-            ${CMAKE_SOURCE_DIR}/src/adapters/px4
-            ${CMAKE_CURRENT_SOURCE_DIR}/util
-        )
-        add_test(NAME unit_test_px4_derived COMMAND unit_test_px4_derived)
-        set_tests_properties(unit_test_px4_derived PROPERTIES LABELS "px4")
-    endif()
-
-    # Spectrum and Trajectory subplot kinds - the pure data step and kind names.
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_px4_plot_kinds.cpp)
-        add_executable(unit_test_px4_plot_kinds
-            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_px4_plot_kinds.cpp
-        )
-        target_link_libraries(unit_test_px4_plot_kinds PRIVATE
-            spectra_px4_adapter
-            GTest::gtest_main
-        )
-        target_compile_features(unit_test_px4_plot_kinds PRIVATE cxx_std_20)
-        target_include_directories(unit_test_px4_plot_kinds PRIVATE
-            ${CMAKE_SOURCE_DIR}/src
-            ${CMAKE_SOURCE_DIR}/src/adapters/px4
-            ${CMAKE_CURRENT_SOURCE_DIR}/util
-        )
-        add_test(NAME unit_test_px4_plot_kinds COMMAND unit_test_px4_plot_kinds)
-        set_tests_properties(unit_test_px4_plot_kinds PROPERTIES LABELS "px4")
-    endif()
-
-    # Px4Timeline - flight-mode spans and events of a loaded ULog.
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_px4_timeline.cpp)
-        add_executable(unit_test_px4_timeline
-            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_px4_timeline.cpp
-        )
-        target_link_libraries(unit_test_px4_timeline PRIVATE
-            spectra_px4_adapter
-            GTest::gtest_main
-        )
-        target_compile_features(unit_test_px4_timeline PRIVATE cxx_std_20)
-        target_include_directories(unit_test_px4_timeline PRIVATE
-            ${CMAKE_SOURCE_DIR}/src
-            ${CMAKE_SOURCE_DIR}/src/adapters/px4
-        )
-        add_test(NAME unit_test_px4_timeline COMMAND unit_test_px4_timeline)
-        set_tests_properties(unit_test_px4_timeline PROPERTIES LABELS "px4")
-    endif()
-
-    # Parameters table model + .params export, headless CSV export and its
-    # command-line parsing, and the one-call PSD helpers.
-    foreach(_px4_tool_test test_px4_param_tools test_px4_csv_export)
-        if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/${_px4_tool_test}.cpp)
-            add_executable(unit_${_px4_tool_test} ${CMAKE_CURRENT_SOURCE_DIR}/unit/${_px4_tool_test}.cpp)
-            target_link_libraries(unit_${_px4_tool_test} PRIVATE spectra_px4_adapter GTest::gtest_main)
-            target_compile_features(unit_${_px4_tool_test} PRIVATE cxx_std_20)
-            target_include_directories(unit_${_px4_tool_test} PRIVATE
-                ${CMAKE_SOURCE_DIR}/src
-                ${CMAKE_SOURCE_DIR}/src/adapters/px4
-            )
-            add_test(NAME unit_${_px4_tool_test} COMMAND unit_${_px4_tool_test})
-            set_tests_properties(unit_${_px4_tool_test} PROPERTIES LABELS "px4")
-        endif()
-    endforeach()
-
-    # PX4 viewer on the committed ULog fixture (tests/data/ulog): click-to-sort
-    # of the Parameters table through Dear ImGui (no display) and ULog file
-    # drops routed through the WindowManager's shared drop dispatch.
+# Tests of the PX4 add-on library (spectra_px4): logs, MAVLink over loopback,
+# the command line.  No vehicle and no window.
+if(TARGET spectra_px4)
+    set(_px4_tests
+        test_mavlink_codec test_mavlink_transport test_px4_bridge test_px4_csv_export
+        test_px4_derived test_px4_launch test_px4_log_fields test_px4_panel_helpers
+        test_px4_plot_kinds test_px4_presets test_px4_session test_px4_timeline)
+    # The ULog panel on the committed fixture (tests/data/ulog), through ImGui.
     if(SPECTRA_USE_IMGUI AND DEFINED imgui_SOURCE_DIR)
-        foreach(_px4_test test_px4_ulog_sorting test_px4_file_drop)
-            if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/${_px4_test}.cpp)
-                add_executable(unit_${_px4_test} ${CMAKE_CURRENT_SOURCE_DIR}/unit/${_px4_test}.cpp)
-                target_link_libraries(unit_${_px4_test} PRIVATE spectra_px4_adapter GTest::gtest_main)
-                target_compile_features(unit_${_px4_test} PRIVATE cxx_std_20)
-                target_include_directories(unit_${_px4_test} PRIVATE
-                    ${CMAKE_SOURCE_DIR}/src
-                    ${CMAKE_SOURCE_DIR}/src/adapters/px4
-                    ${CMAKE_BINARY_DIR}/generated
-                    ${imgui_SOURCE_DIR}
-                    ${imgui_SOURCE_DIR}/backends
-                )
-                target_compile_definitions(unit_${_px4_test} PRIVATE
-                    SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-                )
-                add_test(NAME unit_${_px4_test} COMMAND unit_${_px4_test})
-                set_tests_properties(unit_${_px4_test} PROPERTIES LABELS "px4")
-            endif()
-        endforeach()
+        list(APPEND _px4_tests test_px4_param_tools test_px4_ulog_sorting)
     endif()
+    foreach(_test IN LISTS _px4_tests)
+        add_executable(unit_${_test} ${CMAKE_CURRENT_SOURCE_DIR}/unit/${_test}.cpp)
+        target_link_libraries(unit_${_test} PRIVATE spectra_px4 GTest::gtest_main)
+        target_compile_features(unit_${_test} PRIVATE cxx_std_20)
+        target_include_directories(unit_${_test} PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_CURRENT_SOURCE_DIR}/util
+            ${CMAKE_BINARY_DIR}/generated
+        )
+        if(DEFINED imgui_SOURCE_DIR)
+            target_include_directories(unit_${_test} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+        endif()
+        target_compile_definitions(unit_${_test} PRIVATE SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+        if(WIN32)
+            target_link_libraries(unit_${_test} PRIVATE ws2_32)
+        endif()
+        add_test(NAME unit_${_test} COMMAND unit_${_test})
+        set_tests_properties(unit_${_test} PROPERTIES LABELS "px4")
+    endforeach()
 endif()
 
 # QA Agents (interactive/manual harnesses; the design review and soak are CTest tests)

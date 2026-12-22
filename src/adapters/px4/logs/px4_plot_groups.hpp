@@ -74,7 +74,7 @@ struct AutoPlotField
     uint8_t     log_id{0};   // 0 primary log, 1 comparison log (see SeriesKey)
     std::string label;
     float       scale{1.0f};   // applied to the extracted values (unit conversion)
-    bool        live{false};   // samples come from the plot manager's live feed
+    bool        live{false};   // samples come from the live MAVLink link
     // Drawn against the subplot's right (twin) Y axis.
     bool right_axis{false};
     // Only in a preset that has not met a log yet: the other sources of this
@@ -143,8 +143,3 @@ struct SubplotGroup
 };
 
 }   // namespace spectra::px4
-
-namespace spectra::adapters::px4
-{
-using namespace spectra::px4;
-}

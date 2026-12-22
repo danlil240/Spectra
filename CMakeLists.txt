@@ -1072,8 +1072,8 @@ if(SPECTRA_USE_WEBGPU)
     message(STATUS "SPECTRA_USE_WEBGPU: ON (inproc mode only; IPC/multiproc not supported on wasm)")
 endif()
 
-# PX4 add-on library — everything PX4 that is not the standalone viewer: the
-# ULog flight-log view of the Log Browser (flight modes, events, params,
+# PX4 add-on library — everything PX4: the ULog flight-log view of the Log
+# Browser (flight modes, events, params,
 # presets, CSV export), live MAVLink (links, decoder, panel, data sidebar
 # source) and the plugin that attaches them to a window.  Core Spectra only
 # offers the extension points (ui/workspace/native_plugin.hpp).  No external
@@ -1118,42 +1118,8 @@ if((SPECTRA_PX4_PLUGIN OR SPECTRA_USE_PX4) AND NOT EMSCRIPTEN)
     endif()
 endif()
 
-# PX4 / ULog adapter (optional) — standalone flight log viewer + MAVLink bridge.
+# spectra-px4, the PX4 viewer (optional).
 if(SPECTRA_USE_PX4 AND TARGET spectra_px4)
-    add_library(spectra_px4_adapter
-        src/adapters/px4/px4_adapter.cpp
-        src/adapters/px4/px4_plot_manager.cpp
-        src/adapters/px4/px4_app_shell.cpp
-        src/adapters/px4/px4_app_shell_menus.cpp
-        src/adapters/px4/ui/live_connection_panel.cpp
-    )
-
-    target_link_libraries(spectra_px4_adapter PUBLIC spectra_px4 spectra)
-    target_compile_features(spectra_px4_adapter PRIVATE cxx_std_20)
-
-    target_include_directories(spectra_px4_adapter PUBLIC
-        ${CMAKE_CURRENT_SOURCE_DIR}/src/adapters/px4
-    )
-    target_include_directories(spectra_px4_adapter PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/src
-        ${CMAKE_CURRENT_SOURCE_DIR}/third_party   # nlohmann/json (session files)
-        ${CMAKE_CURRENT_BINARY_DIR}/generated
-    )
-
-    target_compile_definitions(spectra_px4_adapter PUBLIC SPECTRA_USE_PX4)
-
-    if(WIN32)
-        target_link_libraries(spectra_px4_adapter PRIVATE ws2_32)
-    endif()
-
-    # Forward ImGui include paths so UI panels can find imgui.h.
-    if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3) AND DEFINED imgui_SOURCE_DIR)
-        target_include_directories(spectra_px4_adapter PRIVATE
-            ${imgui_SOURCE_DIR}
-            ${imgui_SOURCE_DIR}/backends
-        )
-    endif()
-
     # spectra-px4: the app started for the PX4 add-on.  Where the add-on is a
     # library that spectra loads, a small program that starts spectra.
     if(SPECTRA_BUILD_APPS AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/adapters/px4/main.cpp)
@@ -1167,13 +1133,12 @@ if(SPECTRA_USE_PX4 AND TARGET spectra_px4)
         endif()
         target_compile_features(spectra-px4 PRIVATE cxx_std_20)
         target_include_directories(spectra-px4 PRIVATE
-            ${CMAKE_CURRENT_SOURCE_DIR}/src/adapters/px4
             ${CMAKE_CURRENT_SOURCE_DIR}/src
             ${CMAKE_CURRENT_BINARY_DIR}/generated
         )
     endif()
 
-    message(STATUS "PX4/ULog adapter enabled")
+    message(STATUS "spectra-px4 enabled")
 endif()
 
 # ─── Convenience INTERFACE targets ────────────────────────────────────────────
@@ -1476,14 +1441,7 @@ if(TARGET spectra-ros)
     )
 endif()
 
-# PX4 adapter deployment (only when built with SPECTRA_USE_PX4=ON)
-if(TARGET spectra_px4_adapter)
-    install(TARGETS spectra_px4_adapter
-        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT px4
-        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT px4
-        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT px4
-    )
-endif()
+# spectra-px4 (only when built with SPECTRA_USE_PX4=ON)
 if(TARGET spectra-px4)
     install(TARGETS spectra-px4 RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT px4)
     # Its own menu entry and icon name, so the add-on does not share files

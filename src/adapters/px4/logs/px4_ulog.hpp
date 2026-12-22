@@ -28,7 +28,3 @@ using spectra::logs::ULogValue;
 }   // namespace spectra::px4
 
 // spectra-px4 (src/adapters/px4/) uses the names of this folder from its own namespace.
-namespace spectra::adapters::px4
-{
-using namespace spectra::px4;
-}

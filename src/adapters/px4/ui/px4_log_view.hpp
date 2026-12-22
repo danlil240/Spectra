@@ -1,7 +1,6 @@
 #pragma once
 
-// Px4LogView — what the main app's log browser adds for an open PX4 ULog, so
-// that it shows what spectra-px4 shows for a log file:
+// Px4LogView — what the main app's log browser adds for an open PX4 ULog:
 //
 //   * the ULog panel (topics with rates and a filter, metadata, info,
 //     parameters, logged messages);

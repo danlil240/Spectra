@@ -1,7 +1,7 @@
 #include "adapters/px4/logs/px4_session.hpp"
 
 #include "adapters/px4/logs/px4_instances.hpp"
-#include "adapters/px4/logs/px4_recent_files.hpp"
+#include "core/config_paths.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -137,14 +137,12 @@ bool field_from_json(const json& j, AutoPlotField& out)
 
 std::string Px4Session::default_path()
 {
-    const std::filesystem::path recent(Px4RecentFiles::default_path());
-    return (recent.parent_path() / "px4_session.json").string();
+    return (user_config_dir() / "px4_session.json").string();
 }
 
 std::string Px4Session::default_presets_dir()
 {
-    const std::filesystem::path recent(Px4RecentFiles::default_path());
-    return (recent.parent_path() / "presets").string();
+    return (user_config_dir() / "presets").string();
 }
 
 std::string Px4Session::to_json_text() const

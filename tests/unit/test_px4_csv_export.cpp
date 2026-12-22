@@ -6,9 +6,9 @@
 #endif
 #include <gtest/gtest.h>
 
-#include "px4_app_shell.hpp"
 #include "adapters/px4/logs/px4_csv_export.hpp"
 #include "adapters/px4/logs/px4_spectrum.hpp"
+#include "adapters/px4/px4_launch.hpp"
 
 #include "io/logs/ulog_log_reader.hpp"
 
@@ -22,7 +22,7 @@
 #include <string>
 #include <vector>
 
-using namespace spectra::adapters::px4;
+using namespace spectra::px4;
 
 namespace
 {

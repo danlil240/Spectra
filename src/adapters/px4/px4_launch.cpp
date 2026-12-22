@@ -7,9 +7,6 @@
 #include <filesystem>
 #include <string_view>
 
-#include "adapters/px4/logs/px4_recent_files.hpp"
-#include "adapters/px4/logs/px4_session.hpp"
-
 namespace spectra::px4
 {
 
@@ -26,9 +23,6 @@ bool is_ulog_path(const std::string& path)
 Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out)
 {
     Px4AppConfig cfg;
-    cfg.recent_files_path = Px4RecentFiles::default_path();
-    cfg.session_path      = Px4Session::default_path();
-    cfg.presets_dir       = Px4Session::default_presets_dir();
 
     static const char* const kUsage =
         "Usage: spectra-px4 [options] [FILE.ulg]\n"

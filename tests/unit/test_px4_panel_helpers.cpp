@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-using namespace spectra::adapters::px4;
+using namespace spectra::px4;
 
 namespace
 {

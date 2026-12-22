@@ -67,8 +67,3 @@ inline std::vector<double> px4_us_to_seconds(std::span<const uint64_t> t_us)
 }
 
 }   // namespace spectra::px4
-
-namespace spectra::adapters::px4
-{
-using namespace spectra::px4;
-}

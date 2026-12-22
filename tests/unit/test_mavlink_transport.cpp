@@ -34,7 +34,7 @@
 #include <utility>
 #include <vector>
 
-using namespace spectra::adapters::px4;
+using namespace spectra::px4;
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
 

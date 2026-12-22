@@ -257,9 +257,9 @@ In the Spectra app the **File** menu works on the window's `.spectra` file:
 | Close Figure | Ctrl+W | Closes the active figure; the last one returns to the start page. |
 | Exit | Ctrl+Q | Quits. |
 
-`spectra-px4` and `spectra-ros` use the same menu bar (File, Edit, View, Plot, the
-app's own menus, Tools, Help) and the same keys: Ctrl+O opens a ULog in `spectra-px4`
-and a session in `spectra-ros`, which also saves its session with Ctrl+S / Ctrl+Shift+S.
+`spectra-px4` starts this app with the PX4 add-on, so its menus and keys are the ones
+above. `spectra-ros` uses the same menu bar (File, Edit, View, Plot, the app's own menus,
+Tools, Help) and the same keys: Ctrl+O opens a session, Ctrl+S / Ctrl+Shift+S save it.
 F12 takes a screenshot of the window in all three apps, and **Help > Keyboard Shortcuts and Mouse
 Gestures** (F1) lists every key.
 

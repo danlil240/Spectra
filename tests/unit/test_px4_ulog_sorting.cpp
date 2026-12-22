@@ -8,10 +8,10 @@
 
 #include <gtest/gtest.h>
 
-#include "px4_plot_manager.hpp"
+#include "adapters/px4/logs/px4_log_fields.hpp"
 #include "ui/theme/theme.hpp"
 #include "adapters/px4/ui/ulog_file_panel.hpp"
-#include "ulog_reader.hpp"
+#include "io/logs/ulog_log_reader.hpp"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -31,7 +31,7 @@
 #endif
 
 namespace fs = std::filesystem;
-using namespace spectra::adapters::px4;
+using namespace spectra::px4;
 
 namespace
 {
@@ -198,17 +198,17 @@ class Px4UlogSortingTest : public ::testing::Test
     void SetUp() override
     {
         ASSERT_TRUE(fs::exists(fixture_path())) << fixture_path();
-        ASSERT_TRUE(reader_.open(fixture_path())) << reader_.last_error();
-        plot_mgr_.load_ulog(reader_);
+        ASSERT_TRUE(log_.open(fixture_path())) << log_.last_error();
         // The panel reads its colours from the theme, as it does in the app.
         spectra::ui::ThemeManager::set_current(&theme_);
     }
 
     void TearDown() override { spectra::ui::ThemeManager::set_current(nullptr); }
 
-    spectra::ui::ThemeManager theme_;
-    ULogReader                reader_;
-    Px4PlotManager            plot_mgr_;
+    spectra::ui::ThemeManager    theme_;
+    spectra::logs::ULogLogReader log_;
+    const ULogReader&            reader_ = log_.ulog();
+    const Px4LogFields           fields_{log_};
 };
 
 }   // namespace
@@ -240,9 +240,9 @@ TEST_F(Px4UlogSortingTest, FixtureParsesWithExpectedContent)
 // Topic tree: topics alphabetical, fields in format order, arrays expanded.
 TEST_F(Px4UlogSortingTest, TopicTreeOrder)
 {
-    EXPECT_EQ(plot_mgr_.available_topics(),
+    EXPECT_EQ(fields_.available_topics(),
               (std::vector<std::string>{"battery_status", "sensor_combined", "vehicle_attitude"}));
-    EXPECT_EQ(plot_mgr_.topic_fields("vehicle_attitude"),
+    EXPECT_EQ(fields_.topic_fields("vehicle_attitude"),
               (std::vector<std::string>{"q[0]",
                                         "q[1]",
                                         "q[2]",
@@ -251,14 +251,14 @@ TEST_F(Px4UlogSortingTest, TopicTreeOrder)
                                         "roll_deg",
                                         "pitch_deg",
                                         "yaw_deg"}));
-    EXPECT_EQ(plot_mgr_.topic_fields("sensor_combined"),
+    EXPECT_EQ(fields_.topic_fields("sensor_combined"),
               (std::vector<std::string>{"gyro_rad[0]", "gyro_rad[1]", "gyro_rad[2]"}));
 }
 
 // Clicking the Parameters headers re-sorts the rows the panel draws.
 TEST_F(Px4UlogSortingTest, ClickToSortParametersTable)
 {
-    ULogFilePanel panel(reader_, plot_mgr_);
+    ULogFilePanel panel(reader_, fields_);
     PanelDriver   ui(panel);
     ui.open_parameters_tab();
     if (HasFatalFailure())
@@ -348,10 +348,9 @@ TEST_F(Px4UlogSortingTest, ReopeningChangedLogResorts)
 {
     const fs::path tmp = fs::temp_directory_path() / "spectra_px4_sort_reopen.ulg";
     fs::copy_file(fixture_path(), tmp, fs::copy_options::overwrite_existing);
-    ASSERT_TRUE(reader_.open(tmp.string()));
-    plot_mgr_.load_ulog(reader_);
+    ASSERT_TRUE(log_.open(tmp.string()));
 
-    ULogFilePanel panel(reader_, plot_mgr_);
+    ULogFilePanel panel(reader_, fields_);
     PanelDriver   ui(panel);
     ui.open_parameters_tab();
     if (HasFatalFailure())
@@ -374,8 +373,7 @@ TEST_F(Px4UlogSortingTest, ReopeningChangedLogResorts)
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
         out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
     }
-    ASSERT_TRUE(reader_.open(tmp.string()));
-    plot_mgr_.load_ulog(reader_);
+    ASSERT_TRUE(log_.open(tmp.string()));
     ui.frame();
     ui.frame();
 

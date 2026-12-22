@@ -391,6 +391,60 @@ TEST_F(Px4PluginTest, ASessionWithoutItsLogStartsEmpty)
     EXPECT_EQ(figure_titles_, std::vector<std::string>{"Flight Overview - px4_fixture.ulg"});
 }
 
+// The link, its switches and the window of the last run are used again, unless
+// the command line gives others.
+TEST_F(Px4PluginTest, TheCommandLineGoesBeforeTheLastSession)
+{
+    const char* const last =
+        R"({"version": 1, "last_file": "", "history_window_s": 25, "link": "udp://:14999",
+            "send_heartbeat": true, "rate_requests": false, "groups": []})";
+    const auto saved = [this]
+    {
+        std::filesystem::remove(dir_ / "px4_session.json");
+        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+        ui_[0]->run_background_ticks();
+        return session_text();
+    };
+    const auto has = [](const std::string& text, const char* entry)
+    { return text.find(entry) != std::string::npos; };
+    std::ofstream(dir_ / "px4_session.json") << last;
+    restart({kLog});
+    std::string s = saved();
+    EXPECT_TRUE(has(s, R"("link": "udp://:14999")")) << s;
+    EXPECT_TRUE(has(s, R"("history_window_s": 25.0)")) << s;
+    EXPECT_TRUE(has(s, R"("send_heartbeat": true)")) << s;
+    EXPECT_TRUE(has(s, R"("rate_requests": false)")) << s;
+
+    std::ofstream(dir_ / "px4_session.json") << last;
+    restart({kLog, "--link", "udp://:0", "--window-s", "20", "--no-heartbeat"});
+    s = saved();
+    EXPECT_TRUE(has(s, R"("link": "udp://:0")")) << s;
+    EXPECT_TRUE(has(s, R"("history_window_s": 20.0)")) << s;
+    EXPECT_TRUE(has(s, R"("send_heartbeat": false)")) << s;
+}
+
+// The other log of a comparison is gone: the first one opens with its own plots.
+TEST_F(Px4PluginTest, ALastSessionWithoutItsSecondLogShowsTheFirst)
+{
+    std::ofstream(dir_ / "px4_session.json")
+        << R"({"version": 1, "comparison_file": "/no/such.ulg", "last_file": ")" << kLog << R"(",
+        "groups": [{"title": "Volts", "fields": [
+            {"topic": "battery_status", "field": "voltage_v"},
+            {"topic": "battery_status", "field": "voltage_v", "log": 1}]}]})";
+    WindowHost& w = restart({});
+    ASSERT_EQ(w.log_browser()->files().size(), 1u);
+    EXPECT_EQ(figure_titles_, std::vector<std::string>{"Last session - px4_fixture.ulg"});
+    const auto figures = registry_.all_ids();
+    ASSERT_FALSE(figures.empty());
+    const auto& axes = registry_.get(figures.back())->axes();
+    ASSERT_EQ(axes.size(), 1u);
+    size_t fields = 0;
+    for (const auto& s : axes[0]->series())
+        fields += s->is_reference_line() ? 0 : 1;
+    EXPECT_EQ(fields, 1u);
+    EXPECT_EQ(loader_->status()[0].problem, "");
+}
+
 TEST_F(Px4PluginTest, LivePlotsOfTheLastSessionWaitForTheVehicle)
 {
     std::ofstream(dir_ / "px4_session.json") << R"({"version": 1, "last_file": "",

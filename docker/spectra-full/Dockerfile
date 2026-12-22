@@ -146,13 +146,12 @@ RUN . /opt/ros/jazzy/setup.sh && \
 # ─── 9. Expected build outputs ───────────────────────────────────────────────
 #   build/libspectra.a               — full GPU library (Vulkan + UI + IPC + PX4)
 #   build/libspectra-core.a          — headless core (no GPU, no ImGui)
-#   build/libspectra_px4_adapter.a   — PX4/ULog adapter
 #   build/libspectra_ros2_adapter.a  — ROS2 adapter + rosbag2
 #   build/libspectra_embed.so        — shared library for C FFI / Python ctypes
 #   build/spectra                    — main application
 #   build/spectra-backend            — multi-process daemon
 #   build/spectra-window             — multi-process window agent
-#   build/spectra-px4                — standalone PX4 flight-log viewer
+#   build/spectra-px4                — starts spectra with the PX4 add-on
 #   build/spectra-ros                — standalone ROS2 visualizer
 #   build/spectra-ros-analyze        — headless bag CSV export tool
 #   build/examples/*                 — ~47 runnable demo programs

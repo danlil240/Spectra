@@ -6,8 +6,7 @@
 // derived signals such as vehicle_attitude.roll_deg (px4_derived.hpp) and
 // user formulas (the pseudo topic kFormulaTopic, whose "field" is the formula).
 //
-// A non-owning view: the reader and the index must outlive it.  Used by
-// spectra-px4's plot manager and by the main app's log browser.
+// A non-owning view: the reader and the index must outlive it.
 
 #include <cstdint>
 #include <string>
@@ -26,8 +25,7 @@ namespace spectra::px4
 {
 
 // What a topic tree lists: the topic keys ("name", "name[N]") and the field
-// paths of one instance.  Implemented over a log (Px4LogFields) and by
-// spectra-px4's plot manager, which also lists live MAVLink channels.
+// paths of one instance.  Implemented over a log (Px4LogFields).
 class Px4TopicLister
 {
    public:
@@ -108,8 +106,3 @@ class Px4LogFields : public Px4TopicLister
 };
 
 }   // namespace spectra::px4
-
-namespace spectra::adapters::px4
-{
-using namespace spectra::px4;
-}

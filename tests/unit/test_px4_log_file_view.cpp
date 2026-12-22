@@ -338,6 +338,13 @@ TEST_F(Px4LogFileViewTest, SeekCentresThePlotsOfTheLog)
     Figure none;
     none.subplot(1, 1, 1);
     EXPECT_FALSE(view_->center_on(none, 10.0));
+
+    // Times of the log, also when the plots count from the arming at 3 s.
+    ASSERT_TRUE(view_->set_time_origin(spectra::px4::TimeOrigin::Arming));
+    panel_.update_figure(fig);
+    ASSERT_TRUE(view_->center_on(fig, 3.0));
+    EXPECT_NEAR(ax.x_limits().min, -1.0, 1e-9);
+    EXPECT_NEAR(ax.x_limits().max, 1.0, 1e-9);
 }
 
 TEST_F(Px4LogFileViewTest, DrawsTheULogViewWithImGui)
@@ -503,6 +510,33 @@ TEST_F(Px4LogFileViewTest, ASecondLogIsDrawnAgainstTheFirst)
     ASSERT_TRUE(view_->set_comparison(0, &figure));
     EXPECT_EQ(view_->comparison(), nullptr);
     EXPECT_EQ(fields_of(ax).size(), 1u);
+    std::error_code ec;
+    std::filesystem::remove(other_path, ec);
+}
+
+TEST_F(Px4LogFileViewTest, ALogWithoutArmingCannotBeAligned)
+{
+    ULogBuilder builder;
+    builder.add_format("battery_status:uint64_t timestamp;float voltage_v");
+    builder.add_subscription(0, 1, "battery_status");
+    const float volts = 12.0f;
+    builder.add_data(1, 1000000, reinterpret_cast<const uint8_t*>(&volts), sizeof(volts));
+    const std::string other_path = builder.write_to_file(temp_path("never_armed.ulg"));
+    ASSERT_TRUE(panel_.open_file(other_path)) << panel_.status();
+    view_ = find_px4_file_view(panel_, id_);
+    ASSERT_NE(view_, nullptr);
+
+    EXPECT_FALSE(view_->align_at_arming());   // nothing to align with yet
+    ASSERT_TRUE(view_->set_comparison(panel_.files().back().id, nullptr));
+    EXPECT_FALSE(view_->align_at_arming());
+    EXPECT_TRUE(panel_.status_is_error());
+    EXPECT_EQ(view_->time_origin(), spectra::px4::TimeOrigin::Boot);
+
+    // Closing the other log ends the comparison.
+    panel_.close_file(panel_.files().back().id);
+    view_ = find_px4_file_view(panel_, id_);
+    ASSERT_NE(view_, nullptr);
+    EXPECT_EQ(view_->comparison(), nullptr);
     std::error_code ec;
     std::filesystem::remove(other_path, ec);
 }

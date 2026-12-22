@@ -172,8 +172,3 @@ SubplotGroup px4_trajectory_group(const Px4LogFields& log);
 void center_axes_on(std::span<Axes* const> axes, double t);
 
 }   // namespace spectra::px4
-
-namespace spectra::adapters::px4
-{
-using namespace spectra::px4;
-}

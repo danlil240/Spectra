@@ -25,6 +25,13 @@
     #include "adapters/px4/ui/mavlink_provider.hpp"
     #include "adapters/px4/ui/mavlink_live.hpp"
 
+    #ifdef SPECTRA_USE_IMGUI
+        #include <imgui.h>
+        #include <imgui_internal.h>
+
+        #include "ui/theme/theme.hpp"
+    #endif
+
 using spectra::Axes;
 using spectra::Figure;
 using spectra::LineSeries;
@@ -494,6 +501,87 @@ TEST(MavlinkLive, AHiddenFigureKeepsItsSamplesWithoutAskingForADraw)
     EXPECT_EQ(on_screen->point_count(), 20u);
     EXPECT_EQ(in_tab->point_count(), 20u);
 }
+
+// Pause holds the window of every live axes while the samples keep coming; the
+// window width applies to plots that exist already.
+TEST(MavlinkLive, PauseHoldsTheViewAndKeepsRecording)
+{
+    Rig rig;
+    rig.bridge->begin_listening();
+    rig.run(50);   // 0 .. 0.98 s
+    Figure      fig;
+    Axes&       ax    = fig.subplot(2, 1, 1);
+    Axes&       other = fig.subplot(2, 1, 2);   // not live: never touched
+    std::string error;
+    LineSeries* s = rig.live.plot(rig.id, "ATTITUDE", "roll", ax, error);
+    ASSERT_NE(s, nullptr) << error;
+    other.xlim(3.0, 4.0);
+    Figure* const shown[] = {&fig};
+    rig.live.tick(shown);
+    ASSERT_TRUE(ax.is_presented_buffer_following());
+
+    rig.live.set_paused(true);
+    EXPECT_TRUE(rig.live.tick(shown));
+    const auto held = ax.x_limits();
+    rig.run(50);
+    rig.live.tick(shown);
+    EXPECT_EQ(s->point_count(), 100u);
+    EXPECT_FALSE(ax.is_presented_buffer_following());
+    EXPECT_DOUBLE_EQ(ax.x_limits().max, held.max);
+
+    rig.live.set_view_seconds(10.0);   // still held
+    rig.live.tick(shown);
+    EXPECT_FALSE(ax.is_presented_buffer_following());
+    EXPECT_FLOAT_EQ(ax.presented_buffer_seconds(), 10.0f);
+
+    rig.live.set_paused(false);
+    EXPECT_TRUE(rig.live.tick(shown));
+    EXPECT_TRUE(ax.is_presented_buffer_following());
+    EXPECT_GT(ax.x_limits().max, held.max);
+    EXPECT_DOUBLE_EQ(other.x_limits().min, 3.0);
+    EXPECT_DOUBLE_EQ(other.x_limits().max, 4.0);
+}
+
+    #ifdef SPECTRA_USE_IMGUI
+TEST(MavlinkLive, ThePanelDrawsAConnection)
+{
+    spectra::ui::ThemeManager theme;
+    spectra::ui::ThemeManager::set_current(&theme);
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = ImVec2(1280.0f, 800.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            tw = 0, th = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+
+    MavlinkLive empty;
+    Rig         rig;
+    rig.bridge->begin_listening();
+    rig.run(10);
+    empty.set_visible(true);
+    rig.live.set_visible(true);
+    float empty_height = 0.0f;
+    for (MavlinkLive* live : {&empty, &rig.live, &rig.live})
+    {
+        ImGui::NewFrame();
+        live->draw();
+        ImGui::Render();
+        const ImGuiWindow* window = ImGui::FindWindowByName("MAVLink");
+        const float        height = window ? window->DC.CursorMaxPos.y : 0.0f;
+        if (live == &empty)
+            empty_height = height;
+        else
+        {
+            EXPECT_GT(height, empty_height);   // the connection's rows
+        }
+    }
+    ImGui::DestroyContext();
+    spectra::ui::ThemeManager::set_current(nullptr);
+}
+    #endif
 
 // ─── MavlinkProvider ─────────────────────────────────────────────────────────
 

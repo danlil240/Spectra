@@ -1637,7 +1637,9 @@ class ImGuiIntegration
 
     void load_logo_textures(VulkanBackend& backend);
     void destroy_logo_textures();
-    void draw_welcome_screen(float display_w, float display_h, float dt);
+    // Over the width @p display_w from @p left: the part of the window that no
+    // docked panel covers.
+    void draw_welcome_screen(float left, float display_w, float display_h, float dt);
     // Runs a welcome-screen action (registry command or WELCOME_*_ID pseudo id).
     void run_welcome_action(const std::string& id);
     // Shows the Topics panel (start page "Topics / connect...").

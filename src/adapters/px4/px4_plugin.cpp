@@ -147,6 +147,12 @@ class Px4Window
         provider_ = host_.data_sidebar().add_provider(
             std::make_unique<ui::data_sidebar::MavlinkProvider>(&live_));
 
+        live_.set_plot_request(
+            [this](uint32_t connection, const std::string& channel, const std::string& field) {
+                problem_.guard("live plot",
+                               [&] { plot_live(connection, channel, field, nullptr); });
+            });
+
         PanelInfo info;
         info.id       = kMavlinkPanelId;
         info.title    = "MAVLink";
@@ -250,8 +256,13 @@ class Px4Window
         std::memcpy(&payload, data, sizeof(payload));
         payload.topic[sizeof(payload.topic) - 1] = '\0';
         payload.field[sizeof(payload.field) - 1] = '\0';
-        if (payload.live || payload.topic[0] == '\0')
+        if (payload.topic[0] == '\0')
             return;
+        if (payload.live)
+        {
+            plot_live(payload.source_id, payload.topic, payload.field, axes);
+            return;
+        }
         Px4LogFileView* view = find_px4_file_view(*logs, payload.source_id);
         if (!view)
         {
@@ -259,6 +270,31 @@ class Px4Window
             return;
         }
         view->plot_payload(payload, axes);
+    }
+
+    // A field of a MAVLink channel, or all of them when @p field is empty.
+    void plot_live(uint32_t           connection,
+                   const std::string& channel,
+                   const std::string& field,
+                   Axes*              axes)
+    {
+        ui::logs::LogBrowserPanel* logs = host_.log_browser();
+        const auto*                c    = live_.find(connection);
+        if (!logs || !c)
+            return;
+        const std::vector<std::string> fields =
+            field.empty() ? ui::live::MavlinkLive::channel_fields(*c, channel)
+                          : std::vector<std::string>{field};
+        // One axes for all of them; without one a figure is made.
+        Axes* ax = fields.empty() ? nullptr : logs->axes_for(axes);
+        if (!ax)
+            return;
+        for (const std::string& f : fields)
+        {
+            std::string error;
+            if (!live_.plot(connection, channel, f, *ax, error))
+                host_.toasts().error("Could not plot " + channel, error);
+        }
     }
 
     // ─── Started for PX4 (spectra --addon PX4) ───────────────────────────

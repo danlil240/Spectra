@@ -1819,7 +1819,10 @@ void ImGuiIntegration::build_empty_ui()
                                255));
 
     // Draw welcome screen with centered logo
-    draw_welcome_screen(io.DisplaySize.x, io.DisplaySize.y, dt);
+    spectra::Rect free_area{0.0f, 0.0f, io.DisplaySize.x, io.DisplaySize.y};
+    if (dock_canvas_override_)
+        free_area = layout_manager_->canvas_rect();
+    draw_welcome_screen(free_area.x, free_area.w, io.DisplaySize.y, dt);
 
     // CSV files dropped or passed on the command line before any figure exists.
     process_pending_opens();
@@ -2286,7 +2289,7 @@ bool ImGuiIntegration::csv_target_has_other_data() const
         slash == std::string::npos ? csv_file_path_ : csv_file_path_.substr(slash + 1));
 }
 
-void ImGuiIntegration::draw_welcome_screen(float display_w, float display_h, float dt)
+void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float display_h, float dt)
 {
     (void)dt;
     namespace tokens   = ui::tokens;
@@ -2296,7 +2299,7 @@ void ImGuiIntegration::draw_welcome_screen(float display_w, float display_h, flo
     // Menu bar height offset
     const float menu_h    = ImGui::GetFrameHeight() + 2.0f;
     const float content_h = std::max(0.0f, display_h - menu_h);
-    const float cx        = std::floor(display_w * 0.5f);
+    const float cx        = std::floor(left + display_w * 0.5f);
 
     ImFont*     body_font    = ImGui::GetFont();
     const float body_size    = ImGui::GetFontSize();

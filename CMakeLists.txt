@@ -1087,6 +1087,7 @@ if((SPECTRA_PX4_PLUGIN OR SPECTRA_USE_PX4) AND NOT EMSCRIPTEN)
         src/adapters/px4/ui/px4_log_plots.cpp
         src/adapters/px4/ui/px4_ulog_binding.cpp
         src/adapters/px4/ui/mavlink_live.cpp
+        src/adapters/px4/ui/mavlink_panel.cpp
         src/adapters/px4/ui/mavlink_provider.cpp
         src/adapters/px4/px4_launch.cpp
         src/adapters/px4/px4_plugin.cpp

@@ -1394,10 +1394,20 @@ int main(int argc, char* argv[])
                     if (diff)
                     {
                         // Figures come as documents: of the ops that still
-                        // reach a window, only a figure's live rate changes
-                        // what it shows.
+                        // reach a window, only a figure's live rate and a new
+                        // knob change what it shows.
                         for (const auto& op : diff->ops)
                         {
+                            if (op.type == spectra::ipc::DiffOp::Type::SET_KNOB_VALUE)
+                            {
+                                if (ui_ctx_ptr && op.f2 < op.f3
+                                    && !ui_ctx_ptr->knob_manager.find(op.str_val))
+                                    ui_ctx_ptr->knob_manager.add_float(op.str_val,
+                                                                       static_cast<float>(op.f1),
+                                                                       static_cast<float>(op.f2),
+                                                                       static_cast<float>(op.f3));
+                                continue;
+                            }
                             if (op.type != spectra::ipc::DiffOp::Type::SET_LIVE_FPS)
                                 continue;
                             spectra::Figure* live = built_figure(op.figure_id);

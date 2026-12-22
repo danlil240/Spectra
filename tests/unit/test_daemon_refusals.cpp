@@ -448,3 +448,53 @@ TEST(DaemonRefusals, PropertyChangesStopAtTheFirstOneRefused)
     }
     EXPECT_EQ(axes_title_of(b.model, b.backend_figure), "first");
 }
+
+// A knob added while a window is open reaches it: windows read the knobs only
+// from their first snapshot, so one plotted later had no slider.
+TEST(DaemonKnobs, AnOpenWindowIsToldAboutANewKnob)
+{
+    FakeBackend b;
+    int         fds[2] = {-1, -1};
+    ASSERT_TRUE(roomy_socketpair(fds));
+    ipc::Connection    window(fds[1]);
+    daemon::ClientSlot slot;
+    slot.conn           = std::make_unique<ipc::Connection>(fds[0]);
+    slot.handshake_done = true;
+    slot.client_type    = daemon::ClientType::AGENT;
+    slot.window_id      = 7;
+    b.clients.push_back(std::move(slot));
+
+    const auto add = [&](const std::string& name, float value)
+    {
+        ipc::ReqAddKnobPayload p;
+        p.figure_id = b.backend_figure;
+        p.name      = name;
+        p.value     = value;
+        p.lower     = -2.0f;
+        p.upper     = 2.0f;
+        daemon::handle_req_add_knob(
+            b.ctx,
+            b.clients[0],
+            b.request(ipc::MessageType::REQ_ADD_KNOB, ipc::encode_req_add_knob(p)));
+        EXPECT_EQ(b.answer(), 0u);
+    };
+    add("a", 0.5f);
+    add("a", 1.5f);   // taken: ignored, and not sent
+    add("b", 1.0f);
+
+    for (const auto& [name, value] : {std::pair{"a", 0.5}, std::pair{"b", 1.0}})
+    {
+        auto m = window.recv();
+        ASSERT_TRUE(m);
+        ASSERT_EQ(m->header.type, ipc::MessageType::STATE_DIFF);
+        const auto diff = ipc::decode_state_diff(m->payload);
+        ASSERT_TRUE(diff);
+        ASSERT_EQ(diff->ops.size(), 1u);
+        const auto& op = diff->ops[0];
+        EXPECT_EQ(op.type, ipc::DiffOp::Type::SET_KNOB_VALUE);
+        EXPECT_EQ(op.str_val, name);
+        EXPECT_EQ(op.f1, value);
+        EXPECT_EQ(op.f2, -2.0);
+        EXPECT_EQ(op.f3, 2.0);
+    }
+}

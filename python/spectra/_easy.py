@@ -1565,6 +1565,8 @@ def hline(
     series = ax.line([-1e12, 1e12], [y, y], label=label)
     _apply_color(series, color)
     series.set_line_width(1.0)
+    if hasattr(series, "_mark_reference_line"):
+        series._mark_reference_line()
     return series
 
 
@@ -1589,6 +1591,8 @@ def vline(
     series = ax.line([x, x], [-1e12, 1e12], label=label)
     _apply_color(series, color)
     series.set_line_width(1.0)
+    if hasattr(series, "_mark_reference_line"):
+        series._mark_reference_line()
     return series
 
 
@@ -1661,6 +1665,13 @@ def fplot(
 _REF_SPAN = 1e12
 
 
+def _knob_list(knobs: dict, names: List[str]) -> Optional[List[float]]:
+    """The values of the sliders ``names``; None while one is not in the backend yet."""
+    if any(n not in knobs for n in names):
+        return None
+    return [float(knobs[n]) for n in names]
+
+
 class _InteractiveHLine:
     __slots__ = ("series", "knob_name")
 
@@ -1668,10 +1679,11 @@ class _InteractiveHLine:
         self.series = series
         self.knob_name = knob_name
 
-    def apply(self, knobs: dict) -> None:
-        if self.knob_name not in knobs:
-            return
-        y = float(knobs[self.knob_name])
+    def values(self, knobs: dict) -> Optional[List[float]]:
+        return _knob_list(knobs, [self.knob_name])
+
+    def apply(self, values: List[float]) -> None:
+        y = values[0]
         self.series.set_data([-_REF_SPAN, _REF_SPAN], [y, y])
 
 
@@ -1682,10 +1694,11 @@ class _InteractiveVLine:
         self.series = series
         self.knob_name = knob_name
 
-    def apply(self, knobs: dict) -> None:
-        if self.knob_name not in knobs:
-            return
-        x = float(knobs[self.knob_name])
+    def values(self, knobs: dict) -> Optional[List[float]]:
+        return _knob_list(knobs, [self.knob_name])
+
+    def apply(self, values: List[float]) -> None:
+        x = values[0]
         self.series.set_data([x, x], [-_REF_SPAN, _REF_SPAN])
 
 
@@ -1698,9 +1711,11 @@ class _InteractiveFplot:
         self.xs = xs
         self.param_names = param_names
 
-    def apply(self, knobs: dict) -> None:
-        pvals = [float(knobs.get(n, 0.0)) for n in self.param_names]
-        ys = [float(self.func(x, *pvals)) for x in self.xs]
+    def values(self, knobs: dict) -> Optional[List[float]]:
+        return _knob_list(knobs, self.param_names)
+
+    def apply(self, values: List[float]) -> None:
+        ys = [float(self.func(x, *values)) for x in self.xs]
         self.series.set_data(self.xs, ys)
 
 
@@ -1736,9 +1751,20 @@ def _poll_knob_values(session) -> dict:
         if payload and payload[0] == P.PAYLOAD_FORMAT_FLATBUFFERS:
             from . import _codec_fb as fb_codec
             return fb_codec.decode_fb_snapshot_knobs(payload)
+    except ConnectionError:
+        raise
     except Exception:
         pass
     return dict(_state._knob_values)
+
+
+def _bind_knobs(binding) -> None:
+    """Keep a series in step with its sliders, opening the figure's window if needed."""
+    _state._interactive_bindings.append(binding)
+    _state._show_if_pending()
+    fig = _state._current_fig
+    if fig is not None and id(fig) not in _state._pending_show:
+        _ensure_interactive_loop()   # the window was open already
 
 
 def _ensure_interactive_loop() -> None:
@@ -1754,14 +1780,25 @@ def _ensure_interactive_loop() -> None:
     def _loop() -> None:
         session = _state._ensure_session()
         session._live_thread_count += 1
+        applied: dict = {}   # binding -> the slider values its series shows
         try:
             while not stop_event.is_set():
-                ipc_sleep(0.05, session)
-                knobs = _poll_knob_values(session)
+                ipc_sleep(session, 0.05)
+                if session._transport is None or not session._transport.is_open:
+                    break
+                try:
+                    knobs = _poll_knob_values(session)
+                except ConnectionError:
+                    break   # the backend is gone
                 _state._knob_values.update(knobs)
-                for binding in _state._interactive_bindings:
+                for binding in list(_state._interactive_bindings):
+                    values = binding.values(knobs)
+                    # Send data only when a slider moved.
+                    if values is None or values == applied.get(binding):
+                        continue
+                    applied[binding] = values
                     try:
-                        binding.apply(knobs)
+                        binding.apply(values)
                     except Exception as e:
                         log.warning("interactive update error: %s", e)
         finally:
@@ -1784,8 +1821,7 @@ def ihline(
     series = hline(y, color=color, label=label)
     ax = _state._ensure_axes()
     _queue_knob(ax, knob_name, y, ymin, ymax)
-    _state._interactive_bindings.append(_InteractiveHLine(series, knob_name))
-    _state._show_if_pending()
+    _bind_knobs(_InteractiveHLine(series, knob_name))
     return series
 
 
@@ -1801,8 +1837,7 @@ def ivline(
     series = vline(x, color=color, label=label)
     ax = _state._ensure_axes()
     _queue_knob(ax, knob_name, x, xmin, xmax)
-    _state._interactive_bindings.append(_InteractiveVLine(series, knob_name))
-    _state._show_if_pending()
+    _bind_knobs(_InteractiveVLine(series, knob_name))
     return series
 
 
@@ -1855,8 +1890,7 @@ def ifplot(
         _queue_knob(ax, name, value, vmin, vmax)
         param_names.append(name)
 
-    _state._interactive_bindings.append(_InteractiveFplot(series, func, xs, param_names))
-    _state._show_if_pending()
+    _bind_knobs(_InteractiveFplot(series, func, xs, param_names))
     return series
 
 

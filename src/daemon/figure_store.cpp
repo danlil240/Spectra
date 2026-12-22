@@ -490,9 +490,9 @@ int32_t FigureStore::add_twin_axes(uint64_t figure_id, uint32_t host_index, bool
         return static_cast<int32_t>(host_index);
     if (host->twin())
         return axes_index_of(*fd, host->twin());
-    // twinx() takes the host's style and x axis; the twin's own y axis
-    // starts at 0..1, as a new axes.
-    host->twinx().ylim(0.0, 1.0);
+    // twinx() takes the host's style and x axis; the twin's own y axis is
+    // autoscaled, as a new axes.
+    host->twinx();
     fd->axes.push_back(host->twin());
     bump_revision();
     if (created)

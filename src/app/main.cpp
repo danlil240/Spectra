@@ -303,6 +303,23 @@ int main(int argc, char* argv[])
     const std::vector<spectra::NativePluginManifest> native_plugins = loadable_native_plugins();
     const spectra::NativeFileTypes native_types = spectra::native_file_types(native_plugins);
 
+    if (!args.addon.empty())
+    {
+        bool found = std::any_of(native_plugins.begin(),
+                                 native_plugins.end(),
+                                 [&](const spectra::NativePluginManifest& m)
+                                 { return spectra::same_addon_name(m.name, args.addon); });
+#ifdef SPECTRA_WITH_PX4_PLUGIN
+        found = found || spectra::same_addon_name(args.addon, spectra::px4::kPx4PluginName);
+#endif
+        if (!found)
+        {
+            std::cerr << "spectra: the add-on " << args.addon
+                      << " is not installed, or was built for another Spectra version\n";
+            return 1;
+        }
+    }
+
     // Positional files open as if dropped on the window.  A missing or
     // unsupported one is still handed over, so the window says so in a toast
     // (started from a file manager or launcher, nobody reads stderr), and the
@@ -328,7 +345,7 @@ int main(int argc, char* argv[])
         SPECTRA_LOG_INFO("app",
                          "native plugin {} available: running in-process",
                          in_process_only->name);
-    else if (layout_path.empty() && open_files.empty())
+    else if (layout_path.empty() && open_files.empty() && args.addon.empty())
         maybe_attach_to_running_daemon();
     else if (!layout_path.empty())
         SPECTRA_LOG_INFO("app", "Opening layout {} (in-process)", layout_path);
@@ -342,6 +359,11 @@ int main(int argc, char* argv[])
     app_cfg.install_signal_handlers = true;   // Ctrl+C / SIGTERM → graceful shutdown
     app_cfg.open_layout             = layout_path;
     app_cfg.open_files              = std::move(open_files);
+    if (!args.addon.empty())
+    {
+        app_cfg.addon_args = args.addon_args;
+        app_cfg.addon_args.insert(app_cfg.addon_args.begin(), args.addon);
+    }
     spectra::App app(app_cfg);
     if (!app.ok())
         return 1;

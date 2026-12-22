@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -21,6 +22,7 @@
 namespace spectra
 {
 class Axes;
+class AxisLinkManager;
 class Backend;
 class Figure;
 class CommandRegistry;
@@ -29,9 +31,15 @@ class FigureManager;
 class FileOpenHandlers;
 class Renderer;
 class ShortcutManager;
+class UlogBindingProvider;
+class UndoManager;
 namespace logs
 {
 class LogReaderRegistry;
+}
+namespace ui
+{
+class ToastQueue;
 }
 namespace ui::shell
 {
@@ -112,6 +120,22 @@ class WindowHost
     virtual void file_settings_changed() {}
     virtual void remove_file_settings(const std::string& /*plugin_name*/) {}
 
+    // Draws a segment of the status bar, left of the frame rate, every frame.
+    virtual uint64_t add_status_segment(std::function<void()> draw) = 0;
+    virtual void     remove_status_segment(uint64_t id)             = 0;
+    // The window's notifications, undo history and linked axes.
+    virtual ui::ToastQueue&  toasts()     = 0;
+    virtual UndoManager&     undo()       = 0;
+    virtual AxisLinkManager& axis_links() = 0;
+    // Resolves the ulog:// bindings of layouts opened in this window; not
+    // owned, null to take it back.
+    virtual void set_ulog_provider(UlogBindingProvider* provider) = 0;
+    // Names the window after the add-on it was started for: "flight.ulg —
+    // Spectra PX4".  `document` says what is open ("" = nothing); a window
+    // with a file of its own shows that file.  Closing it does not ask to save
+    // a window that never had a file.  An empty name gives all of it back.
+    virtual void set_app_identity(std::string name, std::function<std::string()> document) = 0;
+
     // Opens `path` as File > Open would (plugins' file handlers first, then
     // the built-in types).  False when nothing opened it.
     virtual bool open_path(const std::string& path) = 0;
@@ -132,6 +156,13 @@ class NativePluginHost
     virtual std::string              config_dir() const                 = 0;
     virtual std::string_view         build_id() const                   = 0;
     virtual void                     request_redraw(const char* reason) = 0;
+    // The command line after `spectra --addon NAME`, when NAME is this plugin;
+    // nullopt when the program was not started for it.
+    virtual std::optional<std::vector<std::string>> launch_args(
+        std::string_view /*plugin_name*/) const
+    {
+        return std::nullopt;
+    }
 };
 
 // Implemented by the plugin.  All calls come on the main thread.

@@ -104,6 +104,22 @@ TEST(LaunchArgs, KnownDialogFlagIsAccepted)
     EXPECT_TRUE(parse({"--no-native-dialogs"}).warnings.empty());
 }
 
+TEST(LaunchArgs, AddonTakesTheRestOfTheLine)
+{
+    const LaunchArgs a = parse({"--addon", "PX4", "--connect", "udp:14550", "--help", "a.ulg"});
+    EXPECT_TRUE(a.error.empty()) << a.error;
+    EXPECT_EQ(a.addon, "PX4");
+    EXPECT_EQ(a.addon_args,
+              (std::vector<std::string>{"--connect", "udp:14550", "--help", "a.ulg"}));
+    EXPECT_FALSE(a.show_help);
+    EXPECT_TRUE(a.files.empty());
+
+    EXPECT_FALSE(parse({"--addon"}).error.empty());
+    EXPECT_FALSE(parse({"--addon", "--connect"}).error.empty());
+    EXPECT_TRUE(same_addon_name("PX4", "px4"));
+    EXPECT_FALSE(same_addon_name("PX4", "PX"));
+}
+
 TEST(LaunchArgs, DoubleDashMakesEverythingAFile)
 {
     const LaunchArgs a = parse({"--", "--weird-name.csv", "-v"});

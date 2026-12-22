@@ -3,6 +3,7 @@
 #include <utility>
 
 #include "core/config_paths.hpp"
+#include "ui/app/launch_files.hpp"
 #include "ui/workspace/host_build_id.hpp"
 
 namespace spectra
@@ -24,6 +25,14 @@ std::string AppNativePluginHost::config_dir() const
 std::string_view AppNativePluginHost::build_id() const
 {
     return spectra_host_build_id();
+}
+
+std::optional<std::vector<std::string>> AppNativePluginHost::launch_args(
+    std::string_view plugin_name) const
+{
+    if (launch_args_.empty() || !same_addon_name(launch_args_.front(), plugin_name))
+        return std::nullopt;
+    return std::vector<std::string>(launch_args_.begin() + 1, launch_args_.end());
 }
 
 void AppNativePluginHost::request_redraw(const char* reason)

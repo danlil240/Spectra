@@ -79,8 +79,11 @@ std::string open_file_kind_label(std::string_view path);
 
 struct LaunchArgs
 {
-    std::string              layout;     // --layout FILE
-    std::vector<std::string> files;      // positional paths, in order
+    std::string              layout;   // --layout FILE
+    std::vector<std::string> files;    // positional paths, in order
+    // --addon NAME ARGS...: the add-on to start for, and its own arguments.
+    std::string              addon;
+    std::vector<std::string> addon_args;
     std::vector<std::string> warnings;   // unknown options, one line each
     std::string              error;      // non-empty: print it and exit with code 2
     bool                     show_help    = false;
@@ -89,11 +92,15 @@ struct LaunchArgs
 
 // Parses `spectra [OPTIONS] [FILE...]`.  Recognized options: --layout FILE
 // (also --layout=FILE), --version/-v, --help/-h and --no-native-dialogs (read
-// by init_native_dialog_policy(), accepted here).  Everything after "--" is a
+// by init_native_dialog_policy(), accepted here) and --addon NAME, which takes
+// the rest of the line.  Everything after "--" is a
 // file.  Unknown options produce a warning and are otherwise ignored.
 // Positional paths are kept as given; the caller checks they exist and routes
 // them with classify_open_file().
 LaunchArgs parse_launch_args(int argc, const char* const* argv);
+
+// True when @p a and @p b name the same add-on (case does not matter: "px4").
+bool same_addon_name(std::string_view a, std::string_view b);
 
 // Usage text printed by --help.
 std::string launch_usage();

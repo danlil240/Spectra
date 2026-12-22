@@ -157,6 +157,9 @@ class DocumentSession
     // confirm_close_window() then always lets the window close, no
     // crash-recovery copy is written and none is offered.
     void set_document_enabled(bool enabled);
+    // False: a window that never had a file closes without asking (a viewer of
+    // logs or live data).  With a file, unsaved changes are asked about.
+    void set_ask_untitled(bool ask) { ask_untitled_ = ask; }
     bool document_enabled() const { return document_enabled_; }
     // Resolves the open prompt (Save runs save()).
     bool resolve_prompt(UnsavedChangesPrompt::Choice choice);
@@ -254,6 +257,7 @@ class DocumentSession
     bool                      close_confirmed_         = false;
     uint64_t                  close_confirmed_attempt_ = 0;   // the attempt it was given for
     bool                      document_enabled_        = true;
+    bool                      ask_untitled_            = true;
     bool                      recovery_checked_        = false;
     std::vector<std::string>  recovery_files_;
     std::vector<RecoveryInfo> recovery_infos_;

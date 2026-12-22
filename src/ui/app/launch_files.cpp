@@ -195,6 +195,19 @@ LaunchArgs parse_launch_args(int argc, const char* const* argv)
             }
             continue;
         }
+        if (std::strcmp(arg, "--addon") == 0)
+        {
+            if (i + 1 >= argc || !argv[i + 1] || argv[i + 1][0] == '\0' || argv[i + 1][0] == '-')
+            {
+                out.error = "--addon needs the name of an add-on";
+                return out;
+            }
+            out.addon = argv[++i];
+            // All that follows is the add-on's, an empty argument included.
+            for (++i; i < argc; ++i)
+                out.addon_args.emplace_back(argv[i] ? argv[i] : "");
+            return out;
+        }
         if (std::strcmp(arg, "--version") == 0 || std::strcmp(arg, "-v") == 0)
         {
             out.show_version = true;
@@ -213,6 +226,16 @@ LaunchArgs parse_launch_args(int argc, const char* const* argv)
     return out;
 }
 
+bool same_addon_name(std::string_view a, std::string_view b)
+{
+    return std::equal(a.begin(),
+                      a.end(),
+                      b.begin(),
+                      b.end(),
+                      [](unsigned char x, unsigned char y)
+                      { return std::tolower(x) == std::tolower(y); });
+}
+
 std::string launch_usage()
 {
     return "Usage: spectra [OPTIONS] [FILE...]\n"
@@ -228,6 +251,9 @@ std::string launch_usage()
            "  --layout FILE    Open a layout file (saved with File > Export >\n"
            "                   Shareable Layout) and re-resolve its data\n"
            "                   bindings (topics, CSV files).\n"
+           "  --addon NAME [ARG...]\n"
+           "                   Start for an installed add-on, e.g. PX4; everything\n"
+           "                   after its name is the add-on's own command line.\n"
            "  --no-native-dialogs\n"
            "                   Suppress native OS file dialogs (automation / fuzz).\n"
            "  --version, -v    Print version and exit\n"

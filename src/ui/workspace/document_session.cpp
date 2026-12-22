@@ -316,7 +316,8 @@ void DocumentSession::set_document_enabled(bool enabled)
 bool DocumentSession::confirm_close_window(std::function<void()> close_again, uint64_t attempt)
 {
     const bool answered = close_confirmed_ && close_confirmed_attempt_ == attempt;
-    if (!document_enabled_ || answered || !tracker_.is_modified())
+    if (!document_enabled_ || answered || !tracker_.is_modified()
+        || (!ask_untitled_ && path_.empty()))
     {
         flush_view_state();
         return true;

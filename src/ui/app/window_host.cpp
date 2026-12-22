@@ -79,6 +79,27 @@ class WindowHostImpl final : public WindowHost
     {
         return ui_.open_file_fn ? ui_.open_file_fn(path) : false;
     }
+    uint64_t add_status_segment(std::function<void()> draw) override
+    {
+        return ui_.app_shell->status_bar().add_plugin_segment(std::move(draw));
+    }
+    void remove_status_segment(uint64_t id) override
+    {
+        ui_.app_shell->status_bar().remove_plugin_segment(id);
+    }
+    ui::ToastQueue&  toasts() override { return ui_.toasts; }
+    UndoManager&     undo() override { return ui_.undo_mgr; }
+    AxisLinkManager& axis_links() override { return ui_.axis_link_mgr; }
+    void             set_ulog_provider(UlogBindingProvider* provider) override
+    {
+        ui_.layout_session.set_ulog_provider(provider);
+    }
+    void set_app_identity(std::string name, std::function<std::string()> document) override
+    {
+        ui_.document.set_ask_untitled(name.empty());
+        ui_.title_document = name.empty() ? nullptr : std::move(document);
+        ui_.title_app_name = name.empty() ? "Spectra" : std::move(name);
+    }
     std::vector<Figure*> shown_figures() override
     {
         return WindowRuntime::shown_figures(ui_, ui_.fig_mgr->active_figure());

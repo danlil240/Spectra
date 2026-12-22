@@ -605,6 +605,29 @@ TEST(DocumentSession, CloseWindowNeverAsksWhenTheDocumentIsOff)
     EXPECT_TRUE(doc.prompt().is_open());
 }
 
+TEST(DocumentSession, AViewerAsksOnlyAboutItsFile)
+{
+    const fs::path  dir = fresh_dir("viewer_close");
+    auto            fig = figure_with_line();
+    DocumentSession doc;
+    doc.set_snapshot_fn([&]() { return snapshot_of({{1, fig.get()}}); });
+    doc.set_encode_fn([]() { return WorkspaceDocument::encode({"{}", {}}); });
+    doc.set_ask_untitled(false);
+    doc.detect_changes();
+    fig->axes()[0]->title("looked at");
+    doc.detect_changes();
+    ASSERT_TRUE(doc.is_modified());
+    EXPECT_TRUE(doc.confirm_close_window({}));
+    EXPECT_FALSE(doc.prompt().is_open());
+
+    ASSERT_TRUE(doc.save_to((dir / "flight.spectra").string()));
+    fig->axes()[0]->title("changed after saving");
+    doc.detect_changes();
+    EXPECT_FALSE(doc.confirm_close_window([] {}));
+    EXPECT_TRUE(doc.prompt().is_open());
+    fs::remove_all(dir);
+}
+
 TEST(DocumentSession, AutosaveFolderIsPerProgram)
 {
     // One program's crash must not make an unrelated program offer to

@@ -46,6 +46,7 @@
 #include "ui/app/file_open_handlers.hpp"
 #include "ui/app/window_host.hpp"
 #include "ui/app/app_native_plugin_host.hpp"
+#include "ui/app/launch_files.hpp"
 #include "core/config_paths.hpp"
 #include "ui/settings/settings_store.hpp"
 #include "ui/export_dialog.hpp"
@@ -1107,13 +1108,23 @@ void App::init_runtime()
                 rt.data_source_registry,
                 rt.file_open_handlers,
                 []() { WindowManager::wake_from_any_thread(); });
+            rt.native_host->set_launch_args(config_.addon_args);
             rt.native_plugins = std::make_unique<NativePluginLoader>(*rt.native_host);
             rt.native_plugins->load_builtin(builtin_native_plugins());
             if (load_native)
             {
                 if (rt.settings_store)
-                    rt.native_plugins->set_disabled_names(
-                        rt.settings_store->data().disabled_native_plugins);
+                {
+                    // Started for an add-on: it loads for this run even when it
+                    // is switched off in the Plugins panel.
+                    auto disabled = rt.settings_store->data().disabled_native_plugins;
+                    if (!config_.addon_args.empty())
+                        std::erase_if(disabled,
+                                      [&](const std::string& name) {
+                                          return same_addon_name(name, config_.addon_args.front());
+                                      });
+                    rt.native_plugins->set_disabled_names(std::move(disabled));
+                }
                 rt.native_plugins->load_all(native_plugin_search_dirs(),
                                             [](const char* name) -> const char*
                                             { return std::getenv(name); });

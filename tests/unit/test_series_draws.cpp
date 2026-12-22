@@ -22,6 +22,7 @@
 #include <spectra/export.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series3d.hpp>
 #include <spectra/series_image.hpp>
 #include <spectra/series_shapes.hpp>
 #include <spectra/series_stats.hpp>
@@ -229,9 +230,7 @@ void density_lines(Figure& fig)
 
 void density_markers(Figure& fig)
 {
-    fig.subplot(1, 2, 1)
-        .plot(ramp(5000), wave(5000), "o-")
-        .dense_mode(DenseLineMode::Density);
+    fig.subplot(1, 2, 1).plot(ramp(5000), wave(5000), "o-").dense_mode(DenseLineMode::Density);
     fig.subplot(1, 2, 2).plot(ramp(5000), wave(5000), "o").dense_mode(DenseLineMode::Density);
 }
 
@@ -570,6 +569,14 @@ TEST(SeriesDraws, AnEmptiedSeriesStopsDrawing)
          [](Axes& ax) -> Series& { return ax.shapes().rect(0.0f, 0.0f, 2.0f, 1.0f); },
          [](Series& s) { static_cast<ShapeSeries&>(s).clear_shapes(); },
          [](Series& s) { static_cast<ShapeSeries&>(s).rect(0.0f, 0.0f, 2.0f, 1.0f); }},
+        {"line",
+         [](Axes& ax) -> Series& { return ax.plot(kX, kY, "o-"); },
+         [](Series& s) { static_cast<LineSeries&>(s).set_x({}).set_y({}); },
+         [](Series& s) { static_cast<LineSeries&>(s).set_x(kX).set_y(kY); }},
+        {"chunked line",
+         [](Axes& ax) -> Series& { return ax.chunked_line().set_data(kX, kY); },
+         [](Series& s) { static_cast<ChunkedLineSeries&>(s).set_data({}, {}); },
+         [](Series& s) { static_cast<ChunkedLineSeries&>(s).set_data(kX, kY); }},
     };
     for (const Case& c : cases)
     {
@@ -590,6 +597,42 @@ TEST(SeriesDraws, AnEmptiedSeriesStopsDrawing)
         frame.draw(fig);
         EXPECT_EQ(pipelines(frame.backend.series_draws()), full);
     }
+}
+
+TEST(SeriesDraws, HalosAreWiderThanTheirLine)
+{
+    Figure fig({.width = 400, .height = 300});
+    auto&  ax      = fig.subplot(1, 1, 1);
+    auto&  line    = ax.line(kX, kY).width(5.0f);
+    auto&  chunked = ax.chunked_line().set_data(kX, kUp).width(8.0f);
+    auto&  dense   = ax.line(ramp(1000), wave(1000));
+
+    GpuFrame frame;
+    frame.renderer.set_selected_series({&line, &chunked, &dense});
+    frame.draw(fig);
+    const auto d = frame.backend.series_draws();
+    // Line and dots under each; no dots where they would run into each other.
+    ASSERT_EQ(pipelines(d), "line scatter line line scatter line line line");
+    EXPECT_FLOAT_EQ(d[0].pc.line_width, 11.0f);
+    EXPECT_FLOAT_EQ(d[2].pc.line_width, 5.0f);
+    EXPECT_FLOAT_EQ(d[3].pc.line_width, 14.0f);
+    EXPECT_FLOAT_EQ(d[5].pc.line_width, 8.0f);
+}
+
+TEST(SeriesDraws, LinesDrawTheSamplesInView)
+{
+    const auto d = draws_of(
+        [](Axes& ax)
+        {
+            ax.plot(ramp(1001), wave(1001), "o-");   // 100 samples per unit
+            ax.xlim(4.0, 5.0);
+        });
+    ASSERT_EQ(pipelines(d), "line scatter");
+    // One more on each side, for the segments that cross the edges.
+    EXPECT_NEAR(d[0].first / 6.0, 399.0, 1.0);
+    EXPECT_NEAR(d[0].vertices / 6.0, 102.0, 2.0);
+    EXPECT_EQ(d[1].first_instance, d[0].first / 6);
+    EXPECT_EQ(d[1].instances, d[0].vertices / 6 + 1);
 }
 
 // The export and the renderer draw the same primitives, so these hold for both.
@@ -683,6 +726,35 @@ TEST(SeriesDraws, SvgContourLevelsKeepTheAlphaOfTheirColormap)
     }
 }
 
+TEST(SeriesDraws, ChunkedLinesAreExported)
+{
+    const std::string svg = svg_of(
+        [](Axes& ax)
+        {
+            auto& c = ax.chunked_line().set_data(kX, kY).width(3.0f);
+            c.marker_style(MarkerStyle::Circle);
+        });
+    const auto width = svg_values(svg, "line", "stroke-width");
+    ASSERT_EQ(width.size(), 1u) << svg;
+    EXPECT_NEAR(width[0], 4.0, 1e-3) << "3 px and the 1 px every exported line gets";
+    EXPECT_NE(svg.find("class=\"markers\""), std::string::npos);
+}
+
+TEST(SeriesDraws, SvgDensityMarkersFadeAsOnScreen)
+{
+    auto fill = [](Axes& ax)
+    { ax.plot(ramp(5000), wave(5000), "o").dense_mode(DenseLineMode::Density); };
+    const auto gpu = draws_of(fill);
+    ASSERT_EQ(pipelines(gpu), "scatter");
+    ASSERT_LT(gpu[0].pc.color[3], 0.5f);
+    const std::string svg   = svg_of(fill);
+    const auto        group = svg.find("class=\"markers\"");
+    ASSERT_NE(group, std::string::npos);
+    const auto at = svg.find("opacity=\"", group);
+    ASSERT_NE(at, std::string::npos);
+    EXPECT_NEAR(std::strtod(svg.c_str() + at + 9, nullptr), gpu[0].pc.color[3], 0.01);
+}
+
 TEST(SeriesModules, EveryTypeIsFoundAndListsWhatItDraws)
 {
     std::set<std::string> found;
@@ -694,8 +766,7 @@ TEST(SeriesModules, EveryTypeIsFoundAndListsWhatItDraws)
             for (auto& s : ax->series())
             {
                 const SeriesModule* module = find_series_module(*s);
-                if (!module)   // lines and images
-                    continue;
+                ASSERT_NE(module, nullptr);
                 if (module->rebuild)
                     module->rebuild(*s);
                 SeriesDraws draws;
@@ -707,17 +778,21 @@ TEST(SeriesModules, EveryTypeIsFoundAndListsWhatItDraws)
                 for (const auto& p : draws.items())
                 {
                     const bool   outliers = p.points == SeriesPrimitive::Points::Outliers;
-                    const size_t size = p.kind == SeriesPrimitive::Kind::Fill ? g.fill.size() / 3
-                                        : outliers                            ? g.outlier_x.size()
-                                                                              : g.x.size();
+                    const size_t size = p.kind == SeriesPrimitive::Kind::Fill    ? g.fill.size() / 3
+                                        : p.kind == SeriesPrimitive::Kind::Image ? 1
+                                        : outliers ? g.outlier_x.size()
+                                                   : g.x.size();
                     ASSERT_GT(p.count, 0u) << module->name;
-                    EXPECT_LT(p.first + size_t{p.count - 1} * p.stride, size) << module->name;
+                    if (std::string(module->name) != "chunked line")   // may lend fewer points
+                    {
+                        EXPECT_LT(p.first + size_t{p.count - 1} * p.stride, size) << module->name;
+                    }
                 }
                 found.insert(module->name);
             }
     }
-    EXPECT_EQ(found.size(), 9u) << "every module has a series in the scenes";
+    EXPECT_EQ(found.size(), 12u) << "every module has a series in the scenes";
 
-    LineSeries line;
+    LineSeries3D line;
     EXPECT_EQ(find_series_module(line), nullptr);
 }

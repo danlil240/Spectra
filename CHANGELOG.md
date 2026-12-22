@@ -89,8 +89,11 @@ summarise the main changes rather than listing every commit.
   faded), the outline of a translucent bar, histogram, box or violin is no longer faded twice,
   contour levels keep the alpha of a translucent custom colormap, and a contour is drawn at its
   `x_offset()` / `y_offset()`.
-- The fill of a bar, histogram, band or shape whose data is emptied disappears; it stayed on
-  screen.
+- SVG and PDF exports contain chunked lines (`Axes::chunked_line()`), which were missing, and fade
+  the markers of a line in density mode as the screen does.
+- The fill of a bar, histogram, band or shape whose data is emptied disappears, and so does a
+  chunked line; they stayed on screen.
+- The highlight of a selected chunked line follows the line's width.
 
 ## [0.6.0] - 2026-12-18
 

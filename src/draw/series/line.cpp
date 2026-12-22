@@ -1,0 +1,72 @@
+#include "draw/series/modules.hpp"
+
+namespace spectra
+{
+
+namespace
+{
+
+SeriesGeometry geometry(const Series& s)
+{
+    const auto&    line = static_cast<const LineSeries&>(s);
+    SeriesGeometry g;
+    g.x = line.x_data().first(line.point_count());
+    g.y = line.y_data().first(line.point_count());
+    return g;
+}
+
+void sampled(SeriesPrimitive& p, const LineSeries& s)
+{
+    p.samples = true;
+    p.steps   = s.draw_style();
+    if (s.x_is_sorted())
+        p.sorted_x = s.x_data();
+}
+
+void build(const SeriesView& view, SeriesDraws& out)
+{
+    const auto& s       = series_module::as<LineSeries>(view);
+    const auto& style   = s.plot_style();
+    const bool  density = s.dense_mode() == DenseLineMode::Density;
+    if (style.has_line() && s.point_count() >= 2)
+    {
+        auto& p = out.polyline("line", 0, s.point_count(), view.color, s.width(), style.line_style);
+        sampled(p, s);
+        p.density = density;
+    }
+    if (style.has_marker() && s.point_count() > 0)
+    {
+        auto& p = out.markers("line",
+                              0,
+                              s.point_count(),
+                              view.color,
+                              style.marker_size,
+                              style.marker_style);
+        sampled(p, s);
+        p.density = density;
+    }
+}
+
+void halo(const SeriesView& view, SeriesDraws& out)
+{
+    const auto& s = series_module::as<LineSeries>(view);
+    series_module::line_halo(out,
+                             view.color,
+                             s.point_count(),
+                             s.width(),
+                             s.plot_style().has_line(),
+                             s.draw_style(),
+                             s.x_is_sorted() ? s.x_data() : std::span<const float>{});
+}
+
+}   // namespace
+
+const SeriesModule LINE_MODULE = {
+    .name     = "line",
+    .matches  = series_module::matches<LineSeries>,
+    .geometry = geometry,
+    .build    = build,
+    .halo     = halo,
+};
+
+}   // namespace spectra

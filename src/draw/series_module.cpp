@@ -11,6 +11,7 @@ namespace
 // Named here, not self-registered: a static library would drop a module whose
 // file nothing refers to.
 constexpr const SeriesModule* MODULES[] = {
+    &LINE_MODULE,
     &SCATTER_MODULE,
     &BAR_MODULE,
     &HISTOGRAM_MODULE,
@@ -20,6 +21,8 @@ constexpr const SeriesModule* MODULES[] = {
     &STEM_MODULE,
     &SHAPE_MODULE,
     &CONTOUR_MODULE,
+    &IMAGE_MODULE,
+    &CHUNKED_LINE_MODULE,
 };
 
 }   // namespace

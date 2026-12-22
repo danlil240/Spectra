@@ -6,8 +6,6 @@ namespace spectra
 namespace
 {
 
-constexpr float HALO_EXTRA_PX = 6.0f;
-
 SeriesGeometry geometry(const Series& s)
 {
     const auto&    scatter = static_cast<const ScatterSeries&>(s);
@@ -43,7 +41,7 @@ void halo(const SeriesView& view, SeriesDraws& out)
                           0,
                           s.point_count(),
                           view.color,
-                          s.size() + HALO_EXTRA_PX,
+                          s.size() + series_module::HALO_EXTRA_PX,
                           MarkerStyle::FilledCircle);
     // The renderer keeps one lookup texture per series: naming another colormap
     // here would replace it between the halo and the points.

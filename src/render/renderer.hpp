@@ -64,7 +64,7 @@ LineDrawRange compute_line_draw_range(std::span<const float> x,
                                       float                  local_x_min,
                                       float                  local_x_max);
 
-// The `n` to pass to compute_line_draw_range for a Line2D: how many of the
+// The `n` to pass to compute_line_draw_range for a line: how many of the
 // line's data points the draw range may cover.  A plain line has its points
 // in the ssbo, so `n` is bounded by what was uploaded.  An M4-decimated line
 // holds only the kept vertices (far fewer than its points) while the range is
@@ -603,15 +603,12 @@ class Renderer
     {
         Unknown = 0,
         Module,   // drawn by its series module (SeriesGpuData::module)
-        Line2D,
         Line3D,
         Scatter3D,
         Surface3D,
         Mesh3D,
         Shape3D,
-        ChunkedLine2D,   // ChunkedLineSeries — demand-loaded, LoD-aware
-        Image2D,         // ImageSeries — value texture + colormap LUT (Image2D pipeline)
-        Custom,          // Plugin-defined custom series type
+        Custom,   // Plugin-defined custom series type
     };
 
     // Per-series GPU buffers (keyed by series pointer address)
@@ -740,7 +737,7 @@ class Renderer
     };
     std::unordered_map<const Series*, SeriesGpuData> series_gpu_data_;
 
-    // Line2D upload with step corners and/or M4 decimation.  Returns false
+    // Line upload with step corners and/or M4 decimation.  Returns false
     // (and uploads nothing) when the line is drawn from its plain points.
     bool upload_line_geometry(LineSeries&    line,
                               SeriesGpuData& gpu,
@@ -748,21 +745,31 @@ class Renderer
                               double         origin_y,
                               ScaleType      xscale,
                               ScaleType      yscale);
-    // Segment range of a Line2D's ssbo to draw for the visible data points.
+    // Segment range of a line's ssbo to draw for the visible data points.
     static LineDrawRange line_segments_to_draw(const SeriesGpuData& gpu,
                                                const LineDrawRange& range);
 
     // Series modules (draw/series_module.hpp): what a series draws is listed in
     // series_draws_, then drawn from its GPU buffers (render_2d.cpp).
-    SeriesView  series_view(const Series& series, const Color& color) const;
-    void        draw_series_primitives(SeriesGpuData&                   gpu,
+    SeriesView  series_view(const Series& series, const Color& color, float opacity) const;
+    bool        draw_series_primitives(const Series&                    series,
+                                       SeriesGpuData&                   gpu,
                                        const SeriesPushConstants&       base,
-                                       std::span<const SeriesPrimitive> primitives);
+                                       std::span<const SeriesPrimitive> primitives,
+                                       const VisibleRange*              visible,
+                                       double                           view_cx,
+                                       double                           view_cy);
     void        draw_series_markers(SeriesGpuData&         gpu,
                                     SeriesPushConstants    pc,
                                     const SeriesPrimitive& p,
                                     BufferHandle           points,
+                                    uint32_t               first,
                                     uint32_t               count);
+    void        draw_series_image(const ImageSeries& image,
+                                  SeriesGpuData&     gpu,
+                                  float              opacity,
+                                  double             view_cx,
+                                  double             view_cy);
     SeriesDraws series_draws_;
     // Incremented by begin_render_pass(); tags per-pass state such as
     // SeriesGpuData::sorted_ready_serial.
@@ -820,7 +827,7 @@ class Renderer
     // pt_count) as one texture of per-pixel coverage with alpha
     // 1 - (1 - pc.color.a)^coverage.  False (nothing drawn) when the view or
     // the image pipeline is unavailable; the caller then draws the polyline.
-    bool draw_density_line(const LineSeries&          line,
+    bool draw_density_line(const Series&              line,
                            SeriesGpuData&             gpu,
                            const SeriesPushConstants& pc,
                            uint32_t                   first_pt,

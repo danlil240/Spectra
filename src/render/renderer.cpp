@@ -20,6 +20,7 @@
 
 #include "core/axes3d_box.hpp"
 #include "core/axis_scale.hpp"
+#include "draw/series/modules.hpp"
 #include "io/text_metrics.hpp"
 #include "ui/imgui/axes3d_renderer.hpp"
 #include "ui/theme/theme.hpp"
@@ -1668,7 +1669,7 @@ void Renderer::render_axes(AxesBase&   axes,
             }
             // A decimated line was built for one view: rebuild it when the
             // view changes, and switch between full and decimated geometry.
-            if (!need_upload && gpu.type == SeriesType::Line2D)
+            if (!need_upload && gpu.module == &LINE_MODULE && LINE_MODULE.matches(*series_ptr))
             {
                 const auto* line = static_cast<const LineSeries*>(series_ptr.get());
                 const bool  m4   = line_wants_m4(*line, line_view_);

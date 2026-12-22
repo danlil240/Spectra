@@ -14,8 +14,11 @@ namespace spectra
 extern const SeriesModule BAND_MODULE;
 extern const SeriesModule BAR_MODULE;
 extern const SeriesModule BOX_PLOT_MODULE;
+extern const SeriesModule CHUNKED_LINE_MODULE;
 extern const SeriesModule CONTOUR_MODULE;
 extern const SeriesModule HISTOGRAM_MODULE;
+extern const SeriesModule IMAGE_MODULE;
+extern const SeriesModule LINE_MODULE;
 extern const SeriesModule SCATTER_MODULE;
 extern const SeriesModule SHAPE_MODULE;
 extern const SeriesModule STEM_MODULE;
@@ -91,6 +94,38 @@ inline void stat_fill(SeriesDraws&         out,
             stat_edge_color(style, Color{c.r, c.g, c.b}, stat_relative_luminance(view.background));
         edge.a = c.a * edge.a;
         out.polyline(name, 0, outline_points, edge, style.edge_width);
+    }
+}
+
+inline constexpr float HALO_EXTRA_PX = 6.0f;
+
+// Highlight under a line: a wider line, and dots on the samples while they are
+// few enough to be told apart (always when there is no line to widen).
+inline void line_halo(SeriesDraws&           out,
+                      const Color&           color,
+                      size_t                 points,
+                      float                  width,
+                      bool                   has_line,
+                      DrawStyle              steps    = DrawStyle::Default,
+                      std::span<const float> sorted_x = {})
+{
+    constexpr uint32_t MAX_DOTS = 300;
+    if (points < 2)
+        return;
+    const float halo = width + HALO_EXTRA_PX;
+    if (has_line)
+    {
+        auto& p    = out.polyline("halo", 0, points, color, halo);
+        p.samples  = true;
+        p.steps    = steps;
+        p.sorted_x = sorted_x;
+    }
+    if (steps == DrawStyle::Default)
+    {
+        auto& p    = out.markers("halo", 0, points, color, halo + 3.0f, MarkerStyle::FilledCircle);
+        p.samples  = true;
+        p.sorted_x = sorted_x;
+        p.max_in_view = has_line ? MAX_DOTS : 0;
     }
 }
 

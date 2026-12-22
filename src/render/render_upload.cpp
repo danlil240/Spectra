@@ -261,11 +261,9 @@ void Renderer::upload_series_data(Series&   series,
     auto map_x = [&](double x) { return static_cast<float>(to_axis_space(xscale, x) - origin_x); };
     auto map_y = [&](double y) { return static_cast<float>(to_axis_space(yscale, y) - origin_y); };
 
-    // Try 2D series first
+    // The 2D types draw through their module; lines and images have uploads of
+    // their own (steps and fewer points per pixel, textures)
     auto* line = dynamic_cast<LineSeries*>(&series);
-
-    // Try chunked series
-    auto* chunked_line = dynamic_cast<ChunkedLineSeries*>(&series);
 
     // Try 3D series
     auto* line3d    = dynamic_cast<LineSeries3D*>(&series);
@@ -279,14 +277,11 @@ void Renderer::upload_series_data(Series&   series,
     // Try custom plugin series
     auto* custom = dynamic_cast<CustomSeries*>(&series);
 
-    // The other 2D types draw through their module
-    const SeriesModule* module = nullptr;
+    const SeriesModule* module = custom ? nullptr : find_series_module(series);
 
     SeriesType detected = SeriesType::Unknown;
-    if (line)
-        detected = SeriesType::Line2D;
-    else if (chunked_line)
-        detected = SeriesType::ChunkedLine2D;
+    if (module)
+        detected = SeriesType::Module;
     else if (line3d)
         detected = SeriesType::Line3D;
     else if (scatter3d)
@@ -297,12 +292,8 @@ void Renderer::upload_series_data(Series&   series,
         detected = SeriesType::Mesh3D;
     else if (shape3d)
         detected = SeriesType::Shape3D;
-    else if (image)
-        detected = SeriesType::Image2D;
     else if (custom)
         detected = SeriesType::Custom;
-    else if ((module = find_series_module(series)) != nullptr)
-        detected = SeriesType::Module;
 
     auto& gpu = series_gpu_data_[&series];
 
@@ -356,23 +347,14 @@ void Renderer::upload_series_data(Series&   series,
         }
     }
 
-    if (line || module)
+    if (module)
     {
-        SeriesGeometry geometry;
-        if (line)
-        {
-            geometry.x = line->x_data().first(line->point_count());
-            geometry.y = line->y_data().first(line->point_count());
-        }
-        else
-        {
-            if (module->rebuild)
-                module->rebuild(series);
-            geometry = module->geometry(series);
-        }
-        const float* x_data = geometry.x.data();
-        const float* y_data = geometry.y.data();
-        const size_t count  = std::min(geometry.x.size(), geometry.y.size());
+        if (module->rebuild)
+            module->rebuild(series);
+        const SeriesGeometry geometry = module->geometry(series);
+        const float*         x_data   = geometry.x.data();
+        const float*         y_data   = geometry.y.data();
+        const size_t         count    = std::min(geometry.x.size(), geometry.y.size());
 
         if (count == 0)
         {
@@ -511,79 +493,6 @@ void Renderer::upload_series_data(Series&   series,
         {
             gpu.outlier_count = 0;
         }
-
-        series.clear_dirty();
-    }
-    // Handle chunked 2D line series (demand-loaded, LoD-aware)
-    else if (chunked_line)
-    {
-        // Query visible data: use full range when no specific viewport is available.
-        // The renderer's render_series() will clip to the actual viewport.
-        // We use a generous max_points budget to maintain visual fidelity.
-        auto vis = chunked_line->visible_data(-std::numeric_limits<float>::max(),
-                                              std::numeric_limits<float>::max(),
-                                              65536);
-
-        size_t count = vis.x.size();
-        if (count == 0)
-        {
-            series.clear_dirty();
-            return;
-        }
-
-        // WS-5.2: Skip re-upload if data and origin haven't changed significantly.
-        // Small pans are handled by the data_offset push constant in render_series()
-        // without requiring GPU buffer re-upload.
-        // A dirty series always re-uploads: data mutations (set_data, append_batch,
-        // erase_before, ...) can leave both the total and the visible point count
-        // unchanged (e.g. a sliding window), so counts alone cannot detect them.
-        // The skip only applies to clean series re-uploaded for origin drift.
-        const auto current_generation = static_cast<uint64_t>(chunked_line->point_count());
-        const bool count_changed      = (count != gpu.uploaded_count);
-        const bool origin_moved  = (std::abs(static_cast<double>(gpu.origin_x) - origin_x) > 1.0
-                                   || std::abs(static_cast<double>(gpu.origin_y) - origin_y) > 1.0);
-        const bool scale_changed = gpu.upload_xscale != xscale || gpu.upload_yscale != yscale;
-        const bool needs_upload  = series.is_dirty() || count_changed || origin_moved
-                                  || scale_changed || !gpu.ssbo
-                                  || (current_generation != gpu.data_generation);
-
-        if (!needs_upload)
-        {
-            series.clear_dirty();
-            return;
-        }
-
-        size_t byte_size = count * 2 * sizeof(float);
-        if (!gpu.ssbo || gpu.ssbo_capacity < count)
-        {
-            if (gpu.ssbo)
-                backend_.destroy_buffer(gpu.ssbo);
-            size_t alloc_count = count * 2;
-            gpu.ssbo =
-                backend_.create_buffer(BufferUsage::Storage, alloc_count * 2 * sizeof(float));
-            gpu.ssbo_capacity = alloc_count;
-        }
-
-        size_t floats_needed = count * 2;
-        if (upload_scratch_.size() < floats_needed)
-            upload_scratch_.resize(floats_needed);
-
-        const double xoff = series.x_offset();
-        const double yoff = series.y_offset();
-        for (size_t i = 0; i < count; ++i)
-        {
-            upload_scratch_[i * 2]     = map_x(static_cast<double>(vis.x[i]) + xoff);
-            upload_scratch_[i * 2 + 1] = map_y(static_cast<double>(vis.y[i]) + yoff);
-        }
-
-        backend_.upload_buffer(gpu.ssbo, upload_scratch_.data(), byte_size);
-        store_line_points(gpu, series, upload_scratch_.data(), count);
-        gpu.uploaded_count  = count;
-        gpu.origin_x        = origin_x;
-        gpu.origin_y        = origin_y;
-        gpu.data_generation = current_generation;
-        gpu.upload_xscale   = xscale;
-        gpu.upload_yscale   = yscale;
 
         series.clear_dirty();
     }

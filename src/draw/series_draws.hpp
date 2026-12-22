@@ -4,7 +4,8 @@
 //
 // A series module (draw/series_module.hpp) lists them once.  The renderer
 // draws them from the series' uploaded buffers, the SVG / PDF export from the
-// same geometry on the CPU, so a series cannot look different in the two.
+// same geometry on the CPU, so a series cannot look different in the two.  How
+// many of a line's points an output needs is its own business.
 
 #include <cstdint>
 #include <span>
@@ -16,6 +17,7 @@ namespace spectra
 {
 
 class Colormap;
+class ImageSeries;
 
 struct SeriesPrimitive
 {
@@ -24,6 +26,7 @@ struct SeriesPrimitive
         Fill,       // triangles of fill vertices [first, first + count), alpha per vertex
         Polyline,   // joined line through points [first, first + count), broken at NaN
         Markers,    // a marker at points first, first + stride, ... (`count` of them)
+        Image,      // the grid of `image` over its extent, at the opacity color.a
     };
     enum class Points : uint8_t
     {
@@ -48,6 +51,17 @@ struct SeriesPrimitive
     float           value_min = 0.0f;      // colormap range
     float           value_max = 1.0f;
     bool            flat      = false;   // all in `color`, whatever the colormap
+
+    // Polylines and markers through all samples of a line, from the first on.
+    // An output may leave out samples that make no difference to the picture:
+    // those outside the view, or too many for a pixel column.
+    bool                   samples = false;
+    std::span<const float> sorted_x;                           // their x, when ascending
+    DrawStyle              steps       = DrawStyle::Default;   // corners between the samples
+    bool                   density     = false;   // DenseLineMode::Density: fade with their number
+    uint32_t               max_in_view = 0;       // draw none when more are in view (0: no limit)
+
+    const ImageSeries* image = nullptr;
 
     // What this part is, e.g. "box-median": the class of its SVG elements.
     const char* name = "";
@@ -87,6 +101,13 @@ class SeriesDraws
         auto& p  = add(SeriesPrimitive::Kind::Markers, name, first, count, color);
         p.size   = size;
         p.marker = marker;
+        return p;
+    }
+
+    SeriesPrimitive& image(const char* name, const ImageSeries& image, float opacity)
+    {
+        auto& p = add(SeriesPrimitive::Kind::Image, name, 0, 1, Color{0.0f, 0.0f, 0.0f, opacity});
+        p.image = &image;
         return p;
     }
 

@@ -92,7 +92,7 @@ void set_line_dash(SeriesPushConstants& pc, LineStyle style, float width)
 
 }   // namespace
 
-// Segment range of a Line2D's ssbo to draw for the visible point range:
+// Segment range of a line's ssbo to draw for the visible point range:
 // the plain points, the step vertices between the visible data points, or
 // every vertex of an M4-decimated line (built for the visible range only).
 LineDrawRange Renderer::line_segments_to_draw(const SeriesGpuData& gpu, const LineDrawRange& range)
@@ -124,14 +124,26 @@ LineDrawRange Renderer::line_segments_to_draw(const SeriesGpuData& gpu, const Li
 
 // Draws what a series module listed, from the series' uploaded buffers.  `base`
 // holds what every primitive shares (offset, opacity); counts are bounded by
-// what was uploaded.
-void Renderer::draw_series_primitives(SeriesGpuData&                   gpu,
+// what was uploaded.  Samples outside `visible` are left out.  True when a line
+// was drawn as its density texture.
+bool Renderer::draw_series_primitives(const Series&                    series,
+                                      SeriesGpuData&                   gpu,
                                       const SeriesPushConstants&       base,
-                                      std::span<const SeriesPrimitive> primitives)
+                                      std::span<const SeriesPrimitive> primitives,
+                                      const VisibleRange*              visible,
+                                      double                           view_cx,
+                                      double                           view_cy)
 {
     using Kind = SeriesPrimitive::Kind;
+
+    bool drew_density = false;
     for (const SeriesPrimitive& p : primitives)
     {
+        if (p.kind == Kind::Image)
+        {
+            draw_series_image(*p.image, gpu, p.color.a, view_cx, view_cy);
+            continue;
+        }
         const bool   outliers = p.points == SeriesPrimitive::Points::Outliers;
         const size_t uploaded = p.kind == Kind::Fill ? gpu.fill_vertex_count
                                 : outliers           ? gpu.outlier_count
@@ -140,11 +152,37 @@ void Renderer::draw_series_primitives(SeriesGpuData&                   gpu,
             continue;
         const auto available = static_cast<uint32_t>(uploaded) - p.first;
 
+        // Points and segments to draw.  Visible limits are absolute, sorted_x is
+        // relative to the series offset: convert in double, then to float.
+        LineDrawRange range;
+        range.first_pt = p.first;
+        range.pt_count = std::min(p.count, (available + p.stride - 1) / p.stride);
+        if (p.samples)
+        {
+            const size_t n    = line_draw_point_limit(p.count, uploaded, gpu.line_decimated);
+            const double xoff = series.x_offset();
+            range.pt_count    = static_cast<uint32_t>(n);
+            if (!p.sorted_x.empty())
+                range = compute_line_draw_range(
+                    p.sorted_x,
+                    n,
+                    /*x_sorted=*/true,
+                    visible != nullptr,
+                    visible ? static_cast<float>(visible->x_min - xoff) : 0.0f,
+                    visible ? static_cast<float>(visible->x_max - xoff) : 0.0f);
+        }
+        if (range.pt_count == 0 || (p.max_in_view > 0 && range.pt_count > p.max_in_view))
+            continue;
+
         SeriesPushConstants pc = base;
         pc.color[0]            = p.color.r;
         pc.color[1]            = p.color.g;
         pc.color[2]            = p.color.b;
         pc.color[3]            = p.color.a;
+        const float density    = p.density && line_view_.valid
+                                     ? data::density_alpha(range.pt_count, line_view_.columns)
+                                     : 1.0f;
+        pc.color[3] *= density;
         switch (p.kind)
         {
             case Kind::Fill:
@@ -153,33 +191,67 @@ void Renderer::draw_series_primitives(SeriesGpuData&                   gpu,
                 cmd().bind_pipeline(stat_fill_pipeline_);
                 cmd().push_constants(pc);
                 cmd().bind_buffer(gpu.fill_buffer, 0);
-                cmd().draw(std::min(p.count, available), p.first);
+                cmd().draw(range.pt_count, p.first);
                 break;
             case Kind::Polyline:
             {
-                const uint32_t count = std::min(p.count, available);
-                if (count < 2)
+                range.first_seg = range.first_pt;
+                range.seg_count = range.pt_count - 1;
+                if (p.samples)
+                    range = line_segments_to_draw(gpu, range);
+                if (range.seg_count == 0)
                     break;
                 pc.line_width = p.size;
+                // Translucent segments build up where they overlap.  A solid line
+                // is drawn as one coverage texture instead: hundreds of 8-bit
+                // blends per pixel would stall short of the line colour.
+                if (density < 1.0f && p.line == LineStyle::Solid && !gpu.line_transformed
+                    && draw_density_line(series,
+                                         gpu,
+                                         pc,
+                                         range.first_pt,
+                                         range.pt_count,
+                                         view_cx,
+                                         view_cy))
+                {
+                    drew_density = true;
+                    break;
+                }
                 set_line_dash(pc, p.line, p.size);
-                draw_polyline(pc, gpu, p.first, count - 1);
+                draw_polyline(pc, gpu, range.first_seg, range.seg_count);
                 break;
             }
             case Kind::Markers:
+            {
+                uint32_t first = range.first_pt;
+                if (p.samples && gpu.line_transformed)
+                {
+                    // Step corners replaced the points; those for markers follow
+                    // the line's vertices.
+                    if (gpu.marker_count == 0)
+                        break;
+                    first += gpu.marker_base;
+                }
                 draw_series_markers(gpu,
                                     pc,
                                     p,
                                     outliers ? gpu.outlier_buffer : gpu.ssbo,
-                                    std::min(p.count, (available + p.stride - 1) / p.stride));
+                                    first,
+                                    range.pt_count);
                 break;
+            }
+            case Kind::Image:
+                break;   // drawn above
         }
     }
+    return drew_density;
 }
 
 void Renderer::draw_series_markers(SeriesGpuData&         gpu,
                                    SeriesPushConstants    pc,
                                    const SeriesPrimitive& p,
                                    BufferHandle           points,
+                                   uint32_t               first,
                                    uint32_t               count)
 {
     if (count == 0 || !points)
@@ -223,23 +295,78 @@ void Renderer::draw_series_markers(SeriesGpuData&         gpu,
     // The first point is the first *instance*: scatter.vert reads
     // points[gl_InstanceIndex] and uses gl_VertexIndex % 6 as the corner.
     if (p.stride == 1)
-        cmd().draw_instanced(6, count, 0, p.first);
+        cmd().draw_instanced(6, count, 0, first);
     else
         for (uint32_t i = 0; i < count; ++i)
-            cmd().draw_instanced(6, 1, 0, p.first + i * p.stride);
+            cmd().draw_instanced(6, 1, 0, first + i * p.stride);
 }
 
-SeriesView Renderer::series_view(const Series& series, const Color& color) const
+void Renderer::draw_series_image(const ImageSeries& image,
+                                 SeriesGpuData&     gpu,
+                                 float              opacity,
+                                 double             view_cx,
+                                 double             view_cy)
+{
+    if (!require_pipeline(image2d_pipeline_, "image"))
+        return;
+    // A CVD preview toggle rebuilds the lookup table (cheap otherwise).
+    if (!image.is_rgba() && gpu.lut_cvd != cvd_preview_)
+        upload_image_textures(image, gpu);
+    const TextureHandle lut = image.is_rgba() ? gpu.image_texture : gpu.lut_texture;
+    if (!gpu.image_texture || !lut)
+        return;   // e.g. grid larger than the device texture limit
+    // Quad corners in axis space relative to the view centre (the
+    // projection is centred there, see render_axes).  On a log axis
+    // the corners are mapped; the grid is stretched linearly between.
+    const double ax0 = to_axis_space(gpu.upload_xscale, image.x0()) - view_cx;
+    const double ax1 = to_axis_space(gpu.upload_xscale, image.x1()) - view_cx;
+    const double ay0 = to_axis_space(gpu.upload_yscale, image.y0()) - view_cy;
+    const double ay1 = to_axis_space(gpu.upload_yscale, image.y1()) - view_cy;
+    if (!std::isfinite(ax0) || !std::isfinite(ax1) || !std::isfinite(ay0) || !std::isfinite(ay1))
+        return;
+    SeriesPushConstants ipc{};
+    ipc.color[3]        = opacity;
+    ipc.opacity         = opacity;
+    ipc.dash_pattern[0] = static_cast<float>(ax0);
+    ipc.dash_pattern[1] = static_cast<float>(ax1);
+    ipc.dash_pattern[2] = static_cast<float>(ay0);
+    ipc.dash_pattern[3] = static_cast<float>(ay1);
+    ipc.dash_pattern[4] = image.vmin();
+    ipc.dash_pattern[5] = image.vmax();
+    // Flags: keep in sync with src/gpu/shaders/image2d.frag.
+    int flags = 0;
+    if (image.interpolation() == ImageInterpolation::Bilinear)
+        flags |= 1;
+    if (image.is_rgba())
+        flags |= 2;
+    if (!image.levels().empty())
+        flags |= 4;
+    if (image.node_aligned())
+        flags |= 8;
+    if (image.origin() == ImageOrigin::Upper)
+        flags |= 16;
+    ipc.dash_count = flags;
+    cmd().bind_pipeline(image2d_pipeline_);
+    cmd().push_constants(ipc);
+    cmd().bind_texture(gpu.image_texture, 0);
+    cmd().bind_texture(lut, 1);
+    cmd().draw(6);
+}
+
+SeriesView Renderer::series_view(const Series& series, const Color& color, float opacity) const
 {
     const auto& bg = plot_colors().bg_canvas;
-    SeriesView  view{.series = series, .color = color, .background = Color{bg.r, bg.g, bg.b}};
+    SeriesView  view{.series     = series,
+                     .color      = color,
+                     .background = Color{bg.r, bg.g, bg.b},
+                     .opacity    = opacity};
     view.recolor = [](const void* self, const Color& c)
     { return static_cast<const Renderer*>(self)->series_view_color(c); };
     view.recolor_ctx = this;
     return view;
 }
 
-bool Renderer::draw_density_line(const LineSeries&          line,
+bool Renderer::draw_density_line(const Series&              line,
                                  SeriesGpuData&             gpu,
                                  const SeriesPushConstants& pc,
                                  uint32_t                   first_pt,
@@ -277,15 +404,16 @@ bool Renderer::draw_density_line(const LineSeries&          line,
 
     if (!gpu.density_texture || !(gpu.density_key == key))
     {
-        const auto   xs   = line.x_data();
-        const auto   ys   = line.y_data();
-        const size_t n    = std::min({line.point_count(), xs.size(), ys.size()});
-        const size_t end  = std::min(n, static_cast<size_t>(first_pt) + pt_count);
-        const double xoff = line.x_offset();
-        const double yoff = line.y_offset();
-        const double sx   = static_cast<double>(v.columns) / (ax1 - ax0);
-        const double sy   = static_cast<double>(v.rows) / (ay1 - ay0);
-        auto         px   = [&](size_t i)
+        const SeriesGeometry g    = gpu.module->geometry(line);
+        const auto           xs   = g.x;
+        const auto           ys   = g.y;
+        const size_t         n    = std::min(xs.size(), ys.size());
+        const size_t         end  = std::min(n, static_cast<size_t>(first_pt) + pt_count);
+        const double         xoff = line.x_offset();
+        const double         yoff = line.y_offset();
+        const double         sx   = static_cast<double>(v.columns) / (ax1 - ax0);
+        const double         sy   = static_cast<double>(v.rows) / (ay1 - ay0);
+        auto                 px   = [&](size_t i)
         { return (to_axis_space(v.xscale, static_cast<double>(xs[i]) + xoff) - ax0) * sx; };
         auto py = [&](size_t i)
         { return (to_axis_space(v.yscale, static_cast<double>(ys[i]) + yoff) - ay0) * sy; };
@@ -363,8 +491,8 @@ void Renderer::render_series(Series&             series,
 
     auto& gpu = it->second;
     // Custom plugin series keep their buffers in plugin-owned plugin_gpu_state
-    // and images their data in textures; the other built-in types need the ssbo.
-    if (!gpu.ssbo && gpu.type != SeriesType::Custom && gpu.type != SeriesType::Image2D)
+    // and images their data in textures; the 3D types need the ssbo.
+    if (!gpu.ssbo && gpu.type != SeriesType::Custom && gpu.type != SeriesType::Module)
         return;
 
     SeriesPushConstants pc{};
@@ -411,108 +539,28 @@ void Renderer::render_series(Series&             series,
     // Only perform the single targeted static_cast for the known type.
     switch (gpu.type)
     {
-        case SeriesType::Line2D:
+        case SeriesType::Module:
         {
-            auto* line = static_cast<LineSeries*>(&series);
-            set_line_dash(pc, style.line_style, line->width());
-
-            // Compute visible segment range via binary search on sorted x_data.
-            // For unsorted data, fall back to drawing all segments.  Counts are
-            // bounded by the points actually uploaded to the SSBO.
-            // Visible range is in absolute coords; x_data is relative to the
-            // series x_offset.  Convert in double (exact) then to float.
-            const double xoff        = line->x_offset();
-            const float  local_x_min = visible ? static_cast<float>(visible->x_min - xoff) : 0.0f;
-            const float  local_x_max = visible ? static_cast<float>(visible->x_max - xoff) : 0.0f;
-            const auto   range       = compute_line_draw_range(
-                line->x_data(),
-                line_draw_point_limit(line->point_count(), gpu.uploaded_count, gpu.line_decimated),
-                line->x_is_sorted(),
-                visible != nullptr,
-                local_x_min,
-                local_x_max);
-            const auto     segs      = line_segments_to_draw(gpu, range);
-            const uint32_t first_seg = segs.first_seg;
-            const uint32_t seg_count = segs.seg_count;
-            const uint32_t first_pt  = range.first_pt;
-            const uint32_t pt_count  = range.pt_count;
-
-            // Density mode: every segment translucent, so overlaps build up.
-            // Dense enough to overlap, a solid line is drawn as one coverage
-            // texture instead (see draw_density_line): hundreds of 8-bit blends
-            // per pixel would stall short of the line colour.
-            bool drew_density = false;
-            if (line->dense_mode() == DenseLineMode::Density && line_view_.valid)
-            {
-                const float density = data::density_alpha(pt_count, line_view_.columns);
-                pc.color[3] *= density;
-                if (density < 1.0f && style.has_line() && seg_count > 0
-                    && style.line_style == LineStyle::Solid && !gpu.line_transformed)
-                {
-                    pc.line_width = line->width();
-                    drew_density =
-                        draw_density_line(*line, gpu, pc, first_pt, pt_count, view_cx, view_cy);
-                }
-            }
+            series_draws_.clear();
+            gpu.module->build(series_view(series,
+                                          Color{pc.color[0], pc.color[1], pc.color[2], pc.color[3]},
+                                          eff_opacity),
+                              series_draws_);
+            const bool drew_density = draw_series_primitives(series,
+                                                             gpu,
+                                                             pc,
+                                                             series_draws_.items(),
+                                                             visible,
+                                                             view_cx,
+                                                             view_cy);
             if (!drew_density && gpu.density_texture)
             {
                 backend_.destroy_texture(gpu.density_texture);   // deferred by the backend
                 gpu.density_texture = TextureHandle{};
                 gpu.density_key     = {};
             }
-
-            if (style.has_line() && seg_count > 0 && !drew_density)
-            {
-                pc.line_width = line->width();
-                draw_polyline(pc, gpu, first_seg, seg_count);
-            }
-            if (style.has_marker() && pt_count > 0 && (!gpu.line_transformed || gpu.marker_count))
-            {
-                cmd().bind_pipeline(scatter_pipeline_);
-                pc.point_size = style.marker_size;
-                cmd().push_constants(pc);
-                cmd().bind_buffer(gpu.ssbo, 0);
-                // first_pt is the first *instance*: scatter.vert reads
-                // points[gl_InstanceIndex] and uses gl_VertexIndex % 6 as the corner.
-                // Step lines keep their data points after the line vertices.
-                const uint32_t base = gpu.line_transformed ? gpu.marker_base : 0;
-                cmd().draw_instanced(6, pt_count, 0, base + first_pt);
-            }
             break;
         }
-        case SeriesType::ChunkedLine2D:
-        {
-            auto* cl = static_cast<ChunkedLineSeries*>(&series);
-            if (gpu.uploaded_count < 2)
-                break;
-
-            set_line_dash(pc, style.line_style, cl->width());
-
-            uint32_t seg_count = static_cast<uint32_t>(gpu.uploaded_count) - 1;
-            auto     pt_count  = static_cast<uint32_t>(gpu.uploaded_count);
-
-            if (style.has_line() && seg_count > 0)
-            {
-                pc.line_width = cl->width();
-                draw_polyline(pc, gpu, 0, seg_count);
-            }
-            if (style.has_marker() && pt_count > 0)
-            {
-                cmd().bind_pipeline(scatter_pipeline_);
-                pc.point_size = style.marker_size;
-                cmd().push_constants(pc);
-                cmd().bind_buffer(gpu.ssbo, 0);
-                cmd().draw_instanced(6, pt_count, 0);
-            }
-            break;
-        }
-        case SeriesType::Module:
-            series_draws_.clear();
-            gpu.module->build(
-                series_view(series, Color{pc.color[0], pc.color[1], pc.color[2], pc.color[3]}),
-                series_draws_);
-            draw_series_primitives(gpu, pc, series_draws_.items());
-            break;
         case SeriesType::Line3D:
         {
             if (!require_pipeline(line3d_pipeline_, "3D line"))
@@ -850,56 +898,6 @@ void Renderer::render_series(Series&             series,
             }
             break;
         }
-        case SeriesType::Image2D:
-        {
-            auto* img = static_cast<ImageSeries*>(&series);
-            if (img->empty() || !require_pipeline(image2d_pipeline_, "image"))
-                break;
-            // A CVD preview toggle rebuilds the lookup table (cheap otherwise).
-            if (!img->is_rgba() && gpu.lut_cvd != cvd_preview_)
-                upload_image_textures(*img, gpu);
-            const TextureHandle lut = img->is_rgba() ? gpu.image_texture : gpu.lut_texture;
-            if (!gpu.image_texture || !lut)
-                break;   // e.g. grid larger than the device texture limit
-            // Quad corners in axis space relative to the view centre (the
-            // projection is centred there, see render_axes).  On a log axis
-            // the corners are mapped; the grid is stretched linearly between.
-            const double ax0 = to_axis_space(gpu.upload_xscale, img->x0()) - view_cx;
-            const double ax1 = to_axis_space(gpu.upload_xscale, img->x1()) - view_cx;
-            const double ay0 = to_axis_space(gpu.upload_yscale, img->y0()) - view_cy;
-            const double ay1 = to_axis_space(gpu.upload_yscale, img->y1()) - view_cy;
-            if (!std::isfinite(ax0) || !std::isfinite(ax1) || !std::isfinite(ay0)
-                || !std::isfinite(ay1))
-                break;
-            SeriesPushConstants ipc{};
-            ipc.color[3]        = eff_opacity;
-            ipc.opacity         = eff_opacity;
-            ipc.dash_pattern[0] = static_cast<float>(ax0);
-            ipc.dash_pattern[1] = static_cast<float>(ax1);
-            ipc.dash_pattern[2] = static_cast<float>(ay0);
-            ipc.dash_pattern[3] = static_cast<float>(ay1);
-            ipc.dash_pattern[4] = img->vmin();
-            ipc.dash_pattern[5] = img->vmax();
-            // Flags: keep in sync with src/gpu/shaders/image2d.frag.
-            int flags = 0;
-            if (img->interpolation() == ImageInterpolation::Bilinear)
-                flags |= 1;
-            if (img->is_rgba())
-                flags |= 2;
-            if (!img->levels().empty())
-                flags |= 4;
-            if (img->node_aligned())
-                flags |= 8;
-            if (img->origin() == ImageOrigin::Upper)
-                flags |= 16;
-            ipc.dash_count = flags;
-            cmd().bind_pipeline(image2d_pipeline_);
-            cmd().push_constants(ipc);
-            cmd().bind_texture(gpu.image_texture, 0);
-            cmd().bind_texture(lut, 1);
-            cmd().draw(6);
-            break;
-        }
         case SeriesType::Unknown:
             break;
     }
@@ -914,9 +912,7 @@ void Renderer::render_series(Series&             series,
 namespace
 {
 // Per-point dots only when the visible points are few enough to tell apart.
-constexpr uint32_t SELECTION_DOTS_MAX_POINTS = 300;
-constexpr float    SELECTION_HALO_EXTRA_PX   = 6.0f;
-constexpr float    SELECTION_HALO_ALPHA      = 0.35f;
+constexpr float SELECTION_HALO_ALPHA = 0.35f;
 }   // namespace
 
 void Renderer::render_selection_highlight(AxesBase& axes, const Rect& /*viewport*/)
@@ -969,105 +965,38 @@ void Renderer::render_selection_halo(AxesBase& axes, const Series& series)
             pc.color[3] = SELECTION_HALO_ALPHA;
 
         // Camera-relative data_offset for 2D selection highlight
-        auto agpu_it = axes_gpu_data_.find(&axes);
+        VisibleRange visible{NAN, NAN};   // unknown: nothing is left out
+        double       view_cx = 0.0;
+        double       view_cy = 0.0;
+        auto         agpu_it = axes_gpu_data_.find(&axes);
         if (agpu_it != axes_gpu_data_.end())
         {
-            pc.data_offset_x = static_cast<float>(gpu.origin_x - agpu_it->second.view_center_x);
-            pc.data_offset_y = static_cast<float>(gpu.origin_y - agpu_it->second.view_center_y);
+            view_cx          = agpu_it->second.view_center_x;
+            view_cy          = agpu_it->second.view_center_y;
+            pc.data_offset_x = static_cast<float>(gpu.origin_x - view_cx);
+            pc.data_offset_y = static_cast<float>(gpu.origin_y - view_cy);
+            visible.x_min    = agpu_it->second.cached_xlim_min;
+            visible.x_max    = agpu_it->second.cached_xlim_max;
         }
 
         switch (gpu.type)
         {
-            case SeriesType::Line2D:
-            {
-                auto* line = static_cast<const LineSeries*>(sel);
-                if (line->point_count() < 2)
-                    break;
-
-                // Apply visible-range culling (same as normal render path):
-                // same cached per-frame limits, converted to series-local x.
-                const bool is_2d       = dynamic_cast<Axes*>(&axes) != nullptr;
-                const bool cull        = is_2d && agpu_it != axes_gpu_data_.end();
-                float      local_x_min = 0.0f;
-                float      local_x_max = 0.0f;
-                if (cull)
-                {
-                    const double xoff = line->x_offset();
-                    local_x_min       = static_cast<float>(agpu_it->second.cached_xlim_min - xoff);
-                    local_x_max       = static_cast<float>(agpu_it->second.cached_xlim_max - xoff);
-                }
-                const auto range =
-                    compute_line_draw_range(line->x_data(),
-                                            line_draw_point_limit(line->point_count(),
-                                                                  gpu.uploaded_count,
-                                                                  gpu.line_decimated),
-                                            line->x_is_sorted(),
-                                            cull,
-                                            local_x_min,
-                                            local_x_max);
-                const auto     segs      = line_segments_to_draw(gpu, range);
-                const uint32_t first_seg = segs.first_seg;
-                const uint32_t seg_count = segs.seg_count;
-                const uint32_t first_pt  = range.first_pt;
-                const uint32_t pt_count  = range.pt_count;
-
-                const float halo_w = line->width() + SELECTION_HALO_EXTRA_PX;
-                // A markers-only series has no line to put a halo under.
-                const bool has_line = line->line_style() != LineStyle::None;
-                if (seg_count > 0 && has_line)
-                {
-                    pc.line_width = halo_w;
-                    draw_polyline(pc, gpu, first_seg, seg_count);
-                }
-                // Point dots only where the ssbo holds the data points, and
-                // only while they are few enough to be told apart.
-                if (pt_count > 0 && (pt_count <= SELECTION_DOTS_MAX_POINTS || !has_line)
-                    && !gpu.line_transformed)
-                {
-                    cmd().bind_pipeline(scatter_pipeline_);
-                    pc.point_size  = halo_w + 3.0f;
-                    pc.marker_type = static_cast<uint32_t>(MarkerStyle::FilledCircle);
-                    cmd().push_constants(pc);
-                    cmd().bind_buffer(gpu.ssbo, 0);
-                    cmd().draw_instanced(6, pt_count, 0, first_pt);
-                }
-                break;
-            }
-            case SeriesType::ChunkedLine2D:
-            {
-                if (gpu.uploaded_count < 2)
-                    break;
-
-                uint32_t seg_count = static_cast<uint32_t>(gpu.uploaded_count) - 1;
-                auto     pt_count  = static_cast<uint32_t>(gpu.uploaded_count);
-
-                float halo_w = 2.0f + SELECTION_HALO_EXTRA_PX;
-                if (auto* chunked_line = dynamic_cast<const LineSeries*>(sel))
-                    halo_w = chunked_line->width() + SELECTION_HALO_EXTRA_PX;
-                if (seg_count > 0)
-                {
-                    pc.line_width = halo_w;
-                    draw_polyline(pc, gpu, 0, seg_count);
-                }
-                if (pt_count > 0 && pt_count <= SELECTION_DOTS_MAX_POINTS)
-                {
-                    cmd().bind_pipeline(scatter_pipeline_);
-                    pc.point_size  = halo_w + 3.0f;
-                    pc.marker_type = static_cast<uint32_t>(MarkerStyle::FilledCircle);
-                    cmd().push_constants(pc);
-                    cmd().bind_buffer(gpu.ssbo, 0);
-                    cmd().draw_instanced(6, pt_count, 0);
-                }
-                break;
-            }
             case SeriesType::Module:
                 if (!gpu.module->halo)
                     break;
                 series_draws_.clear();
                 gpu.module->halo(
-                    series_view(series, Color{pc.color[0], pc.color[1], pc.color[2], pc.color[3]}),
+                    series_view(series,
+                                Color{pc.color[0], pc.color[1], pc.color[2], pc.color[3]},
+                                1.0f),
                     series_draws_);
-                draw_series_primitives(gpu, pc, series_draws_.items());
+                draw_series_primitives(series,
+                                       gpu,
+                                       pc,
+                                       series_draws_.items(),
+                                       halo ? &visible : nullptr,
+                                       view_cx,
+                                       view_cy);
                 break;
             case SeriesType::Line3D:
             {

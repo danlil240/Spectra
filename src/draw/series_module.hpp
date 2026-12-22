@@ -4,13 +4,15 @@
 // about one 2D series type, in one file per type (draw/series/).
 //
 // A new type is a new file there plus a line in the table of
-// series_module.cpp.  Types without a module (lines, images, plugin and 3D
-// series) are still drawn by the renderer and the export themselves.
+// series_module.cpp.  Plugin series bring their own draw and export functions
+// (CustomSeries), and 3D series are still drawn by the renderer and the export
+// themselves.
 
 #include <memory>
 #include <span>
 #include <spectra/color.hpp>
 #include <spectra/series.hpp>
+#include <vector>
 
 #include "draw/series_draws.hpp"
 
@@ -18,21 +20,31 @@ namespace spectra
 {
 
 // The arrays the primitives index.  Coordinates are the series' stored floats
-// (add Series::x_offset() / y_offset()).  Spans borrow from the series.
+// (add Series::x_offset() / y_offset()).  Spans borrow from the series, or from
+// `owned` when it has no contiguous points to lend.
 struct SeriesGeometry
 {
+    SeriesGeometry()                                 = default;
+    SeriesGeometry(SeriesGeometry&&)                 = default;
+    SeriesGeometry& operator=(SeriesGeometry&&)      = default;
+    SeriesGeometry(const SeriesGeometry&)            = delete;   // spans into `owned`
+    SeriesGeometry& operator=(const SeriesGeometry&) = delete;
+
     std::span<const float> x, y;
     std::span<const float> fill;   // interleaved x, y, alpha
     std::span<const float> outlier_x, outlier_y;
     std::span<const float> values;   // one per point: colour it through a colormap
+
+    std::vector<float> owned[2];
 };
 
 // How a series is being looked at.
 struct SeriesView
 {
-    const Series& series;       // with current geometry
-    Color         color;        // as drawn (theme, overrides, dimming), alpha included
-    Color         background;   // plot canvas
+    const Series& series;           // with current geometry
+    Color         color;            // as drawn (theme, overrides, dimming), alpha included
+    Color         background;       // plot canvas
+    float         opacity = 1.0f;   // of the series, for types without a colour
 
     // Applied to colours a series picks itself, such as colormap levels (the
     // renderer's colour vision preview); null leaves them as they are.

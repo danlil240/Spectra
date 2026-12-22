@@ -971,41 +971,39 @@ bool finite_x_is_sorted(std::span<const float> x)
     return true;
 }
 
-// A LineSeries' line: through its points, or the step corners of a step
-// draw style (data::expand_steps, as the renderer).  Density mode splits the
-// path into short pieces drawn translucently (one path never overlaps itself
-// in the output), so overlapping pieces build up like the renderer's segments.
-void emit_line_path(SceneContext&     c,
-                    const LineSeries& ls,
-                    const DataToSvg&  m,
-                    const Color&      col,
-                    float             alpha)
+// The opacity of DenseLineMode::Density for the samples in view.
+float density_of(std::span<const float> x, double xoff, const DataToSvg& m)
 {
-    const size_t           n  = ls.point_count();
-    std::span<const float> lx = ls.x_data().first(n);
-    std::span<const float> ly = ls.y_data().first(n);
-    std::vector<float>     sx;
-    std::vector<float>     sy;
-    if (data::is_step_style(ls.draw_style()))
+    size_t visible = 0;
+    for (const float v : x)
     {
-        data::expand_steps(lx, ly, ls.draw_style(), sx, sy);
+        const double px = m.map_x(xoff + v);
+        visible += (px >= m.vp_x && px <= m.vp_x + m.vp_w) ? 1 : 0;
+    }
+    return data::density_alpha(visible, static_cast<size_t>(std::ceil(m.vp_w)));
+}
+
+// A polyline through all samples of a line (SeriesPrimitive::samples): their
+// points, or the step corners of a step draw style (data::expand_steps, as the
+// renderer).  Density mode splits the path into short pieces drawn translucently
+// (one path never overlaps itself in the output), so overlapping pieces build up
+// like the renderer's segments.
+void emit_line_path(SceneContext&          c,
+                    const SeriesPrimitive& p,
+                    std::span<const float> lx,
+                    std::span<const float> ly,
+                    const DataToSvg&       m,
+                    double                 xoff,
+                    double                 yoff)
+{
+    const float        density = p.density ? density_of(lx, xoff, m) : 1.0f;
+    std::vector<float> sx;
+    std::vector<float> sy;
+    if (data::is_step_style(p.steps))
+    {
+        data::expand_steps(lx, ly, p.steps, sx, sy);
         lx = sx;
         ly = sy;
-    }
-    const double    xoff  = ls.x_offset();
-    const double    yoff  = ls.y_offset();
-    const LineStyle style = ls.plot_style().line_style;
-
-    float density = 1.0f;
-    if (ls.dense_mode() == DenseLineMode::Density)
-    {
-        size_t visible = 0;
-        for (size_t i = 0; i < n; ++i)
-        {
-            const double px = m.map_x(xoff + ls.x_data()[i]);
-            visible += (px >= m.vp_x && px <= m.vp_x + m.vp_w) ? 1 : 0;
-        }
-        density = data::density_alpha(visible, static_cast<size_t>(std::ceil(m.vp_w)));
     }
     if (density >= 1.0f)
     {
@@ -1040,11 +1038,11 @@ void emit_line_path(SceneContext&     c,
         }
         emit_stroke_path(c,
                          polyline_path(lx, ly, m, xoff, yoff),
-                         "line",
-                         col,
-                         alpha,
-                         ls.width(),
-                         style);
+                         p.name,
+                         p.color,
+                         p.color.a,
+                         p.size,
+                         p.line);
         return;
     }
     constexpr size_t PIECE_SEGMENTS = 8;
@@ -1053,11 +1051,11 @@ void emit_line_path(SceneContext&     c,
         const size_t len = std::min(PIECE_SEGMENTS + 1, lx.size() - i);
         emit_stroke_path(c,
                          polyline_path(lx.subspan(i, len), ly.subspan(i, len), m, xoff, yoff),
-                         "line",
-                         col,
-                         alpha * density,
-                         ls.width(),
-                         style);
+                         p.name,
+                         p.color,
+                         p.color.a * density,
+                         p.size,
+                         p.line);
     }
 }
 
@@ -1091,7 +1089,10 @@ void emit_module_series(SceneContext&       c,
     Color color = theme_series_color(s, c.style);
     color.a     = series_alpha(s);
     SeriesDraws draws;
-    module.build(SeriesView{.series = src, .color = color, .background = c.style.background},
+    module.build(SeriesView{.series     = src,
+                            .color      = color,
+                            .background = c.style.background,
+                            .opacity    = s.opacity()},
                  draws);
 
     const SeriesGeometry g    = module.geometry(src);
@@ -1102,6 +1103,8 @@ void emit_module_series(SceneContext&       c,
         const bool outliers = p.points == SeriesPrimitive::Points::Outliers;
         const auto xs       = outliers ? g.outlier_x : g.x;
         const auto ys       = outliers ? g.outlier_y : g.y;
+        // Samples of a line: the geometry may be a reduced copy of them.
+        const size_t samples = p.samples ? std::min({size_t{p.count}, xs.size(), ys.size()}) : 0;
         switch (p.kind)
         {
             case SeriesPrimitive::Kind::Fill:
@@ -1115,6 +1118,12 @@ void emit_module_series(SceneContext&       c,
                           p.name);
                 break;
             case SeriesPrimitive::Kind::Polyline:
+                if (p.samples)
+                {
+                    if (samples >= 2)
+                        emit_line_path(c, p, xs.first(samples), ys.first(samples), m, xoff, yoff);
+                    break;
+                }
                 emit_stroke_path(c,
                                  polyline_path(xs.subspan(p.first, p.count),
                                                ys.subspan(p.first, p.count),
@@ -1140,23 +1149,28 @@ void emit_module_series(SceneContext&       c,
                         px.push_back(xs[p.first + i * p.stride]);
                         py.push_back(ys[p.first + i * p.stride]);
                     }
-                // Points picked here or in a rebuilt copy die before the
-                // recorded list is replayed, so they are not borrowed.
+                const size_t count   = p.samples ? samples : p.count;
+                const float  density = p.density ? density_of(xs.first(samples), xoff, m) : 1.0f;
+                // Points picked here, in a rebuilt copy or owned by the geometry
+                // die before the recorded list is replayed: not borrowed.
                 emit_markers(c,
-                             every_point ? xs.subspan(p.first, p.count) : px,
-                             every_point ? ys.subspan(p.first, p.count) : py,
+                             every_point ? xs.subspan(p.first, count) : px,
+                             every_point ? ys.subspan(p.first, count) : py,
                              m,
                              xoff,
                              yoff,
                              mk.style,
                              p.size,
                              p.color,
-                             p.color.a,
+                             p.color.a * density,
                              colors,
                              mk.edge_mix,
-                             /*borrow=*/every_point && !copy);
+                             /*borrow=*/every_point && !copy && g.owned[0].empty());
                 break;
             }
+            case SeriesPrimitive::Kind::Image:
+                emit_image_series(c, *p.image, m, p.color.a);
+                break;
         }
     }
 }
@@ -1169,37 +1183,7 @@ void emit_series_2d(SceneContext& c, const Series& s, const DataToSvg& m)
         return;
     }
     if (const SeriesModule* module = find_series_module(s))
-    {
         emit_module_series(c, *module, s, m);
-        return;
-    }
-    const SvgStyle& st    = c.style;
-    const Color     col   = theme_series_color(s, st);
-    const float     alpha = series_alpha(s);
-    const double    xoff  = s.x_offset();
-    const double    yoff  = s.y_offset();
-    const auto&     style = s.plot_style();
-
-    if (auto* ls = dynamic_cast<const LineSeries*>(&s))
-    {
-        if (style.has_line() && ls->point_count() >= 2)
-            emit_line_path(c, *ls, m, col, alpha);
-        if (style.has_marker())
-            emit_markers(c,
-                         ls->x_data(),
-                         ls->y_data(),
-                         m,
-                         xoff,
-                         yoff,
-                         style.marker_style,
-                         style.marker_size,
-                         col,
-                         alpha);
-    }
-    else if (auto* img = dynamic_cast<const ImageSeries*>(&s))
-    {
-        emit_image_series(c, *img, m, s.opacity());
-    }
 }
 
 // ─── Plugin series ──────────────────────────────────────────────────────────

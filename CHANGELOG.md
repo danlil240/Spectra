@@ -97,6 +97,8 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- Python: `sp.live()` on a 3D plot animates that plot; it no longer adds an empty 2D plot to the
+  figure. Returning values to append from the callback works in 2D only and says so.
 - Python sliders work again: `sp.ifplot()`, `sp.ihline()` and `sp.ivline()` follow their sliders.
   The thread that reads the sliders stopped on its first pass. A slider added when the figure's
   window is open already (`sp.plot(...)`, then `sp.ihline(...)`) appears in that window too.

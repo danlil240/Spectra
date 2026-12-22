@@ -42,6 +42,8 @@ class _Fig:
         ax._figure_id = self._id
         return ax
 
+    subplot3d = subplot
+
     @property
     def axes(self):
         return list(self._axes.values())
@@ -236,6 +238,27 @@ def test_live_sets_title_and_label_and_stops_on_error(session, capsys):
     assert not thread.is_alive()       # reported once, then the live plot stops
     err = capsys.readouterr().err
     assert err.count("the callback raised an exception") == 1 and "boom" in err
+    easy.stop_live()
+
+
+def test_live_animates_the_current_3d_axes(session, capsys):
+    session._request = lambda *a, **k: {}
+    ax = sp.subplot3d(1, 1, 1)
+    got = []
+
+    def update(t, dt, axes):
+        got.append(axes)
+        easy._state._live_stop_events[-1].set()
+
+    sp.live(update, fps=200, title="Path")
+    easy._state._live_threads[-1].join(timeout=2.0)
+    fig = session.figures[0]
+    assert fig.axes == [ax] and got and got[0] is ax and ax.title == "Path"
+
+    sp.live(lambda t: 0.5, fps=200)   # nothing to append to in 3D: say so, once
+    easy._state._live_threads[-1].join(timeout=2.0)
+    assert "set_data_xyz" in capsys.readouterr().err
+    assert fig.axes == [ax] and not ax.created
     easy.stop_live()
 
 

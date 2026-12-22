@@ -3,6 +3,8 @@
 // large arrays are copied once each way.
 
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <limits>
 #include <spectra/chunked_series.hpp>
 #include <spectra/custom_series.hpp>
@@ -960,6 +962,126 @@ bool append_points(std::span<const uint8_t> bytes, Series& series)
         Stored::append(*scatter, p->x, p->y);
     else
         return false;
+    return true;
+}
+
+namespace
+{
+
+Stored::Values slice_of(const Stored::Values& v, size_t first, size_t count)
+{
+    if (!v.doubles.empty())
+        return {.floats = {}, .doubles = v.doubles.subspan(first, count)};
+    return {.floats = v.floats.subspan(first, count), .doubles = {}};
+}
+
+bool all_fit_float(const Stored::Values& v)
+{
+    return std::all_of(v.doubles.begin(), v.doubles.end(), data::fits_float);
+}
+
+// Whether axis @p to keeps its number type with @p from written at @p first.
+bool keeps_type(const Stored::Values& to, size_t first, const Stored::Values& from)
+{
+    if (to.doubles.empty())
+        return all_fit_float(from);
+    const size_t end = first + size_of(from);
+    return !all_fit_float(from) || !all_fit_float(slice_of(to, 0, first))
+           || !all_fit_float(slice_of(to, end, to.doubles.size() - end));
+}
+
+// Writes @p from over the elements of @p to from @p first on; @p to points
+// into @p bytes.
+template <class T, class Get>
+void put(std::span<uint8_t> bytes, std::span<const T> to, size_t first, size_t count, Get&& get)
+{
+    const auto at = static_cast<size_t>(reinterpret_cast<const uint8_t*>(to.data()) - bytes.data());
+    for (size_t i = 0; i < count; ++i)
+    {
+        const T v = static_cast<T>(get(i));
+        std::memcpy(bytes.data() + at + (first + i) * sizeof(T), &v, sizeof(T));
+    }
+}
+
+void put(std::span<uint8_t>    bytes,
+         const Stored::Values& to,
+         size_t                first,
+         const Stored::Values& from)
+{
+    const auto get = [&from](size_t i) { return value_at(from, i); };
+    if (!to.doubles.empty())
+        put(bytes, to.doubles, first, size_of(from), get);
+    else
+        put(bytes, to.floats, first, size_of(from), get);
+}
+
+bool same_value(double a, double b)
+{
+    return a == b || (std::isnan(a) && std::isnan(b));
+}
+
+}   // namespace
+
+std::vector<uint8_t> points_slice(std::span<const uint8_t> bytes, size_t first, size_t count)
+{
+    const auto p = point_arrays(bytes);
+    if (!p || first > size_of(p->x) || count > size_of(p->x) - first)
+        return {};
+    const auto* d     = flatbuffers::GetRoot<fb::SeriesData>(bytes.data());
+    const auto  slice = [&](auto s)
+    {
+        s.x_offset(d->x_offset());
+        s.y_offset(d->y_offset());
+        const auto x = slice_of(p->x, first, count);
+        const auto y = slice_of(p->y, first, count);
+        if constexpr (requires { s.set_z(p->z); })
+            s.set_x(x.floats).set_y(y.floats).set_z(p->z.subspan(first, count));
+        else
+            Stored::set(s, x, y);
+        return encode_points(s, 0, count);
+    };
+    switch (p->type)
+    {
+        case fb::SeriesSamples::LineData:
+            return slice(LineSeries{});
+        case fb::SeriesSamples::ScatterData:
+            return slice(ScatterSeries{});
+        case fb::SeriesSamples::Line3DData:
+            return slice(LineSeries3D{});
+        case fb::SeriesSamples::Scatter3DData:
+            return slice(ScatterSeries3D{});
+        default:
+            return {};
+    }
+}
+
+bool same_points(std::span<const uint8_t> a, std::span<const uint8_t> b)
+{
+    const auto p = point_arrays(a);
+    const auto q = point_arrays(b);
+    if (!p || !q || p->type != q->type || size_of(p->x) != size_of(q->x)
+        || p->z.size() != q->z.size())
+        return false;
+    for (size_t i = 0; i < size_of(p->x); ++i)
+        if (!same_value(value_at(p->x, i), value_at(q->x, i))
+            || !same_value(value_at(p->y, i), value_at(q->y, i))
+            || (!p->z.empty() && !same_value(p->z[i], q->z[i])))
+            return false;
+    return true;
+}
+
+bool rewrite_points(std::span<uint8_t> bytes, size_t first, std::span<const uint8_t> points)
+{
+    const auto to   = point_arrays(bytes);
+    const auto from = point_arrays(points);
+    if (!to || !from || to->type != from->type || first > size_of(to->x)
+        || size_of(from->x) > size_of(to->x) - first)
+        return false;
+    if (!keeps_type(to->x, first, from->x) || !keeps_type(to->y, first, from->y))
+        return false;
+    put(bytes, to->x, first, from->x);
+    put(bytes, to->y, first, from->y);
+    put(bytes, to->z, first, from->z.size(), [&from](size_t i) { return from->z[i]; });
     return true;
 }
 

@@ -36,6 +36,7 @@
 // before the edit, then is in no step (structure changes push at once, so
 // there is none).
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -117,6 +118,7 @@ class WindowUndo : public std::enable_shared_from_this<WindowUndo>
         uint64_t                   figure = 0;
         uint64_t                   stamp  = 0;   // touches_ when made or last flipped
         std::vector<ipc::SeriesOp> ops;          // what undoes (or redoes) it
+        std::atomic<size_t>        bytes = 0;    // ipc::ops_bytes(ops), for UndoAction::bytes
     };
 
     // A figure's flips waiting for apply_deferred().

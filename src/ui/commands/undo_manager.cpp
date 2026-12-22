@@ -2,10 +2,29 @@
 
 #include <algorithm>
 #include <ranges>
+#include <span>
 #include <spectra/logger.hpp>
 
 namespace spectra
 {
+
+namespace
+{
+
+size_t bytes_of(const UndoAction& a)
+{
+    return a.bytes ? a.bytes() : 0;
+}
+
+size_t bytes_of(std::span<const UndoAction> actions)
+{
+    size_t n = 0;
+    for (const UndoAction& a : actions)
+        n += bytes_of(a);
+    return n;
+}
+
+}   // namespace
 
 bool UndoAction::owned_by(const void* token) const
 {
@@ -63,6 +82,45 @@ void UndoManager::push(UndoAction action)
     {
         undo_stack_.erase(undo_stack_.begin());
     }
+    trim_locked();
+}
+
+// ─── Memory ──────────────────────────────────────────────────────────────────
+
+void UndoManager::set_memory_limit(size_t bytes)
+{
+    std::lock_guard lock(mutex_);
+    memory_limit_ = bytes;
+    trim_locked();
+}
+
+size_t UndoManager::memory_bytes() const
+{
+    std::lock_guard lock(mutex_);
+    return bytes_of(undo_stack_) + bytes_of(redo_stack_);
+}
+
+void UndoManager::trim()
+{
+    std::lock_guard lock(mutex_);
+    trim_locked();
+}
+
+void UndoManager::trim_locked()
+{
+    size_t total = bytes_of(undo_stack_) + bytes_of(redo_stack_);
+    size_t steps = 0;
+    for (auto* stack : {&undo_stack_, &redo_stack_})
+    {
+        // The next to undo or redo is at the back.
+        size_t drop = 0;
+        while (total > memory_limit_ && drop + 1 < stack->size())
+            total -= bytes_of((*stack)[drop++]);
+        stack->erase(stack->begin(), stack->begin() + static_cast<std::ptrdiff_t>(drop));
+        steps += drop;
+    }
+    if (steps)
+        SPECTRA_LOG_DEBUG("undo", "{} old step(s) dropped: over the memory limit", steps);
 }
 
 // ─── Undo / Redo ─────────────────────────────────────────────────────────────
@@ -107,6 +165,7 @@ bool UndoManager::undo()
         fn();
         --running_;
     }
+    trim();
     return true;
 }
 
@@ -134,6 +193,7 @@ bool UndoManager::redo()
         fn();
         --running_;
     }
+    trim();
     return true;
 }
 
@@ -247,6 +307,8 @@ void UndoManager::end_group()
         for (const void* token : a.owners)
             add_owner(token);
     }
+    if (std::ranges::any_of(actions, [](const UndoAction& a) { return bool(a.bytes); }))
+        combined.bytes = [actions] { return bytes_of(actions); };
     combined.undo_fn = [actions]()
     {
         // Undo in reverse order
@@ -275,6 +337,7 @@ void UndoManager::end_group()
     {
         undo_stack_.erase(undo_stack_.begin());
     }
+    trim_locked();
 }
 
 size_t UndoManager::remove_owned(const void* owner)

@@ -160,7 +160,7 @@ std::vector<std::pair<uint32_t, std::vector<uint8_t>>> samples_by_series(
                 break;
             }
         if (!found)
-            out.emplace_back(s.series_index, s.data);
+            out.emplace_back(s.series_index, s.data.bytes());
     }
     std::sort(out.begin(),
               out.end(),
@@ -194,7 +194,7 @@ TEST(FigureOps, RemovingASeriesLeavesDocAndFigureEqual)
     auto d = ipc::capture_figure_document(fig, 1);
     ASSERT_TRUE(d);
     ASSERT_EQ(d->samples.size(), 3u);
-    const std::vector<uint8_t> last_data = d->samples.at(2).data;
+    const std::vector<uint8_t> last_data = d->samples.at(2).data.bytes();
     const uint64_t             b_id      = id_of(fig, "b");
     ASSERT_NE(b_id, 0u);
 
@@ -391,7 +391,7 @@ TEST(FigureOps, MoveToAnotherAxesKeepsDataAndId)
     std::vector<uint8_t> m_data;
     std::vector<uint8_t> k_data;
     for (const auto& s : d->samples)
-        (s.series_index == 0 ? m_data : k_data) = s.data;
+        (s.series_index == 0 ? m_data : k_data) = s.data.bytes();
     ASSERT_FALSE(m_data.empty());
     ASSERT_FALSE(k_data.empty());
 
@@ -455,7 +455,7 @@ TEST(FigureOps, MoveWithinAxesReorders)
     std::vector<uint8_t> a_data;
     for (const auto& s : d->samples)
         if (s.series_index == 0)
-            a_data = s.data;
+            a_data = s.data.bytes();
     ASSERT_FALSE(a_data.empty());
 
     const std::vector<ipc::SeriesOp> ops{move_op(a_id, ax.node_id(), 2)};

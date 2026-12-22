@@ -164,7 +164,7 @@ std::pair<std::vector<uint8_t>, std::vector<std::vector<uint8_t>>> state_of(cons
         return {};
     std::vector<std::vector<uint8_t>> s;
     for (auto& x : d->samples)
-        s.push_back(std::move(x.data));
+        s.push_back(x.data.take());
     return {std::move(d->doc), std::move(s)};
 }
 
@@ -351,7 +351,7 @@ TEST(WindowUndo, DeleteUndoesWithACreate)
     std::vector<std::vector<uint8_t>> want;
     for (const auto& s : w.b.cache.samples)
         if (s.series_index == index)
-            want.push_back(s.data);
+            want.push_back(s.data.bytes());
     ASSERT_FALSE(want.empty());
 
     w.ops.removed(FIG, *w.b.lines[1], &w.b.cache);
@@ -1050,6 +1050,38 @@ TEST(WindowUndo, PointsEditReachesTheBackendAsPoints)
     const auto again = answer(w.ops, w.b, 9);
     ASSERT_EQ(again.ops.size(), 1u);
     EXPECT_EQ(again.ops[0].kind, ipc::SeriesOp::Kind::Points);
+    expect_shows_cache(w.b.fig, w.b.cache);
+}
+
+// The backend replaced the samples since the edit: its undo sends nothing, so
+// another sample at that index is not overwritten.
+TEST(WindowUndo, PointsUndoLeavesOtherSamplesAlone)
+{
+    Window      w;
+    LineSeries* line = w.b.lines[0];
+    ASSERT_TRUE(edit_structure(&w.mgr,
+                               w.b.fig,
+                               "Edit Y[1]",
+                               [&](StructureChange& told)
+                               {
+                                   keep_points(*line, 1, 1);
+                                   EXPECT_TRUE(line->set_point_y(1, 42.f));
+                                   told.points.push_back({line, 1, 1});
+                               }));
+    const auto req = answer(w.ops, w.b, 7);
+    ASSERT_EQ(req.ops.size(), 1u);
+    EXPECT_TRUE(req.ops[0].undoes.empty());
+    EXPECT_GT(w.mgr.memory_bytes(), 0u);
+
+    const std::vector<float> other(line->point_count(), 5.f);
+    line->set_x(other).set_y(other);
+    auto d = ipc::capture_figure_document(w.b.fig, FIG);
+    ASSERT_TRUE(d);
+    w.b.cache = std::move(*d);
+    EXPECT_TRUE(w.mgr.undo());
+    w.undo->apply_deferred();
+    EXPECT_FLOAT_EQ(line->y_data()[1], 5.f);
+    EXPECT_TRUE(w.ops.take().empty());
     expect_shows_cache(w.b.fig, w.b.cache);
 }
 

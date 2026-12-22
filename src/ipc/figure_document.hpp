@@ -16,6 +16,7 @@
 
 #include "data/sample_view.hpp"
 #include "ipc/message.hpp"
+#include "ipc/shared_bytes.hpp"
 
 namespace spectra
 {
@@ -36,10 +37,19 @@ inline constexpr size_t DOCUMENT_POINT_BLOCK = size_t{1} << 23;
 
 struct FigureSamples
 {
-    uint32_t             series_index = 0;
-    bool                 append       = false;
-    std::vector<uint8_t> data;              // one doc::encode_samples() buffer
-    uint32_t             keep_points = 0;   // after an append, keep the newest (0 = all)
+    uint32_t    series_index = 0;
+    bool        append       = false;
+    SharedBytes data;              // one doc::encode_samples() buffer
+    uint32_t    keep_points = 0;   // after an append, keep the newest (0 = all)
+};
+
+// Points [first, ...) of the series with node ID `series`, one
+// doc::encode_points() buffer.
+struct FigurePoints
+{
+    uint64_t             series = 0;
+    uint32_t             first  = 0;
+    std::vector<uint8_t> data;
 };
 
 struct FigureDocument
@@ -49,6 +59,9 @@ struct FigureDocument
     float                      live_fps     = 0.0f;
     std::vector<uint8_t>       doc;       // a doc::fb::FigureDoc buffer
     std::vector<FigureSamples> samples;   // in the order they apply
+    // Points of series whose samples it does not have (an undo step's document
+    // before the change): what a Points op on just these points undoes to.
+    std::vector<FigurePoints> points;
 
     // Adds @p s: one that does not append first drops the earlier buffers of
     // its series.

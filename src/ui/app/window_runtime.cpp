@@ -793,8 +793,8 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
         imgui_ui->flush_deferred_series_removals();
     // Undo and redo of structure steps (ui/commands/ops_undo.hpp) waited
     // for this point too: nothing reads the figures' series now.
-    if (ui_ctx.ops_undo)
-        ui_ctx.ops_undo->apply_deferred();
+    if (ui_ctx.ops_undo && ui_ctx.ops_undo->apply_deferred())
+        ui_ctx.undo_mgr.trim();
 
     FigureId prev_dock_active = dock_system.active_figure_index();
 

@@ -907,7 +907,7 @@ HandleResult handle_req_get_document(DaemonContext& ctx, ClientSlot& slot, const
         p.series_index = s.series_index;
         p.append       = s.append;
         p.keep_points  = s.keep_points;
-        p.data         = std::move(s.data);
+        p.data         = s.data.take();
         resp.samples.push_back(std::move(p));
     }
     const auto payload = ipc::encode_resp_document(resp);

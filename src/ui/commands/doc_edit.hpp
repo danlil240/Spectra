@@ -173,7 +173,12 @@ inline bool edit_structure(UndoManager*                                 mgr,
 // change destroys the series or changes its samples.
 void keep_samples(const Series& series);
 
-//
+// The same for points [first, first + count) alone: all a change needs that
+// rewrites just them and tells them (StructureChange::points, the same
+// range), however long the series is.  Its samples are kept when it has no
+// such points (another type).
+void keep_points(const Series& series, size_t first, size_t count);
+
 // edit_structure() of a change made already: @p befores are the documents
 // (with samples) of @p figs before it, in the same order.
 bool record_structure(UndoManager*                     mgr,
@@ -203,6 +208,14 @@ bool structure_edit_ops(const DocEdit&              e,
 // keep_samples(), and its undo would bring it back empty.
 bool restores_samples(std::span<const ipc::SeriesOp> inverse, std::string* why = nullptr);
 
+// True when @p ops touch samples only by Points ops, each series' ranges apart
+// from one another: their inverse needs those points, not whole series.
+bool points_alone(std::span<const ipc::SeriesOp> ops);
+
+// Adds the points that Points op @p op rewrites to @p before, as @p fig has
+// them.  False when the series is not there or does not reach that far.
+bool keep_op_points(const Figure& fig, const ipc::SeriesOp& op, ipc::FigureDocument& before);
+
 // The flip of a step of ops on @p fig (undo and redo alike): the ops that
 // still apply to the figure as it is now are applied, and their inverse
 // replaces @p ops.  False, with the reason in @p why, when they do not invert
@@ -210,6 +223,10 @@ bool restores_samples(std::span<const ipc::SeriesOp> inverse, std::string* why =
 // figure and @p ops stay).  Structure ops destroy series and axes: flip them
 // where nothing in the UI points into the figure.  The axes a Layout op
 // takes away go to @p dropped when given (else they are destroyed).
+//
+// A Points op applies only while its points are the ones the step left there:
+// in a stream that dropped samples since, or a series given other data, they
+// are other samples, and stay as they are.
 bool flip_ops(Figure&                             fig,
               std::vector<ipc::SeriesOp>&         ops,
               std::string*                        why     = nullptr,

@@ -6,6 +6,7 @@
 #include <spectra/series_stats.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -458,7 +459,18 @@ struct HistogramFigure
     bool     closed  = false;   // undo closed the figure
     bool     parked  = false;   // undo took ours out of a figure it kept
     bool     pushed  = false;
+    // Of snaps, for UndoAction::bytes.
+    std::atomic<size_t> bytes = 0;
 };
+
+size_t bytes_of(std::span<const SeriesSnapshot> snaps)
+{
+    size_t n = 0;
+    for (const SeriesSnapshot& s : snaps)
+        n += (s.x_data.size() + s.y_data.size() + s.z_data.size()) * sizeof(float)
+             + (s.x_doubles.size() + s.y_doubles.size()) * sizeof(double);
+    return n;
+}
 
 // The histograms of @p st (snaps) into @p ax; the made ones get the node IDs
 // of ours they had, when known.
@@ -604,9 +616,16 @@ void fill_histogram_figure(const std::shared_ptr<HistogramFigure>& st,
         st->ours.clear();
         for (Series* s : live)
             st->ours.push_back(s->node_id());
-        st->host.undo->push(UndoAction{st->description,
-                                       [st]() { undo_histogram_figure(*st); },
-                                       [st]() { redo_histogram_figure(st); }});
+        st->bytes = bytes_of(st->snaps);
+        UndoAction action{st->description,
+                          [st]()
+                          {
+                              undo_histogram_figure(*st);
+                              st->bytes = bytes_of(st->snaps);
+                          },
+                          [st]() { redo_histogram_figure(st); }};
+        action.bytes = [st] { return st->bytes.load(); };
+        st->host.undo->push(std::move(action));
     }
     st->host.undo->end_group();
     if (made_out)
@@ -703,6 +722,8 @@ struct MadeFigures
     OpenFigureFn                             open;
     CloseFigureFn                            close;
     std::vector<std::shared_ptr<MadeFigure>> figures;
+    // Of the cells' snapshots, for UndoAction::bytes.
+    std::atomic<size_t> bytes = 0;
 };
 
 void undo_made_figures(MadeFigures& m)
@@ -821,9 +842,21 @@ void plot_as_one_step(const series_ops::Host&      host,
             }
         }
     if (host.undo && !m->figures.empty())
-        host.undo->push(UndoAction{description,
-                                   [m]() { undo_made_figures(*m); },
-                                   [m]() { redo_made_figures(*m); }});
+    {
+        UndoAction action{description,
+                          [m]()
+                          {
+                              undo_made_figures(*m);
+                              size_t n = 0;
+                              for (const auto& nf : m->figures)
+                                  for (const auto& cell : nf->cells)
+                                      n += bytes_of(cell.snaps);
+                              m->bytes = n;
+                          },
+                          [m]() { redo_made_figures(*m); }};
+        action.bytes = [m] { return m->bytes.load(); };
+        host.undo->push(std::move(action));
+    }
     if (host.undo)
         host.undo->end_group();
 }

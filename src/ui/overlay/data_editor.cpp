@@ -146,7 +146,7 @@ void DataEditor::commit_samples(Series&                      series,
     // series keeps its object, its data tips and selection).
     const auto rewrite = [&](StructureChange& told)
     {
-        keep_samples(series);   // the undo's Points op holds the old point
+        keep_points(series, point, 1);   // the undo's Points op holds it
         change();
         told.points.push_back({&series, point, 1});
     };

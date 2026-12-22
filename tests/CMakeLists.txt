@@ -186,6 +186,7 @@ set(SPECTRA_UNIT_TESTS
     test_inspector_undo
     test_undo_manager
     test_ops_undo
+    test_undo_memory
     test_series_transform
     test_command_palette_registry
     test_welcome_actions

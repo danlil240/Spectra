@@ -32,6 +32,9 @@ summarise the main changes rather than listing every commit.
 - Appending to a line or scatter plot sends only the new points to the GPU. A scatter plot of
   10 million points takes about 1 ms of CPU time per frame while data is appended, where it was
   18 ms; drawing that many markers still takes the GPU about as long as before.
+- Editing a value in the Data Editor, and undoing it, copies that point instead of the whole series.
+  The samples undo steps hold (deleted or replaced series) are limited to 512 MB together: the
+  oldest steps are dropped first, and the last edit always undoes.
 - Zooming into a chunked line of more than 65,536 points shows the samples themselves instead of
   the points chosen for the whole series.
 - Chunked lines keep `double` samples exactly when `float` cannot hold them: a stream of Unix times
@@ -127,6 +130,8 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- Undoing an edited value leaves the data alone when, as the app shows it, the series has dropped old
+  samples or got new data since. It wrote the old value over whatever sample was there.
 - Setting `float` data on a line or scatter plot after `append(double, double)` puts it where it
   says; it was shifted by the first appended value when that was 1000 or more. A live PX4 plot
   could jump the same way when its figure was rebuilt.

@@ -26,6 +26,7 @@
 
 #include <spectra/fwd.hpp>
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <span>
@@ -79,8 +80,9 @@ class OpsUndo : public std::enable_shared_from_this<OpsUndo>
     // deferred series removals.  Off (tests, headless): flips apply at once.
     void set_deferred(bool on) { deferring_ = on; }
 
-    // The flips waiting, in order, on the figures as they are now.
-    void apply_deferred();
+    // The flips waiting, in order, on the figures as they are now.  True when
+    // there were some: the steps hold other samples now (UndoManager::trim()).
+    bool apply_deferred();
 
     // True while flips wait for apply_deferred().
     bool deferred() const { return !waiting_.empty(); }
@@ -89,7 +91,8 @@ class OpsUndo : public std::enable_shared_from_this<OpsUndo>
     struct Step
     {
         FigureId                   figure = 0;
-        std::vector<ipc::SeriesOp> ops;   // what undoes (or redoes) it
+        std::vector<ipc::SeriesOp> ops;         // what undoes (or redoes) it
+        std::atomic<size_t>        bytes = 0;   // ipc::ops_bytes(ops), for UndoAction::bytes
     };
 
     void flip_or_wait(const std::shared_ptr<Step>& step);

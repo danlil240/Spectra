@@ -192,6 +192,21 @@ bool apply_points(std::span<const uint8_t> bytes,
                   Series&                  series,
                   bool                     check_only = false);
 
+// Points [first, first + count) of a line's or scatter's samples buffer (2D or
+// 3D), as encode_points() gives them.  Empty when the buffer is of another
+// type or the range reaches past its last point.
+std::vector<uint8_t> points_slice(std::span<const uint8_t> bytes, size_t first, size_t count);
+
+// Whether two encode_points() buffers are of one type and hold the same
+// points (NaN equals NaN).
+bool same_points(std::span<const uint8_t> a, std::span<const uint8_t> b);
+
+// Writes encode_points() buffer @p points over the points from @p first on of
+// samples buffer @p bytes, in place.  False, the bytes unchanged, when the
+// types differ, the range reaches past the last point, or an axis would need
+// the other number type (encode the series again).
+bool rewrite_points(std::span<uint8_t> bytes, size_t first, std::span<const uint8_t> points);
+
 // The samples type of an fb::SeriesData buffer, or fb::SeriesSamples::NONE
 // when the bytes do not verify or hold no samples.
 fb::SeriesSamples samples_type_of(std::span<const uint8_t> bytes);

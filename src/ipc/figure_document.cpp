@@ -414,7 +414,7 @@ Message samples_message(uint64_t figure_id, const FigureSamples& s, SessionId si
     p.series_index = s.series_index;
     p.append       = s.append;
     p.keep_points  = s.keep_points;
-    p.data         = s.data;
+    p.data         = s.data.bytes();
     return make_message(MessageType::STATE_SAMPLES, sid, wid, encode_state_samples(p));
 }
 

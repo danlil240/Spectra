@@ -20,6 +20,7 @@
 #include <thread>
 #include <vector>
 
+#include "bag_player.hpp"
 #include "float64_test_bag.hpp"
 #include "plugin/ros_bag_plots.hpp"
 #include "plugin/ros_live_plots.hpp"
@@ -337,6 +338,76 @@ TEST_F(RosBagPlotsTest, UnknownFieldIsRefused)
     EXPECT_FALSE(res.ok);
     EXPECT_TRUE(ax.series().empty());
     EXPECT_EQ(plots_->feed_count(), 0u);
+}
+
+// Playback, seeks and steps move the playhead; the plots stay as they are.
+TEST_F(RosBagPlotsTest, PlaybackNeverChangesTheSamples)
+{
+    const auto bag = float64_test_bag::write("bag_plots_play", "/bag_plots/p", {1, 2, 3, 4, 5});
+    open_bag(bag);
+    Figure     fig;
+    Axes&      ax = fig.subplot(1, 1, 1);
+    PlotTarget target;
+    target.axes = &ax;
+    ASSERT_TRUE(provider_->plot_topic("/bag_plots/p", "", "", target).ok);
+    ASSERT_TRUE(load({&fig}));
+    const auto* line = dynamic_cast<const LineSeries*>(ax.series()[0].get());
+    ASSERT_NE(line, nullptr);
+    const std::vector<double> before = ys(*line);
+    ASSERT_EQ(before.size(), 5u);
+
+    BagPlayer* player = core_->bag_player();
+    ASSERT_NE(player, nullptr);
+    player->play();
+    for (int i = 0; i < 5; ++i)
+        bag_->advance(0.05);
+    EXPECT_NEAR(player->playhead_sec(), 0.25, 1e-6);
+    player->pause();
+    player->seek(0.1);
+    ASSERT_TRUE(load({&fig}));
+    EXPECT_NEAR(player->playhead_sec(), 0.1, 1e-6);
+    EXPECT_EQ(ys(*line), before);
+}
+
+// The TF tree shows the frames of the live graph or of the bag, never both.
+TEST_F(RosBagPlotsTest, BagSwitchesTheSharedTfBetweenLiveAndBag)
+{
+    const auto bag = float64_test_bag::write("bag_plots_tf", "/bag_plots/t", {1, 2});
+    ASSERT_TRUE(core_->tf().is_started());
+    TransformStamp frame;
+    frame.parent_frame = "world";
+    frame.child_frame  = "live_link";
+    frame.stamp_ns     = 1;
+    core_->tf().buffer().inject_transform(frame);
+    ASSERT_TRUE(core_->tf().buffer().has_frame("live_link"));
+
+    open_bag(bag);
+    EXPECT_FALSE(core_->tf().is_started());
+    EXPECT_FALSE(core_->tf().buffer().has_frame("live_link"));
+    frame.child_frame = "bag_link";
+    core_->tf().buffer().inject_transform(frame);
+
+    bag_->close();
+    EXPECT_TRUE(core_->tf().is_started());
+    EXPECT_FALSE(core_->tf().buffer().has_frame("bag_link"));
+}
+
+TEST_F(RosBagPlotsTest, AMissingBagKeepsTheOpenOneAndASecondReplacesIt)
+{
+    const auto  a = float64_test_bag::write("bag_plots_first", "/bag_plots/1", {1, 2});
+    const auto  b = float64_test_bag::write("bag_plots_second", "/bag_plots/2", {1, 2});
+    std::string error;
+    EXPECT_FALSE(bag_->open(a.folder + "_missing", error));
+    EXPECT_FALSE(error.empty());
+    EXPECT_FALSE(bag_->is_open());
+
+    open_bag(a);
+    EXPECT_FALSE(bag_->open(a.folder + "_missing", error));
+    EXPECT_EQ(core_->bag_player()->bag_path(), a.folder);
+    open_bag(b);
+    EXPECT_EQ(core_->bag_player()->bag_path(), b.folder);
+    EXPECT_TRUE(bag_->topic_type("/bag_plots/1").empty());
+    EXPECT_FALSE(bag_->topic_type("/bag_plots/2").empty());
 }
 
 int main(int argc, char** argv)

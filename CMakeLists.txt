@@ -1130,6 +1130,7 @@ if(SPECTRA_USE_PX4 AND TARGET spectra_px4)
         if(SPECTRA_PX4_PLUGIN AND SPECTRA_PX4_PLUGIN_LOADABLE
            AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
             target_compile_definitions(spectra-px4 PRIVATE SPECTRA_PX4_START_SPECTRA)
+            add_dependencies(spectra-px4 spectra-app spectra_px4_plugin)
         endif()
         target_compile_features(spectra-px4 PRIVATE cxx_std_20)
         target_include_directories(spectra-px4 PRIVATE

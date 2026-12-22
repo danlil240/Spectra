@@ -18,6 +18,13 @@ summarise the main changes rather than listing every commit.
   Spectra. It installs the ROS packages it needs.
 - The installed `spectra-ros` and `spectra-ros-analyze` start in a shell without ROS 2 sourced, and
   name the distro they need when another one is sourced.
+- `spectra --addon PX4` starts Spectra for one add-on, with the arguments that follow for it.
+- **PX4 add-on, in Spectra itself:** compare two open flight logs and align them at arming, choose what
+  time 0 is (boot, start of the log, arming or UTC), plot formulas and trajectories, and save, rename and delete
+  your own presets.
+- The MAVLink panel shows every channel with its live value to drag or double-click onto a plot, pauses
+  the plots while it keeps recording, sets the history window, and asks the vehicle for message rates.
+- An add-on can keep its settings in the window's `.spectra` file.
 - Spectra also loads add-ons from `~/.config/spectra/addons`, so an AppImage or an unpacked archive can
   use them (the plugin library and its `.plugin.json` from a package of the same version).
 
@@ -29,6 +36,12 @@ summarise the main changes rather than listing every commit.
   the Windows and macOS packages and the Python wheels contain the PX4 parts as before.
 - `spectra-px4` needs the `spectra` package of the same version, and can be switched off in the
   Plugins panel.
+- **`spectra-px4` is now the Spectra app with the PX4 add-on** instead of a program of its own: the same
+  menus, keys, start page and saved files, with the flight logs and the MAVLink link docked beside the
+  plots. Saved sessions and presets of earlier versions still open. What works differently:
+  - A preset, and a second log, opens a new figure instead of replacing the plots.
+  - Opening a log waits until it is read; there is no progress bar.
+  - `--chunked` and `--budget` are accepted and do nothing.
 - **Building from source:** `SPECTRA_USE_ROS2` is now off by default, so a sourced ROS 2 no longer
   changes a normal build. Pass `-DSPECTRA_USE_ROS2=ON` for `spectra-ros` and the ROS 2 plugin.
 - `cmake --install` of a ROS 2 build puts the ROS programs in `lib/spectra/ros`, with launchers in

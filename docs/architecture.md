@@ -121,7 +121,7 @@ Plugins extend **Series** types and UI overlays without modifying core.
 |--------|----------|------|
 | `RosAppShell` | `src/adapters/ros2/ui/` | ROS-aware app shell and panels. |
 | ROS message adapters | `src/adapters/ros2/messages/` | Topic → **Series** data path. |
-| PX4 / ULog | `src/adapters/px4/` | Flight-log replay and telemetry plots. |
+| PX4 / ULog | `src/adapters/px4/` | Add-on of the app: flight-log view and live MAVLink. `spectra-px4` starts the app with it. |
 
 ## Automation / MCP
 

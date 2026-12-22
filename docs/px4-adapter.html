@@ -56,7 +56,7 @@
           <article class="diagram-feature" style="margin-bottom: 1.25rem">
             <div class="diagram-feature-head">
               <h3>ULog + MAVLink workflows</h3>
-              <p>Offline log browsing and live telemetry share one <code>spectra-px4</code> plot stack.</p>
+              <p>Flight logs and live telemetry share the plots of the Spectra app.</p>
             </div>
             <div class="diagram-feature-canvas">
               <img src="images/figma/px4-workflows.png" alt="PX4 adapter workflows" width="2468" height="404" />
@@ -70,7 +70,8 @@
                 <li>Load <code>.ulg</code> flight logs directly</li>
                 <li>Browse all logged topics and fields in a tree panel</li>
                 <li>Drag any field onto an axes to plot it</li>
-                <li>Chunked series for multi-GB logs with bounded memory</li>
+                <li>Compare two flights, aligned at arming</li>
+                <li>Formulas, trajectories, presets and CSV export</li>
               </ul>
             </article>
             <article class="card">
@@ -92,9 +93,10 @@
         <div class="container">
           <h2>Install</h2>
           <p>
-            Spectra PX4 is an add-on with its own package, and there is nothing to build. On Windows
-            and macOS it runs on its own. On Ubuntu it also adds the flight-log view and live
-            MAVLink to Spectra (from 0.8.0 on), so it installs Spectra too. Get the files from the
+            Spectra PX4 is an add-on with its own package, and there is nothing to build. From 0.8.0
+            on, <code>spectra-px4</code> is the Spectra app started for PX4: the same window and
+            menus, with the flight logs and the MAVLink link docked beside the plots. On Ubuntu the
+            package needs Spectra and installs it too. Get the files from the
             <a href="https://github.com/danlil240/Spectra/releases/latest">latest release</a>.
             Separate packages start with version 0.5.2; in 0.5.1 <code>spectra-px4</code> came
             inside the main Spectra download.
@@ -111,10 +113,10 @@ echo "deb [signed-by=/etc/apt/keyrings/spectra.gpg] https://danlil240.github.io/
   | sudo tee /etc/apt/sources.list.d/spectra.list
 sudo apt update &amp;&amp; sudo apt install spectra-px4
 spectra-px4 flight.ulg</code></pre>
-          <p>The menu bar is the same as in Spectra and spectra-ros:
-            <em>File, Edit, View, Plot, Connection, Tools, Help</em>, with the same keys.
-            <em>File &gt; Open...</em> (<code>Ctrl+O</code>) opens a <code>.ulg</code> log here, as
-            dropping it on the window does; <em>Help &gt; Keyboard Shortcuts and Mouse
+          <p>Everything in the Spectra app is there, with the same menus and keys.
+            <em>File &gt; Open...</em> (<code>Ctrl+O</code>) opens a <code>.ulg</code> log, as
+            dropping it on the window does. The last log, its plots and the link come back the next
+            time you start <code>spectra-px4</code>; <em>Help &gt; Keyboard Shortcuts and Mouse
             Gestures</em> (<code>F1</code>) lists every key.</p>
           <p><strong>macOS (Apple Silicon, experimental)</strong>: install the Vulkan
             runtime, unpack <code>spectra-px4-X.Y.Z-Darwin.tar.gz</code> and run it from a terminal.
@@ -129,11 +131,11 @@ xattr -dr com.apple.quarantine spectra-px4-*-Darwin
             fields.</p>
           <h3>Build from source</h3>
           <pre><code>cmake -B build -DSPECTRA_USE_PX4=ON -DCMAKE_BUILD_TYPE=Release
-cmake --build build --target spectra-px4 -j$(nproc)
+cmake --build build --target spectra-px4 -j$(nproc)   # also builds spectra and the add-on
 ./build/spectra-px4 --help</code></pre>
           <div class="callout">
-            Set <code>-DSPECTRA_USE_PX4=OFF</code> to skip building the adapter and its
-            bundled MAVLink message table.
+            Set <code>-DSPECTRA_USE_PX4=OFF</code> to skip this program, and
+            <code>-DSPECTRA_PX4_PLUGIN=OFF</code> to leave the PX4 parts out of Spectra.
           </div>
         </div>
       </section>
@@ -145,6 +147,7 @@ cmake --build build --target spectra-px4 -j$(nproc)
             <thead><tr><th>Flag</th><th>Description</th><th>Default</th></tr></thead>
             <tbody>
               <tr><td><code>--ulog FILE</code></td><td>Open a ULog file on launch</td><td>—</td></tr>
+              <tr><td><code>--compare FILE</code></td><td>Open a second ULog and compare it with the first</td><td>—</td></tr>
               <tr><td><code>--host HOST</code></td><td>Unused, accepted for compatibility (use <code>--link</code>)</td><td>—</td></tr>
               <tr><td><code>--port PORT</code></td><td>MAVLink UDP listen port (14550 = GCS link, 14540 = SITL offboard)</td><td><code>14540</code></td></tr>
               <tr><td><code>--connect</code></td><td>Auto-connect to MAVLink on launch</td><td>off</td></tr>
@@ -152,8 +155,7 @@ cmake --build build --target spectra-px4 -j$(nproc)
               <tr><td><code>--heartbeat</code></td><td>Send a ground station heartbeat (see <a href="#live-links">What Spectra sends</a>); <code>--no-heartbeat</code> overrides a saved session</td><td>off</td></tr>
               <tr><td><code>--no-rate-requests</code></td><td>Do not offer message rate requests</td><td>offered</td></tr>
               <tr><td><code>--window-s SEC</code></td><td>History window for real-time plots</td><td><code>60</code></td></tr>
-              <tr><td><code>--chunked</code></td><td>Use chunked line series (large logs)</td><td>off</td></tr>
-              <tr><td><code>--budget BYTES</code></td><td>Memory budget for chunked series (0 = unlimited)</td><td><code>0</code></td></tr>
+              <tr><td><code>--chunked</code>, <code>--budget BYTES</code></td><td>Unused, accepted for compatibility</td><td>—</td></tr>
             </tbody>
           </table>
         </div>
@@ -166,8 +168,8 @@ cmake --build build --target spectra-px4 -j$(nproc)
           <pre><code># Open a single log file
 ./build/spectra-px4 flight.ulg
 
-# Large log with bounded memory (~512 MB)
-./build/spectra-px4 --chunked --budget 536870912 long_flight.ulg</code></pre>
+# Compare two flights
+./build/spectra-px4 flight.ulg --compare other_flight.ulg</code></pre>
 
           <h3>SITL or hardware live telemetry</h3>
           <pre><code># Auto-connect to PX4 SITL on default UDP port
@@ -192,7 +194,7 @@ cmake --build build --target spectra-px4 -j$(nproc)
       <section class="section" id="live-links">
         <div class="container">
           <h2>Live Links</h2>
-          <p>The Live Connection panel and <code>--link</code> take the same connection strings.</p>
+          <p>The MAVLink panel and <code>--link</code> take the same connection strings.</p>
           <table>
             <thead><tr><th>Link</th><th>Meaning</th></tr></thead>
             <tbody>
@@ -243,40 +245,41 @@ cmake --build build --target spectra-px4 -j$(nproc)
           <h2>UI Panels</h2>
           <div class="grid cards-2">
             <article class="card">
-              <h3>ULog File Panel</h3>
+              <h3>Log Browser</h3>
               <p>Browse the topic tree of an opened ULog. Expand a topic, drag a
               field onto any axes, and Spectra creates a series automatically.
               The filter finds topics and fields (<code>gyro</code>,
               <code>temperature</code>, <code>local_position.vx</code>), and each
               topic shows its number of messages and its rate. The Log tab lists
               the logged messages by severity and text; click one to centre the
-              plots on it.</p>
+              plots on it. <em>Time</em> sets what time 0 is, and <em>Compare</em> draws
+              another open log against this one.</p>
             </article>
             <article class="card">
-              <h3>Live Connection Panel</h3>
+              <h3>MAVLink Panel</h3>
               <p>Choose the MAVLink link, connect and disconnect, see the link
               state, packet loss and the rate of every message, and ask a
-              vehicle for another rate of one message.</p>
+              vehicle for another rate of one message. <em>Pause</em> holds the plots
+              still while the samples keep being recorded.</p>
             </article>
             <article class="card">
-              <h3>Auto-Plot Groups</h3>
-              <p>Flight-review-style plots generated when a log is opened, for
-              the topics the log contains (attitude, battery, motor outputs,
-              airspeed and others).</p>
+              <h3>Presets</h3>
+              <p>Flight-review-style plots for the topics the log contains
+              (attitude, battery, vibration and others). A log opens with the Flight
+              Overview; <em>Preset</em> in the Log Browser draws the others, each in a new
+              figure, and saves your own.</p>
             </article>
             <article class="card">
               <h3>Analysis Plots</h3>
               <p>Derived signals (Euler angles, tracking errors, speed) sit next
-              to the logged fields. <em>Plot &gt; Add Formula</em> plots an
-              expression, <em>Add Trajectory (XY)</em> the flown track, and
-              <em>Show Spectrum</em> in a series' right-click menu its power
-              spectral density. <em>Show Spectrogram</em> there draws the
-              spectrum over time, on the same time axis as the other plots.</p>
+              to the logged fields. <em>Add</em> in the Log Browser plots a
+              formula over the fields or the flown track, and Spectra's spectrum and
+              spectrogram commands work on any plotted field.</p>
             </article>
             <article class="card">
               <h3>Standard Spectra UI</h3>
               <p>Docking, command palette, undo / redo, timeline, recording,
-              themes, and workspace save / load all work in <code>spectra-px4</code>.</p>
+              themes, and workspace save / load: it is the Spectra app.</p>
             </article>
           </div>
         </div>

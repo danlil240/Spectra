@@ -96,6 +96,76 @@ ax.figure.savefig("columns.png")
 Do not use `sp.ifplot`, `sp.ihline` or `sp.ivline` on 0.6.0: the slider appears but moving it
 does not update the plot. Sliders work from C++ (`spectra::knob`) and Rust (`Figure::add_knob`).
 
+## Animate
+
+Create each series once, then change its data every frame. Do not call `plot` again in the loop:
+that adds a new line each time.
+
+| What you animate | Use |
+|---|---|
+| A 2D plot with the Easy API | `sp.live(update, fps=30)`, then `sp.show()` |
+| A 3D plot, or a loop you control | your own loop with `sp.FramePacer` (below) |
+| A `Session` figure with a fixed-rate callback | `sp.BackendAnimator` |
+| A video file | C++ `record("out.mp4")`, or PNG frames from Python (below) |
+
+**2D:**
+
+```python
+import numpy as np
+import spectra as sp
+
+x = np.linspace(0, 10, 500)
+line = sp.plot(x, np.sin(x), label="wave")
+sp.ylim(-1.2, 1.2)
+
+def update(t):                         # t: seconds since the start
+    line.set_data(x, np.sin(x + 2 * t))
+
+sp.live(update, fps=30)                # duration=10 stops it after 10 s
+sp.show()                              # keeps the updates running
+```
+
+**3D:** a growing line and a marker at its end.
+
+```python
+import numpy as np
+import spectra as sp
+
+t = np.linspace(0, 6 * np.pi, 600)
+x, y, z = np.cos(t), np.sin(t), t / 10
+
+ax = sp.subplot3d(1, 1, 1)
+trail = sp.plot3(x[:1], y[:1], z[:1], label="path")
+dot = sp.scatter3(x[:1], y[:1], z[:1], size=8, label="now")
+ax.set_xlim(-1.2, 1.2)                 # fix the limits after the last plot call
+ax.set_ylim(-1.2, 1.2)
+ax.set_zlim(0, 2)
+
+fig = sp.gcf()
+pacer = sp.FramePacer(fps=30)
+elapsed, length = 0.0, 10.0            # play the data in 10 s
+while elapsed < length and fig.is_visible:
+    k = min(int(elapsed / length * len(t)) + 1, len(t))
+    trail.set_data_xyz(x[:k], y[:k], z[:k])
+    dot.set_data_xyz(x[k - 1:k], y[k - 1:k], z[k - 1:k])
+    elapsed += pacer.pace()            # waits, handles window events, returns the real time passed
+sp.show()
+```
+
+- Choose the frame from the elapsed time, not from a loop counter, so that a slow computer skips
+  frames and keeps the right speed.
+- 3D series use `set_data_xyz(x, y, z)`; `set_data` and `append` are for 2D.
+- Set the limits yourself. Each `plot3` or `scatter3` call fits the 3D axes to its own data only,
+  and updates do not move them.
+- Do not use `sp.live` with a 3D plot on 0.6.0: it adds an empty 2D plot to the figure.
+- Check `fig.is_visible` so the loop ends when the user closes the window.
+- Use only the public names. `spectra._easy`, `_codec` and `_protocol` are internal and change
+  between releases. `subplot3d` returns the axes, and `pace()` needs no session here.
+
+**Without a display:** set `SPECTRA_DISPLAY=inline`, skip the pacer, and save the frames you want
+with `sp.savefig(f"frame_{i:04d}.png", width=800, height=600)` after each update. `ffmpeg` can join
+them into a video.
+
 ## Update loop with a session
 
 ```python

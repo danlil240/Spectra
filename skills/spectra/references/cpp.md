@@ -60,6 +60,53 @@ int main() {
 }
 ```
 
+## Animate
+
+Create each series once, then change its data in `on_update`, which runs on every frame with the
+time since the last frame and since the start. It works for 2D and 3D. This draws a growing 3D
+line with a marker at its end:
+
+```cpp
+#include <spectra/easy.hpp>
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+int main() {
+    const size_t n = 600;
+    std::vector<float> x(n), y(n), z(n);
+    for (size_t i = 0; i < n; ++i) {
+        float t = i * 0.0315f;
+        x[i] = std::cos(t); y[i] = std::sin(t); z[i] = t / 10.0f;
+    }
+    spectra::subplot3d(1, 1, 1);
+    auto& trail = spectra::plot3({x.data(), 1}, {y.data(), 1}, {z.data(), 1});
+    auto& dot = spectra::scatter3({x.data(), 1}, {y.data(), 1}, {z.data(), 1});
+    trail.label("path");
+    dot.size(8.0f).label("now");
+    spectra::xlim(-1.2f, 1.2f);            // fix the limits after the last plot call
+    spectra::ylim(-1.2f, 1.2f);
+    spectra::zlim(0.0f, 2.0f);
+
+    const float length = 10.0f;            // play the data in 10 s
+    size_t shown = 1;
+    spectra::on_update(30.0f, [&](float /*dt*/, float t) {
+        size_t k = std::min(n, static_cast<size_t>(t / length * n) + 1);
+        for (; shown < k; ++shown) trail.append(x[shown], y[shown], z[shown]);
+        dot.set_x({&x[k - 1], 1});
+        dot.set_y({&y[k - 1], 1});
+        dot.set_z({&z[k - 1], 1});
+    });
+    spectra::show();
+}
+```
+
+- Choose the frame from `t`, not from a counter, so that a slow computer keeps the right speed.
+- Replace data with `set_x` / `set_y` / `set_z`, or add points with `append`.
+- Call `on_update` after the figures exist: it is attached to the figures made so far.
+- With `App`, use `fig.animate().fps(30).on_frame([&](spectra::Frame& f) { ... }).play()` and
+  `f.elapsed_seconds()`. To write a file instead, see Record a video.
+
 ## Live data with a slider
 
 ```cpp

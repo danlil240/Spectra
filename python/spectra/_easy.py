@@ -2632,7 +2632,8 @@ def live(
             stacklevel=2,
         )
     fig_obj = _state._ensure_figure()
-    ax = _state._ensure_axes()
+    ax = _current_axes_any()   # a 3D plot keeps its axes: no empty 2D one on top
+    is_3d = ax is _state._current_axes3d
     if title:
         ax.set_title(str(title))
     _state._show_figure(fig_obj, explicit=True)
@@ -2700,6 +2701,13 @@ def live(
                         result = callback(t, dt)
                     else:
                         result = callback(t)
+
+                    if result is not None and is_3d and (
+                        _is_real_number(result) or isinstance(result, (tuple, list))
+                    ):
+                        raise TypeError(
+                            "returned values are appended to a 2D line; on a 3D plot update "
+                            "the series in the callback (series.set_data_xyz) and return None")
 
                     # Auto-append mode: if callback returns a real number (including NumPy scalars)
                     if result is not None and _is_real_number(result):

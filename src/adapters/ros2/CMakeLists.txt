@@ -265,6 +265,8 @@ list(APPEND SPECTRA_ROS_CORE_SOURCES
     plugin/ros_plugin_bag.cpp
     plugin/ros_bag_log_reader.cpp
     plugin/ros_bag_plots.cpp
+    plugin/ros_plot_spec.cpp
+    plugin/ros_plots_panel.cpp
     plugin/ros_start_config.cpp
     ros_session.cpp
 )

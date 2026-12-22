@@ -13,6 +13,7 @@
 #include "plugin_guard.hpp"
 #include "ros2_bridge.hpp"
 #include "ros_bag_plots.hpp"
+#include "ros_plots_panel.hpp"
 #include "ros_plugin.hpp"
 #include "ros_session.hpp"
 #include "ros_topic_provider.hpp"
@@ -45,6 +46,8 @@ namespace
 constexpr const char* kSceneId          = "ros.scene_viewport";
 constexpr const char* kTfTreeId         = "ros.tf_tree";
 constexpr const char* kDisplayWindowsId = "ros.display_windows";
+constexpr const char* kPlotsId          = "ros.live_plots";
+constexpr const char* kPlotsTitle       = "Live Plots";
 constexpr const char* kMenu             = "ROS";
 
 // The ROS menu: panel toggles by section, in this order.
@@ -57,6 +60,7 @@ const std::vector<MenuSection>& menu_sections()
 {
     static const std::vector<MenuSection> sections{
         {"Topics", {"ros.topic_list", "ros.topic_echo", "ros.topic_stats"}},
+        {"Plots", {kPlotsId}},
         {"3D", {kSceneId, "ros.displays", "ros.inspector", kTfTreeId}},
         {"Tools",
          {"ros.node_graph",
@@ -168,7 +172,8 @@ RosPluginWindow::RosPluginWindow(RosPlugin& plugin, WindowHost& host) : plugin_(
     plots_ = std::make_unique<RosLivePlots>(plugin_.core(), plugin_.origin_ns());
     if (RosPluginBag* bag = plugin_.bag())
         bag_plots_ = std::make_unique<RosBagPlots>(plugin_.core(), *bag);
-    panels_ = std::make_unique<RosPanels>(plugin_.core(), *this);
+    plots_panel_ = std::make_unique<RosPlotsPanel>(*plots_, [this] { return all_figures(); });
+    panels_      = std::make_unique<RosPanels>(plugin_.core(), *this);
     try
     {
         provider_ = static_cast<RosTopicProvider*>(host_.data_sidebar().add_provider(
@@ -238,6 +243,7 @@ RosPluginWindow::~RosPluginWindow()
     guarded(errors, "ROS detach window", [&] { panels_->stop(); });
     guarded(errors, "ROS detach window", [&] { panels_.reset(); });
     guarded(errors, "ROS detach window", [&] { bag_plots_.reset(); });
+    plots_panel_.reset();
     guarded(errors, "ROS detach window", [&] { plots_.reset(); });
 }
 
@@ -299,6 +305,19 @@ void RosPluginWindow::register_panels()
         panel_ids_.emplace_back(spec.id);
     }
 
+    PanelInfo plots;
+    plots.id              = kPlotsId;
+    plots.title           = kPlotsTitle;
+    plots.category        = "ROS Plots";
+    plots.icon            = spectra::ui::Icon::ChartLine;
+    plots.slot            = DockSlot::Right;
+    plots.default_visible = false;
+    registry.add(std::make_unique<CallbackPanel>(
+        std::move(plots),
+        [this, &errors](bool* p_open)
+        { draw_guarded(errors, "ROS panel", [&] { plots_panel_->draw(p_open); }); }));
+    panel_ids_.emplace_back(kPlotsId);
+
     // The displays' own windows (image panels): always drawn, by the window
     // whose images the displays use.
     PanelInfo windows;
@@ -341,7 +360,7 @@ void RosPluginWindow::register_commands_and_menu()
         for (const char* panel_id : section.panel_ids)
         {
             const RosPanels::PanelSpec* spec = find_spec(panel_id);
-            const std::string label = std::string("Toggle ") + (spec ? spec->title : panel_id);
+            const std::string label = std::string("Toggle ") + (spec ? spec->title : kPlotsTitle);
             add_command(panel_command_id(panel_id),
                         label,
                         [this, id = std::string(panel_id)]
@@ -375,7 +394,7 @@ void RosPluginWindow::register_commands_and_menu()
         {
             const RosPanels::PanelSpec* spec = find_spec(panel_id);
             MenuAction                  item;
-            item.label      = spec ? spec->title : panel_id;
+            item.label      = spec ? spec->title : kPlotsTitle;
             item.command_id = panel_command_id(panel_id);
             item.icon       = spec ? static_cast<uint16_t>(spec->icon) : 0;
             item.on_click   = run(item.command_id);
@@ -591,7 +610,7 @@ void RosPluginWindow::apply_start(const RosStartArgs& start)
     if (!start.error.empty())
         host_.toasts().error("ROS start options", start.error);
     if (cfg.window_s)
-        plots_->set_view_seconds(*cfg.window_s);
+        plots_->set_view_seconds(*cfg.window_s, all_figures());
 
     // A session brings its own panels.
     if (cfg.session.empty() || !open_session(cfg.session, cfg.window_s))
@@ -664,7 +683,11 @@ void RosPluginWindow::apply_session(const RosSession& session)
             host_.panels().set_visible(id, session.panels.visible(id));
     }
 #endif
-    plots_->set_view_seconds(session.time_window_s);
+    plots_->set_view_seconds(session.time_window_s, all_figures());
+    plots_->set_history_seconds(
+        session.pruning_enabled
+            ? std::max(kDefaultHistorySeconds, session.time_window_s + session.prune_buffer_s)
+            : 0.0);
     if (session.subscriptions.empty())
         return;
     with_new_figure(

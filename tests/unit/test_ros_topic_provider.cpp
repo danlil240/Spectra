@@ -410,6 +410,90 @@ TEST_F(RosTopicProviderTest, NewLiveAxesFollowTheChosenWindow)
     EXPECT_EQ(plots.view_seconds(), 1.0);
 }
 
+TEST_F(RosTopicProviderTest, TimeWindowChangeReachesTheLiveAxes)
+{
+    RosLivePlots plots(*core_, origin_ns_);
+    Figure       fig;
+    Axes&        live  = fig.subplot(2, 1, 1);
+    Axes&        other = fig.subplot(2, 1, 2);
+    other.line();
+    other.presented_buffer(3.0f);
+    Figure*     all[] = {&fig};
+    std::string error;
+    ASSERT_NE(plots.plot_when_ready("/tp/view2", "x", live, error), nullptr);
+    plots.set_view_seconds(12.0, all);
+    EXPECT_FLOAT_EQ(live.presented_buffer_seconds(), 12.0f);
+    EXPECT_FLOAT_EQ(other.presented_buffer_seconds(), 3.0f);   // not a ROS plot
+}
+
+TEST_F(RosTopicProviderTest, ScaleAppliesToOldAndNewSamples)
+{
+    auto         pub = publisher("/tp/scale");
+    RosLivePlots plots(*core_, origin_ns_);
+    Figure       fig;
+    Figure*      all[] = {&fig};
+    std::string  error;
+    LineSeries*  line = plots.plot("/tp/scale", "data", fig.subplot(1, 1, 1), error);
+    ASSERT_NE(line, nullptr) << error;
+    wait_matched(pub);
+    publish(pub, 10.0);
+    ASSERT_TRUE(tick_until(plots, fig, *line, 1));
+
+    EXPECT_FALSE(plots.set_scale(*line, 0.0, 1.0));
+    ASSERT_TRUE(plots.set_scale(*line, 2.0, 1.0));
+    EXPECT_EQ(line->label(), "/tp/scale/data x 2 + 1");
+    publish(pub, 20.0);
+    ASSERT_TRUE(tick_until(plots, fig, *line, 2));
+    EXPECT_DOUBLE_EQ(line->y_offset() + line->y_at(0), 21.0);
+    EXPECT_DOUBLE_EQ(line->y_offset() + line->y_at(1), 41.0);
+
+    // Back to the raw values; a name the user gave stays.
+    line->label("speed");
+    ASSERT_TRUE(plots.set_scale(*line, 1.0, 0.0));
+    EXPECT_EQ(line->label(), "speed");
+    EXPECT_DOUBLE_EQ(line->y_offset() + line->y_at(0), 10.0);
+
+    const auto listed = plots.plots(all);
+    ASSERT_EQ(listed.size(), 1u);
+    EXPECT_EQ(listed[0].series, line);
+    EXPECT_EQ(listed[0].spec.topic, "/tp/scale");
+    EXPECT_FALSE(listed[0].waiting);
+    LineSeries& plain = fig.subplot(1, 1, 1).line();
+    EXPECT_FALSE(plots.set_scale(plain, 2.0, 0.0));
+}
+
+TEST_F(RosTopicProviderTest, HistoryEndsAtTheLimitUnlessOnScreen)
+{
+    auto         pub = publisher("/tp/hist");
+    RosLivePlots plots(*core_, origin_ns_);
+    plots.set_view_seconds(1.0);
+    plots.set_history_seconds(1.0);
+    Figure      fig;
+    Axes&       following = fig.subplot(3, 1, 1);
+    Axes&       paused    = fig.subplot(3, 1, 2);
+    std::string error;
+    LineSeries* cut  = plots.plot("/tp/hist", "data", following, error);
+    LineSeries* kept = plots.plot("/tp/hist", "data", paused, error);
+    ASSERT_TRUE(cut && kept) << error;
+    paused.xlim(0.0, 100.0);
+    ASSERT_FALSE(paused.is_presented_buffer_following());
+
+    wait_matched(pub);
+    publish(pub, 1.0);
+    ASSERT_TRUE(tick_until(plots, fig, *cut, 1));
+    std::this_thread::sleep_for(std::chrono::milliseconds(1300));
+    publish(pub, 2.0);
+    ASSERT_TRUE(tick_until(plots, fig, *kept, 2));
+    ASSERT_EQ(cut->point_count(), 1u);
+    EXPECT_DOUBLE_EQ(cut->y_offset() + cut->y_at(0), 2.0);
+    EXPECT_EQ(kept->point_count(), 2u);
+
+    plots.set_history_seconds(0.0);   // no limit
+    std::this_thread::sleep_for(std::chrono::milliseconds(1300));
+    publish(pub, 3.0);
+    EXPECT_TRUE(tick_until(plots, fig, *cut, 2));
+}
+
 TEST_F(RosTopicProviderTest, StartFromTheSidebarSubscribesWithoutPlotting)
 {
     auto             pub = publisher("/tp/run");

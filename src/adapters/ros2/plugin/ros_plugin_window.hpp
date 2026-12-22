@@ -31,6 +31,7 @@ namespace spectra::adapters::ros2
 
 class RosBagPlots;
 class RosPlugin;
+class RosPlotsPanel;
 class RosTopicProvider;
 struct RosSession;
 
@@ -121,15 +122,16 @@ class RosPluginWindow final : public RosPanelActions
     RosStatus   status() const;
     std::string document_name() const;
 
-    RosPlugin&                    plugin_;
-    WindowHost&                   host_;
-    std::unique_ptr<RosLivePlots> plots_;
-    std::unique_ptr<RosBagPlots>  bag_plots_;   // null without bag support
-    std::unique_ptr<RosPanels>    panels_;
-    RosTopicProvider*             provider_{nullptr};   // owned by the Data sidebar
-    std::vector<std::string>      panel_ids_;
-    std::vector<std::string>      command_ids_;
-    std::set<std::string>         favorites_;
+    RosPlugin&                     plugin_;
+    WindowHost&                    host_;
+    std::unique_ptr<RosLivePlots>  plots_;
+    std::unique_ptr<RosBagPlots>   bag_plots_;   // null without bag support
+    std::unique_ptr<RosPlotsPanel> plots_panel_;
+    std::unique_ptr<RosPanels>     panels_;
+    RosTopicProvider*              provider_{nullptr};   // owned by the Data sidebar
+    std::vector<std::string>       panel_ids_;
+    std::vector<std::string>       command_ids_;
+    std::set<std::string>          favorites_;
 
     uint64_t scene_callback_{0};
     uint64_t tick_{0};

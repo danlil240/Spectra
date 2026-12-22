@@ -9,7 +9,8 @@
 // ROS subscription.  Once per main-loop pass tick() appends what arrived to
 // the series of the figures on screen, at the time the message was received
 // (seconds since `origin_ns` on the node clock), breaks the line where the
-// samples stopped (LiveGapDetector) and keeps history_seconds() of data.
+// samples stopped (LiveGapDetector) and removes what is older than
+// history_seconds() and not on screen.
 // The first series of an axes makes it follow the newest view_seconds().
 // A plot of a topic nobody publishes yet can wait for it: its line is there,
 // empty, and tick() connects it when the topic appears.
@@ -33,6 +34,7 @@
 #include <vector>
 
 #include "data/live_gap.hpp"
+#include "ros_plot_spec.hpp"
 
 namespace rclcpp
 {
@@ -57,9 +59,15 @@ class RosCore;
 // linear acceleration, ...); empty when the type has none or is unknown.
 std::string default_plot_field(RosCore& core, const std::string& type);
 
+// How long live lines keep their samples unless told otherwise, in seconds.
+inline constexpr double kDefaultHistorySeconds = 600.0;
+
 class RosLivePlots
 {
    public:
+    // At most this many points per line, whatever the history (32 MB).
+    static constexpr size_t kMaxPoints = 2'000'000;
+
     enum class State
     {
         Stopped,   // not subscribed
@@ -101,6 +109,18 @@ class RosLivePlots
     // What went wrong when a topic appeared, once; empty when nothing did.
     std::string take_error() { return std::exchange(error_, {}); }
 
+    // The live lines on `figures`, in the order they were made.
+    struct LivePlot
+    {
+        LineSeries* series = nullptr;
+        RosPlotSpec spec;
+        bool        waiting = false;
+    };
+    std::vector<LivePlot> plots(std::span<Figure* const> figures) const;
+    // Shows the field of a live line as value * scale + offset, its samples so
+    // far included.  False for a scale of 0 and a line that is not live.
+    bool set_scale(LineSeries& line, double scale, double offset);
+
     // Appends what arrived to the live series of `figure`.  Returns the number
     // of samples appended.
     size_t update(Figure& figure);
@@ -124,8 +144,11 @@ class RosLivePlots
     size_t feed_count() const { return feeds_.size(); }
     // The time window new live axes follow (seconds).
     double view_seconds() const { return view_s_; }
-    void   set_view_seconds(double seconds);
-    double history_seconds() const { return 600.0; }
+    // Also for the axes of `figures` that show live lines.
+    void set_view_seconds(double seconds, std::span<Figure* const> figures = {});
+    // How long lines keep their samples; 0 = no limit but kMaxPoints.
+    double history_seconds() const { return history_s_; }
+    void   set_history_seconds(double seconds);
 
    private:
     // When messages of a topic arrive (hub thread writes, app thread reads).
@@ -144,8 +167,7 @@ class RosLivePlots
     struct Feed
     {
         uint64_t        instance = 0;   // Series::instance_id()
-        std::string     topic;
-        std::string     field;
+        RosPlotSpec     spec;
         int             extractor = -1;   // -1: waiting for the topic
         LiveGapDetector gap;
         double          last_t   = 0.0;
@@ -159,7 +181,7 @@ class RosLivePlots
     bool    connect(Feed& feed, std::string& error);
     void    connect_waiting(std::span<Figure* const> figures);
     void    follow_live(Axes& ax);
-    size_t  pump(Series& s, Feed& feed);
+    size_t  pump(Series& s, Axes& ax, Feed& feed);
     int64_t node_now_ns() const;
 
     RosCore&                                core_;
@@ -168,6 +190,7 @@ class RosLivePlots
     std::map<std::string, Topic>            topics_;
     std::unordered_map<const Series*, Feed> feeds_;
     double                                  view_s_;
+    double                                  history_s_{kDefaultHistorySeconds};
     std::string                             error_;
 };
 

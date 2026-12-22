@@ -24,6 +24,8 @@ summarise the main changes rather than listing every commit.
   topics to plot (a topic nobody publishes yet is waited for), a bag, a session file, a panel
   layout. The status bar shows the ROS node, the bag and simulated time.
 - ROS menu > Panel Layout shows a set of ROS panels at once.
+- ROS menu > Live Plots sets the time window and the history of live ROS plots, and the scale and
+  offset of each line.
 ### Changed
 
 - **Linux packages:** the PX4 parts of Spectra (flight modes, events, parameters and presets for ULog

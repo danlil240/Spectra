@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <limits>
 #include <rclcpp/rclcpp.hpp>
 #include <set>
@@ -43,11 +44,6 @@ void for_each_axes(Figure& figure, Fn&& fn)
         if (Axes* twin = axp->twin())
             fn(*twin);
     }
-}
-
-std::string line_label(const std::string& topic, const std::string& field)
-{
-    return field.empty() ? topic : topic + "/" + field;
 }
 
 }   // namespace
@@ -154,7 +150,7 @@ void RosLivePlots::release_unused(const std::string& topic)
         return;
     for (const auto& [series, feed] : feeds_)
     {
-        if (feed.topic == topic)
+        if (feed.spec.topic == topic)
             return;
     }
     topics_.erase(it);
@@ -162,16 +158,90 @@ void RosLivePlots::release_unused(const std::string& topic)
 
 void RosLivePlots::drop_feed(std::unordered_map<const Series*, Feed>::iterator it)
 {
-    const std::string topic = it->second.topic;
+    const std::string topic = it->second.spec.topic;
     if (auto t = topics_.find(topic);
         it->second.extractor >= 0 && t != topics_.end() && t->second.sub)
         t->second.sub->remove_field(it->second.extractor);
     feeds_.erase(it);
 }
 
-void RosLivePlots::set_view_seconds(double seconds)
+void RosLivePlots::set_view_seconds(double seconds, std::span<Figure* const> figures)
 {
+    if (!std::isfinite(seconds))
+        return;
     view_s_ = std::clamp(seconds, kMinViewSeconds, kMaxViewSeconds);
+    for (Figure* fig : figures)
+    {
+        if (!fig)
+            continue;
+        for_each_axes(*fig,
+                      [&](Axes& ax)
+                      {
+                          const auto live = [&](const auto& sp)
+                          { return feeds_.count(sp.get()) != 0; };
+                          if (ax.has_presented_buffer()
+                              && std::any_of(ax.series().begin(), ax.series().end(), live))
+                              ax.presented_buffer(static_cast<float>(view_s_));
+                      });
+    }
+}
+
+void RosLivePlots::set_history_seconds(double seconds)
+{
+    if (std::isfinite(seconds))
+        history_s_ = std::max(0.0, seconds);
+}
+
+std::vector<RosLivePlots::LivePlot> RosLivePlots::plots(std::span<Figure* const> figures) const
+{
+    std::vector<LivePlot> out;
+    for (Figure* fig : figures)
+    {
+        if (!fig)
+            continue;
+        for_each_axes(
+            *fig,
+            [&](Axes& ax)
+            {
+                for (const auto& sp : ax.series())
+                {
+                    const auto it   = feeds_.find(sp.get());
+                    auto*      line = dynamic_cast<LineSeries*>(sp.get());
+                    if (line && it != feeds_.end() && it->second.instance == line->instance_id())
+                        out.push_back({line, it->second.spec, it->second.extractor < 0});
+                }
+            });
+    }
+    std::sort(out.begin(),
+              out.end(),
+              [](const LivePlot& a, const LivePlot& b)
+              { return a.series->instance_id() < b.series->instance_id(); });
+    return out;
+}
+
+bool RosLivePlots::set_scale(LineSeries& line, double scale, double offset)
+{
+    const auto it = feeds_.find(&line);
+    if (it == feeds_.end() || it->second.instance != line.instance_id()
+        || !valid_scale(scale, offset))
+        return false;
+    RosPlotSpec& spec = it->second.spec;
+    if (scale == spec.scale && offset == spec.offset)
+        return true;
+
+    if (const size_t count = line.point_count(); count > 0)
+    {
+        std::vector<double> y(count);
+        for (size_t i = 0; i < count; ++i)
+            y[i] = (line.y_offset() + line.y_at(i) - spec.offset) / spec.scale * scale + offset;
+        line.set_y(std::span<const double>(y));
+    }
+    const bool own_name = line.label() == plot_label(spec);
+    spec.scale          = scale;
+    spec.offset         = offset;
+    if (own_name)   // a name the user gave stays
+        line.label(plot_label(spec));
+    return true;
 }
 
 void RosLivePlots::follow_live(Axes& ax)
@@ -183,17 +253,18 @@ void RosLivePlots::follow_live(Axes& ax)
 
 bool RosLivePlots::connect(Feed& feed, std::string& error)
 {
-    Topic* t = subscribe(feed.topic, error);
+    Topic* t = subscribe(feed.spec.topic, error);
     if (!t)
         return false;
-    if (feed.field.empty())
-        feed.field = default_plot_field(core_, core_.topic_type(feed.topic));
-    feed.extractor = feed.field.empty() ? -1 : t->sub->add_field(feed.field);
+    if (feed.spec.field.empty())
+        feed.spec.field = default_plot_field(core_, core_.topic_type(feed.spec.topic));
+    feed.extractor = feed.spec.field.empty() ? -1 : t->sub->add_field(feed.spec.field);
     if (feed.extractor >= 0)
         return true;
-    error = feed.field.empty() ? "No numeric field to plot in " + feed.topic
-                               : "No numeric field " + feed.field + " in " + feed.topic;
-    release_unused(feed.topic);
+    error = feed.spec.field.empty()
+                ? "No numeric field to plot in " + feed.spec.topic
+                : "No numeric field " + feed.spec.field + " in " + feed.spec.topic;
+    release_unused(feed.spec.topic);
     return false;
 }
 
@@ -216,14 +287,13 @@ LineSeries* RosLivePlots::plot_when_ready(const std::string& topic,
                                           std::string&       error)
 {
     Feed feed;
-    feed.topic = topic;
-    feed.field = field;
+    feed.spec = {.topic = topic, .field = field};
     if (!core_.topic_type(topic).empty() && !connect(feed, error))
         return nullptr;
 
     const bool  first = ax.series().empty();
     LineSeries& line  = ax.line();
-    line.label(line_label(topic, feed.field));
+    line.label(plot_label(feed.spec));
     feed.instance = line.instance_id();
     feeds_[&line] = std::move(feed);
     if (first)
@@ -238,7 +308,7 @@ std::vector<RosLivePlots::Waiting> RosLivePlots::waiting() const
     for (const auto& [series, feed] : feeds_)
     {
         if (feed.extractor < 0)
-            out.push_back({feed.instance, feed.topic, feed.field});
+            out.push_back({feed.instance, feed.spec.topic, feed.spec.field});
     }
     return out;
 }
@@ -249,7 +319,7 @@ void RosLivePlots::release(uint64_t instance)
     {
         if (it->second.instance != instance)
             continue;
-        const std::string topic = it->second.topic;
+        const std::string topic = it->second.spec.topic;
         drop_feed(it);
         release_unused(topic);
         return;
@@ -261,13 +331,14 @@ void RosLivePlots::connect_waiting(std::span<Figure* const> figures)
     for (auto it = feeds_.begin(); it != feeds_.end();)
     {
         Feed& feed = it->second;
-        if (feed.extractor >= 0 || core_.topic_type(feed.topic).empty())
+        if (feed.extractor >= 0 || core_.topic_type(feed.spec.topic).empty())
         {
             ++it;
             continue;
         }
-        const bool  named = !feed.field.empty();
-        std::string error;
+        const bool        named = !feed.spec.field.empty();
+        const std::string name  = plot_label(feed.spec);
+        std::string       error;
         if (!connect(feed, error))
         {
             error_ = error;
@@ -286,8 +357,8 @@ void RosLivePlots::connect_waiting(std::span<Figure* const> figures)
                               {
                                   for (const auto& sp : ax.series())
                                   {
-                                      if (sp.get() == it->first && sp->label() == feed.topic)
-                                          sp->label(line_label(feed.topic, feed.field));
+                                      if (sp.get() == it->first && sp->label() == name)
+                                          sp->label(plot_label(feed.spec));
                                   }
                               });
             }
@@ -296,9 +367,9 @@ void RosLivePlots::connect_waiting(std::span<Figure* const> figures)
     }
 }
 
-size_t RosLivePlots::pump(Series& s, Feed& feed)
+size_t RosLivePlots::pump(Series& s, Axes& ax, Feed& feed)
 {
-    auto t = topics_.find(feed.topic);
+    auto t = topics_.find(feed.spec.topic);
     if (t == topics_.end() || !t->second.sub)
         return 0;
 
@@ -316,7 +387,7 @@ size_t RosLivePlots::pump(Series& s, Feed& feed)
                 continue;   // out of order: the series keeps its X sorted
             if (feed.gap.gap_before(x) && feed.has_last)
                 s.append(0.5 * (feed.last_t + x), nan);   // a break in the line
-            s.append(x, batch[i].value);
+            s.append(x, batch[i].value * feed.spec.scale + feed.spec.offset);
             feed.last_t   = x;
             feed.has_last = true;
             ++added;
@@ -324,8 +395,16 @@ size_t RosLivePlots::pump(Series& s, Feed& feed)
         if (n < batch.size())
             break;
     }
+    if (added > 0 && history_s_ > 0.0)
+    {
+        // What is on screen stays: a paused view must not lose its samples.
+        double keep_from = feed.last_t - std::max(history_s_, view_s_);
+        if (!ax.is_presented_buffer_following())
+            keep_from = std::min(keep_from, static_cast<double>(ax.x_limits().min));
+        s.erase_before(keep_from);
+    }
     if (added > 0)
-        s.erase_before(feed.last_t - history_seconds());
+        s.trim_to_max_points(kMaxPoints);
     return added;
 }
 
@@ -347,7 +426,7 @@ size_t RosLivePlots::update(Figure& figure)
                               drop_feed(it);   // another series now lives at that address
                               continue;
                           }
-                          added += pump(*sp, it->second);
+                          added += pump(*sp, ax, it->second);
                       }
                   });
     return added;
@@ -381,7 +460,7 @@ bool RosLivePlots::tick(std::span<Figure* const> shown, std::span<Figure* const>
                 ++it;
                 continue;
             }
-            touched.push_back(it->second.topic);
+            touched.push_back(it->second.spec.topic);
             auto gone = it++;
             drop_feed(gone);
         }
@@ -422,7 +501,7 @@ void RosLivePlots::stop(const std::string& topic)
 {
     for (auto it = feeds_.begin(); it != feeds_.end();)
     {
-        if (it->second.topic == topic)
+        if (it->second.spec.topic == topic)
             it = feeds_.erase(it);
         else
             ++it;

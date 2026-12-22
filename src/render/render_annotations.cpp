@@ -25,7 +25,8 @@
 #include "renderer.hpp"
 #include "draw/legend.hpp"
 #include "core/legend_layout.hpp"
-#include "ui/theme/theme.hpp"
+#include "draw/plot_colors.hpp"
+#include "draw/plot_theme.hpp"
 
 namespace spectra
 {
@@ -43,9 +44,9 @@ float srgb_to_linear(float c)
 
 // Theme colours go through the same optional linearisation as the rest of
 // the plot chrome (ThemeColors::linearize_colors).
-Color theme_color(const ui::Color& c, const ui::ThemeManager& tm, float alpha_scale = 1.0f)
+Color theme_color(const ui::Color& c, const ui::PlotTheme& tm, float alpha_scale = 1.0f)
 {
-    if (tm.current().linearize_colors)
+    if (tm.linear_colors())
         return {srgb_to_linear(c.r), srgb_to_linear(c.g), srgb_to_linear(c.b), c.a * alpha_scale};
     return {c.r, c.g, c.b, c.a * alpha_scale};
 }
@@ -355,9 +356,9 @@ void Renderer::build_legend(AxesBase& axes, const LegendConfig& config)
     {
         // LegendConfig::uses_*_color: black RGB without the has_* flag = theme colour.
         const Color bg =
-            config.uses_bg_color() ? config.bg_color : theme_color(tc.tooltip_bg, theme_mgr_, 0.9f);
+            config.uses_bg_color() ? config.bg_color : theme_color(tc.tooltip_bg, theme_, 0.9f);
         const Color         border = config.uses_border_color() ? config.border_color
-                                                                : theme_color(tc.border_subtle, theme_mgr_);
+                                                                : theme_color(tc.border_subtle, theme_);
         SeriesPushConstants pc{};
         set_color(pc, bg);
         uint32_t first = b.vertex_count();
@@ -372,11 +373,10 @@ void Renderer::build_legend(AxesBase& axes, const LegendConfig& config)
     }
 
     // ── Entries (column-major, like LegendInteraction) ──
-    Color text_base = theme_color(tc.text_secondary, theme_mgr_);
+    Color text_base = theme_color(tc.text_secondary, theme_);
     if (config.uses_bg_color())   // custom box fill: keep labels readable on it
-        text_base = legend_layout::label_ink(text_base,
-                                             config.bg_color,
-                                             theme_color(tc.bg_canvas, theme_mgr_));
+        text_base =
+            legend_layout::label_ink(text_base, config.bg_color, theme_color(tc.bg_canvas, theme_));
     for (size_t i = 0; i < static_cast<size_t>(grid.shown); ++i)
     {
         const Series& s    = *entries[i];
@@ -546,18 +546,18 @@ void Renderer::build_overflow_tooltip(const LegendOverflowCell& cell,
 
     AnnotationBuilder   b{annotation_vertex_scratch_, annotation_point_scratch_};
     SeriesPushConstants pc{};
-    set_color(pc, theme_color(tc.tooltip_bg, theme_mgr_, 1.0f));
+    set_color(pc, theme_color(tc.tooltip_bg, theme_, 1.0f));
     uint32_t first = b.vertex_count();
     b.rounded_fill(card, CORNER_RADIUS);
     annotation_draws_.push_back(
         {AnnotationDraw::Kind::Triangles, first, b.vertex_count() - first, pc});
-    set_color(pc, theme_color(tc.border_subtle, theme_mgr_));
+    set_color(pc, theme_color(tc.border_subtle, theme_));
     pc.line_width = 1.0f;
     first         = b.vertex_count();
     b.rounded_stroke(card, CORNER_RADIUS);
     annotation_draws_.push_back({AnnotationDraw::Kind::Lines, first, b.vertex_count() - first, pc});
 
-    const uint32_t text_col = pack_rgba(theme_color(tc.text_primary, theme_mgr_));
+    const uint32_t text_col = pack_rgba(theme_color(tc.text_primary, theme_));
     for (size_t i = 0; i < cell.hidden.size(); ++i)
     {
         const float cy = y + PAD + (static_cast<float>(i) + 0.5f) * row_h;
@@ -616,7 +616,7 @@ void Renderer::build_colorbar(AxesBase& axes)
     b.line(bar.x + bar.w, bar.y, bar.x + bar.w, bar.y + bar.h);
     b.line(bar.x + bar.w, bar.y + bar.h, bar.x, bar.y + bar.h);
     b.line(bar.x, bar.y + bar.h, bar.x, bar.y);
-    const uint32_t tick_col = pack_rgba(theme_color(tc.tick_label, theme_mgr_));
+    const uint32_t tick_col = pack_rgba(theme_color(tc.tick_label, theme_));
     const float    x        = bar.x + bar.w;
     for (const auto& tick : colorbar->ticks)
     {
@@ -642,12 +642,12 @@ void Renderer::build_colorbar(AxesBase& axes)
                                          cy,
                                          neg_90_deg,
                                          FontSize::Label,
-                                         pack_rgba(theme_color(tc.text_primary, theme_mgr_)),
+                                         pack_rgba(theme_color(tc.text_primary, theme_)),
                                          TextAlign::Center,
                                          TextVAlign::Middle);
     }
     SeriesPushConstants pc{};
-    set_color(pc, theme_color(tc.axis_line, theme_mgr_));
+    set_color(pc, theme_color(tc.axis_line, theme_));
     pc.line_width = 1.0f;
     annotation_draws_.push_back({AnnotationDraw::Kind::Lines, first, b.vertex_count() - first, pc});
 }

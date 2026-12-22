@@ -15,15 +15,14 @@
 #include <spectra/series_image.hpp>
 #include <spectra/series_shapes3d.hpp>
 
-#include "ui/viewmodel/figure_view_model.hpp"
-#include "ui/viewmodel/series_view_model.hpp"
 #include "core/plugin_guard.hpp"
 
 #include "core/axis_scale.hpp"
 #include "data/line_decimation.hpp"
 #include "render/line_geometry.hpp"
 #include "draw/scatter_marker.hpp"
-#include "ui/theme/theme.hpp"
+#include "draw/plot_colors.hpp"
+#include "draw/series_look.hpp"
 
 namespace spectra
 {
@@ -355,20 +354,10 @@ void Renderer::draw_series_image(const ImageSeries& image,
 
 Color Renderer::drawn_color(Series& series, float& opacity) const
 {
-    Color color;
-    if (figure_vm_)
-    {
-        const auto& svm = figure_vm_->get_or_create_series_vm(&series);
-        color           = svm.effective_color();
-        opacity         = svm.effective_opacity();
-    }
-    else
-    {
-        color   = series.color();
-        opacity = series.opacity();
-    }
-    // 'k' / 'w' follow the theme foreground so they stay visible (see theme.hpp).
-    color = series_view_color(ui::adapt_series_color_to_theme(color, plot_colors()));
+    const SeriesLook look = look_of(series);
+    opacity               = look.opacity;
+    // 'k' / 'w' follow the theme foreground so they stay visible (see plot_colors.hpp).
+    Color color = series_view_color(ui::adapt_series_color_to_theme(look.color, plot_colors()));
     if (!dimmed_series_.empty()
         && std::find(dimmed_series_.begin(), dimmed_series_.end(), &series) != dimmed_series_.end())
         opacity *= DIMMED_SERIES_ALPHA;

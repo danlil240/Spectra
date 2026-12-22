@@ -23,9 +23,10 @@
 #include "core/axis_scale.hpp"
 #include "draw/series3d/modules.hpp"
 #include "core/text_metrics.hpp"
-#include "ui/theme/theme.hpp"
-#include "ui/viewmodel/figure_view_model.hpp"
-#include "ui/viewmodel/series_view_model.hpp"
+#include "draw/data_palette.hpp"
+#include "draw/plot_colors.hpp"
+#include "draw/plot_theme.hpp"
+#include "draw/series_look.hpp"
 #include "core/plugin_guard.hpp"
 #include "render/shape3d_sort.hpp"
 
@@ -73,8 +74,7 @@ vec3 shape3d_block_centroid(const ShapeSeries3D& series, uint32_t first_index, u
 
 }   // namespace
 
-Renderer::Renderer(Backend& backend, ui::ThemeManager& theme_mgr)
-    : backend_(backend), theme_mgr_(theme_mgr)
+Renderer::Renderer(Backend& backend, const ui::PlotTheme& theme) : backend_(backend), theme_(theme)
 {
 }
 
@@ -704,9 +704,8 @@ void Renderer::begin_render_pass()
 
     // The clear is the theme canvas every plot without a background override
     // shows, so it follows the colour vision deficiency preview too.
-    const ui::Color canvas =
-        ui::simulate_cvd(theme_mgr_.colors().bg_canvas, theme_mgr_.cvd_preview());
-    Color bg_color(canvas.r, canvas.g, canvas.b, canvas.a);
+    const ui::Color canvas = ui::simulate_cvd(theme_.colors().bg_canvas, theme_.cvd_preview());
+    Color           bg_color(canvas.r, canvas.g, canvas.b, canvas.a);
     if (transparent_background_)
         bg_color = Color(0.0f, 0.0f, 0.0f, 0.0f);
     backend_.begin_render_pass(bg_color);
@@ -728,17 +727,17 @@ void Renderer::render_figure_content(Figure& figure)
     render_figure_content(figure, nullptr);
 }
 
-void Renderer::render_figure_content(Figure& figure, FigureViewModel* fig_vm)
+void Renderer::render_figure_content(Figure& figure, const SeriesLooks* looks)
 {
-    figure_vm_ = fig_vm;
+    looks_ = looks;
     unsupported_series_.clear();
 
     // Everything below is drawn on the figure's plot surface: its background
     // override when set, otherwise the theme canvas (see plot_colors()).
     // A colour vision deficiency preview (view only, suspended for exports)
     // simulates the surface, ink and series colours (see series_view_color()).
-    cvd_preview_                         = theme_mgr_.cvd_preview();
-    const ui::ThemeColors actual_surface = theme_mgr_.plot_surface_colors(figure.style());
+    cvd_preview_                         = theme_.cvd_preview();
+    const ui::ThemeColors actual_surface = theme_.plot_surface_colors(figure.style());
     const ui::ThemeColors surface_colors = ui::simulate_cvd(actual_surface, cvd_preview_);
     plot_colors_                         = &surface_colors;
 
@@ -748,7 +747,7 @@ void Renderer::render_figure_content(Figure& figure, FigureViewModel* fig_vm)
     // the plot area renders with (S07).  Resolved against the real surface:
     // the preview only simulates what is drawn.
     ui::resolve_auto_series_colors(figure,
-                                   theme_mgr_.plot_surface_data_palette(figure.style()),
+                                   theme_.plot_surface_data_palette(figure.style()),
                                    ui::is_light_plot_background(actual_surface),
                                    ui::effective_figure_background(figure.style(), actual_surface));
 
@@ -844,6 +843,12 @@ void Renderer::render_figure_content(Figure& figure, FigureViewModel* fig_vm)
     cvd_preview_ = ui::CVDType::None;
 }
 
+SeriesLook Renderer::look_of(const Series& series) const
+{
+    return looks_ ? looks_->look_of(series)
+                  : SeriesLook{series.visible(), series.color(), series.opacity()};
+}
+
 Color Renderer::series_view_color(const Color& c) const
 {
     if (cvd_preview_ == ui::CVDType::None)
@@ -854,7 +859,7 @@ Color Renderer::series_view_color(const Color& c) const
 
 const ui::ThemeColors& Renderer::plot_colors() const
 {
-    return plot_colors_ ? *plot_colors_ : theme_mgr_.colors();
+    return plot_colors_ ? *plot_colors_ : theme_.colors();
 }
 
 bool Renderer::require_pipeline(PipelineHandle pipeline, std::string_view kind)
@@ -901,7 +906,7 @@ void Renderer::render_unsupported_notice(Figure& figure)
     if (unsupported_series_.empty() || !text_renderer_.is_initialized())
         return;
 
-    const auto& c = theme_mgr_.colors().warning;
+    const auto& c = theme_.colors().warning;
     auto        r = static_cast<uint8_t>(std::clamp(c.r, 0.0f, 1.0f) * 255.0f);
     auto        g = static_cast<uint8_t>(std::clamp(c.g, 0.0f, 1.0f) * 255.0f);
     auto        b = static_cast<uint8_t>(std::clamp(c.b, 0.0f, 1.0f) * 255.0f);
@@ -984,7 +989,7 @@ void Renderer::set_depth_cue(FrameUBO& ubo, const Axes3D& axes)
 {
     // Far fragments fade towards the plot surface the axes sit on.
     const ui::Color& bg = plot_colors().bg_canvas;
-    if (theme_mgr_.current().linearize_colors)
+    if (theme_.linear_colors())
     {
         auto lin = [](float c)
         { return (c <= 0.04045f) ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); };
@@ -1272,12 +1277,7 @@ void Renderer::render_axes(AxesBase&   axes,
             if (!series_ptr)
                 continue;
 
-            // Check visibility via SeriesViewModel when available.
-            const bool visible =
-                figure_vm_
-                    ? figure_vm_->get_or_create_series_vm(series_ptr.get()).effective_visible()
-                    : series_ptr->visible();
-            if (!visible)
+            if (!look_of(*series_ptr).visible)
                 continue;
 
             auto gpu_it = series_gpu_data_.find(series_ptr.get());
@@ -1495,18 +1495,7 @@ void Renderer::render_axes(AxesBase&   axes,
             if (!series_ptr)
                 continue;
 
-            // Check visibility via SeriesViewModel when available
-            bool visible = false;
-            if (figure_vm_)
-            {
-                auto& svm = figure_vm_->get_or_create_series_vm(series_ptr.get());
-                visible   = svm.effective_visible();
-            }
-            else
-            {
-                visible = series_ptr->visible();
-            }
-            if (!visible)
+            if (!look_of(*series_ptr).visible)
                 continue;
 
             auto& gpu = series_gpu_data_[series_ptr.get()];

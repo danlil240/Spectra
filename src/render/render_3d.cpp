@@ -14,15 +14,16 @@
 #include "draw/axes3d_frame.hpp"
 #include "draw/axes3d_view.hpp"
 #include "draw/scatter_marker.hpp"
-#include "ui/theme/theme.hpp"
+#include "draw/plot_colors.hpp"
+#include "draw/plot_theme.hpp"
 
 namespace spectra
 {
 
 // Conditional sRGB-to-linear for themes with linearize_colors enabled.
-static bool should_linearize_3d(const ui::ThemeManager& tm)
+static bool should_linearize_3d(const ui::PlotTheme& tm)
 {
-    return tm.current().linearize_colors;
+    return tm.linear_colors();
 }
 
 static float srgb_chan_to_linear_3d(float c)
@@ -30,7 +31,7 @@ static float srgb_chan_to_linear_3d(float c)
     return (c <= 0.04045f) ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
 }
 
-static void set_pc_color_3d(float dst[4], const ui::Color& src, const ui::ThemeManager& tm)
+static void set_pc_color_3d(float dst[4], const ui::Color& src, const ui::PlotTheme& tm)
 {
     if (should_linearize_3d(tm))
     {
@@ -98,7 +99,7 @@ void Renderer::render_axes3d_frame(Axes3D& axes, const Axes3DView& view, const F
             return;
         backend_.bind_pipeline(pipeline);
         SeriesPushConstants pc{};
-        set_pc_color_3d(pc.color, color, theme_mgr_);
+        set_pc_color_3d(pc.color, color, theme_);
         pc.line_width = width;
         backend_.push_constants(pc);
         backend_.bind_buffer(lines.buffer[slot], 0);

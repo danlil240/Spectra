@@ -38,11 +38,8 @@
 #define VMA_IMPLEMENTATION
 #include <vk_mem_alloc.h>
 
-// WindowUIContext must be complete for unique_ptr destructor in WindowContext.
-// Must come after GLFW includes to avoid macro conflicts with shortcut_manager.hpp.
 #include "../../anim/frame_profiler.hpp"
 #include "../scene_pipelines.hpp"
-#include "ui/app/window_ui_context.hpp"
 
 namespace spectra
 {
@@ -59,9 +56,6 @@ static bool has_device_extension(VkPhysicalDevice physical_device, const char* e
                        [extension_name](const VkExtensionProperties& ext)
                        { return std::strcmp(ext.extensionName, extension_name) == 0; });
 }
-
-// Out-of-line destructor so unique_ptr<WindowUIContext> sees the complete type.
-WindowContext::~WindowContext() = default;
 
 std::unique_ptr<WindowContext> VulkanBackend::create_window_context()
 {

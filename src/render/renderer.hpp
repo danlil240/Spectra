@@ -20,12 +20,13 @@
 namespace spectra
 {
 class Axes3D;
-class FigureViewModel;
+class SeriesLooks;
+struct SeriesLook;
 }   // namespace spectra
 
 namespace spectra::ui
 {
-class ThemeManager;
+class PlotTheme;
 struct ThemeColors;
 enum class CVDType;
 }   // namespace spectra::ui
@@ -107,7 +108,7 @@ vec3 shader_light_dir(const Axes3D& axes);
 class Renderer
 {
    public:
-    explicit Renderer(Backend& backend, ui::ThemeManager& theme_mgr);
+    explicit Renderer(Backend& backend, const ui::PlotTheme& theme);
     ~Renderer() noexcept;
 
     Renderer(const Renderer&)            = delete;
@@ -124,7 +125,8 @@ class Renderer
     void begin_render_pass();
     void begin_render_pass(const Color& clear_color);
     void render_figure_content(Figure& figure);
-    void render_figure_content(Figure& figure, FigureViewModel* fig_vm);
+    // `looks`: how this view shows the series (null: as they are).
+    void render_figure_content(Figure& figure, const SeriesLooks* looks);
     void end_render_pass();
 
     // Upload series data to GPU if dirty
@@ -411,30 +413,30 @@ class Renderer
     Backend& backend_;
     // Where render_2d.cpp's draw calls go: the Backend, or series_cmds_ while
     // render_axes() records an axes' 2D series (built first, issued after).
-    GpuCommandSink*     cmd_sink_ = nullptr;
-    GpuCommandSink&     cmd() { return cmd_sink_ ? *cmd_sink_ : backend_; }
-    GpuCommandList      series_cmds_;
-    ui::ThemeManager&   theme_mgr_;
-    TextRenderer        text_renderer_;
-    SeriesTypeRegistry* series_type_registry_    = nullptr;
-    uint64_t            series_type_listener_id_ = 0;
+    GpuCommandSink*      cmd_sink_ = nullptr;
+    GpuCommandSink&      cmd() { return cmd_sink_ ? *cmd_sink_ : backend_; }
+    GpuCommandList       series_cmds_;
+    const ui::PlotTheme& theme_;
+    TextRenderer         text_renderer_;
+    SeriesTypeRegistry*  series_type_registry_    = nullptr;
+    uint64_t             series_type_listener_id_ = 0;
 
     // Labels ellipsized during the current frame (see truncated_text_regions()).
     std::vector<TruncatedTextRegion> truncated_text_regions_;
     std::vector<PlotLabelRegion>     plot_label_regions_;
 
-    // Active FigureViewModel for the current render pass (set by render_figure_content).
-    // Enables ViewModel-based rendering: axes limits read via AxesViewModel,
-    // series properties (visible, color, opacity) read via SeriesViewModel.
-    FigureViewModel* figure_vm_ = nullptr;
+    // The current view's looks of the series (set by render_figure_content),
+    // null: every series as it is.
+    const SeriesLooks* looks_ = nullptr;
+    SeriesLook         look_of(const Series& series) const;
 
     // Colours of the figure's plot surface for the current render_figure_content()
-    // call (ThemeManager::plot_surface_colors()); null outside of it.
+    // call (PlotTheme::plot_surface_colors()); null outside of it.
     const ui::ThemeColors* plot_colors_ = nullptr;
     const ui::ThemeColors& plot_colors() const;
 
     // Colour vision deficiency preview of the current render_figure_content()
-    // call (ThemeManager::cvd_preview(); None for exports).  plot_colors()
+    // call (PlotTheme::cvd_preview(); None for exports).  plot_colors()
     // already carries it; series / legend colours go through series_view_color().
     ui::CVDType cvd_preview_{};   // value 0: CVDType::None
     Color       series_view_color(const Color& c) const;

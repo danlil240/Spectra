@@ -41,6 +41,8 @@ Public headers live in `include/spectra/` only. Implementation in `src/core/`.
 
 **Around 3D data:** the camera, matrices and back faces of a 3D axes (`src/draw/axes3d_view.*`), its grid, box, tick marks and arrows (`src/draw/axes3d_frame.*`) and its labels (`src/draw/axes3d_labels.*`) are worked out once for the `Renderer` and the export. The `Renderer` leaves hidden parts and lighting to the depth buffer and the shaders; the export has neither, so it projects, lights and clips what the series modules list and sorts it back to front.
 
+**What the renderer takes from the UI:** `src/render` includes no `src/ui` header (`tools/check_layer_includes.py`). Theme colours, data palettes and the rules for auto-coloured series are in `src/draw/plot_colors.*` and `src/draw/data_palette.*`. The `Renderer` reads the active theme through `ui::PlotTheme` (`src/draw/plot_theme.hpp`), which `ThemeManager` implements, and a view's overrides of a series' visibility, colour and opacity through `SeriesLooks` (`src/draw/series_look.hpp`), which `FigureViewModel` implements.
+
 `ImGuiIntegration` holds a pointer to `Backend` for UI overlay rendering and shares the swapchain/render pass with the plot canvas.
 
 ## UI layer

@@ -17,7 +17,8 @@
 #include "core/axis_scale.hpp"
 #include "core/image_colormap.hpp"
 #include "data/line_decimation.hpp"
-#include "ui/theme/theme.hpp"
+#include "draw/plot_colors.hpp"
+#include "draw/plot_theme.hpp"
 #include "core/plugin_guard.hpp"
 
 namespace spectra

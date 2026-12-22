@@ -29,7 +29,8 @@
 #include "draw/axes_labels.hpp"
 #include "text_fit.hpp"
 #include "core/annotation_layout.hpp"
-#include "ui/theme/theme.hpp"
+#include "draw/plot_colors.hpp"
+#include "draw/plot_theme.hpp"
 
 namespace spectra
 {
@@ -60,9 +61,9 @@ static FrameUBO screen_space_ubo(float fw, float fh, bool clip_y_down)
 }
 
 // Conditional sRGB-to-linear for themes with linearize_colors enabled.
-static bool should_linearize_geom(const ui::ThemeManager& tm)
+static bool should_linearize_geom(const ui::PlotTheme& tm)
 {
-    return tm.current().linearize_colors;
+    return tm.linear_colors();
 }
 
 static float srgb_chan_to_linear_geom(float c)
@@ -70,7 +71,7 @@ static float srgb_chan_to_linear_geom(float c)
     return (c <= 0.04045f) ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
 }
 
-static void set_pc_color_geom(float dst[4], const ui::Color& src, const ui::ThemeManager& tm)
+static void set_pc_color_geom(float dst[4], const ui::Color& src, const ui::PlotTheme& tm)
 {
     if (should_linearize_geom(tm))
     {
@@ -99,7 +100,7 @@ void Renderer::render_plot_text(Figure& figure)
         float cr = c.r;
         float cg = c.g;
         float cb = c.b;
-        if (should_linearize_geom(theme_mgr_))
+        if (should_linearize_geom(theme_))
         {
             cr = srgb_chan_to_linear_geom(cr);
             cg = srgb_chan_to_linear_geom(cg);
@@ -908,7 +909,7 @@ void Renderer::render_plot_geometry(Figure& figure)
         backend_.bind_pipeline(grid_pipeline_);
 
         SeriesPushConstants pc{};
-        set_pc_color_geom(pc.color, colors.axis_line, theme_mgr_);
+        set_pc_color_geom(pc.color, colors.axis_line, theme_);
         pc.line_width = 1.0f;
         backend_.push_constants(pc);
 
@@ -1015,7 +1016,7 @@ void Renderer::render_annotation_arrows(Axes& axes, uint32_t slot, float fw, flo
         }
         else
         {
-            set_pc_color_geom(out, theme_c, theme_mgr_);
+            set_pc_color_geom(out, theme_c, theme_);
             out[3] = theme_a;
         }
     };

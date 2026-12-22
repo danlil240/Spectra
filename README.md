@@ -239,6 +239,16 @@ sudo apt install spectra
 Each [GitHub release](https://github.com/danlil240/Spectra/releases) also ships `.deb`, `.rpm`,
 AppImage, macOS and Windows packages, all GPG-signed.
 
+### Skill for AI agents
+
+Teach Claude Code, Cursor, Codex and other coding agents to plot with Spectra and to drive the app:
+
+```bash
+npx skills add danlil240/Spectra
+```
+
+The skill is in [`skills/spectra`](https://github.com/danlil240/Spectra/tree/main/skills/spectra).
+
 ### Build from source
 
 ```bash

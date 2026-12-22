@@ -11,6 +11,11 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Added
+
+- A skill for AI coding agents in `skills/spectra` (`npx skills add danlil240/Spectra`): plotting from
+  Python, C++ and Rust, data files, live data, export, and driving the app through its MCP server.
+
 ### Changed
 
 - In the app, undoing an inspector or property edit (colour, width, limits, title, labels, axis

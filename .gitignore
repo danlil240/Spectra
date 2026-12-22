@@ -125,7 +125,8 @@ docs/qa/
 /.vscode/mcp.json
 /.live-agents
 /.playwright-mcp/
-/skills/
+/skills/*
+!/skills/spectra/
 /plans/
 /docs/plans/
 /tools/run_simplifier_loop.py

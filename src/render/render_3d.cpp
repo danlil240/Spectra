@@ -494,7 +494,6 @@ void Renderer::draw_series3d_primitives(SeriesGpuData&             gpu,
                         break;
                     const PipelineHandle pipeline =
                         blend ? mesh3d_transparent_pipeline_ : mesh3d_pipeline_;
-                    cmd().push_constants(pc);
                     // Shapes of many colours: the buffers are the same for all.
                     if (pipeline.id != mesh_bound.id)
                     {
@@ -503,6 +502,7 @@ void Renderer::draw_series3d_primitives(SeriesGpuData&             gpu,
                         cmd().bind_buffer(gpu.ssbo, 0);
                         cmd().bind_index_buffer(sorted_index_buffer_or(gpu, blend));
                     }
+                    cmd().push_constants(pc);
                     cmd().draw_indexed(count, p.first, 0);
                     break;
                 }

@@ -30,6 +30,7 @@
 #include "draw/axes3d_view.hpp"
 #include "draw/series3d_module.hpp"
 #include "render/renderer.hpp"
+#include "render/shape3d_sort.hpp"
 #include "render/series_type_registry.hpp"
 #include "ui/theme/theme.hpp"
 
@@ -674,6 +675,38 @@ TEST(Axes3DDraws, GapsDoNotLoseThePlaceOfASeries)
     vertices[2]                 = gap;
     const MeshSeries mesh(vertices, kMeshIndices);
     EXPECT_TRUE(std::isfinite(mesh.compute_centroid().z));
+}
+
+TEST(Axes3DDraws, GapsDoNotUpsetTheOrderOfTriangles)
+{
+    // One triangle per depth, 0 to 39; every third has a NaN corner.
+    std::vector<float>    vertices;
+    std::vector<uint32_t> indices;
+    for (uint32_t t = 0; t < 40; ++t)
+        for (uint32_t k = 0; k < 3; ++k)
+        {
+            const float z = t % 3 == 0 && k == 0 ? NAN : static_cast<float>(t * 17 % 40);
+            vertices.insert(vertices.end(), {k == 1 ? 1.0f : 0.0f, k == 2 ? 1.0f : 0.0f, z});
+            vertices.insert(vertices.end(), {0.0f, 0.0f, 1.0f});
+            indices.push_back(t * 3 + k);
+        }
+    sort_triangles_back_to_front(indices,
+                                 0,
+                                 indices.size(),
+                                 vertices,
+                                 mat4_identity(),
+                                 {0.0, 0.0, 100.0},
+                                 {0.0, 0.0, -1.0},
+                                 false);
+    float last = -1.0f;   // the eye is at z = 100: the lowest is the farthest
+    for (size_t i = 0; i < indices.size(); i += 3)
+    {
+        if (indices[i] / 3 % 3 == 0)
+            continue;
+        const float z = vertices[indices[i] * 6 + 2];
+        EXPECT_GT(z, last);
+        last = z;
+    }
 }
 
 // A plugin's shader reads the colour, the opacity or both.

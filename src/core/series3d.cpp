@@ -23,7 +23,7 @@ void assign_coord(std::vector<float>& out, std::span<const float> in, SeriesDirt
 // lose the place of the whole series.
 double finite_mean(std::span<const float> values, size_t count, size_t stride = 1)
 {
-    float  sum = 0.0f;
+    double sum = 0.0;
     size_t n   = 0;
     for (size_t i = 0; i < count; ++i)
         if (const float v = values[i * stride]; std::isfinite(v))
@@ -31,7 +31,7 @@ double finite_mean(std::span<const float> values, size_t count, size_t stride = 
             sum += v;
             ++n;
         }
-    return n > 0 ? sum / static_cast<float>(n) : 0.0f;
+    return n > 0 ? sum / static_cast<double>(n) : 0.0;
 }
 
 vec3 compute_centroid_xyz(const std::vector<float>& x,

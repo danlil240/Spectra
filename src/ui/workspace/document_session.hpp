@@ -158,8 +158,9 @@ class DocumentSession
     // crash-recovery copy is written and none is offered.
     void set_document_enabled(bool enabled);
     // False: a window that never had a file closes without asking (a viewer of
-    // logs or live data).  With a file, unsaved changes are asked about.
-    void set_ask_untitled(bool ask) { ask_untitled_ = ask; }
+    // logs or live data) and keeps no crash-recovery copy.  With a file, unsaved
+    // changes are asked about.
+    void set_ask_untitled(bool ask);
     bool document_enabled() const { return document_enabled_; }
     // Resolves the open prompt (Save runs save()).
     bool resolve_prompt(UnsavedChangesPrompt::Choice choice);
@@ -247,6 +248,8 @@ class DocumentSession
    private:
     DocumentTracker::Snapshot snapshot() const;
     void                      toast_error(const std::string& title, const std::string& detail);
+    // A viewer's window without a file: nothing of the user's to lose.
+    bool viewer_document() const { return !ask_untitled_ && path_.empty(); }
 
     DocumentTracker           tracker_;
     UnsavedChangesPrompt      prompt_;

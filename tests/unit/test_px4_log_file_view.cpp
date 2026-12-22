@@ -486,6 +486,8 @@ TEST_F(Px4LogFileViewTest, ASecondLogIsDrawnAgainstTheFirst)
     EXPECT_FALSE(view_->set_comparison(id_, &figure));   // with itself
     ASSERT_TRUE(view_->set_comparison(other_id, &figure));
     EXPECT_EQ(view_->comparison(), other);
+    // The window is about the first log, though the other was opened last.
+    EXPECT_EQ(spectra::px4::main_px4_file(panel_), id_);
     auto lines = fields_of(ax);
     ASSERT_EQ(lines.size(), 2u);
     EXPECT_EQ(lines[1]->label(), "B: battery_status.voltage_v");
@@ -509,6 +511,7 @@ TEST_F(Px4LogFileViewTest, ASecondLogIsDrawnAgainstTheFirst)
 
     ASSERT_TRUE(view_->set_comparison(0, &figure));
     EXPECT_EQ(view_->comparison(), nullptr);
+    EXPECT_EQ(spectra::px4::main_px4_file(panel_), other_id);
     EXPECT_EQ(fields_of(ax).size(), 1u);
     std::error_code ec;
     std::filesystem::remove(other_path, ec);

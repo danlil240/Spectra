@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <limits>
+#include <unordered_set>
 #include <utility>
 
 #include "adapters/px4/ui/control_flow.hpp"
@@ -890,6 +891,27 @@ ui::logs::LogFileViewFactory make_ulog_file_view_factory(std::string          pr
 Px4LogFileView* find_px4_file_view(const ui::logs::LogBrowserPanel& panel, uint32_t file_id)
 {
     return dynamic_cast<Px4LogFileView*>(panel.file_view(file_id));
+}
+
+uint32_t main_px4_file(const ui::logs::LogBrowserPanel& panel)
+{
+    const auto&                  files = panel.files();
+    std::unordered_set<uint32_t> compared;
+    for (const auto& f : files)
+        if (const Px4LogFileView* view = find_px4_file_view(panel, f.id))
+            if (const Px4LogFileView* other = view->comparison())
+                compared.insert(other->file_id());
+    uint32_t last = 0;
+    for (auto it = files.rbegin(); it != files.rend(); ++it)
+    {
+        if (!find_px4_file_view(panel, it->id))
+            continue;
+        if (!compared.contains(it->id))
+            return it->id;
+        if (last == 0)
+            last = it->id;   // each compared with the other
+    }
+    return last;
 }
 
 }   // namespace spectra::px4

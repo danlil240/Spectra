@@ -42,6 +42,8 @@ struct Px4Session
     std::string comparison_file;
     TimeOrigin  comparison_time_origin{TimeOrigin::Boot};
     double      comparison_manual_offset_s{0.0};
+    // The panels were put beside the plots once; the user's docking counts since.
+    bool panels_placed{false};
 
     // Writes the session to `path` (parent directories are created).  Returns
     // false and fills `error` on failure.

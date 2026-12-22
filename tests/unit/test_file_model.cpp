@@ -628,6 +628,42 @@ TEST(DocumentSession, AViewerAsksOnlyAboutItsFile)
     fs::remove_all(dir);
 }
 
+// What a viewer shows comes back from its own session: a plain exit must not
+// leave a file that the next start offers to recover.
+TEST(DocumentSession, AViewerLeavesNoRecoveryFile)
+{
+    const fs::path dir    = fresh_dir("viewer_autosave");
+    const auto     copies = [&]
+    { return std::distance(fs::directory_iterator(dir), fs::directory_iterator()); };
+    for (const bool viewer : {false, true})
+    {
+        auto fig = figure_with_line();
+        {
+            DocumentSession doc;
+            doc.set_snapshot_fn([&]() { return snapshot_of({{1, fig.get()}}); });
+            doc.set_encode_fn([]() { return WorkspaceDocument::encode({"{}", {}}); });
+            doc.enable_autosave(dir.string());
+            doc.autosave().set_interval(std::chrono::milliseconds(0));
+            doc.autosave().set_debounce(std::chrono::milliseconds(0));
+            doc.detect_changes();
+            fig->axes()[0]->title("looked at");
+            doc.detect_changes();
+            doc.tick_autosave();
+            EXPECT_GT(copies(), 0);
+            doc.set_ask_untitled(!viewer);
+            EXPECT_EQ(copies() == 0, viewer);
+            fig->axes()[0]->title("and again");
+            doc.detect_changes();
+            doc.tick_autosave();
+            EXPECT_EQ(copies() == 0, viewer);
+        }
+        EXPECT_EQ(copies() == 0, viewer);
+        fs::remove_all(dir);
+        fs::create_directories(dir);
+    }
+    fs::remove_all(dir);
+}
+
 TEST(DocumentSession, AutosaveFolderIsPerProgram)
 {
     // One program's crash must not make an unrelated program offer to

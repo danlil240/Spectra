@@ -183,4 +183,8 @@ ui::logs::LogFileViewFactory make_ulog_file_view_factory(std::string          pr
 // The PX4 view of `file_id`, or null (not open, or not a ULog).
 Px4LogFileView* find_px4_file_view(const ui::logs::LogBrowserPanel& panel, uint32_t file_id);
 
+// The ULog a window is about: the last one opened that is not the second one
+// of a comparison.  0 without one.
+uint32_t main_px4_file(const ui::logs::LogBrowserPanel& panel);
+
 }   // namespace spectra::px4

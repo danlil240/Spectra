@@ -207,6 +207,14 @@ class Px4PluginTest : public ::testing::Test
         return {std::istreambuf_iterator<char>(f), {}};
     }
 
+    // The session as written once the plugin has looked at it again.
+    std::string saved_session(int i = 0)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+        ui_[i]->run_background_ticks();
+        return session_text();
+    }
+
     // Ends the program and starts it again with `args`; the window is new too.
     WindowHost& restart(std::vector<std::string> args)
     {
@@ -430,7 +438,113 @@ TEST_F(Px4PluginTest, TheLastSessionComesBack)
     EXPECT_EQ(loader_->status()[0].problem, "");
 }
 
-// A session whose log was deleted starts empty, and the next log gets its usual plots.
+// The last log is on a drive that is not there: it and its plots stay
+// remembered, and another log opened meanwhile gets them.
+TEST_F(Px4PluginTest, ALastLogThatIsAwayIsNotForgotten)
+{
+    std::ofstream(dir_ / "px4_session.json") << R"({"version": 1, "last_file": "/no/such.ulg",
+        "groups": [{"title": "Volts", "fields": [
+            {"topic": "battery_status", "field": "voltage_v"}]}]})";
+    WindowHost&       w = restart({"--link", "udp://:14999"});
+    const std::string s = saved_session();
+    EXPECT_NE(s.find("/no/such.ulg"), std::string::npos) << s;
+    EXPECT_NE(s.find("Volts"), std::string::npos) << s;
+    EXPECT_NE(s.find("14999"), std::string::npos) << s;
+
+    ASSERT_TRUE(w.open_path(kLog));
+    ui_[0]->run_background_ticks();
+    EXPECT_EQ(figure_titles_, std::vector<std::string>{"Last session - px4_fixture.ulg"});
+    EXPECT_EQ(saved_session().find("/no/such.ulg"), std::string::npos);
+}
+
+// The program may be started from another folder next time.
+TEST_F(Px4PluginTest, TheSessionNamesItsLogsInFull)
+{
+    const auto log    = std::filesystem::path(second_log());
+    const auto before = std::filesystem::current_path();
+    std::filesystem::current_path(dir_);
+    restart({"second.ulg"});
+    const std::string s = saved_session();
+    std::filesystem::current_path(before);
+    EXPECT_EQ(ui_[0]->title_document(), "second.ulg");
+    EXPECT_NE(s.find(log.parent_path().filename().string()), std::string::npos) << s;
+}
+
+// Plots of a vehicle do not take the place of those of a log that is asked for.
+TEST_F(Px4PluginTest, ALogAfterALiveSessionGetsItsUsualPlots)
+{
+    std::ofstream(dir_ / "px4_session.json") << R"({"version": 1, "last_file": "",
+        "groups": [{"title": "Roll", "fields": [
+            {"topic": "ATTITUDE", "field": "roll", "live": true}]}]})";
+    restart({kLog});
+    EXPECT_EQ(figure_titles_, std::vector<std::string>{"Flight Overview - px4_fixture.ulg"});
+}
+
+// The alignment of the last two logs says nothing about two others.
+TEST_F(Px4PluginTest, AnotherComparisonStartsUnaligned)
+{
+    std::ofstream(dir_ / "px4_session.json")
+        << R"({"version": 1, "last_file": "/no/a.ulg", "comparison_file": "/no/b.ulg",
+            "comparison_manual_offset_s": 3.25, "groups": []})";
+    restart({kLog, "--compare", second_log()});
+    const std::string s = saved_session();
+    EXPECT_NE(s.find("second.ulg"), std::string::npos) << s;
+    EXPECT_EQ(s.find("3.25"), std::string::npos) << s;
+}
+
+// The window that kept the session is closed: the next one with a log does.
+TEST_F(Px4PluginTest, TheSessionOutlivesItsFirstWindow)
+{
+    restart({kLog});
+    WindowHost& other = window(1);
+    wire_files(1);
+    loader_->attach_window(other);
+    loader_->detach_window(*hosts_[0]);
+    std::filesystem::remove(dir_ / "px4_session.json");
+    EXPECT_EQ(saved_session(1), "");   // no log: nothing to say
+    ASSERT_TRUE(other.open_path(second_log()));
+    ui_[1]->run_background_ticks();
+    EXPECT_NE(saved_session(1).find("second.ulg"), std::string::npos);
+}
+
+// Switched off and on in the Plugins panel: what is open is not drawn again.
+TEST_F(Px4PluginTest, SwitchedOnAgainItLeavesOpenLogsAlone)
+{
+    WindowHost& w = restart({kLog});
+    figure_titles_.clear();
+    loader_->detach_window(w);
+    loader_->attach_window(w);
+    ui_[0]->run_background_ticks();
+    EXPECT_TRUE(figure_titles_.empty());
+    ASSERT_TRUE(w.open_path(second_log()));
+    ui_[0]->run_background_ticks();
+    EXPECT_EQ(figure_titles_, std::vector<std::string>{"Flight Overview - second.ulg"});
+}
+
+// Beside the plots at the first start, then where the user puts them.
+TEST_F(Px4PluginTest, ThePanelsArePlacedOnce)
+{
+    const auto share = [this]
+    { return ui_[0]->app_shell->panels().find("px4.mavlink")->dock_share(); };
+    restart({kLog});
+    EXPECT_GT(share(), 0.0f);
+    saved_session();
+    restart({});
+    EXPECT_EQ(share(), 0.0f);
+}
+
+TEST_F(Px4PluginTest, ASecondLogThatCannotBeReadSaysWhy)
+{
+    const std::string bad = (dir_ / "bad.ulg").string();
+    std::ofstream(bad) << "not a log";
+    restart({kLog, "--compare", bad});
+    ASSERT_EQ(ui_[0]->toasts.size(), 1u);
+    EXPECT_EQ(ui_[0]->toasts.toasts()[0].detail.find("Opened"), std::string::npos)
+        << ui_[0]->toasts.toasts()[0].detail;
+    EXPECT_EQ(figure_titles_, std::vector<std::string>{"Flight Overview - px4_fixture.ulg"});
+}
+
+// The next log has none of the fields of the last plots: it gets its usual ones.
 TEST_F(Px4PluginTest, ASessionWithoutItsLogStartsEmpty)
 {
     std::ofstream(dir_ / "px4_session.json") << R"({"version": 1, "last_file": "/no/such.ulg",

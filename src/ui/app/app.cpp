@@ -192,7 +192,8 @@ void App::run()
     } restore_signals{restore_sigint, restore_sigterm};
 
     bool multiproc = !config_.socket_path.empty();
-    if (!multiproc)
+    // An add-on's command line is for a window of this process.
+    if (!multiproc && config_.addon_args.empty())
     {
         const char* env = std::getenv("SPECTRA_SOCKET");
         multiproc       = ((env != nullptr) && env[0] != '\0');

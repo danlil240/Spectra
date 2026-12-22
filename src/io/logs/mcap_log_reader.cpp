@@ -214,8 +214,9 @@ bool McapLogReader::open(const std::string& path)
             problems.push_back(explain_problem(st.message));
     };
 
-    // The summary is optional: without one, readMessages() scans the file.
-    (void)reader.readSummary(mcap::ReadSummaryMethod::AllowFallbackScan, on_problem);
+    // The summary is optional: without one, readMessages() scans the file.  A
+    // scan for the summary first could not be cancelled.
+    (void)reader.readSummary(mcap::ReadSummaryMethod::NoFallbackScan, on_problem);
 
     std::unordered_map<mcap::ChannelId, ChannelState> channels;
     ros2msg::DecodeOptions                            decode_opts;

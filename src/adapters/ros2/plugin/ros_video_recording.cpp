@@ -121,6 +121,8 @@ bool RosVideoRecording::start(const RosVideoOptions& options, std::string& error
                          : options.format == RosVideoFormat::Gif ? RecordingFormat::GIF
                                                                  : RecordingFormat::PNG_Sequence;
 
+    config.gif_dither = false;   // much slower, and of no use for flat UI colours
+
     due_s_         = 0.0;
     picture_fresh_ = false;
     session_       = std::make_unique<RecordingSession>();

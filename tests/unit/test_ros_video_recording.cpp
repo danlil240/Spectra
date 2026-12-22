@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -146,6 +147,47 @@ TEST_F(RosVideoRecordingTest, SaysWhyItCannotRecord)
     EXPECT_EQ(done_, 1);
     EXPECT_FALSE(ok_);
     EXPECT_FALSE(text_.empty());
+}
+
+// A pass that took long has many frames due.  Encoding each of them would make
+// the next pass longer still, until the window hangs.
+TEST_F(RosVideoRecordingTest, ALatePassCostsOnePicture)
+{
+    for (const RosVideoFormat format : {RosVideoFormat::Gif, RosVideoFormat::Png})
+    {
+        auto     a       = actions();
+        uint32_t picture = 0;
+        a.size           = [](uint32_t& w, uint32_t& h)
+        {
+            w = 320;
+            h = 200;
+            return true;
+        };
+        a.grab = [&picture](uint8_t* rgba, uint32_t w, uint32_t h)
+        {
+            ++picture;
+            for (uint32_t i = 0; i < w * h * 4; ++i)
+                rgba[i] = static_cast<uint8_t>((i * 2654435761u + picture) >> 13);
+            return true;
+        };
+        RosVideoRecording video(std::move(a));
+        std::string       error;
+        const std::string name = format == RosVideoFormat::Gif ? "late.gif" : "late";
+        ASSERT_TRUE(video.start({(dir_ / name).string(), format, 100.0, 60.0}, error)) << error;
+        const auto cost = [&video](double dt)
+        {
+            const auto t0 = std::chrono::steady_clock::now();
+            video.tick(dt);
+            return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        };
+        cost(0.01);   // the palette
+        const double one = std::max(cost(0.01), cost(0.01));
+        EXPECT_LT(cost(2.0), 30.0 * one) << name;
+        EXPECT_EQ(video.frames(), 203u);
+        video.stop();
+        EXPECT_TRUE(ok_) << text_;
+    }
+    EXPECT_EQ(files(), 1u + 203u);
 }
 
 // Without the ffmpeg program a GIF is recorded unless the user asks for MP4.

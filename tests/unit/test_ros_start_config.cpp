@@ -210,4 +210,10 @@ TEST(RosStatusText, SaysWhatIsGoingOn)
     s.waiting     = 2;
     s.sim_time    = false;
     EXPECT_EQ(ros_status_text(s), "ROS /spectra_ros  |  run 1.2 / 60.0 s  |  waiting for 2 topics");
+    s.bag.clear();
+    s.waiting           = 0;
+    s.recording         = true;
+    s.recorded_s        = 12.4;
+    s.recorded_messages = 345;
+    EXPECT_EQ(ros_status_text(s), "ROS /spectra_ros  |  REC 12 s, 345 messages");
 }

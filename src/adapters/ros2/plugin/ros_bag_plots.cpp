@@ -57,6 +57,14 @@ bool RosBagPlots::busy() const
     return loader_ && loader_->busy();
 }
 
+bool RosBagPlots::shows_bag(const Axes& ax) const
+{
+    return bag_.is_open() && bag_generation_ == bag_.generation()
+           && std::any_of(ax.series().begin(),
+                          ax.series().end(),
+                          [&](const auto& s) { return s && lines_.count(s->instance_id()) != 0; });
+}
+
 void RosBagPlots::forget_old_bag()
 {
     if (bag_.generation() == bag_generation_)
@@ -65,6 +73,7 @@ void RosBagPlots::forget_old_bag()
     if (loader_)
         loader_->cancel();
     pending_.clear();
+    lines_.clear();
 }
 
 bool RosBagPlots::check(const std::string& topic, std::string& field, std::string& error)
@@ -126,6 +135,7 @@ bool RosBagPlots::fill(LineSeries&        line,
 
     const BagSeriesRequest request{topic, path, TimeSource::Receive};
     pending_.push_back({line.instance_id(), request});
+    lines_.insert(line.instance_id());
     loader_->request(bag_.path(), {request});
     return true;
 }

@@ -99,6 +99,7 @@ bool RosPlugin::start()
             last_tick_ = std::chrono::steady_clock::now();
             origin_ns_ = core_->bridge()->node()->now().nanoseconds();
             bag_       = std::make_unique<RosPluginBag>(*core_);
+            recording_ = std::make_unique<RosRecording>(*core_);
 #ifdef SPECTRA_ROS2_BAG
             // Bags: the Log Browser reads .db3 files, and the app's open path
             // offers bags to the player first.
@@ -198,6 +199,8 @@ void RosPlugin::shutdown()
     if (log_reader_registered_)
         unregister_ros_bag_log_reader(host_.log_readers());
     log_reader_registered_ = false;
+    if (recording_)
+        guarded(errors_, "ROS shutdown", [&] { recording_.reset(); });
     if (bag_)
         guarded(errors_, "ROS shutdown", [&] { bag_.reset(); });
     if (core_)

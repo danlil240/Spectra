@@ -15,7 +15,9 @@
 #include <vector>
 
 #include "ros_live_plots.hpp"
+#include "ros_bag_transport.hpp"
 #include "ros_panels.hpp"
+#include "ros_recording.hpp"
 #include "ros_start_config.hpp"
 #include "ros_status_text.hpp"
 
@@ -116,28 +118,39 @@ class RosPluginWindow final : public RosPanelActions
     // Lines that waited for a topic the bag just opened has.
     void fill_waiting_from_bag();
 
+    // Recording into `options.path`, and its end, with a notification.
+    void start_recording(const RosRecordingOptions& options);
+    void stop_recording();
+    // While a bag is open, the keys that play and pan drive it.
+    void update_bag_keys();
+    void run_bag_action(RosBagTransport::Action action);
+
     // The status bar's ROS segment: always in a window of the ROS application,
     // otherwise while a bag is open.
     void        update_status_segment();
     RosStatus   status() const;
     std::string document_name() const;
 
-    RosPlugin&                     plugin_;
-    WindowHost&                    host_;
-    std::unique_ptr<RosLivePlots>  plots_;
-    std::unique_ptr<RosBagPlots>   bag_plots_;   // null without bag support
-    std::unique_ptr<RosPlotsPanel> plots_panel_;
-    std::unique_ptr<RosPanels>     panels_;
-    RosTopicProvider*              provider_{nullptr};   // owned by the Data sidebar
-    std::vector<std::string>       panel_ids_;
-    std::vector<std::string>       command_ids_;
-    std::set<std::string>          favorites_;
+    RosPlugin&                       plugin_;
+    WindowHost&                      host_;
+    std::unique_ptr<RosLivePlots>    plots_;
+    std::unique_ptr<RosBagPlots>     bag_plots_;   // null without bag support
+    std::unique_ptr<RosPlotsPanel>   plots_panel_;
+    std::unique_ptr<RosRecordPanel>  record_panel_;
+    std::unique_ptr<RosBagTransport> transport_;
+    std::unique_ptr<RosPanels>       panels_;
+    RosTopicProvider*                provider_{nullptr};   // owned by the Data sidebar
+    std::vector<std::string>         panel_ids_;
+    std::vector<std::string>         command_ids_;
+    std::set<std::string>            favorites_;
 
     uint64_t scene_callback_{0};
     uint64_t tick_{0};
     uint64_t drop_target_{0};
     uint64_t welcome_drop_target_{0};
     uint64_t status_segment_{0};
+    uint64_t frame_update_{0};
+    bool     bag_keys_{false};
 
     std::optional<RosStartArgs> start_;   // applied by the first tick
     std::string                 session_path_;

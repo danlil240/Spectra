@@ -23,6 +23,7 @@
 #include "plugin_guard.hpp"
 #include "ros_core.hpp"
 #include "ros_plugin_bag.hpp"
+#include "ros_recording.hpp"
 #include "ros_start_config.hpp"
 #include "ui/workspace/native_plugin.hpp"
 
@@ -59,6 +60,8 @@ class RosPlugin final : public NativePlugin
     int64_t origin_ns() const { return origin_ns_; }
     // The open bag (one per process); null before start().
     RosPluginBag* bag() { return bag_.get(); }
+    // The bag being recorded (one per process); null before start().
+    RosRecording* recording() { return recording_.get(); }
 
     // Started as an application of its own: `spectra --addon "ROS 2" ARGS...`.
     bool is_app() const { return start_.has_value(); }
@@ -85,6 +88,7 @@ class RosPlugin final : public NativePlugin
     PluginErrors                                         errors_;
     std::unique_ptr<RosCore>                             core_;
     std::unique_ptr<RosPluginBag>                        bag_;
+    std::unique_ptr<RosRecording>                        recording_;
     std::map<uint32_t, std::unique_ptr<RosPluginWindow>> windows_;
     RosPluginWindow*                                     scene_owner_{nullptr};
     std::chrono::steady_clock::time_point                last_tick_{};

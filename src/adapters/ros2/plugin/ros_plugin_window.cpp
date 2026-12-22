@@ -21,6 +21,7 @@
 #include "ui/figures/figure_manager.hpp"
 #include "ui/data_sidebar/data_sidebar_model.hpp"
 #include "ui/dialog_env_guard.hpp"
+#include "ui/commands/shortcut_manager.hpp"
 #include "ui/native_dialog_policy.hpp"
 #include "ui/overlay/toast_queue.hpp"
 #include "ui/workspace/native_plugin.hpp"
@@ -48,6 +49,8 @@ constexpr const char* kTfTreeId         = "ros.tf_tree";
 constexpr const char* kDisplayWindowsId = "ros.display_windows";
 constexpr const char* kPlotsId          = "ros.live_plots";
 constexpr const char* kPlotsTitle       = "Live Plots";
+constexpr const char* kRecordId         = "ros.bag_record";
+constexpr const char* kRecordTitle      = "Record Bag";
 constexpr const char* kMenu             = "ROS";
 
 // The ROS menu: panel toggles by section, in this order.
@@ -68,7 +71,7 @@ const std::vector<MenuSection>& menu_sections()
           "ros.service_caller",
           "ros.diagnostics",
           "ros.log_viewer"}},
-        {"Bag", {"ros.bag_info", "ros.bag_playback"}},
+        {"Bag", {"ros.bag_info", "ros.bag_playback", kRecordId}},
     };
     return sections;
 }
@@ -78,6 +81,27 @@ std::string panel_command_id(std::string_view panel_id)
     // "ros.tf_tree" -> "ros.panel.tf_tree"
     return "ros.panel." + std::string(panel_id.substr(4));
 }
+
+// Commands that drive the open bag, next to the keys.
+struct BagCommand
+{
+    const char*             id;
+    const char*             label;
+    RosBagTransport::Action action;
+};
+const std::vector<BagCommand>& bag_commands()
+{
+    using Action = RosBagTransport::Action;
+    static const std::vector<BagCommand> all{
+        {"ros.bag.play_pause", "Bag: Play / Pause", Action::PlayPause},
+        {"ros.bag.start", "Bag: Go to Start", Action::Start},
+        {"ros.bag.end", "Bag: Go to End", Action::End},
+        {"ros.bag.step_back", "Bag: Step Back", Action::StepBack},
+        {"ros.bag.step_forward", "Bag: Step Forward", Action::StepForward},
+    };
+    return all;
+}
+constexpr const char* kRecordCommand = "ros.toggle_recording";
 
 const RosPanels::PanelSpec* find_spec(std::string_view id)
 {
@@ -91,6 +115,14 @@ const RosPanels::PanelSpec* find_spec(std::string_view id)
     (void)id;
 #endif
     return nullptr;
+}
+
+// The title of a panel in the ROS menu.
+std::string panel_title(std::string_view id)
+{
+    if (const RosPanels::PanelSpec* spec = find_spec(id))
+        return spec->title;
+    return id == kRecordId ? kRecordTitle : kPlotsTitle;
 }
 
 std::string node_name(const RosCore& core)
@@ -173,7 +205,17 @@ RosPluginWindow::RosPluginWindow(RosPlugin& plugin, WindowHost& host) : plugin_(
     if (RosPluginBag* bag = plugin_.bag())
         bag_plots_ = std::make_unique<RosBagPlots>(plugin_.core(), *bag);
     plots_panel_ = std::make_unique<RosPlotsPanel>(*plots_, [this] { return all_figures(); });
-    panels_      = std::make_unique<RosPanels>(plugin_.core(), *this);
+    if (RosRecording* recording = plugin_.recording())
+        record_panel_ = std::make_unique<RosRecordPanel>(
+            plugin_.core(),
+            *recording,
+            RosRecordPanel::Actions{[this](const RosRecordingOptions& options)
+                                    { start_recording(options); },
+                                    [this] { stop_recording(); },
+                                    [this](const std::string& path) { request_open_bag(path); }});
+    transport_ = std::make_unique<RosBagTransport>(
+        [this](const Axes& ax) { return bag_plots_ && bag_plots_->shows_bag(ax); });
+    panels_ = std::make_unique<RosPanels>(plugin_.core(), *this);
     try
     {
         provider_ = static_cast<RosTopicProvider*>(host_.data_sidebar().add_provider(
@@ -209,6 +251,18 @@ RosPluginWindow::RosPluginWindow(RosPlugin& plugin, WindowHost& host) : plugin_(
         welcome_drop_target_ = host_.add_welcome_drop_target(FieldDragDrop::DRAG_TYPE,
                                                              [drop](const void* data, size_t size)
                                                              { drop(data, size, nullptr); });
+        frame_update_        = host_.add_frame_update(
+            [this, &errors](Figure&)
+            {
+                guarded(errors,
+                        "ROS bag playhead",
+                        [&]
+                        {
+                            BagPlayer* player = plugin_.core().bag_player();
+                            if (player && player->is_open())
+                                transport_->draw(*player, host_.shown_figures());
+                        });
+            });
         if (plugin_.is_app())
         {
             host_.set_app_identity("Spectra ROS",
@@ -244,6 +298,8 @@ RosPluginWindow::~RosPluginWindow()
     guarded(errors, "ROS detach window", [&] { panels_.reset(); });
     guarded(errors, "ROS detach window", [&] { bag_plots_.reset(); });
     plots_panel_.reset();
+    record_panel_.reset();
+    transport_.reset();
     guarded(errors, "ROS detach window", [&] { plots_.reset(); });
 }
 
@@ -257,6 +313,9 @@ std::vector<std::string> RosPluginWindow::command_ids()
     }
     for (const std::string& layout : ros_layout_names())
         ids.push_back(layout_command_id(layout));
+    for (const BagCommand& cmd : bag_commands())
+        ids.push_back(cmd.id);
+    ids.push_back(kRecordCommand);
     ids.push_back("ros.open_bag");
     ids.push_back("ros.open_bag_folder");
     ids.push_back("ros.close_bag");
@@ -318,6 +377,27 @@ void RosPluginWindow::register_panels()
         { draw_guarded(errors, "ROS panel", [&] { plots_panel_->draw(p_open); }); }));
     panel_ids_.emplace_back(kPlotsId);
 
+    PanelInfo record;
+    record.id              = kRecordId;
+    record.title           = kRecordTitle;
+    record.category        = "ROS Bag";
+    record.icon            = spectra::ui::Icon::Circle;
+    record.slot            = DockSlot::Right;
+    record.default_visible = false;
+    registry.add(std::make_unique<CallbackPanel>(std::move(record),
+                                                 [this, &errors](bool* p_open)
+                                                 {
+                                                     draw_guarded(
+                                                         errors,
+                                                         "ROS panel",
+                                                         [&]
+                                                         {
+                                                             if (record_panel_)
+                                                                 record_panel_->draw(p_open);
+                                                         });
+                                                 }));
+    panel_ids_.emplace_back(kRecordId);
+
     // The displays' own windows (image panels): always drawn, by the window
     // whose images the displays use.
     PanelInfo windows;
@@ -359,8 +439,7 @@ void RosPluginWindow::register_commands_and_menu()
     {
         for (const char* panel_id : section.panel_ids)
         {
-            const RosPanels::PanelSpec* spec = find_spec(panel_id);
-            const std::string label = std::string("Toggle ") + (spec ? spec->title : kPlotsTitle);
+            const std::string label = "Toggle " + panel_title(panel_id);
             add_command(panel_command_id(panel_id),
                         label,
                         [this, id = std::string(panel_id)]
@@ -375,6 +454,17 @@ void RosPluginWindow::register_commands_and_menu()
         add_command(layout_command_id(layout),
                     "Panel Layout: " + layout_title(layout),
                     [this, layout] { show_layout(layout); });
+    for (const BagCommand& cmd : bag_commands())
+        add_command(cmd.id, cmd.label, [this, action = cmd.action] { run_bag_action(action); });
+    add_command(kRecordCommand,
+                "Start or Stop Recording a ROS Bag",
+                [this]
+                {
+                    if (const RosRecording* rec = plugin_.recording(); rec && rec->active())
+                        stop_recording();
+                    else
+                        start_recording({});
+                });
     add_command("ros.open_bag", "Open ROS Bag...", [this] { open_bag_dialog(false); });
     add_command("ros.open_bag_folder", "Open ROS Bag Folder...", [this] { open_bag_dialog(true); });
     add_command("ros.close_bag", "Close ROS Bag", [this] { request_close_bag(); });
@@ -394,7 +484,7 @@ void RosPluginWindow::register_commands_and_menu()
         {
             const RosPanels::PanelSpec* spec = find_spec(panel_id);
             MenuAction                  item;
-            item.label      = spec ? spec->title : kPlotsTitle;
+            item.label      = panel_title(panel_id);
             item.command_id = panel_command_id(panel_id);
             item.icon       = spec ? static_cast<uint16_t>(spec->icon) : 0;
             item.on_click   = run(item.command_id);
@@ -479,6 +569,12 @@ void RosPluginWindow::unregister_all()
         host_.remove_welcome_drop_target(welcome_drop_target_);
     if (status_segment_ != 0)
         host_.remove_status_segment(status_segment_);
+    if (frame_update_ != 0)
+        host_.remove_frame_update(frame_update_);
+    frame_update_ = 0;
+    if (bag_keys_)
+        host_.shortcuts().set_key_gate({});
+    bag_keys_ = false;
     if (plugin_.is_app())
         host_.set_app_identity({}, {});
     scene_callback_ = tick_ = drop_target_ = welcome_drop_target_ = status_segment_ = 0;
@@ -501,6 +597,13 @@ bool RosPluginWindow::background_tick()
         fill_waiting_from_bag();
     }
     update_status_segment();
+    update_bag_keys();
+    RosRecording* recording = plugin_.recording();
+    if (recording)
+    {
+        if (const std::string error = recording->take_error(); !error.empty())
+            host_.toasts().error("Bag recording", error);
+    }
 
     const double now_s = steady_seconds();
     const float  dt    = last_poll_s_ > 0.0
@@ -526,7 +629,9 @@ bool RosPluginWindow::background_tick()
     scene_on_screen_ = panel_visible(kSceneId) && panels_->scene_canvas_valid();
     tf_tree_visible_ = panel_visible(kTfTreeId);
 
-    if (fed)
+    const BagPlayer* player = plugin_.core().bag_player();
+    if (fed || (player && player->is_open() && player->is_playing())
+        || (recording && recording->active()))
         return true;
     for (const std::string& id : panel_ids_)
     {
@@ -761,14 +866,21 @@ RosStatus RosPluginWindow::status() const
         out.playhead_s  = player->playhead_sec();
         out.duration_s  = player->duration_sec();
     }
+    if (const RosRecording* rec = plugin_.recording(); rec && rec->active())
+    {
+        out.recording         = true;
+        out.recorded_s        = rec->seconds();
+        out.recorded_messages = static_cast<size_t>(rec->messages());
+    }
     return out;
 }
 
 void RosPluginWindow::update_status_segment()
 {
 #ifdef SPECTRA_USE_IMGUI
-    const RosPluginBag* bag  = plugin_.bag();
-    const bool          want = plugin_.is_app() || (bag && bag->is_open());
+    const RosPluginBag* bag = plugin_.bag();
+    const RosRecording* rec = plugin_.recording();
+    const bool want         = plugin_.is_app() || (bag && bag->is_open()) || (rec && rec->active());
     if (want == (status_segment_ != 0))
         return;
     if (!want)
@@ -866,7 +978,104 @@ void RosPluginWindow::request_show_panel(const char* id)
 #endif
 }
 
-void RosPluginWindow::request_show_log_time(int64_t) {}
+void RosPluginWindow::request_show_log_time(int64_t stamp_ns)
+{
+    if (stamp_ns <= 0)
+        return;
+    double t = 0.0;
+    if (BagPlayer* player = plugin_.core().bag_player(); player && player->is_open())
+    {
+        t = static_cast<double>(stamp_ns - player->metadata().start_time_ns) * 1e-9;
+        if (t < 0.0 || t > player->duration_sec())
+        {
+            set_status("This log message is outside the open bag", false);
+            return;
+        }
+        player->seek(t);
+    }
+    else
+    {
+        t = static_cast<double>(stamp_ns - plugin_.origin_ns()) * 1e-9;
+    }
+    // Plots of the bag, or live ones, that do not show the time move to it.
+    bool on_plot = false;
+    for (Figure* fig : host_.shown_figures())
+    {
+        if (!fig)
+            continue;
+        for (auto& ax : fig->axes_mut())
+        {
+            if (!ax || !((bag_plots_ && bag_plots_->shows_bag(*ax)) || plots_->has_time(*ax, t)))
+                continue;
+            on_plot               = true;
+            const AxisLimits xl   = ax->x_limits();
+            const double     half = 0.5 * (static_cast<double>(xl.max) - xl.min);
+            if (t < xl.min || t > xl.max)
+                ax->xlim(t - half, t + half);
+        }
+    }
+    if (!on_plot)
+        set_status("No plotted data at the time of this log message", false);
+}
+
+void RosPluginWindow::start_recording(const RosRecordingOptions& options)
+{
+    RosRecording* recording = plugin_.recording();
+    std::string   error;
+    if (!recording || !recording->start(options, error))
+        host_.toasts().error("Could not start recording", error);
+    else
+        host_.toasts().info("Recording to " + recording->path());
+}
+
+void RosPluginWindow::stop_recording()
+{
+    RosRecording* recording = plugin_.recording();
+    if (!recording || !recording->active())
+        return;
+    recording->stop();
+    host_.toasts().success("Recorded " + std::to_string(recording->messages()) + " messages",
+                           recording->path());
+}
+
+void RosPluginWindow::run_bag_action(RosBagTransport::Action action)
+{
+    BagPlayer* player = plugin_.core().bag_player();
+    if (!player || !player->is_open())
+    {
+        set_status("No ROS bag is open", false);
+        return;
+    }
+    transport_->run(action, *player, host_.shown_figures());
+}
+
+void RosPluginWindow::update_bag_keys()
+{
+    const RosPluginBag* bag  = plugin_.bag();
+    const bool          want = bag && bag->is_open();
+    if (want == bag_keys_)
+        return;
+    bag_keys_ = want;
+    if (!want)
+    {
+        host_.shortcuts().set_key_gate({});
+        return;
+    }
+    // The gate sees the key before its command: no binding changes, so the
+    // user's own bindings and the saved ones stay as they are.
+    host_.shortcuts().set_key_gate(
+        [this](const Shortcut& shortcut, const std::string& command_id)
+        {
+            const RosBagTransport::Action action = shortcut.mods == KeyMod::None
+                                                       ? RosBagTransport::action_for(command_id)
+                                                       : RosBagTransport::Action::None;
+            const RosPluginBag*           open   = plugin_.bag();
+            if (action == RosBagTransport::Action::None || !open || !open->is_open())
+                return true;
+            guarded(plugin_.errors(), "ROS bag key", [&] { run_bag_action(action); });
+            return false;
+        });
+}
 
 bool RosPluginWindow::request_open_bag(const std::string& path)
 {

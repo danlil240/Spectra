@@ -26,6 +26,10 @@ summarise the main changes rather than listing every commit.
 - ROS menu > Panel Layout shows a set of ROS panels at once.
 - ROS menu > Live Plots sets the time window and the history of live ROS plots, and the scale and
   offset of each line.
+- ROS menu > Record Bag records all or chosen topics into an MCAP or SQLite bag.
+- Plots of a ROS bag show the playhead: drag it to scrub, click the plot to jump there. While a bag is
+  open, Space plays and pauses it, Left and Right step, Home and End go to its ends.
+- The time of a message in the ROS Log Viewer shows on the plots, and moves the open bag there.
 ### Changed
 
 - **Linux packages:** the PX4 parts of Spectra (flight modes, events, parameters and presets for ULog

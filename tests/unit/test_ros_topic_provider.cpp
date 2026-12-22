@@ -14,6 +14,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <memory>
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/float64.hpp>
@@ -21,10 +22,16 @@
 #include <thread>
 #include <vector>
 
+#include "bag_player.hpp"
+#include "plugin/ros_bag_transport.hpp"
 #include "plugin/ros_live_plots.hpp"
+#include "plugin/ros_recording.hpp"
 #include "plugin/ros_topic_provider.hpp"
 #include "ros_core.hpp"
 #include "topic_subscription_hub.hpp"
+#ifdef SPECTRA_ROS2_BAG
+    #include "float64_test_bag.hpp"
+#endif
 
 using namespace spectra;
 using namespace spectra::adapters::ros2;
@@ -493,6 +500,92 @@ TEST_F(RosTopicProviderTest, HistoryEndsAtTheLimitUnlessOnScreen)
     publish(pub, 3.0);
     EXPECT_TRUE(tick_until(plots, fig, *cut, 2));
 }
+
+#ifdef SPECTRA_ROS2_BAG
+TEST_F(RosTopicProviderTest, RecordingBecomesABagOnePerProcess)
+{
+    namespace fs     = std::filesystem;
+    const fs::path d = fs::temp_directory_path() / "spectra_recording_test";
+    fs::remove_all(d);
+    auto         pub = publisher("/tp/rec");
+    RosRecording recording(*core_);
+    EXPECT_FALSE(recording.active());
+
+    std::string               error;
+    const RosRecordingOptions options{.path = d.string(), .topics = {"/tp/rec"}};
+    ASSERT_TRUE(recording.start(options, error)) << error;
+    EXPECT_TRUE(recording.active());
+    EXPECT_EQ(recording.topic_count(), 1u);
+    EXPECT_FALSE(recording.start(options, error));   // one at a time
+    EXPECT_NE(error.find("Already recording"), std::string::npos);
+
+    wait_matched(pub);
+    for (double v : {1.0, 2.0, 3.0})
+        publish(pub, v);
+    EXPECT_TRUE(wait_for([&] { return recording.messages() >= 3; }));
+    recording.stop();
+    EXPECT_FALSE(recording.active());
+    EXPECT_EQ(recording.path(), d.string());
+    EXPECT_EQ(recording.take_error(), "");
+
+    BagPlayer player(*core_->introspector());
+    ASSERT_TRUE(player.open(d.string())) << player.last_error();
+    ASSERT_EQ(player.metadata().topics.size(), 1u);
+    EXPECT_EQ(player.metadata().topics[0].name, "/tp/rec");
+    player.close();
+
+    // An existing folder is never written into.
+    EXPECT_FALSE(recording.start(options, error));
+    EXPECT_NE(error.find("exists already"), std::string::npos);
+    fs::remove_all(d);
+}
+
+TEST_F(RosTopicProviderTest, BagKeysPlayAndStep)
+{
+    using Action = RosBagTransport::Action;
+    EXPECT_EQ(RosBagTransport::action_for("anim.toggle_play"), Action::PlayPause);
+    EXPECT_EQ(RosBagTransport::action_for("view.home"), Action::Start);
+    EXPECT_EQ(RosBagTransport::action_for("view.follow_live"), Action::End);
+    EXPECT_EQ(RosBagTransport::action_for("view.pan_left"), Action::StepBack);
+    EXPECT_EQ(RosBagTransport::action_for("view.pan_right"), Action::StepForward);
+    EXPECT_EQ(RosBagTransport::action_for("file.save"), Action::None);
+
+    // 11 messages, 1 s apart: 10 s.
+    const auto bag = float64_test_bag::write("transport",
+                                             "/b/x",
+                                             std::vector<double>(11, 1.0),
+                                             1'000'000'000'000,
+                                             1'000'000'000);
+    ASSERT_FALSE(bag.storage.empty());
+    BagPlayer player(*core_->introspector());
+    ASSERT_TRUE(player.open(bag.storage)) << player.last_error();
+    ASSERT_NEAR(player.duration_sec(), 10.0, 1e-6);
+
+    Figure fig;
+    Axes&  other = fig.subplot(2, 1, 1);
+    Axes&  shown = fig.subplot(2, 1, 2);
+    other.xlim(0.0, 1000.0);
+    shown.xlim(2.0, 6.0);
+    shown.set_viewport({0.0f, 0.0f, 400.0f, 100.0f});
+    Figure*         figures[] = {&fig};
+    RosBagTransport transport([&](const Axes& ax) { return &ax == &shown; });
+
+    transport.run(Action::PlayPause, player, figures);
+    EXPECT_TRUE(player.is_playing());
+    transport.run(Action::PlayPause, player, figures);
+    EXPECT_FALSE(player.is_playing());
+    transport.run(Action::End, player, figures);
+    EXPECT_NEAR(player.playhead_sec(), 10.0, 1e-6);
+    transport.run(Action::Start, player, figures);
+    EXPECT_NEAR(player.playhead_sec(), 0.0, 1e-6);
+    transport.run(Action::StepForward, player, figures);   // 1 % of the 4 s on screen
+    EXPECT_NEAR(player.playhead_sec(), 0.04, 1e-6);
+    transport.run(Action::StepForward, player, {});   // no plot: 1 % of the bag
+    EXPECT_NEAR(player.playhead_sec(), 0.14, 1e-6);
+    transport.run(Action::StepBack, player, figures);
+    EXPECT_NEAR(player.playhead_sec(), 0.10, 1e-6);
+}
+#endif
 
 TEST_F(RosTopicProviderTest, StartFromTheSidebarSubscribesWithoutPlotting)
 {

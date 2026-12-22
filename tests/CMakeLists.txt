@@ -2370,6 +2370,7 @@ if(SPECTRA_USE_ROS2)
     target_include_directories(unit_test_ros_topic_provider PRIVATE
         ${CMAKE_SOURCE_DIR}/src
         ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+        ${CMAKE_CURRENT_SOURCE_DIR}/util
     )
     add_test(NAME unit_test_ros_topic_provider COMMAND unit_test_ros_topic_provider)
     set_tests_properties(unit_test_ros_topic_provider PROPERTIES LABELS "ros2")

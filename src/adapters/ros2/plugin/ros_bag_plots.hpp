@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <set>
 #include <span>
 #include <string>
 #include <vector>
@@ -73,6 +74,9 @@ class RosBagPlots
     // the loader could not read is reported in `error` when given.
     bool tick(std::span<Figure* const> figures, std::string* error = nullptr);
 
+    // `ax` has a line of the open bag: its X is time in the recording.
+    bool shows_bag(const Axes& ax) const;
+
     // Lines waiting for their data, and whether the loader is still reading.
     size_t pending_count() const { return pending_.size(); }
     bool   busy() const;
@@ -93,6 +97,7 @@ class RosBagPlots
     RosPluginBag&                    bag_;
     std::unique_ptr<BagSeriesLoader> loader_;   // made on the first plot
     std::vector<Pending>             pending_;
+    std::set<uint64_t>               lines_;   // Series::instance_id() of the open bag's
     uint64_t                         bag_generation_ = 0;
 };
 

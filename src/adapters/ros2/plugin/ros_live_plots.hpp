@@ -121,6 +121,9 @@ class RosLivePlots
     // far included.  False for a scale of 0 and a line that is not live.
     bool set_scale(LineSeries& line, double scale, double offset);
 
+    // `ax` has a live line with data around time `t` of the plots.
+    bool has_time(const Axes& ax, double t) const;
+
     // Appends what arrived to the live series of `figure`.  Returns the number
     // of samples appended.
     size_t update(Figure& figure);

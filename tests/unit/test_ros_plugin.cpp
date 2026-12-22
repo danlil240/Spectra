@@ -141,7 +141,8 @@ const char* const kPanelIds[] = {"ros.topic_list",
                                  "ros.tf_tree",
                                  "ros.param_editor",
                                  "ros.service_caller",
-                                 "ros.live_plots"};
+                                 "ros.live_plots",
+                                 "ros.bag_record"};
 
 EnvLookup env_with_distro(std::string distro)
 {
@@ -338,10 +339,10 @@ TEST_F(RosPluginTest, EveryWindowGetsPanelsMenuAndCommands)
     for (int i = 0; i < 2; ++i)
     {
         const Items it = items(i);
-        EXPECT_EQ(it.panels, 15) << "window " << i;
+        EXPECT_EQ(it.panels, 16) << "window " << i;
         EXPECT_EQ(it.visible, 0) << "window " << i;
         EXPECT_TRUE(it.menu) << "window " << i;
-        EXPECT_EQ(it.menu_cmd, 25) << "window " << i;
+        EXPECT_EQ(it.menu_cmd, 26) << "window " << i;
         EXPECT_EQ(it.commands, 4) << "window " << i;
         EXPECT_EQ(it.scene, 1) << "window " << i;
         EXPECT_EQ(it.drops, 1) << "window " << i;
@@ -366,7 +367,7 @@ TEST_F(RosPluginTest, DetachRemovesOnlyThatWindow)
     EXPECT_EQ(gone.scene, 0);
     EXPECT_EQ(gone.drops, 0);
     EXPECT_FALSE(gone.provider);
-    EXPECT_EQ(items(1).panels, 15);
+    EXPECT_EQ(items(1).panels, 16);
 
     // The process's node keeps running for the other window.
     auto       probe    = rclcpp::Node::make_shared("ros_plugin_detach_probe");
@@ -764,6 +765,72 @@ TEST_F(RosPluginTest, WaitingPlotIsFilledFromABagOpenedLater)
     }
     EXPECT_EQ(line->point_count(), 3u);
     EXPECT_EQ(line->label(), "/b/wait/data");
+}
+
+// Space plays the bag while one is open, and does what it did before after.
+TEST_F(RosPluginTest, KeysDriveTheOpenBagOnly)
+{
+    const auto bag = float64_test_bag::write("plugin_keys", "/b/x", {1, 2, 3});
+    ASSERT_FALSE(bag.storage.empty());
+    load().attach_window(window(0));
+    ShortcutManager& shortcuts = ui_[0]->shortcut_mgr;
+    shortcuts.set_command_registry(&ui_[0]->cmd_registry);
+    int played = 0;
+    ui_[0]->cmd_registry.register_command("anim.toggle_play", "Play", [&] { ++played; });
+    const Shortcut space = Shortcut::from_string("Space");
+    ASSERT_TRUE(space.valid());
+    shortcuts.bind(space, "anim.toggle_play");
+    auto press = [&] { return shortcuts.on_key(space.key, 1, 0); };
+
+    pass(0);
+    EXPECT_TRUE(press());
+    EXPECT_EQ(played, 1);
+    host_.files_.open(1, bag.storage);
+    pass(0);
+    EXPECT_TRUE(press());
+    EXPECT_EQ(played, 1);
+    EXPECT_EQ(shortcuts.command_for_shortcut(space), "anim.toggle_play");
+    EXPECT_TRUE(ui_[0]->cmd_registry.execute("ros.close_bag"));
+    pass(0);
+    EXPECT_TRUE(press());
+    EXPECT_EQ(played, 2);
+}
+
+TEST_F(RosPluginTest, RecordCommandStartsAndStops)
+{
+    namespace fs        = std::filesystem;
+    const fs::path home = fs::temp_directory_path() / "spectra_plugin_record_home";
+    fs::remove_all(home);
+    fs::create_directories(home);
+    const char*       old_home = std::getenv("HOME");
+    const std::string keep     = old_home ? old_home : "";
+    setenv("HOME", home.c_str(), 1);
+
+    auto                node = rclcpp::Node::make_shared("ros_plugin_record_pub");
+    auto                pub  = node->create_publisher<std_msgs::msg::Float64>("/ros_record/a", 10);
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    auto recording = [&] { return ui_[0]->app_shell->status_bar().plugin_segment_count() == 1; };
+    // Discovery needs a moment before there is a topic to record.
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!recording() && std::chrono::steady_clock::now() < until)
+    {
+        ui_[0]->cmd_registry.execute("ros.toggle_recording");
+        pass(0);
+        if (!recording())
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    ASSERT_TRUE(recording());
+    EXPECT_TRUE(ui_[0]->cmd_registry.execute("ros.toggle_recording"));
+    pass(0);
+    EXPECT_FALSE(recording());
+    int bags = 0;
+    for (const auto& entry : fs::directory_iterator(home))
+        bags += entry.path().filename().string().rfind("rosbag2_", 0) == 0;
+    EXPECT_EQ(bags, 1);
+    EXPECT_EQ(loader.status()[0].problem, "");
+    setenv("HOME", keep.c_str(), 1);
+    fs::remove_all(home);
 }
 
 TEST_F(RosPluginTest, MissingStartBagIsReported)

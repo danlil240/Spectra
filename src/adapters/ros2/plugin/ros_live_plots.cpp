@@ -219,6 +219,21 @@ std::vector<RosLivePlots::LivePlot> RosLivePlots::plots(std::span<Figure* const>
     return out;
 }
 
+bool RosLivePlots::has_time(const Axes& ax, double t) const
+{
+    for (const auto& sp : ax.series())
+    {
+        const auto* line = dynamic_cast<const LineSeries*>(sp.get());
+        const auto  it   = feeds_.find(sp.get());
+        if (!line || it == feeds_.end() || it->second.instance != line->instance_id()
+            || line->point_count() == 0)
+            continue;
+        if (t >= line->x_offset() + line->x_at(0) && t <= it->second.last_t)
+            return true;
+    }
+    return false;
+}
+
 bool RosLivePlots::set_scale(LineSeries& line, double scale, double offset)
 {
     const auto it = feeds_.find(&line);

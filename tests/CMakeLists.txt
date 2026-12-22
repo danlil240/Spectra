@@ -340,6 +340,7 @@ set(SPECTRA_UNIT_TESTS
     test_bar_layout
     test_double_precision_data
     test_gpu_command_list
+    test_series_draws
     test_series_clipboard
     test_series_ops
     test_y_axis_ops

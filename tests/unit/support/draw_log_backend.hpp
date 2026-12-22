@@ -1,0 +1,216 @@
+#pragma once
+
+// A Backend without a GPU that remembers every draw call with the state its
+// pipeline reads: the bound buffers and textures, and the push constants the
+// pipeline's shaders use.  Two renderers that draw the same picture give the
+// same log, whatever the order of their bind calls.
+
+#include <cstdint>
+#include <cstring>
+#include <format>
+#include <map>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "render/backend.hpp"
+
+namespace spectra::test
+{
+
+struct LoggedDraw
+{
+    PipelineType        pipeline = PipelineType::Line;
+    uint32_t            vertices = 0;
+    uint32_t            first    = 0;
+    uint32_t            instances      = 0;   // 0: not instanced
+    uint32_t            first_instance = 0;
+    uint64_t            buffer         = 0;
+    uint64_t            textures[2]    = {};
+    SeriesPushConstants pc{};
+};
+
+class DrawLogBackend : public Backend
+{
+   public:
+    std::vector<LoggedDraw> draws;
+    std::string             uploads;   // one line per buffer / texture upload, with a content hash
+
+    // The draws that go through one of the pipelines a 2D series uses.
+    [[nodiscard]] std::vector<LoggedDraw> series_draws() const
+    {
+        std::vector<LoggedDraw> out;
+        for (const auto& d : draws)
+            if (!name(d.pipeline).empty())
+                out.push_back(d);
+        return out;
+    }
+
+    // One line per series draw: the fields the pipeline's shaders read.
+    [[nodiscard]] std::string series_log() const
+    {
+        std::string out;
+        for (const auto& d : series_draws())
+        {
+            const auto& pc = d.pc;
+            out += std::format("{} n={} first={} inst={}+{} buf={} rgba={},{},{},{} op={} off={},{}",
+                               name(d.pipeline),
+                               d.vertices,
+                               d.first,
+                               d.instances,
+                               d.first_instance,
+                               d.buffer,
+                               pc.color[0],
+                               pc.color[1],
+                               pc.color[2],
+                               pc.color[3],
+                               pc.opacity,
+                               pc.data_offset_x,
+                               pc.data_offset_y);
+            uint32_t pad[2];
+            std::memcpy(pad, pc._pad2, sizeof(pad));
+            switch (d.pipeline)
+            {
+                case PipelineType::Line:
+                    out += std::format(" w={} poly={:x},{:x} dash={}/{}",
+                                       pc.line_width,
+                                       pad[0],
+                                       pad[1],
+                                       pc.dash_count,
+                                       pc.dash_total);
+                    for (int i = 0; i < pc.dash_count && i < 8; ++i)
+                        out += std::format(",{}", pc.dash_pattern[i]);
+                    break;
+                case PipelineType::Scatter:
+                case PipelineType::ScatterColormap:
+                    out += std::format(" size={} marker={} edge={}",
+                                       pc.point_size,
+                                       pc.marker_type,
+                                       pc._pad2[1]);
+                    if (pc._pad2[0] > 0.5f && pc.dash_count > 0)
+                        out += std::format(" range={},{}", pc.dash_pattern[0], pc.dash_pattern[1]);
+                    if (d.pipeline == PipelineType::ScatterColormap)
+                        out += std::format(" lut={}", d.textures[1]);
+                    break;
+                case PipelineType::Image2D:
+                    out += std::format(" flags={} tex={},{}",
+                                       pc.dash_count,
+                                       d.textures[0],
+                                       d.textures[1]);
+                    for (int i = 0; i < 6; ++i)
+                        out += std::format(",{}", pc.dash_pattern[i]);
+                    break;
+                default:
+                    break;
+            }
+            out += '\n';
+        }
+        return out;
+    }
+
+    static std::string name(PipelineType t)
+    {
+        switch (t)
+        {
+            case PipelineType::Line:
+                return "line";
+            case PipelineType::Scatter:
+                return "scatter";
+            case PipelineType::ScatterColormap:
+                return "scatter_colormap";
+            case PipelineType::StatFill:
+                return "fill";
+            case PipelineType::Image2D:
+                return "image";
+            default:
+                return {};
+        }
+    }
+
+    bool init(bool) override { return true; }
+    void shutdown() override {}
+    void wait_idle() override {}
+    bool create_surface(void*) override { return true; }
+    bool create_swapchain(uint32_t, uint32_t) override { return true; }
+    bool recreate_swapchain(uint32_t, uint32_t) override { return true; }
+    bool create_offscreen_framebuffer(uint32_t, uint32_t) override { return true; }
+
+    PipelineHandle create_pipeline(PipelineType type) override
+    {
+        const PipelineHandle h{next_id_++};
+        pipelines_[h.id] = type;
+        return h;
+    }
+    BufferHandle create_buffer(BufferUsage, size_t) override { return BufferHandle{next_id_++}; }
+    void         destroy_buffer(BufferHandle) override {}
+    void upload_buffer(BufferHandle h, const void* data, size_t bytes, size_t offset) override
+    {
+        uploads += std::format("buffer {} {}+{} {:x}\n", h.id, offset, bytes, hash(data, bytes));
+    }
+    TextureHandle create_texture(uint32_t w, uint32_t h, const uint8_t* rgba) override
+    {
+        const TextureHandle t{next_id_++};
+        uploads += std::format("texture {} {}x{} {:x}\n",
+                               t.id,
+                               w,
+                               h,
+                               rgba ? hash(rgba, size_t{w} * h * 4) : 0);
+        return t;
+    }
+    void destroy_texture(TextureHandle) override {}
+
+    bool begin_frame(FrameProfiler*) override { return true; }
+    void end_frame(FrameProfiler*) override {}
+    void begin_render_pass(const Color&) override {}
+    void end_render_pass() override {}
+
+    void bind_pipeline(PipelineHandle h) override { state_.pipeline = pipelines_[h.id]; }
+    void bind_buffer(BufferHandle h, uint32_t) override { state_.buffer = h.id; }
+    void bind_index_buffer(BufferHandle) override {}
+    void bind_texture(TextureHandle h, uint32_t binding) override
+    {
+        if (binding < 2)
+            state_.textures[binding] = h.id;
+    }
+    void push_constants(const SeriesPushConstants& pc) override { state_.pc = pc; }
+    void set_viewport(float, float, float, float) override {}
+    void set_scissor(int32_t, int32_t, uint32_t, uint32_t) override {}
+    void set_line_width(float) override {}
+    void draw(uint32_t vertices, uint32_t first) override { add(vertices, first, 0, 0); }
+    void draw_instanced(uint32_t vertices,
+                        uint32_t instances,
+                        uint32_t first,
+                        uint32_t first_instance) override
+    {
+        add(vertices, first, instances, first_instance);
+    }
+    void     draw_indexed(uint32_t, uint32_t, int32_t) override {}
+    bool     readback_framebuffer(uint8_t*, uint32_t, uint32_t) override { return false; }
+    uint32_t swapchain_width() const override { return 0; }
+    uint32_t swapchain_height() const override { return 0; }
+
+   private:
+    void add(uint32_t vertices, uint32_t first, uint32_t instances, uint32_t first_instance)
+    {
+        LoggedDraw d     = state_;
+        d.vertices       = vertices;
+        d.first          = first;
+        d.instances      = instances;
+        d.first_instance = first_instance;
+        draws.push_back(d);
+    }
+    static uint64_t hash(const void* data, size_t bytes)   // FNV-1a
+    {
+        uint64_t    h = 1469598103934665603ull;
+        const auto* p = static_cast<const uint8_t*>(data);
+        for (size_t i = 0; i < bytes; ++i)
+            h = (h ^ p[i]) * 1099511628211ull;
+        return h;
+    }
+
+    LoggedDraw                                 state_;
+    std::unordered_map<uint64_t, PipelineType> pipelines_;
+    uint64_t                                   next_id_ = 1;
+};
+
+}   // namespace spectra::test

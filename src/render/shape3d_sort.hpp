@@ -14,6 +14,7 @@
 #include <spectra/math3d.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <numeric>
 #include <span>
@@ -60,14 +61,17 @@ inline void sort_triangles_back_to_front(std::span<uint32_t>    indices,
             cy += vertices[v * 6 + 1];
             cz += vertices[v * 6 + 2];
         }
-        const vec4   w   = mat4_mul_vec4(model,
-                                         {static_cast<float>(cx / 3.0),
-                                          static_cast<float>(cy / 3.0),
-                                          static_cast<float>(cz / 3.0),
-                                          1.0f});
-        const vec3   d   = vec3{w.x, w.y, w.z} - eye;
-        const double key = orthographic ? vec3_dot(d, forward) : vec3_dot(d, d);
-        keyed[t]         = {static_cast<float>(key), static_cast<uint32_t>(t)};
+        const vec4 w   = mat4_mul_vec4(model,
+                                       {static_cast<float>(cx / 3.0),
+                                        static_cast<float>(cy / 3.0),
+                                        static_cast<float>(cz / 3.0),
+                                        1.0f});
+        const vec3 d   = vec3{w.x, w.y, w.z} - eye;
+        double     key = orthographic ? vec3_dot(d, forward) : vec3_dot(d, d);
+        // A triangle with a NaN corner is not drawn, but would spoil the order.
+        if (!std::isfinite(key))
+            key = 0.0;
+        keyed[t] = {static_cast<float>(key), static_cast<uint32_t>(t)};
     }
 
     // Farthest first; stable so equal-depth triangles keep generation order.

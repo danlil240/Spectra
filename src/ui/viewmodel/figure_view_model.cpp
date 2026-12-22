@@ -1,6 +1,7 @@
 #include "ui/viewmodel/figure_view_model.hpp"
 
 #include <spectra/figure.hpp>
+#include <spectra/series.hpp>
 
 #include "ui/commands/undo_manager.hpp"
 
@@ -258,6 +259,15 @@ SeriesViewModel* FigureViewModel::find_series_vm(Series* s)
 {
     auto it = series_vms_.find(s->instance_id());
     return it != series_vms_.end() ? &it->second : nullptr;
+}
+
+SeriesLook FigureViewModel::look_of(const Series& series) const
+{
+    const auto it = series_vms_.find(series.instance_id());
+    if (it == series_vms_.end())
+        return {series.visible(), series.color(), series.opacity()};
+    const SeriesViewModel& vm = it->second;
+    return {vm.effective_visible(), vm.effective_color(), vm.effective_opacity()};
 }
 
 void FigureViewModel::remove_axes_vm(Axes* ax)

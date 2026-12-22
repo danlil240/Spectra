@@ -14,6 +14,9 @@
 #include <string_view>
 
 #include "design_tokens.hpp"
+#include "draw/data_palette.hpp"
+#include "draw/plot_colors.hpp"
+#include "draw/plot_theme.hpp"
 
 struct ImVec4;   // Forward declaration for ImGui
 
@@ -44,314 +47,12 @@ void set_theme_callback_dispatch_hook_for_testing(void (*hook)());
 namespace spectra::ui
 {
 
-// 32-bit color structure (RGBA)
-struct Color
-{
-    float r = 0.0f, g = 0.0f, b = 0.0f, a = 1.0f;
-
-    constexpr Color() = default;
-    constexpr Color(float r, float g, float b, float a = 1.0f) : r(r), g(g), b(b), a(a) {}
-
-    // From hex (0xRRGGBB or 0xAARRGGBB)
-    static constexpr Color from_hex(uint32_t hex)
-    {
-        if (hex > 0xFFFFFF)
-        {
-            // ARGB format - convert to RGBA
-            return Color(((hex >> 16) & 0xFF) / 255.0f,
-                         ((hex >> 8) & 0xFF) / 255.0f,
-                         (hex & 0xFF) / 255.0f,
-                         ((hex >> 24) & 0xFF) / 255.0f);
-        }
-
-        // RGB format
-        return Color(((hex >> 16) & 0xFF) / 255.0f,
-                     ((hex >> 8) & 0xFF) / 255.0f,
-                     (hex & 0xFF) / 255.0f,
-                     1.0f);
-    }
-
-    constexpr uint32_t to_hex() const
-    {
-        return (uint32_t(r * 255.0f) << 24) | (uint32_t(g * 255.0f) << 16)
-               | (uint32_t(b * 255.0f) << 8) | uint32_t(a * 255.0f);
-    }
-
-    constexpr Color with_alpha(float alpha) const { return Color(r, g, b, alpha); }
-
-    constexpr Color lerp(const Color& other, float t) const
-    {
-        return Color(r + (other.r - r) * t,
-                     g + (other.g - g) * t,
-                     b + (other.b - b) * t,
-                     a + (other.a - a) * t);
-    }
-
-    // IEC 61966-2-1 sRGB transfer functions for a single channel in [0, 1].
-    // Not constexpr: std::pow is not usable in constant expressions in C++20.
-    static float srgb_to_linear(float c)
-    {
-        return (c <= 0.04045f) ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
-    }
-
-    static float linear_to_srgb(float c)
-    {
-        return (c <= 0.0031308f) ? c * 12.92f : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f;
-    }
-
-    // WCAG 2.1 relative luminance (0 = black, 1 = white) of the opaque RGB
-    // channels. Alpha is ignored; use composite_over() first for translucent
-    // colours.
-    float luminance() const
-    {
-        return 0.2126f * srgb_to_linear(r) + 0.7152f * srgb_to_linear(g)
-               + 0.0722f * srgb_to_linear(b);
-    }
-
-    // WCAG 2.1 contrast ratio (1:1 to 21:1) between two colours treated as
-    // opaque. Alpha is ignored; use contrast_ratio_over() for translucent
-    // foregrounds.
-    float contrast_ratio(const Color& other) const
-    {
-        float l1      = luminance();
-        float l2      = other.luminance();
-        float lighter = (l1 > l2) ? l1 : l2;
-        float darker  = (l1 > l2) ? l2 : l1;
-        return (lighter + 0.05f) / (darker + 0.05f);
-    }
-
-    // Source-over composite of this colour onto an opaque `bg`, blended in
-    // encoded sRGB like ImGui and the UI pipeline. The result is opaque.
-    constexpr Color composite_over(const Color& bg) const
-    {
-        const float t = (a < 0.0f) ? 0.0f : (a > 1.0f ? 1.0f : a);
-        return Color(r * t + bg.r * (1.0f - t),
-                     g * t + bg.g * (1.0f - t),
-                     b * t + bg.b * (1.0f - t),
-                     1.0f);
-    }
-
-    // WCAG 2.1 contrast ratio of this (possibly translucent) foreground as
-    // displayed over the opaque background `bg`. `bg` alpha is ignored.
-    float contrast_ratio_over(const Color& bg) const
-    {
-        return composite_over(bg).contrast_ratio(bg.with_alpha(1.0f));
-    }
-
-    // Convert sRGB to linear RGB
-    Color to_linear() const
-    {
-        return Color(srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b), a);
-    }
-
-    // Convert linear RGB to sRGB
-    Color to_srgb() const
-    {
-        return Color(linear_to_srgb(r), linear_to_srgb(g), linear_to_srgb(b), a);
-    }
-
-    // Convert to HSL (h: 0-360, s: 0-1, l: 0-1)
-    struct HSL
-    {
-        float h, s, l;
-    };
-    HSL to_hsl() const
-    {
-        float max_c = (r > g) ? ((r > b) ? r : b) : ((g > b) ? g : b);
-        float min_c = (r < g) ? ((r < b) ? r : b) : ((g < b) ? g : b);
-        float l     = (max_c + min_c) * 0.5f;
-        if (max_c == min_c)
-            return {0.0f, 0.0f, l};
-        float d = max_c - min_c;
-        float s = (l > 0.5f) ? d / (2.0f - max_c - min_c) : d / (max_c + min_c);
-        float h = 0.0f;
-        if (max_c == r)
-            h = (g - b) / d + (g < b ? 6.0f : 0.0f);
-        else if (max_c == g)
-            h = (b - r) / d + 2.0f;
-        else
-            h = (r - g) / d + 4.0f;
-        return {h * 60.0f, s, l};
-    }
-
-    // Create from HSL
-    static Color from_hsl(float h, float s, float l, float a = 1.0f)
-    {
-        if (s == 0.0f)
-            return Color(l, l, l, a);
-        auto hue2rgb = [](float p, float q, float t) -> float
-        {
-            if (t < 0.0f)
-                t += 1.0f;
-            if (t > 1.0f)
-                t -= 1.0f;
-            if (t < 1.0f / 6.0f)
-                return p + (q - p) * 6.0f * t;
-            if (t < 1.0f / 2.0f)
-                return q;
-            if (t < 2.0f / 3.0f)
-                return p + (q - p) * (2.0f / 3.0f - t) * 6.0f;
-            return p;
-        };
-        float q  = (l < 0.5f) ? l * (1.0f + s) : l + s - l * s;
-        float p  = 2.0f * l - q;
-        float hn = h / 360.0f;
-        return Color(hue2rgb(p, q, hn + 1.0f / 3.0f),
-                     hue2rgb(p, q, hn),
-                     hue2rgb(p, q, hn - 1.0f / 3.0f),
-                     a);
-    }
-
-    constexpr bool operator==(const Color& o) const
-    {
-        return r == o.r && g == o.g && b == o.b && a == o.a;
-    }
-    constexpr bool operator!=(const Color& o) const { return !(*this == o); }
-};
-
-struct ThemeColors
-{
-    // Surfaces
-    Color bg_canvas;      // Plot area background (deepest layer)
-    Color bg_primary;     // Main window background
-    Color bg_secondary;   // Panel backgrounds
-    Color bg_tertiary;    // Card/section backgrounds
-    Color bg_elevated;    // Floating elements (tooltips, popups)
-    Color bg_overlay;     // Modal overlay (semi-transparent)
-
-    // Text
-    Color text_primary;     // Main text
-    Color text_secondary;   // Labels, descriptions
-    Color text_tertiary;    // Placeholders, disabled
-    Color text_inverse;     // Text on accent backgrounds
-
-    // Borders
-    Color border_default;   // Standard borders
-    Color border_subtle;    // Subtle dividers
-    Color border_strong;    // Focused elements
-
-    // Interactive
-    Color accent;          // Primary accent (buttons, links, active states)
-    Color accent_hover;    // Accent hover state
-    Color accent_muted;    // Accent backgrounds (selected items)
-    Color accent_subtle;   // Very subtle accent tint
-
-    // Semantic
-    Color success;
-    Color warning;
-    Color error;
-    Color info;
-    Color critical;   // Highest severity (fatal / crash); distinct from error
-
-    // Plot-specific
-    Color grid_major;   // Major gridlines (labeled tick positions)
-    Color grid_minor;   // Minor gridlines (subdivisions, fainter)
-    Color grid_line;    // Compat: legacy single grid color
-    Color axis_line;
-    Color tick_label;
-    Color crosshair;
-    Color selection_fill;
-    Color selection_border;
-    Color tooltip_bg;
-    Color tooltip_border;
-
-    // Visual effects
-    Color accent_glow;             // Glow color for Night theme active elements
-    float glow_intensity = 0.0f;   // Glow strength multiplier
-    Color focus_ring;              // Keyboard focus ring color
-    Color scrollbar_thumb;         // Scrollbar thumb color
-    Color scrollbar_track;         // Scrollbar track color
-    Color section_header_bg;       // Inspector section header background
-    Color input_bg;                // Input field background
-    Color hover_highlight;         // Hover highlight tint
-    Color annotation_bg;           // Annotation background
-    Color roi_fill;                // Region-of-interest fill
-    Color roi_border;              // Region-of-interest border
-};
-
-// Theme-adaptive series colors.
-//
-// Pure black ('k' / colors::black) is unreadable on a dark plot background and
-// pure white ('w' / colors::white) on a light one.  Like MATLAB's dark mode,
-// such a series is drawn in the theme's primary foreground color instead, so
-// "k-" means "the default ink color" on every theme.  Any other color —
-// including near-blacks such as 0x111111 — is left exactly as requested.
-// Alpha is always preserved.
-template <typename C>
-inline C adapt_series_color_to_theme(const C& c, const ThemeColors& theme)
-{
-    const float bg_luma =
-        0.2126f * theme.bg_canvas.r + 0.7152f * theme.bg_canvas.g + 0.0722f * theme.bg_canvas.b;
-    const bool is_black = c.r == 0.0f && c.g == 0.0f && c.b == 0.0f;
-    const bool is_white = c.r == 1.0f && c.g == 1.0f && c.b == 1.0f;
-    if ((is_black && bg_luma < 0.35f) || (is_white && bg_luma > 0.65f))
-    {
-        C out = c;
-        out.r = theme.text_primary.r;
-        out.g = theme.text_primary.g;
-        out.b = theme.text_primary.b;
-        return out;
-    }
-    return c;
-}
-
-// Color Vision Deficiency types
 enum class ThemeKind
 {
     Dark,
     Light,
     HighContrast,
 };
-
-enum class CVDType
-{
-    None,           // Normal vision
-    Protanopia,     // Red-blind
-    Deuteranopia,   // Green-blind
-    Tritanopia,     // Blue-blind
-    Achromatopsia   // Total color blindness
-};
-
-struct DataPalette
-{
-    std::string          name;
-    std::string          description;
-    std::vector<Color>   colors;
-    bool                 colorblind_safe = false;
-    std::vector<CVDType> safe_for;   // Which CVD types this palette is safe for
-    // Ordered ramp (viridis, monochrome): the slots' lightness order carries
-    // meaning, so visible_data_palette() keeps it monotonic instead of moving
-    // each low-contrast slot on its own.
-    bool sequential = false;
-
-    // Get color by index (wraps around)
-    const Color& operator[](size_t index) const { return colors[index % colors.size()]; }
-
-    // Check if safe for a specific CVD type
-    bool is_safe_for(CVDType type) const
-    {
-        if (type == CVDType::None)
-            return true;
-        for (auto t : safe_for)
-            if (t == type)
-                return true;
-        return false;
-    }
-};
-
-// CVD simulation: approximate how a color appears to someone with a given deficiency
-Color simulate_cvd(const Color& c, CVDType type);
-
-// Stable ids / labels of the CVD types ("none", "protanopia", "deuteranopia",
-// "tritanopia", "achromatopsia"); cvd_type_from_id() returns false for an
-// unknown id.
-const char* cvd_type_id(CVDType type);
-const char* cvd_type_label(CVDType type);   // "Protanopia (red-blind)"
-bool        cvd_type_from_id(std::string_view id, CVDType& out);
-
-// Every colour token of `colors` through simulate_cvd() (alpha and
-// glow_intensity unchanged).
-ThemeColors simulate_cvd(const ThemeColors& colors, CVDType type);
 
 struct ThemeGlassSettings
 {
@@ -403,7 +104,7 @@ struct Theme
     bool linearize_colors = false;
 };
 
-class ThemeManager
+class ThemeManager : public PlotTheme
 {
    public:
     // Returns the ThemeManager registered via set_current().
@@ -415,7 +116,8 @@ class ThemeManager
     void               register_theme(const std::string& name, Theme theme);
     void               set_theme(const std::string& name);
     const Theme&       current() const;
-    const ThemeColors& colors() const;
+    const ThemeColors& colors() const override;
+    bool               linear_colors() const override { return current().linearize_colors; }
     const std::string& current_theme_name() const;
     // Human-readable name of a theme id for UI labels ("high_contrast" -> "High Contrast").
     // Uses the registered theme's display_name, falling back to theme_display_name(id).
@@ -462,8 +164,8 @@ class ThemeManager
     // canvas, the plot ink tokens come from the built-in theme of that lightness
     // ("light" or "dark").  Without an override — or with one equal to the theme
     // canvas — the result equals colors().
-    ThemeColors        plot_surface_colors(const FigureStyle& style) const;
-    const DataPalette& plot_surface_data_palette(const FigureStyle& style) const;
+    ThemeColors        plot_surface_colors(const FigureStyle& style) const override;
+    const DataPalette& plot_surface_data_palette(const FigureStyle& style) const override;
 
     // Palette swatches as the plot actually draws them: palette `name` ("" =
     // the current palette, "default" = the theme's own) passed through
@@ -595,7 +297,7 @@ class ThemeManager
     // simulate_cvd()).  It is never persisted and never applies to exports:
     // ScopedExportTheme suspends it for the export's duration.
     void    set_cvd_preview(CVDType type);
-    CVDType cvd_preview() const { return cvd_preview_; }
+    CVDType cvd_preview() const override { return cvd_preview_; }
     // `c` as the current preview shows it (unchanged when no preview is set).
     Color          cvd_view_color(const Color& c) const;
     spectra::Color cvd_view_color(const spectra::Color& c) const;
@@ -771,106 +473,9 @@ class ScopedExportTheme
     CVDType       saved_cvd_ = CVDType::None;   // CVD preview, restored afterwards
 };
 
-// True when the theme's plot canvas is light (format-letter colours then use
-// their light-background shades, see format_colors in spectra/color.hpp).
-inline bool is_light_plot_background(const ThemeColors& theme)
-{
-    const float luma =
-        0.2126f * theme.bg_canvas.r + 0.7152f * theme.bg_canvas.g + 0.0722f * theme.bg_canvas.b;
-    return luma > 0.5f;
-}
-
-// Resolve the colours of auto-coloured series (Series::has_auto_color()) in
-// @p figure from @p palette, by palette slot, and of format-letter series
-// (Series::color_letter(), e.g. "r--") to the letter's tuned shade for a dark
-// or light background.  Explicitly coloured series are left untouched.  An
-// empty palette falls back to palette::default_cycle.
-// Sequential palettes (DataPalette::sequential, e.g. viridis) are sampled
-// instead of cycled: the distinct palette slots of each axes' auto-coloured
-// series are ranked and spread evenly over the ramp (series sharing a slot
-// share the colour) (see sequential_palette_slot), so a few
-// lines stay distinguishable.  Categorical palettes use palette[slot % n],
-// shaded on later passes through the palette (palette_pass_shade).
-// Called by the renderer before drawing a figure and by the UI before building
-// overlays (legend), so palette and theme switches recolour existing plots.
-void resolve_auto_series_colors(Figure&            figure,
-                                const DataPalette& palette,
-                                bool               light_background = false);
-
-// As above, but auto-coloured series take their colour from
-// visible_data_palette(palette, canvas), so every auto slot stays visible on
-// @p canvas, the colour the plot area actually renders with (normally
-// effective_figure_background()).  Format-letter and explicit colours are
-// handled exactly as above.  The renderer, the UI overlays (legend) and SVG
-// export all resolve through this overload, so PNG, SVG and screen agree.
-void resolve_auto_series_colors(Figure&               figure,
-                                const DataPalette&    palette,
-                                bool                  light_background,
-                                const spectra::Color& canvas);
-
-// Colour of palette slot `slot % n` on its pass `slot / n` through a
-// categorical palette of n colours: pass 0 is the palette colour, later
-// passes are shades of it further from the canvas (lighter on a dark canvas,
-// darker on a light one), so series 1, 11, 21 and 31 differ; the shades
-// repeat from series 41.  The canvas overload above also keeps a shade at
-// AUTO_SERIES_MIN_CONTRAST against the canvas.
-spectra::Color palette_pass_shade(const spectra::Color& base, size_t pass, bool light_background);
-
-// Part of a sequential palette that auto-coloured series are spread over.
-inline constexpr double SEQUENTIAL_RAMP_LO = 0.1;
-inline constexpr double SEQUENTIAL_RAMP_HI = 0.9;
-
-// Palette slot of the auto-coloured series ranked @p rank (0-based) out of
-// @p count in its axes, for a sequential palette of @p palette_size slots:
-// evenly spaced over [SEQUENTIAL_RAMP_LO, SEQUENTIAL_RAMP_HI] of the ramp
-// (nearest slot; a single series takes the middle).  With at least as many
-// series as slots every slot is used once in order (rank % palette_size).
-size_t sequential_palette_slot(size_t rank, size_t count, size_t palette_size);
-
-// ─── Auto series colour visibility rule ─────────────────────────────────────
-// Minimum WCAG contrast (exact sRGB relative luminance) between an
-// auto-assigned series colour and the plot canvas: the WCAG 2.1 non-text
-// (graphical object) threshold, applied to line, scatter and marker strokes.
-inline constexpr float AUTO_SERIES_MIN_CONTRAST = 3.0f;
-
-// Returns @p palette with every slot made visible on @p canvas:
-//  * A slot whose contrast against the canvas is already >= @p min_contrast is
-//    kept bit-for-bit.
-//  * Pure black on a dark canvas and pure white on a light one are kept too:
-//    adapt_series_color_to_theme() draws those in the theme foreground.
-//  * Any other slot keeps its OKLCh hue and chroma (chroma is reduced only as
-//    far as the sRGB gamut requires) and only its OKLab lightness moves away
-//    from the canvas (lighter on dark canvases, darker on light ones) until
-//    the contrast reaches @p min_contrast.
-//  * Distinctness: adjusted slots are placed in order of their original
-//    contrast, least deficient first.  A slot that would land within OKLab
-//    distance 0.04 of an already placed slot, under normal vision or
-//    simulated protanopia, deuteranopia or tritanopia, moves further from the
-//    canvas in 0.25 contrast steps until it is that far apart (or as far apart
-//    as the two were in the source palette, if that was closer).
-// Sequential palettes (DataPalette::sequential, with OKLab lightness strictly
-// monotonic over the non-ink slots) are handled as a ramp instead: every
-// slot's OKLab lightness is scaled toward the ramp end farthest from the
-// canvas (the anchor) by the largest common factor that brings all slots to
-// @p min_contrast; if that would leave neighbours closer than the distinctness
-// rule above allows, the anchor moves outward just enough to make room.  The
-// lightness order of the ramp survives (hue and chroma are kept as above;
-// passing slots may move too).
-// Alpha is kept.  An empty palette is treated as palette::default_cycle.  Only
-// auto series colours (and the palette swatches that preview them, see
-// ThemeManager::displayed_data_palette) go through this: explicit RGB colours
-// and colormaps (heatmap / surface sampling) are not changed.
-DataPalette visible_data_palette(const DataPalette&    palette,
-                                 const spectra::Color& canvas,
-                                 float                 min_contrast = AUTO_SERIES_MIN_CONTRAST);
-
 // Fallback display name for a theme id without a registered display_name:
 // underscores become spaces and each word is capitalised ("my_theme" -> "My Theme").
 std::string theme_display_name(std::string_view theme_id);
-
-// Colour a figure's background actually renders with: the figure's own colour when
-// FigureStyle::background_override is set, otherwise the theme's canvas colour ("auto").
-spectra::Color effective_figure_background(const FigureStyle& style, const ThemeColors& colors);
 
 // Convenience accessors
 inline const ThemeColors& theme()
@@ -972,11 +577,6 @@ inline bool is_light_chrome(const ThemeColors& c)
 {
     return c.bg_primary.luminance() > 0.4f;
 }
-
-// `fg` moved toward black or white (whichever side of `bg` it can gain contrast
-// on) until its WCAG contrast with the opaque `bg` reaches `min_ratio`. Returned
-// unchanged when it already does. The result keeps fg's alpha.
-Color ensure_contrast(const Color& fg, const Color& bg, float min_ratio);
 
 // Scrim ImGui draws behind modal dialogs (ImGuiCol_ModalWindowDimBg). Light
 // chrome gets a stronger, slate-tinted scrim so the dialog stands apart.

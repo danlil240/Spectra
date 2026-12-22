@@ -21,7 +21,7 @@
 #include "render/backend.hpp"
 #include "render/renderer.hpp"
 #include "render/text_renderer.hpp"
-#include "ui/overlay/legend_layout.hpp"
+#include "core/legend_layout.hpp"
 #include "ui/theme/theme.hpp"
 
 #if defined(SPECTRA_USE_IMGUI) && __has_include(<imgui.h>)

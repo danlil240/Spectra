@@ -35,6 +35,14 @@ Public headers live in `include/spectra/` only. Implementation in `src/core/`.
 
 **Flow:** `Figure` state changes → `Renderer` builds draw list → `VulkanBackend` records Vulkan commands → shaders in `src/gpu/shaders/` (SPIR-V via CMake).
 
+**Series modules:** a 2D series type lists what it draws (fills, polylines, markers, an image) in one file, `src/draw/series/<type>.cpp`, registered in `src/draw/series_module.cpp`. The `Renderer` draws the list from GPU buffers, and the SVG/PDF export (`src/io/vector_scene.cpp`) from the same geometry on the CPU. How many of a line's points are drawn (view, steps, points per pixel) stays with each output. Plugin series bring their own draw and export callbacks. A 3D series type does the same in `src/draw/series3d/<type>.cpp`, registered in `src/draw/series3d_module.cpp`, with polylines, markers, triangles and edges in data space.
+
+**Around the data:** the grid, border and ticks (`src/draw/axes_frame.*`), the tick labels (`src/draw/axes_labels.*`), the legend (`src/draw/legend.*`) and the colorbar (`src/core/colorbar_layout.hpp`) of 2D axes are laid out once, in figure pixels, for the `Renderer` and the export. The caller passes the width of a text in its own font. The window's legend (`src/ui/overlay/legend_interaction.*`) scrolls and is clickable, so it has its own layout but takes what to show for a series from `legend_swatch()`.
+
+**Around 3D data:** the camera, matrices and back faces of a 3D axes (`src/draw/axes3d_view.*`), its grid, box, tick marks and arrows (`src/draw/axes3d_frame.*`) and its labels (`src/draw/axes3d_labels.*`) are worked out once for the `Renderer` and the export. The `Renderer` leaves hidden parts and lighting to the depth buffer and the shaders; the export has neither, so it projects, lights and clips what the series modules list and sorts it back to front.
+
+**What the renderer takes from the UI:** `src/render` includes no `src/ui` header (`tools/check_layer_includes.py`). Theme colours, data palettes and the rules for auto-coloured series are in `src/draw/plot_colors.*` and `src/draw/data_palette.*`. The `Renderer` reads the active theme through `ui::PlotTheme` (`src/draw/plot_theme.hpp`), which `ThemeManager` implements, and a view's overrides of a series' visibility, colour and opacity through `SeriesLooks` (`src/draw/series_look.hpp`), which `FigureViewModel` implements.
+
 `ImGuiIntegration` holds a pointer to `Backend` for UI overlay rendering and shares the swapchain/render pass with the plot canvas.
 
 ## UI layer

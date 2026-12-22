@@ -14,7 +14,7 @@
 #include <vector>
 
 #include "render/text_fit.hpp"
-#include "ui/overlay/legend_layout.hpp"
+#include "core/legend_layout.hpp"
 
 #if defined(SPECTRA_USE_IMGUI) && __has_include(<imgui.h>)
     #define SPECTRA_TEST_IMGUI_LEGEND 1

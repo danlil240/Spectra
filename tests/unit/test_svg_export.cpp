@@ -23,9 +23,9 @@
 #include "io/font_subset.hpp"
 #include "io/svg_export_internal.hpp"
 #include "io/svg_label_metrics.hpp"
-#include "io/text_metrics.hpp"
+#include "core/text_metrics.hpp"
 #include "render/text_fit.hpp"
-#include "ui/overlay/legend_layout.hpp"
+#include "core/legend_layout.hpp"
 
 // The test's own (internal-linkage) stb_truetype, to parse the embedded font subset.
 #if defined(__GNUC__)

@@ -7,8 +7,8 @@
 
 #include "core/axis_scale.hpp"
 #include "core/axis_text_style.hpp"
-#include "io/text_metrics.hpp"
-#include "ui/overlay/legend_layout.hpp"
+#include "core/text_metrics.hpp"
+#include "core/legend_layout.hpp"
 
 namespace spectra
 {

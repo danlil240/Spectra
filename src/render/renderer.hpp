@@ -8,6 +8,9 @@
 
 #include "backend.hpp"
 #include "data/line_density.hpp"
+#include "draw/axes3d_view.hpp"
+#include "draw/series3d_module.hpp"
+#include "draw/series_module.hpp"
 #include "gpu_command_list.hpp"
 #include "series_type_registry.hpp"
 #include "text_fit.hpp"
@@ -17,13 +20,13 @@
 namespace spectra
 {
 class Axes3D;
-struct StatFillStyle;
-class FigureViewModel;
+class SeriesLooks;
+struct SeriesLook;
 }   // namespace spectra
 
 namespace spectra::ui
 {
-class ThemeManager;
+class PlotTheme;
 struct ThemeColors;
 enum class CVDType;
 }   // namespace spectra::ui
@@ -31,6 +34,7 @@ enum class CVDType;
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -64,7 +68,7 @@ LineDrawRange compute_line_draw_range(std::span<const float> x,
                                       float                  local_x_min,
                                       float                  local_x_max);
 
-// The `n` to pass to compute_line_draw_range for a Line2D: how many of the
+// The `n` to pass to compute_line_draw_range for a line: how many of the
 // line's data points the draw range may cover.  A plain line has its points
 // in the ssbo, so `n` is bounded by what was uploaded.  An M4-decimated line
 // holds only the kept vertices (far fewer than its points) while the range is
@@ -101,21 +105,10 @@ ExportViewport compute_export_viewport(uint32_t figure_width,
 // space (the shaders apply the model matrix to it).
 vec3 shader_light_dir(const Axes3D& axes);
 
-// Region a 3D axes may draw into: its viewport `vp` grown into the layout margins
-// of its subplot cell (each side by the figure's margin, at most a quarter of
-// the viewport size), clamped to the fig_w x fig_h figure.  Axis arrows, tick
-// labels and the title of a 3D axes may extend into it.  `margin_scale` scales
-// the figure's margins (the axes' text scale: the UI scale on screen).
-Rect axes3d_cell_rect(const Rect&        vp,
-                      const FigureStyle& style,
-                      float              fig_w,
-                      float              fig_h,
-                      float              margin_scale = 1.0f);
-
 class Renderer
 {
    public:
-    explicit Renderer(Backend& backend, ui::ThemeManager& theme_mgr);
+    explicit Renderer(Backend& backend, const ui::PlotTheme& theme);
     ~Renderer() noexcept;
 
     Renderer(const Renderer&)            = delete;
@@ -132,7 +125,8 @@ class Renderer
     void begin_render_pass();
     void begin_render_pass(const Color& clear_color);
     void render_figure_content(Figure& figure);
-    void render_figure_content(Figure& figure, FigureViewModel* fig_vm);
+    // `looks`: how this view shows the series (null: as they are).
+    void render_figure_content(Figure& figure, const SeriesLooks* looks);
     void end_render_pass();
 
     // Upload series data to GPU if dirty
@@ -290,9 +284,6 @@ class Renderer
     // only; exports do not set it.
     void                   set_dimmed_series(std::vector<const Series*> dimmed);
     static constexpr float DIMMED_SERIES_ALPHA = 0.2f;
-    // How far a depth-shaded 3D scatter / line fades towards the background at
-    // the far corner of the axes box (ScatterSeries3D::depth_shade).
-    static constexpr float DEPTH_SHADE_STRENGTH = 0.55f;
 
     // Set the series type registry for custom plugin series types.
     // The Renderer subscribes to the registry's unregister notifications so a
@@ -342,9 +333,9 @@ class Renderer
                      uint32_t    fig_width,
                      uint32_t    fig_height,
                      const Rect* scissor = nullptr);
-    void render_grid(AxesBase& axes, const Rect& viewport);
-    void render_bounding_box(Axes3D& axes, const Rect& viewport);
-    void render_tick_marks(Axes3D& axes, const Rect& viewport);
+    // Grid planes, box, tick marks and arrows of a 3D axes.  `ubo` is the frame
+    // UBO of its series, bound again at the end.
+    void render_axes3d_frame(Axes3D& axes, const Axes3DView& view, const FrameUBO& ubo);
 
     // Visible x-range for 2D culling (nullopt = draw all)
     struct VisibleRange
@@ -352,23 +343,6 @@ class Renderer
         double x_min;
         double x_max;
     };
-    // ShapeSeries3D draw-range selection for render_series(): all ranges (opaque
-    // then translucent), only the opaque ranges, or a single range index (>= 0).
-    // With a single range, a non-zero shape count narrows the draw further to
-    // that run of the range's shapes (ShapeSeries3D::shape_ranges()).
-    // Lets the 3D pass draw a mixed series' opaque ranges with opaque geometry
-    // and sort each translucent range into the global transparent pass.
-    static constexpr int kShape3DAllRanges    = -1;
-    static constexpr int kShape3DOpaqueRanges = -2;
-    // True if a ShapeSeries3D draw range blends (same test for sort and draw).
-    static bool shape3d_range_transparent(const ShapeSeries3D::DrawRange& range,
-                                          float                           series_alpha,
-                                          float                           style_opacity)
-    {
-        const float a = range.inherits_series_color() ? series_alpha : range.color.a;
-        return a * style_opacity < 0.99f;
-    }
-
     // View of the axes whose series are being uploaded / drawn (2D only):
     // limits in data space and the plot width in framebuffer pixel columns.
     // Drives M4 decimation and the density-mode opacity of dense lines.
@@ -397,12 +371,9 @@ class Renderer
 
     void render_series(Series&             series,
                        const Rect&         viewport,
-                       const VisibleRange* visible             = nullptr,
-                       double              view_cx             = 0.0,
-                       double              view_cy             = 0.0,
-                       int                 shape3d_range       = kShape3DAllRanges,
-                       uint32_t            shape3d_first_shape = 0,
-                       uint32_t            shape3d_shape_count = 0);
+                       const VisibleRange* visible = nullptr,
+                       double              view_cx = 0.0,
+                       double              view_cy = 0.0);
     void render_selection_highlight(AxesBase& axes, const Rect& viewport);
     // Accent halo of one selected series.  2D: drawn under the series (a wide
     // translucent line, dots only for few points); 3D: accent overlay on top.
@@ -420,7 +391,7 @@ class Renderer
                                    float  far_clip,
                                    float* m);
 
-    void render_arrows(Axes3D& axes, const Rect& viewport);
+    void render_arrows(Axes3D& axes, const Axes3DView& view, const FrameUBO& ubo);
     // Fills the depth cue fields of a 3D axes' frame UBO (its view must be set).
     void set_depth_cue(FrameUBO& ubo, const Axes3D& axes);
 
@@ -439,37 +410,33 @@ class Renderer
     // frame UBO and bind it.
     void bind_screen_space_ubo(float fig_width, float fig_height);
 
-    void     render_axis_border(AxesBase&   axes,
-                                const Rect& viewport,
-                                uint32_t    fig_width,
-                                uint32_t    fig_height);
     Backend& backend_;
     // Where render_2d.cpp's draw calls go: the Backend, or series_cmds_ while
     // render_axes() records an axes' 2D series (built first, issued after).
-    GpuCommandSink*     cmd_sink_ = nullptr;
-    GpuCommandSink&     cmd() { return cmd_sink_ ? *cmd_sink_ : backend_; }
-    GpuCommandList      series_cmds_;
-    ui::ThemeManager&   theme_mgr_;
-    TextRenderer        text_renderer_;
-    SeriesTypeRegistry* series_type_registry_    = nullptr;
-    uint64_t            series_type_listener_id_ = 0;
+    GpuCommandSink*      cmd_sink_ = nullptr;
+    GpuCommandSink&      cmd() { return cmd_sink_ ? *cmd_sink_ : backend_; }
+    GpuCommandList       series_cmds_;
+    const ui::PlotTheme& theme_;
+    TextRenderer         text_renderer_;
+    SeriesTypeRegistry*  series_type_registry_    = nullptr;
+    uint64_t             series_type_listener_id_ = 0;
 
     // Labels ellipsized during the current frame (see truncated_text_regions()).
     std::vector<TruncatedTextRegion> truncated_text_regions_;
     std::vector<PlotLabelRegion>     plot_label_regions_;
 
-    // Active FigureViewModel for the current render pass (set by render_figure_content).
-    // Enables ViewModel-based rendering: axes limits read via AxesViewModel,
-    // series properties (visible, color, opacity) read via SeriesViewModel.
-    FigureViewModel* figure_vm_ = nullptr;
+    // The current view's looks of the series (set by render_figure_content),
+    // null: every series as it is.
+    const SeriesLooks* looks_ = nullptr;
+    SeriesLook         look_of(const Series& series) const;
 
     // Colours of the figure's plot surface for the current render_figure_content()
-    // call (ThemeManager::plot_surface_colors()); null outside of it.
+    // call (PlotTheme::plot_surface_colors()); null outside of it.
     const ui::ThemeColors* plot_colors_ = nullptr;
     const ui::ThemeColors& plot_colors() const;
 
     // Colour vision deficiency preview of the current render_figure_content()
-    // call (ThemeManager::cvd_preview(); None for exports).  plot_colors()
+    // call (PlotTheme::cvd_preview(); None for exports).  plot_colors()
     // already carries it; series / legend colours go through series_view_color().
     ui::CVDType cvd_preview_{};   // value 0: CVDType::None
     Color       series_view_color(const Color& c) const;
@@ -520,51 +487,36 @@ class Renderer
         // Per-slot to avoid CPU/GPU hazard: with MAX_FRAMES_IN_FLIGHT=2, frame N
         // reads slot[0] while frame N+1 writes slot[1], and vice-versa.
         BufferHandle grid_buffer[FRAME_BUFFER_SLOTS];
-        size_t       grid_capacity[FRAME_BUFFER_SLOTS]     = {};
-        uint32_t     grid_vertex_count[FRAME_BUFFER_SLOTS] = {};
+        size_t       grid_capacity[FRAME_BUFFER_SLOTS] = {};
         BufferHandle minor_grid_buffer[FRAME_BUFFER_SLOTS];
         size_t       minor_grid_capacity[FRAME_BUFFER_SLOTS] = {};
-        BufferHandle border_buffer;
-        size_t       border_capacity = 0;
         // 2D text-annotation arrows (screen-space triangles, per-slot)
         BufferHandle annotation_buffer[FRAME_BUFFER_SLOTS];
         size_t       annotation_capacity[FRAME_BUFFER_SLOTS] = {};
-        // 3D bounding box edges (12 lines = 24 vec3 vertices).
-        // Per-slot (like grid_buffer) so an in-flight frame never reads a
-        // buffer that the next frame is overwriting.
-        BufferHandle bbox_buffer[FRAME_BUFFER_SLOTS];
-        size_t       bbox_capacity[FRAME_BUFFER_SLOTS]     = {};
-        uint32_t     bbox_vertex_count[FRAME_BUFFER_SLOTS] = {};
-        // 3D tick mark lines (per-slot)
-        BufferHandle tick_buffer[FRAME_BUFFER_SLOTS];
-        size_t       tick_capacity[FRAME_BUFFER_SLOTS]     = {};
-        uint32_t     tick_vertex_count[FRAME_BUFFER_SLOTS] = {};
-        // 3D arrow shaft lines + arrowhead triangles
-        BufferHandle arrow_line_buffer;
-        size_t       arrow_line_capacity     = 0;
-        uint32_t     arrow_line_vertex_count = 0;
+        // Lines of a 3D axes (vec3 vertices).  Each slot keeps its own until what
+        // they are made from changes.
+        struct Lines3D
+        {
+            struct Key
+            {
+                double               lo[3], hi[3];   // axes limits
+                axes3d_box::BoxFaces faces;
+                int                  selection                    = 0;   // grid planes / box style
+                bool                 operator==(const Key&) const = default;
+            };
+            BufferHandle       buffer[FRAME_BUFFER_SLOTS];
+            size_t             capacity[FRAME_BUFFER_SLOTS]     = {};
+            uint32_t           vertex_count[FRAME_BUFFER_SLOTS] = {};
+            std::optional<Key> key[FRAME_BUFFER_SLOTS];
+        };
+        Lines3D grid3d;
+        Lines3D box3d;
+        Lines3D ticks3d;
+        // 3D arrows
         BufferHandle arrow_tri_buffer[FRAME_BUFFER_SLOTS];
         size_t       arrow_tri_capacity[FRAME_BUFFER_SLOTS]     = {};
         uint32_t     arrow_tri_vertex_count[FRAME_BUFFER_SLOTS] = {};
 
-        // Per-function cached axis limits — each render function (grid, bbox,
-        // ticks) needs its own cache because they run sequentially and would
-        // clobber a shared cache, causing later functions to skip regeneration.
-        struct CachedLimits
-        {
-            double xmin = 0, xmax = 0;
-            double ymin = 0, ymax = 0;
-            double zmin = 0, zmax = 0;
-            int    key   = 0;   // 3D: box style / back-face / tick-edge selection
-            bool   valid = false;
-        };
-        // Per-slot caches: each in-flight slot independently tracks whether its
-        // buffer contents are still valid, allowing cache reuse when limits are
-        // stable while still performing the upload when a slot first activates.
-        CachedLimits grid_cache[FRAME_BUFFER_SLOTS];
-        CachedLimits bbox_cache[FRAME_BUFFER_SLOTS];
-        CachedLimits tick_cache[FRAME_BUFFER_SLOTS];
-        int          cached_grid_planes[FRAME_BUFFER_SLOTS] = {};   // for 3D grid plane mask
         // Camera-relative rendering: current view center for 2D axes.
         // Grid and border vertices are generated relative to this origin.
         double view_center_x = 0.0;
@@ -602,24 +554,9 @@ class Renderer
     enum class SeriesType : uint8_t
     {
         Unknown = 0,
-        Line2D,
-        Scatter2D,
-        Line3D,
-        Scatter3D,
-        Surface3D,
-        Mesh3D,
-        BoxPlot2D,
-        Violin2D,
-        Histogram2D,
-        Bar2D,
-        Band2D,
-        Stem2D,
-        Shape2D,
-        Shape3D,
-        ChunkedLine2D,   // ChunkedLineSeries — demand-loaded, LoD-aware
-        Image2D,         // ImageSeries — value texture + colormap LUT (Image2D pipeline)
-        Contour2D,       // ContourSeries — iso-lines through the line pipeline
-        Custom,          // Plugin-defined custom series type
+        Module,     // drawn by its series module (SeriesGpuData::module)
+        Module3D,   // drawn by its 3D series module (SeriesGpuData::module3d)
+        Custom,     // Plugin-defined custom series type
     };
 
     // Per-series GPU buffers (keyed by series pointer address)
@@ -636,15 +573,22 @@ class Renderer
         size_t       fill_vertex_count    = 0;
         size_t       fill_vertex_capacity = 0;   // Allocated vertex capacity
         BufferHandle outlier_buffer;             // SSBO for box plot outlier points
-        // SurfaceSeries: edge line indices into ssbo (show_edges) and the
-        // contour projection's line-list vertices (contour_projection).
+        // 3D series: line-list indices into ssbo (Series3DGeometry::edges) and
+        // the vertices of lines on the floor of the box.
         BufferHandle aux_index_buffer;
         size_t       aux_index_count = 0;
         BufferHandle aux_vertex_buffer;
         size_t       aux_vertex_count = 0;
-        size_t       outlier_count    = 0;
-        size_t       outlier_capacity = 0;   // Allocated outlier capacity
-        SeriesType   type             = SeriesType::Unknown;
+        // Allocated bytes of the 3D series' buffers.
+        size_t     index_capacity      = 0;
+        size_t     aux_index_capacity  = 0;
+        size_t     aux_vertex_capacity = 0;
+        size_t     outlier_count       = 0;
+        size_t     outlier_capacity    = 0;   // Allocated outlier capacity
+        SeriesType type                = SeriesType::Unknown;
+        // What draws the series when type is Module.
+        const SeriesModule*   module   = nullptr;
+        const Series3DModule* module3d = nullptr;   // ... Module3D
         // Camera-relative rendering: double-precision origin subtracted
         // from data during upload.  Eliminates catastrophic cancellation
         // at deep zoom by keeping GPU floats small.
@@ -746,7 +690,7 @@ class Renderer
     };
     std::unordered_map<const Series*, SeriesGpuData> series_gpu_data_;
 
-    // Line2D upload with step corners and/or M4 decimation.  Returns false
+    // Line upload with step corners and/or M4 decimation.  Returns false
     // (and uploads nothing) when the line is drawn from its plain points.
     bool upload_line_geometry(LineSeries&    line,
                               SeriesGpuData& gpu,
@@ -754,16 +698,50 @@ class Renderer
                               double         origin_y,
                               ScaleType      xscale,
                               ScaleType      yscale);
-    // Segment range of a Line2D's ssbo to draw for the visible data points.
+    // Segment range of a line's ssbo to draw for the visible data points.
     static LineDrawRange line_segments_to_draw(const SeriesGpuData& gpu,
                                                const LineDrawRange& range);
 
-    // Flat fill + thin outline of a bar / histogram / box / violin series
-    // (render_2d.cpp).
-    void draw_stat_fill(SeriesGpuData&             gpu,
-                        const SeriesPushConstants& pc,
-                        const StatFillStyle&       style,
-                        size_t                     outline_points);
+    // Series modules (draw/series_module.hpp): what a series draws is listed in
+    // series_draws_, then drawn from its GPU buffers (render_2d.cpp).
+    SeriesView series_view(const Series& series, const Color& color, float opacity) const;
+    // Colour a series is drawn in: per-view overrides, theme, dimming; its alpha
+    // holds the opacity, which is also returned alone.
+    Color drawn_color(Series& series, float& opacity) const;
+    // A 3D series, or part of one (render_3d.cpp).
+    struct Series3DPart
+    {
+        int      part        = -1;      // see SeriesView
+        bool     opaque_only = false;   // leave out what blends
+        uint32_t first       = 0;       // of the part's indices, when count > 0
+        uint32_t count       = 0;
+    };
+    void render_series3d(Series& series, SeriesGpuData& gpu, const Series3DPart& part);
+    // `overlay`: an accent over the series, drawn like opaque ones.
+    void                           draw_series3d_primitives(SeriesGpuData&             gpu,
+                                                            const SeriesPushConstants& base,
+                                                            bool                       overlay);
+    void                           upload_series3d(Series& series, SeriesGpuData& gpu);
+    bool                           draw_series_primitives(const Series&                    series,
+                                                          SeriesGpuData&                   gpu,
+                                                          const SeriesPushConstants&       base,
+                                                          std::span<const SeriesPrimitive> primitives,
+                                                          const VisibleRange*              visible,
+                                                          double                           view_cx,
+                                                          double                           view_cy);
+    void                           draw_series_markers(SeriesGpuData&         gpu,
+                                                       SeriesPushConstants    pc,
+                                                       const SeriesPrimitive& p,
+                                                       BufferHandle           points,
+                                                       uint32_t               first,
+                                                       uint32_t               count);
+    void                           draw_series_image(const ImageSeries& image,
+                                                     SeriesGpuData&     gpu,
+                                                     float              opacity,
+                                                     double             view_cx,
+                                                     double             view_cy);
+    SeriesDraws                    series_draws_;
+    std::vector<Series3DPrimitive> series3d_draws_;
     // Incremented by begin_render_pass(); tags per-pass state such as
     // SeriesGpuData::sorted_ready_serial.
     uint64_t render_pass_serial_ = 0;
@@ -783,16 +761,12 @@ class Renderer
                                                         std::span<const uint32_t> indices,
                                                         std::span<const float>    vertices,
                                                         const mat4&               model,
-                                                        const Camera&             cam,
-                                                        float                     series_alpha,
-                                                        float                     style_opacity);
+                                                        const Camera&             cam);
     // Cache key of a camera/geometry-dependent triangle sort.
     static std::vector<double> triangle_sort_key(const SeriesGpuData& gpu,
                                                  const mat4&          model,
                                                  const Camera&        cam,
-                                                 size_t               index_count,
-                                                 float                series_alpha,
-                                                 float                style_opacity);
+                                                 size_t               index_count);
     // This pass's back-to-front sorted index buffer when @p transparent and one
     // was prepared, otherwise the series' generation-order index buffer.
     BufferHandle sorted_index_buffer_or(const SeriesGpuData& gpu, bool transparent) const
@@ -820,7 +794,7 @@ class Renderer
     // pt_count) as one texture of per-pixel coverage with alpha
     // 1 - (1 - pc.color.a)^coverage.  False (nothing drawn) when the view or
     // the image pipeline is unavailable; the caller then draws the polyline.
-    bool draw_density_line(const LineSeries&          line,
+    bool draw_density_line(const Series&              line,
                            SeriesGpuData&             gpu,
                            const SeriesPushConstants& pc,
                            uint32_t                   first_pt,
@@ -830,12 +804,11 @@ class Renderer
     // Keep (or drop) the CPU copy of a 2D line's uploaded points that dashed
     // lines need for their phase buffer.
     void store_line_points(SeriesGpuData& gpu, const Series& series, const float* xy, size_t n);
-    void prepare_shape3d_sorted_indices(SeriesGpuData&       gpu,
-                                        const ShapeSeries3D& series,
-                                        const mat4&          model,
-                                        const Camera&        cam,
-                                        float                series_alpha,
-                                        float                style_opacity);
+    void prepare_shape3d_sorted_indices(SeriesGpuData&                     gpu,
+                                        const ShapeSeries3D&               series,
+                                        const mat4&                        model,
+                                        const Camera&                      cam,
+                                        std::span<const Series3DPrimitive> ranges);
 
     // (Re)create the value texture / colormap LUT of an image whose grid or
     // colormap changed since the last upload.  Render thread only.
@@ -873,12 +846,8 @@ class Renderer
     double line_px_per_unit_y_ = 1.0;
 
     // Reusable scratch buffers for per-frame vertex generation.
-    // Avoids heap allocations in render_grid, render_bounding_box, render_tick_marks.
+    // Avoids heap allocations in render_grid_2d and render_axes3d_frame.
     std::vector<float> grid_scratch_;
-    std::vector<float> minor_grid_scratch_;
-    std::vector<float> bbox_scratch_;
-    std::vector<float> tick_scratch_;
-    std::vector<float> arrow_line_scratch_;
     std::vector<float> arrow_tri_scratch_;
 
     // Per-figure GPU buffers for screen-space overlay (border + tick marks).

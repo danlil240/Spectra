@@ -43,7 +43,9 @@ class ChunkedLineSeries : public Series
 
     // ── Data ingestion ──
 
-    /// Set data from contiguous spans (copies into chunked storage).
+    /// Set data from contiguous spans (copies into chunked storage).  The
+    /// values are relative to x_offset() / y_offset() if the program set them;
+    /// an offset picked by a double-precision append() is dropped.
     ChunkedLineSeries& set_data(std::span<const float> x, std::span<const float> y);
 
     /// Load interleaved [x0,y0,x1,y1,...] float data from a binary file.
@@ -61,7 +63,8 @@ class ChunkedLineSeries : public Series
                                            std::size_t        count);
 
     /// Append a single point (streaming).  A double-precision call
-    /// (Series::append(double, double)) is stored relative to the offsets.
+    /// (Series::append(double, double)) is stored relative to the offsets;
+    /// the first one into an empty series picks them, as in a LineSeries.
     using Series::append;
     void append(float x, float y) override;
 
@@ -212,9 +215,13 @@ class ChunkedLineSeries : public Series
     }
     ChunkedLineSeries& format(std::string_view fmt);
 
+   protected:
+    void append_f64(double x, double y) override;
+
    private:
     void rebuild_lod_if_needed() const;
     void enforce_memory_budget();
+    void drop_picked_origin();
 
     struct Impl;
     mutable std::unique_ptr<Impl> impl_;

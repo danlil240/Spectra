@@ -1,0 +1,902 @@
+// What every 2D series type draws, on the GPU path (Renderer into a logging
+// backend, no GPU needed) and in SVG / PDF.
+//
+// With SPECTRA_SERIES_DRAW_DUMP=<dir> the scenes' draw logs, buffer uploads,
+// SVG and PDF are written there, to compare two builds file by file.
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <new>
+#include <set>
+#include <string>
+#include <vector>
+
+#include <spectra/axes.hpp>
+#include <spectra/chunked_series.hpp>
+#include <spectra/export.hpp>
+#include <spectra/figure.hpp>
+#include <spectra/series.hpp>
+#include <spectra/series3d.hpp>
+#include <spectra/series_image.hpp>
+#include <spectra/series_shapes.hpp>
+#include <spectra/series_stats.hpp>
+
+#include "draw/series_module.hpp"
+#include "render/renderer.hpp"
+#include "ui/theme/theme.hpp"
+#include "ui/viewmodel/figure_view_model.hpp"
+
+#include "support/draw_log_backend.hpp"
+
+using namespace spectra;
+using spectra::test::DrawLogBackend;
+using spectra::test::LoggedDraw;
+
+namespace
+{
+
+const std::vector<float> kX  = {1.0f, 2.0f, 3.0f, 4.0f, 5.0f};
+const std::vector<float> kY  = {2.0f, 4.0f, 3.0f, 5.0f, 1.0f};
+const std::vector<float> kUp = {3.0f, 5.0f, 4.0f, 6.0f, 2.0f};
+
+std::vector<float> samples()
+{
+    std::vector<float> v(60);
+    for (size_t i = 0; i < v.size(); ++i)
+        v[i] = 5.0f + 2.0f * std::sin(static_cast<float>(i) * 0.7f);
+    v.push_back(25.0f);   // an outlier
+    return v;
+}
+
+std::vector<float> grid(size_t cols, size_t rows)
+{
+    std::vector<float> z(cols * rows);
+    for (size_t r = 0; r < rows; ++r)
+        for (size_t c = 0; c < cols; ++c)
+            z[r * cols + c] =
+                std::sin(static_cast<float>(c) * 0.6f) * std::cos(static_cast<float>(r) * 0.5f);
+    return z;
+}
+
+void stat_types(Figure& fig)
+{
+    auto& bars = fig.subplot(2, 3, 1);
+    bars.bar(kX, kY);
+    bars.bar(kX, kUp).edge_color(colors::red).edge_width(3.0f).gradient(true);
+    auto& plain = fig.subplot(2, 3, 2);
+    plain.bar(kX, kY).fill_alpha(0.0f);
+    plain.bar(kX, kUp).edge_width(0.0f).orientation(BarOrientation::Horizontal);
+    fig.subplot(2, 3, 3).histogram(samples(), 12);
+    fig.subplot(2, 3, 4).violin().add_violin(1.0f, samples()).add_violin(2.0f, kY);
+    fig.subplot(2, 3, 5).box_plot().add_box(1.0f, samples()).add_box(2.0f, kY);
+    fig.subplot(2, 3, 6)
+        .box_plot()
+        .add_box(1.0f, samples())
+        .notched(true)
+        .gradient(true)
+        .edge_width(2.5f)
+        .fill_alpha(0.3f)
+        .color(colors::blue);
+}
+
+void fill_and_line_types(Figure& fig)
+{
+    auto& bands = fig.subplot(2, 3, 1);
+    bands.band(kX, kY, kUp);
+    bands.band(kX, kY, kUp).fill_opacity(0.6f).edge_width(2.0f).color(colors::green);
+    bands.band(kX, kY, kUp).show_edges(false);
+    auto& stems = fig.subplot(2, 3, 2);
+    stems.stem(kX, kY);
+    stems.stem(kX, kUp).stem_width(3.0f).marker_size(11.0f);
+    stems.stem(kX, kUp).show_heads(false);
+    fig.subplot(2, 3, 3)
+        .shapes()
+        .rect(0.0f, 0.0f, 2.0f, 1.0f)
+        .circle(3.0f, 3.0f, 1.0f)
+        .line(0.0f, 0.0f, 4.0f, 4.0f)
+        .text(1.0f, 1.0f, "note");
+    fig.subplot(2, 3, 4).contour(grid(12, 10), 12, 10, 5);
+    fig.subplot(2, 3, 5)
+        .contour(grid(12, 10), 12, 10, 4)
+        .color(colors::red)
+        .width(2.0f)
+        .line_style(LineStyle::Dashed);
+    auto& log_axes = fig.subplot(2, 3, 6);
+    log_axes.bar(kX, kY);
+    log_axes.stem(kX, kUp);
+    log_axes.yscale(ScaleType::Log10);
+}
+
+void point_types(Figure& fig)
+{
+    auto& plain = fig.subplot(2, 2, 1);
+    plain.scatter(kX, kY);
+    plain.scatter(kX, kUp).size(9.0f).marker_style(MarkerStyle::Square).color(colors::red);
+    auto& mapped = fig.subplot(2, 2, 2);
+    mapped.scatter(kX, kY).color_values(kUp).colormap(ColormapType::Viridis);
+    mapped.scatter(kX, kUp)
+        .color_values(kY)
+        .colormap(ColormapType::Plasma)
+        .colormap_range(0.0f, 10.0f)
+        .marker_style(MarkerStyle::Diamond);
+    auto& lines = fig.subplot(2, 2, 3);
+    lines.line(kX, kY);
+    lines.plot(kX, kUp, "r--o").width(3.0f);
+    lines.step(kX, kY);
+    fig.subplot(2, 2, 4).imshow(grid(6, 5), 6, 5);
+}
+
+void offset_types(Figure& fig)
+{
+    std::vector<double> t;
+    std::vector<double> v;
+    for (int i = 0; i < 20; ++i)
+    {
+        t.push_back(1.7e9 + 0.25 * i);
+        v.push_back(1.0e6 + std::sin(0.4 * i));
+    }
+    fig.subplot(1, 1, 1).scatter(std::span<const double>(t), std::span<const double>(v));
+}
+
+// `n` samples over x = 0 .. 10.
+std::vector<float> ramp(size_t n)
+{
+    std::vector<float> v(n);
+    for (size_t i = 0; i < n; ++i)
+        v[i] = 10.0f * static_cast<float>(i) / static_cast<float>(n - 1);
+    return v;
+}
+
+std::vector<float> wave(size_t n)
+{
+    std::vector<float> v = ramp(n);
+    for (float& x : v)
+        x = 3.0f + 2.0f * std::sin(3.0f * x) + 0.3f * std::sin(400.0f * x);
+    return v;
+}
+
+void line_types(Figure& fig)
+{
+    auto& steps = fig.subplot(2, 3, 1);
+    steps.line(kX, kY).draw_style(DrawStyle::StepsPre);
+    steps.plot(kX, kUp, "o-").draw_style(DrawStyle::StepsMid);
+    steps.plot(kX, kY, "s--").draw_style(DrawStyle::StepsPost);
+    auto& reduced = fig.subplot(2, 3, 2);   // more points than pixels
+    reduced.line(ramp(20000), wave(20000)).width(1.5f);
+    reduced.line(ramp(20000), wave(20000)).dense_mode(DenseLineMode::Exact);
+    reduced.line(ramp(20000), wave(20000)).line_style(LineStyle::Dashed);
+    auto& culled = fig.subplot(2, 3, 3);   // most points outside the view
+    culled.line(ramp(1000), wave(1000));
+    culled.plot(ramp(1000), wave(1000), "r^:");
+    culled.line(ramp(1000), wave(1000)).draw_style(DrawStyle::StepsPost);
+    culled.xlim(4.0, 4.5);
+    auto& marks = fig.subplot(2, 3, 4);
+    marks.plot(kX, kY, "o").width(4.0f);
+    marks.plot(ramp(1000), wave(1000), "g.");
+    marks.line(std::vector<float>{1.0f}, std::vector<float>{2.0f}).marker_style(MarkerStyle::Star);
+    auto& unsorted = fig.subplot(2, 3, 5);
+    unsorted.line(std::vector<float>{3.0f, 1.0f, NAN, 5.0f, 2.0f}, kY).color(colors::red);
+    unsorted.xlim(1.5, 4.0);
+    auto& log_axes = fig.subplot(2, 3, 6);
+    log_axes.plot(kX, kY, "o-").opacity(0.5f);
+    log_axes.step(kX, kUp);
+    log_axes.yscale(ScaleType::Log10);
+}
+
+void image_types(Figure& fig)
+{
+    fig.subplot(2, 3, 1).imshow(grid(6, 5), 6, 5).opacity(0.6f);
+    fig.subplot(2, 3, 2)
+        .imshow(grid(6, 5), 6, 5)
+        .interpolation(ImageInterpolation::Bilinear)
+        .origin(ImageOrigin::Lower)
+        .colormap(ColormapType::Plasma)
+        .colormap_range(-0.5f, 0.5f);
+    fig.subplot(2, 3, 3)
+        .imshow(grid(6, 5), 6, 5)
+        .node_aligned(true)
+        .levels({-1.0f, -0.3f, 0.3f, 1.0f})
+        .extent(2.0, 8.0, 1.0, 3.0);
+    std::vector<float> rgb;
+    for (int i = 0; i < 12; ++i)
+        rgb.insert(rgb.end(), {static_cast<float>(i) / 11.0f, 0.5f, 0.2f});
+    fig.subplot(2, 3, 4).imshow(grid(4, 3), 4, 3).set_rgba(rgb, 4, 3, 3);
+    fig.subplot(2, 3, 5).imshow(grid(4, 3), 4, 3).show_values(true, 1);
+    auto& log_axes = fig.subplot(2, 3, 6);
+    log_axes.imshow(grid(4, 3), 4, 3).extent(1.0, 100.0, 1.0, 10.0);
+    log_axes.xscale(ScaleType::Log10);
+}
+
+// Overlapping translucent segments; and more points than a texture is drawn for.
+void density_lines(Figure& fig)
+{
+    fig.subplot(2, 2, 1).line(ramp(5000), wave(5000)).dense_mode(DenseLineMode::Density);
+    fig.subplot(2, 2, 2)
+        .line(ramp(5000), wave(5000))
+        .dense_mode(DenseLineMode::Density)
+        .line_style(LineStyle::Dashed);
+    fig.subplot(2, 2, 3)
+        .line(ramp(5000), wave(5000))
+        .dense_mode(DenseLineMode::Density)
+        .draw_style(DrawStyle::StepsPre);
+    fig.subplot(2, 2, 4).line(kX, kY).dense_mode(DenseLineMode::Density);
+}
+
+void density_markers(Figure& fig)
+{
+    fig.subplot(1, 2, 1).plot(ramp(5000), wave(5000), "o-").dense_mode(DenseLineMode::Density);
+    fig.subplot(1, 2, 2).plot(ramp(5000), wave(5000), "o").dense_mode(DenseLineMode::Density);
+}
+
+void chunked_lines(Figure& fig)
+{
+    fig.subplot(2, 2, 1).chunked_line().set_data(ramp(500), wave(500));
+    auto& dashed = fig.subplot(2, 2, 2).chunked_line().set_data(kX, kY);
+    dashed.line_style(LineStyle::Dashed);
+    dashed.marker_style(MarkerStyle::Circle);
+    fig.subplot(2, 2, 3).chunked_line().set_data(ramp(200000), wave(200000)).enable_lod(true);
+    auto& log_axes = fig.subplot(2, 2, 4);
+    log_axes.chunked_line().set_data(kX, kY).x_offset(100.0);
+    log_axes.yscale(ScaleType::Log10);
+}
+
+struct Scene
+{
+    const char* name;
+    void (*fill)(Figure&);
+};
+
+const Scene kScenes[] = {
+    {"stat", stat_types},
+    {"fill_line", fill_and_line_types},
+    {"points", point_types},
+    {"offset", offset_types},
+    {"lines", line_types},
+    {"images", image_types},
+    {"density", density_lines},
+    {"density_markers", density_markers},
+    {"chunked", chunked_lines},
+};
+
+void set_background(Figure& fig, bool dark)
+{
+    fig.style().background_override = true;
+    fig.style().background =
+        dark ? Color{0.08f, 0.09f, 0.11f, 1.0f} : Color{1.0f, 1.0f, 1.0f, 1.0f};
+}
+
+// One GPU frame of `fig`; `setup` runs on the renderer first.
+struct GpuFrame
+{
+    DrawLogBackend   backend;
+    ui::ThemeManager theme;
+    Renderer         renderer{backend, theme};
+
+    void draw(Figure& fig, FigureViewModel* vm = nullptr)
+    {
+        if (!ready_)
+            ready_ = renderer.init();
+        backend.draws.clear();
+        fig.legend().visible = false;
+        fig.compute_layout();
+        renderer.render_figure_content(fig, vm);
+        EXPECT_EQ(backend.dead_handles, 0u) << "a draw used a destroyed buffer or texture";
+    }
+
+   private:
+    bool ready_ = false;
+};
+
+void write_file(const std::string& name, const std::string& data)
+{
+    const char* dir = std::getenv("SPECTRA_SERIES_DRAW_DUMP");
+    if (!dir || !*dir)
+        return;
+    std::filesystem::create_directories(dir);
+    std::ofstream(std::filesystem::path(dir) / name, std::ios::binary) << data;
+}
+
+// The pipelines of the draws, e.g. "fill line scatter".
+std::string pipelines(const std::vector<LoggedDraw>& draws)
+{
+    std::string out;
+    for (const auto& d : draws)
+        out += (out.empty() ? "" : " ") + DrawLogBackend::name(d.pipeline);
+    return out;
+}
+
+// The draws of a figure with one axes that `fill` puts series in.
+std::vector<LoggedDraw> draws_of(const std::function<void(Axes&)>& fill, bool dark = true)
+{
+    Figure fig({.width = 400, .height = 300});
+    set_background(fig, dark);
+    fill(fig.subplot(1, 1, 1));
+    GpuFrame frame;
+    frame.draw(fig);
+    return frame.backend.series_draws();
+}
+
+}   // namespace
+
+TEST(SeriesDraws, EverySceneDrawsAndExports)
+{
+    for (const bool dark : {true, false})
+        for (const Scene& scene : kScenes)
+        {
+            const std::string name = std::string(scene.name) + (dark ? "_dark" : "_light");
+            SCOPED_TRACE(name);
+            Figure fig({.width = 1200, .height = 800});
+            set_background(fig, dark);
+            scene.fill(fig);
+            fig.legend().visible = false;
+            fig.compute_layout();
+
+            // Exported before any render, and again after one.
+            const std::string svg = SvgExporter::to_string(fig);
+            EXPECT_FALSE(svg.empty());
+            write_file(name + "_unrendered.svg", svg);
+
+            GpuFrame frame;
+            frame.draw(fig);
+            EXPECT_FALSE(frame.backend.series_draws().empty());
+            write_file(name + ".draws", frame.backend.series_log());
+            write_file(name + ".uploads", frame.backend.uploads);
+            write_file(name + ".svg", SvgExporter::to_string(fig));
+            write_file(name + ".pdf", PdfExporter::to_string(fig));
+
+            // A pan: the same data from another view centre.
+            for (auto& ax : fig.axes())
+            {
+                const auto lim = ax->x_limits();
+                ax->xlim(lim.min + 0.1, lim.max + 0.1);
+            }
+            frame.draw(fig);
+            write_file(name + "_pan.draws", frame.backend.series_log());
+
+            // Selection halos and dimmed series.
+            std::vector<const Series*> all;
+            for (auto& ax : fig.axes())
+                for (auto& s : ax->series())
+                    all.push_back(s.get());
+            frame.renderer.set_selected_series(all);
+            frame.renderer.set_dimmed_series({all.front()});
+            frame.draw(fig);
+            write_file(name + "_selected.draws", frame.backend.series_log());
+            frame.renderer.clear_selected_series();
+            frame.renderer.set_dimmed_series({});
+
+            // View model overrides.
+            FigureViewModel vm(FigureId{1}, &fig);
+            for (const Series* s : all)
+            {
+                auto& svm = vm.get_or_create_series_vm(const_cast<Series*>(s));
+                svm.set_color_override(Color{0.2f, 0.7f, 0.4f, 0.9f});
+                svm.set_opacity_override(0.5f);
+            }
+            frame.draw(fig, &vm);
+            write_file(name + "_overrides.draws", frame.backend.series_log());
+        }
+}
+
+TEST(SeriesDraws, StatTypesDrawFillThenOutline)
+{
+    EXPECT_EQ(pipelines(draws_of([](Axes& ax) { ax.bar(kX, kY); })), "fill line");
+    EXPECT_EQ(pipelines(draws_of([](Axes& ax) { ax.histogram(kY, 4); })), "fill line");
+    EXPECT_EQ(pipelines(draws_of([](Axes& ax) { ax.violin().add_violin(1.0f, kY); })), "fill line");
+    EXPECT_EQ(pipelines(draws_of([](Axes& ax) { ax.bar(kX, kY).fill_alpha(0.0f); })), "line");
+    EXPECT_EQ(pipelines(draws_of([](Axes& ax) { ax.bar(kX, kY).edge_width(0.0f); })), "fill");
+    // Outline, median and outliers.
+    EXPECT_EQ(pipelines(draws_of([](Axes& ax) { ax.box_plot().add_box(1.0f, samples()); })),
+              "fill line line scatter");
+}
+
+TEST(SeriesDraws, FillAndOutlineColours)
+{
+    const auto d = draws_of(
+        [](Axes& ax)
+        {
+            ax.bar(kX, kY)
+                .color(Color{0.2f, 0.4f, 0.6f, 0.5f})
+                .opacity(0.8f)
+                .fill_alpha(0.5f)
+                .edge_color(Color{1.0f, 0.0f, 0.0f, 0.5f})
+                .edge_width(2.0f);
+        });
+    ASSERT_EQ(d.size(), 2u);
+    EXPECT_FLOAT_EQ(d[0].pc.color[3], 0.5f * 0.8f * 0.5f);
+    EXPECT_FLOAT_EQ(d[1].pc.color[0], 1.0f);
+    EXPECT_FLOAT_EQ(d[1].pc.color[3], 0.5f * 0.8f * 0.5f);
+    EXPECT_FLOAT_EQ(d[1].pc.line_width, 2.0f);
+}
+
+TEST(SeriesDraws, StemHeadsSitOnTheTips)
+{
+    const auto d = draws_of([](Axes& ax) { ax.stem(kX, kY); });
+    EXPECT_EQ(pipelines(d), "line scatter scatter scatter scatter scatter");
+    ASSERT_EQ(d.size(), 1 + kX.size());
+    // Three points per stem: baseline, tip, break.
+    for (size_t i = 0; i < kX.size(); ++i)
+        EXPECT_EQ(d[i + 1].first_instance, i * 3 + 1);
+}
+
+TEST(SeriesDraws, ShapeArrowheadsAreOpaque)
+{
+    const auto d = draws_of(
+        [](Axes& ax) { ax.shapes().rect(0.0f, 0.0f, 2.0f, 1.0f).arrow(0.0f, 0.0f, 3.0f, 3.0f); });
+    ASSERT_EQ(pipelines(d), "fill fill line");
+    EXPECT_FLOAT_EQ(d[0].pc.color[3], 0.5f);
+    EXPECT_FLOAT_EQ(d[1].pc.color[3], 1.0f);
+    EXPECT_EQ(d[1].first, d[0].vertices);
+}
+
+TEST(SeriesDraws, ContourDrawsOneLinePerLevel)
+{
+    const auto d     = draws_of([](Axes& ax) { ax.contour(grid(12, 10), 12, 10, 5); });
+    size_t     drawn = 0;
+    for (const auto& c : d)
+        drawn += c.pipeline == PipelineType::Line ? 1 : 0;
+    EXPECT_GT(drawn, 1u);
+    EXPECT_EQ(drawn, d.size());
+
+    const auto one =
+        draws_of([](Axes& ax) { ax.contour(grid(12, 10), 12, 10, 5).color(colors::red); });
+    EXPECT_EQ(pipelines(one), "line");
+}
+
+TEST(SeriesDraws, ScatterUsesTheColormapPipelineForValues)
+{
+    EXPECT_EQ(pipelines(draws_of([](Axes& ax) { ax.scatter(kX, kY); })), "scatter");
+    const auto d = draws_of(
+        [](Axes& ax)
+        {
+            ax.scatter(kX, kY)
+                .color_values(kUp)
+                .colormap(ColormapType::Viridis)
+                .colormap_range(1.0f, 7.0f);
+        });
+    ASSERT_EQ(pipelines(d), "scatter_colormap");
+    EXPECT_FLOAT_EQ(d[0].pc.dash_pattern[0], 1.0f);
+    EXPECT_FLOAT_EQ(d[0].pc.dash_pattern[1], 7.0f);
+    EXPECT_EQ(d[0].instances, kX.size());
+}
+
+// The halo is recorded before the scatter it belongs to, so the scatter must not
+// replace the lookup texture the halo has bound.
+TEST(SeriesDraws, ASelectedScatterCanChangeItsColormap)
+{
+    Figure   fig({.width = 400, .height = 300});
+    auto&    s = fig.subplot(1, 1, 1).scatter(kX, kY);
+    GpuFrame frame;
+    frame.renderer.set_selected_series({&s});
+    frame.draw(fig);
+    EXPECT_EQ(pipelines(frame.backend.series_draws()), "scatter scatter");
+
+    s.color_values(kUp).colormap(ColormapType::Viridis);   // its first lookup texture
+    frame.draw(fig);
+    EXPECT_EQ(pipelines(frame.backend.series_draws()), "scatter_colormap scatter_colormap");
+
+    s.colormap(ColormapType::Plasma);
+    frame.draw(fig);
+    const auto d = frame.backend.series_draws();
+    ASSERT_EQ(pipelines(d), "scatter_colormap scatter_colormap");
+    // The halo is one colour; only the points go through the colormap.
+    EXPECT_LT(d[0].pc._pad2[0], 0.5f);
+    EXPECT_GT(d[1].pc._pad2[0], 0.5f);
+    EXPECT_GT(d[0].pc.point_size, d[1].pc.point_size);
+}
+
+namespace
+{
+
+// Two series classes that live at one address, one after the other.
+alignas(std::max_align_t) unsigned char g_slot[4096];
+
+template <typename T>
+struct InSlot : T
+{
+    static void* operator new(size_t) { return g_slot; }
+    static void  operator delete(void*) {}
+};
+
+}   // namespace
+
+// The renderer's cache is keyed by address: a series destroyed without telling
+// the renderer leaves its entry to the next one there.
+TEST(SeriesDraws, ASeriesAtAnotherOnesAddressIsNotTakenForIt)
+{
+    static_assert(sizeof(InSlot<ShapeSeries>) <= sizeof(g_slot));
+    static_assert(sizeof(InSlot<ScatterSeries>) <= sizeof(g_slot));
+    std::fill(std::begin(g_slot), std::end(g_slot), static_cast<unsigned char>(0));
+
+    Figure fig({.width = 400, .height = 300});
+    auto&  ax = fig.subplot(1, 1, 1);
+    ax.xlim(0.0, 5.0);
+    ax.ylim(0.0, 5.0);
+    auto* shape = new InSlot<ShapeSeries>;
+    shape->arrow(0.0f, 0.0f, 3.0f, 3.0f);
+    ax.series_mut().push_back(std::unique_ptr<Series>(shape));
+    GpuFrame frame;
+    frame.draw(fig);
+    EXPECT_EQ(pipelines(frame.backend.series_draws()), "fill line");
+
+    ax.series_mut().clear();   // destroyed silently: no notify_series_removed
+    std::fill(std::begin(g_slot), std::end(g_slot), static_cast<unsigned char>(0));
+    ax.series_mut().push_back(std::unique_ptr<Series>(new InSlot<ScatterSeries>));
+    ax.xlim(0.0, 9.0);   // another scale: arrowheads would be rebuilt
+    frame.draw(fig);
+    EXPECT_EQ(pipelines(frame.backend.series_draws()), "");
+    const size_t written =
+        static_cast<size_t>(std::count_if(std::begin(g_slot) + sizeof(InSlot<ScatterSeries>),
+                                          std::end(g_slot),
+                                          [](unsigned char b) { return b != 0; }));
+    EXPECT_EQ(written, 0u) << "written past the end of the scatter";
+    ax.series_mut().clear();
+}
+
+TEST(SeriesDraws, AnEmptiedSeriesStopsDrawing)
+{
+    struct Case
+    {
+        const char*                   name;
+        std::function<Series&(Axes&)> add;
+        std::function<void(Series&)>  empty;
+        std::function<void(Series&)>  refill;
+    };
+    const Case cases[] = {
+        {"bar",
+         [](Axes& ax) -> Series& { return ax.bar(kX, kY); },
+         [](Series& s) { static_cast<BarSeries&>(s).set_data({}, {}); },
+         [](Series& s) { static_cast<BarSeries&>(s).set_data(kX, kY); }},
+        {"histogram",
+         [](Axes& ax) -> Series& { return ax.histogram(kY, 4); },
+         [](Series& s) { static_cast<HistogramSeries&>(s).set_data({}, 4); },
+         [](Series& s) { static_cast<HistogramSeries&>(s).set_data(kY, 4); }},
+        {"band",
+         [](Axes& ax) -> Series& { return ax.band(kX, kY, kUp); },
+         [](Series& s) { static_cast<BandSeries&>(s).set_data({}, {}, {}); },
+         [](Series& s) { static_cast<BandSeries&>(s).set_data(kX, kY, kUp); }},
+        {"stem",
+         [](Axes& ax) -> Series& { return ax.stem(kX, kY); },
+         [](Series& s) { static_cast<StemSeries&>(s).set_data({}, {}); },
+         [](Series& s) { static_cast<StemSeries&>(s).set_data(kX, kY); }},
+        {"shape",
+         [](Axes& ax) -> Series& { return ax.shapes().rect(0.0f, 0.0f, 2.0f, 1.0f); },
+         [](Series& s) { static_cast<ShapeSeries&>(s).clear_shapes(); },
+         [](Series& s) { static_cast<ShapeSeries&>(s).rect(0.0f, 0.0f, 2.0f, 1.0f); }},
+        {"line",
+         [](Axes& ax) -> Series& { return ax.plot(kX, kY, "o-"); },
+         [](Series& s) { static_cast<LineSeries&>(s).set_x({}).set_y({}); },
+         [](Series& s) { static_cast<LineSeries&>(s).set_x(kX).set_y(kY); }},
+        {"chunked line",
+         [](Axes& ax) -> Series& { return ax.chunked_line().set_data(kX, kY); },
+         [](Series& s) { static_cast<ChunkedLineSeries&>(s).set_data({}, {}); },
+         [](Series& s) { static_cast<ChunkedLineSeries&>(s).set_data(kX, kY); }},
+    };
+    for (const Case& c : cases)
+    {
+        SCOPED_TRACE(c.name);
+        Figure   fig({.width = 400, .height = 300});
+        Series&  s = c.add(fig.subplot(1, 1, 1));
+        GpuFrame frame;
+        frame.draw(fig);
+        const std::string full = pipelines(frame.backend.series_draws());
+        ASSERT_NE(full, "");
+
+        c.empty(s);
+        frame.draw(fig);
+        EXPECT_EQ(pipelines(frame.backend.series_draws()), "");
+        EXPECT_FALSE(s.is_dirty()) << "it would be uploaded again every frame";
+
+        c.refill(s);
+        frame.draw(fig);
+        EXPECT_EQ(pipelines(frame.backend.series_draws()), full);
+    }
+}
+
+TEST(SeriesDraws, HalosAreWiderThanTheirLine)
+{
+    Figure fig({.width = 400, .height = 300});
+    auto&  ax      = fig.subplot(1, 1, 1);
+    auto&  line    = ax.line(kX, kY).width(5.0f);
+    auto&  chunked = ax.chunked_line().set_data(kX, kUp).width(8.0f);
+    auto&  dense   = ax.line(ramp(1000), wave(1000));
+
+    GpuFrame frame;
+    frame.renderer.set_selected_series({&line, &chunked, &dense});
+    frame.draw(fig);
+    const auto d = frame.backend.series_draws();
+    // Line and dots under each; no dots where they would run into each other.
+    ASSERT_EQ(pipelines(d), "line scatter line line scatter line line line");
+    EXPECT_FLOAT_EQ(d[0].pc.line_width, 11.0f);
+    EXPECT_FLOAT_EQ(d[2].pc.line_width, 5.0f);
+    EXPECT_FLOAT_EQ(d[3].pc.line_width, 14.0f);
+    EXPECT_FLOAT_EQ(d[5].pc.line_width, 8.0f);
+}
+
+TEST(SeriesDraws, HaloDotsCoverTheSamplesInView)
+{
+    Figure fig({.width = 400, .height = 300});
+    auto&  ax   = fig.subplot(1, 1, 1);
+    auto&  line = ax.line(ramp(1001), wave(1001));   // 100 samples per unit
+    ax.xlim(4.0, 5.0);
+
+    GpuFrame frame;
+    frame.renderer.set_selected_series({&line});
+    frame.draw(fig);
+    auto d = frame.backend.series_draws();
+    ASSERT_EQ(pipelines(d), "line scatter line");
+    EXPECT_NEAR(d[1].first_instance, 399.0, 1.0);
+    EXPECT_NEAR(d[1].instances, 103.0, 2.0);
+
+    // The corners of steps are no samples: no dots.
+    line.draw_style(DrawStyle::StepsPost);
+    frame.draw(fig);
+    EXPECT_EQ(pipelines(frame.backend.series_draws()), "line line");
+}
+
+TEST(SeriesDraws, StepMarkersSitOnTheSamples)
+{
+    const auto d =
+        draws_of([](Axes& ax) { ax.plot(kX, kY, "o-").draw_style(DrawStyle::StepsPost); });
+    ASSERT_EQ(pipelines(d), "line scatter");
+    EXPECT_EQ(d[0].vertices, 8u * 6);   // two segments per step
+    // The samples follow the 9 vertices of the steps in the same buffer.
+    EXPECT_GE(d[1].first_instance, 9u);
+    EXPECT_EQ(d[1].instances, 5u);
+}
+
+TEST(SeriesDraws, AChunkedLineKeepsItsPrecisionWhenZoomedIn)
+{
+    Figure fig({.width = 400, .height = 300});
+    auto&  ax = fig.subplot(1, 1, 1);
+    ax.chunked_line().set_data(ramp(1001), wave(1001));
+    ax.xlim(0.0, 10.0);
+    ax.ylim(-1.0, 1.0);
+    GpuFrame frame;
+    frame.draw(fig);
+
+    // Points are uploaded relative to the view centre; one that is many view
+    // widths away leaves too few digits.
+    ax.xlim(5.3, 5.3002);
+    frame.draw(fig);
+    const auto d = frame.backend.series_draws();
+    ASSERT_EQ(pipelines(d), "line");
+    EXPECT_NEAR(d[0].pc.data_offset_x, 0.0, 1e-3);
+}
+
+TEST(SeriesDraws, AChunkedLineOfOnePointShowsItsMarker)
+{
+    const auto d = draws_of(
+        [](Axes& ax)
+        {
+            const std::vector<float> x = {1.0f};
+            const std::vector<float> y = {2.0f};
+            ax.chunked_line().set_data(x, y).marker_style(MarkerStyle::Circle);
+        });
+    ASSERT_EQ(pipelines(d), "scatter");
+    EXPECT_EQ(d[0].instances, 1u);
+}
+
+TEST(SeriesDraws, LinesDrawTheSamplesInView)
+{
+    const auto d = draws_of(
+        [](Axes& ax)
+        {
+            ax.plot(ramp(1001), wave(1001), "o-");   // 100 samples per unit
+            ax.xlim(4.0, 5.0);
+        });
+    ASSERT_EQ(pipelines(d), "line scatter");
+    // One more on each side, for the segments that cross the edges.
+    EXPECT_NEAR(d[0].first / 6.0, 399.0, 1.0);
+    EXPECT_NEAR(d[0].vertices / 6.0, 102.0, 2.0);
+    EXPECT_EQ(d[1].first_instance, d[0].first / 6);
+    EXPECT_EQ(d[1].instances, d[0].vertices / 6 + 1);
+}
+
+// The export and the renderer draw the same primitives, so these hold for both.
+
+namespace
+{
+
+std::string svg_of(const std::function<void(Axes&)>& fill)
+{
+    Figure fig({.width = 400, .height = 300});
+    fill(fig.subplot(1, 1, 1));
+    fig.legend().visible = false;
+    fig.compute_layout();
+    return SvgExporter::to_string(fig);
+}
+
+// Values of `attribute` in the elements of class `cls`, in document order.
+std::vector<double> svg_values(const std::string& svg,
+                               const std::string& cls,
+                               const char*        attribute)
+{
+    std::vector<double> out;
+    const std::string   key = std::string(" ") + attribute + "=\"";
+    for (size_t at = svg.find('<'); at != std::string::npos; at = svg.find('<', at + 1))
+    {
+        const std::string tag = svg.substr(at, svg.find('>', at) - at);
+        if (tag.find("class=\"" + cls + "\"") == std::string::npos)
+            continue;
+        if (const size_t v = tag.find(key); v != std::string::npos)
+            out.push_back(std::strtod(tag.c_str() + v + key.size(), nullptr));
+    }
+    return out;
+}
+
+}   // namespace
+
+TEST(SeriesDraws, SvgOutlineAlphaMatchesTheRenderer)
+{
+    auto       fill = [](Axes& ax) { ax.bar(kX, kY).color(Color{0.2f, 0.4f, 0.6f, 0.5f}); };
+    const auto gpu  = draws_of(fill, /*dark=*/false);
+    ASSERT_EQ(gpu.size(), 2u);
+    EXPECT_FLOAT_EQ(gpu[1].pc.color[3], 0.5f);
+    // Was the series alpha twice: 0.25.
+    const auto svg = svg_values(svg_of(fill), "bar", "stroke-opacity");
+    ASSERT_EQ(svg.size(), 1u);
+    EXPECT_NEAR(svg[0], 0.5, 1e-3);
+}
+
+TEST(SeriesDraws, SvgArrowheadsAreOpaque)
+{
+    const std::string svg = svg_of(
+        [](Axes& ax) { ax.shapes().rect(0.0f, 0.0f, 2.0f, 1.0f).arrow(0.0f, 0.0f, 3.0f, 3.0f); });
+    // Only the translucent rectangle has an opacity; the head was at 0.5.
+    const auto faded = svg_values(svg, "shape", "fill-opacity");
+    EXPECT_EQ(faded.size(), 1u) << svg;
+}
+
+TEST(SeriesDraws, SvgContourMovesWithItsOffsetAndKeepsItsAlpha)
+{
+    auto contour = [](double offset)
+    {
+        return svg_of(
+            [offset](Axes& ax)
+            {
+                auto& c = ax.contour(grid(12, 10), 12, 10, 5);
+                c.color(Color{1.0f, 0.0f, 0.0f, 0.5f});
+                c.x_offset(offset);
+                ax.xlim(0.0, 20.0);
+                ax.ylim(0.0, 10.0);
+            });
+    };
+    const auto alpha = svg_values(contour(0.0), "contour", "stroke-opacity");
+    ASSERT_EQ(alpha.size(), 1u);
+    EXPECT_NEAR(alpha[0], 0.5, 1e-3);
+    EXPECT_NE(contour(0.0), contour(5.0)) << "the renderer draws it at its offset";
+}
+
+TEST(SeriesDraws, SvgContourLevelsKeepTheAlphaOfTheirColormap)
+{
+    const std::vector<Color> half = {Color{1.0f, 0.0f, 0.0f, 0.5f}, Color{0.0f, 0.0f, 1.0f, 0.5f}};
+    auto                     fill = [&](Axes& ax)
+    { ax.contour(grid(12, 10), 12, 10, 5).colormap(Colormap::from_colors(half)); };
+    const auto gpu = draws_of(fill);
+    const auto svg = svg_values(svg_of(fill), "contour", "stroke-opacity");
+    ASSERT_GT(gpu.size(), 1u);
+    ASSERT_EQ(svg.size(), gpu.size()) << "a level drawn opaque has no opacity attribute";
+    for (size_t i = 0; i < svg.size(); ++i)
+    {
+        EXPECT_NEAR(gpu[i].pc.color[3], 0.5, 1e-2);
+        EXPECT_NEAR(svg[i], gpu[i].pc.color[3], 2e-3);
+    }
+}
+
+TEST(SeriesDraws, ChunkedLinesAreExported)
+{
+    const std::string svg = svg_of(
+        [](Axes& ax)
+        {
+            auto& c = ax.chunked_line().set_data(kX, kY).width(3.0f);
+            c.marker_style(MarkerStyle::Circle);
+        });
+    const auto width = svg_values(svg, "line", "stroke-width");
+    ASSERT_EQ(width.size(), 1u) << svg;
+    EXPECT_NEAR(width[0], 4.0, 1e-3) << "3 px and the 1 px every exported line gets";
+    EXPECT_NE(svg.find("class=\"markers\""), std::string::npos);
+}
+
+TEST(SeriesDraws, AChunkedLineIsExportedLikeALine)
+{
+    auto svg = [](bool chunked)
+    {
+        Figure  fig({.width = 400, .height = 300});
+        auto&   ax = fig.subplot(1, 1, 1);
+        Series& s  = chunked ? static_cast<Series&>(ax.chunked_line().set_data(kX, kY).width(3.0f))
+                             : static_cast<Series&>(ax.line(kX, kY).width(3.0f));
+        s.label("signal").line_style(LineStyle::Dashed).marker_style(MarkerStyle::Square);
+        ax.xlim(0.0, 6.0);
+        ax.ylim(0.0, 6.0);
+        fig.legend().visible  = true;
+        fig.legend().position = LegendPosition::TopLeft;
+        fig.compute_layout();
+        return SvgExporter::to_string(fig);
+    };
+    const std::string line = svg(false);
+    ASSERT_NE(line.find("class=\"legend\""), std::string::npos);
+    EXPECT_EQ(svg(true), line);   // line, markers and legend entry
+}
+
+TEST(SeriesDraws, AStreamedChunkedLineOfUnixTimesIsExportedLikeALine)
+{
+    auto svg = [](bool chunked)
+    {
+        Figure  fig({.width = 400, .height = 300});
+        auto&   ax = fig.subplot(1, 1, 1);
+        Series& s =
+            chunked ? static_cast<Series&>(ax.chunked_line()) : static_cast<Series&>(ax.line());
+        for (int i = 0; i < 20; ++i)
+            s.append(1'700'000'000.0 + i * 0.05, 101'325.0 + (i % 5));
+        ax.autoscale_mode(AutoscaleMode::Tight);
+        EXPECT_NEAR(ax.x_limits().min, 1'700'000'000.0, 1e-3);
+        EXPECT_NEAR(ax.x_limits().max, 1'700'000'000.95, 1e-3);
+        fig.compute_layout();
+        return SvgExporter::to_string(fig);
+    };
+    EXPECT_EQ(svg(true), svg(false));
+}
+
+TEST(SeriesDraws, SvgDensityMarkersFadeAsOnScreen)
+{
+    auto fill = [](Axes& ax)
+    { ax.plot(ramp(5000), wave(5000), "o").dense_mode(DenseLineMode::Density); };
+    const auto gpu = draws_of(fill);
+    ASSERT_EQ(pipelines(gpu), "scatter");
+    ASSERT_LT(gpu[0].pc.color[3], 0.5f);
+    const std::string svg   = svg_of(fill);
+    const auto        group = svg.find("class=\"markers\"");
+    ASSERT_NE(group, std::string::npos);
+    const auto at = svg.find("opacity=\"", group);
+    ASSERT_NE(at, std::string::npos);
+    EXPECT_NEAR(std::strtod(svg.c_str() + at + 9, nullptr), gpu[0].pc.color[3], 0.01);
+}
+
+TEST(SeriesModules, EveryTypeIsFoundAndListsWhatItDraws)
+{
+    std::set<std::string> found;
+    for (const Scene& scene : kScenes)
+    {
+        Figure fig({.width = 1200, .height = 800});
+        scene.fill(fig);
+        for (auto& ax : fig.axes())
+            for (auto& s : ax->series())
+            {
+                const SeriesModule* module = find_series_module(*s);
+                ASSERT_NE(module, nullptr);
+                if (module->rebuild)
+                    module->rebuild(*s);
+                SeriesDraws draws;
+                module->build(
+                    SeriesView{.series = *s, .color = s->color(), .background = colors::white},
+                    draws);
+                const SeriesGeometry g = module->geometry(*s);
+                EXPECT_FALSE(draws.items().empty()) << module->name;
+                for (const auto& p : draws.items())
+                {
+                    const bool   outliers = p.points == SeriesPrimitive::Points::Outliers;
+                    const size_t size = p.kind == SeriesPrimitive::Kind::Fill    ? g.fill.size() / 3
+                                        : p.kind == SeriesPrimitive::Kind::Image ? 1
+                                        : outliers ? g.outlier_x.size()
+                                                   : g.x.size();
+                    ASSERT_GT(p.count, 0u) << module->name;
+                    if (std::string(module->name) != "chunked line")   // may lend fewer points
+                    {
+                        EXPECT_LT(p.first + size_t{p.count - 1} * p.stride, size) << module->name;
+                    }
+                }
+                found.insert(module->name);
+            }
+    }
+    EXPECT_EQ(found.size(), 12u) << "every module has a series in the scenes";
+
+    LineSeries3D line;
+    EXPECT_EQ(find_series_module(line), nullptr);
+}

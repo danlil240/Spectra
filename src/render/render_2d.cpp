@@ -1,4 +1,4 @@
-// render_2d.cpp — 2D series rendering (line, scatter, stat fill) and selection highlight.
+// render_2d.cpp — series rendering (module primitives, lines, images, 3D) and selection highlight.
 // Split from renderer.cpp for focused module ownership.
 
 #include "renderer.hpp"
@@ -13,20 +13,16 @@
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
 #include <spectra/series_image.hpp>
-#include <spectra/series_shapes.hpp>
 #include <spectra/series_shapes3d.hpp>
-#include <spectra/series_stats.hpp>
 
-#include "ui/viewmodel/figure_view_model.hpp"
-#include "ui/viewmodel/series_view_model.hpp"
-#include "ui/workspace/plugin_guard.hpp"
+#include "core/plugin_guard.hpp"
 
 #include "core/axis_scale.hpp"
 #include "data/line_decimation.hpp"
 #include "render/line_geometry.hpp"
-#include "render/scatter_marker.hpp"
-#include "render/stat_fill_style.hpp"
-#include "ui/theme/theme.hpp"
+#include "draw/scatter_marker.hpp"
+#include "draw/plot_colors.hpp"
+#include "draw/series_look.hpp"
 
 namespace spectra
 {
@@ -79,7 +75,23 @@ size_t line_draw_point_limit(size_t point_count, size_t uploaded_count, bool dec
     return decimated ? point_count : std::min(point_count, uploaded_count);
 }
 
-// Segment range of a Line2D's ssbo to draw for the visible point range:
+namespace
+{
+
+void set_line_dash(SeriesPushConstants& pc, LineStyle style, float width)
+{
+    if (style == LineStyle::Solid || style == LineStyle::None)
+        return;
+    const DashPattern dp = get_dash_pattern(style, width);
+    for (int i = 0; i < dp.count && i < 8; ++i)
+        pc.dash_pattern[i] = dp.segments[i];
+    pc.dash_total = dp.total;
+    pc.dash_count = dp.count;
+}
+
+}   // namespace
+
+// Segment range of a line's ssbo to draw for the visible point range:
 // the plain points, the step vertices between the visible data points, or
 // every vertex of an M4-decimated line (built for the visible range only).
 LineDrawRange Renderer::line_segments_to_draw(const SeriesGpuData& gpu, const LineDrawRange& range)
@@ -109,39 +121,264 @@ LineDrawRange Renderer::line_segments_to_draw(const SeriesGpuData& gpu, const Li
     return r;
 }
 
-// Flat stat fill (bars, histograms, box plots, violins) at the series' fill
-// alpha, then the first `outline_points` outline points as a thin edge in the
-// style's edge colour (by default a theme-aware shade of the fill).
-void Renderer::draw_stat_fill(SeriesGpuData&             gpu,
-                              const SeriesPushConstants& pc,
-                              const StatFillStyle&       style,
-                              size_t                     outline_points)
+// Draws what a series module listed, from the series' uploaded buffers.  `base`
+// holds what every primitive shares (offset, opacity); counts are bounded by
+// what was uploaded.  Samples outside `visible` are left out.  True when a line
+// was drawn as its density texture.
+bool Renderer::draw_series_primitives(const Series&                    series,
+                                      SeriesGpuData&                   gpu,
+                                      const SeriesPushConstants&       base,
+                                      std::span<const SeriesPrimitive> primitives,
+                                      const VisibleRange*              visible,
+                                      double                           view_cx,
+                                      double                           view_cy)
 {
-    if (gpu.fill_buffer && gpu.fill_vertex_count > 0 && style.fill_alpha > 0.0f)
+    using Kind = SeriesPrimitive::Kind;
+
+    bool drew_density = false;
+    for (const SeriesPrimitive& p : primitives)
     {
-        cmd().bind_pipeline(stat_fill_pipeline_);
-        SeriesPushConstants fill_pc = pc;
-        fill_pc.color[3] *= style.fill_alpha;
-        cmd().push_constants(fill_pc);
-        cmd().bind_buffer(gpu.fill_buffer, 0);
-        cmd().draw(static_cast<uint32_t>(gpu.fill_vertex_count));
+        if (p.kind == Kind::Image)
+        {
+            draw_series_image(*p.image, gpu, p.color.a, view_cx, view_cy);
+            continue;
+        }
+        const bool   outliers = p.points == SeriesPrimitive::Points::Outliers;
+        const size_t uploaded = p.kind == Kind::Fill ? gpu.fill_vertex_count
+                                : outliers           ? gpu.outlier_count
+                                                     : gpu.uploaded_count;
+        if (p.first >= uploaded)
+            continue;
+        const auto available = static_cast<uint32_t>(uploaded) - p.first;
+
+        // Points and segments to draw.  Visible limits are absolute, sorted_x is
+        // relative to the series offset: convert in double, then to float.
+        LineDrawRange range;
+        range.first_pt = p.first;
+        range.pt_count = std::min(p.count, (available + p.stride - 1) / p.stride);
+        if (p.samples)
+        {
+            const size_t n    = line_draw_point_limit(p.count, uploaded, gpu.line_decimated);
+            const double xoff = series.x_offset();
+            range.pt_count    = static_cast<uint32_t>(n);
+            if (!p.sorted_x.empty())
+                range = compute_line_draw_range(
+                    p.sorted_x,
+                    n,
+                    /*x_sorted=*/true,
+                    visible != nullptr,
+                    visible ? static_cast<float>(visible->x_min - xoff) : 0.0f,
+                    visible ? static_cast<float>(visible->x_max - xoff) : 0.0f);
+        }
+        if (range.pt_count == 0 || (p.max_in_view > 0 && range.pt_count > p.max_in_view))
+            continue;
+
+        SeriesPushConstants pc = base;
+        pc.color[0]            = p.color.r;
+        pc.color[1]            = p.color.g;
+        pc.color[2]            = p.color.b;
+        pc.color[3]            = p.color.a;
+        const float density    = p.density && line_view_.valid
+                                     ? data::density_alpha(range.pt_count, line_view_.columns)
+                                     : 1.0f;
+        pc.color[3] *= density;
+        switch (p.kind)
+        {
+            case Kind::Fill:
+                if (!gpu.fill_buffer)
+                    break;
+                cmd().bind_pipeline(stat_fill_pipeline_);
+                cmd().push_constants(pc);
+                cmd().bind_buffer(gpu.fill_buffer, 0);
+                cmd().draw(range.pt_count, p.first);
+                break;
+            case Kind::Polyline:
+            {
+                range.first_seg = range.first_pt;
+                range.seg_count = range.pt_count - 1;
+                if (p.samples)
+                    range = line_segments_to_draw(gpu, range);
+                if (range.seg_count == 0)
+                    break;
+                pc.line_width = p.size;
+                // Translucent segments build up where they overlap.  A solid line
+                // is drawn as one coverage texture instead: hundreds of 8-bit
+                // blends per pixel would stall short of the line colour.
+                if (density < 1.0f && p.line == LineStyle::Solid && !gpu.line_transformed
+                    && draw_density_line(series,
+                                         gpu,
+                                         pc,
+                                         range.first_pt,
+                                         range.pt_count,
+                                         view_cx,
+                                         view_cy))
+                {
+                    drew_density = true;
+                    break;
+                }
+                set_line_dash(pc, p.line, p.size);
+                draw_polyline(pc, gpu, range.first_seg, range.seg_count);
+                break;
+            }
+            case Kind::Markers:
+            {
+                uint32_t first = range.first_pt;
+                if (p.samples && gpu.line_transformed)
+                {
+                    // Step corners replaced the points; those for markers follow
+                    // the line's vertices.
+                    if (gpu.marker_count == 0)
+                        break;
+                    first += gpu.marker_base;
+                }
+                draw_series_markers(gpu,
+                                    pc,
+                                    p,
+                                    outliers ? gpu.outlier_buffer : gpu.ssbo,
+                                    first,
+                                    range.pt_count);
+                break;
+            }
+            case Kind::Image:
+                break;   // drawn above
+        }
     }
-    if (style.edge_width > 0.0f && outline_points > 1)
-    {
-        const Color         edge    = stat_edge_color(style,
-                                           Color{pc.color[0], pc.color[1], pc.color[2]},
-                                           plot_colors().bg_canvas.luminance());
-        SeriesPushConstants edge_pc = pc;
-        edge_pc.color[0]            = edge.r;
-        edge_pc.color[1]            = edge.g;
-        edge_pc.color[2]            = edge.b;
-        edge_pc.color[3]            = pc.color[3] * edge.a;
-        edge_pc.line_width          = style.edge_width;
-        draw_polyline(edge_pc, gpu, 0, static_cast<uint32_t>(outline_points) - 1);
-    }
+    return drew_density;
 }
 
-bool Renderer::draw_density_line(const LineSeries&          line,
+void Renderer::draw_series_markers(SeriesGpuData&         gpu,
+                                   SeriesPushConstants    pc,
+                                   const SeriesPrimitive& p,
+                                   BufferHandle           points,
+                                   uint32_t               first,
+                                   uint32_t               count)
+{
+    if (count == 0 || !points)
+        return;
+    // Points with a colormap value are a vec4 buffer (x, y, value, pad) with a
+    // vertex shader of its own, which also draws them in one colour.  The
+    // fragment shader maps the value, so a new range needs no upload.
+    const bool with_values =
+        p.points == SeriesPrimitive::Points::Data && gpu.ssbo_stride_floats == 4;
+    if (p.colormap && !p.flat && !with_values)
+        note_unsupported("colormapped scatter (drawn in one color)");
+    const bool colormapped = p.colormap && !p.flat && with_values;
+
+    TextureHandle lut;   // set 2 of scatter_colormap.frag, declared for every draw
+    if (with_values)
+    {
+        lut = p.colormap ? colormap_lut(gpu, *p.colormap) : gpu.lut_texture;
+        if (!lut)
+            lut = colormap_lut(gpu, Colormap{});
+        if (!lut)
+            return;
+    }
+    if (colormapped)
+    {
+        pc.dash_count      = 1;
+        pc.dash_pattern[0] = p.value_min;
+        pc.dash_pattern[1] = p.value_max;
+        pc._pad2[0]        = 1.0f;
+    }
+    const ScatterMarkerParams marker =
+        resolve_scatter_marker(p.marker, colormapped, plot_colors().bg_canvas.luminance());
+    pc.marker_type = marker.marker_type;
+    pc._pad2[1]    = marker.edge_mix;
+    pc.point_size  = p.size;
+
+    cmd().bind_pipeline(with_values ? scatter_colormap_pipeline_ : scatter_pipeline_);
+    if (with_values)
+        cmd().bind_texture(lut, 1);
+    cmd().push_constants(pc);
+    cmd().bind_buffer(points, 0);
+    // The first point is the first *instance*: scatter.vert reads
+    // points[gl_InstanceIndex] and uses gl_VertexIndex % 6 as the corner.
+    if (p.stride == 1)
+        cmd().draw_instanced(6, count, 0, first);
+    else
+        for (uint32_t i = 0; i < count; ++i)
+            cmd().draw_instanced(6, 1, 0, first + i * p.stride);
+}
+
+void Renderer::draw_series_image(const ImageSeries& image,
+                                 SeriesGpuData&     gpu,
+                                 float              opacity,
+                                 double             view_cx,
+                                 double             view_cy)
+{
+    if (!require_pipeline(image2d_pipeline_, "image"))
+        return;
+    // A CVD preview toggle rebuilds the lookup table (cheap otherwise).
+    if (!image.is_rgba() && gpu.lut_cvd != cvd_preview_)
+        upload_image_textures(image, gpu);
+    const TextureHandle lut = image.is_rgba() ? gpu.image_texture : gpu.lut_texture;
+    if (!gpu.image_texture || !lut)
+        return;   // e.g. grid larger than the device texture limit
+    // Quad corners in axis space relative to the view centre (the
+    // projection is centred there, see render_axes).  On a log axis
+    // the corners are mapped; the grid is stretched linearly between.
+    const double ax0 = to_axis_space(gpu.upload_xscale, image.x0()) - view_cx;
+    const double ax1 = to_axis_space(gpu.upload_xscale, image.x1()) - view_cx;
+    const double ay0 = to_axis_space(gpu.upload_yscale, image.y0()) - view_cy;
+    const double ay1 = to_axis_space(gpu.upload_yscale, image.y1()) - view_cy;
+    if (!std::isfinite(ax0) || !std::isfinite(ax1) || !std::isfinite(ay0) || !std::isfinite(ay1))
+        return;
+    SeriesPushConstants ipc{};
+    ipc.color[3]        = opacity;
+    ipc.opacity         = opacity;
+    ipc.dash_pattern[0] = static_cast<float>(ax0);
+    ipc.dash_pattern[1] = static_cast<float>(ax1);
+    ipc.dash_pattern[2] = static_cast<float>(ay0);
+    ipc.dash_pattern[3] = static_cast<float>(ay1);
+    ipc.dash_pattern[4] = image.vmin();
+    ipc.dash_pattern[5] = image.vmax();
+    // Flags: keep in sync with src/gpu/shaders/image2d.frag.
+    int flags = 0;
+    if (image.interpolation() == ImageInterpolation::Bilinear)
+        flags |= 1;
+    if (image.is_rgba())
+        flags |= 2;
+    if (!image.levels().empty())
+        flags |= 4;
+    if (image.node_aligned())
+        flags |= 8;
+    if (image.origin() == ImageOrigin::Upper)
+        flags |= 16;
+    ipc.dash_count = flags;
+    cmd().bind_pipeline(image2d_pipeline_);
+    cmd().push_constants(ipc);
+    cmd().bind_texture(gpu.image_texture, 0);
+    cmd().bind_texture(lut, 1);
+    cmd().draw(6);
+}
+
+Color Renderer::drawn_color(Series& series, float& opacity) const
+{
+    const SeriesLook look = look_of(series);
+    opacity               = look.opacity;
+    // 'k' / 'w' follow the theme foreground so they stay visible (see plot_colors.hpp).
+    Color color = series_view_color(ui::adapt_series_color_to_theme(look.color, plot_colors()));
+    if (!dimmed_series_.empty()
+        && std::find(dimmed_series_.begin(), dimmed_series_.end(), &series) != dimmed_series_.end())
+        opacity *= DIMMED_SERIES_ALPHA;
+    color.a *= opacity;
+    return color;
+}
+
+SeriesView Renderer::series_view(const Series& series, const Color& color, float opacity) const
+{
+    const auto& bg = plot_colors().bg_canvas;
+    SeriesView  view{.series     = series,
+                     .color      = color,
+                     .background = Color{bg.r, bg.g, bg.b},
+                     .opacity    = opacity};
+    view.recolor = [](const void* self, const Color& c)
+    { return static_cast<const Renderer*>(self)->series_view_color(c); };
+    view.recolor_ctx = this;
+    return view;
+}
+
+bool Renderer::draw_density_line(const Series&              line,
                                  SeriesGpuData&             gpu,
                                  const SeriesPushConstants& pc,
                                  uint32_t                   first_pt,
@@ -179,15 +416,16 @@ bool Renderer::draw_density_line(const LineSeries&          line,
 
     if (!gpu.density_texture || !(gpu.density_key == key))
     {
-        const auto   xs   = line.x_data();
-        const auto   ys   = line.y_data();
-        const size_t n    = std::min({line.point_count(), xs.size(), ys.size()});
-        const size_t end  = std::min(n, static_cast<size_t>(first_pt) + pt_count);
-        const double xoff = line.x_offset();
-        const double yoff = line.y_offset();
-        const double sx   = static_cast<double>(v.columns) / (ax1 - ax0);
-        const double sy   = static_cast<double>(v.rows) / (ay1 - ay0);
-        auto         px   = [&](size_t i)
+        const SeriesGeometry g    = gpu.module->geometry(line);
+        const auto           xs   = g.x;
+        const auto           ys   = g.y;
+        const size_t         n    = std::min(xs.size(), ys.size());
+        const size_t         end  = std::min(n, static_cast<size_t>(first_pt) + pt_count);
+        const double         xoff = line.x_offset();
+        const double         yoff = line.y_offset();
+        const double         sx   = static_cast<double>(v.columns) / (ax1 - ax0);
+        const double         sy   = static_cast<double>(v.rows) / (ay1 - ay0);
+        auto                 px   = [&](size_t i)
         { return (to_axis_space(v.xscale, static_cast<double>(xs[i]) + xoff) - ax0) * sx; };
         auto py = [&](size_t i)
         { return (to_axis_space(v.yscale, static_cast<double>(ys[i]) + yoff) - ay0) * sy; };
@@ -254,53 +492,28 @@ void Renderer::render_series(Series&             series,
                              const Rect&         viewport,
                              const VisibleRange* visible,
                              double              view_cx,
-                             double              view_cy,
-                             int                 shape3d_range,
-                             uint32_t            shape3d_first_shape,
-                             uint32_t            shape3d_shape_count)
+                             double              view_cy)
 {
     auto it = series_gpu_data_.find(&series);
     if (it == series_gpu_data_.end())
         return;
 
-    auto& gpu = it->second;
-    // Custom plugin series keep their buffers in plugin-owned plugin_gpu_state
-    // and images their data in textures; the other built-in types need the ssbo.
-    if (!gpu.ssbo && gpu.type != SeriesType::Custom && gpu.type != SeriesType::Image2D)
-        return;
-
+    auto&               gpu = it->second;
     SeriesPushConstants pc{};
 
-    // Read color/opacity via SeriesViewModel when available,
-    // enabling per-view color/opacity overrides.
-    Color eff_color;
-    float eff_opacity = NAN;
-    if (figure_vm_)
-    {
-        auto& svm   = figure_vm_->get_or_create_series_vm(&series);
-        eff_color   = svm.effective_color();
-        eff_opacity = svm.effective_opacity();
-    }
-    else
-    {
-        eff_color   = series.color();
-        eff_opacity = series.opacity();
-    }
-    // 'k' / 'w' follow the theme foreground so they stay visible (see theme.hpp).
-    eff_color   = series_view_color(ui::adapt_series_color_to_theme(eff_color, plot_colors()));
-    pc.color[0] = eff_color.r;
-    pc.color[1] = eff_color.g;
-    pc.color[2] = eff_color.b;
-    pc.color[3] = eff_color.a * eff_opacity;
-    if (!dimmed_series_.empty()
-        && std::find(dimmed_series_.begin(), dimmed_series_.end(), &series) != dimmed_series_.end())
-        pc.color[3] *= DIMMED_SERIES_ALPHA;
+    float       opacity = 1.0f;
+    const Color color   = drawn_color(series, opacity);
+    pc.color[0]         = color.r;
+    pc.color[1]         = color.g;
+    pc.color[2]         = color.b;
+    pc.color[3]         = color.a;
 
     const auto& style = series.plot_style();
     pc.line_style     = static_cast<uint32_t>(style.line_style);
     pc.marker_type    = static_cast<uint32_t>(style.marker_style);
     pc.marker_size    = style.marker_size;
-    pc.opacity        = style.opacity;
+    // color[3] holds it, but a plugin may read it here (SpectraSeriesPushConst).
+    pc.opacity = gpu.type == SeriesType::Custom ? opacity : 1.0f;
 
     // Camera-relative data_offset: bridges the gap between the series'
     // upload origin and the current view center.  Both origin and view_cx/cy
@@ -313,579 +526,22 @@ void Renderer::render_series(Series&             series,
     // Only perform the single targeted static_cast for the known type.
     switch (gpu.type)
     {
-        case SeriesType::Line2D:
+        case SeriesType::Module:
         {
-            auto* line = static_cast<LineSeries*>(&series);
-            if (style.line_style != LineStyle::Solid && style.line_style != LineStyle::None)
-            {
-                DashPattern dp = get_dash_pattern(style.line_style, line->width());
-                for (int i = 0; i < dp.count && i < 8; ++i)
-                    pc.dash_pattern[i] = dp.segments[i];
-                pc.dash_total = dp.total;
-                pc.dash_count = dp.count;
-            }
-
-            // Compute visible segment range via binary search on sorted x_data.
-            // For unsorted data, fall back to drawing all segments.  Counts are
-            // bounded by the points actually uploaded to the SSBO.
-            // Visible range is in absolute coords; x_data is relative to the
-            // series x_offset.  Convert in double (exact) then to float.
-            const double xoff        = line->x_offset();
-            const float  local_x_min = visible ? static_cast<float>(visible->x_min - xoff) : 0.0f;
-            const float  local_x_max = visible ? static_cast<float>(visible->x_max - xoff) : 0.0f;
-            const auto   range       = compute_line_draw_range(
-                line->x_data(),
-                line_draw_point_limit(line->point_count(), gpu.uploaded_count, gpu.line_decimated),
-                line->x_is_sorted(),
-                visible != nullptr,
-                local_x_min,
-                local_x_max);
-            const auto     segs      = line_segments_to_draw(gpu, range);
-            const uint32_t first_seg = segs.first_seg;
-            const uint32_t seg_count = segs.seg_count;
-            const uint32_t first_pt  = range.first_pt;
-            const uint32_t pt_count  = range.pt_count;
-
-            // Density mode: every segment translucent, so overlaps build up.
-            // Dense enough to overlap, a solid line is drawn as one coverage
-            // texture instead (see draw_density_line): hundreds of 8-bit blends
-            // per pixel would stall short of the line colour.
-            bool drew_density = false;
-            if (line->dense_mode() == DenseLineMode::Density && line_view_.valid)
-            {
-                const float density = data::density_alpha(pt_count, line_view_.columns);
-                pc.color[3] *= density;
-                if (density < 1.0f && style.has_line() && seg_count > 0
-                    && style.line_style == LineStyle::Solid && !gpu.line_transformed)
-                {
-                    pc.line_width = line->width();
-                    drew_density =
-                        draw_density_line(*line, gpu, pc, first_pt, pt_count, view_cx, view_cy);
-                }
-            }
+            series_draws_.clear();
+            gpu.module->build(series_view(series, color, opacity), series_draws_);
+            const bool drew_density = draw_series_primitives(series,
+                                                             gpu,
+                                                             pc,
+                                                             series_draws_.items(),
+                                                             visible,
+                                                             view_cx,
+                                                             view_cy);
             if (!drew_density && gpu.density_texture)
             {
                 backend_.destroy_texture(gpu.density_texture);   // deferred by the backend
                 gpu.density_texture = TextureHandle{};
                 gpu.density_key     = {};
-            }
-
-            if (style.has_line() && seg_count > 0 && !drew_density)
-            {
-                pc.line_width = line->width();
-                draw_polyline(pc, gpu, first_seg, seg_count);
-            }
-            if (style.has_marker() && pt_count > 0 && (!gpu.line_transformed || gpu.marker_count))
-            {
-                cmd().bind_pipeline(scatter_pipeline_);
-                pc.point_size = style.marker_size;
-                cmd().push_constants(pc);
-                cmd().bind_buffer(gpu.ssbo, 0);
-                // first_pt is the first *instance*: scatter.vert reads
-                // points[gl_InstanceIndex] and uses gl_VertexIndex % 6 as the corner.
-                // Step lines keep their data points after the line vertices.
-                const uint32_t base = gpu.line_transformed ? gpu.marker_base : 0;
-                cmd().draw_instanced(6, pt_count, 0, base + first_pt);
-            }
-            break;
-        }
-        case SeriesType::ChunkedLine2D:
-        {
-            auto* cl = static_cast<ChunkedLineSeries*>(&series);
-            if (gpu.uploaded_count < 2)
-                break;
-
-            if (style.line_style != LineStyle::Solid && style.line_style != LineStyle::None)
-            {
-                DashPattern dp = get_dash_pattern(style.line_style, cl->width());
-                for (int i = 0; i < dp.count && i < 8; ++i)
-                    pc.dash_pattern[i] = dp.segments[i];
-                pc.dash_total = dp.total;
-                pc.dash_count = dp.count;
-            }
-
-            uint32_t seg_count = static_cast<uint32_t>(gpu.uploaded_count) - 1;
-            auto     pt_count  = static_cast<uint32_t>(gpu.uploaded_count);
-
-            if (style.has_line() && seg_count > 0)
-            {
-                pc.line_width = cl->width();
-                draw_polyline(pc, gpu, 0, seg_count);
-            }
-            if (style.has_marker() && pt_count > 0)
-            {
-                cmd().bind_pipeline(scatter_pipeline_);
-                pc.point_size = style.marker_size;
-                cmd().push_constants(pc);
-                cmd().bind_buffer(gpu.ssbo, 0);
-                cmd().draw_instanced(6, pt_count, 0);
-            }
-            break;
-        }
-        case SeriesType::Scatter2D:
-        {
-            auto* scatter = static_cast<ScatterSeries*>(&series);
-            // Scalar-valued scatter uses a vec4 SSBO (x, y, value, pad) and a
-            // dedicated vertex shader. The fragment shader maps the scalar on
-            // the GPU so changing ranges never requires CPU color expansion.
-            const bool use_colormap = scatter->has_colormap() && scatter_colormap_pipeline_
-                                      && gpu.ssbo_stride_floats == 4;
-            if (scatter->has_colormap() && !scatter_colormap_pipeline_)
-                note_unsupported("colormapped scatter (drawn in one color)");
-            // Colormap lookup table (set 2 of scatter_colormap.frag).
-            const TextureHandle lut =
-                use_colormap ? colormap_lut(gpu, scatter->cmap()) : TextureHandle{};
-            if (use_colormap && !lut)
-                break;   // the vec4 SSBO needs the colormap pipeline
-            if (use_colormap)
-            {
-                pc.dash_count      = 1;
-                pc.dash_pattern[0] = scatter->colormap_min();
-                pc.dash_pattern[1] = scatter->colormap_max();
-                pc._pad2[0]        = 1.0f;
-            }
-            cmd().bind_pipeline(use_colormap ? scatter_colormap_pipeline_ : scatter_pipeline_);
-            if (use_colormap)
-                cmd().bind_texture(lut, 1);
-            pc.point_size = scatter->size();
-            // No explicit marker style: filled dot with a theme-contrasting edge.
-            const ScatterMarkerParams marker =
-                resolve_scatter_marker(style.marker_style,
-                                       use_colormap,
-                                       plot_colors().bg_canvas.luminance());
-            pc.marker_type = marker.marker_type;
-            pc._pad2[1]    = marker.edge_mix;
-            cmd().push_constants(pc);
-            cmd().bind_buffer(gpu.ssbo, 0);
-            cmd().draw_instanced(6, static_cast<uint32_t>(scatter->point_count()));
-            break;
-        }
-        case SeriesType::Line3D:
-        {
-            if (!require_pipeline(line3d_pipeline_, "3D line"))
-                break;
-            auto* line3d = static_cast<LineSeries3D*>(&series);
-            if (line3d->point_count() > 1)
-            {
-                bool is_transparent = (pc.color[3] * pc.opacity) < 0.99f;
-                cmd().bind_pipeline(is_transparent ? line3d_transparent_pipeline_
-                                                   : line3d_pipeline_);
-                pc.line_width = line3d->width();
-                // Depth shade strength (line3d.frag).
-                pc._pad2[0] = line3d->depth_shade() ? DEPTH_SHADE_STRENGTH : 0.0f;
-                cmd().push_constants(pc);
-                cmd().bind_buffer(gpu.ssbo, 0);
-                uint32_t segments = static_cast<uint32_t>(line3d->point_count()) - 1;
-                cmd().draw(segments * 6);
-            }
-            break;
-        }
-        case SeriesType::Scatter3D:
-        {
-            if (!require_pipeline(scatter3d_pipeline_, "3D scatter"))
-                break;
-            auto* scatter3d      = static_cast<ScatterSeries3D*>(&series);
-            bool  is_transparent = (pc.color[3] * pc.opacity) < 0.99f;
-            cmd().bind_pipeline(is_transparent ? scatter3d_transparent_pipeline_
-                                               : scatter3d_pipeline_);
-            pc.point_size = scatter3d->size();
-            // Honour the series' marker style (filled, square, ...); without an
-            // explicit style use the same default dot as 2D scatter.
-            const ScatterMarkerParams marker =
-                resolve_scatter_marker(scatter3d->marker_style(),
-                                       scatter3d->has_colormap(),
-                                       plot_colors().bg_canvas.luminance());
-            pc.marker_type = marker.marker_type;
-            pc._pad2[1]    = marker.edge_mix;
-            // Per-point colours / sizes: two vec4 per point (render_upload).
-            pc._pad2[0] = gpu.ssbo_stride_floats == 8 ? 1.0f : 0.0f;
-            // Depth shade strength (scatter3d.frag).
-            pc.dash_total = scatter3d->depth_shade() ? DEPTH_SHADE_STRENGTH : 0.0f;
-            cmd().push_constants(pc);
-            cmd().bind_buffer(gpu.ssbo, 0);
-            cmd().draw_instanced(6, static_cast<uint32_t>(scatter3d->point_count()));
-            break;
-        }
-        case SeriesType::Surface3D:
-        {
-            if (!require_pipeline(surface3d_pipeline_, "3D surface"))
-                break;
-            auto* surface = static_cast<SurfaceSeries*>(&series);
-            if (gpu.index_buffer)
-            {
-                // A translucent user colormap needs the sorted, no-depth-write pipeline too.
-                bool is_transparent = (pc.color[3] * pc.opacity) < 0.99f
-                                      || surface->colormap_alpha()
-                                      || surface->cmap().has_transparency();
-                // Colormap (see surface3d.frag): the lookup table is set 2, bound
-                // for every surface draw since the shader always declares it;
-                // dash_count = 1 enables it, dash_pattern[0..1] = data value
-                // range, dash_pattern[2..4] = colormap alpha on/min/max.  The
-                // vertex z is the data value, so the colours follow the data and
-                // not the axes limits.
-                const TextureHandle lut = colormap_lut(gpu, surface->cmap());
-                if (!lut)
-                    break;
-                pc.dash_count      = surface->cmap().is_none() ? 0 : 1;
-                pc.dash_pattern[0] = surface->colormap_min();
-                pc.dash_pattern[1] = surface->colormap_max();
-                pc.dash_pattern[2] = surface->colormap_alpha() ? 1.0f : 0.0f;
-                pc.dash_pattern[3] = surface->colormap_alpha_min();
-                pc.dash_pattern[4] = surface->colormap_alpha_max();
-                if (surface->wireframe())
-                {
-                    if (!surface->is_wireframe_mesh_generated())
-                        return;
-                    cmd().bind_pipeline(is_transparent ? surface_wireframe3d_transparent_pipeline_
-                                                       : surface_wireframe3d_pipeline_);
-                    cmd().bind_texture(lut, 1);
-                    pc._pad2[0] = surface->ambient();
-                    pc._pad2[1] = surface->specular();
-                    if (surface->shininess() > 0.0f)
-                    {
-                        pc.marker_size = surface->shininess();
-                        pc.marker_type = 0;
-                    }
-                    cmd().push_constants(pc);
-                    cmd().bind_buffer(gpu.ssbo, 0);
-                    cmd().bind_index_buffer(gpu.index_buffer);
-                    cmd().draw_indexed(
-                        static_cast<uint32_t>(surface->wireframe_mesh().indices.size()));
-                }
-                else
-                {
-                    if (!surface->is_mesh_generated())
-                        return;
-                    const auto& surf_mesh = surface->mesh();
-                    cmd().bind_pipeline(is_transparent ? surface3d_transparent_pipeline_
-                                                       : surface3d_pipeline_);
-                    cmd().bind_texture(lut, 1);
-                    pc._pad2[0] = surface->ambient();
-                    pc._pad2[1] = surface->specular();
-                    if (surface->shininess() > 0.0f)
-                    {
-                        pc.marker_size = surface->shininess();
-                        pc.marker_type = 0;
-                    }
-                    cmd().push_constants(pc);
-                    cmd().bind_buffer(gpu.ssbo, 0);
-                    cmd().bind_index_buffer(sorted_index_buffer_or(gpu, is_transparent));
-                    cmd().draw_indexed(static_cast<uint32_t>(surf_mesh.indices.size()));
-
-                    // Edge lines over the faces, in the edge colour (unlit).
-                    if (surface->show_edges() && gpu.aux_index_buffer && gpu.aux_index_count > 0)
-                    {
-                        SeriesPushConstants epc = pc;
-                        const Color&        ec  = surface->edge_color();
-                        epc.color[0]            = ec.r;
-                        epc.color[1]            = ec.g;
-                        epc.color[2]            = ec.b;
-                        epc.color[3]            = ec.a * pc.color[3];
-                        epc.dash_count          = 0;
-                        epc.dash_pattern[2]     = 0.0f;
-                        epc.dash_pattern[5]     = 1.0f;
-                        const bool edge_blend   = epc.color[3] * epc.opacity < 0.99f;
-                        cmd().bind_pipeline(edge_blend ? surface_wireframe3d_transparent_pipeline_
-                                                       : surface_wireframe3d_pipeline_);
-                        cmd().bind_texture(lut, 1);
-                        cmd().push_constants(epc);
-                        cmd().bind_buffer(gpu.ssbo, 0);
-                        cmd().bind_index_buffer(gpu.aux_index_buffer);
-                        cmd().draw_indexed(static_cast<uint32_t>(gpu.aux_index_count));
-                    }
-                }
-
-                // Contour projection on the floor of the box (colormapped iso-lines).
-                if (surface->contour_projection() && gpu.aux_vertex_buffer
-                    && gpu.aux_vertex_count > 0)
-                {
-                    SeriesPushConstants cpc = pc;
-                    cpc.dash_pattern[2]     = 0.0f;
-                    cpc.dash_pattern[5]     = 2.0f;
-                    cpc.dash_pattern[6]     = contour_floor_z_;
-                    cpc.color[3]            = 1.0f;
-                    cpc.opacity             = 1.0f;
-                    cmd().bind_pipeline(surface_wireframe3d_pipeline_);
-                    cmd().bind_texture(lut, 1);
-                    cmd().push_constants(cpc);
-                    cmd().bind_buffer(gpu.aux_vertex_buffer, 0);
-                    cmd().draw(static_cast<uint32_t>(gpu.aux_vertex_count));
-                }
-            }
-            break;
-        }
-        case SeriesType::Mesh3D:
-        {
-            if (!require_pipeline(mesh3d_pipeline_, "3D mesh"))
-                break;
-            auto* mesh = static_cast<MeshSeries*>(&series);
-            if (mesh->wireframe())
-            {
-                // Unique triangle edges as depth-tested lines in the series
-                // colour: the flat, unlit line mode 3 of surface3d.vert/.frag.
-                // Unlike surface edges over faces (mode 1) the lines are not
-                // pulled towards the camera, so edges lying on a box face are
-                // not clipped by the box discard.  The pipeline layout needs a
-                // lookup table bound even though no colormap is applied.
-                if (!require_pipeline(surface_wireframe3d_pipeline_, "3D mesh wireframe")
-                    || !gpu.aux_index_buffer || gpu.aux_index_count == 0)
-                    break;
-                const TextureHandle lut = colormap_lut(gpu, Colormap{});
-                if (!lut)
-                    break;
-                SeriesPushConstants wpc = pc;
-                wpc.dash_count          = 0;
-                wpc.dash_pattern[2]     = 0.0f;
-                wpc.dash_pattern[5]     = 3.0f;
-                const bool blend        = (wpc.color[3] * wpc.opacity) < 0.99f;
-                cmd().bind_pipeline(blend ? surface_wireframe3d_transparent_pipeline_
-                                          : surface_wireframe3d_pipeline_);
-                cmd().bind_texture(lut, 1);
-                cmd().push_constants(wpc);
-                cmd().bind_buffer(gpu.ssbo, 0);
-                cmd().bind_index_buffer(gpu.aux_index_buffer);
-                cmd().draw_indexed(static_cast<uint32_t>(gpu.aux_index_count));
-                break;
-            }
-            if (gpu.index_buffer)
-            {
-                bool is_transparent = (pc.color[3] * pc.opacity) < 0.99f;
-                cmd().bind_pipeline(is_transparent ? mesh3d_transparent_pipeline_
-                                                   : mesh3d_pipeline_);
-                pc._pad2[0] = mesh->ambient();
-                pc._pad2[1] = mesh->specular();
-                if (mesh->shininess() > 0.0f)
-                {
-                    pc.marker_size = mesh->shininess();
-                    pc.marker_type = 0;
-                }
-                cmd().push_constants(pc);
-                cmd().bind_buffer(gpu.ssbo, 0);
-                cmd().bind_index_buffer(sorted_index_buffer_or(gpu, is_transparent));
-                cmd().draw_indexed(static_cast<uint32_t>(mesh->indices().size()));
-            }
-            break;
-        }
-        case SeriesType::BoxPlot2D:
-        {
-            auto*        bp     = static_cast<BoxPlotSeries*>(&series);
-            const size_t n_pts  = bp->point_count();
-            const size_t med_at = std::min(bp->median_first_point(), n_pts);
-            draw_stat_fill(gpu, pc, bp->fill_style(), med_at);
-            // Median on top, in an ink colour that contrasts with the fill.
-            if (n_pts > med_at + 1)
-            {
-                const auto& bg  = plot_colors().bg_canvas;
-                const Color ink = stat_median_color(Color{pc.color[0], pc.color[1], pc.color[2]},
-                                                    bp->fill_alpha(),
-                                                    Color{bg.r, bg.g, bg.b});
-                SeriesPushConstants med_pc = pc;
-                med_pc.color[0]            = ink.r;
-                med_pc.color[1]            = ink.g;
-                med_pc.color[2]            = ink.b;
-                med_pc.line_width          = stat_median_width(bp->edge_width());
-                draw_polyline(med_pc,
-                              gpu,
-                              static_cast<uint32_t>(med_at),
-                              static_cast<uint32_t>(n_pts - med_at) - 1);
-            }
-            // Render outliers as scatter points (using persistent buffer from upload)
-            if (gpu.outlier_buffer && gpu.outlier_count > 0)
-            {
-                cmd().bind_pipeline(scatter_pipeline_);
-                pc.point_size  = 5.0f;
-                pc.marker_type = static_cast<uint32_t>(MarkerStyle::Circle);
-                cmd().push_constants(pc);
-                cmd().bind_buffer(gpu.outlier_buffer, 0);
-                cmd().draw_instanced(6, static_cast<uint32_t>(gpu.outlier_count));
-            }
-            break;
-        }
-        case SeriesType::Violin2D:
-        {
-            auto* vn = static_cast<ViolinSeries*>(&series);
-            draw_stat_fill(gpu, pc, vn->fill_style(), vn->point_count());
-            break;
-        }
-        case SeriesType::Histogram2D:
-        {
-            auto* hist = static_cast<HistogramSeries*>(&series);
-            draw_stat_fill(gpu, pc, hist->fill_style(), hist->point_count());
-            break;
-        }
-        case SeriesType::Bar2D:
-        {
-            auto* bs = static_cast<BarSeries*>(&series);
-            draw_stat_fill(gpu, pc, bs->fill_style(), bs->point_count());
-            break;
-        }
-        case SeriesType::Band2D:
-        {
-            auto* band = static_cast<BandSeries*>(&series);
-            if (gpu.fill_buffer && gpu.fill_vertex_count > 0)
-            {
-                cmd().bind_pipeline(stat_fill_pipeline_);
-                SeriesPushConstants fill_pc = pc;
-                fill_pc.color[3] *= band->fill_opacity();
-                cmd().push_constants(fill_pc);
-                cmd().bind_buffer(gpu.fill_buffer, 0);
-                cmd().draw(static_cast<uint32_t>(gpu.fill_vertex_count));
-            }
-            if (band->show_edges() && band->edge_width() > 0.0f && band->point_count() > 1)
-            {
-                pc.line_width = band->edge_width();
-                draw_polyline(pc, gpu, 0, static_cast<uint32_t>(band->point_count()) - 1);
-            }
-            break;
-        }
-        case SeriesType::Stem2D:
-        {
-            auto* stem = static_cast<StemSeries*>(&series);
-            // Draw stems as line segments
-            if (stem->point_count() > 1)
-            {
-                pc.line_width  = stem->stem_width();
-                pc.marker_type = 0;   // suppress markers on line vertices (NaN breaks)
-                draw_polyline(pc, gpu, 0, static_cast<uint32_t>(stem->point_count()) - 1);
-                // Draw head markers if enabled
-                if (stem->show_heads())
-                {
-                    cmd().bind_pipeline(scatter_pipeline_);
-                    pc.point_size  = style.marker_size > 0.0f ? style.marker_size : 6.0f;
-                    pc.marker_type = static_cast<uint32_t>(MarkerStyle::FilledCircle);
-                    cmd().push_constants(pc);
-                    cmd().bind_buffer(gpu.ssbo, 0);
-                    // The SSBO holds 3 vertices per stem: (x, baseline), (x, y),
-                    // (NaN, NaN).  The scatter shader reads points[gl_InstanceIndex],
-                    // so draw one instance per stem with firstInstance = 3*i + 1
-                    // to place each head on its tip vertex (first_vertex stays 0 so
-                    // gl_VertexIndex % 6 still enumerates the quad corners).
-                    const size_t stem_count = gpu.uploaded_count / 3;
-                    for (size_t i = 0; i < stem_count; ++i)
-                        cmd().draw_instanced(6, 1, 0, static_cast<uint32_t>(i * 3 + 1));
-                }
-            }
-            break;
-        }
-        case SeriesType::Shape2D:
-        {
-            auto* sh = static_cast<ShapeSeries*>(&series);
-            // Draw fill with per-vertex gradient alpha; arrowheads (the tail of the
-            // fill buffer) are drawn opaque.
-            if (gpu.fill_buffer && gpu.fill_vertex_count > 0)
-            {
-                const auto total = static_cast<uint32_t>(gpu.fill_vertex_count);
-                const auto solid_first =
-                    std::min(total, static_cast<uint32_t>(sh->solid_fill_first_vertex()));
-                cmd().bind_pipeline(stat_fill_pipeline_);
-                cmd().bind_buffer(gpu.fill_buffer, 0);
-                if (solid_first > 0)
-                {
-                    SeriesPushConstants fill_pc = pc;
-                    fill_pc.color[3] *= 0.50f;
-                    cmd().push_constants(fill_pc);
-                    cmd().draw(solid_first);
-                }
-                if (solid_first < total)
-                {
-                    cmd().push_constants(pc);
-                    cmd().draw(total - solid_first, solid_first);
-                }
-            }
-            // Draw outline
-            if (sh->point_count() > 1)
-            {
-                pc.line_width = 1.5f;
-                draw_polyline(pc, gpu, 0, static_cast<uint32_t>(sh->point_count()) - 1);
-            }
-            break;
-        }
-        case SeriesType::Shape3D:
-        {
-            if (!require_pipeline(mesh3d_pipeline_, "3D shape"))
-                break;
-            auto* sh3d = static_cast<ShapeSeries3D*>(&series);
-            if (gpu.index_buffer)
-            {
-                pc._pad2[0] = sh3d->ambient();
-                pc._pad2[1] = sh3d->specular();
-                if (sh3d->shininess() > 0.0f)
-                {
-                    pc.marker_size = sh3d->shininess();
-                    pc.marker_type = 0;
-                }
-
-                // One indexed draw per colour range.  Ranges with the
-                // zero-alpha sentinel keep the series colour; explicit
-                // per-shape colours replace it.  Opaque ranges are drawn
-                // before transparent ones so the latter blend over them.
-                // shape3d_range restricts the draw to the opaque ranges or to
-                // one range, for the 3D opaque/transparent passes.
-                const auto     ranges    = sh3d->draw_ranges();
-                const auto     idx_limit = static_cast<uint32_t>(gpu.index_count);
-                const int      last_pass = shape3d_range == kShape3DOpaqueRanges ? 1 : 2;
-                PipelineHandle bound{};
-                for (int pass = 0; pass < last_pass; ++pass)
-                {
-                    for (size_t ri = 0; ri < ranges.size(); ++ri)
-                    {
-                        const auto& r = ranges[ri];
-                        if (shape3d_range >= 0 && ri != static_cast<size_t>(shape3d_range))
-                            continue;
-                        // Optionally narrow one range to a run of its shapes.
-                        uint32_t first = r.first_index;
-                        uint32_t total = r.index_count;
-                        if (shape3d_range >= 0 && shape3d_shape_count > 0)
-                        {
-                            const auto   shapes = sh3d->shape_ranges();
-                            const size_t s0 = std::max<size_t>(shape3d_first_shape, r.first_shape);
-                            const size_t s1 = std::min<size_t>(
-                                {shapes.size(),
-                                 static_cast<size_t>(shape3d_first_shape) + shape3d_shape_count,
-                                 static_cast<size_t>(r.first_shape) + r.shape_count});
-                            if (s0 >= s1)
-                                continue;
-                            first = shapes[s0].first_index;
-                            total = shapes[s1 - 1].first_index + shapes[s1 - 1].index_count - first;
-                        }
-                        if (first >= idx_limit)
-                            continue;
-                        const uint32_t      count    = std::min(total, idx_limit - first);
-                        SeriesPushConstants range_pc = pc;
-                        if (!r.inherits_series_color())
-                        {
-                            const Color rc    = series_view_color(r.color);
-                            range_pc.color[0] = rc.r;
-                            range_pc.color[1] = rc.g;
-                            range_pc.color[2] = rc.b;
-                            range_pc.color[3] = rc.a;
-                        }
-                        const bool transparent =
-                            shape3d_range_transparent(r, pc.color[3], pc.opacity);
-                        if (transparent != (pass == 1))
-                            continue;
-                        const PipelineHandle pipe =
-                            transparent ? mesh3d_transparent_pipeline_ : mesh3d_pipeline_;
-                        if (pipe.id != bound.id)
-                        {
-                            cmd().bind_pipeline(pipe);
-                            cmd().bind_buffer(gpu.ssbo, 0);
-                            // Translucent ranges use this frame's back-to-front
-                            // triangle order when one was prepared (3D pass).
-                            const int  sorted_slot = gpu.sorted_ready_slot;
-                            const bool use_sorted =
-                                transparent && sorted_slot >= 0
-                                && gpu.sorted_ready_serial == render_pass_serial_
-                                && gpu.sorted_index_buffer[sorted_slot];
-                            cmd().bind_index_buffer(use_sorted
-                                                        ? gpu.sorted_index_buffer[sorted_slot]
-                                                        : gpu.index_buffer);
-                            bound = pipe;
-                        }
-                        cmd().push_constants(range_pc);
-                        cmd().draw_indexed(count, first, 0);
-                    }
-                }
             }
             break;
         }
@@ -931,98 +587,7 @@ void Renderer::render_series(Series&             series,
             }
             break;
         }
-        case SeriesType::Image2D:
-        {
-            auto* img = static_cast<ImageSeries*>(&series);
-            if (img->empty() || !require_pipeline(image2d_pipeline_, "image"))
-                break;
-            // A CVD preview toggle rebuilds the lookup table (cheap otherwise).
-            if (!img->is_rgba() && gpu.lut_cvd != cvd_preview_)
-                upload_image_textures(*img, gpu);
-            const TextureHandle lut = img->is_rgba() ? gpu.image_texture : gpu.lut_texture;
-            if (!gpu.image_texture || !lut)
-                break;   // e.g. grid larger than the device texture limit
-            // Quad corners in axis space relative to the view centre (the
-            // projection is centred there, see render_axes).  On a log axis
-            // the corners are mapped; the grid is stretched linearly between.
-            const double ax0 = to_axis_space(gpu.upload_xscale, img->x0()) - view_cx;
-            const double ax1 = to_axis_space(gpu.upload_xscale, img->x1()) - view_cx;
-            const double ay0 = to_axis_space(gpu.upload_yscale, img->y0()) - view_cy;
-            const double ay1 = to_axis_space(gpu.upload_yscale, img->y1()) - view_cy;
-            if (!std::isfinite(ax0) || !std::isfinite(ax1) || !std::isfinite(ay0)
-                || !std::isfinite(ay1))
-                break;
-            SeriesPushConstants ipc{};
-            ipc.color[3]        = eff_opacity;
-            ipc.opacity         = eff_opacity;
-            ipc.dash_pattern[0] = static_cast<float>(ax0);
-            ipc.dash_pattern[1] = static_cast<float>(ax1);
-            ipc.dash_pattern[2] = static_cast<float>(ay0);
-            ipc.dash_pattern[3] = static_cast<float>(ay1);
-            ipc.dash_pattern[4] = img->vmin();
-            ipc.dash_pattern[5] = img->vmax();
-            // Flags: keep in sync with src/gpu/shaders/image2d.frag.
-            int flags = 0;
-            if (img->interpolation() == ImageInterpolation::Bilinear)
-                flags |= 1;
-            if (img->is_rgba())
-                flags |= 2;
-            if (!img->levels().empty())
-                flags |= 4;
-            if (img->node_aligned())
-                flags |= 8;
-            if (img->origin() == ImageOrigin::Upper)
-                flags |= 16;
-            ipc.dash_count = flags;
-            cmd().bind_pipeline(image2d_pipeline_);
-            cmd().push_constants(ipc);
-            cmd().bind_texture(gpu.image_texture, 0);
-            cmd().bind_texture(lut, 1);
-            cmd().draw(6);
-            break;
-        }
-        case SeriesType::Contour2D:
-        {
-            auto*        ct = static_cast<ContourSeries*>(&series);
-            const size_t n  = std::min(gpu.uploaded_count, ct->point_count());
-            if (n < 2 || !style.has_line())
-                break;
-            if (style.line_style != LineStyle::Solid)
-            {
-                DashPattern dp = get_dash_pattern(style.line_style, ct->width());
-                for (int i = 0; i < dp.count && i < 8; ++i)
-                    pc.dash_pattern[i] = dp.segments[i];
-                pc.dash_total = dp.total;
-                pc.dash_count = dp.count;
-            }
-            pc.line_width  = ct->width();
-            pc.marker_type = 0;
-            if (!ct->uses_colormap())
-            {
-                draw_polyline(pc, gpu, 0, static_cast<uint32_t>(n - 1));
-                break;
-            }
-            // One draw per level, each in its colormap colour.
-            const float alpha = pc.color[3];
-            for (const auto& r : ct->level_ranges())
-            {
-                if (r.first_point >= n)
-                    break;
-                const size_t count = std::min(r.point_count, n - r.first_point);
-                if (count < 2)
-                    continue;
-                const Color c = series_view_color(ct->level_color(r.level));
-                pc.color[0]   = c.r;
-                pc.color[1]   = c.g;
-                pc.color[2]   = c.b;
-                pc.color[3]   = c.a * alpha;
-                draw_polyline(pc,
-                              gpu,
-                              static_cast<uint32_t>(r.first_point),
-                              static_cast<uint32_t>(count - 1));
-            }
-            break;
-        }
+        case SeriesType::Module3D:   // render_series3d()
         case SeriesType::Unknown:
             break;
     }
@@ -1037,9 +602,7 @@ void Renderer::render_series(Series&             series,
 namespace
 {
 // Per-point dots only when the visible points are few enough to tell apart.
-constexpr uint32_t SELECTION_DOTS_MAX_POINTS = 300;
-constexpr float    SELECTION_HALO_EXTRA_PX   = 6.0f;
-constexpr float    SELECTION_HALO_ALPHA      = 0.35f;
+constexpr float SELECTION_HALO_ALPHA = 0.35f;
 }   // namespace
 
 void Renderer::render_selection_highlight(AxesBase& axes, const Rect& /*viewport*/)
@@ -1092,161 +655,50 @@ void Renderer::render_selection_halo(AxesBase& axes, const Series& series)
             pc.color[3] = SELECTION_HALO_ALPHA;
 
         // Camera-relative data_offset for 2D selection highlight
-        auto agpu_it = axes_gpu_data_.find(&axes);
+        VisibleRange visible{NAN, NAN};   // unknown: nothing is left out
+        double       view_cx = 0.0;
+        double       view_cy = 0.0;
+        auto         agpu_it = axes_gpu_data_.find(&axes);
         if (agpu_it != axes_gpu_data_.end())
         {
-            pc.data_offset_x = static_cast<float>(gpu.origin_x - agpu_it->second.view_center_x);
-            pc.data_offset_y = static_cast<float>(gpu.origin_y - agpu_it->second.view_center_y);
+            view_cx          = agpu_it->second.view_center_x;
+            view_cy          = agpu_it->second.view_center_y;
+            pc.data_offset_x = static_cast<float>(gpu.origin_x - view_cx);
+            pc.data_offset_y = static_cast<float>(gpu.origin_y - view_cy);
+            visible.x_min    = agpu_it->second.cached_xlim_min;
+            visible.x_max    = agpu_it->second.cached_xlim_max;
         }
 
         switch (gpu.type)
         {
-            case SeriesType::Line2D:
-            {
-                auto* line = static_cast<const LineSeries*>(sel);
-                if (line->point_count() < 2)
+            case SeriesType::Module:
+                if (!gpu.module->halo)
                     break;
-
-                // Apply visible-range culling (same as normal render path):
-                // same cached per-frame limits, converted to series-local x.
-                const bool is_2d       = dynamic_cast<Axes*>(&axes) != nullptr;
-                const bool cull        = is_2d && agpu_it != axes_gpu_data_.end();
-                float      local_x_min = 0.0f;
-                float      local_x_max = 0.0f;
-                if (cull)
-                {
-                    const double xoff = line->x_offset();
-                    local_x_min       = static_cast<float>(agpu_it->second.cached_xlim_min - xoff);
-                    local_x_max       = static_cast<float>(agpu_it->second.cached_xlim_max - xoff);
-                }
-                const auto range =
-                    compute_line_draw_range(line->x_data(),
-                                            line_draw_point_limit(line->point_count(),
-                                                                  gpu.uploaded_count,
-                                                                  gpu.line_decimated),
-                                            line->x_is_sorted(),
-                                            cull,
-                                            local_x_min,
-                                            local_x_max);
-                const auto     segs      = line_segments_to_draw(gpu, range);
-                const uint32_t first_seg = segs.first_seg;
-                const uint32_t seg_count = segs.seg_count;
-                const uint32_t first_pt  = range.first_pt;
-                const uint32_t pt_count  = range.pt_count;
-
-                const float halo_w = line->width() + SELECTION_HALO_EXTRA_PX;
-                // A markers-only series has no line to put a halo under.
-                const bool has_line = line->line_style() != LineStyle::None;
-                if (seg_count > 0 && has_line)
-                {
-                    pc.line_width = halo_w;
-                    draw_polyline(pc, gpu, first_seg, seg_count);
-                }
-                // Point dots only where the ssbo holds the data points, and
-                // only while they are few enough to be told apart.
-                if (pt_count > 0 && (pt_count <= SELECTION_DOTS_MAX_POINTS || !has_line)
-                    && !gpu.line_transformed)
-                {
-                    cmd().bind_pipeline(scatter_pipeline_);
-                    pc.point_size  = halo_w + 3.0f;
-                    pc.marker_type = static_cast<uint32_t>(MarkerStyle::FilledCircle);
-                    cmd().push_constants(pc);
-                    cmd().bind_buffer(gpu.ssbo, 0);
-                    cmd().draw_instanced(6, pt_count, 0, first_pt);
-                }
+                series_draws_.clear();
+                gpu.module->halo(
+                    series_view(series,
+                                Color{pc.color[0], pc.color[1], pc.color[2], pc.color[3]},
+                                1.0f),
+                    series_draws_);
+                draw_series_primitives(series,
+                                       gpu,
+                                       pc,
+                                       series_draws_.items(),
+                                       halo ? &visible : nullptr,
+                                       view_cx,
+                                       view_cy);
                 break;
-            }
-            case SeriesType::ChunkedLine2D:
-            {
-                if (gpu.uploaded_count < 2)
+            case SeriesType::Module3D:
+                if (!gpu.module3d->halo)
                     break;
-
-                uint32_t seg_count = static_cast<uint32_t>(gpu.uploaded_count) - 1;
-                auto     pt_count  = static_cast<uint32_t>(gpu.uploaded_count);
-
-                float halo_w = 2.0f + SELECTION_HALO_EXTRA_PX;
-                if (auto* chunked_line = dynamic_cast<const LineSeries*>(sel))
-                    halo_w = chunked_line->width() + SELECTION_HALO_EXTRA_PX;
-                if (seg_count > 0)
-                {
-                    pc.line_width = halo_w;
-                    draw_polyline(pc, gpu, 0, seg_count);
-                }
-                if (pt_count > 0 && pt_count <= SELECTION_DOTS_MAX_POINTS)
-                {
-                    cmd().bind_pipeline(scatter_pipeline_);
-                    pc.point_size  = halo_w + 3.0f;
-                    pc.marker_type = static_cast<uint32_t>(MarkerStyle::FilledCircle);
-                    cmd().push_constants(pc);
-                    cmd().bind_buffer(gpu.ssbo, 0);
-                    cmd().draw_instanced(6, pt_count, 0);
-                }
+                series3d_draws_.clear();
+                gpu.module3d->halo(
+                    series_view(series,
+                                Color{pc.color[0], pc.color[1], pc.color[2], pc.color[3]},
+                                1.0f),
+                    series3d_draws_);
+                draw_series3d_primitives(gpu, pc, /*overlay=*/true);
                 break;
-            }
-            case SeriesType::Scatter2D:
-            {
-                auto* scatter = static_cast<const ScatterSeries*>(sel);
-                if (scatter->point_count() == 0)
-                    break;
-                // The colormap pipeline (vec4 SSBO) also needs its lookup table bound.
-                const bool          cmap_ssbo = gpu.ssbo_stride_floats == 4;
-                const TextureHandle lut =
-                    cmap_ssbo ? colormap_lut(gpu, scatter->cmap()) : TextureHandle{};
-                if (cmap_ssbo && !lut)
-                    break;
-                cmd().bind_pipeline(cmap_ssbo ? scatter_colormap_pipeline_ : scatter_pipeline_);
-                if (cmap_ssbo)
-                    cmd().bind_texture(lut, 1);
-                pc.point_size  = scatter->size() + SELECTION_HALO_EXTRA_PX;
-                pc.marker_type = static_cast<uint32_t>(MarkerStyle::FilledCircle);
-                pc.dash_count  = 0;
-                pc._pad2[0]    = 0.0f;
-                cmd().push_constants(pc);
-                cmd().bind_buffer(gpu.ssbo, 0);
-                cmd().draw_instanced(6, static_cast<uint32_t>(scatter->point_count()));
-                break;
-            }
-            case SeriesType::Line3D:
-            {
-                auto* line3d = static_cast<const LineSeries3D*>(sel);
-                if (line3d->point_count() < 2)
-                    break;
-                cmd().bind_pipeline(line3d_pipeline_);
-                pc.line_width = 1.5f;
-                cmd().push_constants(pc);
-                cmd().bind_buffer(gpu.ssbo, 0);
-                uint32_t segments = static_cast<uint32_t>(line3d->point_count()) - 1;
-                cmd().draw(segments * 6);
-
-                if (line3d->point_count() > 0)
-                {
-                    cmd().bind_pipeline(scatter3d_pipeline_);
-                    pc.point_size  = 5.0f;
-                    pc.marker_type = static_cast<uint32_t>(MarkerStyle::FilledCircle);
-                    cmd().push_constants(pc);
-                    cmd().bind_buffer(gpu.ssbo, 0);
-                    cmd().draw_instanced(6, static_cast<uint32_t>(line3d->point_count()));
-                }
-                break;
-            }
-            case SeriesType::Scatter3D:
-            {
-                auto* scatter3d = static_cast<const ScatterSeries3D*>(sel);
-                if (scatter3d->point_count() == 0)
-                    break;
-                cmd().bind_pipeline(scatter3d_pipeline_);
-                // Per-point colours / sizes pack two vec4 per point
-                // (render_upload); 2 = read that layout, grow each point's own
-                // size by point_size and keep the accent colour.
-                const bool packed = gpu.ssbo_stride_floats == 8;
-                pc._pad2[0]       = packed ? 2.0f : 0.0f;
-                pc.point_size     = packed ? 3.0f : scatter3d->size() + 3.0f;
-                pc.marker_type    = static_cast<uint32_t>(MarkerStyle::Circle);
-                cmd().push_constants(pc);
-                cmd().bind_buffer(gpu.ssbo, 0);
-                cmd().draw_instanced(6, static_cast<uint32_t>(scatter3d->point_count()));
-                break;
-            }
             default:
                 break;
         }

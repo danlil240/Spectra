@@ -6,7 +6,7 @@
 #include <stdexcept>
 
 #include "ui/overlay/overlay_registry.hpp"
-#include "ui/workspace/plugin_guard.hpp"
+#include "core/plugin_guard.hpp"
 
 using namespace spectra;
 

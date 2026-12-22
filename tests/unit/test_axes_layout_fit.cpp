@@ -16,8 +16,8 @@
 
 #include "core/datetime_ticks.hpp"
 #include "core/figure_layout.hpp"
-#include "io/text_metrics.hpp"
-#include "ui/overlay/legend_layout.hpp"
+#include "core/text_metrics.hpp"
+#include "core/legend_layout.hpp"
 
 using namespace spectra;
 

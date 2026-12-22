@@ -116,6 +116,46 @@ summarise the main changes rather than listing every commit.
   old coordinates back.
 - A `twinx()` twin follows the x scale and date-time setting its host gets after `twinx()`; it
   kept the ones it was created with, so its series were drawn on another x scale.
+- SVG and PDF exports draw four things as the screen does: arrowheads are opaque (they were half
+  faded), the outline of a translucent bar, histogram, box or violin is no longer faded twice,
+  contour levels keep the alpha of a translucent custom colormap, and a contour is drawn at its
+  `x_offset()` / `y_offset()`.
+- SVG and PDF exports contain chunked lines (`Axes::chunked_line()`), which were missing, with the
+  same legend entry as other lines, and fade the markers of a line in density mode as the screen
+  does.
+- The fill of a bar, histogram, band or shape whose data is emptied disappears, and so does a
+  chunked line; they stayed on screen.
+- The highlight of a selected chunked line follows the line's width and style, a chunked line of one
+  point shows its marker, and zooming far into a chunked line keeps its precision.
+- Double values appended to an empty chunked line (`append(t, y)` with a Unix time, for example) pick
+  the series' `x_offset()` / `y_offset()`, as in other lines. The times were rounded to 128 seconds.
+- The legend shows a series the same way in the window, in PNG images and in SVG and PDF files: a
+  stem series has a stem, a scatter series without a marker style a disc (a ring on dark
+  backgrounds before, unlike the plot), a wireframe surface or mesh a line, a colormapped scatter
+  the middle of its colormap, and filled series the same plain square.
+- SVG and PDF exports contain the label of a colorbar.
+- `LegendPosition::Best` keeps clear of chunked lines; it did not see them.
+- The text of a hidden shape series is hidden on screen too, and follows the series' `x_offset()` /
+  `y_offset()`.
+- Minor ticks on a `twinx()` axes with a logarithmic x axis no longer add ticks to the x axis the
+  two share.
+- SVG and PDF exports draw the box of a 3D axes as the screen does: its edges have tick marks, a
+  long axis name no longer removes tick labels, labels that do not fit in the subplot are left out,
+  a zoomed-in plot fills the subplot's margins, and a surface covers the axis arrows behind it.
+- SVG and PDF exports draw the series of a 3D axes as the screen does: a surface has the same
+  folds, a wireframe surface is lit, translucent colormaps keep their alpha, and lines, meshes and
+  contours are cut where they leave the axes limits, where whole triangles were left out and lines
+  drawn on.
+- A 3D mesh whose vertices are emptied disappears; it stayed on screen.
+- `opacity()` is applied once in windows and PNG images. It was applied twice, so a line, marker,
+  bar or surface at 0.5 was drawn at 0.25; SVG and PDF files were right.
+- A 3D surface, mesh or shape is lit on screen by the light of its axes: a headlight came from the
+  wrong side unless the three axes had the same length in data units, and `light_dir(0, 0, 0)`
+  turned the light off instead of giving the default direction. Its highlights have the default
+  shininess, 32, unless `shininess()` is set; they took the series' marker size, 6.
+- A gap (NaN) in a translucent 3D series no longer mixes up which series is drawn in front.
+- Pointing at a legend entry fades images, plugin series and 3D shapes with a colour of their own
+  too, like the other series.
 
 ## [0.6.0] - 2026-12-18
 

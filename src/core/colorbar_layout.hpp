@@ -260,4 +260,38 @@ inline std::vector<Tick> compute_ticks(double vmin, double vmax)
     return ticks;
 }
 
+// A colorbar as drawn: its bar, ticks (short lines to the right of the bar with
+// a label after them).  AxesBase::colorbar_label() goes at label_center().
+struct PlacedTick
+{
+    double      y = 0.0;
+    std::string label;
+};
+struct Colorbar
+{
+    Source                  source;
+    Rect                    bar;
+    std::vector<PlacedTick> ticks;
+};
+
+// The colorbar of an axes that wants one and has room for it.
+inline std::optional<Colorbar> layout(const AxesBase& axes)
+{
+    if (!axes.colorbar_visible())
+        return std::nullopt;
+    auto       source = find_source(axes);
+    const Rect bar    = bar_rect(axes.viewport(), dynamic_cast<const Axes3D*>(&axes) != nullptr);
+    if (!source || bar.h < 4.0f)
+        return std::nullopt;
+    Colorbar     out{std::move(*source), bar, {}};
+    const double range = out.source.vmax - out.source.vmin;
+    for (auto& tick : compute_ticks(out.source.vmin, out.source.vmax))
+    {
+        const double t = range != 0.0 ? (tick.value - out.source.vmin) / range : 0.5;
+        out.ticks.push_back(
+            {bar.y + (1.0 - std::clamp(t, 0.0, 1.0)) * bar.h, std::move(tick.label)});
+    }
+    return out;
+}
+
 }   // namespace spectra::colorbar_layout

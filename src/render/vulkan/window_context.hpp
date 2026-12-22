@@ -16,6 +16,22 @@
 namespace spectra
 {
 
+// Frees a window's UI bundle.  Filled in where the bundle is handed over (from
+// a std::unique_ptr, whose type is complete there), so the backend can own and
+// free it without knowing the type.
+struct WindowUIDeleter
+{
+    WindowUIDeleter() = default;
+    template <typename T>
+    WindowUIDeleter(std::default_delete<T>)
+        : destroy([](WindowUIContext* ui) { std::default_delete<T>{}(ui); })
+    {
+    }
+    void operator()(WindowUIContext* ui) const { destroy(ui); }
+
+    void (*destroy)(WindowUIContext*) = nullptr;
+};
+
 // Per-window Vulkan resources.
 // Everything that is tied to a specific OS window lives here.
 // Shared resources (VkInstance, VkDevice, pipelines, descriptor pool,
@@ -23,7 +39,6 @@ namespace spectra
 struct WindowContext
 {
     WindowContext() = default;
-    ~WindowContext();
 
     // Non-copyable (owns unique_ptrs)
     WindowContext(const WindowContext&)            = delete;
@@ -110,7 +125,7 @@ struct WindowContext
     // Per-window UI subsystem bundle (owned by this window).
     // nullptr for legacy secondary windows that have no ImGui.
     // Set for windows created via WindowManager::create_window_with_ui().
-    std::unique_ptr<WindowUIContext> ui_ctx;
+    std::unique_ptr<WindowUIContext, WindowUIDeleter> ui_ctx;
 
     // Panel window: when set, session_runtime renders only this callback
     // instead of the full Spectra UI.  Used for detached panels.

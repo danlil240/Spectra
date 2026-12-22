@@ -4,7 +4,7 @@
 #include <spectra/custom_series.hpp>
 
 #include "spectra/logger.hpp"
-#include "ui/workspace/plugin_guard.hpp"
+#include "core/plugin_guard.hpp"
 
 namespace spectra
 {

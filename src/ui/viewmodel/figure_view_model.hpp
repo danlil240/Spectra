@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "draw/series_look.hpp"
 #include "ui/viewmodel/alive_token.hpp"
 #include "ui/viewmodel/axes_view_model.hpp"
 #include "ui/viewmodel/series_view_model.hpp"
@@ -36,7 +37,7 @@ class UndoManager;
  *          undoable actions for key property mutations (title, modified,
  *          3D mode, selection).
  */
-class FigureViewModel
+class FigureViewModel : public SeriesLooks
 {
    public:
     // ── Enumeration of mutable properties (Phase 3) ──────────────────
@@ -156,6 +157,9 @@ class FigureViewModel
 
     AxesViewModel*   find_axes_vm(Axes* ax);
     SeriesViewModel* find_series_vm(Series* s);
+
+    // The series with this view's overrides (creates no view model).
+    SeriesLook look_of(const Series& series) const override;
 
     // Housekeeping only: entries are keyed by instance ID (never reused), so
     // a destroyed axes' / series' entry can never be picked up by a new

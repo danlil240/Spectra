@@ -20,7 +20,7 @@
 #include "ui/commands/y_axis_ops.hpp"
 #include "ui/input/view_history.hpp"
 #include "ui/input/view_nav.hpp"
-#include "ui/overlay/legend_layout.hpp"
+#include "core/legend_layout.hpp"
 #include "ui/overlay/series_probe.hpp"
 #include "ui/workspace/figure_serializer.hpp"
 

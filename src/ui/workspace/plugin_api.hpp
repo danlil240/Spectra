@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-#include "plugin_guard.hpp"
+#include "core/plugin_guard.hpp"
 #include "plugin_manifest.hpp"
 
 // Cross-platform symbol export macro for plugin entry points.

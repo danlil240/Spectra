@@ -384,7 +384,6 @@ foreach(_ui_src
     src/ui/animation/camera_animator.cpp
     src/ui/animation/animation_curve_editor.cpp
     src/ui/animation/mode_transition.cpp
-    src/ui/imgui/axes3d_renderer.cpp
     src/ui/window/window_manager.cpp
     src/ui/window/window_glfw_callbacks.cpp
     src/ui/window/window_lifecycle.cpp
@@ -899,7 +898,6 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/workspace/layout_session.cpp
         src/ui/commands/shortcut_config.cpp
         src/ui/workspace/plugin_api.cpp
-        src/ui/workspace/plugin_guard.cpp
         src/ui/workspace/plugin_manifest.cpp
         src/ui/workspace/plugin_ui_registry.cpp
         src/ui/workspace/host_build_id.cpp

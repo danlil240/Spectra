@@ -277,6 +277,7 @@ set(SPECTRA_UNIT_TESTS
     test_plugin_api
     test_workspace_v3
     test_layout_bindings
+    test_addon_settings
     test_phase3_integration
     test_math3d
     test_3d_pipelines

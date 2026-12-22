@@ -63,6 +63,17 @@ class WindowHostImpl final : public WindowHost
         return ui_.imgui_ui->add_frame_update(std::move(fn));
     }
     void remove_frame_update(uint64_t id) override { ui_.imgui_ui->remove_frame_update(id); }
+    void add_file_settings(const std::string&       plugin_name,
+                           AddonSettings::SaveFn    save,
+                           AddonSettings::RestoreFn restore) override
+    {
+        ui_.addon_settings.add(plugin_name, std::move(save), std::move(restore));
+    }
+    void file_settings_changed() override { ui_.document.mark_modified(); }
+    void remove_file_settings(const std::string& plugin_name) override
+    {
+        ui_.addon_settings.remove(plugin_name);
+    }
     ui::logs::LogBrowserPanel* log_browser() override { return &ui_.log_browser_panel; }
     bool                       open_path(const std::string& path) override
     {

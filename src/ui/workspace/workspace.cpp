@@ -450,6 +450,18 @@ std::string Workspace::serialize_json(const WorkspaceData& data)
     if (!data.dock_state.empty())
         os << R"(  "dock_state": ")" << escape_json_text(data.dock_state) << "\",\n";
 
+    // Add-on settings (optional key, brace-escaped like dock_state).
+    if (!data.addon_settings.empty())
+    {
+        os << "  \"addon_settings\": [\n";
+        size_t n = 0;
+        for (const auto& [addon, text] : data.addon_settings)
+            os << R"(    {"addon": ")" << escape_json_text(addon) << R"(", "text": ")"
+               << escape_json_text(text) << "\"}"
+               << (++n < data.addon_settings.size() ? ",\n" : "\n");
+        os << "  ],\n";
+    }
+
     // Last export directory
     os << R"(  "last_export_dir": ")" << escape_json(data.last_export_dir) << "\"\n";
     os << "}\n";
@@ -1113,6 +1125,13 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
 
     // Dock arrangement (absent in files written before workspaces stored it)
     data.dock_state = read_string_value(json, "dock_state");
+
+    data.addon_settings.clear();
+    for (const auto& entry : parse_json_array(json, "addon_settings"))
+    {
+        if (std::string addon = read_string_value(entry, "addon"); !addon.empty())
+            data.addon_settings[std::move(addon)] = read_string_value(entry, "text");
+    }
 
     // Last export directory (versionless — graceful default for old files)
     data.last_export_dir = read_string_value(json, "last_export_dir");

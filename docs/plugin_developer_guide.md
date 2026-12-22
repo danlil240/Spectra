@@ -658,6 +658,12 @@ spectra_native_plugin_entry();   // {SPECTRA_BUILD_ID, create}
   empty window, and Log Browser file views (`ui/logs/log_file_view.hpp`: a
   richer view of the log files it understands). `detach_window()` removes all
   of it; the GPU is idle then, so GPU objects can be released.
+- `WindowHost::add_file_settings()` stores a text of the plugin in the window's
+  file (File > Save, layouts, autosave) under the plugin's name. A file opened
+  without the plugin keeps the text and says which add-on it belongs to. Leave
+  paths, hosts and devices out of what goes into a layout
+  (`AddonSettings::Target::Layout`), and call `file_settings_changed()` when the
+  user changes one of these settings. Per-user settings belong in `config_dir()`.
 - `shutdown()` runs after every window is detached. The library stays loaded
   until the process exits.
 - Everything runs on the main thread, except `request_redraw()`, which any

@@ -247,8 +247,14 @@ TEST(Column, MemoryBytes)
     EXPECT_EQ(arr.memory_bytes(), 0u);
 
     arr.push_back(1.0f);
-    // One chunk allocated with capacity 1024
+    // The first chunk grows with its samples: a short column stays small.
+    EXPECT_LE(arr.memory_bytes(), 64 * sizeof(float));
+    for (int i = 0; i < 1023; ++i)
+        arr.push_back(1.0f);
     EXPECT_EQ(arr.memory_bytes(), 1024 * sizeof(float));
+    // The next one is allocated whole, so its samples never move.
+    arr.push_back(1.0f);
+    EXPECT_EQ(arr.memory_bytes(), 2048 * sizeof(float));
 }
 
 // ─── Move semantics ─────────────────────────────────────────────────────────

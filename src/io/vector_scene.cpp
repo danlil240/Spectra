@@ -48,6 +48,7 @@
 #include "core/axes3d.hpp"
 #include "core/axes3d_box.hpp"
 #include "core/axis_scale.hpp"
+#include "core/data_origin.hpp"
 #include "core/figure_layout.hpp"
 #include "core/colorbar_layout.hpp"
 #include "core/image_colormap.hpp"
@@ -1068,6 +1069,32 @@ std::vector<Color> point_colors(const SeriesPrimitive& p, std::span<const float>
     return out;
 }
 
+// Samples as floats that resolve the view from @p lo to @p hi (relative to the
+// series offset): the array they are in, or a copy in @p owned.  Doubles are given
+// relative to a value near the view when floats need that; it is added to
+// @p offset.
+std::span<const float> floats_for_view(const data::SampleView& samples,
+                                       double                  lo,
+                                       double                  hi,
+                                       std::vector<float>&     owned,
+                                       double&                 offset)
+{
+    if (samples.contiguous())
+        return samples.floats();
+    const double view[] = {lo, hi};
+    const double origin = samples.has_doubles() ? detail::choose_data_origin(view) : 0.0;
+    owned.reserve(samples.size());
+    samples.for_each_run(0,
+                         samples.size(),
+                         [&](auto run, size_t)
+                         {
+                             for (const double v : run)
+                                 owned.push_back(static_cast<float>(v - origin));
+                         });
+    offset += origin;
+    return owned;
+}
+
 // A series drawn by its module (draw/series_module.hpp): the primitives the
 // renderer draws, from the same geometry on the CPU.
 void emit_module_series(SceneContext&       c,
@@ -1090,13 +1117,23 @@ void emit_module_series(SceneContext&       c,
     const double         x0   = from_axis_space(m.xscale, m.x_min);
     const double         x1   = from_axis_space(m.xscale, m.x_max);
     const SeriesGeometry g    = geometry_in_view(module, src, std::min(x0, x1), std::max(x0, x1));
-    const double         xoff = g.x_origin(s);
-    const double         yoff = g.y_origin(s);
+    double               xoff = g.x_origin(s);
+    double               yoff = g.y_origin(s);
+    // Only types without fills and outliers have points that move the offsets.
+    std::vector<float> owned_x;
+    std::vector<float> owned_y;
+    const auto         gx       = floats_for_view(g.x, x0 - xoff, x1 - xoff, owned_x, xoff);
+    const auto         gy       = floats_for_view(g.y,
+                                    from_axis_space(m.yscale, m.y_min) - yoff,
+                                    from_axis_space(m.yscale, m.y_max) - yoff,
+                                    owned_y,
+                                    yoff);
+    const bool         borrowed = !copy && g.owned[0].empty() && owned_x.empty() && owned_y.empty();
     for (const SeriesPrimitive& p : draws.items())
     {
         const bool outliers = p.points == SeriesPrimitive::Points::Outliers;
-        const auto xs       = outliers ? g.outlier_x : g.x;
-        const auto ys       = outliers ? g.outlier_y : g.y;
+        const auto xs       = outliers ? g.outlier_x : gx;
+        const auto ys       = outliers ? g.outlier_y : gy;
         // Samples of a line: the geometry may be a reduced copy of them.
         const size_t samples = p.samples ? std::min({size_t{p.count}, xs.size(), ys.size()}) : 0;
         switch (p.kind)
@@ -1159,7 +1196,7 @@ void emit_module_series(SceneContext&       c,
                              p.color.a * density,
                              colors,
                              mk.edge_mix,
-                             /*borrow=*/every_point && !copy && g.owned[0].empty());
+                             /*borrow=*/every_point && borrowed);
                 break;
             }
             case SeriesPrimitive::Kind::Image:

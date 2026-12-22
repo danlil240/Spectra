@@ -144,28 +144,7 @@ class ChunkedLineSeries : public Series
 
     /// The stored values of one storage chunk, without a copy: floats() or
     /// doubles() has them, the other is empty.
-    class ChunkView
-    {
-       public:
-        ChunkView() = default;
-        ChunkView(std::span<const float> floats, std::span<const double> doubles)
-            : floats_(floats), doubles_(doubles)
-        {
-        }
-
-        [[nodiscard]] std::size_t size() const { return floats_.size() + doubles_.size(); }
-        [[nodiscard]] bool        empty() const { return size() == 0; }
-        [[nodiscard]] double      operator[](std::size_t i) const
-        {
-            return doubles_.empty() ? static_cast<double>(floats_[i]) : doubles_[i];
-        }
-        [[nodiscard]] std::span<const float>  floats() const { return floats_; }
-        [[nodiscard]] std::span<const double> doubles() const { return doubles_; }
-
-       private:
-        std::span<const float>  floats_;
-        std::span<const double> doubles_;
-    };
+    using ChunkView = SampleChunk;
 
     /// x and y share the same chunk layout, so x_chunk(i)[k] pairs with
     /// y_chunk(i)[k].

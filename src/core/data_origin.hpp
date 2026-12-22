@@ -9,7 +9,7 @@ namespace spectra::detail
 {
 
 // Pick the double-precision origin that the double data setters subtract
-// before storing float offsets (logical value = origin + stored float).
+// before storing the values (logical value = origin + stored value).
 //
 // Returns 0 when float already represents the data well, so ordinary data
 // keeps its plain values in x_data()/y_data().  When the values are large
@@ -75,22 +75,14 @@ inline void pick_stream_origins(double  x,
         y_offset = choose_stream_origin(y);
 }
 
-// Float storage for an absolute (double) streamed point.
-struct StoredPoint
+// Doubles relative to `origin`.
+inline std::vector<double> to_offsets(std::span<const double> values, double origin)
 {
-    float x;
-    float y;
-};
-
-inline StoredPoint to_stored_point(double  x,
-                                   double  y,
-                                   bool    x_empty,
-                                   bool    y_empty,
-                                   double& x_offset,
-                                   double& y_offset)
-{
-    pick_stream_origins(x, y, x_empty, y_empty, x_offset, y_offset);
-    return {static_cast<float>(x - x_offset), static_cast<float>(y - y_offset)};
+    std::vector<double> out(values.begin(), values.end());
+    if (origin != 0.0)
+        for (double& v : out)
+            v -= origin;
+    return out;
 }
 
 // Convert doubles to float offsets from `origin` (computed in double).

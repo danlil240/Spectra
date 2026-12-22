@@ -2,9 +2,56 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
+
+#include "data/float_scan.hpp"
 
 namespace spectra::data
 {
+
+namespace
+{
+
+template <typename T>
+void add_each(Bounds& b, std::span<const T> values, double offset)
+{
+    for (const T v : values)
+        b.add(static_cast<double>(v), offset);
+}
+
+void add_run(Bounds& b, std::span<const double> values, double offset)
+{
+    add_each(b, values, offset);
+}
+
+void add_run(Bounds& b, std::span<const float> values, double offset)
+{
+    const FiniteRange r = finite_range(values, 0.0f);
+    if (!r.finite)
+    {
+        add_each(b, values, offset);
+        return;
+    }
+    Bounds run{.has = true, .min = r.min, .max = r.max};
+    if (run.min + offset > 0.0)
+    {
+        run.has_positive = true;
+        run.min_positive = run.min;
+    }
+    else if (run.max + offset > 0.0)
+    {
+        if (offset != 0.0)   // it moves the zero of the axis into the run
+        {
+            add_each(b, values, offset);
+            return;
+        }
+        run.has_positive = r.has_above;
+        run.min_positive = r.min_above;
+    }
+    b.add(run);
+}
+
+}   // namespace
 
 void Bounds::add(double v, double offset)
 {
@@ -55,8 +102,9 @@ const Bounds& BlockBounds::update(const Column& column, double offset)
     {
         Bounds              b;
         const std::uint64_t stop = std::min((block + 1) * BLOCK, end);
-        for (std::uint64_t i = std::max(block * BLOCK, begin); i < stop; ++i)
-            b.add(column[i - begin], offset);
+        column.for_each_run(std::max(block * BLOCK, begin) - begin,
+                            stop - begin,
+                            [&](auto run, std::size_t) { add_run(b, run, offset); });
         return b;
     };
 

@@ -16,6 +16,7 @@
 
 #include "core/axis_scale.hpp"
 #include "core/image_colormap.hpp"
+#include "core/series_columns.hpp"
 #include "data/line_decimation.hpp"
 #include "draw/plot_colors.hpp"
 #include "draw/plot_theme.hpp"
@@ -93,12 +94,12 @@ bool Renderer::line_wants_m4(const LineSeries& line, const LineView& view)
         || line.point_count() <= view.columns * data::M4_MIN_POINTS_PER_COLUMN)
         return false;
     const double xoff  = line.x_offset();
-    const auto   range = compute_line_draw_range(line.x_data(),
+    const auto   range = compute_line_draw_range(x_samples(line),
                                                line.point_count(),
                                                true,
                                                true,
-                                               static_cast<float>(view.x_min - xoff),
-                                               static_cast<float>(view.x_max - xoff));
+                                               view.x_min - xoff,
+                                               view.x_max - xoff);
     return data::should_m4_decimate(range.pt_count, view.columns);
 }
 
@@ -120,23 +121,25 @@ bool Renderer::upload_line_geometry(LineSeries&    line,
     }
 
     const size_t n    = line.point_count();
-    const auto   xs   = line.x_data().first(n);
-    const auto   ys   = line.y_data().first(n);
+    const auto   xs   = x_samples(line).first(n);
+    const auto   ys   = y_samples(line).first(n);
     const double xoff = line.x_offset();
     const double yoff = line.y_offset();
 
     // 1. Points the line goes through: all of them, or the M4 selection of
     //    the visible ones (bucketed by pixel column in axis space).
-    std::span<const float> px = xs;
-    std::span<const float> py = ys;
+    std::vector<double>& px = line_x_scratch_;
+    std::vector<double>& py = line_y_scratch_;
+    px.clear();
+    py.clear();
     if (decimate)
     {
         const auto   range = compute_line_draw_range(xs,
                                                    n,
                                                    true,
                                                    true,
-                                                   static_cast<float>(line_view_.x_min - xoff),
-                                                   static_cast<float>(line_view_.x_max - xoff));
+                                                   line_view_.x_min - xoff,
+                                                   line_view_.x_max - xoff);
         const double ax0   = to_axis_space(xscale, line_view_.x_min);
         const double ax1   = to_axis_space(xscale, line_view_.x_max);
         const double col_w =
@@ -148,18 +151,20 @@ bool Renderer::upload_line_geometry(LineSeries&    line,
             range.first_pt,
             static_cast<size_t>(range.first_pt) + range.pt_count,
             line_view_.columns,
-            [&](size_t i)
-            { return (to_axis_space(xscale, static_cast<double>(xs[i]) + xoff) - ax0) * inv_w; },
+            [&](size_t i) { return (to_axis_space(xscale, xs[i] + xoff) - ax0) * inv_w; },
             line_keep_scratch_);
-        line_x_scratch_.resize(line_keep_scratch_.size());
-        line_y_scratch_.resize(line_keep_scratch_.size());
-        for (size_t k = 0; k < line_keep_scratch_.size(); ++k)
+        for (const uint32_t i : line_keep_scratch_)
         {
-            line_x_scratch_[k] = xs[line_keep_scratch_[k]];
-            line_y_scratch_[k] = ys[line_keep_scratch_[k]];
+            px.push_back(xs[i]);
+            py.push_back(ys[i]);
         }
-        px = line_x_scratch_;
-        py = line_y_scratch_;
+    }
+    else
+    {
+        const auto add_to = [](std::vector<double>& out)
+        { return [&out](auto run, size_t) { out.insert(out.end(), run.begin(), run.end()); }; };
+        xs.for_each_run(0, n, add_to(px));
+        ys.for_each_run(0, n, add_to(py));
     }
 
     // 2. Step corners, added in data space (as the SVG/PDF export does).
@@ -167,9 +172,13 @@ bool Renderer::upload_line_geometry(LineSeries&    line,
     {
         step_x_scratch_.clear();
         step_y_scratch_.clear();
-        data::expand_steps(px, py, ds, step_x_scratch_, step_y_scratch_);
-        px = step_x_scratch_;
-        py = step_y_scratch_;
+        data::expand_steps(std::span<const double>(px),
+                           std::span<const double>(py),
+                           ds,
+                           step_x_scratch_,
+                           step_y_scratch_);
+        px.swap(step_x_scratch_);
+        py.swap(step_y_scratch_);
     }
 
     // 3. Line vertices, then (steps with markers) the data points for markers.
@@ -195,12 +204,11 @@ bool Renderer::upload_line_geometry(LineSeries&    line,
     }
     if (upload_scratch_.size() < total * stride)
         upload_scratch_.resize(total * stride);
-    auto put = [&](size_t slot, float x, float y)
+    auto put = [&](size_t slot, double x, double y)
     {
-        upload_scratch_[slot * 2] =
-            static_cast<float>(to_axis_space(xscale, static_cast<double>(x) + xoff) - origin_x);
+        upload_scratch_[slot * 2] = static_cast<float>(to_axis_space(xscale, x + xoff) - origin_x);
         upload_scratch_[slot * 2 + 1] =
-            static_cast<float>(to_axis_space(yscale, static_cast<double>(y) + yoff) - origin_y);
+            static_cast<float>(to_axis_space(yscale, y + yoff) - origin_y);
     };
     for (size_t i = 0; i < line_count; ++i)
         put(i, px[i], py[i]);
@@ -430,8 +438,6 @@ void Renderer::upload_series_data(Series&   series,
         gpu.view_points               = geometry.of_view;
         gpu.view_x_min                = line_view_.x_min;
         gpu.view_x_max                = line_view_.x_max;
-        const float* x_data           = geometry.x.data();
-        const float* y_data           = geometry.y.data();
         const size_t count            = std::min(geometry.x.size(), geometry.y.size());
 
         if (count == 0)
@@ -474,15 +480,26 @@ void Renderer::upload_series_data(Series&   series,
         // y) fold into the effective origin: uploaded = (x + xoff) - origin_x.
         const double xoff = geometry.x_origin(series);
         const double yoff = geometry.y_origin(series);
-        for (size_t i = 0; i < count; ++i)
+        const auto   put  = [&](const data::SampleView& samples, size_t component, auto&& map)
         {
-            const size_t base         = i * stride_floats;
-            upload_scratch_[base]     = map_x(static_cast<double>(x_data[i]) + xoff);
-            upload_scratch_[base + 1] = map_y(static_cast<double>(y_data[i]) + yoff);
-            if (use_scatter_colormap)
+            samples.for_each_run(0,
+                                 count,
+                                 [&](auto run, size_t at)
+                                 {
+                                     float* out =
+                                         upload_scratch_.data() + at * stride_floats + component;
+                                     for (size_t i = 0; i < run.size(); ++i)
+                                         out[i * stride_floats] = map(static_cast<double>(run[i]));
+                                 });
+        };
+        put(geometry.x, 0, [&](double v) { return map_x(v + xoff); });
+        put(geometry.y, 1, [&](double v) { return map_y(v + yoff); });
+        if (use_scatter_colormap)
+        {
+            for (size_t i = 0; i < count; ++i)
             {
-                upload_scratch_[base + 2] = geometry.values[i];
-                upload_scratch_[base + 3] = 0.0f;
+                upload_scratch_[i * stride_floats + 2] = geometry.values[i];
+                upload_scratch_[i * stride_floats + 3] = 0.0f;
             }
         }
 

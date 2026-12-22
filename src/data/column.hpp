@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -8,8 +9,8 @@
 namespace spectra::data
 {
 
-/// A growing column of samples in fixed-size chunks.  An append never moves
-/// existing samples, and dropping old ones frees whole chunks.
+/// A growing column of samples in chunks of a fixed size.  An append never moves
+/// the samples of a full chunk, and dropping old ones frees whole chunks.
 ///
 /// A chunk holds floats until it gets a value that a float cannot hold exactly;
 /// then that chunk and the ones after it hold doubles.  Float data costs 4 bytes
@@ -27,7 +28,8 @@ class Column
     /// Samples per chunk.
     [[nodiscard]] std::size_t chunk_size() const { return chunk_size_; }
     [[nodiscard]] std::size_t chunk_count() const { return chunks_.size(); }
-    /// Allocated bytes, unused capacity included.
+    /// Allocated bytes, unused capacity included.  The first chunk grows with its
+    /// samples, so a short column stays small; the others are allocated whole.
     [[nodiscard]] std::size_t memory_bytes() const;
     /// True while any chunk holds doubles.
     [[nodiscard]] bool has_doubles() const;
@@ -41,7 +43,7 @@ class Column
         const std::size_t p     = index + front_offset_;
         const Chunk&      chunk = chunks_[shift_ >= 0 ? p >> shift_ : p / chunk_size_];
         const std::size_t k     = shift_ >= 0 ? p & (chunk_size_ - 1) : p % chunk_size_;
-        return chunk.doubles.empty() ? static_cast<double>(chunk.floats[k]) : chunk.doubles[k];
+        return chunk.is_double ? chunk.doubles[k] : static_cast<double>(chunk.floats[k]);
     }
 
     /// Samples of chunk @p index: one of the two spans holds them.
@@ -54,27 +56,60 @@ class Column
     /// Samples in the first chunk (fewer than chunk_size() after erase_front()).
     [[nodiscard]] std::size_t front_chunk_count() const;
 
+    /// Calls f(std::span<const float> or std::span<const double>, index of its
+    /// first sample) for the runs that make up samples [begin, end).
+    template <typename F>
+    void for_each_run(std::size_t begin, std::size_t end, F&& f) const
+    {
+        end = std::min(end, size_);
+        while (begin < end)
+        {
+            const std::size_t p = begin + front_offset_;
+            const std::size_t k = p % chunk_size_;
+            const std::size_t n = std::min(chunk_size_ - k, end - begin);
+            const Chunk&      c = chunks_[p / chunk_size_];
+            if (c.is_double)
+                f(std::span<const double>(c.doubles).subspan(k, n), begin);
+            else
+                f(std::span<const float>(c.floats).subspan(k, n), begin);
+            begin += n;
+        }
+    }
+
     /// Up to @p count samples from @p offset, rounded to float.
     [[nodiscard]] std::vector<float> read_floats(std::size_t offset, std::size_t count) const;
 
     void push_back(float value);
     void push_back(double value);
     void append(std::span<const float> values);
+    void append(std::span<const double> values);
+
+    /// Replaces sample @p index.
+    void set(std::size_t index, double value);
 
     void clear();
     /// Removes the first @p count samples; returns how many were removed.
     std::size_t erase_front(std::size_t count);
+    /// Removes the last @p count samples; returns how many were removed.
+    std::size_t erase_back(std::size_t count);
     /// Moves the samples into chunks of another size.
     void set_chunk_size(std::size_t chunk_size);
+    /// Moves the samples so that the first chunk starts with the first one.
+    void align_front();
 
    private:
     struct Chunk
     {
-        std::vector<float>  floats;    // chunk_size_ values, or none
-        std::vector<double> doubles;   // the same: one of the two is in use
+        std::vector<float>  floats;    // the samples so far, or
+        std::vector<double> doubles;   // the same when is_double
+        bool                is_double = false;
     };
 
-    Chunk& chunk_for_push();
+    Chunk& chunk_for_push(bool doubles);
+    template <typename T>
+    void        grow(std::vector<T>& values, std::size_t count) const;
+    static void to_doubles(Chunk& chunk);
+    void        rebuild(std::size_t chunk_size);
 
     std::vector<Chunk> chunks_;
     std::size_t        chunk_size_;

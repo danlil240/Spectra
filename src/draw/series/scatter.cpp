@@ -1,3 +1,4 @@
+#include "core/series_columns.hpp"
 #include "draw/series/modules.hpp"
 
 namespace spectra
@@ -10,8 +11,8 @@ SeriesGeometry geometry(const Series& s)
 {
     const auto&    scatter = static_cast<const ScatterSeries&>(s);
     SeriesGeometry g;
-    g.x = scatter.x_data().first(scatter.point_count());
-    g.y = scatter.y_data().first(scatter.point_count());
+    g.x = x_samples(scatter).first(scatter.point_count());
+    g.y = y_samples(scatter).first(scatter.point_count());
     if (scatter.has_colormap())
         g.values = scatter.color_values_data();
     return g;

@@ -880,11 +880,18 @@ struct PointsBackend : DrawLogBackend
 constexpr double DAY_LATER = 1'700'000'000.0 + 86'400.0;
 
 // 1 kHz over the ten seconds a day after the stream's first sample.
-void fill_day_long_stream(ChunkedLineSeries& s)
+void fill_day_long_stream(Series& s)
 {
     s.append(1'700'000'000.0, 0.0);
     for (int i = 0; i < 10'000; ++i)
         s.append(DAY_LATER + i * 1e-3, i % 2 ? 1.0 : -1.0);
+}
+
+size_t points_of(const Series& s)
+{
+    if (const auto* line = dynamic_cast<const LineSeries*>(&s))
+        return line->point_count();
+    return dynamic_cast<const ScatterSeries&>(s).point_count();
 }
 
 }   // namespace
@@ -941,6 +948,55 @@ TEST(SeriesDraws, ADayLongStreamDrawsEveryMillisecond)
         xs.insert(x);
     EXPECT_GE(count, 100u);
     EXPECT_EQ(xs.size(), count);
+}
+
+TEST(SeriesDraws, ADayLongLineAndScatterDrawEveryMillisecond)
+{
+    for (const bool scatter : {false, true})
+    {
+        SCOPED_TRACE(scatter);
+        Figure  fig({.width = 1200, .height = 800});
+        auto&   ax = fig.subplot(1, 1, 1);
+        Series& s  = scatter ? static_cast<Series&>(ax.scatter()) : static_cast<Series&>(ax.line());
+        fill_day_long_stream(s);
+        ax.xlim(DAY_LATER + 5.0, DAY_LATER + 5.1);
+        ax.ylim(-2.0, 2.0);
+        fig.legend().visible = false;
+        fig.compute_layout();
+
+        PointsBackend    backend;
+        ui::ThemeManager theme;
+        Renderer         renderer{backend, theme};
+        ASSERT_TRUE(renderer.init());
+        renderer.render_figure_content(fig);
+        ASSERT_EQ(backend.points.size(), 2 * points_of(s));
+        // The samples in view, 5.0 to 5.1 s after the jump.
+        for (size_t i = 5001; i < 5101; ++i)
+            ASSERT_NEAR(backend.points[2 * i + 2] - backend.points[2 * i], 1e-3, 2e-5) << i;
+
+        std::set<double> xs;
+        size_t           count = 0;
+        if (!scatter)
+        {
+            const std::string svg = SvgExporter::to_string(fig);
+            const auto        tag = svg.find("class=\"line\"");
+            ASSERT_NE(tag, std::string::npos);
+            const auto  d    = svg.find(" d=\"", tag);
+            std::string path = svg.substr(d + 4, svg.find('"', d + 4) - d - 4);
+            std::replace(path.begin(), path.end(), 'M', ' ');
+            std::istringstream numbers(path);
+            const Rect         vp = ax.viewport();
+            for (double x = 0, y = 0; numbers >> x >> y;)
+            {
+                if (x < vp.x || x > vp.x + vp.w)
+                    continue;
+                xs.insert(x);
+                ++count;
+            }
+            EXPECT_GE(count, 100u);
+            EXPECT_EQ(xs.size(), count);
+        }
+    }
 }
 
 // More points than are drawn at once: zooming in shows the samples themselves.

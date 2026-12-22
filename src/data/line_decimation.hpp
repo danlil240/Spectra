@@ -16,6 +16,8 @@
 #include <spectra/plot_style.hpp>
 #include <vector>
 
+#include "data/sample_view.hpp"
+
 namespace spectra::data
 {
 
@@ -61,6 +63,11 @@ void expand_steps(std::span<const float> x,
                   DrawStyle              style,
                   std::vector<float>&    out_x,
                   std::vector<float>&    out_y);
+void expand_steps(std::span<const double> x,
+                  std::span<const double> y,
+                  DrawStyle               style,
+                  std::vector<double>&    out_x,
+                  std::vector<double>&    out_y);
 
 // Points of matplotlib's stairs(values, edges): a post-step line through
 // (edges[i], values[i]) that ends at (edges[n], values[n-1]).  `edges` must
@@ -91,7 +98,7 @@ struct M4Extrema
     uint32_t hi     = 0;
     bool     finite = true;
 };
-M4Extrema m4_extrema(std::span<const float> y, size_t begin, size_t end);
+M4Extrema m4_extrema(const SampleView& y, size_t begin, size_t end);
 
 // M4 decimation of points [begin, end) of a line whose x is sorted.
 // `column_of(i)` returns point i's pixel column as a double (any value; NaN
@@ -175,7 +182,7 @@ void m4_decimate(std::span<const float> y,
 // `column_of` calls instead of one per point, and the run's extrema come from
 // m4_extrema().  The renderer uses this one.
 template <typename ColumnOf>
-void m4_decimate_sorted(std::span<const float> y,
+void m4_decimate_sorted(const SampleView&      y,
                         size_t                 begin,
                         size_t                 end,
                         size_t                 columns,

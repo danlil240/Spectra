@@ -378,6 +378,7 @@ set(SPECTRA_UNIT_TESTS
     test_plugin_diagnostics
     test_plugin_manifest
     test_column
+    test_series_columns
     test_mapped_file
     test_minmax_levels
     test_chunked_series

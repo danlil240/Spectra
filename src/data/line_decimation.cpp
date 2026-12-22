@@ -1,31 +1,58 @@
 #include "data/line_decimation.hpp"
 
+#include <cmath>
+
 #include "data/float_scan.hpp"
 
 namespace spectra::data
 {
 
-M4Extrema m4_extrema(std::span<const float> y, size_t begin, size_t end)
+namespace
 {
-    M4Extrema  e;
-    const auto run = y.subspan(begin, end - begin);
-    float      mn = 0.0f, mx = 0.0f;
-    e.finite = finite_min_max(run, mn, mx);
-    if (!e.finite)
-        return e;
+
+// Lowest and highest value of a run and where they are first; false when a value
+// is not finite.
+bool run_extrema(std::span<const float> run, double& mn, double& mx, size_t& at_mn, size_t& at_mx)
+{
+    float lo = 0.0f, hi = 0.0f;
+    if (!finite_min_max(run, lo, hi))
+        return false;
     // The run is small enough to still be in cache for this second look.
-    size_t at_mn = 0, at_mx = 0;
-    first_index_of(run, mn, mx, at_mn, at_mx);
-    e.lo = static_cast<uint32_t>(begin + at_mn);
-    e.hi = static_cast<uint32_t>(begin + at_mx);
-    return e;
+    first_index_of(run, lo, hi, at_mn, at_mx);
+    mn = lo;
+    mx = hi;
+    return true;
 }
 
-void expand_steps(std::span<const float> x,
-                  std::span<const float> y,
-                  DrawStyle              style,
-                  std::vector<float>&    out_x,
-                  std::vector<float>&    out_y)
+bool run_extrema(std::span<const double> run, double& mn, double& mx, size_t& at_mn, size_t& at_mx)
+{
+    mn = mx = run[0];
+    at_mn = at_mx = 0;
+    bool finite   = true;
+    for (size_t i = 0; i < run.size(); ++i)
+    {
+        const double v = run[i];
+        finite &= std::isfinite(v);
+        if (v < mn)
+        {
+            mn    = v;
+            at_mn = i;
+        }
+        if (v > mx)
+        {
+            mx    = v;
+            at_mx = i;
+        }
+    }
+    return finite;
+}
+
+template <typename T>
+void expand(std::span<const T> x,
+            std::span<const T> y,
+            DrawStyle          style,
+            std::vector<T>&    out_x,
+            std::vector<T>&    out_y)
 {
     const size_t n = std::min(x.size(), y.size());
     if (n == 0)
@@ -52,7 +79,7 @@ void expand_steps(std::span<const float> x,
                 break;
             case DrawStyle::StepsMid:
             {
-                const float mid = x[i] + (x[i + 1] - x[i]) * 0.5f;
+                const T mid = x[i] + (x[i + 1] - x[i]) * T(0.5);
                 out_x.push_back(mid);
                 out_y.push_back(y[i]);
                 out_x.push_back(mid);
@@ -63,6 +90,55 @@ void expand_steps(std::span<const float> x,
                 break;
         }
     }
+}
+
+}   // namespace
+
+M4Extrema m4_extrema(const SampleView& y, size_t begin, size_t end)
+{
+    M4Extrema e;
+    double    lowest = 0.0, highest = 0.0;
+    y.for_each_run(begin,
+                   end,
+                   [&](auto run, size_t at)
+                   {
+                       double mn = 0.0, mx = 0.0;
+                       size_t at_mn = 0, at_mx = 0;
+                       if (!e.finite || !run_extrema(run, mn, mx, at_mn, at_mx))
+                       {
+                           e.finite = false;
+                           return;
+                       }
+                       if (at == begin || mn < lowest)
+                       {
+                           lowest = mn;
+                           e.lo   = static_cast<uint32_t>(at + at_mn);
+                       }
+                       if (at == begin || mx > highest)
+                       {
+                           highest = mx;
+                           e.hi    = static_cast<uint32_t>(at + at_mx);
+                       }
+                   });
+    return e;
+}
+
+void expand_steps(std::span<const float> x,
+                  std::span<const float> y,
+                  DrawStyle              style,
+                  std::vector<float>&    out_x,
+                  std::vector<float>&    out_y)
+{
+    expand(x, y, style, out_x, out_y);
+}
+
+void expand_steps(std::span<const double> x,
+                  std::span<const double> y,
+                  DrawStyle               style,
+                  std::vector<double>&    out_x,
+                  std::vector<double>&    out_y)
+{
+    expand(x, y, style, out_x, out_y);
 }
 
 void stairs_points(std::span<const float> values,

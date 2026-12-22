@@ -306,16 +306,24 @@ TEST(SeriesProbeSeries, ChunkedLineUsesBinarySearchAcrossChunks)
     EXPECT_FALSE(sample_series_at_x(cs, 5000.0, ProbeMode::Nearest).valid);
 }
 
-TEST(SeriesProbeSeries, ChunkedLineTellsMillisecondsApartAfterADay)
+template <typename S>
+class SeriesProbeLongStream : public testing::Test
 {
-    constexpr double  T0 = 1'700'000'000.0;
-    ChunkedLineSeries cs;
-    cs.append(T0, 0.0);
+};
+using StreamSeries = testing::Types<ChunkedLineSeries, LineSeries, ScatterSeries>;
+TYPED_TEST_SUITE(SeriesProbeLongStream, StreamSeries);
+
+TYPED_TEST(SeriesProbeLongStream, TellsMillisecondsApartAfterADay)
+{
+    constexpr double T0 = 1'700'000'000.0;
+    TypeParam        series;
+    series.append(T0, 0.0);
     for (int i = 0; i < 2000; ++i)
-        cs.append(T0 + 86'400.0 + i * 1e-3, static_cast<double>(i));
+        series.append(T0 + 86'400.0 + i * 1e-3, static_cast<double>(i));
     for (int i = 0; i < 2000; i += 7)
     {
-        const auto s = sample_series_at_x(cs, T0 + 86'400.0 + i * 1e-3 + 2e-4, ProbeMode::Nearest);
+        const auto s =
+            sample_series_at_x(series, T0 + 86'400.0 + i * 1e-3 + 2e-4, ProbeMode::Nearest);
         ASSERT_TRUE(s.valid);
         ASSERT_EQ(s.index, static_cast<size_t>(i) + 1);
         ASSERT_NEAR(s.x, T0 + 86'400.0 + i * 1e-3, 1e-6);

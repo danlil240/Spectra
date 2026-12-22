@@ -8,6 +8,7 @@
 
 #include "backend.hpp"
 #include "data/line_density.hpp"
+#include "data/sample_view.hpp"
 #include "draw/axes3d_view.hpp"
 #include "draw/series3d_module.hpp"
 #include "draw/series_module.hpp"
@@ -54,19 +55,19 @@ struct LineDrawRange
 };
 
 // Compute which segments/points of a polyline to draw.
-//   x          — series-local x values (x_data()).
+//   x          — series-local x values.
 //   n          — number of points actually present on the GPU; clamped to x.size().
 //   x_sorted   — whether x is monotonically non-decreasing (enables culling).
 //   cull       — whether to cull to [local_x_min, local_x_max].
 //   local_x_*  — visible x range in series-local coordinates (absolute - x_offset).
 // Without culling (or when the range is degenerate) every point/segment is drawn.
 // The result never references indices >= min(n, x.size()).
-LineDrawRange compute_line_draw_range(std::span<const float> x,
-                                      size_t                 n,
-                                      bool                   x_sorted,
-                                      bool                   cull,
-                                      float                  local_x_min,
-                                      float                  local_x_max);
+LineDrawRange compute_line_draw_range(const data::SampleView& x,
+                                      size_t                  n,
+                                      bool                    x_sorted,
+                                      bool                    cull,
+                                      double                  local_x_min,
+                                      double                  local_x_max);
 
 // The `n` to pass to compute_line_draw_range for a line: how many of the
 // line's data points the draw range may cover.  A plain line has its points
@@ -840,10 +841,10 @@ class Renderer
     std::vector<float> upload_scratch_;
     // Line geometry scratch (M4 indices, gathered points, step vertices).
     std::vector<uint32_t> line_keep_scratch_;
-    std::vector<float>    line_x_scratch_;
-    std::vector<float>    line_y_scratch_;
-    std::vector<float>    step_x_scratch_;
-    std::vector<float>    step_y_scratch_;
+    std::vector<double>   line_x_scratch_;
+    std::vector<double>   line_y_scratch_;
+    std::vector<double>   step_x_scratch_;
+    std::vector<double>   step_y_scratch_;
     std::vector<float>    dash_phase_scratch_;
     // Logical px per axis-space unit of the 2D axes being drawn (set with its
     // projection in render_axes); used for dash phases.

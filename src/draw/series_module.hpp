@@ -13,14 +13,15 @@
 #include <spectra/series.hpp>
 #include <vector>
 
+#include "data/sample_view.hpp"
 #include "draw/series_draws.hpp"
 
 namespace spectra
 {
 
 // The arrays the primitives index.  Coordinates are relative to x_origin() /
-// y_origin().  Spans borrow from the series, or from `owned` when it has no
-// contiguous points to lend.
+// y_origin().  Views borrow from the series, or from `owned` when it has no
+// such points to lend.
 struct SeriesGeometry
 {
     SeriesGeometry()                                 = default;
@@ -29,7 +30,7 @@ struct SeriesGeometry
     SeriesGeometry(const SeriesGeometry&)            = delete;   // spans into `owned`
     SeriesGeometry& operator=(const SeriesGeometry&) = delete;
 
-    std::span<const float> x, y;
+    data::SampleView       x, y;
     std::span<const float> fill;   // interleaved x, y, alpha
     std::span<const float> outlier_x, outlier_y;
     std::span<const float> values;   // one per point: colour it through a colormap

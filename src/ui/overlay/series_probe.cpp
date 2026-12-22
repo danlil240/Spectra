@@ -1,6 +1,7 @@
 #include "series_probe.hpp"
 
 #include "core/axis_scale.hpp"
+#include "core/series_columns.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -17,15 +18,15 @@ namespace spectra::probe
 namespace
 {
 
-// Random access to the x/y samples of contiguous spans.
-struct SpanSamples
+// Random access to the x/y samples of a series.
+struct ViewSamples
 {
-    std::span<const float> xs;
-    std::span<const float> ys;
+    data::SampleView xs;
+    data::SampleView ys;
 
     size_t size() const { return std::min(xs.size(), ys.size()); }
-    float  x(size_t i) const { return xs[i]; }
-    float  y(size_t i) const { return ys[i]; }
+    double x(size_t i) const { return xs[i]; }
+    double y(size_t i) const { return ys[i]; }
 };
 
 // Random access to the samples of a chunked series, in full precision.
@@ -47,24 +48,7 @@ size_t upper_index(const Samples& d, double lx)
     while (lo < hi)
     {
         const size_t mid = lo + (hi - lo) / 2;
-        if (static_cast<double>(d.x(mid)) <= lx)
-            lo = mid + 1;
-        else
-            hi = mid;
-    }
-    return lo;
-}
-
-// First index whose x is >= lx (x sorted ascending).
-template <typename Samples>
-size_t lower_index(const Samples& d, double lx)
-{
-    size_t lo = 0;
-    size_t hi = d.size();
-    while (lo < hi)
-    {
-        const size_t mid = lo + (hi - lo) / 2;
-        if (static_cast<double>(d.x(mid)) < lx)
+        if (d.x(mid) <= lx)
             lo = mid + 1;
         else
             hi = mid;
@@ -113,7 +97,7 @@ ProbeSample sample_sorted(const Samples& d, double lx, ProbeMode mode, const Pro
     if (hi == n)
     {
         // At or right of the last sample: only an exact hit counts.
-        if (static_cast<double>(d.x(lo)) == lx && finite_xy(d.x(lo), d.y(lo)))
+        if (d.x(lo) == lx && finite_xy(d.x(lo), d.y(lo)))
         {
             out.valid = true;
             out.x     = d.x(lo);
@@ -200,26 +184,27 @@ ProbeSample to_absolute(ProbeSample s, double xoff, double yoff)
 
 }   // namespace
 
-ProbeSample sample_sorted_at_x(std::span<const float> x,
-                               std::span<const float> y,
-                               double                 lx,
-                               ProbeMode              mode,
-                               const ProbeScale&      scale)
+ProbeSample sample_sorted_at_x(const data::SampleView& x,
+                               const data::SampleView& y,
+                               double                  lx,
+                               ProbeMode               mode,
+                               const ProbeScale&       scale)
 {
-    return sample_sorted(SpanSamples{x, y}, lx, mode, scale);
+    return sample_sorted(ViewSamples{x, y}, lx, mode, scale);
 }
 
 namespace
 {
 // True when the finite x values never change direction (all ascending or all
 // descending; NaN gaps allowed), so each x lies on at most one segment run.
-bool finite_x_monotonic(std::span<const float> x)
+bool finite_x_monotonic(const data::SampleView& x)
 {
-    int   dir  = 0;
-    float prev = 0.0f;
-    bool  have = false;
-    for (float v : x)
+    int    dir  = 0;
+    double prev = 0.0;
+    bool   have = false;
+    for (size_t i = 0; i < x.size(); ++i)
     {
+        const double v = x[i];
         if (!std::isfinite(v))
             continue;
         if (have && v != prev)
@@ -236,11 +221,11 @@ bool finite_x_monotonic(std::span<const float> x)
 }
 }   // namespace
 
-ProbeSample sample_unsorted_at_x(std::span<const float> x,
-                                 std::span<const float> y,
-                                 double                 lx,
-                                 ProbeMode              mode,
-                                 const ProbeScale&      scale)
+ProbeSample sample_unsorted_at_x(const data::SampleView& x,
+                                 const data::SampleView& y,
+                                 double                  lx,
+                                 ProbeMode               mode,
+                                 const ProbeScale&       scale)
 {
     ProbeSample  out;
     const size_t n = std::min(x.size(), y.size());
@@ -267,7 +252,7 @@ ProbeSample sample_unsorted_at_x(std::span<const float> x,
                 // a value (edge of a NaN gap).
                 for (size_t k : {i, i + 1})
                 {
-                    if (static_cast<double>(x[k]) == lx && finite_xy(x[k], y[k]))
+                    if (x[k] == lx && finite_xy(x[k], y[k]))
                     {
                         out.valid = true;
                         out.x     = x[k];
@@ -298,7 +283,7 @@ ProbeSample sample_unsorted_at_x(std::span<const float> x,
                 out.y = y1;
             return out;
         }
-        if (n == 1 && static_cast<double>(x[0]) == lx && finite_xy(x[0], y[0]))
+        if (n == 1 && x[0] == lx && finite_xy(x[0], y[0]))
         {
             out.valid = true;
             out.x     = x[0];
@@ -358,8 +343,8 @@ ProbeSample sample_series_at_x(const Series& s,
         // Markers without a line connect nothing: read the nearest sample.
         const ProbeMode m = ls->line_style() == LineStyle::None ? ProbeMode::Nearest : mode;
         const auto      r = ls->x_is_sorted()
-                                ? sample_sorted_at_x(ls->x_data(), ls->y_data(), lx, m, sc)
-                                : sample_unsorted_at_x(ls->x_data(), ls->y_data(), lx, m, sc);
+                                ? sample_sorted_at_x(x_samples(*ls), y_samples(*ls), lx, m, sc)
+                                : sample_unsorted_at_x(x_samples(*ls), y_samples(*ls), lx, m, sc);
         return to_absolute(r, xoff, yoff);
     }
     if (const auto* sc = dynamic_cast<const ScatterSeries*>(&s))
@@ -368,9 +353,10 @@ ProbeSample sample_series_at_x(const Series& s,
         // sampled along x (time series drawn with markers) take part.
         if (!sc->x_is_sorted())
             return {};
-        return to_absolute(sample_sorted_at_x(sc->x_data(), sc->y_data(), lx, ProbeMode::Nearest),
-                           xoff,
-                           yoff);
+        return to_absolute(
+            sample_sorted_at_x(x_samples(*sc), y_samples(*sc), lx, ProbeMode::Nearest),
+            xoff,
+            yoff);
     }
     if (const auto* st = dynamic_cast<const StemSeries*>(&s))
     {
@@ -492,11 +478,10 @@ SegmentClosest closest_on_segment(double ax, double ay, double bx, double by, do
     return {t, cx * cx + cy * cy};
 }
 
-IndexRange sorted_window(std::span<const float> x, double lo, double hi)
+IndexRange sorted_window(const data::SampleView& x, double lo, double hi)
 {
-    const SpanSamples d{x, x};
-    size_t            b = lower_index(d, lo);
-    size_t            e = upper_index(d, hi);
+    size_t b = x.lower_bound(lo);
+    size_t e = x.upper_bound(hi);
     if (b > 0)
         --b;
     if (e < x.size())

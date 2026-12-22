@@ -4,10 +4,10 @@
 #include <cmath>
 #include <format>
 #include <limits>
-#include <span>
 
 #include "core/axis_scale.hpp"
 #include "core/datetime_ticks.hpp"
+#include "core/series_columns.hpp"
 #include "data/sorted_x_query.hpp"
 
 namespace spectra::measure
@@ -18,10 +18,10 @@ namespace
 
 struct SeriesSamples
 {
-    std::span<const float> x;
-    std::span<const float> y;
-    size_t                 count  = 0;
-    bool                   sorted = false;
+    data::SampleView x;
+    data::SampleView y;
+    size_t           count  = 0;
+    bool             sorted = false;
 };
 
 SeriesSamples samples_of(const Series& series)
@@ -29,15 +29,15 @@ SeriesSamples samples_of(const Series& series)
     SeriesSamples s;
     if (auto* ls = dynamic_cast<const LineSeries*>(&series))
     {
-        s.x      = ls->x_data();
-        s.y      = ls->y_data();
+        s.x      = x_samples(*ls);
+        s.y      = y_samples(*ls);
         s.count  = ls->point_count();
         s.sorted = ls->x_is_sorted();
     }
     else if (auto* sc = dynamic_cast<const ScatterSeries*>(&series))
     {
-        s.x      = sc->x_data();
-        s.y      = sc->y_data();
+        s.x      = x_samples(*sc);
+        s.y      = y_samples(*sc);
         s.count  = sc->point_count();
         s.sorted = sc->x_is_sorted();
     }
@@ -67,8 +67,8 @@ bool point_at(const Series& series, size_t index, double& x, double& y)
     const SeriesSamples s = samples_of(series);
     if (index >= s.count)
         return false;
-    x = static_cast<double>(s.x[index]) + series.x_offset();
-    y = static_cast<double>(s.y[index]) + series.y_offset();
+    x = s.x[index] + series.x_offset();
+    y = s.y[index] + series.y_offset();
     return true;
 }
 
@@ -87,9 +87,9 @@ bool point_derivative(const Series& series, size_t index, float& dy_dx, double h
     // doubles back in x, e.g. a circle or a trajectory, has no dy/dx there).
     if (lo < index && index < hi)
     {
-        const float a = s.x[index] - s.x[lo];
-        const float b = s.x[hi] - s.x[index];
-        if (!((a > 0.0f && b > 0.0f) || (a < 0.0f && b < 0.0f)))
+        const double a = s.x[index] - s.x[lo];
+        const double b = s.x[hi] - s.x[index];
+        if (!((a > 0.0 && b > 0.0) || (a < 0.0 && b < 0.0)))
             return false;
     }
     if (half_window > 0.0 && std::isfinite(half_window))
@@ -111,7 +111,7 @@ bool point_derivative(const Series& series, size_t index, float& dy_dx, double h
         double n = 0.0, sx = 0.0, sy = 0.0, sxx = 0.0, sxy = 0.0;
         for (size_t k = a; k <= b; ++k)
         {
-            const double x = static_cast<double>(s.x[k]) - xi;
+            const double x = s.x[k] - xi;
             const double y = s.y[k];
             if (!std::isfinite(x) || !std::isfinite(y))
                 continue;
@@ -127,10 +127,10 @@ bool point_derivative(const Series& series, size_t index, float& dy_dx, double h
         dy_dx = static_cast<float>((n * sxy - sx * sy) / den);
         return std::isfinite(dy_dx);
     }
-    const float dx = s.x[hi] - s.x[lo];
-    if (!(std::abs(dx) > 1e-30f))
+    const double dx = s.x[hi] - s.x[lo];
+    if (!(std::abs(dx) > 1e-30))
         return false;
-    dy_dx = (s.y[hi] - s.y[lo]) / dx;
+    dy_dx = static_cast<float>((s.y[hi] - s.y[lo]) / dx);
     return std::isfinite(dy_dx);
 }
 
@@ -149,9 +149,9 @@ bool is_local_extremum(const Series& series, size_t index)
     const SeriesSamples s = samples_of(series);
     if (s.count < 3 || index == 0 || index + 1 >= s.count)
         return false;
-    const float a = s.y[index - 1];
-    const float b = s.y[index];
-    const float c = s.y[index + 1];
+    const double a = s.y[index - 1];
+    const double b = s.y[index];
+    const double c = s.y[index + 1];
     if (!std::isfinite(a) || !std::isfinite(b) || !std::isfinite(c))
         return false;
     return (b >= a && b >= c && (b > a || b > c)) || (b <= a && b <= c && (b < a || b < c));
@@ -218,8 +218,8 @@ SnapPoint snap_to_data(const Axes&        axes,
 
         for (size_t i = begin; i < end; ++i)
         {
-            const double x = static_cast<double>(s.x[i]) + xoff;
-            const double y = static_cast<double>(s.y[i]) + yoff;
+            const double x = s.x[i] + xoff;
+            const double y = s.y[i] + yoff;
             if (!std::isfinite(x) || !std::isfinite(y) || !map.x_drawable(x) || !map.y_drawable(y))
                 continue;
             const double dx = map.to_screen_x(x) - sx;
@@ -506,14 +506,7 @@ std::optional<size_t> drag_index(const Series& series, const AxisMapping& map, d
         const double target = map.to_data_x(sx) - series.x_offset();
         if (!std::isfinite(target))
             return std::nullopt;
-        const auto first = s.x.begin();
-        const auto last  = s.x.begin() + static_cast<std::ptrdiff_t>(s.count);
-        const auto it =
-            std::lower_bound(first,
-                             last,
-                             target,
-                             [](float lhs, double rhs) { return static_cast<double>(lhs) < rhs; });
-        size_t i = static_cast<size_t>(it - first);
+        size_t i = s.x.first(s.count).lower_bound(target);
         if (i >= s.count)
             return s.count - 1;
         if (i > 0)
@@ -532,8 +525,8 @@ std::optional<size_t> drag_index(const Series& series, const AxisMapping& map, d
     size_t best    = s.count;
     for (size_t i = 0; i < s.count; ++i)
     {
-        const double x = static_cast<double>(s.x[i]) + series.x_offset();
-        const double y = static_cast<double>(s.y[i]) + series.y_offset();
+        const double x = s.x[i] + series.x_offset();
+        const double y = s.y[i] + series.y_offset();
         if (!map.x_drawable(x) || !map.y_drawable(y))
             continue;
         const double dx = map.to_screen_x(x) - sx;

@@ -1,8 +1,8 @@
 #pragma once
 
-#include <algorithm>
 #include <cstddef>
-#include <span>
+
+#include "data/sample_view.hpp"
 
 namespace spectra
 {
@@ -17,28 +17,16 @@ struct SortedXQueryRange
 // One neighbor is retained on each side so callers can preserve nearest-point
 // behavior at a snap-window boundary. Small inputs stay linear to avoid binary
 // search overhead.
-inline SortedXQueryRange sorted_x_query_range(std::span<const float> x,
-                                              double                 center,
-                                              double                 radius,
-                                              size_t                 linear_threshold = 64)
+inline SortedXQueryRange sorted_x_query_range(const data::SampleView& x,
+                                              double                  center,
+                                              double                  radius,
+                                              size_t                  linear_threshold = 64)
 {
     if (x.size() <= linear_threshold)
         return {0, x.size()};
 
-    const double range_min = center - radius;
-    const double range_max = center + radius;
-    size_t       begin     = static_cast<size_t>(std::lower_bound(x.begin(),
-                                                        x.end(),
-                                                        range_min,
-                                                        [](float lhs, double rhs)
-                                                        { return static_cast<double>(lhs) < rhs; })
-                                       - x.begin());
-    size_t       end       = static_cast<size_t>(std::upper_bound(x.begin(),
-                                                      x.end(),
-                                                      range_max,
-                                                      [](double lhs, float rhs)
-                                                      { return lhs < static_cast<double>(rhs); })
-                                     - x.begin());
+    size_t begin = x.lower_bound(center - radius);
+    size_t end   = x.upper_bound(center + radius);
     if (begin > 0)
         --begin;
     if (end < x.size())

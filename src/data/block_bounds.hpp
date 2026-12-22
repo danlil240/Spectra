@@ -31,7 +31,8 @@ class BlockBounds
    public:
     static constexpr std::size_t BLOCK = 4096;
 
-    /// Bounds of @p column now.  After Column::clear() call clear() first.
+    /// Bounds of @p column now.  Call clear() first when samples were replaced or
+    /// removed at the end.
     const Bounds& update(const Column& column, double offset);
     void          clear();
 

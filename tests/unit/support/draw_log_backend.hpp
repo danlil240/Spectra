@@ -32,7 +32,9 @@ struct LoggedDraw
     SeriesPushConstants pc{};
     int64_t             scissor[4] = {};
     float               line_width = 1.0f;
-    std::string         geometry;   // the vertices drawn (DrawLogBackend::log_geometry)
+    bool                indexed    = false;   // vertices / first: of the index buffer
+    uint64_t            indices    = 0;       // the index buffer
+    std::string         geometry;             // the vertices drawn (DrawLogBackend::log_geometry)
 };
 
 class DrawLogBackend : public Backend
@@ -139,6 +141,16 @@ class DrawLogBackend : public Backend
                                pc.color[2],
                                pc.color[3],
                                pc.line_width);
+            if (is_3d(d.pipeline))
+            {
+                out += std::format(" op={} size={} extra={},{} params=",
+                                   pc.opacity,
+                                   pc.marker_size,
+                                   pc._pad2[0],
+                                   pc._pad2[1]);
+                for (const float v : pc.dash_pattern)
+                    out += std::format("{},", v);
+            }
             out += std::format(" marker={}/{} dash={}/{} lw={} clip={},{},{},{}{}\n",
                                pc.marker_type,
                                pc.point_size,
@@ -162,6 +174,12 @@ class DrawLogBackend : public Backend
             if (d.pipeline == t)
                 out += d.geometry;
         return out;
+    }
+
+    static bool is_3d(PipelineType t)
+    {
+        return (t >= PipelineType::Line3D && t <= PipelineType::Surface3D_Transparent)
+               || t == PipelineType::Arrow3D;
     }
 
     static std::string name(PipelineType t)
@@ -247,7 +265,11 @@ class DrawLogBackend : public Backend
         check(h.id);
         state_.buffer = h.id;
     }
-    void bind_index_buffer(BufferHandle) override {}
+    void bind_index_buffer(BufferHandle h) override
+    {
+        check(h.id);
+        state_.indices = h.id;
+    }
     void bind_texture(TextureHandle h, uint32_t binding) override
     {
         check(h.id);
@@ -272,7 +294,12 @@ class DrawLogBackend : public Backend
     {
         add(vertices, first, instances, first_instance);
     }
-    void     draw_indexed(uint32_t, uint32_t, int32_t) override {}
+    void draw_indexed(uint32_t indices, uint32_t first, int32_t) override
+    {
+        state_.indexed = true;
+        add(indices, first, 0, 0);
+        state_.indexed = false;
+    }
     bool     readback_framebuffer(uint8_t*, uint32_t, uint32_t) override { return false; }
     uint32_t swapchain_width() const override { return 0; }
     uint32_t swapchain_height() const override { return 0; }
@@ -291,18 +318,29 @@ class DrawLogBackend : public Backend
         draws.push_back(d);
     }
 
-    // " x,y" per vertex of a grid / overlay draw; " x,y,u,v,rgba" per glyph
-    // corner; the hash of the bound buffer for the other pipelines.
+    // " x,y" per vertex of a grid / overlay draw (" x,y,z" in 3D); " x,y,u,v,rgba"
+    // per glyph corner (plus its depth in 3D); the hash of the bound buffers for
+    // the other pipelines.
     std::string geometry(const LoggedDraw& d) const
     {
         const bool lines = d.pipeline == PipelineType::Grid || d.pipeline == PipelineType::Overlay;
-        const bool text  = d.pipeline == PipelineType::Text;
+        const bool lines3d =
+            d.pipeline == PipelineType::Grid3D || d.pipeline == PipelineType::GridOverlay3D;
+        const bool depth = d.pipeline == PipelineType::TextDepth;
+        const bool text  = d.pipeline == PipelineType::Text || depth;
         const auto it    = content_.find(d.buffer);
         if (it == content_.end())
             return {};
-        if (!lines && !text)
-            return std::format(" data={:x}", hash(it->second.data(), it->second.size()));
-        const size_t stride = text ? 24 : 8;   // TextVertex: x, y, z, u, v, rgba
+        if (!lines && !lines3d && !text)
+        {
+            std::string data =
+                std::format(" data={:x}", hash(it->second.data(), it->second.size()));
+            const auto ix = content_.find(d.indices);
+            if (d.indexed && ix != content_.end())
+                data += std::format(" indices={:x}", hash(ix->second.data(), ix->second.size()));
+            return data;
+        }
+        const size_t stride = text ? 24 : lines3d ? 12 : 8;   // TextVertex: x, y, z, u, v, rgba
         std::string  out;
         for (size_t v = d.first; v < size_t{d.first} + d.vertices; ++v)
         {
@@ -310,7 +348,20 @@ class DrawLogBackend : public Backend
                 break;
             float xy[2];
             std::memcpy(xy, it->second.data() + v * stride, sizeof(xy));
+            if (lines3d)
+            {
+                float z = 0.0f;
+                std::memcpy(&z, it->second.data() + v * stride + 8, sizeof(z));
+                out += std::format(" {},{},{}", xy[0], xy[1], z);
+                continue;
+            }
             out += std::format(" {:.2f},{:.2f}", xy[0], xy[1]);
+            if (depth)
+            {
+                float z = 0.0f;
+                std::memcpy(&z, it->second.data() + v * stride + 8, sizeof(z));
+                out += std::format("@{:.4f}", z);
+            }
             if (text)
             {
                 float    uv[2];

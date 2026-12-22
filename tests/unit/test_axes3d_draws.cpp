@@ -1,0 +1,353 @@
+// What a 3D axes draws (grid planes, box, tick marks, arrows, labels and every
+// series type) on the GPU path, through a logging backend, and in SVG / PDF.
+//
+// With SPECTRA_AXES3D_DUMP=<dir> every scene's draws (with their vertices), SVG
+// and PDF are written there, to compare two builds file by file.
+
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <limits>
+#include <string>
+#include <vector>
+
+#include <spectra/axes.hpp>
+#include <spectra/axes3d.hpp>
+#include <spectra/export.hpp>
+#include <spectra/figure.hpp>
+#include <spectra/series3d.hpp>
+#include <spectra/series_shapes3d.hpp>
+
+#include "render/renderer.hpp"
+#include "ui/theme/theme.hpp"
+
+#include "support/draw_log_backend.hpp"
+
+using namespace spectra;
+using spectra::test::DrawLogBackend;
+using spectra::test::LoggedDraw;
+
+namespace
+{
+
+constexpr float NAN_F = std::numeric_limits<float>::quiet_NaN();
+
+const std::vector<float> kX = {0.0f, 1.0f, 2.0f, 3.0f, 4.0f};
+const std::vector<float> kY = {0.0f, 2.0f, 1.0f, 3.0f, 4.0f};
+const std::vector<float> kZ = {1.0f, 0.0f, 2.0f, 4.0f, 3.0f};
+
+const std::vector<float> kGrid = {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f};
+
+std::vector<float> heights(float scale = 1.0f)
+{
+    std::vector<float> z;
+    for (const float y : kGrid)
+        for (const float x : kGrid)
+            z.push_back(scale * std::sin(x) * std::cos(y * 0.7f));
+    return z;
+}
+
+// Two triangles that share an edge, and one apart from them.
+const std::vector<float>    kMeshVertices = {0, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 1, 2, 2,
+                                             1, 0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 0, 2, 0,
+                                             1, 0, 2, 0, 2, 0, 1, 0, 1, 1, 3, 0, 1, 0};
+const std::vector<uint32_t> kMeshIndices  = {0, 1, 2, 0, 2, 3, 4, 5, 6};
+
+Axes3D& cell(Figure& fig, int i)
+{
+    return fig.subplot3d(2, 3, i);
+}
+
+void boxes(Figure& fig)
+{
+    using Plane            = Axes3D::GridPlane;
+    const BoxStyle style[] = {BoxStyle::None, BoxStyle::Back, BoxStyle::Full};
+    for (int i = 0; i < 3; ++i)
+    {
+        auto& ax = cell(fig, i + 1);
+        ax.line3d(kX, kY, kZ);
+        ax.box_style(style[i]);
+    }
+    const Plane planes[] = {Plane::XY, Plane::XZ | Plane::YZ, Plane::None};
+    for (int i = 0; i < 3; ++i)
+    {
+        auto& ax = cell(fig, i + 4);
+        ax.line3d(kX, kY, kZ);
+        ax.grid_planes(planes[i]);
+    }
+    cell(fig, 6).grid(false);
+}
+
+void views(Figure& fig)
+{
+    for (int i = 1; i <= 6; ++i)
+        cell(fig, i).scatter3d(kX, kY, kZ);
+    cell(fig, 1).camera().set_elevation(89.9f);
+    cell(fig, 2).camera().set_up_axis(Camera::UpAxis::Y).set_azimuth(30.0f);
+    cell(fig, 3).camera().set_projection(Camera::ProjectionMode::Orthographic).set_azimuth(200.0f);
+    cell(fig, 4).camera().set_elevation(-35.0f).set_azimuth(120.0f);
+    cell(fig, 5).camera().set_elevation(0.0f).set_azimuth(0.0f);
+    cell(fig, 6).camera().set_distance(4.0f).set_azimuth(290.0f);   // inside the labels
+}
+
+void lights(Figure& fig)
+{
+    for (int i = 1; i <= 6; ++i)
+    {
+        auto& ax = cell(fig, i);
+        ax.surface(kGrid, kGrid, heights());
+        ax.line3d(kX, kY, std::vector<float>(5, 0.8f));
+    }
+    cell(fig, 1).fog(0.6f);
+    cell(fig, 2).light_mode(LightMode::Headlight);
+    cell(fig, 3).lighting_enabled(false);
+    cell(fig, 4).light_dir(0.0f, 0.0f, 0.0f);
+    cell(fig, 5).light_dir(-1.0f, 0.2f, 0.4f);
+    cell(fig, 6).fog(0.3f);
+    cell(fig, 6).light_mode(LightMode::Headlight);
+}
+
+void labels(Figure& fig)
+{
+    auto& named = cell(fig, 1);
+    named.line3d(kX, kY, kZ);
+    named.title("Named axes");
+    named.xlabel("east (m)");
+    named.ylabel("north (m)");
+    named.zlabel("altitude above the launch site (m)");
+    auto& longer = cell(fig, 2);
+    longer.line3d(kX, kY, kZ);
+    longer.title("A title that is far too long to fit above the small 3D plot it belongs to");
+    auto&              offsets = cell(fig, 3);
+    std::vector<float> far     = kX;
+    for (float& v : far)
+        v = 1.0e6f + v * 0.5f;
+    std::vector<float> small = kZ;
+    for (float& v : small)
+        v *= 1.0e-7f;
+    offsets.line3d(far, kY, small);
+    auto& styled = cell(fig, 4);
+    styled.line3d(kX, kY, kZ);
+    styled.title("Styled");
+    styled.axis_style().tick_color = {0.9f, 0.4f, 0.1f, 1.0f};
+    styled.axis_style().tick_size  = 18.0f;
+    styled.axis_style().label_size = 20.0f;
+    styled.axis_style().title_size = 24.0f;
+    auto& tall                     = cell(fig, 5);   // the z arrow runs into the title
+    tall.line3d(kX, kY, kZ);
+    tall.title("Title over the arrow");
+    tall.camera().set_elevation(5.0f).set_distance(4.4f);
+    auto& limits = cell(fig, 6);
+    limits.line3d(kX, kY, kZ);
+    limits.xlim(-2.0, 2.0);
+    limits.ylim(4.0, 0.0);
+    limits.zlim(0.0, 100.0);
+}
+
+void lines(Figure& fig)
+{
+    cell(fig, 1).line3d(kX, kY, kZ).width(4.0f).label("wide");
+    cell(fig, 2).line3d(kX, kY, kZ).opacity(0.4f).label("faint");
+    cell(fig, 3).line3d(kX, kY, kZ).depth_shade(true);
+    std::vector<float> gap = kY;
+    gap[2]                 = NAN_F;
+    cell(fig, 4).line3d(kX, gap, kZ).color({1.0f, 0.2f, 0.2f, 1.0f});
+    cell(fig, 5).line3d(kX, kY, kZ);
+    cell(fig, 5).line3d(kY, kX, kZ).opacity(0.5f);
+    cell(fig, 5).line3d(kZ, kX, kY).visible(false);
+    cell(fig, 6).line3d(std::vector<float>{1.0f}, std::vector<float>{1.0f}, std::vector<float>{1});
+    cell(fig, 6).scatter3d(kX, kY, kZ);
+}
+
+void scatters(Figure& fig)
+{
+    const std::vector<float> values = {0.0f, 1.0f, NAN_F, 3.0f, 4.0f};
+    const std::vector<float> sizes  = {4.0f, 8.0f, 12.0f, 0.0f, 20.0f};
+    cell(fig, 1).scatter3d(kX, kY, kZ).size(9.0f).label("default");
+    cell(fig, 2).scatter3d(kX, kY, kZ).marker_style(MarkerStyle::Square).opacity(0.5f);
+    cell(fig, 3).scatter3d(kX, kY, kZ).color_values(values).colormap(ColormapType::Viridis);
+    cell(fig, 4).scatter3d(kX, kY, kZ).sizes(sizes).depth_shade(true);
+    cell(fig, 5)
+        .scatter3d(kX, kY, kZ)
+        .color_values(values)
+        .colormap(ColormapType::Plasma)
+        .colormap_range(1.0f, 3.0f)
+        .sizes(sizes)
+        .marker_style(MarkerStyle::FilledDiamond);
+    cell(fig, 6).scatter3d(kX, kY, kZ).depth_shade(true).size(14.0f);
+}
+
+void surfaces(Figure& fig)
+{
+    cell(fig, 1).surface(kGrid, kGrid, heights()).label("plain");
+    cell(fig, 2).surface(kGrid, kGrid, heights()).colormap(ColormapType::Viridis);
+    cell(fig, 3)
+        .surface(kGrid, kGrid, heights())
+        .colormap(ColormapType::Jet)
+        .colormap_range(-0.5f, 0.5f)
+        .colormap_alpha(true)
+        .colormap_alpha_range(0.2f, 0.9f);
+    cell(fig, 4).surface(kGrid, kGrid, heights()).opacity(0.5f).ambient(0.6f).specular(0.5f);
+    std::vector<float> hole = heights();
+    hole[14]                = NAN_F;
+    cell(fig, 5).surface(kGrid, kGrid, hole).shininess(80.0f);
+    auto& cut = cell(fig, 6);
+    cut.surface(kGrid, kGrid, heights()).colormap(ColormapType::Viridis);
+    cut.xlim(1.0, 4.0);
+}
+
+void surface_lines(Figure& fig)
+{
+    cell(fig, 1).surface(kGrid, kGrid, heights()).wireframe(true);
+    cell(fig, 2).surface(kGrid, kGrid, heights()).wireframe(true).colormap(ColormapType::Viridis);
+    cell(fig, 3)
+        .surface(kGrid, kGrid, heights())
+        .wireframe(true)
+        .colormap(ColormapType::Viridis)
+        .colormap_alpha(true);
+    cell(fig, 4).surface(kGrid, kGrid, heights()).show_edges(true);
+    cell(fig, 5)
+        .surface(kGrid, kGrid, heights())
+        .show_edges(true)
+        .edge_color({1.0f, 0.0f, 0.0f, 1.0f})
+        .opacity(0.6f);
+    cell(fig, 5).fog(0.5f);
+    cell(fig, 6)
+        .surface(kGrid, kGrid, heights())
+        .colormap(ColormapType::Viridis)
+        .contour_projection(true)
+        .contour_levels(5);
+}
+
+void meshes(Figure& fig)
+{
+    cell(fig, 1).mesh(kMeshVertices, kMeshIndices).label("mesh");
+    cell(fig, 2).mesh(kMeshVertices, kMeshIndices).wireframe(true);
+    cell(fig, 3).mesh(kMeshVertices, kMeshIndices).opacity(0.5f);
+    cell(fig, 4).mesh(kMeshVertices, kMeshIndices).ambient(0.2f).specular(0.9f).shininess(8.0f);
+    cell(fig, 5).mesh(kMeshVertices, kMeshIndices).wireframe(true).opacity(0.4f);
+    cell(fig, 5).fog(0.5f);
+    auto& cut = cell(fig, 6);
+    cut.mesh(kMeshVertices, kMeshIndices);
+    cut.zlim(-1.0, 2.0);
+}
+
+void shapes(Figure& fig)
+{
+    cell(fig, 1).shapes3d().box(0, 0, 0, 1, 2, 1).sphere(2, 0, 0, 0.7f).label("shapes");
+    cell(fig, 2)
+        .shapes3d()
+        .box(0, 0, 0, 1, 1, 1)
+        .shape_color({1.0f, 0.0f, 0.0f, 1.0f})
+        .sphere(2, 0, 0, 0.7f)
+        .shape_color({0.0f, 0.0f, 1.0f, 0.4f})
+        .cone(0, 2, 0, 0, 2, 1, 0.5f);
+    cell(fig, 3)
+        .shapes3d()
+        .cylinder(0, 0, 0, 0, 0, 2, 0.5f)
+        .arrow3d(1, 0, 0, 1, 1, 1)
+        .opacity(0.5f);
+    cell(fig, 4).shapes3d().plane(0, 0, 0, 0, 0, 1).box(0, 0, 1, 1, 1, 1).ambient(0.7f);
+    auto& both = cell(fig, 5);
+    both.shapes3d().sphere(1, 1, 0, 1).shape_color({0.2f, 0.8f, 0.2f, 0.5f});
+    both.surface(kGrid, kGrid, heights(0.5f)).opacity(0.7f);
+    both.line3d(kX, kY, kZ);
+    cell(fig, 6).shapes3d().specular(0.9f).shininess(4.0f).sphere(0, 0, 0, 1);
+}
+
+struct Scene
+{
+    const char* name;
+    void (*fill)(Figure&);
+    float text_scale = 1.0f;   // the UI's, on screen only
+};
+
+const Scene kScenes[] = {
+    {"boxes", boxes},
+    {"views", views},
+    {"lights", lights},
+    {"labels", labels},
+    {"labels_scaled", labels, 1.5f},
+    {"lines", lines},
+    {"scatters", scatters},
+    {"surfaces", surfaces},
+    {"surface_lines", surface_lines},
+    {"meshes", meshes},
+    {"shapes", shapes},
+};
+
+struct GpuFrame
+{
+    DrawLogBackend   backend;
+    ui::ThemeManager theme;
+    Renderer         renderer{backend, theme};
+
+    explicit GpuFrame(Figure& fig, float text_scale = 1.0f)
+    {
+        backend.log_geometry = true;
+        theme.ensure_initialized();
+        EXPECT_TRUE(renderer.init());
+        draw(fig, text_scale);
+    }
+
+    void draw(Figure& fig, float text_scale = 1.0f)
+    {
+        backend.draws.clear();
+        fig.compute_layout();
+        for (const auto& axes : fig.all_axes())
+            if (axes)
+                axes->set_text_scale(text_scale);
+        renderer.render_figure_content(fig);
+        renderer.render_text(static_cast<float>(fig.width()), static_cast<float>(fig.height()));
+        EXPECT_EQ(backend.dead_handles, 0u) << "a draw used a destroyed buffer or texture";
+    }
+};
+
+void write_file(const std::string& name, const std::string& data)
+{
+    const char* dir = std::getenv("SPECTRA_AXES3D_DUMP");
+    if (!dir || !*dir)
+        return;
+    std::filesystem::create_directories(dir);
+    std::ofstream(std::filesystem::path(dir) / name, std::ios::binary) << data;
+}
+
+}   // namespace
+
+TEST(Axes3DDraws, EverySceneDrawsAndExports)
+{
+    for (const bool dark : {true, false})
+        for (const Scene& scene : kScenes)
+        {
+            const std::string name = std::string(scene.name) + (dark ? "_dark" : "_light");
+            SCOPED_TRACE(name);
+            Figure fig({.width = 1200, .height = 800});
+            fig.style().background_override = true;
+            fig.style().background =
+                dark ? Color{0.08f, 0.09f, 0.11f, 1.0f} : Color{1.0f, 1.0f, 1.0f, 1.0f};
+            scene.fill(fig);
+
+            GpuFrame frame(fig, scene.text_scale);
+            EXPECT_NE(frame.backend.geometry_of(PipelineType::Grid3D), "");
+            EXPECT_NE(frame.backend.geometry_of(PipelineType::TextDepth), "");
+            write_file(name + ".draws", frame.backend.full_log());
+
+            // The accent over every series, and the second frame's caches.
+            std::vector<const Series*> all;
+            for (const auto& axes : fig.all_axes())
+                if (axes)
+                    for (const auto& s : axes->series())
+                        all.push_back(s.get());
+            frame.renderer.set_selected_series(all);
+            frame.draw(fig, scene.text_scale);
+            write_file(name + "_selected.draws", frame.backend.full_log());
+
+            const std::string svg = SvgExporter::to_string(fig);
+            EXPECT_NE(svg.find("axes3d"), std::string::npos);
+            write_file(name + ".svg", svg);
+            write_file(name + ".pdf", PdfExporter::to_string(fig));
+        }
+}

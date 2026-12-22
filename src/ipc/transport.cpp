@@ -85,9 +85,17 @@ Connection::~Connection()
     close();
 }
 
-Connection::Connection(Connection&& other) noexcept : fd_(other.fd_)
+std::unique_ptr<Connection> Connection::to_queue(std::vector<Message>& queue)
 {
-    other.fd_ = -1;
+    auto conn    = std::make_unique<Connection>(-1);
+    conn->queue_ = &queue;
+    return conn;
+}
+
+Connection::Connection(Connection&& other) noexcept : fd_(other.fd_), queue_(other.queue_)
+{
+    other.fd_    = -1;
+    other.queue_ = nullptr;
 }
 
 Connection& Connection::operator=(Connection&& other) noexcept
@@ -95,8 +103,10 @@ Connection& Connection::operator=(Connection&& other) noexcept
     if (this != &other)
     {
         close();
-        fd_       = other.fd_;
-        other.fd_ = -1;
+        fd_          = other.fd_;
+        queue_       = other.queue_;
+        other.fd_    = -1;
+        other.queue_ = nullptr;
     }
     return *this;
 }
@@ -168,6 +178,12 @@ bool Connection::write_exact(const uint8_t* buf, size_t len) const
 
 bool Connection::send(const Message& msg)
 {
+    if (queue_)
+    {
+        queue_->push_back(msg);
+        queue_->back().header.payload_len = static_cast<uint32_t>(msg.payload.size());
+        return true;
+    }
     if (fd_ < 0)
         return false;
     auto wire = encode_message(msg);
@@ -234,6 +250,7 @@ void Connection::close()
         fd_close(fd_);
         fd_ = -1;
     }
+    queue_ = nullptr;
 }
 
 // ─── Server ──────────────────────────────────────────────────────────────────

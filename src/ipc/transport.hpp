@@ -5,6 +5,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "message.hpp"
 
@@ -13,6 +14,7 @@ namespace spectra::ipc
 
 // ─── Connection ──────────────────────────────────────────────────────────────
 // Wraps a connected socket fd. Provides send/recv of framed Messages.
+// to_queue() makes one without a socket: what is sent goes into a vector.
 // Not thread-safe — caller must synchronize.
 
 class Connection
@@ -26,8 +28,12 @@ class Connection
     Connection(Connection&& other) noexcept;
     Connection& operator=(Connection&& other) noexcept;
 
-    // Returns true if the underlying fd is valid.
-    bool is_open() const { return fd_ >= 0; }
+    // A connection inside the process: send() appends to @p queue, which must
+    // outlive it, until close().  There is nothing to recv().
+    static std::unique_ptr<Connection> to_queue(std::vector<Message>& queue);
+
+    // Whether send() can work: a valid fd, or a queue.
+    bool is_open() const { return fd_ >= 0 || queue_ != nullptr; }
 
     // Send a complete message. Returns true on success.
     bool send(const Message& msg);
@@ -51,9 +57,10 @@ class Connection
     int fd() const { return fd_; }
 
    private:
-    int fd_               = -1;
-    int recv_timeout_ms_  = -1;
-    int stall_timeout_ms_ = -1;
+    int                   fd_               = -1;
+    std::vector<Message>* queue_            = nullptr;
+    int                   recv_timeout_ms_  = -1;
+    int                   stall_timeout_ms_ = -1;
 
     // Internal: read exactly `len` bytes into `buf`. Returns false on error/EOF
     // or when no data arrives within `first_timeout_ms` (for the first byte) /

@@ -66,6 +66,8 @@ struct DaemonContext
     // Owned by the daemon main loop; paces client changes to the windows.
     // Null: every change goes at once.
     PublishPacer* pacer = nullptr;
+    // False in a LocalClient: REQ_SHOW is refused, with a reason.
+    bool has_windows = true;
 };
 
 // ─── Helper functions (shared across handlers) ─────────────────────────────

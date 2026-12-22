@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -84,6 +85,12 @@ class SamplesChunkAssembler
 // REQ_SET_PROPERTIES, REQ_SHOW, REQ_APPEND_DATA, REQ_REMOVE_SERIES, REQ_CLOSE_FIGURE,
 // REQ_DESTROY_FIGURE, REQ_LIST_FIGURES, REQ_RECONNECT, REQ_DISCONNECT,
 // REQ_GET_SNAPSHOT, REQ_CREATE_AXES, REQ_EXPORT_FIGURE, ...).
+
+// Runs the handler of a client's figure request; nullopt when msg is of
+// another type (a window's or an app's message, a topic).
+std::optional<HandleResult> handle_client_request(DaemonContext&      ctx,
+                                                  ClientSlot&         slot,
+                                                  const ipc::Message& msg);
 
 // ─── SamplesChunkAssembler (inline: header-only so unit tests can use it) ───
 

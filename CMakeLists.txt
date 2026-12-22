@@ -337,6 +337,11 @@ file(GLOB SPECTRA_DAEMON_SOURCES
     src/daemon/figure_store.cpp
     src/daemon/window_feed.cpp
     src/daemon/topic_registry.cpp
+    src/daemon/daemon_server.cpp
+    src/daemon/python_message_handler.cpp
+    src/daemon/topic_message_handler.cpp
+    src/daemon/figure_export.cpp
+    src/daemon/local_client.cpp
     src/agent/window_ops.cpp
     src/agent/window_replica.cpp
     src/agent/window_undo.cpp

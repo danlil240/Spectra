@@ -434,77 +434,6 @@ int main(int argc, char* argv[])
                 case MessageType::ACK_STATE:
                     break;
 
-                // ─── Python request messages ────────────────────────────────
-                case MessageType::REQ_CREATE_FIGURE:
-                    result = handle_req_create_figure(ctx, *it, msg);
-                    break;
-                case MessageType::REQ_CREATE_AXES:
-                    result = handle_req_create_axes(ctx, *it, msg);
-                    break;
-                case MessageType::REQ_ADD_SERIES:
-                    result = handle_req_add_series(ctx, *it, msg);
-                    break;
-                case MessageType::REQ_SET_SAMPLES:
-                    result = handle_req_set_samples(ctx, *it, msg);
-                    break;
-                case MessageType::REQ_SHOW:
-                    result = handle_req_show(ctx, *it, msg);
-                    break;
-                case MessageType::REQ_APPEND_DATA:
-                    result = handle_req_append_data(ctx, *it, msg);
-                    break;
-                case MessageType::REQ_REMOVE_SERIES:
-                    result = handle_req_remove_series(ctx, *it, msg);
-                    break;
-                case MessageType::REQ_CLOSE_FIGURE:
-                    result = handle_req_close_figure(ctx, *it, msg);
-                    break;
-                case MessageType::REQ_SET_PROPERTIES:
-                    result = handle_req_set_properties(ctx, *it, msg);
-                    break;
-                case MessageType::REQ_SET_COLOR_VALUES:
-                    result = handle_req_set_color_values(ctx, *it, msg);
-                    break;
-                case MessageType::REQ_APPLY_STYLE:
-                    result = handle_req_apply_style(ctx, *it, msg);
-                    break;
-                case MessageType::REQ_ADD_ANNOTATION:
-                    result = handle_req_add_annotation(ctx, *it, msg);
-                    break;
-                case MessageType::REQ_CLEAR_ANNOTATIONS:
-                    result = handle_req_clear_annotations(ctx, *it, msg);
-                    break;
-                case MessageType::REQ_ADD_KNOB:
-                    result = handle_req_add_knob(ctx, *it, msg);
-                    break;
-                case MessageType::REQ_DESTROY_FIGURE:
-                    result = handle_req_destroy_figure(ctx, *it, msg);
-                    break;
-                case MessageType::REQ_LIST_FIGURES:
-                    result = handle_req_list_figures(ctx, *it, msg);
-                    break;
-                case MessageType::REQ_RECONNECT:
-                    result = handle_req_reconnect(ctx, *it, msg);
-                    break;
-                case MessageType::REQ_DISCONNECT:
-                    result = handle_req_disconnect(ctx, *it, msg);
-                    break;
-                case MessageType::REQ_GET_SNAPSHOT:
-                    result = handle_req_get_snapshot(ctx, *it, msg);
-                    break;
-                case MessageType::REQ_GET_DOCUMENT:
-                    result = handle_req_get_document(ctx, *it, msg);
-                    break;
-                case MessageType::REQ_ANIM_START:
-                    result = handle_req_anim_start(ctx, *it, msg);
-                    break;
-                case MessageType::REQ_ANIM_STOP:
-                    result = handle_req_anim_stop(ctx, *it, msg);
-                    break;
-                case MessageType::REQ_EXPORT_FIGURE:
-                    result = handle_req_export_figure(ctx, *it, msg);
-                    break;
-
                 // ─── Topics (pub/sub) ───────────────────────────────────────
                 case MessageType::REQ_DECLARE_TOPIC:
                     result = handle_req_declare_topic(ctx, *it, msg);
@@ -523,6 +452,11 @@ int main(int argc, char* argv[])
                     break;
 
                 default:
+                    if (const auto handled = handle_client_request(ctx, *it, msg))
+                    {
+                        result = *handled;
+                        break;
+                    }
                     std::cerr << "[spectra-backend] Unknown message type 0x" << std::hex
                               << static_cast<uint16_t>(msg.header.type) << std::dec
                               << " from window=" << it->window_id << "\n";

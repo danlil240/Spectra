@@ -126,6 +126,7 @@ set(SPECTRA_UNIT_TESTS
     test_set_properties
     test_set_samples
     test_daemon_refusals
+    test_local_client
     test_get_document
     test_figure_ops
     test_figure_lookup
@@ -701,20 +702,12 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
         if(_test STREQUAL "test_offscreen_export_gpu")
             target_include_directories(unit_${_test} SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb)
         endif()
-        # The backend's REQ_EXPORT_FIGURE renderer lives with spectra-backend, not the library.
-        if(_test MATCHES "^test_(python_mpl_api|figure_export_gpu)$")
-            target_sources(unit_${_test} PRIVATE ${CMAKE_SOURCE_DIR}/src/daemon/figure_export.cpp)
-        endif()
         # The backend's message handlers (spectra-backend without its main()).
         if(_test MATCHES "^test_(daemon_refusals|publish_pacer|get_document)$")
             # Single-threaded socket tests: a send that blocks fails, never hangs CI.
             set_tests_properties(unit_${_test} PROPERTIES TIMEOUT 120)
             target_sources(unit_${_test} PRIVATE
-                ${CMAKE_SOURCE_DIR}/src/daemon/daemon_server.cpp
-                ${CMAKE_SOURCE_DIR}/src/daemon/agent_message_handler.cpp
-                ${CMAKE_SOURCE_DIR}/src/daemon/python_message_handler.cpp
-                ${CMAKE_SOURCE_DIR}/src/daemon/topic_message_handler.cpp
-                ${CMAKE_SOURCE_DIR}/src/daemon/figure_export.cpp)
+                ${CMAKE_SOURCE_DIR}/src/daemon/agent_message_handler.cpp)
             target_include_directories(unit_${_test} PRIVATE
                 ${CMAKE_BINARY_DIR}/generated ${CMAKE_BINARY_DIR}/generated/flatbuffers)
             target_include_directories(unit_${_test} SYSTEM PRIVATE ${SPECTRA_FLATBUFFERS_INCLUDE_DIRS})

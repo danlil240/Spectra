@@ -1154,12 +1154,17 @@ if(SPECTRA_USE_PX4 AND TARGET spectra_px4)
         )
     endif()
 
-    # spectra-px4 standalone executable
+    # spectra-px4: the app started for the PX4 add-on.  Where the add-on is a
+    # library that spectra loads, a small program that starts spectra.
     if(SPECTRA_BUILD_APPS AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/adapters/px4/main.cpp)
         add_executable(spectra-px4
             src/adapters/px4/main.cpp
         )
-        target_link_libraries(spectra-px4 PRIVATE spectra_px4_adapter)
+        target_link_libraries(spectra-px4 PRIVATE spectra_px4)
+        if(SPECTRA_PX4_PLUGIN AND SPECTRA_PX4_PLUGIN_LOADABLE
+           AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
+            target_compile_definitions(spectra-px4 PRIVATE SPECTRA_PX4_START_SPECTRA)
+        endif()
         target_compile_features(spectra-px4 PRIVATE cxx_std_20)
         target_include_directories(spectra-px4 PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/src/adapters/px4

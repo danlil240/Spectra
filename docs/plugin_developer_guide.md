@@ -672,10 +672,17 @@ A program can also link a native plugin in and register it at start with
 `register_builtin_native_plugin(name, create)`
 (`ui/workspace/builtin_native_plugins.hpp`). A built-in plugin uses the same
 interface, needs no manifest or shared library, runs on every platform and is
-not listed in the Plugins panel. The PX4 add-on is one: the `spectra_px4`
-library (`src/adapters/px4/`) adds the ULog flight-log view of the Log Browser
-and live MAVLink, and the `spectra` and `spectra-window` programs register it
-(`SPECTRA_PX4_PLUGIN`, on by default). Core Spectra includes no add-on code;
+not listed in the Plugins panel. The PX4 add-on is one on Windows, macOS and in
+Python wheels: the `spectra_px4` library (`src/adapters/px4/`) adds the ULog
+flight-log view of the Log Browser and live MAVLink, and the `spectra` and
+`spectra-window` programs register it (`SPECTRA_PX4_PLUGIN`, on by default). On
+Linux the same code is a loaded plugin, `plugins/libspectra_px4.so`
+(`SPECTRA_PX4_PLUGIN_LOADABLE`). A plugin with the name of a built-in one is not
+loaded.
+
+`spectra-window` loads only plugins whose manifest has `"window_agent": true`.
+When any other native plugin can be loaded, `spectra` runs in-process instead of
+attaching to a running backend. Core Spectra includes no add-on code;
 `tools/check_core_addon_free.py` checks that.
 
 ---

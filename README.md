@@ -334,7 +334,8 @@ and headless export.
 Spectra itself is a general plotting library. Tools for specific fields come as add-ons, each with
 its own package, so you only install what you use:
 
-- **Spectra PX4** — `spectra-px4` for PX4 ULog flight logs and live MAVLink telemetry. Install the
+- **Spectra PX4** — `spectra-px4` for PX4 ULog flight logs and live MAVLink telemetry. On Linux its
+  package also adds the flight-log view and MAVLink panel to Spectra (from 0.8.0 on). Install the
   `spectra-px4` package: `spectra-px4-<version>-win64.exe` from the
   [releases](https://github.com/danlil240/Spectra/releases/latest) on Windows,
   `sudo apt install spectra-px4` on Ubuntu (with the APT repo above), or the `spectra-px4` macOS

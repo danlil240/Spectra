@@ -324,12 +324,16 @@ int main(int argc, char* argv[])
                                 spectra::default_file_log_level());
     // Files and layouts are opened by this process (spectra-window cannot take
     // them yet), so stay in-process when any are given.
-    // A native plugin runs in this process only (spectra-window does not load
-    // them), so stay in-process when one is available.
-    if (native_types.any_loadable)
+    // spectra-window loads only plugins that say so in their manifest: stay
+    // in-process when another one is available.
+    const auto in_process_only =
+        std::find_if(native_plugins.begin(),
+                     native_plugins.end(),
+                     [](const spectra::NativePluginManifest& m) { return !m.window_agent; });
+    if (in_process_only != native_plugins.end())
         SPECTRA_LOG_INFO("app",
                          "native plugin {} available: running in-process",
-                         native_plugins.front().name);
+                         in_process_only->name);
     else if (layout_path.empty() && open_files.empty())
         maybe_attach_to_running_daemon();
     else if (!layout_path.empty())

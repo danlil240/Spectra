@@ -94,6 +94,13 @@ bool is_ros2_sqlite_bag(const std::string& path)
     return false;
 }
 
+std::string_view addon_hint(std::string_view path)
+{
+    if (open_file_extension(path) == "ulg")
+        return "The spectra-px4 add-on also shows its flight modes, events and presets";
+    return {};
+}
+
 LaunchFileRouting route_launch_files(const std::vector<std::string>& files,
                                      const NativeFileTypes&          types)
 {

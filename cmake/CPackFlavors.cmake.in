@@ -33,6 +33,15 @@ elseif(SPECTRA_CPACK_FLAVOR STREQUAL "px4" OR SPECTRA_CPACK_FLAVOR STREQUAL "ros
     set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "")
     set(CPACK_DEBIAN_PACKAGE_SUGGESTS "")
 
+    # An add-on's plugin loads only into the spectra app of the same build.
+    if(CPACK_DEBIAN_PACKAGE_RELEASE)
+        string(APPEND CPACK_DEBIAN_PACKAGE_DEPENDS
+            ", spectra (= ${CPACK_PACKAGE_VERSION}-${CPACK_DEBIAN_PACKAGE_RELEASE})")
+    else()
+        string(APPEND CPACK_DEBIAN_PACKAGE_DEPENDS ", spectra (= ${CPACK_PACKAGE_VERSION})")
+    endif()
+    string(APPEND CPACK_RPM_PACKAGE_REQUIRES ", spectra = ${CPACK_PACKAGE_VERSION}")
+
     if(SPECTRA_CPACK_FLAVOR STREQUAL "px4")
         set(CPACK_PACKAGE_DESCRIPTION_SUMMARY
             "Spectra PX4 add-on: PX4 ULog flight log viewer and live MAVLink plotter")
@@ -62,12 +71,6 @@ elseif(SPECTRA_CPACK_FLAVOR STREQUAL "px4" OR SPECTRA_CPACK_FLAVOR STREQUAL "ros
             "Spectra ROS 2 add-on: spectra-ros and the ROS 2 plugin for the spectra app")
         set(CPACK_PACKAGE_INSTALL_DIRECTORY "Spectra ROS")
         set(CPACK_PACKAGE_INSTALL_REGISTRY_KEY "Spectra ROS")
-        # The plugin loads into the spectra app, so it needs the same version.
-        set(CPACK_DEBIAN_PACKAGE_DEPENDS
-            "${CPACK_DEBIAN_PACKAGE_DEPENDS}, spectra (= ${CPACK_PACKAGE_VERSION}-${CPACK_DEBIAN_PACKAGE_RELEASE})")
-        if(NOT CPACK_DEBIAN_PACKAGE_RELEASE)
-            set(CPACK_DEBIAN_PACKAGE_DEPENDS "libvulkan1 (>= 1.3.204.0), spectra (= ${CPACK_PACKAGE_VERSION})")
-        endif()
         # dpkg-shlibdeps finds no package for a ROS library (ROS packages carry
         # no shlibs files), so name what spectra-ros and the plugin link, and
         # the storage plugins that read .db3 and .mcap bags.

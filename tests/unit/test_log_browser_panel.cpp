@@ -285,6 +285,7 @@ TEST(LogBrowserPanel, PluginFileViewsReplaceTheFieldTree)
     ASSERT_TRUE(panel.open_file(fixture_ulog())) << panel.status();
     const uint32_t first = panel.files()[0].id;
     EXPECT_EQ(panel.file_view(first), nullptr);
+    EXPECT_NE(panel.status().find("spectra-px4"), std::string::npos) << panel.status();
 
     // Offered the files open now and those opened later; null declines.
     bool       decline = false;
@@ -307,6 +308,8 @@ TEST(LogBrowserPanel, PluginFileViewsReplaceTheFieldTree)
         });
     EXPECT_EQ(offered, 1);
     ASSERT_NE(panel.file_view(first), nullptr);
+    EXPECT_EQ(panel.status().find("spectra-px4"), std::string::npos) << panel.status();
+    EXPECT_EQ(panel.status().rfind("Opened px4_fixture.ulg (", 0), 0u) << panel.status();
 
     // A plain field plotted from the tree (or the data sidebar) is reported.
     Figure fig({.width = 640, .height = 480});

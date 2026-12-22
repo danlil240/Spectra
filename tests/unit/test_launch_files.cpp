@@ -222,6 +222,23 @@ TEST(LaunchFiles, DirectoryOnlyWithPluginThatOpensDirectories)
     EXPECT_TRUE(accept_launch_path(folder, native_file_types({ros_manifest(true)})));
 }
 
+// ULog files are Spectra's own: they open with and without the PX4 add-on.
+TEST(LaunchFiles, ULogNeedsNoPlugin)
+{
+    const std::string    log = std::string(SPECTRA_SOURCE_DIR) + "/tests/data/ulog/px4_fixture.ulg";
+    NativePluginManifest px4;
+    px4.name         = "PX4";
+    px4.window_agent = true;
+    for (const NativeFileTypes& types : {NativeFileTypes{}, native_file_types({px4})})
+    {
+        const LaunchFileRouting r = route_launch_files({log}, types);
+        EXPECT_EQ(r.open, std::vector<std::string>{log});
+        EXPECT_TRUE(r.warnings.empty());
+    }
+    EXPECT_FALSE(addon_hint(log).empty());
+    EXPECT_TRUE(addon_hint("bag.mcap").empty());
+}
+
 TEST(LaunchFiles, UnknownStillRejected)
 {
     LaunchTempDir dir;

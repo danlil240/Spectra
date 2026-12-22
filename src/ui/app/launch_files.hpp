@@ -59,6 +59,10 @@ inline constexpr const char* ROS2_BAG_HINT =
     "Open ROS 2 .db3 bags with spectra-ros, or convert the bag to MCAP "
     "(ros2 bag convert) to open it here";
 
+// What the add-on for files of @p path's type adds ("" for other types): said
+// when such a file opens without it (not installed, or switched off).
+std::string_view addon_hint(std::string_view path);
+
 // Paths from the command line: every one is opened (handed to the window,
 // which opens the good ones and says in a toast why a missing or unsupported
 // one cannot be), and each such bad path also gets a warning line for stderr

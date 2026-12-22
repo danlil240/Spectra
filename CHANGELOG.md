@@ -21,6 +21,12 @@ summarise the main changes rather than listing every commit.
 
 ### Changed
 
+- **Linux packages:** the PX4 parts of Spectra (flight modes, events, parameters and presets for ULog
+  files, live MAVLink) moved from the `spectra` package to `spectra-px4`. Install it to keep them:
+  `sudo apt install spectra-px4`. Without it Spectra still opens and plots ULog files. The AppImage,
+  the Windows and macOS packages and the Python wheels contain the PX4 parts as before.
+- `spectra-px4` needs the `spectra` package of the same version, and can be switched off in the
+  Plugins panel.
 - `cmake --install` of a ROS 2 build puts the ROS programs in `lib/spectra/ros`, with launchers in
   `bin`, and no longer installs the static library `libspectra_ros2_adapter.a`.
 

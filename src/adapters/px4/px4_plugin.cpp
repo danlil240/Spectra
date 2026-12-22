@@ -6,6 +6,7 @@
 
     #include <algorithm>
     #include <cstring>
+    #include <exception>
     #include <memory>
     #include <string>
     #include <vector>
@@ -14,6 +15,7 @@
     #include "adapters/px4/ui/mavlink_live.hpp"
     #include "adapters/px4/ui/mavlink_provider.hpp"
     #include "adapters/px4/ui/px4_log_file_view.hpp"
+    #include "spectra/logger.hpp"
     #include "ui/commands/command_registry.hpp"
     #include "ui/data_sidebar/data_sidebar_model.hpp"
     #include "ui/figures/figure_manager.hpp"
@@ -35,11 +37,44 @@ constexpr const char* kMavlinkToggleCmd    = "panel.toggle_mavlink";
 constexpr const char* kMavlinkPanelBefore  = "core.settings";
 constexpr const char* kMavlinkPanelSection = "Panels";
 
+// What went wrong first, for the Plugins panel.
+struct Problem
+{
+    std::string text;
+
+    // Runs @p fn.  Nothing may be thrown into the host: a release build of the
+    // plugin has its own C++ runtime, and the host's cannot catch it.
+    template <typename Fn>
+    bool guard(const char* what, Fn&& fn)
+    {
+        std::string error;
+        try
+        {
+            fn();
+            return true;
+        }
+        catch (const std::exception& e)
+        {
+            error = e.what();
+        }
+        catch (...)
+        {
+            error = "unknown exception";
+        }
+        if (text.empty())
+        {
+            text = std::string(what) + ": " + error;
+            SPECTRA_LOG_WARN("px4", "{}", text);
+        }
+        return false;
+    }
+};
+
 // One window: its live MAVLink connections and everything registered with it.
 class Px4Window
 {
    public:
-    explicit Px4Window(WindowHost& host) : host_(host)
+    Px4Window(WindowHost& host, Problem& problem) : host_(host), problem_(problem)
     {
         try
         {
@@ -70,10 +105,12 @@ class Px4Window
             view_factory_ = logs->add_file_view(make_ulog_file_view_factory());
         drop_target_ = host_.add_canvas_drop_target(
             PX4_FIELD_DRAG_TYPE,
-            [this](const void* data, size_t size, Axes* axes) { drop_field(data, size, axes); });
-        welcome_drop_target_ = host_.add_welcome_drop_target(PX4_FIELD_DRAG_TYPE,
-                                                             [this](const void* data, size_t size)
-                                                             { drop_field(data, size, nullptr); });
+            [this](const void* data, size_t size, Axes* axes)
+            { problem_.guard("field drop", [&] { drop_field(data, size, axes); }); });
+        welcome_drop_target_ = host_.add_welcome_drop_target(
+            PX4_FIELD_DRAG_TYPE,
+            [this](const void* data, size_t size)
+            { problem_.guard("field drop", [&] { drop_field(data, size, nullptr); }); });
 
         // Live MAVLink: data sidebar source, panel, command, feeds.
         provider_ = host_.data_sidebar().add_provider(
@@ -106,11 +143,19 @@ class Px4Window
         command_registered_ = true;
 
         // New samples of live series on the figure on screen, every frame.
-        frame_update_ = host_.add_frame_update([this](Figure& figure) { live_.update(figure); });
+        frame_update_ = host_.add_frame_update(
+            [this](Figure& figure)
+            { problem_.guard("live update", [&] { live_.update(figure); }); });
         // Every pass of the main loop, also while the window is idle: every
         // figure is fed (one in a hidden tab keeps its history), only shown
         // ones ask for a draw.
-        tick_ = host_.add_background_tick([this] { return background_tick(); });
+        tick_ = host_.add_background_tick(
+            [this]
+            {
+                bool redraw = false;
+                problem_.guard("live tick", [&] { redraw = background_tick(); });
+                return redraw;
+            });
     }
 
     void detach()
@@ -190,6 +235,7 @@ class Px4Window
     }
 
     WindowHost& host_;
+    Problem&    problem_;
     // Outlives the registrations above: detach() runs before it is destroyed.
     ui::live::MavlinkLive           live_;
     ui::data_sidebar::DataProvider* provider_            = nullptr;
@@ -208,18 +254,30 @@ class Px4Plugin final : public NativePlugin
    public:
     void attach_window(WindowHost& window) override
     {
-        windows_.push_back(std::make_unique<Px4Window>(window));
+        problem_.guard("window setup",
+                       [&] { windows_.push_back(std::make_unique<Px4Window>(window, problem_)); });
     }
 
     void detach_window(WindowHost& window) override
     {
-        std::erase_if(windows_,
-                      [&](const std::unique_ptr<Px4Window>& w) { return &w->host() == &window; });
+        problem_.guard("window teardown",
+                       [&]
+                       {
+                           std::erase_if(windows_,
+                                         [&](const std::unique_ptr<Px4Window>& w)
+                                         { return &w->host() == &window; });
+                       });
     }
 
-    void shutdown() override { windows_.clear(); }
+    void shutdown() override
+    {
+        problem_.guard("shutdown", [&] { windows_.clear(); });
+    }
+
+    std::string problem() const override { return problem_.text; }
 
    private:
+    Problem                                 problem_;   // outlives the windows
     std::vector<std::unique_ptr<Px4Window>> windows_;
 };
 

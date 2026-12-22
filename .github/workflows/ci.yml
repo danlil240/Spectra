@@ -189,6 +189,7 @@ jobs:
             -DCMAKE_CXX_FLAGS="$CXXFLAGS_EXTRA" \
             -DCMAKE_EXE_LINKER_FLAGS="$LINKER_FLAGS" \
             -DCMAKE_SHARED_LINKER_FLAGS="$LINKER_FLAGS" \
+            -DCMAKE_MODULE_LINKER_FLAGS="$LINKER_FLAGS" \
             -DSPECTRA_USE_ROS2=OFF \
             -DSPECTRA_BUILD_TESTS=ON \
             -DSPECTRA_BUILD_EXAMPLES=${{ matrix.examples }} \
@@ -216,11 +217,11 @@ jobs:
           cpack -G TGZ
           cpack -G DEB
           cpack -G RPM
-          # The PX4 viewer ships as its own add-on package (spectra-px4).
+          # PX4 ships as its own add-on package (spectra-px4).
           cpack -G DEB -D SPECTRA_CPACK_FLAVOR=px4
           ls -la ./*.tar.gz ./*.deb ./*.rpm
           # Spectra's own package must not carry the add-ons.
-          if dpkg-deb -c spectra_*.deb | grep -E "spectra-(px4|ros)"; then
+          if dpkg-deb -c spectra_*.deb | grep -E "spectra[-_](px4|ros)"; then
             echo "::error::spectra .deb contains add-on files"; exit 1
           fi
 
@@ -240,6 +241,8 @@ jobs:
               if ldd "$(command -v "$b")" | grep "not found"; then exit 1; fi
             done
           '
+          docker run --rm -v "$PWD:/w:ro" "ubuntu:$DOCKER_TAG" \
+            bash /w/packaging/px4/smoke-test.sh /w/build /w/tests/data/ulog/px4_fixture.ulg
 
   # ─── SDL3 windowing build (instead of GLFW) ─────────────────────────────
   # SDL3 is mutually exclusive with GLFW, so the matrix above never compiles

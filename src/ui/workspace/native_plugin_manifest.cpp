@@ -76,6 +76,8 @@ std::optional<NativePluginManifest> load_native_plugin_manifest(const std::strin
     }
     if (const auto dirs = j.find("opens_directories"); dirs != j.end() && dirs->is_boolean())
         m.opens_directories = dirs->get<bool>();
+    if (const auto agent = j.find("window_agent"); agent != j.end() && agent->is_boolean())
+        m.window_agent = agent->get<bool>();
     return m;
 }
 

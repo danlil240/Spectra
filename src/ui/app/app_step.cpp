@@ -247,8 +247,8 @@ App::~App()
 namespace
 {
 // Native plugins resolve Spectra's symbols from the executable, so only an
-// executable that exports them can host one (the spectra app does; the
-// adapters' own executables and the window agent do not).
+// executable that exports them can host one (the spectra app and the window
+// agent do; the adapters' own executables do not).
 bool host_exports_spectra_symbols()
 {
 #ifdef __linux__

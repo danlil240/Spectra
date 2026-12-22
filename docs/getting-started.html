@@ -309,7 +309,7 @@ sudo cmake --install build --prefix /usr/local</code></pre>
               <tr><td>macOS</td><td><code>cpack -G TGZ</code></td><td><code>spectra-&lt;version&gt;-Darwin.tar.gz</code></td></tr>
             </tbody>
           </table>
-          <p>Spectra's own packages hold only Spectra. Add-on packages are built from the same build with a flavor: <code>cpack -D SPECTRA_CPACK_FLAVOR=px4</code> gives the <code>spectra-px4</code> packages, and <code>cpack -D SPECTRA_CPACK_FLAVOR=ros</code> (from a ROS 2 build) gives <code>spectra-ros</code>.</p>
+          <p>Spectra's own packages hold only Spectra. Add-on packages are built from the same build with a flavor: <code>cpack -D SPECTRA_CPACK_FLAVOR=px4</code> gives the <code>spectra-px4</code> packages (the viewer and, on Linux, the PX4 plugin of Spectra), and <code>cpack -D SPECTRA_CPACK_FLAVOR=ros</code> (from a ROS 2 build) gives <code>spectra-ros</code>.</p>
 
           <h3 style="margin-top:1.5rem">Additional Package Formats</h3>
           <div class="grid cards-3">

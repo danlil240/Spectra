@@ -3175,6 +3175,23 @@ if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN AND SPECTRA_USE_IMGUI AND DEFINED imgui
         mock_native_throw mock_native_throw_create)
 endif()
 
+# The PX4 plugin of spectra and spectra-window, loaded from its manifest into a
+# test executable that exports Spectra like they do and links no PX4 code.
+if(TARGET spectra_px4_plugin)
+    add_spectra_test(unit test_px4_plugin)
+    target_link_libraries(unit_test_px4_plugin PRIVATE ${CMAKE_DL_LIBS})
+    target_include_directories(unit_test_px4_plugin SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+    target_compile_definitions(unit_test_px4_plugin PRIVATE
+        SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+        SPECTRA_TEST_PX4_PLUGIN_DIR="${CMAKE_BINARY_DIR}/plugins")
+    spectra_export_host_symbols(unit_test_px4_plugin)
+    add_dependencies(unit_test_px4_plugin spectra_px4_plugin)
+    add_test(NAME px4_plugin_no_spectra_copy
+        COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/unit/check_plugin_no_spectra_copy.sh
+                $<TARGET_FILE:spectra-app> $<TARGET_FILE:spectra_px4_plugin>)
+    set_tests_properties(unit_test_px4_plugin px4_plugin_no_spectra_copy PROPERTIES LABELS "px4")
+endif()
+
 # The main app's ROS 2 plugin, loaded from its manifest as the app loads it.
 # The test executable exports Spectra like the app and links rclcpp (to probe
 # the ROS graph) but no ROS adapter code.

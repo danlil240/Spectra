@@ -33,6 +33,9 @@ struct NativePluginManifest
     std::vector<std::pair<std::string, std::string>> requires_env;
     std::vector<std::string>                         file_extensions;   // lower case, no dot
     bool                                             opens_directories = false;
+    // spectra-window (the windows of Python and Rust programs) loads it too;
+    // others make spectra run in-process.
+    bool window_agent = false;
 
     // The library's full path (the manifest's directory + library).
     std::string library_path() const;

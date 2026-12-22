@@ -406,6 +406,8 @@ binaries.
 | `SPECTRA_ROS2_BAG` | ON* | `rosbag2_cpp`, `rosbag2_storage` | rosbag2 playback/recording |
 | `SPECTRA_BUILD_ROS_PLUGIN` | ON* | `SPECTRA_USE_ROS2`, Linux | The main app's ROS 2 plugin (`plugins/libspectra_ros.so`), see §4 |
 | `SPECTRA_USE_PX4` | ON | None (POSIX only) | PX4 ULog adapter + MAVLink (the ULog parser itself is always built, for the main app's log browser) |
+| `SPECTRA_PX4_PLUGIN` | ON | — | PX4 add-on of `spectra` and `spectra-window`: flight-log view and live MAVLink |
+| `SPECTRA_PX4_PLUGIN_LOADABLE` | ON on Linux* | `SPECTRA_PX4_PLUGIN`, Linux | Build it as `plugins/libspectra_px4.so` instead of linking it in (*OFF in Python wheels) |
 | `SPECTRA_USE_MCAP` | ON | foxglove/mcap (fetched); optional `libzstd-dev`, `liblz4-dev` | MCAP files in the log browser. zstd/lz4 chunks are read when the libraries are found at configure time; without them such a file is reported with a hint to convert it |
 | `SPECTRA_USE_WEBGPU` | OFF | Dawn or Emscripten | Experimental WebGPU backend |
 | `SPECTRA_BUILD_EXAMPLES` | ON | — | ~47 runnable example programs |

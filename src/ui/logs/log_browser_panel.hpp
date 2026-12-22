@@ -189,6 +189,7 @@ class LogBrowserPanel
 
     std::string status_;
     bool        status_error_    = false;
+    size_t      hint_size_       = 0;   // of the add-on hint that ends status_
     bool        visible_         = false;
     char        filter_buf_[128] = {};
     uint32_t    pending_close_   = 0;   // file closed after the frame's draw

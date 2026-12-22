@@ -139,10 +139,9 @@ static const char* detect_fast_start_vulkan_driver_manifest()
     #endif
 }
 
-static void maybe_reexec_for_fast_vulkan_startup(int argc, char** argv)
+static void maybe_reexec_for_fast_vulkan_startup(char** argv)
 {
     #if defined(_WIN32)
-    (void)argc;
     (void)argv;
     #else
     using namespace spectra::adapters::ros2;
@@ -246,7 +245,7 @@ int main(int argc, char** argv)
                                 spectra::default_file_log_level());
 
 #ifndef NDEBUG
-    maybe_reexec_for_fast_vulkan_startup(argc, argv);
+    maybe_reexec_for_fast_vulkan_startup(argv);
 #endif
 
     SPECTRA_LOG_INFO("ros",

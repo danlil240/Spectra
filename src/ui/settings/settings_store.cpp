@@ -12,6 +12,7 @@
 #include <sstream>
 
 #include "core/axis_ticks.hpp"
+#include "ui/commands/series_transform.hpp"
 #include "ui/theme/theme.hpp"
 
 namespace spectra::ui::settings
@@ -173,6 +174,29 @@ double read_json_number(const std::string& json, const std::string& key, double 
     return (end == begin || !std::isfinite(v)) ? def : v;
 }
 
+const char* transform_output_key(SeriesTransformMode mode)
+{
+    switch (mode)
+    {
+        case SeriesTransformMode::Overwrite:
+            return "replace";
+        case SeriesTransformMode::NewSubplot:
+            return "new_subplot";
+        case SeriesTransformMode::Copy:
+            break;
+    }
+    return "same_plot";
+}
+
+SeriesTransformMode transform_output_from_key(const std::string& key)
+{
+    if (key == "replace")
+        return SeriesTransformMode::Overwrite;
+    if (key == "new_subplot")
+        return SeriesTransformMode::NewSubplot;
+    return SeriesTransformMode::Copy;
+}
+
 std::string serialize(const SettingsData& d)
 {
     std::ostringstream os;
@@ -188,7 +212,7 @@ std::string serialize(const SettingsData& d)
     os << "    \"nav_rail_visible\": " << (d.nav_rail_visible ? "true" : "false") << ",\n";
     os << "    \"timeline_visible\": " << (d.timeline_visible ? "true" : "false") << ",\n";
     os << "    \"ui_scale\": " << d.ui_scale << ",\n";
-    os << "    \"transform_overwrite\": " << (d.transform_overwrite ? "true" : "false") << "\n";
+    os << "    \"transform_output\": \"" << transform_output_key(d.transform_output) << "\"\n";
     os << "  },\n";
     os << "  \"plot_defaults\": {\n";
     os << "    \"plot_line_width\": " << d.plot.line_width << ",\n";
@@ -326,8 +350,10 @@ bool SettingsStore::load(const std::string& path)
     data_.timeline_visible = read_json_bool(json, "timeline_visible", data_.timeline_visible);
     data_.ui_scale         = ui::ThemeManager::clamp_ui_scale(
         static_cast<float>(read_json_number(json, "ui_scale", data_.ui_scale)));
-    data_.transform_overwrite =
-        read_json_bool(json, "transform_overwrite", data_.transform_overwrite);
+    if (const std::string output = read_json_string(json, "transform_output"); !output.empty())
+        data_.transform_output = transform_output_from_key(output);
+    else if (read_json_bool(json, "transform_overwrite", false))
+        data_.transform_output = SeriesTransformMode::Overwrite;
     {
         PlotDefaults p;
         p.line_width = static_cast<float>(read_json_number(json, "plot_line_width", p.line_width));

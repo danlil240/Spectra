@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
@@ -12,7 +13,8 @@
 namespace spectra
 {
 class Figure;
-}
+enum class SeriesTransformMode : uint8_t;   // ui/commands/series_transform.hpp
+}   // namespace spectra
 
 namespace spectra::ui::settings
 {
@@ -69,9 +71,10 @@ struct SettingsData
     bool timeline_visible  = false;
     // App UI scale (1.0 = 100%); clamped to ThemeManager::UI_SCALE_MIN..MAX.
     float ui_scale = 1.0f;
-    // Transforms menu: true replaces the series data in place, false (default,
-    // non-destructive) adds a transformed copy next to each source series.
-    bool transform_overwrite = false;
+    // Where the Transforms menu and the Custom Formula dialog put the result
+    // (default Copy: next to the source).  Older files have the bool
+    // "transform_overwrite" instead, read as Overwrite when true.
+    SeriesTransformMode transform_output{};
     // Data files (CSV, ULog, MCAP, ...) opened or dropped most recently, newest
     // first, absolute paths; shown on the start page.  See push_recent_file().
     std::vector<std::string> recent_files;

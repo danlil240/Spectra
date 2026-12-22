@@ -14,6 +14,7 @@
 #include "math/data_transform.hpp"
 #include "series_clipboard.hpp"
 #include "ui/commands/doc_edit.hpp"
+#include "ui/figures/subplot_ops.hpp"
 #include "ui/input/selection_context.hpp"
 #include "undo_manager.hpp"
 
@@ -118,6 +119,15 @@ void make_distinguishable(SeriesSnapshot& snap, const Axes& ax)
     snap.style.marker_style = snap.style.marker_style == MarkerStyle::TriangleUp
                                   ? MarkerStyle::Square
                                   : MarkerStyle::TriangleUp;
+}
+
+// A result of its own (SeriesTransformSpec::series_name): the next free colour
+// of the plot it comes from, and a solid line.
+void style_as_new_series(SeriesSnapshot& snap, const Axes& from)
+{
+    snap.auto_color_index = unused_color_slot(from);
+    if (snap.style.line_style != LineStyle::None)
+        snap.style.line_style = LineStyle::Solid;
 }
 
 Series* create_copy(Axes& ax, const Series* source, const SeriesSnapshot& snap, double x_off)
@@ -425,7 +435,7 @@ std::vector<TransformMenuGroup> transform_menu_groups(const std::vector<std::str
         {"Offset", "Scale", "Offset", "y + offset"},
         {"Clamp", "Scale", "Clamp", "Limits y to a min..max range"},
         {"Derivative", "Calculus", "Derivative", "dy/dx between neighbouring samples"},
-        {"Diff", "Calculus", "Difference", "y[i+1] - y[i] between neighbouring samples"},
+        {"Diff", "Calculus", "Step Difference", "y[i+1] - y[i] between neighbouring samples"},
         {"CumulativeSum", "Calculus", "Cumulative Sum", "Running sum of y"},
         {"FFT", "Signal", "FFT", "Magnitude spectrum of y against frequency"},
     };
@@ -493,17 +503,22 @@ std::mutex& origin_transforms_mutex()
     static std::mutex m;
     return m;
 }
-std::map<std::string, SeriesTransformSpec::FnAt>& origin_transforms()
+struct OriginTransform
 {
-    static std::map<std::string, SeriesTransformSpec::FnAt> map;
+    SeriesTransformSpec::FnAt fn;
+    bool                      one_result = false;
+};
+std::map<std::string, OriginTransform>& origin_transforms()
+{
+    static std::map<std::string, OriginTransform> map;
     return map;
 }
 }   // namespace
 
-void set_origin_transform(const std::string& name, SeriesTransformSpec::FnAt fn)
+void set_origin_transform(const std::string& name, SeriesTransformSpec::FnAt fn, bool one_result)
 {
     std::lock_guard lock(origin_transforms_mutex());
-    origin_transforms()[name] = std::move(fn);
+    origin_transforms()[name] = {std::move(fn), one_result};
 }
 
 void clear_origin_transform(const std::string& name)
@@ -530,8 +545,10 @@ bool make_registry_transform_spec(const std::string& name, SeriesTransformSpec& 
     out.x_absolute = t == TransformType::FFT;
     {
         std::lock_guard lock(origin_transforms_mutex());
-        const auto      it = origin_transforms().find(name);
-        out.fn_at          = it != origin_transforms().end() ? it->second : nullptr;
+        const auto      it    = origin_transforms().find(name);
+        const bool      found = it != origin_transforms().end();
+        out.fn_at             = found ? it->second.fn : nullptr;
+        out.series_name       = found && it->second.one_result ? name : "";
     }
     return true;
 }
@@ -547,6 +564,8 @@ std::string transform_gaps_message(const SeriesTransformResult& result, const st
         why = " (negative values)";
     else if (name == "reciprocal")
         why = " (values = 0)";
+    else if (name == "Combine")
+        why = " (not every series has a value there)";
     return std::to_string(result.gaps) + " of " + std::to_string(result.samples) + " samples" + why
            + " have no value and are left as gaps";
 }
@@ -560,8 +579,11 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                                              const SeriesTransformHooks&               hooks)
 {
     SeriesTransformResult result;
-    if (!spec.fn)
+    if (!spec.fn && !spec.fn_at)
         return result;
+    const bool named = !spec.series_name.empty();
+    if (named && mode == SeriesTransformMode::Overwrite)
+        mode = SeriesTransformMode::Copy;
 
     auto state           = std::make_shared<TransformState>();
     state->remove_series = hooks.remove_series;
@@ -624,8 +646,15 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         const size_t n = std::min(p.x.size(), p.y.size());
         p.x.resize(n);
         p.y.resize(n);
-        // Sample by sample: values that had a value and lost it.
-        if (n == y_in.size())
+        // Sample by sample: values that had a value and lost it.  One named
+        // result has samples of its own: all that have no value.
+        if (named)
+        {
+            result.samples = n;
+            result.gaps    = static_cast<size_t>(
+                std::count_if(p.y.begin(), p.y.end(), [](float v) { return !std::isfinite(v); }));
+        }
+        else if (n == y_in.size())
         {
             result.samples += n;
             for (size_t i = 0; i < n; ++i)
@@ -633,9 +662,86 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                     ++result.gaps;
         }
         pending.push_back(std::move(p));
+        if (named)
+            break;   // one result, made from all of them
     }
+    if (mode == SeriesTransformMode::NewSubplot)
+        std::erase_if(pending, [](const Pending& p) { return p.x.empty(); });
     if (pending.empty())
         return result;
+    const std::string label = spec.description.empty() ? "Apply transform" : spec.description;
+
+    if (mode == SeriesTransformMode::NewSubplot)
+    {
+        const Axes& from = *pending.front().target.axes;
+        Figure*     fig  = hooks.figure_of ? hooks.figure_of(pending.front().target.axes) : nullptr;
+        if (!fig)
+            return result;
+        // The subplot and all its series are one structure edit: its undo
+        // takes them away again, the source plots are not touched.
+        edit_structure(
+            undo,
+            *fig,
+            label,
+            [&](StructureChange&)
+            {
+                Axes* made = add_subplot(*fig, &from, false);
+                if (!made)
+                    return;   // 3D figure
+                result.subplot = made;
+                for (auto& p : pending)
+                {
+                    const Series&  src  = *p.target.series;
+                    SeriesSnapshot snap = SeriesClipboard::snapshot(src);
+                    snap.x_data         = std::move(p.x);
+                    snap.y_data         = std::move(p.y);
+                    snap.label          = named ? spec.series_name
+                                                : transformed_series_name(src.label(), spec.suffix, p.index);
+                    snap.visible        = true;
+                    // The source's colour says where a result comes from;
+                    // sources of two plots can have the same one.
+                    if (named)
+                        style_as_new_series(snap, from);
+                    else if (std::any_of(made->series().begin(),
+                                         made->series().end(),
+                                         [&](const std::unique_ptr<Series>& s) {
+                                             return s && snap.auto_color_index >= 0
+                                                    && s->auto_color_index()
+                                                           == snap.auto_color_index;
+                                         }))
+                        snap.auto_color_index = unused_color_slot(*made);
+                    Series* s =
+                        create_copy(*made, nullptr, snap, spec.x_absolute ? 0.0 : src.x_offset());
+                    if (!s)
+                        continue;
+                    result.created.push_back(s);
+                    ++result.applied;
+                }
+                if (spec.x_absolute)
+                    made->xaxis_datetime(false);
+                if (!spec.x_label.empty() || !spec.x_absolute)
+                    made->xlabel(spec.x_label.empty() ? from.xlabel() : spec.x_label);
+                if (!spec.y_label.empty())
+                    made->ylabel(spec.y_label);
+                else if (!spec.changes_units)
+                    made->ylabel(from.ylabel());
+                else if (!named && !from.ylabel().empty())
+                    made->ylabel(from.ylabel() + " \xC2\xB7 " + spec.suffix);
+                made->grid(from.grid_enabled());
+                // It joined the shared axes of the figure, if any: other units
+                // and an x of its own have no place there.  An axis that stays
+                // shared shows the view the others have.
+                if (spec.x_absolute)
+                    made->unshare_x();
+                if (spec.changes_units)
+                    made->unshare_y();
+                if (!made->x_shared())
+                    made->clear_xlim();
+                if (!made->y_shared())
+                    made->clear_ylim();
+            });
+        return result;
+    }
 
     std::vector<Figure*> figs;
     bool                 by_ops = undo && hooks.figure_of;
@@ -660,7 +766,8 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         {
             Series&      src   = *p.target.series;
             const double x_off = spec.x_absolute ? 0.0 : src.x_offset();
-            const auto   name  = transformed_series_name(src.label(), spec.suffix, p.index);
+            const auto   name  = named ? spec.series_name
+                                       : transformed_series_name(src.label(), spec.suffix, p.index);
 
             if (mode == SeriesTransformMode::Overwrite)
             {
@@ -688,14 +795,17 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
             {
                 CopyRecord c;
                 c.axes         = p.target.axes;
-                c.source       = &src;
+                c.source       = named ? nullptr : &src;   // null: added last
                 c.snap         = SeriesClipboard::snapshot(src);
                 c.snap.x_data  = std::move(p.x);
                 c.snap.y_data  = std::move(p.y);
                 c.snap.label   = name;
                 c.snap.visible = true;
                 c.x_off        = x_off;
-                make_distinguishable(c.snap, *c.axes);
+                if (named)
+                    style_as_new_series(c.snap, *c.axes);
+                else
+                    make_distinguishable(c.snap, *c.axes);
                 c.current = create_copy(*c.axes, c.source, c.snap, c.x_off);
                 if (c.current)
                     result.created.push_back(c.current);
@@ -739,7 +849,6 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         }
     };
 
-    const std::string label = spec.description.empty() ? "Apply transform" : spec.description;
     if (by_ops)
     {
         // One step by node ID: overwritten series get their samples back in

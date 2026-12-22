@@ -1774,20 +1774,14 @@ int clip_rect(SceneContext& c, const Rect& vp)
     return c.w.define_clip_rect(vp.x, vp.y, vp.w, vp.h);
 }
 
-struct PathPoint
+void append_command(std::string& d, char command, std::initializer_list<double> values)
 {
-    char   command;
-    double x, y;
-};
-
-void append_path(std::string& d, std::initializer_list<PathPoint> points)
-{
-    for (const PathPoint& p : points)
+    d += command;
+    for (const double* v = values.begin(); v != values.end(); ++v)
     {
-        d += p.command;
-        put_num(d, p.x);
-        d += ' ';
-        put_num(d, p.y);
+        if (v != values.begin())
+            d += ' ';
+        put_num(d, *v);
     }
 }
 
@@ -1796,13 +1790,11 @@ void append_lines(std::string& d, const std::vector<FrameLine>& lines)
 {
     for (const FrameLine& l : lines)
     {
-        const bool vertical = l.x0 == l.x1;
-        d += 'M';
-        put_num(d, l.x0);
-        d += ' ';
-        put_num(d, l.y0);
-        d += vertical ? 'V' : 'H';
-        put_num(d, vertical ? l.y1 : l.x1);
+        append_command(d, 'M', {l.x0, l.y0});
+        if (l.x0 == l.x1)
+            append_command(d, 'V', {l.y1});
+        else
+            append_command(d, 'H', {l.x1});
     }
 }
 
@@ -1982,15 +1974,27 @@ void emit_axes_2d(SceneContext& c, const Axes& axes, const LegendConfig& legend)
         if (frame.right_edge)
             append_lines(d, {{right, top, right, bottom}});
         if (frame.border == BorderKind::LeftBottom)
-            append_path(d, {{'M', left, top}, {'L', left, bottom}, {'L', right, bottom}});
+        {
+            append_command(d, 'M', {left, top});
+            append_command(d, 'V', {bottom});
+            append_command(d, 'H', {right});
+        }
         else if (frame.border == BorderKind::Box)
         {
-            append_path(
-                d,
-                {{'M', left, top}, {'L', right, top}, {'L', right, bottom}, {'L', left, bottom}});
+            append_command(d, 'M', {left, top});
+            append_command(d, 'H', {right});
+            append_command(d, 'V', {bottom});
+            append_command(d, 'H', {left});
             d += 'Z';
         }
-        append_lines(d, frame.ticks);
+        for (const FrameLine& tick : frame.ticks)
+        {
+            append_command(d, 'M', {tick.x0, tick.y0});
+            if (tick.x0 == tick.x1)
+                append_command(d, 'v', {tick.y1 - tick.y0});
+            else
+                append_command(d, 'h', {tick.x1 - tick.x0});
+        }
         if (!d.empty())
         {
             VectorStyle s = stroke_style(st.axis_line, 1.0f, st.axis_line.a);

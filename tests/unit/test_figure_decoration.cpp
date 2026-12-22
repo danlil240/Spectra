@@ -6,10 +6,12 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -24,6 +26,8 @@
 #include <spectra/series_shapes.hpp>
 #include <spectra/series_stats.hpp>
 
+#include "core/legend_layout.hpp"
+#include "draw/legend.hpp"
 #include "render/renderer.hpp"
 #include "ui/theme/theme.hpp"
 
@@ -31,6 +35,7 @@
 
 using namespace spectra;
 using spectra::test::DrawLogBackend;
+using spectra::test::LoggedDraw;
 
 namespace
 {
@@ -292,4 +297,176 @@ TEST(FigureDecoration, EverySceneDrawsAndExports)
             write_file(name + ".svg", svg);
             write_file(name + ".pdf", PdfExporter::to_string(fig));
         }
+}
+
+namespace
+{
+
+size_t count_of(const std::vector<LoggedDraw>& draws, PipelineType type)
+{
+    return static_cast<size_t>(std::count_if(draws.begin(),
+                                             draws.end(),
+                                             [&](const auto& d) { return d.pipeline == type; }));
+}
+
+}   // namespace
+
+// A twin shares its x axis: minor ticks on it are for its own y axis only.
+TEST(FigureDecoration, TwinMinorTicksAddNothingToTheSharedXAxis)
+{
+    auto marks_between_the_edges = [](bool twin_minor_ticks)
+    {
+        Figure fig({.width = 600, .height = 400});
+        auto&  ax = fig.subplot(1, 1, 1);
+        ax.grid(false);
+        ax.show_border(false);
+        ax.line(kX, kY);
+        ax.xscale(ScaleType::Log10);
+        auto& twin = ax.twinx();
+        twin.line(kX, kY);
+        twin.minor_ticks(twin_minor_ticks);
+        GpuFrame           frame(fig);
+        const Rect         vp = ax.viewport();
+        std::istringstream vertices(frame.backend.geometry_of(PipelineType::Grid));
+        size_t             n = 0;
+        for (std::string v; vertices >> v;)
+        {
+            const float x = std::stof(v);
+            n += x > vp.x + 1.0f && x < vp.x + vp.w - 1.0f;
+        }
+        return n;
+    };
+    EXPECT_GT(marks_between_the_edges(false), 0u);
+    EXPECT_EQ(marks_between_the_edges(true), marks_between_the_edges(false));
+}
+
+// The window's legend, the renderer's and the exports' all read this.
+TEST(FigureDecoration, LegendSwatchShowsHowTheSeriesIsDrawn)
+{
+    Figure fig({.width = 600, .height = 400});
+    auto&  ax = fig.subplot(1, 2, 1);
+    EXPECT_EQ(legend_swatch(ax.plot(kX, kY, "r--")).kind, SwatchKind::Line);
+    EXPECT_EQ(legend_swatch(ax.plot(kX, kY, "r--")).line_style, LineStyle::Dashed);
+    EXPECT_EQ(legend_swatch(ax.plot(kX, kY, "s")).kind, SwatchKind::Marker);
+    EXPECT_EQ(legend_swatch(ax.chunked_line().width(5.0f)).line_width, 5.0f);
+    EXPECT_EQ(legend_swatch(ax.scatter(kX, kY).size(9.0f)).marker_size, 9.0f);
+    EXPECT_EQ(legend_swatch(ax.stem(kX, kY)).kind, SwatchKind::Stem);
+    EXPECT_EQ(legend_swatch(ax.bar(kX, kY)).kind, SwatchKind::Fill);
+
+    auto&                    solid = fig.subplot3d(1, 2, 2);
+    const std::vector<float> xy    = {0.0f, 1.0f, 2.0f};
+    auto&                    surf  = solid.surface(xy, xy, cells(9));
+    EXPECT_EQ(legend_swatch(surf).kind, SwatchKind::Fill);
+    surf.wireframe(true);
+    EXPECT_EQ(legend_swatch(surf).kind, SwatchKind::Line);
+}
+
+TEST(FigureDecoration, StemHasAStemInTheScreenLegend)
+{
+    auto draws = [](bool legend)
+    {
+        Figure fig({.width = 600, .height = 400});
+        fig.legend().visible = legend;
+        fig.subplot(1, 1, 1).stem(kX, kY).label("stem");
+        return GpuFrame(fig).backend.draws;
+    };
+    const auto with = draws(true), without = draws(false);
+    EXPECT_EQ(count_of(with, PipelineType::Line), count_of(without, PipelineType::Line) + 1);
+    EXPECT_EQ(count_of(with, PipelineType::Scatter), count_of(without, PipelineType::Scatter) + 1);
+}
+
+// The screen used another colour of the colormap than the exports.
+TEST(FigureDecoration, ColormappedScatterShowsTheMiddleOfItsColormapInTheLegend)
+{
+    auto swatch = [](bool colormap)
+    {
+        Figure fig({.width = 600, .height = 400});
+        auto&  s = fig.subplot(1, 1, 1).scatter(kX, kY).label("s");
+        s.color_values(kY).colormap(ColormapType::Viridis);
+        if (!colormap)
+        {
+            const Color middle = s.cmap().sample(0.5f);
+            s.colormap(ColormapType::None);
+            s.color(middle);
+        }
+        const GpuFrame    frame(fig);
+        const LoggedDraw* last = nullptr;
+        for (const auto& d : frame.backend.draws)
+            if (d.pipeline == PipelineType::Scatter)
+                last = &d;
+        EXPECT_NE(last, nullptr);
+        std::vector<float> rgba;
+        if (last)
+            rgba.assign(std::begin(last->pc.color), std::end(last->pc.color));
+        return rgba;
+    };
+    EXPECT_EQ(swatch(true), swatch(false));
+}
+
+TEST(FigureDecoration, FillSwatchIsTheSameSizeInTheWindowAndTheExport)
+{
+    Figure fig({.width = 600, .height = 400});
+    fig.subplot(1, 1, 1).bar(kX, kY).label("bar");
+    fig.compute_layout();
+    const std::string svg = SvgExporter::to_string(fig);
+    const size_t      at  = svg.find("class=\"swatch-fill\"");
+    ASSERT_NE(at, std::string::npos);
+    const std::string swatch = svg.substr(at, svg.find('>', at) - at);
+    EXPECT_NE(swatch.find("width=\"10\" height=\"10\""), std::string::npos) << swatch;
+}
+
+TEST(FigureDecoration, ExportedColorbarHasItsLabel)
+{
+    Figure fig({.width = 600, .height = 400});
+    auto&  ax = fig.subplot(1, 1, 1);
+    ax.imshow(cells(12), 4, 3);
+    ax.show_colorbar(true);
+    ax.set_colorbar_label("Temperature");
+    fig.compute_layout();
+    const std::string svg = SvgExporter::to_string(fig);
+    const size_t      at  = svg.find(">Temperature</text>");
+    ASSERT_NE(at, std::string::npos);
+    EXPECT_NE(svg.substr(0, at).rfind("rotate(-90"), std::string::npos);
+}
+
+TEST(FigureDecoration, BestLegendAvoidsAChunkedLine)
+{
+    // Every point is in the top right corner, the first choice of an empty plot.
+    const std::vector<float> x = {8.0f, 8.5f, 9.0f, 9.5f, 9.8f};
+    const std::vector<float> y = {9.0f, 9.5f, 9.2f, 9.7f, 9.3f};
+
+    auto corner = [&](bool chunked)
+    {
+        Figure fig({.width = 600, .height = 400});
+        auto&  ax = fig.subplot(1, 1, 1);
+        ax.xlim(0.0, 10.0);
+        ax.ylim(0.0, 10.0);
+        if (chunked)
+            ax.chunked_line().set_data(x, y).label("line");
+        else
+            ax.line(x, y).label("line");
+        fig.compute_layout();
+        return legend_layout::choose_best_corner(ax, ax.viewport(), 100.0f, 60.0f, 12.0f);
+    };
+    EXPECT_NE(corner(false), LegendPosition::TopRight);
+    EXPECT_EQ(corner(true), corner(false));
+}
+
+TEST(FigureDecoration, ScreenShapeTextFollowsItsSeries)
+{
+    auto text = [](double offset, float x, bool visible)
+    {
+        Figure fig({.width = 600, .height = 400});
+        auto&  ax = fig.subplot(1, 1, 1);
+        ax.xlim(0.0, 10.0);
+        ax.ylim(0.0, 10.0);
+        auto& shapes = ax.shapes();
+        shapes.rect(x, 1.0f, 2.0f, 1.0f).text(x, 1.5f, "box");
+        shapes.x_offset(offset);
+        shapes.visible(visible);
+        return GpuFrame(fig).backend.geometry_of(PipelineType::Text);
+    };
+    const std::string shown = text(0.0, 5.0f, true);
+    EXPECT_EQ(text(3.0, 2.0f, true), shown);
+    EXPECT_LT(text(0.0, 5.0f, false).size(), shown.size());
 }

@@ -37,6 +37,8 @@ Public headers live in `include/spectra/` only. Implementation in `src/core/`.
 
 **Series modules:** a 2D series type lists what it draws (fills, polylines, markers, an image) in one file, `src/draw/series/<type>.cpp`, registered in `src/draw/series_module.cpp`. The `Renderer` draws the list from GPU buffers, and the SVG/PDF export (`src/io/vector_scene.cpp`) from the same geometry on the CPU. How many of a line's points are drawn (view, steps, points per pixel) stays with each output. Plugin series bring their own draw and export callbacks, and 3D series are still drawn by the `Renderer` and the exporter themselves.
 
+**Around the data:** the grid, border and ticks (`src/draw/axes_frame.*`), the tick labels (`src/draw/axes_labels.*`), the legend (`src/draw/legend.*`) and the colorbar (`src/core/colorbar_layout.hpp`) of 2D axes are laid out once, in figure pixels, for the `Renderer` and the export. The caller passes the width of a text in its own font. The window's legend (`src/ui/overlay/legend_interaction.*`) scrolls and is clickable, so it has its own layout but takes what to show for a series from `legend_swatch()`.
+
 `ImGuiIntegration` holds a pointer to `Backend` for UI overlay rendering and shares the swapchain/render pass with the plot canvas.
 
 ## UI layer

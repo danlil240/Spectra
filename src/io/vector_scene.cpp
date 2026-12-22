@@ -3173,6 +3173,18 @@ void emit_colorbar(SceneContext& c, const AxesBase& axes)
                   "start",
                   VAlign::Middle);
     }
+    float cx = 0.0f;
+    float cy = 0.0f;
+    colorbar_layout::label_center(bar, cx, cy);
+    emit_text(c.w,
+              axes.colorbar_label(),
+              cx,
+              cy,
+              LABEL_FONT_PX,
+              st.text_primary,
+              "middle",
+              VAlign::Middle,
+              TextExtra{false, true, cx, cy});
     c.w.end_group();
 }
 

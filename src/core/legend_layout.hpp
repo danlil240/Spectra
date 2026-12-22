@@ -17,6 +17,7 @@
 #include <span>
 #include <string>
 #include <spectra/axes.hpp>
+#include <spectra/chunked_series.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
@@ -310,9 +311,12 @@ struct ScoredGeometry
     std::span<const float> fill_verts;
     bool                   connected = false;   // xs/ys form a polyline (NaN = break)
     float                  radius    = 0.0f;    // marker radius in pixels (points)
+
+    // xs/ys of a chunked line: about max_samples of its points.
+    std::vector<float> sampled_x, sampled_y;
 };
 
-inline bool scored_geometry(const Series& s, ScoredGeometry& g)
+inline bool scored_geometry(const Series& s, ScoredGeometry& g, size_t max_samples)
 {
     if (auto* ls = dynamic_cast<const LineSeries*>(&s))
     {
@@ -321,6 +325,29 @@ inline bool scored_geometry(const Series& s, ScoredGeometry& g)
         g.connected = ls->plot_style().has_line();
         if (ls->plot_style().has_marker())
             g.radius = 0.5f * ls->marker_size();
+    }
+    else if (auto* cl = dynamic_cast<const ChunkedLineSeries*>(&s))
+    {
+        const size_t stride =
+            std::max<size_t>(1, cl->point_count() / std::max<size_t>(1, max_samples));
+        size_t next = 0;   // index in the chunk of the next point to take
+        for (size_t i = 0; i < cl->storage_chunk_count(); ++i)
+        {
+            const auto   x = cl->x_chunk(i);
+            const auto   y = cl->y_chunk(i);
+            const size_t n = std::min(x.size(), y.size());
+            for (; next < n; next += stride)
+            {
+                g.sampled_x.push_back(x[next]);
+                g.sampled_y.push_back(y[next]);
+            }
+            next -= n;
+        }
+        g.xs        = g.sampled_x;
+        g.ys        = g.sampled_y;
+        g.connected = cl->plot_style().has_line();
+        if (cl->plot_style().has_marker())
+            g.radius = 0.5f * cl->marker_size();
     }
     else if (auto* ss = dynamic_cast<const ScatterSeries*>(&s))
     {
@@ -560,7 +587,7 @@ inline size_t overlap_score(const Axes&    axes,
     for (const auto& sp : axes.series())
     {
         detail::ScoredGeometry g;
-        if (!sp || !sp->visible() || !detail::scored_geometry(*sp, g))
+        if (!sp || !sp->visible() || !detail::scored_geometry(*sp, g, max_samples_per_series))
             continue;
         xoff   = sp->x_offset();
         yoff   = sp->y_offset();

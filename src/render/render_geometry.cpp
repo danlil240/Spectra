@@ -418,14 +418,14 @@ void Renderer::render_plot_text(Figure& figure)
         for (const auto& sp : axes.series())
         {
             auto* shape = dynamic_cast<const ShapeSeries*>(sp.get());
-            if (!shape || shape->text_annotations().empty())
+            if (!shape || !shape->visible() || shape->text_annotations().empty())
                 continue;
 
             const auto& sc = shape->color();
             for (const auto& ann : shape->text_annotations())
             {
-                float px = data_to_px_x(ann.x);
-                float py = data_to_px_y(ann.y);
+                float px = data_to_px_x(shape->x_offset() + ann.x);
+                float py = data_to_px_y(shape->y_offset() + ann.y);
 
                 // Determine text color: use annotation color if set, else series color
                 Color    tc        = (ann.text_color.a > 0.01f) ? ann.text_color : sc;

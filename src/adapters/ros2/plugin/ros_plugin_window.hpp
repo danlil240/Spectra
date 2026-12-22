@@ -33,6 +33,7 @@ namespace spectra::adapters::ros2
 
 class RosBagPlots;
 class RosPlugin;
+class RosExpressions;
 class RosPlotsPanel;
 class RosTopicProvider;
 struct RosSession;
@@ -115,6 +116,15 @@ class RosPluginWindow final : public RosPanelActions
     // Plots `field` of `topic` into `ax` from the open bag when it has the
     // topic, else live, waiting for a topic nobody publishes yet.
     void plot_or_wait(const std::string& topic, const std::string& field, Axes& ax);
+    // The same for any line, named `label` when not empty.  Null when it
+    // cannot be plotted: `error` says why, or a notification without it.
+    LineSeries* add_plot(const RosPlotSpec& spec,
+                         const std::string& label,
+                         Axes&              ax,
+                         std::string*       error = nullptr);
+    // From the Expression Editor; returns an error, empty when it worked.
+    std::string plot_expression(const RosPlotSpec& spec, const std::string& label, int target);
+    void        set_time_source(TimeSource source);
     // Lines that waited for a topic the bag just opened has.
     void fill_waiting_from_bag();
 
@@ -135,6 +145,7 @@ class RosPluginWindow final : public RosPanelActions
     WindowHost&                      host_;
     std::unique_ptr<RosLivePlots>    plots_;
     std::unique_ptr<RosBagPlots>     bag_plots_;   // null without bag support
+    std::unique_ptr<RosExpressions>  expressions_;
     std::unique_ptr<RosPlotsPanel>   plots_panel_;
     std::unique_ptr<RosRecordPanel>  record_panel_;
     std::unique_ptr<RosBagTransport> transport_;

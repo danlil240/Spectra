@@ -142,6 +142,7 @@ const char* const kPanelIds[] = {"ros.topic_list",
                                  "ros.param_editor",
                                  "ros.service_caller",
                                  "ros.live_plots",
+                                 "ros.expression_editor",
                                  "ros.bag_record"};
 
 EnvLookup env_with_distro(std::string distro)
@@ -339,10 +340,10 @@ TEST_F(RosPluginTest, EveryWindowGetsPanelsMenuAndCommands)
     for (int i = 0; i < 2; ++i)
     {
         const Items it = items(i);
-        EXPECT_EQ(it.panels, 16) << "window " << i;
+        EXPECT_EQ(it.panels, 17) << "window " << i;
         EXPECT_EQ(it.visible, 0) << "window " << i;
         EXPECT_TRUE(it.menu) << "window " << i;
-        EXPECT_EQ(it.menu_cmd, 26) << "window " << i;
+        EXPECT_EQ(it.menu_cmd, 27) << "window " << i;
         EXPECT_EQ(it.commands, 4) << "window " << i;
         EXPECT_EQ(it.scene, 1) << "window " << i;
         EXPECT_EQ(it.drops, 1) << "window " << i;
@@ -367,7 +368,7 @@ TEST_F(RosPluginTest, DetachRemovesOnlyThatWindow)
     EXPECT_EQ(gone.scene, 0);
     EXPECT_EQ(gone.drops, 0);
     EXPECT_FALSE(gone.provider);
-    EXPECT_EQ(items(1).panels, 16);
+    EXPECT_EQ(items(1).panels, 17);
 
     // The process's node keeps running for the other window.
     auto       probe    = rclcpp::Node::make_shared("ros_plugin_detach_probe");

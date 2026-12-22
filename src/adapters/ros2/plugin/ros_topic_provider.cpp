@@ -168,7 +168,8 @@ PlotResult RosTopicProvider::plot_topic_field(const std::string& topic,
     if (bag_plots_ && !bag_plots_->topic_type(topic).empty())
     {
         // The open bag has the topic: its recording, not live data.
-        if (!bag_plots_->plot(topic, field, *target.axes, error))
+        const RosPlotSpec spec{.topic = topic, .field = field, .time = plots_.time_source()};
+        if (!bag_plots_->plot(spec, *target.axes, error))
             return {false, error};
         return {true, "Plotting " + topic + "/" + field + " from the bag"};
     }

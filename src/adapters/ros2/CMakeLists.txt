@@ -268,6 +268,9 @@ list(APPEND SPECTRA_ROS_CORE_SOURCES
     plugin/ros_bag_transport.cpp
     plugin/ros_plot_spec.cpp
     plugin/ros_plots_panel.cpp
+    plugin/ros_expressions.cpp
+    expression_series.cpp
+    ui/expression_editor.cpp
     plugin/ros_recording.cpp
     plugin/ros_start_config.cpp
     ros_session.cpp
@@ -276,8 +279,6 @@ set(SPECTRA_ROS_SHELL_SOURCES
     ros_plot_manager.cpp
     ui/plot_toolbar.cpp
     subplot_manager.cpp
-    expression_series.cpp
-    ui/expression_editor.cpp
     ros_csv_export.cpp
     ros_screenshot_export.cpp
     ros_clipboard_export.cpp

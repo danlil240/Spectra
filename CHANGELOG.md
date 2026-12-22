@@ -27,6 +27,8 @@ summarise the main changes rather than listing every commit.
 - ROS menu > Live Plots sets the time window and the history of live ROS plots, and the scale and
   offset of each line.
 - ROS menu > Record Bag records all or chosen topics into an MCAP or SQLite bag.
+- ROS menu > Expression Editor plots a formula over fields of ROS topics, live or from the open bag.
+  Live Plots makes XY plots of two fields of a topic, and can place samples by their header stamp.
 - Plots of a ROS bag show the playhead: drag it to scrub, click the plot to jump there. While a bag is
   open, Space plays and pauses it, Left and Right step, Home and End go to its ends.
 - The time of a message in the ROS Log Viewer shows on the plots, and moves the open bag there.

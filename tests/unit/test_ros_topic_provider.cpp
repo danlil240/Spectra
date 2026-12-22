@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <memory>
 #include <rclcpp/rclcpp.hpp>
+#include <geometry_msgs/msg/point_stamped.hpp>
 #include <std_msgs/msg/float64.hpp>
 #include <string>
 #include <thread>
@@ -24,6 +25,7 @@
 
 #include "bag_player.hpp"
 #include "plugin/ros_bag_transport.hpp"
+#include "plugin/ros_expressions.hpp"
 #include "plugin/ros_live_plots.hpp"
 #include "plugin/ros_recording.hpp"
 #include "plugin/ros_topic_provider.hpp"
@@ -76,9 +78,10 @@ class RosTopicProviderTest : public ::testing::Test
 
     // A Float64 publisher, once discovery knows its topic (and the core has
     // passed the event on).
-    rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr publisher(const std::string& topic)
+    template <class Msg = std_msgs::msg::Float64>
+    typename rclcpp::Publisher<Msg>::SharedPtr publisher(const std::string& topic)
     {
-        auto pub = pub_node_->create_publisher<std_msgs::msg::Float64>(topic, 100);
+        auto pub = pub_node_->create_publisher<Msg>(topic, 100);
         EXPECT_TRUE(wait_for(
             [&]
             {
@@ -467,6 +470,119 @@ TEST_F(RosTopicProviderTest, ScaleAppliesToOldAndNewSamples)
     EXPECT_FALSE(listed[0].waiting);
     LineSeries& plain = fig.subplot(1, 1, 1).line();
     EXPECT_FALSE(plots.set_scale(plain, 2.0, 0.0));
+}
+
+TEST_F(RosTopicProviderTest, HeaderStampPlacesSamples)
+{
+    auto         pub = publisher<geometry_msgs::msg::PointStamped>("/tp/stamp");
+    RosLivePlots plots(*core_, origin_ns_);
+    Figure       fig;
+    Figure*      all[] = {&fig};
+    std::string  error;
+    LineSeries*  line = plots.plot("/tp/stamp", "point.x", fig.subplot(1, 1, 1), error);
+    ASSERT_NE(line, nullptr) << error;
+    ASSERT_TRUE(wait_for([&] { return pub->get_subscription_count() > 0; }));
+
+    // Stamped 100 s before the plots' start.
+    const auto send = [&](double offset_s, double x)
+    {
+        geometry_msgs::msg::PointStamped msg;
+        const int64_t                    ns = origin_ns_ + static_cast<int64_t>(offset_s * 1e9);
+        msg.header.stamp.sec                = static_cast<int32_t>(ns / 1'000'000'000);
+        msg.header.stamp.nanosec            = static_cast<uint32_t>(ns % 1'000'000'000);
+        msg.point.x                         = x;
+        pub->publish(msg);
+    };
+    send(-100.0, 1.0);
+    ASSERT_TRUE(tick_until(plots, fig, *line, 1));
+    EXPECT_GE(line->x_offset() + line->x_at(0), 0.0);   // by arrival
+
+    // The other clock: the line starts again, on the stamps.
+    plots.set_time_source(TimeSource::HeaderStamp, all);
+    EXPECT_EQ(line->point_count(), 0u);
+    send(-99.0, 2.0);
+    send(-98.9, 3.0);
+    ASSERT_TRUE(tick_until(plots, fig, *line, 2));
+    EXPECT_NEAR(line->x_offset() + line->x_at(0), -99.0, 1e-3);
+    EXPECT_NEAR(line->x_offset() + line->x_at(1), -98.9, 1e-3);
+
+    // Too far from the clock: "if near" falls back to the arrival.
+    plots.set_time_source(TimeSource::Auto, all);
+    send(-98.0, 4.0);
+    ASSERT_TRUE(tick_until(plots, fig, *line, 1));
+    EXPECT_GE(line->x_offset() + line->x_at(0), 0.0);
+}
+
+TEST_F(RosTopicProviderTest, XyPairsTheFieldsOfOneMessage)
+{
+    auto              pub = publisher<geometry_msgs::msg::PointStamped>("/tp/xy");
+    RosLivePlots      plots(*core_, origin_ns_);
+    Figure            fig;
+    Axes&             ax = fig.subplot(1, 2, 1);
+    std::string       error;
+    const RosPlotSpec spec{.topic = "/tp/xy", .field = "point.y", .x_field = "point.x"};
+    LineSeries*       line = plots.plot(spec, ax, error);
+    ASSERT_NE(line, nullptr) << error;
+    EXPECT_EQ(line->label(), "/tp/xy/point.y vs point.x");
+    EXPECT_EQ(ax.xlabel(), "point.x");
+    EXPECT_FALSE(ax.has_presented_buffer());
+    // Time and XY do not share a plot.
+    EXPECT_EQ(plots.plot("/tp/xy", "point.x", ax, error), nullptr);
+    EXPECT_NE(error, "");
+
+    ASSERT_TRUE(wait_for([&] { return pub->get_subscription_count() > 0; }));
+    for (int i = 0; i < 4; ++i)
+    {
+        geometry_msgs::msg::PointStamped msg;
+        msg.point.x = 3.0 - i;   // X may go back
+        msg.point.y = 10.0 * i;
+        pub->publish(msg);
+    }
+    ASSERT_TRUE(tick_until(plots, fig, *line, 4));
+    for (size_t i = 0; i < 4; ++i)
+    {
+        EXPECT_NEAR(line->x_offset() + line->x_at(i), 3.0 - static_cast<double>(i), 1e-6);
+        EXPECT_NEAR(line->y_offset() + line->y_at(i), 10.0 * static_cast<double>(i), 1e-6);
+    }
+}
+
+TEST_F(RosTopicProviderTest, ExpressionOverTwoTopics)
+{
+    auto           pa = publisher("/tp/ea");
+    auto           pb = publisher("/tp/eb");
+    RosLivePlots   plots(*core_, origin_ns_);
+    RosExpressions expressions(*core_, {});
+    std::string    error;
+    EXPECT_FALSE(expressions.resolve("1 + 2", error).has_value());
+    EXPECT_FALSE(expressions.resolve("$/tp/none.data", error).has_value());
+    EXPECT_NE(error.find("$/tp/none.data"), std::string::npos);
+    EXPECT_NE(expressions.bind({"b", "/tp/eb", "nope", ""}), "");
+    EXPECT_EQ(expressions.bind({"b", "/tp/eb", "data", ""}), "");
+
+    const auto spec = expressions.resolve("$/tp/ea.data * 10 + $b", error);
+    ASSERT_TRUE(spec.has_value()) << error;
+    EXPECT_EQ(spec->topics(), (std::vector<std::string>{"/tp/ea", "/tp/eb"}));
+
+    Figure      fig;
+    LineSeries* line = plots.plot(*spec, fig.subplot(1, 1, 1), error);
+    ASSERT_NE(line, nullptr) << error;
+    EXPECT_EQ(line->label(), "$/tp/ea.data * 10 + $b");
+    wait_matched(pa);
+    wait_matched(pb);
+    publish(pb, 5.0);
+    Figure* shown[] = {&fig};
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    plots.tick(shown);
+    EXPECT_EQ(line->point_count(), 0u);   // the first variable drives it
+    publish(pa, 1.0);
+    ASSERT_TRUE(tick_until(plots, fig, *line, 1));
+    EXPECT_DOUBLE_EQ(line->y_offset() + line->y_at(0), 15.0);
+
+    // Without the line, both topics are let go.
+    fig.subplot(1, 1, 1).clear_series();
+    plots.tick(shown);
+    EXPECT_EQ(plots.state("/tp/ea", 0.0), RosLivePlots::State::Stopped);
+    EXPECT_EQ(plots.state("/tp/eb", 0.0), RosLivePlots::State::Stopped);
 }
 
 TEST_F(RosTopicProviderTest, HistoryEndsAtTheLimitUnlessOnScreen)

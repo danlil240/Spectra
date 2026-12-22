@@ -7,13 +7,15 @@
 // on any axes.  Each topic has one GenericSubscriber per window over the
 // process's subscription hub, so windows plotting the same topic share its
 // ROS subscription.  Once per main-loop pass tick() appends what arrived to
-// the series of the figures on screen, at the time the message was received
-// (seconds since `origin_ns` on the node clock), breaks the line where the
+// the series of the figures on screen, at the time the message was received or
+// stamped (seconds since `origin_ns` on the node clock), breaks the line where the
 // samples stopped (LiveGapDetector) and removes what is older than
 // history_seconds() and not on screen.
 // The first series of an axes makes it follow the newest view_seconds().
 // A plot of a topic nobody publishes yet can wait for it: its line is there,
 // empty, and tick() connects it when the topic appears.
+// A line can also show one field over another (XY), or an expression over
+// fields of any topics (see RosPlotSpec).
 //
 // Series are recognised by address and Series::instance_id(); a feed whose
 // series is no longer in any of the window's figures is dropped, and a topic
@@ -25,6 +27,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
 #include <span>
@@ -34,6 +37,7 @@
 #include <vector>
 
 #include "data/live_gap.hpp"
+#include "generic_subscriber.hpp"
 #include "ros_plot_spec.hpp"
 
 namespace rclcpp
@@ -52,7 +56,6 @@ class Series;
 namespace spectra::adapters::ros2
 {
 
-class GenericSubscriber;
 class RosCore;
 
 // The numeric field to plot when only a topic of type `type` was named (Imu:
@@ -82,15 +85,17 @@ class RosLivePlots
     RosLivePlots(const RosLivePlots&)            = delete;
     RosLivePlots& operator=(const RosLivePlots&) = delete;
 
-    // Adds field `field` of `topic` to `ax` as a live line.  Null with `error`
-    // set when the topic, its type or the field is unknown.
+    // Adds `spec` to `ax` as a live line.  Null with `error` set when a topic,
+    // its type or a field is unknown.
+    LineSeries* plot(const RosPlotSpec& spec, Axes& ax, std::string& error);
     LineSeries* plot(const std::string& topic,
                      const std::string& field,
                      Axes&              ax,
                      std::string&       error);
 
-    // As plot(), for a topic that may not exist yet: null only when it exists
+    // As plot(), for topics that may not exist yet: null only when they exist
     // and cannot be plotted.  An empty `field` is the topic's default field.
+    LineSeries* plot_when_ready(const RosPlotSpec& spec, Axes& ax, std::string& error);
     LineSeries* plot_when_ready(const std::string& topic,
                                 const std::string& field,
                                 Axes&              ax,
@@ -100,8 +105,7 @@ class RosLivePlots
     struct Waiting
     {
         uint64_t    instance = 0;   // Series::instance_id()
-        std::string topic;
-        std::string field;
+        RosPlotSpec spec;
     };
     std::vector<Waiting> waiting() const;
     // Stops feeding a line (it keeps its data).
@@ -153,6 +157,11 @@ class RosLivePlots
     double history_seconds() const { return history_s_; }
     void   set_history_seconds(double seconds);
 
+    // The clock that places the samples of new lines, and of the live lines on
+    // `figures`; those start again, as their X moves.
+    TimeSource time_source() const { return time_; }
+    void       set_time_source(TimeSource source, std::span<Figure* const> figures = {});
+
    private:
     // When messages of a topic arrive (hub thread writes, app thread reads).
     struct ArrivalClock
@@ -167,24 +176,48 @@ class RosLivePlots
         int64_t                            subscribed_ns{0};
         bool                               started{false};   // from the Data sidebar
     };
+    struct Input
+    {
+        std::string topic;
+        int         extractor = -1;
+    };
     struct Feed
     {
-        uint64_t        instance = 0;   // Series::instance_id()
-        RosPlotSpec     spec;
-        int             extractor = -1;   // -1: waiting for the topic
-        LiveGapDetector gap;
-        double          last_t   = 0.0;
-        bool            has_last = false;
+        uint64_t           instance = 0;   // Series::instance_id()
+        RosPlotSpec        spec;
+        std::vector<Input> inputs;   // spec.fields(); empty: waiting for a topic
+        LiveGapDetector    gap;
+        double             last_t   = 0.0;   // on the plots' time base
+        int64_t            last_ns  = 0;     // node clock
+        bool               has_last = false;
+        // XY: samples whose other half has not come yet, and the time of each
+        // point, for the history.
+        std::deque<FieldSample> x_queue;
+        std::deque<FieldSample> y_queue;
+        std::deque<double>      point_times;
+
+        std::unique_ptr<ExpressionSeries> expression;
+
+        bool waiting() const { return inputs.empty(); }
+        void restart();   // forgets the samples so far
     };
 
     Topic* subscribe(const std::string& topic, std::string& error);
     void   release_unused(const std::string& topic);
     void   drop_feed(std::unordered_map<const Series*, Feed>::iterator it);
-    // Subscribes the feed's topic (its type is known) and starts the field.
+    void   release_unused(const std::vector<std::string>& topics);
+    // Every topic it reads has a known type.
+    bool topics_known(const RosPlotSpec& spec) const;
+    // Subscribes the feed's topics (their types are known), starts the fields.
     bool    connect(Feed& feed, std::string& error);
     void    connect_waiting(std::span<Figure* const> figures);
     void    follow_live(Axes& ax);
-    size_t  pump(Series& s, Axes& ax, Feed& feed);
+    size_t  pump(LineSeries& s, Axes& ax, Feed& feed);
+    size_t  pump_time(LineSeries& s, Feed& feed);
+    size_t  pump_xy(LineSeries& s, Feed& feed);
+    size_t  pump_expression(LineSeries& s, Feed& feed);
+    void    append(LineSeries& s, Feed& feed, double x, double y);
+    double  sample_time(const FieldSample& sample, TimeSource source) const;
     int64_t node_now_ns() const;
 
     RosCore&                                core_;
@@ -194,6 +227,7 @@ class RosLivePlots
     std::unordered_map<const Series*, Feed> feeds_;
     double                                  view_s_;
     double                                  history_s_{kDefaultHistorySeconds};
+    TimeSource                              time_{TimeSource::Receive};
     std::string                             error_;
 };
 

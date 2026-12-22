@@ -131,6 +131,37 @@ class RosBagPlotsTest : public ::testing::Test
 
 }   // namespace
 
+TEST_F(RosBagPlotsTest, ExpressionAndXyReadTheirFieldsFromTheBag)
+{
+    const auto bag = float64_test_bag::write("bag_plots_spec", "/bag_plots/s", {1, 2, 3});
+    open_bag(bag);
+    Figure            fig;
+    std::string       error;
+    const RosPlotSpec sum{
+        .scale      = 2.0,
+        .expression = "$a + $b",
+        .inputs     = {{"$a", "/bag_plots/s", "data", ""}, {"$b", "/bag_plots/s", "data", ""}}};
+    const RosPlotSpec xy{.topic = "/bag_plots/s", .field = "data", .x_field = "data"};
+    EXPECT_TRUE(bag_plots_->has(sum));
+    EXPECT_FALSE(bag_plots_->has({.topic = "/other", .field = "data"}));
+    LineSeries* a = bag_plots_->plot(sum, fig.subplot(1, 2, 1), error);
+    LineSeries* b = bag_plots_->plot(xy, fig.subplot(1, 2, 2), error);
+    ASSERT_NE(a, nullptr) << error;
+    ASSERT_NE(b, nullptr) << error;
+    ASSERT_TRUE(load({&fig}));
+    EXPECT_EQ(ys(*a), (std::vector<double>{4, 8, 12}));
+    EXPECT_EQ(xs(*b), (std::vector<double>{1, 2, 3}));
+    EXPECT_EQ(ys(*b), (std::vector<double>{1, 2, 3}));
+    EXPECT_TRUE(bag_plots_->shows_bag(fig.subplot(1, 2, 1)));
+    EXPECT_FALSE(bag_plots_->shows_bag(fig.subplot(1, 2, 2)));   // X is not time
+
+    // A field that cannot be read leaves no line behind.
+    EXPECT_EQ(
+        bag_plots_->plot({.topic = "/bag_plots/s", .field = "nope"}, fig.subplot(1, 2, 1), error),
+        nullptr);
+    EXPECT_EQ(fig.subplot(1, 2, 1).series().size(), 1u);
+}
+
 // Bag Info's Plot sends the topic alone (its type is only in the bag): the
 // default field of the recording is plotted, every message of it at once.
 TEST_F(RosBagPlotsTest, BagTopicPlotsTheWholeRecording)

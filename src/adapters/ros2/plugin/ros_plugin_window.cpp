@@ -13,6 +13,7 @@
 #include "plugin_guard.hpp"
 #include "ros2_bridge.hpp"
 #include "ros_bag_plots.hpp"
+#include "ros_expressions.hpp"
 #include "ros_plots_panel.hpp"
 #include "ros_plugin.hpp"
 #include "ros_session.hpp"
@@ -49,6 +50,8 @@ constexpr const char* kTfTreeId         = "ros.tf_tree";
 constexpr const char* kDisplayWindowsId = "ros.display_windows";
 constexpr const char* kPlotsId          = "ros.live_plots";
 constexpr const char* kPlotsTitle       = "Live Plots";
+constexpr const char* kExpressionId     = "ros.expression_editor";
+constexpr const char* kExpressionTitle  = "Expression Editor";
 constexpr const char* kRecordId         = "ros.bag_record";
 constexpr const char* kRecordTitle      = "Record Bag";
 constexpr const char* kMenu             = "ROS";
@@ -63,7 +66,7 @@ const std::vector<MenuSection>& menu_sections()
 {
     static const std::vector<MenuSection> sections{
         {"Topics", {"ros.topic_list", "ros.topic_echo", "ros.topic_stats"}},
-        {"Plots", {kPlotsId}},
+        {"Plots", {kPlotsId, kExpressionId}},
         {"3D", {kSceneId, "ros.displays", "ros.inspector", kTfTreeId}},
         {"Tools",
          {"ros.node_graph",
@@ -122,6 +125,8 @@ std::string panel_title(std::string_view id)
 {
     if (const RosPanels::PanelSpec* spec = find_spec(id))
         return spec->title;
+    if (id == kExpressionId)
+        return kExpressionTitle;
     return id == kRecordId ? kRecordTitle : kPlotsTitle;
 }
 
@@ -204,7 +209,33 @@ RosPluginWindow::RosPluginWindow(RosPlugin& plugin, WindowHost& host) : plugin_(
     plots_ = std::make_unique<RosLivePlots>(plugin_.core(), plugin_.origin_ns());
     if (RosPluginBag* bag = plugin_.bag())
         bag_plots_ = std::make_unique<RosBagPlots>(plugin_.core(), *bag);
-    plots_panel_ = std::make_unique<RosPlotsPanel>(*plots_, [this] { return all_figures(); });
+    plots_panel_ = std::make_unique<RosPlotsPanel>(
+        plugin_.core(),
+        *plots_,
+        RosPlotsPanel::Actions{.figures         = [this] { return all_figures(); },
+                               .set_time_source = [this](TimeSource s) { set_time_source(s); },
+                               .plot =
+                                   [this](const RosPlotSpec& spec) {
+                                       with_new_figure(
+                                           [this, spec](Figure& fig)
+                                           { add_plot(spec, {}, fig.subplot(1, 1, 1)); });
+                                   },
+                               .changed = {}});
+    expressions_ = std::make_unique<RosExpressions>(
+        plugin_.core(),
+        RosExpressions::Actions{
+            .plot = [this](const RosPlotSpec& spec, const std::string& label, int target)
+            { return plot_expression(spec, label, target); },
+            .plots =
+                [this]
+            {
+                const ui::data_sidebar::PlotTarget now = host_.data_sidebar().current_target();
+                Figure* fig = now.axes ? host_.figures().get_figure(now.figure_id) : nullptr;
+                return fig ? std::pair(static_cast<int>(fig->axes().size()),
+                                       static_cast<int>(now.axes_index) + 1)
+                           : std::pair(0, 0);
+            },
+            .time_source = [this] { return plots_->time_source(); }});
     if (RosRecording* recording = plugin_.recording())
         record_panel_ = std::make_unique<RosRecordPanel>(
             plugin_.core(),
@@ -298,6 +329,7 @@ RosPluginWindow::~RosPluginWindow()
     guarded(errors, "ROS detach window", [&] { panels_.reset(); });
     guarded(errors, "ROS detach window", [&] { bag_plots_.reset(); });
     plots_panel_.reset();
+    expressions_.reset();
     record_panel_.reset();
     transport_.reset();
     guarded(errors, "ROS detach window", [&] { plots_.reset(); });
@@ -376,6 +408,19 @@ void RosPluginWindow::register_panels()
         [this, &errors](bool* p_open)
         { draw_guarded(errors, "ROS panel", [&] { plots_panel_->draw(p_open); }); }));
     panel_ids_.emplace_back(kPlotsId);
+
+    PanelInfo expression;
+    expression.id              = kExpressionId;
+    expression.title           = kExpressionTitle;
+    expression.category        = "ROS Plots";
+    expression.icon            = spectra::ui::Icon::Edit;
+    expression.slot            = DockSlot::Right;
+    expression.default_visible = false;
+    registry.add(std::make_unique<CallbackPanel>(
+        std::move(expression),
+        [this, &errors](bool* p_open)
+        { draw_guarded(errors, "ROS panel", [&] { expressions_->draw(p_open); }); }));
+    panel_ids_.emplace_back(kExpressionId);
 
     PanelInfo record;
     record.id              = kRecordId;
@@ -812,11 +857,56 @@ void RosPluginWindow::apply_session(const RosSession& session)
 
 void RosPluginWindow::plot_or_wait(const std::string& topic, const std::string& field, Axes& ax)
 {
+    add_plot({.topic = topic, .field = field, .time = plots_->time_source()}, {}, ax);
+}
+
+LineSeries* RosPluginWindow::add_plot(const RosPlotSpec& spec,
+                                      const std::string& label,
+                                      Axes&              ax,
+                                      std::string*       error_out)
+{
     std::string error;
-    const bool  in_bag = bag_plots_ && !bag_plots_->topic_type(topic).empty();
-    if (in_bag ? !bag_plots_->plot(topic, field, ax, error)
-               : !plots_->plot_when_ready(topic, field, ax, error))
-        host_.toasts().error("Could not plot " + topic, error);
+    LineSeries* line = bag_plots_ && bag_plots_->has(spec)
+                           ? bag_plots_->plot(spec, ax, error)
+                           : plots_->plot_when_ready(spec, ax, error);
+    if (!line && error_out)
+        *error_out = error;
+    else if (!line)
+        host_.toasts().error("Could not plot " + plot_label(spec), error);
+    else if (!label.empty())
+        line->label(label);
+    return line;
+}
+
+std::string RosPluginWindow::plot_expression(const RosPlotSpec& spec,
+                                             const std::string& label,
+                                             int                target)
+{
+    const ui::data_sidebar::PlotTarget now = host_.data_sidebar().current_target();
+    Axes*                              ax  = now.axes;
+    if (target >= 1)
+    {
+        Figure* fig = now.axes ? host_.figures().get_figure(now.figure_id) : nullptr;
+        if (!fig || static_cast<size_t>(target) > fig->axes().size())
+            return "No such plot.";
+        ax = fig->axes_mut()[static_cast<size_t>(target) - 1].get();
+    }
+    if (target != ExpressionEditor::TARGET_NEW_PLOT && ax)
+    {
+        std::string error;
+        add_plot(spec, label, *ax, &error);
+        return error;
+    }
+    with_new_figure([this, spec, label](Figure& fig)
+                    { add_plot(spec, label, fig.subplot(1, 1, 1)); });
+    return {};
+}
+
+void RosPluginWindow::set_time_source(TimeSource source)
+{
+    plots_->set_time_source(source, all_figures());
+    if (bag_plots_)
+        bag_plots_->set_time_source(source);
 }
 
 void RosPluginWindow::fill_waiting_from_bag()
@@ -825,7 +915,7 @@ void RosPluginWindow::fill_waiting_from_bag()
         return;
     for (const RosLivePlots::Waiting& w : plots_->waiting())
     {
-        if (bag_plots_->topic_type(w.topic).empty())
+        if (!bag_plots_->has(w.spec))
             continue;
         for (Figure* fig : all_figures())
         {
@@ -839,7 +929,7 @@ void RosPluginWindow::fill_waiting_from_bag()
                     if (!line || line->instance_id() != w.instance)
                         continue;
                     std::string error;
-                    if (bag_plots_->fill(*line, *ax, w.topic, w.field, error))
+                    if (bag_plots_->fill(*line, *ax, w.spec, error))
                         plots_->release(w.instance);
                     else
                         set_status(error, true);

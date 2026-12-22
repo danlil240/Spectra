@@ -435,7 +435,7 @@
             <div class="arch-box">
               <h4>Render Thread</h4>
               <ul>
-                <li><code>RosPlotManager</code> — polls ring buffers</li>
+                <li><code>RosLivePlots</code> — polls ring buffers</li>
                 <li>Appends to Spectra <code>LineSeries</code> each frame</li>
                 <li><code>ScrollController</code> — auto-scroll window</li>
                 <li>ImGui panels — all UI rendering</li>
@@ -1131,7 +1131,7 @@
             </li>
           </ul>
           <p>
-            Run visual QA: <code>spectra_ros_qa_agent --design-review --output-dir /tmp/ros_qa</code>
+            Run visual QA: <code>xvfb-run -a python3 tests/qa/ros_qa.py --output-dir /tmp/ros_qa</code>
           </p>
         </div>
       </section>

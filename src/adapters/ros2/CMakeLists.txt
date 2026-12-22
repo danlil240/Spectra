@@ -279,23 +279,6 @@ list(APPEND SPECTRA_ROS_CORE_SOURCES
     plugin/ros_start_config.cpp
     ros_session.cpp
 )
-set(SPECTRA_ROS_SHELL_SOURCES
-    ros_plot_manager.cpp
-    ui/plot_toolbar.cpp
-    subplot_manager.cpp
-    ros_csv_export_plots.cpp
-    ros_screenshot_export.cpp
-    ros_clipboard_export.cpp
-    ros_export_controller.cpp
-    ros_app_shell.cpp
-    ros_app_shell_panel_wiring.cpp
-    ros_app_shell_menus.cpp
-    ros_app_shell_drop_targets.cpp
-    ros_app_shell_bag_clock.cpp
-    tools/ros_bag_analyze.cpp
-    ui/topic_stats_series_controls.cpp
-)
-
 # What ROS adapter code needs besides Spectra: ROS libraries, definitions and
 # this directory's headers.  Used by the core objects, the static adapter and
 # the plugin (which links no Spectra library).
@@ -354,9 +337,10 @@ target_link_libraries(spectra_ros_core_objects PUBLIC spectra spectra_ros_deps)
 target_compile_features(spectra_ros_core_objects PRIVATE cxx_std_20)
 target_include_directories(spectra_ros_core_objects PRIVATE ${SPECTRA_ROS_PRIVATE_INCLUDES})
 
-# Adapter library: the core objects and the spectra-ros shell.
+# Adapter library for the tests and spectra-ros-analyze: the core objects and
+# the bag analysis.
 add_library(spectra_ros2_adapter
-    ${SPECTRA_ROS_SHELL_SOURCES}
+    tools/ros_bag_analyze.cpp
     $<TARGET_OBJECTS:spectra_ros_core_objects>
 )
 target_link_libraries(spectra_ros2_adapter PUBLIC spectra spectra_ros_deps)

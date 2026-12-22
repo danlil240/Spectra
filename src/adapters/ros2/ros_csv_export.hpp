@@ -2,41 +2,30 @@
 
 // RosCsvExport — export ROS2-plotted data to CSV with dual ROS timestamps.
 //
-// Exports data from one or more active plots managed by RosPlotManager.
+// Exports one or more series the caller collected.
 // Each exported row contains:
 //   timestamp_sec  — integer seconds component of the ROS2 message stamp
 //   timestamp_nsec — nanoseconds remainder (0–999999999)
 //   wall_clock     — wall-clock timestamp in seconds (float, may differ from stamp)
-//   <field columns> — one column per exported plot, named "<topic>/<field_path>"
+//   <field columns> — one column per exported series, named "<topic>/<field_path>"
 //
 // Export modes:
 //   Full  — all data currently stored in each LineSeries
 //   Range — only rows whose X value (timestamp_s) falls within [x_min, x_max]
 //
 // Alignment policy (multi-series):
-//   When exporting multiple plots, the union of all distinct X timestamps is
+//   With several series, the union of all distinct X timestamps is
 //   used as the row set.  Missing values for a given series at a timestamp are
 //   written as the configured missing_value string (default "").
 //
-// Usage (single series, full history):
-//   RosCsvExport exporter(mgr);
+// Usage:
+//   RosCsvExport exporter;
 //   exporter.config().separator = ',';
-//   exporter.config().precision = 9;
-//   auto result = exporter.export_plot(handle.id);
+//   auto result = exporter.export_series(columns);
 //   result.save_to_file("/tmp/imu_x.csv");
 //
-// Usage (multiple series, visible range):
-//   RosCsvExport exporter(mgr);
-//   auto result = exporter.export_plots({id1, id2, id3},
-//                                       RosCsvExport::RangeMode::Visible,
-//                                       x_min, x_max);
-//   std::string csv = result.to_string();
-//
-// Thread-safety:
-//   All export methods read LineSeries data that is owned by RosPlotManager.
-//   They must be called from the render thread (same thread as poll()).
-//   The samples of the underlying LineSeries are NOT thread-safe
-//   against concurrent poll() — do not call export while poll() is running.
+// Thread-safety: copy_samples() reads a LineSeries, so call it from the thread
+// that appends to it.
 
 #include <cstddef>
 #include <cstdint>
@@ -50,8 +39,6 @@ class LineSeries;
 
 namespace spectra::adapters::ros2
 {
-
-class RosPlotManager;
 
 // ---------------------------------------------------------------------------
 // CsvExportConfig — controls formatting of all CSV output.
@@ -137,11 +124,6 @@ class RosCsvExport
         Visible,   // Export only samples in [x_min, x_max]
     };
 
-    // Export over plots owned by `mgr` (export_plot / export_plots).
-    explicit RosCsvExport(RosPlotManager& mgr);
-
-    // No plot manager: only export_series() works.  For callers whose series live
-    // elsewhere (the spectra-ros shell keeps them in its SubplotManager).
     RosCsvExport() = default;
 
     // Non-copyable.
@@ -162,23 +144,6 @@ class RosCsvExport
 
     // ---------- export ---------------------------------------------------
 
-    // Export a single plot (full history).
-    CsvExportResult export_plot(int plot_id) const;
-
-    // Export a single plot with range filtering.
-    // Only rows where x (= timestamp_s) is in [x_min, x_max] are included.
-    CsvExportResult export_plot(int plot_id, double x_min, double x_max) const;
-
-    // Export multiple plots (full history).
-    // Rows are the union of all X timestamps across all plots.
-    CsvExportResult export_plots(const std::vector<int>& plot_ids) const;
-
-    // Export multiple plots with range filtering.
-    CsvExportResult export_plots(const std::vector<int>& plot_ids,
-                                 RangeMode               mode,
-                                 double                  x_min = 0.0,
-                                 double                  x_max = 0.0) const;
-
     // One exported series: a column name and its samples (X sorted ascending).
     struct SeriesData
     {
@@ -191,7 +156,7 @@ class RosCsvExport
     // Copy the samples of `series` as logical values, its x / y offsets included.
     static void copy_samples(const spectra::LineSeries& series, SeriesData& out);
 
-    // Export series the caller collected itself.  Same row policy as export_plots().
+    // Rows are the union of the X values of all series.
     CsvExportResult export_series(const std::vector<SeriesData>& series,
                                   RangeMode                      mode  = RangeMode::Full,
                                   double                         x_min = 0.0,
@@ -240,7 +205,6 @@ class RosCsvExport
                                  double                         x_min,
                                  double                         x_max) const;
 
-    RosPlotManager* mgr_{nullptr};
     CsvExportConfig config_;
 };
 

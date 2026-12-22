@@ -110,7 +110,6 @@ These are only built when the matching CMake option is enabled.
 |---|---|---|
 | [`eigen_demo.cpp`](eigen_demo.cpp) | `SPECTRA_USE_EIGEN=ON` | Pass Eigen vectors directly to Spectra. |
 | [`qt_embed_demo.cpp`](qt_embed_demo.cpp) | `SPECTRA_USE_QT=ON`, `SPECTRA_BUILD_QT_EXAMPLE=ON` | Embed a Spectra canvas in a Qt6 widget (also builds `qt_multi_canvas_demo`). |
-| [`ros2_demo.cpp`](ros2_demo.cpp) | `SPECTRA_USE_ROS2=ON` | Tour of the ROS2 adapter. |
 | [`ros2_ui_preview.cpp`](ros2_ui_preview.cpp) | (ImGui build) | Preview of the `spectra-ros` panels with synthetic data, no ROS2 needed. |
 | [`ros2_launch/`](ros2_launch/) | `SPECTRA_USE_ROS2=ON` | ROS2 launch files for common `spectra-ros` layouts. |
 | [`webgpu_demo.cpp`](webgpu_demo.cpp) | `SPECTRA_USE_WEBGPU=ON` | WebGPU backend, native (Dawn) or browser (Emscripten, uses `webgpu_shell.html`). 2D subset only: see [BUILD_ENVIRONMENT.md §6](../BUILD_ENVIRONMENT.md#6-webgpu-backend-experimental). |

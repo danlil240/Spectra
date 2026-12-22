@@ -7,8 +7,8 @@
 #include "expression_series.hpp"
 #include "message_introspector.hpp"
 #include "ros2_bridge.hpp"
-#include "ros_plot_manager.hpp"
-#include "subplot_manager.hpp"
+#include "plugin/ros_live_plots.hpp"
+#include "ros_core.hpp"
 #include "topic_subscription_hub.hpp"
 #include "ui/topic_echo_panel.hpp"
 
@@ -23,6 +23,9 @@
 #include <vector>
 
 #include <gtest/gtest.h>
+#include <spectra/axes.hpp>
+#include <spectra/figure.hpp>
+#include <spectra/series.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/image.hpp>
 #include <sensor_msgs/msg/imu.hpp>
@@ -598,33 +601,40 @@ TEST(TopicSubscriptionHubThreads, HubAndNodeExecutorDoNotBlockEachOther)
 TEST(TopicSubscriptionHubConsumers, PlotsExpressionAndEchoShareOneSubscription)
 {
     const std::string topic = "/hub_consumers/imu";
-    Ros2Bridge        bridge;
-    ASSERT_TRUE(bridge.init("hub_consumers_node"));
-    ASSERT_TRUE(bridge.start_spin());
-    MessageIntrospector intr;
-    auto                talker = rclcpp::Node::make_shared("hub_consumers_talker");
+    RosCoreConfig     cfg;
+    cfg.node_name = "hub_consumers_node";
+    RosCore core(cfg);
+    ASSERT_TRUE(core.init(0, nullptr));
+    ASSERT_TRUE(core.start());
+    Ros2Bridge& bridge = *core.bridge();
+    auto        talker = rclcpp::Node::make_shared("hub_consumers_talker");
     auto pub = talker->create_publisher<sensor_msgs::msg::Imu>(topic, rclcpp::QoS(100).reliable());
-    ASSERT_TRUE(wait_until([&] { return bridge.node()->count_publishers(topic) >= 1; }));
+    ASSERT_TRUE(wait_until(
+        [&]
+        {
+            core.discovery()->refresh();
+            return !core.topic_type(topic).empty();
+        }));
 
     {
-        SubplotManager mgr(bridge, intr, 3, 1);
-        ASSERT_TRUE(mgr.add_plot(1, topic, "linear_acceleration.x", kImu).valid());
-        ASSERT_TRUE(mgr.add_plot(2, topic, "linear_acceleration.y", kImu).valid());
-        ASSERT_TRUE(mgr.add_plot(3, topic, "angular_velocity.z", kImu).valid());
+        spectra::Figure                     fig;
+        const std::vector<spectra::Figure*> figs{&fig};
+        RosLivePlots                        plots(core, 0);
+        const RosPlotSpec                   specs[] = {
+            {.topic = topic, .field = "linear_acceleration.x"},
+            {.topic = topic, .field = "linear_acceleration.y"},
+            {.topic = topic, .field = "angular_velocity.z"},
+            {.topic = topic, .field = "orientation.w"},
+            {.expression = "$ax * 2", .inputs = {{"$ax", topic, "linear_acceleration.x", kImu}}}};
+        std::vector<spectra::LineSeries*> lines;
+        for (const RosPlotSpec& spec : specs)
+        {
+            std::string error;
+            lines.push_back(plots.plot(spec, fig.subplot(1, 1, 1), error));
+            ASSERT_NE(lines.back(), nullptr) << error;
+        }
 
-        std::string error;
-        ASSERT_GE(mgr.add_expression_series(1,
-                                            "$ax * 2",
-                                            "",
-                                            {{"$ax", topic, "linear_acceleration.x", kImu}},
-                                            &error),
-                  0)
-            << error;
-
-        RosPlotManager plots(bridge, intr);
-        ASSERT_TRUE(plots.add_plot(topic, "orientation.w", kImu).valid());
-
-        TopicEchoPanel echo(bridge.node(), intr, bridge.hub());
+        TopicEchoPanel echo(bridge.node(), *core.introspector(), bridge.hub());
         echo.set_topic(topic, kImu);
         ASSERT_TRUE(echo.is_subscribed());
 
@@ -642,20 +652,15 @@ TEST(TopicSubscriptionHubConsumers, PlotsExpressionAndEchoShareOneSubscription)
         }
         const auto all = [&]
         {
-            mgr.poll();
-            plots.poll();
-            for (int slot = 1; slot <= 3; ++slot)
+            plots.tick(figs, figs);
+            for (const spectra::LineSeries* line : lines)
             {
-                for (int i = 0; const auto* entry = mgr.slot_series(slot, i); ++i)
-                {
-                    if (!entry->series || entry->series->point_count() < size_t{kMessages})
-                        return false;
-                }
+                if (line->point_count() < size_t{kMessages})
+                    return false;
             }
             return echo.message_count() == size_t{kMessages};
         };
         EXPECT_TRUE(wait_until(all));
-        EXPECT_NE(mgr.slot_series(1, 1), nullptr);   // the expression next to the field
         const auto subscription = bridge.hub()->subscription(topic);
         ASSERT_TRUE(subscription);
         EXPECT_EQ(subscription->received_count(), static_cast<uint64_t>(kMessages));
@@ -669,7 +674,7 @@ TEST(TopicSubscriptionHubConsumers, PlotsExpressionAndEchoShareOneSubscription)
         EXPECT_EQ(echo.message_count(), size_t{kMessages});
     }
     EXPECT_EQ(bridge.hub()->subscription_count(), 0u);
-    bridge.shutdown();
+    core.shutdown();
 }
 
 TEST(TopicSubscriptionHubConsumers, EchoAsksBeforeItReceivesImages)
@@ -697,57 +702,6 @@ TEST(TopicSubscriptionHubConsumers, EchoAsksBeforeItReceivesImages)
             bridge.hub()->attach("/hub_echo_large/other", kImage, {.decode = false}, {});
         echo.set_wanted(true);
         EXPECT_TRUE(echo.is_subscribed());
-    }
-    bridge.shutdown();
-}
-
-// A plot is removed while its data callback asks the manager about it, as a statistics panel
-// does.  remove_plot() used to hold the lock that handle() takes while it waited for the
-// callback.
-TEST(TopicSubscriptionHubConsumers, RemovePlotWhileItsDataCallbackReadsTheManager)
-{
-    const std::string topic = "/hub_remove_plot";
-    Ros2Bridge        bridge;
-    ASSERT_TRUE(bridge.init("hub_remove_plot_node"));
-    ASSERT_TRUE(bridge.start_spin());
-    MessageIntrospector intr;
-    auto                talker = rclcpp::Node::make_shared("hub_remove_plot_talker");
-    auto                pub    = talker->create_publisher<std_msgs::msg::Float64>(topic, 10);
-    {
-        RosPlotManager    plots(bridge, intr);
-        std::atomic<bool> in_callback{false};
-        std::atomic<bool> removing{false};
-        plots.set_on_data(
-            [&](int id, double, double)
-            {
-                in_callback = true;
-                wait_until([&] { return removing.load(); });
-                std::this_thread::sleep_for(50ms);   // remove_plot() is waiting by now
-                (void)plots.handle(id);
-            });
-        const PlotHandle h = plots.add_plot(topic, "data", kFloat64);
-        ASSERT_TRUE(h.valid());
-        ASSERT_TRUE(wait_until([&] { return pub->get_subscription_count() >= 1; }));
-        pub->publish(float64(1.0));
-        ASSERT_TRUE(wait_until([&] { return in_callback.load(); }));
-
-        std::atomic<bool> removed{false};
-        std::thread       remover(
-            [&]
-            {
-                removing = true;
-                plots.remove_plot(h.id);
-                removed = true;
-            });
-        const bool ok = wait_until([&] { return removed.load(); });
-        if (!ok)
-        {
-            // Nothing can be torn down any more.
-            std::fputs("remove_plot() deadlocked\n", stderr);
-            std::_Exit(1);
-        }
-        remover.join();
-        EXPECT_EQ(plots.plot_count(), 0u);
     }
     bridge.shutdown();
 }

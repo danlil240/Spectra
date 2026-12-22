@@ -356,7 +356,7 @@ void RosPanels::draw_topic_echo(bool* p_open)
 void RosPanels::draw_topic_stats(bool* p_open)
 {
 #ifdef SPECTRA_USE_IMGUI
-    topic_stats_->draw(p_open, stats_plot_slot_ ? stats_plot_slot_() : -1);
+    topic_stats_->draw(p_open);
 #else
     (void)p_open;
 #endif

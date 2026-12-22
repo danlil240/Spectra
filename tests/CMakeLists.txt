@@ -1306,22 +1306,6 @@ if(SPECTRA_USE_ROS2)
         set_tests_properties(unit_test_topic_discovery PROPERTIES LABELS "ros2")
     endif()
 
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_session_merge.cpp)
-        add_executable(unit_test_ros_session_merge
-            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_session_merge.cpp
-        )
-        target_link_libraries(unit_test_ros_session_merge PRIVATE
-            spectra_ros2_adapter
-            GTest::gtest_main
-        )
-        target_compile_features(unit_test_ros_session_merge PRIVATE cxx_std_20)
-        target_include_directories(unit_test_ros_session_merge PRIVATE
-            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
-        )
-        add_test(NAME unit_test_ros_session_merge COMMAND unit_test_ros_session_merge)
-        set_tests_properties(unit_test_ros_session_merge PROPERTIES LABELS "ros2")
-    endif()
-
     if(SPECTRA_ROS2_BAG AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_bag_analyze.cpp)
         add_executable(unit_test_ros_bag_analyze
             ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_bag_analyze.cpp
@@ -1345,22 +1329,6 @@ if(SPECTRA_USE_ROS2)
                 LABELS "ros2"
                 PASS_REGULAR_EXPRESSION "Usage: spectra-ros-analyze --bag")
         endif()
-    endif()
-
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_time_clock.cpp)
-        add_executable(unit_test_ros_time_clock
-            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_time_clock.cpp
-        )
-        target_link_libraries(unit_test_ros_time_clock PRIVATE
-            spectra_ros2_adapter
-            GTest::gtest_main
-        )
-        target_compile_features(unit_test_ros_time_clock PRIVATE cxx_std_20)
-        target_include_directories(unit_test_ros_time_clock PRIVATE
-            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
-        )
-        add_test(NAME unit_test_ros_time_clock COMMAND unit_test_ros_time_clock)
-        set_tests_properties(unit_test_ros_time_clock PROPERTIES LABELS "ros2")
     endif()
 
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_message_introspector.cpp)
@@ -1520,27 +1488,6 @@ if(SPECTRA_USE_ROS2)
         )
         add_test(NAME unit_test_topic_stats_overlay COMMAND unit_test_topic_stats_overlay)
         set_tests_properties(unit_test_topic_stats_overlay PROPERTIES LABELS "ros2")
-    endif()
-
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_plot_manager.cpp)
-        add_executable(unit_test_ros_plot_manager
-            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_plot_manager.cpp
-        )
-        target_link_libraries(unit_test_ros_plot_manager PRIVATE
-            spectra_ros2_adapter
-            GTest::gtest
-        )
-        target_compile_features(unit_test_ros_plot_manager PRIVATE cxx_std_20)
-        target_include_directories(unit_test_ros_plot_manager PRIVATE
-            ${CMAKE_SOURCE_DIR}/src
-            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
-            ${CMAKE_CURRENT_SOURCE_DIR}/util
-        )
-        target_compile_definitions(unit_test_ros_plot_manager PRIVATE
-            SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-        )
-        add_test(NAME unit_test_ros_plot_manager COMMAND unit_test_ros_plot_manager)
-        set_tests_properties(unit_test_ros_plot_manager PROPERTIES LABELS "ros2")
     endif()
 
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_phase_a_integration.cpp)
@@ -2048,27 +1995,6 @@ if(SPECTRA_USE_ROS2)
         set_tests_properties(unit_test_node_graph_panel PROPERTIES LABELS "ros2")
     endif()
 
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_subplot_manager.cpp)
-        add_executable(unit_test_subplot_manager
-            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_subplot_manager.cpp
-        )
-        target_link_libraries(unit_test_subplot_manager PRIVATE
-            spectra_ros2_adapter
-            GTest::gtest
-        )
-        target_compile_features(unit_test_subplot_manager PRIVATE cxx_std_20)
-        target_include_directories(unit_test_subplot_manager PRIVATE
-            ${CMAKE_SOURCE_DIR}/src
-            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
-            ${CMAKE_CURRENT_SOURCE_DIR}/util
-        )
-        target_compile_definitions(unit_test_subplot_manager PRIVATE
-            SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-        )
-        add_test(NAME unit_test_subplot_manager COMMAND unit_test_subplot_manager)
-        set_tests_properties(unit_test_subplot_manager PROPERTIES LABELS "ros2")
-    endif()
-
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_live_series.cpp)
         add_executable(unit_test_live_series
             ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_live_series.cpp
@@ -2083,37 +2009,6 @@ if(SPECTRA_USE_ROS2)
             ${CMAKE_SOURCE_DIR}/src/adapters/ros2
         )
         add_test(NAME unit_test_live_series COMMAND unit_test_live_series)
-    endif()
-
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_plot_series_pruning.cpp)
-        add_executable(unit_test_plot_series_pruning
-            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_plot_series_pruning.cpp
-        )
-        target_link_libraries(unit_test_plot_series_pruning PRIVATE
-            spectra
-            GTest::gtest_main
-        )
-        target_compile_features(unit_test_plot_series_pruning PRIVATE cxx_std_20)
-        target_include_directories(unit_test_plot_series_pruning PRIVATE
-            ${CMAKE_SOURCE_DIR}/src
-            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
-        )
-        add_test(NAME unit_test_plot_series_pruning COMMAND unit_test_plot_series_pruning)
-    endif()
-
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_plot_area_visibility.cpp)
-        add_executable(unit_test_plot_area_visibility
-            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_plot_area_visibility.cpp
-        )
-        target_link_libraries(unit_test_plot_area_visibility PRIVATE
-            GTest::gtest_main
-        )
-        target_compile_features(unit_test_plot_area_visibility PRIVATE cxx_std_20)
-        target_include_directories(unit_test_plot_area_visibility PRIVATE
-            ${CMAKE_SOURCE_DIR}/src
-            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
-        )
-        add_test(NAME unit_test_plot_area_visibility COMMAND unit_test_plot_area_visibility)
     endif()
 
     # Plot panel and topic monitor helpers (slot layout, loading state, Y auto-fit rule, topic
@@ -2205,29 +2100,6 @@ if(SPECTRA_USE_ROS2)
         set_tests_properties(unit_test_introspector_arrays PROPERTIES LABELS "ros2")
     endif()
 
-    # Phase C integration test — C1 (RosPlotManager), C2 (auto-scroll),
-    # C4 (SubplotManager) end-to-end: 3 topics, 100 frames, scroll, pruning, linked axes.
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_phase_c_integration.cpp)
-        add_executable(unit_test_phase_c_integration
-            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_phase_c_integration.cpp
-        )
-        target_link_libraries(unit_test_phase_c_integration PRIVATE
-            spectra_ros2_adapter
-            GTest::gtest
-        )
-        target_compile_features(unit_test_phase_c_integration PRIVATE cxx_std_20)
-        target_include_directories(unit_test_phase_c_integration PRIVATE
-            ${CMAKE_SOURCE_DIR}/src
-            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
-            ${CMAKE_CURRENT_SOURCE_DIR}/util
-        )
-        target_compile_definitions(unit_test_phase_c_integration PRIVATE
-            SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-        )
-        add_test(NAME unit_test_phase_c_integration COMMAND unit_test_phase_c_integration)
-        set_tests_properties(unit_test_phase_c_integration PROPERTIES LABELS "ros2")
-    endif()
-
     # RosCsvExport tests — pure C++ logic, no ROS2 runtime needed.
     # Uses gtest_main (no custom main) since no RclcppEnvironment is required.
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_csv_export.cpp)
@@ -2273,52 +2145,6 @@ if(SPECTRA_USE_ROS2)
         )
         add_test(NAME unit_test_bag_info_panel COMMAND unit_test_bag_info_panel)
         set_tests_properties(unit_test_bag_info_panel PROPERTIES LABELS "ros2")
-    endif()
-
-    # RosClipboardExport tests (E2) — pure C++ logic, no ROS2 runtime needed.
-    # Uses gtest_main (no custom main) since no RclcppEnvironment is required.
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_clipboard_export.cpp)
-        add_executable(unit_test_ros_clipboard_export
-            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_clipboard_export.cpp
-        )
-        target_link_libraries(unit_test_ros_clipboard_export PRIVATE
-            spectra_ros2_adapter
-            GTest::gtest_main
-        )
-        target_compile_features(unit_test_ros_clipboard_export PRIVATE cxx_std_20)
-        target_include_directories(unit_test_ros_clipboard_export PRIVATE
-            ${CMAKE_SOURCE_DIR}/src
-            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
-            ${CMAKE_CURRENT_SOURCE_DIR}/util
-        )
-        target_compile_definitions(unit_test_ros_clipboard_export PRIVATE
-            SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-        )
-        add_test(NAME unit_test_ros_clipboard_export COMMAND unit_test_ros_clipboard_export)
-        set_tests_properties(unit_test_ros_clipboard_export PROPERTIES LABELS "ros2")
-    endif()
-
-    # RosAppShell tests (G1) — pure C++ logic, no ROS2 runtime needed.
-    # Uses gtest_main (no custom main) since no RclcppEnvironment is required.
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_app_shell.cpp)
-        add_executable(unit_test_ros_app_shell
-            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_app_shell.cpp
-        )
-        target_link_libraries(unit_test_ros_app_shell PRIVATE
-            spectra_ros2_adapter
-            GTest::gtest_main
-        )
-        target_compile_features(unit_test_ros_app_shell PRIVATE cxx_std_20)
-        target_include_directories(unit_test_ros_app_shell PRIVATE
-            ${CMAKE_SOURCE_DIR}/src
-            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
-            ${CMAKE_CURRENT_SOURCE_DIR}/util
-        )
-        target_compile_definitions(unit_test_ros_app_shell PRIVATE
-            SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-        )
-        add_test(NAME unit_test_ros_app_shell COMMAND unit_test_ros_app_shell)
-        set_tests_properties(unit_test_ros_app_shell PROPERTIES LABELS "ros2")
     endif()
 
     # RosCore (ROS state shared by windows) and RosPanels (one window's panels).
@@ -2499,7 +2325,7 @@ if(SPECTRA_USE_ROS2)
         set_tests_properties(unit_test_bag_display_sync PROPERTIES LABELS "ros2")
     endif()
 
-    # BagSeriesLoader, SubplotManager bag mode and the playhead mapping.
+    # BagSeriesLoader and the playhead mapping.
     if(SPECTRA_ROS2_BAG AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_bag_series_loader.cpp)
         add_executable(unit_test_bag_series_loader
             ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_bag_series_loader.cpp
@@ -2518,30 +2344,6 @@ if(SPECTRA_USE_ROS2)
         )
         add_test(NAME unit_test_bag_series_loader COMMAND unit_test_bag_series_loader)
         set_tests_properties(unit_test_bag_series_loader PROPERTIES LABELS "ros2")
-    endif()
-
-    # RosScreenshotExport tests (E3) — pure C++ logic, no ROS2 runtime needed.
-    # Uses gtest_main (no custom main) since no RclcppEnvironment is required.
-    # Writes real PNG files to /tmp to validate stb_image_write integration.
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_screenshot_export.cpp)
-        add_executable(unit_test_ros_screenshot_export
-            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_screenshot_export.cpp
-        )
-        target_link_libraries(unit_test_ros_screenshot_export PRIVATE
-            spectra_ros2_adapter
-            GTest::gtest_main
-        )
-        target_compile_features(unit_test_ros_screenshot_export PRIVATE cxx_std_20)
-        target_include_directories(unit_test_ros_screenshot_export PRIVATE
-            ${CMAKE_SOURCE_DIR}/src
-            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
-            ${CMAKE_CURRENT_SOURCE_DIR}/util
-        )
-        target_compile_definitions(unit_test_ros_screenshot_export PRIVATE
-            SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-        )
-        add_test(NAME unit_test_ros_screenshot_export COMMAND unit_test_ros_screenshot_export)
-        set_tests_properties(unit_test_ros_screenshot_export PROPERTIES LABELS "ros2")
     endif()
 
     # ParamEditorPanel tests (F3) — pure C++ logic, no ROS2 runtime needed.
@@ -2732,15 +2534,11 @@ if(SPECTRA_USE_ROS2)
         unit_test_generic_subscriber
         unit_test_topic_subscription_hub
         unit_test_topic_echo_panel
-        unit_test_ros_plot_manager
         unit_test_phase_a_integration
         unit_test_bag_reader
         unit_test_bag_recorder
         unit_test_service_caller_call
         unit_test_node_graph_panel
-        unit_test_subplot_manager
-        unit_test_phase_c_integration
-        unit_test_ros_clipboard_export
         unit_test_bag_player
         unit_test_bag_display_sync
         unit_test_bag_series_loader
@@ -3059,23 +2857,6 @@ if(SPECTRA_BUILD_QA_AGENT)
         endif()
     endif()
 
-    if(SPECTRA_USE_ROS2 AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/qa/ros_qa_agent.cpp)
-        add_executable(spectra_ros_qa_agent qa/ros_qa_agent.cpp)
-        target_link_libraries(spectra_ros_qa_agent PRIVATE spectra_ros2_adapter)
-        target_compile_features(spectra_ros_qa_agent PRIVATE cxx_std_20)
-        target_include_directories(spectra_ros_qa_agent PRIVATE
-            ${CMAKE_SOURCE_DIR}/src
-            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
-            ${CMAKE_CURRENT_SOURCE_DIR}/util
-            ${imgui_SOURCE_DIR}
-            ${imgui_SOURCE_DIR}/backends
-        )
-        target_compile_definitions(spectra_ros_qa_agent PRIVATE
-            SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-            $<$<BOOL:${SPECTRA_USE_FFMPEG}>:SPECTRA_USE_FFMPEG>
-            $<$<BOOL:${SPECTRA_USE_IMGUI}>:SPECTRA_USE_IMGUI>
-        )
-    endif()
 endif()
 
 # Shipped crosshair overlay example drawn into a real ImGui draw list.

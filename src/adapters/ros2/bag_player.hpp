@@ -55,12 +55,6 @@
 #include "cdr_field_decoder.hpp"
 #include "message_introspector.hpp"
 
-// Forward declarations — avoids pulling ROS2 / Spectra render headers here.
-namespace spectra::adapters::ros2
-{
-class RosPlotManager;
-}   // namespace spectra::adapters::ros2
-
 namespace spectra
 {
 class TimelineEditor;
@@ -137,8 +131,6 @@ class BagPlayer
     // intr   — must outlive BagPlayer; used to decode message fields.
     // config — optional player configuration.
     explicit BagPlayer(MessageIntrospector& intr, BagPlayerConfig config = {});
-    // The plot manager is not used; kept for existing callers.
-    BagPlayer(RosPlotManager& plot_mgr, MessageIntrospector& intr, BagPlayerConfig config = {});
 
     ~BagPlayer();
 

@@ -57,6 +57,17 @@ summarise the main changes rather than listing every commit.
 - `cmake --install` of a ROS 2 build puts the ROS programs in `lib/spectra/ros`, with launchers in
   `bin`, and no longer installs the static library `libspectra_ros2_adapter.a`.
 
+### Removed
+
+- What only the old `spectra-ros` window had: a time window per plot, the plot templates (Compare
+  Fields, Multi-Axis, Diagnostics View, Rate Monitor), saving `.spectra-ros-session` files, the
+  `ros.export.*` commands with `SPECTRA_ROS_EXPORT_DIR`, the "behind by" note on slow plots, the
+  series controls in Topic Statistics (use the Inspector), and moving a live line to another plot.
+  Importing a session into the open one is now File > Open, which adds its plots. Closing a bag leaves
+  its lines in the plots; they do not turn back to live data. Ctrl+Shift+D copies the plotted data,
+  not Ctrl+C.
+- The `ros2_demo` example.
+
 ### Fixed
 
 - GIF and PNG recording no longer encodes a picture again that did not change. Recording a window in real

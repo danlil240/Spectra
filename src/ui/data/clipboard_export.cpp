@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <format>
 #include <fstream>
 #include <limits>
@@ -112,11 +114,10 @@ double without_rounding(double offset, double stored)
     const int    digits  = static_cast<int>(std::floor(std::log10(std::abs(v) / step)));
     for (int d = std::max(digits, 1); d <= std::min(digits + 2, 17); ++d)
     {
-        char       buf[40];
-        const auto end =
-            std::to_chars(buf, buf + sizeof(buf), v, std::chars_format::scientific, d - 1);
-        double shorter = 0.0;
-        std::from_chars(buf, end.ptr, shorter);
+        // snprintf/strtod rather than <charconv>: Apple libc++ has no floating-point from_chars.
+        char buf[40];
+        std::snprintf(buf, sizeof(buf), "%.*e", d - 1, v);
+        const double shorter = std::strtod(buf, nullptr);
         if (std::abs(shorter - v) <= 0.5 * step)
             return shorter;
     }

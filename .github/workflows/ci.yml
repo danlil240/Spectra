@@ -941,6 +941,19 @@ jobs:
             --csv /tmp/imu_z.csv
           test "$(wc -l < /tmp/imu_z.csv)" -eq 61
 
+      # The release builds the add-on package this way (release.yml, package-ros).
+      - name: Package spectra-ros
+        if: matrix.ros_distro == 'jazzy'
+        run: |
+          . /opt/ros/${{ matrix.ros_distro }}/setup.sh
+          apt-get install -y file
+          cd build
+          cpack -G DEB -D SPECTRA_CPACK_FLAVOR=ros
+          dpkg-deb -f spectra-ros_*.deb Depends | grep -q ros-jazzy-rclcpp
+          dpkg-deb -x spectra-ros_*.deb /tmp/spectra-ros
+          # The launcher sources ROS by itself.
+          env -i PATH=/usr/bin:/bin /tmp/spectra-ros/usr/bin/spectra-ros --help > /dev/null
+
       - name: ROS 3D perf smoke (Phase C4)
         run: |
           . /opt/ros/${{ matrix.ros_distro }}/setup.sh

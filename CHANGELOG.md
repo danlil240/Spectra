@@ -117,6 +117,11 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- Setting `float` data on a line or scatter plot after `append(double, double)` puts it where it
+  says; it was shifted by the first appended value when that was 1000 or more. A live PX4 plot
+  could jump the same way when its figure was rebuilt.
+- The Inspector's X and Y Extent of a plot include the offset of series with large values, such as
+  Unix times.
 - Python: `sp.live()` on a 3D plot animates that plot; it no longer adds an empty 2D plot to the
   figure. Returning values to append from the callback works in 2D only and says so.
 - Python sliders work again: `sp.ifplot()`, `sp.ihline()` and `sp.ivline()` follow their sliders.

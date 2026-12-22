@@ -9,6 +9,7 @@
 #include <spectra/logger.hpp>
 #include <spectra/series.hpp>
 
+#include "../core/series_columns.hpp"
 #include "../doc/doc_state.hpp"
 #include "../ipc/figure_ops.hpp"
 
@@ -52,21 +53,27 @@ std::vector<ipc::FigureSamples> newest_points(const Series& s,
                                               size_t        points,
                                               uint32_t      keep)
 {
-    std::span<const float> xs, ys;
+    data::SampleView xs, ys;
     if (auto* line = dynamic_cast<const LineSeries*>(&s))
     {
-        xs = line->x_data();
-        ys = line->y_data();
+        xs = x_samples(*line);
+        ys = y_samples(*line);
     }
     else if (auto* sc = dynamic_cast<const ScatterSeries*>(&s))
     {
-        xs = sc->x_data();
-        ys = sc->y_data();
+        xs = x_samples(*sc);
+        ys = y_samples(*sc);
     }
     if (points == 0 || points > xs.size() || xs.size() != ys.size())
         return {};
-    const size_t first = xs.size() - points;
-    return ipc::appended_samples(s, index, xs.subspan(first), ys.subspan(first), keep);
+    const auto newest = [points](const data::SampleView& v)
+    {
+        std::vector<float> out(points);
+        for (size_t i = 0; i < points; ++i)
+            out[i] = static_cast<float>(v[v.size() - points + i]);
+        return out;
+    };
+    return ipc::appended_samples(s, index, newest(xs), newest(ys), keep);
 }
 
 }   // namespace

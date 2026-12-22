@@ -205,3 +205,25 @@ TEST(ClipboardExport, ALongStreamOfDoublesIsWrittenExactly)
     }
     EXPECT_EQ(cells[1], "0.1");
 }
+
+// The first y of a stream becomes its offset; values far below it keep their
+// digits, and times next to it stay apart.
+TEST(ClipboardExport, SmallValuesAfterALargeFirstOneAreWrittenAsGiven)
+{
+    const std::vector<double> x = {1.7e9, 1.7e9 + 1e-6, 1.7e9 + 0.001, 1.7e9 + 86400.123456};
+    const std::vector<double> y = {2000.0, 0.1, -12.34, 1e-3};
+    LineSeries                ls;
+    for (size_t i = 0; i < x.size(); ++i)
+        ls.append(x[i], y[i]);
+    ASSERT_EQ(ls.y_offset(), 2000.0);
+    const auto cells = data_cells(series_to_tsv({&ls}));
+    EXPECT_EQ(cells,
+              (std::vector<std::string>{"1700000000",
+                                        "2000",
+                                        "1700000000.000001",
+                                        "0.1",
+                                        "1700000000.001",
+                                        "-12.34",
+                                        "1700086400.123456",
+                                        "0.001"}));
+}

@@ -508,3 +508,53 @@ TEST(TwinAxes, AnAutomaticModeClearsTheSharedXLimits)
     EXPECT_FALSE(left.explicit_ylim());
     EXPECT_FALSE(right.explicit_ylim());
 }
+
+// Doubles score like the floats nearest to them, and are not copied for it.
+TEST(LegendBest, LinesAndScattersOfDoublesScoreLikeFloats)
+{
+    std::vector<double> x;
+    std::vector<double> y;
+    for (int i = 0; i < 10'000; ++i)
+    {
+        x.push_back(0.01 * i);
+        y.push_back(0.01 * i + 0.1 * (i % 7));
+    }
+    const std::vector<float> xf(x.begin(), x.end());
+    const std::vector<float> yf(y.begin(), y.end());
+    const Rect               vp{0.0f, 0.0f, 600.0f, 400.0f};
+    for (const bool scatter : {false, true})
+    {
+        SCOPED_TRACE(scatter);
+        Figure      figs[2];
+        std::size_t memory   = 0;
+        const auto  bytes    = [&figs] { return figs[0].axes()[0]->series()[0]->memory_bytes(); };
+        const auto  add_data = [scatter](Axes& ax, const auto& xs, const auto& ys)
+        {
+            if (scatter)
+                ax.scatter().set_x(std::span(xs)).set_y(std::span(ys));
+            else
+                ax.line().set_x(std::span(xs)).set_y(std::span(ys));
+            ax.xlim(0.0, 100.0);
+            ax.ylim(0.0, 100.0);
+        };
+        add_data(figs[0].subplot(1, 1, 1), x, y);
+        add_data(figs[1].subplot(1, 1, 1), xf, yf);
+        memory            = bytes();
+        std::size_t total = 0;
+        for (const LegendPosition corner : legend_layout::BEST_CANDIDATES)
+        {
+            const auto score = [&](const Figure& fig) {
+                return legend_layout::overlap_score(*fig.axes()[0],
+                                                    vp,
+                                                    corner,
+                                                    150.0f,
+                                                    90.0f,
+                                                    12.0f);
+            };
+            EXPECT_EQ(score(figs[0]), score(figs[1]));
+            total += score(figs[0]);
+        }
+        EXPECT_GT(total, 0u);
+        EXPECT_EQ(bytes(), memory);
+    }
+}

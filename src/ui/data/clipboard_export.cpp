@@ -99,12 +99,36 @@ void append_shortest(std::string& out, T v)
     out.append(digits, int_digits);
 }
 
+// offset + stored for a stored double.  The subtraction that made `stored` was
+// rounded in proportion to the offset, so 0.1 stored relative to 2000 comes back
+// as 0.09999999999990905: write the shortest value within that rounding.
+double without_rounding(double offset, double stored)
+{
+    const double v = offset + stored;
+    if (offset == 0.0 || v == 0.0 || !std::isfinite(v))
+        return v;
+    const double largest = std::max(std::abs(offset), std::abs(stored));
+    const double step    = std::nextafter(largest, std::numeric_limits<double>::max()) - largest;
+    const int    digits  = static_cast<int>(std::floor(std::log10(std::abs(v) / step)));
+    for (int d = std::max(digits, 1); d <= std::min(digits + 2, 17); ++d)
+    {
+        char       buf[40];
+        const auto end =
+            std::to_chars(buf, buf + sizeof(buf), v, std::chars_format::scientific, d - 1);
+        double shorter = 0.0;
+        std::from_chars(buf, end.ptr, shorter);
+        if (std::abs(shorter - v) <= 0.5 * step)
+            return shorter;
+    }
+    return v;
+}
+
 // Columns with a double origin print offset + value in double, so that e.g.
 // 1e7 + 0.123 or a Unix timestamp is not rounded away.
 void append_value(std::string& out, double stored, const ExportColumnFormat& format)
 {
     if (format.doubles)
-        append_shortest(out, format.offset + stored);
+        append_shortest(out, without_rounding(format.offset, stored));
     else if (format.offset == 0.0)
         append_shortest(out, static_cast<float>(stored));
     else if (format.digits == 0)

@@ -387,7 +387,9 @@ struct DiffOp
         SET_AXIS_TITLE   = 15,   // str_val=title text
         SET_SERIES_LABEL = 16,   // str_val=label text
         REMOVE_SERIES    = 17,   // figure_id + series_index
-        SET_KNOB_VALUE   = 20,   // str_val=knob name, f1=new value
+        // str_val=knob name, f1=new value.  Backend → window with f2 < f3: a
+        // float knob added while the window is open, with that range.
+        SET_KNOB_VALUE   = 20,
         SET_AXIS_ZLIMITS = 21,   // f1=z_min, f2=z_max
         ADD_SERIES       = 22,   // str_val=type, axes_index=axes, series_index=new index
         ADD_AXES =

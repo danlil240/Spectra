@@ -762,7 +762,22 @@ HandleResult handle_req_add_knob(DaemonContext& ctx, ClientSlot& slot, const ipc
     ks.min_val = req->lower;
     ks.max_val = req->upper;
     // A knob of the same name stays as it was, as with the old request.
-    ctx.store.add_knob(ks);
+    // Windows get the knobs in their first snapshot; one that is open already
+    // is told about a new knob.
+    if (ctx.store.add_knob(ks))
+    {
+        ipc::DiffOp op;
+        op.type    = ipc::DiffOp::Type::SET_KNOB_VALUE;
+        op.str_val = ks.name;
+        op.f1      = ks.value;
+        op.f2      = ks.min_val;
+        op.f3      = ks.max_val;
+        ipc::StateDiffPayload diff;
+        diff.base_revision = ctx.store.revision() - 1;
+        diff.new_revision  = ctx.store.revision();
+        diff.ops.push_back(std::move(op));
+        broadcast_diff_to_agents(ctx, diff);
+    }
     send_resp_ok(*slot.conn, ctx.graph.session_id(), msg.header.request_id);
     return HandleResult::Continue;
 }

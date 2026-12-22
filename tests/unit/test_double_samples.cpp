@@ -23,6 +23,7 @@
 #include "doc/doc_state.hpp"
 #include "ipc/codec.hpp"
 #include "ipc/figure_document.hpp"
+#include "ipc/figure_ops.hpp"
 #include "ui/accessibility/accessible_summary.hpp"
 #include "ui/app/commands/plugin_export_commands.hpp"
 #include "ui/commands/plot_kind.hpp"
@@ -410,6 +411,81 @@ TEST(DoubleSamples, ALongSeriesComesInSeveralMessages)
     EXPECT_EQ(got.color_values_data().size(), n);
     for (const size_t i : {size_t{0}, n / 2, n - 1})
         EXPECT_EQ(got.x_at(i), sc.x_at(i));
+}
+
+// Its ops carry the same buffers: all of them reach the series again.
+TEST(DoubleSamples, OpsApplyEveryBufferOfALongSeries)
+{
+    const auto expect_points = [](const Series& s, double edited)
+    {
+        const auto p = points_of(s);
+        ASSERT_EQ(p.x.size(), 10u);
+        for (size_t i = 0; i < 10; ++i)
+        {
+            EXPECT_EQ(p.x_offset + p.x[i], day_later(static_cast<int>(i)));
+            EXPECT_EQ(p.y_offset + p.y[i], i == 1 ? edited : 0.1 * static_cast<double>(i));
+        }
+    };
+    std::vector<double> x(10), y(10);
+    for (size_t i = 0; i < 10; ++i)
+    {
+        x[i] = day_later(static_cast<int>(i));
+        y[i] = 0.1 * static_cast<double>(i);
+    }
+    for (const bool scatter : {false, true})
+    {
+        SCOPED_TRACE(scatter ? "scatter" : "line");
+        Figure  fig;
+        auto&   ax = fig.subplot(1, 1, 1);
+        Series& s =
+            scatter ? static_cast<Series&>(ax.scatter(x, y)) : static_cast<Series&>(ax.line(x, y));
+        auto d = ipc::capture_figure_document(fig, 1);
+        ASSERT_TRUE(d);
+        const auto blocks = doc::encode_point_blocks(s, 4);
+        ASSERT_EQ(blocks.size(), 3u);
+
+        // A series deleted and made again (an undo's Create).
+        ipc::SeriesOp create;
+        ASSERT_TRUE(ipc::create_op_for(fig, s, create));
+        create.samples = blocks;
+        ipc::SeriesOp remove;
+        remove.kind   = ipc::SeriesOp::Kind::Remove;
+        remove.series = s.node_id();
+        ASSERT_TRUE(ipc::apply_ops(fig, std::vector{remove, create}, ipc::OpsMode::Strict));
+        expect_points(series(fig, 0), 0.1);
+
+        // Its samples replaced.
+        ipc::SeriesOp samples;
+        samples.kind    = ipc::SeriesOp::Kind::Samples;
+        samples.series  = remove.series;
+        samples.samples = blocks;
+        ASSERT_TRUE(ipc::apply_ops(fig, std::span(&samples, 1), ipc::OpsMode::Strict));
+        expect_points(series(fig, 0), 0.1);
+
+        // A point of the first buffer rewritten, in the document.
+        ipc::SeriesOp points;
+        points.kind   = ipc::SeriesOp::Kind::Points;
+        points.series = remove.series;
+        points.index  = 1;
+        {
+            Figure  other;
+            auto&   oax = other.subplot(1, 1, 1);
+            Series& o   = scatter ? static_cast<Series&>(oax.scatter(x, y))
+                                  : static_cast<Series&>(oax.line(x, y));
+            if (auto* l = dynamic_cast<LineSeries*>(&o))
+                l->set_point_y(1, 7.0f);
+            else
+                dynamic_cast<ScatterSeries&>(o).set_point_y(1, 7.0f);
+            points.samples = {doc::encode_points(o, 1, 1)};
+        }
+        ASSERT_TRUE(ipc::apply_ops(*d, std::vector{samples, points}));
+        const auto built = ipc::build_figure(*d);
+        ASSERT_TRUE(built);
+        expect_points(series(*built, 0), points_of(series(*built, 0)).y_offset + 7.0);
+        std::vector<ipc::SeriesOp> inverse;
+        ASSERT_TRUE(ipc::invert_ops(*d, std::span(&points, 1), inverse));
+        EXPECT_EQ(inverse[0].samples, points.samples);
+    }
 }
 
 TEST(DoubleSamples, AppendRequestPicksItsType)

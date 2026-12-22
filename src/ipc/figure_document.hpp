@@ -66,6 +66,9 @@ std::vector<uint8_t> encode_figure_doc(const Figure& figure);
 // of STATE_SAMPLES.
 std::vector<const Series*> figure_series(const Figure& figure);
 
+// Gives @p series the samples @p s (one that appends adds to those it has).
+bool apply_series_samples(Series& series, const FigureSamples& s);
+
 // The samples of @p series, series @p index of its figure's document: one or
 // more blocks of at most DOCUMENT_SAMPLE_BLOCK (DOCUMENT_POINT_BLOCK) points
 // (the first replaces, the others append).  Empty when a block does not fit in a message.

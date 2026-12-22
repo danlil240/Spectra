@@ -805,8 +805,9 @@ bool replace_samples(std::span<const std::vector<uint8_t>> buffers, Series& seri
         if (!check_only)
             c->set_data({}, {});
     }
-    for (const auto& b : buffers)
-        if (!apply_samples(b, series, check_only))
+    for (size_t k = 0; k < buffers.size(); ++k)
+        if (k == 0 || check_only ? !apply_samples(buffers[k], series, check_only)
+                                 : !append_samples(buffers[k], series))
             return false;
     return true;
 }
@@ -960,6 +961,14 @@ bool append_points(std::span<const uint8_t> bytes, Series& series)
     else
         return false;
     return true;
+}
+
+bool append_samples(std::span<const uint8_t> bytes, Series& series)
+{
+    const bool points =
+        !dynamic_cast<ChunkedLineSeries*>(&series)
+        && (dynamic_cast<LineSeries*>(&series) || dynamic_cast<ScatterSeries*>(&series));
+    return points ? append_points(bytes, series) : apply_samples(bytes, series);
 }
 
 std::optional<size_t> points_in(std::span<const uint8_t> bytes)

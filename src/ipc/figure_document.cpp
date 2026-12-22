@@ -228,11 +228,7 @@ std::vector<FigureSamples> appended_samples(const Series&           like,
     return {};
 }
 
-namespace
-{
-
-// Gives @p series the samples @p s: the one way both a live figure and one
-// built from a document take them.
+// The one way both a live figure and one built from a document take samples.
 bool apply_series_samples(Series& series, const FigureSamples& s)
 {
     // Points appended to a line or scatter series (a chunked line appends
@@ -248,6 +244,9 @@ bool apply_series_samples(Series& series, const FigureSamples& s)
             chunked->set_data({}, {});
     return doc::apply_samples(s.data, series);
 }
+
+namespace
+{
 
 // The buffers of a line or scatter series folded into one buffer, or empty
 // when they are not (a chunked line, a type that does not trim, too big).

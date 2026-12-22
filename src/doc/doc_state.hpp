@@ -173,6 +173,11 @@ std::vector<std::vector<uint8_t>> encode_point_blocks(const Series& series, size
 // its x and y differ in length.
 bool append_points(std::span<const uint8_t> bytes, Series& series);
 
+// Gives @p series the next of the buffers that hold one series' samples (after
+// apply_samples() of the first): a chunked line, line or scatter appends it,
+// another type takes it as apply_samples() does.
+bool append_samples(std::span<const uint8_t> bytes, Series& series);
+
 // The number of points of an encode_points() buffer, or nothing when it does
 // not verify, is of another type, or its arrays differ in length.
 std::optional<size_t> points_in(std::span<const uint8_t> bytes);

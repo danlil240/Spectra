@@ -159,7 +159,7 @@ bool apply_create(Figure& figure, const SeriesOp& op, std::string* why)
     doc::apply_series_entry(*entry, s);
     for (size_t k = 0; k < op.samples.size(); ++k)
     {
-        if (doc::apply_samples(op.samples[k], s))
+        if (k == 0 ? doc::apply_samples(op.samples[k], s) : doc::append_samples(op.samples[k], s))
             continue;
         if (const auto where = find_series(figure, op.series))
             where->axes->remove_series(where->index);
@@ -283,7 +283,7 @@ std::unique_ptr<Series> scratch_series(const doc::fb::SeriesEntryT&          ent
     if (!s)
         return nullptr;
     for (const FigureSamples* b : was)
-        if (!doc::apply_samples(b->data, *s))
+        if (!apply_series_samples(*s, *b))
             return nullptr;
     return s;
 }

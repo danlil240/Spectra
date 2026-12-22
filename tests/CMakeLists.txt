@@ -2746,6 +2746,9 @@ if(SPECTRA_USE_ROS2)
         unit_test_bag_series_loader
         unit_test_discovery_introspection
         unit_test_log_viewer
+        unit_test_ros_core
+        unit_test_ros_topic_provider
+        unit_test_ros_bag_plots
     )
     foreach(_ros2_runtime_test IN LISTS SPECTRA_ROS2_DDS_RUNTIME_TESTS)
         if(TEST ${_ros2_runtime_test})
@@ -3254,7 +3257,7 @@ if(TARGET spectra_ros_plugin AND TARGET spectra-app)
     spectra_export_host_symbols(unit_test_ros_plugin)
     add_dependencies(unit_test_ros_plugin spectra_ros_plugin)
     add_test(NAME unit_test_ros_plugin COMMAND unit_test_ros_plugin)
-    set_tests_properties(unit_test_ros_plugin PROPERTIES LABELS "ros2")
+    set_tests_properties(unit_test_ros_plugin PROPERTIES LABELS "ros2" RESOURCE_LOCK ros2_dds)
 
     add_test(NAME ros_plugin_no_spectra_copy
         COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/unit/check_plugin_no_spectra_copy.sh

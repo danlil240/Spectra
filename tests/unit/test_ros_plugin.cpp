@@ -379,7 +379,7 @@ TEST_F(RosPluginTest, EveryWindowGetsPanelsMenuAndCommands)
         EXPECT_EQ(it.panels, 17) << "window " << i;
         EXPECT_EQ(it.visible, 0) << "window " << i;
         EXPECT_TRUE(it.menu) << "window " << i;
-        EXPECT_EQ(it.menu_cmd, 28) << "window " << i;
+        EXPECT_EQ(it.menu_cmd, 29) << "window " << i;
         EXPECT_EQ(it.commands, 4) << "window " << i;
         EXPECT_EQ(it.scene, 1) << "window " << i;
         EXPECT_EQ(it.drops, 1) << "window " << i;
@@ -731,6 +731,45 @@ TEST_F(RosPluginTest, SavedPlotsReconnectOnCommand)
     EXPECT_EQ(line.point_count(), 0u);
     EXPECT_TRUE(receives(1, "/ros_doc/a", line));
     EXPECT_EQ(loader.status()[0].problem, "");
+}
+
+TEST_F(RosPluginTest, FixedFrameMenuChoosesTheSceneFrame)
+{
+    host_.args = std::vector<std::string>{"--session", (config_ / "s.json").string()};
+    std::ofstream(config_ / "s.json") << R"({"version": 3, "scene": {"fixed_frame": "odom"}})";
+    load().attach_window(window(0));
+    pass(0);
+    const auto frames = [&]() -> const std::vector<ui::shell::MenuAction>&
+    {
+        for (const auto& item : ui_[0]->app_shell->menu_bar().menu("ROS").items())
+            if (item.label == "Fixed Frame")
+                return item.submenu;
+        throw std::runtime_error("no Fixed Frame menu");
+    };
+    ASSERT_EQ(frames().size(), 2u);
+    EXPECT_EQ(frames()[0].label, "Automatic");
+    EXPECT_FALSE(frames()[0].checked());
+    EXPECT_EQ(frames()[1].label, "odom");
+    EXPECT_TRUE(frames()[1].checked());
+    frames()[0].on_click();
+    EXPECT_TRUE(frames()[0].checked());
+}
+
+// An empty 3D view starts with a grid, which is no reason to mark a file.
+TEST_F(RosPluginTest, ShownSceneStartsWithAGrid)
+{
+    load().attach_window(window(0));
+    pass(0);
+    ui_[0]->app_shell->panels().set_visible("ros.scene_viewport", true);
+    pass(0);
+    EXPECT_TRUE(ui_[0]->addon_settings.capture(AddonSettings::Target::File).empty());
+    // With something else of ROS in the window, the grid is saved too.
+    ui_[0]->fig_mgr->queue_create([](FigureId) {});
+    ui_[0]->fig_mgr->process_pending();
+    ui_[0]->fig_mgr->active_figure()->subplot(1, 1, 1).line().set_data_binding("ros:///g#x");
+    const auto saved = ui_[0]->addon_settings.capture(AddonSettings::Target::File);
+    ASSERT_EQ(saved.count("ROS 2"), 1u);
+    EXPECT_NE(saved.at("ROS 2").find("\"grid\""), std::string::npos);
 }
 
 TEST_F(RosPluginTest, FilesWithoutRosStoreNothingOfIt)

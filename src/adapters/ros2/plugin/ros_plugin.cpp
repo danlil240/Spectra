@@ -6,6 +6,7 @@
 #include <rclcpp/rclcpp.hpp>
 #include <stdexcept>
 #include <system_error>
+#include <utility>
 
 #include "ros_bag_log_reader.hpp"
 #include "ros_plugin_window.hpp"
@@ -158,6 +159,12 @@ bool RosPlugin::open_from_app(uint32_t window_id, const std::string& path)
     guarded(errors_, "ROS open bag", [&] { window->host().open_path(storage); });
     reoffering_ = false;
     return true;
+}
+
+void RosPlugin::add_default_display()
+{
+    if (!std::exchange(default_display_done_, true) && core_->displays().empty())
+        core_->add_display(core_->display_registry().create("grid"));
 }
 
 void RosPlugin::toggle_favorite(const std::string& topic)

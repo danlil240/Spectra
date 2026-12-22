@@ -30,6 +30,8 @@ summarise the main changes rather than listing every commit.
 - Layouts and workspaces keep the ROS plots, their clock, the fixed frame and the displays of the 3D
   view. A layout's ROS plots receive data again; for a saved workspace, use ROS menu > Reconnect Saved
   Plots. File > Open also opens the `.spectra-ros-session` files of `spectra-ros`.
+- ROS menu > Fixed Frame chooses the frame of the 3D view, which starts with a grid. ROS menu > Export CSV
+  with ROS Time writes the ROS plots of a figure with their absolute timestamps.
 - `spectra --addon "ROS 2"` brings the last session back; favourite topics are remembered.
 - ROS menu > Expression Editor plots a formula over fields of ROS topics, live or from the open bag.
   Live Plots makes XY plots of two fields of a topic, and can place samples by their header stamp.

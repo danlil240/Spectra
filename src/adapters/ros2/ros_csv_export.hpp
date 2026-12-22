@@ -82,6 +82,8 @@ struct CsvExportConfig
     // timestamp_sec / timestamp_nsec / wall_clock.  Plots keep X relative to a
     // time origin (float); set this to the origin to write absolute stamps.
     double time_origin_s = 0.0;
+    // The same origin in ns: exact timestamp_sec / timestamp_nsec.  0 = not set.
+    int64_t time_origin_ns = 0;
 };
 
 // ---------------------------------------------------------------------------

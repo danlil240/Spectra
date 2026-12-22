@@ -270,6 +270,8 @@ list(APPEND SPECTRA_ROS_CORE_SOURCES
     plugin/ros_plots_panel.cpp
     plugin/ros_expressions.cpp
     plugin/ros_saved_state.cpp
+    plugin/ros_figure_csv.cpp
+    ros_csv_export.cpp
     expression_series.cpp
     ui/expression_editor.cpp
     plugin/ros_recording.cpp
@@ -280,7 +282,7 @@ set(SPECTRA_ROS_SHELL_SOURCES
     ros_plot_manager.cpp
     ui/plot_toolbar.cpp
     subplot_manager.cpp
-    ros_csv_export.cpp
+    ros_csv_export_plots.cpp
     ros_screenshot_export.cpp
     ros_clipboard_export.cpp
     ros_export_controller.cpp

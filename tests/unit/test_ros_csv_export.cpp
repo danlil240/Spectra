@@ -28,12 +28,15 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <limits>
+#include <span>
 #include <sstream>
 #include <string>
 #include <vector>
 
 #include <gtest/gtest.h>
 
+#include "plugin/ros_figure_csv.hpp"
 #include "ros_csv_export.hpp"
 #include "ros_export_controller.hpp"
 #include "ros_plot_manager.hpp"
@@ -1329,4 +1332,33 @@ TEST(RosCsvExportHeader, NamesWithTheSeparatorAreQuoted)
     ASSERT_TRUE(result.ok) << result.error;
     EXPECT_NE(result.to_string().find(",\"norm($/a.x, $/a.y)\""), std::string::npos)
         << result.to_string();
+}
+
+// The add-on's export: X starts at zero, the file has the ROS time.
+TEST(RosFigureCsv, RosTimesOfTwoLinesWithoutTheirBreaks)
+{
+    constexpr int64_t         kOrigin = 1'700'000'000'123'456'789;
+    const double              nan     = std::numeric_limits<double>::quiet_NaN();
+    spectra::LineSeries       a;
+    spectra::LineSeries       b;
+    const std::vector<double> xa{0.0, 0.5, 1.0};
+    const std::vector<double> ya{1.0, nan, 3.0};
+    const std::vector<double> xb{0.0};
+    const std::vector<double> yb{7.0};
+    a.set_x(std::span<const double>(xa));
+    a.set_y(std::span<const double>(ya));
+    b.set_x(std::span<const double>(xb));
+    b.set_y(std::span<const double>(yb));
+    const RosCsvLine lines[] = {{&a, "/a/data", kOrigin}, {&b, "/b/data", kOrigin + 1'000'000'000}};
+    const auto       csv     = ros_lines_csv(lines);
+    ASSERT_TRUE(csv.ok) << csv.error;
+    ASSERT_EQ(csv.row_count, 2u);
+    EXPECT_EQ(csv.row_data[0][0], "1700000000");
+    EXPECT_EQ(csv.row_data[0][1], "123456789");
+    EXPECT_EQ(csv.row_data[0][4], "");
+    EXPECT_EQ(csv.row_data[1][0], "1700000001");
+    EXPECT_EQ(csv.row_data[1][1], "123456789");
+    EXPECT_EQ(csv.row_data[1][3], "3.000000000");
+    EXPECT_EQ(csv.row_data[1][4], "7.000000000");
+    EXPECT_FALSE(ros_lines_csv({}).ok);
 }

@@ -14,6 +14,7 @@
 #include "ros2_bridge.hpp"
 #include "ros_bag_plots.hpp"
 #include "ros_expressions.hpp"
+#include "ros_figure_csv.hpp"
 #include "ros_plots_panel.hpp"
 #include "ros_plugin.hpp"
 #include "ros_session.hpp"
@@ -22,6 +23,7 @@
 #include "ui/figures/figure_manager.hpp"
 #include "ui/data_sidebar/data_sidebar_model.hpp"
 #include "ui/dialog_env_guard.hpp"
+#include "ui/dialogs/file_dialog.hpp"
 #include "ui/commands/shortcut_manager.hpp"
 #include "ui/native_dialog_policy.hpp"
 #include "ui/overlay/toast_queue.hpp"
@@ -55,6 +57,8 @@ constexpr const char* kExpressionTitle  = "Expression Editor";
 constexpr const char* kRecordId         = "ros.bag_record";
 constexpr const char* kRecordTitle      = "Record Bag";
 constexpr const char* kReconnectCommand = "ros.reconnect_plots";
+constexpr const char* kCsvCommand       = "ros.export_csv";
+constexpr const char* kFrameMenu        = "Fixed Frame";
 constexpr const char* kMenu             = "ROS";
 
 // The ROS menu: panel toggles by section, in this order.
@@ -378,6 +382,7 @@ std::vector<std::string> RosPluginWindow::command_ids()
         ids.push_back(cmd.id);
     ids.push_back(kRecordCommand);
     ids.push_back(kReconnectCommand);
+    ids.push_back(kCsvCommand);
     ids.push_back("ros.open_bag");
     ids.push_back("ros.open_bag_folder");
     ids.push_back("ros.close_bag");
@@ -543,6 +548,9 @@ void RosPluginWindow::register_commands_and_menu()
     add_command(kReconnectCommand,
                 "Reconnect Saved ROS Plots",
                 [this] { reconnect_saved_plots(); });
+    add_command(kCsvCommand,
+                "Export ROS Plots as CSV with ROS Time...",
+                [this] { export_csv_dialog(); });
     add_command("ros.open_bag", "Open ROS Bag...", [this] { open_bag_dialog(false); });
     add_command("ros.open_bag_folder", "Open ROS Bag Folder...", [this] { open_bag_dialog(true); });
     add_command("ros.close_bag", "Close ROS Bag", [this] { request_close_bag(); });
@@ -593,6 +601,15 @@ void RosPluginWindow::register_commands_and_menu()
     reconnect.command_id = kReconnectCommand;
     reconnect.on_click   = run(reconnect.command_id);
     menu.add(std::move(reconnect));
+    MenuAction csv;
+    csv.label      = "Export CSV with ROS Time...";
+    csv.command_id = kCsvCommand;
+    csv.on_click   = run(csv.command_id);
+    menu.add(std::move(csv));
+    MenuAction frames;
+    frames.label   = kFrameMenu;
+    frames.cascade = true;
+    menu.add(std::move(frames));   // update_frame_menu() fills it
     menu.add_separator();
 
     MenuAction open_bag;
@@ -683,6 +700,8 @@ bool RosPluginWindow::background_tick()
     }
     update_status_segment();
     update_bag_keys();
+    if (panel_visible(kSceneId))
+        plugin_.add_default_display();
     RosRecording* recording = plugin_.recording();
     if (recording)
     {
@@ -697,6 +716,7 @@ bool RosPluginWindow::background_tick()
     last_poll_s_       = now_s;
     panels_->poll(now_s, dt);
     state_tick(now_s);
+    update_frame_menu(now_s);
 
     const std::vector<Figure*> shown = host_.shown_figures();
     const std::vector<Figure*> all   = all_figures();
@@ -967,6 +987,95 @@ RosStatus RosPluginWindow::status() const
         out.recorded_messages = static_cast<size_t>(rec->messages());
     }
     return out;
+}
+
+void RosPluginWindow::update_frame_menu(double now_s)
+{
+#ifdef SPECTRA_USE_IMGUI
+    if (now_s - last_frame_menu_s_ < 0.5)
+        return;
+    last_frame_menu_s_              = now_s;
+    std::vector<std::string> frames = plugin_.core().known_frames();
+    frames.insert(frames.begin(), std::string());   // the first root of TF
+    if (frames == menu_frames_)
+        return;
+    menu_frames_ = std::move(frames);
+    for (spectra::ui::shell::MenuAction& item : host_.menu_bar().menu(kMenu).items_mut())
+    {
+        if (item.label != kFrameMenu)
+            continue;
+        item.submenu.clear();
+        for (const std::string& frame : menu_frames_)
+        {
+            spectra::ui::shell::MenuAction choice;
+            choice.label    = frame.empty() ? "Automatic" : frame;
+            choice.checked  = [this, frame] { return plugin_.core().fixed_frame() == frame; };
+            choice.on_click = [this, frame]
+            { guarded(plugin_.errors(), "ROS fixed frame", [&] { set_fixed_frame(frame); }); };
+            item.submenu.push_back(std::move(choice));
+        }
+    }
+#else
+    (void)now_s;
+#endif
+}
+
+void RosPluginWindow::set_fixed_frame(const std::string& frame)
+{
+    plugin_.core().set_fixed_frame(frame);
+    host_.file_settings_changed();
+}
+
+void RosPluginWindow::export_csv_dialog()
+{
+    if (!spectra::native_dialogs_enabled())
+    {
+        set_status("Native file dialogs are disabled", true);
+        return;
+    }
+    const char* home = std::getenv("HOME");
+    spectra::ask_save_path_async(
+        "Export ROS plots",
+        "ros_plots.csv",
+        {"*.csv"},
+        "CSV files",
+        home ? home : "/",
+        [this, alive = std::weak_ptr<int>(alive_)](const std::string& path)
+        {
+            if (!alive.expired() && !path.empty())
+                guarded(plugin_.errors(), "ROS CSV export", [&] { export_csv(path); });
+        });
+}
+
+void RosPluginWindow::export_csv(const std::string& path)
+{
+    std::vector<RosCsvLine> lines;
+    const BagPlayer*        player = plugin_.core().bag_player();
+    if (const Figure* fig = host_.figures().active_figure())
+    {
+        for (const auto& ax : fig->axes())
+        {
+            for (size_t i = 0; ax && i < ax->series().size(); ++i)
+            {
+                const auto*        line = dynamic_cast<const LineSeries*>(ax->series()[i].get());
+                const RosPlotSpec* spec = line ? spec_of(*line) : nullptr;
+                if (!spec || spec->is_xy())
+                    continue;
+                const bool from_bag = !plots_->spec_of(*line) && player;
+                lines.push_back(
+                    {line,
+                     line->label(),
+                     from_bag ? player->metadata().start_time_ns : plugin_.origin_ns()});
+            }
+        }
+    }
+    const CsvExportResult csv = ros_lines_csv(lines);
+    if (!csv.ok)
+        host_.toasts().error("CSV export", csv.error);
+    else if (!csv.save_to_file(path))
+        host_.toasts().error("CSV export", "Cannot write " + path);
+    else
+        host_.toasts().success("Exported " + std::to_string(csv.row_count) + " rows", path);
 }
 
 void RosPluginWindow::update_status_segment()

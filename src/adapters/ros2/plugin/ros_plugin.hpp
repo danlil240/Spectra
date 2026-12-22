@@ -70,6 +70,9 @@ class RosPlugin final : public NativePlugin
     // The bag being recorded (one per process); null before start().
     RosRecording* recording() { return recording_.get(); }
 
+    // The 3D scene is shown: the first time, an empty one gets a grid.
+    void add_default_display();
+
     // Started as an application of its own: `spectra --addon "ROS 2" ARGS...`.
     bool is_app() const { return start_.has_value(); }
     // What the command line asks for, once: the first window shows it.
@@ -104,6 +107,7 @@ class RosPlugin final : public NativePlugin
     std::set<std::string>                                favorites_;
     std::optional<RosStartArgs>                          start_;
     bool                                                 start_taken_{false};
+    bool                                                 default_display_done_{false};
     uint64_t                                             file_handler_{0};
     bool                                                 log_reader_registered_{false};
     bool                                                 reoffering_{false};

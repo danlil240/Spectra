@@ -166,6 +166,14 @@ class RosPluginWindow final : public RosPanelActions
     void update_bag_keys();
     void run_bag_action(RosBagTransport::Action action);
 
+    // ROS > Fixed Frame lists the frames known by now.
+    void update_frame_menu(double now_s);
+    void set_fixed_frame(const std::string& frame);
+
+    // The ROS lines over time of the active figure, with ROS timestamps.
+    void export_csv_dialog();
+    void export_csv(const std::string& path);
+
     // The status bar's ROS segment: always in a window of the ROS application,
     // otherwise while a bag is open.
     void        update_status_segment();
@@ -200,6 +208,8 @@ class RosPluginWindow final : public RosPanelActions
     std::string                 watched_settings_;
     double                      last_settings_check_s_{0.0};
     double                      last_autosave_s_{0.0};
+    std::vector<std::string>    menu_frames_;   // in the Fixed Frame menu
+    double                      last_frame_menu_s_{0.0};
     uint64_t                    bag_generation_{0};
     // Expires with the window: callbacks the app runs later check it.
     std::shared_ptr<int> alive_{std::make_shared<int>(0)};

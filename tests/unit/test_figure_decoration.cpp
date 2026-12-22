@@ -1,0 +1,289 @@
+// What is drawn around the data (grid, ticks, tick labels, titles, legend,
+// colorbar) on the GPU path, through a logging backend, and in SVG / PDF.
+//
+// With SPECTRA_DECORATION_DUMP=<dir> every scene's draws (with their vertices),
+// SVG and PDF are written there, to compare two builds file by file.
+
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include <spectra/axes.hpp>
+#include <spectra/axes3d.hpp>
+#include <spectra/chunked_series.hpp>
+#include <spectra/export.hpp>
+#include <spectra/figure.hpp>
+#include <spectra/series.hpp>
+#include <spectra/series3d.hpp>
+#include <spectra/series_image.hpp>
+#include <spectra/series_shapes.hpp>
+#include <spectra/series_stats.hpp>
+
+#include "render/renderer.hpp"
+#include "ui/theme/theme.hpp"
+
+#include "support/draw_log_backend.hpp"
+
+using namespace spectra;
+using spectra::test::DrawLogBackend;
+
+namespace
+{
+
+const std::vector<float> kX = {1.0f, 2.0f, 3.0f, 4.0f, 5.0f};
+const std::vector<float> kY = {2.0f, 4.0f, 3.0f, 5.0f, 1.0f};
+
+const std::string LONG_TEXT =
+    "A label that is far too long to fit the small plot area it belongs to in this figure";
+
+std::vector<float> cells(size_t n)
+{
+    std::vector<float> z(n);
+    for (size_t i = 0; i < n; ++i)
+        z[i] = std::sin(static_cast<float>(i));
+    return z;
+}
+
+void name_axes(Axes& ax, const std::string& title)
+{
+    ax.title(title);
+    ax.xlabel("time (s)");
+    ax.ylabel("speed (m/s)");
+}
+
+// Major and minor lines, both tick directions, borders, custom styles.
+void grids(Figure& fig)
+{
+    auto& plain = fig.subplot(2, 3, 1);
+    plain.line(kX, kY);
+    name_axes(plain, "plain");
+    auto& minor = fig.subplot(2, 3, 2);
+    minor.line(kX, kY);
+    minor.minor_grid(true);
+    minor.minor_ticks(true);
+    minor.tick_direction(TickDirection::In);
+    minor.xlim(0.13, 6.21);
+    auto& open = fig.subplot(2, 3, 3);
+    open.line(kX, kY);
+    open.despine();
+    open.grid(false);
+    open.minor_ticks(true);
+    auto& styled = fig.subplot(2, 3, 4);
+    styled.line(kX, kY);
+    name_axes(styled, "styled");
+    auto& st       = styled.axis_style();
+    st.tick_color  = Color{0.9f, 0.3f, 0.2f, 1.0f};
+    st.label_color = Color{0.2f, 0.6f, 0.9f, 1.0f};
+    st.grid_color  = Color{0.4f, 0.8f, 0.4f, 0.5f};
+    st.tick_length = 9.0f;
+    st.label_size  = 20.0f;
+    st.title_size  = 11.0f;
+    st.tick_size   = 9.0f;
+    st.grid_width  = 3.0f;
+    auto& bare = fig.subplot(2, 3, 5);
+    bare.line(kX, kY);
+    bare.show_border(false);
+    bare.axis_style().tick_length = 0.0f;
+    auto& manual = fig.subplot(2, 3, 6);
+    manual.line(kX, kY);
+    manual.xticks({0.0, 2.0, 2.1, 4.0, 40.0}, {"before", "two", "hidden by two", "four", "far"});
+    manual.yticks({1.0, 1.05, 5.0});
+}
+
+void scales(Figure& fig)
+{
+    auto& logs = fig.subplot(2, 2, 1);
+    logs.line(kX, std::vector<float>{0.01f, 0.4f, 3.0f, 80.0f, 900.0f});
+    logs.yscale(ScaleType::Log10);
+    logs.minor_grid(true);
+    logs.minor_ticks(true);
+    auto& log2 = fig.subplot(2, 2, 2);
+    log2.line(std::vector<float>{1.0f, 3.0f, 9.0f, 40.0f, 200.0f}, kY);
+    log2.xscale(ScaleType::Log2);
+    log2.minor_grid(true);
+    // The offset labels share their rows with the x label and the title.
+    auto& tiny = fig.subplot(2, 2, 3);
+    tiny.line(std::vector<float>{1e-6f, 2e-6f, 3e-6f, 4e-6f, 5e-6f},
+              std::vector<float>{2e7f, 4e7f, 3e7f, 5e7f, 1e7f});
+    name_axes(tiny, LONG_TEXT);
+    tiny.xlabel(LONG_TEXT);
+    auto& twin = fig.subplot(2, 2, 4);
+    twin.line(kX, kY).label("left");
+    twin.despine();
+    name_axes(twin, "two scales");
+    auto& right = twin.twinx();
+    right.line(kX, std::vector<float>{200.0f, 100.0f, 400.0f, 300.0f, 500.0f}).label("right");
+    right.ylabel("rpm");
+    right.minor_ticks(true);
+}
+
+void shared_grid(Figure& fig)
+{
+    for (int i = 1; i <= 6; ++i)
+    {
+        auto& ax = fig.subplot(2, 3, i);
+        ax.line(kX, kY);
+        name_axes(ax, LONG_TEXT);
+        ax.ylabel(LONG_TEXT);
+    }
+    fig.share_x(ShareAxes::Col);
+    fig.share_y(ShareAxes::Row);
+    fig.suptitle("Shared axes");
+}
+
+void texts(Figure& fig)
+{
+    auto& notes = fig.subplot(1, 3, 1);
+    notes.line(kX, kY);
+    notes.text(2.0f, 3.0f, "note").font_size(20.0f);
+    notes.annotate("peak", 4.0f, 5.0f, 2.0f, 2.0f);
+    auto& shapes = fig.subplot(1, 3, 2);
+    shapes.shapes().rect(1.0f, 1.0f, 2.0f, 1.0f).text(2.0f, 1.5f, "box");
+    auto& image = fig.subplot(1, 3, 3);
+    image.imshow(cells(6), 3, 2).show_values(true, 2);
+}
+
+// Every kind of legend swatch.
+void legend_types(Figure& fig)
+{
+    auto& lines = fig.subplot(2, 2, 1);
+    lines.plot(kX, kY, "r--").label("dashed");
+    lines.plot(kX, kY, "go-").label("line and marker").width(6.0f);
+    lines.plot(kX, kY, "s").label("marker");
+    lines.line(kX, kY).label("hidden").visible(false);
+    lines.line(kX, kY).label("faint").opacity(0.3f);
+    lines.chunked_line().set_data(kX, kY).width(3.0f).label("chunked");
+    auto& points = fig.subplot(2, 2, 2);
+    points.scatter(kX, kY).label("scatter");
+    points.scatter(kX, kY).label("star").marker_style(MarkerStyle::Star);
+    points.stem(kX, kY).label("stem");
+    auto& fills = fig.subplot(2, 2, 3);
+    fills.bar(kX, kY).label("bar");
+    fills.band(kX, kY, std::vector<float>(5, 0.0f)).label("band");
+    fills.shapes().rect(0.0f, 0.0f, 2.0f, 1.0f).label("shape");
+    fills.line(kX, kY).label("black").color(colors::black);
+    auto& solid = fig.subplot3d(2, 2, 4);
+    solid.line3d(kX, kY, kX).label("line 3D");
+    solid.scatter3d(kX, kY, kX).label("scatter 3D");
+    solid.title("solid");
+}
+
+void crowded_legend(Figure& fig)
+{
+    fig.legend().position = LegendPosition::TopRight;
+    for (int i = 1; i <= 2; ++i)
+    {
+        auto& ax = fig.subplot(1, 2, i);
+        for (int k = 0; k < (i == 1 ? 40 : 3); ++k)
+            ax.line(kX, kY).label(k == 1 ? LONG_TEXT : "series " + std::to_string(k));
+    }
+}
+
+void outside_legend(Figure& fig)
+{
+    crowded_legend(fig);
+    auto& cfg        = fig.legend();
+    cfg.position     = LegendPosition::OutsideRight;
+    cfg.font_size    = 17.0f;
+    cfg.bg_color     = Color{0.95f, 0.9f, 0.6f, 1.0f};
+    cfg.border_color = Color{0.8f, 0.1f, 0.1f, 1.0f};
+    cfg.padding      = 12.0f;
+}
+
+void colorbars(Figure& fig)
+{
+    auto& image = fig.subplot(1, 3, 1);
+    image.imshow(cells(12), 4, 3).colormap_range(-0.8f, 0.9f);
+    image.show_colorbar(true);
+    image.set_colorbar_label("Temperature (K)");
+    auto& banded = fig.subplot(1, 3, 2);
+    banded.imshow(cells(12), 4, 3).levels({-1.0f, -0.3f, 0.3f, 1.0f});
+    banded.show_colorbar(true);
+    auto&                    solid = fig.subplot3d(1, 3, 3);
+    const std::vector<float> xy    = {0.0f, 1.0f, 2.0f};
+    solid.surface(xy, xy, cells(9)).colormap(ColormapType::Viridis);
+    solid.show_colorbar(true);
+    solid.set_colorbar_label("Height");
+}
+
+struct Scene
+{
+    const char* name;
+    void (*fill)(Figure&);
+};
+
+const Scene kScenes[] = {
+    {"grids", grids},
+    {"scales", scales},
+    {"shared", shared_grid},
+    {"texts", texts},
+    {"legend_types", legend_types},
+    {"legend_crowded", crowded_legend},
+    {"legend_outside", outside_legend},
+    {"colorbars", colorbars},
+};
+
+struct GpuFrame
+{
+    DrawLogBackend   backend;
+    ui::ThemeManager theme;
+    Renderer         renderer{backend, theme};
+
+    explicit GpuFrame(Figure& fig)
+    {
+        backend.log_geometry = true;
+        theme.ensure_initialized();
+        EXPECT_TRUE(renderer.init());
+        draw(fig);
+    }
+
+    void draw(Figure& fig)
+    {
+        backend.draws.clear();
+        fig.compute_layout();
+        renderer.render_figure_content(fig);
+        renderer.render_text(static_cast<float>(fig.width()), static_cast<float>(fig.height()));
+        EXPECT_EQ(backend.dead_handles, 0u) << "a draw used a destroyed buffer or texture";
+    }
+};
+
+void write_file(const std::string& name, const std::string& data)
+{
+    const char* dir = std::getenv("SPECTRA_DECORATION_DUMP");
+    if (!dir || !*dir)
+        return;
+    std::filesystem::create_directories(dir);
+    std::ofstream(std::filesystem::path(dir) / name, std::ios::binary) << data;
+}
+
+}   // namespace
+
+TEST(FigureDecoration, EverySceneDrawsAndExports)
+{
+    for (const bool dark : {true, false})
+        for (const Scene& scene : kScenes)
+        {
+            const std::string name = std::string(scene.name) + (dark ? "_dark" : "_light");
+            SCOPED_TRACE(name);
+            Figure fig({.width = 1200, .height = 800});
+            fig.style().background_override = true;
+            fig.style().background =
+                dark ? Color{0.08f, 0.09f, 0.11f, 1.0f} : Color{1.0f, 1.0f, 1.0f, 1.0f};
+            scene.fill(fig);
+
+            GpuFrame frame(fig);
+            EXPECT_NE(frame.backend.geometry_of(PipelineType::Grid), "");
+            EXPECT_NE(frame.backend.geometry_of(PipelineType::Text), "");
+            write_file(name + ".draws", frame.backend.full_log());
+
+            const std::string svg = SvgExporter::to_string(fig);
+            EXPECT_NE(svg.find("tick-labels"), std::string::npos);
+            write_file(name + ".svg", svg);
+            write_file(name + ".pdf", PdfExporter::to_string(fig));
+        }
+}

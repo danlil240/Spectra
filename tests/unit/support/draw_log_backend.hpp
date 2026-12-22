@@ -5,6 +5,7 @@
 // pipeline's shaders use.  Two renderers that draw the same picture give the
 // same log, whatever the order of their bind calls.
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <format>
@@ -29,6 +30,7 @@ struct LoggedDraw
     uint64_t            buffer         = 0;
     uint64_t            textures[2]    = {};
     SeriesPushConstants pc{};
+    std::string         geometry;   // the vertices drawn (DrawLogBackend::log_geometry)
 };
 
 class DrawLogBackend : public Backend
@@ -36,6 +38,9 @@ class DrawLogBackend : public Backend
    public:
     std::vector<LoggedDraw> draws;
     std::string             uploads;   // one line per buffer / texture upload, with a content hash
+    // Grid lines, filled overlays and text are screen-space vertices: with this
+    // set each draw of them records its vertices as text.
+    bool log_geometry = false;
     // Buffers and textures that did not exist when a draw used them.  The real
     // backends forget a handle as soon as it is destroyed.
     size_t dead_handles = 0;
@@ -113,6 +118,44 @@ class DrawLogBackend : public Backend
         return out;
     }
 
+    // One line per draw of any pipeline, with the recorded vertices.
+    [[nodiscard]] std::string full_log() const
+    {
+        std::string out;
+        for (const auto& d : draws)
+        {
+            const auto& pc = d.pc;
+            out += std::format("p{} n={} first={} inst={}+{} rgba={:.3f},{:.3f},{:.3f},{:.3f} w={}",
+                               static_cast<int>(d.pipeline),
+                               d.vertices,
+                               d.first,
+                               d.instances,
+                               d.first_instance,
+                               pc.color[0],
+                               pc.color[1],
+                               pc.color[2],
+                               pc.color[3],
+                               pc.line_width);
+            out += std::format(" marker={}/{} dash={}/{}{}\n",
+                               pc.marker_type,
+                               pc.point_size,
+                               pc.dash_count,
+                               pc.dash_total,
+                               d.geometry);
+        }
+        return out;
+    }
+
+    // The vertices of the draws of one pipeline, e.g. every grid line and tick.
+    [[nodiscard]] std::string geometry_of(PipelineType t) const
+    {
+        std::string out;
+        for (const auto& d : draws)
+            if (d.pipeline == t)
+                out += d.geometry;
+        return out;
+    }
+
     static std::string name(PipelineType t)
     {
         switch (t)
@@ -155,6 +198,11 @@ class DrawLogBackend : public Backend
     void upload_buffer(BufferHandle h, const void* data, size_t bytes, size_t offset) override
     {
         uploads += std::format("buffer {} {}+{} {:x}\n", h.id, offset, bytes, hash(data, bytes));
+        if (!log_geometry)
+            return;
+        auto& content = content_[h.id];
+        content.resize(std::max(content.size(), offset + bytes));
+        std::memcpy(content.data() + offset, data, bytes);
     }
     TextureHandle create_texture(uint32_t w, uint32_t h, const uint8_t* rgba) override
     {
@@ -224,7 +272,36 @@ class DrawLogBackend : public Backend
         d.first          = first;
         d.instances      = instances;
         d.first_instance = first_instance;
+        if (log_geometry)
+            d.geometry = geometry(d);
         draws.push_back(d);
+    }
+
+    // " x,y" per vertex of a grid / overlay draw; " x,y,rgba" per glyph corner.
+    std::string geometry(const LoggedDraw& d) const
+    {
+        const bool lines = d.pipeline == PipelineType::Grid || d.pipeline == PipelineType::Overlay;
+        const bool text  = d.pipeline == PipelineType::Text;
+        const auto it    = content_.find(d.buffer);
+        if ((!lines && !text) || it == content_.end())
+            return {};
+        const size_t stride = text ? 24 : 8;   // TextVertex: x, y, z, u, v, rgba
+        std::string  out;
+        for (size_t v = d.first; v < size_t{d.first} + d.vertices; ++v)
+        {
+            if ((v + 1) * stride > it->second.size())
+                break;
+            float xy[2];
+            std::memcpy(xy, it->second.data() + v * stride, sizeof(xy));
+            out += std::format(" {:.2f},{:.2f}", xy[0], xy[1]);
+            if (text)
+            {
+                uint32_t rgba = 0;
+                std::memcpy(&rgba, it->second.data() + v * stride + 20, sizeof(rgba));
+                out += std::format(",{:x}", rgba);
+            }
+        }
+        return out;
     }
     static uint64_t hash(const void* data, size_t bytes)   // FNV-1a
     {
@@ -239,6 +316,7 @@ class DrawLogBackend : public Backend
     std::unordered_map<uint64_t, PipelineType> pipelines_;
     std::unordered_set<uint64_t>               live_;   // buffers and textures
     uint64_t                                   next_id_ = 1;
+    std::unordered_map<uint64_t, std::vector<uint8_t>> content_;   // with log_geometry
 };
 
 }   // namespace spectra::test

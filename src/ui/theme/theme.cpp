@@ -2646,7 +2646,6 @@ StatusPerfColors status_perf_colors(const ThemeColors& c, bool fps_live, float g
             out.fps_border = c.border_subtle.composite_over(c.bg_primary);
             out.fps_text   = ensure_contrast(c.text_tertiary, out.fps_fill, kSmallText);
         }
-        out.gpu_text = ensure_contrast(c.text_tertiary, c.bg_primary, kSmallText);
         return out;
     }
 
@@ -2657,8 +2656,6 @@ StatusPerfColors status_perf_colors(const ThemeColors& c, bool fps_live, float g
                           : fps_live ? c.success
                                      : c.text_tertiary;
     out.fps_text        = ensure_contrast(text, out.fps_fill, 4.5f);
-    out.gpu_text =
-        ensure_contrast(glow ? glass_palette::kStatusGpuText : c.text_tertiary, c.bg_primary, 4.5f);
     return out;
 }
 

@@ -182,8 +182,7 @@ bool ImGuiIntegration::init(VulkanBackend& backend, GLFWwindow* window, bool ins
     // Disable ImGui's automatic imgui.ini persistence for this window.  Spectra
     // handles layout/workspace persistence via WorkspaceData (JSON) rather than
     // imgui.ini, so letting ImGui write/read its own .ini file only causes
-    // conflicts (especially in spectra-ros where docking state is managed by
-    // RosSessionManager).
+    // conflicts.
     ImGui::GetIO().IniFilename = nullptr;
 
     // Initialize theme system
@@ -591,7 +590,7 @@ void ImGuiIntegration::draw_plot_label_edit(Figure& figure)
     };
     PlotLabelEdit& edit = plot_label_edit_;
 
-    if (!edit.axes && canvas_visible_ && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)
+    if (!edit.axes && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)
         && !ImGui::IsAnyItemActive() && !ImGui::IsAnyItemHovered()
         && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow)
         && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
@@ -1018,8 +1017,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     draw_chrome_backdrops();
 
     // Draw all zones using layout manager.
-    // Each draw call is gated so adapter shells (e.g. spectra-ros) can suppress
-    // Spectra's own chrome and replace it with their own menu/status/canvas.
+    // An embedding host can turn the command bar, rail and status bar off.
     if (command_bar_visible_)
         draw_command_bar();
     draw_nav_rail();
@@ -1035,40 +1033,21 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
             if (fn)
                 fn(figure);
     }
-    if (canvas_visible_)
-    {
-        draw_canvas(figure);
-        draw_plot_overlays(figure);
-        draw_axis_link_indicators(figure);
-    }
-    if (is_axes_context_menu_enabled())
-    {
-        draw_axes_context_menu(figure);
-        draw_series_rename_popup(figure);
-    }
-    if (canvas_visible_)
-    {
-        draw_topic_drop_target(figure);
-        draw_log_field_drop_target(figure);
-        draw_data_field_drop_target(figure);
-        draw_series_drop_target();
-        draw_plugin_drop_targets(figure);
-    }
-    if (canvas_visible_)
-    {
-        if (app_shell_)
-        {
-            app_shell_->draw_registered_panels();
-        }
-        else if (layout_manager_->inspector_animated_width() >= 1.0f)
-        {
-            draw_inspector(figure);
-        }
-    }
-    if (canvas_visible_)
-    {
-        draw_inspector_toggle();
-    }
+    draw_canvas(figure);
+    draw_plot_overlays(figure);
+    draw_axis_link_indicators(figure);
+    draw_axes_context_menu(figure);
+    draw_series_rename_popup(figure);
+    draw_topic_drop_target(figure);
+    draw_log_field_drop_target(figure);
+    draw_data_field_drop_target(figure);
+    draw_series_drop_target();
+    draw_plugin_drop_targets(figure);
+    if (app_shell_)
+        app_shell_->draw_registered_panels();
+    else if (layout_manager_->inspector_animated_width() >= 1.0f)
+        draw_inspector(figure);
+    draw_inspector_toggle();
     // An edit made in the inspector is recorded when the inspector draws
     // after its widget was released; hidden (or showing the data editor) it
     // does not draw, so record it here.
@@ -1079,11 +1058,8 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         export_dialog_->draw(&figure);
     if (csv_export_dialog_)
         csv_export_dialog_->draw(&figure);
-    if (is_pane_chrome_visible())
-    {
-        draw_pane_tab_headers();   // Must run before splitters so pane_tab_hovered_ is set
-        draw_split_view_splitters();
-    }
+    draw_pane_tab_headers();   // Must run before splitters so pane_tab_hovered_ is set
+    draw_split_view_splitters();
 
     // Draw timeline / curve editor via shell panel registry when available.
     if (!app_shell_)
@@ -1098,8 +1074,8 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     draw_plot_label_edit(figure);
 
     // Full text of an ellipsized plot title / axis label under the cursor.
-    if (!deferred_tooltip_ && canvas_visible_ && !ImGui::IsAnyItemActive()
-        && !ImGui::IsAnyItemHovered() && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow))
+    if (!deferred_tooltip_ && !ImGui::IsAnyItemActive() && !ImGui::IsAnyItemHovered()
+        && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow))
     {
         const ImVec2 mouse = ImGui::GetIO().MousePos;
         for (const auto& region : truncated_text_regions_)
@@ -1446,7 +1422,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         }
     }
 
-    // Extra draw callback (used by spectra-ros to inject ROS2 panels)
+    // Extra draw callback: panels of the host
     if (extra_draw_cb_)
         extra_draw_cb_();
 
@@ -1632,7 +1608,7 @@ std::string ImGuiIntegration::tool_tooltip(const char* label, ToolMode mode) con
 void ImGuiIntegration::update_plot_cursor()
 {
     plot_cursor_ = PlotCursor::Default;
-    if (!input_handler_ || !canvas_visible_)
+    if (!input_handler_)
         return;
 
     const bool   panning = plot_is_panning(*input_handler_);
@@ -1732,8 +1708,6 @@ bool ImGuiIntegration::remove_scene_render_callback(uint64_t id)
 void ImGuiIntegration::for_each_scene_render_callback(
     const std::function<void(const SceneRenderCallback&)>& fn) const
 {
-    if (scene_render_cb_)
-        fn(scene_render_cb_);
     for (const auto& [id, cb] : scene_render_cbs_)
     {
         if (cb)
@@ -1814,7 +1788,7 @@ void ImGuiIntegration::build_empty_ui()
         theme_mgr_->update(dt);
 
     // Draw command bar (menu) so user can create figures / load CSV.
-    // Suppressed when an adapter shell provides its own menu (e.g. spectra-ros).
+    // Off when an embedding host provides its own menu.
     if (command_bar_visible_)
         draw_command_bar();
 

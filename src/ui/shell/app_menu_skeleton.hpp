@@ -16,12 +16,11 @@ class ImGuiIntegration;
 class UndoManager;
 }   // namespace spectra
 
-// The menu bar and rail parts the three Spectra apps (spectra, spectra-px4,
-// spectra-ros) share, built once here so they read the same in each app.
+// The parts of the menu bar and the rail that do not depend on what is open.
 namespace spectra::ui::shell
 {
 // Top-level menus, in order: File, Edit, View, Plot, then the app's own
-// menus (spectra: Axes, Transforms; spectra-px4: Connection), then Tools, Help.
+// menus (Axes, Transforms), then Tools, Help.
 std::vector<std::string> app_menu_order(std::initializer_list<std::string_view> app_menus = {});
 
 // Creates the (empty) top-level menus of app_menu_order() in that order, so the

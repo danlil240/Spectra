@@ -111,8 +111,7 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                             imgui_ui->open_statistics();
                     }});
 
-    // Spectrum / spectrogram of the selected series, in a new figure.  Not where the canvas is
-    // hidden (spectra-ros, spectra-px4): a new figure would not be seen there.
+    // Spectrum / spectrogram of the selected series, in a new figure.
     auto& ui_ctx = ctx.ui_ctx;
     // The samples of every spectrum tab, so Spectrum Options can redraw it.
     // Figure ids are never reused; entries of closed figures are dropped.
@@ -172,7 +171,7 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
     auto open_spectrum = [&ui_ctx, sources, hook_redraw](SpectrumView view)
     {
         auto* imgui = ui_ctx.imgui_ui.get();
-        if (!imgui || !imgui->is_canvas_visible() || !ui_ctx.fig_mgr)
+        if (!imgui || !ui_ctx.fig_mgr)
             return;
         hook_redraw(*imgui);
         const auto&   sel    = imgui->selection_context();
@@ -314,7 +313,7 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                     [&ui_ctx, hook_redraw]()
                     {
                         auto* imgui = ui_ctx.imgui_ui.get();
-                        if (!imgui || !imgui->is_canvas_visible())
+                        if (!imgui)
                             return;
                         hook_redraw(*imgui);
                         imgui->open_spectrum_options();

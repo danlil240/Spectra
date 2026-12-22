@@ -1170,16 +1170,6 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
     if (!input_handler_)
         return;
 
-    // An adapter's series action may add or remove axes, so it runs here, outside the menu.
-    if (pending_series_action_ >= 0)
-    {
-        const auto& action = series_context_actions_[static_cast<size_t>(pending_series_action_)];
-        pending_series_action_ = -1;
-        if (action.run)
-            action.run(pending_series_action_target_);
-        pending_series_action_target_ = nullptr;
-    }
-
     // A right-clicked series that is not selected becomes the selection, as in
     // a file list: the menu's Copy / Cut / Delete / Spectrum items act on it.
     // A series that is part of a multi-selection keeps that selection.
@@ -1221,7 +1211,7 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
         // draw, and the objects it names may be gone by now.
         Series*   s = req.series.get();
         AxesBase* a = req.axes.get();
-        if (s && a && (!series_context_accepts_ || series_context_accepts_(s)))
+        if (s && a)
         {
             context_menu_axes_   = a;
             context_menu_series_ = s;
@@ -1278,8 +1268,7 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
 
                 // A line close to the pointer is the series the menu acts on.
                 if (series_context_menu_enabled_ && np && np->found && np->series
-                    && np->distance_px <= kSeriesContextSnapPx
-                    && (!series_context_accepts_ || series_context_accepts_(np->series)))
+                    && np->distance_px <= kSeriesContextSnapPx)
                     context_menu_series_ = const_cast<Series*>(np->series.get());
 
                 // The clicked line is selected in every mode; in Select mode a
@@ -1381,8 +1370,7 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
         if (selection_ctx_.type == ui::SelectionType::Series && selection_ctx_.figure == &figure
             && (!context_menu_series_ || selection_ctx_.is_selected(context_menu_series_)))
             menu_state.selected_series = selection_ctx_.selected_series.size();
-        // The spectrum opens as a new figure, so only where figures are shown.
-        if (canvas_visible_ && menu_state.selected_series == 1)
+        if (menu_state.selected_series == 1)
         {
             const auto&   entry = selection_ctx_.selected_series.front();
             const Series* s     = entry.series;
@@ -1392,8 +1380,7 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             menu_state.spectrum_auto_unit = spectrum_time_unit_symbol(
                 guess_spectrum_time_unit(entry.axes ? entry.axes->xlabel() : std::string()));
         }
-        menu_state.spectrum_figure =
-            canvas_visible_ && spectrum_is_active_ && spectrum_is_active_();
+        menu_state.spectrum_figure = spectrum_is_active_ && spectrum_is_active_();
         if (series_clipboard_ && series_clipboard_->has_data())
             menu_state.clipboard_series = series_clipboard_->count();
         if (ax_2d)
@@ -1820,7 +1807,7 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             }
             // Spectrum of the clicked line (S5-14): selects it, as the command
             // acts on the selection, and opens the new figure.
-            if (canvas_visible_ && command_registry_
+            if (command_registry_
                 && (dynamic_cast<const LineSeries*>(target)
                     || dynamic_cast<const ScatterSeries*>(target)))
             {
@@ -1837,16 +1824,6 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                         context_menu_series_ = nullptr;
                         ImGui::CloseCurrentPopup();
                     }
-                }
-            }
-            for (size_t i = 0; i < series_context_actions_.size(); ++i)
-            {
-                const std::string id = "action" + std::to_string(i);
-                if (series_item(series_context_actions_[i].label.c_str(), id.c_str(), false))
-                {
-                    ui::log_ui_action("axes_context_menu", "series_action", "ok");
-                    pending_series_action_        = static_cast<int>(i);
-                    pending_series_action_target_ = target;
                 }
             }
             // The selection's Delete below already removes it.

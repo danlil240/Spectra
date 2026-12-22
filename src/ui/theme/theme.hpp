@@ -582,14 +582,12 @@ inline bool is_light_chrome(const ThemeColors& c)
 // chrome gets a stronger, slate-tinted scrim so the dialog stands apart.
 Color modal_dim_color(const ThemeColors& c);
 
-// Status-bar performance readouts. Text colours reach 4.5:1 against what they
-// sit on (fps text against the pill, gpu text against the bar).
+// Status-bar frame rate badge. Its text reaches 4.5:1 against the pill.
 struct StatusPerfColors
 {
     Color fps_fill;
     Color fps_border;
     Color fps_text;
-    Color gpu_text;
 };
 StatusPerfColors status_perf_colors(const ThemeColors& c, bool fps_live, float glow_intensity);
 

@@ -64,7 +64,7 @@ class LayoutManager
     // reduced when the rail is too short to fit them at full size.
     float nav_rail_cell_scale(int button_count, int separator_count) const;
 
-    // Canvas rect override — allows adapter shells (e.g. spectra-ros) to
+    // Canvas rect override — the central dock node sets it, to
     // specify the exact canvas region instead of computing it from chrome zones.
     void set_canvas_override(Rect r)
     {

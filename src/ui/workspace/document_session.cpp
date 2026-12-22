@@ -306,13 +306,6 @@ void DocumentSession::mark_modified()
     autosave_.mark_dirty();
 }
 
-void DocumentSession::set_document_enabled(bool enabled)
-{
-    document_enabled_ = enabled;
-    if (!enabled)
-        discard_autosave();
-}
-
 void DocumentSession::set_ask_untitled(bool ask)
 {
     ask_untitled_ = ask;
@@ -323,7 +316,7 @@ void DocumentSession::set_ask_untitled(bool ask)
 bool DocumentSession::confirm_close_window(std::function<void()> close_again, uint64_t attempt)
 {
     const bool answered = close_confirmed_ && close_confirmed_attempt_ == attempt;
-    if (!document_enabled_ || answered || !tracker_.is_modified() || viewer_document())
+    if (answered || !tracker_.is_modified() || viewer_document())
     {
         flush_view_state();
         return true;
@@ -423,7 +416,7 @@ void DocumentSession::enable_autosave(const std::string& dir)
 void DocumentSession::tick_autosave()
 {
     tick_view_state();
-    if (!document_enabled_ || !autosave_enabled_ || !tracker_.is_modified() || viewer_document())
+    if (!autosave_enabled_ || !tracker_.is_modified() || viewer_document())
         return;
     autosave_.tick();
     // The restored work is in this window's autosave now.
@@ -523,7 +516,7 @@ void DocumentSession::view_state_saved()
 
 void DocumentSession::tick_view_state()
 {
-    if (!document_enabled_ || !view_tracked_ || view_dir_.empty() || path_.empty())
+    if (!view_tracked_ || view_dir_.empty() || path_.empty())
         return;
     const uint64_t now_hash = view_hash_fn_();
     const auto     now      = std::chrono::steady_clock::now();
@@ -540,8 +533,7 @@ void DocumentSession::tick_view_state()
 
 void DocumentSession::flush_view_state()
 {
-    if (!document_enabled_ || !view_tracked_ || view_dir_.empty() || path_.empty()
-        || !view_capture_fn_)
+    if (!view_tracked_ || view_dir_.empty() || path_.empty() || !view_capture_fn_)
         return;
     const uint64_t now_hash = view_hash_fn_();
     if (now_hash == view_saved_hash_)
@@ -753,7 +745,7 @@ std::vector<std::string> DocumentSession::find_orphan_autosaves(
 
 bool DocumentSession::check_recovery()
 {
-    if (recovery_checked_ || !autosave_enabled_ || !document_enabled_)
+    if (recovery_checked_ || !autosave_enabled_)
         return recovery_pending();
     recovery_checked_ = true;
 

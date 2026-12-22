@@ -378,15 +378,12 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             ui->imgui_ui->set_series_ops_host(std::move(host));
         }
         // Right-click on a line or its legend entry: Hide, Solo, Rename,
-        // Duplicate, Move to / Copy to, Remove.  Adapters may narrow which
-        // series qualify by calling set_series_context_menu() again.
+        // Duplicate, Move to / Copy to, Colour, Width, Style..., Remove.
         ui->imgui_ui->set_series_context_menu();
         ui->imgui_ui->set_topics_panel(&ui->topics_panel);
         ui->imgui_ui->set_layout_session(&ui->layout_session);
         ui->imgui_ui->set_document_session(&ui->document);
         ui->imgui_ui->set_toast_queue(&ui->toasts);
-        // Right-click on a line: Colour / Width / Style... for that series.
-        ui->imgui_ui->set_series_context_menu();
         if (options.registry)
         {
             FigureRegistry* registry = options.registry;

@@ -901,7 +901,6 @@ TEST(UiShellStatusBar, PerfColorsReadOnEveryTheme)
                              + std::to_string(glow));
                 const auto p = ui::status_perf_colors(c, live, glow);
                 EXPECT_GE(p.fps_text.contrast_ratio(p.fps_fill), 4.5f);
-                EXPECT_GE(p.gpu_text.contrast_ratio(c.bg_primary), 4.5f);
                 if (ui::is_light_chrome(c))
                 {
                     // No dark-green badge on light chrome.
@@ -1050,15 +1049,13 @@ TEST(UiShellPanels, ExtensionPanelsDrawWithoutFigure)
     EXPECT_EQ(core_draws, 0);
 }
 
-// Several scene renderers can share a window (adapter shell, plugins); the
-// legacy single slot still works and runs first.
+// Several add-ons can draw into the scene of one window.
 TEST_F(UiShellFixture, SceneCallbacksRunInOrderAndRemove)
 {
     ImGuiIntegration imgui;
     std::vector<int> calls;
     const auto       a = imgui.add_scene_render_callback([&](Renderer&) { calls.push_back(1); });
     const auto       b = imgui.add_scene_render_callback([&](Renderer&) { calls.push_back(2); });
-    imgui.set_scene_render_callback([&](Renderer&) { calls.push_back(0); });
     EXPECT_NE(a, b);
 
     auto run = [&]
@@ -1068,14 +1065,10 @@ TEST_F(UiShellFixture, SceneCallbacksRunInOrderAndRemove)
                                              { cb(*renderer_); });
     };
     run();
-    EXPECT_EQ(calls, (std::vector<int>{0, 1, 2}));
+    EXPECT_EQ(calls, (std::vector<int>{1, 2}));
 
     EXPECT_TRUE(imgui.remove_scene_render_callback(a));
     EXPECT_FALSE(imgui.remove_scene_render_callback(a));
-    run();
-    EXPECT_EQ(calls, (std::vector<int>{0, 2}));
-
-    imgui.set_scene_render_callback({});
     run();
     EXPECT_EQ(calls, (std::vector<int>{2}));
 

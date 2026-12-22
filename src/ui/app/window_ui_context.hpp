@@ -149,9 +149,9 @@ struct WindowUIContext
     // autosave (wired by make_file_commands / build_window_ui_context).
     DocumentSession document;
 
-    // OS window title.  spectra-px4 and spectra-ros name themselves here and
-    // supply what they have open (log, session, bag) as the title's document;
-    // their windows show one app view, so the internal "Figure 1" is left out.
+    // OS window title.  A window started for an add-on (`spectra --addon`) is
+    // named after it, and the add-on can supply what it has open (log, bag) as
+    // the title's document.
     std::string                  title_app_name = "Spectra";
     std::function<std::string()> title_document;
 

@@ -1286,24 +1286,16 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
              // On-demand rendering makes a raw frame rate read "0 fps"; show "Idle"
              // unless frames are rendered continuously (see FpsBadgeState).
              fps_badge_.on_frame(ui::FpsBadgeState::Clock::now());
-             const bool        fps_live = fps_badge_.is_live();
-             const std::string fps_buf  = fps_badge_.label();
-             // Only a measured GPU time is shown (nothing feeds it yet: a
-             // constant "GPU: 0.0ms" read as a broken counter).
-             const bool        show_gpu = gpu_time_ms_ > 0.0f;
-             const std::string gpu_buf =
-                 show_gpu ? std::format("GPU: {:.1f}ms", gpu_time_ms_) : std::string();
-             const float perf_gap  = ui::tokens::STATUS_BAR_PERF_GAP;
-             const float fps_pad_h = ui::tokens::STATUS_BAR_FPS_PILL_PAD_H;
-             const float fps_pad_v = ui::tokens::STATUS_BAR_FPS_PILL_PAD_V;
+             const bool        fps_live  = fps_badge_.is_live();
+             const std::string fps_buf   = fps_badge_.label();
+             const float       fps_pad_h = ui::tokens::STATUS_BAR_FPS_PILL_PAD_H;
+             const float       fps_pad_v = ui::tokens::STATUS_BAR_FPS_PILL_PAD_V;
              // The badge keeps one width for "Idle" and any "NN fps", so it
              // does not jump on each interaction (QA S4-34).
              const float fps_text_w = ImGui::CalcTextSize(fps_buf.c_str()).x;
              const float fps_slot_w =
                  std::max(fps_text_w, ImGui::CalcTextSize(ui::FpsBadgeState::kWidestLabel).x);
-             const float right_w =
-                 fps_slot_w + fps_pad_h * 2.0f
-                 + (show_gpu ? perf_gap + ImGui::CalcTextSize(gpu_buf.c_str()).x : 0.0f);
+             const float right_w = fps_slot_w + fps_pad_h * 2.0f;
              const float right_x =
                  ImGui::GetWindowWidth() - right_w - ui::tokens::STATUS_BAR_PADDING_H;
              const float center_end = ImGui::GetCursorPosX();
@@ -1366,19 +1358,6 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
                      ImGui::SetTooltip(fps_live
                                            ? "Active rendering frame rate"
                                            : "Idle: Spectra renders on demand to save CPU/GPU");
-                 ImGui::PopStyleColor();
-             }
-
-             if (show_gpu)
-             {
-                 ImGui::SameLine(0.0f, perf_gap + (fps_slot_w - fps_text_w) * 0.5f);
-                 // SameLine returns to the line's top (the fps text was placed with
-                 // SetCursorPosY inside a SameLine), so centre the GPU readout again.
-                 ImGui::SetCursorPosY((bar_h - text_h) * 0.5f);
-                 const ui::Color& gpu_text = perf.gpu_text;
-                 ImGui::PushStyleColor(ImGuiCol_Text,
-                                       ImVec4(gpu_text.r, gpu_text.g, gpu_text.b, 1.0f));
-                 ImGui::TextUnformatted(gpu_buf.c_str());
                  ImGui::PopStyleColor();
              }
 

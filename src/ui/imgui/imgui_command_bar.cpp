@@ -1294,7 +1294,7 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
     xform_items.emplace_back("Custom Formula...", [this]() { open_transform_dialog(); });
 
     // Spectrum / spectrogram of the selected series in a new figure (S5-14).
-    if (canvas_visible_ && command_registry_ && command_registry_->find("data.show_spectrum"))
+    if (command_registry_ && command_registry_->find("data.show_spectrum"))
     {
         const bool one_selected = targets.from_selection && targets.targets.size() == 1;
         xform_items.emplace_back("", nullptr);
@@ -1809,8 +1809,8 @@ void ImGuiIntegration::draw_chrome_backdrops()
 
 void ImGuiIntegration::draw_nav_rail()
 {
-    // Adapter shells (spectra-ros, spectra-px4) draw their own nav rail in
-    // extra_draw_cb_. show_nav_rail_ still reserves layout width for the rail zone.
+    // A host with an extra draw callback draws its own nav rail there.
+    // show_nav_rail_ still reserves layout width for the rail zone.
     if (extra_draw_cb_)
         return;
 

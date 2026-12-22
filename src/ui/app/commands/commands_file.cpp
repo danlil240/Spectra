@@ -228,7 +228,6 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     }});
 
     // The window as it is on screen (panels, legends where they are drawn).
-    // F12 in every Spectra app (spectra-ros: Screenshot).
     cmds.push_back({"tools.screenshot_window",
                     "Screenshot (Window)...",
                     "F12",

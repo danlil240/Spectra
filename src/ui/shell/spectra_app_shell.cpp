@@ -235,7 +235,6 @@ void SpectraNavRail::build_items(std::vector<NavItem>& out) const
         }
     }
 
-    // Same Help button as the px4 and ROS rails (app_menu_skeleton.hpp).
     NavItem help    = help_rail_item([imgui = imgui_]() { return imgui->command_registry(); });
     help.tooltip    = with_key(help.tooltip, "help.shortcuts");
     help.pin_bottom = true;
@@ -1212,8 +1211,7 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
                                       command_id);
         });
 
-    // The menu bar all three apps share (File, Edit, View, Plot, then this
-    // app's Axes and Transforms, then Tools, Help), see app_menu_skeleton.hpp.
+    // File, Edit, View, Plot, Axes, Transforms, Tools, Help.
     add_menu_skeleton(bar, {"Axes", "Transforms"});
     const RegistrySource registry = [imgui]() { return imgui->command_registry_; };
 

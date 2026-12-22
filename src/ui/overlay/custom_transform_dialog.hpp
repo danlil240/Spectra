@@ -1,12 +1,14 @@
 #pragma once
 #ifdef SPECTRA_USE_IMGUI
 
+    #include <cstddef>
     #include <cstdint>
     #include <functional>
     #include <spectra/fwd.hpp>
     #include <string>
     #include <vector>
 
+    #include "core/live_objects.hpp"
     #include "ui/commands/series_transform.hpp"
 
 struct ImFont;
@@ -38,16 +40,37 @@ bool register_formula_preset(const std::string& name,
                              bool               to_x,
                              const Figure*      series_from = nullptr);
 
-// ─── Custom Transform Dialog ────────────────────────────────────────────────
+// Radio buttons for where a transform's result goes: same plot, new subplot,
+// replace source.  `can_replace` false (one result from several series)
+// disables the last one.  True when `mode` was changed.
+bool draw_transform_output_choice(SeriesTransformMode& mode, bool can_replace = true);
+
+// Puts `text` into `formula` at [begin, end) (a selection, or the cursor when
+// they are equal), with " + " where it would otherwise touch an operand.
+// Returns the cursor position after the inserted text.
+size_t insert_into_formula(std::string& formula, size_t begin, size_t end, const std::string& text);
+
+// What a formula gives, for the dialog's plot.
+struct FormulaPreview
+{
+    std::string        source;        // the series whose samples it is computed on
+    std::vector<float> x, y;          // as stored in the result (x relative to its offset)
+    size_t             samples = 0;   // of the whole series; x and y have at most MAX_SAMPLES
+    size_t             gaps    = 0;   // samples without a value among those
+    double             lo = 0.0, hi = 0.0;   // range of the finite values
+
+    static constexpr size_t MAX_SAMPLES = 100000;
+};
+
+// ─── Custom Formula dialog ──────────────────────────────────────────────────
 //
-// A popup window that allows users to create custom data transformations
-// by writing mathematical formulas. The dialog provides:
-//   - A text input for the formula
-//   - A list of available variables (series data, x, y, etc.)
-//   - A list of available math functions
-//   - Live syntax validation with error feedback
-//   - Preview of the transformation result
-//   - Optional name for saving as a reusable transform
+// Makes a series from a formula.  The figure's series are buttons that insert
+// their name at the cursor; starters are whole formulas made from them; a small
+// plot shows the result while typing.
+//
+// A formula that reads y runs on each series chosen under APPLY TO, like a
+// menu transform.  One that reads other series and not y (speed - target)
+// gives one series, at the times of all the series it names.
 
 class CustomTransformDialog
 {
@@ -67,7 +90,7 @@ class CustomTransformDialog
     bool is_open() const { return open_; }
 
     // True when an axes was added or removed while the dialog was open: the
-    // target indices below no longer name what the user picked.
+    // choices below no longer name what the user picked.
     bool layout_changed() const;
 
     // Set fonts (called once after font loading)
@@ -75,11 +98,12 @@ class CustomTransformDialog
 
     // Apply records one undoable step here (may be null).
     void set_undo_manager(UndoManager* undo) { undo_manager_ = undo; }
-    // Shared "Overwrite current series" choice (Transforms menu setting).
-    void set_overwrite_binding(std::function<bool()> get, std::function<void(bool)> set)
+    // Where the result goes, shared with the Transforms menu.
+    void set_output_binding(std::function<SeriesTransformMode()>     get,
+                            std::function<void(SeriesTransformMode)> set)
     {
-        get_overwrite_ = std::move(get);
-        set_overwrite_ = std::move(set);
+        get_output_ = std::move(get);
+        set_output_ = std::move(set);
     }
     void set_series_transform_hooks(SeriesTransformHooks hooks) { hooks_ = std::move(hooks); }
     // Where Save Preset keeps presets across restarts (may be null: session only).
@@ -91,17 +115,38 @@ class CustomTransformDialog
     void               delete_preset(const std::string& name);
     const std::string& preset_status() const { return preset_status_; }
 
-    // Point the APPLY TO selectors at the menu's targets: a single selected
-    // series, else the axes of the targets (all visible series).  Call after open().
+    // Choose the menu's targets under APPLY TO.  Call after open().
     void preselect(const SeriesTransformTargets& targets);
 
-    // Series the Apply button transforms with the current selectors.
+    // Series the Apply button transforms: the chosen ones, or, when
+    // gives_one_result(), the one whose samples the result has.
     std::vector<SeriesTransformTarget> current_targets() const;
 
     // Formula editing (tests / automation).
     void               set_formula(const std::string& formula);
+    std::string        formula() const { return formula_buf_; }
     bool               formula_valid() const { return formula_valid_; }
     const std::string& validation_error() const { return validation_error_; }   // why not valid
+    // The formula reads other series and not y: one result, see above.
+    bool gives_one_result() const { return one_result_; }
+
+    // The text the button of series k (figure order: s<k>) inserts: its name,
+    // or s<k>_y when the name does not mean this series in a formula.
+    std::string insert_name(size_t k) const;
+    // Formulas made from the figure's series, the chosen ones first.
+    std::vector<std::string> starters() const;
+    // Replaces the selection, or inserts at the cursor.
+    void insert_at_cursor(const std::string& text);
+    void set_cursor(size_t begin, size_t end);
+
+    // The result on the first of current_targets(); empty when there is none.
+    FormulaPreview preview() const;
+
+    // preview() as the dialog shows it at time `now` (seconds): computed again
+    // when the formula changed, and at most four times a second when only the
+    // data did.
+    const FormulaPreview& shown_preview(double now);
+
     // Applies the formula as the Apply button does; false when nothing applied.
     bool apply();
     // After apply(): "3999 of 3999 samples have no value and are left as gaps"
@@ -111,18 +156,25 @@ class CustomTransformDialog
     void               set_toast_queue(ToastQueue* toasts) { toasts_ = toasts; }
 
    private:
-    void draw_formula_input();
-    void draw_variable_reference();
-    void draw_function_reference();
-    // Adds a snippet at the end of the formula ("a + snippet" after an operand).
-    void insert_snippet(const char* snip);
+    void draw_presets();
+    void draw_series();
+    void draw_formula();
+    void draw_targets();
     void draw_preview();
+    void draw_reference();
+    void draw_name();
     void draw_action_buttons(float avail);
+    void section_label(const char* text);
+    // A row of small buttons that wraps at the window's edge.
+    bool chip(const char* text, bool first);
     void validate_formula();
-    void apply_transform();
 
-    // Collect available variables from the figure's series
+    // The figure's series, in formula order (s0, s1, ...).
     void refresh_series_info();
+    bool series_changed() const;
+    // Series k with its axes, or nulls when it is gone or has no x-y data.
+    SeriesTransformTarget target(size_t k) const;
+    SeriesTransformMode   output() const;
 
     bool    open_         = false;
     bool    reset_scroll_ = false;   // start the body at the top on (re)open
@@ -138,20 +190,26 @@ class CustomTransformDialog
     bool        preset_status_is_warn_ = false;
     bool        formula_valid_         = false;
     bool        formula_changed_       = true;
+    bool        one_result_            = false;
+    size_t      base_series_           = 0;   // when one_result_: whose plot and x offset it has
+    std::string result_times_;                // when one_result_: "speed and target"
+    std::string starter_;                     // the starter the formula was set to
 
-    // Target configuration
-    int  target_axes_   = 0;       // Which axes to apply to (-1 = all)
-    int  target_series_ = -1;      // Which series to apply to (-1 = all visible)
-    bool apply_to_x_    = false;   // Apply formula to x (default: y)
+    // Selection of the formula field, kept while a button has the focus.
+    size_t cursor_begin_   = 0;
+    size_t cursor_end_     = 0;
+    bool   restore_cursor_ = false;   // focus the field and put the cursor back
 
-    // Series information for the variable reference panel
+    bool apply_to_x_ = false;   // the formula computes x (default: y)
+
     struct SeriesInfo
     {
-        std::string label;
-        std::string formula_name;   // series_formula_name() of the label; "" when unnamed
-        size_t      point_count  = 0;
-        int         axes_index   = 0;
-        int         series_index = 0;
+        SeriesRef<Series> series;
+        std::string       label;
+        std::string       insert_name;
+        size_t            axes_index = 0;
+        bool              usable     = false;   // x-y data, not a reference line
+        bool              chosen     = false;   // under APPLY TO
     };
     std::vector<SeriesInfo> series_info_;
 
@@ -159,12 +217,19 @@ class CustomTransformDialog
     // layout_changed() compares it with the figure's current axes.
     std::vector<std::uint64_t> axes_ids_;
 
-    UndoManager*              undo_manager_ = nullptr;
-    std::function<bool()>     get_overwrite_;
-    std::function<void(bool)> set_overwrite_;
-    bool                      local_overwrite_ = false;   // when no binding is set
-    SeriesTransformHooks      hooks_;
-    settings::SettingsStore*  settings_ = nullptr;
+    // The preview is computed again when what it shows changed, and at most
+    // four times a second when only the data did (a live series).
+    FormulaPreview preview_;
+    std::string    preview_key_;
+    std::uint64_t  preview_data_ = 0;   // the newest change_generation() it shows
+    double         preview_time_ = 0.0;
+
+    UndoManager*                             undo_manager_ = nullptr;
+    std::function<SeriesTransformMode()>     get_output_;
+    std::function<void(SeriesTransformMode)> set_output_;
+    SeriesTransformMode      local_output_ = SeriesTransformMode::Copy;   // when no binding is set
+    SeriesTransformHooks     hooks_;
+    settings::SettingsStore* settings_ = nullptr;
 
     // Fonts
     ImFont* font_body_    = nullptr;

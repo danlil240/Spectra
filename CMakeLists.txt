@@ -886,6 +886,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/commands/ops_undo.cpp
         src/ui/commands/doc_edit.cpp
         src/ui/commands/series_transform.cpp
+        src/ui/commands/series_combine.cpp
         src/ui/workspace/workspace.cpp
         src/ui/workspace/workspace_autosave.cpp
         src/ui/workspace/workspace_document.cpp

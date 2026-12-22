@@ -22,6 +22,7 @@
     #include "ui/app/window_ui_context_builder.hpp"
     #include "ui/commands/command_registry.hpp"
     #include "ui/commands/series_ops.hpp"
+    #include "ui/commands/undo_manager.hpp"
     #include "ui/data_sidebar/data_sidebar.hpp"
     #include "ui/docking/dock_system.hpp"
     #include "ui/imgui/imgui_integration.hpp"
@@ -296,6 +297,86 @@ TEST(UiShellWelcomeGpu, MenuTransformNeedsASelectionWhenThePlotHasSeveralSeries)
         ui.apply_menu_transform("Negate");
         frame();
         EXPECT_EQ(ax.series().size(), 3u) << "the selected series gets one copy";
+    }
+
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
+// Transforms > Combine makes one series from the selected ones, and the output
+// choice in the menu puts it, or any other transform, in a new subplot below
+// the source, in its column.
+TEST(UiShellWelcomeGpu, TransformsMenuCombinesAndPlotsInANewSubplot)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+
+    {
+        const std::vector<float> x{0.0f, 1.0f, 2.0f};
+        Figure                   fig(FigureConfig{.width = 800, .height = 600});
+        fig.subplot(1, 2, 1).line(x, x);
+        Axes&   ax = fig.subplot(1, 2, 2);
+        Series& a  = ax.line(x, std::vector<float>{5.0f, 5.0f, 5.0f}).label("a");
+        Series& b  = ax.line(x, std::vector<float>{1.0f, 2.0f, 3.0f}).label("b");
+
+        UndoManager      undo;
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ui.set_undo_manager(&undo);
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+        auto frame = [&]()
+        {
+            ImGuiIntegration::HeadlessFrameInput fi{};
+            fi.display_w = 800.0f;
+            fi.display_h = 600.0f;
+            ui.new_frame_headless(fi);
+            ui.build_ui(fig);
+            ImGui::EndFrame();
+        };
+        // What a click on the menu row does; false when it is disabled.
+        auto run = [&](const std::string& label)
+        {
+            const auto items = ui.transforms_menu_items();
+            for (const auto& it : items)
+            {
+                if (it.label == label && it.callback)
+                    return it.callback(), true;
+                for (const auto& child : it.children)
+                    if (child.label == label && child.callback)
+                        return child.callback(), true;
+            }
+            return false;
+        };
+
+        frame();
+        ui.select_series(&fig, &ax, 1, &a, 0);
+        frame();
+        EXPECT_FALSE(run("Sum")) << "one series selected";
+
+        ui.selection_context().add_series(&fig, &ax, &ax, 1, &b, 1);
+        EXPECT_TRUE(run("a - b"));
+        ASSERT_EQ(ax.series().size(), 3u);
+        EXPECT_EQ(ax.series()[2]->label(), "a - b");
+
+        EXPECT_TRUE(run("New Subplot"));
+        EXPECT_EQ(ui.transform_output(), SeriesTransformMode::NewSubplot);
+        EXPECT_TRUE(run("Negate"));
+        ASSERT_EQ(fig.axes().size(), 4u);
+        EXPECT_EQ(fig.grid_cols(), 2);
+        ASSERT_NE(fig.axes()[3], nullptr) << "below the source, in its column";
+        EXPECT_EQ(fig.axes()[3]->series().size(), 2u);
+        EXPECT_EQ(ax.series().size(), 3u);
+
+        ASSERT_TRUE(undo.undo());
+        EXPECT_EQ(fig.grid_rows(), 1);
+        ASSERT_TRUE(undo.undo());
+        EXPECT_EQ(ax.series().size(), 2u);
     }
 
     ui::ThemeManager::set_current(nullptr);

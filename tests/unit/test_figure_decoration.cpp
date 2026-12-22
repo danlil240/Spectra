@@ -215,10 +215,13 @@ struct Scene
 {
     const char* name;
     void (*fill)(Figure&);
+    float text_scale = 1.0f;   // the UI's, on screen only
 };
 
 const Scene kScenes[] = {
     {"grids", grids},
+    {"grids_scaled", grids, 1.5f},
+    {"scales_scaled", scales, 1.5f},
     {"scales", scales},
     {"shared", shared_grid},
     {"texts", texts},
@@ -234,18 +237,21 @@ struct GpuFrame
     ui::ThemeManager theme;
     Renderer         renderer{backend, theme};
 
-    explicit GpuFrame(Figure& fig)
+    explicit GpuFrame(Figure& fig, float text_scale = 1.0f)
     {
         backend.log_geometry = true;
         theme.ensure_initialized();
         EXPECT_TRUE(renderer.init());
-        draw(fig);
+        draw(fig, text_scale);
     }
 
-    void draw(Figure& fig)
+    void draw(Figure& fig, float text_scale = 1.0f)
     {
         backend.draws.clear();
         fig.compute_layout();
+        for (const auto& axes : fig.axes())
+            if (axes)
+                axes->set_text_scale(text_scale);
         renderer.render_figure_content(fig);
         renderer.render_text(static_cast<float>(fig.width()), static_cast<float>(fig.height()));
         EXPECT_EQ(backend.dead_handles, 0u) << "a draw used a destroyed buffer or texture";
@@ -276,7 +282,7 @@ TEST(FigureDecoration, EverySceneDrawsAndExports)
                 dark ? Color{0.08f, 0.09f, 0.11f, 1.0f} : Color{1.0f, 1.0f, 1.0f, 1.0f};
             scene.fill(fig);
 
-            GpuFrame frame(fig);
+            GpuFrame frame(fig, scene.text_scale);
             EXPECT_NE(frame.backend.geometry_of(PipelineType::Grid), "");
             EXPECT_NE(frame.backend.geometry_of(PipelineType::Text), "");
             write_file(name + ".draws", frame.backend.full_log());

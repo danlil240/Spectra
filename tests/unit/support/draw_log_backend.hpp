@@ -30,6 +30,8 @@ struct LoggedDraw
     uint64_t            buffer         = 0;
     uint64_t            textures[2]    = {};
     SeriesPushConstants pc{};
+    int64_t             scissor[4] = {};
+    float               line_width = 1.0f;
     std::string         geometry;   // the vertices drawn (DrawLogBackend::log_geometry)
 };
 
@@ -39,7 +41,8 @@ class DrawLogBackend : public Backend
     std::vector<LoggedDraw> draws;
     std::string             uploads;   // one line per buffer / texture upload, with a content hash
     // Grid lines, filled overlays and text are screen-space vertices: with this
-    // set each draw of them records its vertices as text.
+    // set each draw of them records its vertices as text, and any other draw a
+    // hash of what its buffer holds.
     bool log_geometry = false;
     // Buffers and textures that did not exist when a draw used them.  The real
     // backends forget a handle as soon as it is destroyed.
@@ -136,11 +139,16 @@ class DrawLogBackend : public Backend
                                pc.color[2],
                                pc.color[3],
                                pc.line_width);
-            out += std::format(" marker={}/{} dash={}/{}{}\n",
+            out += std::format(" marker={}/{} dash={}/{} lw={} clip={},{},{},{}{}\n",
                                pc.marker_type,
                                pc.point_size,
                                pc.dash_count,
                                pc.dash_total,
+                               d.line_width,
+                               d.scissor[0],
+                               d.scissor[1],
+                               d.scissor[2],
+                               d.scissor[3],
                                d.geometry);
         }
         return out;
@@ -248,8 +256,14 @@ class DrawLogBackend : public Backend
     }
     void push_constants(const SeriesPushConstants& pc) override { state_.pc = pc; }
     void set_viewport(float, float, float, float) override {}
-    void set_scissor(int32_t, int32_t, uint32_t, uint32_t) override {}
-    void set_line_width(float) override {}
+    void set_scissor(int32_t x, int32_t y, uint32_t w, uint32_t h) override
+    {
+        state_.scissor[0] = x;
+        state_.scissor[1] = y;
+        state_.scissor[2] = w;
+        state_.scissor[3] = h;
+    }
+    void set_line_width(float w) override { state_.line_width = w; }
     void draw(uint32_t vertices, uint32_t first) override { add(vertices, first, 0, 0); }
     void draw_instanced(uint32_t vertices,
                         uint32_t instances,
@@ -277,14 +291,17 @@ class DrawLogBackend : public Backend
         draws.push_back(d);
     }
 
-    // " x,y" per vertex of a grid / overlay draw; " x,y,rgba" per glyph corner.
+    // " x,y" per vertex of a grid / overlay draw; " x,y,u,v,rgba" per glyph
+    // corner; the hash of the bound buffer for the other pipelines.
     std::string geometry(const LoggedDraw& d) const
     {
         const bool lines = d.pipeline == PipelineType::Grid || d.pipeline == PipelineType::Overlay;
         const bool text  = d.pipeline == PipelineType::Text;
         const auto it    = content_.find(d.buffer);
-        if ((!lines && !text) || it == content_.end())
+        if (it == content_.end())
             return {};
+        if (!lines && !text)
+            return std::format(" data={:x}", hash(it->second.data(), it->second.size()));
         const size_t stride = text ? 24 : 8;   // TextVertex: x, y, z, u, v, rgba
         std::string  out;
         for (size_t v = d.first; v < size_t{d.first} + d.vertices; ++v)
@@ -296,9 +313,11 @@ class DrawLogBackend : public Backend
             out += std::format(" {:.2f},{:.2f}", xy[0], xy[1]);
             if (text)
             {
+                float    uv[2];
                 uint32_t rgba = 0;
+                std::memcpy(uv, it->second.data() + v * stride + 12, sizeof(uv));
                 std::memcpy(&rgba, it->second.data() + v * stride + 20, sizeof(rgba));
-                out += std::format(",{:x}", rgba);
+                out += std::format(",{:.4f},{:.4f},{:x}", uv[0], uv[1], rgba);
             }
         }
         return out;

@@ -43,6 +43,18 @@ class Panel
     DockSlot           default_slot() const { return info_.slot; }
     bool               closable() const { return info_.closable; }
 
+    // Docks the panel's window at `slot` (Left, Right or Bottom) with `share`
+    // of the workspace when it is next shown, whatever the panel is by default
+    // (Spectra's own panels float or have a fixed place).  The user can move it
+    // from there.
+    void dock_at(DockSlot slot, float share)
+    {
+        info_.slot  = slot;
+        dock_share_ = share;
+    }
+    // The share of dock_at(); 0 when it was not called.
+    float dock_share() const { return dock_share_; }
+
     bool  visible() const { return visible_; }
     void  set_visible(bool v) { visible_ = v; }
     bool* visible_ptr() { return &visible_; }
@@ -51,7 +63,8 @@ class Panel
 
    protected:
     PanelInfo info_;
-    bool      visible_ = false;
+    bool      visible_    = false;
+    float     dock_share_ = 0.0f;
 };
 
 class CallbackPanel final : public Panel

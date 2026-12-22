@@ -152,7 +152,7 @@ class Px4Window
         info.title    = "MAVLink";
         info.category = kMavlinkPanelSection;
         info.icon     = ui::Icon::Link;
-        info.slot     = ui::shell::DockSlot::Floating;
+        info.slot     = start_ ? ui::shell::DockSlot::Left : ui::shell::DockSlot::Floating;
         panel_        = host_.panels().add_before(
             std::make_unique<CallbackPanel>(std::move(info),
                                             [this](bool* p_open)
@@ -196,6 +196,10 @@ class Px4Window
         if (start_)
         {
             host_.set_app_identity("Spectra PX4", [this] { return document_name(); });
+            // Logs and the link beside the plots, as tabs of one column.
+            if (ui::shell::Panel* logs = host_.panels().find("core.logs"))
+                logs->dock_at(ui::shell::DockSlot::Left, 0.32f);
+            panel_->dock_at(ui::shell::DockSlot::Left, 0.32f);
             status_segment_ = host_.add_status_segment(
                 [this] { problem_.guard("status", [&] { draw_status(); }); });
         }
@@ -511,10 +515,10 @@ class Px4Window
             items.push_back({c->link + ": " + ui::live::MavlinkLive::status_text(*c), 0});
         if (items.empty())
             return;
-        // At most half the bar: the segments of Spectra itself follow.
+        // Room is left for the frame rate, which follows.
         const std::string line =
             fit_status_line(items,
-                            ImGui::GetContentRegionAvail().x * 0.5f,
+                            ImGui::GetContentRegionAvail().x - ImGui::GetFontSize() * 5.0f,
                             [](const std::string& t) { return ImGui::CalcTextSize(t.c_str()).x; });
         if (!line.empty())
             ImGui::TextUnformatted(line.c_str());
@@ -554,6 +558,8 @@ class Px4Window
         }
 
         ui::logs::LogBrowserPanel* logs = host_.log_browser();
+        if (logs)
+            logs->set_visible(true);
         if (logs && !cfg.compare_file.empty())
         {
             if (logs->open_file(cfg.compare_file))

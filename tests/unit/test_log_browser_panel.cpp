@@ -350,3 +350,45 @@ TEST(LogBrowserPanel, PluginFileViewsReplaceTheFieldTree)
     EXPECT_EQ(deleted, 2);
     EXPECT_EQ(panel.file_view(panel.files()[0].id), nullptr);
 }
+
+// A window the shell docks stays docked (its default position would undock it).
+TEST(LogBrowserPanel, DocksWhereTheShellPutsIt)
+{
+    spectra::ui::ThemeManager theme;
+    spectra::ui::ThemeManager::set_current(&theme);
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+    io.IniFilename = nullptr;
+    io.DisplaySize = ImVec2(1280.0f, 800.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            tw = 0, th = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+
+    spectra::ui::logs::LogBrowserPanel panel;
+    panel.set_visible(true);
+    for (int frame = 0; frame < 3; ++frame)
+    {
+        ImGui::NewFrame();
+        const ImGuiID space = ImGui::DockSpaceOverViewport();
+        if (frame == 0)
+        {
+            // A node split off in the same frame, as the shell does: it has no
+            // host window yet, so the panel's position flags are still unused
+            // in the next frame.
+            ImGuiID       rest = 0;
+            const ImGuiID left =
+                ImGui::DockBuilderSplitNode(space, ImGuiDir_Left, 0.3f, nullptr, &rest);
+            ImGui::DockBuilderFinish(space);
+            ImGui::SetNextWindowDockID(left, ImGuiCond_Always);
+        }
+        panel.draw(nullptr);
+        ImGui::Render();
+    }
+    const ImGuiWindow* window = ImGui::FindWindowByName("Log Browser");
+    EXPECT_TRUE(window != nullptr && window->DockId != 0);
+    ImGui::DestroyContext();
+    spectra::ui::ThemeManager::set_current(nullptr);
+}

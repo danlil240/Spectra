@@ -361,6 +361,26 @@ TEST_F(UiShellFixture, ShowingOnePanelLeavesTheInspectorAsItWas)
     EXPECT_FALSE(lm.is_inspector_visible());
 }
 
+// A log's fields are listed in one place: the Data sidebar, or the Log Browser
+// when that is on screen.
+TEST_F(UiShellFixture, OpeningALogShowsOneBrowser)
+{
+    auto& ui = build(true);
+    ui.app_shell->ensure_initialized();
+    LayoutManager&    lm   = ui.imgui_ui->get_layout_manager();
+    const std::string path = std::string(SPECTRA_SOURCE_DIR) + "/tests/data/ulog/px4_fixture.ulg";
+
+    ASSERT_TRUE(ui.app_shell->set_panel_visible("core.logs", true));
+    ASSERT_TRUE(ui.imgui_ui->open_log_file(path));
+    EXPECT_TRUE(ui.log_browser_panel.is_visible());
+    EXPECT_FALSE(lm.is_left_panel_visible());
+
+    ASSERT_TRUE(ui.app_shell->set_panel_visible("core.logs", false));
+    ASSERT_TRUE(ui.imgui_ui->open_log_file(path));
+    EXPECT_FALSE(ui.log_browser_panel.is_visible());
+    EXPECT_TRUE(lm.is_left_panel_visible());
+}
+
 // QA S1-33 / S1-32: on the start page (no figure) Ctrl+K suggested Fit Axes,
 // Toggle Grid and the like, which do nothing there, and recent files could
 // not be reached from the palette.

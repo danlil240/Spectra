@@ -1856,7 +1856,11 @@ void ImGuiIntegration::build_empty_ui()
 
     // So can the log browser (open a log, then drop a field to create a figure).
     if (log_browser_panel_)
+    {
+        if (app_shell_)
+            app_shell_->prepare_core_dock("core.logs");
         log_browser_panel_->draw();
+    }
 
     // Settings panel can be opened while no figure exists.
     if (settings_panel_)
@@ -2043,23 +2047,23 @@ bool ImGuiIntegration::open_log_file(const std::string& path)
 {
     if (!log_browser_panel_)
         return false;
-    // One browser: with the docked Data sidebar the file's fields are listed
-    // there ("Log Files"); the floating Log Browser window is only raised
-    // when there is no sidebar (it stays available from the View menu).
+    // One browser: the Log Browser window when it is on screen, else the
+    // docked Data sidebar, which lists the file's fields too ("Log Files").
+    // Without a sidebar the window is raised.
+    const bool in_sidebar = data_sidebar_ && !log_browser_panel_->is_visible();
     if (app_shell_)
-        app_shell_->set_panel_visible(data_sidebar_ ? "core.data" : "core.logs", true);
-    const bool floating_was_visible = log_browser_panel_->is_visible();
-    const bool opened               = log_browser_panel_->open_file(path);
-    if (data_sidebar_)
+        app_shell_->set_panel_visible(in_sidebar ? "core.data" : "core.logs", true);
+    const bool opened = log_browser_panel_->open_file(path);
+    if (in_sidebar)
     {
-        // open_file() raises the floating window; keep it as the user had it.
-        log_browser_panel_->set_visible(floating_was_visible);
+        // open_file() raises the window; keep it closed.
+        log_browser_panel_->set_visible(false);
         if (app_shell_)
-            app_shell_->set_panel_visible("core.logs", floating_was_visible);
+            app_shell_->set_panel_visible("core.logs", false);
     }
     if (!opened)
         return false;
-    pending_log_reveal_          = data_sidebar_ != nullptr;
+    pending_log_reveal_          = in_sidebar;
     log_reveal_figure_requested_ = false;
     if (settings_store_)
         settings_store_->add_recent_file(path);

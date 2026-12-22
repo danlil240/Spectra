@@ -18,6 +18,7 @@
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
+    #include <imgui_internal.h>
 
     #include "ui/theme/theme_imgui.hpp"
 #endif
@@ -312,7 +313,13 @@ void LogBrowserPanel::draw(Figure* figure)
     } clear_figure{draw_figure_};
 
     // Room for the ULog tabs (Topics .. Log) and a tree of ~20 rows, at the
-    // left of the window, clear of most of the plot.
+    // left of the window, clear of most of the plot.  Not when the window is
+    // docked or the shell docks it now: a position would undock it again.
+    const ImGuiWindow* window = ImGui::FindWindowByName("Log Browser");
+    const bool         docked =
+        (window && window->DockId != 0)
+        || (ImGui::GetCurrentContext()->NextWindowData.HasFlags & ImGuiNextWindowDataFlags_HasDock);
+    if (!docked)
     {
         const ImGuiViewport* vp = ImGui::GetMainViewport();
         const float          h  = std::min(720.0f, vp->WorkSize.y * 0.8f);

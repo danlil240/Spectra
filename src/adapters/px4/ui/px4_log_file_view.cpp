@@ -13,6 +13,7 @@
 #include <limits>
 #include <utility>
 
+#include "adapters/px4/ui/control_flow.hpp"
 #include "adapters/px4/logs/px4_derived.hpp"
 #include "adapters/px4/logs/px4_instances.hpp"
 #include "adapters/px4/logs/px4_presets.hpp"
@@ -792,20 +793,20 @@ void Px4LogFileView::draw(Figure* figure)
         ImGui::EndPopup();
     }
 
-    ImGui::SameLine();
+    next_control("Flight modes", true);
     bool modes = view_.show_modes();
     if (ImGui::Checkbox("Flight modes", &modes))
         view_.set_show_modes(modes);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Shade each flight mode on the plots of this log");
-    ImGui::SameLine();
+    next_control("Events", true);
     bool events = view_.show_events();
     if (ImGui::Checkbox("Events", &events))
         view_.set_show_events(events);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Mark arming, failsafes, parameter changes and warnings");
 
-    ImGui::SameLine();
+    next_control("Export CSV...");
     ImGui::BeginDisabled(figure == nullptr || !browser_.can_ask_save_path());
     if (ImGui::Button("Export CSV..."))
     {
@@ -820,7 +821,9 @@ void Px4LogFileView::draw(Figure* figure)
             "Write the fields of this log plotted in the current figure to a CSV file\n"
             "(time in seconds since boot, one row per logged timestamp)");
 
-    if (ImGui::Button((std::string("Time: ") + time_origin_name(origin_) + "###time").c_str()))
+    const std::string time = std::string("Time: ") + time_origin_name(origin_);
+    next_control(time.c_str());
+    if (ImGui::Button((time + "###time").c_str()))
         ImGui::OpenPopup("##px4_time");
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("What time 0 is on the plots of this log");
@@ -829,7 +832,7 @@ void Px4LogFileView::draw(Figure* figure)
         draw_time_menu();
         ImGui::EndPopup();
     }
-    ImGui::SameLine();
+    next_control("Compare...");
     if (ImGui::Button("Compare..."))
         ImGui::OpenPopup("##px4_compare");
     if (ImGui::IsItemHovered())
@@ -839,7 +842,7 @@ void Px4LogFileView::draw(Figure* figure)
         draw_compare_menu(figure);
         ImGui::EndPopup();
     }
-    ImGui::SameLine();
+    next_control("Add...");
     if (ImGui::Button("Add..."))
     {
         popup_error_.clear();

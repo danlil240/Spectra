@@ -301,6 +301,9 @@ TEST_F(Px4PluginTest, StartedForPx4ItOpensTheCommandLine)
     EXPECT_EQ(ui_[0]->title_document(), "px4_fixture.ulg");
     EXPECT_EQ(figure_titles_, std::vector<std::string>{"Flight Overview - px4_fixture.ulg"});
     ASSERT_TRUE(ui_[0]->app_shell->panels().find("px4.mavlink")->visible());
+    // The logs are beside the plots, not over them.
+    EXPECT_GT(ui_[0]->app_shell->panels().find("core.logs")->dock_share(), 0.0f);
+    EXPECT_TRUE(ui_[0]->app_shell->wants_dock_space());
 
     // Only once, and each log the user opens later gets its plots too.
     ui_[0]->run_background_ticks();
@@ -325,6 +328,7 @@ TEST_F(Px4PluginTest, InSpectraALogIsOnlyListed)
     ui_[0]->run_background_ticks();
     EXPECT_TRUE(figure_titles_.empty());
     EXPECT_EQ(ui_[0]->title_app_name, "Spectra");
+    EXPECT_EQ(ui_[0]->app_shell->panels().find("core.logs")->dock_share(), 0.0f);
 }
 
 TEST_F(Px4PluginTest, ACommandLineItCannotReadIsReported)

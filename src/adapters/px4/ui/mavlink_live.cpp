@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <limits>
 
+#include "adapters/px4/ui/control_flow.hpp"
 #include "core/live_objects.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
@@ -505,7 +506,7 @@ void MavlinkLive::draw()
         ImGui::SameLine();
         if (ImGui::SmallButton("Remove"))
             to_remove = c.id;
-        ImGui::SameLine();
+        spectra::px4::next_control("Send GCS heartbeat", true);
         bool hb = c.bridge->send_heartbeat();
         if (ImGui::Checkbox("Send GCS heartbeat", &hb))
             c.bridge->set_send_heartbeat(hb);

@@ -54,7 +54,14 @@ def ipc_sleep(session: "Session", duration: float) -> None:
                 time.sleep(min(remaining, 0.01))
                 continue
             try:
+                # Another thread's request may have read what select() saw:
+                # look again, or recv() would wait for the next message with
+                # the lock held.
+                if not select.select([session._transport.fileno()], [], [], 0)[0]:
+                    continue
                 msg = session._transport.recv()
+            except ValueError:   # closed meanwhile
+                break
             finally:
                 session._lock.release()
             if msg is None:

@@ -1537,6 +1537,72 @@ TEST_F(InspectorImGui, HighlightedDataRowNumberIsNotGreyed)
     EXPECT_LT(greyed(highlighted), greyed(plain));
 }
 
+// The Add Horizontal / Vertical Line dialogs take the typed value with the Add
+// button as with Enter.  The field used to write it on Enter only, so Add drew
+// the line at the default value.
+TEST_F(InspectorImGui, ReferenceLineDialogTakesTheTypedValue)
+{
+    using Mode = ui::PlotOverlayDialog::Mode;
+    for (const Mode mode : {Mode::HorizontalLine, Mode::VerticalLine})
+        for (const bool enter : {false, true})
+        {
+            SCOPED_TRACE(enter ? "Enter" : "Add button");
+            Figure fig;
+            auto&  ax = fig.subplot(1, 1, 1);
+            ax.line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{0.0f, 1.0f});
+            ui::PlotOverlayDialog d;
+            d.open(&fig, &ax, mode);
+            ImGuiIO& io    = ImGui::GetIO();
+            auto     frame = [&]
+            {
+                ImGui::NewFrame();
+                d.draw();
+                ImGui::Render();
+            };
+            io.AddMousePosEvent(-1.0f, -1.0f);
+            ImGui::NewFrame();   // without the dialog: it appears again
+            ImGui::Render();
+            for (int i = 0; i < 3; ++i)
+                frame();   // the field takes the focus, its text selected
+            for (const char c : {'7', '.', '5'})
+                io.AddInputCharacter(static_cast<unsigned int>(c));
+            for (int i = 0; i < 4; ++i)
+                frame();
+            ASSERT_EQ(ax.series().size(), 1u);
+            if (enter)
+            {
+                io.AddKeyEvent(ImGuiKey_Enter, true);
+                frame();
+                io.AddKeyEvent(ImGuiKey_Enter, false);
+                frame();
+            }
+            else
+            {
+                ImGuiWindow* w = ImGui::FindWindowByName(
+                    mode == Mode::HorizontalLine ? "Add Horizontal Line" : "Add Vertical Line");
+                ASSERT_NE(w, nullptr);
+                // The buttons are the last row.
+                const ImGuiStyle& style = ImGui::GetStyle();
+                const float       x     = w->Pos.x + style.WindowPadding.x + 20.0f;
+                const float       y     = w->Pos.y + w->Size.y - style.WindowPadding.y - 5.0f;
+                io.AddMousePosEvent(x, y);
+                frame();
+                io.AddMouseButtonEvent(0, true);
+                frame();
+                io.AddMouseButtonEvent(0, false);
+                frame();
+            }
+            EXPECT_FALSE(d.is_open());
+            ASSERT_EQ(ax.series().size(), 2u);
+            const auto* line = dynamic_cast<const LineSeries*>(ax.series()[1].get());
+            ASSERT_NE(line, nullptr);
+            if (mode == Mode::HorizontalLine)
+                EXPECT_DOUBLE_EQ(line->y_offset() + line->y_data()[0], 7.5);
+            else
+                EXPECT_DOUBLE_EQ(line->x_offset() + line->x_data()[0], 7.5);
+        }
+}
+
 #endif   // SPECTRA_TEST_IMGUI_INSPECTOR
 
 // T5: the dialog holds its axes as a live pointer.  Destroying the axes while

@@ -21,6 +21,20 @@
 namespace spectra::ui
 {
 
+namespace
+{
+// A number field; true when Enter is pressed in it.  Not
+// ImGuiInputTextFlags_EnterReturnsTrue: InputDouble() then writes the value on
+// Enter only, and the Add button used the old one.
+bool input_value(const char* label, double& value)
+{
+    ImGui::InputDouble(label, &value, 0.0, 0.0, "%.8g");
+    return ImGui::IsItemDeactivated()
+           && (ImGui::IsKeyPressed(ImGuiKey_Enter, false)
+               || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
+}
+}   // namespace
+
 void PlotOverlayDialog::open(Figure* figure, Axes* axes, Mode mode, UndoManager* undo)
 {
     figure_   = figure;
@@ -223,25 +237,13 @@ void PlotOverlayDialog::draw()
             ImGui::TextUnformatted("Draw a reference line at constant y.");
             if (ImGui::IsWindowAppearing())
                 ImGui::SetKeyboardFocusHere();
-            if (ImGui::InputDouble("Y value",
-                                   &value_,
-                                   0.0,
-                                   0.0,
-                                   "%.8g",
-                                   ImGuiInputTextFlags_EnterReturnsTrue))
-                submit = true;
+            submit = input_value("Y value", value_);
             break;
         case Mode::VerticalLine:
             ImGui::TextUnformatted("Draw a reference line at constant x.");
             if (ImGui::IsWindowAppearing())
                 ImGui::SetKeyboardFocusHere();
-            if (ImGui::InputDouble("X value",
-                                   &value_,
-                                   0.0,
-                                   0.0,
-                                   "%.8g",
-                                   ImGuiInputTextFlags_EnterReturnsTrue))
-                submit = true;
+            submit = input_value("X value", value_);
             break;
         case Mode::Function:
             ImGui::TextUnformatted("Plot y = f(x) on the active axes.");

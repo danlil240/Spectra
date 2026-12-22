@@ -932,3 +932,94 @@ def test_grid_series_reject_bad_shapes(session):
         ax.contour([[1, 2, 3]])
     with pytest.raises(ValueError):
         ax.contour([[1, 2], [3, 4]], x=[0, 1])
+
+
+@pytest.fixture
+def easy(session, monkeypatch):
+    """The easy API on ``session``, its figure's window taken as open already."""
+    from spectra import _easy
+
+    monkeypatch.setattr(_easy._state, "_session", session)
+    fig = _easy.figure()
+    _easy._state._pending_show.discard(id(fig))
+    try:
+        yield _easy
+    finally:
+        _easy._state.shutdown()
+
+
+def _wait_for(check, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while not check():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.02)
+
+
+def test_sliders_update_their_series(easy, session, monkeypatch):
+    """ifplot / ihline / ivline follow their sliders.  Their thread used to die
+    on its first pass, and did not start when the window was open already."""
+    fig = easy.gcf()
+    curve = easy.ifplot(lambda x, a, b: a * x + b, 0, 1, n=2,
+                        params=[("a", 1.0, -5, 5), ("b", 0.0, -5, 5)])
+    easy.ihline(0.5, -1, 1)
+    easy.ivline(0.25, -1, 1)
+    # The backend has the sliders, at their first values.
+    assert easy._poll_knob_values(session) == {"a": 1.0, "b": 0.0, "Y line": 0.5, "X line": 0.25}
+
+    knobs = {"a": 2.0, "b": 3.0, "Y line": -0.5, "X line": 0.75}   # the user drags them
+    monkeypatch.setattr(easy, "_poll_knob_values", lambda s: dict(knobs))
+
+    def points(i):
+        return _xy(_doc(session, fig.id)["data"][i])
+
+    _wait_for(lambda: points(0) == [(0.0, 3.0), (1.0, 5.0)])
+    _wait_for(lambda: [y for _, y in points(1)] == [-0.5, -0.5])
+    _wait_for(lambda: [x for x, _ in points(2)] == [0.75, 0.75])
+
+    # Sliders at rest send nothing.
+    sent = []
+    monkeypatch.setattr(type(curve), "set_data", lambda self, x, y: sent.append(self))
+    time.sleep(0.3)
+    assert sent == []
+    knobs["a"] = 4.0
+    _wait_for(lambda: sent)
+    assert sent == [curve]
+
+
+def test_ipc_sleep_does_not_wait_for_a_message_another_thread_read(session, monkeypatch):
+    """select() may see the reply of another thread's request; by the time the
+    lock is free it is gone, and recv() would hold the lock until it timed out."""
+    import select
+
+    from spectra import ipc_sleep
+
+    real, calls = select.select, []
+
+    def stale_first(r, w, x, timeout=None):
+        calls.append(timeout)
+        return (r, [], []) if len(calls) == 1 else real(r, w, x, timeout)
+
+    monkeypatch.setattr(select, "select", stale_first)
+    t0 = time.monotonic()
+    ipc_sleep(session, 0.1)
+    assert time.monotonic() - t0 < 2.0
+    assert session._lock.acquire(blocking=False)
+    session._lock.release()
+
+
+def test_line_axes_without_limits_fit_the_data(session):
+    """ax.line() without set_xlim() / set_ylim() stays autoscaled, also with
+    reference lines (their span is not data) and on a second y axis."""
+    fig = session.figure()
+    ax = fig.subplot(1, 1, 1)
+    ax.line([10.0, 20.0, 30.0], [100.0, 400.0, 200.0])
+    ax.hline(300.0)
+    ax.vline(15.0)
+    ax.twinx().line([10.0, 20.0], [5000.0, 6000.0])
+    f = _doc(session, fig.id)
+    for entry in f["axes"]:
+        state = entry["axes"][1]
+        assert "x_limits" not in state and "y_limits" not in state
+    flags = [(s["series"].get("excluded_from_autoscale", False),
+              s["series"].get("reference_line", False)) for s in f["series"]]
+    assert sorted(flags) == [(False, False)] * 2 + [(True, True)] * 2

@@ -4,8 +4,9 @@
 // (Transforms > Combine): their sum, difference, mean, ...
 //
 // Series are matched by time, as in a formula (math/expression_points.hpp):
-// the result has the samples of the first target, and the others are
-// interpolated there.  A sample where one of them has no value is a gap.
+// the result has a sample at every time any of them has one, and the others are
+// interpolated there.  Where one has no value (before its first sample, after
+// its last, in a long hole) the result has a gap.
 
 #include <cstdint>
 #include <string>

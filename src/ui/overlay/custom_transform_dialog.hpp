@@ -70,7 +70,7 @@ struct FormulaPreview
 //
 // A formula that reads y runs on each series chosen under APPLY TO, like a
 // menu transform.  One that reads other series and not y (speed - target)
-// gives one series, on the samples of the first series it names.
+// gives one series, at the times of all the series it names.
 
 class CustomTransformDialog
 {
@@ -186,7 +186,8 @@ class CustomTransformDialog
     bool        formula_valid_         = false;
     bool        formula_changed_       = true;
     bool        one_result_            = false;
-    size_t      base_series_           = 0;   // when one_result_: whose samples it has
+    size_t      base_series_           = 0;   // when one_result_: whose plot and x offset it has
+    std::string result_times_;                // when one_result_: "speed and target"
     std::string starter_;                     // the starter the formula was set to
 
     // Selection of the formula field, kept while a button has the focus.

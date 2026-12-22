@@ -13,6 +13,7 @@
     #include <cmath>
     #include <cstdio>
     #include <cstring>
+    #include <limits>
     #include <memory>
     #include <optional>
 
@@ -81,29 +82,49 @@ CompileResult compile_formula(ExpressionEngine& engine, const std::string& formu
 }
 
 // The compiled formula on the samples (x_in, y_in) of a series whose x offset
-// is `x_origin` (none: x is taken as the time).
-void run_formula(ExpressionEngine&                 engine,
-                 std::vector<ExpressionSeriesData> series,
-                 bool                              to_x,
-                 std::optional<double>             x_origin,
-                 std::span<const float>            x_in,
-                 std::span<const float>            y_in,
-                 std::vector<float>&               x_out,
-                 std::vector<float>&               y_out)
+// is `x_origin` (none: x is taken as the time).  A formula of named series
+// that does not read y gets the times of all of them instead.  Computes the
+// first `limit` samples; returns how many there are.
+size_t run_formula(ExpressionEngine&                 engine,
+                   std::vector<ExpressionSeriesData> series,
+                   bool                              to_x,
+                   std::optional<double>             x_origin,
+                   std::span<const float>            x_in,
+                   std::span<const float>            y_in,
+                   std::vector<float>&               x_out,
+                   std::vector<float>&               y_out,
+                   size_t                            limit = std::numeric_limits<size_t>::max())
 {
-    const size_t n = std::min(x_in.size(), y_in.size());
-    x_out.resize(n);
-    y_out.resize(n);
     // A new binding per series: deriv / integ / lowpass start over.
-    ExpressionPoints points(engine, std::move(series));
+    ExpressionPoints                  points(engine, series);
+    std::optional<std::vector<float>> merged;
+    std::vector<float>                no_y;
+    if (x_origin && !to_x && !points.reads_target_y())
+    {
+        std::vector<ExpressionSeriesData> read;
+        for (const size_t k : points.series_read())
+            read.push_back(series[k]);
+        merged = merged_times(read, *x_origin);
+        if (merged)
+        {
+            no_y.assign(merged->size(), std::numeric_limits<float>::quiet_NaN());
+            x_in = *merged;
+            y_in = no_y;
+        }
+    }
+    const size_t n    = std::min(x_in.size(), y_in.size());
+    const size_t used = std::min(n, limit);
+    x_out.resize(used);
+    y_out.resize(used);
     if (x_origin)
         points.set_target(x_in, *x_origin);
-    for (size_t i = 0; i < n; ++i)
+    for (size_t i = 0; i < used; ++i)
     {
         const float result = static_cast<float>(points.evaluate(x_in[i], y_in[i], i, n));
         x_out[i]           = to_x ? result : x_in[i];
         y_out[i]           = to_x ? y_in[i] : result;
     }
+    return n;
 }
 
 ImVec4 opaque(const ui::Color& c)
@@ -678,8 +699,8 @@ void CustomTransformDialog::draw_presets()
             if (ImGui::Selectable(p.name.c_str()))
             {
                 set_name(p.name);
+                apply_to_x_ = p.to_x;   // before the formula: it is checked with it
                 set_formula(p.formula);
-                apply_to_x_     = p.to_x;
                 restore_cursor_ = true;
                 preset_status_.clear();
             }
@@ -828,7 +849,7 @@ void CustomTransformDialog::draw_formula()
     else if (one_result_)
         ImGui::TextColored(opaque(colors.text_secondary),
                            "Gives one new series, at the times of %s.",
-                           series_info_[base_series_].label.c_str());
+                           result_times_.c_str());
     else
     {
         const size_t n = current_targets().size();
@@ -1036,7 +1057,8 @@ void CustomTransformDialog::draw_reference()
 
     ImGui::TextColored(opaque(colors.text_secondary), "Operators");
     ImGui::TextWrapped("+ - * / %% (remainder) ^ (power)  < <= > >= == !=  cond ? a : b");
-    ImGui::Checkbox("The formula computes x instead of y", &apply_to_x_);
+    if (ImGui::Checkbox("The formula computes x instead of y", &apply_to_x_))
+        validate_formula();
 }
 
 FormulaPreview CustomTransformDialog::preview() const
@@ -1054,19 +1076,17 @@ FormulaPreview CustomTransformDialog::preview() const
     {
         if (series_info_[k].series.id() != src.instance_id())
             continue;
-        const auto&  ref  = series->refs[k];
-        const size_t n    = std::min(ref.x.size(), ref.y.size());
-        const size_t used = std::min(n, FormulaPreview::MAX_SAMPLES);
-        out.source        = series_info_[k].label;
-        out.samples       = n;
-        run_formula(engine,
-                    series->refs,
-                    apply_to_x_,
-                    ref.x_offset,
-                    ref.x.first(used),
-                    ref.y.first(used),
-                    out.x,
-                    out.y);
+        const auto& ref = series->refs[k];
+        out.source      = series_info_[k].label;
+        out.samples     = run_formula(engine,
+                                  series->refs,
+                                  apply_to_x_,
+                                  ref.x_offset,
+                                  ref.x,
+                                  ref.y,
+                                  out.x,
+                                  out.y,
+                                  FormulaPreview::MAX_SAMPLES);
         break;
     }
 
@@ -1318,6 +1338,19 @@ void CustomTransformDialog::validate_formula()
                                          read.end(),
                                          [&](size_t k) { return target(k).series != nullptr; });
             base_series_  = it != read.end() ? *it : read.front();
+            // A formula that computes x keeps that series' y, so its samples.
+            result_times_ = series_info_[base_series_].label;
+            if (!apply_to_x_ && read.size() > 3)
+                result_times_ = "all " + std::to_string(read.size()) + " series";
+            else if (!apply_to_x_)
+            {
+                result_times_.clear();
+                for (size_t i = 0; i < read.size(); ++i)
+                    result_times_ += (i == 0                ? ""
+                                      : i + 1 < read.size() ? ", "
+                                                            : " and ")
+                                     + series_info_[read[i]].label;
+            }
         }
         return;
     }

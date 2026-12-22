@@ -65,3 +65,18 @@ Formula dialog
 ## Left to the builder
 
 Layout details, names in code, test structure.
+
+## Change after the first version: merged times
+
+This replaces "on the first series' samples" above, for Combine and for formulas that name
+series and do not use `y`.
+
+- The result has a sample at every time any of the series has one; the others are linearly
+  interpolated there. The order of the series does not change the times. The x offset is the
+  first series'.
+- The same instant stored with two x offsets can differ by a rounding: it is one time.
+- A formula that uses `y` keeps the samples of the series it transforms, and so does one that
+  computes x.
+- Curves whose x is not a time (it decreases) are still paired by position.
+- A hole more than 10 times the usual (median) spacing of a series has no value: a gap, not a
+  line across missing data. This holds for every formula that reads another series.

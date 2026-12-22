@@ -793,6 +793,53 @@ TEST(SeriesCombine, MatchesByAbsoluteTime)
               "gaps");
 }
 
+// Every sample of both series counts, whichever was selected first.
+TEST(SeriesCombine, HasTheTimesOfEverySeries)
+{
+    Figure      fig;
+    Axes&       ax = fig.subplot(1, 1, 1);
+    auto&       a  = add_line(ax, "a", {0, 1}, {10, 20});
+    auto&       b  = add_line(ax, "b", {0, 0.25f, 1}, {4, 5, 8});
+    const auto* ab = dynamic_cast<const LineSeries*>(
+        combine_in_plot({{&ax, &a}, {&ax, &b}}, SeriesCombineOp::Difference));
+    const auto* ba = dynamic_cast<const LineSeries*>(
+        combine_in_plot({{&ax, &b}, {&ax, &a}}, SeriesCombineOp::Difference));
+    ASSERT_NE(ab, nullptr);
+    ASSERT_NE(ba, nullptr);
+    EXPECT_EQ(to_vec(ab->x_data()), (std::vector<float>{0, 0.25f, 1}));
+    EXPECT_EQ(to_vec(ab->y_data()), (std::vector<float>{6, 7.5f, 12}));
+    EXPECT_EQ(to_vec(ba->x_data()), to_vec(ab->x_data()));
+    EXPECT_EQ(to_vec(ba->y_data()), (std::vector<float>{-6, -7.5f, -12}));
+}
+
+// b stops from 20 s to 60 s: nothing is known about a - b there.
+TEST(SeriesCombine, ALongDropoutIsAGap)
+{
+    std::vector<float> at, bt;
+    for (int k = 0; k <= 80; ++k)
+    {
+        at.push_back(static_cast<float>(k));
+        if (k <= 20 || k >= 60)
+            bt.push_back(static_cast<float>(k));
+    }
+    Figure                fig;
+    Axes&                 ax = fig.subplot(1, 1, 1);
+    auto&                 a  = add_line(ax, "a", at, at);
+    auto&                 b  = add_line(ax, "b", bt, bt);
+    SeriesTransformResult result;
+    const Series*         out = combine_in_plot({{&ax, &b}, {&ax, &a}},
+                                        SeriesCombineOp::Difference,
+                                        SeriesTransformMode::Copy,
+                                        &result);
+    ASSERT_NE(out, nullptr);
+    const auto y = y_of(*out);
+    ASSERT_EQ(y.size(), 81u);
+    for (size_t i = 0; i < y.size(); ++i)
+        EXPECT_EQ(std::isnan(y[i]), i > 20 && i < 60) << i;
+    EXPECT_EQ(result.gaps, 39u);
+    EXPECT_EQ(result.samples, 81u);
+}
+
 TEST(SeriesCombine, MinOfAMissingValueIsAGap)
 {
     Figure      fig;
@@ -994,7 +1041,7 @@ TEST(SeriesTransformDialog, SeriesAtDifferentRatesAreMatchedByTime)
         dlg.open(&fig);
         dlg.set_formula("s0_y - s1_y");
         ASSERT_TRUE(dlg.formula_valid());
-        ASSERT_TRUE(dlg.apply());   // one result, on a's points
+        ASSERT_TRUE(dlg.apply());   // one result; b has no time that a has not
         ASSERT_EQ(ax.series().size(), 3u);
         const auto* out = dynamic_cast<const LineSeries*>(ax.series()[2].get());
         ASSERT_NE(out, nullptr);
@@ -1004,8 +1051,8 @@ TEST(SeriesTransformDialog, SeriesAtDifferentRatesAreMatchedByTime)
             EXPECT_NEAR(out->y_data()[i], 1.0f, 1e-6f) << "point " << i;
     }
 
-    // An x offset is part of the time: b shifted by +1 s covers 1..3 s, so on
-    // a's points it is (t - 1) and only defined from t = 1 s.
+    // An x offset is part of the time: b shifted by +1 s is (t - 1) and covers
+    // 1..3 s, a 0..2 s.  The result has the times of both, 3 s included.
     Figure fig;
     Axes&  ax = fig.subplot(1, 1, 1);
     auto&  a  = add_line(ax, "a", at, ay);
@@ -1021,7 +1068,9 @@ TEST(SeriesTransformDialog, SeriesAtDifferentRatesAreMatchedByTime)
     ASSERT_EQ(ax.series().size(), 3u);
     const auto* out = dynamic_cast<const LineSeries*>(ax.series()[2].get());
     ASSERT_NE(out, nullptr);
-    ASSERT_EQ(out->y_data().size(), 9u);
+    ASSERT_EQ(out->y_data().size(), 10u);
+    EXPECT_FLOAT_EQ(out->x_data()[9], 3.0f);
+    EXPECT_TRUE(std::isnan(out->y_data()[9]));
     for (size_t i = 0; i < 4; ++i)
         EXPECT_TRUE(std::isnan(out->y_data()[i])) << i;
     for (size_t i = 4; i < 9; ++i)
@@ -1193,6 +1242,41 @@ TEST(SeriesTransformDialog, PreviewIsWhatApplyGives)
     EXPECT_TRUE(std::isnan(applied[0]) && std::isnan(preview.y[0]));
     for (size_t i = 1; i < applied.size(); ++i)
         EXPECT_EQ(applied[i], preview.y[i]);
+}
+
+// A formula of named series has the times of all of them, in the preview and
+// as a preset too; one of y keeps the times of the series it transforms.
+TEST(SeriesTransformDialog, OneResultHasTheTimesOfEverySeriesItNames)
+{
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    auto&  a  = add_line(ax, "a", {0, 1}, {10, 20});
+    add_line(ax, "b", {0, 0.25f, 1}, {4, 5, 8});
+    ui::CustomTransformDialog dlg;
+    dlg.open(&fig);
+    dlg.set_formula("a - b");
+    const auto preview = dlg.preview();
+    EXPECT_EQ(preview.samples, 3u);
+    EXPECT_EQ(preview.x, (std::vector<float>{0, 0.25f, 1}));
+    EXPECT_EQ(preview.y, (std::vector<float>{6, 7.5f, 12}));
+    ASSERT_TRUE(dlg.apply());
+    const auto* out = dynamic_cast<const LineSeries*>(ax.series().back().get());
+    ASSERT_NE(out, nullptr);
+    EXPECT_EQ(to_vec(out->x_data()), preview.x);
+    EXPECT_EQ(to_vec(out->y_data()), preview.y);
+
+    const std::string name = "MergedPreset_test";
+    ASSERT_TRUE(ui::register_formula_preset(name, "a - b", false, &fig));
+    apply_series_transform({{&ax, &a}}, registry_spec(name), SeriesTransformMode::Copy, nullptr);
+    EXPECT_EQ(y_of(*ax.series().back()), preview.y);
+    TransformRegistry::instance().unregister_transform(name);
+    clear_origin_transform(name);
+
+    ui::SelectionContext sel;
+    sel.select_series(&fig, &ax, 0, &a, 0);
+    dlg.preselect(resolve_transform_targets(sel, &fig, nullptr));
+    dlg.set_formula("y - b");
+    EXPECT_EQ(dlg.preview().y, (std::vector<float>{6, 12}));
 }
 
 TEST(SeriesTransformDialog, PreviewOfALongSeriesIsBounded)

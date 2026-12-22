@@ -646,8 +646,15 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         const size_t n = std::min(p.x.size(), p.y.size());
         p.x.resize(n);
         p.y.resize(n);
-        // Sample by sample: values that had a value and lost it.
-        if (n == y_in.size())
+        // Sample by sample: values that had a value and lost it.  One named
+        // result has samples of its own: all that have no value.
+        if (named)
+        {
+            result.samples = n;
+            result.gaps    = static_cast<size_t>(
+                std::count_if(p.y.begin(), p.y.end(), [](float v) { return !std::isfinite(v); }));
+        }
+        else if (n == y_in.size())
         {
             result.samples += n;
             for (size_t i = 0; i < n; ++i)
@@ -656,7 +663,7 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         }
         pending.push_back(std::move(p));
         if (named)
-            break;   // one result, on the first target's samples
+            break;   // one result, made from all of them
     }
     if (mode == SeriesTransformMode::NewSubplot)
         std::erase_if(pending, [](const Pending& p) { return p.x.empty(); });

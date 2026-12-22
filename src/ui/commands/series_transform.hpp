@@ -93,8 +93,9 @@ struct SeriesTransformSpec
     // Output x is a new absolute domain (FFT frequencies): x offset is cleared.
     bool x_absolute = false;
     // Not empty: the transform makes one series of its own from several (A - B),
-    // with this whole name, on the samples of the first target; the other
-    // targets are not transformed.  It is added after the plot's series, and
+    // with this whole name.  The function is called once, for the first target
+    // (whose x offset the result has), and may return any number of samples;
+    // the other targets are not transformed.  It is added after the plot's series, and
     // never replaces one (Overwrite acts as Copy).
     std::string series_name;
     // Axis labels of a new subplot; empty: taken from the source's plot (the
@@ -170,7 +171,8 @@ struct SeriesTransformResult
     Axes*                subplot = nullptr;   // the new subplot (NewSubplot)
     // Samples that had a value and have none after the transform (Log10 of a
     // value <= 0, sqrt of a negative): left as gaps in the line.  `samples`
-    // counts the samples of the series that kept their length.
+    // counts the samples of the series that kept their length.  For one named
+    // result: all its samples, and those without a value.
     size_t gaps    = 0;
     size_t samples = 0;
 };

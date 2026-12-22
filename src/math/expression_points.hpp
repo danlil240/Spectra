@@ -19,7 +19,9 @@
 // Any other name is NaN; unknown_names() lists them.
 //
 // Series are combined by time, not by index: s<k>_y is series k linearly
-// interpolated at the point's x (NaN outside series k's x range), and s<k>_x
+// interpolated at the point's x (NaN outside series k's x range, and in a hole
+// more than 10 times as wide as the usual (median) spacing of series k: it has
+// no data there), and s<k>_x
 // is that time.  The time of point i is set_target()'s x[i] (plus its offset)
 // when a target is set, else the x passed to evaluate().  A series whose x is
 // the target's x (same values and offset) is read at index i directly, and so
@@ -40,6 +42,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -64,10 +67,18 @@ struct ExpressionSeriesData
 std::string series_formula_name(std::string_view label);
 
 // `series`' y at the times x_offset + x[i], matched as a formula's s<k>_y is:
-// interpolated, NaN outside the series' range.
+// interpolated, NaN outside the series' range and in its holes.
 std::vector<double> values_at_times(const ExpressionSeriesData& series,
                                     std::span<const float>      x,
                                     double                      x_offset);
+
+// The times of every series in one list, each once: where a result made from
+// all of them has its samples.  Relative to `x_offset`; increasing.  Times
+// closer than a float can tell apart are one.  A shared x is returned as it
+// is.  Nothing when there are no samples, or a series' x is not a time (it
+// decreases, or holds NaN) and differs from the others'.
+std::optional<std::vector<float>> merged_times(std::span<const ExpressionSeriesData> series,
+                                               double                                x_offset);
 
 class ExpressionPoints
 {
@@ -125,13 +136,15 @@ class ExpressionPoints
     };
 
     Match match(size_t k);
-    // Series k's sample at `time` (interpolated), or NaN outside its range.
-    double at_time(size_t k, std::span<const float> values, double time);
+    // Series k's sample at `time` (interpolated), or NaN outside its range and
+    // in a hole.  `time` is known to within `resolution`.
+    double at_time(size_t k, std::span<const float> values, double time, double resolution);
 
     ExpressionEngine*                 engine_;
     std::vector<ExpressionSeriesData> series_;
     std::vector<Match>                match_;
     std::vector<size_t>               cursor_;   // last interval found, per series
+    std::vector<double>               hole_;     // a wider interval is a hole, per series (0: none)
     std::span<const float>            target_x_;
     double                            target_offset_ = 0.0;
     bool                              has_target_    = false;

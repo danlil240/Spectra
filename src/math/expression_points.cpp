@@ -18,6 +18,50 @@ namespace
 
 constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
 
+// A hole this many times wider than a series' usual spacing is missing data,
+// not a slope to interpolate on.
+constexpr double kHoleSpacings = 10.0;
+
+// How far apart floats are at `v`: a time stored as one is known this well.
+double float_step(double v)
+{
+    const float a = std::abs(static_cast<float>(v));
+    return static_cast<double>(std::nextafter(a, std::numeric_limits<float>::infinity())) - a;
+}
+
+// Only an x that never decreases (and has no NaN) is a time axis.
+bool is_time_axis(std::span<const float> x)
+{
+    if (x.empty() || std::isnan(x[0]))
+        return false;
+    for (size_t j = 1; j < x.size(); ++j)
+        if (!(x[j] >= x[j - 1]))
+            return false;
+    return true;
+}
+
+// The median distance between the samples of a time axis, repeated times left
+// out; of evenly spread samples when there are many.  0 when there is none.
+double usual_spacing(std::span<const float> x)
+{
+    constexpr size_t   kMost = 100000;
+    std::vector<float> steps;
+    const size_t       intervals = x.empty() ? 0 : x.size() - 1;
+    const size_t       used      = std::min(intervals, kMost);
+    steps.reserve(used);
+    for (size_t k = 0; k < used; ++k)
+    {
+        const size_t j = used == intervals ? k : k * intervals / used;
+        if (x[j + 1] > x[j])
+            steps.push_back(x[j + 1] - x[j]);
+    }
+    if (steps.empty())
+        return 0.0;
+    const auto mid = steps.begin() + static_cast<std::ptrdiff_t>(steps.size() / 2);
+    std::nth_element(steps.begin(), mid, steps.end());
+    return static_cast<double>(*mid);
+}
+
 // "s12_y" -> series 12, component 'y'.  False for any other name.
 bool parse_series_name(const std::string& name, size_t& series, char& component)
 {
@@ -82,7 +126,7 @@ std::string series_formula_name(std::string_view label)
 ExpressionPoints::ExpressionPoints(ExpressionEngine&                 engine,
                                    std::vector<ExpressionSeriesData> series)
     : engine_(&engine), series_(std::move(series)), match_(series_.size(), Match::Unknown),
-      cursor_(series_.size(), 0)
+      cursor_(series_.size(), 0), hole_(series_.size(), 0.0)
 {
     const std::vector<std::string>& names = engine.variables();
     slots_.resize(names.size());
@@ -130,6 +174,60 @@ std::vector<double> values_at_times(const ExpressionSeriesData& series,
     std::vector<double> out(x.size());
     for (size_t i = 0; i < x.size(); ++i)
         out[i] = points.evaluate(static_cast<double>(x[i]), kNaN, i, x.size());
+    return out;
+}
+
+std::optional<std::vector<float>> merged_times(std::span<const ExpressionSeriesData> series,
+                                               double                                x_offset)
+{
+    const auto times = [](const ExpressionSeriesData& s)
+    { return s.x.first(std::min(s.x.size(), s.y.size())); };
+    std::vector<const ExpressionSeriesData*> used;
+    for (const auto& s : series)
+        if (!times(s).empty())
+            used.push_back(&s);
+    if (used.empty())
+        return std::nullopt;
+
+    const auto first = times(*used[0]);
+    if (used[0]->x_offset == x_offset
+        && std::all_of(used.begin() + 1,
+                       used.end(),
+                       [&](const ExpressionSeriesData* s)
+                       {
+                           const auto x = times(*s);
+                           return s->x_offset == x_offset
+                                  && std::equal(x.begin(), x.end(), first.begin(), first.end());
+                       }))
+        return std::vector<float>(first.begin(), first.end());
+
+    std::vector<float> out;
+    std::vector<float> next;
+    for (const auto* s : used)
+    {
+        const auto x = times(*s);
+        if (!is_time_axis(x))
+            return std::nullopt;
+        next.clear();
+        next.reserve(out.size() + x.size());
+        size_t i = 0;
+        for (const float stored : x)
+        {
+            const float t =
+                static_cast<float>(s->x_offset - x_offset + static_cast<double>(stored));
+            while (i < out.size() && out[i] <= t)
+                next.push_back(out[i++]);
+            // The same instant stored with another offset is a rounding away.
+            const double step  = std::max(float_step(t), float_step(stored));
+            const bool   known = (!next.empty() && next.back() == t)
+                               || (i > 0 && static_cast<double>(t) - out[i - 1] <= step)
+                               || (i < out.size() && static_cast<double>(out[i]) - t <= step);
+            if (!known)
+                next.push_back(t);
+        }
+        next.insert(next.end(), out.begin() + static_cast<std::ptrdiff_t>(i), out.end());
+        out.swap(next);
+    }
     return out;
 }
 
@@ -199,15 +297,16 @@ ExpressionPoints::Match ExpressionPoints::match(size_t k)
         match_[k] = Match::ByIndex;
         return match_[k];
     }
-    // Only an x that never decreases is a time axis to interpolate on.
-    bool increasing = !s.x.empty() && !std::isnan(s.x[0]);
-    for (size_t j = 1; increasing && j < s.x.size(); ++j)
-        increasing = s.x[j] >= s.x[j - 1];   // false for NaN too
-    match_[k] = increasing ? Match::ByTime : Match::ByIndex;
+    match_[k] = is_time_axis(s.x) ? Match::ByTime : Match::ByIndex;
+    if (match_[k] == Match::ByTime)
+        hole_[k] = kHoleSpacings * usual_spacing(s.x);
     return match_[k];
 }
 
-double ExpressionPoints::at_time(size_t k, std::span<const float> values, double time)
+double ExpressionPoints::at_time(size_t                 k,
+                                 std::span<const float> values,
+                                 double                 time,
+                                 double                 resolution)
 {
     const ExpressionSeriesData& s = series_[k];
     const size_t                n = std::min(s.x.size(), values.size());
@@ -215,7 +314,16 @@ double ExpressionPoints::at_time(size_t k, std::span<const float> values, double
         return kNaN;
     const double rel = time - s.x_offset;
     if (!(rel >= s.x[0] && rel <= s.x[n - 1]))
-        return kNaN;   // outside the series, or NaN time
+    {
+        // Outside the series, or NaN time.  Its own first and last sample can
+        // look outside by a rounding, as stored in the target's x.
+        const double slack = resolution + float_step(rel);
+        if (rel < s.x[0] && s.x[0] - rel <= slack)
+            return values[0];
+        if (rel > s.x[n - 1] && rel - s.x[n - 1] <= slack)
+            return values[n - 1];
+        return kNaN;
+    }
     // x[j] <= rel < x[j + 1]; points mostly come in order, so try the last interval first.
     size_t j = cursor_[k];
     if (j >= n || s.x[j] > rel || (j + 1 < n && s.x[j + 1] <= rel))
@@ -233,15 +341,21 @@ double ExpressionPoints::at_time(size_t k, std::span<const float> values, double
     if (rel == x0 || j + 1 >= n)
         return values[j];
     const double x1 = s.x[j + 1];
-    const double w  = (rel - x0) / (x1 - x0);
+    if (hole_[k] > 0.0 && x1 - x0 > hole_[k])
+    {
+        const double slack = resolution + float_step(rel);
+        return rel - x0 <= slack ? values[j] : x1 - rel <= slack ? values[j + 1] : kNaN;
+    }
+    const double w = (rel - x0) / (x1 - x0);
     return static_cast<double>(values[j]) + w * (static_cast<double>(values[j + 1]) - values[j]);
 }
 
 double ExpressionPoints::evaluate(double x, double y, size_t i, size_t n)
 {
-    const double time = has_target_ && i < target_x_.size()
-                            ? target_offset_ + static_cast<double>(target_x_[i])
-                            : x;
+    const double time       = has_target_ && i < target_x_.size()
+                                  ? target_offset_ + static_cast<double>(target_x_[i])
+                                  : x;
+    const double resolution = has_target_ && i < target_x_.size() ? float_step(target_x_[i]) : 0.0;
     for (size_t k = 0; k < slots_.size(); ++k)
     {
         const Slot& slot = slots_[k];
@@ -272,7 +386,7 @@ double ExpressionPoints::evaluate(double x, double y, size_t i, size_t n)
                 }
                 else
                 {
-                    v = at_time(slot.series, values, time);
+                    v = at_time(slot.series, values, time, resolution);
                 }
                 // s<k>_x is in the frame of `x`: relative to the target
                 // series' x offset (absolute without a target).  Transforms

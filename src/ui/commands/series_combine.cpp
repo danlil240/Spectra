@@ -7,6 +7,7 @@
 #include <span>
 #include <spectra/axes.hpp>
 #include <spectra/series.hpp>
+#include <utility>
 
 #include "math/expression_points.hpp"
 
@@ -219,18 +220,25 @@ bool make_combine_spec(const std::vector<SeriesTransformTarget>& targets,
                               std::vector<float>& x_out,
                               std::vector<float>& y_out)
     {
+        std::vector<ExpressionSeriesData> data;
+        data.reserve(sources.size());
+        for (const Series* s : sources)
+            data.push_back(data_of(*s));
+        // Curves with no time to merge: on the first one's samples.
+        auto merged = merged_times(data, x_origin);
+        x_out       = merged ? std::move(*merged) : std::vector<float>(x_in.begin(), x_in.end());
+
         std::vector<std::vector<double>> columns;
         columns.reserve(sources.size());
-        for (const Series* s : sources)
+        for (size_t k = 0; k < sources.size(); ++k)
         {
-            columns.push_back(values_at_times(data_of(*s), x_in, x_origin));
+            columns.push_back(values_at_times(data[k], x_out, x_origin));
             for (double& v : columns.back())
-                v += s->y_offset();
+                v += sources[k]->y_offset();
         }
-        x_out.assign(x_in.begin(), x_in.end());
-        y_out.resize(x_in.size());
+        y_out.resize(x_out.size());
         std::vector<double> row(columns.size());
-        for (size_t i = 0; i < x_in.size(); ++i)
+        for (size_t i = 0; i < x_out.size(); ++i)
         {
             for (size_t k = 0; k < columns.size(); ++k)
                 row[k] = columns[k][i];

@@ -417,6 +417,86 @@ TEST(ExprEval, SeriesReferencesByIndexWhenXIsSharedOrNotTime)
         EXPECT_DOUBLE_EQ(shared.evaluate(copy_x[i], 0.0, i, 4), same_y[i]) << i;
 }
 
+// A series that stops for much longer than its usual spacing has no value in
+// between: a line across the hole would be made-up data.
+TEST(ExprEval, ALongHoleInASeriesHasNoValue)
+{
+    std::vector<float> sx, sy;
+    for (int k = 0; k <= 20; ++k)
+        sx.push_back(static_cast<float>(k));
+    sx.push_back(25.0f);   // 5 times the usual spacing: interpolated
+    for (int k = 60; k <= 70; ++k)
+        sx.push_back(static_cast<float>(k));   // 35 times: a hole
+    for (float x : sx)
+        sy.push_back(2.0f * x);
+    ExpressionEngine engine;
+    ASSERT_TRUE(compile_plain(engine, "s0_y").ok);
+    const std::vector<float> tx = {19.5f, 22.0f, 25.0f, 25.5f, 40.0f, 59.5f, 60.0f, 60.5f};
+    ExpressionPoints         points(engine, {{sx, sy}});
+    points.set_target(tx);
+    const auto at = [&](size_t i) { return points.evaluate(tx[i], 0.0, i, tx.size()); };
+    EXPECT_DOUBLE_EQ(at(0), 39.0);
+    EXPECT_DOUBLE_EQ(at(1), 44.0);
+    EXPECT_DOUBLE_EQ(at(2), 50.0) << "the last sample before the hole";
+    EXPECT_TRUE(std::isnan(at(3)));
+    EXPECT_TRUE(std::isnan(at(4)));
+    EXPECT_TRUE(std::isnan(at(5)));
+    EXPECT_DOUBLE_EQ(at(6), 120.0) << "the first sample after the hole";
+    EXPECT_DOUBLE_EQ(at(7), 121.0);
+}
+
+TEST(ExprEval, MergedTimesHoldEverySampleOnce)
+{
+    const std::vector<float> ax = {0.0f, 1.0f, 2.0f};
+    const std::vector<float> bx = {0.0f, 0.5f, 1.0f, 3.0f};
+    const std::vector<float> none;
+    const auto merged = merged_times(std::vector<ExpressionSeriesData>{{ax, ax}, {bx, bx}}, 0.0);
+    ASSERT_TRUE(merged);
+    EXPECT_EQ(*merged, (std::vector<float>{0.0f, 0.5f, 1.0f, 2.0f, 3.0f}));
+
+    // Offsets are part of the time; the result is relative to the one asked
+    // for.  A series without samples adds nothing.
+    const auto shifted = merged_times(
+        std::vector<ExpressionSeriesData>{{none, none}, {ax, ax, 1.7e9}, {bx, bx, 1.7e9 + 10.0}},
+        1.7e9);
+    ASSERT_TRUE(shifted);
+    EXPECT_EQ(*shifted, (std::vector<float>{0.0f, 1.0f, 2.0f, 10.0f, 10.5f, 11.0f, 13.0f}));
+}
+
+// The same clock stored with two offsets differs in the last bit: one time,
+// not two, and a value for both series at every one of them.
+TEST(ExprEval, MergedTimesOfOneClockWithTwoOffsets)
+{
+    std::vector<float> ax, bx;
+    for (int k = 0; k < 500; ++k)
+    {
+        ax.push_back(static_cast<float>(100.0 + 0.01 * k));
+        bx.push_back(static_cast<float>(0.01 * k));
+    }
+    const std::vector<ExpressionSeriesData> series{{ax, ax, 1000.0}, {bx, bx, 1100.0}};
+    const auto                              merged = merged_times(series, 1000.0);
+    ASSERT_TRUE(merged);
+    ASSERT_EQ(merged->size(), ax.size());
+    for (const auto& s : series)
+        for (const double v : values_at_times(s, *merged, 1000.0))
+            ASSERT_FALSE(std::isnan(v));
+}
+
+TEST(ExprEval, MergedTimesNeedATimeAxis)
+{
+    const std::vector<float> loop = {0.0f, 1.0f, 0.0f};   // an x-y curve
+    const std::vector<float> line = {0.0f, 1.0f, 2.0f};
+    const std::vector<float> step = {0.0f, 1.0f, 1.0f, 2.0f};
+    EXPECT_FALSE(merged_times(std::vector<ExpressionSeriesData>{{line, line}, {loop, loop}}, 0.0));
+    EXPECT_FALSE(merged_times(std::vector<ExpressionSeriesData>{}, 0.0));
+
+    // A shared x is kept as it is, whatever it holds.
+    const std::vector<float> loop_copy = loop;
+    EXPECT_EQ(merged_times(std::vector<ExpressionSeriesData>{{loop, loop}, {loop_copy, line}}, 0.0),
+              loop);
+    EXPECT_EQ(merged_times(std::vector<ExpressionSeriesData>{{step, step}}, 0.0), step);
+}
+
 TEST(ExprEval, UnknownNamesErrorListsTheValidNames)
 {
     const std::vector<float> s = {0.0f, 1.0f};

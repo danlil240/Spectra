@@ -5,8 +5,7 @@
 //
 // A new type is a new file there plus a line in the table of
 // series_module.cpp.  Plugin series bring their own draw and export functions
-// (CustomSeries), and 3D series are still drawn by the renderer and the export
-// themselves.
+// (CustomSeries); 3D series have their own modules (draw/series3d_module.hpp).
 
 #include <memory>
 #include <span>
@@ -45,6 +44,7 @@ struct SeriesView
     Color         color;            // as drawn (theme, overrides, dimming), alpha included
     Color         background;       // plot canvas
     float         opacity = 1.0f;   // of the series, for types without a colour
+    int           part    = -1;     // list only this one (3D shapes: a colour range)
 
     // Applied to colours a series picks itself, such as colormap levels (the
     // renderer's colour vision preview); null leaves them as they are.

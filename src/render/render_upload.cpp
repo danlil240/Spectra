@@ -245,6 +245,89 @@ TextureHandle Renderer::colormap_lut(SeriesGpuData& gpu, const Colormap& cm)
     return gpu.lut_texture;
 }
 
+void Renderer::upload_series3d(Series& series, SeriesGpuData& gpu)
+{
+    const Series3DModule& module = *gpu.module3d;
+    if (module.prepare)
+        module.prepare(series);
+    const Series3DGeometry g = module.geometry(series);
+
+    // Fills a buffer, replacing it by a larger one when the data outgrew it.
+    auto fill = [&](BufferHandle& buffer, size_t& capacity, BufferUsage usage, const auto& data)
+    {
+        const size_t bytes = data.size() * sizeof(data[0]);
+        if (bytes == 0)
+            return;
+        if (!buffer || capacity < bytes)
+        {
+            if (buffer)
+                backend_.destroy_buffer(buffer);
+            buffer   = backend_.create_buffer(usage, bytes);
+            capacity = buffer ? bytes : 0;
+        }
+        if (buffer)
+            backend_.upload_buffer(buffer, data.data(), bytes);
+    };
+
+    gpu.uploaded_count = 0;
+    if (!g.x.empty())
+    {
+        // (x, y, z, 0) per point.  Points with a colour or size of their own take two
+        // vec4: (x, y, z, size) and (r, g, b, alpha or -1), see scatter3d.vert.
+        const size_t count     = g.x.size();
+        const bool   per_point = !g.point_color.empty() || !g.point_size.empty();
+        const size_t stride    = per_point ? 8 : 4;
+        if (!gpu.ssbo || gpu.ssbo_capacity < count || gpu.ssbo_stride_floats != stride)
+        {
+            if (gpu.ssbo)
+                backend_.destroy_buffer(gpu.ssbo);
+            gpu.ssbo =
+                backend_.create_buffer(BufferUsage::Storage, count * 2 * stride * sizeof(float));
+            gpu.ssbo_capacity      = count * 2;
+            gpu.ssbo_stride_floats = stride;
+        }
+        if (upload_scratch_.size() < count * stride)
+            upload_scratch_.resize(count * stride);
+        const float size =
+            per_point && g.point_size.empty() ? static_cast<ScatterSeries3D&>(series).size() : 0.0f;
+        for (size_t i = 0; i < count; ++i)
+        {
+            float* p = &upload_scratch_[i * stride];
+            p[0]     = g.x[i];
+            p[1]     = g.y[i];
+            p[2]     = g.z[i];
+            p[3]     = g.point_size.empty() ? size : g.point_size[i];
+            if (per_point)
+            {
+                const Color c =
+                    g.point_color.empty() ? Color{0.0f, 0.0f, 0.0f, -1.0f} : g.point_color[i];
+                p[4] = c.r;
+                p[5] = c.g;
+                p[6] = c.b;
+                p[7] = c.a;
+            }
+        }
+        backend_.upload_buffer(gpu.ssbo, upload_scratch_.data(), count * stride * sizeof(float));
+        gpu.uploaded_count = count;
+    }
+    else
+    {
+        fill(gpu.ssbo, gpu.ssbo_capacity, BufferUsage::Vertex, g.vertices);
+        fill(gpu.index_buffer, gpu.index_capacity, BufferUsage::Index, g.triangles);
+        fill(gpu.aux_index_buffer, gpu.aux_index_capacity, BufferUsage::Index, g.edges);
+        const std::vector<float> floor =
+            module.floor_lines ? module.floor_lines(series) : std::vector<float>{};
+        fill(gpu.aux_vertex_buffer, gpu.aux_vertex_capacity, BufferUsage::Vertex, floor);
+        const bool drawn     = gpu.ssbo && !g.vertices.empty();
+        gpu.uploaded_count   = g.vertices.size() / 6;
+        gpu.index_count      = drawn && gpu.index_buffer ? g.triangles.size() : 0;
+        gpu.aux_index_count  = drawn && gpu.aux_index_buffer ? g.edges.size() : 0;
+        gpu.aux_vertex_count = gpu.aux_vertex_buffer ? floor.size() / 6 : 0;
+        ++gpu.geometry_serial;   // invalidates the translucent triangle sort
+    }
+    series.clear_dirty();
+}
+
 void Renderer::upload_series_data(Series& series)
 {
     upload_series_data(series, 0.0, 0.0);
@@ -265,33 +348,19 @@ void Renderer::upload_series_data(Series&   series,
     // their own (steps and fewer points per pixel, textures)
     auto* line = dynamic_cast<LineSeries*>(&series);
 
-    // Try 3D series
-    auto* line3d    = dynamic_cast<LineSeries3D*>(&series);
-    auto* scatter3d = dynamic_cast<ScatterSeries3D*>(&series);
-    auto* surface   = dynamic_cast<SurfaceSeries*>(&series);
-    auto* mesh      = dynamic_cast<MeshSeries*>(&series);
-    auto* shape3d   = dynamic_cast<ShapeSeries3D*>(&series);
-
     auto* image = dynamic_cast<ImageSeries*>(&series);
 
     // Try custom plugin series
     auto* custom = dynamic_cast<CustomSeries*>(&series);
 
-    const SeriesModule* module = custom ? nullptr : find_series_module(series);
+    const SeriesModule*   module   = custom ? nullptr : find_series_module(series);
+    const Series3DModule* module3d = custom || module ? nullptr : find_series3d_module(series);
 
     SeriesType detected = SeriesType::Unknown;
     if (module)
         detected = SeriesType::Module;
-    else if (line3d)
-        detected = SeriesType::Line3D;
-    else if (scatter3d)
-        detected = SeriesType::Scatter3D;
-    else if (surface)
-        detected = SeriesType::Surface3D;
-    else if (mesh)
-        detected = SeriesType::Mesh3D;
-    else if (shape3d)
-        detected = SeriesType::Shape3D;
+    else if (module3d)
+        detected = SeriesType::Module3D;
     else if (custom)
         detected = SeriesType::Custom;
 
@@ -302,7 +371,7 @@ void Renderer::upload_series_data(Series&   series,
     // that a new series allocated at the same address would inherit -- drawing
     // a line with the old scatter's pipeline.  Retire such stale entries.
     if (gpu.type != SeriesType::Unknown
-        && (gpu.type != detected || gpu.module != module
+        && (gpu.type != detected || gpu.module != module || gpu.module3d != module3d
             || (custom && gpu.custom_type_name != custom->type_name())))
     {
         deletion_ring_[deletion_ring_write_].push_back(std::move(gpu));
@@ -312,8 +381,9 @@ void Renderer::upload_series_data(Series&   series,
     // Tag series type on first encounter (avoids dynamic_cast in render_series)
     if (gpu.type == SeriesType::Unknown)
     {
-        gpu.type   = detected;
-        gpu.module = module;
+        gpu.type     = detected;
+        gpu.module   = module;
+        gpu.module3d = module3d;
         if (custom)
             gpu.custom_type_name = custom->type_name();
     }
@@ -496,265 +566,8 @@ void Renderer::upload_series_data(Series&   series,
 
         series.clear_dirty();
     }
-    // Handle 3D line/scatter (vec4 interleaved: x,y,z,pad)
-    else if (line3d || scatter3d)
-    {
-        const float* x_data = nullptr;
-        const float* y_data = nullptr;
-        const float* z_data = nullptr;
-        size_t       count  = 0;
-
-        if (line3d)
-        {
-            x_data = line3d->x_data().data();
-            y_data = line3d->y_data().data();
-            z_data = line3d->z_data().data();
-            count  = line3d->point_count();
-        }
-        else if (scatter3d)
-        {
-            x_data = scatter3d->x_data().data();
-            y_data = scatter3d->y_data().data();
-            z_data = scatter3d->z_data().data();
-            count  = scatter3d->point_count();
-        }
-
-        if (count == 0)
-            return;
-
-        // A 3D scatter with per-point colours or sizes uploads two vec4 per
-        // point, (x, y, z, size) and (r, g, b, colormap alpha or -1); see scatter3d.vert.
-        const bool   per_point = scatter3d && (scatter3d->has_colormap() || scatter3d->has_sizes());
-        const size_t stride    = per_point ? 8 : 4;
-        size_t       byte_size = count * stride * sizeof(float);
-        if (!gpu.ssbo || gpu.ssbo_capacity < count || gpu.ssbo_stride_floats != stride)
-        {
-            if (gpu.ssbo)
-                backend_.destroy_buffer(gpu.ssbo);
-            size_t alloc_count = count * 2;
-            gpu.ssbo =
-                backend_.create_buffer(BufferUsage::Storage, alloc_count * stride * sizeof(float));
-            gpu.ssbo_capacity      = alloc_count;
-            gpu.ssbo_stride_floats = stride;
-        }
-
-        size_t floats_needed = count * stride;
-        if (upload_scratch_.size() < floats_needed)
-            upload_scratch_.resize(floats_needed);
-        for (size_t i = 0; i < count; ++i)
-        {
-            float* p = &upload_scratch_[i * stride];
-            p[0]     = x_data[i];
-            p[1]     = y_data[i];
-            p[2]     = z_data[i];
-            p[3]     = 0.0f;   // padding
-            if (per_point)
-            {
-                p[3] = scatter3d->point_size(i);
-                const bool own_color =
-                    scatter3d->has_colormap() && std::isfinite(scatter3d->color_values_data()[i]);
-                const Color c = own_color ? scatter3d->point_color(i) : Color{};
-                p[4]          = c.r;
-                p[5]          = c.g;
-                p[6]          = c.b;
-                // w: the colormap entry's alpha (point_color() already holds
-                // the series alpha, which the shader applies), -1 = no colour.
-                const float series_a = scatter3d->color().a;
-                p[7] = own_color ? (series_a > 1e-6f ? c.a / series_a : 1.0f) : -1.0f;
-            }
-        }
-
-        backend_.upload_buffer(gpu.ssbo, upload_scratch_.data(), byte_size);
-        gpu.uploaded_count = count;
-        series.clear_dirty();
-    }
-    // Handle surface (vertex buffer + index buffer)
-    else if (surface)
-    {
-        // Choose between wireframe and solid mesh
-        const SurfaceMesh* active_mesh = nullptr;
-        if (surface->wireframe())
-        {
-            if (!surface->is_wireframe_mesh_generated())
-            {
-                surface->generate_wireframe_mesh();
-            }
-            if (!surface->is_wireframe_mesh_generated())
-                return;
-            active_mesh = &surface->wireframe_mesh();
-        }
-        else
-        {
-            if (!surface->is_mesh_generated())
-            {
-                surface->generate_mesh();
-            }
-            if (!surface->is_mesh_generated())
-                return;
-            active_mesh = &surface->mesh();
-        }
-
-        if (active_mesh->vertices.empty() || active_mesh->indices.empty())
-            return;
-
-        size_t vert_byte_size = active_mesh->vertices.size() * sizeof(float);
-        size_t idx_byte_size  = active_mesh->indices.size() * sizeof(uint32_t);
-
-        // Vertex buffer
-        if (!gpu.ssbo || gpu.uploaded_count < active_mesh->vertex_count)
-        {
-            if (gpu.ssbo)
-                backend_.destroy_buffer(gpu.ssbo);
-            gpu.ssbo = backend_.create_buffer(BufferUsage::Vertex, vert_byte_size);
-        }
-        backend_.upload_buffer(gpu.ssbo, active_mesh->vertices.data(), vert_byte_size);
-        gpu.uploaded_count = active_mesh->vertex_count;
-
-        // Index buffer
-        if (!gpu.index_buffer || gpu.index_count < active_mesh->indices.size())
-        {
-            if (gpu.index_buffer)
-                backend_.destroy_buffer(gpu.index_buffer);
-            gpu.index_buffer = backend_.create_buffer(BufferUsage::Index, idx_byte_size);
-        }
-        backend_.upload_buffer(gpu.index_buffer, active_mesh->indices.data(), idx_byte_size);
-        gpu.index_count = active_mesh->indices.size();
-        ++gpu.geometry_serial;   // invalidates the translucent triangle sort
-
-        // Edge lines over the faces: the wireframe's line indices address the
-        // same row-major grid vertices as the solid mesh in gpu.ssbo.
-        gpu.aux_index_count = 0;
-        if (surface->show_edges() && !surface->wireframe())
-        {
-            if (!surface->is_wireframe_mesh_generated())
-                surface->generate_wireframe_mesh();
-            const auto& edge_idx = surface->wireframe_mesh().indices;
-            if (surface->is_wireframe_mesh_generated() && !edge_idx.empty())
-            {
-                const size_t bytes = edge_idx.size() * sizeof(uint32_t);
-                if (gpu.aux_index_buffer)
-                    backend_.destroy_buffer(gpu.aux_index_buffer);
-                gpu.aux_index_buffer = backend_.create_buffer(BufferUsage::Index, bytes);
-                if (gpu.aux_index_buffer)
-                {
-                    backend_.upload_buffer(gpu.aux_index_buffer, edge_idx.data(), bytes);
-                    gpu.aux_index_count = edge_idx.size();
-                }
-            }
-        }
-
-        // Contour projection: iso-line segments, moved to the floor in the shader.
-        gpu.aux_vertex_count = 0;
-        if (surface->contour_projection())
-        {
-            const std::vector<float> segs = surface->contour_segments();
-            if (!segs.empty())
-            {
-                const size_t bytes = segs.size() * sizeof(float);
-                if (gpu.aux_vertex_buffer)
-                    backend_.destroy_buffer(gpu.aux_vertex_buffer);
-                gpu.aux_vertex_buffer = backend_.create_buffer(BufferUsage::Vertex, bytes);
-                if (gpu.aux_vertex_buffer)
-                {
-                    backend_.upload_buffer(gpu.aux_vertex_buffer, segs.data(), bytes);
-                    gpu.aux_vertex_count = segs.size() / 6;
-                }
-            }
-        }
-
-        series.clear_dirty();
-    }
-    // Handle mesh (vertex buffer + index buffer)
-    else if (mesh)
-    {
-        if (mesh->vertices().empty() || mesh->indices().empty())
-            return;
-
-        size_t vert_byte_size = mesh->vertices().size() * sizeof(float);
-        size_t idx_byte_size  = mesh->indices().size() * sizeof(uint32_t);
-
-        // Vertex buffer.  Reuse is decided on the allocated float capacity
-        // (ssbo_capacity, in floats here), not the floored vertex_count(): the
-        // upload copies the full float array, which may not be a multiple of 6.
-        const size_t vert_floats = mesh->vertices().size();
-        if (!gpu.ssbo || gpu.ssbo_capacity < vert_floats)
-        {
-            if (gpu.ssbo)
-                backend_.destroy_buffer(gpu.ssbo);
-            gpu.ssbo          = backend_.create_buffer(BufferUsage::Vertex, vert_byte_size);
-            gpu.ssbo_capacity = vert_floats;
-        }
-        backend_.upload_buffer(gpu.ssbo, mesh->vertices().data(), vert_byte_size);
-        gpu.uploaded_count = mesh->vertex_count();
-
-        // Index buffer
-        if (!gpu.index_buffer || gpu.index_count < mesh->indices().size())
-        {
-            if (gpu.index_buffer)
-                backend_.destroy_buffer(gpu.index_buffer);
-            gpu.index_buffer = backend_.create_buffer(BufferUsage::Index, idx_byte_size);
-        }
-        backend_.upload_buffer(gpu.index_buffer, mesh->indices().data(), idx_byte_size);
-        gpu.index_count = mesh->indices().size();
-        ++gpu.geometry_serial;   // invalidates the translucent triangle sort
-
-        // Wireframe: the unique triangle edges as a line list over the same
-        // vertex buffer (drawn instead of the faces).
-        gpu.aux_index_count = 0;
-        const auto edges    = mesh->edge_indices();
-        if (mesh->wireframe() && !edges.empty())
-        {
-            const size_t bytes = edges.size() * sizeof(uint32_t);
-            if (gpu.aux_index_buffer)
-                backend_.destroy_buffer(gpu.aux_index_buffer);
-            gpu.aux_index_buffer = backend_.create_buffer(BufferUsage::Index, bytes);
-            if (gpu.aux_index_buffer)
-            {
-                backend_.upload_buffer(gpu.aux_index_buffer, edges.data(), bytes);
-                gpu.aux_index_count = edges.size();
-            }
-        }
-
-        series.clear_dirty();
-    }
-    // Handle 3D shapes (vertex buffer + index buffer, same as MeshSeries)
-    else if (shape3d)
-    {
-        shape3d->rebuild_geometry();
-
-        if (shape3d->vertices().empty() || shape3d->indices().empty())
-            return;
-
-        size_t vert_byte_size = shape3d->vertices().size() * sizeof(float);
-        size_t idx_byte_size  = shape3d->indices().size() * sizeof(uint32_t);
-
-        // Vertex buffer.  Reuse is decided on the allocated float capacity
-        // (ssbo_capacity, in floats here), not the floored vertex_count(): the
-        // upload copies the full float array, which may not be a multiple of 6.
-        const size_t vert_floats = shape3d->vertices().size();
-        if (!gpu.ssbo || gpu.ssbo_capacity < vert_floats)
-        {
-            if (gpu.ssbo)
-                backend_.destroy_buffer(gpu.ssbo);
-            gpu.ssbo          = backend_.create_buffer(BufferUsage::Vertex, vert_byte_size);
-            gpu.ssbo_capacity = vert_floats;
-        }
-        backend_.upload_buffer(gpu.ssbo, shape3d->vertices().data(), vert_byte_size);
-        gpu.uploaded_count = shape3d->vertex_count();
-
-        // Index buffer
-        if (!gpu.index_buffer || gpu.index_count < shape3d->indices().size())
-        {
-            if (gpu.index_buffer)
-                backend_.destroy_buffer(gpu.index_buffer);
-            gpu.index_buffer = backend_.create_buffer(BufferUsage::Index, idx_byte_size);
-        }
-        backend_.upload_buffer(gpu.index_buffer, shape3d->indices().data(), idx_byte_size);
-        gpu.index_count = shape3d->indices().size();
-        ++gpu.geometry_serial;   // invalidates the translucent triangle sort
-
-        series.clear_dirty();
-    }
+    else if (module3d)
+        upload_series3d(series, gpu);
 
     // Custom plugin series upload
     if (custom && series_type_registry_)

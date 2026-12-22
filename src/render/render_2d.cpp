@@ -353,6 +353,29 @@ void Renderer::draw_series_image(const ImageSeries& image,
     cmd().draw(6);
 }
 
+Color Renderer::drawn_color(Series& series, float& opacity) const
+{
+    Color color;
+    if (figure_vm_)
+    {
+        const auto& svm = figure_vm_->get_or_create_series_vm(&series);
+        color           = svm.effective_color();
+        opacity         = svm.effective_opacity();
+    }
+    else
+    {
+        color   = series.color();
+        opacity = series.opacity();
+    }
+    // 'k' / 'w' follow the theme foreground so they stay visible (see theme.hpp).
+    color = series_view_color(ui::adapt_series_color_to_theme(color, plot_colors()));
+    color.a *= opacity;
+    if (!dimmed_series_.empty()
+        && std::find(dimmed_series_.begin(), dimmed_series_.end(), &series) != dimmed_series_.end())
+        color.a *= DIMMED_SERIES_ALPHA;
+    return color;
+}
+
 SeriesView Renderer::series_view(const Series& series, const Color& color, float opacity) const
 {
     const auto& bg = plot_colors().bg_canvas;
@@ -480,47 +503,21 @@ void Renderer::render_series(Series&             series,
                              const Rect&         viewport,
                              const VisibleRange* visible,
                              double              view_cx,
-                             double              view_cy,
-                             int                 shape3d_range,
-                             uint32_t            shape3d_first_shape,
-                             uint32_t            shape3d_shape_count)
+                             double              view_cy)
 {
     auto it = series_gpu_data_.find(&series);
     if (it == series_gpu_data_.end())
         return;
 
-    auto& gpu = it->second;
-    // Custom plugin series keep their buffers in plugin-owned plugin_gpu_state
-    // and images their data in textures; the 3D types need the ssbo.
-    if (!gpu.ssbo && gpu.type != SeriesType::Custom && gpu.type != SeriesType::Module)
-        return;
-
+    auto&               gpu = it->second;
     SeriesPushConstants pc{};
 
-    // Read color/opacity via SeriesViewModel when available,
-    // enabling per-view color/opacity overrides.
-    Color eff_color;
-    float eff_opacity = NAN;
-    if (figure_vm_)
-    {
-        auto& svm   = figure_vm_->get_or_create_series_vm(&series);
-        eff_color   = svm.effective_color();
-        eff_opacity = svm.effective_opacity();
-    }
-    else
-    {
-        eff_color   = series.color();
-        eff_opacity = series.opacity();
-    }
-    // 'k' / 'w' follow the theme foreground so they stay visible (see theme.hpp).
-    eff_color   = series_view_color(ui::adapt_series_color_to_theme(eff_color, plot_colors()));
-    pc.color[0] = eff_color.r;
-    pc.color[1] = eff_color.g;
-    pc.color[2] = eff_color.b;
-    pc.color[3] = eff_color.a * eff_opacity;
-    if (!dimmed_series_.empty()
-        && std::find(dimmed_series_.begin(), dimmed_series_.end(), &series) != dimmed_series_.end())
-        pc.color[3] *= DIMMED_SERIES_ALPHA;
+    float       opacity = 1.0f;
+    const Color color   = drawn_color(series, opacity);
+    pc.color[0]         = color.r;
+    pc.color[1]         = color.g;
+    pc.color[2]         = color.b;
+    pc.color[3]         = color.a;
 
     const auto& style = series.plot_style();
     pc.line_style     = static_cast<uint32_t>(style.line_style);
@@ -542,10 +539,7 @@ void Renderer::render_series(Series&             series,
         case SeriesType::Module:
         {
             series_draws_.clear();
-            gpu.module->build(series_view(series,
-                                          Color{pc.color[0], pc.color[1], pc.color[2], pc.color[3]},
-                                          eff_opacity),
-                              series_draws_);
+            gpu.module->build(series_view(series, color, opacity), series_draws_);
             const bool drew_density = draw_series_primitives(series,
                                                              gpu,
                                                              pc,
@@ -558,301 +552,6 @@ void Renderer::render_series(Series&             series,
                 backend_.destroy_texture(gpu.density_texture);   // deferred by the backend
                 gpu.density_texture = TextureHandle{};
                 gpu.density_key     = {};
-            }
-            break;
-        }
-        case SeriesType::Line3D:
-        {
-            if (!require_pipeline(line3d_pipeline_, "3D line"))
-                break;
-            auto* line3d = static_cast<LineSeries3D*>(&series);
-            if (line3d->point_count() > 1)
-            {
-                bool is_transparent = (pc.color[3] * pc.opacity) < 0.99f;
-                cmd().bind_pipeline(is_transparent ? line3d_transparent_pipeline_
-                                                   : line3d_pipeline_);
-                pc.line_width = line3d->width();
-                // Depth shade strength (line3d.frag).
-                pc._pad2[0] = line3d->depth_shade() ? DEPTH_SHADE_STRENGTH : 0.0f;
-                cmd().push_constants(pc);
-                cmd().bind_buffer(gpu.ssbo, 0);
-                uint32_t segments = static_cast<uint32_t>(line3d->point_count()) - 1;
-                cmd().draw(segments * 6);
-            }
-            break;
-        }
-        case SeriesType::Scatter3D:
-        {
-            if (!require_pipeline(scatter3d_pipeline_, "3D scatter"))
-                break;
-            auto* scatter3d      = static_cast<ScatterSeries3D*>(&series);
-            bool  is_transparent = (pc.color[3] * pc.opacity) < 0.99f;
-            cmd().bind_pipeline(is_transparent ? scatter3d_transparent_pipeline_
-                                               : scatter3d_pipeline_);
-            pc.point_size = scatter3d->size();
-            // Honour the series' marker style (filled, square, ...); without an
-            // explicit style use the same default dot as 2D scatter.
-            const ScatterMarkerParams marker =
-                resolve_scatter_marker(scatter3d->marker_style(),
-                                       scatter3d->has_colormap(),
-                                       plot_colors().bg_canvas.luminance());
-            pc.marker_type = marker.marker_type;
-            pc._pad2[1]    = marker.edge_mix;
-            // Per-point colours / sizes: two vec4 per point (render_upload).
-            pc._pad2[0] = gpu.ssbo_stride_floats == 8 ? 1.0f : 0.0f;
-            // Depth shade strength (scatter3d.frag).
-            pc.dash_total = scatter3d->depth_shade() ? DEPTH_SHADE_STRENGTH : 0.0f;
-            cmd().push_constants(pc);
-            cmd().bind_buffer(gpu.ssbo, 0);
-            cmd().draw_instanced(6, static_cast<uint32_t>(scatter3d->point_count()));
-            break;
-        }
-        case SeriesType::Surface3D:
-        {
-            if (!require_pipeline(surface3d_pipeline_, "3D surface"))
-                break;
-            auto* surface = static_cast<SurfaceSeries*>(&series);
-            if (gpu.index_buffer)
-            {
-                // A translucent user colormap needs the sorted, no-depth-write pipeline too.
-                bool is_transparent = (pc.color[3] * pc.opacity) < 0.99f
-                                      || surface->colormap_alpha()
-                                      || surface->cmap().has_transparency();
-                // Colormap (see surface3d.frag): the lookup table is set 2, bound
-                // for every surface draw since the shader always declares it;
-                // dash_count = 1 enables it, dash_pattern[0..1] = data value
-                // range, dash_pattern[2..4] = colormap alpha on/min/max.  The
-                // vertex z is the data value, so the colours follow the data and
-                // not the axes limits.
-                const TextureHandle lut = colormap_lut(gpu, surface->cmap());
-                if (!lut)
-                    break;
-                pc.dash_count      = surface->cmap().is_none() ? 0 : 1;
-                pc.dash_pattern[0] = surface->colormap_min();
-                pc.dash_pattern[1] = surface->colormap_max();
-                pc.dash_pattern[2] = surface->colormap_alpha() ? 1.0f : 0.0f;
-                pc.dash_pattern[3] = surface->colormap_alpha_min();
-                pc.dash_pattern[4] = surface->colormap_alpha_max();
-                if (surface->wireframe())
-                {
-                    if (!surface->is_wireframe_mesh_generated())
-                        return;
-                    cmd().bind_pipeline(is_transparent ? surface_wireframe3d_transparent_pipeline_
-                                                       : surface_wireframe3d_pipeline_);
-                    cmd().bind_texture(lut, 1);
-                    pc._pad2[0] = surface->ambient();
-                    pc._pad2[1] = surface->specular();
-                    if (surface->shininess() > 0.0f)
-                    {
-                        pc.marker_size = surface->shininess();
-                        pc.marker_type = 0;
-                    }
-                    cmd().push_constants(pc);
-                    cmd().bind_buffer(gpu.ssbo, 0);
-                    cmd().bind_index_buffer(gpu.index_buffer);
-                    cmd().draw_indexed(
-                        static_cast<uint32_t>(surface->wireframe_mesh().indices.size()));
-                }
-                else
-                {
-                    if (!surface->is_mesh_generated())
-                        return;
-                    const auto& surf_mesh = surface->mesh();
-                    cmd().bind_pipeline(is_transparent ? surface3d_transparent_pipeline_
-                                                       : surface3d_pipeline_);
-                    cmd().bind_texture(lut, 1);
-                    pc._pad2[0] = surface->ambient();
-                    pc._pad2[1] = surface->specular();
-                    if (surface->shininess() > 0.0f)
-                    {
-                        pc.marker_size = surface->shininess();
-                        pc.marker_type = 0;
-                    }
-                    cmd().push_constants(pc);
-                    cmd().bind_buffer(gpu.ssbo, 0);
-                    cmd().bind_index_buffer(sorted_index_buffer_or(gpu, is_transparent));
-                    cmd().draw_indexed(static_cast<uint32_t>(surf_mesh.indices.size()));
-
-                    // Edge lines over the faces, in the edge colour (unlit).
-                    if (surface->show_edges() && gpu.aux_index_buffer && gpu.aux_index_count > 0)
-                    {
-                        SeriesPushConstants epc = pc;
-                        const Color&        ec  = surface->edge_color();
-                        epc.color[0]            = ec.r;
-                        epc.color[1]            = ec.g;
-                        epc.color[2]            = ec.b;
-                        epc.color[3]            = ec.a * pc.color[3];
-                        epc.dash_count          = 0;
-                        epc.dash_pattern[2]     = 0.0f;
-                        epc.dash_pattern[5]     = 1.0f;
-                        const bool edge_blend   = epc.color[3] * epc.opacity < 0.99f;
-                        cmd().bind_pipeline(edge_blend ? surface_wireframe3d_transparent_pipeline_
-                                                       : surface_wireframe3d_pipeline_);
-                        cmd().bind_texture(lut, 1);
-                        cmd().push_constants(epc);
-                        cmd().bind_buffer(gpu.ssbo, 0);
-                        cmd().bind_index_buffer(gpu.aux_index_buffer);
-                        cmd().draw_indexed(static_cast<uint32_t>(gpu.aux_index_count));
-                    }
-                }
-
-                // Contour projection on the floor of the box (colormapped iso-lines).
-                if (surface->contour_projection() && gpu.aux_vertex_buffer
-                    && gpu.aux_vertex_count > 0)
-                {
-                    SeriesPushConstants cpc = pc;
-                    cpc.dash_pattern[2]     = 0.0f;
-                    cpc.dash_pattern[5]     = 2.0f;
-                    cpc.dash_pattern[6]     = contour_floor_z_;
-                    cpc.color[3]            = 1.0f;
-                    cpc.opacity             = 1.0f;
-                    cmd().bind_pipeline(surface_wireframe3d_pipeline_);
-                    cmd().bind_texture(lut, 1);
-                    cmd().push_constants(cpc);
-                    cmd().bind_buffer(gpu.aux_vertex_buffer, 0);
-                    cmd().draw(static_cast<uint32_t>(gpu.aux_vertex_count));
-                }
-            }
-            break;
-        }
-        case SeriesType::Mesh3D:
-        {
-            if (!require_pipeline(mesh3d_pipeline_, "3D mesh"))
-                break;
-            auto* mesh = static_cast<MeshSeries*>(&series);
-            if (mesh->wireframe())
-            {
-                // Unique triangle edges as depth-tested lines in the series
-                // colour: the flat, unlit line mode 3 of surface3d.vert/.frag.
-                // Unlike surface edges over faces (mode 1) the lines are not
-                // pulled towards the camera, so edges lying on a box face are
-                // not clipped by the box discard.  The pipeline layout needs a
-                // lookup table bound even though no colormap is applied.
-                if (!require_pipeline(surface_wireframe3d_pipeline_, "3D mesh wireframe")
-                    || !gpu.aux_index_buffer || gpu.aux_index_count == 0)
-                    break;
-                const TextureHandle lut = colormap_lut(gpu, Colormap{});
-                if (!lut)
-                    break;
-                SeriesPushConstants wpc = pc;
-                wpc.dash_count          = 0;
-                wpc.dash_pattern[2]     = 0.0f;
-                wpc.dash_pattern[5]     = 3.0f;
-                const bool blend        = (wpc.color[3] * wpc.opacity) < 0.99f;
-                cmd().bind_pipeline(blend ? surface_wireframe3d_transparent_pipeline_
-                                          : surface_wireframe3d_pipeline_);
-                cmd().bind_texture(lut, 1);
-                cmd().push_constants(wpc);
-                cmd().bind_buffer(gpu.ssbo, 0);
-                cmd().bind_index_buffer(gpu.aux_index_buffer);
-                cmd().draw_indexed(static_cast<uint32_t>(gpu.aux_index_count));
-                break;
-            }
-            if (gpu.index_buffer)
-            {
-                bool is_transparent = (pc.color[3] * pc.opacity) < 0.99f;
-                cmd().bind_pipeline(is_transparent ? mesh3d_transparent_pipeline_
-                                                   : mesh3d_pipeline_);
-                pc._pad2[0] = mesh->ambient();
-                pc._pad2[1] = mesh->specular();
-                if (mesh->shininess() > 0.0f)
-                {
-                    pc.marker_size = mesh->shininess();
-                    pc.marker_type = 0;
-                }
-                cmd().push_constants(pc);
-                cmd().bind_buffer(gpu.ssbo, 0);
-                cmd().bind_index_buffer(sorted_index_buffer_or(gpu, is_transparent));
-                cmd().draw_indexed(static_cast<uint32_t>(mesh->indices().size()));
-            }
-            break;
-        }
-        case SeriesType::Shape3D:
-        {
-            if (!require_pipeline(mesh3d_pipeline_, "3D shape"))
-                break;
-            auto* sh3d = static_cast<ShapeSeries3D*>(&series);
-            if (gpu.index_buffer)
-            {
-                pc._pad2[0] = sh3d->ambient();
-                pc._pad2[1] = sh3d->specular();
-                if (sh3d->shininess() > 0.0f)
-                {
-                    pc.marker_size = sh3d->shininess();
-                    pc.marker_type = 0;
-                }
-
-                // One indexed draw per colour range.  Ranges with the
-                // zero-alpha sentinel keep the series colour; explicit
-                // per-shape colours replace it.  Opaque ranges are drawn
-                // before transparent ones so the latter blend over them.
-                // shape3d_range restricts the draw to the opaque ranges or to
-                // one range, for the 3D opaque/transparent passes.
-                const auto     ranges    = sh3d->draw_ranges();
-                const auto     idx_limit = static_cast<uint32_t>(gpu.index_count);
-                const int      last_pass = shape3d_range == kShape3DOpaqueRanges ? 1 : 2;
-                PipelineHandle bound{};
-                for (int pass = 0; pass < last_pass; ++pass)
-                {
-                    for (size_t ri = 0; ri < ranges.size(); ++ri)
-                    {
-                        const auto& r = ranges[ri];
-                        if (shape3d_range >= 0 && ri != static_cast<size_t>(shape3d_range))
-                            continue;
-                        // Optionally narrow one range to a run of its shapes.
-                        uint32_t first = r.first_index;
-                        uint32_t total = r.index_count;
-                        if (shape3d_range >= 0 && shape3d_shape_count > 0)
-                        {
-                            const auto   shapes = sh3d->shape_ranges();
-                            const size_t s0 = std::max<size_t>(shape3d_first_shape, r.first_shape);
-                            const size_t s1 = std::min<size_t>(
-                                {shapes.size(),
-                                 static_cast<size_t>(shape3d_first_shape) + shape3d_shape_count,
-                                 static_cast<size_t>(r.first_shape) + r.shape_count});
-                            if (s0 >= s1)
-                                continue;
-                            first = shapes[s0].first_index;
-                            total = shapes[s1 - 1].first_index + shapes[s1 - 1].index_count - first;
-                        }
-                        if (first >= idx_limit)
-                            continue;
-                        const uint32_t      count    = std::min(total, idx_limit - first);
-                        SeriesPushConstants range_pc = pc;
-                        if (!r.inherits_series_color())
-                        {
-                            const Color rc    = series_view_color(r.color);
-                            range_pc.color[0] = rc.r;
-                            range_pc.color[1] = rc.g;
-                            range_pc.color[2] = rc.b;
-                            range_pc.color[3] = rc.a * eff_opacity;
-                        }
-                        const bool transparent =
-                            shape3d_range_transparent(r, pc.color[3], eff_opacity);
-                        if (transparent != (pass == 1))
-                            continue;
-                        const PipelineHandle pipe =
-                            transparent ? mesh3d_transparent_pipeline_ : mesh3d_pipeline_;
-                        if (pipe.id != bound.id)
-                        {
-                            cmd().bind_pipeline(pipe);
-                            cmd().bind_buffer(gpu.ssbo, 0);
-                            // Translucent ranges use this frame's back-to-front
-                            // triangle order when one was prepared (3D pass).
-                            const int  sorted_slot = gpu.sorted_ready_slot;
-                            const bool use_sorted =
-                                transparent && sorted_slot >= 0
-                                && gpu.sorted_ready_serial == render_pass_serial_
-                                && gpu.sorted_index_buffer[sorted_slot];
-                            cmd().bind_index_buffer(use_sorted
-                                                        ? gpu.sorted_index_buffer[sorted_slot]
-                                                        : gpu.index_buffer);
-                            bound = pipe;
-                        }
-                        cmd().push_constants(range_pc);
-                        cmd().draw_indexed(count, first, 0);
-                    }
-                }
             }
             break;
         }
@@ -898,6 +597,7 @@ void Renderer::render_series(Series&             series,
             }
             break;
         }
+        case SeriesType::Module3D:   // render_series3d()
         case SeriesType::Unknown:
             break;
     }
@@ -998,47 +698,17 @@ void Renderer::render_selection_halo(AxesBase& axes, const Series& series)
                                        view_cx,
                                        view_cy);
                 break;
-            case SeriesType::Line3D:
-            {
-                auto* line3d = static_cast<const LineSeries3D*>(sel);
-                if (line3d->point_count() < 2)
+            case SeriesType::Module3D:
+                if (!gpu.module3d->halo)
                     break;
-                cmd().bind_pipeline(line3d_pipeline_);
-                pc.line_width = 1.5f;
-                cmd().push_constants(pc);
-                cmd().bind_buffer(gpu.ssbo, 0);
-                uint32_t segments = static_cast<uint32_t>(line3d->point_count()) - 1;
-                cmd().draw(segments * 6);
-
-                if (line3d->point_count() > 0)
-                {
-                    cmd().bind_pipeline(scatter3d_pipeline_);
-                    pc.point_size  = 5.0f;
-                    pc.marker_type = static_cast<uint32_t>(MarkerStyle::FilledCircle);
-                    cmd().push_constants(pc);
-                    cmd().bind_buffer(gpu.ssbo, 0);
-                    cmd().draw_instanced(6, static_cast<uint32_t>(line3d->point_count()));
-                }
+                series3d_draws_.clear();
+                gpu.module3d->halo(
+                    series_view(series,
+                                Color{pc.color[0], pc.color[1], pc.color[2], pc.color[3]},
+                                1.0f),
+                    series3d_draws_);
+                draw_series3d_primitives(gpu, pc, /*overlay=*/true);
                 break;
-            }
-            case SeriesType::Scatter3D:
-            {
-                auto* scatter3d = static_cast<const ScatterSeries3D*>(sel);
-                if (scatter3d->point_count() == 0)
-                    break;
-                cmd().bind_pipeline(scatter3d_pipeline_);
-                // Per-point colours / sizes pack two vec4 per point
-                // (render_upload); 2 = read that layout, grow each point's own
-                // size by point_size and keep the accent colour.
-                const bool packed = gpu.ssbo_stride_floats == 8;
-                pc._pad2[0]       = packed ? 2.0f : 0.0f;
-                pc.point_size     = packed ? 3.0f : scatter3d->size() + 3.0f;
-                pc.marker_type    = static_cast<uint32_t>(MarkerStyle::Circle);
-                cmd().push_constants(pc);
-                cmd().bind_buffer(gpu.ssbo, 0);
-                cmd().draw_instanced(6, static_cast<uint32_t>(scatter3d->point_count()));
-                break;
-            }
             default:
                 break;
         }

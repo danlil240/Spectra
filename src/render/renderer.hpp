@@ -9,6 +9,7 @@
 #include "backend.hpp"
 #include "data/line_density.hpp"
 #include "draw/axes3d_view.hpp"
+#include "draw/series3d_module.hpp"
 #include "draw/series_module.hpp"
 #include "gpu_command_list.hpp"
 #include "series_type_registry.hpp"
@@ -281,9 +282,6 @@ class Renderer
     // only; exports do not set it.
     void                   set_dimmed_series(std::vector<const Series*> dimmed);
     static constexpr float DIMMED_SERIES_ALPHA = 0.2f;
-    // How far a depth-shaded 3D scatter / line fades towards the background at
-    // the far corner of the axes box (ScatterSeries3D::depth_shade).
-    static constexpr float DEPTH_SHADE_STRENGTH = 0.55f;
 
     // Set the series type registry for custom plugin series types.
     // The Renderer subscribes to the registry's unregister notifications so a
@@ -342,23 +340,6 @@ class Renderer
         double x_min;
         double x_max;
     };
-    // ShapeSeries3D draw-range selection for render_series(): all ranges (opaque
-    // then translucent), only the opaque ranges, or a single range index (>= 0).
-    // With a single range, a non-zero shape count narrows the draw further to
-    // that run of the range's shapes (ShapeSeries3D::shape_ranges()).
-    // Lets the 3D pass draw a mixed series' opaque ranges with opaque geometry
-    // and sort each translucent range into the global transparent pass.
-    static constexpr int kShape3DAllRanges    = -1;
-    static constexpr int kShape3DOpaqueRanges = -2;
-    // True if a ShapeSeries3D draw range blends (same test for sort and draw).
-    // `series_alpha` is the alpha of the series colour with `opacity` in it.
-    static bool shape3d_range_transparent(const ShapeSeries3D::DrawRange& range,
-                                          float                           series_alpha,
-                                          float                           opacity)
-    {
-        return (range.inherits_series_color() ? series_alpha : range.color.a * opacity) < 0.99f;
-    }
-
     // View of the axes whose series are being uploaded / drawn (2D only):
     // limits in data space and the plot width in framebuffer pixel columns.
     // Drives M4 decimation and the density-mode opacity of dense lines.
@@ -387,12 +368,9 @@ class Renderer
 
     void render_series(Series&             series,
                        const Rect&         viewport,
-                       const VisibleRange* visible             = nullptr,
-                       double              view_cx             = 0.0,
-                       double              view_cy             = 0.0,
-                       int                 shape3d_range       = kShape3DAllRanges,
-                       uint32_t            shape3d_first_shape = 0,
-                       uint32_t            shape3d_shape_count = 0);
+                       const VisibleRange* visible = nullptr,
+                       double              view_cx = 0.0,
+                       double              view_cy = 0.0);
     void render_selection_highlight(AxesBase& axes, const Rect& viewport);
     // Accent halo of one selected series.  2D: drawn under the series (a wide
     // translucent line, dots only for few points); 3D: accent overlay on top.
@@ -573,13 +551,9 @@ class Renderer
     enum class SeriesType : uint8_t
     {
         Unknown = 0,
-        Module,   // drawn by its series module (SeriesGpuData::module)
-        Line3D,
-        Scatter3D,
-        Surface3D,
-        Mesh3D,
-        Shape3D,
-        Custom,   // Plugin-defined custom series type
+        Module,     // drawn by its series module (SeriesGpuData::module)
+        Module3D,   // drawn by its 3D series module (SeriesGpuData::module3d)
+        Custom,     // Plugin-defined custom series type
     };
 
     // Per-series GPU buffers (keyed by series pointer address)
@@ -596,17 +570,22 @@ class Renderer
         size_t       fill_vertex_count    = 0;
         size_t       fill_vertex_capacity = 0;   // Allocated vertex capacity
         BufferHandle outlier_buffer;             // SSBO for box plot outlier points
-        // SurfaceSeries: edge line indices into ssbo (show_edges) and the
-        // contour projection's line-list vertices (contour_projection).
+        // 3D series: line-list indices into ssbo (Series3DGeometry::edges) and
+        // the vertices of lines on the floor of the box.
         BufferHandle aux_index_buffer;
         size_t       aux_index_count = 0;
         BufferHandle aux_vertex_buffer;
         size_t       aux_vertex_count = 0;
-        size_t       outlier_count    = 0;
-        size_t       outlier_capacity = 0;   // Allocated outlier capacity
-        SeriesType   type             = SeriesType::Unknown;
+        // Allocated bytes of the 3D series' buffers.
+        size_t     index_capacity      = 0;
+        size_t     aux_index_capacity  = 0;
+        size_t     aux_vertex_capacity = 0;
+        size_t     outlier_count       = 0;
+        size_t     outlier_capacity    = 0;   // Allocated outlier capacity
+        SeriesType type                = SeriesType::Unknown;
         // What draws the series when type is Module.
-        const SeriesModule* module = nullptr;
+        const SeriesModule*   module   = nullptr;
+        const Series3DModule* module3d = nullptr;   // ... Module3D
         // Camera-relative rendering: double-precision origin subtracted
         // from data during upload.  Eliminates catastrophic cancellation
         // at deep zoom by keeping GPU floats small.
@@ -722,26 +701,44 @@ class Renderer
 
     // Series modules (draw/series_module.hpp): what a series draws is listed in
     // series_draws_, then drawn from its GPU buffers (render_2d.cpp).
-    SeriesView  series_view(const Series& series, const Color& color, float opacity) const;
-    bool        draw_series_primitives(const Series&                    series,
-                                       SeriesGpuData&                   gpu,
-                                       const SeriesPushConstants&       base,
-                                       std::span<const SeriesPrimitive> primitives,
-                                       const VisibleRange*              visible,
-                                       double                           view_cx,
-                                       double                           view_cy);
-    void        draw_series_markers(SeriesGpuData&         gpu,
-                                    SeriesPushConstants    pc,
-                                    const SeriesPrimitive& p,
-                                    BufferHandle           points,
-                                    uint32_t               first,
-                                    uint32_t               count);
-    void        draw_series_image(const ImageSeries& image,
-                                  SeriesGpuData&     gpu,
-                                  float              opacity,
-                                  double             view_cx,
-                                  double             view_cy);
-    SeriesDraws series_draws_;
+    SeriesView series_view(const Series& series, const Color& color, float opacity) const;
+    // Colour a series is drawn in: per-view overrides, theme, dimming; its alpha
+    // holds the opacity, which is also returned alone.
+    Color drawn_color(Series& series, float& opacity) const;
+    // A 3D series, or part of one (render_3d.cpp).
+    struct Series3DPart
+    {
+        int      part        = -1;      // see SeriesView
+        bool     opaque_only = false;   // leave out what blends
+        uint32_t first       = 0;       // of the part's indices, when count > 0
+        uint32_t count       = 0;
+    };
+    void render_series3d(Series& series, SeriesGpuData& gpu, const Series3DPart& part);
+    // `overlay`: an accent over the series, drawn like opaque ones.
+    void                           draw_series3d_primitives(SeriesGpuData&             gpu,
+                                                            const SeriesPushConstants& base,
+                                                            bool                       overlay);
+    void                           upload_series3d(Series& series, SeriesGpuData& gpu);
+    bool                           draw_series_primitives(const Series&                    series,
+                                                          SeriesGpuData&                   gpu,
+                                                          const SeriesPushConstants&       base,
+                                                          std::span<const SeriesPrimitive> primitives,
+                                                          const VisibleRange*              visible,
+                                                          double                           view_cx,
+                                                          double                           view_cy);
+    void                           draw_series_markers(SeriesGpuData&         gpu,
+                                                       SeriesPushConstants    pc,
+                                                       const SeriesPrimitive& p,
+                                                       BufferHandle           points,
+                                                       uint32_t               first,
+                                                       uint32_t               count);
+    void                           draw_series_image(const ImageSeries& image,
+                                                     SeriesGpuData&     gpu,
+                                                     float              opacity,
+                                                     double             view_cx,
+                                                     double             view_cy);
+    SeriesDraws                    series_draws_;
+    std::vector<Series3DPrimitive> series3d_draws_;
     // Incremented by begin_render_pass(); tags per-pass state such as
     // SeriesGpuData::sorted_ready_serial.
     uint64_t render_pass_serial_ = 0;
@@ -761,16 +758,12 @@ class Renderer
                                                         std::span<const uint32_t> indices,
                                                         std::span<const float>    vertices,
                                                         const mat4&               model,
-                                                        const Camera&             cam,
-                                                        float                     series_alpha,
-                                                        float                     style_opacity);
+                                                        const Camera&             cam);
     // Cache key of a camera/geometry-dependent triangle sort.
     static std::vector<double> triangle_sort_key(const SeriesGpuData& gpu,
                                                  const mat4&          model,
                                                  const Camera&        cam,
-                                                 size_t               index_count,
-                                                 float                series_alpha,
-                                                 float                style_opacity);
+                                                 size_t               index_count);
     // This pass's back-to-front sorted index buffer when @p transparent and one
     // was prepared, otherwise the series' generation-order index buffer.
     BufferHandle sorted_index_buffer_or(const SeriesGpuData& gpu, bool transparent) const
@@ -808,12 +801,11 @@ class Renderer
     // Keep (or drop) the CPU copy of a 2D line's uploaded points that dashed
     // lines need for their phase buffer.
     void store_line_points(SeriesGpuData& gpu, const Series& series, const float* xy, size_t n);
-    void prepare_shape3d_sorted_indices(SeriesGpuData&       gpu,
-                                        const ShapeSeries3D& series,
-                                        const mat4&          model,
-                                        const Camera&        cam,
-                                        float                series_alpha,
-                                        float                style_opacity);
+    void prepare_shape3d_sorted_indices(SeriesGpuData&                     gpu,
+                                        const ShapeSeries3D&               series,
+                                        const mat4&                        model,
+                                        const Camera&                      cam,
+                                        std::span<const Series3DPrimitive> ranges);
 
     // (Re)create the value texture / colormap LUT of an image whose grid or
     // colormap changed since the last upload.  Render thread only.

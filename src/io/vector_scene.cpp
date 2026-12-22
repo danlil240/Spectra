@@ -59,6 +59,7 @@
 #include "draw/data_map.hpp"
 #include "draw/legend.hpp"
 #include "draw/scatter_marker.hpp"
+#include "draw/series3d_module.hpp"
 #include "draw/series_module.hpp"
 #include <limits>
 
@@ -2304,7 +2305,8 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const Figure& figure)
         }
         prims.push_back(p);
     };
-    auto add_triangle = [&](uint32_t group, const std::array<vec3, 3>& v, const Color& col)
+    auto add_triangle =
+        [&](uint32_t group, const std::array<vec3, 3>& v, const Color& col, float opacity)
     {
         Prim3D p;
         float  dsum = 0;
@@ -2322,6 +2324,7 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const Figure& figure)
         p.kind      = Prim3D::Triangle;
         p.color     = col;
         p.has_color = true;
+        p.opacity   = opacity;
         prims.push_back(p);
     };
 
@@ -2404,12 +2407,12 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const Figure& figure)
         base_light.nm[2] = vec3_cross(c0, c1) * inv;
     }
     // Material defaults as in surface3d.frag / mesh3d.frag.
-    auto material = [&](float amb, float spec, float shin)
+    auto material = [&](const Material3D& m)
     {
         Lighting3D l = base_light;
-        l.ambient    = amb > 0.001f ? amb : 0.40f;
-        l.specular   = spec > 0.001f ? spec : 0.12f;
-        l.shininess  = shin > 1.0f ? shin : 32.0f;
+        l.ambient    = m.ambient > 0.001f ? m.ambient : 0.40f;
+        l.specular   = m.specular > 0.001f ? m.specular : 0.12f;
+        l.shininess  = m.shininess > 1.0f ? m.shininess : 32.0f;
         return l;
     };
 
@@ -2431,389 +2434,309 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const Figure& figure)
                      base.b + (bg.b - base.b) * t,
                      base.a};
     };
-    constexpr float DEPTH_SHADE = 0.55f;   // Renderer::DEPTH_SHADE_STRENGTH
-
-    // surface3d.frag discards fragments outside the normalized box.
-    constexpr double BOX        = Axes3D::box_half_size() + 1e-3;
-    auto             inside_box = [&](const vec3& w)
-    { return std::fabs(w.x) <= BOX && std::fabs(w.y) <= BOX && std::fabs(w.z) <= BOX; };
+    // The shaders discard what is outside the normalized box: clip to it.
+    constexpr double BOX = Axes3D::box_half_size() + 1e-3;
+    struct Corner
+    {
+        vec3 data, world;
+        vec3 normal{0, 0, 0};
+    };
+    auto corner  = [&](const vec3& data) { return Corner{data, to_world(data)}; };
+    auto between = [](const Corner& a, const Corner& b, double t)
+    {
+        return Corner{a.data + (b.data - a.data) * t,
+                      a.world + (b.world - a.world) * t,
+                      vec3_normalize(a.normal + (b.normal - a.normal) * t)};
+    };
+    // Distances inside the six faces of the box, negative outside.
+    auto inside = [](const Corner& p, int face)
+    {
+        const double v = face / 2 == 0 ? p.world.x : face / 2 == 1 ? p.world.y : p.world.z;
+        return face % 2 == 0 ? BOX - v : BOX + v;
+    };
     auto finite3 = [](const vec3& v)
     { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); };
-
-    // Lit triangles of MeshSeries-style geometry ({x,y,z, nx,ny,nz} per vertex),
-    // indices [first, first + count).  Like mesh3d.frag, geometry outside the
-    // normalized box is dropped and zero normals fall back to the face normal.
-    auto add_lit_triangles = [&](uint32_t                  group,
-                                 std::span<const float>    v,
-                                 std::span<const uint32_t> idx,
-                                 size_t                    first,
-                                 size_t                    count,
-                                 const Color&              base,
-                                 const Lighting3D&         lt)
+    auto clip_segment = [&](Corner& a, Corner& b)
     {
-        const size_t nv   = v.size() / 6;
-        const size_t last = std::min(idx.size(), first + count);
-        for (size_t t = first; t + 2 < last; t += 3)
+        for (int face = 0; face < 6; ++face)
         {
-            std::array<vec3, 3> dv, wv, nn;
-            bool                ok = true;
-            for (size_t k = 0; k < 3 && ok; ++k)
-            {
-                const size_t vi = idx[t + k];
-                ok              = vi < nv;
-                if (!ok)
-                    break;
-                dv[k] = {v[vi * 6], v[vi * 6 + 1], v[vi * 6 + 2]};
-                wv[k] = to_world(dv[k]);
-                nn[k] = lt.world_normal({v[vi * 6 + 3], v[vi * 6 + 4], v[vi * 6 + 5]});
-                ok    = finite3(dv[k]) && inside_box(wv[k]);
-            }
-            if (ok)
-                add_triangle(group,
-                             dv,
-                             cue(lt.shade({base, base, base}, wv, nn),
-                                 (dv[0] + dv[1] + dv[2]) * (1.0 / 3.0),
-                                 0.0f));
+            const double da = inside(a, face);
+            const double db = inside(b, face);
+            if (da < 0.0 && db < 0.0)
+                return false;
+            if (da < 0.0)
+                a = between(a, b, da / (da - db));
+            else if (db < 0.0)
+                b = between(b, a, db / (db - da));
         }
+        return true;
+    };
+    std::vector<Corner> polygon, clipped;
+    auto                clip_polygon = [&]   // true: something was cut off
+    {
+        bool cut = false;
+        for (int face = 0; face < 6; ++face)
+        {
+            if (std::none_of(polygon.begin(),
+                             polygon.end(),
+                             [&](const Corner& p) { return inside(p, face) < 0.0; }))
+                continue;
+            cut = true;
+            clipped.clear();
+            for (size_t i = 0; i < polygon.size(); ++i)
+            {
+                const Corner& a  = polygon[i];
+                const Corner& b  = polygon[(i + 1) % polygon.size()];
+                const double  da = inside(a, face);
+                const double  db = inside(b, face);
+                if (da >= 0.0)
+                    clipped.push_back(a);
+                if ((da < 0.0) != (db < 0.0))
+                    clipped.push_back(between(a, b, da / (da - db)));
+            }
+            polygon.swap(clipped);
+        }
+        return cut;
     };
 
+    // Sort depth of an edge point moved 1% of the box towards the camera
+    // (surface3d.vert pulls edges too), so it paints over the faces around it.
+    const mat4 clip_from_world = mat4_mul(view.projection, view.view);
+    auto       pulled_depth    = [&](vec3 w)
+    {
+        const vec3 dir = cam.position - w;
+        if (vec3_length_sq(dir) > 1e-12)
+            w += vec3_normalize(dir) * (0.01 * 2.0 * Axes3D::box_half_size());
+        const vec4 cp = mat4_mul_vec4(clip_from_world, vec4{w, 1.0});
+        return std::fabs(cp.w) > 1e-12 ? static_cast<float>(cp.z / cp.w) : 1.0f;
+    };
+
+    std::vector<Series3DPrimitive> draws;
     for (const auto& sp : axes.series())
     {
         if (!sp || !sp->visible())
             continue;
-        const Series& s     = *sp;
-        const Color   col   = theme_series_color(s, st);
-        const float   alpha = series_alpha(s);
-        const auto    gi    = static_cast<uint32_t>(groups.size());
-
-        if (auto* l3 = dynamic_cast<const LineSeries3D*>(&s))
-        {
-            VectorStyle ls =
-                stroke_group_style("line3d", col, l3->width() + LINE_AA_EXTRA_PX, alpha);
-            ls.cap = VectorLineCap::Round;
-            groups.push_back({std::move(ls), -1, false});
-            const auto  x = l3->x_data(), y = l3->y_data(), z = l3->z_data();
-            const float shade  = l3->depth_shade() ? DEPTH_SHADE : 0.0f;
-            const bool  cueing = shade > 0.0f || axes.fog() > 0.0f;
-            for (size_t i = 0; i + 1 < l3->point_count(); ++i)
-            {
-                const vec3 a{x[i], y[i], z[i]};
-                const vec3 b{x[i + 1], y[i + 1], z[i + 1]};
-                if (!finite3(a) || !finite3(b))
-                    continue;
-                const Color cc = cueing ? cue(col, (a + b) * 0.5, shade) : col;
-                add_segment(gi, a, b, cueing ? &cc : nullptr);
-            }
-        }
-        else if (auto* s3 = dynamic_cast<const ScatterSeries3D*>(&s))
-        {
-            // Same marker as render_2d.cpp's Scatter3D draw (default dot when unset).
-            const ScatterMarker mk = scatter_marker(s3->marker_style(), s3->has_colormap(), st);
-            VectorStyle         ms;
-            ms.cls            = "scatter3d";
-            ms.color          = col;
-            ms.fill_opacity   = alpha;
-            ms.stroke_opacity = alpha;
-            groups.push_back(
-                {std::move(ms), c.marker_symbol(mk.style, s3->size(), mk.edge_mix), false});
-            const auto x = s3->x_data(), y = s3->y_data(), z = s3->z_data();
-            for (size_t i = 0; i < s3->point_count(); ++i)
-            {
-                const vec3 data{x[i], y[i], z[i]};
-                const auto at = finite3(data) ? view.project(data) : std::nullopt;
-                if (!at)
-                    continue;
-                Prim3D p;
-                p.p[0]  = at->x;
-                p.p[1]  = at->y;
-                p.depth = at->depth;
-                p.group = gi;
-                p.kind  = Prim3D::Marker;
-                // Per-point colour (colormap) and size, as scatter3d.vert draws them.
-                if (s3->has_colormap() && std::isfinite(s3->color_values_data()[i]))
-                {
-                    p.color     = s3->point_color(i);
-                    p.has_color = true;
-                }
-                if (s3->has_sizes())
-                {
-                    const float sz = s3->point_size(i);
-                    if (!(sz > 0.0f))
-                        continue;
-                    p.symbol = c.marker_symbol(mk.style, sz, mk.edge_mix);
-                }
-                const float shade = s3->depth_shade() ? DEPTH_SHADE : 0.0f;
-                if (shade > 0.0f || axes.fog() > 0.0f)
-                {
-                    p.color     = cue(p.has_color ? p.color : col, {x[i], y[i], z[i]}, shade);
-                    p.has_color = true;
-                }
-                prims.push_back(p);
-            }
-        }
-        else if (auto* surf = dynamic_cast<const SurfaceSeries*>(&s))
-        {
-            const int  rows = surf->rows();
-            const int  cols = surf->cols();
-            const auto xg   = surf->x_grid();
-            const auto yg   = surf->y_grid();
-            const auto zv   = surf->z_values();
-            const auto ur   = static_cast<size_t>(std::max(rows, 0));
-            const auto uc   = static_cast<size_t>(std::max(cols, 0));
-            if (ur < 2 || uc < 2 || xg.size() < uc || yg.size() < ur || zv.size() < ur * uc)
-                continue;
-            const Colormap&    cmap_def = surf->cmap();
-            const ColormapType cm       = cmap_def.type();
-            // Colormap t follows surface3d.frag: the data z over the series'
-            // effective colormap range (0.5 for a flat range).
-            const double c_lo    = surf->colormap_min();
-            const double c_range = static_cast<double>(surf->colormap_max()) - c_lo;
-            auto         cmap_t  = [&](double dz)
-            {
-                if (!(std::fabs(c_range) > 1e-30))
-                    return 0.5f;
-                return static_cast<float>(std::clamp((dz - c_lo) / c_range, 0.0, 1.0));
-            };
-            auto cmap = [&](double dz)
-            {
-                if (cm == ColormapType::None)
-                    return col;
-                return cmap_def.sample(cmap_t(dz));
-            };
-            // Colormap alpha (surface3d.frag): alpha_min..alpha_max over the range.
-            const bool cmap_alpha = surf->colormap_alpha();
-            auto       alpha_at   = [&](double dz)
-            {
-                const float t = cmap_t(dz);
-                return surf->colormap_alpha_min()
-                       + (surf->colormap_alpha_max() - surf->colormap_alpha_min()) * t;
-            };
-            auto vtx = [&](size_t i, size_t j) { return vec3{xg[j], yg[i], zv[i * uc + j]}; };
-            if (surf->wireframe())
-            {
-                groups.push_back({stroke_group_style("surface-wire", col, 1.0f, alpha), -1, false});
-                auto wire = [&](const vec3& a, const vec3& b)
-                {
-                    if (!finite3(a) || !finite3(b))
-                        return;
-                    const vec3 wa = to_world(a);
-                    const vec3 wb = to_world(b);
-                    if (!inside_box(wa) || !inside_box(wb))
-                        return;
-                    const double mz = 0.5 * (a.z + b.z);
-                    const Color  cc = cmap(mz);
-                    const size_t n0 = prims.size();
-                    add_segment(gi, a, b, cm == ColormapType::None ? nullptr : &cc);
-                    if (cmap_alpha && prims.size() > n0)
-                        prims.back().opacity = alpha * alpha_at(mz);
-                };
-                for (size_t i = 0; i < ur; ++i)
-                    for (size_t j = 0; j < uc; ++j)
-                    {
-                        if (j + 1 < uc)
-                            wire(vtx(i, j), vtx(i, j + 1));
-                        if (i + 1 < ur)
-                            wire(vtx(i, j), vtx(i + 1, j));
-                    }
-            }
-            else
-            {
-                const bool opaque = alpha >= 0.999f && !cmap_alpha;
-                groups.push_back({lit_group_style("surface", alpha, opaque), -1, opaque});
-                const Lighting3D lt =
-                    material(surf->ambient(), surf->specular(), surf->shininess());
-                // Smooth vertex normals exactly as SurfaceSeries::generate_mesh():
-                // central differences inside, one-sided on the border.
-                auto normal_at = [&](size_t i, size_t j)
-                {
-                    const size_t j0 = j > 0 ? j - 1 : j, j1 = j + 1 < uc ? j + 1 : j;
-                    const size_t i0 = i > 0 ? i - 1 : i, i1 = i + 1 < ur ? i + 1 : i;
-                    const float  span_x = xg[j1] - xg[j0];
-                    const float  span_y = yg[i1] - yg[i0];
-                    float        dzdx   = 0.0f;
-                    float        dzdy   = 0.0f;
-                    if (span_x != 0.0f)
-                        dzdx = (zv[i * uc + j1] - zv[i * uc + j0]) / span_x;
-                    if (span_y != 0.0f)
-                        dzdy = (zv[i1 * uc + j] - zv[i0 * uc + j]) / span_y;
-                    if (!std::isfinite(dzdx))
-                        dzdx = 0.0f;
-                    if (!std::isfinite(dzdy))
-                        dzdy = 0.0f;
-                    return lt.world_normal(
-                        vec3_normalize(vec3_cross({1.0, 0.0, dzdx}, {0.0, 1.0, dzdy})));
-                };
-                static constexpr std::array<std::array<int, 3>, 2> tris = {{{0, 1, 2}, {0, 2, 3}}};
-                static constexpr std::array<std::array<size_t, 2>, 4> quad = {
-                    {{0, 0}, {0, 1}, {1, 1}, {1, 0}}};
-                for (size_t i = 0; i + 1 < ur; ++i)
-                    for (size_t j = 0; j + 1 < uc; ++j)
-                    {
-                        for (const auto& tri : tris)
-                        {
-                            std::array<vec3, 3>  dv, wv, nv;
-                            std::array<Color, 3> base;
-                            bool                 ok = true;
-                            for (size_t k = 0; k < 3 && ok; ++k)
-                            {
-                                const auto& q = quad[static_cast<size_t>(tri[k])];
-                                dv[k]         = vtx(i + q[0], j + q[1]);
-                                wv[k]         = to_world(dv[k]);
-                                ok            = finite3(dv[k]) && inside_box(wv[k]);
-                                if (ok)
-                                {
-                                    nv[k]   = normal_at(i + q[0], j + q[1]);
-                                    base[k] = cmap(dv[k].z);
-                                }
-                            }
-                            if (!ok)
-                                continue;
-                            const size_t n0 = prims.size();
-                            add_triangle(gi,
-                                         dv,
-                                         cue(lt.shade(base, wv, nv),
-                                             (dv[0] + dv[1] + dv[2]) * (1.0 / 3.0),
-                                             0.0f));
-                            if (cmap_alpha && prims.size() > n0)
-                                prims.back().opacity =
-                                    alpha * alpha_at((dv[0].z + dv[1].z + dv[2].z) / 3.0);
-                        }
-                    }
-            }
-
-            // Edge lines over the faces (surface3d.vert pulls them towards the
-            // camera; here they sort just in front of the faces they lie on).
-            if (surf->show_edges() && !surf->wireframe())
-            {
-                const Color& ec = surf->edge_color();
-                const auto   eg = static_cast<uint32_t>(groups.size());
-                groups.push_back({stroke_group_style("surface-edges",
-                                                     Color{ec.r, ec.g, ec.b, 1.0f},
-                                                     0.8f,
-                                                     ec.a * alpha),
-                                  -1,
-                                  false});
-                auto vtx = [&](size_t i, size_t j) { return vec3{xg[j], yg[i], zv[i * uc + j]}; };
-                // Sort depth of an edge point moved 1% of the box towards the
-                // camera, so the edge paints over the faces around it.
-                const mat4 vp_world     = mat4_mul(view.projection, view.view);
-                auto       pulled_depth = [&](const vec3& d)
-                {
-                    vec3       w   = to_world(d);
-                    const vec3 dir = cam.position - w;
-                    if (vec3_length_sq(dir) > 1e-12)
-                        w += vec3_normalize(dir) * (0.01 * 2.0 * Axes3D::box_half_size());
-                    const vec4 cp = mat4_mul_vec4(vp_world, vec4{w, 1.0});
-                    return std::fabs(cp.w) > 1e-12 ? static_cast<float>(cp.z / cp.w) : 1.0f;
-                };
-                auto edge = [&](const vec3& a, const vec3& b)
-                {
-                    if (!finite3(a) || !finite3(b))
-                        return;
-                    if (!inside_box(to_world(a)) || !inside_box(to_world(b)))
-                        return;
-                    const size_t n0 = prims.size();
-                    const Color  cc = cue(Color{ec.r, ec.g, ec.b, 1.0f}, (a + b) * 0.5, 0.0f);
-                    add_segment(eg, a, b, axes.fog() > 0.0f ? &cc : nullptr);
-                    if (prims.size() > n0)
-                        prims.back().depth = 0.5f * (pulled_depth(a) + pulled_depth(b));
-                };
-                for (size_t i = 0; i < ur; ++i)
-                    for (size_t j = 0; j < uc; ++j)
-                    {
-                        if (j + 1 < uc)
-                            edge(vtx(i, j), vtx(i, j + 1));
-                        if (i + 1 < ur)
-                            edge(vtx(i, j), vtx(i + 1, j));
-                    }
-            }
-
-            // Contour projection on the box floor (the back z pane).
-            if (surf->contour_projection())
-            {
-                const double    floor_z = axes3d_box::back_plane(view.faces, 2, view.lo, view.hi);
-                const Colormap& cmd     = surf->cmap();
-                const double    c_lo    = surf->colormap_min();
-                const double    c_rng   = static_cast<double>(surf->colormap_max()) - c_lo;
-                const auto      cg      = static_cast<uint32_t>(groups.size());
-                groups.push_back(
-                    {stroke_group_style("surface-contours", col, 1.0f, 1.0f), -1, false});
-                const std::vector<float> segs = surf->contour_segments();
-                for (size_t k = 0; k + 12 <= segs.size(); k += 12)
-                {
-                    const double level = segs[k + 2];
-                    const vec3   a{segs[k], segs[k + 1], floor_z};
-                    const vec3   b{segs[k + 6], segs[k + 7], floor_z};
-                    float        t = 0.5f;
-                    if (std::fabs(c_rng) > 1e-30)
-                        t = static_cast<float>(std::clamp((level - c_lo) / c_rng, 0.0, 1.0));
-                    Color lc = cmd.is_none() ? col : cmd.sample(t);
-                    lc.a     = 1.0f;
-                    lc       = cue(lc, (a + b) * 0.5, 0.0f);
-                    add_segment(cg, a, b, &lc);
-                }
-            }
-        }
-        else if (auto* mesh = dynamic_cast<const MeshSeries*>(&s); mesh && mesh->wireframe())
-        {
-            // Unique triangle edges in the series colour, like the renderer's
-            // wireframe lines (box-clipped, flat, faded by the axes fog).
-            groups.push_back({stroke_group_style("mesh-wire", col, 1.0f, alpha), -1, false});
-            const auto   v     = mesh->vertices();
-            const auto   edges = mesh->edge_indices();
-            const size_t nv    = v.size() / 6;
-            for (size_t k = 0; k + 1 < edges.size(); k += 2)
-            {
-                const size_t ia = edges[k], ib = edges[k + 1];
-                if (ia >= nv || ib >= nv)
-                    continue;
-                const vec3 a{v[ia * 6], v[ia * 6 + 1], v[ia * 6 + 2]};
-                const vec3 b{v[ib * 6], v[ib * 6 + 1], v[ib * 6 + 2]};
-                if (!finite3(a) || !finite3(b) || !inside_box(to_world(a))
-                    || !inside_box(to_world(b)))
-                    continue;
-                const Color cc = cue(col, (a + b) * 0.5, 0.0f);
-                add_segment(gi, a, b, axes.fog() > 0.0f ? &cc : nullptr);
-            }
-        }
-        else if (auto* mesh = dynamic_cast<const MeshSeries*>(&s))
-        {
-            const bool opaque = alpha >= 0.999f;
-            groups.push_back({lit_group_style("mesh", alpha, opaque), -1, opaque});
-            add_lit_triangles(gi,
-                              mesh->vertices(),
-                              mesh->indices(),
-                              0,
-                              mesh->indices().size(),
-                              col,
-                              material(mesh->ambient(), mesh->specular(), mesh->shininess()));
-        }
-        else if (auto* sh3 = dynamic_cast<const ShapeSeries3D*>(&s))
-        {
-            // One group per colour range, like the renderer's per-range draws:
-            // a zero-alpha range keeps the series colour, others their own.
-            const Lighting3D lt = material(sh3->ambient(), sh3->specular(), sh3->shininess());
-            for (const auto& r : sh3->draw_ranges())
-            {
-                const bool  inherit = r.inherits_series_color();
-                const Color rc      = inherit ? col : Color{r.color.r, r.color.g, r.color.b, 1.0f};
-                const float ra      = inherit ? alpha : clamp01(r.color.a * s.opacity());
-                const bool  opaque  = ra >= 0.999f;
-                const auto  rgi     = static_cast<uint32_t>(groups.size());
-                groups.push_back({lit_group_style("shape3d", ra, opaque), -1, opaque});
-                add_lit_triangles(rgi,
-                                  sh3->vertices(),
-                                  sh3->indices(),
-                                  r.first_index,
-                                  r.index_count,
-                                  rc,
-                                  lt);
-            }
-        }
-        else if (auto* cs = dynamic_cast<const CustomSeries*>(&s))
+        const Series3DModule* module = find_series3d_module(*sp);
+        if (!module)
         {
             // The vector export callback describes 2D geometry only.
-            note_custom_series_skipped(c, *cs, "plugin series in 3D axes cannot be exported");
+            if (auto* cs = dynamic_cast<const CustomSeries*>(sp.get()))
+                note_custom_series_skipped(c, *cs, "plugin series in 3D axes cannot be exported");
+            continue;
+        }
+        const std::unique_ptr<Series> copy =
+            module->prepared_copy ? module->prepared_copy(*sp) : nullptr;
+        const Series& s   = copy ? *copy : *sp;
+        Color         col = theme_series_color(s, st);
+        col.a             = series_alpha(s);
+        draws.clear();
+        module->build(SeriesView{.series     = s,
+                                 .color      = col,
+                                 .background = st.background,
+                                 .opacity    = s.opacity()},
+                      draws);
+        const Series3DGeometry geo = module->geometry(s);
+        const size_t           nv  = geo.vertices.size() / 6;
+
+        auto point  = [&](size_t i) { return vec3{geo.x[i], geo.y[i], geo.z[i]}; };
+        auto vertex = [&](std::span<const float> v, size_t i)
+        { return vec3{v[i * 6], v[i * 6 + 1], v[i * 6 + 2]}; };
+        auto normal = [&](size_t i)
+        { return vec3{geo.vertices[i * 6 + 3], geo.vertices[i * 6 + 4], geo.vertices[i * 6 + 5]}; };
+
+        for (const Series3DPrimitive& p : draws)
+        {
+            using Kind             = Series3DPrimitive::Kind;
+            const auto       gi    = static_cast<uint32_t>(groups.size());
+            const float      alpha = clamp01(p.color.a);
+            const Lighting3D lt    = material(p.material);
+            // Colour and alpha differ along a primitive that is coloured by value.
+            const bool by_value = p.value_alpha || (p.colormap && !p.colormap->is_none());
+            const bool fades    = p.depth_shade > 0.0f || axes.fog() > 0.0f;
+            const bool own      = by_value || fades || p.lit;
+            // Prim3D::opacity: 1 leaves the group's.
+            auto own_opacity = [&](float a) { return std::fabs(a - alpha) > 1e-4f ? a : 1.0f; };
+            switch (p.kind)
+            {
+                case Kind::Polyline:
+                {
+                    VectorStyle ls =
+                        stroke_group_style(p.name, p.color, p.size + LINE_AA_EXTRA_PX, alpha);
+                    ls.cap = VectorLineCap::Round;
+                    groups.push_back({std::move(ls), -1, false});
+                    for (size_t i = p.first; i + 1 < size_t{p.first} + p.count; ++i)
+                    {
+                        if (!finite3(point(i)) || !finite3(point(i + 1)))
+                            continue;
+                        Corner a = corner(point(i));
+                        Corner b = corner(point(i + 1));
+                        if (!clip_segment(a, b))
+                            continue;
+                        const Color cc =
+                            fades ? cue(p.color, (a.data + b.data) * 0.5, p.depth_shade) : p.color;
+                        add_segment(gi, a.data, b.data, fades ? &cc : nullptr);
+                    }
+                    break;
+                }
+                case Kind::Markers:
+                {
+                    const ScatterMarker mk = scatter_marker(p.marker, p.colormap != nullptr, st);
+                    VectorStyle         ms;
+                    ms.cls            = p.name;
+                    ms.color          = p.color;
+                    ms.fill_opacity   = alpha;
+                    ms.stroke_opacity = alpha;
+                    groups.push_back(
+                        {std::move(ms), c.marker_symbol(mk.style, p.size, mk.edge_mix), false});
+                    for (size_t i = p.first; i < size_t{p.first} + p.count; ++i)
+                    {
+                        const vec3 data = point(i);
+                        if (!finite3(data))
+                            continue;
+                        Corner at = corner(data);
+                        bool   in = true;
+                        for (int face = 0; face < 6; ++face)
+                            in = in && inside(at, face) >= 0.0;
+                        const auto screen = in ? view.project(data) : std::nullopt;
+                        if (!screen)
+                            continue;
+                        Prim3D m;
+                        m.p[0]  = screen->x;
+                        m.p[1]  = screen->y;
+                        m.depth = screen->depth;
+                        m.group = gi;
+                        m.kind  = Prim3D::Marker;
+                        m.color = p.color;
+                        if (!geo.point_color.empty() && geo.point_color[i].a >= 0.0f)
+                        {
+                            m.color     = geo.point_color[i];
+                            m.has_color = true;
+                            m.opacity   = own_opacity(alpha * m.color.a);
+                        }
+                        if (!geo.point_size.empty())
+                        {
+                            if (!(geo.point_size[i] > 0.0f))
+                                continue;
+                            m.symbol = c.marker_symbol(mk.style, geo.point_size[i], mk.edge_mix);
+                        }
+                        if (fades)
+                        {
+                            m.color     = cue(m.color, data, p.depth_shade);
+                            m.has_color = true;
+                        }
+                        prims.push_back(m);
+                    }
+                    break;
+                }
+                case Kind::Triangles:
+                {
+                    const bool opaque = !p.translucent();
+                    groups.push_back({lit_group_style(p.name, alpha, opaque), -1, opaque});
+                    const auto   idx  = geo.triangles;
+                    const size_t last = std::min(idx.size(), size_t{p.first} + p.count);
+                    for (size_t t = p.first; t + 2 < last; t += 3)
+                    {
+                        if (idx[t] >= nv || idx[t + 1] >= nv || idx[t + 2] >= nv)
+                            continue;
+                        polygon.clear();
+                        for (size_t k = 0; k < 3; ++k)
+                        {
+                            polygon.push_back(corner(vertex(geo.vertices, idx[t + k])));
+                            polygon.back().normal = lt.world_normal(normal(idx[t + k]));
+                        }
+                        if (!std::all_of(polygon.begin(),
+                                         polygon.end(),
+                                         [&](const Corner& v) { return finite3(v.data); }))
+                            continue;
+                        const bool cut = clip_polygon();
+                        for (size_t k = 1; k + 1 < polygon.size(); ++k)
+                        {
+                            const std::array<const Corner*, 3> v{&polygon[0],
+                                                                 &polygon[k],
+                                                                 &polygon[k + 1]};
+                            std::array<vec3, 3>                at, w, n;
+                            std::array<Color, 3>               base;
+                            vec3                               mean{0, 0, 0};
+                            for (size_t q = 0; q < 3; ++q)
+                            {
+                                at[q] = v[q]->data;
+                                w[q]  = v[q]->world;
+                                n[q]  = v[q]->normal;
+                                mean += at[q] * (1.0 / 3.0);
+                                base[q] = by_value ? p.color_at(at[q].z) : p.color;
+                            }
+                            // Cutting through a corner leaves slivers without an area.
+                            if (cut && vec3_length_sq(vec3_cross(w[1] - w[0], w[2] - w[0])) < 1e-18)
+                                continue;
+                            add_triangle(gi,
+                                         at,
+                                         cue(lt.shade(base, w, n), mean, p.depth_shade),
+                                         by_value ? own_opacity(p.color_at(mean.z).a) : 1.0f);
+                        }
+                    }
+                    break;
+                }
+                case Kind::Edges:
+                case Kind::FloorLines:
+                {
+                    const bool on_floor = p.kind == Kind::FloorLines;
+                    groups.push_back(
+                        {stroke_group_style(p.name, p.color, p.over_faces ? 0.8f : 1.0f, alpha),
+                         -1,
+                         false});
+                    const std::vector<float> floor =
+                        on_floor ? module->floor_lines(s) : std::vector<float>{};
+                    const std::span<const float> verts =
+                        on_floor ? std::span<const float>(floor) : geo.vertices;
+                    const double floor_z = axes3d_box::back_plane(view.faces, 2, view.lo, view.hi);
+                    const size_t end     = on_floor
+                                               ? verts.size() / 6
+                                               : std::min(geo.edges.size(), size_t{p.first} + p.count);
+                    for (size_t k = p.first; k + 1 < end; k += 2)
+                    {
+                        const size_t ia = on_floor ? k : geo.edges[k];
+                        const size_t ib = on_floor ? k + 1 : geo.edges[k + 1];
+                        if (!on_floor && (ia >= nv || ib >= nv))
+                            continue;
+                        vec3         da    = vertex(verts, ia);
+                        vec3         db    = vertex(verts, ib);
+                        const double level = da.z;
+                        if (on_floor)
+                            da.z = db.z = floor_z;
+                        if (!finite3(da) || !finite3(db))
+                            continue;
+                        Corner a = corner(da);
+                        Corner b = corner(db);
+                        if (!clip_segment(a, b))
+                            continue;
+                        const vec3  mid = (a.data + b.data) * 0.5;
+                        Color       cc  = by_value ? p.color_at(on_floor ? level : mid.z) : p.color;
+                        const float opacity = by_value ? own_opacity(cc.a) : 1.0f;
+                        if (p.lit)
+                        {
+                            const vec3 rgb =
+                                lt.shade_point({cc.r, cc.g, cc.b},
+                                               (a.world + b.world) * 0.5,
+                                               vec3_normalize(lt.world_normal(normal(ia))
+                                                              + lt.world_normal(normal(ib))));
+                            cc = Color{static_cast<float>(rgb.x),
+                                       static_cast<float>(rgb.y),
+                                       static_cast<float>(rgb.z),
+                                       cc.a};
+                        }
+                        cc              = cue(cc, mid, p.depth_shade);
+                        const size_t n0 = prims.size();
+                        add_segment(gi, a.data, b.data, own ? &cc : nullptr);
+                        if (prims.size() == n0)
+                            continue;
+                        prims.back().opacity = opacity;
+                        if (p.over_faces)
+                            prims.back().depth =
+                                0.5f * (pulled_depth(a.world) + pulled_depth(b.world));
+                    }
+                    break;
+                }
+            }
         }
     }
 
@@ -2878,6 +2801,8 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const Figure& figure)
                 VectorStyle own;
                 if (p.has_color)
                     own.color = p.color;
+                if (p.opacity < 1.0f)
+                    own.fill_opacity = own.stroke_opacity = p.opacity;
                 c.w.use_marker(8, p.symbol >= 0 ? p.symbol : g.symbol, p.p[0], p.p[1], own);
                 break;
             }

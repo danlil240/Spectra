@@ -21,7 +21,7 @@
 #include "core/axes3d.hpp"
 #include "core/axes3d_box.hpp"
 #include "core/axis_scale.hpp"
-#include "draw/series/modules.hpp"
+#include "draw/series3d/modules.hpp"
 #include "core/text_metrics.hpp"
 #include "ui/theme/theme.hpp"
 #include "ui/viewmodel/figure_view_model.hpp"
@@ -81,9 +81,7 @@ Renderer::Renderer(Backend& backend, ui::ThemeManager& theme_mgr)
 std::vector<double> Renderer::triangle_sort_key(const SeriesGpuData& gpu,
                                                 const mat4&          model,
                                                 const Camera&        cam,
-                                                size_t               index_count,
-                                                float                series_alpha,
-                                                float                style_opacity)
+                                                size_t               index_count)
 {
     const bool ortho   = cam.projection_mode == Camera::ProjectionMode::Orthographic;
     const vec3 forward = vec3_normalize(cam.target - cam.position);
@@ -96,8 +94,6 @@ std::vector<double> Renderer::triangle_sort_key(const SeriesGpuData& gpu,
          {cam.position.x, cam.position.y, cam.position.z, forward.x, forward.y, forward.z})
         key.push_back(v);
     key.push_back(ortho ? 1.0 : 0.0);
-    key.push_back(series_alpha);
-    key.push_back(style_opacity);
     key.push_back(static_cast<double>(gpu.geometry_serial));
     key.push_back(static_cast<double>(index_count));
     return key;
@@ -126,18 +122,19 @@ void Renderer::upload_sorted_indices(SeriesGpuData& gpu)
     gpu.sorted_ready_serial = render_pass_serial_;
 }
 
-void Renderer::prepare_shape3d_sorted_indices(SeriesGpuData&       gpu,
-                                              const ShapeSeries3D& series,
-                                              const mat4&          model,
-                                              const Camera&        cam,
-                                              float                series_alpha,
-                                              float                style_opacity)
+void Renderer::prepare_shape3d_sorted_indices(SeriesGpuData&                     gpu,
+                                              const ShapeSeries3D&               series,
+                                              const mat4&                        model,
+                                              const Camera&                      cam,
+                                              std::span<const Series3DPrimitive> ranges)
 {
     const auto indices = series.indices();
     if (indices.empty() || indices.size() != gpu.index_count)
         return;   // not uploaded yet (or stale): draw unsorted this frame
 
-    auto key = triangle_sort_key(gpu, model, cam, indices.size(), series_alpha, style_opacity);
+    auto key = triangle_sort_key(gpu, model, cam, indices.size());
+    for (const Series3DPrimitive& r : ranges)
+        key.push_back(r.translucent() ? 1.0 : 0.0);
     if (key != gpu.sort_key)
     {
         const bool ortho   = cam.projection_mode == Camera::ProjectionMode::Orthographic;
@@ -148,9 +145,11 @@ void Renderer::prepare_shape3d_sorted_indices(SeriesGpuData&       gpu,
         // Sort each translucent shape on its own: the 3D pass orders (and may
         // draw) translucent shapes individually, so a shape's index block must
         // stay intact, exactly as if it were its own series.
-        for (const auto& r : series.draw_ranges())
+        const auto draw_ranges = series.draw_ranges();
+        for (size_t ri = 0; ri < std::min(ranges.size(), draw_ranges.size()); ++ri)
         {
-            if (!shape3d_range_transparent(r, series_alpha, style_opacity))
+            const auto& r = draw_ranges[ri];
+            if (!ranges[ri].translucent())
                 continue;
             const size_t shape_end =
                 std::min<size_t>(shapes.size(), static_cast<size_t>(r.first_shape) + r.shape_count);
@@ -174,16 +173,14 @@ void Renderer::prepare_mesh_sorted_indices(SeriesGpuData&            gpu,
                                            std::span<const uint32_t> indices,
                                            std::span<const float>    vertices,
                                            const mat4&               model,
-                                           const Camera&             cam,
-                                           float                     series_alpha,
-                                           float                     style_opacity)
+                                           const Camera&             cam)
 {
     if (indices.empty() || indices.size() != gpu.index_count)
         return;   // not uploaded yet (or stale): draw unsorted this frame
     if (indices.size() / 3 > kMaxSortedMeshTriangles)
         return;   // too large to re-sort per camera move: draw in generation order
 
-    auto key = triangle_sort_key(gpu, model, cam, indices.size(), series_alpha, style_opacity);
+    auto key = triangle_sort_key(gpu, model, cam, indices.size());
     if (key != gpu.sort_key)
     {
         const bool ortho   = cam.projection_mode == Camera::ProjectionMode::Orthographic;
@@ -1252,20 +1249,23 @@ void Renderer::render_axes(AxesBase&   axes,
             contour_floor_z_   = static_cast<float>(fz + inset);
         }
 
-        // Collect visible series with their distances.
+        // Visible series, or parts of one, with their distances.
         struct SortEntry
         {
-            Series*  series;
-            float    distance;
-            int      shape3d_range = kShape3DAllRanges;
-            uint32_t first_shape   = 0;   // translucent shape run within shape3d_range
-            uint32_t shape_count   = 0;   // 0 = the whole range
+            Series*      series;
+            float        distance;
+            Series3DPart part;
         };
         std::vector<SortEntry> opaque_entries;
         std::vector<SortEntry> transparent_entries;
         const size_t           series_count = axes.series().size();
         opaque_entries.reserve(series_count);
         transparent_entries.reserve(series_count);
+        auto distance_of = [&](const vec3& centroid)
+        {
+            const vec3 world = mat4_mul_vec4(model_mat, vec4{centroid, 1.0}).xyz();
+            return static_cast<float>(vec3_length(world - cam_pos));
+        };
 
         for (auto& series_ptr : axes.series())
         {
@@ -1273,18 +1273,10 @@ void Renderer::render_axes(AxesBase&   axes,
                 continue;
 
             // Check visibility via SeriesViewModel when available.
-            bool             visible = false;
-            SeriesViewModel* svm_ptr = nullptr;
-            if (figure_vm_)
-            {
-                auto& svm = figure_vm_->get_or_create_series_vm(series_ptr.get());
-                visible   = svm.effective_visible();
-                svm_ptr   = &svm;
-            }
-            else
-            {
-                visible = series_ptr->visible();
-            }
+            const bool visible =
+                figure_vm_
+                    ? figure_vm_->get_or_create_series_vm(series_ptr.get()).effective_visible()
+                    : series_ptr->visible();
             if (!visible)
                 continue;
 
@@ -1297,156 +1289,85 @@ void Renderer::render_axes(AxesBase&   axes,
                 gpu_it = series_gpu_data_.find(series_ptr.get());
             }
 
-            // Centroid for the distance from the camera, by cached series type.  It
-            // scans every point, so it is recomputed only when the series changed.
-            vec3 centroid{0.0f, 0.0f, 0.0f};
-            if (gpu_it != series_gpu_data_.end())
+            if (gpu_it == series_gpu_data_.end())
+                continue;
+            SeriesGpuData&        gpu    = gpu_it->second;
+            const Series3DModule* module = gpu.module3d;
+
+            // Centroid for the distance from the camera.  It scans every point, so
+            // it is recomputed only when the series changed.
+            const uint64_t generation = series_ptr->change_generation();
+            if (module && gpu.centroid_generation != generation)
             {
-                SeriesGpuData& gpu        = gpu_it->second;
-                const uint64_t generation = series_ptr->change_generation();
-                if (gpu.type != SeriesType::Unknown && gpu.centroid_generation != generation)
-                {
-                    gpu.centroid = {0.0f, 0.0f, 0.0f};
-                    switch (gpu.type)
-                    {
-                        case SeriesType::Line3D:
-                            gpu.centroid =
-                                static_cast<LineSeries3D*>(series_ptr.get())->compute_centroid();
-                            break;
-                        case SeriesType::Scatter3D:
-                            gpu.centroid =
-                                static_cast<ScatterSeries3D*>(series_ptr.get())->compute_centroid();
-                            break;
-                        case SeriesType::Surface3D:
-                            gpu.centroid =
-                                static_cast<SurfaceSeries*>(series_ptr.get())->compute_centroid();
-                            break;
-                        case SeriesType::Mesh3D:
-                            gpu.centroid =
-                                static_cast<MeshSeries*>(series_ptr.get())->compute_centroid();
-                            break;
-                        case SeriesType::Shape3D:
-                            gpu.centroid =
-                                static_cast<ShapeSeries3D*>(series_ptr.get())->compute_centroid();
-                            break;
-                        default:
-                            break;
-                    }
-                    gpu.centroid_generation = generation;
-                }
-                centroid = gpu.centroid;
+                gpu.centroid            = module->centroid(*series_ptr);
+                gpu.centroid_generation = generation;
+            }
+            const float dist = distance_of(gpu.centroid);
+
+            float       opacity = 1.0f;
+            const Color color   = drawn_color(*series_ptr, opacity);
+            if (!module)   // a plugin's
+            {
+                (color.a < 0.99f ? transparent_entries : opaque_entries)
+                    .push_back({series_ptr.get(), dist, {}});
+                continue;
             }
 
-            // Transform centroid to world space via model matrix
-            vec4 world_c   = mat4_mul_vec4(model_mat, {centroid.x, centroid.y, centroid.z, 1.0f});
-            vec3 world_pos = {world_c.x, world_c.y, world_c.z};
-            auto dist      = static_cast<float>(vec3_length(world_pos - cam_pos));
+            // What blends is drawn after everything opaque, from far to near, and
+            // so are its own triangles: its far folds must not cover its near ones.
+            series3d_draws_.clear();
+            module->build(series_view(*series_ptr, color, opacity), series3d_draws_);
+            gpu.sorted_ready_slot = -1;
+            if (module != &SHAPES3D_MODULE)
+            {
+                if (series3d_draws_.empty())
+                    continue;
+                // The first is the series itself; lines on it are drawn along with it.
+                const Series3DPrimitive& main   = series3d_draws_.front();
+                const bool               blends = main.translucent();
+                if (blends && main.kind == Series3DPrimitive::Kind::Triangles)
+                {
+                    const Series3DGeometry g = module->geometry(*series_ptr);
+                    prepare_mesh_sorted_indices(gpu, g.triangles, g.vertices, model_mat, cam);
+                }
+                (blends ? transparent_entries : opaque_entries)
+                    .push_back({series_ptr.get(), dist, {}});
+                continue;
+            }
 
-            // Read color/opacity via SeriesViewModel when available.
-            const float opacity = svm_ptr ? svm_ptr->effective_opacity() : series_ptr->opacity();
-            const float effective_alpha =
-                (svm_ptr ? svm_ptr->effective_color() : series_ptr->color()).a * opacity;
             // A shape series may mix opaque and translucent per-shape colours.
             // Its opaque ranges draw with the other opaque geometry (depth
             // write on).  Every translucent shape joins the sorted transparent
             // pass at its own centroid, even when same-colour shapes share one
             // range, so other series can interleave between them exactly as if
             // each shape were submitted separately.
-            if (gpu_it != series_gpu_data_.end() && gpu_it->second.type == SeriesType::Shape3D)
+            const auto* sh3d       = static_cast<ShapeSeries3D*>(series_ptr.get());
+            const auto  ranges     = sh3d->draw_ranges();
+            const auto  shapes     = sh3d->shape_ranges();
+            const auto  is_blended = [](const Series3DPrimitive& p) { return p.translucent(); };
+            if (std::any_of(series3d_draws_.begin(), series3d_draws_.end(), is_blended))
+                prepare_shape3d_sorted_indices(gpu, *sh3d, model_mat, cam, series3d_draws_);
+            if (!std::all_of(series3d_draws_.begin(), series3d_draws_.end(), is_blended))
+                opaque_entries.push_back({series_ptr.get(), dist, {.opaque_only = true}});
+            for (size_t ri = 0; ri < series3d_draws_.size(); ++ri)
             {
-                const auto* sh3d        = static_cast<ShapeSeries3D*>(series_ptr.get());
-                const auto  ranges      = sh3d->draw_ranges();
-                const auto  shapes      = sh3d->shape_ranges();
-                bool        has_opaque  = false;
-                bool        has_blended = false;
-                for (const auto& r : ranges)
-                    has_blended =
-                        has_blended || shape3d_range_transparent(r, effective_alpha, opacity);
-                gpu_it->second.sorted_ready_slot = -1;
-                if (has_blended)
-                    prepare_shape3d_sorted_indices(gpu_it->second,
-                                                   *sh3d,
-                                                   model_mat,
-                                                   cam,
-                                                   effective_alpha,
-                                                   opacity);
-                for (size_t ri = 0; ri < ranges.size(); ++ri)
+                if (!series3d_draws_[ri].translucent())
+                    continue;
+                const auto&  r = ranges[ri];
+                const size_t shape_end =
+                    std::min<size_t>(shapes.size(),
+                                     static_cast<size_t>(r.first_shape) + r.shape_count);
+                for (size_t si = r.first_shape; si < shape_end; ++si)
                 {
-                    if (!shape3d_range_transparent(ranges[ri], effective_alpha, opacity))
-                    {
-                        has_opaque = true;
-                        continue;
-                    }
-                    const auto&  r = ranges[ri];
-                    const size_t shape_end =
-                        std::min<size_t>(shapes.size(),
-                                         static_cast<size_t>(r.first_shape) + r.shape_count);
-                    for (size_t si = r.first_shape; si < shape_end; ++si)
-                    {
-                        const vec3 sc = shape3d_block_centroid(*sh3d,
-                                                               shapes[si].first_index,
-                                                               shapes[si].index_count);
-                        const vec4 sw = mat4_mul_vec4(model_mat, {sc.x, sc.y, sc.z, 1.0f});
-                        const auto sd =
-                            static_cast<float>(vec3_length(vec3{sw.x, sw.y, sw.z} - cam_pos));
-                        transparent_entries.push_back({series_ptr.get(),
-                                                       sd,
-                                                       static_cast<int>(ri),
-                                                       static_cast<uint32_t>(si),
-                                                       1u});
-                    }
+                    const auto& shape = shapes[si];
+                    transparent_entries.push_back(
+                        {series_ptr.get(),
+                         distance_of(
+                             shape3d_block_centroid(*sh3d, shape.first_index, shape.index_count)),
+                         {.part  = static_cast<int>(ri),
+                          .first = shape.first_index,
+                          .count = shape.index_count}});
                 }
-                if (has_opaque)
-                    opaque_entries.push_back({series_ptr.get(), dist, kShape3DOpaqueRanges});
-                continue;
-            }
-
-            bool is_transparent = effective_alpha < 0.99f;
-            // Colormap alpha, or a translucent user colormap, makes a surface
-            // translucent per vertex.
-            const bool cmap_alpha =
-                gpu_it != series_gpu_data_.end() && gpu_it->second.type == SeriesType::Surface3D
-                && static_cast<SurfaceSeries*>(series_ptr.get())->is_transparent();
-            is_transparent = is_transparent || cmap_alpha;
-            // A translucent solid surface or mesh draws its own triangles back
-            // to front, so its far folds do not blend over its near ones.
-            if (gpu_it != series_gpu_data_.end())
-            {
-                auto& gd             = gpu_it->second;
-                gd.sorted_ready_slot = -1;
-                const bool blends    = effective_alpha < 0.99f || cmap_alpha;
-                if (blends && gd.type == SeriesType::Surface3D)
-                {
-                    auto* surf = static_cast<SurfaceSeries*>(series_ptr.get());
-                    if (!surf->wireframe() && surf->is_mesh_generated())
-                        prepare_mesh_sorted_indices(gd,
-                                                    surf->mesh().indices,
-                                                    surf->mesh().vertices,
-                                                    model_mat,
-                                                    cam,
-                                                    effective_alpha,
-                                                    opacity);
-                }
-                else if (blends && gd.type == SeriesType::Mesh3D
-                         && !static_cast<MeshSeries*>(series_ptr.get())->wireframe())
-                {
-                    auto* mesh = static_cast<MeshSeries*>(series_ptr.get());
-                    prepare_mesh_sorted_indices(gd,
-                                                mesh->indices(),
-                                                mesh->vertices(),
-                                                model_mat,
-                                                cam,
-                                                effective_alpha,
-                                                opacity);
-                }
-            }
-            if (is_transparent)
-            {
-                transparent_entries.push_back({series_ptr.get(), dist});
-            }
-            else
-            {
-                opaque_entries.push_back({series_ptr.get(), dist});
             }
         }
 
@@ -1474,11 +1395,11 @@ void Renderer::render_axes(AxesBase&   axes,
             if (merged > 0)
             {
                 SortEntry& last = transparent_entries[merged - 1];
-                if (e.shape_count > 0 && last.shape_count > 0 && last.series == e.series
-                    && last.shape3d_range == e.shape3d_range
-                    && last.first_shape + last.shape_count == e.first_shape)
+                if (e.part.count > 0 && last.part.count > 0 && last.series == e.series
+                    && last.part.part == e.part.part
+                    && last.part.first + last.part.count == e.part.first)
                 {
-                    last.shape_count += e.shape_count;
+                    last.part.count += e.part.count;
                     continue;
                 }
             }
@@ -1487,21 +1408,15 @@ void Renderer::render_axes(AxesBase&   axes,
         transparent_entries.resize(merged);
 
         // Render opaque first, then transparent
-        for (auto& entry : opaque_entries)
-        {
-            render_series(*entry.series, viewport, nullptr, 0.0, 0.0, entry.shape3d_range);
-        }
-        for (auto& entry : transparent_entries)
-        {
-            render_series(*entry.series,
-                          viewport,
-                          nullptr,
-                          0.0,
-                          0.0,
-                          entry.shape3d_range,
-                          entry.first_shape,
-                          entry.shape_count);
-        }
+        for (const auto* entries : {&opaque_entries, &transparent_entries})
+            for (const SortEntry& e : *entries)
+            {
+                auto gpu_it = series_gpu_data_.find(e.series);
+                if (gpu_it->second.type == SeriesType::Module3D)
+                    render_series3d(*e.series, gpu_it->second, e.part);
+                else
+                    render_series(*e.series, viewport);
+            }
 
         // Selection highlight on top of all 3D series
         render_selection_highlight(axes, viewport);

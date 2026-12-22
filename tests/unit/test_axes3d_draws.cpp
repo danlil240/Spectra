@@ -12,6 +12,8 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -19,10 +21,13 @@
 #include <spectra/axes3d.hpp>
 #include <spectra/export.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
 #include <spectra/series_shapes3d.hpp>
 
 #include "core/axes3d.hpp"
+#include "draw/axes3d_view.hpp"
+#include "draw/series3d_module.hpp"
 #include "render/renderer.hpp"
 #include "ui/theme/theme.hpp"
 
@@ -488,6 +493,254 @@ TEST(Axes3DDraws, OpacityIsAppliedOnce)
     EXPECT_NEAR(alphas[0], 0.3f, 1e-6f);   // the sphere: its own alpha times the opacity
     for (size_t i = 1; i < alphas.size(); ++i)
         EXPECT_NEAR(alphas[i], 0.5f, 1e-6f);
+}
+
+TEST(Axes3DDraws, EveryTypeIsFoundAndListsWhatItDraws)
+{
+    std::set<std::string> found;
+    for (const Scene& scene : kScenes)
+    {
+        Figure fig({.width = 1200, .height = 800});
+        scene.fill(fig);
+        for (auto& axes : fig.all_axes())
+            for (auto& s : axes->series())
+            {
+                const Series3DModule* module = find_series3d_module(*s);
+                ASSERT_NE(module, nullptr);
+                if (module->prepare)
+                    module->prepare(*s);
+                std::vector<Series3DPrimitive> draws;
+                module->build(
+                    SeriesView{.series = *s, .color = s->color(), .background = colors::white},
+                    draws);
+                const Series3DGeometry g = module->geometry(*s);
+                for (const Series3DPrimitive& p : draws)
+                {
+                    using Kind = Series3DPrimitive::Kind;
+                    if (p.kind == Kind::FloorLines)
+                    {
+                        EXPECT_FALSE(module->floor_lines(*s).empty()) << module->name;
+                        continue;
+                    }
+                    const size_t size = p.kind == Kind::Triangles ? g.triangles.size()
+                                        : p.kind == Kind::Edges   ? g.edges.size()
+                                                                  : g.x.size();
+                    ASSERT_GT(p.count, 0u) << module->name;
+                    EXPECT_LE(size_t{p.first} + p.count, size) << module->name;
+                }
+                if (!draws.empty())   // a line of one point draws nothing
+                    found.insert(module->name);
+            }
+    }
+    EXPECT_EQ(found.size(), 5u) << "every module has a series in the scenes";
+
+    LineSeries line;
+    EXPECT_EQ(find_series3d_module(line), nullptr);
+}
+
+TEST(Axes3DDraws, EmptiedMeshDisappears)
+{
+    Figure   fig({.width = 1200, .height = 800});
+    auto&    mesh = cell(fig, 1).mesh(kMeshVertices, kMeshIndices);
+    GpuFrame frame(fig);
+    auto     drawn = [&]
+    {
+        uint32_t indices = 0;
+        for (const LoggedDraw& d : frame.backend.draws)
+            indices += d.pipeline == PipelineType::Mesh3D ? d.vertices : 0;
+        return indices;
+    };
+    EXPECT_EQ(drawn(), kMeshIndices.size());
+    mesh.set_vertices({});
+    frame.draw(fig);
+    EXPECT_EQ(drawn(), 0u);
+    mesh.set_vertices(kMeshVertices);
+    frame.draw(fig);
+    EXPECT_EQ(drawn(), kMeshIndices.size());
+}
+
+// Creating a texture waits for the GPU: only when its colormap changes.
+TEST(Axes3DDraws, ColormapTextureIsKept)
+{
+    Figure fig({.width = 1200, .height = 800});
+    auto&  s = cell(fig, 1).surface(kGrid, kGrid, heights());
+    s.colormap(ColormapType::Viridis).show_edges(true).contour_projection(true);
+    GpuFrame frame(fig);
+    auto     textures = [&]
+    {
+        frame.backend.uploads.clear();
+        frame.draw(fig);
+        return frame.backend.uploads.find("texture");
+    };
+    EXPECT_EQ(textures(), std::string::npos);
+    s.colormap(ColormapType::Plasma);
+    EXPECT_NE(textures(), std::string::npos);
+    EXPECT_EQ(textures(), std::string::npos);
+}
+
+TEST(Axes3DDraws, PointWithoutAUsableSizeTakesTheSeriesSize)
+{
+    auto draw = [](const std::vector<float>& sizes)
+    {
+        Figure fig({.width = 1200, .height = 800});
+        cell(fig, 1).scatter3d(kX, kY, kZ).size(7.0f).sizes(sizes);
+        GpuFrame frame(fig);
+        return std::pair{frame.backend.geometry_of(PipelineType::Scatter3D),
+                         SvgExporter::to_string(fig)};
+    };
+    EXPECT_EQ(draw({4.0f, NAN, -1.0f, 8.0f, 5.0f}), draw({4.0f, 7.0f, 0.0f, 8.0f, 5.0f}));
+}
+
+// The numbers of every element of class `cls` drawn in `svg`: the coordinates of
+// its paths, lines or markers.
+struct SvgPart
+{
+    std::string        text;
+    std::vector<float> xy;
+};
+
+std::vector<SvgPart> parts_of(const std::string& svg, const std::string& cls)
+{
+    std::vector<SvgPart> out;
+    for (size_t at = 0; (at = svg.find("<g class=\"" + cls + "\"", at)) != std::string::npos; ++at)
+    {
+        const size_t end = svg.find("</g>", at);
+        for (size_t e = svg.find('>', at); (e = svg.find('<', e + 1)) < end;)
+        {
+            SvgPart part{svg.substr(e, svg.find('>', e) - e), {}};
+            for (const char* key :
+                 {" d=\"M", " x1=\"", " y1=\"", " x2=\"", " y2=\"", " x=\"", " y=\""})
+            {
+                const size_t k = part.text.find(key);
+                if (k == std::string::npos)
+                    continue;
+                std::string v = part.text.substr(k + std::string(key).size());
+                v             = v.substr(0, v.find_first_of("Z\""));
+                std::replace(v.begin(), v.end(), 'L', ' ');
+                std::istringstream in(v);
+                for (float f = 0.0f; in >> f;)
+                    part.xy.push_back(f);
+            }
+            out.push_back(std::move(part));
+        }
+    }
+    return out;
+}
+
+bool has_corner(const SvgPart& part, const Axes3DView::ScreenPoint& p)
+{
+    for (size_t i = 0; i + 1 < part.xy.size(); i += 2)
+        if (std::abs(part.xy[i] - p.x) < 0.1f && std::abs(part.xy[i + 1] - p.y) < 0.1f)
+            return true;
+    return false;
+}
+
+// A grid cell is two triangles.  Split along the other diagonal, the surface has
+// other folds.
+TEST(Axes3DDraws, ExportFoldsASurfaceLikeTheWindow)
+{
+    Figure                   fig({.width = 600, .height = 500});
+    auto&                    ax = fig.subplot3d(1, 1, 1);
+    const std::vector<float> grid{0.0f, 1.0f};
+    ax.surface(grid, grid, std::vector<float>{0.0f, 1.0f, 0.0f, 0.0f});
+    fig.compute_layout();
+    const Axes3DView view  = axes3d_view(ax);
+    const auto       parts = parts_of(SvgExporter::to_string(fig), "surface");
+    ASSERT_EQ(parts.size(), 2u);
+    for (const SvgPart& triangle : parts)
+    {
+        EXPECT_TRUE(has_corner(triangle, *view.project({1.0, 0.0, 1.0}))) << triangle.text;
+        EXPECT_TRUE(has_corner(triangle, *view.project({0.0, 1.0, 0.0}))) << triangle.text;
+    }
+}
+
+TEST(Axes3DDraws, ExportLightsAWireframeSurfaceLikeTheWindow)
+{
+    auto first_line = [](bool lit)
+    {
+        Figure fig({.width = 600, .height = 500});
+        auto&  ax = fig.subplot3d(1, 1, 1);
+        ax.surface(kGrid, kGrid, heights()).wireframe(true).color(Color{0.8f, 0.4f, 0.2f});
+        ax.light_dir(0.0f, 0.0f, -1.0f);   // from below: the upper side is in the shade
+        ax.lighting_enabled(lit);
+        fig.compute_layout();
+        const auto parts = parts_of(SvgExporter::to_string(fig), "surface-wire");
+        return parts.empty() ? std::string{} : parts.front().text;
+    };
+    EXPECT_FALSE(first_line(true).empty());
+    EXPECT_NE(first_line(true), first_line(false));   // the same line in another colour
+}
+
+TEST(Axes3DDraws, ExportKeepsTheAlphaOfAColormap)
+{
+    Figure      fig({.width = 1200, .height = 500});
+    const Color stops[] = {{0.0f, 0.0f, 1.0f, 0.2f}, {1.0f, 0.0f, 0.0f, 0.2f}};
+    const auto  faint   = Colormap::from_colors(stops);
+    fig.subplot3d(1, 2, 1).surface(kGrid, kGrid, heights()).colormap(faint);
+    fig.subplot3d(1, 2, 2).scatter3d(kX, kY, kZ).color_values(kZ).colormap(faint);
+    fig.compute_layout();
+    const std::string svg = SvgExporter::to_string(fig);
+    for (const char* cls : {"surface", "scatter3d"})
+    {
+        const auto parts = parts_of(svg, cls);
+        ASSERT_FALSE(parts.empty()) << cls;
+        for (const SvgPart& part : parts)
+            EXPECT_NE(part.text.find("fill-opacity=\"0.2\""), std::string::npos) << part.text;
+    }
+}
+
+// What the axes limits leave out is not drawn, and what they cut is cut there.
+TEST(Axes3DDraws, ExportClipsSeriesToTheLimits)
+{
+    Figure fig({.width = 600, .height = 500});
+    auto&  ax = fig.subplot3d(1, 1, 1);
+    ax.line3d(std::vector<float>{0.0f, 0.0f},
+              std::vector<float>{0.0f, 0.0f},
+              std::vector<float>{-3.0f, 3.0f});
+    ax.scatter3d(std::vector<float>{0.5f, 0.5f},
+                 std::vector<float>{0.5f, 0.5f},
+                 std::vector<float>{0.5f, 3.0f});
+    const std::vector<float>    triangle{0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 2, 0, 0, 1};
+    const std::vector<uint32_t> indices{0, 1, 2};
+    ax.mesh(triangle, indices);
+    ax.surface(kGrid, kGrid, heights()).contour_projection(true).opacity(0.5f);
+    ax.xlim(0.0, 1.0);
+    ax.ylim(0.0, 1.0);
+    ax.zlim(-1.0, 1.0);
+    fig.compute_layout();
+    const Axes3DView  view = axes3d_view(ax);
+    const std::string svg  = SvgExporter::to_string(fig);
+
+    const auto line = parts_of(svg, "line3d");
+    ASSERT_EQ(line.size(), 1u);
+    EXPECT_TRUE(has_corner(line[0], *view.project({0.0, 0.0, -1.0}))) << line[0].text;
+    EXPECT_TRUE(has_corner(line[0], *view.project({0.0, 0.0, 1.0}))) << line[0].text;
+
+    EXPECT_EQ(parts_of(svg, "scatter3d").size(), 1u);
+
+    const auto mesh = parts_of(svg, "mesh");
+    ASSERT_EQ(mesh.size(), 2u);   // the triangle without its tip has four corners
+    size_t cut = 0;
+    for (const SvgPart& part : mesh)
+        cut += has_corner(part, *view.project({0.5, 0.0, 1.0})) ? 1 : 0;
+    EXPECT_GE(cut, 1u);
+
+    // Contours lie on the floor: inside its outline.
+    std::vector<Axes3DView::ScreenPoint> floor;
+    for (const vec3& p : {vec3{0, 0, -1}, vec3{1, 0, -1}, vec3{1, 1, -1}, vec3{0, 1, -1}})
+        floor.push_back(*view.project(p));
+    const auto contours = parts_of(svg, "surface-contours");
+    ASSERT_FALSE(contours.empty());
+    const auto [lo, hi] =
+        std::minmax_element(floor.begin(),
+                            floor.end(),
+                            [](const auto& a, const auto& b) { return a.x < b.x; });
+    for (const SvgPart& part : contours)
+        for (size_t i = 0; i < part.xy.size(); i += 2)
+        {
+            EXPECT_GE(part.xy[i], lo->x - 0.5f) << part.text;
+            EXPECT_LE(part.xy[i], hi->x + 0.5f) << part.text;
+        }
 }
 
 // Tick labels are placed first; an arrow label gives way to them, not they to it.

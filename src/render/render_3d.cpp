@@ -1,4 +1,4 @@
-// render_3d.cpp — what a 3D axes draws around its series: grid, box, ticks, arrows.
+// render_3d.cpp — what a 3D axes draws: grid, box, ticks, arrows and its series.
 // Split from renderer.cpp for focused module ownership.
 
 #include "renderer.hpp"
@@ -13,6 +13,7 @@
 
 #include "draw/axes3d_frame.hpp"
 #include "draw/axes3d_view.hpp"
+#include "draw/scatter_marker.hpp"
 #include "ui/theme/theme.hpp"
 
 namespace spectra
@@ -410,6 +411,176 @@ void Renderer::render_arrows(Axes3D& axes, const Axes3DView& view)
         std::memcpy(restore_ubo.model, view.model.m, 16 * sizeof(float));
         backend_.upload_buffer(frame_ubo_buffer_, &restore_ubo, sizeof(FrameUBO));
         backend_.bind_buffer(frame_ubo_buffer_, 0);
+    }
+}
+
+void Renderer::render_series3d(Series& series, SeriesGpuData& gpu, const Series3DPart& part)
+{
+    float       opacity = 1.0f;
+    const Color color   = drawn_color(series, opacity);
+    const auto& style   = series.plot_style();
+
+    SeriesPushConstants pc{};
+    pc.line_style  = static_cast<uint32_t>(style.line_style);
+    pc.marker_type = static_cast<uint32_t>(style.marker_style);
+    pc.marker_size = style.marker_size;
+    pc.opacity     = 1.0f;   // color[3] holds it
+
+    SeriesView view = series_view(series, color, opacity);
+    view.part       = part.part;
+    series3d_draws_.clear();
+    gpu.module3d->build(view, series3d_draws_);
+    if (part.opaque_only)
+        std::erase_if(series3d_draws_, [](const Series3DPrimitive& p) { return p.translucent(); });
+    if (part.count > 0 && !series3d_draws_.empty())
+    {
+        series3d_draws_.front().first = part.first;
+        series3d_draws_.front().count = part.count;
+    }
+    draw_series3d_primitives(gpu, pc, /*overlay=*/false);
+}
+
+void Renderer::draw_series3d_primitives(SeriesGpuData&             gpu,
+                                        const SeriesPushConstants& base,
+                                        bool                       overlay)
+{
+    using Kind = Series3DPrimitive::Kind;
+
+    PipelineHandle mesh_bound{};   // no other kind is drawn between shapes
+    for (const Series3DPrimitive& p : series3d_draws_)
+    {
+        const size_t uploaded = p.kind == Kind::Triangles    ? gpu.index_count
+                                : p.kind == Kind::Edges      ? gpu.aux_index_count
+                                : p.kind == Kind::FloorLines ? gpu.aux_vertex_count
+                                                             : gpu.uploaded_count;
+        if (!gpu.ssbo || p.first >= uploaded)
+            continue;
+        const auto available = static_cast<uint32_t>(uploaded) - p.first;
+        const auto count = p.kind == Kind::FloorLines ? available : std::min(p.count, available);
+        const bool blend = p.translucent() && !overlay;
+
+        SeriesPushConstants pc = base;
+        pc.color[0]            = p.color.r;
+        pc.color[1]            = p.color.g;
+        pc.color[2]            = p.color.b;
+        pc.color[3]            = p.color.a;
+        if (p.lit)
+        {
+            pc._pad2[0] = p.material.ambient;
+            pc._pad2[1] = p.material.specular;
+            if (p.material.shininess > 0.0f)
+            {
+                pc.marker_size = p.material.shininess;
+                pc.marker_type = 0;
+            }
+        }
+        switch (p.kind)
+        {
+            case Kind::Polyline:
+                if (count < 2 || !require_pipeline(line3d_pipeline_, "3D line"))
+                    break;
+                pc.line_width = p.size;
+                pc._pad2[0]   = p.depth_shade;   // line3d.frag
+                cmd().bind_pipeline(blend ? line3d_transparent_pipeline_ : line3d_pipeline_);
+                cmd().push_constants(pc);
+                cmd().bind_buffer(gpu.ssbo, 0);
+                cmd().draw((count - 1) * 6, p.first * 6);
+                break;
+            case Kind::Markers:
+            {
+                if (!require_pipeline(scatter3d_pipeline_, "3D scatter"))
+                    break;
+                const ScatterMarkerParams marker =
+                    resolve_scatter_marker(p.marker,
+                                           p.colormap != nullptr,
+                                           plot_colors().bg_canvas.luminance());
+                // scatter3d.vert: 1 reads each point's own colour and size; 2 only
+                // its size, and adds point_size to it.
+                const bool per_point = gpu.ssbo_stride_floats == 8;
+                pc.marker_type       = marker.marker_type;
+                pc._pad2[0]          = !per_point ? 0.0f : p.flat ? 2.0f : 1.0f;
+                pc._pad2[1]          = marker.edge_mix;
+                pc.point_size        = per_point && p.flat ? p.grow : p.size + p.grow;
+                pc.dash_total        = p.depth_shade;
+                cmd().bind_pipeline(blend ? scatter3d_transparent_pipeline_ : scatter3d_pipeline_);
+                cmd().push_constants(pc);
+                cmd().bind_buffer(gpu.ssbo, 0);
+                cmd().draw_instanced(6, count, 0, p.first);
+                break;
+            }
+            case Kind::Triangles:
+            case Kind::Edges:
+            case Kind::FloorLines:
+            {
+                const bool faces = p.kind == Kind::Triangles;
+                if (faces && !p.colormap)
+                {
+                    if (!require_pipeline(mesh3d_pipeline_, "3D mesh"))
+                        break;
+                    const PipelineHandle pipeline =
+                        blend ? mesh3d_transparent_pipeline_ : mesh3d_pipeline_;
+                    cmd().push_constants(pc);
+                    // Shapes of many colours: the buffers are the same for all.
+                    if (pipeline.id != mesh_bound.id)
+                    {
+                        mesh_bound = pipeline;
+                        cmd().bind_pipeline(pipeline);
+                        cmd().bind_buffer(gpu.ssbo, 0);
+                        cmd().bind_index_buffer(sorted_index_buffer_or(gpu, blend));
+                    }
+                    cmd().draw_indexed(count, p.first, 0);
+                    break;
+                }
+                else
+                {
+                    // surface3d.vert / .frag.  They always declare the lookup table.
+                    if (!require_pipeline(surface3d_pipeline_, "3D surface")
+                        || !require_pipeline(surface_wireframe3d_pipeline_, "3D wireframe"))
+                        break;
+                    // Without a colormap any will do: keep the series' own.
+                    const TextureHandle lut =
+                        p.colormap || !gpu.lut_texture
+                            ? colormap_lut(gpu, p.colormap ? *p.colormap : Colormap{})
+                            : gpu.lut_texture;
+                    if (!lut)
+                        break;
+                    pc.dash_count      = p.colormap && !p.colormap->is_none() ? 1 : 0;
+                    pc.dash_pattern[0] = p.value_min;
+                    pc.dash_pattern[1] = p.value_max;
+                    pc.dash_pattern[2] = p.value_alpha ? 1.0f : 0.0f;
+                    pc.dash_pattern[3] = p.alpha_min;
+                    pc.dash_pattern[4] = p.alpha_max;
+                    // Unlit lines: on the faces (pulled towards the camera, so they win
+                    // the depth test), on the floor, or without faces.
+                    pc.dash_pattern[5] = p.kind == Kind::FloorLines ? 2.0f
+                                         : faces || p.lit           ? 0.0f
+                                         : p.over_faces             ? 1.0f
+                                                                    : 3.0f;
+                    if (p.kind == Kind::FloorLines)
+                        pc.dash_pattern[6] = contour_floor_z_;
+                    if (faces)
+                        cmd().bind_pipeline(blend ? surface3d_transparent_pipeline_
+                                                  : surface3d_pipeline_);
+                    else
+                        cmd().bind_pipeline(blend && p.kind == Kind::Edges
+                                                ? surface_wireframe3d_transparent_pipeline_
+                                                : surface_wireframe3d_pipeline_);
+                    cmd().bind_texture(lut, 1);
+                }
+                cmd().push_constants(pc);
+                if (p.kind == Kind::FloorLines)
+                {
+                    cmd().bind_buffer(gpu.aux_vertex_buffer, 0);
+                    cmd().draw(count, p.first);
+                    break;
+                }
+                cmd().bind_buffer(gpu.ssbo, 0);
+                cmd().bind_index_buffer(faces ? sorted_index_buffer_or(gpu, blend)
+                                              : gpu.aux_index_buffer);
+                cmd().draw_indexed(count, p.first, 0);
+                break;
+            }
+        }
     }
 }
 

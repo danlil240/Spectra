@@ -109,6 +109,8 @@ summarise the main changes rather than listing every commit.
 - SVG and PDF exports draw the box of a 3D axes as the screen does: its edges have tick marks, a
   long axis name no longer removes tick labels, labels that do not fit in the subplot are left out,
   a zoomed-in plot fills the subplot's margins, and a surface covers the axis arrows behind it.
+- `opacity()` is applied once in windows and PNG images. It was applied twice, so a line, marker,
+  bar or surface at 0.5 was drawn at 0.25; SVG and PDF files were right.
 
 ## [0.6.0] - 2026-12-18
 

@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -449,6 +450,44 @@ TEST(Axes3DDraws, ExportSortsTheArrowsWithTheSeries)
     ASSERT_NE(head, std::string::npos);
     const std::string group = svg.substr(head, svg.find("</g>", head) - head);
     EXPECT_EQ(group.find("fill=\"#000000\""), std::string::npos) << group;
+}
+
+// The colour a shader is given carries the opacity, so the push constant that
+// multiplies it must not hold it again: 0.5 used to be drawn as 0.25.
+TEST(Axes3DDraws, OpacityIsAppliedOnce)
+{
+    Figure fig({.width = 1200, .height = 800});
+    fig.subplot(2, 3, 1).line(kX, kY).opacity(0.5f);
+    fig.subplot(2, 3, 2).scatter(kX, kY).opacity(0.5f);
+    cell(fig, 3).line3d(kX, kY, kZ).opacity(0.5f);
+    cell(fig, 4).surface(kGrid, kGrid, heights()).opacity(0.5f);
+    cell(fig, 5).mesh(kMeshVertices, kMeshIndices).opacity(0.5f);
+    cell(fig, 6)
+        .shapes3d()
+        .box(0, 0, 0, 1, 1, 1)
+        .sphere(2, 0, 0, 0.7f)
+        .shape_color({1.0f, 0.0f, 0.0f, 0.6f})
+        .opacity(0.5f);
+    GpuFrame           frame(fig);
+    std::vector<float> alphas;
+    for (const LoggedDraw& d : frame.backend.draws)
+        switch (d.pipeline)
+        {
+            case PipelineType::Line:
+            case PipelineType::Scatter:
+            case PipelineType::Line3D_Transparent:
+            case PipelineType::Surface3D_Transparent:
+            case PipelineType::Mesh3D_Transparent:
+                alphas.push_back(d.pc.color[3] * d.pc.opacity);
+                break;
+            default:
+                break;
+        }
+    ASSERT_EQ(alphas.size(), 7u);
+    std::sort(alphas.begin(), alphas.end());
+    EXPECT_NEAR(alphas[0], 0.3f, 1e-6f);   // the sphere: its own alpha times the opacity
+    for (size_t i = 1; i < alphas.size(); ++i)
+        EXPECT_NEAR(alphas[i], 0.5f, 1e-6f);
 }
 
 // Tick labels are placed first; an arrow label gives way to them, not they to it.

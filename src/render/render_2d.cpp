@@ -526,7 +526,7 @@ void Renderer::render_series(Series&             series,
     pc.line_style     = static_cast<uint32_t>(style.line_style);
     pc.marker_type    = static_cast<uint32_t>(style.marker_style);
     pc.marker_size    = style.marker_size;
-    pc.opacity        = style.opacity;
+    pc.opacity        = 1.0f;   // color[3] holds it
 
     // Camera-relative data_offset: bridges the gap between the series'
     // upload origin and the current view center.  Both origin and view_cx/cy
@@ -825,10 +825,10 @@ void Renderer::render_series(Series&             series,
                             range_pc.color[0] = rc.r;
                             range_pc.color[1] = rc.g;
                             range_pc.color[2] = rc.b;
-                            range_pc.color[3] = rc.a;
+                            range_pc.color[3] = rc.a * eff_opacity;
                         }
                         const bool transparent =
-                            shape3d_range_transparent(r, pc.color[3], pc.opacity);
+                            shape3d_range_transparent(r, pc.color[3], eff_opacity);
                         if (transparent != (pass == 1))
                             continue;
                         const PipelineHandle pipe =

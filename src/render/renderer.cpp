@@ -1343,16 +1343,9 @@ void Renderer::render_axes(AxesBase&   axes,
             auto dist      = static_cast<float>(vec3_length(world_pos - cam_pos));
 
             // Read color/opacity via SeriesViewModel when available.
-            float effective_alpha = NAN;
-            if (svm_ptr)
-            {
-                Color eff_color = svm_ptr->effective_color();
-                effective_alpha = eff_color.a * svm_ptr->effective_opacity();
-            }
-            else
-            {
-                effective_alpha = series_ptr->color().a * series_ptr->opacity();
-            }
+            const float opacity = svm_ptr ? svm_ptr->effective_opacity() : series_ptr->opacity();
+            const float effective_alpha =
+                (svm_ptr ? svm_ptr->effective_color() : series_ptr->color()).a * opacity;
             // A shape series may mix opaque and translucent per-shape colours.
             // Its opaque ranges draw with the other opaque geometry (depth
             // write on).  Every translucent shape joins the sorted transparent
@@ -1361,15 +1354,14 @@ void Renderer::render_axes(AxesBase&   axes,
             // each shape were submitted separately.
             if (gpu_it != series_gpu_data_.end() && gpu_it->second.type == SeriesType::Shape3D)
             {
-                const auto* sh3d          = static_cast<ShapeSeries3D*>(series_ptr.get());
-                const float style_opacity = series_ptr->plot_style().opacity;
-                const auto  ranges        = sh3d->draw_ranges();
-                const auto  shapes        = sh3d->shape_ranges();
-                bool        has_opaque    = false;
-                bool        has_blended   = false;
+                const auto* sh3d        = static_cast<ShapeSeries3D*>(series_ptr.get());
+                const auto  ranges      = sh3d->draw_ranges();
+                const auto  shapes      = sh3d->shape_ranges();
+                bool        has_opaque  = false;
+                bool        has_blended = false;
                 for (const auto& r : ranges)
                     has_blended =
-                        has_blended || shape3d_range_transparent(r, effective_alpha, style_opacity);
+                        has_blended || shape3d_range_transparent(r, effective_alpha, opacity);
                 gpu_it->second.sorted_ready_slot = -1;
                 if (has_blended)
                     prepare_shape3d_sorted_indices(gpu_it->second,
@@ -1377,10 +1369,10 @@ void Renderer::render_axes(AxesBase&   axes,
                                                    model_mat,
                                                    cam,
                                                    effective_alpha,
-                                                   style_opacity);
+                                                   opacity);
                 for (size_t ri = 0; ri < ranges.size(); ++ri)
                 {
-                    if (!shape3d_range_transparent(ranges[ri], effective_alpha, style_opacity))
+                    if (!shape3d_range_transparent(ranges[ri], effective_alpha, opacity))
                     {
                         has_opaque = true;
                         continue;
@@ -1420,10 +1412,9 @@ void Renderer::render_axes(AxesBase&   axes,
             // to front, so its far folds do not blend over its near ones.
             if (gpu_it != series_gpu_data_.end())
             {
-                auto&       gd            = gpu_it->second;
-                const float style_opacity = series_ptr->plot_style().opacity;
-                gd.sorted_ready_slot      = -1;
-                const bool blends         = effective_alpha * style_opacity < 0.99f || cmap_alpha;
+                auto& gd             = gpu_it->second;
+                gd.sorted_ready_slot = -1;
+                const bool blends    = effective_alpha < 0.99f || cmap_alpha;
                 if (blends && gd.type == SeriesType::Surface3D)
                 {
                     auto* surf = static_cast<SurfaceSeries*>(series_ptr.get());
@@ -1434,7 +1425,7 @@ void Renderer::render_axes(AxesBase&   axes,
                                                     model_mat,
                                                     cam,
                                                     effective_alpha,
-                                                    style_opacity);
+                                                    opacity);
                 }
                 else if (blends && gd.type == SeriesType::Mesh3D
                          && !static_cast<MeshSeries*>(series_ptr.get())->wireframe())
@@ -1446,7 +1437,7 @@ void Renderer::render_axes(AxesBase&   axes,
                                                 model_mat,
                                                 cam,
                                                 effective_alpha,
-                                                style_opacity);
+                                                opacity);
                 }
             }
             if (is_transparent)

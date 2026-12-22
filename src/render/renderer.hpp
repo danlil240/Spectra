@@ -351,12 +351,12 @@ class Renderer
     static constexpr int kShape3DAllRanges    = -1;
     static constexpr int kShape3DOpaqueRanges = -2;
     // True if a ShapeSeries3D draw range blends (same test for sort and draw).
+    // `series_alpha` is the alpha of the series colour with `opacity` in it.
     static bool shape3d_range_transparent(const ShapeSeries3D::DrawRange& range,
                                           float                           series_alpha,
-                                          float                           style_opacity)
+                                          float                           opacity)
     {
-        const float a = range.inherits_series_color() ? series_alpha : range.color.a;
-        return a * style_opacity < 0.99f;
+        return (range.inherits_series_color() ? series_alpha : range.color.a * opacity) < 0.99f;
     }
 
     // View of the axes whose series are being uploaded / drawn (2D only):

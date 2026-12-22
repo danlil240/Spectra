@@ -167,6 +167,17 @@ class DrawLogBackend : public Backend
                                rgba ? hash(rgba, size_t{w} * h * 4) : 0);
         return t;
     }
+    TextureHandle create_data_texture(uint32_t w, uint32_t h, const float* values) override
+    {
+        const TextureHandle t{next_id_++};
+        live_.insert(t.id);
+        uploads += std::format("data texture {} {}x{} {:x}\n",
+                               t.id,
+                               w,
+                               h,
+                               hash(values, size_t{w} * h * sizeof(float)));
+        return t;
+    }
     void destroy_texture(TextureHandle h) override { live_.erase(h.id); }
 
     bool begin_frame(FrameProfiler*) override { return true; }

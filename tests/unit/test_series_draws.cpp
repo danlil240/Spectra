@@ -18,6 +18,7 @@
 #include <vector>
 
 #include <spectra/axes.hpp>
+#include <spectra/chunked_series.hpp>
 #include <spectra/export.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
@@ -142,6 +143,110 @@ void offset_types(Figure& fig)
     fig.subplot(1, 1, 1).scatter(std::span<const double>(t), std::span<const double>(v));
 }
 
+// `n` samples over x = 0 .. 10.
+std::vector<float> ramp(size_t n)
+{
+    std::vector<float> v(n);
+    for (size_t i = 0; i < n; ++i)
+        v[i] = 10.0f * static_cast<float>(i) / static_cast<float>(n - 1);
+    return v;
+}
+
+std::vector<float> wave(size_t n)
+{
+    std::vector<float> v = ramp(n);
+    for (float& x : v)
+        x = 3.0f + 2.0f * std::sin(3.0f * x) + 0.3f * std::sin(400.0f * x);
+    return v;
+}
+
+void line_types(Figure& fig)
+{
+    auto& steps = fig.subplot(2, 3, 1);
+    steps.line(kX, kY).draw_style(DrawStyle::StepsPre);
+    steps.plot(kX, kUp, "o-").draw_style(DrawStyle::StepsMid);
+    steps.plot(kX, kY, "s--").draw_style(DrawStyle::StepsPost);
+    auto& reduced = fig.subplot(2, 3, 2);   // more points than pixels
+    reduced.line(ramp(20000), wave(20000)).width(1.5f);
+    reduced.line(ramp(20000), wave(20000)).dense_mode(DenseLineMode::Exact);
+    reduced.line(ramp(20000), wave(20000)).line_style(LineStyle::Dashed);
+    auto& culled = fig.subplot(2, 3, 3);   // most points outside the view
+    culled.line(ramp(1000), wave(1000));
+    culled.plot(ramp(1000), wave(1000), "r^:");
+    culled.line(ramp(1000), wave(1000)).draw_style(DrawStyle::StepsPost);
+    culled.xlim(4.0, 4.5);
+    auto& marks = fig.subplot(2, 3, 4);
+    marks.plot(kX, kY, "o").width(4.0f);
+    marks.plot(ramp(1000), wave(1000), "g.");
+    marks.line(std::vector<float>{1.0f}, std::vector<float>{2.0f}).marker_style(MarkerStyle::Star);
+    auto& unsorted = fig.subplot(2, 3, 5);
+    unsorted.line(std::vector<float>{3.0f, 1.0f, NAN, 5.0f, 2.0f}, kY).color(colors::red);
+    unsorted.xlim(1.5, 4.0);
+    auto& log_axes = fig.subplot(2, 3, 6);
+    log_axes.plot(kX, kY, "o-").opacity(0.5f);
+    log_axes.step(kX, kUp);
+    log_axes.yscale(ScaleType::Log10);
+}
+
+void image_types(Figure& fig)
+{
+    fig.subplot(2, 3, 1).imshow(grid(6, 5), 6, 5).opacity(0.6f);
+    fig.subplot(2, 3, 2)
+        .imshow(grid(6, 5), 6, 5)
+        .interpolation(ImageInterpolation::Bilinear)
+        .origin(ImageOrigin::Lower)
+        .colormap(ColormapType::Plasma)
+        .colormap_range(-0.5f, 0.5f);
+    fig.subplot(2, 3, 3)
+        .imshow(grid(6, 5), 6, 5)
+        .node_aligned(true)
+        .levels({-1.0f, -0.3f, 0.3f, 1.0f})
+        .extent(2.0, 8.0, 1.0, 3.0);
+    std::vector<float> rgb;
+    for (int i = 0; i < 12; ++i)
+        rgb.insert(rgb.end(), {static_cast<float>(i) / 11.0f, 0.5f, 0.2f});
+    fig.subplot(2, 3, 4).imshow(grid(4, 3), 4, 3).set_rgba(rgb, 4, 3, 3);
+    fig.subplot(2, 3, 5).imshow(grid(4, 3), 4, 3).show_values(true, 1);
+    auto& log_axes = fig.subplot(2, 3, 6);
+    log_axes.imshow(grid(4, 3), 4, 3).extent(1.0, 100.0, 1.0, 10.0);
+    log_axes.xscale(ScaleType::Log10);
+}
+
+// Overlapping translucent segments; and more points than a texture is drawn for.
+void density_lines(Figure& fig)
+{
+    fig.subplot(2, 2, 1).line(ramp(5000), wave(5000)).dense_mode(DenseLineMode::Density);
+    fig.subplot(2, 2, 2)
+        .line(ramp(5000), wave(5000))
+        .dense_mode(DenseLineMode::Density)
+        .line_style(LineStyle::Dashed);
+    fig.subplot(2, 2, 3)
+        .line(ramp(5000), wave(5000))
+        .dense_mode(DenseLineMode::Density)
+        .draw_style(DrawStyle::StepsPre);
+    fig.subplot(2, 2, 4).line(kX, kY).dense_mode(DenseLineMode::Density);
+}
+
+void density_markers(Figure& fig)
+{
+    fig.subplot(1, 2, 1)
+        .plot(ramp(5000), wave(5000), "o-")
+        .dense_mode(DenseLineMode::Density);
+    fig.subplot(1, 2, 2).plot(ramp(5000), wave(5000), "o").dense_mode(DenseLineMode::Density);
+}
+
+void chunked_lines(Figure& fig)
+{
+    fig.subplot(2, 2, 1).chunked_line().set_data(ramp(500), wave(500));
+    auto& dashed = fig.subplot(2, 2, 2).chunked_line().set_data(kX, kY);
+    dashed.line_style(LineStyle::Dashed);
+    dashed.marker_style(MarkerStyle::Circle);
+    fig.subplot(2, 2, 3).chunked_line().set_data(ramp(200000), wave(200000)).enable_lod(true);
+    auto& log_axes = fig.subplot(2, 2, 4);
+    log_axes.chunked_line().set_data(kX, kY).x_offset(100.0);
+    log_axes.yscale(ScaleType::Log10);
+}
+
 struct Scene
 {
     const char* name;
@@ -153,6 +258,11 @@ const Scene kScenes[] = {
     {"fill_line", fill_and_line_types},
     {"points", point_types},
     {"offset", offset_types},
+    {"lines", line_types},
+    {"images", image_types},
+    {"density", density_lines},
+    {"density_markers", density_markers},
+    {"chunked", chunked_lines},
 };
 
 void set_background(Figure& fig, bool dark)

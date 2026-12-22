@@ -35,6 +35,8 @@ Public headers live in `include/spectra/` only. Implementation in `src/core/`.
 
 **Flow:** `Figure` state changes → `Renderer` builds draw list → `VulkanBackend` records Vulkan commands → shaders in `src/gpu/shaders/` (SPIR-V via CMake).
 
+**Series modules:** a 2D series type lists what it draws (fills, polylines, markers) in one file, `src/draw/series/<type>.cpp`, registered in `src/draw/series_module.cpp`. The `Renderer` draws the list from GPU buffers, and the SVG/PDF export (`src/io/vector_scene.cpp`) from the same geometry on the CPU. Lines, chunked lines, images, plugin series and 3D series are still drawn by the `Renderer` and the exporter themselves.
+
 `ImGuiIntegration` holds a pointer to `Backend` for UI overlay rendering and shares the swapchain/render pass with the plot canvas.
 
 ## UI layer

@@ -85,6 +85,12 @@ summarise the main changes rather than listing every commit.
   old coordinates back.
 - A `twinx()` twin follows the x scale and date-time setting its host gets after `twinx()`; it
   kept the ones it was created with, so its series were drawn on another x scale.
+- SVG and PDF exports draw four things as the screen does: arrowheads are opaque (they were half
+  faded), the outline of a translucent bar, histogram, box or violin is no longer faded twice,
+  contour levels keep the alpha of a translucent custom colormap, and a contour is drawn at its
+  `x_offset()` / `y_offset()`.
+- The fill of a bar, histogram, band or shape whose data is emptied disappears; it stayed on
+  screen.
 
 ## [0.6.0] - 2026-12-18
 

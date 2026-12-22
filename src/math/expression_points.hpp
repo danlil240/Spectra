@@ -48,6 +48,8 @@
 #include <string_view>
 #include <vector>
 
+#include "data/sample_view.hpp"
+
 namespace spectra
 {
 
@@ -55,10 +57,10 @@ class ExpressionEngine;
 
 struct ExpressionSeriesData
 {
-    std::span<const float> x;
-    std::span<const float> y;
-    double                 x_offset = 0.0;   // time of sample k = x_offset + x[k]
-    std::string            label{};          // the series' name (may be empty)
+    data::SampleView x;
+    data::SampleView y;
+    double           x_offset = 0.0;   // time of sample k = x_offset + x[k]
+    std::string      label{};          // the series' name (may be empty)
 };
 
 // The name a formula uses for a series labelled `label`: every run of
@@ -69,16 +71,17 @@ std::string series_formula_name(std::string_view label);
 // `series`' y at the times x_offset + x[i], matched as a formula's s<k>_y is:
 // interpolated, NaN outside the series' range and in its holes.
 std::vector<double> values_at_times(const ExpressionSeriesData& series,
-                                    std::span<const float>      x,
+                                    const data::SampleView&     x,
                                     double                      x_offset);
 
 // The times of every series in one list, each once: where a result made from
-// all of them has its samples.  Relative to `x_offset`; increasing.  Times
-// closer than a float can tell apart are one.  A shared x is returned as it
+// all of them has its samples.  Relative to `x_offset`; increasing.  Times of
+// two series that are closer than their samples are exact (a float's steps, for
+// a series of floats) are one.  A shared x is returned as it
 // is.  Nothing when there are no samples, or a series' x is not a time (it
 // decreases, or holds NaN) and differs from the others'.
-std::optional<std::vector<float>> merged_times(std::span<const ExpressionSeriesData> series,
-                                               double                                x_offset);
+std::optional<std::vector<double>> merged_times(std::span<const ExpressionSeriesData> series,
+                                                double                                x_offset);
 
 class ExpressionPoints
 {
@@ -101,8 +104,8 @@ class ExpressionPoints
     std::string unknown_names_error() const;
 
     // The points evaluate() will be called with: point i is at time
-    // x_offset + x[i].  The spans must outlive the binding.
-    void set_target(std::span<const float> x, double x_offset = 0.0);
+    // x_offset + x[i].  The samples must outlive the binding.
+    void set_target(const data::SampleView& x, double x_offset = 0.0);
 
     // The formula at one point.  NaN when the engine has no compiled formula.
     double evaluate(double x, double y, size_t i, size_t n);
@@ -139,14 +142,14 @@ class ExpressionPoints
     // Series k's sample at `rel`, a time relative to its x offset
     // (interpolated), or NaN outside its range and in a hole.  `rel` is known
     // to within `resolution`.
-    double at_time(size_t k, std::span<const float> values, double rel, double resolution);
+    double at_time(size_t k, const data::SampleView& values, double rel, double resolution);
 
     ExpressionEngine*                 engine_;
     std::vector<ExpressionSeriesData> series_;
     std::vector<Match>                match_;
     std::vector<size_t>               cursor_;   // last interval found, per series
     std::vector<double>               hole_;     // a wider interval is a hole, per series (0: none)
-    std::span<const float>            target_x_;
+    data::SampleView                  target_x_;
     double                            target_offset_ = 0.0;
     bool                              has_target_    = false;
     std::vector<Slot>                 slots_;

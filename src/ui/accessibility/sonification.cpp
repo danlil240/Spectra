@@ -8,6 +8,8 @@
 
 #include <spectra/series.hpp>
 
+#include "core/series_columns.hpp"
+
 #ifndef M_PI
     #define M_PI 3.14159265358979323846
 #endif
@@ -58,9 +60,9 @@ std::vector<int16_t> sonify_axes(const Axes& axes, const SonificationParams& par
     if (!line && !scatter)
         return {};
 
-    const std::span<const float> xd = line ? line->x_data() : scatter->x_data();
-    const std::span<const float> yd = line ? line->y_data() : scatter->y_data();
-    const size_t                 m  = std::min(xd.size(), yd.size());
+    const data::SampleView xd = line ? x_samples(*line) : x_samples(*scatter);
+    const data::SampleView yd = line ? y_samples(*line) : y_samples(*scatter);
+    const size_t           m  = std::min(xd.size(), yd.size());
     if (m == 0)
         return {};
 
@@ -75,8 +77,8 @@ std::vector<int16_t> sonify_axes(const Axes& axes, const SonificationParams& par
     ys.reserve(m);
     for (size_t i = 0; i < m; ++i)
     {
-        const double xv = static_cast<double>(xd[i]) + x_off;
-        const double yv = static_cast<double>(yd[i]) + y_off;
+        const double xv = xd[i] + x_off;
+        const double yv = yd[i] + y_off;
         if (!std::isfinite(xv) || !std::isfinite(yv))
             continue;
         if (use_xlim && (xv < xlim.min || xv > xlim.max))
@@ -87,7 +89,7 @@ std::vector<int16_t> sonify_axes(const Axes& axes, const SonificationParams& par
     {
         for (size_t i = 0; i < m; ++i)
         {
-            const double yv = static_cast<double>(yd[i]) + y_off;
+            const double yv = yd[i] + y_off;
             if (std::isfinite(yv))
                 ys.push_back(yv);
         }

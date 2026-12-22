@@ -42,6 +42,10 @@ summarise the main changes rather than listing every commit.
   samples exactly where `float` cannot hold them, instead of rounding them. A file with such samples
   has format version 9, which 0.6.0 and older do not open; other files stay at version 8. Such
   samples take twice the space in the file and on the connection.
+- Copy, cut, paste, Duplicate, Plot As, transforms, Custom Formula, Combine, Show Spectrum, the data
+  editor and plugin exports read and keep such samples too. A transform keeps the times of its
+  source, and undoing Replace Source gives back exactly the samples there were. The y values that a
+  transform or formula computes are still stored as `float`.
 - `LineSeries` and `ScatterSeries` have `x_at()`, `y_at()`, `x_chunk()` and `y_chunk()`, which read
   the stored samples. `x_data()` and `y_data()` still give one `float` array; for doubles and for
   series of more than about a million points that is a copy, made when it is first asked for.

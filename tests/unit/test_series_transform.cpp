@@ -1315,12 +1315,12 @@ TEST(SeriesTransformDialog, OneResultHasTheTimesOfEverySeriesItNames)
     dlg.set_formula("a - b");
     const auto preview = dlg.preview();
     EXPECT_EQ(preview.samples, 3u);
-    EXPECT_EQ(preview.x, (std::vector<float>{0, 0.25f, 1}));
+    EXPECT_EQ(preview.x, (std::vector<double>{0, 0.25, 1}));
     EXPECT_EQ(preview.y, (std::vector<float>{6, 7.5f, 12}));
     ASSERT_TRUE(dlg.apply());
     const auto* out = dynamic_cast<const LineSeries*>(ax.series().back().get());
     ASSERT_NE(out, nullptr);
-    EXPECT_EQ(to_vec(out->x_data()), preview.x);
+    EXPECT_EQ(to_vec(out->x_data()), (std::vector<float>(preview.x.begin(), preview.x.end())));
     EXPECT_EQ(to_vec(out->y_data()), preview.y);
 
     const std::string name = "MergedPreset_test";

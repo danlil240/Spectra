@@ -7,6 +7,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <span>
 #include <spectra/axes.hpp>
 #include <spectra/chunked_series.hpp>
 #include <spectra/figure.hpp>
@@ -22,6 +23,13 @@
 #include "doc/doc_state.hpp"
 #include "ipc/codec.hpp"
 #include "ipc/figure_document.hpp"
+#include "ui/accessibility/accessible_summary.hpp"
+#include "ui/app/commands/plugin_export_commands.hpp"
+#include "ui/commands/plot_kind.hpp"
+#include "ui/commands/series_clipboard.hpp"
+#include "ui/commands/series_combine.hpp"
+#include "ui/commands/series_transform.hpp"
+#include "ui/commands/undo_manager.hpp"
 #include "ui/workspace/figure_serializer.hpp"
 
 using namespace spectra;
@@ -415,4 +423,121 @@ TEST(DoubleSamples, AppendRequestPicksItsType)
     const auto d = ipc::encode_req_append_data(p);
     EXPECT_EQ(ipc::decode_req_append_data(d)->data, p.data);
     EXPECT_GE(d.size(), f.size() + 16);
+}
+
+// ─── The app's own copies ───────────────────────────────────────────────────
+
+TEST(DoubleSamples, CopyPasteAndPlotAsKeepThem)
+{
+    Figure src;
+    add_all(src.subplot(1, 1, 1));
+    for (const size_t i : {size_t{0}, size_t{1}, size_t{2}, size_t{3}, size_t{5}})
+    {
+        const Series& from = series(src, i);
+        Figure        dst;
+        Series*       pasted =
+            SeriesClipboard::paste_to(dst.subplot(1, 1, 1), SeriesClipboard::snapshot(from));
+        ASSERT_TRUE(pasted);
+        EXPECT_TRUE(points_of(from) == points_of(*pasted)) << i;
+
+        const bool line = dynamic_cast<const LineSeries*>(&from) != nullptr;
+        const auto snap = snapshot_as(from, line ? PlotKind::Scatter : PlotKind::Line);
+        ASSERT_TRUE(snap);
+        Series* other = SeriesClipboard::paste_to(dst.subplot(1, 1, 1), *snap);
+        ASSERT_TRUE(other);
+        EXPECT_TRUE(points_of(from) == points_of(*other)) << i;
+    }
+}
+
+// Twice the y at the same times.
+SeriesTransformSpec doubled()
+{
+    SeriesTransformSpec spec;
+    spec.suffix = "x2";
+    spec.fn     = [](std::span<const float> x,
+                 std::span<const float> y,
+                 std::vector<float>&    rx,
+                 std::vector<float>&    ry)
+    {
+        rx.assign(x.begin(), x.end());
+        ry.assign(y.begin(), y.end());
+        for (float& v : ry)
+            v *= 2.0f;
+    };
+    return spec;
+}
+
+TEST(DoubleSamples, ATransformKeepsTheTimesAndItsUndoTheSamples)
+{
+    for (const auto mode : {SeriesTransformMode::Copy, SeriesTransformMode::Overwrite})
+    {
+        Figure fig;
+        add_all(fig.subplot(1, 1, 1));
+        Axes&        ax     = *fig.axes()[0];
+        Series*      target = ax.series_mut()[0].get();
+        const Points before = points_of(*target);
+        UndoManager  undo;
+        const auto   result = apply_series_transform({{&ax, target}}, doubled(), mode, &undo);
+        ASSERT_EQ(result.applied, 1u);
+        const Series& out = mode == SeriesTransformMode::Copy ? *result.created.at(0) : *target;
+        EXPECT_EQ(points_of(out).x, before.x);
+        EXPECT_EQ(out.x_offset(), before.x_offset);
+        EXPECT_FLOAT_EQ(static_cast<float>(points_of(out).y[1]),
+                        2.0f * static_cast<float>(before.y[1] + before.y_offset));
+        undo.undo();
+        EXPECT_TRUE(points_of(series(fig, 0)) == before);
+    }
+}
+
+// Two 1 kHz streams of one clock, a day after their origins.
+TEST(DoubleSamples, CombiningTwoLongStreamsKeepsEverySample)
+{
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    auto&  a  = ax.line();
+    auto&  b  = ax.scatter();
+    a.append(EPOCH, 0.0);
+    b.append(EPOCH + 0.37, 0.0);
+    for (int i = 0; i < 100; ++i)
+    {
+        const double t = EPOCH + 86'400.0 + i * 1e-3;
+        a.append(t, 3.0 * i);
+        b.append(t, 1.0 * i);
+    }
+    const std::vector<SeriesTransformTarget> both{{&ax, &a}, {&ax, &b}};
+    SeriesTransformSpec                      spec;
+    ASSERT_TRUE(make_combine_spec(both, SeriesCombineOp::Difference, spec));
+    const auto result = apply_series_transform(both, spec, SeriesTransformMode::Copy, nullptr);
+    ASSERT_EQ(result.created.size(), 1u);
+    const Series& out = *result.created[0];
+    const Points  p   = points_of(out);
+    ASSERT_EQ(p.x.size(), 102u);   // both origins, then one sample per instant
+    for (int i = 0; i < 100; ++i)
+    {
+        const size_t k = static_cast<size_t>(i) + 2;
+        EXPECT_NEAR(p.x_offset + p.x[k], EPOCH + 86'400.0 + i * 1e-3, 1e-6);
+        EXPECT_FLOAT_EQ(static_cast<float>(p.y[k]), 2.0f * static_cast<float>(i));
+    }
+}
+
+TEST(DoubleSamples, ThePluginExportWritesThem)
+{
+    Figure fig;
+    fig.subplot(1, 1, 1).line(std::vector<double>{EPOCH, EPOCH + 86'400.001, EPOCH + 86'400.002},
+                              std::vector<double>{0.1, 0.5, 1.0 / 3.0});
+    const std::string json = figure_to_export_json(fig);
+    EXPECT_NE(json.find("1700086400.001"), std::string::npos) << json;
+    EXPECT_NE(json.find("1700086400.002"), std::string::npos) << json;
+    EXPECT_NE(json.find("0.3333333333333333"), std::string::npos) << json;
+}
+
+TEST(DoubleSamples, TheSummaryAddsTheOffset)
+{
+    LineSeries s;
+    s.append(EPOCH, 5000.0);
+    s.append(EPOCH + 1.0, NaN);
+    s.append(EPOCH + 2.0, 5010.0);
+    const std::string text = accessible_series_summary(s, 0);
+    EXPECT_NE(text.find("5000"), std::string::npos) << text;
+    EXPECT_NE(text.find("5010"), std::string::npos) << text;
 }

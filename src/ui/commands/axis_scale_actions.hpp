@@ -12,6 +12,7 @@
 #include <spectra/series.hpp>
 #include <string>
 
+#include "core/stored_samples.hpp"
 #include "ui/commands/doc_edit.hpp"
 #include "ui/commands/undo_manager.hpp"
 
@@ -44,11 +45,11 @@ inline const char* axis_scale_label(ScaleType s)
 inline size_t count_non_positive(const Axes& ax, bool x_axis)
 {
     size_t n     = 0;
-    auto   count = [&](std::span<const float> v, double offset)
+    auto   count = [&](const data::SampleView& v, double offset)
     {
-        for (float f : v)
+        for (size_t i = 0; i < v.size(); ++i)
         {
-            const double d = offset + static_cast<double>(f);
+            const double d = offset + v[i];
             if (std::isfinite(d) && d <= 0.0)
                 ++n;
         }
@@ -57,11 +58,8 @@ inline size_t count_non_positive(const Axes& ax, bool x_axis)
     {
         if (!sp || !sp->visible() || sp->excluded_from_autoscale())
             continue;
-        if (const auto* line = dynamic_cast<const LineSeries*>(sp.get()))
-            count(x_axis ? line->x_data() : line->y_data(),
-                  x_axis ? line->x_offset() : line->y_offset());
-        else if (const auto* sc = dynamic_cast<const ScatterSeries*>(sp.get()))
-            count(x_axis ? sc->x_data() : sc->y_data(), x_axis ? sc->x_offset() : sc->y_offset());
+        count(x_axis ? detail::stored_x(*sp) : detail::stored_y(*sp),
+              x_axis ? sp->x_offset() : sp->y_offset());
     }
     return n;
 }

@@ -1,5 +1,7 @@
 #include "core/stored_samples.hpp"
 
+#include <algorithm>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -92,6 +94,76 @@ bool StoredSamples::set_point(LineSeries& s, std::size_t index, double x, double
 bool StoredSamples::set_point(ScatterSeries& s, std::size_t index, double x, double y)
 {
     return set_columns_point(s, index, x, y);
+}
+
+SampleCopy::SampleCopy(std::vector<double> values)
+{
+    if (std::all_of(values.begin(), values.end(), data::fits_float))
+        floats.assign(values.begin(), values.end());
+    else
+        doubles = std::move(values);
+}
+
+data::Column column_of(const data::SampleView& v, double offset)
+{
+    data::Column out;
+    v.for_each_run(0,
+                   v.size(),
+                   [&](auto run, std::size_t)
+                   {
+                       if (offset == 0.0)
+                       {
+                           out.append(run);
+                           return;
+                       }
+                       for (const auto value : run)
+                           out.push_back(offset + static_cast<double>(value));
+                   });
+    return out;
+}
+
+SampleCopy::SampleCopy(const data::SampleView& v)
+{
+    bool exact = true;
+    if (v.has_doubles())
+        v.for_each_run(0,
+                       v.size(),
+                       [&exact](auto run, std::size_t)
+                       { exact = exact && std::all_of(run.begin(), run.end(), data::fits_float); });
+    const auto copy = [&v](auto& out)
+    {
+        out.reserve(v.size());
+        v.for_each_run(
+            0,
+            v.size(),
+            [&out](auto run, std::size_t)
+            {
+                for (const auto value : run)
+                    out.push_back(static_cast<std::decay_t<decltype(out)>::value_type>(value));
+            });
+    };
+    if (exact)
+        copy(floats);
+    else
+        copy(doubles);
+}
+
+data::SampleView stored_x(const Series& s)
+{
+    if (const auto* line = dynamic_cast<const LineSeries*>(&s))
+        return x_samples(*line);
+    if (const auto* scatter = dynamic_cast<const ScatterSeries*>(&s))
+        return x_samples(*scatter);
+    return {};
+}
+
+data::SampleView stored_y(const Series& s)
+{
+    if (const auto* line = dynamic_cast<const LineSeries*>(&s))
+        return y_samples(*line);
+    if (const auto* scatter = dynamic_cast<const ScatterSeries*>(&s))
+        return y_samples(*scatter);
+    return {};
 }
 
 }   // namespace spectra::detail

@@ -264,8 +264,10 @@ std::optional<SeriesSnapshot> snapshot_as(const Series& s, PlotKind kind)
         case PlotKind::Scatter:
             snap.type =
                 kind == PlotKind::Line ? SeriesSnapshot::Type::Line : SeriesSnapshot::Type::Scatter;
-            snap.x_data.assign(x.begin(), x.begin() + static_cast<std::ptrdiff_t>(n));
-            snap.y_data.assign(y.begin(), y.begin() + static_cast<std::ptrdiff_t>(n));
+            for (auto* v : {&snap.x_data, &snap.y_data})
+                v->resize(std::min(v->size(), n));
+            for (auto* v : {&snap.x_doubles, &snap.y_doubles})
+                v->resize(std::min(v->size(), n));
             if (kind == PlotKind::Line && snap.style.line_style == LineStyle::None)
                 snap.style.line_style = LineStyle::Solid;
             break;
@@ -276,6 +278,8 @@ std::optional<SeriesSnapshot> snapshot_as(const Series& s, PlotKind kind)
             snap.type = SeriesSnapshot::Type::Bar;
             snap.x_data.clear();
             snap.y_data.clear();
+            snap.x_doubles.clear();
+            snap.y_doubles.clear();
             const double y_off = s.y_offset();
             for (size_t i = 0; i < n; ++i)
             {
@@ -295,6 +299,8 @@ std::optional<SeriesSnapshot> snapshot_as(const Series& s, PlotKind kind)
             snap.type   = SeriesSnapshot::Type::Histogram;
             snap.y_data = finite_values(s);
             snap.x_data.clear();
+            snap.x_doubles.clear();
+            snap.y_doubles.clear();
             snap.x_offset        = 0.0;
             snap.y_offset        = 0.0;
             snap.hist_bins       = histogram_auto_bins(snap.y_data);

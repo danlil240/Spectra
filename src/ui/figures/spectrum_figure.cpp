@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "core/live_objects.hpp"
+#include "core/stored_samples.hpp"
 #include "math/spectrum_view.hpp"
 #include "ui/commands/doc_edit.hpp"
 #include "ui/figures/figure_manager.hpp"
@@ -36,29 +37,22 @@ bool series_samples(const Series&        series,
                     std::vector<float>&  v,
                     std::string&         error)
 {
-    std::span<const float> xs;
-    std::span<const float> ys;
-    if (auto* line = dynamic_cast<const LineSeries*>(&series))
-    {
-        xs = line->x_data();
-        ys = line->y_data();
-    }
-    else if (auto* scatter = dynamic_cast<const ScatterSeries*>(&series))
-    {
-        xs = scatter->x_data();
-        ys = scatter->y_data();
-    }
-    else
+    if (!dynamic_cast<const LineSeries*>(&series) && !dynamic_cast<const ScatterSeries*>(&series))
     {
         error = "only line and scatter series have a spectrum";
         return false;
     }
+    const auto   xs     = detail::stored_x(series);
+    const auto   ys     = detail::stored_y(series);
     const size_t n      = std::min(xs.size(), ys.size());
     const double origin = series.x_offset();
     t.resize(n);
-    v.assign(ys.begin(), ys.begin() + static_cast<std::ptrdiff_t>(n));
+    v.resize(n);
     for (size_t i = 0; i < n; ++i)
-        t[i] = (origin + static_cast<double>(xs[i])) * seconds_per_x;
+    {
+        t[i] = (origin + xs[i]) * seconds_per_x;
+        v[i] = static_cast<float>(ys[i]);
+    }
     return true;
 }
 

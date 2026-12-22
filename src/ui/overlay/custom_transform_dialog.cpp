@@ -13,10 +13,12 @@
     #include <cmath>
     #include <cstdio>
     #include <cstring>
+    #include <deque>
     #include <limits>
     #include <memory>
     #include <optional>
 
+    #include "core/stored_samples.hpp"
     #include "math/data_transform.hpp"
     #include "math/expression_engine.hpp"
     #include "math/expression_points.hpp"
@@ -37,7 +39,7 @@ namespace
 struct FormulaSeries
 {
     std::vector<ExpressionSeriesData> refs;
-    std::vector<std::vector<float>>   y_storage;   // shifted y; refs point into it
+    std::deque<data::Column>          y_storage;   // shifted y; refs point into it
 };
 
 std::shared_ptr<const FormulaSeries> formula_series(const Figure* figure)
@@ -53,22 +55,13 @@ std::shared_ptr<const FormulaSeries> formula_series(const Figure* figure)
         {
             if (!sp)
                 continue;
-            ExpressionSeriesData data;
-            if (auto* l = dynamic_cast<const LineSeries*>(sp.get()))
-                data = {l->x_data(), l->y_data()};
-            else if (auto* s = dynamic_cast<const ScatterSeries*>(sp.get()))
-                data = {s->x_data(), s->y_data()};
-            data.x_offset   = sp->x_offset();
-            data.label      = sp->label();
-            const double yo = sp->y_offset();
-            if (yo != 0.0)
-            {
-                auto& buf = out->y_storage.emplace_back(data.y.size());
-                for (size_t k = 0; k < data.y.size(); ++k)
-                    buf[k] = static_cast<float>(yo + static_cast<double>(data.y[k]));
-                data.y = buf;
-            }
-            out->refs.push_back(data);
+            ExpressionSeriesData ref{detail::stored_x(*sp),
+                                     detail::stored_y(*sp),
+                                     sp->x_offset(),
+                                     sp->label()};
+            if (sp->y_offset() != 0.0)
+                ref.y = out->y_storage.emplace_back(detail::column_of(ref.y, sp->y_offset()));
+            out->refs.push_back(std::move(ref));
         }
     }
     return out;
@@ -89,26 +82,26 @@ size_t run_formula(ExpressionEngine&                 engine,
                    std::vector<ExpressionSeriesData> series,
                    bool                              to_x,
                    std::optional<double>             x_origin,
-                   std::span<const float>            x_in,
-                   std::span<const float>            y_in,
-                   std::vector<float>&               x_out,
+                   data::SampleView                  x_in,
+                   data::SampleView                  y_in,
+                   std::vector<double>&              x_out,
                    std::vector<float>&               y_out,
                    size_t                            limit = std::numeric_limits<size_t>::max())
 {
     // A new binding per series: deriv / integ / lowpass start over.
-    ExpressionPoints                  points(engine, series);
-    std::optional<std::vector<float>> merged;
-    std::vector<float>                no_y;
+    ExpressionPoints   points(engine, series);
+    data::Column       times;
+    std::vector<float> no_y;
     if (x_origin && !to_x && !points.reads_target_y())
     {
         std::vector<ExpressionSeriesData> read;
         for (const size_t k : points.series_read())
             read.push_back(series[k]);
-        merged = merged_times(read, *x_origin);
-        if (merged)
+        if (const auto merged = merged_times(read, *x_origin))
         {
+            times.append(std::span<const double>(*merged));
             no_y.assign(merged->size(), std::numeric_limits<float>::quiet_NaN());
-            x_in = *merged;
+            x_in = times;
             y_in = no_y;
         }
     }
@@ -120,9 +113,9 @@ size_t run_formula(ExpressionEngine&                 engine,
         points.set_target(x_in, *x_origin);
     for (size_t i = 0; i < used; ++i)
     {
-        const float result = static_cast<float>(points.evaluate(x_in[i], y_in[i], i, n));
-        x_out[i]           = to_x ? result : x_in[i];
-        y_out[i]           = to_x ? y_in[i] : result;
+        const double result = points.evaluate(x_in[i], y_in[i], i, n);
+        x_out[i]            = to_x ? result : x_in[i];
+        y_out[i]            = static_cast<float>(to_x ? y_in[i] : result);
     }
     return n;
 }
@@ -137,10 +130,10 @@ ImVec4 opaque(const ui::Color& c)
 // on any figure, with these series.
 struct OwnedSeriesData
 {
-    std::vector<float> x;
-    std::vector<float> y;
-    double             x_offset = 0.0;
-    std::string        label;
+    data::Column x;
+    data::Column y;
+    double       x_offset = 0.0;
+    std::string  label;
 };
 
 std::shared_ptr<std::vector<OwnedSeriesData>> snapshot_series(const Figure* figure)
@@ -159,16 +152,8 @@ std::shared_ptr<std::vector<OwnedSeriesData>> snapshot_series(const Figure* figu
             OwnedSeriesData od;
             od.label    = sp->label();
             od.x_offset = sp->x_offset();
-            if (auto* l = dynamic_cast<const LineSeries*>(sp.get()))
-            {
-                od.x.assign(l->x_data().begin(), l->x_data().end());
-                od.y.assign(l->y_data().begin(), l->y_data().end());
-            }
-            else if (auto* sc = dynamic_cast<const ScatterSeries*>(sp.get()))
-            {
-                od.x.assign(sc->x_data().begin(), sc->x_data().end());
-                od.y.assign(sc->y_data().begin(), sc->y_data().end());
-            }
+            od.x        = detail::column_of(detail::stored_x(*sp));
+            od.y        = detail::column_of(detail::stored_y(*sp));
             out->push_back(std::move(od));
         }
     }
@@ -203,11 +188,11 @@ bool register_formula_preset(const std::string& name,
     // x_origin: the target's x offset, so s<k>_y is matched by absolute time
     // as in Apply (nullopt: x is taken as the time, for registry callers
     // that have no offset to give).
-    auto evaluate = [formula, to_x, snapped](std::optional<double>  x_origin,
-                                             std::span<const float> x_in,
-                                             std::span<const float> y_in,
-                                             std::vector<float>&    x_out,
-                                             std::vector<float>&    y_out)
+    auto evaluate = [formula, to_x, snapped](std::optional<double>   x_origin,
+                                             const data::SampleView& x_in,
+                                             const data::SampleView& y_in,
+                                             std::vector<double>&    x_out,
+                                             std::vector<float>&     y_out)
     {
         ExpressionEngine engine;
         if (!compile_formula(engine, formula).ok)
@@ -224,15 +209,20 @@ bool register_formula_preset(const std::string& name,
         [evaluate](std::span<const float> x_in,
                    std::span<const float> y_in,
                    std::vector<float>&    x_out,
-                   std::vector<float>& y_out) { evaluate(std::nullopt, x_in, y_in, x_out, y_out); },
+                   std::vector<float>&    y_out)
+        {
+            std::vector<double> x;
+            evaluate(std::nullopt, x_in, y_in, x, y_out);
+            x_out.assign(x.begin(), x.end());
+        },
         "Custom: " + formula);
     set_origin_transform(
         name,
-        [evaluate](double                 x_origin,
-                   std::span<const float> x_in,
-                   std::span<const float> y_in,
-                   std::vector<float>&    x_out,
-                   std::vector<float>&    y_out) { evaluate(x_origin, x_in, y_in, x_out, y_out); },
+        [evaluate](double                  x_origin,
+                   const data::SampleView& x_in,
+                   const data::SampleView& y_in,
+                   std::vector<double>&    x_out,
+                   std::vector<float>&     y_out) { evaluate(x_origin, x_in, y_in, x_out, y_out); },
         one_result);
     return true;
 }
@@ -1090,17 +1080,17 @@ FormulaPreview CustomTransformDialog::preview() const
         break;
     }
 
-    const auto& result = apply_to_x_ ? out.x : out.y;
-    bool        any    = false;
-    for (const float v : result)
+    bool any = false;
+    for (size_t i = 0; i < out.y.size(); ++i)
     {
+        const double v = apply_to_x_ ? out.x[i] : static_cast<double>(out.y[i]);
         if (!std::isfinite(v))
         {
             ++out.gaps;
             continue;
         }
-        out.lo = any ? std::min(out.lo, static_cast<double>(v)) : v;
-        out.hi = any ? std::max(out.hi, static_cast<double>(v)) : v;
+        out.lo = any ? std::min(out.lo, v) : v;
+        out.hi = any ? std::max(out.hi, v) : v;
         any    = true;
     }
     return out;
@@ -1163,12 +1153,11 @@ void CustomTransformDialog::draw_preview()
         x_lo = p.x.front();
         x_hi = p.x.back();
     }
-    const auto&  values = apply_to_x_ ? p.x : p.y;
-    const float  w      = size.x - 16.0f;
-    const float  h      = size.y - 16.0f;
-    const double span   = p.hi > p.lo ? p.hi - p.lo : 1.0;
-    const double mid    = (p.hi + p.lo) * 0.5;
-    const auto   y_of   = [&](double v)
+    const float  w    = size.x - 16.0f;
+    const float  h    = size.y - 16.0f;
+    const double span = p.hi > p.lo ? p.hi - p.lo : 1.0;
+    const double mid  = (p.hi + p.lo) * 0.5;
+    const auto   y_of = [&](double v)
     { return min.y + 8.0f + h * static_cast<float>(0.5 - (v - mid) / span); };
     const ImU32 line = ImGui::ColorConvertFloat4ToU32(opaque(colors.accent));
 
@@ -1199,7 +1188,7 @@ void CustomTransformDialog::draw_preview()
     dl->PushClipRect(min, max, true);
     for (size_t i = 0; i < n; ++i)
     {
-        const double v = values[i];
+        const double v = apply_to_x_ ? p.x[i] : static_cast<double>(p.y[i]);
         if (!std::isfinite(v) || (by_time && !std::isfinite(p.x[i])))
         {
             end_column();
@@ -1435,11 +1424,11 @@ bool CustomTransformDialog::apply()
         return false;   // the series changed since validate_formula()
     const bool          to_x = apply_to_x_;
     SeriesTransformSpec spec;
-    spec.fn_at = [engine, series, to_x](double                 x_origin,
-                                        std::span<const float> x_data,
-                                        std::span<const float> y_data,
-                                        std::vector<float>&    result_x,
-                                        std::vector<float>&    result_y)
+    spec.fn_at = [engine, series, to_x](double                  x_origin,
+                                        const data::SampleView& x_data,
+                                        const data::SampleView& y_data,
+                                        std::vector<double>&    result_x,
+                                        std::vector<float>&     result_y)
     { run_formula(*engine, series->refs, to_x, x_origin, x_data, y_data, result_x, result_y); };
 
     std::string formula = formula_buf_;

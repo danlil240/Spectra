@@ -15,6 +15,7 @@
 
     #include "imgui.h"
 
+    #include "core/stored_samples.hpp"
     #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/undo_manager.hpp"
     #include "ui/imgui/widgets.hpp"
@@ -425,22 +426,11 @@ void DataEditor::draw_series_selector(AxesBase& axes)
 
 void DataEditor::draw_data_table_2d(Series& series, int series_idx, bool multi_series_mode)
 {
-    // Get data spans
-    std::span<const float> x_data;
-    std::span<const float> y_data;
+    const data::SampleView x_data   = detail::stored_x(series);
+    const data::SampleView y_data   = detail::stored_y(series);
     bool                   editable = true;
 
-    if (auto* ls = dynamic_cast<LineSeries*>(&series))
-    {
-        x_data = ls->x_data();
-        y_data = ls->y_data();
-    }
-    else if (auto* ss = dynamic_cast<ScatterSeries*>(&series))
-    {
-        x_data = ss->x_data();
-        y_data = ss->y_data();
-    }
-    else
+    if (!dynamic_cast<LineSeries*>(&series) && !dynamic_cast<ScatterSeries*>(&series))
     {
         ImGui::TextColored(ImVec4(theme().text_secondary.r,
                                   theme().text_secondary.g,
@@ -470,36 +460,29 @@ void DataEditor::draw_data_table_2d(Series& series, int series_idx, bool multi_s
 
     auto commit_point = [&](int row, int col, double parsed_val)
     {
-        const float new_stored = static_cast<float>(parsed_val - (col == 0 ? x_off : y_off));
-        if (!std::isfinite(new_stored))
-            return;
-        const size_t idx        = static_cast<size_t>(row);
-        const float  old_stored = (col == 0) ? x_data[idx] : y_data[idx];
-        if (new_stored == old_stored)
+        // An edited sample of a series of floats is a float like the others.
+        const auto&  column = col == 0 ? x_data : y_data;
+        const double exact  = parsed_val - (col == 0 ? x_off : y_off);
+        const double new_stored =
+            column.has_doubles() ? exact : static_cast<double>(static_cast<float>(exact));
+        const size_t idx = static_cast<size_t>(row);
+        if (!std::isfinite(new_stored) || new_stored == column[idx])
             return;
 
-        auto apply_val = [&series, idx, col](float v)
+        const double x         = col == 0 ? new_stored : x_data[idx];
+        const double y         = col == 1 ? new_stored : y_data[idx];
+        auto         apply_val = [&series, idx, x, y]()
         {
             if (auto* ls = dynamic_cast<LineSeries*>(&series))
-            {
-                if (col == 0)
-                    ls->set_point_x(idx, v);
-                else
-                    ls->set_point_y(idx, v);
-            }
+                detail::StoredSamples::set_point(*ls, idx, x, y);
             else if (auto* ss = dynamic_cast<ScatterSeries*>(&series))
-            {
-                if (col == 0)
-                    ss->set_point_x(idx, v);
-                else
-                    ss->set_point_y(idx, v);
-            }
+                detail::StoredSamples::set_point(*ss, idx, x, y);
         };
 
         commit_samples(series,
                        idx,
                        std::format("Edit {}[{}]", col == 0 ? "X" : "Y", row),
-                       [&]() { apply_val(new_stored); });
+                       apply_val);
     };
 
     auto draw_cell = [&](int row, int col, double display_val, const char* prefix)
@@ -614,11 +597,11 @@ void DataEditor::draw_data_table_2d(Series& series, int series_idx, bool multi_s
 
                 // X value
                 ImGui::TableSetColumnIndex(1);
-                draw_cell(row, 0, x_off + static_cast<double>(x_data[row]), "x");
+                draw_cell(row, 0, x_off + x_data[static_cast<size_t>(row)], "x");
 
                 // Y value
                 ImGui::TableSetColumnIndex(2);
-                draw_cell(row, 1, y_off + static_cast<double>(y_data[row]), "y");
+                draw_cell(row, 1, y_off + y_data[static_cast<size_t>(row)], "y");
             }
         }
         ImGui::EndTable();

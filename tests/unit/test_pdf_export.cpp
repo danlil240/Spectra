@@ -26,7 +26,7 @@
 #include <vector>
 
 #include "io/pdf_export_internal.hpp"
-#include "io/text_metrics.hpp"
+#include "core/text_metrics.hpp"
 
 // Declarations only: the implementation is compiled into the library (io/stb_impl.cpp).
 #include <stb_image.h>

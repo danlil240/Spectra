@@ -24,7 +24,7 @@
     #include "ui/theme/glass_draw.hpp"
     #include "ui/theme/icons.hpp"
     #include "ui/theme/theme.hpp"
-    #include "legend_layout.hpp"
+    #include "core/legend_layout.hpp"
     #include "render/text_fit.hpp"
 
 namespace spectra

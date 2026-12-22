@@ -22,7 +22,7 @@
 #include "core/colorbar_layout.hpp"
 #include "render/backend.hpp"
 #include "render/renderer.hpp"
-#include "ui/overlay/legend_layout.hpp"
+#include "core/legend_layout.hpp"
 #include "ui/theme/theme.hpp"
 
 using namespace spectra;

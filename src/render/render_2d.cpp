@@ -17,7 +17,7 @@
 
 #include "ui/viewmodel/figure_view_model.hpp"
 #include "ui/viewmodel/series_view_model.hpp"
-#include "ui/workspace/plugin_guard.hpp"
+#include "core/plugin_guard.hpp"
 
 #include "core/axis_scale.hpp"
 #include "data/line_decimation.hpp"

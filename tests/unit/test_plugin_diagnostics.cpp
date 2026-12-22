@@ -5,7 +5,7 @@
 #include <cstdlib>
 #include <stdexcept>
 
-#include "ui/workspace/plugin_guard.hpp"
+#include "core/plugin_guard.hpp"
 
 using namespace spectra;
 

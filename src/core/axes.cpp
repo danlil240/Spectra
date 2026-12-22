@@ -28,7 +28,7 @@
 #include "core/series_content_key.hpp"
 #include "data/float_scan.hpp"
 #include "data/line_decimation.hpp"
-#include "io/text_metrics.hpp"
+#include "core/text_metrics.hpp"
 
 namespace spectra
 {

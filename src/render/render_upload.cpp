@@ -18,7 +18,7 @@
 #include "core/image_colormap.hpp"
 #include "data/line_decimation.hpp"
 #include "ui/theme/theme.hpp"
-#include "ui/workspace/plugin_guard.hpp"
+#include "core/plugin_guard.hpp"
 
 namespace spectra
 {

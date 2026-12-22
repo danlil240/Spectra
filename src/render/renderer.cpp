@@ -21,13 +21,13 @@
 #include "core/axes3d_box.hpp"
 #include "core/axis_scale.hpp"
 #include "draw/series/modules.hpp"
-#include "io/text_metrics.hpp"
+#include "core/text_metrics.hpp"
 #include "ui/imgui/axes3d_renderer.hpp"
 #include "ui/theme/theme.hpp"
 #include "ui/viewmodel/axes_view_model.hpp"
 #include "ui/viewmodel/figure_view_model.hpp"
 #include "ui/viewmodel/series_view_model.hpp"
-#include "ui/workspace/plugin_guard.hpp"
+#include "core/plugin_guard.hpp"
 #include "render/shape3d_sort.hpp"
 
 namespace spectra

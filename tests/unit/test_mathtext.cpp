@@ -4,7 +4,7 @@
 
 #include "core/label_layout.hpp"
 #include "core/mathtext.hpp"
-#include "io/text_metrics.hpp"
+#include "core/text_metrics.hpp"
 
 using namespace spectra;
 using MRun = mathtext::Run;

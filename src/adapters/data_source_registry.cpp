@@ -1,7 +1,7 @@
 #include "adapters/data_source_registry.hpp"
 
 #include "spectra/logger.hpp"
-#include "ui/workspace/plugin_guard.hpp"
+#include "core/plugin_guard.hpp"
 
 namespace spectra
 {

@@ -27,7 +27,7 @@
 #include "ipc/codec.hpp"
 #include "ipc/colormap_state.hpp"
 #include "model_edits.hpp"
-#include "ui/overlay/legend_layout.hpp"
+#include "core/legend_layout.hpp"
 
 #include "doc_compare.hpp"
 #include "support/series_samples.hpp"

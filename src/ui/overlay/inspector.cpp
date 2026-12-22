@@ -6,7 +6,7 @@
     #include <cmath>
     #include <format>
     #include <imgui.h>
-    #include "ui/overlay/legend_layout.hpp"
+    #include "core/legend_layout.hpp"
     #include <iterator>
     #include <limits>
     #include <numeric>

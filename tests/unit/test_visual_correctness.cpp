@@ -16,7 +16,7 @@
 #include <vector>
 
 #include "anim/frame_scheduler.hpp"
-#include "ui/overlay/legend_layout.hpp"
+#include "core/legend_layout.hpp"
 #include "ui/theme/theme.hpp"
 #ifdef SPECTRA_USE_IMGUI
     #include "ui/overlay/tooltip.hpp"

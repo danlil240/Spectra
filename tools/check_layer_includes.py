@@ -22,8 +22,8 @@ from pathlib import Path
 
 # (from, to): allowed number of #include lines.  Only lower these.
 LIMITS: dict[tuple[str, str], int] = {
-    ("core", "ui"): 1,
-    ("core", "io"): 3,
+    ("core", "ui"): 0,
+    ("core", "io"): 1,
     ("data", "ui"): 0,
     ("math", "ui"): 0,
     ("anim", "ui"): 0,
@@ -32,9 +32,9 @@ LIMITS: dict[tuple[str, str], int] = {
     ("draw", "io"): 0,
     ("draw", "doc"): 0,
     ("draw", "gpu"): 0,
-    ("io", "ui"): 2,
+    ("io", "ui"): 0,
     ("io", "render"): 0,
-    ("render", "ui"): 22,
+    ("render", "ui"): 17,
     ("ipc", "ui"): 0,
     ("daemon", "ui"): 0,
     ("platform", "ui"): 2,

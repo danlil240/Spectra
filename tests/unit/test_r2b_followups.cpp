@@ -18,7 +18,7 @@
 #include <vector>
 
 #include "render/shape3d_sort.hpp"
-#include "ui/overlay/legend_layout.hpp"
+#include "core/legend_layout.hpp"
 #include "ui/settings/settings_store.hpp"
 #include "ui/theme/theme.hpp"
 #include "ui/window/event_wait.hpp"

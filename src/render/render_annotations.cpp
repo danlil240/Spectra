@@ -24,7 +24,7 @@
 #include "core/colorbar_layout.hpp"
 #include "renderer.hpp"
 #include "draw/scatter_marker.hpp"
-#include "ui/overlay/legend_layout.hpp"
+#include "core/legend_layout.hpp"
 #include "ui/theme/theme.hpp"
 
 namespace spectra

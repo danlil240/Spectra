@@ -18,7 +18,7 @@
 #include "ui/input/gesture_recognizer.hpp"
 #include "ui/input/input.hpp"
 #include "ui/overlay/axes3d_pick.hpp"
-#include "ui/overlay/legend_layout.hpp"
+#include "core/legend_layout.hpp"
 #include "ui/overlay/view_cube.hpp"
 #include "ui/workspace/figure_serializer.hpp"
 

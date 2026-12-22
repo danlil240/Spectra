@@ -7,7 +7,7 @@
 #include <limits>
 #include <vector>
 
-#include "io/text_metrics.hpp"
+#include "core/text_metrics.hpp"
 
 namespace spectra
 {

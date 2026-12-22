@@ -21,7 +21,7 @@
 #include "draw/draw_list.hpp"
 #include "io/font_subset.hpp"
 #include "io/svg_export_internal.hpp"
-#include "io/text_metrics.hpp"
+#include "core/text_metrics.hpp"
 #include "io/vector_scene.hpp"
 #include "io/vector_writer.hpp"
 

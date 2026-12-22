@@ -341,8 +341,8 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
             return true;
         std::error_code ec;
         // A ROS 2 .db3 bag (folder or file) without the ROS 2 plugin: say
-        // which tool opens it.
-        if (is_ros2_sqlite_bag(path))
+        // which tool opens it.  With the plugin, the Log Browser reads .db3.
+        if (is_ros2_sqlite_bag(path) && !ui_ctx.log_browser_panel.can_open(path))
         {
             toasts.error("Cannot open " + file_name_of(path),
                          std::string("It is a ROS 2 bag (.db3). ") + ROS2_BAG_HINT);

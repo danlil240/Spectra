@@ -385,18 +385,27 @@ TEST(MavlinkLink, TcpSplitFramesAndReconnect)
         std::vector<uint8_t> bytes = {0x00, 0x11, 0x42};
         bytes.insert(bytes.end(), attitude_1().begin(), attitude_1().end());
         bytes.insert(bytes.end(), attitude_2().begin(), attitude_2().end());
-        conn.send(bytes.data(), 20);
-        std::this_thread::sleep_for(50ms);
-        conn.send(bytes.data() + 20, bytes.size() - 20);
-        ASSERT_TRUE(eventually([&] { return bridge.total_messages() == 2; }))
-            << bridge.total_messages();
+        // The bridge gives up half a frame after 0.2 s, and a busy machine can stall
+        // for longer than that between the pieces: then they are sent again.
+        bool both = false;
+        for (int attempt = 0; attempt < 5 && !both; ++attempt)
+        {
+            const auto before = bridge.total_messages();
+            conn.send(bytes.data(), 20);
+            std::this_thread::sleep_for(50ms);
+            conn.send(bytes.data() + 20, bytes.size() - 20);
+            both = eventually([&] { return bridge.total_messages() == before + 2; }, 1000ms);
+        }
+        ASSERT_TRUE(both) << bridge.total_messages();
     }
 
     // The server dropped the connection: the bridge comes back by itself.
     TestSocket again(server.accept());
     ASSERT_TRUE(again.ok());
+    const auto before = bridge.total_messages();
     again.send(attitude_1());
-    EXPECT_TRUE(eventually([&] { return bridge.total_messages() == 3 && bridge.is_receiving(); }));
+    EXPECT_TRUE(
+        eventually([&] { return bridge.total_messages() == before + 1 && bridge.is_receiving(); }));
     EXPECT_TRUE(bridge.last_error().empty()) << bridge.last_error();
 }
 

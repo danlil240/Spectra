@@ -11,6 +11,24 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Added
+
+- A `spectra-ros` package for ROS 2 Jazzy on Ubuntu 24.04 with every release (`.deb` asset and APT
+  repository): the `spectra-ros` app with a menu entry, `spectra-ros-analyze`, and the ROS menu in
+  Spectra. It installs the ROS packages it needs.
+- The installed `spectra-ros` and `spectra-ros-analyze` start in a shell without ROS 2 sourced, and
+  name the distro they need when another one is sourced.
+
+### Changed
+
+- `cmake --install` of a ROS 2 build puts the ROS programs in `lib/spectra/ros`, with launchers in
+  `bin`, and no longer installs the static library `libspectra_ros2_adapter.a`.
+
+### Fixed
+
+- Opening a ROS 2 `.db3` bag in Spectra with the ROS 2 plugin loaded said "Cannot open" while the
+  bag was open in the player, and did not list the bag in the Log Browser.
+
 ## [0.7.0] - 2026-12-22
 
 Samples are kept as `double` where `float` cannot hold them, and plots that grow only cost what the

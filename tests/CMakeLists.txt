@@ -3071,6 +3071,10 @@ if(NOT WIN32)
             LABELS "format"
             SKIP_RETURN_CODE 77
             TIMEOUT 60)
+        add_test(NAME ros_launcher
+            COMMAND ${SPECTRA_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/ros_launcher_test.sh
+                    ${CMAKE_SOURCE_DIR}/packaging/ros/launcher.sh.in)
+        set_tests_properties(ros_launcher PROPERTIES LABELS "packaging" TIMEOUT 60)
     endif()
 endif()
 

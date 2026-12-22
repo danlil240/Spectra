@@ -322,10 +322,14 @@
               and drop, on the command line or with ROS &gt; Open Bag.</li>
             <li>One node, <code>/spectra</code>, serves all windows.</li>
           </ul>
-          <p><code>spectra-ros</code> still runs as its own app. The release packages do not include ROS 2
-            support; build it from source as above, or package it with
-            <code>cpack -D SPECTRA_CPACK_FLAVOR=ros</code> as a <code>spectra-ros</code> package that
-            depends on the <code>spectra</code> package of the same version.</p>
+          <p><code>spectra-ros</code> still runs as its own app. From Spectra 0.8.0 on, both come as a
+            package for ROS 2 Jazzy on Ubuntu 24.04: with the ROS 2 package source and Spectra's
+            <a href="https://github.com/danlil240/Spectra/blob/main/packaging/apt/README.md">APT repository</a>
+            set up, run <code>sudo apt install spectra-ros</code>. It installs the
+            <code>spectra</code> package of the same version. The installed <code>spectra-ros</code>
+            sources ROS 2 itself when no ROS 2 is sourced; <code>spectra</code> shows the ROS menu only
+            in a sourced shell. For another distro, build from source as above, or make the package
+            with <code>cpack -G DEB -D SPECTRA_CPACK_FLAVOR=ros</code> from that build.</p>
         </div>
       </section>
 

@@ -1407,30 +1407,42 @@ endif()
 # components, which become separate packages (spectra-ros, spectra-px4; see
 # cmake/CPackFlavors.cmake.in). A plain `cmake --install` still installs them.
 
-# ROS2 adapter deployment (only when built with SPECTRA_USE_ROS2=ON)
-if(TARGET spectra_ros2_adapter)
-    install(TARGETS spectra_ros2_adapter
-        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT ros
-        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT ros
-        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT ros
-    )
-endif()
+# ROS2 adapter deployment (only when built with SPECTRA_USE_ROS2=ON).  The
+# programs link ROS, whose libraries are found only in a sourced shell: they go
+# to lib/spectra/ros, and bin gets a launcher that sources ROS when needed.
+foreach(SPECTRA_ROS_PROGRAM spectra-ros spectra-ros-analyze)
+    if(NOT TARGET ${SPECTRA_ROS_PROGRAM})
+        continue()
+    endif()
+    install(TARGETS ${SPECTRA_ROS_PROGRAM}
+        RUNTIME DESTINATION ${CMAKE_INSTALL_LIBDIR}/spectra/ros COMPONENT ros)
+    file(RELATIVE_PATH SPECTRA_ROS_REL_LIBEXEC
+        "/prefix/${CMAKE_INSTALL_BINDIR}" "/prefix/${CMAKE_INSTALL_LIBDIR}/spectra/ros")
+    configure_file(packaging/ros/launcher.sh.in
+        ${CMAKE_BINARY_DIR}/ros-launchers/${SPECTRA_ROS_PROGRAM} @ONLY)
+    install(PROGRAMS ${CMAKE_BINARY_DIR}/ros-launchers/${SPECTRA_ROS_PROGRAM}
+        DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT ros)
+endforeach()
 if(TARGET spectra-ros)
-    install(TARGETS spectra-ros RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT ros)
-    if(EXISTS ${PROJECT_SOURCE_DIR}/sessions/presets)
-        install(DIRECTORY sessions/presets/
-            DESTINATION ${CMAKE_INSTALL_DATADIR}/spectra/ros/sessions/presets
-            COMPONENT ros
-            FILES_MATCHING PATTERN "*.spectra-ros-session"
-        )
-    endif()
-    if(EXISTS ${PROJECT_SOURCE_DIR}/examples/ros2_launch)
-        install(DIRECTORY examples/ros2_launch/
-            DESTINATION ${CMAKE_INSTALL_DATADIR}/spectra/ros/launch
-            COMPONENT ros
-            FILES_MATCHING PATTERN "*.launch.py"
-        )
-    endif()
+    install(DIRECTORY sessions/presets/
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/spectra/ros/sessions/presets
+        COMPONENT ros
+        FILES_MATCHING PATTERN "*.spectra-ros-session"
+    )
+    install(DIRECTORY examples/ros2_launch/
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/spectra/ros/launch
+        COMPONENT ros
+        FILES_MATCHING PATTERN "*.launch.py"
+    )
+    install(FILES icons/spectra-ros.desktop
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/applications
+        COMPONENT ros
+    )
+    install(FILES icons/spectra_icon.png
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/pixmaps
+        RENAME spectra-ros.png
+        COMPONENT ros
+    )
 endif()
 
 # PX4 adapter deployment (only when built with SPECTRA_USE_PX4=ON)

@@ -27,6 +27,8 @@ Dockerfile      text eol=lf
 PKGBUILD        text eol=lf
 PKGBUILD.in     text eol=lf
 packaging/apt/* text eol=lf
+*.sh.in         text eol=lf
+*.desktop       text eol=lf
 
 # Binary data: never convert line endings or diff as text.
 *.png           binary

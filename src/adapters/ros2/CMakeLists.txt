@@ -32,6 +32,7 @@ if [ $? -eq 0 ]; then
     printf 'PYTHONPATH=%s\\n' \"\$PYTHONPATH\"
     printf 'CMAKE_PREFIX_PATH=%s\\n' \"\$CMAKE_PREFIX_PATH\"
     printf 'AMENT_PREFIX_PATH=%s\\n' \"\$AMENT_PREFIX_PATH\"
+    printf 'ROS_DISTRO=%s\\n' \"\$ROS_DISTRO\"
 fi
 "
                     OUTPUT_VARIABLE _spectra_ros_env
@@ -419,7 +420,6 @@ exec \"\$(dirname \"\$0\")/.spectra-ros-real/spectra-ros-analyze\" \"\$@\"
             RUNTIME_OUTPUT_DIRECTORY "${spectra_BINARY_DIR}"
         )
     endif()
-    install(TARGETS spectra-ros-analyze RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
 
 if(SPECTRA_ROS2_BAG)
@@ -433,24 +433,14 @@ else()
     message(STATUS "ROS2 adapter enabled (rosbag2: OFF)")
 endif()
 
-# ROS2 adapter deployment (only when built with SPECTRA_USE_ROS2=ON)
-install(TARGETS spectra_ros2_adapter
-    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-)
-if(TARGET spectra-ros)
-    install(TARGETS spectra-ros RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-    if(EXISTS ${spectra_SOURCE_DIR}/sessions/presets)
-        install(DIRECTORY ${spectra_SOURCE_DIR}/sessions/presets/
-            DESTINATION ${CMAKE_INSTALL_DATADIR}/spectra/ros/sessions/presets
-            FILES_MATCHING PATTERN "*.spectra-ros-session"
-        )
-    endif()
-    if(EXISTS ${spectra_SOURCE_DIR}/examples/ros2_launch)
-        install(DIRECTORY ${spectra_SOURCE_DIR}/examples/ros2_launch/
-            DESTINATION ${CMAKE_INSTALL_DATADIR}/spectra/ros/launch
-            FILES_MATCHING PATTERN "*.launch.py"
-        )
-    endif()
+# The distro this build is for and its setup file, for the installed launchers
+# and the add-on package's dependencies (see the "ros" install component).
+get_filename_component(_spectra_ros_prefix "${rclcpp_DIR}/../../.." ABSOLUTE)
+if(NOT "$ENV{ROS_DISTRO}" STREQUAL "")
+    set(SPECTRA_ROS_DISTRO "$ENV{ROS_DISTRO}" CACHE INTERNAL "ROS 2 distro of this build")
+else()
+    # /opt/ros/<distro> without the ros_environment package.
+    get_filename_component(_spectra_ros_name "${_spectra_ros_prefix}" NAME)
+    set(SPECTRA_ROS_DISTRO "${_spectra_ros_name}" CACHE INTERNAL "ROS 2 distro of this build")
 endif()
+set(SPECTRA_ROS_SETUP "${_spectra_ros_prefix}/setup.sh" CACHE INTERNAL "setup.sh of that ROS 2")

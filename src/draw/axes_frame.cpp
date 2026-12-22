@@ -105,9 +105,9 @@ AxesFrame axes_frame(const Axes& axes, const DataMap2D& map, const AxesTicks& ti
     if (length <= 0.0f)
         return out;
     const FramePixels px{map};
-    const float       out_dir = axes.tick_direction() == TickDirection::In ? -1.0f : 1.0f;
+    const double      out_dir = axes.tick_direction() == TickDirection::In ? -1.0 : 1.0;
     const double      y_edge  = twin ? px.right : px.left;
-    const float       y_dir   = twin ? out_dir : -out_dir;
+    const double      y_dir   = twin ? out_dir : -out_dir;
     auto marks = [&](const std::vector<double>& xs, const std::vector<double>& ys, float len)
     {
         px.each_x(xs,

@@ -163,9 +163,7 @@ class VulkanBackend : public Backend
         return std::move(initial_window_);
     }
 
-    // Factory: create a WindowContext with complete-type awareness.
-    // Use this instead of std::make_unique<WindowContext>() from translation units
-    // that don't include window_ui_context.hpp.
+    // Allocate an empty WindowContext (no resources, not registered).
     static std::unique_ptr<WindowContext> create_window_context();
 
     // Initialize Vulkan resources for a secondary WindowContext.

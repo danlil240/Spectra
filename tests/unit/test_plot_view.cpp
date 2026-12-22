@@ -155,6 +155,26 @@ TEST(PlotView, ViewModelOverridesHideSeries)
     EXPECT_EQ(frames.draws_of(fig3, &vm3, PipelineType::Scatter3D).size(), 0u);
 }
 
+TEST(PlotView, ViewModelOverridesRecolourSeries)
+{
+    ui::ThemeManager theme;
+    theme.ensure_initialized();
+    Frames          frames(theme);
+    Figure          fig({.width = 400, .height = 300});
+    auto&           s = fig.subplot(1, 1, 1).line(kX, kY).color(Color{0.9f, 0.1f, 0.1f});
+    FigureViewModel vm(FigureId{1}, &fig);
+    auto&           svm = vm.get_or_create_series_vm(&s);
+    svm.set_color_override(Color{0.25f, 0.5f, 0.75f});
+    svm.set_opacity_override(0.5f);
+    const auto d = frames.draws_of(fig, &vm, PipelineType::Line);
+    ASSERT_EQ(d.size(), 1u);
+    EXPECT_FLOAT_EQ(d[0].pc.color[0], 0.25f);
+    EXPECT_FLOAT_EQ(d[0].pc.color[2], 0.75f);
+    EXPECT_FLOAT_EQ(d[0].pc.color[3], 0.5f);
+    // The series itself is unchanged.
+    EXPECT_FLOAT_EQ(s.color().r, 0.9f);
+}
+
 // Drawing only reads the view: it leaves no view model of a series behind.
 TEST(PlotView, DrawingCreatesNoViewModels)
 {

@@ -42,6 +42,12 @@ def _flat(values) -> List[float]:
     return out
 
 
+def _builder(*values) -> flatbuffers.Builder:
+    """A builder with room for @p values as float64: growing copies all of it."""
+    size = sum(getattr(v, "size", None) or len(v) for v in values if v is not None)
+    return flatbuffers.Builder(256 + 8 * size)
+
+
 def _vec(builder: flatbuffers.Builder, values) -> int:
     """A float32 vector of @p values (2-D arrays flatten row-major).  NumPy is
     optional: without it, the values are written one by one."""
@@ -66,9 +72,12 @@ def fits_float32(values) -> bool:
         import numpy as np
     except ImportError:
         return all(v != v or _r32(v) == v for v in map(float, values))
+    if getattr(values, "dtype", None) == np.float32:
+        return True
     arr = np.asarray(values, dtype=np.float64)
     with np.errstate(over="ignore", invalid="ignore"):
-        return bool(np.all((arr.astype(np.float32) == arr) | np.isnan(arr)))
+        same = arr.astype(np.float32) == arr
+        return bool(same.all() or (same | np.isnan(arr)).all())
 
 
 def vec64(builder: flatbuffers.Builder, values) -> int:
@@ -107,12 +116,12 @@ def _finish(builder: flatbuffers.Builder, samples_type: int, samples_off: int,
     builder.PrependUint8Slot(2, samples_type, 0)
     builder.PrependUOffsetTRelativeSlot(3, samples_off, 0)
     builder.Finish(builder.EndObject())
-    return bytes(builder.Output())
+    return bytes(memoryview(builder.Bytes)[builder.Head():])   # one copy, Output() makes two
 
 
 def line(x, y, x_offset: float = 0.0, y_offset: float = 0.0) -> bytes:
     """LineData {x, y, x64, y64} (union type 1)."""
-    builder = flatbuffers.Builder(64)
+    builder = _builder(x, y)
     f32, f64 = _xy(builder, x, y)
     builder.StartObject(4)
     _add_offsets(builder, 0, f32)
@@ -124,7 +133,7 @@ def scatter(x, y, x_offset: float = 0.0, y_offset: float = 0.0,
             color_values=None) -> bytes:
     """ScatterData {x, y, color_values, x64, y64} (union type 2).  color_values
     is omitted unless given; later updates go by REQ_SET_COLOR_VALUES."""
-    builder = flatbuffers.Builder(64)
+    builder = _builder(x, y, color_values)
     f32, f64 = _xy(builder, x, y)
     c_off = _vec(builder, color_values) if color_values is not None else 0
     builder.StartObject(5)

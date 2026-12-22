@@ -89,6 +89,16 @@ def _as_float64(data):
         return None
 
 
+def _as_samples(data):
+    """As ``_as_float64``, but float32 arrays stay as they are: they need no
+    conversion to be sent."""
+    np = _numpy()
+    if np is not None and isinstance(data, np.ndarray) and data.dtype == np.float32:
+        _check_1d_ndarray(data)
+        return data.reshape(-1)
+    return _as_float64(data)
+
+
 def _interleave_xy(
     x: Union[List[float], "object"],
     y: Union[List[float], "object"],
@@ -149,10 +159,13 @@ def _choose_data_origin(values) -> float:
         import numpy as np
 
         if isinstance(values, np.ndarray):
-            v = np.asarray(values, dtype=np.float64)
-            v = v[np.isfinite(v)]
+            v = values if values.dtype == np.float32 else np.asarray(values, dtype=np.float64)
             if v.size:
                 lo, hi, found = float(v.min()), float(v.max()), True
+                if not (math.isfinite(lo) and math.isfinite(hi)):
+                    v = v[np.isfinite(v)]
+                    found = v.size > 0
+                    lo, hi = (float(v.min()), float(v.max())) if found else (0.0, 0.0)
             values = ()
     except ImportError:
         pass
@@ -187,6 +200,8 @@ def _shift(values, origin: float):
         import numpy as np
 
         if isinstance(values, np.ndarray):
+            if origin == 0.0 and values.dtype == np.float32:
+                return values
             arr = np.asarray(values, dtype=np.float64)
             return arr - origin if origin != 0.0 else arr
     except ImportError:
@@ -417,7 +432,7 @@ class Series:
         buffer.
         """
         self._xdata, self._ydata = x, y
-        xa, ya = _as_float64(x), _as_float64(y)
+        xa, ya = _as_samples(x), _as_samples(y)
         if xa is not None and ya is not None:
             x, y = xa, ya  # vectorised origin / shift below
         origin = (_choose_data_origin(x), _choose_data_origin(y))

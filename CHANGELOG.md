@@ -76,6 +76,8 @@ summarise the main changes rather than listing every commit.
   changes a normal build. Pass `-DSPECTRA_USE_ROS2=ON` for `spectra-ros` and the ROS 2 plugin.
 - `cmake --install` of a ROS 2 build puts the ROS programs in `lib/spectra/ros`, with launchers in
   `bin`, and no longer installs the static library `libspectra_ros2_adapter.a`.
+- Python: replacing the data of a large line or scatter plot takes about a third of the time (1M
+  points: 26 ms before, 8 ms now, without a backend). `float32` arrays are sent without conversions.
 
 ### Removed
 

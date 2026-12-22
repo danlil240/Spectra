@@ -141,8 +141,11 @@ std::optional<ReqAppendDataPayload> tlv_decode_req_append_data(std::span<const u
                 p.series_index = dec.as_u32();
                 break;
             case TAG_BLOB_INLINE:
-                p.data = tlv_payload_as_float_array(dec);
+            {
+                const auto floats = tlv_payload_as_float_array(dec);
+                p.data.assign(floats.begin(), floats.end());
                 break;
+            }
             default:
                 break;
         }

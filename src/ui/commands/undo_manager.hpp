@@ -35,6 +35,11 @@ struct UndoAction
     // such an action alone: its ops are the backend's already.
     bool by_ops = false;
 
+    // The bytes of samples the step holds now (undo and redo swap what it
+    // holds).  Called on any thread that pushes, under the manager's lock.
+    // Empty: next to none.
+    std::function<size_t()> bytes{};
+
     // Whether removing `token`'s actions must drop this one.
     bool owned_by(const void* token) const;
 };
@@ -50,11 +55,13 @@ struct DocEdit;   // ui/commands/doc_edit.hpp
 
 // Manages an undo/redo stack for property changes.
 // Thread-safe: push/undo/redo may be called from any thread.
-// Capped at MAX_STACK_SIZE entries to prevent unbounded memory growth.
+// Capped at MAX_STACK_SIZE entries and, for the samples its steps hold, at a
+// memory limit.
 class UndoManager
 {
    public:
-    static constexpr size_t MAX_STACK_SIZE = 100;
+    static constexpr size_t MAX_STACK_SIZE       = 100;
+    static constexpr size_t DEFAULT_MEMORY_LIMIT = size_t{512} << 20;
 
     UndoManager()  = default;
     ~UndoManager() = default;
@@ -117,6 +124,16 @@ class UndoManager
     // view changes.  No-op when the stack is empty or a group is open.
     void rename_last(std::string description);
 
+    // Bytes of samples the steps may hold together.  Over it the oldest undo
+    // steps are dropped, then the redo steps furthest away; the next undo and
+    // the next redo always stay, so the last edit undoes whatever its size.
+    void   set_memory_limit(size_t bytes);
+    size_t memory_bytes() const;
+
+    // Drops what is over the limit.  push(), undo() and redo() do it; call it
+    // when steps changed later (OpsUndo::apply_deferred()).
+    void trim();
+
     // Number of items in undo/redo stacks.
     size_t undo_count() const;
     size_t redo_count() const;
@@ -159,6 +176,8 @@ class UndoManager
     EditHook edit_hook() const;
 
    private:
+    void trim_locked();
+
     std::function<void(UndoAction&)> push_hook_;
     EditHook                         edit_hook_;
     std::function<bool()>            wait_check_;
@@ -167,7 +186,8 @@ class UndoManager
     mutable std::mutex      mutex_;
     std::vector<UndoAction> undo_stack_;
     std::vector<UndoAction> redo_stack_;
-    uint64_t                revision_ = 0;
+    uint64_t                revision_     = 0;
+    size_t                  memory_limit_ = DEFAULT_MEMORY_LIMIT;
 
     // Group state (depth counter supports nested begin_group/end_group)
     size_t                  group_depth_ = 0;

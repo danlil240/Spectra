@@ -1,6 +1,7 @@
 #include "html_table_export.hpp"
 
 #include "clipboard_export.hpp"
+#include "core/series_columns.hpp"
 
 #include <algorithm>
 #include <format>
@@ -73,16 +74,16 @@ static std::string series_2d_table(const Series& s, int series_idx)
       << "</th>" << "<th scope=\"col\">" << html_escape(yname) << "</th></tr></thead>\n"
       << "  <tbody>\n";
 
-    std::span<const float> xs = line ? line->x_data() : scatter->x_data();
-    std::span<const float> ys = line ? line->y_data() : scatter->y_data();
+    const data::SampleView xs = line ? x_samples(*line) : x_samples(*scatter);
+    const data::SampleView ys = line ? y_samples(*line) : y_samples(*scatter);
     const size_t           n  = std::min(xs.size(), ys.size());
     // Values as loaded: the series offsets put back, every digit kept.
-    const int xd = export_digits_for_column(s.x_offset(), xs);
-    const int yd = export_digits_for_column(s.y_offset(), ys);
+    const ExportColumnFormat xf = export_format_for_column(s.x_offset(), xs);
+    const ExportColumnFormat yf = export_format_for_column(s.y_offset(), ys);
     for (size_t i = 0; i < n; ++i)
     {
-        o << "    <tr><td>" << i << "</td><td>" << format_export_value(xs[i], s.x_offset(), xd)
-          << "</td><td>" << format_export_value(ys[i], s.y_offset(), yd) << "</td></tr>\n";
+        o << "    <tr><td>" << i << "</td><td>" << format_export_value(xs[i], xf) << "</td><td>"
+          << format_export_value(ys[i], yf) << "</td></tr>\n";
     }
 
     o << "  </tbody>\n</table>\n";
@@ -111,13 +112,14 @@ static std::string series_3d_table(const Series& s, int series_idx)
     std::span<const float> ys = line3 ? line3->y_data() : scat3->y_data();
     std::span<const float> zs = line3 ? line3->z_data() : scat3->z_data();
     const size_t           n  = std::min({xs.size(), ys.size(), zs.size()});
-    const int              xd = export_digits_for_column(s.x_offset(), xs);
-    const int              yd = export_digits_for_column(s.y_offset(), ys);
+
+    const ExportColumnFormat xf = export_format_for_column(s.x_offset(), xs);
+    const ExportColumnFormat yf = export_format_for_column(s.y_offset(), ys);
     for (size_t i = 0; i < n; ++i)
     {
-        o << "    <tr><td>" << i << "</td><td>" << format_export_value(xs[i], s.x_offset(), xd)
-          << "</td><td>" << format_export_value(ys[i], s.y_offset(), yd) << "</td><td>"
-          << format_export_value(zs[i], 0.0, 0) << "</td></tr>\n";
+        o << "    <tr><td>" << i << "</td><td>" << format_export_value(xs[i], xf) << "</td><td>"
+          << format_export_value(ys[i], yf) << "</td><td>" << format_export_value(zs[i], {})
+          << "</td></tr>\n";
     }
 
     o << "  </tbody>\n</table>\n";

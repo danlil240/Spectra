@@ -42,18 +42,28 @@ fn finish(
     fbb.finished_data().to_vec()
 }
 
+type Vector<'a, T> = Option<WIPOffset<flatbuffers::Vector<'a, T>>>;
+
+/// The vectors of a field pair such as `x` and `x64`: the values as `f32`, or
+/// as `f64` when that would round one.
+pub(crate) fn axis<'a>(
+    fbb: &mut FlatBufferBuilder<'a>,
+    values: &[f64],
+) -> (Vector<'a, f32>, Vector<'a, f64>) {
+    if crate::data::fits_f32(values) {
+        let floats: Vec<f32> = values.iter().map(|&v| v as f32).collect();
+        (Some(fbb.create_vector(&floats)), None)
+    } else {
+        (None, Some(fbb.create_vector(values)))
+    }
+}
+
 /// A 2D line: the samples' x and y values.
-pub(crate) fn line(x: &[f32], y: &[f32], x_offset: f64, y_offset: f64) -> Vec<u8> {
-    let mut fbb = FlatBufferBuilder::with_capacity(128 + 4 * (x.len() + y.len()));
-    let xv = fbb.create_vector(x);
-    let yv = fbb.create_vector(y);
-    let data = fb::LineData::create(
-        &mut fbb,
-        &fb::LineDataArgs {
-            x: Some(xv),
-            y: Some(yv),
-        },
-    );
+pub(crate) fn line(x: &[f64], y: &[f64], x_offset: f64, y_offset: f64) -> Vec<u8> {
+    let mut fbb = FlatBufferBuilder::with_capacity(128 + 8 * (x.len() + y.len()));
+    let (x, x64) = axis(&mut fbb, x);
+    let (y, y64) = axis(&mut fbb, y);
+    let data = fb::LineData::create(&mut fbb, &fb::LineDataArgs { x, y, x64, y64 });
     finish(
         fbb,
         fb::SeriesSamples::LineData,
@@ -66,22 +76,24 @@ pub(crate) fn line(x: &[f32], y: &[f32], x_offset: f64, y_offset: f64) -> Vec<u8
 /// A 2D scatter: the samples' x and y values, with their colour values
 /// (omit when none were set).
 pub(crate) fn scatter(
-    x: &[f32],
-    y: &[f32],
+    x: &[f64],
+    y: &[f64],
     color_values: Option<&[f32]>,
     x_offset: f64,
     y_offset: f64,
 ) -> Vec<u8> {
-    let mut fbb = FlatBufferBuilder::with_capacity(128 + 4 * (x.len() + y.len()));
-    let xv = fbb.create_vector(x);
-    let yv = fbb.create_vector(y);
+    let mut fbb = FlatBufferBuilder::with_capacity(128 + 8 * (x.len() + y.len()));
+    let (x, x64) = axis(&mut fbb, x);
+    let (y, y64) = axis(&mut fbb, y);
     let colors = color_values.map(|c| fbb.create_vector(c));
     let data = fb::ScatterData::create(
         &mut fbb,
         &fb::ScatterDataArgs {
-            x: Some(xv),
-            y: Some(yv),
+            x,
+            y,
             color_values: colors,
+            x64,
+            y64,
         },
     );
     finish(
@@ -483,6 +495,22 @@ mod tests {
             d.y().unwrap().iter().collect::<Vec<_>>(),
             vec![3.0, 4.0, 5.0]
         );
+    }
+
+    #[test]
+    fn doubles_only_where_f32_rounds() {
+        let buf = line(&[0.1, 2.0], &[0.5, f64::NAN], 0.0, 0.0);
+        let d = series(&buf).samples_as_line_data().unwrap();
+        assert!(d.x().is_none() && d.y64().is_none());
+        assert_eq!(d.x64().unwrap().iter().collect::<Vec<_>>(), vec![0.1, 2.0]);
+        assert_eq!(d.y().unwrap().len(), 2);
+
+        let buf = scatter(&[1.0, 2.0], &[0.1, 0.2], Some(&[0.1, 0.2]), 0.0, 0.0);
+        let d = series(&buf).samples_as_scatter_data().unwrap();
+        assert!(d.x64().is_none() && d.y().is_none());
+        assert_eq!(d.x().unwrap().iter().collect::<Vec<_>>(), vec![1.0, 2.0]);
+        assert_eq!(d.y64().unwrap().iter().collect::<Vec<_>>(), vec![0.1, 0.2]);
+        assert_eq!(d.color_values().unwrap().len(), 2);
     }
 
     #[test]

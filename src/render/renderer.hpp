@@ -8,6 +8,7 @@
 
 #include "backend.hpp"
 #include "data/line_density.hpp"
+#include "data/sample_view.hpp"
 #include "draw/axes3d_view.hpp"
 #include "draw/series3d_module.hpp"
 #include "draw/series_module.hpp"
@@ -54,19 +55,19 @@ struct LineDrawRange
 };
 
 // Compute which segments/points of a polyline to draw.
-//   x          — series-local x values (x_data()).
+//   x          — series-local x values.
 //   n          — number of points actually present on the GPU; clamped to x.size().
 //   x_sorted   — whether x is monotonically non-decreasing (enables culling).
 //   cull       — whether to cull to [local_x_min, local_x_max].
 //   local_x_*  — visible x range in series-local coordinates (absolute - x_offset).
 // Without culling (or when the range is degenerate) every point/segment is drawn.
 // The result never references indices >= min(n, x.size()).
-LineDrawRange compute_line_draw_range(std::span<const float> x,
-                                      size_t                 n,
-                                      bool                   x_sorted,
-                                      bool                   cull,
-                                      float                  local_x_min,
-                                      float                  local_x_max);
+LineDrawRange compute_line_draw_range(const data::SampleView& x,
+                                      size_t                  n,
+                                      bool                    x_sorted,
+                                      bool                    cull,
+                                      double                  local_x_min,
+                                      double                  local_x_max);
 
 // The `n` to pass to compute_line_draw_range for a line: how many of the
 // line's data points the draw range may cover.  A plain line has its points
@@ -141,6 +142,17 @@ class Renderer
                             ScaleType xscale = ScaleType::Linear,
                             ScaleType yscale = ScaleType::Linear);
 
+   private:
+    // keep_origin: the points of the last upload may stay in the buffer, with the
+    // origin they were uploaded for, when the series only got more points.
+    void upload_series_data(Series&   series,
+                            double    origin_x,
+                            double    origin_y,
+                            ScaleType xscale,
+                            ScaleType yscale,
+                            bool      keep_origin);
+
+   public:
     // Notify the renderer that a Series object is about to be destroyed.
     // Moves its GPU resources into a deferred-deletion queue so they are
     // not freed while the GPU is still using them.
@@ -566,13 +578,21 @@ class Renderer
         size_t       uploaded_count = 0;
         size_t       ssbo_capacity =
             0;   // Allocated element capacity (>= uploaded_count); floats for Mesh/Shape3D
-        size_t       ssbo_stride_floats = 0;
-        BufferHandle index_buffer;
-        size_t       index_count = 0;
-        BufferHandle fill_buffer;   // Vertex buffer for filled triangles
-        size_t       fill_vertex_count    = 0;
-        size_t       fill_vertex_capacity = 0;   // Allocated vertex capacity
-        BufferHandle outlier_buffer;             // SSBO for box plot outlier points
+        size_t ssbo_stride_floats = 0;
+        // The ssbo holds a stream of points: the first one drawn is at
+        // first_slot, points dropped by the series lie before it.  With the same
+        // edition and offsets, only samples from stream_end on are new.
+        uint32_t       first_slot = 0;
+        StreamPosition stream;            // of slot 0; edition 0: not a stream
+        uint64_t       stream_end  = 0;   // stream index after the last point uploaded
+        double         stream_xoff = 0.0;
+        double         stream_yoff = 0.0;
+        BufferHandle   index_buffer;
+        size_t         index_count = 0;
+        BufferHandle   fill_buffer;   // Vertex buffer for filled triangles
+        size_t         fill_vertex_count    = 0;
+        size_t         fill_vertex_capacity = 0;   // Allocated vertex capacity
+        BufferHandle   outlier_buffer;             // SSBO for box plot outlier points
         // 3D series: line-list indices into ssbo (Series3DGeometry::edges) and
         // the vertices of lines on the floor of the box.
         BufferHandle aux_index_buffer;
@@ -651,6 +671,11 @@ class Renderer
         uint32_t  line_vertex_count = 0;
         uint32_t  marker_base       = 0;
         uint32_t  marker_count      = 0;
+        // The points uploaded are those of one view (SeriesGeometry::of_view),
+        // which had these x limits.
+        bool   view_points = false;
+        double view_x_min  = 0.0;
+        double view_x_max  = 0.0;
         // View the decimated geometry was built for (re-decimate when it changes).
         double   decim_x_min   = 0.0;
         double   decim_x_max   = 0.0;
@@ -835,10 +860,10 @@ class Renderer
     std::vector<float> upload_scratch_;
     // Line geometry scratch (M4 indices, gathered points, step vertices).
     std::vector<uint32_t> line_keep_scratch_;
-    std::vector<float>    line_x_scratch_;
-    std::vector<float>    line_y_scratch_;
-    std::vector<float>    step_x_scratch_;
-    std::vector<float>    step_y_scratch_;
+    std::vector<double>   line_x_scratch_;
+    std::vector<double>   line_y_scratch_;
+    std::vector<double>   step_x_scratch_;
+    std::vector<double>   step_y_scratch_;
     std::vector<float>    dash_phase_scratch_;
     // Logical px per axis-space unit of the 2D axes being drawn (set with its
     // projection in render_axes); used for dash phases.

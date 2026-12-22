@@ -8,6 +8,7 @@
 #include <spectra/series.hpp>
 #include <spectra/series_image.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 #include <string>
@@ -474,4 +475,26 @@ TEST(SpectrumFigure, RefreshFailsOnceTheSourceIsGone)
     std::string error;
     EXPECT_FALSE(refresh_spectrum_source(src, "12:01:30", error));
     EXPECT_EQ(error, "its source series is gone");
+}
+
+// 24 hours into a 1 kHz stream the times, as floats, are 1/128 s apart: eight
+// samples at once.
+TEST(SpectrumFigure, LongStreamsKeepTheirSampleRate)
+{
+    Figure source;
+    auto&  series = source.subplot(1, 1, 1).line();
+    series.append(1.7e9, 0.0);   // the origin
+    for (int i = 0; i < 4000; ++i)
+        series.append(1.7e9 + 86'400.0 + i * 1e-3,
+                      std::sin(2.0 * std::numbers::pi * 50.0 * i * 1e-3));
+    series.trim_to_max_points(4000);
+
+    Figure      out;
+    std::string error;
+    ASSERT_TRUE(build_spectrum_figure(out, series, SpectrumView::Spectrum, error)) << error;
+    const auto& line = dynamic_cast<const LineSeries&>(*out.axes().front()->series().front());
+    const auto  db   = line.y_data();
+    const auto  peak = std::max_element(db.begin(), db.end()) - db.begin();
+    EXPECT_NEAR(line.x_offset() + line.x_data()[static_cast<size_t>(peak)], 50.0, 1.0);
+    EXPECT_NEAR(line.x_offset() + line.x_data().back(), 500.0, 1.0);   // Nyquist
 }

@@ -7,9 +7,43 @@
 #include <spectra/series_stats.hpp>
 
 #include "../workspace/series_color_source.hpp"
+#include "core/stored_samples.hpp"
 
 namespace spectra
 {
+
+namespace
+{
+
+using detail::SampleCopy;
+using detail::StoredSamples;
+
+void take_samples(SeriesSnapshot& snap, const Series& series)
+{
+    SampleCopy x(detail::stored_x(series));
+    SampleCopy y(detail::stored_y(series));
+    snap.x_data    = std::move(x.floats);
+    snap.x_doubles = std::move(x.doubles);
+    snap.y_data    = std::move(y.floats);
+    snap.y_doubles = std::move(y.doubles);
+}
+
+template <class S>
+S& with_samples(S& s, const SeriesSnapshot& snap)
+{
+    StoredSamples::set(s,
+                       {.floats = snap.x_data, .doubles = snap.x_doubles},
+                       {.floats = snap.y_data, .doubles = snap.y_doubles});
+    return s;
+}
+
+// For a 3D series, whose samples are floats.
+std::vector<float> as_floats(const std::vector<float>& floats, const std::vector<double>& doubles)
+{
+    return doubles.empty() ? floats : std::vector<float>(doubles.begin(), doubles.end());
+}
+
+}   // namespace
 
 SeriesSnapshot SeriesClipboard::snapshot(const Series& series)
 {
@@ -30,19 +64,13 @@ SeriesSnapshot SeriesClipboard::snapshot(const Series& series)
     {
         snap.type       = SeriesSnapshot::Type::Line;
         snap.line_width = line->width();
-        auto xd         = line->x_data();
-        auto yd         = line->y_data();
-        snap.x_data.assign(xd.begin(), xd.end());
-        snap.y_data.assign(yd.begin(), yd.end());
+        take_samples(snap, series);
     }
     else if (const auto* scatter = dynamic_cast<const ScatterSeries*>(&series))
     {
         snap.type       = SeriesSnapshot::Type::Scatter;
         snap.point_size = scatter->size();
-        auto xd         = scatter->x_data();
-        auto yd         = scatter->y_data();
-        snap.x_data.assign(xd.begin(), xd.end());
-        snap.y_data.assign(yd.begin(), yd.end());
+        take_samples(snap, series);
     }
     // 3D types
     else if (const auto* line3d = dynamic_cast<const LineSeries3D*>(&series))
@@ -123,14 +151,14 @@ Series* SeriesClipboard::paste_to(AxesBase& axes_base, const SeriesSnapshot& sna
     {
         if (snap.type == SeriesSnapshot::Type::Line)
         {
-            auto& s = axes_2d->line(snap.x_data, snap.y_data);
+            auto& s = with_samples(axes_2d->line(), snap);
             apply_style(s, snap);
             s.width(snap.line_width);
             return &s;
         }
         if (snap.type == SeriesSnapshot::Type::Scatter)
         {
-            auto& s = axes_2d->scatter(snap.x_data, snap.y_data);
+            auto& s = with_samples(axes_2d->scatter(), snap);
             apply_style(s, snap);
             s.size(snap.point_size);
             return &s;
@@ -193,16 +221,18 @@ Series* SeriesClipboard::paste_to(AxesBase& axes_base, const SeriesSnapshot& sna
         // 2D → 3D: add z=0
         if (snap.type == SeriesSnapshot::Type::Line)
         {
-            std::vector<float> z(snap.x_data.size(), 0.0f);
-            auto&              s = axes_3d->line3d(snap.x_data, snap.y_data, z);
+            const auto x = as_floats(snap.x_data, snap.x_doubles);
+            const auto y = as_floats(snap.y_data, snap.y_doubles);
+            auto&      s = axes_3d->line3d(x, y, std::vector<float>(x.size(), 0.0f));
             apply_style(s, snap);
             s.width(snap.line_width);
             return &s;
         }
         if (snap.type == SeriesSnapshot::Type::Scatter)
         {
-            std::vector<float> z(snap.x_data.size(), 0.0f);
-            auto&              s = axes_3d->scatter3d(snap.x_data, snap.y_data, z);
+            const auto x = as_floats(snap.x_data, snap.x_doubles);
+            const auto y = as_floats(snap.y_data, snap.y_doubles);
+            auto&      s = axes_3d->scatter3d(x, y, std::vector<float>(x.size(), 0.0f));
             apply_style(s, snap);
             s.size(snap.point_size);
             return &s;

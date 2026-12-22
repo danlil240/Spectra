@@ -9,7 +9,7 @@ namespace spectra::detail
 {
 
 // Pick the double-precision origin that the double data setters subtract
-// before storing float offsets (logical value = origin + stored float).
+// before storing the values (logical value = origin + stored value).
 //
 // Returns 0 when float already represents the data well, so ordinary data
 // keeps its plain values in x_data()/y_data().  When the values are large
@@ -60,26 +60,29 @@ inline double choose_stream_origin(double first_value)
     return first_value;
 }
 
-// Float storage for an absolute (double) streamed point.  The first point
-// into an empty axis without an origin picks one (choose_stream_origin).
-struct StoredPoint
-{
-    float x;
-    float y;
-};
-
-inline StoredPoint to_stored_point(double  x,
-                                   double  y,
-                                   bool    x_empty,
-                                   bool    y_empty,
-                                   double& x_offset,
-                                   double& y_offset)
+// The first absolute (double) point streamed into an empty axis without an
+// origin picks one (choose_stream_origin).
+inline void pick_stream_origins(double  x,
+                                double  y,
+                                bool    x_empty,
+                                bool    y_empty,
+                                double& x_offset,
+                                double& y_offset)
 {
     if (x_empty && x_offset == 0.0)
         x_offset = choose_stream_origin(x);
     if (y_empty && y_offset == 0.0)
         y_offset = choose_stream_origin(y);
-    return {static_cast<float>(x - x_offset), static_cast<float>(y - y_offset)};
+}
+
+// Doubles relative to `origin`.
+inline std::vector<double> to_offsets(std::span<const double> values, double origin)
+{
+    std::vector<double> out(values.begin(), values.end());
+    if (origin != 0.0)
+        for (double& v : out)
+            v -= origin;
+    return out;
 }
 
 // Convert doubles to float offsets from `origin` (computed in double).

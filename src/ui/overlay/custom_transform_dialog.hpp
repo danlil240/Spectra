@@ -53,11 +53,12 @@ size_t insert_into_formula(std::string& formula, size_t begin, size_t end, const
 // What a formula gives, for the dialog's plot.
 struct FormulaPreview
 {
-    std::string        source;        // the series whose samples it is computed on
-    std::vector<float> x, y;          // as stored in the result (x relative to its offset)
-    size_t             samples = 0;   // of the whole series; x and y have at most MAX_SAMPLES
-    size_t             gaps    = 0;   // samples without a value among those
-    double             lo = 0.0, hi = 0.0;   // range of the finite values
+    std::string         source;   // the series whose samples it is computed on
+    std::vector<double> x;        // as stored in the result, relative to its offset
+    std::vector<float>  y;
+    size_t              samples = 0;   // of the whole series; x and y have at most MAX_SAMPLES
+    size_t              gaps    = 0;   // samples without a value among those
+    double              lo = 0.0, hi = 0.0;   // range of the finite values
 
     static constexpr size_t MAX_SAMPLES = 100000;
 };

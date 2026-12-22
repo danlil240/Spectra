@@ -1,0 +1,282 @@
+#include "core/series_columns.hpp"
+
+#include <atomic>
+#include <cmath>
+#include <spectra/series.hpp>
+
+#include "core/data_origin.hpp"
+
+namespace spectra
+{
+
+namespace detail
+{
+
+SeriesColumns::SeriesColumns(const SeriesColumns& other)
+{
+    *this = other;
+}
+
+SeriesColumns& SeriesColumns::operator=(const SeriesColumns& other)
+{
+    if (this == &other)
+        return *this;
+    x_.column = other.x_.column;
+    y_.column = other.y_.column;
+    x_.picked = other.x_.picked;
+    y_.picked = other.y_.picked;
+    x_sorted_ = other.x_sorted_;
+    changed(x_);
+    changed(y_);
+    return *this;
+}
+
+void SeriesColumns::Axis::forget_derived()
+{
+    bounds.clear();
+    std::vector<float>().swap(copy);
+    copy_begin = column.first_index();
+}
+
+std::uint64_t SeriesColumns::new_edition()
+{
+    static std::atomic<std::uint64_t> last{0};
+    return ++last;
+}
+
+void SeriesColumns::changed(Axis& axis)
+{
+    axis.forget_derived();
+    edition_ = new_edition();
+}
+
+template <typename T>
+void SeriesColumns::replace_x(std::span<const T> x)
+{
+    x_.column.clear();
+    x_.column.append(x);
+    x_.picked = 0.0;
+    changed(x_);
+    // x and y stay in step, chunk by chunk.
+    y_.column.align_front();
+
+    x_sorted_ = x_sorted_without_nan(x.begin(), x.end());
+}
+
+template <typename T>
+void SeriesColumns::replace_y(std::span<const T> y)
+{
+    y_.column.clear();
+    y_.column.append(y);
+    y_.picked = 0.0;
+    changed(y_);
+    x_.column.align_front();
+}
+
+template <typename T>
+void SeriesColumns::push(T x, T y)
+{
+    if (std::isnan(x)
+        || (!x_.column.empty() && static_cast<double>(x) < x_.column[x_.column.size() - 1]))
+        x_sorted_ = false;
+    x_.column.push_back(x);
+    y_.column.push_back(y);
+}
+
+template void SeriesColumns::replace_x(std::span<const float>);
+template void SeriesColumns::replace_x(std::span<const double>);
+template void SeriesColumns::replace_y(std::span<const float>);
+template void SeriesColumns::replace_y(std::span<const double>);
+template void SeriesColumns::push(float, float);
+template void SeriesColumns::push(double, double);
+
+void SeriesColumns::append_absolute(double x, double y, double& x_offset, double& y_offset)
+{
+    const double x_before = x_offset;
+    const double y_before = y_offset;
+    pick_stream_origins(x, y, x_.column.empty(), y_.column.empty(), x_offset, y_offset);
+    if (x_offset != x_before)
+        x_.picked = x_offset;
+    if (y_offset != y_before)
+        y_.picked = y_offset;
+    push(x - x_offset, y - y_offset);
+}
+
+bool SeriesColumns::set_x_at(std::size_t index, double value)
+{
+    data::Column& x = x_.column;
+    if (index >= x.size())
+        return false;
+    x.set(index, value);
+    changed(x_);
+    if (std::isnan(value) || (index > 0 && x[index - 1] > value)
+        || (index + 1 < x.size() && value > x[index + 1]))
+        x_sorted_ = false;
+    return true;
+}
+
+bool SeriesColumns::set_y_at(std::size_t index, double value)
+{
+    if (index >= y_.column.size())
+        return false;
+    y_.column.set(index, value);
+    changed(y_);
+    return true;
+}
+
+// Points whose x, rounded to float, is below `x` (or not above it).
+std::size_t SeriesColumns::rounded(float x, bool after) const
+{
+    const data::Column& column = x_.column;
+    std::size_t         lo     = 0;
+    std::size_t         hi     = point_count();
+    while (lo < hi)
+    {
+        const std::size_t mid = lo + (hi - lo) / 2;
+        const auto        v   = static_cast<float>(column[mid]);
+        if (after ? v <= x : v < x)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return lo;
+}
+
+std::size_t SeriesColumns::erase_first(std::size_t count)
+{
+    x_.column.erase_front(count);
+    y_.column.erase_front(count);
+    return count;
+}
+
+// Removes the points from `keep` on.  Samples past the last point, in the longer
+// of the two columns, stay.
+std::size_t SeriesColumns::erase_from(std::size_t keep)
+{
+    const std::size_t count = point_count();
+    if (keep >= count)
+        return 0;
+    for (Axis* axis : {&x_, &y_})
+    {
+        data::Column&       column = axis->column;
+        std::vector<double> rest;
+        for (std::size_t i = count; i < column.size(); ++i)
+            rest.push_back(column[i]);
+        column.erase_back(column.size() - keep);
+        column.append(rest);
+        changed(*axis);
+    }
+    return count - keep;
+}
+
+std::span<const float> SeriesColumns::floats(const Axis& axis) const
+{
+    const data::Column& column = axis.column;
+    if (column.chunk_count() <= 1 && !column.has_doubles())
+        return column.chunk(0).floats;
+
+    const std::lock_guard lock(mutex_);
+    std::vector<float>&   copy  = axis.copy;
+    const std::uint64_t   begin = column.first_index();
+    if (axis.copy_begin + copy.size() <= begin)
+    {
+        copy.clear();
+        axis.copy_begin = begin;
+    }
+    std::size_t       gone = begin - axis.copy_begin;
+    const std::size_t have = copy.size() - gone;
+    if (have < column.size())
+    {
+        if (gone > have)   // at most as many samples to move as were dropped
+        {
+            copy.erase(copy.begin(), copy.begin() + static_cast<std::ptrdiff_t>(gone));
+            axis.copy_begin = begin;
+            gone            = 0;
+        }
+        if (copy.empty())
+            copy.reserve(column.size());
+        column.for_each_run(have,
+                            column.size(),
+                            [&copy](auto run, std::size_t)
+                            {
+                                for (const auto v : run)
+                                    copy.push_back(static_cast<float>(v));
+                            });
+    }
+    return std::span<const float>(copy).subspan(gone, column.size());
+}
+
+data::Bounds SeriesColumns::bounds(const Axis& axis, double offset) const
+{
+    const std::lock_guard lock(mutex_);
+    return axis.bounds.update(axis.column, offset);
+}
+
+std::size_t SeriesColumns::memory_bytes() const
+{
+    const std::lock_guard lock(mutex_);
+    return x_.column.memory_bytes() + y_.column.memory_bytes()
+           + (x_.copy.capacity() + y_.copy.capacity()) * sizeof(float);
+}
+
+SeriesColumnsPtr::SeriesColumnsPtr() : columns_(std::make_unique<SeriesColumns>()) {}
+
+SeriesColumnsPtr::SeriesColumnsPtr(const SeriesColumnsPtr& other)
+    : columns_(std::make_unique<SeriesColumns>(*other))
+{
+}
+
+SeriesColumnsPtr& SeriesColumnsPtr::operator=(const SeriesColumnsPtr& other)
+{
+    *columns_ = *other;
+    return *this;
+}
+
+SeriesColumnsPtr::~SeriesColumnsPtr() = default;
+
+}   // namespace detail
+
+data::SampleView x_samples(const LineSeries& s)
+{
+    return s.columns().x();
+}
+
+data::SampleView y_samples(const LineSeries& s)
+{
+    return s.columns().y();
+}
+
+data::SampleView x_samples(const ScatterSeries& s)
+{
+    return s.columns().x();
+}
+
+data::SampleView y_samples(const ScatterSeries& s)
+{
+    return s.columns().y();
+}
+
+namespace
+{
+
+StreamPosition position(const detail::SeriesColumns& c)
+{
+    // Only one of the columns was replaced: they count from different samples.
+    if (c.x().first_index() != c.y().first_index())
+        return {};
+    return {c.edition(), c.x().first_index()};
+}
+
+}   // namespace
+
+StreamPosition stream_position(const LineSeries& s)
+{
+    return position(s.columns());
+}
+
+StreamPosition stream_position(const ScatterSeries& s)
+{
+    return position(s.columns());
+}
+
+}   // namespace spectra

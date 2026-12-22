@@ -83,6 +83,10 @@ def _doc(session, figure_id):
     data = {}
     for index, append, block in resp["samples"]:
         sample = decode_samples(block)
+        values = sample["samples"][1]
+        for axis in ("x", "y"):   # doubles come in a field of their own
+            if values.get(axis + "64"):
+                values[axis] = values.pop(axis + "64")
         if append and index in data:
             current = data[index]
             for key, value in sample["samples"][1].items():
@@ -185,6 +189,22 @@ def test_numpy_epoch_values_keep_precision(session):
     f = _doc(session, fig.id)
     xs = [p[0] for p in _xy(f["data"][0])]
     assert all(math.isclose(a, b, rel_tol=0.0, abs_tol=1e-3) for a, b in zip(xs, t.tolist())), xs
+
+
+@pytest.mark.parametrize("kind", ["line", "scatter"])
+def test_epoch_milliseconds_are_exact_in_the_backend(session, kind):
+    """24 hours after the first sample at 1 kHz: float32 offsets merged there."""
+    t = [1.7e9] + [1.7e9 + 86400.0 + i * 1e-3 for i in range(200)]
+    y = [0.1 * i for i in range(len(t))]
+    fig = session.figure()
+    ax = fig.subplot(1, 1, 1)
+    getattr(ax, kind)(t, y)
+    streamed = getattr(ax, kind)([], [])
+    streamed.append(t[:50], y[:50])
+    streamed.append(t[50:], y[50:])
+    data = _doc(session, fig.id)["data"]
+    assert _xy(data[0]) == list(zip(t, y))
+    assert _xy(data[1]) == list(zip(t, y))
 
 
 def test_axes_and_series_properties_round_trip(session):

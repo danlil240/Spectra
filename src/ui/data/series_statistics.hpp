@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+#include "data/sample_view.hpp"
+
 namespace spectra
 {
 
@@ -20,13 +22,13 @@ class Series;
 // The x and y samples of any series type (raw, without x/y offsets): line,
 // scatter, bar, stem and 3D lines/scatters have both; histograms, surfaces,
 // images and contours only values (y).
-void series_xy_data(const Series&           s,
-                    std::span<const float>& x_data,
-                    std::span<const float>& y_data,
-                    size_t&                 count);
+void series_xy_data(const Series&     s,
+                    data::SampleView& x_data,
+                    data::SampleView& y_data,
+                    size_t&           count);
 
 // Linear-interpolated percentile (p in 0..1) of ascending `sorted`.
-double sorted_percentile(const std::vector<float>& sorted, double p);
+double sorted_percentile(const std::vector<double>& sorted, double p);
 
 struct XRange
 {

@@ -543,6 +543,8 @@ samples 0 append false: SeriesData {
                 0.5,
             ],
         ),
+        x64: None,
+        y64: None,
     },
 }
 samples 1 append false: SeriesData {
@@ -564,6 +566,8 @@ samples 1 append false: SeriesData {
                 1.0,
             ],
         ),
+        x64: None,
+        y64: None,
     },
 }
 samples 2 append false: SeriesData {
@@ -592,6 +596,8 @@ samples 2 append false: SeriesData {
                 1.0,
             ],
         ),
+        x64: None,
+        y64: None,
     },
 }
 samples 3 append false: SeriesData {

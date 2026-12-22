@@ -1,8 +1,11 @@
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <limits>
 #include <numeric>
+#include <random>
 #include <spectra/chunked_series.hpp>
 #include <vector>
 
@@ -372,4 +375,241 @@ TEST(ChunkedLineSeries, NewDataDropsAnOriginThatAnAppendPicked)
     set.set_data(x, y);
     EXPECT_DOUBLE_EQ(set.x_offset(), 5000.0);
     EXPECT_DOUBLE_EQ(set.y_offset(), 100.0);
+}
+
+// ─── ChunkedLineSeries::last_query_stats ────────────────────────────────────
+
+TEST(ChunkedLineSeries, QueryStatsDefault)
+{
+    ChunkedLineSeries series;
+    // No data yet — stats should be default-constructed
+    auto stats = series.last_query_stats();
+    EXPECT_EQ(stats.lod_level_used, 0u);
+    EXPECT_EQ(stats.points_returned, 0u);
+    EXPECT_FALSE(stats.cache_hit);
+}
+
+TEST(ChunkedLineSeries, QueryStatsWithoutLod)
+{
+    ChunkedLineSeries  series;
+    const std::size_t  N = 1000;
+    std::vector<float> x(N), y(N);
+    std::iota(x.begin(), x.end(), 0.0f);
+    for (std::size_t i = 0; i < N; ++i)
+        y[i] = static_cast<float>(i);
+    series.set_data(x, y);
+
+    auto vd    = series.visible_data(0.0f, 999.0f, 10000);
+    auto stats = series.last_query_stats();
+
+    EXPECT_EQ(stats.lod_level_used, 0u);
+    EXPECT_FALSE(stats.cache_hit);
+    EXPECT_GT(stats.points_returned, 0u);
+}
+
+TEST(ChunkedLineSeries, QueryStatsWithLod)
+{
+    ChunkedLineSeries series;
+    series.enable_lod(true);
+
+    const std::size_t  N = 10000;
+    std::vector<float> x(N), y(N);
+    std::iota(x.begin(), x.end(), 0.0f);
+    for (std::size_t i = 0; i < N; ++i)
+        y[i] = std::sin(static_cast<float>(i) * 0.01f);
+    series.set_data(x, y);
+
+    // Query full range with tiny budget — should use a cached LoD level
+    auto vd    = series.visible_data(0.0f, 9999.0f, 100);
+    auto stats = series.last_query_stats();
+
+    EXPECT_GT(stats.lod_level_used, 0u);
+    EXPECT_TRUE(stats.cache_hit);
+    EXPECT_GT(stats.points_returned, 0u);
+    EXPECT_EQ(stats.points_returned, vd.x.size());
+}
+
+// ─── set_max_visible_points / set_prefetch_margin ───────────────────────────
+
+TEST(ChunkedLineSeries, MaxVisiblePointsDefaultAndSet)
+{
+    ChunkedLineSeries series;
+    EXPECT_EQ(series.max_visible_points(), 65536u);
+
+    series.set_max_visible_points(1024);
+    EXPECT_EQ(series.max_visible_points(), 1024u);
+}
+
+TEST(ChunkedLineSeries, PrefetchMarginDefaultAndSet)
+{
+    ChunkedLineSeries series;
+    EXPECT_FLOAT_EQ(series.prefetch_margin(), 0.1f);
+
+    series.set_prefetch_margin(0.25f);
+    EXPECT_FLOAT_EQ(series.prefetch_margin(), 0.25f);
+}
+
+TEST(ChunkedLineSeries, MaxVisiblePointsAffectsDecimation)
+{
+    ChunkedLineSeries  series;
+    const std::size_t  N = 10000;
+    std::vector<float> x(N), y(N);
+    std::iota(x.begin(), x.end(), 0.0f);
+    for (std::size_t i = 0; i < N; ++i)
+        y[i] = static_cast<float>(i);
+    series.set_data(x, y);
+
+    // With a small max_visible_points, visible_data should return fewer points
+    series.set_max_visible_points(128);
+    auto vd = series.visible_data(0.0f, 9999.0f);   // uses default (max_visible_points=128)
+    EXPECT_LE(vd.x.size(), 128u);
+}
+
+// ─── Streams ────────────────────────────────────────────────────────────────
+
+namespace
+{
+
+constexpr double EPOCH = 1'700'000'000.0;
+constexpr double DAY   = 86'400.0;
+
+// The first sample of a 1 kHz stream of Unix times and those of its last ten
+// seconds after 24 hours.
+void stream_a_day(ChunkedLineSeries& s)
+{
+    s.append(EPOCH, 0.0);
+    for (int i = 0; i < 10'000; ++i)
+        s.append(EPOCH + DAY + i * 1e-3, std::sin(i * 0.01));
+}
+
+}   // namespace
+
+TEST(ChunkedLineSeries, TimesOfADayLongStreamStayApart)
+{
+    ChunkedLineSeries s;
+    stream_a_day(s);
+    ASSERT_TRUE(s.has_doubles());
+    EXPECT_TRUE(s.x_is_sorted());
+    for (int i = 0; i < 10'000; ++i)
+        ASSERT_NEAR(s.x_offset() + s.x_at(static_cast<size_t>(i) + 1),
+                    EPOCH + DAY + i * 1e-3,
+                    1e-6);
+
+    // Float reads are rounded, as before.
+    EXPECT_FLOAT_EQ(s.x_range(1, 1)[0], 86'400.0f);
+
+    // An absolute threshold cuts at the sample it names.
+    EXPECT_EQ(s.erase_before(EPOCH + DAY + 5.0005), 5002u);
+    EXPECT_NEAR(s.x_offset() + s.x_at(0), EPOCH + DAY + 5.001, 1e-6);
+}
+
+TEST(ChunkedLineSeries, ABatchOfDoublesIsStoredLikeSingleAppends)
+{
+    std::vector<double> x, y;
+    for (int i = 0; i < 100; ++i)
+    {
+        x.push_back(EPOCH + i * 0.1);
+        y.push_back(5000.0 + i / 3.0);
+    }
+    ChunkedLineSeries one, batch;
+    for (size_t i = 0; i < x.size(); ++i)
+        one.append(x[i], y[i]);
+    batch.append_batch(x, y);
+    ASSERT_EQ(batch.point_count(), 100u);
+    EXPECT_EQ(batch.x_offset(), one.x_offset());
+    EXPECT_EQ(batch.y_offset(), one.y_offset());
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        EXPECT_EQ(batch.x_at(i), one.x_at(i));
+        EXPECT_EQ(batch.y_at(i), one.y_at(i));
+    }
+}
+
+// The level-of-detail cache makes queries fast and must not change them, however
+// the data got there.
+TEST(ChunkedLineSeries, LodDoesNotChangeWhatIsShown)
+{
+    std::mt19937      rng(7);
+    ChunkedLineSeries with, without;
+    with.enable_lod(true).set_chunk_size(500);
+    double t = EPOCH;
+    for (int step = 0; step < 120; ++step)
+    {
+        for (int i = 0; i < 150; ++i)
+        {
+            t += 1e-3 * static_cast<double>(1 + rng() % 5);
+            const double v = rng() % 50 == 0 ? std::numeric_limits<double>::quiet_NaN()
+                                             : static_cast<double>(rng() % 1000) * 0.01;
+            with.append(t, v);
+            without.append(t, v);
+        }
+        if (step % 7 == 6)
+        {
+            const double cut = t - 20.0;
+            ASSERT_EQ(with.erase_before(cut), without.erase_before(cut));
+        }
+        const double a = t - static_cast<double>(rng() % 30);
+        const double b = a + static_cast<double>(1 + rng() % 30);
+        for (const size_t max : {2u, 100u, 3000u})
+            ASSERT_EQ(with.visible_points(a, b, max), without.visible_points(a, b, max)) << step;
+    }
+    ASSERT_GT(with.point_count(), 3000u);
+    (void)with.visible_points(t - 20.0, t, 100);
+    EXPECT_TRUE(with.last_query_stats().cache_hit);
+}
+
+TEST(ChunkedLineSeries, VisiblePointsReachTheEdgesAndKeepPeaks)
+{
+    ChunkedLineSeries  s;
+    std::vector<float> x(100'000), y(100'000, 0.0f);
+    std::iota(x.begin(), x.end(), 0.0f);
+    y[40'123] = 9.0f;
+    y[40'124] = -9.0f;
+    s.enable_lod(true).set_data(x, y);
+
+    EXPECT_EQ(s.visible_points(10.5, 12.5, 100), (std::vector<size_t>{10, 11, 12, 13}));
+    EXPECT_EQ(s.visible_points(10.2, 10.4, 100), (std::vector<size_t>{10, 11})) << "between points";
+    EXPECT_EQ(s.visible_points(-5.0, 1.0, 100), (std::vector<size_t>{0, 1, 2}));
+
+    const auto p = s.visible_points(30'000.0, 50'000.0, 200);
+    EXPECT_LE(p.size(), 200u);
+    EXPECT_EQ(p.front(), 29'999u);
+    EXPECT_EQ(p.back(), 50'001u);
+    EXPECT_TRUE(std::is_sorted(p.begin(), p.end()));
+    EXPECT_TRUE(std::binary_search(p.begin(), p.end(), 40'123u));
+    EXPECT_TRUE(std::binary_search(p.begin(), p.end(), 40'124u));
+}
+
+TEST(ChunkedLineSeries, UnsortedXIsShownWhole)
+{
+    ChunkedLineSeries  s;
+    std::vector<float> x = {0.0f, 5.0f, 1.0f, 4.0f, 2.0f};
+    s.set_data(x, x);
+    EXPECT_FALSE(s.x_is_sorted());
+    EXPECT_EQ(s.visible_points(4.5, 4.6, 100).size(), 5u);
+    s.set_data(std::vector<float>{0.0f, 1.0f, 1.0f}, std::vector<float>{0.0f, 1.0f, 2.0f});
+    EXPECT_TRUE(s.x_is_sorted());
+    s.append(std::numeric_limits<float>::quiet_NaN(), 1.0f);
+    EXPECT_FALSE(s.x_is_sorted());
+}
+
+// The budget is in bytes: doubles take twice as many.
+TEST(ChunkedLineSeries, ABudgetHoldsHalfAsManyDoubles)
+{
+    constexpr size_t  BUDGET = 2 * 8 * 100 * sizeof(float);   // 8 chunks of floats per axis
+    ChunkedLineSeries floats, doubles;
+    for (auto* s : {&floats, &doubles})
+        s->set_chunk_size(100).set_memory_budget(BUDGET);
+    for (int i = 0; i < 5000; ++i)
+    {
+        floats.append(static_cast<float>(i), 0.5f);
+        doubles.append(i + 0.1, i + 0.1);
+    }
+    EXPECT_FALSE(floats.has_doubles());
+    ASSERT_TRUE(doubles.has_doubles());
+    EXPECT_LE(floats.memory_bytes(), BUDGET);
+    EXPECT_LE(doubles.memory_bytes(), BUDGET);
+    EXPECT_EQ(floats.point_count(), 800u);
+    EXPECT_EQ(doubles.point_count(), 400u);
+    EXPECT_NEAR(doubles.x_offset() + doubles.x_at(399), 4999.1, 1e-9) << "the newest stay";
 }

@@ -6,6 +6,7 @@
 
 #include "data_origin.hpp"
 #include "pending_series_data.hpp"
+#include "series_columns.hpp"
 
 namespace spectra
 {
@@ -207,10 +208,9 @@ Series& Series::apply_format_string(std::string_view fmt)
 // --- LineSeries ---
 
 LineSeries::LineSeries(std::span<const float> x, std::span<const float> y)
-    : x_(x.begin(), x.end()), y_(y.begin(), y.end())
 {
-    x_sorted_ = x_sorted_without_nan(x_.begin(), x_.end());
-    dirty_    = true;
+    columns_->set_x(x);
+    columns_->set_y(y);
 }
 
 LineSeries& LineSeries::set_x(std::span<const float> x)
@@ -220,9 +220,9 @@ LineSeries& LineSeries::set_x(std::span<const float> x)
         pending_->replace_x(x);
         return *this;
     }
-    x_.assign(x.begin(), x.end());
-    x_sorted_ = x_sorted_without_nan(x_.begin(), x_.end());
-    dirty_    = true;
+    columns_->drop_picked_x(x_offset_);
+    columns_->set_x(x);
+    dirty_ = true;
     return *this;
 }
 
@@ -233,7 +233,8 @@ LineSeries& LineSeries::set_y(std::span<const float> y)
         pending_->replace_y(y);
         return *this;
     }
-    y_.assign(y.begin(), y.end());
+    columns_->drop_picked_y(y_offset_);
+    columns_->set_y(y);
     dirty_ = true;
     return *this;
 }
@@ -241,61 +242,29 @@ LineSeries& LineSeries::set_y(std::span<const float> y)
 void LineSeries::set_x_f64(std::span<const double> x)
 {
     const double origin = detail::choose_data_origin(x);
-    auto         xf     = detail::to_float_offsets(x, origin);
+    auto         xs     = detail::to_offsets(x, origin);
     if (thread_safe_ && pending_)
     {
-        pending_->replace_x(std::move(xf), origin);
+        pending_->replace_x(std::move(xs), origin);
         return;
     }
-    x_        = std::move(xf);
+    columns_->set_x(xs);
     x_offset_ = origin;
-    x_sorted_ = x_sorted_without_nan(x_.begin(), x_.end());
     dirty_    = true;
 }
 
 void LineSeries::set_y_f64(std::span<const double> y)
 {
     const double origin = detail::choose_data_origin(y);
-    auto         yf     = detail::to_float_offsets(y, origin);
+    auto         ys     = detail::to_offsets(y, origin);
     if (thread_safe_ && pending_)
     {
-        pending_->replace_y(std::move(yf), origin);
+        pending_->replace_y(std::move(ys), origin);
         return;
     }
-    y_        = std::move(yf);
+    columns_->set_y(ys);
     y_offset_ = origin;
     dirty_    = true;
-}
-
-void LineSeries::append_f64(double x, double y)
-{
-    if (thread_safe_ && pending_)
-    {
-        pending_->append_f64(x, y);
-        return;
-    }
-    const auto p = detail::to_stored_point(x, y, x_.empty(), y_.empty(), x_offset_, y_offset_);
-    append(p.x, p.y);
-}
-
-size_t LineSeries::erase_before_f64(double x_threshold)
-{
-    if (thread_safe_ && pending_)
-    {
-        pending_->erase_before(x_threshold, /*absolute=*/true);
-        return 0;   // Actual count available after commit.
-    }
-    return erase_before(static_cast<float>(x_threshold - x_offset_));
-}
-
-size_t LineSeries::erase_after_f64(double x_threshold)
-{
-    if (thread_safe_ && pending_)
-    {
-        pending_->erase_after(x_threshold, /*absolute=*/true);
-        return 0;
-    }
-    return erase_after(static_cast<float>(x_threshold - x_offset_));
 }
 
 void LineSeries::append(float x, float y)
@@ -305,11 +274,82 @@ void LineSeries::append(float x, float y)
         pending_->append(x, y);
         return;
     }
-    if (std::isnan(x) || (!x_.empty() && x < x_.back()))
-        x_sorted_ = false;
-    x_.push_back(x);
-    y_.push_back(y);
+    columns_->append(x, y);
     dirty_ = true;
+}
+
+void LineSeries::append_f64(double x, double y)
+{
+    if (thread_safe_ && pending_)
+    {
+        pending_->append_f64(x, y);
+        return;
+    }
+    columns_->append_absolute(x, y, x_offset_, y_offset_);
+    dirty_ = true;
+}
+
+size_t LineSeries::point_count() const
+{
+    return columns_->point_count();
+}
+
+bool LineSeries::x_is_sorted() const
+{
+    return columns_->x_sorted();
+}
+
+double LineSeries::x_at(size_t index) const
+{
+    return columns_->x()[index];
+}
+
+double LineSeries::y_at(size_t index) const
+{
+    return columns_->y()[index];
+}
+
+size_t LineSeries::storage_chunk_count() const
+{
+    return std::max(columns_->x().chunk_count(), columns_->y().chunk_count());
+}
+
+SampleChunk LineSeries::x_chunk(size_t index) const
+{
+    const auto c = columns_->x().chunk(index);
+    return {c.floats, c.doubles};
+}
+
+SampleChunk LineSeries::y_chunk(size_t index) const
+{
+    const auto c = columns_->y().chunk(index);
+    return {c.floats, c.doubles};
+}
+
+std::span<const float> LineSeries::x_data() const
+{
+    return columns_->x_floats();
+}
+
+std::span<const float> LineSeries::y_data() const
+{
+    return columns_->y_floats();
+}
+
+bool LineSeries::set_point_x(size_t idx, float value)
+{
+    if (!columns_->set_x_at(idx, value))
+        return false;
+    mark_dirty();
+    return true;
+}
+
+bool LineSeries::set_point_y(size_t idx, float value)
+{
+    if (!columns_->set_y_at(idx, value))
+        return false;
+    mark_dirty();
+    return true;
 }
 
 size_t LineSeries::erase_before(float x_threshold)
@@ -319,29 +359,17 @@ size_t LineSeries::erase_before(float x_threshold)
         pending_->erase_before(x_threshold);
         return 0;   // Actual count available after commit.
     }
-    const size_t count = point_count();
-    if (count == 0)
-        return 0;
+    return erased(columns_->erase_before(x_threshold));
+}
 
-    // Binary search for the first element >= x_threshold (x_ is sorted ascending).
-    size_t lo = 0;
-    size_t hi = count;
-    while (lo < hi)
+size_t LineSeries::erase_before_f64(double x_threshold)
+{
+    if (thread_safe_ && pending_)
     {
-        size_t mid = lo + (hi - lo) / 2;
-        if (x_[mid] < x_threshold)
-            lo = mid + 1;
-        else
-            hi = mid;
+        pending_->erase_before(x_threshold);
+        return 0;   // Actual count available after commit.
     }
-
-    if (lo == 0)
-        return 0;
-
-    x_.erase(x_.begin(), x_.begin() + static_cast<ptrdiff_t>(lo));
-    y_.erase(y_.begin(), y_.begin() + static_cast<ptrdiff_t>(lo));
-    dirty_ = true;
-    return lo;
+    return erased(columns_->erase_before(x_threshold - x_offset_));
 }
 
 size_t LineSeries::erase_after(float x_threshold)
@@ -351,21 +379,17 @@ size_t LineSeries::erase_after(float x_threshold)
         pending_->erase_after(x_threshold);
         return 0;
     }
-    const size_t count = point_count();
-    if (count == 0)
-        return 0;
+    return erased(columns_->erase_after(x_threshold));
+}
 
-    auto         it     = std::upper_bound(x_.begin(), x_.begin() + count, x_threshold);
-    const size_t keep   = static_cast<size_t>(it - x_.begin());
-    const size_t remove = count - keep;
-    if (remove == 0)
+size_t LineSeries::erase_after_f64(double x_threshold)
+{
+    if (thread_safe_ && pending_)
+    {
+        pending_->erase_after(x_threshold);
         return 0;
-
-    x_.erase(it, it + static_cast<ptrdiff_t>(remove));
-    y_.erase(y_.begin() + static_cast<ptrdiff_t>(keep),
-             y_.begin() + static_cast<ptrdiff_t>(keep + remove));
-    dirty_ = true;
-    return remove;
+    }
+    return erased(columns_->erase_after(x_threshold - x_offset_));
 }
 
 size_t LineSeries::trim_to_max_points(size_t max_points)
@@ -375,15 +399,19 @@ size_t LineSeries::trim_to_max_points(size_t max_points)
         pending_->trim_to_max_points(max_points);
         return 0;
     }
-    const size_t count = point_count();
-    if (count <= max_points)
-        return 0;
+    return erased(columns_->trim(max_points));
+}
 
-    const size_t remove = count - max_points;
-    x_.erase(x_.begin(), x_.begin() + static_cast<ptrdiff_t>(remove));
-    y_.erase(y_.begin(), y_.begin() + static_cast<ptrdiff_t>(remove));
-    dirty_ = true;
-    return remove;
+size_t LineSeries::erased(size_t count)
+{
+    if (count > 0)
+        dirty_ = true;
+    return count;
+}
+
+size_t LineSeries::memory_bytes() const
+{
+    return columns_->memory_bytes();
 }
 
 LineSeries& LineSeries::format(std::string_view fmt)
@@ -394,23 +422,18 @@ LineSeries& LineSeries::format(std::string_view fmt)
 
 bool LineSeries::commit_pending()
 {
-    if (!pending_ || !pending_->has_pending())
+    if (!pending_ || !pending_->has_pending() || !pending_->commit(*columns_, x_offset_, y_offset_))
         return false;
-    if (pending_->commit(x_, y_, &x_sorted_, &x_offset_, &y_offset_))
-    {
-        mark_dirty();
-        return true;
-    }
-    return false;
+    mark_dirty();
+    return true;
 }
 
 // --- ScatterSeries ---
 
 ScatterSeries::ScatterSeries(std::span<const float> x, std::span<const float> y)
-    : x_(x.begin(), x.end()), y_(y.begin(), y.end())
 {
-    x_sorted_ = x_sorted_without_nan(x_.begin(), x_.end());
-    dirty_    = true;
+    columns_->set_x(x);
+    columns_->set_y(y);
 }
 
 ScatterSeries& ScatterSeries::set_x(std::span<const float> x)
@@ -420,9 +443,9 @@ ScatterSeries& ScatterSeries::set_x(std::span<const float> x)
         pending_->replace_x(x);
         return *this;
     }
-    x_.assign(x.begin(), x.end());
-    x_sorted_ = x_sorted_without_nan(x_.begin(), x_.end());
-    dirty_    = true;
+    columns_->drop_picked_x(x_offset_);
+    columns_->set_x(x);
+    dirty_ = true;
     return *this;
 }
 
@@ -433,7 +456,8 @@ ScatterSeries& ScatterSeries::set_y(std::span<const float> y)
         pending_->replace_y(y);
         return *this;
     }
-    y_.assign(y.begin(), y.end());
+    columns_->drop_picked_y(y_offset_);
+    columns_->set_y(y);
     dirty_ = true;
     return *this;
 }
@@ -441,41 +465,29 @@ ScatterSeries& ScatterSeries::set_y(std::span<const float> y)
 void ScatterSeries::set_x_f64(std::span<const double> x)
 {
     const double origin = detail::choose_data_origin(x);
-    auto         xf     = detail::to_float_offsets(x, origin);
+    auto         xs     = detail::to_offsets(x, origin);
     if (thread_safe_ && pending_)
     {
-        pending_->replace_x(std::move(xf), origin);
+        pending_->replace_x(std::move(xs), origin);
         return;
     }
-    x_        = std::move(xf);
+    columns_->set_x(xs);
     x_offset_ = origin;
-    x_sorted_ = x_sorted_without_nan(x_.begin(), x_.end());
     dirty_    = true;
 }
 
 void ScatterSeries::set_y_f64(std::span<const double> y)
 {
     const double origin = detail::choose_data_origin(y);
-    auto         yf     = detail::to_float_offsets(y, origin);
+    auto         ys     = detail::to_offsets(y, origin);
     if (thread_safe_ && pending_)
     {
-        pending_->replace_y(std::move(yf), origin);
+        pending_->replace_y(std::move(ys), origin);
         return;
     }
-    y_        = std::move(yf);
+    columns_->set_y(ys);
     y_offset_ = origin;
     dirty_    = true;
-}
-
-void ScatterSeries::append_f64(double x, double y)
-{
-    if (thread_safe_ && pending_)
-    {
-        pending_->append_f64(x, y);
-        return;
-    }
-    const auto p = detail::to_stored_point(x, y, x_.empty(), y_.empty(), x_offset_, y_offset_);
-    append(p.x, p.y);
 }
 
 void ScatterSeries::append(float x, float y)
@@ -485,11 +497,82 @@ void ScatterSeries::append(float x, float y)
         pending_->append(x, y);
         return;
     }
-    if (std::isnan(x) || (!x_.empty() && x < x_.back()))
-        x_sorted_ = false;
-    x_.push_back(x);
-    y_.push_back(y);
+    columns_->append(x, y);
     dirty_ = true;
+}
+
+void ScatterSeries::append_f64(double x, double y)
+{
+    if (thread_safe_ && pending_)
+    {
+        pending_->append_f64(x, y);
+        return;
+    }
+    columns_->append_absolute(x, y, x_offset_, y_offset_);
+    dirty_ = true;
+}
+
+size_t ScatterSeries::point_count() const
+{
+    return columns_->point_count();
+}
+
+bool ScatterSeries::x_is_sorted() const
+{
+    return columns_->x_sorted();
+}
+
+double ScatterSeries::x_at(size_t index) const
+{
+    return columns_->x()[index];
+}
+
+double ScatterSeries::y_at(size_t index) const
+{
+    return columns_->y()[index];
+}
+
+size_t ScatterSeries::storage_chunk_count() const
+{
+    return std::max(columns_->x().chunk_count(), columns_->y().chunk_count());
+}
+
+SampleChunk ScatterSeries::x_chunk(size_t index) const
+{
+    const auto c = columns_->x().chunk(index);
+    return {c.floats, c.doubles};
+}
+
+SampleChunk ScatterSeries::y_chunk(size_t index) const
+{
+    const auto c = columns_->y().chunk(index);
+    return {c.floats, c.doubles};
+}
+
+std::span<const float> ScatterSeries::x_data() const
+{
+    return columns_->x_floats();
+}
+
+std::span<const float> ScatterSeries::y_data() const
+{
+    return columns_->y_floats();
+}
+
+bool ScatterSeries::set_point_x(size_t idx, float value)
+{
+    if (!columns_->set_x_at(idx, value))
+        return false;
+    mark_dirty();
+    return true;
+}
+
+bool ScatterSeries::set_point_y(size_t idx, float value)
+{
+    if (!columns_->set_y_at(idx, value))
+        return false;
+    mark_dirty();
+    return true;
 }
 
 ScatterSeries& ScatterSeries::format(std::string_view fmt)
@@ -500,14 +583,17 @@ ScatterSeries& ScatterSeries::format(std::string_view fmt)
 
 bool ScatterSeries::commit_pending()
 {
-    if (!pending_ || !pending_->has_pending())
+    if (!pending_ || !pending_->has_pending() || !pending_->commit(*columns_, x_offset_, y_offset_))
         return false;
-    if (pending_->commit(x_, y_, &x_sorted_, &x_offset_, &y_offset_))
-    {
-        mark_dirty();
-        return true;
-    }
-    return false;
+    mark_dirty();
+    return true;
+}
+
+bool ScatterSeries::has_colormap() const
+{
+    const size_t count = columns_->x().size();
+    return !colormap_.is_none() && count > 0 && color_values_.size() == count
+           && columns_->y().size() == count;
 }
 
 ScatterSeries& ScatterSeries::color_values(std::span<const float> values)

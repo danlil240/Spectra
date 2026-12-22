@@ -12,6 +12,7 @@
 #include <cmath>
 #include <span>
 
+#include "core/stored_samples.hpp"
 #include "ui/automation/automation_json.hpp"
 #include "ui/commands/command_registry.hpp"
 #include "ui/export_dialog.hpp"
@@ -45,18 +46,23 @@ void append_number(std::string& out, T value)
 
 // Writes "[v0,v1,...]" with each value = offset + data[i].  A zero offset keeps
 // the float's own shortest representation (0.1 rather than 0.10000000149...).
-void append_array(std::string& out, std::span<const float> data, double offset)
+void append_array(std::string& out, const data::SampleView& data, double offset)
 {
     out += '[';
-    for (size_t i = 0; i < data.size(); ++i)
-    {
-        if (i > 0)
-            out += ',';
-        if (offset == 0.0)
-            append_number(out, data[i]);
-        else
-            append_number(out, offset + static_cast<double>(data[i]));
-    }
+    data.for_each_run(0,
+                      data.size(),
+                      [&](auto run, size_t at)
+                      {
+                          for (const auto value : run)
+                          {
+                              if (at++ > 0)
+                                  out += ',';
+                              if (offset == 0.0)
+                                  append_number(out, value);
+                              else
+                                  append_number(out, offset + static_cast<double>(value));
+                          }
+                      });
     out += ']';
 }
 
@@ -69,20 +75,16 @@ void append_string(std::string& out, std::string_view key, const std::string& va
     out += '"';
 }
 
-void append_xy_series(std::string&           out,
-                      const Series&          s,
-                      const char*            type,
-                      std::span<const float> x,
-                      std::span<const float> y)
+void append_xy_series(std::string& out, const Series& s, const char* type)
 {
     out += '{';
     append_string(out, "label", s.label());
     out += ",\"type\":\"";
     out += type;
     out += "\",\"x\":";
-    append_array(out, x, s.x_offset());
+    append_array(out, detail::stored_x(s), s.x_offset());
     out += ",\"y\":";
-    append_array(out, y, s.y_offset());
+    append_array(out, detail::stored_y(s), s.y_offset());
     out += '}';
 }
 
@@ -130,9 +132,9 @@ std::string figure_to_export_json(const Figure& figure)
             if (!first_series)
                 out += ',';
             if (auto* ls = dynamic_cast<const LineSeries*>(s.get()))
-                append_xy_series(out, *ls, "line", ls->x_data(), ls->y_data());
+                append_xy_series(out, *ls, "line");
             else if (auto* ss = dynamic_cast<const ScatterSeries*>(s.get()))
-                append_xy_series(out, *ss, "scatter", ss->x_data(), ss->y_data());
+                append_xy_series(out, *ss, "scatter");
             else
             {
                 out.resize(before);   // no x/y data to export

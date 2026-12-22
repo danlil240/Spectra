@@ -25,7 +25,9 @@
 #include "core/axis_scale.hpp"
 #include "core/axis_ticks.hpp"
 #include "core/datetime_ticks.hpp"
+#include "core/series_columns.hpp"
 #include "core/series_content_key.hpp"
+#include "data/block_bounds.hpp"
 #include "data/float_scan.hpp"
 #include "data/line_decimation.hpp"
 #include "core/text_metrics.hpp"
@@ -870,30 +872,6 @@ static void consume_finite_extent(std::span<const float> values,
     }
 }
 
-// consume_finite_extent() for values sorted in increasing order with no NaN
-// (LineSeries::x_is_sorted()): the extent is at the ends, so nothing is
-// scanned.  +/-inf can only sit at the ends and is skipped as usual.
-static void consume_sorted_extent(std::span<const float> values,
-                                  AxisExtent&            extent,
-                                  double                 offset = 0.0)
-{
-    constexpr float Inf = std::numeric_limits<float>::infinity();
-    const auto      first =
-        std::partition_point(values.begin(), values.end(), [](float v) { return v == -Inf; });
-    const auto last = std::partition_point(first, values.end(), [](float v) { return v != Inf; });
-    if (first == last)
-        return;
-    extent.consume(static_cast<double>(*first) + offset);
-    extent.consume(static_cast<double>(*(last - 1)) + offset);
-    // The lowest positive logical value, for log axes.
-    const auto positive = std::partition_point(
-        first,
-        last,
-        [offset](float v) { return !(static_cast<double>(v) + offset > 0.0); });
-    if (positive != last)
-        extent.consume(static_cast<double>(*positive) + offset);
-}
-
 static void consume_finite_value(float value, AxisExtent& extent, double offset = 0.0)
 {
     if (!std::isfinite(value))
@@ -901,54 +879,47 @@ static void consume_finite_value(float value, AxisExtent& extent, double offset 
     extent.consume(static_cast<double>(value) + offset);
 }
 
-// Fold one axis of a chunked series' cached summary into `extent`.  Logical
-// value = stored float + offset.  The min/max carry over directly; the
-// smallest positive logical value only needs a sample scan in the rare case
-// where a non-zero offset moves the stored range across zero.
-static void consume_chunked_axis(const ChunkedLineSeries& cs,
-                                 bool                     y_axis,
-                                 double                   offset,
-                                 AxisExtent&              extent)
+// Extents of a series that keeps them up to date as samples come and go.
+struct KeptExtent
 {
-    const auto   b       = cs.data_bounds();
-    const bool   has     = y_axis ? b.has_y : b.has_x;
-    const double lo      = y_axis ? b.y_min : b.x_min;
-    const double hi      = y_axis ? b.y_max : b.x_max;
-    const bool   has_pos = y_axis ? b.has_y_positive : b.has_x_positive;
-    const double lo_pos  = y_axis ? b.y_min_positive : b.x_min_positive;
-    if (!has)
-        return;
+    data::Bounds x;
+    data::Bounds y;
+};
 
-    extent.consume(lo + offset);
-    extent.consume(hi + offset);
-
-    if (offset == 0.0)
+static std::optional<KeptExtent> kept_extent(const Series& s)
+{
+    if (const auto* line = dynamic_cast<const LineSeries*>(&s))
+        return KeptExtent{line->columns().x_bounds(s.x_offset()),
+                          line->columns().y_bounds(s.y_offset())};
+    if (const auto* scatter = dynamic_cast<const ScatterSeries*>(&s))
+        return KeptExtent{scatter->columns().x_bounds(s.x_offset()),
+                          scatter->columns().y_bounds(s.y_offset())};
+    if (const auto* chunked = dynamic_cast<const ChunkedLineSeries*>(&s))
     {
-        if (has_pos)
-            extent.consume(lo_pos);
-        return;
+        const auto b = chunked->data_bounds();
+        return KeptExtent{.x = {.has          = b.has_x,
+                                .has_positive = b.has_x_positive,
+                                .min          = b.x_min,
+                                .max          = b.x_max,
+                                .min_positive = b.x_min_positive},
+                          .y = {.has          = b.has_y,
+                                .has_positive = b.has_y_positive,
+                                .min          = b.y_min,
+                                .max          = b.y_max,
+                                .min_positive = b.y_min_positive}};
     }
-    if (lo + offset > 0.0 || hi + offset <= 0.0)
-        return;   // smallest positive is lo + offset, or there is none
+    return std::nullopt;
+}
 
-    double best     = 0.0;
-    bool   has_best = false;
-    for (std::size_t i = 0; i < cs.storage_chunk_count(); ++i)
-    {
-        for (float v : y_axis ? cs.y_chunk(i) : cs.x_chunk(i))
-        {
-            if (!std::isfinite(v))
-                continue;
-            const double d = static_cast<double>(v) + offset;
-            if (d > 0.0 && (!has_best || d < best))
-            {
-                best     = d;
-                has_best = true;
-            }
-        }
-    }
-    if (has_best)
-        extent.consume(best);
+// Logical value = stored value + offset.
+static void consume_bounds(const data::Bounds& b, AxisExtent& extent, double offset)
+{
+    if (!b.has)
+        return;
+    extent.consume(b.min + offset);
+    extent.consume(b.max + offset);
+    if (b.has_positive)
+        extent.consume(b.min_positive + offset);
 }
 
 // Value of `v` when every finite sample equals it (NaN when there are none or
@@ -1078,21 +1049,11 @@ static void data_extent_raw(const std::vector<std::unique_ptr<Series>>& series,
             consume_finite_extent(yd, y, yoff);
         };
 
-        // A sorted x (the usual line) has its extent at its ends.
-        auto try_sorted_xy =
-            [&](bool x_sorted, std::span<const float> xd, std::span<const float> yd)
+        if (const auto kept = kept_extent(*s))
         {
-            if (x_sorted)
-                consume_sorted_extent(xd, x, xoff);
-            else
-                consume_finite_extent(xd, x, xoff);
-            consume_finite_extent(yd, y, yoff);
-        };
-
-        if (auto* ls = dynamic_cast<const LineSeries*>(s.get()))
-            try_sorted_xy(ls->x_is_sorted(), ls->x_data(), ls->y_data());
-        if (auto* ss = dynamic_cast<const ScatterSeries*>(s.get()))
-            try_sorted_xy(ss->x_is_sorted(), ss->x_data(), ss->y_data());
+            consume_bounds(kept->x, x, xoff);
+            consume_bounds(kept->y, y, yoff);
+        }
         // Statistical series (all expose x_data/y_data with NaN breaks)
         if (auto* bp = dynamic_cast<const BoxPlotSeries*>(s.get()))
         {
@@ -1119,11 +1080,6 @@ static void data_extent_raw(const std::vector<std::unique_ptr<Series>>& series,
         }
         if (auto* sh = dynamic_cast<const ShapeSeries*>(s.get()))
             try_xy(sh->x_data(), sh->y_data());
-        if (auto* cs = dynamic_cast<const ChunkedLineSeries*>(s.get()))
-        {
-            consume_chunked_axis(*cs, false, xoff, x);
-            consume_chunked_axis(*cs, true, yoff, y);
-        }
         consume_sticky_extent(*s, x, y);
         if (zoom_center)
         {
@@ -1279,15 +1235,11 @@ static bool latest_x_value(const std::vector<std::unique_ptr<Series>>& series, d
         if (s->excluded_from_autoscale())
             continue;
         current_xoff = s->x_offset();
-        if (auto* ls = dynamic_cast<const LineSeries*>(s.get()))
+        if (const auto kept = kept_extent(*s); kept && kept->x.has)
         {
-            for (float x : ls->x_data())
-                update_latest(x);
-        }
-        if (auto* ss = dynamic_cast<const ScatterSeries*>(s.get()))
-        {
-            for (float x : ss->x_data())
-                update_latest(x);
+            const double newest = kept->x.max + current_xoff;
+            latest_x            = has_value ? std::max(latest_x, newest) : newest;
+            has_value           = true;
         }
 
         auto update_from_span = [&](std::span<const float> xd)
@@ -1307,16 +1259,6 @@ static bool latest_x_value(const std::vector<std::unique_ptr<Series>>& series, d
             update_from_span(band->x_values());
         if (auto* stem = dynamic_cast<const StemSeries*>(s.get()))
             update_from_span(stem->stem_x());
-        if (auto* cs = dynamic_cast<const ChunkedLineSeries*>(s.get()))
-        {
-            // The cached maximum is the latest x without scanning the samples.
-            const auto b = cs->data_bounds();
-            if (b.has_x && (!has_value || b.x_max + current_xoff > latest_x))
-            {
-                latest_x  = b.x_max + current_xoff;
-                has_value = true;
-            }
-        }
     }
 
     return has_value;
@@ -1333,19 +1275,20 @@ static bool windowed_y_extent(const std::vector<std::unique_ptr<Series>>& series
     double current_xoff = 0.0;
     double current_yoff = 0.0;
 
-    auto consume_xy = [&](std::span<const float> xd, std::span<const float> yd)
+    auto consume_xy =
+        [&](const data::SampleView& xd, const data::SampleView& yd, bool x_sorted = false)
     {
-        size_t n = std::min(xd.size(), yd.size());
-        for (size_t i = 0; i < n; ++i)
+        const size_t n = std::min(xd.size(), yd.size());
+        for (size_t i = x_sorted ? xd.first(n).lower_bound(window_min - current_xoff) : 0; i < n;
+             ++i)
         {
-            float x = xd[i];
-            float y = yd[i];
-            if (!std::isfinite(x) || !std::isfinite(y))
+            const double x = xd[i] + current_xoff;
+            if (x_sorted && x > window_max)
+                break;
+            const double y = yd[i] + current_yoff;
+            if (!std::isfinite(x) || !std::isfinite(y) || x < window_min || x > window_max)
                 continue;
-            const double abs_x = static_cast<double>(x) + current_xoff;
-            if (abs_x < window_min || abs_x > window_max)
-                continue;
-            y_ext.consume(static_cast<double>(y) + current_yoff);
+            y_ext.consume(y);
             has_y = true;
         }
     };
@@ -1378,9 +1321,9 @@ static bool windowed_y_extent(const std::vector<std::unique_ptr<Series>>& series
         current_xoff = s->x_offset();
         current_yoff = s->y_offset();
         if (auto* ls = dynamic_cast<const LineSeries*>(s.get()))
-            consume_xy(ls->x_data(), ls->y_data());
+            consume_xy(x_samples(*ls), y_samples(*ls), ls->x_is_sorted());
         if (auto* ss = dynamic_cast<const ScatterSeries*>(s.get()))
-            consume_xy(ss->x_data(), ss->y_data());
+            consume_xy(x_samples(*ss), y_samples(*ss), ss->x_is_sorted());
         if (auto* bp = dynamic_cast<const BoxPlotSeries*>(s.get()))
             consume_xy(bp->x_data(), bp->y_data());
         if (auto* vn = dynamic_cast<const ViolinSeries*>(s.get()))
@@ -1400,9 +1343,20 @@ static bool windowed_y_extent(const std::vector<std::unique_ptr<Series>>& series
             consume_xy(sh->x_data(), sh->y_data());
         if (auto* cs = dynamic_cast<const ChunkedLineSeries*>(s.get()))
         {
-            // x and y share one chunk layout: scan pairs in place, no copy.
-            for (std::size_t i = 0; i < cs->storage_chunk_count(); ++i)
-                consume_xy(cs->x_chunk(i), cs->y_chunk(i));
+            const bool        sorted = cs->x_is_sorted();
+            const std::size_t n      = cs->point_count();
+            for (std::size_t i = sorted ? cs->lower_index(window_min - current_xoff) : 0; i < n;
+                 ++i)
+            {
+                const double x = cs->x_at(i) + current_xoff;
+                if (sorted && x > window_max)
+                    break;
+                const double y = cs->y_at(i) + current_yoff;
+                if (!std::isfinite(x) || !std::isfinite(y) || x < window_min || x > window_max)
+                    continue;
+                y_ext.consume(y);
+                has_y = true;
+            }
         }
     }
 

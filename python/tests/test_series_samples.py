@@ -18,7 +18,8 @@ from spectra._series import Series  # noqa: E402
 from spectra._fb_generated.spectra.ipc.fb.ReqSetSamplesPayload import (  # noqa: E402
     ReqSetSamplesPayload,
 )
-from tests.test_samples import _series as read_series, _vec  # noqa: E402
+from spectra._codec import decode_req_append_data  # noqa: E402
+from tests.test_samples import _series as read_series, _vec, _vec64  # noqa: E402
 
 
 class _FakeSession:
@@ -65,6 +66,27 @@ def test_line_set_data_one_samples_message():
     assert ys[-1] == pytest.approx(49.5, abs=1e-3)
     # The origin travels in the buffer: no separate origin message.
     assert s._origin == pytest.approx((1.7e9 + 49.5, 0.0), abs=1e-3)
+
+
+def test_epoch_milliseconds_are_exact():
+    """24 hours after the first sample at 1 kHz: float32 offsets merged there."""
+    t = np.concatenate(([1.7e9], 1.7e9 + 86400.0 + np.arange(200) * 1e-3))
+    for series_type, x64_slot in (("line", 2), ("scatter", 3)):
+        sess = _FakeSession()
+        s = Series(sess, 7, 0, series_type)
+        s.set_data(t, np.arange(201.0))
+        xoff, _, _, m = read_series(_decode(sess.requests[0][1])[2])
+        assert _vec(m, 0) is None                       # no float32 x
+        assert (xoff + _vec64(m, x64_slot) == t).all()
+        assert _vec(m, 1) == list(range(201))           # y fits float32
+        assert _vec64(m, x64_slot + 1) is None
+
+        sess.requests.clear()
+        s = Series(sess, 7, 0, series_type)
+        s.append(t, np.arange(201.0))
+        assert [r[0] for r in sess.requests] == [P.REQ_SET_SAMPLES, P.REQ_APPEND_DATA]
+        sent = decode_req_append_data(sess.requests[1][1])["data"]
+        assert (s._origin[0] + np.asarray(sent[0::2]) == t).all()
 
 
 def test_scatter_sends_cached_color_values():

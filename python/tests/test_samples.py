@@ -47,6 +47,14 @@ def _vec(tab, slot: int):
     return [tab.Get(_nt.Float32Flags, start + 4 * i) for i in range(tab.VectorLen(o))]
 
 
+def _vec64(tab, slot: int):
+    """A [double] vector at slot i as a NumPy array; None when absent."""
+    o = _field(tab, slot)
+    if o == 0:
+        return None
+    return np.frombuffer(tab.Bytes, "<f8", tab.VectorLen(o), tab.Vector(o))
+
+
 def _tables(tab, slot: int):
     """A [table] vector at slot i as a list of Tables; None when absent."""
     o = _field(tab, slot)
@@ -71,6 +79,16 @@ def test_line():
     assert (xoff, yoff, t) == (100.0, -2.5, 1)
     assert _vec(m, 0) == [1.0, 2.0]
     assert _vec(m, 1) == [3.0, 4.0]
+
+
+def test_doubles_only_where_float32_rounds():
+    _, _, _, m = _series(_samples.line([0.1, 2.0], [0.5, float("nan")]))
+    assert _vec(m, 0) is None and _vec64(m, 2).tolist() == [0.1, 2.0]
+    assert len(_vec(m, 1)) == 2 and _vec64(m, 3) is None
+    _, _, _, m = _series(_samples.scatter([1.0, 2.0], [0.1, 0.2], color_values=[0.1, 0.2]))
+    assert _vec(m, 0) == [1.0, 2.0] and _vec64(m, 3) is None
+    assert _vec(m, 1) is None and _vec64(m, 4).tolist() == [0.1, 0.2]
+    assert len(_vec(m, 2)) == 2                         # colour values stay float32
 
 
 def test_bar():

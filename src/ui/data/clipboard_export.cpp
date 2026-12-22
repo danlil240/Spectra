@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <format>
 #include <fstream>
 #include <limits>
@@ -13,6 +15,8 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include "core/series_columns.hpp"
 
 namespace spectra
 {
@@ -37,19 +41,25 @@ int digits_for_offset_column(double offset, float max_abs_stored)
     return std::clamp(digits, 6, 17);
 }
 
-float max_abs_finite(std::span<const float> v)
+float max_abs_finite(const data::SampleView& v)
 {
-    float m = 0.0f;
-    for (float f : v)
-        if (std::isfinite(f))
-            m = std::max(m, std::abs(f));
-    return m;
+    double m = 0.0;
+    v.for_each_run(0,
+                   v.size(),
+                   [&m](auto run, size_t)
+                   {
+                       for (const double f : run)
+                           if (std::isfinite(f))
+                               m = std::max(m, std::abs(f));
+                   });
+    return static_cast<float>(m);
 }
 
 // Shortest text that reads back to exactly `v` (102.9989 stays 102.9989, not
 // 102.999), in plain notation from 1e-5 up to 1e17 so integers never turn
 // into "1e+05"; scientific notation outside that range.
-void append_float(std::string& out, float v)
+template <typename T>
+void append_shortest(std::string& out, T v)
 {
     char       buf[32];
     const auto r = std::to_chars(buf, buf + sizeof(buf), v, std::chars_format::scientific);
@@ -70,7 +80,7 @@ void append_float(std::string& out, float v)
     for (char c : sci.substr(0, epos))
         if (c >= '0' && c <= '9')
             digits += c;
-    if (v < 0.0f || (v == 0.0f && std::signbit(v)))
+    if (std::signbit(v))
         out += '-';
     if (exp < 0)
     {
@@ -91,30 +101,57 @@ void append_float(std::string& out, float v)
     out.append(digits, int_digits);
 }
 
-// Plain float columns are written in their shortest round-trip form; columns
-// with a double origin print offset + value in double with enough digits that
-// e.g. 1e7 + 0.123 or a Unix timestamp is not rounded away.
-void append_value(std::string& out, float stored, double offset, int digits)
+// offset + stored for a stored double.  The subtraction that made `stored` was
+// rounded in proportion to the offset, so 0.1 stored relative to 2000 comes back
+// as 0.09999999999990905: write the shortest value within that rounding.
+double without_rounding(double offset, double stored)
 {
-    if (offset == 0.0)
-        append_float(out, stored);
-    else if (digits == 0)
-        out += std::format("{}", offset + static_cast<double>(stored));
+    const double v = offset + stored;
+    if (offset == 0.0 || v == 0.0 || !std::isfinite(v))
+        return v;
+    const double largest = std::max(std::abs(offset), std::abs(stored));
+    const double step    = std::nextafter(largest, std::numeric_limits<double>::max()) - largest;
+    const int    digits  = static_cast<int>(std::floor(std::log10(std::abs(v) / step)));
+    for (int d = std::max(digits, 1); d <= std::min(digits + 2, 17); ++d)
+    {
+        // snprintf/strtod rather than <charconv>: Apple libc++ has no floating-point from_chars.
+        char buf[40];
+        std::snprintf(buf, sizeof(buf), "%.*e", d - 1, v);
+        const double shorter = std::strtod(buf, nullptr);
+        if (std::abs(shorter - v) <= 0.5 * step)
+            return shorter;
+    }
+    return v;
+}
+
+// Columns with a double origin print offset + value in double, so that e.g.
+// 1e7 + 0.123 or a Unix timestamp is not rounded away.
+void append_value(std::string& out, double stored, const ExportColumnFormat& format)
+{
+    if (format.doubles)
+        append_shortest(out, without_rounding(format.offset, stored));
+    else if (format.offset == 0.0)
+        append_shortest(out, static_cast<float>(stored));
+    else if (format.digits == 0)
+        out += std::format("{}", format.offset + stored);
     else
-        out += std::format("{:.{}g}", offset + static_cast<double>(stored), digits);
+        out += std::format("{:.{}g}", format.offset + stored, format.digits);
 }
 
 }   // namespace
 
-int export_digits_for_column(double offset, std::span<const float> stored)
+ExportColumnFormat export_format_for_column(double offset, const data::SampleView& stored)
 {
-    return offset == 0.0 ? 0 : digits_for_offset_column(offset, max_abs_finite(stored));
+    ExportColumnFormat format{.offset = offset, .doubles = stored.has_doubles()};
+    if (offset != 0.0 && !format.doubles)
+        format.digits = digits_for_offset_column(offset, max_abs_finite(stored));
+    return format;
 }
 
-std::string format_export_value(float stored, double offset, int digits)
+std::string format_export_value(double stored, const ExportColumnFormat& format)
 {
     std::string out;
-    append_value(out, stored, offset, digits);
+    append_value(out, stored, format);
     return out;
 }
 
@@ -165,16 +202,14 @@ std::string series_to_table(const std::vector<const Series*>& series,
     // Collect typed data and the rows each series contributes.
     struct Col
     {
-        std::span<const float> xs;
-        std::span<const float> ys;
-        std::string            label;
-        size_t                 first = 0;   // first row kept
-        size_t                 count = 0;   // rows kept
-        std::vector<uint32_t>  rows;        // kept rows when not one contiguous run
-        double                 x_off    = 0.0;
-        double                 y_off    = 0.0;
-        int                    x_digits = 6;
-        int                    y_digits = 6;
+        data::SampleView      xs;
+        data::SampleView      ys;
+        std::string           label;
+        size_t                first = 0;   // first row kept
+        size_t                count = 0;   // rows kept
+        std::vector<uint32_t> rows;        // kept rows when not one contiguous run
+        ExportColumnFormat    x_format;
+        ExportColumnFormat    y_format;
 
         size_t index(size_t row) const { return rows.empty() ? first + row : rows[row]; }
     };
@@ -191,14 +226,14 @@ std::string series_to_table(const std::vector<const Series*>& series,
         if (auto* ls = dynamic_cast<const LineSeries*>(s))
         {
             n    = ls->point_count();
-            c.xs = ls->x_data();
-            c.ys = ls->y_data();
+            c.xs = x_samples(*ls);
+            c.ys = y_samples(*ls);
         }
         else if (auto* ss = dynamic_cast<const ScatterSeries*>(s))
         {
             n    = ss->point_count();
-            c.xs = ss->x_data();
-            c.ys = ss->y_data();
+            c.xs = x_samples(*ss);
+            c.ys = y_samples(*ss);
         }
         else
         {
@@ -207,8 +242,6 @@ std::string series_to_table(const std::vector<const Series*>& series,
         n       = std::min({n, c.xs.size(), c.ys.size()});
         c.xs    = c.xs.first(n);
         c.ys    = c.ys.first(n);
-        c.x_off = s->x_offset();
-        c.y_off = s->y_offset();
         c.count = n;
 
         double lo = 0.0;
@@ -223,7 +256,7 @@ std::string series_to_table(const std::vector<const Series*>& series,
             bool                  contiguous = true;
             for (size_t i = 0; i < n; ++i)
             {
-                const double x = c.x_off + static_cast<double>(c.xs[i]);
+                const double x = s->x_offset() + c.xs[i];
                 if (!(x >= lo && x <= hi))
                     continue;
                 if (!kept.empty() && kept.back() + 1 != i)
@@ -236,11 +269,9 @@ std::string series_to_table(const std::vector<const Series*>& series,
                 c.rows = std::move(kept);
         }
 
-        if (c.x_off != 0.0)
-            c.x_digits = digits_for_offset_column(c.x_off, max_abs_finite(c.xs));
-        if (c.y_off != 0.0)
-            c.y_digits = digits_for_offset_column(c.y_off, max_abs_finite(c.ys));
-        max_rows = std::max(max_rows, c.count);
+        c.x_format = export_format_for_column(s->x_offset(), c.xs);
+        c.y_format = export_format_for_column(s->y_offset(), c.ys);
+        max_rows   = std::max(max_rows, c.count);
         cols.push_back(std::move(c));
     }
 
@@ -260,8 +291,7 @@ std::string series_to_table(const std::vector<const Series*>& series,
         }
         for (size_t row = 0; row < a.count; ++row)
         {
-            if (a.x_off + static_cast<double>(a.xs[a.index(row)])
-                != b.x_off + static_cast<double>(b.xs[b.index(row)]))
+            if (a.x_format.offset + a.xs[a.index(row)] != b.x_format.offset + b.xs[b.index(row)])
             {
                 shared = false;
                 break;
@@ -298,11 +328,11 @@ std::string series_to_table(const std::vector<const Series*>& series,
         if (shared)
         {
             const Col& x = cols.front();
-            append_value(result, x.xs[x.index(row)], x.x_off, x.x_digits);
+            append_value(result, x.xs[x.index(row)], x.x_format);
             for (const Col& c : cols)
             {
                 result += sep;
-                append_value(result, c.ys[c.index(row)], c.y_off, c.y_digits);
+                append_value(result, c.ys[c.index(row)], c.y_format);
             }
             result += '\n';
             continue;
@@ -316,9 +346,9 @@ std::string series_to_table(const std::vector<const Series*>& series,
             if (row < col.count)
             {
                 const size_t i = col.index(row);
-                append_value(result, col.xs[i], col.x_off, col.x_digits);
+                append_value(result, col.xs[i], col.x_format);
                 result += sep;
-                append_value(result, col.ys[i], col.y_off, col.y_digits);
+                append_value(result, col.ys[i], col.y_format);
             }
             else
             {
@@ -348,22 +378,17 @@ bool is_table_series(const Series* s)
 // x extent (absolute) of a line / scatter series; false when it has no finite x.
 bool series_x_extent(const Series& s, double& lo, double& hi)
 {
-    std::span<const float> xs;
+    data::Bounds x;
     if (auto* ls = dynamic_cast<const LineSeries*>(&s))
-        xs = ls->x_data();
+        x = ls->columns().x_bounds(s.x_offset());
     else if (auto* ss = dynamic_cast<const ScatterSeries*>(&s))
-        xs = ss->x_data();
-    bool any = false;
-    for (float x : xs)
+        x = ss->columns().x_bounds(s.x_offset());
+    if (x.has)
     {
-        if (!std::isfinite(x))
-            continue;
-        const double v = s.x_offset() + static_cast<double>(x);
-        lo             = any ? std::min(lo, v) : v;
-        hi             = any ? std::max(hi, v) : v;
-        any            = true;
+        lo = s.x_offset() + x.min;
+        hi = s.x_offset() + x.max;
     }
-    return any;
+    return x.has;
 }
 
 }   // namespace

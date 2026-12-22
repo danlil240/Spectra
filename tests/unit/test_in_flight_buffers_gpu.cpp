@@ -2,7 +2,9 @@
 // yet: a later draw of the same frame, the previous frame, or a frame of another
 // window.  That earlier draw must still see the data it was recorded with.
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <gtest/gtest.h>
@@ -15,8 +17,10 @@
 #include <vector>
 
 #include "render/backend.hpp"
+#include "render/renderer.hpp"
 #include "render/vulkan/vk_backend.hpp"
 #include "ui/app/session_runtime.hpp"
+#include "ui/theme/theme.hpp"
 #include "ui/window/window_manager.hpp"
 
 #ifdef __linux__
@@ -264,6 +268,72 @@ TEST_F(InFlightBuffers, PartialWriteKeepsTheRestOfTheBuffer)
             EXPECT_EQ(lit(part * 20 + 14), place[part] == 1) << "part " << part;
         }
     }
+}
+
+// A plot whose points arrive over many frames ends up as the same picture as one
+// that got them all at once.
+TEST(StreamedPlot, LooksLikeOneDrawnAtOnce)
+{
+    constexpr uint32_t WIDTH  = 320;
+    constexpr uint32_t HEIGHT = 240;
+    constexpr int      LAST   = 400;   // points 0 to LAST - 1; the line starts at FIRST
+    constexpr int      FIRST  = 60;
+
+    auto picture = [&](bool streamed) -> std::vector<uint8_t>
+    {
+        VulkanBackend backend;
+        if (!backend.init(true) || !backend.create_offscreen_framebuffer(WIDTH, HEIGHT))
+            return {};
+        std::vector<uint8_t> pixels(size_t{WIDTH} * HEIGHT * 4);
+        {
+            ui::ThemeManager theme;
+            Renderer         renderer(backend, theme);
+            EXPECT_TRUE(renderer.init());
+            Figure fig({.width = WIDTH, .height = HEIGHT});
+            Axes&  ax = fig.subplot(1, 1, 1);
+            ax.xlim(0.0, 400.0);
+            ax.ylim(-3.0, 3.0);
+            auto& line    = ax.line().color(colors::red);
+            auto& scatter = ax.scatter().color(colors::blue);
+            auto  add     = [&](int i)
+            {
+                const float x = static_cast<float>(i);
+                line.append(x, 1.0f + std::sin(x * 0.05f));
+                scatter.append(x, -1.0f + std::cos(x * 0.05f));
+            };
+            auto draw = [&]
+            {
+                fig.compute_layout();
+                ASSERT_TRUE(backend.begin_frame());
+                renderer.flush_pending_deletions();
+                renderer.begin_render_pass();
+                renderer.render_figure_content(fig);
+                renderer.render_text(static_cast<float>(WIDTH), static_cast<float>(HEIGHT));
+                renderer.end_render_pass();
+                backend.end_frame();
+            };
+            for (int i = 0; i < LAST; ++i)
+            {
+                add(i);
+                if (!streamed || i < 10 || i % 7 != 0)
+                    continue;
+                line.erase_before(static_cast<float>(std::min(i / 3, FIRST)));
+                draw();
+            }
+            line.erase_before(static_cast<float>(FIRST));
+            draw();
+            EXPECT_TRUE(backend.readback_framebuffer(pixels.data(), WIDTH, HEIGHT));
+            backend.wait_idle();
+        }
+        backend.shutdown();
+        return pixels;
+    };
+    const auto expected = picture(false);
+    if (expected.empty())
+        GTEST_SKIP() << "No Vulkan device";
+    const std::set<uint8_t> levels(expected.begin(), expected.end());
+    ASSERT_GT(levels.size(), 10u) << "nothing was drawn";
+    EXPECT_TRUE(picture(true) == expected);
 }
 
 // Renderers pick per-frame buffers by current_flight_frame(), so a window must

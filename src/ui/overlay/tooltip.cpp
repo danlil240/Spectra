@@ -14,6 +14,7 @@
     #include <spectra/series_stats.hpp>
 
     #include "axis_readout.hpp"
+    #include "core/series_columns.hpp"
     #include "overlay_text_fit.hpp"
     #include "readout_format.hpp"
     #include "ui/theme/design_tokens.hpp"
@@ -43,8 +44,8 @@ std::vector<TooltipRow> tooltip_rows(const NearestPointResult& nearest)
             if (const auto* ref = dynamic_cast<const LineSeries*>(nearest.series.get());
                 ref && ref->is_reference_line() && ref->point_count() == 2)
             {
-                const auto xs = ref->x_data();
-                const auto ys = ref->y_data();
+                const auto xs = x_samples(*ref);
+                const auto ys = y_samples(*ref);
                 if (xs[0] == xs[1])
                 {
                     rows.push_back({"X", x_str(nearest.data_x)});

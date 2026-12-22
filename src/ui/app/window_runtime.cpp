@@ -8,6 +8,7 @@
 #include "anim/frame_scheduler.hpp"
 #include "core/figure_layout.hpp"
 #include "core/layout.hpp"
+#include "core/series_columns.hpp"
 #include "render/renderer.hpp"
 #include "series_removal_wiring.hpp"
 #include "render/vulkan/vk_backend.hpp"
@@ -736,22 +737,24 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
                     // Reference lines (axhline/axvline) span +-1e12: not data.
                     if (!s || s->is_reference_line())
                         continue;
-                    std::span<const float> xd;
-                    std::span<const float> yd;
-                    if (auto* ls = dynamic_cast<LineSeries*>(s.get()))
-                    {
-                        xd = ls->x_data();
-                        yd = ls->y_data();
-                    }
-                    else if (auto* sc = dynamic_cast<ScatterSeries*>(s.get()))
-                    {
-                        xd = sc->x_data();
-                        yd = sc->y_data();
-                    }
                     // Also drops sentinel endpoints of reference lines that
                     // arrived as plain series (Python hline over IPC).
-                    accumulate_zoom_extent(xd, data_min, data_max);
-                    accumulate_zoom_extent(yd, data_y_min, data_y_max);
+                    const auto accumulate = [&](const auto& points)
+                    {
+                        const detail::SeriesColumns& c = points.columns();
+                        accumulate_zoom_extent(c.x(),
+                                               c.x_bounds(points.x_offset()),
+                                               data_min,
+                                               data_max);
+                        accumulate_zoom_extent(c.y(),
+                                               c.y_bounds(points.y_offset()),
+                                               data_y_min,
+                                               data_y_max);
+                    };
+                    if (auto* ls = dynamic_cast<LineSeries*>(s.get()))
+                        accumulate(*ls);
+                    else if (auto* sc = dynamic_cast<ScatterSeries*>(s.get()))
+                        accumulate(*sc);
                 }
                 zoom_vm.set_zoom_cache(data_min, data_max, series_count);
                 zoom_vm.set_zoom_cache_y(data_y_min, data_y_max);
@@ -790,8 +793,8 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
         imgui_ui->flush_deferred_series_removals();
     // Undo and redo of structure steps (ui/commands/ops_undo.hpp) waited
     // for this point too: nothing reads the figures' series now.
-    if (ui_ctx.ops_undo)
-        ui_ctx.ops_undo->apply_deferred();
+    if (ui_ctx.ops_undo && ui_ctx.ops_undo->apply_deferred())
+        ui_ctx.undo_mgr.trim();
 
     FigureId prev_dock_active = dock_system.active_figure_index();
 

@@ -54,15 +54,6 @@ bool send_resp_topic_list(ipc::Connection&                        conn,
                                 ipc::encode_resp_topic_list(p));
 }
 
-std::vector<float> to_float_vector(const std::vector<double>& samples)
-{
-    std::vector<float> out;
-    out.reserve(samples.size());
-    for (double d : samples)
-        out.push_back(static_cast<float>(d));
-    return out;
-}
-
 }   // namespace
 
 void broadcast_topic_list_changed(DaemonContext& ctx)
@@ -92,13 +83,12 @@ void append_topic_samples_to_subscribers(DaemonContext&                        c
     // Subscribed series keep a rolling window the size of the topic ring so
     // their memory stays bounded; the windows get the new samples only.
     const size_t max_points = ctx.topics.ring_capacity_of(name).value_or(4096u);
-    const auto   fdata      = to_float_vector(samples);
     for (const auto& s : subs)
     {
         if (!ctx.store.has_figure(s.figure_id))
             continue;
         diff.ops.push_back(
-            ctx.store.append_series_data(s.figure_id, s.series_index, fdata, max_points));
+            ctx.store.append_series_data(s.figure_id, s.series_index, samples, max_points));
         for (auto& op : ctx.store.fit_followed_axes(s.figure_id, s.axes_index))
             diff.ops.push_back(std::move(op));
     }
@@ -326,9 +316,7 @@ HandleResult handle_req_subscribe_topic(DaemonContext&      ctx,
 
     if (!retained_samples.empty())
     {
-        auto op = ctx.store.set_series_points(req->figure_id,
-                                              series_index,
-                                              to_float_vector(retained_samples));
+        auto op = ctx.store.set_series_points(req->figure_id, series_index, retained_samples);
         subscription_diff.ops.push_back(std::move(op));
     }
     // The axes follows the topic's data until someone sets its limits.

@@ -10,6 +10,7 @@
 #include <spectra/logger.hpp>
 
 #include "core/axis_scale.hpp"
+#include "core/series_columns.hpp"
 #include "gesture_recognizer.hpp"
 #include "ui/animation/animation_controller.hpp"
 #include "ui/animation/transition_engine.hpp"
@@ -1753,19 +1754,19 @@ bool y_extent_in_x_range(const Axes& axes, AxisLimits xr, AxisLimits& out)
     {
         if (!sp || !sp->visible() || sp->excluded_from_autoscale() || sp->is_reference_line())
             continue;
-        std::span<const float> xs;
-        std::span<const float> ys;
-        bool                   sorted = false;
+        data::SampleView xs;
+        data::SampleView ys;
+        bool             sorted = false;
         if (const auto* ls = dynamic_cast<const LineSeries*>(sp.get()))
         {
-            xs     = ls->x_data();
-            ys     = ls->y_data();
+            xs     = x_samples(*ls);
+            ys     = y_samples(*ls);
             sorted = ls->x_is_sorted();
         }
         else if (const auto* sc = dynamic_cast<const ScatterSeries*>(sp.get()))
         {
-            xs     = sc->x_data();
-            ys     = sc->y_data();
+            xs     = x_samples(*sc);
+            ys     = y_samples(*sc);
             sorted = sc->x_is_sorted();
         }
         const size_t n    = std::min(xs.size(), ys.size());
@@ -1775,24 +1776,13 @@ bool y_extent_in_x_range(const Axes& axes, AxisLimits xr, AxisLimits& out)
         size_t       e    = n;
         if (sorted && n > 0)
         {
-            const auto first = xs.begin();
-            b                = static_cast<size_t>(std::lower_bound(first,
-                                                     first + n,
-                                                     xr.min - xoff,
-                                                     [](float v, double t)
-                                                     { return static_cast<double>(v) < t; })
-                                    - first);
-            e                = static_cast<size_t>(std::upper_bound(first,
-                                                     first + n,
-                                                     xr.max - xoff,
-                                                     [](double t, float v)
-                                                     { return t < static_cast<double>(v); })
-                                    - first);
+            b = xs.first(n).lower_bound(xr.min - xoff);
+            e = xs.first(n).upper_bound(xr.max - xoff);
         }
         for (size_t i = b; i < e; ++i)
         {
-            const double xv = static_cast<double>(xs[i]) + xoff;
-            const double yv = static_cast<double>(ys[i]) + yoff;
+            const double xv = xs[i] + xoff;
+            const double yv = ys[i] + yoff;
             if (!(xv >= xr.min && xv <= xr.max) || !std::isfinite(yv) || (log_y && !(yv > 0.0)))
                 continue;
             lo = std::min(lo, yv);

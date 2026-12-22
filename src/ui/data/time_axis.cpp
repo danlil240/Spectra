@@ -8,6 +8,8 @@
 #include <spectra/axes.hpp>
 #include <spectra/series.hpp>
 
+#include "core/stored_samples.hpp"
+
 namespace spectra
 {
 
@@ -22,16 +24,12 @@ double min_x(const Axes& ax)
     {
         if (!s)
             continue;
-        std::span<const float> x;
-        if (const auto* line = dynamic_cast<const LineSeries*>(s.get()))
-            x = line->x_data();
-        else if (const auto* scatter = dynamic_cast<const ScatterSeries*>(s.get()))
-            x = scatter->x_data();
-        for (float v : x)
+        const data::SampleView x = detail::stored_x(*s);
+        for (size_t i = 0; i < x.size(); ++i)
         {
-            if (!std::isfinite(v))
+            if (!std::isfinite(x[i]))
                 continue;
-            const double abs_x = static_cast<double>(v) + s->x_offset();
+            const double abs_x = x[i] + s->x_offset();
             if (!(lo <= abs_x))
                 lo = abs_x;
         }

@@ -8,6 +8,8 @@
 #include <spectra/logger.hpp>
 #include <spectra/series.hpp>
 
+#include "core/series_columns.hpp"
+#include "core/stored_samples.hpp"
 #include "doc/doc_state.hpp"
 #include "ipc/codec.hpp"
 
@@ -71,7 +73,16 @@ std::vector<const Series*> figure_series(const Figure& figure)
 
 std::vector<FigureSamples> series_samples(const Series& series, uint32_t index)
 {
-    auto                       buffers = doc::encode_samples(series, DOCUMENT_SAMPLE_BLOCK);
+    size_t points = 0;   // of a line or scatter with as many x as y samples
+    if (const auto* line = dynamic_cast<const LineSeries*>(&series))
+        points = x_samples(*line).size() == y_samples(*line).size() ? line->point_count() : 0;
+    else if (const auto* scatter = dynamic_cast<const ScatterSeries*>(&series))
+        points =
+            x_samples(*scatter).size() == y_samples(*scatter).size() ? scatter->point_count() : 0;
+
+    auto                       buffers = points > DOCUMENT_POINT_BLOCK
+                                             ? doc::encode_point_blocks(series, DOCUMENT_POINT_BLOCK)
+                                             : doc::encode_samples(series, DOCUMENT_SAMPLE_BLOCK);
     std::vector<FigureSamples> out;
     out.reserve(buffers.size());
     for (size_t b = 0; b < buffers.size(); ++b)
@@ -165,32 +176,34 @@ bool update_figure(Figure& figure, std::span<const uint8_t> previous, std::span<
 namespace
 {
 
-// Appends the points of samples buffer @p bytes (a series of type T) to
-// @p series, then keeps the newest @p keep (0 = all).
-template <class T>
-bool append_points(T& series, std::span<const uint8_t> bytes, uint32_t keep)
+// Appends the points of samples buffer @p bytes to @p series, then keeps the
+// newest @p keep (0 = all).
+bool append_points(Series& series, std::span<const uint8_t> bytes, uint32_t keep)
 {
-    T scratch;
-    if (!doc::apply_samples(bytes, scratch))
+    if (!doc::append_points(bytes, series))
         return false;
-    const auto xs = scratch.x_data();
-    const auto ys = scratch.y_data();
-    for (size_t i = 0; i < xs.size() && i < ys.size(); ++i)
-        series.append(xs[i], ys[i]);
-    if (keep > 0 && series.trim_to_max_points(keep) == 0 && series.point_count() > keep)
-        return false;   // a type that does not trim
-    return true;
+    if (keep == 0)
+        return true;
+    if (auto* line = dynamic_cast<LineSeries*>(&series))
+        return line->trim_to_max_points(keep) > 0 || line->point_count() <= keep;
+    auto* scatter = dynamic_cast<ScatterSeries*>(&series);
+    return scatter && scatter->point_count() <= keep;   // a scatter does not trim
 }
 
 template <class T>
-std::vector<FigureSamples> appended_as(uint32_t               index,
-                                       std::span<const float> xs,
-                                       std::span<const float> ys,
-                                       uint32_t               keep_points)
+std::vector<FigureSamples> appended_as(uint32_t                index,
+                                       const data::SampleView& xs,
+                                       const data::SampleView& ys,
+                                       uint32_t                keep_points)
 {
-    T scratch;
-    scratch.set_x(xs);
-    scratch.set_y(ys);
+    using Stored = detail::StoredSamples;
+    T                   scratch;
+    std::vector<double> x(xs.size()), y(ys.size());
+    for (size_t i = 0; i < x.size(); ++i)
+        x[i] = xs[i];
+    for (size_t i = 0; i < y.size(); ++i)
+        y[i] = ys[i];
+    Stored::set(scratch, {.floats = {}, .doubles = x}, {.floats = {}, .doubles = y});
     auto out = series_samples(scratch, index);
     for (auto& s : out)
     {
@@ -202,11 +215,11 @@ std::vector<FigureSamples> appended_as(uint32_t               index,
 
 }   // namespace
 
-std::vector<FigureSamples> appended_samples(const Series&          like,
-                                            uint32_t               index,
-                                            std::span<const float> xs,
-                                            std::span<const float> ys,
-                                            uint32_t               keep_points)
+std::vector<FigureSamples> appended_samples(const Series&           like,
+                                            uint32_t                index,
+                                            const data::SampleView& xs,
+                                            const data::SampleView& ys,
+                                            uint32_t                keep_points)
 {
     if (dynamic_cast<const LineSeries*>(&like))
         return appended_as<LineSeries>(index, xs, ys, keep_points);
@@ -215,21 +228,15 @@ std::vector<FigureSamples> appended_samples(const Series&          like,
     return {};
 }
 
-namespace
-{
-
-// Gives @p series the samples @p s: the one way both a live figure and one
-// built from a document take them.
+// The one way both a live figure and one built from a document take samples.
 bool apply_series_samples(Series& series, const FigureSamples& s)
 {
     // Points appended to a line or scatter series (a chunked line appends
     // every buffer itself).
     if (s.append && !dynamic_cast<ChunkedLineSeries*>(&series))
     {
-        if (auto* line = dynamic_cast<LineSeries*>(&series))
-            return append_points(*line, s.data, s.keep_points);
-        if (auto* scatter = dynamic_cast<ScatterSeries*>(&series))
-            return append_points(*scatter, s.data, s.keep_points);
+        if (dynamic_cast<LineSeries*>(&series) || dynamic_cast<ScatterSeries*>(&series))
+            return append_points(series, s.data, s.keep_points);
     }
     // A chunked line's buffers append: replacing starts from nothing.
     if (!s.append)
@@ -237,6 +244,9 @@ bool apply_series_samples(Series& series, const FigureSamples& s)
             chunked->set_data({}, {});
     return doc::apply_samples(s.data, series);
 }
+
+namespace
+{
 
 // The buffers of a line or scatter series folded into one buffer, or empty
 // when they are not (a chunked line, a type that does not trim, too big).
@@ -404,7 +414,7 @@ Message samples_message(uint64_t figure_id, const FigureSamples& s, SessionId si
     p.series_index = s.series_index;
     p.append       = s.append;
     p.keep_points  = s.keep_points;
-    p.data         = s.data;
+    p.data         = s.data.bytes();
     return make_message(MessageType::STATE_SAMPLES, sid, wid, encode_state_samples(p));
 }
 

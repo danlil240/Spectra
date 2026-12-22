@@ -16,6 +16,8 @@
 #include <spectra/axes.hpp>
 #include <vector>
 
+#include "data/sample_view.hpp"
+
 namespace spectra
 {
 
@@ -68,11 +70,11 @@ struct ProbeScale
 /// Sample (x, y) at @p lx where @p x is sorted ascending (binary search).
 /// Invalid outside [x.front(), x.back()] or across a NaN gap (Interpolate);
 /// an exact hit on a finite sample is valid even next to a gap.
-ProbeSample sample_sorted_at_x(std::span<const float> x,
-                               std::span<const float> y,
-                               double                 lx,
-                               ProbeMode              mode,
-                               const ProbeScale&      scale = {});
+ProbeSample sample_sorted_at_x(const data::SampleView& x,
+                               const data::SampleView& y,
+                               double                  lx,
+                               ProbeMode               mode,
+                               const ProbeScale&       scale = {});
 
 /// Same for x that is not known to be sorted (linear scan).  Interpolate uses
 /// the first segment that spans @p lx while the finite x values run one way
@@ -80,11 +82,11 @@ ProbeSample sample_sorted_at_x(std::span<const float> x,
 /// crosses @p lx on segments between unrelated rows, so it reads the nearest
 /// sample instead.  Nearest: the sample with the closest x inside the data's
 /// x range.
-ProbeSample sample_unsorted_at_x(std::span<const float> x,
-                                 std::span<const float> y,
-                                 double                 lx,
-                                 ProbeMode              mode,
-                                 const ProbeScale&      scale = {});
+ProbeSample sample_unsorted_at_x(const data::SampleView& x,
+                                 const data::SampleView& y,
+                                 double                  lx,
+                                 ProbeMode               mode,
+                                 const ProbeScale&       scale = {});
 
 /// Chunked series (x sorted ascending, as streaming storage assumes).  @p lx is
 /// in stored (un-offset) coordinates.
@@ -151,7 +153,7 @@ struct IndexRange
     size_t begin = 0;
     size_t end   = 0;
 };
-IndexRange sorted_window(std::span<const float> x, double lo, double hi);
+IndexRange sorted_window(const data::SampleView& x, double lo, double hi);
 
 /// Bar of @p bars under absolute data point (x, y) (inside its rectangle,
 /// either orientation); the last drawn bar wins where bars overlap.

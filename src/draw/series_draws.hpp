@@ -13,6 +13,8 @@
 #include <spectra/plot_style.hpp>
 #include <vector>
 
+#include "data/sample_view.hpp"
+
 namespace spectra
 {
 
@@ -55,11 +57,11 @@ struct SeriesPrimitive
     // Polylines and markers through all samples of a line, from the first on.
     // An output may leave out samples that make no difference to the picture:
     // those outside the view, or too many for a pixel column.
-    bool                   samples = false;
-    std::span<const float> sorted_x;                           // their x, when ascending
-    DrawStyle              steps       = DrawStyle::Default;   // corners between the samples
-    bool                   density     = false;   // DenseLineMode::Density: fade with their number
-    uint32_t               max_in_view = 0;       // draw none when more are in view (0: no limit)
+    bool             samples = false;
+    data::SampleView sorted_x;                           // their x, when ascending
+    DrawStyle        steps       = DrawStyle::Default;   // corners between the samples
+    bool             density     = false;   // DenseLineMode::Density: fade with their number
+    uint32_t         max_in_view = 0;       // draw none when more are in view (0: no limit)
 
     const ImageSeries* image = nullptr;
 

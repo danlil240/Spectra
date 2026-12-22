@@ -51,6 +51,17 @@ class DrawLogBackend : public Backend
     // backends forget a handle as soon as it is destroyed.
     size_t dead_handles = 0;
 
+    // What a buffer holds (with log_geometry).
+    [[nodiscard]] std::vector<float> floats(uint64_t buffer) const
+    {
+        const auto it = content_.find(buffer);
+        if (it == content_.end())
+            return {};
+        std::vector<float> out(it->second.size() / sizeof(float));
+        std::memcpy(out.data(), it->second.data(), out.size() * sizeof(float));
+        return out;
+    }
+
     // The draws that go through one of the pipelines a 2D series uses.
     [[nodiscard]] std::vector<LoggedDraw> series_draws() const
     {

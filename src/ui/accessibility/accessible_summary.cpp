@@ -3,12 +3,15 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <sstream>
 
 #include <spectra/axes.hpp>
 #include <spectra/chunked_series.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+
+#include "core/stored_samples.hpp"
 
 namespace spectra
 {
@@ -32,20 +35,23 @@ static std::string series_type_name(const Series& s)
 // Returns true and sets out_min/out_max on success.
 static bool compute_y_range(const Series& s, float& out_min, float& out_max)
 {
-    std::span<const float> y;
+    const data::SampleView y = detail::stored_y(s);
 
-    if (const auto* line = dynamic_cast<const LineSeries*>(&s))
-        y = line->y_data();
-    else if (const auto* scatter = dynamic_cast<const ScatterSeries*>(&s))
-        y = scatter->y_data();
-    else
+    double lo = std::numeric_limits<double>::infinity();
+    double hi = -lo;
+    for (size_t i = 0; i < y.size(); ++i)
+    {
+        const double v = s.y_offset() + y[i];
+        if (!std::isfinite(v))
+            continue;
+        lo = std::min(lo, v);
+        hi = std::max(hi, v);
+    }
+    if (lo > hi)
         return false;
 
-    if (y.empty())
-        return false;
-
-    out_min = *std::min_element(y.begin(), y.end());
-    out_max = *std::max_element(y.begin(), y.end());
+    out_min = static_cast<float>(lo);
+    out_max = static_cast<float>(hi);
     return true;
 }
 

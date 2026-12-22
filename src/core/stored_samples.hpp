@@ -1,0 +1,85 @@
+#pragma once
+
+#include <cstddef>
+#include <spectra/chunked_series.hpp>
+#include <spectra/series.hpp>
+#include <utility>
+#include <vector>
+
+#include "data/column.hpp"
+#include "data/sample_view.hpp"
+
+namespace spectra::detail
+{
+
+// The samples of a series as it stores them, relative to its offsets.  For code
+// that moves samples between figures, files and processes together with the
+// offsets: the double setters of the public API take absolute values instead,
+// and may pick an offset.
+//
+// Each axis comes as floats or as doubles (Column::ChunkSpan).
+struct StoredSamples
+{
+    using Values = data::Column::ChunkSpan;
+
+    // Replace the samples; the offsets stay as they are.
+    static void set(LineSeries& s, const Values& x, const Values& y);
+    static void set(ScatterSeries& s, const Values& x, const Values& y);
+
+    // Append points.  x and y must be of the same length.
+    static void append(LineSeries& s, const Values& x, const Values& y);
+    static void append(ScatterSeries& s, const Values& x, const Values& y);
+    static void append(ChunkedLineSeries& s, const Values& x, const Values& y);
+
+    // Replace point `index`; false if there is none.
+    static bool set_point(LineSeries& s, std::size_t index, double x, double y);
+    static bool set_point(ScatterSeries& s, std::size_t index, double x, double y);
+
+    static data::SampleView x(const ChunkedLineSeries& s);
+    static data::SampleView y(const ChunkedLineSeries& s);
+
+   private:
+    template <typename S>
+    static void set_columns(S& s, const Values& x, const Values& y);
+    template <typename S>
+    static void append_columns(S& s, const Values& x, const Values& y);
+    template <typename S>
+    static bool set_columns_point(S& s, std::size_t index, double x, double y);
+};
+
+// A copy of an axis: as floats when these hold every sample exactly.
+struct SampleCopy
+{
+    std::vector<float>  floats;
+    std::vector<double> doubles;   // instead of floats
+
+    SampleCopy() = default;
+    explicit SampleCopy(std::vector<float> values) : floats(std::move(values)) {}
+    explicit SampleCopy(std::vector<double> values);
+    explicit SampleCopy(const data::SampleView& v);
+
+    [[nodiscard]] std::size_t           size() const { return floats.size() + doubles.size(); }
+    [[nodiscard]] StoredSamples::Values values() const
+    {
+        return {.floats = floats, .doubles = doubles};
+    }
+};
+
+// The same as a column, `offset` added to every sample.
+data::Column column_of(const data::SampleView& v, double offset = 0.0);
+
+// The x and y of a line or scatter; empty for another type.
+data::SampleView stored_x(const Series& s);
+data::SampleView stored_y(const Series& s);
+
+inline std::size_t size_of(const StoredSamples::Values& v)
+{
+    return v.floats.size() + v.doubles.size();
+}
+
+inline double value_at(const StoredSamples::Values& v, std::size_t i)
+{
+    return v.doubles.empty() ? static_cast<double>(v.floats[i]) : v.doubles[i];
+}
+
+}   // namespace spectra::detail

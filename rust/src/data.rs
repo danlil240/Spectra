@@ -168,7 +168,12 @@ fn f32_exact(v: f64) -> bool {
     (v as f32) as f64 == v
 }
 
-/// Origin for storing `values` as `f32` offsets without losing precision:
+/// Whether `f32` holds every value exactly.
+pub(crate) fn fits_f32(values: &[f64]) -> bool {
+    values.iter().all(|&v| v.is_nan() || f32_exact(v))
+}
+
+/// Origin that keeps `values` well within `f32` when stored as offsets:
 /// 0 while `f32` holds them well relative to their spread, otherwise the
 /// centre of their range (e.g. Unix timestamps).
 pub(crate) fn choose_data_origin(values: &[f64]) -> f64 {
@@ -202,14 +207,14 @@ pub(crate) fn choose_stream_origin(first: f64) -> f64 {
     }
 }
 
-/// Interleave equal-length columns as `f32`, each shifted by its origin.
-pub(crate) fn interleave(cols: &[(&[f64], f64)]) -> Vec<f32> {
+/// Interleave equal-length columns, each shifted by its origin.
+pub(crate) fn interleave(cols: &[(&[f64], f64)]) -> Vec<f64> {
     let n = cols.iter().map(|(c, _)| c.len()).min().unwrap_or(0);
     let k = cols.len();
-    let mut out = vec![0f32; n * k];
+    let mut out = vec![0f64; n * k];
     for (j, (c, o)) in cols.iter().enumerate() {
         for i in 0..n {
-            out[i * k + j] = (c[i] - o) as f32;
+            out[i * k + j] = c[i] - o;
         }
     }
     out

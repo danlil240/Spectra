@@ -101,13 +101,13 @@ inline constexpr float HALO_EXTRA_PX = 6.0f;
 
 // Highlight under a line: a wider line, and dots on the samples while they are
 // few enough to be told apart (always when there is no line to widen).
-inline void line_halo(SeriesDraws&           out,
-                      const Color&           color,
-                      size_t                 points,
-                      float                  width,
-                      bool                   has_line,
-                      DrawStyle              steps    = DrawStyle::Default,
-                      std::span<const float> sorted_x = {})
+inline void line_halo(SeriesDraws&            out,
+                      const Color&            color,
+                      size_t                  points,
+                      float                   width,
+                      bool                    has_line,
+                      DrawStyle               steps    = DrawStyle::Default,
+                      const data::SampleView& sorted_x = {})
 {
     constexpr uint32_t MAX_DOTS = 300;
     if (points < 2)

@@ -555,6 +555,11 @@ struct SeriesOp
     std::vector<uint16_t> props;
     std::vector<uint8_t>  state;
 
+    // Points of an undo step: the points its edit left there, as `samples`.  A
+    // document whose points are others now (samples dropped at the front or
+    // replaced since) refuses the op.  Not sent.
+    std::vector<uint8_t> undoes;
+
     bool operator==(const SeriesOp&) const = default;
 };
 
@@ -670,9 +675,11 @@ struct ReqCloseFigurePayload
 // Python → Backend: append data to existing series (streaming).
 struct ReqAppendDataPayload
 {
-    uint64_t           figure_id    = 0;
-    uint32_t           series_index = 0;
-    std::vector<float> data;   // interleaved x,y pairs to append
+    uint64_t figure_id    = 0;
+    uint32_t series_index = 0;
+    // Interleaved x,y pairs to append.  On the wire as floats when these hold
+    // every value exactly, else as doubles.
+    std::vector<double> data;
 };
 
 // The node of a figure a REQ_SET_PROPERTIES names (spectra_ipc.fbs).

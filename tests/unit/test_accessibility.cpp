@@ -47,6 +47,16 @@ TEST_F(HtmlTableTest, ContainsAxesTitleAndLabels)
     EXPECT_NE(html.find("sensor1"), std::string::npos);
 }
 
+TEST_F(HtmlTableTest, ALongStreamKeepsItsTimes)
+{
+    auto& line = fig_.subplot(1, 1, 1).line();
+    line.append(1.7e9, 0.1);
+    line.append(1.7e9 + 86400.25, 0.3);
+    line.append(1.7e9 + 86400.251, 0.7);
+    const std::string html = figure_to_html_table(fig_);
+    EXPECT_NE(html.find("<td>1700086400.251</td><td>0.7</td>"), std::string::npos) << html;
+}
+
 TEST_F(HtmlTableTest, DataValuesAppearsInRows)
 {
     auto& ax  = fig_.subplot(1, 1, 1);

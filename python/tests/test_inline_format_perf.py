@@ -14,6 +14,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import spectra as sp  # noqa: E402
+from spectra import _codec as codec  # noqa: E402
 from spectra import _easy, _inline, _series, _session  # noqa: E402
 from spectra._style import (  # noqa: E402
     is_fmt,
@@ -208,12 +209,13 @@ def test_five_million_points_prepare_fast():
     t0 = time.perf_counter()
     xv, yv = _easy._parse_xy_args((x, y), as_array=True)
     origin = (_series._choose_data_origin(xv), _series._choose_data_origin(yv))
-    raw, count = _series._try_interleave_numpy(_series._shift(xv, origin[0]),
-                                               _series._shift(yv, origin[1]))
+    data = _series._try_interleave_numpy(_series._shift(xv, origin[0]),
+                                         _series._shift(yv, origin[1]))
+    payload = codec.encode_req_append_data(1, 0, data)
     _easy._finite_bounds(xv)
     _easy._finite_bounds(yv)
     elapsed = time.perf_counter() - t0
-    assert count == 2 * n and len(raw) == 8 * n
+    assert len(payload) >= 16 * n
     # ~0.3 s on a laptop; generous bound for slow CI runners.
     assert elapsed < 3.0, f"5M-point preparation took {elapsed:.2f} s"
 

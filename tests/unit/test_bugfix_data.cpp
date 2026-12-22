@@ -1,5 +1,5 @@
-// Regression tests for data-layer bug fixes (chunked array, chunked series,
-// decimation, LoD cache, filters, mapped file).
+// Regression tests for data-layer bug fixes (column, chunked series,
+// decimation, filters, mapped file).
 
 #include <cmath>
 #include <cstdint>
@@ -10,21 +10,20 @@
 #include <spectra/chunked_series.hpp>
 #include <vector>
 
-#include "data/chunked_array.hpp"
+#include "data/column.hpp"
 #include "data/decimation.hpp"
 #include "data/filters.hpp"
-#include "data/lod_cache.hpp"
 #include "data/mapped_file.hpp"
 
 using spectra::ChunkedLineSeries;
-using spectra::data::ChunkedArray;
+using spectra::data::Column;
 
 namespace
 {
 
-std::vector<float> contents(const ChunkedArray& a)
+std::vector<float> contents(const Column& a)
 {
-    return a.read_vec(0, a.size());
+    return a.read_floats(0, a.size());
 }
 
 std::filesystem::path temp_path(const char* name)
@@ -36,9 +35,9 @@ std::filesystem::path temp_path(const char* name)
 
 // ─── Bug #8: erase_front with a partial-chunk count ─────────────────────────
 
-TEST(BugfixData, ChunkedArrayPartialEraseKeepsIndexing)
+TEST(BugfixData, ColumnPartialEraseKeepsIndexing)
 {
-    ChunkedArray a(4);
+    Column a(4);
     for (int i = 0; i < 6; ++i)
         a.push_back(static_cast<float>(i));
 
@@ -55,12 +54,12 @@ TEST(BugfixData, ChunkedArrayPartialEraseKeepsIndexing)
     EXPECT_EQ(contents(a), (std::vector<float>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}));
 
     // Read across the shifted chunk boundary.
-    EXPECT_EQ(a.read_vec(2, 4), (std::vector<float>{3, 4, 5, 6}));
+    EXPECT_EQ(a.read_floats(2, 4), (std::vector<float>{3, 4, 5, 6}));
 }
 
-TEST(BugfixData, ChunkedArrayRepeatedPartialEraseReleasesChunks)
+TEST(BugfixData, ColumnRepeatedPartialEraseReleasesChunks)
 {
-    ChunkedArray a(4);
+    Column a(4);
     for (int i = 0; i < 12; ++i)
         a.push_back(static_cast<float>(i));
     EXPECT_EQ(a.chunk_count(), 3u);
@@ -73,11 +72,11 @@ TEST(BugfixData, ChunkedArrayRepeatedPartialEraseReleasesChunks)
     EXPECT_EQ(a.size(), 6u);
     EXPECT_EQ(contents(a), (std::vector<float>{6, 7, 8, 9, 10, 11}));
 
-    // chunk_data honours the front offset and the partial last chunk.
-    auto c0 = a.chunk_data(0);
+    // chunk() honours the front offset and the partial last chunk.
+    auto c0 = a.chunk(0).floats;
     ASSERT_EQ(c0.size(), 2u);
     EXPECT_FLOAT_EQ(c0[0], 6.0f);
-    auto c1 = a.chunk_data(1);
+    auto c1 = a.chunk(1).floats;
     ASSERT_EQ(c1.size(), 4u);
     EXPECT_FLOAT_EQ(c1[3], 11.0f);
 
@@ -213,7 +212,7 @@ TEST(BugfixData, MinMaxDecimateInfBucket)
 
 // ─── Bug #34: inverted LoD query range ──────────────────────────────────────
 
-TEST(BugfixData, LodCacheInvertedRangeIsEmpty)
+TEST(BugfixData, InvertedLodRangeIsEmpty)
 {
     std::vector<float> x(10000), y(10000);
     for (std::size_t i = 0; i < x.size(); ++i)
@@ -221,18 +220,6 @@ TEST(BugfixData, LodCacheInvertedRangeIsEmpty)
         x[i] = static_cast<float>(i);
         y[i] = std::sin(static_cast<float>(i) * 0.01f);
     }
-    spectra::data::LodCache cache;
-    cache.build(x, y);
-    ASSERT_FALSE(cache.empty());
-
-    auto r = cache.query_with_stats(x, y, 5000.0f, 100.0f, 65536);
-    EXPECT_TRUE(r.x.empty());
-    EXPECT_TRUE(r.y.empty());
-    EXPECT_EQ(r.stats.points_in_range, 0u);
-
-    auto q = cache.query(x, y, 5000.0f, 100.0f, 10);
-    EXPECT_TRUE(q.x.empty());
-
     ChunkedLineSeries s;
     s.enable_lod(true);
     s.set_data(x, y);

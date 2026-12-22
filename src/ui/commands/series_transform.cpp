@@ -11,6 +11,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 
+#include "core/stored_samples.hpp"
 #include "math/data_transform.hpp"
 #include "series_clipboard.hpp"
 #include "ui/commands/doc_edit.hpp"
@@ -48,16 +49,18 @@ std::span<const float> series_y(const Series& s)
     return {};
 }
 
-void set_series_data(Series&                s,
-                     std::span<const float> x,
-                     std::span<const float> y,
-                     double                 x_off,
-                     double                 y_off)
+using detail::SampleCopy;
+
+void set_series_data(Series&           s,
+                     const SampleCopy& x,
+                     const SampleCopy& y,
+                     double            x_off,
+                     double            y_off)
 {
     if (auto* ls = dynamic_cast<LineSeries*>(&s))
-        ls->set_x(x).set_y(y);
+        detail::StoredSamples::set(*ls, x.values(), y.values());
     else if (auto* sc = dynamic_cast<ScatterSeries*>(&s))
-        sc->set_x(x).set_y(y);
+        detail::StoredSamples::set(*sc, x.values(), y.values());
     s.x_offset(x_off);
     s.y_offset(y_off);
 }
@@ -86,7 +89,7 @@ bool figure_owns(const Figure& fig, const Axes* ax)
 // lines (hline / vline, PX4 flight-mode and event markers) or empty series.
 bool is_transform_target(const Series* s)
 {
-    return is_xy_series(s) && !s->is_reference_line() && !series_x(*s).empty();
+    return is_xy_series(s) && !s->is_reference_line() && !detail::stored_x(*s).empty();
 }
 
 // The first palette slot no series of `ax` uses: a copy gets its own colour.
@@ -128,6 +131,14 @@ void style_as_new_series(SeriesSnapshot& snap, const Axes& from)
     snap.auto_color_index = unused_color_slot(from);
     if (snap.style.line_style != LineStyle::None)
         snap.style.line_style = LineStyle::Solid;
+}
+
+void set_samples(SeriesSnapshot& snap, SampleCopy x, std::vector<float> y)
+{
+    snap.x_data    = std::move(x.floats);
+    snap.x_doubles = std::move(x.doubles);
+    snap.y_data    = std::move(y);
+    snap.y_doubles.clear();
 }
 
 Series* create_copy(Axes& ax, const Series* source, const SeriesSnapshot& snap, double x_off)
@@ -177,8 +188,8 @@ bool view_needs_fit(const Axes& ax, const AxisLimits& vx, const AxisLimits& vy)
     {
         if (!sp || !sp->visible() || sp->excluded_from_autoscale() || !is_xy_series(sp.get()))
             continue;
-        const auto   xs = series_x(*sp);
-        const auto   ys = series_y(*sp);
+        const auto   xs = detail::stored_x(*sp);
+        const auto   ys = detail::stored_y(*sp);
         const size_t n  = std::min(xs.size(), ys.size());
         for (size_t i = 0; i < n; ++i)
         {
@@ -204,11 +215,11 @@ bool view_needs_fit(const Axes& ax, const AxisLimits& vx, const AxisLimits& vy)
 
 struct OverwriteRecord
 {
-    Axes*              axes   = nullptr;
-    Series*            series = nullptr;
-    std::vector<float> old_x, old_y, new_x, new_y;
-    double             old_x_off = 0.0, old_y_off = 0.0, new_x_off = 0.0;
-    std::string        old_label, new_label;
+    Axes*       axes   = nullptr;
+    Series*     series = nullptr;
+    SampleCopy  old_x, old_y, new_x, new_y;
+    double      old_x_off = 0.0, old_y_off = 0.0, new_x_off = 0.0;
+    std::string old_label, new_label;
 };
 
 struct CopyRecord
@@ -610,7 +621,8 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
     {
         SeriesTransformTarget target;
         size_t                index = 0;
-        std::vector<float>    x, y;
+        SampleCopy            x;
+        std::vector<float>    y;
     };
     std::vector<Pending> pending;
     pending.reserve(targets.size());
@@ -623,28 +635,51 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
             continue;
         axes_record(t.axes);
 
-        const auto             xs    = series_x(*t.series);
-        const auto             ys    = series_y(*t.series);
-        const double           y_off = t.series->y_offset();
-        std::vector<float>     y_logical;
-        std::span<const float> y_in = ys;
-        if (y_off != 0.0)
-        {
-            y_logical.resize(ys.size());
-            for (size_t i = 0; i < ys.size(); ++i)
-                y_logical[i] = static_cast<float>(y_off + static_cast<double>(ys[i]));
-            y_in = y_logical;
-        }
+        const auto   xs    = detail::stored_x(*t.series);
+        const auto   ys    = detail::stored_y(*t.series);
+        const double y_off = t.series->y_offset();
 
         Pending p;
         p.target = t;
         p.index  = *idx;
+        size_t n = 0;
         if (spec.fn_at)
-            spec.fn_at(t.series->x_offset(), xs, y_in, p.x, p.y);
+        {
+            const data::Column shifted =
+                y_off != 0.0 ? detail::column_of(ys, y_off) : data::Column();
+            std::vector<double> x;
+            spec.fn_at(t.series->x_offset(), xs, y_off != 0.0 ? shifted : ys, x, p.y);
+            n = std::min(x.size(), p.y.size());
+            x.resize(n);
+            p.x = SampleCopy(std::move(x));
+        }
         else
-            spec.fn(xs, y_in, p.x, p.y);
-        const size_t n = std::min(p.x.size(), p.y.size());
-        p.x.resize(n);
+        {
+            const auto             x_in = series_x(*t.series);
+            std::span<const float> y_in = series_y(*t.series);
+            std::vector<float>     y_logical;
+            if (y_off != 0.0)
+            {
+                y_logical.resize(ys.size());
+                for (size_t i = 0; i < ys.size(); ++i)
+                    y_logical[i] = static_cast<float>(y_off + ys[i]);
+                y_in = y_logical;
+            }
+            std::vector<float> x;
+            spec.fn(x_in, y_in, x, p.y);
+            n = std::min(x.size(), p.y.size());
+            x.resize(n);
+            // The function left x as it is: the result has the source's own x,
+            // which floats may round.
+            const bool same_x = !spec.x_absolute && n <= x_in.size()
+                                && std::equal(x.begin(),
+                                              x.end(),
+                                              x_in.begin(),
+                                              [](float a, float b) {
+                                                  return a == b || (std::isnan(a) && std::isnan(b));
+                                              });
+            p.x = same_x ? SampleCopy(xs.first(n)) : SampleCopy(std::move(x));
+        }
         p.y.resize(n);
         // Sample by sample: values that had a value and lost it.  One named
         // result has samples of its own: all that have no value.
@@ -654,11 +689,11 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
             result.gaps    = static_cast<size_t>(
                 std::count_if(p.y.begin(), p.y.end(), [](float v) { return !std::isfinite(v); }));
         }
-        else if (n == y_in.size())
+        else if (n == ys.size())
         {
             result.samples += n;
             for (size_t i = 0; i < n; ++i)
-                if (std::isfinite(y_in[i]) && !std::isfinite(p.y[i]))
+                if (std::isfinite(ys[i]) && !std::isfinite(p.y[i]))
                     ++result.gaps;
         }
         pending.push_back(std::move(p));
@@ -666,7 +701,7 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
             break;   // one result, made from all of them
     }
     if (mode == SeriesTransformMode::NewSubplot)
-        std::erase_if(pending, [](const Pending& p) { return p.x.empty(); });
+        std::erase_if(pending, [](const Pending& p) { return p.x.size() == 0; });
     if (pending.empty())
         return result;
     const std::string label = spec.description.empty() ? "Apply transform" : spec.description;
@@ -693,11 +728,10 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                 {
                     const Series&  src  = *p.target.series;
                     SeriesSnapshot snap = SeriesClipboard::snapshot(src);
-                    snap.x_data         = std::move(p.x);
-                    snap.y_data         = std::move(p.y);
-                    snap.label          = named ? spec.series_name
-                                                : transformed_series_name(src.label(), spec.suffix, p.index);
-                    snap.visible        = true;
+                    set_samples(snap, std::move(p.x), std::move(p.y));
+                    snap.label   = named ? spec.series_name
+                                         : transformed_series_name(src.label(), spec.suffix, p.index);
+                    snap.visible = true;
                     // The source's colour says where a result comes from;
                     // sources of two plots can have the same one.
                     if (named)
@@ -772,17 +806,15 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
             if (mode == SeriesTransformMode::Overwrite)
             {
                 OverwriteRecord o;
-                o.axes        = p.target.axes;
-                o.series      = &src;
-                const auto xs = series_x(src);
-                const auto ys = series_y(src);
-                o.old_x.assign(xs.begin(), xs.end());
-                o.old_y.assign(ys.begin(), ys.end());
+                o.axes      = p.target.axes;
+                o.series    = &src;
+                o.old_x     = SampleCopy(detail::stored_x(src));
+                o.old_y     = SampleCopy(detail::stored_y(src));
                 o.old_x_off = src.x_offset();
                 o.old_y_off = src.y_offset();
                 o.old_label = src.label();
                 o.new_x     = std::move(p.x);
-                o.new_y     = std::move(p.y);
+                o.new_y     = SampleCopy(std::move(p.y));
                 o.new_x_off = x_off;
                 o.new_label = name;
                 keep_samples(src);   // the undo's Samples op holds them
@@ -794,11 +826,10 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
             else
             {
                 CopyRecord c;
-                c.axes         = p.target.axes;
-                c.source       = named ? nullptr : &src;   // null: added last
-                c.snap         = SeriesClipboard::snapshot(src);
-                c.snap.x_data  = std::move(p.x);
-                c.snap.y_data  = std::move(p.y);
+                c.axes   = p.target.axes;
+                c.source = named ? nullptr : &src;   // null: added last
+                c.snap   = SeriesClipboard::snapshot(src);
+                set_samples(c.snap, std::move(p.x), std::move(p.y));
                 c.snap.label   = name;
                 c.snap.visible = true;
                 c.x_off        = x_off;

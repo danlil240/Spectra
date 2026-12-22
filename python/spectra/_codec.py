@@ -226,18 +226,9 @@ def encode_req_create_axes(figure_id: int, rows: int, cols: int, index: int, is_
 def encode_req_add_series(figure_id: int, axes_index: int, series_type: str, label: str = "") -> bytes:
     return fb_codec.encode_fb_req_add_series(figure_id=figure_id, axes_index=axes_index, series_type=series_type, label=label)
 
-def encode_req_append_data(figure_id: int, series_index: int, data: List[float]) -> bytes:
+def encode_req_append_data(figure_id: int, series_index: int, data) -> bytes:
+    """@p data: interleaved x, y (, z) values, a list or a 1-D NumPy array."""
     return fb_codec.encode_fb_req_append_data(figure_id=figure_id, series_index=series_index, data=data)
-
-def encode_req_append_data_raw(figure_id: int, series_index: int, raw_bytes: bytes, count: int) -> bytes:
-    """Encode REQ_APPEND_DATA with pre-packed float array bytes for zero-copy from numpy."""
-    enc = PayloadEncoder()
-    enc.put_u64(P.TAG_FIGURE_ID, figure_id)
-    enc.put_u32(P.TAG_SERIES_INDEX, series_index)
-    blob = struct.pack("<I", count) + raw_bytes
-    enc.put_blob(P.TAG_BLOB_INLINE, blob)
-    return enc.take()
-
 
 def encode_req_show(figure_id: int, window_id: int = 0) -> bytes:
     return fb_codec.encode_fb_req_show(figure_id=figure_id, window_id=window_id)

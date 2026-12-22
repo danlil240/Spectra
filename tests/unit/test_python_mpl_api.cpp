@@ -44,7 +44,7 @@ Figure rebuild(const daemon::FigureStore& model, uint64_t figure)
     std::vector<std::vector<std::vector<uint8_t>>> samples(doc->series.size());
     for (const auto& s : d->samples)
         if (s.series_index < samples.size())
-            samples[s.series_index].push_back(s.data);
+            samples[s.series_index].push_back(s.data.bytes());
     EXPECT_TRUE(doc::apply_document(*doc, fig, test::fill_from(samples)));
     return fig;
 }

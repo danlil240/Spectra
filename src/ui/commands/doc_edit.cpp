@@ -1,7 +1,12 @@
 #include "ui/commands/doc_edit.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <limits>
+#include <map>
 #include <memory>
+#include <optional>
+#include <set>
 #include <span>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
@@ -299,6 +304,30 @@ void keep_samples(const Series& series)
             return;
 }
 
+void keep_points(const Series& series, size_t first, size_t count)
+{
+    auto data = first <= std::numeric_limits<uint32_t>::max()
+                    ? doc::encode_points(series, first, count)
+                    : std::vector<uint8_t>{};
+    if (data.empty())
+        return keep_samples(series);
+    for (auto it = running.rbegin(); it != running.rend(); ++it)
+        for (size_t i = 0; it->listed && i < it->listed->size(); ++i)
+        {
+            if (std::ranges::find((*it->listed)[i], &series) == (*it->listed)[i].end())
+                continue;
+            auto& points = (*it->befores)[i].points;
+            // Kept already: as they were before the change.
+            if (std::ranges::none_of(points,
+                                     [&](const ipc::FigurePoints& p) {
+                                         return p.series == series.node_id() && p.first == first
+                                                && doc::points_in(p.data) == count;
+                                     }))
+                points.push_back({series.node_id(), static_cast<uint32_t>(first), std::move(data)});
+            return;
+        }
+}
+
 bool edit_structure(UndoManager*                                 mgr,
                     std::span<Figure* const>                     figures,
                     std::string                                  label,
@@ -445,16 +474,25 @@ bool record_structure(UndoManager*                     mgr,
             }
             if (ops.empty())
                 continue;
-            auto       held = std::make_shared<std::vector<ipc::SeriesOp>>(std::move(inverse));
+            struct Held
+            {
+                std::vector<ipc::SeriesOp> ops;
+                std::atomic<size_t>        bytes = 0;
+            };
+            auto held       = std::make_shared<Held>();
+            held->ops       = std::move(inverse);
+            held->bytes     = ipc::ops_bytes(held->ops);
             Figure*    ptr  = figs[i];
             const auto flip = [ptr, held]
             {
                 std::string why;
-                if (!flip_ops(*ptr, *held, &why))
+                if (!flip_ops(*ptr, held->ops, &why))
                     SPECTRA_LOG_WARN("undo", "undo step does not flip: {}", why);
+                held->bytes = ipc::ops_bytes(held->ops);
             };
             part.undo_fn = flip;
             part.redo_fn = flip;
+            part.bytes   = [held] { return held->bytes.load(); };
             part.by_ops  = false;
         }
         if (!part.undo_fn)
@@ -484,9 +522,64 @@ bool record_structure(UndoManager*                     mgr,
             for (auto& part : *all)
                 part.redo_fn();
         };
+        action.bytes = [all]
+        {
+            size_t n = 0;
+            for (const auto& part : *all)
+                n += part.bytes ? part.bytes() : 0;
+            return n;
+        };
     }
     action.by_ops = by_ops;
     mgr->push(std::move(action));
+    return true;
+}
+
+namespace
+{
+
+// The series whose samples flipping @p ops needs whole: all with a Remove,
+// Samples or Points op but those whose only such ops rewrite points, each
+// range once or apart from the others.
+std::set<uint64_t> resampled_series(std::span<const ipc::SeriesOp> ops)
+{
+    std::set<uint64_t>                                           whole;
+    std::map<uint64_t, std::vector<std::pair<uint64_t, size_t>>> ranges;
+    for (const auto& op : ops)
+    {
+        if (op.kind == ipc::SeriesOp::Kind::Remove || op.kind == ipc::SeriesOp::Kind::Samples
+            || op.kind == ipc::SeriesOp::Kind::Create)
+            whole.insert(op.series);
+        if (op.kind != ipc::SeriesOp::Kind::Points || op.samples.empty())
+            continue;
+        const size_t n    = doc::points_in(op.samples.front()).value_or(0);
+        auto&        mine = ranges[op.series];
+        for (const auto& [first, count] : mine)
+            if (op.index < first + count && first < op.index + n)
+                whole.insert(op.series);
+        mine.emplace_back(op.index, n);
+    }
+    return whole;
+}
+
+}   // namespace
+
+bool points_alone(std::span<const ipc::SeriesOp> ops)
+{
+    return resampled_series(ops).empty();
+}
+
+bool keep_op_points(const Figure& fig, const ipc::SeriesOp& op, ipc::FigureDocument& before)
+{
+    const auto listed = ipc::figure_series(fig);
+    const auto s      = std::ranges::find(listed, op.series, &Series::node_id);
+    const auto n      = op.samples.empty() ? std::nullopt : doc::points_in(op.samples.front());
+    if (s == listed.end() || !n)
+        return false;
+    auto points = doc::encode_points(**s, op.index, *n);
+    if (points.empty())
+        return false;
+    before.points.push_back({op.series, op.index, std::move(points)});
     return true;
 }
 
@@ -501,11 +594,21 @@ bool flip_ops(Figure&                             fig,
     ipc::FigureDocument before;
     before.doc        = ipc::encode_figure_doc(fig);
     const auto listed = ipc::figure_series(fig);
+    const auto whole  = resampled_series(ops);
+    // Points ops on points the series does not have now.
+    std::set<const ipc::SeriesOp*> past;
     for (const auto& op : ops)
     {
         if (op.kind != ipc::SeriesOp::Kind::Remove && op.kind != ipc::SeriesOp::Kind::Samples
             && op.kind != ipc::SeriesOp::Kind::Points)
             continue;
+        if (!whole.count(op.series))
+        {
+            // Only its points: no copy of the rest of the series.
+            if (!keep_op_points(fig, op, before))
+                past.insert(&op);
+            continue;
+        }
         for (size_t k = 0; k < listed.size(); ++k)
             if (listed[k]->node_id() == op.series)
             {
@@ -523,8 +626,13 @@ bool flip_ops(Figure&                             fig,
     std::vector<ipc::SeriesOp> kept;
     ipc::FigureDocument        cur = before;
     for (const auto& op : ops)
-        if (ipc::apply_ops(cur, std::span(&op, 1)))
+    {
+        std::string reason = "the points are not there any more";
+        if (!past.count(&op) && ipc::apply_ops(cur, std::span(&op, 1), &reason))
             kept.push_back(op);
+        else if (op.kind == ipc::SeriesOp::Kind::Points)
+            SPECTRA_LOG_WARN("undo", "a point edit does not undo: {}", reason);
+    }
 
     std::vector<ipc::SeriesOp> inverse;
     if (!kept.empty() && !ipc::invert_ops(before, kept, inverse, why))

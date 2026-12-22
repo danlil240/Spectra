@@ -25,6 +25,7 @@
 #include <spectra/series_stats.hpp>
 #include <vector>
 
+#include "core/series_columns.hpp"
 #include "core/text_metrics.hpp"
 
 namespace spectra::legend_layout
@@ -312,49 +313,56 @@ struct ScoredGeometry
     bool                   connected = false;   // xs/ys form a polyline (NaN = break)
     float                  radius    = 0.0f;    // marker radius in pixels (points)
 
-    // xs/ys of a chunked line: about max_samples of its points.
+    // xs/ys of a series without one array of floats: about max_samples of its
+    // points.
     std::vector<float> sampled_x, sampled_y;
 };
 
 inline bool scored_geometry(const Series& s, ScoredGeometry& g, size_t max_samples)
 {
+    const auto sample = [&g, max_samples](const auto& points)
+    {
+        const size_t n      = points.point_count();
+        const size_t stride = std::max<size_t>(1, n / std::max<size_t>(1, max_samples));
+        g.sampled_x.reserve(n / stride + 1);
+        g.sampled_y.reserve(n / stride + 1);
+        for (size_t i = 0; i < n; i += stride)
+        {
+            g.sampled_x.push_back(static_cast<float>(points.x_at(i)));
+            g.sampled_y.push_back(static_cast<float>(points.y_at(i)));
+        }
+        g.xs = g.sampled_x;
+        g.ys = g.sampled_y;
+    };
+    const auto read = [&g, &sample](const auto& points)
+    {
+        const data::SampleView x = x_samples(points);
+        const data::SampleView y = y_samples(points);
+        if (x.contiguous() && y.contiguous())
+        {
+            g.xs = x.floats();
+            g.ys = y.floats();
+        }
+        else
+            sample(points);
+    };
     if (auto* ls = dynamic_cast<const LineSeries*>(&s))
     {
-        g.xs        = ls->x_data();
-        g.ys        = ls->y_data();
+        read(*ls);
         g.connected = ls->plot_style().has_line();
         if (ls->plot_style().has_marker())
             g.radius = 0.5f * ls->marker_size();
     }
     else if (auto* cl = dynamic_cast<const ChunkedLineSeries*>(&s))
     {
-        const size_t stride =
-            std::max<size_t>(1, cl->point_count() / std::max<size_t>(1, max_samples));
-        g.sampled_x.reserve(cl->point_count() / stride + 1);
-        g.sampled_y.reserve(cl->point_count() / stride + 1);
-        size_t next = 0;   // index in the chunk of the next point to take
-        for (size_t i = 0; i < cl->storage_chunk_count(); ++i)
-        {
-            const auto   x = cl->x_chunk(i);
-            const auto   y = cl->y_chunk(i);
-            const size_t n = std::min(x.size(), y.size());
-            for (; next < n; next += stride)
-            {
-                g.sampled_x.push_back(x[next]);
-                g.sampled_y.push_back(y[next]);
-            }
-            next -= n;
-        }
-        g.xs        = g.sampled_x;
-        g.ys        = g.sampled_y;
+        sample(*cl);
         g.connected = cl->plot_style().has_line();
         if (cl->plot_style().has_marker())
             g.radius = 0.5f * cl->marker_size();
     }
     else if (auto* ss = dynamic_cast<const ScatterSeries*>(&s))
     {
-        g.xs     = ss->x_data();
-        g.ys     = ss->y_data();
+        read(*ss);
         g.radius = 0.5f * std::max(ss->size(), ss->marker_size());
     }
     else if (auto* bs = dynamic_cast<const BarSeries*>(&s))

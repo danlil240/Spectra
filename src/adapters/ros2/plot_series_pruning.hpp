@@ -20,7 +20,7 @@
 namespace spectra::adapters::ros2
 {
 
-// Hard per-series memory cap (about 32 MB of x+y floats).
+// Hard per-series memory cap (at most 32 MB of x and y).
 constexpr size_t kMaxPointsPerSeries = 2'000'000;
 
 inline void prune_time_series(Series& series, Axes& axes, double prune_buffer_s, bool enabled)
@@ -32,12 +32,12 @@ inline void prune_time_series(Series& series, Axes& axes, double prune_buffer_s,
     LineSeries& ls = *line;
     ls.commit_pending();
 
-    const auto xspan = ls.x_data();
-    if (xspan.empty())
+    const size_t count = ls.point_count();
+    if (count == 0)
         return;
 
     // Stored x values are offsets from x_offset(); the limits are logical values.
-    const double newest = ls.x_offset() + static_cast<double>(xspan.back());
+    const double newest = ls.x_offset() + ls.x_at(count - 1);
     const double buffer = std::max(0.0, prune_buffer_s);
     if (axes.is_presented_buffer_following() && axes.has_presented_buffer()
         && axes.presented_buffer_seconds() > 0.0f)

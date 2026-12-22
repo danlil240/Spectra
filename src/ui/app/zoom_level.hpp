@@ -1,9 +1,14 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <format>
 #include <span>
 #include <string>
+
+#include "data/block_bounds.hpp"
+#include "data/sample_view.hpp"
 
 namespace spectra
 {
@@ -26,6 +31,28 @@ inline void accumulate_zoom_extent(std::span<const float> values, float& lo, flo
             lo = v;
         if (v > hi)
             hi = v;
+    }
+}
+
+// The same from the known bounds of the values; reads them only when there is a
+// sentinel among them.
+inline void accumulate_zoom_extent(const data::SampleView& values,
+                                   const data::Bounds&     bounds,
+                                   float&                  lo,
+                                   float&                  hi)
+{
+    if (!bounds.has)
+        return;
+    if (std::max(std::fabs(bounds.min), std::fabs(bounds.max)) < ZOOM_EXTENT_SENTINEL)
+    {
+        lo = std::min(lo, static_cast<float>(bounds.min));
+        hi = std::max(hi, static_cast<float>(bounds.max));
+        return;
+    }
+    for (size_t i = 0; i < values.size(); ++i)
+    {
+        const auto v = static_cast<float>(values[i]);
+        accumulate_zoom_extent(std::span(&v, 1), lo, hi);
     }
 }
 

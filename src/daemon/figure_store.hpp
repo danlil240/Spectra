@@ -189,19 +189,19 @@ class FigureStore
     // scatter series (2D or 3D) become @p data, interleaved x,y(,z), with
     // no offsets.  Returns a SET_SERIES_DATA op that marks the figure
     // changed; nothing changes for another type or no such series.
-    ipc::DiffOp set_series_points(uint64_t                  figure_id,
-                                  uint32_t                  series_index,
-                                  const std::vector<float>& data);
+    ipc::DiffOp set_series_points(uint64_t                   figure_id,
+                                  uint32_t                   series_index,
+                                  const std::vector<double>& data);
 
     // Append data to a line or scatter series (2D or 3D; streaming): points
     // interleaved x,y(,z), offsets from the series' origin (its x_offset /
     // y_offset).  Returns an APPEND_SERIES_DATA op with the appended points.
     // When max_points > 0 the series is trimmed to its newest max_points
     // points (rolling window).  Other series do not change.
-    ipc::DiffOp append_series_data(uint64_t                  figure_id,
-                                   uint32_t                  series_index,
-                                   const std::vector<float>& data,
-                                   size_t                    max_points = 0);
+    ipc::DiffOp append_series_data(uint64_t                   figure_id,
+                                   uint32_t                   series_index,
+                                   const std::vector<double>& data,
+                                   size_t                     max_points = 0);
 
     // Set live streaming FPS for a figure. 0 disables live streaming.
     void set_live_fps(uint64_t figure_id, float fps);

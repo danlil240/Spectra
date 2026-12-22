@@ -48,10 +48,15 @@ Figure::apply_style  applies a StyleSheet through setters that are saved; the sh
 Series::append  adds samples, saved as SeriesData
 Series::set_node_id  node identity, saved as SeriesEntry.id (not a property)
 LineSeries::append  adds samples, saved as SeriesData
+LineSeries::set_x  replaces samples, saved as SeriesData
+LineSeries::set_y  replaces samples, saved as SeriesData
 ScatterSeries::append  adds samples, saved as SeriesData
+ScatterSeries::set_x  replaces samples, saved as SeriesData
+ScatterSeries::set_y  replaces samples, saved as SeriesData
 LineSeries3D::append  adds samples, saved as SeriesData
 ScatterSeries3D::append  adds samples, saved as SeriesData
 ChunkedLineSeries::append  adds samples, saved as SeriesData
+ChunkedLineSeries::append_batch  adds samples, saved as SeriesData
 ChunkedLineSeries::load_binary  reads samples from a file, saved as SeriesData
 ChunkedLineSeries::load_binary_columns  reads samples from a file, saved as SeriesData
 

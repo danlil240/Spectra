@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
+#include <spectra/chunked_series.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 
@@ -858,6 +859,34 @@ spectra::NearestPointResult hover_pick(Figure& fig, double sx, double sy)
 }
 
 }   // namespace
+
+TEST(DataInteractionHover, ADataTipTellsMillisecondsApartAfterADay)
+{
+    constexpr double T0 = 1'700'000'000.0;
+    constexpr double T1 = T0 + 86'400.0;
+    for (const int kind : {0, 1, 2})
+    {
+        SCOPED_TRACE(kind);
+        Figure  fig({.width = 900, .height = 600});
+        auto&   ax = fig.subplot(1, 1, 1);
+        Series& s  = kind == 0   ? static_cast<Series&>(ax.chunked_line())
+                     : kind == 1 ? static_cast<Series&>(ax.line())
+                                 : static_cast<Series&>(ax.scatter());
+        s.append(T0, 5.0);
+        for (int i = 0; i < 100; ++i)
+            s.append(T1 + i * 1e-3, 5.0);
+        ax.xlim(T1, T1 + 0.009);   // 100 pixels per sample
+        ax.ylim(0.0, 10.0);
+        ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+        for (int i = 1; i < 9; ++i)
+        {
+            const auto hit = hover_pick(fig, i * 100.0 + 2.0, 300.0);
+            ASSERT_TRUE(hit.found);
+            EXPECT_EQ(hit.point_index, static_cast<size_t>(i) + 1);
+            EXPECT_NEAR(hit.data_x, T1 + i * 1e-3, 1e-6);
+        }
+    }
+}
 
 TEST(DataInteractionHover, NothingIsPickedWhileTheHoverIsSuppressed)
 {

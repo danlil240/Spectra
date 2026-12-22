@@ -1,3 +1,4 @@
+#include "core/series_columns.hpp"
 #include "draw/series/modules.hpp"
 
 namespace spectra
@@ -10,8 +11,9 @@ SeriesGeometry geometry(const Series& s)
 {
     const auto&    line = static_cast<const LineSeries&>(s);
     SeriesGeometry g;
-    g.x = line.x_data().first(line.point_count());
-    g.y = line.y_data().first(line.point_count());
+    g.x      = x_samples(line).first(line.point_count());
+    g.y      = y_samples(line).first(line.point_count());
+    g.stream = stream_position(line);
     return g;
 }
 
@@ -20,7 +22,7 @@ void sampled(SeriesPrimitive& p, const LineSeries& s)
     p.samples = true;
     p.steps   = s.draw_style();
     if (s.x_is_sorted())
-        p.sorted_x = s.x_data();
+        p.sorted_x = x_samples(s);
 }
 
 void build(const SeriesView& view, SeriesDraws& out)
@@ -56,7 +58,7 @@ void halo(const SeriesView& view, SeriesDraws& out)
                              s.width(),
                              s.plot_style().has_line(),
                              s.draw_style(),
-                             s.x_is_sorted() ? s.x_data() : std::span<const float>{});
+                             s.x_is_sorted() ? x_samples(s) : data::SampleView{});
 }
 
 }   // namespace

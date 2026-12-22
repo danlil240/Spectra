@@ -1533,19 +1533,27 @@ void Renderer::render_axes(AxesBase&   axes,
                             || gpu.decim_columns != line_view_.columns)))
                     need_upload = true;
             }
-            if (!need_upload && axes2d && gpu.uploaded_count > 0)
+            if (axes2d && gpu.view_points
+                && (gpu.view_x_min != line_view_.x_min || gpu.view_x_max != line_view_.x_max))
+                need_upload = true;
+            bool drifted = false;
+            if (axes2d && gpu.uploaded_count > 0)
             {
                 double drift_x  = std::abs(gpu.origin_x - view_cx);
                 double drift_y  = std::abs(gpu.origin_y - view_cy);
                 double thresh_x = std::max(half_rx, 1e-30) * ORIGIN_DRIFT_THRESHOLD;
                 double thresh_y = std::max(half_ry, 1e-30) * ORIGIN_DRIFT_THRESHOLD;
-                if (drift_x > thresh_x || drift_y > thresh_y)
-                    need_upload = true;
+                drifted         = drift_x > thresh_x || drift_y > thresh_y;
             }
 
-            if (need_upload)
+            if (need_upload || drifted)
             {
-                upload_series_data(*series_ptr, view_cx, view_cy, xscale, yscale);
+                upload_series_data(*series_ptr,
+                                   view_cx,
+                                   view_cy,
+                                   xscale,
+                                   yscale,
+                                   /*keep_origin=*/axes2d && !drifted);
             }
 
             // Selection halo under the series, so its own style stays visible.

@@ -7,6 +7,7 @@
 #include "../backend.hpp"
 #include "vk_buffer.hpp"
 #include "vk_device.hpp"
+#include "vk_frame_utils.hpp"
 #include "vk_pipeline.hpp"
 #include "vk_swapchain.hpp"
 #include "window_context.hpp"
@@ -316,8 +317,8 @@ class VulkanBackend : public Backend
         VkDescriptorPool descriptor_pool = VK_NULL_HANDLE;   // pool the set came from
         // Submission index that last bound this memory (0 = never).
         uint64_t last_use = 0;
-        // Bytes from here on are the same as in the buffer's current memory.
-        VkDeviceSize stale_end = 0;
+        // The bytes that may differ from the buffer's current memory.
+        vk::StaleRange stale;
     };
     // The memory a buffer handle currently refers to, plus copies that earlier
     // draws may still read.  Static buffers have none; one that is rewritten

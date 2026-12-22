@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "core/pending_series_data.hpp"
+#include "pending_commit.hpp"
 
 using namespace spectra;
 
@@ -51,7 +52,7 @@ TEST(BugfixCoreSeries, PendingTrimWithMismatchedLengthsIsSafe)
         big[i] = static_cast<float>(i);
     p.replace_x(big);
     p.trim_to_max_points(500);
-    EXPECT_TRUE(p.commit(x, y));
+    EXPECT_TRUE(commit(p, x, y));
 
     // Paired count was min(1000, 10) = 10 <= 500: nothing trimmed.
     EXPECT_EQ(x.size(), 1000u);
@@ -68,7 +69,7 @@ TEST(BugfixCoreSeries, PendingEraseBeforeWithShortY)
         y[i] = static_cast<float>(i) * 10.0f;
 
     p.erase_before(50.0f);
-    p.commit(x, y);
+    commit(p, x, y);
     // Only the 5 paired points are considered: all are < 50 and are removed.
     EXPECT_EQ(y.size(), 0u);
     EXPECT_EQ(x.size(), 95u);
@@ -82,7 +83,7 @@ TEST(BugfixCoreSeries, PendingEraseAfterKeepsPairsAligned)
     std::vector<float> y = {10, 11, 12, 13, 14, 15, 16};   // longer than x
 
     p.erase_after(1.5f);
-    p.commit(x, y);
+    commit(p, x, y);
     ASSERT_EQ(x.size(), 2u);
     ASSERT_EQ(y.size(), 4u);
     EXPECT_FLOAT_EQ(y[0], 10.0f);
@@ -98,7 +99,7 @@ TEST(BugfixCoreSeries, PendingTrimMatchedLengths)
     std::vector<float> x = {0, 1, 2, 3, 4};
     std::vector<float> y = {10, 11, 12, 13, 14};
     p.trim_to_max_points(2);
-    p.commit(x, y);
+    commit(p, x, y);
     ASSERT_EQ(x.size(), 2u);
     ASSERT_EQ(y.size(), 2u);
     EXPECT_FLOAT_EQ(x[0], 3.0f);

@@ -1424,7 +1424,7 @@ void VulkanBackend::prepare_buffer_write(BufferEntry& entry, VkDeviceSize offset
             try
             {
                 BufferMemory mem = create_buffer_memory(entry.usage, entry.gpu_buffer.size());
-                mem.stale_end    = entry.written;
+                mem.stale.add(0, entry.written);
                 if (entry.descriptor_set == VK_NULL_HANDLE || mem.descriptor_set != VK_NULL_HANDLE)
                 {
                     entry.spares.push_back(std::move(mem));
@@ -1441,17 +1441,16 @@ void VulkanBackend::prepare_buffer_write(BufferEntry& entry, VkDeviceSize offset
         if (spare != entry.spares.end())
         {
             // Bring the spare up to date where this write does not.
-            auto copy = [&](VkDeviceSize from, VkDeviceSize to)
-            {
-                if (from < to)
+            spare->stale.take_outside(
+                offset,
+                end,
+                [&](VkDeviceSize from, VkDeviceSize to)
+                {
                     spare->gpu_buffer.upload(
                         static_cast<const char*>(entry.gpu_buffer.mapped_data()) + from,
                         to - from,
                         from);
-            };
-            copy(0, std::min(offset, spare->stale_end));
-            copy(end, spare->stale_end);
-            spare->stale_end = 0;
+                });
             std::swap(static_cast<BufferMemory&>(entry), *spare);
         }
         else if (vkQueueWaitIdle(ctx_.graphics_queue) == VK_SUCCESS)
@@ -1465,7 +1464,7 @@ void VulkanBackend::prepare_buffer_write(BufferEntry& entry, VkDeviceSize offset
         }
     }
     for (auto& spare : entry.spares)
-        spare.stale_end = std::max(spare.stale_end, end);
+        spare.stale.add(offset, end);
     entry.written = std::max(entry.written, end);
 }
 

@@ -1,6 +1,7 @@
 #include <cmath>
 #include <gtest/gtest.h>
 #include <limits>
+#include <span>
 #include <vector>
 
 #include "math/expression_engine.hpp"
@@ -17,6 +18,13 @@ CompileResult compile_plain(ExpressionEngine& engine, const std::string& expr)
     CompileOptions options;
     options.plain_names = true;
     return engine.compile(expr, options);
+}
+
+data::Column column(const std::vector<double>& values)
+{
+    data::Column c;
+    c.append(std::span<const double>(values));
+    return c;
 }
 
 }   // namespace
@@ -452,7 +460,7 @@ TEST(ExprEval, MergedTimesHoldEverySampleOnce)
     const std::vector<float> none;
     const auto merged = merged_times(std::vector<ExpressionSeriesData>{{ax, ax}, {bx, bx}}, 0.0);
     ASSERT_TRUE(merged);
-    EXPECT_EQ(*merged, (std::vector<float>{0.0f, 0.5f, 1.0f, 2.0f, 3.0f}));
+    EXPECT_EQ(*merged, (std::vector<double>{0.0f, 0.5f, 1.0f, 2.0f, 3.0f}));
 
     // Offsets are part of the time; the result is relative to the one asked
     // for.  A series without samples adds nothing.
@@ -460,7 +468,7 @@ TEST(ExprEval, MergedTimesHoldEverySampleOnce)
         std::vector<ExpressionSeriesData>{{none, none}, {ax, ax, 1.7e9}, {bx, bx, 1.7e9 + 10.0}},
         1.7e9);
     ASSERT_TRUE(shifted);
-    EXPECT_EQ(*shifted, (std::vector<float>{0.0f, 1.0f, 2.0f, 10.0f, 10.5f, 11.0f, 13.0f}));
+    EXPECT_EQ(*shifted, (std::vector<double>{0.0f, 1.0f, 2.0f, 10.0f, 10.5f, 11.0f, 13.0f}));
 }
 
 // The same clock stored with two offsets differs in the last bit: one time,
@@ -478,7 +486,7 @@ TEST(ExprEval, MergedTimesOfOneClockWithTwoOffsets)
     ASSERT_TRUE(merged);
     ASSERT_EQ(merged->size(), ax.size());
     for (const auto& s : series)
-        for (const double v : values_at_times(s, *merged, 1000.0))
+        for (const double v : values_at_times(s, column(*merged), 1000.0))
             ASSERT_FALSE(std::isnan(v));
 }
 
@@ -492,8 +500,8 @@ TEST(ExprEval, MergedTimesAtADateOffsetKeepEverySample)
     const auto               merged =
         merged_times(std::vector<ExpressionSeriesData>{{ax, ay, 1.7e9}, {bx, bx, 1.7e9}}, 1.7e9);
     ASSERT_TRUE(merged);
-    ASSERT_EQ(*merged, (std::vector<float>{0.0f, 0.01f, 0.015f, 0.02f, 0.03f}));
-    const auto a = values_at_times({ax, ay, 1.7e9}, *merged, 1.7e9);
+    ASSERT_EQ(*merged, (std::vector<double>{0.0f, 0.01f, 0.015f, 0.02f, 0.03f}));
+    const auto a = values_at_times({ax, ay, 1.7e9}, column(*merged), 1.7e9);
     EXPECT_TRUE(std::isnan(a[0]));
     EXPECT_DOUBLE_EQ(a[1], 1.0);
     EXPECT_NEAR(a[2], 1.5, 1e-5);
@@ -519,8 +527,37 @@ TEST(ExprEval, MergedTimesOfOneClockWithTwoDateOffsets)
     ASSERT_TRUE(merged);
     ASSERT_EQ(merged->size(), ax.size());
     for (const auto& s : series)
-        for (const double v : values_at_times(s, *merged, a_off))
+        for (const double v : values_at_times(s, column(*merged), a_off))
             ASSERT_FALSE(std::isnan(v));
+}
+
+// Eight times 1/1000 s apart are one float a day after the offset: doubles
+// keep them apart, in the merged times and in what is read there.
+TEST(ExprEval, ExactTimesOfALongStreamStayApart)
+{
+    std::vector<double> at, bt;
+    std::vector<float>  ay, by;
+    for (int k = 0; k < 200; ++k)
+    {
+        at.push_back(86'400.0 + 0.001 * k);
+        ay.push_back(static_cast<float>(k));
+        bt.push_back(86'300.0 + 0.001 * k + 0.0005);   // offset 100 s later, half a step off
+        by.push_back(static_cast<float>(k) + 0.5f);
+    }
+    const auto                              ax = column(at);
+    const auto                              bx = column(bt);
+    const std::vector<ExpressionSeriesData> series{{ax, ay, 1.7e9}, {bx, by, 1.7e9 + 100.0}};
+    const auto                              merged = merged_times(series, 1.7e9);
+    ASSERT_TRUE(merged);
+    ASSERT_EQ(merged->size(), 400u);
+    const auto target = column(*merged);
+    const auto a      = values_at_times(series[0], target, 1.7e9);
+    const auto b      = values_at_times(series[1], target, 1.7e9);
+    for (size_t k = 1; k + 1 < 400; ++k)
+    {
+        ASSERT_NEAR(a[k], static_cast<double>(k) / 2.0, 1e-3) << k;
+        ASSERT_NEAR(b[k], static_cast<double>(k) / 2.0, 1e-3) << k;
+    }
 }
 
 TEST(ExprEval, MergedTimesNeedATimeAxis)
@@ -534,8 +571,9 @@ TEST(ExprEval, MergedTimesNeedATimeAxis)
     // A shared x is kept as it is, whatever it holds.
     const std::vector<float> loop_copy = loop;
     EXPECT_EQ(merged_times(std::vector<ExpressionSeriesData>{{loop, loop}, {loop_copy, line}}, 0.0),
-              loop);
-    EXPECT_EQ(merged_times(std::vector<ExpressionSeriesData>{{step, step}}, 0.0), step);
+              std::vector<double>(loop.begin(), loop.end()));
+    EXPECT_EQ(merged_times(std::vector<ExpressionSeriesData>{{step, step}}, 0.0),
+              std::vector<double>(step.begin(), step.end()));
 }
 
 TEST(ExprEval, UnknownNamesErrorListsTheValidNames)

@@ -14,7 +14,9 @@
 #include <unordered_map>
 #include <vector>
 
+#include "data/sample_view.hpp"
 #include "ipc/message.hpp"
+#include "ipc/shared_bytes.hpp"
 
 namespace spectra
 {
@@ -29,12 +31,25 @@ namespace spectra::ipc
 // no message comes near MAX_PAYLOAD_SIZE.
 inline constexpr size_t DOCUMENT_SAMPLE_BLOCK = size_t{1} << 20;
 
+// A line or scatter of more points than this comes in blocks of as many: 16
+// bytes a point as doubles, so one buffer would not fit in a message.
+inline constexpr size_t DOCUMENT_POINT_BLOCK = size_t{1} << 23;
+
 struct FigureSamples
 {
-    uint32_t             series_index = 0;
-    bool                 append       = false;
-    std::vector<uint8_t> data;              // one doc::encode_samples() buffer
-    uint32_t             keep_points = 0;   // after an append, keep the newest (0 = all)
+    uint32_t    series_index = 0;
+    bool        append       = false;
+    SharedBytes data;              // one doc::encode_samples() buffer
+    uint32_t    keep_points = 0;   // after an append, keep the newest (0 = all)
+};
+
+// Points [first, ...) of the series with node ID `series`, one
+// doc::encode_points() buffer.
+struct FigurePoints
+{
+    uint64_t             series = 0;
+    uint32_t             first  = 0;
+    std::vector<uint8_t> data;
 };
 
 struct FigureDocument
@@ -44,6 +59,9 @@ struct FigureDocument
     float                      live_fps     = 0.0f;
     std::vector<uint8_t>       doc;       // a doc::fb::FigureDoc buffer
     std::vector<FigureSamples> samples;   // in the order they apply
+    // Points of series whose samples it does not have (an undo step's document
+    // before the change): what a Points op on just these points undoes to.
+    std::vector<FigurePoints> points;
 
     // Adds @p s: one that does not append first drops the earlier buffers of
     // its series.
@@ -61,19 +79,22 @@ std::vector<uint8_t> encode_figure_doc(const Figure& figure);
 // of STATE_SAMPLES.
 std::vector<const Series*> figure_series(const Figure& figure);
 
+// Gives @p series the samples @p s (one that appends adds to those it has).
+bool apply_series_samples(Series& series, const FigureSamples& s);
+
 // The samples of @p series, series @p index of its figure's document: one or
-// more blocks of at most DOCUMENT_SAMPLE_BLOCK points (the first replaces,
-// the others append).  Empty when a block does not fit in a message.
+// more blocks of at most DOCUMENT_SAMPLE_BLOCK (DOCUMENT_POINT_BLOCK) points
+// (the first replaces, the others append).  Empty when a block does not fit in a message.
 std::vector<FigureSamples> series_samples(const Series& series, uint32_t index);
 
 // Points @p xs / @p ys appended to series @p index, a line or scatter series
 // (@p like gives the type), as STATE_SAMPLES blocks that append and then keep
 // the newest @p keep_points points (0 = all).  Empty for another series type.
-std::vector<FigureSamples> appended_samples(const Series&          like,
-                                            uint32_t               index,
-                                            std::span<const float> xs,
-                                            std::span<const float> ys,
-                                            uint32_t               keep_points);
+std::vector<FigureSamples> appended_samples(const Series&           like,
+                                            uint32_t                index,
+                                            const data::SampleView& xs,
+                                            const data::SampleView& ys,
+                                            uint32_t                keep_points);
 
 // A new figure from @p d.  nullptr when the document does not verify or does
 // not build, or a samples buffer does not apply.

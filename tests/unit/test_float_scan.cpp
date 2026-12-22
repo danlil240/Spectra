@@ -10,6 +10,7 @@
 #include <spectra/series.hpp>
 #include <vector>
 
+#include "core/series_columns.hpp"
 #include "data/float_scan.hpp"
 
 namespace spectra
@@ -122,14 +123,15 @@ struct Extent
     double min_pos = std::numeric_limits<double>::max();
 };
 
-Extent plain_extent(std::span<const float> values, double offset)
+Extent plain_extent(const data::SampleView& values, double offset)
 {
     Extent e;
-    for (float f : values)
+    for (size_t i = 0; i < values.size(); ++i)
     {
+        const double f = values[i];
         if (!std::isfinite(f))
             continue;
-        const double v = static_cast<double>(f) + offset;
+        const double v = f + offset;
         if (!std::isfinite(v))
             continue;
         e.min = std::min(e.min, v);
@@ -186,8 +188,8 @@ TEST(AutoscaleExtent, EveryScanPathGivesThePlainExtent)
         auto& line = ax.line(std::span<const double>(x), std::span<const double>(y));
         ax.autoscale_mode(AutoscaleMode::Tight);
 
-        const Extent ex = plain_extent(line.x_data(), line.x_offset());
-        const Extent ey = plain_extent(line.y_data(), line.y_offset());
+        const Extent ex = plain_extent(x_samples(line), line.x_offset());
+        const Extent ey = plain_extent(y_samples(line), line.y_offset());
         if (!(ex.min < ex.max) || !(ey.min < ey.max))
             continue;   // degenerate extents are widened; not what this test is about
 

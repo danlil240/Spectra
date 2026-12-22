@@ -27,12 +27,12 @@
 namespace spectra
 {
 
-LineDrawRange compute_line_draw_range(std::span<const float> x,
-                                      size_t                 n,
-                                      bool                   x_sorted,
-                                      bool                   cull,
-                                      float                  local_x_min,
-                                      float                  local_x_max)
+LineDrawRange compute_line_draw_range(const data::SampleView& x,
+                                      size_t                  n,
+                                      bool                    x_sorted,
+                                      bool                    cull,
+                                      double                  local_x_min,
+                                      double                  local_x_max)
 {
     // Never reference points beyond what both the x array and the GPU buffer hold.
     n = std::min(n, x.size());
@@ -44,15 +44,14 @@ LineDrawRange compute_line_draw_range(std::span<const float> x,
     if (!cull || !x_sorted || n <= 2 || std::isnan(local_x_min) || std::isnan(local_x_max))
         return r;
 
-    const float* begin = x.data();
-    const float* end   = begin + n;
+    const data::SampleView points = x.first(n);
     // Find first point >= x_min (with 1-point margin for segment connectivity)
-    auto lo_idx = static_cast<size_t>(std::lower_bound(begin, end, local_x_min) - begin);
+    size_t lo_idx = points.lower_bound(local_x_min);
     if (lo_idx > 0)
         lo_idx--;   // include one segment before visible range
 
     // Find first point > x_max
-    auto hi_idx = static_cast<size_t>(std::upper_bound(begin, end, local_x_max) - begin);
+    size_t hi_idx = points.upper_bound(local_x_max);
     if (hi_idx < n)
         hi_idx++;   // include one segment after visible range
 
@@ -152,7 +151,7 @@ bool Renderer::draw_series_primitives(const Series&                    series,
         const auto available = static_cast<uint32_t>(uploaded) - p.first;
 
         // Points and segments to draw.  Visible limits are absolute, sorted_x is
-        // relative to the series offset: convert in double, then to float.
+        // relative to the series offset.
         LineDrawRange range;
         range.first_pt = p.first;
         range.pt_count = std::min(p.count, (available + p.stride - 1) / p.stride);
@@ -162,13 +161,12 @@ bool Renderer::draw_series_primitives(const Series&                    series,
             const double xoff = series.x_offset();
             range.pt_count    = static_cast<uint32_t>(n);
             if (!p.sorted_x.empty())
-                range = compute_line_draw_range(
-                    p.sorted_x,
-                    n,
-                    /*x_sorted=*/true,
-                    visible != nullptr,
-                    visible ? static_cast<float>(visible->x_min - xoff) : 0.0f,
-                    visible ? static_cast<float>(visible->x_max - xoff) : 0.0f);
+                range = compute_line_draw_range(p.sorted_x,
+                                                n,
+                                                /*x_sorted=*/true,
+                                                visible != nullptr,
+                                                visible ? visible->x_min - xoff : 0.0,
+                                                visible ? visible->x_max - xoff : 0.0);
         }
         if (range.pt_count == 0 || (p.max_in_view > 0 && range.pt_count > p.max_in_view))
             continue;
@@ -200,6 +198,7 @@ bool Renderer::draw_series_primitives(const Series&                    series,
                     range = line_segments_to_draw(gpu, range);
                 if (range.seg_count == 0)
                     break;
+                range.first_seg += gpu.first_slot;
                 pc.line_width = p.size;
                 // Translucent segments build up where they overlap.  A solid line
                 // is drawn as one coverage texture instead: hundreds of 8-bit
@@ -231,6 +230,8 @@ bool Renderer::draw_series_primitives(const Series&                    series,
                         break;
                     first += gpu.marker_base;
                 }
+                if (!outliers)
+                    first += gpu.first_slot;
                 draw_series_markers(gpu,
                                     pc,
                                     p,
@@ -416,13 +417,13 @@ bool Renderer::draw_density_line(const Series&              line,
 
     if (!gpu.density_texture || !(gpu.density_key == key))
     {
-        const SeriesGeometry g    = gpu.module->geometry(line);
+        const SeriesGeometry g    = geometry_in_view(*gpu.module, line, v.x_min, v.x_max);
         const auto           xs   = g.x;
         const auto           ys   = g.y;
         const size_t         n    = std::min(xs.size(), ys.size());
         const size_t         end  = std::min(n, static_cast<size_t>(first_pt) + pt_count);
-        const double         xoff = line.x_offset();
-        const double         yoff = line.y_offset();
+        const double         xoff = g.x_origin(line);
+        const double         yoff = g.y_origin(line);
         const double         sx   = static_cast<double>(v.columns) / (ax1 - ax0);
         const double         sy   = static_cast<double>(v.rows) / (ay1 - ay0);
         auto                 px   = [&](size_t i)

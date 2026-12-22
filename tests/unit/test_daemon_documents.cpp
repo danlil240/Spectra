@@ -158,7 +158,7 @@ std::pair<std::vector<uint8_t>, std::vector<std::vector<uint8_t>>> state_of(cons
         return {};
     std::vector<std::vector<uint8_t>> s;
     for (auto& x : d->samples)
-        s.push_back(std::move(x.data));
+        s.push_back(x.data.take());
     return {std::move(d->doc), std::move(s)};
 }
 

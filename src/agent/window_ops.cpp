@@ -164,7 +164,7 @@ std::vector<ipc::SeriesOp> WindowOps::unmarked(uint64_t figure_id) const
 void WindowOps::queue(uint64_t figure_id, std::span<const ipc::SeriesOp> ops, bool marks)
 {
     for (const auto& op : ops)
-        queued_.emplace_back(figure_id, op);
+        queued_.emplace_back(figure_id, op).second.undoes.clear();   // the step's own
     if (marks)
         mark();
 }

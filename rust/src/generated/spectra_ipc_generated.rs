@@ -5426,6 +5426,7 @@ impl<'a> ReqAppendDataPayload<'a> {
   pub const VT_FIGURE_ID: flatbuffers::VOffsetT = 4;
   pub const VT_SERIES_INDEX: flatbuffers::VOffsetT = 6;
   pub const VT_DATA: flatbuffers::VOffsetT = 8;
+  pub const VT_DATA64: flatbuffers::VOffsetT = 10;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -5438,6 +5439,7 @@ impl<'a> ReqAppendDataPayload<'a> {
   ) -> flatbuffers::WIPOffset<ReqAppendDataPayload<'bldr>> {
     let mut builder = ReqAppendDataPayloadBuilder::new(_fbb);
     builder.add_figure_id(args.figure_id);
+    if let Some(x) = args.data64 { builder.add_data64(x); }
     if let Some(x) = args.data { builder.add_data(x); }
     builder.add_series_index(args.series_index);
     builder.finish()
@@ -5465,6 +5467,13 @@ impl<'a> ReqAppendDataPayload<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, f32>>>(ReqAppendDataPayload::VT_DATA, None)}
   }
+  #[inline]
+  pub fn data64(&self) -> Option<flatbuffers::Vector<'a, f64>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, f64>>>(ReqAppendDataPayload::VT_DATA64, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for ReqAppendDataPayload<'_> {
@@ -5477,6 +5486,7 @@ impl flatbuffers::Verifiable for ReqAppendDataPayload<'_> {
      .visit_field::<u64>("figure_id", Self::VT_FIGURE_ID, false)?
      .visit_field::<u32>("series_index", Self::VT_SERIES_INDEX, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f32>>>("data", Self::VT_DATA, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f64>>>("data64", Self::VT_DATA64, false)?
      .finish();
     Ok(())
   }
@@ -5485,6 +5495,7 @@ pub struct ReqAppendDataPayloadArgs<'a> {
     pub figure_id: u64,
     pub series_index: u32,
     pub data: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f32>>>,
+    pub data64: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f64>>>,
 }
 impl<'a> Default for ReqAppendDataPayloadArgs<'a> {
   #[inline]
@@ -5493,6 +5504,7 @@ impl<'a> Default for ReqAppendDataPayloadArgs<'a> {
       figure_id: 0,
       series_index: 0,
       data: None,
+      data64: None,
     }
   }
 }
@@ -5515,6 +5527,10 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> ReqAppendDataPayloadBuilder<'a,
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ReqAppendDataPayload::VT_DATA, data);
   }
   #[inline]
+  pub fn add_data64(&mut self, data64: flatbuffers::WIPOffset<flatbuffers::Vector<'b , f64>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ReqAppendDataPayload::VT_DATA64, data64);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> ReqAppendDataPayloadBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     ReqAppendDataPayloadBuilder {
@@ -5535,6 +5551,7 @@ impl core::fmt::Debug for ReqAppendDataPayload<'_> {
       ds.field("figure_id", &self.figure_id());
       ds.field("series_index", &self.series_index());
       ds.field("data", &self.data());
+      ds.field("data64", &self.data64());
       ds.finish()
   }
 }

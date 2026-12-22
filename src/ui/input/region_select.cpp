@@ -9,6 +9,7 @@
     #include <spectra/axes.hpp>
     #include <spectra/series.hpp>
 
+    #include "core/series_columns.hpp"
     #include "ui/overlay/canvas_overlay_layer.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/theme.hpp"
@@ -237,34 +238,34 @@ void RegionSelect::collect_points(const Axes& axes,
         if (axes.is_twin())
             right_axis_series_.push_back(series_ptr.get());
 
-        const float* x_data = nullptr;
-        const float* y_data = nullptr;
-        size_t       count  = 0;
+        data::SampleView x_data;
+        data::SampleView y_data;
+        size_t           count = 0;
 
         if (auto* ls = dynamic_cast<LineSeries*>(series_ptr.get()))
         {
-            x_data = ls->x_data().data();
-            y_data = ls->y_data().data();
+            x_data = x_samples(*ls);
+            y_data = y_samples(*ls);
             count  = ls->point_count();
         }
         else if (auto* sc = dynamic_cast<ScatterSeries*>(series_ptr.get()))
         {
-            x_data = sc->x_data().data();
-            y_data = sc->y_data().data();
+            x_data = x_samples(*sc);
+            y_data = y_samples(*sc);
             count  = sc->point_count();
         }
 
         if (!x_data || !y_data || count == 0)
             continue;
 
-        // Compare absolute values (stored float + double origin) so series
+        // Compare absolute values (stored value + offset) so series
         // with an x/y offset are selected where they are drawn.
         const double xoff = series_ptr->x_offset();
         const double yoff = series_ptr->y_offset();
         for (size_t i = 0; i < count; ++i)
         {
-            const double x = xoff + static_cast<double>(x_data[i]);
-            const double y = yoff + static_cast<double>(y_data[i]);
+            const double x = xoff + x_data[i];
+            const double y = yoff + y_data[i];
             if (x >= xmin && x <= xmax && y >= ymin && y <= ymax)
                 selected_points_.push_back({series_ptr.get(), i, x, y});
         }

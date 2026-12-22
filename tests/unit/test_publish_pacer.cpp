@@ -364,7 +364,7 @@ TEST(PublishPacer, AddRemoveAddAndAppendsBeforeOneSend)
         ipc::ReqAppendDataPayload p;
         p.figure_id    = b.figure;
         p.series_index = index;
-        p.data         = std::move(xy);
+        p.data.assign(xy.begin(), xy.end());
         EXPECT_TRUE(b.request(ipc::MessageType::REQ_APPEND_DATA,
                               ipc::encode_req_append_data(p),
                               daemon::handle_req_append_data));

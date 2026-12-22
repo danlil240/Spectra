@@ -96,6 +96,7 @@ void WindowUndo::pushed(UndoAction& action)
         }
         step->figure = id;
         step->stamp  = touches_.stamp();
+        step->bytes  = ipc::ops_bytes(step->ops);
         steps.push_back(std::move(step));
     }
     ops_.mark();
@@ -110,7 +111,14 @@ void WindowUndo::pushed(UndoAction& action)
     };
     action.undo_fn = flip;
     action.redo_fn = flip;
-    action.by_ops  = true;
+    action.bytes   = [steps]
+    {
+        size_t n = 0;
+        for (const auto& step : steps)
+            n += step->bytes.load();
+        return n;
+    };
+    action.by_ops = true;
 }
 
 bool WindowUndo::edited(const DocEdit& edit, UndoAction& action)
@@ -167,6 +175,8 @@ bool WindowUndo::edited(const DocEdit& edit, UndoAction& action)
     };
     action.undo_fn = flip;
     action.redo_fn = flip;
+    step->bytes    = ipc::ops_bytes(step->ops);
+    action.bytes   = [step] { return step->bytes.load(); };
     action.by_ops  = true;
     return true;
 }
@@ -205,7 +215,7 @@ bool WindowUndo::structure_edited(uint64_t                   id,
     std::string                why;
     ipc::FigureDocument        base;
     if (waiting == deferred_.end())
-        base = ops_.shadow_document(id, cache, true, false);
+        base = ops_.shadow_document(id, cache, !told.resampled.empty(), false);
     else
     {
         base = edit.before;
@@ -245,10 +255,22 @@ bool WindowUndo::structure_edited(uint64_t                   id,
     done.insert(done.end(), fresh.begin(), fresh.end());
     if (done.empty())
         return true;   // nothing changed: no step
-    const ipc::FigureDocument before =
-        waiting == deferred_.end() ? ops_.shadow_document(id, cache, true, true) : edit.before;
-    auto step = std::make_shared<Step>();
-    if (!ipc::invert_ops(before, done, step->ops, &why) || !restores_samples(step->ops, &why))
+    auto step     = std::make_shared<Step>();
+    bool inverted = false;
+    if (waiting == deferred_.end() && points_alone(done))
+    {
+        // Points the edit kept (keep_points()): no copy of whole series.
+        ipc::FigureDocument before = ops_.shadow_document(id, cache, false, true);
+        before.points              = edit.before.points;
+        inverted                   = ipc::invert_ops(before, done, step->ops, &why);
+    }
+    if (!inverted)
+        inverted = ipc::invert_ops(
+            waiting == deferred_.end() ? ops_.shadow_document(id, cache, true, true) : edit.before,
+            done,
+            step->ops,
+            &why);
+    if (!inverted || !restores_samples(step->ops, &why))
     {
         SPECTRA_LOG_WARN("window",
                          "figure {}: no undo ops for \"{}\": {}",
@@ -276,6 +298,8 @@ bool WindowUndo::structure_edited(uint64_t                   id,
     };
     action.undo_fn = flip;
     action.redo_fn = flip;
+    step->bytes    = ipc::ops_bytes(step->ops);
+    action.bytes   = [step] { return step->bytes.load(); };
     action.by_ops  = true;
     return true;
 }
@@ -295,9 +319,18 @@ void WindowUndo::flip(Step& step)
         ops_.bridge(step.figure, *fig, *cache);
     ops_.mark();
 
-    const std::vector<ipc::SeriesOp> fresh = touches_.fresh(step.figure, step.stamp, step.ops);
-    const ipc::FigureDocument        before =
-        ops_.shadow_document(step.figure, *cache, has_remove(fresh), false);
+    std::vector<ipc::SeriesOp> fresh = touches_.fresh(step.figure, step.stamp, step.ops);
+    // Points come from the figure, which shows the shadow unless flips wait:
+    // no copy of whole series.
+    const bool          alone = waiting == deferred_.end() && points_alone(fresh);
+    ipc::FigureDocument before =
+        ops_.shadow_document(step.figure, *cache, !alone && has_remove(fresh), false);
+    if (alone)
+        std::erase_if(fresh,
+                      [&](const ipc::SeriesOp& op) {
+                          return op.kind == ipc::SeriesOp::Kind::Points
+                                 && !keep_op_points(*fig, op, before);
+                      });
     // Those that still apply, one by one, as the window knows the figure.
     std::vector<ipc::SeriesOp> kept;
     ipc::FigureDocument        cur = before;
@@ -314,6 +347,7 @@ void WindowUndo::flip(Step& step)
         inverse.clear();
     }
     step.ops   = std::move(inverse);
+    step.bytes = ipc::ops_bytes(step.ops);
     step.stamp = touches_.stamp();
     if (kept.empty())
         return;

@@ -12,27 +12,29 @@
 #include <format>
 #include <limits>
 
+#include "core/series_columns.hpp"
+
 namespace spectra
 {
 
-void series_xy_data(const Series&           s,
-                    std::span<const float>& x_data,
-                    std::span<const float>& y_data,
-                    size_t&                 count)
+void series_xy_data(const Series&     s,
+                    data::SampleView& x_data,
+                    data::SampleView& y_data,
+                    size_t&           count)
 {
     x_data = {};
     y_data = {};
     count  = 0;
     if (const auto* line = dynamic_cast<const LineSeries*>(&s))
     {
-        x_data = line->x_data();
-        y_data = line->y_data();
+        x_data = x_samples(*line);
+        y_data = y_samples(*line);
         count  = line->point_count();
     }
     else if (const auto* scatter = dynamic_cast<const ScatterSeries*>(&s))
     {
-        x_data = scatter->x_data();
-        y_data = scatter->y_data();
+        x_data = x_samples(*scatter);
+        y_data = y_samples(*scatter);
         count  = scatter->point_count();
     }
     else if (const auto* bar = dynamic_cast<const BarSeries*>(&s))
@@ -81,26 +83,26 @@ void series_xy_data(const Series&           s,
     }
 }
 
-double sorted_percentile(const std::vector<float>& sorted, double p)
+double sorted_percentile(const std::vector<double>& sorted, double p)
 {
     if (sorted.empty())
         return 0.0;
     if (sorted.size() == 1)
-        return static_cast<double>(sorted[0]);
+        return sorted[0];
     const double idx = p * static_cast<double>(sorted.size() - 1);
     const auto   lo  = static_cast<size_t>(idx);
     const size_t hi  = lo + 1;
     if (hi >= sorted.size())
-        return static_cast<double>(sorted.back());
+        return sorted.back();
     const double frac = idx - static_cast<double>(lo);
-    return static_cast<double>(sorted[lo]) * (1.0 - frac) + static_cast<double>(sorted[hi]) * frac;
+    return sorted[lo] * (1.0 - frac) + sorted[hi] * frac;
 }
 
 SeriesStatistics compute_series_statistics(const Series& s, std::optional<XRange> x_range)
 {
-    std::span<const float> x_data;
-    std::span<const float> y_data;
-    size_t                 count = 0;
+    data::SampleView x_data;
+    data::SampleView y_data;
+    size_t           count = 0;
     series_xy_data(s, x_data, y_data, count);
 
     SeriesStatistics st;
@@ -109,10 +111,10 @@ SeriesStatistics compute_series_statistics(const Series& s, std::optional<XRange
     // The x range applies only where every y sample has an x.
     const bool ranged = x_range && x_data.size() >= count && y_data.size() >= count;
 
-    double             x_min = std::numeric_limits<double>::infinity();
-    double             x_max = -std::numeric_limits<double>::infinity();
-    double             x_sum = 0.0;
-    std::vector<float> finite_y;
+    double              x_min = std::numeric_limits<double>::infinity();
+    double              x_max = -std::numeric_limits<double>::infinity();
+    double              x_sum = 0.0;
+    std::vector<double> finite_y;
     finite_y.reserve(y_data.size());
     double y_min = std::numeric_limits<double>::infinity();
     double y_max = -std::numeric_limits<double>::infinity();
@@ -124,14 +126,14 @@ SeriesStatistics compute_series_statistics(const Series& s, std::optional<XRange
     {
         if (ranged)
         {
-            const double x = x_off + static_cast<double>(x_data[i]);
+            const double x = x_off + x_data[i];
             if (!(x >= x_range->lo && x <= x_range->hi))
                 continue;
         }
         ++st.count;
         if (i < x_data.size())
         {
-            const double x = x_off + static_cast<double>(x_data[i]);
+            const double x = x_off + x_data[i];
             if (std::isfinite(x))
             {
                 x_min = std::min(x_min, x);
@@ -142,8 +144,8 @@ SeriesStatistics compute_series_statistics(const Series& s, std::optional<XRange
         }
         if (i < y_data.size())
         {
-            const float  raw = y_data[i];
-            const double v   = y_off + static_cast<double>(raw);
+            const double raw = y_data[i];
+            const double v   = y_off + raw;
             if (!std::isfinite(v))
             {
                 ++st.y_nonfinite;
@@ -185,9 +187,9 @@ SeriesStatistics compute_series_statistics(const Series& s, std::optional<XRange
     }
 
     double var_sum = 0.0;
-    for (float raw : finite_y)
+    for (const double raw : finite_y)
     {
-        const double diff = (y_off + static_cast<double>(raw)) - st.y_mean;
+        const double diff = (y_off + raw) - st.y_mean;
         var_sum += diff * diff;
     }
     const double denom = st.y_finite > 1 ? static_cast<double>(st.y_finite - 1) : 1.0;

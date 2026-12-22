@@ -1,0 +1,455 @@
+// The samples of line and scatter series: chunks of floats or doubles behind the
+// series' offsets, read in full precision or as one float array.
+
+#include <algorithm>
+#include <cmath>
+#include <gtest/gtest.h>
+#include <limits>
+#include <numeric>
+#include <random>
+#include <spectra/axes.hpp>
+#include <spectra/figure.hpp>
+#include <spectra/series.hpp>
+#include <vector>
+
+#include "core/series_columns.hpp"
+#include "data/sample_view.hpp"
+
+using namespace spectra;
+using data::Column;
+using data::SampleView;
+using detail::SeriesColumns;
+
+namespace
+{
+
+constexpr float  NaN   = std::numeric_limits<float>::quiet_NaN();
+constexpr double EPOCH = 1'700'000'000.0;
+constexpr double DAY   = 86'400.0;
+constexpr int    TAIL  = 10'000;
+
+std::vector<double> read(const SampleView& v)
+{
+    std::vector<double> out;
+    for (std::size_t i = 0; i < v.size(); ++i)
+        out.push_back(v[i]);
+    return out;
+}
+
+std::vector<float> to_vector(std::span<const float> v)
+{
+    return {v.begin(), v.end()};
+}
+
+// A sample, then 1 kHz over ten seconds a day later.
+std::pair<std::vector<double>, std::vector<double>> a_day()
+{
+    std::vector<double> x = {EPOCH};
+    std::vector<double> y = {0.0};
+    for (int i = 0; i < TAIL; ++i)
+    {
+        x.push_back(EPOCH + DAY + i * 1e-3);
+        y.push_back(i % 2 ? 1.0 : -1.0);
+    }
+    return {x, y};
+}
+
+template <typename S>
+void expect_a_day(const S& s, const char* how)
+{
+    SCOPED_TRACE(how);
+    ASSERT_EQ(s.point_count(), static_cast<std::size_t>(TAIL) + 1);
+    EXPECT_TRUE(s.x_is_sorted());
+    for (int i = 0; i < TAIL; ++i)
+        ASSERT_NEAR(s.x_offset() + s.x_at(static_cast<std::size_t>(i) + 1),
+                    EPOCH + DAY + i * 1e-3,
+                    1e-6);
+}
+
+template <typename S>
+class DayLongSeries : public testing::Test
+{
+};
+using PointSeries = testing::Types<LineSeries, ScatterSeries>;
+TYPED_TEST_SUITE(DayLongSeries, PointSeries);
+
+}   // namespace
+
+// ─── Column: changes other than at the end ──────────────────────────────────
+
+TEST(ColumnEdits, MatchAVectorWhateverIsDone)
+{
+    std::mt19937 rng(11);
+    for (const std::size_t chunk_size : {1u, 3u, 8u, 64u})
+    {
+        Column              column(chunk_size);
+        std::vector<double> want;
+        std::uint64_t       erased = 0;
+        for (int step = 0; step < 3000; ++step)
+        {
+            const std::size_t n     = rng() % 20;
+            const double      value = rng() % 4 ? static_cast<double>(rng() % 100) : 0.1 * step;
+            switch (rng() % 8)
+            {
+                case 0:
+                case 1:
+                    column.push_back(value);
+                    want.push_back(value);
+                    break;
+                case 2:
+                {
+                    const std::vector<double> batch(n, value);
+                    column.append(batch);
+                    want.insert(want.end(), batch.begin(), batch.end());
+                    break;
+                }
+                case 3:
+                {
+                    const std::vector<float> batch(n, static_cast<float>(step));
+                    column.append(batch);
+                    want.insert(want.end(), batch.begin(), batch.end());
+                    break;
+                }
+                case 4:
+                    if (!want.empty())
+                    {
+                        const std::size_t i = rng() % want.size();
+                        column.set(i, value);
+                        want[i] = value;
+                    }
+                    break;
+                case 5:
+                {
+                    const std::size_t gone = std::min(n, want.size());
+                    ASSERT_EQ(column.erase_back(n), gone);
+                    want.resize(want.size() - gone);
+                    break;
+                }
+                case 6:
+                {
+                    const std::size_t gone = std::min(n, want.size());
+                    ASSERT_EQ(column.erase_front(n), gone);
+                    want.erase(want.begin(), want.begin() + static_cast<std::ptrdiff_t>(gone));
+                    erased += gone;
+                    break;
+                }
+                default:
+                    column.align_front();
+                    ASSERT_EQ(column.front_chunk_count(), std::min(chunk_size, want.size()));
+                    break;
+            }
+            ASSERT_EQ(read(column), want) << "chunks of " << chunk_size << ", step " << step;
+            ASSERT_EQ(column.first_index(), erased);
+        }
+    }
+}
+
+TEST(ColumnEdits, AShortColumnStaysSmall)
+{
+    Column column;
+    for (int i = 0; i < 10; ++i)
+        column.push_back(static_cast<float>(i));
+    EXPECT_LE(column.memory_bytes(), 16 * sizeof(float));
+
+    // A window that slides over a long stream does not collect what it dropped.
+    for (int i = 0; i < 200'000; ++i)
+    {
+        column.push_back(static_cast<float>(i));
+        column.erase_front(column.size() - 10);
+    }
+    EXPECT_LE(column.memory_bytes(), 16'384 * sizeof(float));
+}
+
+// ─── SampleView ─────────────────────────────────────────────────────────────
+
+TEST(SampleViews, ReadArraysAndColumnsAlike)
+{
+    std::vector<float> floats(50);
+    std::iota(floats.begin(), floats.end(), 0.0f);
+    Column one, chunks(8), doubles(8);
+    one.append(floats);
+    chunks.append(floats);
+    doubles.append(floats);
+    doubles.set(20, 20.1);
+
+    EXPECT_TRUE(SampleView(floats).contiguous());
+    EXPECT_TRUE(SampleView(one).contiguous());
+    EXPECT_FALSE(SampleView(chunks).contiguous());
+    EXPECT_FALSE(SampleView(chunks).has_doubles());
+    EXPECT_TRUE(SampleView(doubles).has_doubles());
+
+    for (const SampleView& v :
+         {SampleView(floats), SampleView(one), SampleView(chunks), SampleView(doubles)})
+    {
+        ASSERT_EQ(v.size(), 50u);
+        EXPECT_EQ(v.lower_bound(17.0), 17u);
+        EXPECT_EQ(v.upper_bound(17.0), 18u);
+        EXPECT_EQ(v.lower_bound(16.5), 17u);
+        EXPECT_EQ(v.lower_bound(-1.0), 0u);
+        EXPECT_EQ(v.upper_bound(100.0), 50u);
+        const SampleView part = v.subview(5, 20).subview(2, 10);
+        ASSERT_EQ(part.size(), 10u);
+        EXPECT_EQ(part[0], 7.0);
+        EXPECT_EQ(part[9], 16.0);
+        std::vector<double> seen;
+        part.for_each_run(1,
+                          100,
+                          [&](auto run, std::size_t at)
+                          {
+                              EXPECT_EQ(at, seen.size() + 1);
+                              seen.insert(seen.end(), run.begin(), run.end());
+                          });
+        EXPECT_EQ(seen, read(part.subview(1, 9)));
+    }
+    EXPECT_FALSE(SampleView{});
+    EXPECT_FALSE(SampleView(Column{}));
+    EXPECT_EQ(SampleView(Column{}).lower_bound(0.0), 0u);
+}
+
+// ─── The float copy ─────────────────────────────────────────────────────────
+
+TEST(SeriesColumnsFloats, AreTheStoredSamplesUnlessTheyNeedACopy)
+{
+    SeriesColumns c;
+    EXPECT_TRUE(c.x_floats().empty());
+    for (float v : {1.0f, 2.0f, 3.0f})
+        c.append(v, v);
+    const std::size_t before = c.memory_bytes();
+    EXPECT_EQ(c.x_floats().data(), c.x().chunk(0).floats.data());
+    EXPECT_EQ(c.memory_bytes(), before);
+
+    c.append(3.1, 4.1);
+    EXPECT_EQ(to_vector(c.x_floats()), (std::vector<float>{1.0f, 2.0f, 3.0f, 3.1f}));
+    EXPECT_EQ(to_vector(c.y_floats()), (std::vector<float>{1.0f, 2.0f, 3.0f, 4.1f}));
+}
+
+TEST(SeriesColumnsFloats, FollowAStreamThatDropsOldSamples)
+{
+    std::mt19937        rng(3);
+    SeriesColumns       c;
+    std::vector<double> want;
+    for (int i = 0; i < 5000; ++i)
+    {
+        const double v = i * 0.1;
+        c.append(v, -v);
+        want.push_back(v);
+        if (rng() % 3 == 0)
+        {
+            const std::size_t gone = rng() % 5;
+            const std::size_t n    = std::min(gone, want.size());
+            c.trim(want.size() - n);
+            want.erase(want.begin(), want.begin() + static_cast<std::ptrdiff_t>(n));
+        }
+        if (rng() % 7 == 0)
+        {
+            const std::vector<float> floats(want.begin(), want.end());
+            ASSERT_EQ(to_vector(c.x_floats()), floats) << i;
+        }
+        if (i == 2500 || i == 3500)   // edits show too
+        {
+            ASSERT_TRUE(c.set_x_at(want.size() / 2, 7.7));
+            want[want.size() / 2] = 7.7;
+            ASSERT_EQ(c.x_floats()[want.size() / 2], 7.7f);
+        }
+    }
+}
+
+// ─── Columns of different length, thresholds, copies ────────────────────────
+
+TEST(SeriesColumnsPoints, XAndYCanBeReplacedOneAtATime)
+{
+    SeriesColumns            c;
+    const std::vector<float> x = {0.0f, 1.0f, 2.0f, 3.0f};
+    const std::vector<float> y = {5.0f, 6.0f};
+    c.set_x(x);
+    EXPECT_EQ(c.point_count(), 0u);
+    c.set_y(y);
+    EXPECT_EQ(c.point_count(), 2u);
+    EXPECT_EQ(c.erase_after(0.5f), 1u);   // the x without a y stay
+    EXPECT_EQ(to_vector(c.x_floats()), (std::vector<float>{0.0f, 2.0f, 3.0f}));
+    EXPECT_EQ(to_vector(c.y_floats()), (std::vector<float>{5.0f}));
+    EXPECT_FALSE(c.set_y_at(1, 1.0));
+}
+
+TEST(SeriesColumnsPoints, AFloatThresholdMeansTheRoundedValue)
+{
+    // 0.1f is above 0.1: a caller that passes the float it read keeps the sample.
+    for (const bool before : {true, false})
+    {
+        SeriesColumns c;
+        for (double x : {0.0, 0.1, 0.2, 0.3})
+            c.append(x, x);
+        const float seen = c.x_floats()[1];
+        ASSERT_EQ(seen, 0.1f);
+        if (before)
+        {
+            EXPECT_EQ(c.erase_before(seen), 1u);
+            EXPECT_EQ(c.x()[0], 0.1);
+        }
+        else
+        {
+            EXPECT_EQ(c.erase_after(seen), 2u);
+            EXPECT_EQ(c.x()[1], 0.1);
+        }
+    }
+    SeriesColumns c;
+    for (double x : {0.0, 0.1, 0.2, 0.3})
+        c.append(x, x);
+    EXPECT_EQ(c.erase_before(0.1000000001), 2u);
+    EXPECT_EQ(c.erase_after(0.25), 1u);
+    EXPECT_EQ(c.point_count(), 1u);
+}
+
+TEST(SeriesColumnsPoints, BoundsFollowEveryChange)
+{
+    SeriesColumns c;
+    for (int i = 0; i < 20'000; ++i)
+        c.append(static_cast<float>(i), i == 9000 ? 50.0f : (i % 100 == 0 ? NaN : 1.0f));
+    EXPECT_EQ(c.x_bounds(0.0).max, 19'999.0);
+    EXPECT_EQ(c.y_bounds(0.0).max, 50.0);
+    ASSERT_TRUE(c.set_y_at(9000, 2.0));
+    EXPECT_EQ(c.y_bounds(0.0).max, 2.0);
+    ASSERT_TRUE(c.set_y_at(15, -3.0));
+    EXPECT_EQ(c.y_bounds(0.0).min, -3.0);
+    c.erase_first(16);
+    EXPECT_EQ(c.y_bounds(0.0).min, 1.0);
+    EXPECT_EQ(c.x_bounds(0.0).min, 16.0);
+    c.erase_after(100.0);
+    EXPECT_EQ(c.x_bounds(0.0).max, 100.0);
+    EXPECT_FALSE(SeriesColumns{}.x_bounds(0.0).has);
+}
+
+TEST(SeriesColumnsPoints, ACopiedSeriesHasItsOwnSamples)
+{
+    const auto [x, y] = a_day();
+    LineSeries line;
+    line.set_x(std::span<const double>(x));
+    line.set_y(std::span<const double>(y));
+    const LineSeries copy = line;
+    line.append(EPOCH + 2 * DAY, 9.0);
+    line.set_point_y(3, 42.0f);
+    expect_a_day(copy, "copy");
+    EXPECT_EQ(copy.y_at(3), y[3]);
+    EXPECT_EQ(copy.x_data().size(), x.size());
+    LineSeries assigned;
+    assigned.append(1.0f, 1.0f);
+    assigned = copy;
+    expect_a_day(assigned, "assigned");
+}
+
+// ─── Long streams ───────────────────────────────────────────────────────────
+
+// Floats relative to one offset step by 8 ms after a day.
+TYPED_TEST(DayLongSeries, TimesStayApartHoweverTheyArrive)
+{
+    const auto [x, y] = a_day();
+    {
+        TypeParam s;
+        for (std::size_t i = 0; i < x.size(); ++i)
+            s.append(x[i], y[i]);
+        expect_a_day(s, "append");
+    }
+    {
+        TypeParam s;
+        s.set_x(std::span<const double>(x));
+        s.set_y(std::span<const double>(y));
+        expect_a_day(s, "set");
+        if constexpr (std::is_same_v<TypeParam, LineSeries>)   // scatter keeps its points
+        {
+            EXPECT_EQ(s.erase_before(EPOCH + DAY + 5.0005), 5002u);
+            EXPECT_NEAR(s.x_offset() + s.x_at(0), EPOCH + DAY + 5.001, 1e-6);
+        }
+    }
+    {
+        TypeParam s;
+        s.set_thread_safe(true);
+        for (std::size_t i = 0; i < x.size(); ++i)
+        {
+            s.append(x[i], y[i]);
+            if (i % 1000 == 0)
+                s.commit_pending();
+        }
+        s.commit_pending();
+        expect_a_day(s, "thread-safe append");
+    }
+    {
+        TypeParam s;
+        s.set_thread_safe(true);
+        s.set_x(std::span<const double>(x));
+        s.set_y(std::span<const double>(y));
+        s.commit_pending();
+        expect_a_day(s, "thread-safe set");
+    }
+}
+
+TYPED_TEST(DayLongSeries, FloatReadersGetTheRoundedSamples)
+{
+    const auto [x, y] = a_day();
+    TypeParam s;
+    for (std::size_t i = 0; i < x.size(); ++i)
+        s.append(x[i], y[i]);
+    ASSERT_EQ(s.x_data().size(), x.size());
+    for (std::size_t i = 0; i < x.size(); i += 13)
+        ASSERT_EQ(s.x_data()[i], static_cast<float>(x[i] - s.x_offset()));
+
+    // Chunk by chunk, x and y of one point are at the same place.
+    std::size_t n = 0;
+    for (std::size_t c = 0; c < s.storage_chunk_count(); ++c)
+    {
+        const SampleChunk xs = s.x_chunk(c);
+        const SampleChunk ys = s.y_chunk(c);
+        ASSERT_EQ(xs.size(), ys.size());
+        for (std::size_t k = 0; k < xs.size(); ++k, ++n)
+        {
+            ASSERT_EQ(xs[k], s.x_at(n));
+            ASSERT_EQ(ys[k], s.y_at(n));
+        }
+    }
+    EXPECT_EQ(n, s.point_count());
+}
+
+// A stream picks an offset from its first sample; floats that then replace the
+// samples are not relative to it.
+TYPED_TEST(DayLongSeries, FloatsAfterAStreamAreWhereTheySay)
+{
+    const std::vector<float> x = {1.0f, 2.0f};
+    const std::vector<float> y = {5.0f, 6.0f};
+    for (const bool thread_safe : {false, true})
+    {
+        SCOPED_TRACE(thread_safe);
+        TypeParam s;
+        s.set_thread_safe(thread_safe);
+        s.append(EPOCH, 2000.0);
+        s.commit_pending();
+        ASSERT_EQ(s.x_offset(), EPOCH);
+        ASSERT_EQ(s.y_offset(), 2000.0);
+        s.set_x(x);
+        s.set_y(y);
+        s.commit_pending();
+        EXPECT_EQ(s.x_offset() + s.x_at(1), 2.0);
+        EXPECT_EQ(s.y_offset() + s.y_at(1), 6.0);
+
+        // An offset that the program set stays.
+        s.x_offset(100.0);
+        s.set_x(x);
+        s.commit_pending();
+        EXPECT_EQ(s.x_offset(), 100.0);
+    }
+}
+
+TYPED_TEST(DayLongSeries, AutoscaleSeesTheNewestSample)
+{
+    const auto [x, y] = a_day();
+    Figure  fig({.width = 400, .height = 300});
+    auto&   ax = fig.subplot(1, 1, 1);
+    Series* s  = nullptr;
+    if constexpr (std::is_same_v<TypeParam, LineSeries>)
+        s = &ax.line();
+    else
+        s = &ax.scatter();
+    for (std::size_t i = 0; i < x.size(); ++i)
+        s->append(x[i], y[i]);
+    ax.autoscale_mode(AutoscaleMode::Tight);
+    EXPECT_NEAR(ax.x_limits().min, EPOCH, 1e-6);
+    EXPECT_NEAR(ax.x_limits().max, x.back(), 1e-6);
+}

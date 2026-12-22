@@ -4,6 +4,7 @@
 
 #include "core/pending_series_data.hpp"
 #include "core/spinlock.hpp"
+#include "pending_commit.hpp"
 
 #include <thread>
 #include <vector>
@@ -87,7 +88,7 @@ TEST(PendingSeriesData, EmptyCommitReturnsFalse)
 {
     PendingSeriesData  pending;
     std::vector<float> x, y;
-    EXPECT_FALSE(pending.commit(x, y));
+    EXPECT_FALSE(commit(pending, x, y));
 }
 
 TEST(PendingSeriesData, AppendAccumulates)
@@ -100,7 +101,7 @@ TEST(PendingSeriesData, AppendAccumulates)
     pending.append(3.0f, 30.0f);
     EXPECT_TRUE(pending.has_pending());
 
-    EXPECT_TRUE(pending.commit(x, y));
+    EXPECT_TRUE(commit(pending, x, y));
     EXPECT_EQ(x.size(), 3u);
     EXPECT_EQ(y.size(), 3u);
     EXPECT_FLOAT_EQ(x[0], 1.0f);
@@ -117,7 +118,7 @@ TEST(PendingSeriesData, AppendToExistingData)
     std::vector<float> y = {0.0f};
 
     pending.append(1.0f, 10.0f);
-    EXPECT_TRUE(pending.commit(x, y));
+    EXPECT_TRUE(commit(pending, x, y));
     EXPECT_EQ(x.size(), 2u);
     EXPECT_FLOAT_EQ(x[0], 0.0f);
     EXPECT_FLOAT_EQ(x[1], 1.0f);
@@ -131,7 +132,7 @@ TEST(PendingSeriesData, ReplaceX)
 
     std::vector<float> new_x = {5.0f, 6.0f, 7.0f};
     pending.replace_x(new_x);
-    EXPECT_TRUE(pending.commit(x, y));
+    EXPECT_TRUE(commit(pending, x, y));
 
     EXPECT_EQ(x.size(), 3u);
     EXPECT_FLOAT_EQ(x[0], 5.0f);
@@ -147,7 +148,7 @@ TEST(PendingSeriesData, ReplaceY)
 
     std::vector<float> new_y = {100.0f};
     pending.replace_y(new_y);
-    EXPECT_TRUE(pending.commit(x, y));
+    EXPECT_TRUE(commit(pending, x, y));
 
     // x unchanged
     EXPECT_EQ(x.size(), 2u);
@@ -162,7 +163,7 @@ TEST(PendingSeriesData, EraseBefore)
     std::vector<float> y = {10.0f, 20.0f, 30.0f, 40.0f, 50.0f};
 
     pending.erase_before(3.0f);
-    EXPECT_TRUE(pending.commit(x, y));
+    EXPECT_TRUE(commit(pending, x, y));
 
     EXPECT_EQ(x.size(), 3u);
     EXPECT_FLOAT_EQ(x[0], 3.0f);
@@ -178,7 +179,7 @@ TEST(PendingSeriesData, EraseBeforeNoEffect)
     pending.erase_before(1.0f);   // threshold below all data
     // has_pending is true (erase was queued) but commit should detect no removal
     EXPECT_TRUE(pending.has_pending());
-    EXPECT_FALSE(pending.commit(x, y));
+    EXPECT_FALSE(commit(pending, x, y));
     EXPECT_EQ(x.size(), 2u);
 }
 
@@ -200,7 +201,7 @@ TEST(PendingSeriesData, CommitOrdering_ReplaceThenEraseThenAppend)
     pending.append(6.0f, 60.0f);
     pending.append(7.0f, 70.0f);
 
-    EXPECT_TRUE(pending.commit(x, y));
+    EXPECT_TRUE(commit(pending, x, y));
 
     // Expected result: [3, 4, 5, 6, 7]
     ASSERT_EQ(x.size(), 5u);
@@ -221,8 +222,8 @@ TEST(PendingSeriesData, SecondCommitReturnsFalse)
     std::vector<float> x, y;
 
     pending.append(1.0f, 2.0f);
-    EXPECT_TRUE(pending.commit(x, y));
-    EXPECT_FALSE(pending.commit(x, y));
+    EXPECT_TRUE(commit(pending, x, y));
+    EXPECT_FALSE(commit(pending, x, y));
 }
 
 TEST(PendingSeriesData, WakeFnCalledOnce)
@@ -237,7 +238,7 @@ TEST(PendingSeriesData, WakeFnCalledOnce)
 
     // After commit, has_pending goes false
     std::vector<float> x, y;
-    pending.commit(x, y);
+    commit(pending, x, y);
 
     // Next mutation triggers wake again
     pending.append(5.0f, 6.0f);
@@ -268,7 +269,7 @@ TEST(PendingSeriesData, ConcurrentAppendAndCommit)
     for (auto& th : threads)
         th.join();
 
-    EXPECT_TRUE(pending.commit(x, y));
+    EXPECT_TRUE(commit(pending, x, y));
     EXPECT_EQ(x.size(), static_cast<size_t>(num_threads * appends));
     EXPECT_EQ(y.size(), x.size());
 }
@@ -280,7 +281,7 @@ TEST(PendingSeriesData, EraseAfter)
     std::vector<float> y = {10.0f, 20.0f, 30.0f, 40.0f, 50.0f};
 
     pending.erase_after(3.0f);
-    EXPECT_TRUE(pending.commit(x, y));
+    EXPECT_TRUE(commit(pending, x, y));
 
     EXPECT_EQ(x.size(), 3u);
     EXPECT_FLOAT_EQ(x.back(), 3.0f);
@@ -293,7 +294,7 @@ TEST(PendingSeriesData, TrimToMaxPoints)
     std::vector<float> y = {10.0f, 20.0f, 30.0f, 40.0f, 50.0f};
 
     pending.trim_to_max_points(3);
-    EXPECT_TRUE(pending.commit(x, y));
+    EXPECT_TRUE(commit(pending, x, y));
 
     EXPECT_EQ(x.size(), 3u);
     EXPECT_FLOAT_EQ(x[0], 3.0f);

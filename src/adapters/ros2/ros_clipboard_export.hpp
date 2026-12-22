@@ -26,7 +26,7 @@
 //
 // Thread-safety:
 //   All methods must be called from the render thread (same as poll()).
-//   LineSeries x_data()/y_data() spans are NOT thread-safe against concurrent
+//   LineSeries samples are NOT thread-safe against concurrent
 //   poll() — do not call copy while poll() is running.
 
 #include "ros_csv_export.hpp"

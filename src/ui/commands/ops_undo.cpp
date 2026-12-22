@@ -10,6 +10,7 @@
 #include <unordered_map>
 #include <utility>
 
+#include "ipc/figure_ops.hpp"
 #include "ui/commands/doc_edit.hpp"
 #include "ui/commands/undo_manager.hpp"
 
@@ -106,6 +107,8 @@ bool OpsUndo::edited(const DocEdit& edit, UndoAction& action)
     };
     action.undo_fn = flip;
     action.redo_fn = flip;
+    step->bytes    = ipc::ops_bytes(step->ops);
+    action.bytes   = [step] { return step->bytes.load(); };
     action.by_ops  = true;
     return true;
 }
@@ -121,10 +124,12 @@ void OpsUndo::flip_or_wait(const std::shared_ptr<Step>& step)
         flip(*step);
 }
 
-void OpsUndo::apply_deferred()
+bool OpsUndo::apply_deferred()
 {
-    for (const auto& step : std::exchange(waiting_, {}))
+    const auto steps = std::exchange(waiting_, {});
+    for (const auto& step : steps)
         flip(*step);
+    return !steps.empty();
 }
 
 void OpsUndo::flip(Step& step)
@@ -156,6 +161,7 @@ void OpsUndo::flip(Step& step)
     std::vector<std::unique_ptr<Axes>> dropped;
     if (!flip_ops(*fig, step.ops, &why, &dropped))
         SPECTRA_LOG_WARN("undo", "figure {}: undo step does not flip: {}", step.figure, why);
+    step.bytes = ipc::ops_bytes(step.ops);
     if (!figures_.dropped)
         return;
     std::vector<const Series*> gone_series;

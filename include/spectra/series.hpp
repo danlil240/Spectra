@@ -51,7 +51,52 @@ class LiveSeries
    private:
     std::uint64_t id_;
 };
+
+class SeriesColumns;    // src/core/series_columns.hpp
+struct StoredSamples;   // src/core/stored_samples.hpp
+
+// Owns the samples of a series; a copy of the series has its own.
+class SeriesColumnsPtr
+{
+   public:
+    SeriesColumnsPtr();
+    SeriesColumnsPtr(const SeriesColumnsPtr& other);
+    SeriesColumnsPtr& operator=(const SeriesColumnsPtr& other);
+    ~SeriesColumnsPtr();
+
+    SeriesColumns& operator*() const { return *columns_; }
+    SeriesColumns* operator->() const { return columns_.get(); }
+
+   private:
+    std::unique_ptr<SeriesColumns> columns_;   // never null
+};
 }   // namespace detail
+
+/// @brief A run of samples as they are stored: floats, or doubles where a float
+/// would round the values.  Valid until the series changes.
+class SampleChunk
+{
+   public:
+    SampleChunk() = default;
+    SampleChunk(std::span<const float> floats, std::span<const double> doubles)
+        : floats_(floats), doubles_(doubles)
+    {
+    }
+
+    [[nodiscard]] std::size_t size() const { return floats_.size() + doubles_.size(); }
+    [[nodiscard]] bool        empty() const { return size() == 0; }
+    [[nodiscard]] double      operator[](std::size_t i) const
+    {
+        return doubles_.empty() ? static_cast<double>(floats_[i]) : doubles_[i];
+    }
+    /// The samples, if they are stored as floats (doubles); empty otherwise.
+    [[nodiscard]] std::span<const float>  floats() const { return floats_; }
+    [[nodiscard]] std::span<const double> doubles() const { return doubles_; }
+
+   private:
+    std::span<const float>  floats_;
+    std::span<const double> doubles_;
+};
 
 // Custom deleter for PendingSeriesData (allows incomplete type in unique_ptr).
 struct PendingSeriesDataDeleter
@@ -204,7 +249,7 @@ class Series
     void set_excluded_from_autoscale(bool v) { excluded_from_autoscale_ = v; }
 
     // ── Double-precision x-axis offset ──
-    /// Logical x value = x_offset() + x_data()[i].  Allows plotting data with
+    /// Logical x value = x_offset() + stored x.  Allows plotting data with
     /// large absolute x values (e.g. epoch timestamps ~1.7e9) that exceed
     /// float's ~7-digit precision: the stored floats stay small and precise
     /// while axis limits, ticks, and cursor readouts show absolute values.
@@ -216,7 +261,7 @@ class Series
     }
     double x_offset() const { return x_offset_; }
 
-    /// Logical y value = y_offset() + y_data()[i].  Same idea as x_offset() for
+    /// Logical y value = y_offset() + stored y.  Same idea as x_offset() for
     /// data such as 1e7 + small variations, where float storage would quantise
     /// the signal into visible stairs.  The double-precision set_y() overloads
     /// choose this automatically.
@@ -342,11 +387,10 @@ class Series
     ///
     /// Chosen whenever either argument is a double (e.g. append(t, 1.5) with
     /// a double timestamp t); calls with only float/integer arguments use the
-    /// float form above.  The point is stored as float offsets from
-    /// x_offset()/y_offset(), so data such as Unix timestamps or 1e7 + small
-    /// variations keeps its precision.  When the first such point goes into
-    /// an empty series that has no offset yet, a value of magnitude >= 1000
-    /// becomes the offset (smaller values keep offset 0 and are stored as is).
+    /// float form above.  The point is stored in double precision, relative to
+    /// x_offset()/y_offset().  When the first such point goes into an empty
+    /// series that has no offset yet, a value of magnitude >= 1000 becomes the
+    /// offset (smaller values keep offset 0 and are stored as is).
     template <typename X, typename Y>
         requires detail::wants_f64_overload_v<X, Y>
     void append(X x, Y y)
@@ -443,9 +487,9 @@ class LineSeries : public Series
     ///
     /// When the values are large compared to their spread (e.g. Unix
     /// timestamps, or 1e7 + small variations), a data origin near the values
-    /// is stored in x_offset() and x_data() holds float offsets from it, so
-    /// the plot, axis limits, ticks and readouts keep full precision.
-    /// Otherwise x_offset() is set to 0 and x_data() holds the plain values.
+    /// is stored in x_offset() and the samples are relative to it.  Otherwise
+    /// x_offset() is set to 0.  The samples keep their double precision either
+    /// way; only x_data() rounds them to float.
     /// (A template only so that an existing call such as set_x({}) still
     /// picks the float overload.)
     template <typename = void>
@@ -500,33 +544,36 @@ class LineSeries : public Series
     }
     DenseLineMode dense_mode() const { return dense_mode_; }
 
-    std::span<const float> x_data() const { return x_; }
-    std::span<const float> y_data() const { return y_; }
-    size_t                 point_count() const { return std::min(x_.size(), y_.size()); }
-    bool                   x_is_sorted() const { return x_sorted_; }
+    /// Number of points: x and y can have different lengths while one of them has
+    /// been replaced and the other has not.
+    size_t point_count() const;
+    /// True when x ascends and has no NaN.
+    bool x_is_sorted() const;
 
-    /// In-place single-point mutation (avoids copying the entire vector).
-    bool set_point_x(size_t idx, float value)
-    {
-        if (idx >= x_.size())
-            return false;
-        x_[idx] = value;
-        if (x_sorted_)
-        {
-            if ((idx > 0 && x_[idx - 1] > value) || (idx + 1 < x_.size() && value > x_[idx + 1]))
-                x_sorted_ = false;
-        }
-        mark_dirty();
-        return true;
-    }
-    bool set_point_y(size_t idx, float value)
-    {
-        if (idx >= y_.size())
-            return false;
-        y_[idx] = value;
-        mark_dirty();
-        return true;
-    }
+    /// Stored value of a point, relative to x_offset() (y_offset()), in full
+    /// precision.  @p index must be below point_count().
+    double x_at(size_t index) const;
+    double y_at(size_t index) const;
+
+    /// The stored samples without a copy, chunk by chunk.  With as many x as y
+    /// samples, x_chunk(i)[k] and y_chunk(i)[k] are one point.
+    size_t      storage_chunk_count() const;
+    SampleChunk x_chunk(size_t index) const;
+    SampleChunk y_chunk(size_t index) const;
+
+    /// The stored samples rounded to float, as one array.  Kept for existing
+    /// programs; prefer x_at() or x_chunk().  A series of more than about a
+    /// million points, or of doubles, needs a second copy of its samples for
+    /// this, which it then keeps.  Valid until the series changes.
+    std::span<const float> x_data() const;
+    std::span<const float> y_data() const;
+
+    /// The sample store, for Spectra's own readers (src/core/series_columns.hpp).
+    const detail::SeriesColumns& columns() const { return *columns_; }
+
+    /// Replace the stored value of one sample; false if there is none at @p idx.
+    bool set_point_x(size_t idx, float value);
+    bool set_point_y(size_t idx, float value);
 
     /// Remove all points with x < x_threshold.  Assumes x is sorted ascending.
     /// Returns the number of points removed.  A double threshold is an
@@ -541,8 +588,8 @@ class LineSeries : public Series
     /// Drop oldest points until at most max_points remain (FIFO).
     size_t trim_to_max_points(size_t max_points) override;
 
-    /// Estimated memory consumption in bytes (x + y vectors).
-    size_t memory_bytes() const override { return x_.size() * 2 * sizeof(float); }
+    /// Memory allocated for the samples, in bytes.
+    size_t memory_bytes() const override;
 
     // Bring base-class getters into scope (setters below would otherwise hide them)
     using Series::color;
@@ -596,15 +643,16 @@ class LineSeries : public Series
     size_t erase_after_f64(double x_threshold) override;
 
    private:
-    void set_x_f64(std::span<const double> x);
-    void set_y_f64(std::span<const double> y);
+    friend struct detail::StoredSamples;
 
-    std::vector<float> x_;
-    std::vector<float> y_;
-    float              line_width_ = 2.0f;
-    bool               x_sorted_   = true;
-    DrawStyle          draw_style_ = DrawStyle::Default;
-    DenseLineMode      dense_mode_ = DenseLineMode::Auto;
+    void   set_x_f64(std::span<const double> x);
+    void   set_y_f64(std::span<const double> y);
+    size_t erased(size_t count);
+
+    detail::SeriesColumnsPtr columns_;
+    float                    line_width_ = 2.0f;
+    DrawStyle                draw_style_ = DrawStyle::Default;
+    DenseLineMode            dense_mode_ = DenseLineMode::Auto;
 };
 
 /// @brief Individual markers at (x, y) points, optionally coloured per point through a colormap.
@@ -631,9 +679,9 @@ class ScatterSeries : public Series
     ///
     /// When the values are large compared to their spread (e.g. Unix
     /// timestamps, or 1e7 + small variations), a data origin near the values
-    /// is stored in x_offset() and x_data() holds float offsets from it, so
-    /// the plot, axis limits, ticks and readouts keep full precision.
-    /// Otherwise x_offset() is set to 0 and x_data() holds the plain values.
+    /// is stored in x_offset() and the samples are relative to it.  Otherwise
+    /// x_offset() is set to 0.  The samples keep their double precision either
+    /// way; only x_data() rounds them to float.
     /// (A template only so that an existing call such as set_x({}) still
     /// picks the float overload.)
     template <typename = void>
@@ -664,33 +712,36 @@ class ScatterSeries : public Series
     /// @brief Marker size in pixels.
     float size() const { return point_size_; }
 
-    std::span<const float> x_data() const { return x_; }
-    std::span<const float> y_data() const { return y_; }
-    size_t                 point_count() const { return std::min(x_.size(), y_.size()); }
-    bool                   x_is_sorted() const { return x_sorted_; }
+    /// Number of points: x and y can have different lengths while one of them has
+    /// been replaced and the other has not.
+    size_t point_count() const;
+    /// True when x ascends and has no NaN.
+    bool x_is_sorted() const;
 
-    /// In-place single-point mutation (avoids copying the entire vector).
-    bool set_point_x(size_t idx, float value)
-    {
-        if (idx >= x_.size())
-            return false;
-        x_[idx] = value;
-        if (x_sorted_)
-        {
-            if ((idx > 0 && x_[idx - 1] > value) || (idx + 1 < x_.size() && value > x_[idx + 1]))
-                x_sorted_ = false;
-        }
-        mark_dirty();
-        return true;
-    }
-    bool set_point_y(size_t idx, float value)
-    {
-        if (idx >= y_.size())
-            return false;
-        y_[idx] = value;
-        mark_dirty();
-        return true;
-    }
+    /// Stored value of a point, relative to x_offset() (y_offset()), in full
+    /// precision.  @p index must be below point_count().
+    double x_at(size_t index) const;
+    double y_at(size_t index) const;
+
+    /// The stored samples without a copy, chunk by chunk.  With as many x as y
+    /// samples, x_chunk(i)[k] and y_chunk(i)[k] are one point.
+    size_t      storage_chunk_count() const;
+    SampleChunk x_chunk(size_t index) const;
+    SampleChunk y_chunk(size_t index) const;
+
+    /// The stored samples rounded to float, as one array.  Kept for existing
+    /// programs; prefer x_at() or x_chunk().  A series of more than about a
+    /// million points, or of doubles, needs a second copy of its samples for
+    /// this, which it then keeps.  Valid until the series changes.
+    std::span<const float> x_data() const;
+    std::span<const float> y_data() const;
+
+    /// The sample store, for Spectra's own readers (src/core/series_columns.hpp).
+    const detail::SeriesColumns& columns() const { return *columns_; }
+
+    /// Replace the stored value of one sample; false if there is none at @p idx.
+    bool set_point_x(size_t idx, float value);
+    bool set_point_y(size_t idx, float value);
 
     // Bring base-class getters into scope (setters below would otherwise hide them)
     using Series::color;
@@ -786,11 +837,8 @@ class ScatterSeries : public Series
 
     /// Access per-point color values (one float per point).
     std::span<const float> color_values_data() const { return color_values_; }
-    bool                   has_colormap() const
-    {
-        return !colormap_.is_none() && color_values_.size() == x_.size() && x_.size() == y_.size()
-               && !x_.empty();
-    }
+    /// True when a colormap colours the points: there is one value per point.
+    bool  has_colormap() const;
     float colormap_min() const { return colormap_min_; }
     float colormap_max() const { return colormap_max_; }
     bool  colormap_range_set() const { return colormap_set_; }
@@ -802,13 +850,13 @@ class ScatterSeries : public Series
     void append_f64(double x, double y) override;
 
    private:
+    friend struct detail::StoredSamples;
+
     void set_x_f64(std::span<const double> x);
     void set_y_f64(std::span<const double> y);
 
-    std::vector<float> x_;
-    std::vector<float> y_;
-    float              point_size_ = 6.0f;   // default marker diameter in pixels
-    bool               x_sorted_   = true;
+    detail::SeriesColumnsPtr columns_;
+    float                    point_size_ = 6.0f;   // default marker diameter in pixels
     // Colormap support
     std::vector<float> color_values_;
     Colormap           colormap_;

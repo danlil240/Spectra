@@ -186,6 +186,7 @@ set(SPECTRA_UNIT_TESTS
     test_inspector_undo
     test_undo_manager
     test_ops_undo
+    test_undo_memory
     test_series_transform
     test_command_palette_registry
     test_welcome_actions
@@ -377,10 +378,11 @@ set(SPECTRA_UNIT_TESTS
     test_plugin_guard
     test_plugin_diagnostics
     test_plugin_manifest
-    test_chunked_array
+    test_column
+    test_series_columns
+    test_double_samples
     test_mapped_file
-    test_lod_cache
-    test_lod_cache_metrics
+    test_minmax_levels
     test_chunked_series
     test_chunked_autoscale
     test_pending_series_data
@@ -2066,20 +2068,20 @@ if(SPECTRA_USE_ROS2)
         set_tests_properties(unit_test_subplot_manager PROPERTIES LABELS "ros2")
     endif()
 
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_series_precision.cpp)
-        add_executable(unit_test_series_precision
-            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_series_precision.cpp
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_live_series.cpp)
+        add_executable(unit_test_live_series
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_live_series.cpp
         )
-        target_link_libraries(unit_test_series_precision PRIVATE
+        target_link_libraries(unit_test_live_series PRIVATE
             spectra
             GTest::gtest_main
         )
-        target_compile_features(unit_test_series_precision PRIVATE cxx_std_20)
-        target_include_directories(unit_test_series_precision PRIVATE
+        target_compile_features(unit_test_live_series PRIVATE cxx_std_20)
+        target_include_directories(unit_test_live_series PRIVATE
             ${CMAKE_SOURCE_DIR}/src
             ${CMAKE_SOURCE_DIR}/src/adapters/ros2
         )
-        add_test(NAME unit_test_series_precision COMMAND unit_test_series_precision)
+        add_test(NAME unit_test_live_series COMMAND unit_test_live_series)
     endif()
 
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_plot_series_pruning.cpp)

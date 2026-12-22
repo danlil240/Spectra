@@ -19,6 +19,7 @@
     #include "core/axes3d_box.hpp"
     #include "core/axis_scale.hpp"
     #include "core/figure_layout.hpp"
+    #include "core/series_columns.hpp"
     #include "axes3d_pick.hpp"
     #include "crosshair_mapping.hpp"
     #include "doc/doc_state.hpp"
@@ -65,20 +66,20 @@ bool DataInteraction::select_point(const Series* series, size_t point_index)
     if (!series)
         return false;
 
-    const float* x_data = nullptr;
-    const float* y_data = nullptr;
-    size_t       count  = 0;
+    data::SampleView x_data;
+    data::SampleView y_data;
+    size_t           count = 0;
 
     if (auto* ls = dynamic_cast<const LineSeries*>(series))
     {
-        x_data = ls->x_data().data();
-        y_data = ls->y_data().data();
+        x_data = x_samples(*ls);
+        y_data = y_samples(*ls);
         count  = ls->point_count();
     }
     else if (auto* sc = dynamic_cast<const ScatterSeries*>(series))
     {
-        x_data = sc->x_data().data();
-        y_data = sc->y_data().data();
+        x_data = x_samples(*sc);
+        y_data = y_samples(*sc);
         count  = sc->point_count();
     }
     else
@@ -111,14 +112,14 @@ bool DataInteraction::select_point(const Series* series, size_t point_index)
 
     // dy/dx at the selected point (line series with monotonic x only).
     // Absolute x/y = series x_offset/y_offset + stored relative float.
-    const double abs_x = static_cast<double>(x_data[point_index]) + series->x_offset();
+    const double abs_x = x_data[point_index] + series->x_offset();
     float        dy_dx = 0.0f;
     const bool   dy_dx_valid =
         measure::point_derivative(*series,
                                   point_index,
                                   dy_dx,
                                   measure::slope_half_window(target_axes, abs_x));
-    const double abs_y = static_cast<double>(y_data[point_index]) + series->y_offset();
+    const double abs_y = y_data[point_index] + series->y_offset();
 
     markers_.clear();
     markers_.add(abs_x, abs_y, series, point_index, target_axes, dy_dx, dy_dx_valid);
@@ -1729,20 +1730,20 @@ void DataInteraction::select_series_in_rect(const BoxZoomRect& rect, Figure& fig
                 continue;
             }
 
-            const float* x_data = nullptr;
-            const float* y_data = nullptr;
-            size_t       count  = 0;
+            data::SampleView x_data;
+            data::SampleView y_data;
+            size_t           count = 0;
 
             if (auto* ls = dynamic_cast<LineSeries*>(series_ptr.get()))
             {
-                x_data = ls->x_data().data();
-                y_data = ls->y_data().data();
+                x_data = x_samples(*ls);
+                y_data = y_samples(*ls);
                 count  = ls->point_count();
             }
             else if (auto* sc = dynamic_cast<ScatterSeries*>(series_ptr.get()))
             {
-                x_data = sc->x_data().data();
-                y_data = sc->y_data().data();
+                x_data = x_samples(*sc);
+                y_data = y_samples(*sc);
                 count  = sc->point_count();
             }
 
@@ -1756,14 +1757,9 @@ void DataInteraction::select_series_in_rect(const BoxZoomRect& rect, Figure& fig
             const double xoff     = series_ptr->x_offset();
             const double yoff     = series_ptr->y_offset();
             auto         drawable = [&](size_t i)
-            {
-                return map.x_drawable(static_cast<double>(x_data[i]) + xoff)
-                       && map.y_drawable(static_cast<double>(y_data[i]) + yoff);
-            };
-            auto scr_x = [&](size_t i)
-            { return map.to_screen_x(static_cast<double>(x_data[i]) + xoff); };
-            auto scr_y = [&](size_t i)
-            { return map.to_screen_y(static_cast<double>(y_data[i]) + yoff); };
+            { return map.x_drawable(x_data[i] + xoff) && map.y_drawable(y_data[i] + yoff); };
+            auto scr_x = [&](size_t i) { return map.to_screen_x(x_data[i] + xoff); };
+            auto scr_y = [&](size_t i) { return map.to_screen_y(y_data[i] + yoff); };
 
             // Check if any data point maps to a screen position inside the rectangle
             bool hit = false;
@@ -2216,24 +2212,24 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
                 continue;
             Series* s = series_ptr.get();
 
-            const float* x_data   = nullptr;
-            const float* y_data   = nullptr;
-            size_t       count    = 0;
-            bool         x_sorted = false;
-            bool         has_line = false;
+            data::SampleView x_data;
+            data::SampleView y_data;
+            size_t           count    = 0;
+            bool             x_sorted = false;
+            bool             has_line = false;
 
             if (auto* ls = dynamic_cast<LineSeries*>(s))
             {
-                x_data   = ls->x_data().data();
-                y_data   = ls->y_data().data();
+                x_data   = x_samples(*ls);
+                y_data   = y_samples(*ls);
                 count    = ls->point_count();
                 x_sorted = ls->x_is_sorted();
                 has_line = ls->line_style() != LineStyle::None;
             }
             else if (auto* sc = dynamic_cast<ScatterSeries*>(s))
             {
-                x_data   = sc->x_data().data();
-                y_data   = sc->y_data().data();
+                x_data   = x_samples(*sc);
+                y_data   = y_samples(*sc);
                 count    = sc->point_count();
                 x_sorted = sc->x_is_sorted();
             }
@@ -2241,51 +2237,15 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
             {
                 // Chunked storage: binary search the snap window in the
                 // sorted samples, then scan just that window.
-                const size_t                        chunks = cs->storage_chunk_count();
-                std::vector<std::span<const float>> xs, ys;
-                std::vector<size_t>                 starts;
-                size_t                              total = 0;
-                for (size_t c = 0; c < chunks; ++c)
-                {
-                    xs.push_back(cs->x_chunk(c));
-                    ys.push_back(cs->y_chunk(c));
-                    starts.push_back(total);
-                    total += std::min(xs.back().size(), ys.back().size());
-                }
+                const size_t total = cs->point_count();
                 if (total == 0)
                     continue;
-                auto locate = [&](size_t i)
-                {
-                    const auto it = std::upper_bound(starts.begin(), starts.end(), i);
-                    const auto c  = static_cast<size_t>(it - starts.begin()) - 1;
-                    return std::pair<size_t, size_t>{c, i - starts[c]};
-                };
-                auto get_x = [&](size_t i)
-                {
-                    const auto [c, k] = locate(i);
-                    return xs[c][k];
-                };
-                auto get_y = [&](size_t i)
-                {
-                    const auto [c, k] = locate(i);
-                    return ys[c][k];
-                };
+                auto         get_x = [&](size_t i) { return cs->x_at(i); };
+                auto         get_y = [&](size_t i) { return cs->y_at(i); };
                 const double xoff  = s->x_offset();
-                auto         lower = [&](double v)
-                {
-                    size_t lo = 0, hi = total;
-                    while (lo < hi)
-                    {
-                        const size_t mid = lo + (hi - lo) / 2;
-                        if (static_cast<double>(get_x(mid)) < v)
-                            lo = mid + 1;
-                        else
-                            hi = mid;
-                    }
-                    return lo;
-                };
-                size_t b = lower(win_lo - xoff);
-                size_t e = lower(win_hi - xoff);
+                auto         lower = [&](double v) { return cs->lower_index(v); };
+                size_t       b     = lower(win_lo - xoff);
+                size_t       e     = lower(win_hi - xoff);
                 if (b > 0)
                     --b;
                 if (e < total)
@@ -2313,8 +2273,8 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
             else if (auto* st = dynamic_cast<StemSeries*>(s))
             {
                 // Stem heads are the samples.
-                x_data = st->stem_x().data();
-                y_data = st->stem_y().data();
+                x_data = st->stem_x();
+                y_data = st->stem_y();
                 count  = std::min(st->stem_x().size(), st->stem_y().size());
             }
             else if (auto* bs = dynamic_cast<BarSeries*>(s))
@@ -2407,11 +2367,10 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
             // Unsorted data retains the full scan.
             if (x_sorted && count > 64 && vp.w > 0.0f)
             {
-                const auto q = probe::sorted_window(std::span<const float>(x_data, count),
-                                                    win_lo - xoff,
-                                                    win_hi - xoff);
-                query_begin  = q.begin;
-                query_end    = q.end;
+                const auto q =
+                    probe::sorted_window(x_data.first(count), win_lo - xoff, win_hi - xoff);
+                query_begin = q.begin;
+                query_end   = q.end;
             }
 
             scan_polyline(

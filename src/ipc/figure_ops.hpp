@@ -53,18 +53,16 @@ namespace spectra::ipc
 //    (Samples: none; Points: not one doc::encode_points() buffer).  A Points
 //    op rewrites the series' samples when @p samples keeps them (refused
 //    when the points are not of its type or reach past its last point), and
-//    changes nothing else; Samples replaces them.
+//    changes nothing else; Samples replaces them.  A Points op with `undoes`
+//    is refused when the points there are others.
 bool apply_ops(std::vector<uint8_t>&       doc,
                std::vector<FigureSamples>* samples,
                std::span<const SeriesOp>   ops,
                std::string*                error = nullptr);
 
-inline bool apply_ops(FigureDocument&           d,
-                      std::span<const SeriesOp> ops,
-                      std::string*              error = nullptr)
-{
-    return apply_ops(d.doc, &d.samples, ops, error);
-}
+// On the document, its samples and its points (FigureDocument::points: a Points
+// op on just those is checked against them and changes them).
+bool apply_ops(FigureDocument& d, std::span<const SeriesOp> ops, std::string* error = nullptr);
 
 // The ops that undo @p ops on document @p before (bytes and samples): applied
 // after them, they give back @p before exactly.  Each op's inverse is found
@@ -78,12 +76,15 @@ inline bool apply_ops(FigureDocument&           d,
 //  - Layout: a Layout of the structure before; an axes it removed comes
 //    back with its state and annotations.
 //  - Samples: a Samples with the series' samples before; Points: a Points
-//    with the points it overwrote.  Both refused when @p before does not
-//    keep the series' samples.
+//    with the points it overwrote (and `undoes`, the op's own).  Both refused
+//    when @p before does not keep the series' samples (or those points).
 bool invert_ops(const FigureDocument&     before,
                 std::span<const SeriesOp> ops,
                 std::vector<SeriesOp>&    inverse,
                 std::string*              error = nullptr);
+
+// The bytes of samples, points, entries and property values @p ops hold.
+size_t ops_bytes(std::span<const SeriesOp> ops);
 
 enum class OpsMode
 {

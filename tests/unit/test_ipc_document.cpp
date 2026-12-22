@@ -424,10 +424,10 @@ TEST(IpcDocument, LateWindowGetsTheLatestFigure)
 TEST(IpcDocument, StoredSamplesKeepTheLatest)
 {
     ipc::FigureDocument d;
-    d.store({0, false, {1}});
-    d.store({0, true, {2}});
-    d.store({1, false, {3}});
-    d.store({0, false, {4}});   // replaces both buffers of series 0
+    d.store({0, false, std::vector<uint8_t>{1}});
+    d.store({0, true, std::vector<uint8_t>{2}});
+    d.store({1, false, std::vector<uint8_t>{3}});
+    d.store({0, false, std::vector<uint8_t>{4}});   // replaces both buffers of series 0
     ASSERT_EQ(d.samples.size(), 2u);
     EXPECT_EQ(d.samples[0].series_index, 1u);
     EXPECT_EQ(d.samples[1].data, std::vector<uint8_t>{4});

@@ -28,7 +28,6 @@ from spectra._codec import (
     encode_header,
     decode_header,
     encode_req_append_data,
-    encode_req_append_data_raw,
     decode_evt_window_closed,
     decode_req_append_data,
 )
@@ -81,64 +80,23 @@ class TestAppendDataCodec:
         assert found["figure_id"] == big_id
 
 
-class TestAppendDataRawCodec:
-    """Verify raw bytes path for REQ_APPEND_DATA."""
+class TestAppendDataPrecision:
+    """REQ_APPEND_DATA carries float32 values, or float64 when they need it."""
 
-    def test_encode_raw_basic(self):
-        raw = struct.pack("<4f", 1.0, 2.0, 3.0, 4.0)
-        data = encode_req_append_data_raw(figure_id=42, series_index=1, raw_bytes=raw, count=4)
-        dec = PayloadDecoder(data)
-        found_data = None
-        while dec.next():
-            if dec.tag == P.TAG_BLOB_INLINE:
-                found_data = dec.as_float_array()
-        assert found_data is not None
-        assert len(found_data) == 4
-        assert abs(found_data[0] - 1.0) < 1e-6
+    def test_doubles_are_exact(self):
+        values = [0.1, 1.7e9 + 0.001, 3.0, float("inf")]
+        exact = encode_req_append_data(figure_id=1, series_index=0, data=values)
+        assert decode_req_append_data(exact)["data"] == values
+        short = encode_req_append_data(figure_id=1, series_index=0, data=[0.5, 1.0, 3.0, 4.0])
+        assert decode_req_append_data(short)["data"] == [0.5, 1.0, 3.0, 4.0]
+        assert len(exact) >= len(short) + 16
 
-    def test_encode_raw_matches_list(self):
-        """Raw and list encoding should produce identical float content."""
-        values = [1.5, 2.5, 3.5, 4.5]
-        raw = struct.pack(f"<{len(values)}f", *values)
-        data_raw = encode_req_append_data_raw(figure_id=1, series_index=0, raw_bytes=raw, count=len(values))
-        data_list = encode_req_append_data(figure_id=1, series_index=0, data=values)
-        # TLV raw path: decode with PayloadDecoder
-        def extract_floats_tlv(payload):
-            dec = PayloadDecoder(payload)
-            while dec.next():
-                if dec.tag == P.TAG_BLOB_INLINE:
-                    return dec.as_float_array()
-            return None
-        # FB list path: decode with decode_req_append_data
-        floats_raw = extract_floats_tlv(data_raw)
-        floats_list = decode_req_append_data(data_list)["data"]
-        assert floats_raw is not None
-        assert len(floats_list) == len(values)
-        for a, b in zip(floats_raw, floats_list):
-            assert abs(a - b) < 1e-6
-
-    def test_numpy_interleave_raw(self):
-        """Verify numpy fast path produces valid raw bytes."""
-        try:
-            import numpy as np
-        except ImportError:
-            return  # skip if numpy not available
-        x = np.array([1.0, 2.0, 3.0], dtype=np.float32)
-        y = np.array([10.0, 20.0, 30.0], dtype=np.float32)
-        result = _try_interleave_numpy(x, y)
-        assert result is not None
-        raw_bytes, count = result
-        assert count == 6  # 3 points * 2 coords
-        data = encode_req_append_data_raw(figure_id=1, series_index=0, raw_bytes=raw_bytes, count=count)
-        dec = PayloadDecoder(data)
-        found_data = None
-        while dec.next():
-            if dec.tag == P.TAG_BLOB_INLINE:
-                found_data = dec.as_float_array()
-        assert found_data is not None
-        assert len(found_data) == 6
-        assert abs(found_data[0] - 1.0) < 1e-6
-        assert abs(found_data[1] - 10.0) < 1e-6
+    def test_numpy_matches_list(self):
+        import pytest
+        np = pytest.importorskip("numpy")
+        for values in ([0.1, 0.2, 0.3, 0.4], [1.0, 2.0, 0.5, float("nan")], []):
+            assert encode_req_append_data(1, 0, np.asarray(values, dtype=np.float64)) == (
+                encode_req_append_data(1, 0, values))
 
 
 # ─── Protocol constants ──────────────────────────────────────────────────────
@@ -210,13 +168,7 @@ class TestSeriesHelpers:
             return
         x = np.array([1.0, 2.0], dtype=np.float64)
         y = np.array([10.0, 20.0], dtype=np.float64)
-        result = _try_interleave_numpy(x, y)
-        assert result is not None
-        raw, count = result
-        assert count == 4
-        floats = struct.unpack(f"<{count}f", raw)
-        assert abs(floats[0] - 1.0) < 1e-5
-        assert abs(floats[1] - 10.0) < 1e-5
+        assert _try_interleave_numpy(x, y).tolist() == [1.0, 10.0, 2.0, 20.0]
 
     def test_numpy_interleave_shape_mismatch(self):
         try:

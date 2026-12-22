@@ -1023,7 +1023,7 @@ class ServerMode : public Mode
     {
         // handle_req_append_data()
         EXPECT_FALSE(model_.has_structured_data(fid_, series)) << "append to series " << series;
-        auto op = model_.append_series_data(fid_, series, points);
+        auto op = model_.append_series_data(fid_, series, {points.begin(), points.end()});
         publish("append", {op});
     }
 

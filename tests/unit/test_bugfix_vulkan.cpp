@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <limits>
+#include <utility>
 #include <vector>
 
 #include "render/vulkan/vk_frame_utils.hpp"
@@ -13,6 +14,7 @@ using spectra::vk::classify_ubo_slot_reuse;
 using spectra::vk::clamp_line_width;
 using spectra::vk::copy_readback_rows;
 using spectra::vk::deferred_free_is_safe;
+using spectra::vk::StaleRange;
 using spectra::vk::UboSlotReuse;
 
 // ─── Deferred frees (bugs #14, #15, #60) ─────────────────────────────────────
@@ -173,4 +175,87 @@ TEST(BugfixVulkanUboRing, InFlightSlotRequiresWait)
 TEST(BugfixVulkanUboRing, SameFrameReuseIsOverflow)
 {
     EXPECT_EQ(classify_ubo_slot_reuse(5, 5, 3), UboSlotReuse::FrameOverflow);
+}
+
+// ─── Copies of a buffer the GPU still reads ─────────────────────────────────
+
+namespace
+{
+
+// VulkanBackend::prepare_buffer_write() with `copies` memories used in turn, as
+// when that many frames are in flight.
+struct RotatingBuffer
+{
+    explicit RotatingBuffer(size_t copies, size_t size)
+        : memory(copies, std::vector<int>(size, -1)), stale(copies), truth(size, -1)
+    {
+    }
+
+    void write(size_t from, size_t to)
+    {
+        const size_t next = (current + 1) % memory.size();
+        stale[next].take_outside(from,
+                                 to,
+                                 [&](uint64_t a, uint64_t b)
+                                 {
+                                     copied += b - a;
+                                     for (uint64_t i = a; i < b; ++i)
+                                         memory[next][i] = memory[current][i];
+                                 });
+        current = next;
+        ++value;
+        for (size_t i = from; i < to; ++i)
+            memory[current][i] = truth[i] = value;
+        for (size_t c = 0; c < stale.size(); ++c)
+            if (c != current)
+                stale[c].add(from, to);
+    }
+
+    std::vector<std::vector<int>> memory;
+    std::vector<StaleRange>       stale;
+    std::vector<int>              truth;
+    size_t                        current = 0;
+    size_t                        copied  = 0;
+    int                           value   = 0;
+};
+
+}   // namespace
+
+TEST(BugfixVulkanStaleRange, EveryCopyIsCompleteWhenItsTurnComes)
+{
+    RotatingBuffer                               b(3, 100);
+    const std::vector<std::pair<size_t, size_t>> writes = {
+        {0, 40},
+        {40, 44},
+        {44, 50},
+        {50, 51},
+        {0, 60},
+        {60, 70},
+        {10, 12},
+        {70, 71},
+        {71, 80},
+        {20, 90},
+        {90, 100},
+        {0, 1},
+        {99, 100},
+        {0, 100},
+    };
+    for (const auto& [from, to] : writes)
+    {
+        b.write(from, to);
+        ASSERT_EQ(b.memory[b.current], b.truth) << from << ".." << to;
+    }
+}
+
+TEST(BugfixVulkanStaleRange, AppendsCopyOnlyWhatTheOtherCopiesGot)
+{
+    RotatingBuffer b(3, 100000);
+    b.write(0, 50000);
+    for (size_t at = 50000; at < 50030; at += 10)   // the others get the first 50000
+        b.write(at, at + 10);
+    b.copied = 0;
+    for (size_t at = 50030; at < 51000; at += 10)
+        b.write(at, at + 10);
+    EXPECT_EQ(b.memory[b.current], b.truth);
+    EXPECT_LE(b.copied, 100u * 20u);   // two frames of ten each
 }

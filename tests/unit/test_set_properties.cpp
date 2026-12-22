@@ -48,7 +48,7 @@ std::pair<std::vector<uint8_t>, std::vector<std::vector<uint8_t>>> state_of(cons
         return {};
     std::vector<std::vector<uint8_t>> s;
     for (auto& x : d->samples)
-        s.push_back(std::move(x.data));
+        s.push_back(x.data.take());
     return {std::move(d->doc), std::move(s)};
 }
 
@@ -893,12 +893,12 @@ TEST(SetProperties, AChangeReachesTheWindowAsThatPropertyOnly)
     constexpr uint32_t LINES = 6;
     for (uint32_t k = 0; k < LINES; ++k)
     {
-        uint32_t           s = 0;
-        std::vector<float> xy;
+        uint32_t            s = 0;
+        std::vector<double> xy;
         for (int i = 0; i < 50; ++i)
         {
-            xy.push_back(static_cast<float>(i));
-            xy.push_back(static_cast<float>((i * (k + 1)) % 7));
+            xy.push_back(i);
+            xy.push_back((i * (k + 1)) % 7);
         }
         model.add_series_with_diff(id, "s" + std::to_string(k), "line", 0, s);
         model.set_series_points(id, s, xy);

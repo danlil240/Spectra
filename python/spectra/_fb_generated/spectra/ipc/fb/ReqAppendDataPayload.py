@@ -65,8 +65,35 @@ class ReqAppendDataPayload(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
         return o == 0
 
+    # ReqAppendDataPayload
+    def Data64(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 8))
+        return 0
+
+    # ReqAppendDataPayload
+    def Data64AsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float64Flags, o)
+        return 0
+
+    # ReqAppendDataPayload
+    def Data64Length(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # ReqAppendDataPayload
+    def Data64IsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        return o == 0
+
 def ReqAppendDataPayloadStart(builder):
-    builder.StartObject(3)
+    builder.StartObject(4)
 
 def Start(builder):
     ReqAppendDataPayloadStart(builder)
@@ -94,6 +121,18 @@ def ReqAppendDataPayloadStartDataVector(builder, numElems):
 
 def StartDataVector(builder, numElems):
     return ReqAppendDataPayloadStartDataVector(builder, numElems)
+
+def ReqAppendDataPayloadAddData64(builder, data64):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(data64), 0)
+
+def AddData64(builder, data64):
+    ReqAppendDataPayloadAddData64(builder, data64)
+
+def ReqAppendDataPayloadStartData64Vector(builder, numElems):
+    return builder.StartVector(8, numElems, 8)
+
+def StartData64Vector(builder, numElems):
+    return ReqAppendDataPayloadStartData64Vector(builder, numElems)
 
 def ReqAppendDataPayloadEnd(builder):
     return builder.EndObject()

@@ -25,6 +25,39 @@ summarise the main changes rather than listing every commit.
 
 ### Changed
 
+- Chunked lines (`ChunkedLineSeries`) with level of detail (`enable_lod(true)`) take about 1 ms per
+  frame while data is appended, also at 10 million points, where it was 330 ms. Level of detail no
+  longer changes which points are drawn, only how fast they are found; without it 10 million points
+  take 20 ms.
+- Appending to a line or scatter plot sends only the new points to the GPU. A scatter plot of
+  10 million points takes about 1 ms of CPU time per frame while data is appended, where it was
+  18 ms; drawing that many markers still takes the GPU about as long as before.
+- Editing a value in the Data Editor, and undoing it, copies that point instead of the whole series.
+  The samples undo steps hold (deleted or replaced series) are limited to 512 MB together: the
+  oldest steps are dropped first, and the last edit always undoes.
+- Zooming into a chunked line of more than 65,536 points shows the samples themselves instead of
+  the points chosen for the whole series.
+- Chunked lines keep `double` samples exactly when `float` cannot hold them: a stream of Unix times
+  at 1 kHz still has every timestamp after 24 hours, on screen, in exports and in data tips. Such
+  samples take twice the memory, so a memory budget holds half as many of them.
+- Lines and scatter plots keep `double` samples exactly too, relative to the series' offsets, and
+  axis limits, drawing, SVG and PDF, data tips, measuring, box selection, Copy Data, CSV, HTML
+  tables and statistics use them. Before, a line at 1 kHz lost timestamps after about 4.6 hours.
+  Such samples take twice the memory.
+- Saved figures and workspaces, windows, topics and the Python and Rust clients carry `double`
+  samples exactly where `float` cannot hold them, instead of rounding them. A file with such samples
+  has format version 9, which 0.6.0 and older do not open; other files stay at version 8. Such
+  samples take twice the space in the file and on the connection.
+- Copy, cut, paste, Duplicate, Plot As, transforms, Custom Formula, Combine, Show Spectrum, the data
+  editor and plugin exports read and keep such samples too. A transform keeps the times of its
+  source, and undoing Replace Source gives back exactly the samples there were. The y values that a
+  transform or formula computes are still stored as `float`.
+- `LineSeries` and `ScatterSeries` have `x_at()`, `y_at()`, `x_chunk()` and `y_chunk()`, which read
+  the stored samples. `x_data()` and `y_data()` still give one `float` array; for doubles and for
+  series of more than about a million points that is a copy, made when it is first asked for.
+- `ChunkedLineSeries::x_chunk()` and `y_chunk()` return a `ChunkView` instead of a
+  `std::span<const float>`; use `operator[]`, or `floats()` / `doubles()`. New: `append_batch()` for
+  doubles, `x_at()`, `y_at()`, `lower_index()` and `visible_points()`.
 - Custom Formula dialog: the figure's series are buttons that insert their name at the cursor,
   starters such as `speed - target` are made from them, and a plot shows the result while typing.
   A formula that names series and does not use `y` gives one series, at the timestamps of all of
@@ -97,6 +130,13 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- Undoing an edited value leaves the data alone when, as the app shows it, the series has dropped old
+  samples or got new data since. It wrote the old value over whatever sample was there.
+- Setting `float` data on a line or scatter plot after `append(double, double)` puts it where it
+  says; it was shifted by the first appended value when that was 1000 or more. A live PX4 plot
+  could jump the same way when its figure was rebuilt.
+- The Inspector's X and Y Extent of a plot include the offset of series with large values, such as
+  Unix times.
 - Python: `sp.live()` on a 3D plot animates that plot; it no longer adds an empty 2D plot to the
   figure. Returning values to append from the callback works in 2D only and says so.
 - Python sliders work again: `sp.ifplot()`, `sp.ihline()` and `sp.ivline()` follow their sliders.

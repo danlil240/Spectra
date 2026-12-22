@@ -9,6 +9,7 @@
 #include <spectra/series.hpp>
 #include <utility>
 
+#include "core/stored_samples.hpp"
 #include "math/expression_points.hpp"
 
 namespace spectra
@@ -129,13 +130,7 @@ double combine(std::span<const double> v, SeriesCombineOp op)
 
 ExpressionSeriesData data_of(const Series& s)
 {
-    ExpressionSeriesData d;
-    if (const auto* l = dynamic_cast<const LineSeries*>(&s))
-        d = {l->x_data(), l->y_data()};
-    else if (const auto* c = dynamic_cast<const ScatterSeries*>(&s))
-        d = {c->x_data(), c->y_data()};
-    d.x_offset = s.x_offset();
-    return d;
+    return {detail::stored_x(s), detail::stored_y(s), s.x_offset()};
 }
 
 }   // namespace
@@ -214,25 +209,31 @@ bool make_combine_spec(const std::vector<SeriesTransformTarget>& targets,
     out.series_name   = result_name(names, op);
     out.description   = "Combine: " + out.series_name;
     out.changes_units = op == SeriesCombineOp::Ratio || op == SeriesCombineOp::Product;
-    out.fn_at         = [sources, op](double                 x_origin,
-                              std::span<const float> x_in,
-                              std::span<const float>,
-                              std::vector<float>& x_out,
-                              std::vector<float>& y_out)
+    out.fn_at         = [sources, op](double                  x_origin,
+                              const data::SampleView& x_in,
+                              const data::SampleView&,
+                              std::vector<double>& x_out,
+                              std::vector<float>&  y_out)
     {
-        std::vector<ExpressionSeriesData> data;
-        data.reserve(sources.size());
+        std::vector<ExpressionSeriesData> sampled;
+        sampled.reserve(sources.size());
         for (const Series* s : sources)
-            data.push_back(data_of(*s));
+            sampled.push_back(data_of(*s));
         // Curves with no time to merge: on the first one's samples.
-        auto merged = merged_times(data, x_origin);
-        x_out       = merged ? std::move(*merged) : std::vector<float>(x_in.begin(), x_in.end());
+        const auto   merged = merged_times(sampled, x_origin);
+        data::Column column;
+        if (merged)
+            column.append(std::span<const double>(*merged));
+        const data::SampleView times = merged ? data::SampleView(column) : x_in;
+        x_out.resize(times.size());
+        for (size_t i = 0; i < x_out.size(); ++i)
+            x_out[i] = times[i];
 
         std::vector<std::vector<double>> columns;
         columns.reserve(sources.size());
         for (size_t k = 0; k < sources.size(); ++k)
         {
-            columns.push_back(values_at_times(data[k], x_out, x_origin));
+            columns.push_back(values_at_times(sampled[k], times, x_origin));
             for (double& v : columns.back())
                 v += sources[k]->y_offset();
         }

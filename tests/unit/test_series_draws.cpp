@@ -7,14 +7,21 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <new>
+#include <numeric>
 #include <set>
+#include <span>
+#include <sstream>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include <spectra/axes.hpp>
@@ -844,6 +851,232 @@ TEST(SeriesDraws, AStreamedChunkedLineOfUnixTimesIsExportedLikeALine)
     EXPECT_EQ(svg(true), svg(false));
 }
 
+namespace
+{
+
+// Keeps the points of the last series buffer, relative to the upload origin.
+struct PointsBackend : DrawLogBackend
+{
+    std::vector<float> points;
+    size_t             point_uploads = 0;
+
+    BufferHandle create_buffer(BufferUsage usage, size_t bytes) override
+    {
+        const BufferHandle h = DrawLogBackend::create_buffer(usage, bytes);
+        if (usage == BufferUsage::Storage)
+            storage_.insert(h.id);
+        return h;
+    }
+    void upload_buffer(BufferHandle h, const void* data, size_t bytes, size_t offset) override
+    {
+        DrawLogBackend::upload_buffer(h, data, bytes, offset);
+        if (!storage_.contains(h.id))
+            return;
+        ++point_uploads;
+        points.resize(bytes / sizeof(float));
+        std::memcpy(points.data(), data, points.size() * sizeof(float));
+    }
+
+   private:
+    std::set<uint64_t> storage_;
+};
+
+constexpr double DAY_LATER = 1'700'000'000.0 + 86'400.0;
+
+// 1 kHz over the ten seconds a day after the stream's first sample.
+void fill_day_long_stream(Series& s)
+{
+    s.append(1'700'000'000.0, 0.0);
+    for (int i = 0; i < 10'000; ++i)
+        s.append(DAY_LATER + i * 1e-3, i % 2 ? 1.0 : -1.0);
+}
+
+size_t points_of(const Series& s)
+{
+    if (const auto* line = dynamic_cast<const LineSeries*>(&s))
+        return line->point_count();
+    return dynamic_cast<const ScatterSeries&>(s).point_count();
+}
+
+}   // namespace
+
+// A float relative to the series' one offset steps by 8 ms after a day.
+TEST(SeriesDraws, ADayLongStreamDrawsEveryMillisecond)
+{
+    Figure fig({.width = 1200, .height = 800});
+    auto&  ax = fig.subplot(1, 1, 1);
+    fill_day_long_stream(ax.chunked_line());
+    ax.xlim(DAY_LATER + 5.0, DAY_LATER + 5.1);
+    ax.ylim(-2.0, 2.0);
+    fig.legend().visible = false;
+    fig.compute_layout();
+
+    PointsBackend    backend;
+    ui::ThemeManager theme;
+    Renderer         renderer{backend, theme};
+    ASSERT_TRUE(renderer.init());
+    renderer.render_figure_content(fig);
+    ASSERT_GE(backend.points.size(), 200u);
+    ASSERT_LE(backend.points.size(), 210u) << "only the points in view";
+    for (size_t i = 2; i < backend.points.size(); i += 2)
+        ASSERT_NEAR(backend.points[i] - backend.points[i - 2], 1e-3, 2e-5) << i;
+
+    // The same view needs no upload, another one does.
+    const size_t uploads = backend.point_uploads;
+    renderer.render_figure_content(fig);
+    EXPECT_EQ(backend.point_uploads, uploads);
+    ax.xlim(DAY_LATER + 7.0, DAY_LATER + 7.2);
+    renderer.render_figure_content(fig);
+    EXPECT_EQ(backend.point_uploads, uploads + 1);
+    EXPECT_GE(backend.points.size(), 400u);
+
+    // Out of view and back.
+    ax.xlim(DAY_LATER + 100.0, DAY_LATER + 101.0);
+    renderer.render_figure_content(fig);
+    ax.xlim(DAY_LATER + 7.0, DAY_LATER + 7.2);
+    renderer.render_figure_content(fig);
+    EXPECT_GE(backend.points.size(), 400u);
+
+    // SVG: 1 ms is 1 % of the plot's width, and no two points share an x.
+    ax.xlim(DAY_LATER + 5.0, DAY_LATER + 5.1);
+    const std::string svg = SvgExporter::to_string(fig);
+    const auto        tag = svg.find("class=\"line\"");
+    ASSERT_NE(tag, std::string::npos);
+    const auto  d    = svg.find(" d=\"", tag);
+    std::string path = svg.substr(d + 4, svg.find('"', d + 4) - d - 4);
+    std::replace(path.begin(), path.end(), 'M', ' ');   // "Mx y x y ...": pairs
+    std::istringstream numbers(path);
+    std::set<double>   xs;
+    size_t             count = 0;
+    for (double x = 0, y = 0; numbers >> x >> y; ++count)
+        xs.insert(x);
+    EXPECT_GE(count, 100u);
+    EXPECT_EQ(xs.size(), count);
+}
+
+TEST(SeriesDraws, ADayLongLineAndScatterDrawEveryMillisecond)
+{
+    for (const bool scatter : {false, true})
+    {
+        SCOPED_TRACE(scatter);
+        Figure  fig({.width = 1200, .height = 800});
+        auto&   ax = fig.subplot(1, 1, 1);
+        Series& s  = scatter ? static_cast<Series&>(ax.scatter()) : static_cast<Series&>(ax.line());
+        fill_day_long_stream(s);
+        ax.xlim(DAY_LATER + 5.0, DAY_LATER + 5.1);
+        ax.ylim(-2.0, 2.0);
+        fig.legend().visible = false;
+        fig.compute_layout();
+
+        PointsBackend    backend;
+        ui::ThemeManager theme;
+        Renderer         renderer{backend, theme};
+        ASSERT_TRUE(renderer.init());
+        renderer.render_figure_content(fig);
+        ASSERT_EQ(backend.points.size(), 2 * points_of(s));
+        // The samples in view, 5.0 to 5.1 s after the jump.
+        for (size_t i = 5001; i < 5101; ++i)
+            ASSERT_NEAR(backend.points[2 * i + 2] - backend.points[2 * i], 1e-3, 2e-5) << i;
+
+        // SVG: the points of the line's path, or one <use> per marker.
+        const std::string   svg = SvgExporter::to_string(fig);
+        std::vector<double> drawn;
+        if (scatter)
+        {
+            const std::string use = "<use xlink:href=\"#mk";
+            for (auto at = svg.find(use); at != std::string::npos; at = svg.find(use, at + 1))
+                drawn.push_back(std::stod(svg.substr(svg.find(" x=\"", at) + 4, 32)));
+        }
+        else
+        {
+            const auto tag = svg.find("class=\"line\"");
+            ASSERT_NE(tag, std::string::npos);
+            const auto  d    = svg.find(" d=\"", tag);
+            std::string path = svg.substr(d + 4, svg.find('"', d + 4) - d - 4);
+            std::replace(path.begin(), path.end(), 'M', ' ');
+            std::istringstream numbers(path);
+            for (double x = 0, y = 0; numbers >> x >> y;)
+                drawn.push_back(x);
+        }
+        const Rect vp = ax.viewport();
+        std::erase_if(drawn, [&vp](double x) { return x < vp.x || x > vp.x + vp.w; });
+        EXPECT_GE(drawn.size(), 100u);
+        EXPECT_EQ(std::set<double>(drawn.begin(), drawn.end()).size(), drawn.size());
+    }
+}
+
+// More points than are drawn at once: zooming in shows the samples themselves.
+TEST(SeriesDraws, ZoomingIntoALongChunkedLineShowsItsSamples)
+{
+    Figure             fig({.width = 1200, .height = 800});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x(300'000);
+    std::vector<float> y(x.size());
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        x[i] = static_cast<float>(i);
+        y[i] = static_cast<float>(i % 100);
+    }
+    ax.chunked_line().enable_lod(true).set_data(x, y);
+    fig.legend().visible = false;
+    ax.xlim(0.0, 300'000.0);
+    fig.compute_layout();
+
+    PointsBackend    backend;
+    ui::ThemeManager theme;
+    Renderer         renderer{backend, theme};
+    ASSERT_TRUE(renderer.init());
+    renderer.render_figure_content(fig);
+    EXPECT_LE(backend.points.size() / 2, 65'536u);
+    EXPECT_GE(backend.points.size() / 2, 16'000u);
+    ax.xlim(1000.0, 1100.0);
+    renderer.render_figure_content(fig);
+    EXPECT_EQ(backend.points.size() / 2, 103u) << "101 in view and one on each side";
+}
+
+// The limits of a log axis are data values, not positions on the axis.
+TEST(SeriesDraws, ALongChunkedLineOnALogAxisDrawsTheSamplesInView)
+{
+    Figure             fig({.width = 1200, .height = 800});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x(200'000);
+    std::iota(x.begin(), x.end(), 1.0f);
+    ax.chunked_line().set_data(x, std::vector<float>(x.size(), 1.0f));
+    ax.xscale(ScaleType::Log10);
+    ax.xlim(1000.0, 2000.0);
+    ax.ylim(0.0, 2.0);
+    fig.legend().visible = false;
+    fig.compute_layout();
+
+    PointsBackend    backend;
+    ui::ThemeManager theme;
+    Renderer         renderer{backend, theme};
+    ASSERT_TRUE(renderer.init());
+    renderer.render_figure_content(fig);
+    ASSERT_EQ(backend.points.size() / 2, 1003u) << "1000 ... 2000 and one on each side";
+    // Relative to the centre of the view, in decades.
+    const double centre = 0.5 * (std::log10(1000.0) + std::log10(2000.0));
+    EXPECT_NEAR(backend.points[2], std::log10(1000.0) - centre, 1e-5);
+    EXPECT_NEAR(backend.points[2 * 1001], std::log10(2000.0) - centre, 1e-5);
+
+    // The export draws the same stretch.
+    const std::string svg = SvgExporter::to_string(fig);
+    const auto        tag = svg.find("class=\"line\"");
+    ASSERT_NE(tag, std::string::npos);
+    const auto  d    = svg.find(" d=\"", tag);
+    std::string path = svg.substr(d + 4, svg.find('"', d + 4) - d - 4);
+    std::replace(path.begin(), path.end(), 'M', ' ');
+    std::istringstream numbers(path);
+    double             first = NAN;
+    double             last  = NAN;
+    for (double px = 0, py = 0; numbers >> px >> py; last = px)
+        if (std::isnan(first))
+            first = px;
+    const Rect vp = ax.viewport();
+    EXPECT_NEAR(first, vp.x, 3.0);
+    EXPECT_NEAR(last, vp.x + vp.w, 3.0);
+}
+
 TEST(SeriesDraws, SvgDensityMarkersFadeAsOnScreen)
 {
     auto fill = [](Axes& ax)
@@ -899,4 +1132,352 @@ TEST(SeriesModules, EveryTypeIsFoundAndListsWhatItDraws)
 
     LineSeries3D line;
     EXPECT_EQ(find_series_module(line), nullptr);
+}
+
+namespace
+{
+
+// Remembers where the points of a series were written.
+struct StreamBackend : DrawLogBackend
+{
+    StreamBackend() { log_geometry = true; }
+
+    BufferHandle create_buffer(BufferUsage usage, size_t bytes) override
+    {
+        const BufferHandle h = DrawLogBackend::create_buffer(usage, bytes);
+        if (usage == BufferUsage::Storage)
+            storage_.insert(h.id);
+        return h;
+    }
+    void upload_buffer(BufferHandle h, const void* data, size_t bytes, size_t offset) override
+    {
+        DrawLogBackend::upload_buffer(h, data, bytes, offset);
+        if (storage_.contains(h.id))
+            written.emplace_back(offset / 8, bytes / 8);
+    }
+    TextureHandle create_texture(uint32_t w, uint32_t h, const uint8_t* rgba) override
+    {
+        image.assign(rgba, rgba + (rgba ? size_t{w} * h * 4 : 0));
+        return DrawLogBackend::create_texture(w, h, rgba);
+    }
+
+    std::vector<std::pair<size_t, size_t>> written;   // first point, points
+    std::vector<uint8_t>                   image;     // the last texture
+
+   private:
+    std::set<uint64_t> storage_;
+};
+
+// The points a line or marker draw shows, relative to the centre of the view.
+std::vector<std::array<double, 2>> drawn_points(const StreamBackend& b, const LoggedDraw& d)
+{
+    const std::vector<float> data   = b.floats(d.buffer);
+    size_t                   first  = d.first_instance;
+    size_t                   count  = d.instances;
+    size_t                   stride = d.pipeline == PipelineType::ScatterColormap ? 4 : 2;
+    if (d.pipeline == PipelineType::Line)
+    {
+        uint32_t poly[2];
+        std::memcpy(poly, d.pc._pad2, sizeof(poly));
+        stride = (poly[1] & 0x80000000u) ? 3 : 2;
+        first  = d.first / 6;
+        count  = d.vertices / 6 + 1;
+        EXPECT_EQ(poly[0], first) << "joins reach points that are not drawn";
+        EXPECT_EQ(poly[1] & 0x7fffffffu, first + count - 1);
+    }
+    std::vector<std::array<double, 2>> out;
+    for (size_t i = first; i < first + count; ++i)
+    {
+        if ((i + 1) * stride > data.size())
+        {
+            ADD_FAILURE() << "point " << i << " was never written";
+            break;
+        }
+        out.push_back({double{data[i * stride]} + d.pc.data_offset_x,
+                       double{data[i * stride + 1]} + d.pc.data_offset_y});
+    }
+    return out;
+}
+
+template <typename S>
+class StreamedSeries : public ::testing::Test
+{
+   protected:
+    StreamedSeries()
+    {
+        view(0.0, 1000.0);
+        fig.legend().visible = false;
+        fig.compute_layout();
+        EXPECT_TRUE(renderer.init());
+        for (int i = 0; i < 100; ++i)
+            grow();
+    }
+
+    void view(double lo, double hi)
+    {
+        x_centre = 0.5 * (lo + hi);
+        ax.xlim(lo, hi);
+        ax.ylim(-10.0, 10.0);
+    }
+    void grow(int n = 1)
+    {
+        for (int i = 0; i < n; ++i, ++next)
+            s.append(static_cast<float>(next), static_cast<float>(next % 7));
+    }
+
+    // Draws a frame and compares every draw of the series with its samples.
+    void draw(const char* step)
+    {
+        SCOPED_TRACE(step);
+        backend.draws.clear();
+        backend.written.clear();
+        renderer.render_figure_content(fig);
+        const auto draws = backend.series_draws();
+        ASSERT_FALSE(draws.empty());
+        for (const auto& d : draws)
+        {
+            const auto points = drawn_points(backend, d);
+            ASSERT_EQ(points.size(), s.point_count());
+            for (size_t i = 0; i < points.size(); ++i)
+            {
+                ASSERT_NEAR(points[i][0], s.x_at(i) + s.x_offset() - x_centre, 1e-3) << i;
+                ASSERT_NEAR(points[i][1], s.y_at(i) + s.y_offset(), 1e-3) << i;
+            }
+        }
+    }
+    // The frame wrote only the `n` newest points.
+    void expect_added(size_t n)
+    {
+        ASSERT_EQ(backend.written.size(), 1u);
+        EXPECT_EQ(backend.written[0].second, n);
+        EXPECT_GT(backend.written[0].first, 0u);
+    }
+    void expect_all_written()
+    {
+        ASSERT_GE(backend.written.size(), 1u);
+        EXPECT_EQ(backend.written[0], (std::pair<size_t, size_t>{0, s.point_count()}));
+    }
+
+    static S& make(Axes& ax)
+    {
+        if constexpr (std::is_same_v<S, LineSeries>)
+            return ax.line();
+        else
+            return ax.scatter();
+    }
+
+    Figure           fig{{.width = 1200, .height = 800}};
+    Axes&            ax       = fig.subplot(1, 1, 1);
+    S&               s        = make(ax);
+    int              next     = 0;
+    double           x_centre = 0.0;
+    StreamBackend    backend;
+    ui::ThemeManager theme;
+    Renderer         renderer{backend, theme};
+};
+
+using StreamedTypes = ::testing::Types<LineSeries, ScatterSeries>;
+TYPED_TEST_SUITE(StreamedSeries, StreamedTypes);
+
+}   // namespace
+
+TYPED_TEST(StreamedSeries, AppendsUploadOnlyTheNewPoints)
+{
+    this->draw("first");
+    this->expect_all_written();
+    for (int i = 0; i < 5; ++i)
+    {
+        this->grow(3);
+        this->draw("append");
+        this->expect_added(3);
+    }
+    this->draw("no change");
+    EXPECT_TRUE(this->backend.written.empty());
+
+    // A view that follows the data keeps the points where they are.
+    this->view(-30.0, 1010.0);
+    this->grow(2);
+    this->draw("append and pan");
+    this->expect_added(2);
+
+    if constexpr (std::is_same_v<TypeParam, LineSeries>)   // the others keep all points
+    {
+        this->s.erase_before(20.0f);
+        this->draw("drop the oldest");
+        ASSERT_EQ(this->s.x_at(0), 20.0);
+        EXPECT_TRUE(this->backend.written.empty());
+        this->grow(4);
+        this->s.erase_before(24.0f);
+        this->draw("drop and append");
+        this->expect_added(4);
+    }
+
+    this->grow(1);
+    this->s.append(950.123456789, 1.0);   // the first double
+    this->draw("append a double");
+    this->expect_added(2);
+
+    // No room behind the points: they move to the start of the buffer.
+    this->grow(300);
+    this->draw("larger than the buffer");
+    this->expect_all_written();
+}
+
+TYPED_TEST(StreamedSeries, AWindowOverTheStreamWritesItAllOnlyWhenTheBufferIsFull)
+{
+    if constexpr (!std::is_same_v<TypeParam, LineSeries>)
+        GTEST_SKIP() << "only lines drop samples";
+    this->draw("first");
+    int all = 0;
+    for (int i = 0; i < 80; ++i)
+    {
+        this->grow(10);
+        this->s.trim_to_max_points(100);
+        this->draw("window");
+        ASSERT_EQ(this->backend.written.size(), 1u);
+        all += this->backend.written[0].second == 100 ? 1 : 0;
+    }
+    EXPECT_LE(all, 8) << "once per 100 new points";
+    EXPECT_GE(all, 1);
+}
+
+TYPED_TEST(StreamedSeries, OtherChangesUploadEveryPoint)
+{
+    auto& s     = this->s;
+    auto  check = [&](const char* step, auto&& change)
+    {
+        this->grow(2);
+        this->draw("before");
+        change();
+        this->draw(step);
+        this->expect_all_written();
+    };
+    this->draw("first");
+    check("y of a point", [&] { s.set_point_y(5, 9.0f); });
+    check("x of a point", [&] { s.set_point_x(5, 5.25f); });
+    if constexpr (std::is_same_v<TypeParam, LineSeries>)
+    {
+        check("fewer at the end", [&] { s.erase_after(static_cast<float>(this->next - 10)); });
+        check("fewer, then more at the end",
+              [&]
+              {
+                  s.erase_after(static_cast<float>(this->next - 10));
+                  this->grow(30);
+              });
+    }
+    check("x offset", [&] { s.x_offset(3.0); });
+    check("y offset", [&] { s.y_offset(-2.0); });
+    check("same number of new samples",
+          [&]
+          {
+              const size_t       n = s.point_count();
+              std::vector<float> x(n);
+              std::iota(x.begin(), x.end(), 100.0f);
+              s.set_x(x);
+              s.set_y(std::vector<float>(n, 4.0f));
+          });
+    check("only y replaced",
+          [&]
+          {
+              s.trim_to_max_points(50);
+              s.set_y(std::vector<float>(s.point_count(), 3.0f));
+          });
+    // Too far from where the points were uploaded for floats.
+    check("zoomed in elsewhere",
+          [&]
+          {
+              s.x_offset(0.0);
+              s.set_x(std::vector<float>(s.point_count(), 900.0f));
+              this->draw("moved");
+              this->view(899.0, 901.0);
+          });
+}
+
+TEST(SeriesDraws, StreamedLinesAndMarkersFollowTheirStyle)
+{
+    struct Line : StreamedSeries<LineSeries>
+    {
+        void TestBody() override {}
+        void run()
+        {
+            s.marker_style(MarkerStyle::Circle);
+            draw("line and markers");
+            ASSERT_EQ(backend.series_draws().size(), 2u);
+            grow(3);
+            s.erase_before(5.0f);
+            draw("line and markers, append");
+            expect_added(3);
+            s.marker_style(MarkerStyle::None).line_style(LineStyle::Dashed);
+            draw("dashed");
+            grow(3);
+            s.erase_before(8.0f);
+            draw("dashed, append");
+            s.line_style(LineStyle::Solid);
+            draw("solid");
+            grow(3);
+            draw("solid, append");
+            expect_added(3);
+            s.clear_dirty();
+        }
+    };
+    Line line;
+    line.run();
+
+    struct Scatter : StreamedSeries<ScatterSeries>
+    {
+        void TestBody() override {}
+        void run()
+        {
+            draw("one colour");
+            const std::vector<float> values(s.point_count(), 1.0f);
+            s.color_values(values).colormap(ColormapType::Viridis);
+            draw("colormap");
+            grow(3);
+            draw("more points than values");
+            grow(3);
+            draw("one colour, append");
+            expect_added(3);
+        }
+    };
+    Scatter scatter;
+    scatter.run();
+}
+
+// The coverage image of a dense line is made from the samples, not from what the
+// buffer holds.
+TEST(SeriesDraws, ADenseStreamedLineKeepsItsImage)
+{
+    auto image = [](bool streamed)
+    {
+        Figure             fig({.width = 400, .height = 300});
+        auto&              ax = fig.subplot(1, 1, 1);
+        std::vector<float> x(60'000);
+        std::vector<float> y(x.size());
+        for (size_t i = 0; i < x.size(); ++i)
+        {
+            x[i] = static_cast<float>(i);
+            y[i] = std::sin(static_cast<float>(i) * 0.37f);
+        }
+        auto& line = ax.line().dense_mode(DenseLineMode::Density);
+        ax.xlim(0.0, 60'000.0);
+        ax.ylim(-2.0, 2.0);
+        fig.legend().visible = false;
+        fig.compute_layout();
+        StreamBackend    backend;
+        ui::ThemeManager theme;
+        Renderer         renderer{backend, theme};
+        EXPECT_TRUE(renderer.init());
+        const size_t start = streamed ? 50'000 : x.size();
+        line.set_x(std::span(x).first(start));
+        line.set_y(std::span(y).first(start));
+        renderer.render_figure_content(fig);
+        for (size_t i = start; i < x.size(); ++i)
+            line.append(x[i], y[i]);
+        line.erase_before(20'000.0f);
+        renderer.render_figure_content(fig);
+        return backend.image;
+    };
+    const auto expected = image(false);
+    ASSERT_FALSE(expected.empty());
+    EXPECT_TRUE(image(true) == expected);
 }

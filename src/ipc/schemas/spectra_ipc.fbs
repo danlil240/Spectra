@@ -347,6 +347,7 @@ table ReqAppendDataPayload {
     figure_id: uint64 = 0;
     series_index: uint32 = 0;
     data: [float];
+    data64: [double];   // instead of data, when a float cannot hold a value exactly
 }
 
 table ReqReconnectPayload {

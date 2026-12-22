@@ -13,14 +13,16 @@
 #include <spectra/series.hpp>
 #include <vector>
 
+#include "core/series_columns.hpp"
+#include "data/sample_view.hpp"
 #include "draw/series_draws.hpp"
 
 namespace spectra
 {
 
-// The arrays the primitives index.  Coordinates are the series' stored floats
-// (add Series::x_offset() / y_offset()).  Spans borrow from the series, or from
-// `owned` when it has no contiguous points to lend.
+// The arrays the primitives index.  Coordinates are relative to x_origin() /
+// y_origin().  Views borrow from the series, or from `owned` when it has no
+// such points to lend.
 struct SeriesGeometry
 {
     SeriesGeometry()                                 = default;
@@ -29,12 +31,28 @@ struct SeriesGeometry
     SeriesGeometry(const SeriesGeometry&)            = delete;   // spans into `owned`
     SeriesGeometry& operator=(const SeriesGeometry&) = delete;
 
-    std::span<const float> x, y;
+    data::SampleView       x, y;
     std::span<const float> fill;   // interleaved x, y, alpha
     std::span<const float> outlier_x, outlier_y;
     std::span<const float> values;   // one per point: colour it through a colormap
 
     std::vector<float> owned[2];
+
+    // Added to the series offsets.  Points stored in double precision are given
+    // relative to a value near them, which floats resolve.
+    double x_shift = 0.0;
+    double y_shift = 0.0;
+
+    // Where the points are in the stream of the series' appends: with the same
+    // edition as before, only the new ones have to be uploaded.
+    StreamPosition stream;
+
+    // Only the points of the x range that was asked for: ask again when the view
+    // moves.
+    bool of_view = false;
+
+    [[nodiscard]] double x_origin(const Series& s) const { return s.x_offset() + x_shift; }
+    [[nodiscard]] double y_origin(const Series& s) const { return s.y_offset() + y_shift; }
 };
 
 // How a series is being looked at.
@@ -68,6 +86,9 @@ struct SeriesModule
 
     // Optional (null: not needed by the type).
 
+    // geometry() for a view from x_min to x_max (absolute), for types with more
+    // points than can be drawn.
+    SeriesGeometry (*geometry_in)(const Series&, double x_min, double x_max) = nullptr;
     // Regenerates geometry() from the series' data.
     void (*rebuild)(Series&) = nullptr;
     // A copy with regenerated geometry when the series' own may be stale (an
@@ -78,6 +99,15 @@ struct SeriesModule
     // Data units per pixel, for parts sized in pixels.  True: rebuild.
     bool (*set_pixel_scale)(Series&, float data_per_px_x, float data_per_px_y) = nullptr;
 };
+
+// The points of `series` to draw in a view from x_min to x_max.
+inline SeriesGeometry geometry_in_view(const SeriesModule& module,
+                                       const Series&       series,
+                                       double              x_min,
+                                       double              x_max)
+{
+    return module.geometry_in ? module.geometry_in(series, x_min, x_max) : module.geometry(series);
+}
 
 // The module that draws `series`, or null.
 const SeriesModule* find_series_module(const Series& series);

@@ -542,6 +542,30 @@ TEST(MavlinkLive, PauseHoldsTheViewAndKeepsRecording)
     EXPECT_DOUBLE_EQ(other.x_limits().max, 4.0);
 }
 
+TEST(MavlinkLive, APlotAddedWhilePausedIsHeldToo)
+{
+    Rig rig;
+    rig.bridge->begin_listening();
+    rig.run(50);
+    Figure        fig;
+    Axes&         ax = fig.subplot(1, 1, 1);
+    std::string   error;
+    Figure* const shown[] = {&fig};
+    rig.live.set_paused(true);
+    rig.live.tick(shown);
+    ASSERT_NE(rig.live.plot(rig.id, "ATTITUDE", "roll", ax, error), nullptr) << error;
+    const auto held = ax.x_limits();
+    rig.run(50);
+    rig.live.tick(shown);
+    EXPECT_FALSE(ax.is_presented_buffer_following());
+    EXPECT_DOUBLE_EQ(ax.x_limits().max, held.max);
+
+    rig.live.set_paused(false);
+    rig.live.tick(shown);
+    EXPECT_TRUE(ax.is_presented_buffer_following());
+    EXPECT_GT(ax.x_limits().max, held.max);
+}
+
     #ifdef SPECTRA_USE_IMGUI
 TEST(MavlinkLive, ThePanelDrawsAConnection)
 {

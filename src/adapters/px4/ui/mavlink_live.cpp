@@ -271,6 +271,11 @@ LineSeries* MavlinkLive::plot(uint32_t           id,
         ax.presented_buffer(static_cast<float>(view_s_));
     }
     ax.auto_fit();
+    if (first && paused_)
+    {
+        const auto held = ax.x_limits();
+        ax.xlim(held.min, held.max);
+    }
     return &line;
 }
 

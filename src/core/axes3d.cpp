@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <limits>
 #include <spectra/camera.hpp>
+#include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 
 namespace spectra
@@ -574,6 +575,21 @@ void Axes3D::pan_limits(float dx_screen, float dy_screen, float vp_w, float vp_h
     xlim(raw_xl.min + ddx, raw_xl.max + ddx);
     ylim(raw_yl.min + ddy, raw_yl.max + ddy);
     zlim(raw_zl.min + ddz, raw_zl.max + ddz);
+}
+
+Rect axes3d_cell_rect(const Rect&        vp,
+                      const FigureStyle& style,
+                      float              fig_w,
+                      float              fig_h,
+                      float              margin_scale)
+{
+    auto grow = [margin_scale](float margin, float size)
+    { return std::clamp(margin * margin_scale, 0.0f, size * 0.25f); };
+    const float x0 = std::max(0.0f, vp.x - grow(style.margin_left, vp.w));
+    const float y0 = std::max(0.0f, vp.y - grow(style.margin_top, vp.h));
+    const float x1 = std::min(fig_w, vp.x + vp.w + grow(style.margin_right, vp.w));
+    const float y1 = std::min(fig_h, vp.y + vp.h + grow(style.margin_bottom, vp.h));
+    return Rect{x0, y0, std::max(0.0f, x1 - x0), std::max(0.0f, y1 - y0)};
 }
 
 }   // namespace spectra

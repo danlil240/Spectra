@@ -39,6 +39,8 @@ Public headers live in `include/spectra/` only. Implementation in `src/core/`.
 
 **Around the data:** the grid, border and ticks (`src/draw/axes_frame.*`), the tick labels (`src/draw/axes_labels.*`), the legend (`src/draw/legend.*`) and the colorbar (`src/core/colorbar_layout.hpp`) of 2D axes are laid out once, in figure pixels, for the `Renderer` and the export. The caller passes the width of a text in its own font. The window's legend (`src/ui/overlay/legend_interaction.*`) scrolls and is clickable, so it has its own layout but takes what to show for a series from `legend_swatch()`.
 
+**Around 3D data:** the camera, matrices and back faces of a 3D axes (`src/draw/axes3d_view.*`), its grid, box, tick marks and arrows (`src/draw/axes3d_frame.*`) and its labels (`src/draw/axes3d_labels.*`) are worked out once for the `Renderer` and the export. The `Renderer` leaves hidden parts to the depth buffer; the export has none and sorts what it draws back to front.
+
 `ImGuiIntegration` holds a pointer to `Backend` for UI overlay rendering and shares the swapchain/render pass with the plot canvas.
 
 ## UI layer

@@ -19,17 +19,16 @@
 #include <spectra/series_shapes.hpp>
 
 #include "core/axes3d.hpp"
-#include "core/axes3d_box.hpp"
 #include "core/axis_scale.hpp"
 #include "core/axis_text_style.hpp"
 #include "core/figure_layout.hpp"
 #include "core/image_colormap.hpp"
 #include "core/label_layout.hpp"
+#include "draw/axes3d_labels.hpp"
 #include "draw/axes_frame.hpp"
 #include "draw/axes_labels.hpp"
 #include "text_fit.hpp"
 #include "core/annotation_layout.hpp"
-#include "ui/imgui/axes3d_renderer.hpp"
 #include "ui/theme/theme.hpp"
 
 namespace spectra
@@ -86,26 +85,6 @@ static void set_pc_color_geom(float dst[4], const ui::Color& src, const ui::Them
         dst[2] = src.b;
     }
     dst[3] = src.a;
-}
-
-static void set_pc_color_geom(float                   dst[4],
-                              const ui::Color&        src,
-                              float                   alpha_override,
-                              const ui::ThemeManager& tm)
-{
-    if (should_linearize_geom(tm))
-    {
-        dst[0] = srgb_chan_to_linear_geom(src.r);
-        dst[1] = srgb_chan_to_linear_geom(src.g);
-        dst[2] = srgb_chan_to_linear_geom(src.b);
-    }
-    else
-    {
-        dst[0] = src.r;
-        dst[1] = src.g;
-        dst[2] = src.b;
-    }
-    dst[3] = alpha_override;
 }
 
 void Renderer::render_plot_text(Figure& figure)
@@ -529,412 +508,74 @@ void Renderer::render_plot_text(Figure& figure)
         if (!axes3d)
             continue;
 
-        const auto& vp  = axes3d->viewport();
-        const auto& cam = axes3d->camera();
-
         // AxisStyle sizes / tick colour and the UI text scale, as for 2D axes.
-        const AxisTextMetrics tm3            = axis_text_metrics(*axes3d);
-        const auto            tf3            = TextRenderer::scaled_font(tm3.tick_px);
-        const auto            lf3            = TextRenderer::scaled_font(tm3.label_px);
-        const float           pad3           = tm3.px(tick_padding);
-        const uint32_t        tick_col3      = axis_color_is_set(axes3d->axis_style().tick_color)
-                                                   ? color_to_rgba(to_ui_color(axes3d->axis_style().tick_color))
-                                                   : tick_col;
-        const LabelWidthFn    title3_measure = [&](const std::string& t, LabelFont f)
+        const AxisTextMetrics tm3       = axis_text_metrics(*axes3d);
+        const auto            tf3       = TextRenderer::scaled_font(tm3.tick_px);
+        const auto            lf3       = TextRenderer::scaled_font(tm3.label_px);
+        const uint32_t        tick_col3 = axis_color_is_set(axes3d->axis_style().tick_color)
+                                              ? color_to_rgba(to_ui_color(axes3d->axis_style().tick_color))
+                                              : tick_col;
+        auto measure = [&](const std::string& t, const TextRenderer::ScaledFont& f) -> TextSize
         {
-            const auto sf = TextRenderer::scaled_font(tm3.title_font_px(f));
-            return text_renderer_.measure_text(t, sf.preset, sf.scale).width;
+            const auto ext = text_renderer_.measure_text(t, f.preset, f.scale);
+            return {ext.width, ext.height};
         };
-
-        // Build MVP matrix: projection * view * model
-        mat4 proj  = axes3d->projection_matrix(vp);
-        mat4 view  = cam.view_matrix();
-        mat4 model = axes3d->data_to_normalized_matrix();
-        mat4 mvp   = mat4_mul(proj, mat4_mul(view, model));
-
-        // Helper: project a 3D world point to screen coords within the viewport
-        // Also outputs NDC depth in [0,1] for depth-tested text rendering.
-        auto world_to_screen = [&](vec3 world_pos, float& sx, float& sy, float& ndc_depth) -> bool
-        {
-            float clip_x = mvp.m[0] * world_pos.x + mvp.m[4] * world_pos.y + mvp.m[8] * world_pos.z
-                           + mvp.m[12];
-            float clip_y = mvp.m[1] * world_pos.x + mvp.m[5] * world_pos.y + mvp.m[9] * world_pos.z
-                           + mvp.m[13];
-            float clip_z = mvp.m[2] * world_pos.x + mvp.m[6] * world_pos.y + mvp.m[10] * world_pos.z
-                           + mvp.m[14];
-            float clip_w = mvp.m[3] * world_pos.x + mvp.m[7] * world_pos.y + mvp.m[11] * world_pos.z
-                           + mvp.m[15];
-
-            if (clip_w <= 0.001f)
-                return false;
-
-            float ndc_x = clip_x / clip_w;
-            float ndc_y = clip_y / clip_w;
-            ndc_depth   = clip_z / clip_w;   // Vulkan depth range [0,1]
-
-            sx = vp.x + (ndc_x + 1.0f) * 0.5f * vp.w;
-            sy = vp.y + (ndc_y + 1.0f) * 0.5f * vp.h;
-
-            float margin = 200.0f;
-            return sx >= vp.x - margin && sx <= vp.x + vp.w + margin && sy >= vp.y - margin
-                   && sy <= vp.y + vp.h + margin;
-        };
-
-        auto xlim = axes3d->x_limits();
-        auto ylim = axes3d->y_limits();
-        auto zlim = axes3d->z_limits();
-
-        auto x0 = static_cast<float>(xlim.min);
-        auto y0 = static_cast<float>(ylim.min);
-        auto z0 = static_cast<float>(zlim.min);
-
-        vec3 view_dir = vec3_normalize(cam.target - cam.position);
-
-        // Tick-label placement follows the camera's up axis (Z by default):
-        // the two horizontal axes are labelled along the bottom box edge
-        // nearest the camera, the vertical axis along the leftmost vertical
-        // edge on screen -- so labels sit outside the data, as in MATLAB.
-        const int   up_idx    = (cam.up_axis == Camera::UpAxis::Z) ? 2 : 1;
-        const float lo_lim[3] = {x0, y0, z0};
-        const float hi_lim[3] = {static_cast<float>(xlim.max),
-                                 static_cast<float>(ylim.max),
-                                 static_cast<float>(zlim.max)};
-        const float view_c[3] = {static_cast<float>(view_dir.x),
-                                 static_cast<float>(view_dir.y),
-                                 static_cast<float>(view_dir.z)};
-        float       tick_off[3];
-        for (int i = 0; i < 3; ++i)
-            tick_off[i] = (hi_lim[i] - lo_lim[i]) * 0.04f;
-        // Same faces as the grid planes and box edges (core/axes3d_box.hpp):
-        // labels go on the near side of the back panes, the vertical axis on
-        // the leftmost bottom corner on screen.
-        const axes3d_box::BoxFaces faces     = axes3d_box::compute_faces(*axes3d);
-        auto                       near_edge = [&](int axis) -> float
-        {
-            return faces.back_hi[static_cast<size_t>(axis)] ? lo_lim[axis] - tick_off[axis]
-                                                            : hi_lim[axis] + tick_off[axis];
-        };
-        const int h_a            = 0;   // X is horizontal for both Z-up and Y-up
-        const int h_b            = (up_idx == 2) ? 1 : 2;
-        float     vert_corner[3] = {x0, y0, z0};
-        for (int i : {h_a, h_b})
-            vert_corner[i] = faces.up_corner_hi[static_cast<size_t>(i)] ? hi_lim[i] : lo_lim[i];
-        auto tick_anchor = [&](int axis, float value) -> vec3
-        {
-            float p[3];
-            p[axis] = value;
-            if (axis == up_idx)
-            {
-                p[h_a] = vert_corner[h_a];
-                p[h_b] = vert_corner[h_b];
-            }
-            else
-            {
-                const int other = 3 - axis - up_idx;
-                p[other]        = near_edge(other);
-                p[up_idx]       = lo_lim[up_idx];
-            }
-            return {p[0], p[1], p[2]};
-        };
-        constexpr float tick_label_min_spacing_px = 18.0f;
-        auto            should_skip_overlapping_tick =
-            [&](float sx, float sy, float& last_sx, float& last_sy, bool& has_last) -> bool
-        {
-            if (!has_last)
-            {
-                last_sx  = sx;
-                last_sy  = sy;
-                has_last = true;
-                return false;
-            }
-            float dx = sx - last_sx;
-            float dy = sy - last_sy;
-            if ((dx * dx + dy * dy) < (tick_label_min_spacing_px * tick_label_min_spacing_px))
-                return true;
-            last_sx = sx;
-            last_sy = sy;
-            return false;
-        };
-
-        // Screen rectangles of every label placed so far (title, ticks of all
-        // three axes, arrow labels).  The three axes' tick labels all meet at
-        // the origin corner, so per-axis spacing alone lets e.g. the X and Y
-        // "0" labels print on top of each other ("00").
-        struct LabelRect
-        {
-            float x0, y0, x1, y1;
-        };
-        std::vector<LabelRect> placed_labels;
-        auto                   label_rect = [&](const std::string& text,
-                              FontSize           size,
-                              float              x,
-                              float              y,
-                              TextAlign          align,
-                              TextVAlign         valign,
-                              float              scale = 1.0f) -> LabelRect
-        {
-            const auto ext = text_renderer_.measure_text(text, size, scale);
-            float      lx  = x;
-            if (align == TextAlign::Center)
-                lx -= ext.width * 0.5f;
-            else if (align == TextAlign::Right)
-                lx -= ext.width;
-            float ty = y;
-            if (valign == TextVAlign::Middle)
-                ty -= ext.height * 0.5f;
-            else if (valign == TextVAlign::Bottom)
-                ty -= ext.height;
-            return {lx, ty, lx + ext.width, ty + ext.height};
-        };
-        auto collides = [&](const LabelRect& r) -> bool
-        {
-            constexpr float gap = 2.0f;
-            for (const auto& o : placed_labels)
-            {
-                if (r.x0 < o.x1 + gap && r.x1 + gap > o.x0 && r.y0 < o.y1 + gap
-                    && r.y1 + gap > o.y0)
-                    return true;
-            }
-            return false;
-        };
-        // Labels may use the layout margins of this subplot's cell (like 2D
-        // tick labels), but 3D text is not scissored, so a label sticking out
-        // of the cell would print over a neighbouring subplot; drop it instead.
-        const Rect cell             = axes3d_cell_rect(vp,
+        const Axes3DView view = axes3d_view(*axes3d);
+        // Labels may use the margins of this subplot's cell, like 2D tick labels.
+        const Rect         cell = axes3d_cell_rect(view.viewport,
                                            figure.style(),
                                            static_cast<float>(figure.width()),
                                            static_cast<float>(figure.height()),
                                            tm3.scale);
-        auto       outside_viewport = [&](const LabelRect& r) -> bool
+        const Axes3DLabels text =
+            axes3d_labels(*axes3d,
+                          view,
+                          axes3d_ticks(*axes3d),
+                          cell,
+                          {[&](const std::string& t) { return measure(t, tf3); },
+                           [&](const std::string& t) { return measure(t, lf3); },
+                           [&](const std::string& t, LabelFont f)
+                           { return measure(t, TextRenderer::scaled_font(tm3.title_font_px(f))); },
+                           label_ellipsis});
+
+        // Tick and arrow labels are covered by what is in front of them.
+        auto draw_depth =
+            [&](const PlacedText3D& t, const TextRenderer::ScaledFont& f, uint32_t color)
         {
-            constexpr float tol = 1.0f;
-            return r.x0 < cell.x - tol || r.x1 > cell.x + cell.w + tol || r.y0 < cell.y - tol
-                   || r.y1 > cell.y + cell.h + tol;
+            text_renderer_.draw_text_depth(t.text,
+                                           t.x,
+                                           t.y,
+                                           t.depth,
+                                           f.preset,
+                                           color,
+                                           static_cast<TextAlign>(t.halign),
+                                           static_cast<TextVAlign>(t.valign),
+                                           f.scale);
         };
-        // Draw a depth-tested tick label unless it would overlap another label.
-        auto place_tick_label = [&](const std::string& text,
-                                    float              x,
-                                    float              y,
-                                    float              depth,
-                                    TextAlign          align,
-                                    TextVAlign         valign)
+        for (const PlacedText3D& t : text.ticks)
+            draw_depth(t, tf3, tick_col3);
+        for (const auto& t : text.arrows)
         {
-            const LabelRect r = label_rect(text, tf3.preset, x, y, align, valign, tf3.scale);
-            if (collides(r) || outside_viewport(r))
-                return;
-            placed_labels.push_back(r);
-            text_renderer_.draw_text_depth(text,
-                                           x,
-                                           y,
-                                           depth,
-                                           tf3.preset,
-                                           tick_col3,
-                                           align,
-                                           valign,
-                                           tf3.scale);
-        };
-
-        // Reserve the title's rectangle first so nothing is drawn over it.
-        float      title_py = 0.0f;
-        FittedText title_fit;
-        if (!axes3d->get_title().empty())
-        {
-            const FittedLabel fit3 =
-                fit_axes3d_title(axes3d->get_title(), vp.w, title3_measure, label_ellipsis);
-            const auto sf3      = TextRenderer::scaled_font(tm3.title_font_px(fit3.font));
-            title_fit.text      = fit3.text;
-            title_fit.size      = sf3.preset;
-            title_fit.scale     = sf3.scale * fit3.scale;
-            title_fit.truncated = fit3.truncated;
-            auto ext = text_renderer_.measure_text(title_fit.text, title_fit.size, title_fit.scale);
-            // Same row as a 2D title (2D pass above): above the viewport, in the
-            // margin the layout reserves for it, so 2D and 3D subplot titles line up.
-            // Clamp only at the top of the figure.
-            title_py = vp.y - ext.height - pad3;
-            if (title_py < 2.0f)
-                title_py = 2.0f;
-            placed_labels.push_back(label_rect(title_fit.text,
-                                               title_fit.size,
-                                               vp.x + vp.w * 0.5f,
-                                               title_py,
-                                               TextAlign::Center,
-                                               TextVAlign::Top,
-                                               title_fit.scale));
-            if (title_fit.truncated)
-            {
-                truncated_text_regions_.push_back(
-                    {Rect{vp.x + vp.w * 0.5f - ext.width * 0.5f, title_py, ext.width, ext.height},
-                     axes3d->get_title()});
-            }
+            auto byte = [](float v) { return static_cast<uint32_t>(v * 255.0f + 0.5f); };
+            draw_depth(t,
+                       lf3,
+                       byte(t.color.r) | byte(t.color.g) << 8 | byte(t.color.b) << 16
+                           | byte(t.color.a) << 24);
         }
 
-        // --- Tick labels for X, Y, Z ---
-        for (int axis = 0; axis < 3; ++axis)
+        if (!text.title.text.empty())
         {
-            // Looking straight down an axis collapses its ticks onto a point.
-            if (std::abs(view_c[axis]) > 0.98f)
-                continue;
-            const auto ticks    = axis == 0   ? axes3d->compute_x_ticks()
-                                  : axis == 1 ? axes3d->compute_y_ticks()
-                                              : axes3d->compute_z_ticks();
-            const bool vertical = (axis == up_idx);
-            float      last_sx  = 0.0f;
-            float      last_sy  = 0.0f;
-            bool       has_last = false;
-            // The two horizontal tick edges meet at the front corner, where both
-            // axes may label their end value ("2" next to "-2" read as "-2 2").
-            // The second horizontal axis leaves that corner to the first.
-            const bool  skip_corner = (axis == h_b);
-            const float corner_v =
-                faces.back_hi[static_cast<size_t>(axis)] ? lo_lim[axis] : hi_lim[axis];
-            const float corner_tol = (hi_lim[axis] - lo_lim[axis]) * 0.1f;
-            for (size_t i = 0; i < ticks.positions.size(); ++i)
-            {
-                if (skip_corner
-                    && std::abs(static_cast<float>(ticks.positions[i]) - corner_v) <= corner_tol)
-                    continue;
-                float      sx    = 0.0f;
-                float      sy    = 0.0f;
-                float      depth = 0.0f;
-                const vec3 pos   = tick_anchor(axis, static_cast<float>(ticks.positions[i]));
-                if (!world_to_screen(pos, sx, sy, depth))
-                    continue;
-                if (should_skip_overlapping_tick(sx, sy, last_sx, last_sy, has_last))
-                    continue;
-                if (vertical)
-                    place_tick_label(ticks.labels[i],
-                                     sx - pad3,
-                                     sy,
-                                     depth,
-                                     TextAlign::Right,
-                                     TextVAlign::Middle);
-                else
-                    place_tick_label(ticks.labels[i],
-                                     sx,
-                                     sy,
-                                     depth,
-                                     TextAlign::Center,
-                                     TextVAlign::Top);
-            }
-        }
-
-        // --- 3D axis arrow labels ---
-        {
-            auto x1          = static_cast<float>(xlim.max);
-            auto y1          = static_cast<float>(ylim.max);
-            auto z1          = static_cast<float>(zlim.max);
-            auto arrow_len_x = static_cast<float>((xlim.max - xlim.min) * 0.18);
-            auto arrow_len_y = static_cast<float>((ylim.max - ylim.min) * 0.18);
-            auto arrow_len_z = static_cast<float>((zlim.max - zlim.min) * 0.18);
-
-            auto pack_rgba = [](uint8_t r, uint8_t g, uint8_t b, uint8_t a) -> uint32_t
-            {
-                return static_cast<uint32_t>(r) | (static_cast<uint32_t>(g) << 8)
-                       | (static_cast<uint32_t>(b) << 16) | (static_cast<uint32_t>(a) << 24);
-            };
-            uint32_t vk_x_arrow_col = pack_rgba(230, 70, 70, 220);
-            uint32_t vk_y_arrow_col = pack_rgba(70, 200, 70, 220);
-            uint32_t vk_z_arrow_col = pack_rgba(80, 130, 255, 220);
-
-            // Helper: draw arrow label text at the tip of an axis arrow
-            auto draw_arrow_label =
-                [&](vec3 start, vec3 end, uint32_t vk_col, const std::string& lbl)
-            {
-                float sx0 = 0.0f;
-                float sy0 = 0.0f;
-                float d0  = 0.0f;
-                float sx1 = 0.0f;
-                float sy1 = 0.0f;
-                float d1  = 0.0f;
-                if (!world_to_screen(start, sx0, sy0, d0) || !world_to_screen(end, sx1, sy1, d1))
-                    return;
-                float label_offset = 8.0f;
-                float dir_x        = sx1 - sx0;
-                float dir_y        = sy1 - sy0;
-                float dir_len      = std::sqrt(dir_x * dir_x + dir_y * dir_y);
-                float lx = sx1 + (dir_len > 1.0f ? dir_x / dir_len * label_offset : label_offset);
-                float ly_center = sy1 + (dir_len > 1.0f ? dir_y / dir_len * label_offset : 0.0f);
-                // If the label would land on the title (typical for the
-                // vertical Y arrow), move it beside the arrow tip, below the title.
-                LabelRect r = label_rect(lbl,
-                                         lf3.preset,
-                                         lx,
-                                         ly_center,
-                                         TextAlign::Left,
-                                         TextVAlign::Middle,
-                                         lf3.scale);
-                if (collides(r))
-                {
-                    lx          = sx1 + label_offset;
-                    float shift = 0.0f;
-                    for (const auto& o : placed_labels)
-                    {
-                        LabelRect moved = label_rect(lbl,
-                                                     lf3.preset,
-                                                     lx,
-                                                     ly_center + shift,
-                                                     TextAlign::Left,
-                                                     TextVAlign::Middle,
-                                                     lf3.scale);
-                        if (moved.x0 < o.x1 && moved.x1 > o.x0 && moved.y0 < o.y1
-                            && moved.y1 > o.y0)
-                            shift += o.y1 - moved.y0 + 2.0f;
-                    }
-                    ly_center += shift;
-                    r = label_rect(lbl,
-                                   lf3.preset,
-                                   lx,
-                                   ly_center,
-                                   TextAlign::Left,
-                                   TextVAlign::Middle,
-                                   lf3.scale);
-                }
-                if (outside_viewport(r))
-                    return;
-                placed_labels.push_back(r);
-                text_renderer_.draw_text_depth(lbl,
-                                               lx,
-                                               ly_center,
-                                               d1,
-                                               lf3.preset,
-                                               vk_col,
-                                               TextAlign::Left,
-                                               TextVAlign::Middle,
-                                               lf3.scale);
-            };
-
-            draw_arrow_label({x1, y0, z0},
-                             {x1 + arrow_len_x, y0, z0},
-                             vk_x_arrow_col,
-                             axes3d_arrow_label(axes3d->get_xlabel(),
-                                                "X",
-                                                axes3d->compute_x_ticks().offset_label));
-            draw_arrow_label({x0, y1, z0},
-                             {x0, y1 + arrow_len_y, z0},
-                             vk_y_arrow_col,
-                             axes3d_arrow_label(axes3d->get_ylabel(),
-                                                "Y",
-                                                axes3d->compute_y_ticks().offset_label));
-            draw_arrow_label({x0, y0, z1},
-                             {x0, y0, z1 + arrow_len_z},
-                             vk_z_arrow_col,
-                             axes3d_arrow_label(axes3d->get_zlabel(),
-                                                "Z",
-                                                axes3d->compute_z_ticks().offset_label));
-        }
-
-        // --- 3D Title --- (rectangle reserved above, before the tick labels)
-        if (!title_fit.text.empty())
-        {
-            float cx = vp.x + vp.w * 0.5f;
-            text_renderer_.draw_text(title_fit.text,
-                                     cx,
-                                     title_py,
-                                     title_fit.size,
+            const auto sf = TextRenderer::scaled_font(tm3.title_font_px(text.title.font));
+            text_renderer_.draw_text(text.title.text,
+                                     text.title_rect.x + text.title_rect.w * 0.5f,
+                                     text.title_rect.y,
+                                     sf.preset,
                                      title_col,
                                      TextAlign::Center,
                                      TextVAlign::Top,
-                                     title_fit.scale);
+                                     sf.scale * text.title.scale);
+            if (text.title.truncated)
+                truncated_text_regions_.push_back({text.title_rect, axes3d->get_title()});
         }
     }
 }
@@ -1523,144 +1164,6 @@ void Renderer::render_annotation_arrows(Axes& axes, uint32_t slot, float fw, flo
         backend_.push_constants(pc);
         backend_.draw(d.count, d.first);
     }
-}
-
-void Renderer::render_grid(AxesBase& axes, const Rect& /*viewport*/)
-{
-    // Check if this is a 3D axes
-    if (auto* axes3d = dynamic_cast<Axes3D*>(&axes))
-    {
-        if (!axes3d->grid_enabled())
-            return;
-
-        const uint32_t slot = backend_.current_flight_frame() % FRAME_BUFFER_SLOTS;
-
-        auto  xlim = axes3d->x_limits();
-        auto  ylim = axes3d->y_limits();
-        auto  zlim = axes3d->z_limits();
-        auto  gp   = axes3d->grid_planes();
-        auto& gpu  = axes_gpu_data_[&axes];
-
-        // Each grid plane sits on the box face farthest from the camera (as in
-        // matplotlib / MATLAB), so it always stays behind the data.
-        const axes3d_box::BoxFaces faces = axes3d_box::compute_faces(*axes3d);
-        // Cache key: the enabled planes plus the back-face side of each axis.
-        const int plane_key = static_cast<int>(gp) | (faces.back_hi[0] ? 0x100 : 0)
-                              | (faces.back_hi[1] ? 0x200 : 0) | (faces.back_hi[2] ? 0x400 : 0);
-
-        // Check if limits/planes changed — skip regeneration if cached
-        auto& gc             = gpu.grid_cache[slot];
-        bool  limits_changed = !gc.valid || gc.xmin != xlim.min || gc.xmax != xlim.max
-                              || gc.ymin != ylim.min || gc.ymax != ylim.max || gc.zmin != zlim.min
-                              || gc.zmax != zlim.max || gpu.cached_grid_planes[slot] != plane_key;
-
-        if (limits_changed)
-        {
-            // Generate 3D grid vertices at tick positions (matches tick labels)
-            Axes3DRenderer::GridPlaneData grid_gen;
-            vec3                          min_corner = {static_cast<float>(xlim.min),
-                                                        static_cast<float>(ylim.min),
-                                                        static_cast<float>(zlim.min)};
-            vec3                          max_corner = {static_cast<float>(xlim.max),
-                                                        static_cast<float>(ylim.max),
-                                                        static_cast<float>(zlim.max)};
-
-            auto x_ticks_d = axes3d->compute_x_ticks().positions;
-            auto y_ticks_d = axes3d->compute_y_ticks().positions;
-            auto z_ticks_d = axes3d->compute_z_ticks().positions;
-            // 3D grid generators expect float vectors — convert from double
-            auto to_float_vec = [](const std::vector<double>& src)
-            {
-                std::vector<float> dst(src.size());
-                for (size_t i = 0; i < src.size(); ++i)
-                    dst[i] = static_cast<float>(src[i]);
-                return dst;
-            };
-            std::vector<float> x_ticks = to_float_vec(x_ticks_d);
-            std::vector<float> y_ticks = to_float_vec(y_ticks_d);
-            std::vector<float> z_ticks = to_float_vec(z_ticks_d);
-
-            const double lo[3] = {xlim.min, ylim.min, zlim.min};
-            const double hi[3] = {xlim.max, ylim.max, zlim.max};
-            if (static_cast<int>(gp & Axes3D::GridPlane::XY))
-                grid_gen.generate_xy_plane(
-                    min_corner,
-                    max_corner,
-                    static_cast<float>(axes3d_box::back_plane(faces, 2, lo, hi)),
-                    x_ticks,
-                    y_ticks);
-            if (static_cast<int>(gp & Axes3D::GridPlane::XZ))
-                grid_gen.generate_xz_plane(
-                    min_corner,
-                    max_corner,
-                    static_cast<float>(axes3d_box::back_plane(faces, 1, lo, hi)),
-                    x_ticks,
-                    z_ticks);
-            if (static_cast<int>(gp & Axes3D::GridPlane::YZ))
-                grid_gen.generate_yz_plane(
-                    min_corner,
-                    max_corner,
-                    static_cast<float>(axes3d_box::back_plane(faces, 0, lo, hi)),
-                    y_ticks,
-                    z_ticks);
-
-            if (grid_gen.vertices.empty())
-                return;
-
-            size_t float_count = grid_gen.vertices.size() * 3;
-            if (grid_scratch_.size() < float_count)
-                grid_scratch_.resize(float_count);
-            for (size_t i = 0; i < grid_gen.vertices.size(); ++i)
-            {
-                grid_scratch_[i * 3]     = grid_gen.vertices[i].x;
-                grid_scratch_[i * 3 + 1] = grid_gen.vertices[i].y;
-                grid_scratch_[i * 3 + 2] = grid_gen.vertices[i].z;
-            }
-
-            size_t byte_size = float_count * sizeof(float);
-            if (!gpu.grid_buffer[slot] || gpu.grid_capacity[slot] < byte_size)
-            {
-                if (gpu.grid_buffer[slot])
-                    backend_.destroy_buffer(gpu.grid_buffer[slot]);
-                gpu.grid_buffer[slot] = backend_.create_buffer(BufferUsage::Vertex, byte_size * 2);
-                gpu.grid_capacity[slot] = byte_size * 2;
-            }
-            backend_.upload_buffer(gpu.grid_buffer[slot], grid_scratch_.data(), byte_size);
-            gpu.grid_vertex_count[slot]  = static_cast<uint32_t>(float_count / 3);
-            gc.xmin                      = xlim.min;
-            gc.xmax                      = xlim.max;
-            gc.ymin                      = ylim.min;
-            gc.ymax                      = ylim.max;
-            gc.zmin                      = zlim.min;
-            gc.zmax                      = zlim.max;
-            gpu.cached_grid_planes[slot] = plane_key;
-            gc.valid                     = true;
-        }
-
-        if (!gpu.grid_buffer[slot] || gpu.grid_vertex_count[slot] == 0)
-            return;
-
-        // Depth-tested without depth writes, drawn before the box and the
-        // series: anything in front of the back panes covers the grid.
-        backend_.bind_pipeline(grid_overlay3d_pipeline_);
-
-        SeriesPushConstants pc{};
-        const auto&         theme_colors = plot_colors();
-        float               blend        = 0.3f;
-        ui::Color           blended(theme_colors.grid_major.r * (1.0f - blend) + blend,
-                          theme_colors.grid_major.g * (1.0f - blend) + blend,
-                          theme_colors.grid_major.b * (1.0f - blend) + blend);
-        set_pc_color_geom(pc.color, blended, 0.35f, theme_mgr_);
-        pc.line_width    = 1.0f;
-        pc.data_offset_x = 0.0f;
-        pc.data_offset_y = 0.0f;
-        backend_.push_constants(pc);
-
-        backend_.bind_buffer(gpu.grid_buffer[slot], 0);
-        backend_.draw(gpu.grid_vertex_count[slot]);
-    }
-    // 2D grid is now rendered in screen-space by render_plot_geometry()
-    // to avoid the same GPU buffer race that affected the border.
 }
 
 }   // namespace spectra

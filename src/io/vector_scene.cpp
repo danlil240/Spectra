@@ -52,6 +52,8 @@
 #include "core/colorbar_layout.hpp"
 #include "core/image_colormap.hpp"
 #include "core/label_layout.hpp"
+#include "draw/axes3d_frame.hpp"
+#include "draw/axes3d_labels.hpp"
 #include "draw/axes_frame.hpp"
 #include "draw/axes_labels.hpp"
 #include "draw/data_map.hpp"
@@ -2161,47 +2163,6 @@ VectorStyle stroke_group_style(std::string_view cls, const Color& col, float wid
     return s;
 }
 
-struct Projector3D
-{
-    mat4 mvp;
-    mat4 model;
-    Rect vp;
-
-    // Data-space point -> screen pixel + NDC depth.  False if behind the camera.
-    bool project(double x, double y, double z, float& sx, float& sy, float& depth) const
-    {
-        const auto  fx = static_cast<float>(x);
-        const auto  fy = static_cast<float>(y);
-        const auto  fz = static_cast<float>(z);
-        const auto& m  = mvp.m;
-        const float cx = m[0] * fx + m[4] * fy + m[8] * fz + m[12];
-        const float cy = m[1] * fx + m[5] * fy + m[9] * fz + m[13];
-        const float cz = m[2] * fx + m[6] * fy + m[10] * fz + m[14];
-        const float cw = m[3] * fx + m[7] * fy + m[11] * fz + m[15];
-        if (!(cw > 0.001f) || !std::isfinite(cx) || !std::isfinite(cy))
-            return false;
-        sx    = vp.x + (cx / cw + 1.0f) * 0.5f * vp.w;
-        sy    = vp.y + (cy / cw + 1.0f) * 0.5f * vp.h;
-        depth = cz / cw;
-        return true;
-    }
-
-    // Data-space point -> normalized box ("world") space.
-    [[nodiscard]] vec3 to_world(const vec3& p) const
-    {
-        const vec4 w = mat4_mul_vec4(model, vec4{p.x, p.y, p.z, 1.0});
-        return {w.x, w.y, w.z};
-    }
-
-    [[nodiscard]] vec3 model_dir(const vec3& d) const
-    {
-        const auto& m = model.m;
-        return vec3_normalize({m[0] * d.x + m[4] * d.y + m[8] * d.z,
-                               m[1] * d.x + m[5] * d.y + m[9] * d.z,
-                               m[2] * d.x + m[6] * d.y + m[10] * d.z});
-    }
-};
-
 // Lit colour of one triangle, following surface3d.frag / mesh3d.frag (the
 // SVG keeps its own copy of the model so it never depends on renderer state).
 // The shader lights every fragment with the interpolated vertex normal; a
@@ -2277,121 +2238,63 @@ struct Lighting3D
     }
 };
 
-struct Box2
-{
-    float x0, y0, x1, y1;
-};
-
-bool overlaps_any(const Box2& r, const std::vector<Box2>& placed, float gap)
-{
-    for (const auto& o : placed)
-        if (r.x0 < o.x1 + gap && r.x1 + gap > o.x0 && r.y0 < o.y1 + gap && r.y1 + gap > o.y0)
-            return true;
-    return false;
-}
-
-void emit_axes_3d(SceneContext& c, const Axes3D& axes, const LegendConfig& legend)
+void emit_axes_3d(SceneContext& c, const Axes3D& axes, const Figure& figure)
 {
     const Rect vp = axes.viewport();
     if (!(vp.w >= 1.0f) || !(vp.h >= 1.0f))
         return;
     const SvgStyle& st = c.style;
 
-    // Like the renderer, pick up orbit parameters assigned directly on the camera.
-    Camera cam = axes.camera();
-    cam.apply_orbit_changes();
-    const float aspect = vp.w / std::max(vp.h, 1.0f);
-    Projector3D pj;
-    pj.model = axes.data_to_normalized_matrix();
-    // Same widened projection as the raster renderer (Axes3D::projection_matrix).
-    mat4        proj = cam.projection_matrix(aspect);
-    const float fit  = axes.projection_fit_scale(vp);
-    proj.m[0] /= fit;
-    proj.m[5] /= fit;
-    pj.mvp = mat4_mul(proj, mat4_mul(cam.view_matrix(), pj.model));
-    pj.vp  = vp;
-    // Back faces (grid planes, box edges) and tick edges, as in the renderer.
-    const axes3d_box::BoxFaces faces =
-        axes3d_box::compute_faces(cam, mat4_mul(proj, cam.view_matrix()));
-
-    const auto   xlim  = axes.x_limits();
-    const auto   ylim  = axes.y_limits();
-    const auto   zlim  = axes.z_limits();
-    const double lo[3] = {xlim.min, ylim.min, zlim.min};
-    const double hi[3] = {xlim.max, ylim.max, zlim.max};
+    const Axes3DView  view  = axes3d_view(axes);
+    const Axes3DTicks ticks = axes3d_ticks(axes);
+    const Rect        cell  = axes3d_cell_rect(vp,
+                                       figure.style(),
+                                       static_cast<float>(figure.width()),
+                                       static_cast<float>(figure.height()),
+                                       axes.text_scale());
 
     c.w.begin_group(named_group(2, "axes axes3d"));
     {
         VectorGroup cg;
         cg.indent = 4;
-        cg.clip   = clip_rect(c, vp);
+        cg.clip   = clip_rect(c, cell);
         c.w.begin_group(cg);
     }
 
-    // ── Grid planes on the back faces (behind the series) ──
-    if (axes.grid_enabled())
+    // ── Grid on the back faces (behind everything) ──
     {
-        const auto   gp      = static_cast<int>(axes.grid_planes());
-        const auto   xt      = axes.compute_x_ticks().positions;
-        const auto   yt      = axes.compute_y_ticks().positions;
-        const auto   zt      = axes.compute_z_ticks().positions;
+        std::string d;
+        for (const Line3D& l : grid_lines(axes, view, ticks))
+        {
+            const auto a = view.project(l.from);
+            const auto b = view.project(l.to);
+            if (!a || !b)
+                continue;
+            append_command(d, 'M', {a->x, a->y});
+            append_command(d, 'L', {b->x, b->y});
+        }
         const Color& g       = st.grid_major;
         const Color  blended = {g.r * 0.7f + 0.3f, g.g * 0.7f + 0.3f, g.b * 0.7f + 0.3f, 0.35f};
-        std::string  d;
-        auto         seg = [&](vec3 a, vec3 b)
-        {
-            float ax = 0, ay = 0, ad = 0, bx = 0, by = 0, bd = 0;
-            if (!pj.project(a.x, a.y, a.z, ax, ay, ad) || !pj.project(b.x, b.y, b.z, bx, by, bd))
-                return;
-            d += 'M';
-            put_num(d, ax);
-            d += ' ';
-            put_num(d, ay);
-            d += 'L';
-            put_num(d, bx);
-            d += ' ';
-            put_num(d, by);
-        };
-        const double bx = axes3d_box::back_plane(faces, 0, lo, hi);
-        const double by = axes3d_box::back_plane(faces, 1, lo, hi);
-        const double bz = axes3d_box::back_plane(faces, 2, lo, hi);
-        if (gp & static_cast<int>(Axes3D::GridPlane::XY))
-        {
-            for (double x : xt)
-                seg({x, lo[1], bz}, {x, hi[1], bz});
-            for (double y : yt)
-                seg({lo[0], y, bz}, {hi[0], y, bz});
-        }
-        if (gp & static_cast<int>(Axes3D::GridPlane::XZ))
-        {
-            for (double x : xt)
-                seg({x, by, lo[2]}, {x, by, hi[2]});
-            for (double z : zt)
-                seg({lo[0], by, z}, {hi[0], by, z});
-        }
-        if (gp & static_cast<int>(Axes3D::GridPlane::YZ))
-        {
-            for (double y : yt)
-                seg({bx, y, lo[2]}, {bx, y, hi[2]});
-            for (double z : zt)
-                seg({bx, lo[1], z}, {bx, hi[1], z});
-        }
         if (!d.empty())
             c.w.path(6, d, stroke_group_style("grid", blended, 1.0f, blended.a));
     }
 
-    // ── Painter-sorted primitives: bounding box edges + series ──
+    // ── Painter-sorted primitives: box, tick marks, arrows and series ──
     std::vector<Prim3D>  prims;
     std::vector<Group3D> groups;
 
     auto add_segment = [&](uint32_t group, const vec3& a, const vec3& b, const Color* col)
     {
-        Prim3D p;
-        float  d0 = 0, d1 = 0;
-        if (!pj.project(a.x, a.y, a.z, p.p[0], p.p[1], d0)
-            || !pj.project(b.x, b.y, b.z, p.p[2], p.p[3], d1))
+        const auto pa = view.project(a);
+        const auto pb = view.project(b);
+        if (!pa || !pb)
             return;
-        p.depth = 0.5f * (d0 + d1);
+        Prim3D p;
+        p.p[0]  = pa->x;
+        p.p[1]  = pa->y;
+        p.p[2]  = pb->x;
+        p.p[3]  = pb->y;
+        p.depth = 0.5f * (pa->depth + pb->depth);
         p.group = group;
         p.kind  = Prim3D::Segment;
         if (col)
@@ -2407,10 +2310,12 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const LegendConfig& legen
         float  dsum = 0;
         for (size_t k = 0; k < 3; ++k)
         {
-            float d = 0;
-            if (!pj.project(v[k].x, v[k].y, v[k].z, p.p[2 * k], p.p[2 * k + 1], d))
+            const auto at = view.project(v[k]);
+            if (!at)
                 return;
-            dsum += d;
+            p.p[2 * k]     = at->x;
+            p.p[2 * k + 1] = at->y;
+            dsum += at->depth;
         }
         p.depth     = dsum / 3.0f;
         p.group     = group;
@@ -2420,38 +2325,77 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const LegendConfig& legen
         prims.push_back(p);
     };
 
-    if (const uint16_t edges = axes3d_box::edge_mask(axes.box_style(), faces); edges != 0)
+    auto add_lines = [&](std::string_view cls, const std::vector<Line3D>& lines, const Color& color)
     {
         const auto gi = static_cast<uint32_t>(groups.size());
-        groups.push_back(
-            {stroke_group_style("box", st.axis_line, 1.2f, st.axis_line.a), -1, false});
-        for (int e = 0; e < axes3d_box::EDGE_COUNT; ++e)
-        {
-            if (!(edges & (1u << e)))
-                continue;
-            vec3 p0, p1;
-            axes3d_box::edge_endpoints(e, lo, hi, p0, p1);
-            add_segment(gi, p0, p1, nullptr);
-        }
+        groups.push_back({stroke_group_style(cls, color, 1.2f, color.a), -1, false});
+        for (const Line3D& l : lines)
+            add_segment(gi, l.from, l.to, nullptr);
+    };
+    add_lines("box", box_lines(axes, view), st.axis_line);
+    const Color& g = st.grid_major;
+    add_lines("tick-marks",
+              tick_marks(view, ticks),
+              Color{g.r * 0.8f, g.g * 0.8f, g.b * 0.8f, g.a});
+
+    // The axis arrows: a flat shaft and head for the renderer's solid ones.
+    for (const AxisArrow& a : axis_arrows(view))
+    {
+        const auto from = view.project(a.line.from);
+        const auto tip  = view.project(a.line.to);
+        if (!from || !tip)
+            continue;
+        const auto  shaft_group = static_cast<uint32_t>(groups.size());
+        VectorStyle shaft       = stroke_group_style("axis-arrow", a.color, 3.0f, a.color.a);
+        shaft.cap               = VectorLineCap::Round;
+        groups.push_back({std::move(shaft), -1, false});
+        add_segment(shaft_group, a.line.from, a.line.to, nullptr);
+
+        const float dx = tip->x - from->x;
+        const float dy = tip->y - from->y;
+        const float dl = std::sqrt(dx * dx + dy * dy);
+        if (!(dl > 1.0f))
+            continue;
+        VectorStyle head = fill_style(a.color, a.color.a);
+        head.cls         = "axis-arrow-head";
+        Prim3D p;
+        p.group = static_cast<uint32_t>(groups.size());
+        groups.push_back({std::move(head), -1, false});
+        const float ux = dx / dl;
+        const float uy = dy / dl;
+        const float hl = std::min(9.0f, dl * 0.5f);
+        p.kind         = Prim3D::Triangle;
+        p.depth        = tip->depth;
+        p.p[0]         = tip->x + ux * hl * 0.6f;
+        p.p[1]         = tip->y + uy * hl * 0.6f;
+        p.p[2]         = tip->x - ux * hl * 0.4f - uy * hl * 0.45f;
+        p.p[3]         = tip->y - uy * hl * 0.4f + ux * hl * 0.45f;
+        p.p[4]         = tip->x - ux * hl * 0.4f + uy * hl * 0.45f;
+        p.p[5]         = tip->y - uy * hl * 0.4f - ux * hl * 0.45f;
+        prims.push_back(p);
     }
 
     // Lighting (a zero light_dir selects the shader default), in normalized box space.
+    const Camera& cam = view.camera;
+    auto to_world  = [&](const vec3& p) { return mat4_mul_vec4(view.model, vec4{p, 1.0}).xyz(); };
+    auto model_dir = [&](const vec3& d)
+    { return vec3_normalize(mat4_mul_vec4(view.model, vec4{d, 0.0}).xyz()); };
     vec3 ld = axes.lighting_enabled() ? axes.light_dir() : vec3{0, 0, 0};
     if (vec3_dot(ld, ld) < 0.001)
         ld = {0.5, 0.7, 1.0};
     Lighting3D base_light;
     base_light.cam_pos = cam.position;
-    base_light.light   = pj.model_dir(ld);
+    base_light.light   = model_dir(ld);
     // Headlight (shader_light_dir): from the camera, already in box space.
     if (axes.lighting_enabled() && axes.light_mode() == LightMode::Headlight
         && vec3_length_sq(cam.position - cam.target) > 1e-12)
         base_light.light = vec3_normalize(cam.position - cam.target);
-    base_light.fill_light = pj.model_dir({-0.3, -0.5, 0.4});
+    base_light.fill_light = model_dir({-0.3, -0.5, 0.4});
     base_light.enabled    = axes.lighting_enabled();
     {
         // Normal matrix = inverse transpose of the model's 3x3 part, whose
         // columns are the cross products of the model columns (over det).
-        const auto&  m = pj.model.m;
+        const auto&  m = view.model.m;
         const vec3   c0{m[0], m[1], m[2]}, c1{m[4], m[5], m[6]}, c2{m[8], m[9], m[10]};
         const double det = vec3_dot(c0, vec3_cross(c1, c2));
         const double inv = std::fabs(det) > 1e-30 ? 1.0 / det : 1.0;
@@ -2472,16 +2416,15 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const LegendConfig& legen
     // Depth cue (apply_depth_cue in the 3D shaders): fade towards the
     // background by strength (series depth shade, at least Axes3D::fog())
     // times the depth of the point within the box.
-    const mat4 view_m   = cam.view_matrix();
-    float      cue_near = 0.0f, cue_far = 0.0f;
-    axes3d_box::depth_cue_range(view_m, cue_near, cue_far);
+    float cue_near = 0.0f, cue_far = 0.0f;
+    axes3d_box::depth_cue_range(view.view, cue_near, cue_far);
     auto cue = [&](const Color& base, const vec3& data_pos, float strength)
     {
         const float sv = std::max(strength, axes.fog());
         if (!(sv > 0.0f))
             return base;
         const float t =
-            sv * axes3d_box::depth_cue_t(view_m, cue_near, cue_far, pj.to_world(data_pos));
+            sv * axes3d_box::depth_cue_t(view.view, cue_near, cue_far, to_world(data_pos));
         const Color& bg = st.background;
         return Color{base.r + (bg.r - base.r) * t,
                      base.g + (bg.g - base.g) * t,
@@ -2521,7 +2464,7 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const LegendConfig& legen
                 if (!ok)
                     break;
                 dv[k] = {v[vi * 6], v[vi * 6 + 1], v[vi * 6 + 2]};
-                wv[k] = pj.to_world(dv[k]);
+                wv[k] = to_world(dv[k]);
                 nn[k] = lt.world_normal({v[vi * 6 + 3], v[vi * 6 + 4], v[vi * 6 + 5]});
                 ok    = finite3(dv[k]) && inside_box(wv[k]);
             }
@@ -2576,10 +2519,14 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const LegendConfig& legen
             const auto x = s3->x_data(), y = s3->y_data(), z = s3->z_data();
             for (size_t i = 0; i < s3->point_count(); ++i)
             {
-                Prim3D p;
-                if (!finite3({x[i], y[i], z[i]})
-                    || !pj.project(x[i], y[i], z[i], p.p[0], p.p[1], p.depth))
+                const vec3 data{x[i], y[i], z[i]};
+                const auto at = finite3(data) ? view.project(data) : std::nullopt;
+                if (!at)
                     continue;
+                Prim3D p;
+                p.p[0]  = at->x;
+                p.p[1]  = at->y;
+                p.depth = at->depth;
                 p.group = gi;
                 p.kind  = Prim3D::Marker;
                 // Per-point colour (colormap) and size, as scatter3d.vert draws them.
@@ -2649,8 +2596,8 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const LegendConfig& legen
                 {
                     if (!finite3(a) || !finite3(b))
                         return;
-                    const vec3 wa = pj.to_world(a);
-                    const vec3 wb = pj.to_world(b);
+                    const vec3 wa = to_world(a);
+                    const vec3 wb = to_world(b);
                     if (!inside_box(wa) || !inside_box(wb))
                         return;
                     const double mz = 0.5 * (a.z + b.z);
@@ -2711,7 +2658,7 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const LegendConfig& legen
                             {
                                 const auto& q = quad[static_cast<size_t>(tri[k])];
                                 dv[k]         = vtx(i + q[0], j + q[1]);
-                                wv[k]         = pj.to_world(dv[k]);
+                                wv[k]         = to_world(dv[k]);
                                 ok            = finite3(dv[k]) && inside_box(wv[k]);
                                 if (ok)
                                 {
@@ -2749,10 +2696,10 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const LegendConfig& legen
                 auto vtx = [&](size_t i, size_t j) { return vec3{xg[j], yg[i], zv[i * uc + j]}; };
                 // Sort depth of an edge point moved 1% of the box towards the
                 // camera, so the edge paints over the faces around it.
-                const mat4 vp_world     = mat4_mul(proj, view_m);
+                const mat4 vp_world     = mat4_mul(view.projection, view.view);
                 auto       pulled_depth = [&](const vec3& d)
                 {
-                    vec3       w   = pj.to_world(d);
+                    vec3       w   = to_world(d);
                     const vec3 dir = cam.position - w;
                     if (vec3_length_sq(dir) > 1e-12)
                         w += vec3_normalize(dir) * (0.01 * 2.0 * Axes3D::box_half_size());
@@ -2763,7 +2710,7 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const LegendConfig& legen
                 {
                     if (!finite3(a) || !finite3(b))
                         return;
-                    if (!inside_box(pj.to_world(a)) || !inside_box(pj.to_world(b)))
+                    if (!inside_box(to_world(a)) || !inside_box(to_world(b)))
                         return;
                     const size_t n0 = prims.size();
                     const Color  cc = cue(Color{ec.r, ec.g, ec.b, 1.0f}, (a + b) * 0.5, 0.0f);
@@ -2784,7 +2731,7 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const LegendConfig& legen
             // Contour projection on the box floor (the back z pane).
             if (surf->contour_projection())
             {
-                const double    floor_z = axes3d_box::back_plane(faces, 2, lo, hi);
+                const double    floor_z = axes3d_box::back_plane(view.faces, 2, view.lo, view.hi);
                 const Colormap& cmd     = surf->cmap();
                 const double    c_lo    = surf->colormap_min();
                 const double    c_rng   = static_cast<double>(surf->colormap_max()) - c_lo;
@@ -2822,8 +2769,8 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const LegendConfig& legen
                     continue;
                 const vec3 a{v[ia * 6], v[ia * 6 + 1], v[ia * 6 + 2]};
                 const vec3 b{v[ib * 6], v[ib * 6 + 1], v[ib * 6 + 2]};
-                if (!finite3(a) || !finite3(b) || !inside_box(pj.to_world(a))
-                    || !inside_box(pj.to_world(b)))
+                if (!finite3(a) || !finite3(b) || !inside_box(to_world(a))
+                    || !inside_box(to_world(b)))
                     continue;
                 const Color cc = cue(col, (a + b) * 0.5, 0.0f);
                 add_segment(gi, a, b, axes.fog() > 0.0f ? &cc : nullptr);
@@ -2907,7 +2854,8 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const LegendConfig& legen
                 put_num(d, p.p[5]);
                 d += 'Z';
                 VectorStyle s;
-                s.fill = VectorPaint::rgb(p.color);
+                if (p.has_color)
+                    s.fill = VectorPaint::rgb(p.color);
                 if (g.seam_stroke)
                     s.stroke = VectorPaint::rgb(p.color);
                 if (p.opacity < 1.0f)
@@ -2939,186 +2887,40 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const LegendConfig& legen
         c.w.end_group();
     c.w.end_group();   // end clipped group
 
-    // ── Labels: title first, then axis arrows, then tick labels without overlap ──
+    // ── Labels, on top of everything ──
     // AxisStyle sizes / tick colour (unset → theme), as in the renderer.
-    const AxisTextMetrics tm3               = axis_text_metrics(axes);
-    const Color           tick_col3         = axis_color_is_set(axes.axis_style().tick_color)
-                                                  ? axes.axis_style().tick_color
-                                                  : st.tick_label;
-    const auto            axes3_title_width = [&tm3](const std::string& t, LabelFont f)
-    { return measure_text_width(t, tm3.title_font_px(f)); };
-    std::vector<Box2> placed;
-    if (!axes.get_title().empty())
-    {
-        const FittedLabel fit     = fit_axes3d_title(axes.get_title(), vp.w, axes3_title_width);
-        const float       font_px = tm3.title_font_px(fit.font) * fit.scale;
-        const float       tw      = axes3_title_width(fit.text, fit.font) * fit.scale;
-        const float       cx      = vp.x + vp.w * 0.5f;
-        // Above the viewport, in the cell's top margin (as in the raster export).
-        const float ty = std::max(vp.y - font_px - tm3.px(5.0f), 2.0f);
-        if (!fit.text.empty())
-            placed.push_back({cx - tw * 0.5f, ty, cx + tw * 0.5f, ty + font_px});
-        emit_fitted_label(c.w,
-                          fit,
-                          tm3.title_font_px(fit.font),
-                          axes.get_title(),
-                          cx,
-                          ty,
-                          st.text_primary,
-                          "middle",
-                          VAlign::Top,
-                          TextExtra{true});
-    }
+    const AxisTextMetrics tm       = axis_text_metrics(axes);
+    const Color           tick_col = axis_color_is_set(axes.axis_style().tick_color)
+                                         ? axes.axis_style().tick_color
+                                         : st.tick_label;
+    auto                  measure  = [](const std::string& t, float font_px) -> TextSize
+    { return {measure_text_width(t, font_px), font_px}; };
+    const Axes3DLabels text = axes3d_labels(
+        axes,
+        view,
+        ticks,
+        cell,
+        {[&](const std::string& t) { return measure(t, tm.tick_px); },
+         [&](const std::string& t) { return measure(t, tm.label_px); },
+         [&](const std::string& t, LabelFont f) { return measure(t, tm.title_font_px(f)); }});
+    emit_fitted_label(c.w,
+                      text.title,
+                      tm.title_font_px(text.title.font),
+                      axes.get_title(),
+                      text.title_rect.x + text.title_rect.w * 0.5f,
+                      text.title_rect.y,
+                      st.text_primary,
+                      "middle",
+                      VAlign::Top,
+                      TextExtra{true});
+    for (const auto& t : text.arrows)
+        emit_text(c.w, t.text, t.x, t.y, tm.label_px, t.color, anchor_name(t.halign), t.valign);
+    c.w.begin_group(named_group(4, "tick-labels"));
+    for (const PlacedText3D& t : text.ticks)
+        emit_text(c.w, t.text, t.x, t.y, tm.tick_px, tick_col, anchor_name(t.halign), t.valign);
+    c.w.end_group();
 
-    // Axis arrows (X red, Y green, Z blue) leaving the max corners (render_arrows).
-    struct Arrow
-    {
-        vec3        a, b;
-        Color       color;
-        std::string label;
-    };
-    const double len[3] = {(hi[0] - lo[0]) * 0.18, (hi[1] - lo[1]) * 0.18, (hi[2] - lo[2]) * 0.18};
-    const Arrow  arrows[3] = {
-        {{hi[0], lo[1], lo[2]},
-          {hi[0] + len[0], lo[1], lo[2]},
-          {0.90f, 0.27f, 0.27f, 0.86f},
-          axes3d_arrow_label(axes.get_xlabel(), "X", axes.compute_x_ticks().offset_label)},
-        {{lo[0], hi[1], lo[2]},
-          {lo[0], hi[1] + len[1], lo[2]},
-          {0.27f, 0.78f, 0.27f, 0.86f},
-          axes3d_arrow_label(axes.get_ylabel(), "Y", axes.compute_y_ticks().offset_label)},
-        {{lo[0], lo[1], hi[2]},
-          {lo[0], lo[1], hi[2] + len[2]},
-          {0.31f, 0.51f, 1.00f, 0.86f},
-          axes3d_arrow_label(axes.get_zlabel(), "Z", axes.compute_z_ticks().offset_label)},
-    };
-    for (const auto& a : arrows)
-    {
-        float ax = 0, ay = 0, ad = 0, bx = 0, by = 0, bd = 0;
-        if (!pj.project(a.a.x, a.a.y, a.a.z, ax, ay, ad)
-            || !pj.project(a.b.x, a.b.y, a.b.z, bx, by, bd))
-            continue;
-        const float dx = bx - ax;
-        const float dy = by - ay;
-        const float dl = std::sqrt(dx * dx + dy * dy);
-        {
-            VectorStyle s = stroke_style(a.color, 3.0f, a.color.a);
-            s.cls         = "axis-arrow";
-            s.cap         = VectorLineCap::Round;
-            c.w.line(4, ax, ay, bx, by, s);
-        }
-        if (dl > 1.0f)
-        {
-            const float       ux      = dx / dl;
-            const float       uy      = dy / dl;
-            const float       hl      = std::min(9.0f, dl * 0.5f);
-            const VectorPoint head[3] = {
-                {bx + ux * hl * 0.6f, by + uy * hl * 0.6f},
-                {bx - ux * hl * 0.4f - uy * hl * 0.45f, by - uy * hl * 0.4f + ux * hl * 0.45f},
-                {bx - ux * hl * 0.4f + uy * hl * 0.45f, by - uy * hl * 0.4f - ux * hl * 0.45f}};
-            c.w.polygon(4, head, fill_style(a.color, a.color.a));
-        }
-        const std::string& lbl = a.label;
-        float              lx  = bx + (dl > 1.0f ? dx / dl * 8.0f : 8.0f);
-        float              ly  = by + (dl > 1.0f ? dy / dl * 8.0f : 0.0f);
-        const float        lw  = measure_text_width(lbl, tm3.label_px);
-        const float        hh  = tm3.label_px * 0.5f;
-        Box2               r{lx, ly - hh, lx + lw, ly + hh};
-        if (overlaps_any(r, placed, 2.0f))
-        {
-            lx = bx + 8.0f;
-            for (const auto& o : placed)
-            {
-                const Box2 mv{lx, ly - hh, lx + lw, ly + hh};
-                if (mv.x0 < o.x1 && mv.x1 > o.x0 && mv.y0 < o.y1 && mv.y1 > o.y0)
-                    ly += o.y1 - mv.y0 + 2.0f;
-            }
-            r = {lx, ly - hh, lx + lw, ly + hh};
-        }
-        placed.push_back(r);
-        emit_text(c.w, lbl, lx, ly, tm3.label_px, a.color, "start", VAlign::Middle);
-    }
-
-    // Tick labels: same anchors as render_geometry.cpp (horizontal axes along
-    // the bottom edge nearest the camera, the vertical axis on the leftmost edge).
-    {
-        const vec3   view_dir  = vec3_normalize(cam.target - cam.position);
-        const int    up_idx    = faces.up_axis;
-        const int    h_a       = 0;
-        const int    h_b       = up_idx == 2 ? 1 : 2;
-        const double view_c[3] = {view_dir.x, view_dir.y, view_dir.z};
-        double       tick_off[3];
-        for (int i = 0; i < 3; ++i)
-            tick_off[i] = (hi[i] - lo[i]) * 0.04;
-        // Near side of an axis (opposite its back face), pushed out by the offset.
-        auto near_edge = [&](int axis)
-        {
-            return faces.back_hi[static_cast<size_t>(axis)] ? lo[axis] - tick_off[axis]
-                                                            : hi[axis] + tick_off[axis];
-        };
-        double vert_corner[3] = {lo[0], lo[1], lo[2]};
-        for (int i : {h_a, h_b})
-            vert_corner[i] = faces.up_corner_hi[static_cast<size_t>(i)] ? hi[i] : lo[i];
-        c.w.begin_group(named_group(4, "tick-labels"));
-        for (int axis = 0; axis < 3; ++axis)
-        {
-            // Looking straight down an axis collapses its ticks onto a point.
-            if (std::fabs(view_c[axis]) > 0.98)
-                continue;
-            const auto ticks    = axis == 0   ? axes.compute_x_ticks()
-                                  : axis == 1 ? axes.compute_y_ticks()
-                                              : axes.compute_z_ticks();
-            const bool vertical = axis == up_idx;
-            float      last_x = 0, last_y = 0;
-            bool       has_last = false;
-            // The second horizontal axis leaves the shared front corner to the
-            // first (render_geometry.cpp), so the two end labels do not read as one.
-            const double corner_v = faces.back_hi[static_cast<size_t>(axis)] ? lo[axis] : hi[axis];
-            const double corner_tol = (hi[axis] - lo[axis]) * 0.1;
-            for (size_t i = 0; i < ticks.positions.size() && i < ticks.labels.size(); ++i)
-            {
-                if (axis == h_b && std::fabs(ticks.positions[i] - corner_v) <= corner_tol)
-                    continue;
-                double p[3];
-                p[axis] = ticks.positions[i];
-                if (vertical)
-                {
-                    p[h_a] = vert_corner[h_a];
-                    p[h_b] = vert_corner[h_b];
-                }
-                else
-                {
-                    const int other = 3 - axis - up_idx;
-                    p[other]        = near_edge(other);
-                    p[up_idx]       = lo[up_idx];
-                }
-                float sx = 0, sy = 0, d = 0;
-                if (!pj.project(p[0], p[1], p[2], sx, sy, d))
-                    continue;
-                if (has_last && std::hypot(sx - last_x, sy - last_y) < 18.0f)
-                    continue;
-                last_x                 = sx;
-                last_y                 = sy;
-                has_last               = true;
-                const std::string& t   = ticks.labels[i];
-                const float        w   = measure_text_width(t, tm3.tick_px);
-                const float        h   = tm3.tick_px * 0.5f;
-                const float        pad = tm3.px(5.0f);
-                const Box2         r   = vertical ? Box2{sx - pad - w, sy - h, sx - pad, sy + h}
-                                                  : Box2{sx - w * 0.5f, sy, sx + w * 0.5f, sy + 2 * h};
-                if (overlaps_any(r, placed, 2.0f))
-                    continue;
-                placed.push_back(r);
-                if (vertical)
-                    emit_text(c.w, t, sx - pad, sy, tm3.tick_px, tick_col3, "end", VAlign::Middle);
-                else
-                    emit_text(c.w, t, sx, sy, tm3.tick_px, tick_col3, "middle", VAlign::Top);
-            }
-        }
-        c.w.end_group();
-    }
-
-    emit_legend(c, axes, legend);
+    emit_legend(c, axes, figure.legend());
     c.w.end_group();
 }
 
@@ -3266,7 +3068,7 @@ void draw_vector_scene(const Figure&        figure,
     {
         if (auto* a3 = dynamic_cast<const Axes3D*>(base.get()))
         {
-            emit_axes_3d(c, *a3, figure.legend());
+            emit_axes_3d(c, *a3, figure);
             emit_colorbar(c, *a3);
         }
     }

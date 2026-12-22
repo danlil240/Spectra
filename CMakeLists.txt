@@ -384,7 +384,6 @@ foreach(_ui_src
     src/ui/animation/camera_animator.cpp
     src/ui/animation/animation_curve_editor.cpp
     src/ui/animation/mode_transition.cpp
-    src/ui/imgui/axes3d_renderer.cpp
     src/ui/window/window_manager.cpp
     src/ui/window/window_glfw_callbacks.cpp
     src/ui/window/window_lifecycle.cpp

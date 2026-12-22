@@ -106,6 +106,9 @@ summarise the main changes rather than listing every commit.
   `y_offset()`.
 - Minor ticks on a `twinx()` axes with a logarithmic x axis no longer add ticks to the x axis the
   two share.
+- SVG and PDF exports draw the box of a 3D axes as the screen does: its edges have tick marks, a
+  long axis name no longer removes tick labels, labels that do not fit in the subplot are left out,
+  a zoomed-in plot fills the subplot's margins, and a surface covers the axis arrows behind it.
 
 ## [0.6.0] - 2026-12-18
 

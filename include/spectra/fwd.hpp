@@ -53,7 +53,6 @@ class FrameScheduler;
 class AnimationBuilder;
 class GestureRecognizer;
 class Camera;
-class Axes3DRenderer;
 
 class BoxZoomOverlay;
 class CommandRegistry;

@@ -8,6 +8,7 @@
 
 #include "backend.hpp"
 #include "data/line_density.hpp"
+#include "draw/axes3d_view.hpp"
 #include "draw/series_module.hpp"
 #include "gpu_command_list.hpp"
 #include "series_type_registry.hpp"
@@ -31,6 +32,7 @@ enum class CVDType;
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -100,17 +102,6 @@ ExportViewport compute_export_viewport(uint32_t figure_width,
 // LightMode::Headlight: the direction towards the camera, expressed in data
 // space (the shaders apply the model matrix to it).
 vec3 shader_light_dir(const Axes3D& axes);
-
-// Region a 3D axes may draw into: its viewport `vp` grown into the layout margins
-// of its subplot cell (each side by the figure's margin, at most a quarter of
-// the viewport size), clamped to the fig_w x fig_h figure.  Axis arrows, tick
-// labels and the title of a 3D axes may extend into it.  `margin_scale` scales
-// the figure's margins (the axes' text scale: the UI scale on screen).
-Rect axes3d_cell_rect(const Rect&        vp,
-                      const FigureStyle& style,
-                      float              fig_w,
-                      float              fig_h,
-                      float              margin_scale = 1.0f);
 
 class Renderer
 {
@@ -342,9 +333,8 @@ class Renderer
                      uint32_t    fig_width,
                      uint32_t    fig_height,
                      const Rect* scissor = nullptr);
-    void render_grid(AxesBase& axes, const Rect& viewport);
-    void render_bounding_box(Axes3D& axes, const Rect& viewport);
-    void render_tick_marks(Axes3D& axes, const Rect& viewport);
+    // Grid planes, box, tick marks and arrows of a 3D axes.
+    void render_axes3d_frame(Axes3D& axes, const Axes3DView& view);
 
     // Visible x-range for 2D culling (nullopt = draw all)
     struct VisibleRange
@@ -420,7 +410,7 @@ class Renderer
                                    float  far_clip,
                                    float* m);
 
-    void render_arrows(Axes3D& axes, const Rect& viewport);
+    void render_arrows(Axes3D& axes, const Axes3DView& view);
     // Fills the depth cue fields of a 3D axes' frame UBO (its view must be set).
     void set_depth_cue(FrameUBO& ubo, const Axes3D& axes);
 
@@ -516,49 +506,36 @@ class Renderer
         // Per-slot to avoid CPU/GPU hazard: with MAX_FRAMES_IN_FLIGHT=2, frame N
         // reads slot[0] while frame N+1 writes slot[1], and vice-versa.
         BufferHandle grid_buffer[FRAME_BUFFER_SLOTS];
-        size_t       grid_capacity[FRAME_BUFFER_SLOTS]     = {};
-        uint32_t     grid_vertex_count[FRAME_BUFFER_SLOTS] = {};
+        size_t       grid_capacity[FRAME_BUFFER_SLOTS] = {};
         BufferHandle minor_grid_buffer[FRAME_BUFFER_SLOTS];
         size_t       minor_grid_capacity[FRAME_BUFFER_SLOTS] = {};
         // 2D text-annotation arrows (screen-space triangles, per-slot)
         BufferHandle annotation_buffer[FRAME_BUFFER_SLOTS];
         size_t       annotation_capacity[FRAME_BUFFER_SLOTS] = {};
-        // 3D bounding box edges (12 lines = 24 vec3 vertices).
-        // Per-slot (like grid_buffer) so an in-flight frame never reads a
-        // buffer that the next frame is overwriting.
-        BufferHandle bbox_buffer[FRAME_BUFFER_SLOTS];
-        size_t       bbox_capacity[FRAME_BUFFER_SLOTS]     = {};
-        uint32_t     bbox_vertex_count[FRAME_BUFFER_SLOTS] = {};
-        // 3D tick mark lines (per-slot)
-        BufferHandle tick_buffer[FRAME_BUFFER_SLOTS];
-        size_t       tick_capacity[FRAME_BUFFER_SLOTS]     = {};
-        uint32_t     tick_vertex_count[FRAME_BUFFER_SLOTS] = {};
-        // 3D arrow shaft lines + arrowhead triangles
-        BufferHandle arrow_line_buffer;
-        size_t       arrow_line_capacity     = 0;
-        uint32_t     arrow_line_vertex_count = 0;
+        // Lines of a 3D axes (vec3 vertices).  Each slot keeps its own until what
+        // they are made from changes.
+        struct Lines3D
+        {
+            struct Key
+            {
+                double               lo[3], hi[3];   // axes limits
+                axes3d_box::BoxFaces faces;
+                int                  selection                    = 0;   // grid planes / box style
+                bool                 operator==(const Key&) const = default;
+            };
+            BufferHandle       buffer[FRAME_BUFFER_SLOTS];
+            size_t             capacity[FRAME_BUFFER_SLOTS]     = {};
+            uint32_t           vertex_count[FRAME_BUFFER_SLOTS] = {};
+            std::optional<Key> key[FRAME_BUFFER_SLOTS];
+        };
+        Lines3D grid3d;
+        Lines3D box3d;
+        Lines3D ticks3d;
+        // 3D arrows
         BufferHandle arrow_tri_buffer[FRAME_BUFFER_SLOTS];
         size_t       arrow_tri_capacity[FRAME_BUFFER_SLOTS]     = {};
         uint32_t     arrow_tri_vertex_count[FRAME_BUFFER_SLOTS] = {};
 
-        // Per-function cached axis limits — each render function (grid, bbox,
-        // ticks) needs its own cache because they run sequentially and would
-        // clobber a shared cache, causing later functions to skip regeneration.
-        struct CachedLimits
-        {
-            double xmin = 0, xmax = 0;
-            double ymin = 0, ymax = 0;
-            double zmin = 0, zmax = 0;
-            int    key   = 0;   // 3D: box style / back-face / tick-edge selection
-            bool   valid = false;
-        };
-        // Per-slot caches: each in-flight slot independently tracks whether its
-        // buffer contents are still valid, allowing cache reuse when limits are
-        // stable while still performing the upload when a slot first activates.
-        CachedLimits grid_cache[FRAME_BUFFER_SLOTS];
-        CachedLimits bbox_cache[FRAME_BUFFER_SLOTS];
-        CachedLimits tick_cache[FRAME_BUFFER_SLOTS];
-        int          cached_grid_planes[FRAME_BUFFER_SLOTS] = {};   // for 3D grid plane mask
         // Camera-relative rendering: current view center for 2D axes.
         // Grid and border vertices are generated relative to this origin.
         double view_center_x = 0.0;
@@ -874,11 +851,8 @@ class Renderer
     double line_px_per_unit_y_ = 1.0;
 
     // Reusable scratch buffers for per-frame vertex generation.
-    // Avoids heap allocations in render_grid, render_bounding_box, render_tick_marks.
+    // Avoids heap allocations in render_grid_2d and render_axes3d_frame.
     std::vector<float> grid_scratch_;
-    std::vector<float> bbox_scratch_;
-    std::vector<float> tick_scratch_;
-    std::vector<float> arrow_line_scratch_;
     std::vector<float> arrow_tri_scratch_;
 
     // Per-figure GPU buffers for screen-space overlay (border + tick marks).

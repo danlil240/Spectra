@@ -4,7 +4,6 @@
 #include <spectra/math3d.hpp>
 
 #include "../../src/core/axes3d.hpp"
-#include "../../src/ui/imgui/axes3d_renderer.hpp"
 #include "../../src/ui/camera/camera.hpp"
 
 using namespace spectra;
@@ -245,63 +244,6 @@ void test_axes3d_series_storage()
     std::cout << "✓ test_axes3d_series_storage passed\n";
 }
 
-void test_axes3d_bounding_box_vertices()
-{
-    // Test that BoundingBoxData::generate produces 24 vertices (12 edges × 2 endpoints)
-    Axes3DRenderer::BoundingBoxData bbox;
-    vec3                            min_corner = {-1.0f, -2.0f, -3.0f};
-    vec3                            max_corner = {1.0f, 2.0f, 3.0f};
-    bbox.generate(min_corner, max_corner);
-
-    assert(bbox.edge_vertices.size() == 24);
-
-    // Verify all vertices are at corners (each coordinate should be min or max)
-    for (const auto& v : bbox.edge_vertices)
-    {
-        assert(v.x == min_corner.x || v.x == max_corner.x);
-        assert(v.y == min_corner.y || v.y == max_corner.y);
-        assert(v.z == min_corner.z || v.z == max_corner.z);
-    }
-
-    std::cout << "✓ test_axes3d_bounding_box_vertices passed\n";
-}
-
-void test_axes3d_tick_mark_positions()
-{
-    // Test that TickMarkData generates correct positions
-    Axes3D axes;
-    axes.xlim(0.0f, 10.0f);
-    axes.ylim(-5.0f, 5.0f);
-    axes.zlim(0.0f, 100.0f);
-
-    Axes3DRenderer::TickMarkData tick_data;
-    vec3                         min_corner = {0.0f, -5.0f, 0.0f};
-    vec3                         max_corner = {10.0f, 5.0f, 100.0f};
-
-    tick_data.generate_x_ticks(axes, min_corner, max_corner);
-    auto x_ticks = axes.compute_x_ticks();
-    assert(tick_data.positions.size() == x_ticks.positions.size());
-    assert(tick_data.labels.size() == x_ticks.labels.size());
-
-    // X tick positions should be at y=y_min, z=z_min
-    for (size_t i = 0; i < tick_data.positions.size(); ++i)
-    {
-        assert(tick_data.positions[i].x == static_cast<float>(x_ticks.positions[i]));
-        assert(tick_data.positions[i].y == min_corner.y);
-        assert(tick_data.positions[i].z == min_corner.z);
-    }
-
-    tick_data.generate_y_ticks(axes, min_corner, max_corner);
-    auto y_ticks = axes.compute_y_ticks();
-    assert(tick_data.positions.size() == y_ticks.positions.size());
-
-    tick_data.generate_z_ticks(axes, min_corner, max_corner);
-    auto z_ticks = axes.compute_z_ticks();
-    assert(tick_data.positions.size() == z_ticks.positions.size());
-
-    std::cout << "✓ test_axes3d_tick_mark_positions passed\n";
-}
-
 void test_axes3d_world_to_screen_projection()
 {
     // Test that Camera MVP projection produces sensible screen coordinates
@@ -399,8 +341,6 @@ int main()
     test_axes3d_tick_range_edge_cases();
     test_axes3d_camera_target_update();
     test_axes3d_series_storage();
-    test_axes3d_bounding_box_vertices();
-    test_axes3d_tick_mark_positions();
     test_axes3d_world_to_screen_projection();
     test_axes3d_reset_camera_and_autofit();
 

@@ -21,6 +21,7 @@
 #include <spectra/series3d.hpp>
 #include <spectra/series_shapes3d.hpp>
 
+#include "core/axes3d.hpp"
 #include "render/renderer.hpp"
 #include "ui/theme/theme.hpp"
 
@@ -349,5 +350,135 @@ TEST(Axes3DDraws, EverySceneDrawsAndExports)
             EXPECT_NE(svg.find("axes3d"), std::string::npos);
             write_file(name + ".svg", svg);
             write_file(name + ".pdf", PdfExporter::to_string(fig));
+        }
+}
+
+namespace
+{
+
+struct SvgText
+{
+    std::string text;
+    float       x = 0.0f, y = 0.0f;
+};
+
+// Every text element of an SVG, in document order.
+std::vector<SvgText> texts_of(const std::string& svg)
+{
+    std::vector<SvgText> out;
+    for (size_t at = svg.find("<text"); at != std::string::npos; at = svg.find("<text", at + 1))
+    {
+        const std::string tag = svg.substr(at, svg.find("</text>", at) - at);
+        out.push_back({tag.substr(tag.find('>') + 1),
+                       std::stof(tag.substr(tag.find(" x=\"") + 4)),
+                       std::stof(tag.substr(tag.find(" y=\"") + 4))});
+    }
+    return out;
+}
+
+size_t count_of(const std::string& text, const std::string& part)
+{
+    size_t n = 0;
+    for (size_t at = text.find(part); at != std::string::npos; at = text.find(part, at + 1))
+        ++n;
+    return n;
+}
+
+}   // namespace
+
+// The marks on the box edges that carry the tick labels.
+TEST(Axes3DDraws, TickMarksAreExported)
+{
+    Figure fig({.width = 600, .height = 500});
+    auto&  ax = fig.subplot3d(1, 1, 1);
+    ax.line3d(kX, kY, kZ);
+    fig.compute_layout();
+    const std::string svg = SvgExporter::to_string(fig);
+    EXPECT_GE(count_of(svg, "class=\"tick-marks\""), 1u);
+}
+
+// 3D text is not clipped: a label outside the subplot's cell would print over
+// the neighbouring plot, so the window drops it.
+TEST(Axes3DDraws, ExportedLabelsStayInTheirCell)
+{
+    Figure fig({.width = 900, .height = 700});
+    auto&  ax = fig.subplot3d(2, 2, 4);
+    ax.line3d(kX, kY, kZ);
+    ax.camera().set_elevation(5.0f).set_distance(4.4f);   // zoomed in: the box is larger
+    fig.compute_layout();
+    const Rect cell   = axes3d_cell_rect(ax.viewport(), fig.style(), 900.0f, 700.0f);
+    const auto labels = texts_of(SvgExporter::to_string(fig));
+    for (const SvgText& t : labels)
+    {
+        SCOPED_TRACE(t.text);
+        EXPECT_GE(t.x, cell.x - 1.0f);
+        EXPECT_GE(t.y, cell.y - 1.0f);
+        EXPECT_LE(t.x, cell.x + cell.w + 1.0f);
+        EXPECT_LE(t.y, cell.y + cell.h + 1.0f);
+    }
+}
+
+// The box and the arrows are larger than the viewport: like the window, the
+// export clips them to the cell.
+TEST(Axes3DDraws, ExportClipsToTheCell)
+{
+    Figure fig({.width = 600, .height = 500});
+    auto&  ax = fig.subplot3d(1, 1, 1);
+    ax.line3d(kX, kY, kZ);
+    fig.compute_layout();
+    const Rect cell = axes3d_cell_rect(ax.viewport(), fig.style(), 600.0f, 500.0f);
+    ASSERT_GT(cell.w, ax.viewport().w + 10.0f);
+    const std::string svg  = SvgExporter::to_string(fig);
+    const std::string clip = svg.substr(svg.find("<clipPath"), 200);
+    EXPECT_NEAR(std::stof(clip.substr(clip.find(" width=\"") + 8)), cell.w, 0.1f);
+}
+
+// An arrow behind a surface is covered by it, as in the window.
+TEST(Axes3DDraws, ExportSortsTheArrowsWithTheSeries)
+{
+    Figure fig({.width = 600, .height = 500});
+    auto&  ax = fig.subplot3d(1, 1, 1);
+    ax.surface(kGrid, kGrid, heights());
+    ax.camera().set_azimuth(200.0f);   // the x arrow leaves the far side of the box
+    fig.compute_layout();
+    const std::string svg = SvgExporter::to_string(fig);
+    ASSERT_NE(svg.find("axis-arrow"), std::string::npos);
+    EXPECT_LT(svg.find("axis-arrow"), svg.rfind("class=\"surface\""));
+    // The head has the colour of its axis.
+    const size_t head = svg.find("class=\"axis-arrow-head\" fill=\"#e64646\"");
+    ASSERT_NE(head, std::string::npos);
+    const std::string group = svg.substr(head, svg.find("</g>", head) - head);
+    EXPECT_EQ(group.find("fill=\"#000000\""), std::string::npos) << group;
+}
+
+// Tick labels are placed first; an arrow label gives way to them, not they to it.
+TEST(Axes3DDraws, ExportKeepsTheTickLabelsOfTheWindow)
+{
+    for (const float azimuth : {20.0f, 45.0f, 110.0f, 200.0f, 290.0f})
+        for (const float elevation : {8.0f, 30.0f, 70.0f})
+        {
+            SCOPED_TRACE(std::to_string(azimuth) + "/" + std::to_string(elevation));
+            Figure fig({.width = 420, .height = 360});
+            auto&  ax = fig.subplot3d(1, 1, 1);
+            ax.line3d(kX, kY, kZ);
+            ax.camera().set_azimuth(azimuth).set_elevation(elevation);
+            fig.compute_layout();
+
+            Figure named({.width = 420, .height = 360});
+            auto&  other = named.subplot3d(1, 1, 1);
+            other.line3d(kX, kY, kZ);
+            other.xlabel("the wide label of an axis");
+            other.camera().set_azimuth(azimuth).set_elevation(elevation);
+            named.compute_layout();
+
+            auto ticks = [](const Figure& f)
+            {
+                std::string all;
+                for (const SvgText& t : texts_of(SvgExporter::to_string(f)))
+                    if (t.text.find_first_not_of("0123456789.-") == std::string::npos)
+                        all += t.text + " ";
+                return all;
+            };
+            EXPECT_EQ(ticks(named), ticks(fig));
         }
 }

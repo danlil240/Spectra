@@ -18,11 +18,11 @@
 #include <spectra/series_stats.hpp>
 #include <vector>
 
+#include "core/axes3d.hpp"
 #include "core/axes3d_box.hpp"
 #include "core/axis_scale.hpp"
 #include "draw/series/modules.hpp"
 #include "core/text_metrics.hpp"
-#include "ui/imgui/axes3d_renderer.hpp"
 #include "ui/theme/theme.hpp"
 #include "ui/viewmodel/figure_view_model.hpp"
 #include "ui/viewmodel/series_view_model.hpp"
@@ -401,17 +401,14 @@ void Renderer::destroy_axes_buffers(AxesGpuData& gpu)
             backend_.destroy_buffer(gpu.grid_buffer[s]);
         if (gpu.minor_grid_buffer[s])
             backend_.destroy_buffer(gpu.minor_grid_buffer[s]);
-        if (gpu.bbox_buffer[s])
-            backend_.destroy_buffer(gpu.bbox_buffer[s]);
-        if (gpu.tick_buffer[s])
-            backend_.destroy_buffer(gpu.tick_buffer[s]);
+        for (const auto* lines : {&gpu.grid3d, &gpu.box3d, &gpu.ticks3d})
+            if (lines->buffer[s])
+                backend_.destroy_buffer(lines->buffer[s]);
         if (gpu.arrow_tri_buffer[s])
             backend_.destroy_buffer(gpu.arrow_tri_buffer[s]);
         if (gpu.annotation_buffer[s])
             backend_.destroy_buffer(gpu.annotation_buffer[s]);
     }
-    if (gpu.arrow_line_buffer)
-        backend_.destroy_buffer(gpu.arrow_line_buffer);
 }
 
 void Renderer::notify_series_removed(const Series* series)
@@ -1010,21 +1007,6 @@ void Renderer::set_depth_cue(FrameUBO& ubo, const Axes3D& axes)
     axes3d_box::depth_cue_range(view_m, ubo.depth_cue_near, ubo.depth_cue_far);
 }
 
-Rect axes3d_cell_rect(const Rect&        vp,
-                      const FigureStyle& style,
-                      float              fig_w,
-                      float              fig_h,
-                      float              margin_scale)
-{
-    auto grow = [margin_scale](float margin, float size)
-    { return std::clamp(margin * margin_scale, 0.0f, size * 0.25f); };
-    const float x0 = std::max(0.0f, vp.x - grow(style.margin_left, vp.w));
-    const float y0 = std::max(0.0f, vp.y - grow(style.margin_top, vp.h));
-    const float x1 = std::min(fig_w, vp.x + vp.w + grow(style.margin_right, vp.w));
-    const float y1 = std::min(fig_h, vp.y + vp.h + grow(style.margin_bottom, vp.h));
-    return Rect{x0, y0, std::max(0.0f, x1 - x0), std::max(0.0f, y1 - y0)};
-}
-
 void unpremultiply_rgba(uint8_t* rgba, size_t pixel_count)
 {
     if (!rgba)
@@ -1250,31 +1232,23 @@ void Renderer::render_axes(AxesBase&   axes,
     // the bounding box, tick marks and axis arrows (all depth-tested), then the
     // series, so nothing in front of the back panes is covered by the grid.
     // 2D grid is rendered in screen-space by render_plot_geometry().
-    if (auto* axes3d = dynamic_cast<Axes3D*>(&axes))
-    {
-        render_grid(axes, viewport);
-        render_bounding_box(*axes3d, viewport);
-        render_tick_marks(*axes3d, viewport);
-        render_arrows(*axes3d, viewport);
-    }
-
     // For 3D axes, sort series by distance from camera for correct transparency.
     // Opaque series render first (front-to-back for early-Z benefit),
     // then transparent series render back-to-front (painter's algorithm).
     if (auto* axes3d = dynamic_cast<Axes3D*>(&axes))
     {
-        const auto& cam       = axes3d->camera();
-        vec3        cam_pos   = cam.position;
-        mat4        model_mat = axes3d->data_to_normalized_matrix();
+        const Axes3DView view = axes3d_view(*axes3d);
+        render_axes3d_frame(*axes3d, view);
+
+        const Camera& cam       = view.camera;
+        const vec3    cam_pos   = cam.position;
+        const mat4&   model_mat = view.model;
 
         // Surface contour projections lie on the back z pane (the floor seen
         // from above), nudged inside the box so the box clip keeps them.
         {
-            const auto   zl    = axes3d->z_limits();
-            const double lo[3] = {0.0, 0.0, zl.min};
-            const double hi[3] = {0.0, 0.0, zl.max};
-            const double fz = axes3d_box::back_plane(axes3d_box::compute_faces(*axes3d), 2, lo, hi);
-            const double inset = (zl.max - zl.min) * 1e-3 * (fz <= zl.min ? 1.0 : -1.0);
+            const double fz    = axes3d_box::back_plane(view.faces, 2, view.lo, view.hi);
+            const double inset = (view.hi[2] - view.lo[2]) * 1e-3 * (fz <= view.lo[2] ? 1.0 : -1.0);
             contour_floor_z_   = static_cast<float>(fz + inset);
         }
 
@@ -1697,9 +1671,7 @@ void Renderer::render_axes(AxesBase&   axes,
     // Tick labels, axis labels, and titles are now rendered by ImGui
 }
 
-// render_grid() — moved to render_geometry.cpp
-// render_bounding_box() — moved to render_3d.cpp
-// render_tick_marks() — moved to render_3d.cpp
+// render_axes3d_frame() — moved to render_3d.cpp
 // render_arrows() — moved to render_3d.cpp
 // render_series() — moved to render_2d.cpp
 // render_selection_highlight() — moved to render_2d.cpp

@@ -215,6 +215,10 @@ class DrawLogBackend : public Backend
         pipelines_[h.id] = type;
         return h;
     }
+    PipelineHandle create_custom_pipeline(const CustomPipelineDesc&) override
+    {
+        return PipelineHandle{next_id_++};
+    }
     BufferHandle create_buffer(BufferUsage, size_t) override
     {
         live_.insert(next_id_);

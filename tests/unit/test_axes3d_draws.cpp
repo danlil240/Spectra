@@ -19,6 +19,7 @@
 
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
+#include <spectra/custom_series.hpp>
 #include <spectra/export.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
@@ -29,6 +30,7 @@
 #include "draw/axes3d_view.hpp"
 #include "draw/series3d_module.hpp"
 #include "render/renderer.hpp"
+#include "render/series_type_registry.hpp"
 #include "ui/theme/theme.hpp"
 
 #include "support/draw_log_backend.hpp"
@@ -589,6 +591,57 @@ TEST(Axes3DDraws, PointWithoutAUsableSizeTakesTheSeriesSize)
                          SvgExporter::to_string(fig)};
     };
     EXPECT_EQ(draw({4.0f, NAN, -1.0f, 8.0f, 5.0f}), draw({4.0f, 7.0f, 0.0f, 8.0f, 5.0f}));
+}
+
+// The dimmed series are those of the other legend entries while one is hovered.
+TEST(Axes3DDraws, ShapesOfTheirOwnColourAreDimmedToo)
+{
+    Figure fig({.width = 1200, .height = 800});
+    auto&  shapes = cell(fig, 1).shapes3d();
+    shapes.box(0, 0, 0, 1, 1, 1).shape_color({1.0f, 0.0f, 0.0f, 1.0f}).box(2, 0, 0, 1, 1, 1);
+    GpuFrame frame(fig);
+    frame.renderer.set_dimmed_series({&shapes});
+    frame.draw(fig);
+    size_t parts = 0;
+    for (const LoggedDraw& d : frame.backend.draws)
+        if (d.pipeline == PipelineType::Mesh3D || d.pipeline == PipelineType::Mesh3D_Transparent)
+        {
+            ++parts;
+            EXPECT_NEAR(d.pc.color[3], Renderer::DIMMED_SERIES_ALPHA, 1e-6f);
+        }
+    EXPECT_EQ(parts, 2u);
+}
+
+// A plugin's shader reads the colour, the opacity or both.
+TEST(Axes3DDraws, PluginSeriesGetTheirOpacity)
+{
+    Figure fig({.width = 1200, .height = 800});
+    auto   series = std::make_unique<CustomSeries>("test_type");
+    series->set_data(kX.data(), kX.size() * sizeof(float), kX.size());
+    series->opacity(0.5f);
+    fig.subplot(1, 1, 1).series_mut().push_back(std::move(series));
+
+    const uint8_t      shader[4] = {};
+    CustomPipelineDesc desc;
+    desc.vert_spirv = desc.frag_spirv = shader;
+    desc.vert_spirv_size = desc.frag_spirv_size = sizeof(shader);
+    float              opacity                  = 0.0f;
+    SeriesTypeRegistry types;
+    types.register_type(
+        "test_type",
+        desc,
+        [](Backend&, const void*, void*&, size_t) { return 0; },
+        [&](Backend&, PipelineHandle, const void*, const float*, const SeriesPushConstants& pc)
+        {
+            opacity = pc.opacity;
+            return 0;
+        },
+        {});
+    GpuFrame frame(fig);
+    frame.renderer.set_series_type_registry(&types);
+    frame.draw(fig);
+    EXPECT_FLOAT_EQ(opacity, 0.5f);
+    frame.renderer.set_series_type_registry(nullptr);
 }
 
 // The numbers of every element of class `cls` drawn in `svg`: the coordinates of

@@ -116,6 +116,8 @@ summarise the main changes rather than listing every commit.
 - A 3D mesh whose vertices are emptied disappears; it stayed on screen.
 - `opacity()` is applied once in windows and PNG images. It was applied twice, so a line, marker,
   bar or surface at 0.5 was drawn at 0.25; SVG and PDF files were right.
+- Pointing at a legend entry fades images, plugin series and 3D shapes with a colour of their own
+  too, like the other series.
 
 ## [0.6.0] - 2026-12-18
 

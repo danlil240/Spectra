@@ -369,10 +369,10 @@ Color Renderer::drawn_color(Series& series, float& opacity) const
     }
     // 'k' / 'w' follow the theme foreground so they stay visible (see theme.hpp).
     color = series_view_color(ui::adapt_series_color_to_theme(color, plot_colors()));
-    color.a *= opacity;
     if (!dimmed_series_.empty()
         && std::find(dimmed_series_.begin(), dimmed_series_.end(), &series) != dimmed_series_.end())
-        color.a *= DIMMED_SERIES_ALPHA;
+        opacity *= DIMMED_SERIES_ALPHA;
+    color.a *= opacity;
     return color;
 }
 
@@ -523,7 +523,8 @@ void Renderer::render_series(Series&             series,
     pc.line_style     = static_cast<uint32_t>(style.line_style);
     pc.marker_type    = static_cast<uint32_t>(style.marker_style);
     pc.marker_size    = style.marker_size;
-    pc.opacity        = 1.0f;   // color[3] holds it
+    // color[3] holds it, but a plugin may read it here (SpectraSeriesPushConst).
+    pc.opacity = gpu.type == SeriesType::Custom ? opacity : 1.0f;
 
     // Camera-relative data_offset: bridges the gap between the series'
     // upload origin and the current view center.  Both origin and view_cx/cy

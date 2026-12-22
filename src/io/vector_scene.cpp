@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdint>
 #include <format>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <set>
@@ -51,6 +52,7 @@
 #include "core/colorbar_layout.hpp"
 #include "core/image_colormap.hpp"
 #include "core/label_layout.hpp"
+#include "draw/axes_frame.hpp"
 #include "draw/data_map.hpp"
 #include "draw/scatter_marker.hpp"
 #include "draw/series_module.hpp"
@@ -1898,69 +1900,58 @@ int clip_rect(SceneContext& c, const Rect& vp)
     return c.w.define_clip_rect(vp.x, vp.y, vp.w, vp.h);
 }
 
-// Minor grid / tick values (data space) of one axis; lo / hi are axis-space
-// limits (render_geometry.cpp).
-std::vector<double> minor_values(ScaleType sc, const std::vector<double>& t, double lo, double hi)
+struct PathPoint
 {
-    return minor_tick_values(sc, t, from_axis_space(sc, lo), from_axis_space(sc, hi));
+    char   command;
+    double x, y;
+};
+
+void append_path(std::string& d, std::initializer_list<PathPoint> points)
+{
+    for (const PathPoint& p : points)
+    {
+        d += p.command;
+        put_num(d, p.x);
+        d += ' ';
+        put_num(d, p.y);
+    }
+}
+
+// Horizontal and vertical lines as path data.
+void append_lines(std::string& d, const std::vector<FrameLine>& lines)
+{
+    for (const FrameLine& l : lines)
+    {
+        const bool vertical = l.x0 == l.x1;
+        d += 'M';
+        put_num(d, l.x0);
+        d += ' ';
+        put_num(d, l.y0);
+        d += vertical ? 'V' : 'H';
+        put_num(d, vertical ? l.y1 : l.x1);
+    }
 }
 
 void emit_grid_2d(SceneContext& c, const Axes& axes, const DataToSvg& m)
 {
     if (!axes.grid_enabled())
         return;
-    const auto&  as      = axes.axis_style();
-    const auto   x_ticks = axes.compute_x_ticks();
-    const auto   y_ticks = axes.compute_y_ticks();
-    const double top     = m.vp_y;
-    const double bottom  = m.vp_y + m.vp_h;
-    const double left    = m.vp_x;
-    const double right   = m.vp_x + m.vp_w;
-
-    auto emit_lines =
-        [&](const std::vector<double>& xs, const std::vector<double>& ys, const Color& col, float w)
+    const auto&     as         = axes.axis_style();
+    const GridLines grid       = grid_lines(axes, m);
+    auto            emit_lines = [&](const std::vector<FrameLine>& lines, const Color& col, float w)
     {
-        std::string d;
-        for (double v : xs)
-        {
-            const double px = m.map_x(v);
-            if (px < left - 0.5 || px > right + 0.5)
-                continue;
-            d += 'M';
-            put_num(d, px);
-            d += ' ';
-            put_num(d, top);
-            d += 'V';
-            put_num(d, bottom);
-        }
-        for (double v : ys)
-        {
-            const double py = m.map_y(v);
-            if (py < top - 0.5 || py > bottom + 0.5)
-                continue;
-            d += 'M';
-            put_num(d, left);
-            d += ' ';
-            put_num(d, py);
-            d += 'H';
-            put_num(d, right);
-        }
-        if (d.empty())
+        if (lines.empty())
             return;
+        std::string d;
+        append_lines(d, lines);
         VectorStyle s = stroke_style(col, w, col.a);
         s.fill        = VectorPaint::none();
         c.w.path(6, d, s);
     };
 
     c.w.begin_group(named_group(4, "grid"));
-    // Log axes: minor lines at 2..9 x 10^k / 1.25..1.75 x 2^k (render_geometry.cpp).
-    if (axes.minor_grid_enabled())
-        emit_lines(minor_values(m.xscale, x_ticks.positions, m.x_min, m.x_max),
-                   minor_values(m.yscale, y_ticks.positions, m.y_min, m.y_max),
-                   c.style.grid_minor,
-                   std::max(1.0f, as.grid_width * 0.5f));
-    emit_lines(x_ticks.positions,
-               y_ticks.positions,
+    emit_lines(grid.minor, c.style.grid_minor, std::max(1.0f, as.grid_width * 0.5f));
+    emit_lines(grid.major,
                as.grid_color.a > 0.0f ? as.grid_color : c.style.grid_major,
                as.grid_width);
     c.w.end_group();
@@ -2075,19 +2066,8 @@ void emit_axes_2d(SceneContext& c, const Axes& axes, const LegendConfig& legend)
     // Grouped / stacked bars: same layout as on screen (before the limits,
     // which may be fixed and then skip the data extent that also syncs it).
     axes.sync_bar_layout();
-    const SvgStyle& st   = c.style;
-    const auto      xlim = axis_space_limits(axes.xscale(), axes.x_limits());
-    const auto      ylim = axis_space_limits(axes.yscale(), axes.y_limits());
-    const DataToSvg m{vp.x,
-                      vp.y,
-                      vp.w,
-                      vp.h,
-                      xlim.min,
-                      xlim.max,
-                      ylim.min,
-                      ylim.max,
-                      axes.xscale(),
-                      axes.yscale()};
+    const SvgStyle& st = c.style;
+    const DataToSvg m  = axes_data_map(axes);
 
     c.w.begin_group(named_group(2, "axes"));
     emit_grid_2d(c, axes, m);
@@ -2130,80 +2110,21 @@ void emit_axes_2d(SceneContext& c, const Axes& axes, const LegendConfig& legend)
     const TickResult& x_tick_text = axes.x_tick_labels_visible() ? x_ticks : no_ticks;
     const TickResult& y_tick_text = axes.y_tick_labels_visible() ? y_ticks : no_ticks;
     {
-        std::string d;
-        if (right_y && axes.twin_host()->despined())
+        const AxesFrame frame = axes_frame(axes, m);
+        std::string     d;
+        const double    left = vp.x, right = vp.x + vp.w, top = vp.y, bottom = vp.y + vp.h;
+        if (frame.right_edge)
+            append_lines(d, {{right, top, right, bottom}});
+        if (frame.border == BorderKind::LeftBottom)
+            append_path(d, {{'M', left, top}, {'L', left, bottom}, {'L', right, bottom}});
+        else if (frame.border == BorderKind::Box)
         {
-            d += 'M';
-            put_num(d, vp.x + vp.w);
-            d += ' ';
-            put_num(d, vp.y);
-            d += 'V';
-            put_num(d, vp.y + vp.h);
-        }
-        if (axes.border_enabled() && axes.despined())
-        {
-            // Left and bottom axis lines only.
-            d += 'M';
-            put_num(d, vp.x);
-            d += ' ';
-            put_num(d, vp.y);
-            d += 'V';
-            put_num(d, vp.y + vp.h);
-            d += 'H';
-            put_num(d, vp.x + vp.w);
-        }
-        else if (axes.border_enabled())
-        {
-            d += 'M';
-            put_num(d, vp.x);
-            d += ' ';
-            put_num(d, vp.y);
-            d += 'H';
-            put_num(d, vp.x + vp.w);
-            d += 'V';
-            put_num(d, vp.y + vp.h);
-            d += 'H';
-            put_num(d, vp.x);
+            append_path(
+                d,
+                {{'M', left, top}, {'L', right, top}, {'L', right, bottom}, {'L', left, bottom}});
             d += 'Z';
         }
-        // Tick marks point out of the plot area, or into it (TickDirection::In).
-        const float dir = axes.tick_direction() == TickDirection::In ? -1.0f : 1.0f;
-        auto        tick_marks =
-            [&](const std::vector<double>& xs, const std::vector<double>& ys, float len)
-        {
-            for (double p : xs)
-            {
-                const double px = m.map_x(p);
-                if (px < vp.x - 0.5 || px > vp.x + vp.w + 0.5)
-                    continue;
-                d += 'M';
-                put_num(d, px);
-                d += ' ';
-                put_num(d, vp.y + vp.h);
-                d += 'v';
-                put_num(d, len * dir);
-            }
-            for (double p : ys)
-            {
-                const double py = m.map_y(p);
-                if (py < vp.y - 0.5 || py > vp.y + vp.h + 0.5)
-                    continue;
-                d += 'M';
-                put_num(d, right_y ? vp.x + vp.w : vp.x);
-                d += ' ';
-                put_num(d, py);
-                d += 'h';
-                put_num(d, (right_y ? len : -len) * dir);
-            }
-        };
-        if (tl > 0.0f)
-        {
-            tick_marks(x_ticks.positions, y_ticks.positions, tl);
-            if (axes.minor_ticks_enabled())
-                tick_marks(minor_values(m.xscale, x_ticks.positions, m.x_min, m.x_max),
-                           minor_values(m.yscale, y_ticks.positions, m.y_min, m.y_max),
-                           tl * MINOR_TICK_LENGTH_RATIO);
-        }
+        append_lines(d, frame.ticks);
         if (!d.empty())
         {
             VectorStyle s = stroke_style(st.axis_line, 1.0f, st.axis_line.a);

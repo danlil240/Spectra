@@ -439,10 +439,6 @@ class Renderer
     // frame UBO and bind it.
     void bind_screen_space_ubo(float fig_width, float fig_height);
 
-    void     render_axis_border(AxesBase&   axes,
-                                const Rect& viewport,
-                                uint32_t    fig_width,
-                                uint32_t    fig_height);
     Backend& backend_;
     // Where render_2d.cpp's draw calls go: the Backend, or series_cmds_ while
     // render_axes() records an axes' 2D series (built first, issued after).
@@ -524,8 +520,6 @@ class Renderer
         uint32_t     grid_vertex_count[FRAME_BUFFER_SLOTS] = {};
         BufferHandle minor_grid_buffer[FRAME_BUFFER_SLOTS];
         size_t       minor_grid_capacity[FRAME_BUFFER_SLOTS] = {};
-        BufferHandle border_buffer;
-        size_t       border_capacity = 0;
         // 2D text-annotation arrows (screen-space triangles, per-slot)
         BufferHandle annotation_buffer[FRAME_BUFFER_SLOTS];
         size_t       annotation_capacity[FRAME_BUFFER_SLOTS] = {};
@@ -882,7 +876,6 @@ class Renderer
     // Reusable scratch buffers for per-frame vertex generation.
     // Avoids heap allocations in render_grid, render_bounding_box, render_tick_marks.
     std::vector<float> grid_scratch_;
-    std::vector<float> minor_grid_scratch_;
     std::vector<float> bbox_scratch_;
     std::vector<float> tick_scratch_;
     std::vector<float> arrow_line_scratch_;

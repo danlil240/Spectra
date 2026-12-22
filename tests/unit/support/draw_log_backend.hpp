@@ -331,10 +331,10 @@ class DrawLogBackend : public Backend
         return h;
     }
 
-    LoggedDraw                                 state_;
-    std::unordered_map<uint64_t, PipelineType> pipelines_;
-    std::unordered_set<uint64_t>               live_;   // buffers and textures
-    uint64_t                                   next_id_ = 1;
+    LoggedDraw                                         state_;
+    std::unordered_map<uint64_t, PipelineType>         pipelines_;
+    std::unordered_set<uint64_t>                       live_;   // buffers and textures
+    uint64_t                                           next_id_ = 1;
     std::unordered_map<uint64_t, std::vector<uint8_t>> content_;   // with log_geometry
 };
 

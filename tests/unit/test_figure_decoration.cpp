@@ -85,11 +85,11 @@ void grids(Figure& fig)
     st.title_size  = 11.0f;
     st.tick_size   = 9.0f;
     st.grid_width  = 3.0f;
-    auto& bare = fig.subplot(2, 3, 5);
+    auto& bare     = fig.subplot(2, 3, 5);
     bare.line(kX, kY);
     bare.show_border(false);
     bare.axis_style().tick_length = 0.0f;
-    auto& manual = fig.subplot(2, 3, 6);
+    auto& manual                  = fig.subplot(2, 3, 6);
     manual.line(kX, kY);
     manual.xticks({0.0, 2.0, 2.1, 4.0, 40.0}, {"before", "two", "hidden by two", "four", "far"});
     manual.yticks({1.0, 1.05, 5.0});

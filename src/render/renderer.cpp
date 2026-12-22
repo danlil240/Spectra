@@ -24,7 +24,6 @@
 #include "core/text_metrics.hpp"
 #include "ui/imgui/axes3d_renderer.hpp"
 #include "ui/theme/theme.hpp"
-#include "ui/viewmodel/axes_view_model.hpp"
 #include "ui/viewmodel/figure_view_model.hpp"
 #include "ui/viewmodel/series_view_model.hpp"
 #include "core/plugin_guard.hpp"
@@ -411,8 +410,6 @@ void Renderer::destroy_axes_buffers(AxesGpuData& gpu)
         if (gpu.annotation_buffer[s])
             backend_.destroy_buffer(gpu.annotation_buffer[s]);
     }
-    if (gpu.border_buffer)
-        backend_.destroy_buffer(gpu.border_buffer);
     if (gpu.arrow_line_buffer)
         backend_.destroy_buffer(gpu.arrow_line_buffer);
 }
@@ -1176,21 +1173,8 @@ void Renderer::render_axes(AxesBase&   axes,
         // and the small gap between origin and view center is bridged
         // by the data_offset push constants.
 
-        // Read limits via AxesViewModel when available,
-        // enabling per-view overrides and validation.
-        AxisLimits xlim;
-        AxisLimits ylim;
-        if (figure_vm_)
-        {
-            auto& axes_vm = figure_vm_->get_or_create_axes_vm(axes2d);
-            xlim          = axes_vm.visual_xlim();
-            ylim          = axes_vm.visual_ylim();
-        }
-        else
-        {
-            xlim = axes2d->x_limits();
-            ylim = axes2d->y_limits();
-        }
+        const AxisLimits xlim = axes2d->x_limits();
+        const AxisLimits ylim = axes2d->y_limits();
 
         // The projection works in axis space (log10/log2 of the data on log
         // axes) so a log axis is drawn in evenly spaced decades.
@@ -1717,7 +1701,6 @@ void Renderer::render_axes(AxesBase&   axes,
 // render_bounding_box() — moved to render_3d.cpp
 // render_tick_marks() — moved to render_3d.cpp
 // render_arrows() — moved to render_3d.cpp
-// render_axis_border() — moved to render_geometry.cpp
 // render_series() — moved to render_2d.cpp
 // render_selection_highlight() — moved to render_2d.cpp
 // upload_series_data() — moved to render_upload.cpp

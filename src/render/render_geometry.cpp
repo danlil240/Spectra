@@ -25,12 +25,11 @@
 #include "core/figure_layout.hpp"
 #include "core/image_colormap.hpp"
 #include "core/label_layout.hpp"
+#include "draw/axes_frame.hpp"
 #include "text_fit.hpp"
 #include "core/annotation_layout.hpp"
 #include "ui/imgui/axes3d_renderer.hpp"
 #include "ui/theme/theme.hpp"
-#include "ui/viewmodel/axes_view_model.hpp"
-#include "ui/viewmodel/figure_view_model.hpp"
 
 namespace spectra
 {
@@ -183,47 +182,9 @@ void Renderer::render_plot_text(Figure& figure)
         if (vp.y + vp.h < 0.0f || vp.y > static_cast<float>(fig_h))
             continue;
 
-        // Read limits via AxesViewModel when available
-        AxisLimits xlim;
-        AxisLimits ylim;
-        {
-            auto* axes2d_ptr = dynamic_cast<Axes*>(&axes);
-            if (figure_vm_ && axes2d_ptr)
-            {
-                auto& avm = figure_vm_->get_or_create_axes_vm(axes2d_ptr);
-                xlim      = avm.visual_xlim();
-                ylim      = avm.visual_ylim();
-            }
-            else
-            {
-                xlim = axes.x_limits();
-                ylim = axes.y_limits();
-            }
-        }
-
-        // Map through axis space so log axes place ticks/grid in decades.
-        const auto*      scale_axes = dynamic_cast<const Axes*>(&axes);
-        const ScaleType  xscale     = scale_axes ? scale_axes->xscale() : ScaleType::Linear;
-        const ScaleType  yscale     = scale_axes ? scale_axes->yscale() : ScaleType::Linear;
-        const AxisLimits ax_x       = axis_space_limits(xscale, xlim);
-        const AxisLimits ax_y       = axis_space_limits(yscale, ylim);
-
-        double x_range = ax_x.max - ax_x.min;
-        double y_range = ax_y.max - ax_y.min;
-        if (x_range == 0.0)
-            x_range = 1.0;
-        if (y_range == 0.0)
-            y_range = 1.0;
-
-        auto data_to_px_x = [&](double dx) -> float {
-            return static_cast<float>(vp.x
-                                      + (to_axis_space(xscale, dx) - ax_x.min) / x_range * vp.w);
-        };
-        auto data_to_px_y = [&](double dy) -> float
-        {
-            return static_cast<float>(
-                vp.y + (1.0 - (to_axis_space(yscale, dy) - ax_y.min) / y_range) * vp.h);
-        };
+        const DataMap2D map = axes_data_map(axes);
+        auto data_to_px_x   = [&map](double x) { return static_cast<float>(map.map_x(x)); };
+        auto data_to_px_y   = [&map](double y) { return static_cast<float>(map.map_y(y)); };
 
         // AxisStyle font sizes / colours (unset → theme) and the axes' text
         // scale (UI scale on screen), shared with the layout and the SVG/PDF
@@ -1192,6 +1153,17 @@ void Renderer::render_figure_background(Figure& figure)
 // Drawn after the figure background and before any series so plotted data
 // (opaque bars, heatmaps, fills, plugin series) always covers the grid
 // instead of the grid being stroked on top of it.
+static void append_lines(std::vector<float>& out, const std::vector<FrameLine>& lines)
+{
+    out.reserve(out.size() + lines.size() * 4);
+    for (const FrameLine& l : lines)
+        out.insert(out.end(),
+                   {static_cast<float>(l.x0),
+                    static_cast<float>(l.y0),
+                    static_cast<float>(l.x1),
+                    static_cast<float>(l.y1)});
+}
+
 void Renderer::render_grid_2d(Figure& figure)
 {
     const float    fw     = static_cast<float>(figure.width());
@@ -1227,298 +1199,63 @@ void Renderer::render_grid_2d(Figure& figure)
         if (!(sc_x1 > sc_x0) || !(sc_y1 > sc_y0))
             continue;
 
-        // Read limits via AxesViewModel when available
-        AxisLimits xlim;
-        AxisLimits ylim;
-        if (figure_vm_)
-        {
-            auto& avm = figure_vm_->get_or_create_axes_vm(axes2d);
-            xlim      = avm.visual_xlim();
-            ylim      = avm.visual_ylim();
-        }
-        else
-        {
-            xlim = axes2d->x_limits();
-            ylim = axes2d->y_limits();
-        }
-
-        // Map through axis space so log axes place ticks/grid in decades.
-        const ScaleType  xscale = axes2d ? axes2d->xscale() : ScaleType::Linear;
-        const ScaleType  yscale = axes2d ? axes2d->yscale() : ScaleType::Linear;
-        const AxisLimits ax_x   = axis_space_limits(xscale, xlim);
-        const AxisLimits ax_y   = axis_space_limits(yscale, ylim);
-
-        double x_range = ax_x.max - ax_x.min;
-        double y_range = ax_y.max - ax_y.min;
-        if (x_range == 0.0)
-            x_range = 1.0;
-        if (y_range == 0.0)
-            y_range = 1.0;
-
-        auto data_to_px_x = [&](double dx) -> float {
-            return static_cast<float>(vp.x
-                                      + (to_axis_space(xscale, dx) - ax_x.min) / x_range * vp.w);
-        };
-        auto data_to_px_y = [&](double dy) -> float
-        {
-            return static_cast<float>(
-                vp.y + (1.0 - (to_axis_space(yscale, dy) - ax_y.min) / y_range) * vp.h);
-        };
-
-        auto x_ticks = axes2d->compute_x_ticks();
-        auto y_ticks = axes2d->compute_y_ticks();
-
-        size_t num_x = x_ticks.positions.size();
-        size_t num_y = y_ticks.positions.size();
-        if (num_x == 0 && num_y == 0)
+        const GridLines grid = grid_lines(*axes2d, axes_data_map(*axes2d));
+        if (grid.major.empty() && grid.minor.empty())
             continue;
-
-        grid_scratch_.clear();
-        float fy_top    = vp.y;
-        float fy_bottom = vp.y + vp.h;
-        float fx_left   = vp.x;
-        float fx_right  = vp.x + vp.w;
-        for (size_t i = 0; i < num_x; ++i)
-        {
-            float px = data_to_px_x(x_ticks.positions[i]);
-            grid_scratch_.push_back(px);
-            grid_scratch_.push_back(fy_top);
-            grid_scratch_.push_back(px);
-            grid_scratch_.push_back(fy_bottom);
-        }
-        for (size_t i = 0; i < num_y; ++i)
-        {
-            float py = data_to_px_y(y_ticks.positions[i]);
-            grid_scratch_.push_back(fx_left);
-            grid_scratch_.push_back(py);
-            grid_scratch_.push_back(fx_right);
-            grid_scratch_.push_back(py);
-        }
-
-        auto grid_vert_count = static_cast<uint32_t>(grid_scratch_.size() / 2);
-        if (grid_vert_count == 0)
-            continue;
-
-        size_t grid_bytes = grid_scratch_.size() * sizeof(float);
+        const auto& as = axes2d->axis_style();
         watch_axes(*axes2d);
         auto& gpu = axes_gpu_data_[axes2d];
-        if (!gpu.grid_buffer[slot] || gpu.grid_capacity[slot] < grid_bytes)
-        {
-            if (gpu.grid_buffer[slot])
-                backend_.destroy_buffer(gpu.grid_buffer[slot]);
-            gpu.grid_buffer[slot]   = backend_.create_buffer(BufferUsage::Vertex, grid_bytes * 2);
-            gpu.grid_capacity[slot] = grid_bytes * 2;
-        }
-        backend_.upload_buffer(gpu.grid_buffer[slot], grid_scratch_.data(), grid_bytes);
 
         // Scissor to axes viewport so grid lines don't bleed outside
         backend_.set_scissor(static_cast<int32_t>(sc_x0),
                              static_cast<int32_t>(sc_y0),
                              static_cast<uint32_t>(sc_x1 - sc_x0),
                              static_cast<uint32_t>(sc_y1 - sc_y0));
-
         backend_.bind_pipeline(grid_pipeline_);
 
-        SeriesPushConstants grid_pc{};
-        const auto&         as = axes2d->axis_style();
-        if (as.grid_color.a > 0.0f)
+        auto draw_lines = [&](const std::vector<FrameLine>& lines,
+                              BufferHandle&                 buffer,
+                              size_t&                       capacity,
+                              const Color&                  color,
+                              float                         width)
         {
-            grid_pc.color[0] = as.grid_color.r;
-            grid_pc.color[1] = as.grid_color.g;
-            grid_pc.color[2] = as.grid_color.b;
-            grid_pc.color[3] = as.grid_color.a;
-        }
-        else
-        {
-            grid_pc.color[0] = colors.grid_major.r;
-            grid_pc.color[1] = colors.grid_major.g;
-            grid_pc.color[2] = colors.grid_major.b;
-            grid_pc.color[3] = colors.grid_major.a;
-        }
-        grid_pc.line_width = as.grid_width;
-        backend_.push_constants(grid_pc);
+            if (lines.empty())
+                return;
+            grid_scratch_.clear();
+            append_lines(grid_scratch_, lines);
+            const size_t bytes = grid_scratch_.size() * sizeof(float);
+            if (!buffer || capacity < bytes)
+            {
+                if (buffer)
+                    backend_.destroy_buffer(buffer);
+                buffer   = backend_.create_buffer(BufferUsage::Vertex, bytes * 2);
+                capacity = bytes * 2;
+            }
+            backend_.upload_buffer(buffer, grid_scratch_.data(), bytes);
 
-        backend_.set_line_width(std::max(1.0f, as.grid_width));
-        backend_.bind_buffer(gpu.grid_buffer[slot], 0);
-        backend_.draw(grid_vert_count);
-        backend_.set_line_width(1.0f);
-
-        // ── Minor grid lines (subdivisions between major ticks) ──
-        // Generate 4 subdivision lines between each pair of adjacent major ticks,
-        // and also extend into the margin regions before the first tick and after
-        // the last tick.  Without edge extension, auto-fitted axes (which add 5%
-        // padding beyond the data range) show minor grid only inside the rectangle
-        // bounded by the outermost ticks, creating a visible "closed square" artifact.
-        constexpr int MINOR_SUBDIVISIONS = 5;   // 5 intervals → 4 interior lines
-        // Margin extension normally adds at most one major interval's worth of
-        // minor lines.  Cap it so that ticks computed from limits that diverge
-        // from the visual bounds (or non-finite steps) cannot hang the frame.
-        constexpr int MAX_MARGIN_MINOR_LINES = 4 * MINOR_SUBDIVISIONS;
-        auto valid_minor_step = [](double step) { return std::isfinite(step) && step > 0.0; };
-        minor_grid_scratch_.clear();
-        // Log axes: minor lines at 2..9 × 10^k (1.25..1.75 × 2^k on Log2).
-        // Linear subdivision of decade
-        // ticks would pile up at the low end of every decade.
-        if (is_log_scale(xscale))
-        {
-            for (double x : log_minor_ticks(xscale,
-                                            from_axis_space(xscale, ax_x.min),
-                                            from_axis_space(xscale, ax_x.max)))
-            {
-                float px = data_to_px_x(x);
-                minor_grid_scratch_.push_back(px);
-                minor_grid_scratch_.push_back(fy_top);
-                minor_grid_scratch_.push_back(px);
-                minor_grid_scratch_.push_back(fy_bottom);
-            }
-        }
-        else
-        {
-            // X-axis minor grid (between adjacent tick pairs)
-            for (size_t i = 0; i + 1 < num_x; ++i)
-            {
-                double step =
-                    (x_ticks.positions[i + 1] - x_ticks.positions[i]) / MINOR_SUBDIVISIONS;
-                for (int s = 1; s < MINOR_SUBDIVISIONS; ++s)
-                {
-                    float px = data_to_px_x(x_ticks.positions[i] + step * s);
-                    minor_grid_scratch_.push_back(px);
-                    minor_grid_scratch_.push_back(fy_top);
-                    minor_grid_scratch_.push_back(px);
-                    minor_grid_scratch_.push_back(fy_bottom);
-                }
-            }
-            // X-axis minor grid — extend into left margin (before first tick)
-            if (num_x >= 2)
-            {
-                double step = (x_ticks.positions[1] - x_ticks.positions[0]) / MINOR_SUBDIVISIONS;
-                for (int k = 1; valid_minor_step(step) && k <= MAX_MARGIN_MINOR_LINES; ++k)
-                {
-                    double x = x_ticks.positions[0] - step * k;
-                    if (x < xlim.min)
-                        break;
-                    float px = data_to_px_x(x);
-                    minor_grid_scratch_.push_back(px);
-                    minor_grid_scratch_.push_back(fy_top);
-                    minor_grid_scratch_.push_back(px);
-                    minor_grid_scratch_.push_back(fy_bottom);
-                }
-            }
-            // X-axis minor grid — extend into right margin (after last tick)
-            if (num_x >= 2)
-            {
-                double step = (x_ticks.positions[num_x - 1] - x_ticks.positions[num_x - 2])
-                              / MINOR_SUBDIVISIONS;
-                for (int k = 1; valid_minor_step(step) && k <= MAX_MARGIN_MINOR_LINES; ++k)
-                {
-                    double x = x_ticks.positions[num_x - 1] + step * k;
-                    if (x > xlim.max)
-                        break;
-                    float px = data_to_px_x(x);
-                    minor_grid_scratch_.push_back(px);
-                    minor_grid_scratch_.push_back(fy_top);
-                    minor_grid_scratch_.push_back(px);
-                    minor_grid_scratch_.push_back(fy_bottom);
-                }
-            }
-        }
-        if (is_log_scale(yscale))
-        {
-            for (double y : log_minor_ticks(yscale,
-                                            from_axis_space(yscale, ax_y.min),
-                                            from_axis_space(yscale, ax_y.max)))
-            {
-                float py = data_to_px_y(y);
-                minor_grid_scratch_.push_back(fx_left);
-                minor_grid_scratch_.push_back(py);
-                minor_grid_scratch_.push_back(fx_right);
-                minor_grid_scratch_.push_back(py);
-            }
-        }
-        else
-        {
-            // Y-axis minor grid (between adjacent tick pairs)
-            for (size_t i = 0; i + 1 < num_y; ++i)
-            {
-                double step =
-                    (y_ticks.positions[i + 1] - y_ticks.positions[i]) / MINOR_SUBDIVISIONS;
-                for (int s = 1; s < MINOR_SUBDIVISIONS; ++s)
-                {
-                    float py = data_to_px_y(y_ticks.positions[i] + step * s);
-                    minor_grid_scratch_.push_back(fx_left);
-                    minor_grid_scratch_.push_back(py);
-                    minor_grid_scratch_.push_back(fx_right);
-                    minor_grid_scratch_.push_back(py);
-                }
-            }
-            // Y-axis minor grid — extend into bottom margin (below first tick in data space,
-            // which is the top tick position in screen space since Y is flipped)
-            if (num_y >= 2)
-            {
-                double step = (y_ticks.positions[1] - y_ticks.positions[0]) / MINOR_SUBDIVISIONS;
-                for (int k = 1; valid_minor_step(step) && k <= MAX_MARGIN_MINOR_LINES; ++k)
-                {
-                    double y = y_ticks.positions[0] - step * k;
-                    if (y < ylim.min)
-                        break;
-                    float py = data_to_px_y(y);
-                    minor_grid_scratch_.push_back(fx_left);
-                    minor_grid_scratch_.push_back(py);
-                    minor_grid_scratch_.push_back(fx_right);
-                    minor_grid_scratch_.push_back(py);
-                }
-            }
-            // Y-axis minor grid — extend into top margin (above last tick in data space)
-            if (num_y >= 2)
-            {
-                double step = (y_ticks.positions[num_y - 1] - y_ticks.positions[num_y - 2])
-                              / MINOR_SUBDIVISIONS;
-                for (int k = 1; valid_minor_step(step) && k <= MAX_MARGIN_MINOR_LINES; ++k)
-                {
-                    double y = y_ticks.positions[num_y - 1] + step * k;
-                    if (y > ylim.max)
-                        break;
-                    float py = data_to_px_y(y);
-                    minor_grid_scratch_.push_back(fx_left);
-                    minor_grid_scratch_.push_back(py);
-                    minor_grid_scratch_.push_back(fx_right);
-                    minor_grid_scratch_.push_back(py);
-                }
-            }
-        }
-
-        // Minor grid is a per-axes option (AxesBase::minor_grid).
-        auto minor_vert_count = axes2d->minor_grid_enabled()
-                                    ? static_cast<uint32_t>(minor_grid_scratch_.size() / 2)
-                                    : 0u;
-        if (minor_vert_count > 0)
-        {
-            size_t minor_bytes = minor_grid_scratch_.size() * sizeof(float);
-            if (!gpu.minor_grid_buffer[slot] || gpu.minor_grid_capacity[slot] < minor_bytes)
-            {
-                if (gpu.minor_grid_buffer[slot])
-                    backend_.destroy_buffer(gpu.minor_grid_buffer[slot]);
-                gpu.minor_grid_buffer[slot] =
-                    backend_.create_buffer(BufferUsage::Vertex, minor_bytes * 2);
-                gpu.minor_grid_capacity[slot] = minor_bytes * 2;
-            }
-            backend_.upload_buffer(gpu.minor_grid_buffer[slot],
-                                   minor_grid_scratch_.data(),
-                                   minor_bytes);
-
-            SeriesPushConstants minor_pc{};
-            minor_pc.color[0]   = colors.grid_minor.r;
-            minor_pc.color[1]   = colors.grid_minor.g;
-            minor_pc.color[2]   = colors.grid_minor.b;
-            minor_pc.color[3]   = colors.grid_minor.a;
-            minor_pc.line_width = std::max(1.0f, as.grid_width * 0.5f);
-            backend_.push_constants(minor_pc);
-
-            backend_.set_line_width(minor_pc.line_width);
-            backend_.bind_buffer(gpu.minor_grid_buffer[slot], 0);
-            backend_.draw(minor_vert_count);
+            SeriesPushConstants pc{};
+            pc.color[0]   = color.r;
+            pc.color[1]   = color.g;
+            pc.color[2]   = color.b;
+            pc.color[3]   = color.a;
+            pc.line_width = width;
+            backend_.push_constants(pc);
+            backend_.set_line_width(std::max(1.0f, width));
+            backend_.bind_buffer(buffer, 0);
+            backend_.draw(static_cast<uint32_t>(lines.size() * 2));
             backend_.set_line_width(1.0f);
-        }
+        };
+        auto to_color = [](const ui::Color& c) { return Color{c.r, c.g, c.b, c.a}; };
+        draw_lines(grid.major,
+                   gpu.grid_buffer[slot],
+                   gpu.grid_capacity[slot],
+                   as.grid_color.a > 0.0f ? as.grid_color : to_color(colors.grid_major),
+                   as.grid_width);
+        draw_lines(grid.minor,
+                   gpu.minor_grid_buffer[slot],
+                   gpu.minor_grid_capacity[slot],
+                   to_color(colors.grid_minor),
+                   std::max(1.0f, as.grid_width * 0.5f));
     }
 
     // Restore the full-figure scissor for the series that follow.
@@ -1545,148 +1282,34 @@ void Renderer::render_plot_geometry(Figure& figure)
     // edge when its host is despined).
     for (Axes* axes_ptr : axes_with_twins(figure))
     {
-        auto&       axes    = *axes_ptr;
-        const auto& vp      = axes.viewport();
-        const bool  right_y = axes.is_twin();
+        const auto& axes = *axes_ptr;
+        const auto& vp   = axes.viewport();
 
         // Skip axes entirely outside the framebuffer (scrolled off-screen)
         if (vp.y + vp.h < 0.0f || vp.y > fh)
             continue;
-        if (right_y && axes.twin_host()->despined())
+
+        // Screen-space lines: a data-space border vertex buffer shared across
+        // in-flight frames was misaligned during fast zoom.
+        const AxesFrame frame = axes_frame(axes, axes_data_map(axes));
+        const float     x0    = vp.x;
+        const float     y0    = vp.y;
+        const float     x1    = vp.x + vp.w;
+        const float     y1    = vp.y + vp.h;
+        auto            line  = [this](float ax, float ay, float bx, float by)
+        { overlay_line_scratch_.insert(overlay_line_scratch_.end(), {ax, ay, bx, by}); };
+        if (frame.right_edge)
+            line(x1, y0, x1, y1);
+        if (frame.border != BorderKind::None)
         {
-            overlay_line_scratch_.push_back(vp.x + vp.w);
-            overlay_line_scratch_.push_back(vp.y);
-            overlay_line_scratch_.push_back(vp.x + vp.w);
-            overlay_line_scratch_.push_back(vp.y + vp.h);
+            line(x0, y1, x1, y1);
+            if (frame.border == BorderKind::Box)
+                line(x0, y0, x1, y0);
+            line(x0, y0, x0, y1);
+            if (frame.border == BorderKind::Box)
+                line(x1, y0, x1, y1);
         }
-
-        // ── Border: 4 lines at viewport edges (screen-space) ──
-        // Rendered in screen space to avoid a GPU buffer race condition:
-        // the previous data-space border vertex buffer was shared across
-        // in-flight frames, causing misalignment during fast zoom.
-        if (axes.border_enabled())
-        {
-            float bx0 = vp.x;
-            float by0 = vp.y;
-            float bx1 = vp.x + vp.w;
-            float by1 = vp.y + vp.h;
-            // Bottom edge
-            overlay_line_scratch_.push_back(bx0);
-            overlay_line_scratch_.push_back(by1);
-            overlay_line_scratch_.push_back(bx1);
-            overlay_line_scratch_.push_back(by1);
-            // Top edge (hidden when despined)
-            if (!axes.despined())
-            {
-                overlay_line_scratch_.push_back(bx0);
-                overlay_line_scratch_.push_back(by0);
-                overlay_line_scratch_.push_back(bx1);
-                overlay_line_scratch_.push_back(by0);
-            }
-            // Left edge
-            overlay_line_scratch_.push_back(bx0);
-            overlay_line_scratch_.push_back(by0);
-            overlay_line_scratch_.push_back(bx0);
-            overlay_line_scratch_.push_back(by1);
-            // Right edge (hidden when despined)
-            if (!axes.despined())
-            {
-                overlay_line_scratch_.push_back(bx1);
-                overlay_line_scratch_.push_back(by0);
-                overlay_line_scratch_.push_back(bx1);
-                overlay_line_scratch_.push_back(by1);
-            }
-        }
-
-        // Read limits via AxesViewModel when available
-        AxisLimits xlim;
-        AxisLimits ylim;
-        {
-            auto* axes2d_ptr = dynamic_cast<Axes*>(&axes);
-            if (figure_vm_ && axes2d_ptr)
-            {
-                auto& avm = figure_vm_->get_or_create_axes_vm(axes2d_ptr);
-                xlim      = avm.visual_xlim();
-                ylim      = avm.visual_ylim();
-            }
-            else
-            {
-                xlim = axes.x_limits();
-                ylim = axes.y_limits();
-            }
-        }
-
-        // Map through axis space so log axes place ticks/grid in decades.
-        const auto*      scale_axes = dynamic_cast<const Axes*>(&axes);
-        const ScaleType  xscale     = scale_axes ? scale_axes->xscale() : ScaleType::Linear;
-        const ScaleType  yscale     = scale_axes ? scale_axes->yscale() : ScaleType::Linear;
-        const AxisLimits ax_x       = axis_space_limits(xscale, xlim);
-        const AxisLimits ax_y       = axis_space_limits(yscale, ylim);
-
-        double x_range = ax_x.max - ax_x.min;
-        double y_range = ax_y.max - ax_y.min;
-        if (x_range == 0.0)
-            x_range = 1.0;
-        if (y_range == 0.0)
-            y_range = 1.0;
-
-        auto data_to_px_x = [&](double dx) -> float {
-            return static_cast<float>(vp.x
-                                      + (to_axis_space(xscale, dx) - ax_x.min) / x_range * vp.w);
-        };
-        auto data_to_px_y = [&](double dy) -> float
-        {
-            return static_cast<float>(
-                vp.y + (1.0 - (to_axis_space(yscale, dy) - ax_y.min) / y_range) * vp.h);
-        };
-
-        // Tick marks grow with the UI text scale, like the tick labels.
-        const float tl = axis_text_metrics(axes).tick_length;
-        if (tl <= 0.0f)
-            continue;
-
-        auto x_ticks = axes.compute_x_ticks();
-        auto y_ticks = axes.compute_y_ticks();
-        if (right_y)
-            x_ticks.positions.clear();   // the host draws the x axis
-
-        // Tick marks point out of the plot area, or into it (TickDirection::In).
-        const float dir = axes.tick_direction() == TickDirection::In ? -1.0f : 1.0f;
-        // Y marks stand on the left edge, or the right one for a twin.
-        const float y_edge = right_y ? vp.x + vp.w : vp.x;
-        const float y_out  = right_y ? 1.0f : -1.0f;
-        auto        tick_marks =
-            [&](const std::vector<double>& xs, const std::vector<double>& ys, float len, bool clip)
-        {
-            // X tick marks (at bottom edge of viewport)
-            for (double position : xs)
-            {
-                float px = data_to_px_x(position);
-                if (clip && (px < vp.x - 0.5f || px > vp.x + vp.w + 0.5f))
-                    continue;
-                overlay_line_scratch_.push_back(px);
-                overlay_line_scratch_.push_back(vp.y + vp.h);
-                overlay_line_scratch_.push_back(px);
-                overlay_line_scratch_.push_back(vp.y + vp.h + len * dir);
-            }
-            // Y tick marks (at left edge of viewport)
-            for (double position : ys)
-            {
-                float py = data_to_px_y(position);
-                if (clip && (py < vp.y - 0.5f || py > vp.y + vp.h + 0.5f))
-                    continue;
-                overlay_line_scratch_.push_back(y_edge);
-                overlay_line_scratch_.push_back(py);
-                overlay_line_scratch_.push_back(y_edge + y_out * len * dir);
-                overlay_line_scratch_.push_back(py);
-            }
-        };
-        tick_marks(x_ticks.positions, y_ticks.positions, tl, false);
-        if (axes.minor_ticks_enabled())
-            tick_marks(minor_tick_values(xscale, x_ticks.positions, xlim.min, xlim.max),
-                       minor_tick_values(yscale, y_ticks.positions, ylim.min, ylim.max),
-                       tl * MINOR_TICK_LENGTH_RATIO,
-                       true);
+        append_lines(overlay_line_scratch_, frame.ticks);
     }
 
     // NOTE: 3D axis arrows are now rendered by render_arrows() inside render_axes()
@@ -1815,37 +1438,9 @@ void Renderer::render_annotation_arrows(Axes& axes, uint32_t slot, float fw, flo
         || vp.y >= fh)
         return;
 
-    AxisLimits xlim;
-    AxisLimits ylim;
-    if (figure_vm_)
-    {
-        auto& avm = figure_vm_->get_or_create_axes_vm(&axes);
-        xlim      = avm.visual_xlim();
-        ylim      = avm.visual_ylim();
-    }
-    else
-    {
-        xlim = axes.x_limits();
-        ylim = axes.y_limits();
-    }
-    // Map through axis space so arrows land on log axes like the text does.
-    const ScaleType  xscale  = axes.xscale();
-    const ScaleType  yscale  = axes.yscale();
-    const AxisLimits ax_x    = axis_space_limits(xscale, xlim);
-    const AxisLimits ax_y    = axis_space_limits(yscale, ylim);
-    double           x_range = ax_x.max - ax_x.min;
-    double           y_range = ax_y.max - ax_y.min;
-    if (x_range == 0.0)
-        x_range = 1.0;
-    if (y_range == 0.0)
-        y_range = 1.0;
-    auto data_to_px_x = [&](double dx) -> float
-    { return static_cast<float>(vp.x + (to_axis_space(xscale, dx) - ax_x.min) / x_range * vp.w); };
-    auto data_to_px_y = [&](double dy) -> float
-    {
-        return static_cast<float>(
-            vp.y + (1.0 - (to_axis_space(yscale, dy) - ax_y.min) / y_range) * vp.h);
-    };
+    const DataMap2D map          = axes_data_map(axes);
+    auto            data_to_px_x = [&map](double x) { return static_cast<float>(map.map_x(x)); };
+    auto            data_to_px_y = [&map](double y) { return static_cast<float>(map.map_y(y)); };
 
     constexpr float shaft_half_w = 0.5f;   // 1 px core + 1 px anti-aliased fringe
 
@@ -2151,116 +1746,6 @@ void Renderer::render_grid(AxesBase& axes, const Rect& /*viewport*/)
     }
     // 2D grid is now rendered in screen-space by render_plot_geometry()
     // to avoid the same GPU buffer race that affected the border.
-}
-
-void Renderer::render_axis_border(AxesBase& axes,
-                                  const Rect& /*viewport*/,
-                                  uint32_t /*fig_width*/,
-                                  uint32_t /*fig_height*/)
-{
-    // Draw border in data space using the already-bound data-space UBO.
-    // Inset vertices by a tiny fraction of the axis range so they don't
-    // land exactly on the NDC ±1.0 clip boundary (which causes clipping
-    // of the top/right edges on some GPUs).
-    // Vertices are generated relative to the view center for camera-relative
-    // rendering (matching the centered projection).
-    auto* axes2d = dynamic_cast<Axes*>(&axes);
-    if (!axes2d)
-        return;   // Border only for 2D axes
-
-    // Read limits via AxesViewModel when available
-    AxisLimits xlim;
-    AxisLimits ylim;
-    if (figure_vm_)
-    {
-        auto& avm = figure_vm_->get_or_create_axes_vm(axes2d);
-        xlim      = avm.visual_xlim();
-        ylim      = avm.visual_ylim();
-    }
-    else
-    {
-        xlim = axes2d->x_limits();
-        ylim = axes2d->y_limits();
-    }
-
-    // Retrieve view center for camera-relative coordinates
-    auto&  agpu = axes_gpu_data_[&axes];
-    double vcx  = agpu.view_center_x;
-    double vcy  = agpu.view_center_y;
-
-    double x_range_d = xlim.max - xlim.min;
-    double y_range_d = ylim.max - ylim.min;
-    if (x_range_d == 0.0)
-        x_range_d = 1.0;
-    if (y_range_d == 0.0)
-        y_range_d = 1.0;
-
-    // Use epsilon to prevent NDC boundary clipping
-    double       eps_x   = 0.002 * x_range_d;
-    double       eps_y   = 0.002 * y_range_d;
-    const double MIN_EPS = 1e-15;
-    if (eps_x < MIN_EPS)
-        eps_x = MIN_EPS;
-    if (eps_y < MIN_EPS)
-        eps_y = MIN_EPS;
-
-    // View-relative border coordinates
-    auto x0 = static_cast<float>((xlim.min + eps_x) - vcx);
-    auto y0 = static_cast<float>((ylim.min + eps_y) - vcy);
-    auto x1 = static_cast<float>((xlim.max - eps_x) - vcx);
-    auto y1 = static_cast<float>((ylim.max - eps_y) - vcy);
-
-    float border_verts[] = {
-        // Bottom edge
-        x0,
-        y0,
-        x1,
-        y0,
-        // Top edge
-        x0,
-        y1,
-        x1,
-        y1,
-        // Left edge
-        x0,
-        y0,
-        x0,
-        y1,
-        // Right edge
-        x1,
-        y0,
-        x1,
-        y1,
-    };
-
-    size_t byte_size = sizeof(border_verts);
-
-    // Use per-axes border buffer so multi-subplot draws don't overwrite
-    // each other within the same command buffer.
-    auto& gpu = axes_gpu_data_[&axes];
-    if (!gpu.border_buffer || gpu.border_capacity < byte_size)
-    {
-        if (gpu.border_buffer)
-        {
-            backend_.destroy_buffer(gpu.border_buffer);
-        }
-        gpu.border_buffer   = backend_.create_buffer(BufferUsage::Vertex, byte_size);
-        gpu.border_capacity = byte_size;
-    }
-    backend_.upload_buffer(gpu.border_buffer, border_verts, byte_size);
-
-    backend_.bind_pipeline(grid_pipeline_);
-
-    SeriesPushConstants pc{};
-    const auto&         theme_colors = plot_colors();
-    set_pc_color_geom(pc.color, theme_colors.axis_line, theme_mgr_);
-    pc.line_width    = 1.0f;
-    pc.data_offset_x = 0.0f;
-    pc.data_offset_y = 0.0f;
-    backend_.push_constants(pc);
-
-    backend_.bind_buffer(gpu.border_buffer, 0);
-    backend_.draw(8);   // 4 lines × 2 vertices
 }
 
 }   // namespace spectra

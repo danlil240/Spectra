@@ -1364,55 +1364,6 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         settings_panel_->draw();
     }
 
-    // ── ROS2 Adapter error modal ──────────────────────────────────────────────
-    // Shown when the tools.ros2_adapter command encounters a launch failure.
-    // The flag is set from the command callback; cleared here after the user
-    // dismisses the modal.
-    #ifdef SPECTRA_USE_ROS2
-    if (ros2_adapter_has_error())
-    {
-        ImGui::OpenPopup("ROS2 Adapter Error##ros2err");
-    }
-    if (ImGui::BeginPopupModal("ROS2 Adapter Error##ros2err",
-                               nullptr,
-                               ImGuiWindowFlags_AlwaysAutoResize))
-    {
-        const auto& colors = theme_colors();
-        ImGui::PushStyleColor(ImGuiCol_Text,
-                              ImVec4(colors.text_primary.r,
-                                     colors.text_primary.g,
-                                     colors.text_primary.b,
-                                     colors.text_primary.a));
-
-        ImGui::TextUnformatted("Could not launch spectra-ros:");
-        ImGui::Spacing();
-        ImGui::PushStyleColor(ImGuiCol_Text,
-                              ImVec4(colors.text_secondary.r,
-                                     colors.text_secondary.g,
-                                     colors.text_secondary.b,
-                                     colors.text_secondary.a));
-        ImGui::TextWrapped("%s", ros2_adapter_pending_error().c_str());
-        ImGui::PopStyleColor();
-        ImGui::Spacing();
-        ImGui::TextUnformatted("Make sure a ROS2 workspace is sourced and\n"
-                               "spectra-ros is on your PATH.");
-        ImGui::PopStyleColor();
-        ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
-
-        float btn_w = 80.0f;
-        float avail = ImGui::GetContentRegionAvail().x;
-        ImGui::SetCursorPosX((avail - btn_w) * 0.5f + ImGui::GetStyle().WindowPadding.x);
-        if (ImGui::Button("OK", ImVec2(btn_w, 0)))
-        {
-            ros2_adapter_clear_error();
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
-    }
-    #endif   // SPECTRA_USE_ROS2
-
     // Draw directional dock highlight overlay when another window is dragging a tab over this one
     if (window_manager_ && window_id_ != 0 && window_manager_->drag_target_window() == window_id_)
     {

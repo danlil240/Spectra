@@ -166,7 +166,8 @@ option(SPECTRA_USE_EIGEN   "Enable Eigen vector adapters"         ON)
 option(SPECTRA_USE_MCAP    "Open MCAP logs in the log browser (fetches foxglove/mcap)" ON)
 # Developer/integration features default to ON only for top-level builds so
 # that add_subdirectory()/FetchContent consumers get just the library.
-option(SPECTRA_USE_ROS2    "Enable ROS2 adapter (requires sourced ROS2 workspace)" ${SPECTRA_IS_TOP_LEVEL})
+# Off unless asked for: a sourced ROS (or /opt/ros) must not change a normal build.
+option(SPECTRA_USE_ROS2    "Build the ROS 2 add-on (needs ROS 2 on this machine)"  OFF)
 option(SPECTRA_ROS2_BAG    "Enable rosbag2 support (requires rosbag2 packages)"    ON)
 # The main app's ROS 2 plugin (lib/spectra/plugins/libspectra_ros.so), loaded
 # when ROS 2 is sourced.  Linux only: it resolves Spectra from the executable.

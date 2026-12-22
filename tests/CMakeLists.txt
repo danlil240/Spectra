@@ -2464,31 +2464,6 @@ if(SPECTRA_USE_ROS2)
         set_tests_properties(unit_test_bag_series_loader PROPERTIES LABELS "ros2")
     endif()
 
-    # G2: Tools → ROS2 Adapter menu integration tests.
-    # Tests ros2_adapter_state flag lifecycle and command registry metadata.
-    # Pure C++ logic — no ROS2 runtime, no ImGui context, no GLFW window needed.
-    # Uses gtest_main (no custom main / no RclcppEnvironment).
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros2_menu_integration.cpp)
-        add_executable(unit_test_ros2_menu_integration
-            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros2_menu_integration.cpp
-        )
-        target_link_libraries(unit_test_ros2_menu_integration PRIVATE
-            spectra_ros2_adapter
-            GTest::gtest_main
-        )
-        target_compile_features(unit_test_ros2_menu_integration PRIVATE cxx_std_20)
-        target_include_directories(unit_test_ros2_menu_integration PRIVATE
-            ${CMAKE_SOURCE_DIR}/src
-            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
-            ${CMAKE_CURRENT_SOURCE_DIR}/util
-        )
-        target_compile_definitions(unit_test_ros2_menu_integration PRIVATE
-            SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-        )
-        add_test(NAME unit_test_ros2_menu_integration COMMAND unit_test_ros2_menu_integration)
-        set_tests_properties(unit_test_ros2_menu_integration PROPERTIES LABELS "ros2")
-    endif()
-
     # RosScreenshotExport tests (E3) — pure C++ logic, no ROS2 runtime needed.
     # Uses gtest_main (no custom main) since no RclcppEnvironment is required.
     # Writes real PNG files to /tmp to validate stb_image_write integration.

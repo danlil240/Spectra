@@ -18,6 +18,8 @@ summarise the main changes rather than listing every commit.
   Spectra. It installs the ROS packages it needs.
 - The installed `spectra-ros` and `spectra-ros-analyze` start in a shell without ROS 2 sourced, and
   name the distro they need when another one is sourced.
+- Spectra also loads add-ons from `~/.config/spectra/addons`, so an AppImage or an unpacked archive can
+  use them (the plugin library and its `.plugin.json` from a package of the same version).
 
 ### Changed
 
@@ -27,6 +29,8 @@ summarise the main changes rather than listing every commit.
   the Windows and macOS packages and the Python wheels contain the PX4 parts as before.
 - `spectra-px4` needs the `spectra` package of the same version, and can be switched off in the
   Plugins panel.
+- **Building from source:** `SPECTRA_USE_ROS2` is now off by default, so a sourced ROS 2 no longer
+  changes a normal build. Pass `-DSPECTRA_USE_ROS2=ON` for `spectra-ros` and the ROS 2 plugin.
 - `cmake --install` of a ROS 2 build puts the ROS programs in `lib/spectra/ros`, with launchers in
   `bin`, and no longer installs the static library `libspectra_ros2_adapter.a`.
 

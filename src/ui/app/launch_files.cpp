@@ -77,6 +77,9 @@ bool accept_launch_path(const std::string& path, const NativeFileTypes& types)
            != types.extensions.end();
 }
 
+namespace
+{
+// rosbag2's SQLite storage: a .db3 file, or the bag folder.
 bool is_ros2_sqlite_bag(const std::string& path)
 {
     std::error_code ec;
@@ -93,9 +96,13 @@ bool is_ros2_sqlite_bag(const std::string& path)
     }
     return false;
 }
+}   // namespace
 
-std::string_view addon_hint(std::string_view path)
+std::string_view addon_hint(const std::string& path)
 {
+    if (is_ros2_sqlite_bag(path))
+        return "It is a ROS 2 bag (.db3): open it with the spectra-ros add-on, or convert it to "
+               "MCAP (ros2 bag convert) to open it here";
     if (open_file_extension(path) == "ulg")
         return "The spectra-px4 add-on also shows its flight modes, events and presets";
     return {};
@@ -121,10 +128,14 @@ LaunchFileRouting route_launch_files(const std::vector<std::string>& files,
         if (!std::filesystem::exists(f, ec))
             out.warnings.push_back("file not found: " + f);
         else if (!accept_launch_path(f, types))
-            out.warnings.push_back(
+        {
+            std::string warning =
                 "unsupported file type: " + f + " (CSV, TSV, ULog, MCAP, .spectra layout"
-                + (types.any_loadable ? " or a type a plugin opens" : "") + " expected)"
-                + (is_ros2_sqlite_bag(f) ? std::string(". ") + ROS2_BAG_HINT : std::string()));
+                + (types.any_loadable ? " or a type a plugin opens" : "") + " expected)";
+            if (const auto hint = addon_hint(f); !hint.empty())
+                warning.append(". ").append(hint);
+            out.warnings.push_back(std::move(warning));
+        }
         out.open.push_back(f);
     }
     return out;

@@ -70,6 +70,7 @@ TEST_F(NativeManifestTest, ParsesFullManifest)
         "version": "0.5.0",
         "build_id": "0.5.0|abc|GNU-13.3.0|imgui-19261|101|Release",
         "requires_env": { "ROS_DISTRO": "jazzy" },
+        "requires_hint": "ROS 2 jazzy: source it",
         "file_extensions": ["db3", ".MCAP"],
         "opens_directories": true,
         "window_agent": true,
@@ -83,6 +84,7 @@ TEST_F(NativeManifestTest, ParsesFullManifest)
     EXPECT_EQ(m->build_id, "0.5.0|abc|GNU-13.3.0|imgui-19261|101|Release");
     ASSERT_EQ(m->requires_env.size(), 1u);
     EXPECT_EQ(m->requires_env[0].first, "ROS_DISTRO");
+    EXPECT_EQ(m->requires_hint, "ROS 2 jazzy: source it");
     EXPECT_EQ(m->requires_env[0].second, "jazzy");
     EXPECT_EQ(m->file_extensions, (std::vector<std::string>{"db3", "mcap"}));
     EXPECT_TRUE(m->opens_directories);
@@ -116,14 +118,16 @@ TEST_F(NativeManifestTest, RejectsNonNativeAndIncomplete)
 
 TEST(NativePluginSearch, SearchOrderEnvThenInstallThenBuild)
 {
-    const auto dirs = native_plugin_search_dirs("/x/bin", "/a::/b");
-    ASSERT_EQ(dirs.size(), 4u);
+    const auto dirs = native_plugin_search_dirs("/x/bin", "/a::/b", "/home/me/.config/spectra");
+    ASSERT_EQ(dirs.size(), 5u);
     EXPECT_EQ(fs::path(dirs[0]), fs::path("/a"));
     EXPECT_EQ(fs::path(dirs[1]), fs::path("/b"));
     EXPECT_EQ(fs::path(dirs[2]), fs::path("/x/lib/spectra/plugins"));
     EXPECT_EQ(fs::path(dirs[3]), fs::path("/x/bin/plugins"));
+    // The user's folder is last: an old copy there never hides the installed one.
+    EXPECT_EQ(fs::path(dirs[4]), fs::path("/home/me/.config/spectra/addons"));
 
-    EXPECT_EQ(native_plugin_search_dirs("/x/bin", nullptr).size(), 2u);
+    EXPECT_EQ(native_plugin_search_dirs("/x/bin", nullptr, "").size(), 2u);
 }
 
 TEST_F(NativeManifestTest, FirstNameWins)
@@ -157,6 +161,7 @@ NativePluginManifest loadable(const fs::path& dir)
     m.build_id      = "B1";
     m.manifest_path = (dir / "spectra_ros.plugin.json").string();
     m.requires_env  = {{"ROS_DISTRO", "jazzy"}};
+    m.requires_hint = "ROS 2 jazzy: source /opt/ros/jazzy/setup.bash";
     std::ofstream(dir / "libspectra_ros.so") << "x";
     return m;
 }
@@ -191,6 +196,7 @@ TEST_F(NativeManifestTest, OtherVariableReason)
 {
     auto m         = loadable(root_);
     m.requires_env = {{"MY_SDK", "2"}};
+    m.requires_hint.clear();
     EXPECT_EQ(native_plugin_rejection(m, "B1", env_of({})), "needs MY_SDK=2");
 }
 

@@ -606,7 +606,9 @@ plugins (the app, a test) calls `spectra_export_host_symbols(<target>)`.
 ### Manifest
 
 `<name>.plugin.json` next to the library, in `plugins/` next to the executable,
-`lib/spectra/plugins` of the install or a directory on `SPECTRA_PLUGIN_PATH`:
+`lib/spectra/plugins` of the install, a directory on `SPECTRA_PLUGIN_PATH`, or
+`<config dir>/addons` (`~/.config/spectra/addons`; for an AppImage or an
+unpacked archive, searched last):
 
 ```json
 {
@@ -616,6 +618,7 @@ plugins (the app, a test) calls `spectra_export_host_symbols(<target>)`.
   "version": "0.5.0",
   "build_id": "<SPECTRA_BUILD_ID>",
   "requires_env": {"ROS_DISTRO": "jazzy"},
+  "requires_hint": "ROS 2 jazzy: source /opt/ros/jazzy/setup.bash",
   "file_extensions": ["db3", "mcap"],
   "opens_directories": true,
   "description": "ROS 2 topics, TF, 3D scene, bags, parameters and services"
@@ -624,7 +627,7 @@ plugins (the app, a test) calls `spectra_export_host_symbols(<target>)`.
 
 The library is opened only when `build_id` matches and every `requires_env`
 variable has its value; otherwise the Plugins panel shows why it was not
-loaded. `file_extensions` and `opens_directories` let the command line accept
+loaded (`requires_hint` says how to set the variables). `file_extensions` and `opens_directories` let the command line accept
 those files and folders.
 
 ### Entry point and lifetime

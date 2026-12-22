@@ -113,12 +113,7 @@ std::vector<spectra::NativePluginManifest> agent_plugin_manifests()
 {
     std::vector<spectra::NativePluginManifest> out;
     #ifdef SPECTRA_AGENT_LOADS_PLUGINS
-    std::error_code ec;
-    const auto      exe = std::filesystem::read_symlink("/proc/self/exe", ec);
-    if (!ec)
-        out = spectra::discover_native_plugins(
-            spectra::native_plugin_search_dirs(exe.parent_path().string(),
-                                               std::getenv("SPECTRA_PLUGIN_PATH")));
+    out = spectra::discover_native_plugins(spectra::native_plugin_search_dirs());
     std::erase_if(out, [](const spectra::NativePluginManifest& m) { return !m.window_agent; });
     #endif
     return out;

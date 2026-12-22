@@ -2,10 +2,14 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <nlohmann/json.hpp>
 #include <set>
+#include <system_error>
+
+#include "core/config_paths.hpp"
 
 namespace fs = std::filesystem;
 
@@ -54,6 +58,7 @@ std::optional<NativePluginManifest> load_native_plugin_manifest(const std::strin
     m.version       = string_field(j, "version");
     m.build_id      = string_field(j, "build_id");
     m.description   = string_field(j, "description");
+    m.requires_hint = string_field(j, "requires_hint");
     m.manifest_path = path;
     if (m.name.empty() || m.library.empty() || m.build_id.empty())
         return std::nullopt;
@@ -82,7 +87,8 @@ std::optional<NativePluginManifest> load_native_plugin_manifest(const std::strin
 }
 
 std::vector<std::string> native_plugin_search_dirs(std::string_view exe_dir,
-                                                   const char*      env_plugin_path)
+                                                   const char*      env_plugin_path,
+                                                   std::string_view config_dir)
 {
     std::vector<std::string> dirs;
     if (env_plugin_path)
@@ -102,7 +108,22 @@ std::vector<std::string> native_plugin_search_dirs(std::string_view exe_dir,
     const fs::path exe(exe_dir);
     dirs.push_back((exe.parent_path() / "lib" / "spectra" / "plugins").lexically_normal().string());
     dirs.push_back((exe / "plugins").lexically_normal().string());
+    if (!config_dir.empty())
+        dirs.push_back((fs::path(config_dir) / "addons").string());
     return dirs;
+}
+
+std::vector<std::string> native_plugin_search_dirs()
+{
+#ifdef __linux__
+    std::error_code ec;
+    const auto      exe = fs::read_symlink("/proc/self/exe", ec);
+    if (!ec)
+        return native_plugin_search_dirs(exe.parent_path().string(),
+                                         std::getenv("SPECTRA_PLUGIN_PATH"),
+                                         user_config_dir().string());
+#endif
+    return {};
 }
 
 std::vector<NativePluginManifest> discover_native_plugins(const std::vector<std::string>& dirs)
@@ -153,9 +174,7 @@ std::string native_plugin_rejection(const NativePluginManifest& m,
         const char* have = env ? env(var.c_str()) : nullptr;
         if (have && value == have)
             continue;
-        if (var == "ROS_DISTRO")
-            return "needs ROS 2 " + value + ": source /opt/ros/" + value + "/setup.bash";
-        return "needs " + var + "=" + value;
+        return "needs " + (m.requires_hint.empty() ? var + "=" + value : m.requires_hint);
     }
     std::error_code ec;
     if (!fs::is_regular_file(m.library_path(), ec))

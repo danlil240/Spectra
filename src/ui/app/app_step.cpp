@@ -1114,12 +1114,9 @@ void App::init_runtime()
                 if (rt.settings_store)
                     rt.native_plugins->set_disabled_names(
                         rt.settings_store->data().disabled_native_plugins);
-                std::error_code ec;
-                const auto      exe = std::filesystem::read_symlink("/proc/self/exe", ec);
-                rt.native_plugins->load_all(
-                    native_plugin_search_dirs(exe.parent_path().string(),
-                                              std::getenv("SPECTRA_PLUGIN_PATH")),
-                    [](const char* name) -> const char* { return std::getenv(name); });
+                rt.native_plugins->load_all(native_plugin_search_dirs(),
+                                            [](const char* name) -> const char*
+                                            { return std::getenv(name); });
             }
         }
         for (auto* wctx : rt.window_mgr->windows())

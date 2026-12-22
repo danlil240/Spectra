@@ -69,8 +69,9 @@ fi
         endif()
     endforeach()
     if(NOT ament_cmake_FOUND)
-        message(STATUS "ament_cmake not found — disabling ROS2 adapter (SPECTRA_USE_ROS2=OFF)")
-        set(SPECTRA_USE_ROS2 OFF CACHE BOOL "Enable ROS2 adapter (requires sourced ROS2 workspace)" FORCE)
+        message(WARNING "SPECTRA_USE_ROS2 is ON but ament_cmake was not found: building without "
+                        "the ROS 2 add-on. Source ROS 2 first (/opt/ros/<distro>/setup.bash).")
+        set(SPECTRA_USE_ROS2 OFF CACHE BOOL "Build the ROS 2 add-on (needs ROS 2 on this machine)" FORCE)
     endif()
     unset(_spectra_ros_setup)
     unset(_spectra_ros_result)

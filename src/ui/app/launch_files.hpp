@@ -51,17 +51,12 @@ NativeFileTypes native_file_types(const std::vector<NativePluginManifest>& loada
 // directories.
 bool accept_launch_path(const std::string& path, const NativeFileTypes& types);
 
-// True for a ROS 2 bag this window cannot open itself: a .db3 file, or a
-// folder holding metadata.yaml or .db3 files (rosbag2's SQLite storage).
-bool is_ros2_sqlite_bag(const std::string& path);
-// What to do with such a bag, for toasts and warnings.
-inline constexpr const char* ROS2_BAG_HINT =
-    "Open ROS 2 .db3 bags with spectra-ros, or convert the bag to MCAP "
-    "(ros2 bag convert) to open it here";
-
-// What the add-on for files of @p path's type adds ("" for other types): said
-// when such a file opens without it (not installed, or switched off).
-std::string_view addon_hint(std::string_view path);
+// What the add-on for @p path adds, for the file types that Spectra opens less
+// of, or not at all, without it: ULog flight logs and ROS 2 .db3 bags (a file,
+// or a folder holding metadata.yaml or .db3 files).  "" for everything else.
+// Shown when such a file is opened and no add-on handles it (not installed, or
+// switched off).
+std::string_view addon_hint(const std::string& path);
 
 // Paths from the command line: every one is opened (handed to the window,
 // which opens the good ones and says in a toast why a missing or unsupported

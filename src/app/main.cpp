@@ -248,14 +248,8 @@ std::vector<spectra::NativePluginManifest> loadable_native_plugins()
 {
     std::vector<spectra::NativePluginManifest> out;
 #if defined(__linux__)
-    std::error_code ec;
-    const auto      exe = std::filesystem::read_symlink("/proc/self/exe", ec);
-    if (ec)
-        return out;
-    const auto env  = [](const char* name) -> const char* { return std::getenv(name); };
-    const auto dirs = spectra::native_plugin_search_dirs(exe.parent_path().string(),
-                                                         std::getenv("SPECTRA_PLUGIN_PATH"));
-    for (auto& m : spectra::discover_native_plugins(dirs))
+    const auto env = [](const char* name) -> const char* { return std::getenv(name); };
+    for (auto& m : spectra::discover_native_plugins(spectra::native_plugin_search_dirs()))
     {
         if (spectra::native_plugin_rejection(m, spectra_host_build_id(), env).empty())
             out.push_back(std::move(m));

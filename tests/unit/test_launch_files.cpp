@@ -299,12 +299,14 @@ TEST(LaunchFiles, Ros2SqliteBagsGetAHint)
     const std::string plain = (dir.root / "plain").string();
     std::filesystem::create_directories(plain);
 
-    EXPECT_TRUE(is_ros2_sqlite_bag(bag));
-    EXPECT_TRUE(is_ros2_sqlite_bag(with_metadata));
-    EXPECT_TRUE(is_ros2_sqlite_bag((std::filesystem::path(bag) / "imu_snippet_0.db3").string()));
-    EXPECT_FALSE(is_ros2_sqlite_bag(plain));
-    EXPECT_FALSE(is_ros2_sqlite_bag(dir.file("data.csv")));
-    EXPECT_FALSE(is_ros2_sqlite_bag((dir.root / "missing").string()));
+    EXPECT_NE(addon_hint(bag).find("spectra-ros"), std::string_view::npos);
+    EXPECT_NE(addon_hint(with_metadata).find("spectra-ros"), std::string_view::npos);
+    EXPECT_NE(
+        addon_hint((std::filesystem::path(bag) / "imu_snippet_0.db3").string()).find("spectra-ros"),
+        std::string_view::npos);
+    EXPECT_TRUE(addon_hint(plain).empty());
+    EXPECT_TRUE(addon_hint(dir.file("data.csv")).empty());
+    EXPECT_TRUE(addon_hint((dir.root / "missing").string()).empty());
 
     const auto r = route_launch_files({bag, plain}, native_file_types({}));
     ASSERT_EQ(r.warnings.size(), 2u);

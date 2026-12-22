@@ -21,7 +21,7 @@ https://github.com/danlil240/Spectra/blob/main/CHANGELOG.md for renamed calls.
 | Plots inside a C++ program | `#include <spectra/easy.hpp>` |
 | Plots from Rust | the `spectra-plot` crate |
 | To look at a CSV, MCAP or ULog file by hand | `spectra path/to/file` (opens the app) |
-| An animation of data you already have | `sp.live` in 2D, a `sp.FramePacer` loop in 3D (see Animate in [references/python.md](references/python.md#animate)) |
+| An animation of data you already have | the Animate section for [Python](references/python.md#animate), [C++](references/cpp.md#animate) or [Rust](references/rust.md#animate) |
 | Live data from a running process | `sp.live`, `append`, topics, or the UDP bridge (see Live data) |
 | You to operate the app: arrange plots, analyse, restyle, screenshot | the built-in MCP server (see Drive the app) |
 | Image files only, on a server or in CI | headless export (see Export) |

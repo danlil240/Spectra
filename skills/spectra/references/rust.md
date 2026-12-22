@@ -96,6 +96,45 @@ fn main() -> spectra_plot::Result<()> {
 }
 ```
 
+## Animate
+
+Create each series once, then change its data in `fig.animate`. The frames run while
+`session.show()` waits. This draws a growing 3D line with a marker at its end:
+
+```rust
+use spectra_plot::{linspace, Session};
+
+fn main() -> spectra_plot::Result<()> {
+    let t = linspace(0.0, 18.85, 600);
+    let x: Vec<f64> = t.iter().map(|v| v.cos()).collect();
+    let y: Vec<f64> = t.iter().map(|v| v.sin()).collect();
+    let z: Vec<f64> = t.iter().map(|v| v / 10.0).collect();
+
+    let session = Session::new()?;
+    let fig = session.figure("Path")?;
+    let ax = fig.subplot3d(1, 1, 1)?;
+    let trail = ax.line3d(&x[..1], &y[..1], &z[..1])?;
+    trail.set_label("path")?;
+    let dot = ax.scatter3d(&x[..1], &y[..1], &z[..1])?;
+    dot.set_label("now")?.set_marker_size(8.0)?;
+    ax.set_xlim(-1.2, 1.2)?.set_ylim(-1.2, 1.2)?.set_zlim(0.0, 2.0)?;
+
+    let length = 10.0;                                   // play the data in 10 s
+    fig.animate(30.0, 0.0, move |frame| {                // fps, duration (0 = until closed)
+        let k = ((frame.t as f64 / length * x.len() as f64) as usize + 1).min(x.len());
+        let _ = trail.set_data_xyz(&x[..k], &y[..k], &z[..k]);
+        let _ = dot.set_data_xyz(&x[k - 1..k], &y[k - 1..k], &z[k - 1..k]);
+    })?;
+    session.show()
+}
+```
+
+- Choose the frame from `frame.t`, not from a counter, so that a slow computer keeps the right
+  speed.
+- 2D series use `set_data` and `append`; 3D series use `set_data_xyz` and `append_xyz`.
+- Set the limits yourself: they do not follow the updates.
+- Handle errors inside the closure with `let _ =`: updates fail once the window is closed.
+
 ## A slider that drives an animation
 
 ```rust

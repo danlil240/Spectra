@@ -7,13 +7,17 @@
 // and the drop target for ROS fields.  The destructor removes all of it.
 
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
 
 #include "ros_live_plots.hpp"
 #include "ros_panels.hpp"
+#include "ros_start_config.hpp"
+#include "ros_status_text.hpp"
 
 namespace spectra
 {
@@ -28,6 +32,7 @@ namespace spectra::adapters::ros2
 class RosBagPlots;
 class RosPlugin;
 class RosTopicProvider;
+struct RosSession;
 
 class RosPluginWindow final : public RosPanelActions
 {
@@ -47,6 +52,9 @@ class RosPluginWindow final : public RosPanelActions
 
     // A bag opened from this window: Bag Playback shows, the status says so.
     void bag_opened(const std::string& path);
+
+    // Shows the panels of a ros_layout_names() layout and hides the others.
+    void show_layout(const std::string& name);
 
     // What this window showed in its last frame (for the process tick).
     bool scene_on_screen() const { return scene_on_screen_; }
@@ -90,8 +98,28 @@ class RosPluginWindow final : public RosPanelActions
                     const std::string& field,
                     const std::string& type_hint,
                     Axes*              axes);
-    // The window's figures: on screen, and all of them.
+    // All figures of the window.
     std::vector<Figure*> all_figures();
+    // Runs `fn` with a new figure once the window made it (after this frame);
+    // not at all when the window is gone by then.
+    void with_new_figure(std::function<void(Figure&)> fn);
+
+    // What the command line asked for (the first window of the process).
+    void apply_start(const RosStartArgs& start);
+    // The session file's panels and plots.  False when it cannot be read.
+    bool open_session(const std::string& path, std::optional<double> window_s);
+    void apply_session(const RosSession& session);
+    // Plots `field` of `topic` into `ax` from the open bag when it has the
+    // topic, else live, waiting for a topic nobody publishes yet.
+    void plot_or_wait(const std::string& topic, const std::string& field, Axes& ax);
+    // Lines that waited for a topic the bag just opened has.
+    void fill_waiting_from_bag();
+
+    // The status bar's ROS segment: always in a window of the ROS application,
+    // otherwise while a bag is open.
+    void        update_status_segment();
+    RosStatus   status() const;
+    std::string document_name() const;
 
     RosPlugin&                    plugin_;
     WindowHost&                   host_;
@@ -106,6 +134,14 @@ class RosPluginWindow final : public RosPanelActions
     uint64_t scene_callback_{0};
     uint64_t tick_{0};
     uint64_t drop_target_{0};
+    uint64_t welcome_drop_target_{0};
+    uint64_t status_segment_{0};
+
+    std::optional<RosStartArgs> start_;   // applied by the first tick
+    std::string                 session_path_;
+    uint64_t                    bag_generation_{0};
+    // Expires with the window: callbacks the app runs later check it.
+    std::shared_ptr<int> alive_{std::make_shared<int>(0)};
 
     bool   scene_on_screen_{false};
     bool   tf_tree_visible_{false};

@@ -20,7 +20,10 @@ summarise the main changes rather than listing every commit.
   name the distro they need when another one is sourced.
 - Spectra also loads add-ons from `~/.config/spectra/addons`, so an AppImage or an unpacked archive can
   use them (the plugin library and its `.plugin.json` from a package of the same version).
-
+- `spectra --addon "ROS 2" OPTIONS...` starts Spectra for ROS 2 with the options of `spectra-ros`:
+  topics to plot (a topic nobody publishes yet is waited for), a bag, a session file, a panel
+  layout. The status bar shows the ROS node, the bag and simulated time.
+- ROS menu > Panel Layout shows a set of ROS panels at once.
 ### Changed
 
 - **Linux packages:** the PX4 parts of Spectra (flight modes, events, parameters and presets for ULog
@@ -38,6 +41,9 @@ summarise the main changes rather than listing every commit.
 
 - Opening a ROS 2 `.db3` bag in Spectra with the ROS 2 plugin loaded said "Cannot open" while the
   bag was open in the player, and did not list the bag in the Log Browser.
+- The example launch files in `examples/ros2_launch` passed `--window`, which `spectra-ros` does not
+  have, and several topics as one argument it could not read. They now plot what they say; their
+  `window` argument is gone.
 
 ## [0.7.0] - 2026-12-22
 

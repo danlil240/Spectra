@@ -8,6 +8,7 @@
 
 #include "message_introspector.hpp"
 #include "ros_core.hpp"
+#include "ros_live_plots.hpp"
 #include "ros_plugin_bag.hpp"
 
 namespace spectra::adapters::ros2
@@ -66,43 +67,67 @@ void RosBagPlots::forget_old_bag()
     pending_.clear();
 }
 
-LineSeries* RosBagPlots::plot(const std::string& topic,
-                              const std::string& field,
-                              Axes&              ax,
-                              std::string&       error)
+bool RosBagPlots::check(const std::string& topic, std::string& field, std::string& error)
 {
     forget_old_bag();
     const std::string type = topic_type(topic);
     if (type.empty())
     {
         error = topic + " is not in the open bag";
-        return nullptr;
+        return false;
     }
     MessageIntrospector* intr   = core_.introspector();
     const auto           schema = intr ? intr->introspect(type) : nullptr;
     if (!schema)
     {
         error = "The type " + type + " is not available on this machine";
-        return nullptr;
+        return false;
     }
+    if (field.empty())
+        field = default_plot_field(core_, type);
     const std::vector<std::string> numeric = schema->numeric_paths();
     if (std::find(numeric.begin(), numeric.end(), field) == numeric.end())
     {
         error = "No numeric field " + field + " in " + topic;
-        return nullptr;
+        return false;
     }
-    if (!loader_)
-        loader_ = std::make_unique<BagSeriesLoader>(*intr);
+    return true;
+}
 
+LineSeries* RosBagPlots::plot(const std::string& topic,
+                              const std::string& field,
+                              Axes&              ax,
+                              std::string&       error)
+{
+    std::string path = field;
+    if (!check(topic, path, error))
+        return nullptr;
     LineSeries& line = ax.line();
-    line.label(topic + "/" + field);
+    if (!fill(line, ax, topic, path, error))
+        return nullptr;
+    return &line;
+}
+
+bool RosBagPlots::fill(LineSeries&        line,
+                       Axes&              ax,
+                       const std::string& topic,
+                       const std::string& field,
+                       std::string&       error)
+{
+    std::string path = field;
+    if (!check(topic, path, error))
+        return false;
+    if (!loader_)
+        loader_ = std::make_unique<BagSeriesLoader>(*core_.introspector());
+
+    line.label(topic + "/" + path);
     if (ax.xlabel().empty())
         ax.xlabel("Time (s)");
 
-    const BagSeriesRequest request{topic, field, TimeSource::Receive};
+    const BagSeriesRequest request{topic, path, TimeSource::Receive};
     pending_.push_back({line.instance_id(), request});
     loader_->request(bag_.path(), {request});
-    return &line;
+    return true;
 }
 
 bool RosBagPlots::tick(std::span<Figure* const> figures, std::string* error)

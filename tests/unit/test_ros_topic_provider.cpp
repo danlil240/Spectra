@@ -335,6 +335,81 @@ TEST_F(RosTopicProviderTest, RemovedSeriesStopsItsFeed)
     EXPECT_EQ(other.point_count(), 0u);
 }
 
+TEST_F(RosTopicProviderTest, PlotOfAnUnknownTopicWaitsForIt)
+{
+    RosLivePlots plots(*core_, origin_ns_);
+    Figure       fig;
+    Axes&        ax      = fig.subplot(1, 1, 1);
+    Figure*      shown[] = {&fig};
+    std::string  error;
+
+    // plot() refuses it; plot_when_ready() adds the empty line at once.
+    EXPECT_EQ(plots.plot("/tp/later", "data", ax, error), nullptr);
+    EXPECT_NE(error, "");
+    error.clear();
+    LineSeries* named   = plots.plot_when_ready("/tp/later", "data", ax, error);
+    LineSeries* unnamed = plots.plot_when_ready("/tp/later", "", ax, error);
+    ASSERT_NE(named, nullptr) << error;
+    ASSERT_NE(unnamed, nullptr) << error;
+    EXPECT_EQ(named->label(), "/tp/later/data");
+    EXPECT_EQ(unnamed->label(), "/tp/later");
+    EXPECT_EQ(plots.waiting().size(), 2u);
+    plots.tick(shown);
+    EXPECT_EQ(plots.waiting().size(), 2u);
+
+    auto pub = publisher("/tp/later");
+    plots.tick(shown);
+    EXPECT_TRUE(plots.waiting().empty());
+    EXPECT_EQ(unnamed->label(), "/tp/later/data");
+    wait_matched(pub);
+    publish(pub, 1.0);
+    publish(pub, 2.0);
+    EXPECT_TRUE(tick_until(plots, fig, *named, 2));
+    EXPECT_TRUE(tick_until(plots, fig, *unnamed, 2));
+    EXPECT_EQ(plots.take_error(), "");
+}
+
+TEST_F(RosTopicProviderTest, WaitingPlotWithAWrongFieldSaysSo)
+{
+    RosLivePlots plots(*core_, origin_ns_);
+    Figure       fig;
+    Figure*      shown[] = {&fig};
+    std::string  error;
+    ASSERT_NE(plots.plot_when_ready("/tp/wrong", "nope", fig.subplot(1, 1, 1), error), nullptr);
+    auto pub = publisher("/tp/wrong");
+    plots.tick(shown);
+    EXPECT_TRUE(plots.waiting().empty());
+    EXPECT_EQ(plots.feed_count(), 0u);
+    EXPECT_EQ(plots.take_error(), "No numeric field nope in /tp/wrong");
+    EXPECT_EQ(plots.take_error(), "");
+}
+
+TEST_F(RosTopicProviderTest, RemovedWaitingLineIsForgotten)
+{
+    RosLivePlots plots(*core_, origin_ns_);
+    Figure       fig;
+    Axes&        ax      = fig.subplot(1, 1, 1);
+    Figure*      shown[] = {&fig};
+    std::string  error;
+    ASSERT_NE(plots.plot_when_ready("/tp/never", "x", ax, error), nullptr);
+    ax.clear_series();
+    plots.tick(shown);
+    EXPECT_TRUE(plots.waiting().empty());
+}
+
+TEST_F(RosTopicProviderTest, NewLiveAxesFollowTheChosenWindow)
+{
+    RosLivePlots plots(*core_, origin_ns_);
+    Figure       fig;
+    Axes&        ax = fig.subplot(1, 1, 1);
+    std::string  error;
+    plots.set_view_seconds(5.0);
+    ASSERT_NE(plots.plot_when_ready("/tp/view", "x", ax, error), nullptr);
+    EXPECT_FLOAT_EQ(ax.presented_buffer_seconds(), 5.0f);
+    plots.set_view_seconds(0.0);
+    EXPECT_EQ(plots.view_seconds(), 1.0);
+}
+
 TEST_F(RosTopicProviderTest, StartFromTheSidebarSubscribesWithoutPlotting)
 {
     auto             pub = publisher("/tp/run");

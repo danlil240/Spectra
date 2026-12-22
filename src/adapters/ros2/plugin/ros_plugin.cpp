@@ -20,6 +20,9 @@ namespace
 {
 // The process's ROS work runs at most this often, however many windows tick.
 constexpr std::chrono::milliseconds kProcessTickPeriod{4};
+
+// The manifest's name (plugin/CMakeLists.txt).
+constexpr const char* kPluginName = "ROS 2";
 }   // namespace
 
 NativePluginCreateResult RosPlugin::create(NativePluginHost& host)
@@ -62,15 +65,27 @@ bool RosPlugin::start()
         "ROS 2",
         [&]
         {
+            RosCoreConfig cfg;
+            cfg.node_name = "spectra";
+            std::vector<const char*> argv{"spectra"};
+            if (const auto args = host_.launch_args(kPluginName))
+            {
+                start_           = parse_ros_start_args(*args);
+                cfg.node_name    = start_->config.node_name;
+                cfg.use_sim_time = start_->config.sim_time;
+                for (const std::string& arg : start_->config.ros_args)
+                    argv.push_back(arg.c_str());
+            }
             // Without signal handlers: Ctrl+C stays the app's.
             if (!rclcpp::ok())
             {
-                rclcpp::init(0, nullptr, rclcpp::InitOptions(), rclcpp::SignalHandlerOptions::None);
+                rclcpp::init(static_cast<int>(argv.size()),
+                             argv.data(),
+                             rclcpp::InitOptions(),
+                             rclcpp::SignalHandlerOptions::None);
                 started_rclcpp_ = true;
             }
-            RosCoreConfig cfg;
-            cfg.node_name = "spectra";
-            core_         = std::make_unique<RosCore>(cfg);
+            core_ = std::make_unique<RosCore>(cfg);
             core_->set_error_handler(
                 [this](std::string_view where, std::string_view what)
                 {
@@ -78,7 +93,7 @@ bool RosPlugin::start()
                     host_.request_redraw("ROS error");
                 });
             if (!core_->init(0, nullptr))
-                throw std::runtime_error("the node /spectra did not start");
+                throw std::runtime_error("the node /" + cfg.node_name + " did not start");
             if (!core_->start())
                 throw std::runtime_error("the ROS executor did not start");
             last_tick_ = std::chrono::steady_clock::now();
@@ -135,6 +150,14 @@ bool RosPlugin::open_from_app(uint32_t window_id, const std::string& path)
     guarded(errors_, "ROS open bag", [&] { window->host().open_path(storage); });
     reoffering_ = false;
     return true;
+}
+
+std::optional<RosStartArgs> RosPlugin::take_start()
+{
+    if (start_taken_)
+        return std::nullopt;
+    start_taken_ = true;
+    return start_;
 }
 
 void RosPlugin::attach_window(WindowHost& window)

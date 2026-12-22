@@ -21,7 +21,6 @@ Arguments
     session    : str   = <bag_review preset>  Session layout for bag post-mortem
     rate       : str   = 1.0              Playback rate (0.1 – 10.0)
     loop       : str   = false            Loop playback when bag ends
-    window     : str   = 1600x900         Initial window resolution (WxH)
     node_name  : str   = spectra_bag      ROS2 node name for the adapter
 """
 
@@ -50,7 +49,6 @@ def generate_launch_description():
     session   = LaunchConfiguration("session")
     rate      = LaunchConfiguration("rate")
     loop      = LaunchConfiguration("loop")
-    window    = LaunchConfiguration("window")
     node_name = LaunchConfiguration("node_name")
 
     return LaunchDescription([
@@ -67,11 +65,6 @@ def generate_launch_description():
             "loop",
             default_value="false",
             description="Loop playback when the bag reaches the end (true/false)",
-        ),
-        DeclareLaunchArgument(
-            "window",
-            default_value="1600x900",
-            description="Initial window resolution as WxH",
         ),
         DeclareLaunchArgument(
             "node_name",
@@ -91,7 +84,6 @@ def generate_launch_description():
                 "--session",   session,
                 "--rate",      rate,
                 "--loop",      loop,
-                "--window",    window,
                 "--node-name", node_name,
                 "--layout",    "default",
             ],

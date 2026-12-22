@@ -11,6 +11,8 @@
 // (seconds since `origin_ns` on the node clock), breaks the line where the
 // samples stopped (LiveGapDetector) and keeps history_seconds() of data.
 // The first series of an axes makes it follow the newest view_seconds().
+// A plot of a topic nobody publishes yet can wait for it: its line is there,
+// empty, and tick() connects it when the topic appears.
 //
 // Series are recognised by address and Series::instance_id(); a feed whose
 // series is no longer in any of the window's figures is dropped, and a topic
@@ -27,6 +29,8 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 #include "data/live_gap.hpp"
 
@@ -48,6 +52,10 @@ namespace spectra::adapters::ros2
 
 class GenericSubscriber;
 class RosCore;
+
+// The numeric field to plot when only a topic of type `type` was named (Imu:
+// linear acceleration, ...); empty when the type has none or is unknown.
+std::string default_plot_field(RosCore& core, const std::string& type);
 
 class RosLivePlots
 {
@@ -73,6 +81,26 @@ class RosLivePlots
                      Axes&              ax,
                      std::string&       error);
 
+    // As plot(), for a topic that may not exist yet: null only when it exists
+    // and cannot be plotted.  An empty `field` is the topic's default field.
+    LineSeries* plot_when_ready(const std::string& topic,
+                                const std::string& field,
+                                Axes&              ax,
+                                std::string&       error);
+
+    // The lines still waiting for their topic.
+    struct Waiting
+    {
+        uint64_t    instance = 0;   // Series::instance_id()
+        std::string topic;
+        std::string field;
+    };
+    std::vector<Waiting> waiting() const;
+    // Stops feeding a line (it keeps its data).
+    void release(uint64_t instance);
+    // What went wrong when a topic appeared, once; empty when nothing did.
+    std::string take_error() { return std::exchange(error_, {}); }
+
     // Appends what arrived to the live series of `figure`.  Returns the number
     // of samples appended.
     size_t update(Figure& figure);
@@ -94,7 +122,9 @@ class RosLivePlots
     double now_s() const;
 
     size_t feed_count() const { return feeds_.size(); }
-    double view_seconds() const { return 30.0; }
+    // The time window new live axes follow (seconds).
+    double view_seconds() const { return view_s_; }
+    void   set_view_seconds(double seconds);
     double history_seconds() const { return 600.0; }
 
    private:
@@ -115,15 +145,20 @@ class RosLivePlots
     {
         uint64_t        instance = 0;   // Series::instance_id()
         std::string     topic;
-        int             extractor = -1;
+        std::string     field;
+        int             extractor = -1;   // -1: waiting for the topic
         LiveGapDetector gap;
         double          last_t   = 0.0;
         bool            has_last = false;
     };
 
-    Topic*  subscribe(const std::string& topic, std::string& error);
-    void    release_unused(const std::string& topic);
-    void    drop_feed(std::unordered_map<const Series*, Feed>::iterator it);
+    Topic* subscribe(const std::string& topic, std::string& error);
+    void   release_unused(const std::string& topic);
+    void   drop_feed(std::unordered_map<const Series*, Feed>::iterator it);
+    // Subscribes the feed's topic (its type is known) and starts the field.
+    bool    connect(Feed& feed, std::string& error);
+    void    connect_waiting(std::span<Figure* const> figures);
+    void    follow_live(Axes& ax);
     size_t  pump(Series& s, Feed& feed);
     int64_t node_now_ns() const;
 
@@ -132,6 +167,8 @@ class RosLivePlots
     std::shared_ptr<rclcpp::Clock>          clock_;
     std::map<std::string, Topic>            topics_;
     std::unordered_map<const Series*, Feed> feeds_;
+    double                                  view_s_;
+    std::string                             error_;
 };
 
 }   // namespace spectra::adapters::ros2

@@ -256,8 +256,8 @@ if(SPECTRA_ROS2_BAG)
         bag_recorder.cpp
     )
 endif()
-# The main app's live plots, Data sidebar provider, bag and Log Browser
-# reader: core objects, so the tests reach them through the static adapter.
+# The main app's start options, live plots, Data sidebar provider, bag and Log
+# Browser reader: core objects, so the tests reach them through the static adapter.
 # Without SPECTRA_ROS2_BAG the bag classes compile against the stub reader.
 list(APPEND SPECTRA_ROS_CORE_SOURCES
     plugin/ros_live_plots.cpp
@@ -265,6 +265,8 @@ list(APPEND SPECTRA_ROS_CORE_SOURCES
     plugin/ros_plugin_bag.cpp
     plugin/ros_bag_log_reader.cpp
     plugin/ros_bag_plots.cpp
+    plugin/ros_start_config.cpp
+    ros_session.cpp
 )
 set(SPECTRA_ROS_SHELL_SOURCES
     ros_plot_manager.cpp
@@ -282,7 +284,6 @@ set(SPECTRA_ROS_SHELL_SOURCES
     ros_app_shell_drop_targets.cpp
     ros_app_shell_bag_clock.cpp
     tools/ros_bag_analyze.cpp
-    ros_session.cpp
     ui/topic_stats_series_controls.cpp
 )
 

@@ -17,11 +17,13 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "plugin_guard.hpp"
 #include "ros_core.hpp"
 #include "ros_plugin_bag.hpp"
+#include "ros_start_config.hpp"
 #include "ui/workspace/native_plugin.hpp"
 
 namespace spectra::adapters::ros2
@@ -58,6 +60,11 @@ class RosPlugin final : public NativePlugin
     // The open bag (one per process); null before start().
     RosPluginBag* bag() { return bag_.get(); }
 
+    // Started as an application of its own: `spectra --addon "ROS 2" ARGS...`.
+    bool is_app() const { return start_.has_value(); }
+    // What the command line asks for, once: the first window shows it.
+    std::optional<RosStartArgs> take_start();
+
     // The app's open path for .db3 and .mcap files and directories (File >
     // Open, drag and drop, the command line, the ROS menu).  A bag file opens
     // in the player and the window shows Bag Playback; the app then opens the
@@ -82,6 +89,8 @@ class RosPlugin final : public NativePlugin
     RosPluginWindow*                                     scene_owner_{nullptr};
     std::chrono::steady_clock::time_point                last_tick_{};
     int64_t                                              origin_ns_{0};
+    std::optional<RosStartArgs>                          start_;
+    bool                                                 start_taken_{false};
     uint64_t                                             file_handler_{0};
     bool                                                 log_reader_registered_{false};
     bool                                                 reoffering_{false};

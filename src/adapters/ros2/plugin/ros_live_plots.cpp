@@ -12,9 +12,12 @@
 #include <utility>
 #include <vector>
 
+#include "default_plot_field.hpp"
 #include "generic_subscriber.hpp"
+#include "message_introspector.hpp"
 #include "ros2_bridge.hpp"
 #include "ros_core.hpp"
+#include "ros_start_config.hpp"
 
 namespace spectra::adapters::ros2
 {
@@ -42,9 +45,32 @@ void for_each_axes(Figure& figure, Fn&& fn)
     }
 }
 
+std::string line_label(const std::string& topic, const std::string& field)
+{
+    return field.empty() ? topic : topic + "/" + field;
+}
+
 }   // namespace
 
-RosLivePlots::RosLivePlots(RosCore& core, int64_t origin_ns) : core_(core), origin_ns_(origin_ns)
+std::string default_plot_field(RosCore& core, const std::string& type)
+{
+    std::vector<PlotFieldCandidate> candidates;
+    MessageIntrospector*            intr = core.introspector();
+    if (const auto schema = (intr && !type.empty()) ? intr->introspect(type) : nullptr)
+    {
+        for (const std::string& path : schema->numeric_paths())
+        {
+            const FieldDescriptor* fd = schema->find_field(path);
+            const bool             floating =
+                fd && (fd->type == FieldType::Float32 || fd->type == FieldType::Float64);
+            candidates.push_back({path, floating});
+        }
+    }
+    return pick_default_plot_field(candidates);
+}
+
+RosLivePlots::RosLivePlots(RosCore& core, int64_t origin_ns)
+    : core_(core), origin_ns_(origin_ns), view_s_(kDefaultViewSeconds)
 {
     if (Ros2Bridge* bridge = core_.bridge(); bridge && bridge->node())
         clock_ = bridge->node()->get_clock();
@@ -137,9 +163,38 @@ void RosLivePlots::release_unused(const std::string& topic)
 void RosLivePlots::drop_feed(std::unordered_map<const Series*, Feed>::iterator it)
 {
     const std::string topic = it->second.topic;
-    if (auto t = topics_.find(topic); t != topics_.end() && t->second.sub)
+    if (auto t = topics_.find(topic);
+        it->second.extractor >= 0 && t != topics_.end() && t->second.sub)
         t->second.sub->remove_field(it->second.extractor);
     feeds_.erase(it);
+}
+
+void RosLivePlots::set_view_seconds(double seconds)
+{
+    view_s_ = std::clamp(seconds, kMinViewSeconds, kMaxViewSeconds);
+}
+
+void RosLivePlots::follow_live(Axes& ax)
+{
+    if (ax.xlabel().empty())
+        ax.xlabel("Time (s)");
+    ax.presented_buffer(static_cast<float>(view_s_));
+}
+
+bool RosLivePlots::connect(Feed& feed, std::string& error)
+{
+    Topic* t = subscribe(feed.topic, error);
+    if (!t)
+        return false;
+    if (feed.field.empty())
+        feed.field = default_plot_field(core_, core_.topic_type(feed.topic));
+    feed.extractor = feed.field.empty() ? -1 : t->sub->add_field(feed.field);
+    if (feed.extractor >= 0)
+        return true;
+    error = feed.field.empty() ? "No numeric field to plot in " + feed.topic
+                               : "No numeric field " + feed.field + " in " + feed.topic;
+    release_unused(feed.topic);
+    return false;
 }
 
 LineSeries* RosLivePlots::plot(const std::string& topic,
@@ -147,34 +202,98 @@ LineSeries* RosLivePlots::plot(const std::string& topic,
                                Axes&              ax,
                                std::string&       error)
 {
-    Topic* t = subscribe(topic, error);
-    if (!t)
-        return nullptr;
-    const int extractor = t->sub->add_field(field);
-    if (extractor < 0)
+    if (core_.topic_type(topic).empty())
     {
-        error = "No numeric field " + field + " in " + topic;
-        release_unused(topic);
+        error = "Unknown ROS topic " + topic;
         return nullptr;
     }
+    return plot_when_ready(topic, field, ax, error);
+}
+
+LineSeries* RosLivePlots::plot_when_ready(const std::string& topic,
+                                          const std::string& field,
+                                          Axes&              ax,
+                                          std::string&       error)
+{
+    Feed feed;
+    feed.topic = topic;
+    feed.field = field;
+    if (!core_.topic_type(topic).empty() && !connect(feed, error))
+        return nullptr;
 
     const bool  first = ax.series().empty();
     LineSeries& line  = ax.line();
-    line.label(topic + "/" + field);
-    Feed feed;
-    feed.instance  = line.instance_id();
-    feed.topic     = topic;
-    feed.extractor = extractor;
-    feeds_[&line]  = std::move(feed);
-
+    line.label(line_label(topic, feed.field));
+    feed.instance = line.instance_id();
+    feeds_[&line] = std::move(feed);
     if (first)
-    {
-        if (ax.xlabel().empty())
-            ax.xlabel("Time (s)");
-        ax.presented_buffer(static_cast<float>(view_seconds()));
-    }
+        follow_live(ax);
     ax.auto_fit();
     return &line;
+}
+
+std::vector<RosLivePlots::Waiting> RosLivePlots::waiting() const
+{
+    std::vector<Waiting> out;
+    for (const auto& [series, feed] : feeds_)
+    {
+        if (feed.extractor < 0)
+            out.push_back({feed.instance, feed.topic, feed.field});
+    }
+    return out;
+}
+
+void RosLivePlots::release(uint64_t instance)
+{
+    for (auto it = feeds_.begin(); it != feeds_.end(); ++it)
+    {
+        if (it->second.instance != instance)
+            continue;
+        const std::string topic = it->second.topic;
+        drop_feed(it);
+        release_unused(topic);
+        return;
+    }
+}
+
+void RosLivePlots::connect_waiting(std::span<Figure* const> figures)
+{
+    for (auto it = feeds_.begin(); it != feeds_.end();)
+    {
+        Feed& feed = it->second;
+        if (feed.extractor >= 0 || core_.topic_type(feed.topic).empty())
+        {
+            ++it;
+            continue;
+        }
+        const bool  named = !feed.field.empty();
+        std::string error;
+        if (!connect(feed, error))
+        {
+            error_ = error;
+            it     = feeds_.erase(it);
+            continue;
+        }
+        if (!named)
+        {
+            // The line was named after its topic until the field was known.
+            for (Figure* fig : figures)
+            {
+                if (!fig)
+                    continue;
+                for_each_axes(*fig,
+                              [&](Axes& ax)
+                              {
+                                  for (const auto& sp : ax.series())
+                                  {
+                                      if (sp.get() == it->first && sp->label() == feed.topic)
+                                          sp->label(line_label(feed.topic, feed.field));
+                                  }
+                              });
+            }
+        }
+        ++it;
+    }
 }
 
 size_t RosLivePlots::pump(Series& s, Feed& feed)
@@ -268,6 +387,7 @@ bool RosLivePlots::tick(std::span<Figure* const> shown, std::span<Figure* const>
         }
         for (const std::string& topic : touched)
             release_unused(topic);
+        connect_waiting(all.empty() ? shown : all);
     }
 
     // Every figure records, shown or not (a hidden tab must not lose data);

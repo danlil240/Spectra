@@ -2340,6 +2340,24 @@ if(SPECTRA_USE_ROS2)
         set_tests_properties(unit_test_ros_core PROPERTIES LABELS "ros2")
     endif()
 
+    # The ROS add-on's start options, panel layouts and status text.
+    add_executable(unit_test_ros_start_config
+        ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_start_config.cpp
+    )
+    target_link_libraries(unit_test_ros_start_config PRIVATE
+        spectra_ros2_adapter
+        GTest::gtest_main
+    )
+    target_compile_features(unit_test_ros_start_config PRIVATE cxx_std_20)
+    target_include_directories(unit_test_ros_start_config PRIVATE
+        ${CMAKE_SOURCE_DIR}/src
+        ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+    )
+    target_compile_definitions(unit_test_ros_start_config PRIVATE
+        SPECTRA_TEST_ROS_LAUNCH_DIR="${CMAKE_SOURCE_DIR}/examples/ros2_launch")
+    add_test(NAME unit_test_ros_start_config COMMAND unit_test_ros_start_config)
+    set_tests_properties(unit_test_ros_start_config PROPERTIES LABELS "ros2")
+
     # The main app's live ROS plots and the Data sidebar's "ROS 2 topics".
     add_executable(unit_test_ros_topic_provider
         ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_topic_provider.cpp
@@ -3184,7 +3202,8 @@ if(TARGET spectra_ros_plugin AND TARGET spectra-app)
     target_include_directories(unit_test_ros_plugin SYSTEM PRIVATE ${imgui_SOURCE_DIR})
     target_compile_definitions(unit_test_ros_plugin PRIVATE
         SPECTRA_TEST_ROS_PLUGIN_DIR="${SPECTRA_ROS_PLUGIN_DIR}"
-        SPECTRA_TEST_ROS_DISTRO="${SPECTRA_ROS_PLUGIN_DISTRO}")
+        SPECTRA_TEST_ROS_DISTRO="${SPECTRA_ROS_PLUGIN_DISTRO}"
+        SPECTRA_TEST_ROS_PRESET_DIR="${CMAKE_SOURCE_DIR}/sessions/presets")
     if(SPECTRA_ROS2_BAG)
         # The bag tests write a bag (ROS libraries only, no adapter code).
         target_link_libraries(unit_test_ros_plugin PRIVATE spectra_ros_deps)

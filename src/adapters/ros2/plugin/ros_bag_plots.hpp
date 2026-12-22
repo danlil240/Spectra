@@ -60,6 +60,14 @@ class RosBagPlots
                      Axes&              ax,
                      std::string&       error);
 
+    // Fills `line` of `ax` instead of adding one: a plot that waited for a
+    // topic the bag turned out to have.
+    bool fill(LineSeries&        line,
+              Axes&              ax,
+              const std::string& topic,
+              const std::string& field,
+              std::string&       error);
+
     // Once per main-loop pass: fills the lines whose field was read, in
     // `figures`.  True when a line was filled (it needs a redraw).  A field
     // the loader could not read is reported in `error` when given.
@@ -78,6 +86,8 @@ class RosBagPlots
 
     // Drops what was asked of a bag that is no longer the open one.
     void forget_old_bag();
+    // The bag has numeric `field` (empty: becomes the default one) of `topic`.
+    bool check(const std::string& topic, std::string& field, std::string& error);
 
     RosCore&                         core_;
     RosPluginBag&                    bag_;

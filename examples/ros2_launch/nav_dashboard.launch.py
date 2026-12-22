@@ -23,7 +23,6 @@ Arguments
 ---------
     cmd_vel    : str  = /cmd_vel          Twist command topic
     odom       : str  = /odom             Odometry topic
-    window     : str  = 1600x900          Initial window resolution (WxH)
     node_name  : str  = spectra_nav       ROS2 node name for the adapter
 """
 
@@ -35,7 +34,6 @@ from launch.substitutions import LaunchConfiguration
 def generate_launch_description():
     cmd_vel   = LaunchConfiguration("cmd_vel")
     odom      = LaunchConfiguration("odom")
-    window    = LaunchConfiguration("window")
     node_name = LaunchConfiguration("node_name")
 
     return LaunchDescription([
@@ -50,11 +48,6 @@ def generate_launch_description():
             description="nav_msgs/Odometry odometry topic",
         ),
         DeclareLaunchArgument(
-            "window",
-            default_value="1600x900",
-            description="Initial window resolution as WxH",
-        ),
-        DeclareLaunchArgument(
             "node_name",
             default_value="spectra_nav",
             description="ROS2 node name for the spectra-ros adapter",
@@ -66,15 +59,12 @@ def generate_launch_description():
                 "--topics",
                 # cmd_vel fields: commanded linear + angular
                 # odom fields:    actual linear + angular
-                [
-                    cmd_vel, ".linear.x,",
-                    cmd_vel, ".angular.z,",
-                    odom,    ".twist.twist.linear.x,",
-                    odom,    ".twist.twist.angular.z,",
-                    odom,    ".pose.pose.position.x,",
-                    odom,    ".pose.pose.position.y",
-                ],
-                "--window",    window,
+                [cmd_vel, ":linear.x"],
+                [cmd_vel, ":angular.z"],
+                [odom, ":twist.twist.linear.x"],
+                [odom, ":twist.twist.angular.z"],
+                [odom, ":pose.pose.position.x"],
+                [odom, ":pose.pose.position.y"],
                 "--node-name", node_name,
                 "--layout",    "default",
             ],

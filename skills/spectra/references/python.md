@@ -93,8 +93,9 @@ ax.figure.savefig("columns.png")
 
 ## Sliders
 
-Do not use `sp.ifplot`, `sp.ihline` or `sp.ivline` on 0.6.0: the slider appears but moving it
-does not update the plot. Sliders work from C++ (`spectra::knob`) and Rust (`Figure::add_knob`).
+`sp.ifplot`, `sp.ihline` and `sp.ivline` add a slider that updates the plot. They need 0.7.0: on
+older versions the slider appears but moving it does nothing. C++ has `spectra::knob` and Rust
+`Figure::add_knob`.
 
 ## Animate
 
@@ -157,7 +158,7 @@ sp.show()
 - 3D series use `set_data_xyz(x, y, z)`; `set_data` and `append` are for 2D.
 - Set the limits yourself. Each `plot3` or `scatter3` call fits the 3D axes to its own data only,
   and updates do not move them.
-- Do not use `sp.live` with a 3D plot on 0.6.0: it adds an empty 2D plot to the figure.
+- Do not use `sp.live` with a 3D plot on 0.6.0 and older: it adds an empty 2D plot to the figure.
 - Check `fig.is_visible` so the loop ends when the user closes the window.
 - Use only the public names. `spectra._easy`, `_codec` and `_protocol` are internal and change
   between releases. `subplot3d` returns the axes, and `pace()` needs no session here.

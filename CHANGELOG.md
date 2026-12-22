@@ -11,6 +11,13 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-22
+
+Samples are kept as `double` where `float` cannot hold them, and plots that grow only cost what the
+new samples cost. The IPC protocol is 2.0: update `spectra-backend` and the Python and Rust clients
+together. A figure with samples stored as `double` is saved as a version 9 file, which 0.6.0 and
+older cannot open; other files stay at version 8.
+
 ### Added
 
 - Transforms > Combine Selected Series makes one series from several: A - B, B - A, A / B, sum,
@@ -842,7 +849,8 @@ First tagged release.
 - Packaging: `.deb`, `.rpm`, AppImage, macOS and Windows installers, man page and shell
   completions.
 
-[Unreleased]: https://github.com/danlil240/Spectra/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/danlil240/Spectra/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/danlil240/Spectra/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/danlil240/Spectra/compare/v0.5.3...v0.6.0
 [0.5.3]: https://github.com/danlil240/Spectra/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/danlil240/Spectra/compare/v0.5.1...v0.5.2

@@ -21,6 +21,7 @@ import json
 import math
 import os
 import secrets
+import shutil
 import signal
 import subprocess
 import sys
@@ -123,6 +124,7 @@ class App:
             SPECTRA_NO_NATIVE_DIALOGS="1",
             SPECTRA_NO_DAEMON_DISCOVERY="1",
             SPECTRA_CONFIG_DIR=qa.config,
+            HOME=qa.config,
             SPECTRA_CAPTURE_DIR=str(qa.output),
             SPECTRA_MCP_TOKEN=self.token,
             SPECTRA_MCP_PORT=str(self.port),
@@ -263,6 +265,12 @@ class Qa:
             app.command("ros.bag.play_pause")
             app.capture("played")
             assert app.lines() == before, "playback changed the plots"
+            app.command("ros.toggle_video_recording")   # into the home folder
+            time.sleep(1)
+            app.command("ros.toggle_video_recording")
+            videos = list(Path(self.config).glob("spectra_*"))
+            assert videos and videos[0].stat().st_size > 1000, f"video: {videos}"
+            shutil.copy(videos[0], self.output)
             app.command("ros.bag.step_back")
             app.command("ros.bag.end")
             app.capture("end")

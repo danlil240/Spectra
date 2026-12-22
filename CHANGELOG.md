@@ -26,7 +26,8 @@ summarise the main changes rather than listing every commit.
 - ROS menu > Panel Layout shows a set of ROS panels at once.
 - ROS menu > Live Plots sets the time window and the history of live ROS plots, and the scale and
   offset of each line.
-- ROS menu > Record Bag records all or chosen topics into an MCAP or SQLite bag.
+- ROS menu > Record Bag records all or chosen topics into an MCAP or SQLite bag, and Record Video
+  the window as MP4, GIF or pictures.
 - Layouts and workspaces keep the ROS plots, their clock, the fixed frame and the displays of the 3D
   view. A layout's ROS plots receive data again; for a saved workspace, use ROS menu > Reconnect Saved
   Plots. File > Open also opens the `.spectra-ros-session` files of `spectra-ros`.
@@ -44,7 +45,7 @@ summarise the main changes rather than listing every commit.
 - `spectra-ros` is no longer an application of its own: it checks its options and starts Spectra with the
   ROS 2 add-on. The options are the same; `--window-s` and wrong values are now checked, and an unknown
   option is an error. Its session files and its last session still open. Menus and keys are Spectra's,
-  so sessions are saved as layouts or workspaces, and video recording is gone.
+  so sessions are saved as layouts or workspaces.
 - **Linux packages:** the PX4 parts of Spectra (flight modes, events, parameters and presets for ULog
   files, live MAVLink) moved from the `spectra` package to `spectra-px4`. Install it to keep them:
   `sudo apt install spectra-px4`. Without it Spectra still opens and plots ULog files. The AppImage,

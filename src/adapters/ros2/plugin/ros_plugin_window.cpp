@@ -19,6 +19,7 @@
 #include "ros_plugin.hpp"
 #include "ros_session.hpp"
 #include "ros_topic_provider.hpp"
+#include "ros_video_recording.hpp"
 #include "ui/commands/command_registry.hpp"
 #include "ui/figures/figure_manager.hpp"
 #include "ui/data_sidebar/data_sidebar_model.hpp"
@@ -55,6 +56,7 @@ constexpr const char* kPlotsTitle       = "Live Plots";
 constexpr const char* kExpressionId     = "ros.expression_editor";
 constexpr const char* kExpressionTitle  = "Expression Editor";
 constexpr const char* kRecordId         = "ros.bag_record";
+constexpr const char* kVideoId          = "ros.record_video";
 constexpr const char* kRecordTitle      = "Record Bag";
 constexpr const char* kReconnectCommand = "ros.reconnect_plots";
 constexpr const char* kCsvCommand       = "ros.export_csv";
@@ -78,7 +80,8 @@ const std::vector<MenuSection>& menu_sections()
           "ros.param_editor",
           "ros.service_caller",
           "ros.diagnostics",
-          "ros.log_viewer"}},
+          "ros.log_viewer",
+          kVideoId}},
         {"Bag", {"ros.bag_info", "ros.bag_playback", kRecordId}},
     };
     return sections;
@@ -110,6 +113,7 @@ const std::vector<BagCommand>& bag_commands()
     return all;
 }
 constexpr const char* kRecordCommand = "ros.toggle_recording";
+constexpr const char* kVideoCommand  = "ros.toggle_video_recording";
 
 const RosPanels::PanelSpec* find_spec(std::string_view id)
 {
@@ -132,6 +136,8 @@ std::string panel_title(std::string_view id)
         return spec->title;
     if (id == kExpressionId)
         return kExpressionTitle;
+    if (id == kVideoId)
+        return "Record Video";
     return id == kRecordId ? kRecordTitle : kPlotsTitle;
 }
 
@@ -249,6 +255,24 @@ RosPluginWindow::RosPluginWindow(RosPlugin& plugin, WindowHost& host) : plugin_(
                                     { start_recording(options); },
                                     [this] { stop_recording(); },
                                     [this](const std::string& path) { request_open_bag(path); }});
+    video_     = std::make_unique<RosVideoRecording>(RosVideoRecording::Actions{
+            .size =
+            [this](uint32_t& width, uint32_t& height)
+        {
+            width  = host_.backend().swapchain_width();
+            height = host_.backend().swapchain_height();
+            return width > 0 && height > 0;
+        },
+            .grab = [this](uint8_t* rgba, uint32_t width, uint32_t height)
+        { return host_.backend().readback_framebuffer(rgba, width, height); },
+            .done =
+            [this](bool ok, const std::string& text)
+        {
+            if (ok)
+                host_.toasts().info("Video saved: " + text);
+            else
+                host_.toasts().error("Video recording", text);
+        }});
     transport_ = std::make_unique<RosBagTransport>(
         [this](const Axes& ax) { return bag_plots_ && bag_plots_->shows_bag(ax); });
     panels_ = std::make_unique<RosPanels>(plugin_.core(), *this);
@@ -364,6 +388,7 @@ RosPluginWindow::~RosPluginWindow()
     plots_panel_.reset();
     expressions_.reset();
     record_panel_.reset();
+    video_.reset();
     transport_.reset();
     guarded(errors, "ROS detach window", [&] { plots_.reset(); });
 }
@@ -381,6 +406,7 @@ std::vector<std::string> RosPluginWindow::command_ids()
     for (const BagCommand& cmd : bag_commands())
         ids.push_back(cmd.id);
     ids.push_back(kRecordCommand);
+    ids.push_back(kVideoCommand);
     ids.push_back(kReconnectCommand);
     ids.push_back(kCsvCommand);
     ids.push_back("ros.open_bag");
@@ -478,6 +504,19 @@ void RosPluginWindow::register_panels()
                                                  }));
     panel_ids_.emplace_back(kRecordId);
 
+    PanelInfo video;
+    video.id              = kVideoId;
+    video.title           = "Record Video";
+    video.category        = "ROS Tools";
+    video.icon            = spectra::ui::Icon::Play;
+    video.slot            = DockSlot::Right;
+    video.default_visible = false;
+    registry.add(std::make_unique<CallbackPanel>(
+        std::move(video),
+        [this, &errors](bool* p_open)
+        { draw_guarded(errors, "ROS panel", [&] { video_->draw(p_open); }); }));
+    panel_ids_.emplace_back(kVideoId);
+
     // The displays' own windows (image panels): always drawn, by the window
     // whose images the displays use.
     PanelInfo windows;
@@ -545,6 +584,9 @@ void RosPluginWindow::register_commands_and_menu()
                     else
                         start_recording({});
                 });
+    add_command(kVideoCommand,
+                "Start or Stop Recording a Video of the Window",
+                [this] { video_->toggle(); });
     add_command(kReconnectCommand,
                 "Reconnect Saved ROS Plots",
                 [this] { reconnect_saved_plots(); });
@@ -713,7 +755,9 @@ bool RosPluginWindow::background_tick()
     const float  dt    = last_poll_s_ > 0.0
                              ? static_cast<float>(std::clamp(now_s - last_poll_s_, 1.0 / 300.0, 0.25))
                              : 1.0f / 60.0f;
-    last_poll_s_       = now_s;
+    if (last_poll_s_ > 0.0)
+        video_->tick(now_s - last_poll_s_);
+    last_poll_s_ = now_s;
     panels_->poll(now_s, dt);
     state_tick(now_s);
     update_frame_menu(now_s);
@@ -737,7 +781,7 @@ bool RosPluginWindow::background_tick()
 
     const BagPlayer* player = plugin_.core().bag_player();
     if (fed || (player && player->is_open() && player->is_playing())
-        || (recording && recording->active()))
+        || (recording && recording->active()) || video_->active())
         return true;
     for (const std::string& id : panel_ids_)
     {

@@ -38,6 +38,7 @@ class RosPlugin;
 class RosExpressions;
 class RosPlotsPanel;
 class RosTopicProvider;
+class RosVideoRecording;
 
 class RosPluginWindow final : public RosPanelActions
 {
@@ -180,18 +181,19 @@ class RosPluginWindow final : public RosPanelActions
     RosStatus   status() const;
     std::string document_name() const;
 
-    RosPlugin&                       plugin_;
-    WindowHost&                      host_;
-    std::unique_ptr<RosLivePlots>    plots_;
-    std::unique_ptr<RosBagPlots>     bag_plots_;   // null without bag support
-    std::unique_ptr<RosExpressions>  expressions_;
-    std::unique_ptr<RosPlotsPanel>   plots_panel_;
-    std::unique_ptr<RosRecordPanel>  record_panel_;
-    std::unique_ptr<RosBagTransport> transport_;
-    std::unique_ptr<RosPanels>       panels_;
-    RosTopicProvider*                provider_{nullptr};   // owned by the Data sidebar
-    std::vector<std::string>         panel_ids_;
-    std::vector<std::string>         command_ids_;
+    RosPlugin&                         plugin_;
+    WindowHost&                        host_;
+    std::unique_ptr<RosLivePlots>      plots_;
+    std::unique_ptr<RosBagPlots>       bag_plots_;   // null without bag support
+    std::unique_ptr<RosExpressions>    expressions_;
+    std::unique_ptr<RosPlotsPanel>     plots_panel_;
+    std::unique_ptr<RosVideoRecording> video_;
+    std::unique_ptr<RosRecordPanel>    record_panel_;
+    std::unique_ptr<RosBagTransport>   transport_;
+    std::unique_ptr<RosPanels>         panels_;
+    RosTopicProvider*                  provider_{nullptr};   // owned by the Data sidebar
+    std::vector<std::string>           panel_ids_;
+    std::vector<std::string>           command_ids_;
 
     uint64_t scene_callback_{0};
     uint64_t tick_{0};

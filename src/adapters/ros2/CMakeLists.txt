@@ -275,6 +275,7 @@ list(APPEND SPECTRA_ROS_CORE_SOURCES
     expression_series.cpp
     ui/expression_editor.cpp
     plugin/ros_recording.cpp
+    plugin/ros_video_recording.cpp
     plugin/ros_start_config.cpp
     ros_session.cpp
 )

@@ -369,14 +369,6 @@ RosPluginWindow::RosPluginWindow(RosPlugin& plugin, WindowHost& host) : plugin_(
 RosPluginWindow::~RosPluginWindow()
 {
     PluginErrors& errors = plugin_.errors();
-    // Not when the app closed the figures first: the last write has them.
-    guarded(errors,
-            "ROS last session",
-            [&]
-            {
-                if (!all_figures().empty())
-                    save_last_session();
-            });
     // Nothing of this window is drawn or ticked after this.
     guarded(errors, "ROS detach window", [&] { unregister_all(); });
     // The GPU is idle: the backend frees these once no frame uses them.
@@ -881,8 +873,7 @@ void RosPluginWindow::apply_start(const RosStartArgs& start)
     const bool session  = !cfg.session.empty() && open_session(cfg.session);
     const bool restored = !session && cfg.session.empty() && !cfg.no_restore && cfg.topics.empty()
                           && restore_last_session();
-    keeps_last_session_ = true;
-    last_autosave_s_    = steady_seconds();
+    plugin_.keep_last_session();
     if (!session && !cfg.layout.empty())
         show_layout(cfg.layout);
     else if (!session && !restored)

@@ -43,6 +43,9 @@ struct RosSavedState
         std::string binding;
     };
     std::vector<Line> lines{};
+
+    // The plots of `figures` after those there are.
+    void add_figures(std::vector<RosSession> figures);
 };
 
 std::string to_text(const RosSavedState& state);

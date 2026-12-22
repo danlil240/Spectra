@@ -39,7 +39,6 @@ namespace spectra::adapters::ros2
 namespace
 {
 constexpr double kSettingsCheckS = 1.0;
-constexpr double kAutosaveS      = 5.0;
 
 std::optional<std::string> read_text(const std::string& path)
 {
@@ -47,23 +46,6 @@ std::optional<std::string> read_text(const std::string& path)
     if (!in)
         return std::nullopt;
     return std::string(std::istreambuf_iterator<char>(in), {});
-}
-
-// Never leaves a half-written file under `path`.
-bool write_text(const std::string& path, const std::string& text)
-{
-    std::error_code ec;
-    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
-    const std::string part = path + ".tmp";
-    {
-        std::ofstream out(part, std::ios::binary | std::ios::trunc);
-        out << text;
-        out.close();
-        if (!out)
-            return false;
-    }
-    std::filesystem::rename(part, path, ec);
-    return !ec;
 }
 
 template <class Fn>
@@ -133,7 +115,7 @@ RosSavedState RosPluginWindow::capture_settings() const
     return state;
 }
 
-RosSavedState RosPluginWindow::capture_session()
+RosSavedState RosPluginWindow::capture_session() const
 {
     RosSavedState state = capture_settings();
     RosSession&   s     = state.session;
@@ -149,9 +131,14 @@ RosSavedState RosPluginWindow::capture_session()
                           columns.show_subs,
                           columns.show_bw};
 
-    const SpecOfFn known = [this](const LineSeries& line) { return spec_of(line); };
-    s.link_x             = false;
-    bool first           = true;
+    s.link_x = false;
+    return state;
+}
+
+std::vector<RosSession> RosPluginWindow::capture_figures()
+{
+    const SpecOfFn          known = [this](const LineSeries& line) { return spec_of(line); };
+    std::vector<RosSession> out;
     for (const Figure* fig : all_figures())
     {
         RosSession plots;
@@ -160,18 +147,9 @@ RosSavedState RosPluginWindow::capture_session()
         plots.link_x = std::ranges::any_of(
             fig->axes(),
             [&](const auto& ax) { return ax && host_.axis_links().is_linked(ax.get()); });
-        if (!std::exchange(first, false))
-        {
-            state.more_figures.push_back(std::move(plots));
-            continue;
-        }
-        s.subplot_rows  = plots.subplot_rows;
-        s.subplot_cols  = plots.subplot_cols;
-        s.link_x        = plots.link_x;
-        s.subscriptions = std::move(plots.subscriptions);
-        s.expressions   = std::move(plots.expressions);
+        out.push_back(std::move(plots));
     }
-    return state;
+    return out;
 }
 
 void RosPluginWindow::apply_settings(const RosSavedState& state)
@@ -238,7 +216,7 @@ void RosPluginWindow::apply_settings(const RosSavedState& state)
     }
 }
 
-void RosPluginWindow::apply_session(const RosSavedState& state)
+void RosPluginWindow::apply_panels(const RosSavedState& state)
 {
     const RosSession& s = state.session;
 #ifdef SPECTRA_USE_IMGUI
@@ -254,7 +232,12 @@ void RosPluginWindow::apply_session(const RosSavedState& state)
                                                  .show_subs = s.topic_monitor.show_subs,
                                                  .show_bw   = s.topic_monitor.show_bw});
     apply_settings(state);
+}
 
+void RosPluginWindow::apply_session(const RosSavedState& state)
+{
+    apply_panels(state);
+    const RosSession&       s       = state.session;
     std::vector<RosSession> figures = state.more_figures;
     figures.insert(figures.begin(), s);
     for (const RosSession& plots : figures)
@@ -325,19 +308,6 @@ bool RosPluginWindow::restore_last_session()
     }
     apply_session(state);
     return true;
-}
-
-void RosPluginWindow::save_last_session()
-{
-    if (!keeps_last_session_)
-        return;
-    std::string text = to_text(capture_session());
-    if (text == last_session_)
-        return;
-    const std::string path = RosSessionManager::default_autosave_path();
-    if (!write_text(path, text))
-        SPECTRA_LOG_WARN("ros", "Could not write {}", path);
-    last_session_ = std::move(text);   // also after a failure: one message
 }
 
 std::string RosPluginWindow::file_settings(AddonSettings::Target target)
@@ -487,22 +457,16 @@ std::string RosPluginWindow::watched_settings() const
 
 void RosPluginWindow::state_tick(double now_s)
 {
-    if (now_s - last_settings_check_s_ >= kSettingsCheckS)
+    if (now_s - last_settings_check_s_ < kSettingsCheckS)
+        return;
+    last_settings_check_s_ = now_s;
+    std::string now        = watched_settings();
+    if (watched_settings_.empty())
+        watched_settings_ = std::move(now);
+    else if (now != watched_settings_)
     {
-        last_settings_check_s_ = now_s;
-        std::string now        = watched_settings();
-        if (watched_settings_.empty())
-            watched_settings_ = std::move(now);
-        else if (now != watched_settings_)
-        {
-            watched_settings_ = std::move(now);
-            host_.file_settings_changed();
-        }
-    }
-    if (now_s - last_autosave_s_ >= kAutosaveS)
-    {
-        last_autosave_s_ = now_s;
-        save_last_session();
+        watched_settings_ = std::move(now);
+        host_.file_settings_changed();
     }
 }
 

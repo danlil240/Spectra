@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <rclcpp/rclcpp.hpp>
 #include <stdexcept>
 #include <system_error>
@@ -24,6 +25,25 @@ namespace
 constexpr std::chrono::milliseconds kProcessTickPeriod{4};
 
 constexpr const char* kSessionExtension = "spectra-ros-session";
+
+constexpr std::chrono::seconds kAutosavePeriod{5};
+
+// Never leaves a half-written file under `path`.
+bool write_text(const std::string& path, const std::string& text)
+{
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+    const std::string part = path + ".tmp";
+    {
+        std::ofstream out(part, std::ios::binary | std::ios::trunc);
+        out << text;
+        out.close();
+        if (!out)
+            return false;
+    }
+    std::filesystem::rename(part, path, ec);
+    return !ec;
+}
 }   // namespace
 
 NativePluginCreateResult RosPlugin::create(NativePluginHost& host)
@@ -192,7 +212,12 @@ void RosPlugin::attach_window(WindowHost& window)
         return;
     guarded(errors_,
             "ROS attach window",
-            [&] { windows_[id] = std::make_unique<RosPluginWindow>(*this, window); });
+            [&]
+            {
+                auto& added = windows_[id] = std::make_unique<RosPluginWindow>(*this, window);
+                if (switched_off_)
+                    added->apply_panels(*std::exchange(switched_off_, std::nullopt));
+            });
 }
 
 void RosPlugin::detach_window(WindowHost& window)
@@ -200,11 +225,72 @@ void RosPlugin::detach_window(WindowHost& window)
     auto it = windows_.find(window.window_id());
     if (it == windows_.end())
         return;
+    if (keeps_last_session_)
+        guarded(errors_,
+                "ROS last session",
+                [&]
+                {
+                    RosPluginWindow& w       = *it->second;
+                    left_windows_[it->first] = {w.capture_session(),
+                                                w.capture_figures(),
+                                                w.has_figures()};
+                });
     std::unique_ptr<RosPluginWindow> gone = std::move(it->second);
     windows_.erase(it);
     if (scene_owner_ == gone.get())
         scene_owner_ = nullptr;
     gone.reset();   // the destructor guards itself
+    if (!windows_.empty())
+        return;
+    // Nobody would see it, or could stop it.
+    if (recording_)
+        guarded(errors_, "ROS bag recording", [&] { recording_->stop(); });
+    if (left_windows_.empty())
+        return;
+
+    const auto left = std::exchange(left_windows_, {});
+    switched_off_   = left.begin()->second.session;
+    // Not when the app closed the figures first: the last write has them.
+    if (std::ranges::none_of(left, [](const auto& w) { return w.second.has_figures; }))
+        return;
+    std::vector<RosSession> figures;
+    for (const auto& [id, w] : left)
+        figures.insert(figures.end(), w.figures.begin(), w.figures.end());
+    guarded(errors_,
+            "ROS last session",
+            [&] { save_last_session(*switched_off_, std::move(figures)); });
+}
+
+void RosPlugin::keep_last_session()
+{
+    keeps_last_session_ = true;
+    last_autosave_      = std::chrono::steady_clock::now();
+}
+
+void RosPlugin::save_last_session(RosSavedState session, std::vector<RosSession> figures)
+{
+    session.add_figures(std::move(figures));
+    std::string text = to_text(session);
+    if (text == last_session_)
+        return;
+    const std::string path = RosSessionManager::default_autosave_path();
+    if (!write_text(path, text))
+        SPECTRA_LOG_WARN("ros", "Could not write {}", path);
+    last_session_ = std::move(text);   // also after a failure: one message
+}
+
+void RosPlugin::autosave(std::chrono::steady_clock::time_point now)
+{
+    if (!keeps_last_session_ || windows_.empty() || now - last_autosave_ < kAutosavePeriod)
+        return;
+    last_autosave_ = now;
+    std::vector<RosSession> figures;
+    for (auto& [id, window] : windows_)
+    {
+        for (RosSession& figure : window->capture_figures())
+            figures.push_back(std::move(figure));
+    }
+    save_last_session(windows_.begin()->second->capture_session(), std::move(figures));
 }
 
 void RosPlugin::shutdown()
@@ -258,6 +344,7 @@ void RosPlugin::process_tick()
 {
     if (!core_ || shut_down_)
         return;
+    left_windows_.clear();   // they closed: so did their plots
     const auto now = std::chrono::steady_clock::now();
     if (now - last_tick_ < kProcessTickPeriod)
         return;
@@ -265,6 +352,7 @@ void RosPlugin::process_tick()
         std::clamp(std::chrono::duration<double>(now - last_tick_).count(), 1.0 / 300.0, 0.25));
     last_tick_ = now;
 
+    guarded(errors_, "ROS last session", [&] { autosave(now); });
     guarded(errors_, "ROS topic events", [&] { core_->poll(); });
     if (bag_)
         guarded(errors_, "ROS bag playback", [&] { bag_->advance(dt); });

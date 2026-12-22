@@ -714,6 +714,69 @@ TEST_F(RosPluginTest, FiguresOfASessionStayApart)
     EXPECT_TRUE(errors(1).empty());
 }
 
+TEST_F(RosPluginTest, LastSessionHasThePlotsOfEveryWindow)
+{
+    host_.args                 = std::vector<std::string>{"--topics", "/ros_win/a:data"};
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    loader.attach_window(window(1));
+    pass(0);
+    pass(1);
+    EXPECT_TRUE(host_.files_.open(2, session_file({"/ros_win/b", "/ros_win/c"})));
+    pass(1);
+    ui_[0]->app_shell->panels().set_visible("ros.node_graph", true);
+    loader.shutdown();
+
+    host_.args = std::vector<std::string>{};
+    load().attach_window(window(0));
+    pass(0);
+    EXPECT_EQ(bindings(0),
+              (Bindings{{"ros:///ros_win/a#data"},
+                        {"ros:///ros_win/b#data"},
+                        {"ros:///ros_win/c#data"}}));
+    const auto shown = shown_panels(0);   // of the first window
+    EXPECT_EQ(std::count(shown.begin(), shown.end(), "ros.node_graph"), 1);
+
+    // The plots of a window that closes while the app goes on are gone.
+    loader_->attach_window(window(1));
+    pass(1);
+    EXPECT_TRUE(host_.files_.open(2, session_file({"/ros_win/d"})));
+    pass(1);
+    ASSERT_EQ(bindings(1).size(), 1u);
+    loader_->detach_window(*hosts_[1]);
+    pass(0);
+    loader_->shutdown();
+    load().attach_window(window(1));
+    pass(1);
+    EXPECT_EQ(bindings(1).size(), 3u);
+}
+
+// Off and on again in the Plugins panel: nothing is opened twice, and the last
+// session goes on being kept.
+TEST_F(RosPluginTest, LastSessionSurvivesTheSwitch)
+{
+    host_.args                 = std::vector<std::string>{"--topics", "/ros_switch/a:data"};
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    pass(0);
+    ui_[0]->app_shell->panels().set_visible("ros.node_graph", true);
+    const auto panels = shown_panels(0);
+    ASSERT_TRUE(loader.set_enabled("ROS 2", false));
+    pass(0);
+    ASSERT_TRUE(loader.set_enabled("ROS 2", true));
+    pass(0);
+    EXPECT_EQ(bindings(0), (Bindings{{"ros:///ros_switch/a#data"}}));
+    EXPECT_EQ(shown_panels(0), panels);
+    EXPECT_TRUE(host_.files_.open(1, session_file({"/ros_switch/b"})));
+    pass(0);
+    loader.shutdown();
+
+    host_.args = std::vector<std::string>{};
+    load().attach_window(window(1));
+    pass(1);
+    EXPECT_EQ(bindings(1), (Bindings{{"ros:///ros_switch/a#data"}, {"ros:///ros_switch/b#data"}}));
+}
+
 // A plugin of the main app restores nothing and writes no session.
 TEST_F(RosPluginTest, MainAppKeepsNoLastSession)
 {
@@ -1082,6 +1145,43 @@ TEST_F(RosPluginTest, RecordCommandStartsAndStops)
         bags += entry.path().filename().string().rfind("rosbag2_", 0) == 0;
     EXPECT_EQ(bags, 1);
     EXPECT_EQ(loader.status()[0].problem, "");
+    setenv("HOME", keep.c_str(), 1);
+    fs::remove_all(home);
+}
+
+// Switched off, nobody would see the recording or could stop it.
+TEST_F(RosPluginTest, SwitchingOffEndsTheRecording)
+{
+    namespace fs        = std::filesystem;
+    const fs::path home = fs::temp_directory_path() / "spectra_plugin_record_off_home";
+    fs::remove_all(home);
+    fs::create_directories(home);
+    const char*       old_home = std::getenv("HOME");
+    const std::string keep     = old_home ? old_home : "";
+    setenv("HOME", home.c_str(), 1);
+
+    auto                node = rclcpp::Node::make_shared("ros_plugin_record_off_pub");
+    auto                pub  = node->create_publisher<std_msgs::msg::Float64>("/ros_record/b", 10);
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    auto recording   = [&] { return ui_[0]->app_shell->status_bar().plugin_segment_count() == 1; };
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!recording() && std::chrono::steady_clock::now() < until)
+    {
+        ui_[0]->cmd_registry.execute("ros.toggle_recording");
+        pass(0);
+        if (!recording())
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    ASSERT_TRUE(recording());
+    ASSERT_TRUE(loader.set_enabled("ROS 2", false));
+    int closed = 0;   // a bag gets its metadata when it is closed
+    for (const auto& entry : fs::directory_iterator(home))
+        closed += fs::exists(entry.path() / "metadata.yaml");
+    EXPECT_EQ(closed, 1);
+    ASSERT_TRUE(loader.set_enabled("ROS 2", true));
+    pass(0);
+    EXPECT_FALSE(recording());
     setenv("HOME", keep.c_str(), 1);
     fs::remove_all(home);
 }

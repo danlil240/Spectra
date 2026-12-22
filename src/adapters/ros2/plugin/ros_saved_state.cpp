@@ -103,6 +103,23 @@ RosPlotSpec spec_of_entry(const ExpressionEntry& entry)
 }
 }   // namespace
 
+void RosSavedState::add_figures(std::vector<RosSession> figures)
+{
+    auto it = figures.begin();
+    if (it != figures.end() && session.subscriptions.empty() && session.expressions.empty())
+    {
+        session.subplot_rows  = it->subplot_rows;
+        session.subplot_cols  = it->subplot_cols;
+        session.link_x        = it->link_x;
+        session.subscriptions = std::move(it->subscriptions);
+        session.expressions   = std::move(it->expressions);
+        ++it;
+    }
+    more_figures.insert(more_figures.end(),
+                        std::make_move_iterator(it),
+                        std::make_move_iterator(figures.end()));
+}
+
 std::string to_text(const RosSavedState& state)
 {
     json out = json::parse(RosSessionManager::serialize(state.session));

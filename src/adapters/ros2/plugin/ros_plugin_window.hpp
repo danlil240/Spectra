@@ -70,6 +70,14 @@ class RosPluginWindow final : public RosPanelActions
     bool scene_on_screen() const { return scene_on_screen_; }
     bool tf_tree_visible() const { return tf_tree_visible_; }
 
+    // What the last session keeps of this window (ros_plugin_window_state.cpp):
+    // panels and settings without plots, and the figures with ROS plots.
+    RosSavedState           capture_session() const;
+    std::vector<RosSession> capture_figures();
+    bool                    has_figures() { return !all_figures().empty(); }
+    // The panels and settings of a session, not its plots.
+    void apply_panels(const RosSavedState& state);
+
     // RosPanelActions
     void request_select_topic(const std::string& topic, const std::string& type_hint) override;
     void request_plot(const std::string& topic_field, const std::string& type_hint) override;
@@ -121,12 +129,10 @@ class RosPluginWindow final : public RosPanelActions
     // clocks, history, displays, the 3D view, the bag.  A session has the
     // panels and plots too, as spectra-ros files do.
     RosSavedState capture_settings() const;
-    RosSavedState capture_session();
     void          apply_settings(const RosSavedState& state);
     void          apply_session(const RosSavedState& state);
     // The last session of the ROS application, in the user's config folder.
     bool restore_last_session();
-    void save_last_session();
     // For Spectra files; "" when nothing of ROS is in this window.
     std::string file_settings(AddonSettings::Target target);
     void        restore_file_settings(const std::string& text);
@@ -205,11 +211,8 @@ class RosPluginWindow final : public RosPanelActions
 
     std::optional<RosStartArgs> start_;   // applied by the first tick
     std::string                 session_path_;
-    bool                        keeps_last_session_{false};   // the application's first window
-    std::string                 last_session_;                // as written
     std::string                 watched_settings_;
     double                      last_settings_check_s_{0.0};
-    double                      last_autosave_s_{0.0};
     std::vector<std::string>    menu_frames_;   // in the Fixed Frame menu
     double                      last_frame_menu_s_{0.0};
     uint64_t                    bag_generation_{0};

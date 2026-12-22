@@ -8,15 +8,23 @@
 #include <cstdint>
 #include <vector>
 
+#include <spectra/axes.hpp>
+
 #include "draw/data_map.hpp"
 
 namespace spectra
 {
 
-class Axes;
-
 // The map from data to figure pixels of the axes' current view.
 DataMap2D axes_data_map(const Axes& axes);
+
+// The ticks of both axes, for the functions here and in axes_labels.hpp.
+// Placing and naming them costs more than using them: compute them once.
+struct AxesTicks
+{
+    TickResult x, y;
+};
+AxesTicks axes_ticks(const Axes& axes);
 
 // A horizontal or vertical line.
 struct FrameLine
@@ -31,7 +39,7 @@ struct GridLines
 };
 
 // The grid of an axes with Axes::grid_enabled(); empty otherwise.
-GridLines grid_lines(const Axes& axes, const DataMap2D& map);
+GridLines grid_lines(const Axes& axes, const DataMap2D& map, const AxesTicks& ticks);
 
 enum class BorderKind : uint8_t
 {
@@ -49,6 +57,6 @@ struct AxesFrame
     std::vector<FrameLine> ticks;
 };
 
-AxesFrame axes_frame(const Axes& axes, const DataMap2D& map);
+AxesFrame axes_frame(const Axes& axes, const DataMap2D& map, const AxesTicks& ticks);
 
 }   // namespace spectra

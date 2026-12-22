@@ -9,12 +9,11 @@
 #include <string>
 #include <vector>
 
+#include "draw/axes_frame.hpp"
 #include "draw/data_map.hpp"
 
 namespace spectra
 {
-
-class Axes;
 
 enum class HAlign : uint8_t
 {
@@ -59,6 +58,9 @@ struct TickLabels
 };
 
 // Labels that would overlap the previous one are left out.
-TickLabels tick_labels(const Axes& axes, const DataMap2D& map, const TextMeasure& font);
+TickLabels tick_labels(const Axes&        axes,
+                       const DataMap2D&   map,
+                       const AxesTicks&   axes_ticks,
+                       const TextMeasure& font);
 
 }   // namespace spectra

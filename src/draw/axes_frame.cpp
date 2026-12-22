@@ -65,7 +65,12 @@ DataMap2D axes_data_map(const Axes& axes)
     return {vp.x, vp.y, vp.w, vp.h, x.min, x.max, y.min, y.max, axes.xscale(), axes.yscale()};
 }
 
-GridLines grid_lines(const Axes& axes, const DataMap2D& map)
+AxesTicks axes_ticks(const Axes& axes)
+{
+    return {axes.compute_x_ticks(), axes.compute_y_ticks()};
+}
+
+GridLines grid_lines(const Axes& axes, const DataMap2D& map, const AxesTicks& ticks)
 {
     GridLines out;
     if (!axes.grid_enabled())
@@ -78,8 +83,8 @@ GridLines grid_lines(const Axes& axes, const DataMap2D& map)
         px.each_x(xs, [&](double x) { lines.push_back({x, px.top, x, px.bottom}); });
         px.each_y(ys, [&](double y) { lines.push_back({px.left, y, px.right, y}); });
     };
-    const auto xs = axes.compute_x_ticks().positions;
-    const auto ys = axes.compute_y_ticks().positions;
+    const auto& xs = ticks.x.positions;
+    const auto& ys = ticks.y.positions;
     add(out.major, xs, ys);
     if (axes.minor_grid_enabled())
         add(out.minor,
@@ -88,7 +93,7 @@ GridLines grid_lines(const Axes& axes, const DataMap2D& map)
     return out;
 }
 
-AxesFrame axes_frame(const Axes& axes, const DataMap2D& map)
+AxesFrame axes_frame(const Axes& axes, const DataMap2D& map, const AxesTicks& ticks)
 {
     AxesFrame  out;
     const bool twin = axes.is_twin();   // draws its y axis on the right, and nothing else
@@ -111,8 +116,8 @@ AxesFrame axes_frame(const Axes& axes, const DataMap2D& map)
         px.each_y(ys, [&](double y) { out.ticks.push_back({y_edge, y, y_edge + len * y_dir, y}); });
     };
     const std::vector<double> none;
-    const auto                xs = twin ? none : axes.compute_x_ticks().positions;
-    const auto                ys = axes.compute_y_ticks().positions;
+    const auto&               xs = twin ? none : ticks.x.positions;
+    const auto&               ys = ticks.y.positions;
     marks(xs, ys, length);
     if (axes.minor_ticks_enabled())
         marks(twin ? none : minor_values(map.xscale, xs, map.x_min, map.x_max),

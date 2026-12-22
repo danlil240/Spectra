@@ -216,6 +216,7 @@ void Renderer::render_plot_text(Figure& figure)
         const TickLabels tick_text =
             tick_labels(axes,
                         map,
+                        axes_ticks(axes),
                         {[&](const std::string& t)
                          { return text_renderer_.measure_text(t, tf.preset, tf.scale).width; },
                          text_renderer_.measure_text("0", tf.preset, tf.scale).height});
@@ -1113,7 +1114,7 @@ void Renderer::render_grid_2d(Figure& figure)
         if (!(sc_x1 > sc_x0) || !(sc_y1 > sc_y0))
             continue;
 
-        const GridLines grid = grid_lines(*axes2d, axes_data_map(*axes2d));
+        const GridLines grid = grid_lines(*axes2d, axes_data_map(*axes2d), axes_ticks(*axes2d));
         if (grid.major.empty() && grid.minor.empty())
             continue;
         const auto& as = axes2d->axis_style();
@@ -1205,7 +1206,7 @@ void Renderer::render_plot_geometry(Figure& figure)
 
         // Screen-space lines: a data-space border vertex buffer shared across
         // in-flight frames was misaligned during fast zoom.
-        const AxesFrame frame = axes_frame(axes, axes_data_map(axes));
+        const AxesFrame frame = axes_frame(axes, axes_data_map(axes), axes_ticks(axes));
         const float     x0    = vp.x;
         const float     y0    = vp.y;
         const float     x1    = vp.x + vp.w;

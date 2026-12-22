@@ -1798,12 +1798,12 @@ void append_lines(std::string& d, const std::vector<FrameLine>& lines)
     }
 }
 
-void emit_grid_2d(SceneContext& c, const Axes& axes, const DataToSvg& m)
+void emit_grid_2d(SceneContext& c, const Axes& axes, const DataToSvg& m, const AxesTicks& ticks)
 {
     if (!axes.grid_enabled())
         return;
     const auto&     as         = axes.axis_style();
-    const GridLines grid       = grid_lines(axes, m);
+    const GridLines grid       = grid_lines(axes, m, ticks);
     auto            emit_lines = [&](const std::vector<FrameLine>& lines, const Color& col, float w)
     {
         if (lines.empty())
@@ -1936,7 +1936,8 @@ void emit_axes_2d(SceneContext& c, const Axes& axes, const LegendConfig& legend)
     const DataToSvg m  = axes_data_map(axes);
 
     c.w.begin_group(named_group(2, "axes"));
-    emit_grid_2d(c, axes, m);
+    const AxesTicks ticks = axes_ticks(axes);
+    emit_grid_2d(c, axes, m, ticks);
 
     // Series data, clipped to the plot area.
     const int   clip = clip_rect(c, vp);
@@ -1968,7 +1969,7 @@ void emit_axes_2d(SceneContext& c, const Axes& axes, const LegendConfig& legend)
     const auto title_width = [&tm](const std::string& t, LabelFont f)
     { return measure_text_width(t, tm.title_font_px(f)); };
     {
-        const AxesFrame frame = axes_frame(axes, m);
+        const AxesFrame frame = axes_frame(axes, m, ticks);
         std::string     d;
         const double    left = vp.x, right = vp.x + vp.w, top = vp.y, bottom = vp.y + vp.h;
         if (frame.right_edge)
@@ -2009,6 +2010,7 @@ void emit_axes_2d(SceneContext& c, const Axes& axes, const LegendConfig& legend)
     const TickLabels tick_text    = tick_labels(
         axes,
         m,
+        ticks,
         {[tick_px](const std::string& t) { return measure_text_width(t, tick_px); }, tick_px});
     c.w.begin_group(named_group(4, "tick-labels"));
     for (const PlacedText& t : tick_text.texts)

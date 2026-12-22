@@ -9,7 +9,10 @@
 namespace spectra
 {
 
-TickLabels tick_labels(const Axes& axes, const DataMap2D& map, const TextMeasure& font)
+TickLabels tick_labels(const Axes&        axes,
+                       const DataMap2D&   map,
+                       const AxesTicks&   axes_ticks,
+                       const TextMeasure& font)
 {
     TickLabels            out;
     const Rect&           vp    = axes.viewport();
@@ -22,9 +25,9 @@ TickLabels tick_labels(const Axes& axes, const DataMap2D& map, const TextMeasure
     // Inner axes of a shared column / row draw no tick labels (figure layout).
     if (!twin && axes.x_tick_labels_visible())
     {
-        const TickResult ticks = axes.compute_x_ticks();
-        const size_t     n     = std::min(ticks.positions.size(), ticks.labels.size());
-        float            right = 0.0f;   // of the last label drawn
+        const TickResult& ticks = axes_ticks.x;
+        const size_t      n     = std::min(ticks.positions.size(), ticks.labels.size());
+        float             right = 0.0f;   // of the last label drawn
         for (size_t i = 0; i < n; ++i)
         {
             const float x    = static_cast<float>(map.map_x(ticks.positions[i]));
@@ -43,12 +46,12 @@ TickLabels tick_labels(const Axes& axes, const DataMap2D& map, const TextMeasure
     }
     if (axes.y_tick_labels_visible())
     {
-        const TickResult ticks  = axes.compute_y_ticks();
-        const size_t     n      = std::min(ticks.positions.size(), ticks.labels.size());
-        const float      x      = twin ? vp.x + vp.w + pad : vp.x - pad;
-        const float      half   = font.line_height * 0.5f;
-        float            bottom = 0.0f;   // of the last label drawn
-        for (size_t i = n; i-- > 0;)      // from the top of the axis down
+        const TickResult& ticks  = axes_ticks.y;
+        const size_t      n      = std::min(ticks.positions.size(), ticks.labels.size());
+        const float       x      = twin ? vp.x + vp.w + pad : vp.x - pad;
+        const float       half   = font.line_height * 0.5f;
+        float             bottom = 0.0f;   // of the last label drawn
+        for (size_t i = n; i-- > 0;)       // from the top of the axis down
         {
             const float y = static_cast<float>(map.map_y(ticks.positions[i]));
             if (i + 1 < n && y - half < bottom + tm.px(4.0f))

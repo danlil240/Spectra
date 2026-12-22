@@ -54,9 +54,10 @@ Formula dialog
 - The figure's series are listed first, by colour and name; a click inserts the
   name at the cursor. s<k>_y is used when a name is missing or ambiguous.
 - Starters made from the user's own series.
-- A formula that uses y runs on each chosen series. One that names series and
-  not y, i, n, x gives one result, on the samples of the first series it names. The
-  dialog says which before Apply.
+- A formula that uses y, or names no series, runs on each chosen series. One
+  that names series and not y gives one result, on the samples of the first
+  series it names; it never replaces a source. The dialog says which before
+  Apply.
 - A small live plot of the result replaces the number table.
 - Function and variable lists start collapsed.
 - Existing formulas and presets keep working.

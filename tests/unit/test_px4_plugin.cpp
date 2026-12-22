@@ -439,6 +439,19 @@ TEST_F(Px4PluginTest, TheLastSessionComesBack)
     EXPECT_EQ(loader_->status()[0].problem, "");
 }
 
+// Closed right after a change: the session is looked at once more.
+TEST_F(Px4PluginTest, AChangeJustBeforeClosingIsKept)
+{
+    restart({kLog});
+    saved_session();
+    ui_[0]->log_browser_panel.close_file(ui_[0]->log_browser_panel.files().front().id);
+    ASSERT_TRUE(hosts_[0]->open_path(second_log()));
+    ui_[0]->run_background_ticks();
+    EXPECT_EQ(session_text().find("second.ulg"), std::string::npos);   // not yet
+    loader_->detach_window(*hosts_[0]);
+    EXPECT_NE(session_text().find("second.ulg"), std::string::npos) << session_text();
+}
+
 // The last log is on a drive that is not there: it and its plots stay
 // remembered, and another log opened meanwhile gets them.
 TEST_F(Px4PluginTest, ALastLogThatIsAwayIsNotForgotten)

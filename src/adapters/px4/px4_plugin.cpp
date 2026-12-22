@@ -221,7 +221,10 @@ class Px4Window
         if (start_)
         {
             if (start_->keeper == this)
+            {
+                problem_.guard("session", [&] { save_session_at_close(); });
                 start_->keeper = nullptr;
+            }
             host_.set_app_identity({}, nullptr);
             if (status_segment_)
                 host_.remove_status_segment(status_segment_);
@@ -553,6 +556,18 @@ class Px4Window
             return kept;
         }
         return s;
+    }
+
+    // What changed since save_session() last looked.  Not when the plots or the
+    // logs are not there: the window is empty, or was closed while it read them.
+    void save_session_at_close()
+    {
+        const auto* logs = host_.log_browser();
+        if (start_->session_path.empty() || !start_->done || !logs || logs->loading()
+            || host_.shown_figures().empty())
+            return;
+        next_save_ = {};
+        save_session();
     }
 
     // Writes the session when it changed, looking once a second.

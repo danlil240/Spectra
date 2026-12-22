@@ -8,7 +8,7 @@
 #include <spectra/series_stats.hpp>
 #include <vector>
 
-#include "render/stat_fill_style.hpp"
+#include "draw/stat_fill_style.hpp"
 
 using namespace spectra;
 

@@ -12,6 +12,8 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <new>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -23,6 +25,7 @@
 #include <spectra/series_shapes.hpp>
 #include <spectra/series_stats.hpp>
 
+#include "draw/series_module.hpp"
 #include "render/renderer.hpp"
 #include "ui/theme/theme.hpp"
 #include "ui/viewmodel/figure_view_model.hpp"
@@ -155,7 +158,8 @@ const Scene kScenes[] = {
 void set_background(Figure& fig, bool dark)
 {
     fig.style().background_override = true;
-    fig.style().background = dark ? Color{0.08f, 0.09f, 0.11f, 1.0f} : Color{1.0f, 1.0f, 1.0f, 1.0f};
+    fig.style().background =
+        dark ? Color{0.08f, 0.09f, 0.11f, 1.0f} : Color{1.0f, 1.0f, 1.0f, 1.0f};
 }
 
 // One GPU frame of `fig`; `setup` runs on the renderer first.
@@ -173,6 +177,7 @@ struct GpuFrame
         fig.legend().visible = false;
         fig.compute_layout();
         renderer.render_figure_content(fig, vm);
+        EXPECT_EQ(backend.dead_handles, 0u) << "a draw used a destroyed buffer or texture";
     }
 
    private:
@@ -314,8 +319,7 @@ TEST(SeriesDraws, StemHeadsSitOnTheTips)
 TEST(SeriesDraws, ShapeArrowheadsAreOpaque)
 {
     const auto d = draws_of(
-        [](Axes& ax)
-        { ax.shapes().rect(0.0f, 0.0f, 2.0f, 1.0f).arrow(0.0f, 0.0f, 3.0f, 3.0f); });
+        [](Axes& ax) { ax.shapes().rect(0.0f, 0.0f, 2.0f, 1.0f).arrow(0.0f, 0.0f, 3.0f, 3.0f); });
     ASSERT_EQ(pipelines(d), "fill fill line");
     EXPECT_FLOAT_EQ(d[0].pc.color[3], 0.5f);
     EXPECT_FLOAT_EQ(d[1].pc.color[3], 1.0f);
@@ -331,8 +335,8 @@ TEST(SeriesDraws, ContourDrawsOneLinePerLevel)
     EXPECT_GT(drawn, 1u);
     EXPECT_EQ(drawn, d.size());
 
-    const auto one = draws_of(
-        [](Axes& ax) { ax.contour(grid(12, 10), 12, 10, 5).color(colors::red); });
+    const auto one =
+        draws_of([](Axes& ax) { ax.contour(grid(12, 10), 12, 10, 5).color(colors::red); });
     EXPECT_EQ(pipelines(one), "line");
 }
 
@@ -342,11 +346,268 @@ TEST(SeriesDraws, ScatterUsesTheColormapPipelineForValues)
     const auto d = draws_of(
         [](Axes& ax)
         {
-            ax.scatter(kX, kY).color_values(kUp).colormap(ColormapType::Viridis).colormap_range(1.0f,
-                                                                                                7.0f);
+            ax.scatter(kX, kY)
+                .color_values(kUp)
+                .colormap(ColormapType::Viridis)
+                .colormap_range(1.0f, 7.0f);
         });
     ASSERT_EQ(pipelines(d), "scatter_colormap");
     EXPECT_FLOAT_EQ(d[0].pc.dash_pattern[0], 1.0f);
     EXPECT_FLOAT_EQ(d[0].pc.dash_pattern[1], 7.0f);
     EXPECT_EQ(d[0].instances, kX.size());
+}
+
+// The halo is recorded before the scatter it belongs to, so the scatter must not
+// replace the lookup texture the halo has bound.
+TEST(SeriesDraws, ASelectedScatterCanChangeItsColormap)
+{
+    Figure   fig({.width = 400, .height = 300});
+    auto&    s = fig.subplot(1, 1, 1).scatter(kX, kY);
+    GpuFrame frame;
+    frame.renderer.set_selected_series({&s});
+    frame.draw(fig);
+    EXPECT_EQ(pipelines(frame.backend.series_draws()), "scatter scatter");
+
+    s.color_values(kUp).colormap(ColormapType::Viridis);   // its first lookup texture
+    frame.draw(fig);
+    EXPECT_EQ(pipelines(frame.backend.series_draws()), "scatter_colormap scatter_colormap");
+
+    s.colormap(ColormapType::Plasma);
+    frame.draw(fig);
+    const auto d = frame.backend.series_draws();
+    ASSERT_EQ(pipelines(d), "scatter_colormap scatter_colormap");
+    // The halo is one colour; only the points go through the colormap.
+    EXPECT_LT(d[0].pc._pad2[0], 0.5f);
+    EXPECT_GT(d[1].pc._pad2[0], 0.5f);
+    EXPECT_GT(d[0].pc.point_size, d[1].pc.point_size);
+}
+
+namespace
+{
+
+// Two series classes that live at one address, one after the other.
+alignas(std::max_align_t) unsigned char g_slot[4096];
+
+template <typename T>
+struct InSlot : T
+{
+    static void* operator new(size_t) { return g_slot; }
+    static void  operator delete(void*) {}
+};
+
+}   // namespace
+
+// The renderer's cache is keyed by address: a series destroyed without telling
+// the renderer leaves its entry to the next one there.
+TEST(SeriesDraws, ASeriesAtAnotherOnesAddressIsNotTakenForIt)
+{
+    static_assert(sizeof(InSlot<ShapeSeries>) <= sizeof(g_slot));
+    static_assert(sizeof(InSlot<ScatterSeries>) <= sizeof(g_slot));
+    std::fill(std::begin(g_slot), std::end(g_slot), static_cast<unsigned char>(0));
+
+    Figure fig({.width = 400, .height = 300});
+    auto&  ax = fig.subplot(1, 1, 1);
+    ax.xlim(0.0, 5.0);
+    ax.ylim(0.0, 5.0);
+    auto* shape = new InSlot<ShapeSeries>;
+    shape->arrow(0.0f, 0.0f, 3.0f, 3.0f);
+    ax.series_mut().push_back(std::unique_ptr<Series>(shape));
+    GpuFrame frame;
+    frame.draw(fig);
+    EXPECT_EQ(pipelines(frame.backend.series_draws()), "fill line");
+
+    ax.series_mut().clear();   // destroyed silently: no notify_series_removed
+    std::fill(std::begin(g_slot), std::end(g_slot), static_cast<unsigned char>(0));
+    ax.series_mut().push_back(std::unique_ptr<Series>(new InSlot<ScatterSeries>));
+    ax.xlim(0.0, 9.0);   // another scale: arrowheads would be rebuilt
+    frame.draw(fig);
+    EXPECT_EQ(pipelines(frame.backend.series_draws()), "");
+    const size_t written =
+        static_cast<size_t>(std::count_if(std::begin(g_slot) + sizeof(InSlot<ScatterSeries>),
+                                          std::end(g_slot),
+                                          [](unsigned char b) { return b != 0; }));
+    EXPECT_EQ(written, 0u) << "written past the end of the scatter";
+    ax.series_mut().clear();
+}
+
+TEST(SeriesDraws, AnEmptiedSeriesStopsDrawing)
+{
+    struct Case
+    {
+        const char*                   name;
+        std::function<Series&(Axes&)> add;
+        std::function<void(Series&)>  empty;
+        std::function<void(Series&)>  refill;
+    };
+    const Case cases[] = {
+        {"bar",
+         [](Axes& ax) -> Series& { return ax.bar(kX, kY); },
+         [](Series& s) { static_cast<BarSeries&>(s).set_data({}, {}); },
+         [](Series& s) { static_cast<BarSeries&>(s).set_data(kX, kY); }},
+        {"histogram",
+         [](Axes& ax) -> Series& { return ax.histogram(kY, 4); },
+         [](Series& s) { static_cast<HistogramSeries&>(s).set_data({}, 4); },
+         [](Series& s) { static_cast<HistogramSeries&>(s).set_data(kY, 4); }},
+        {"band",
+         [](Axes& ax) -> Series& { return ax.band(kX, kY, kUp); },
+         [](Series& s) { static_cast<BandSeries&>(s).set_data({}, {}, {}); },
+         [](Series& s) { static_cast<BandSeries&>(s).set_data(kX, kY, kUp); }},
+        {"stem",
+         [](Axes& ax) -> Series& { return ax.stem(kX, kY); },
+         [](Series& s) { static_cast<StemSeries&>(s).set_data({}, {}); },
+         [](Series& s) { static_cast<StemSeries&>(s).set_data(kX, kY); }},
+        {"shape",
+         [](Axes& ax) -> Series& { return ax.shapes().rect(0.0f, 0.0f, 2.0f, 1.0f); },
+         [](Series& s) { static_cast<ShapeSeries&>(s).clear_shapes(); },
+         [](Series& s) { static_cast<ShapeSeries&>(s).rect(0.0f, 0.0f, 2.0f, 1.0f); }},
+    };
+    for (const Case& c : cases)
+    {
+        SCOPED_TRACE(c.name);
+        Figure   fig({.width = 400, .height = 300});
+        Series&  s = c.add(fig.subplot(1, 1, 1));
+        GpuFrame frame;
+        frame.draw(fig);
+        const std::string full = pipelines(frame.backend.series_draws());
+        ASSERT_NE(full, "");
+
+        c.empty(s);
+        frame.draw(fig);
+        EXPECT_EQ(pipelines(frame.backend.series_draws()), "");
+        EXPECT_FALSE(s.is_dirty()) << "it would be uploaded again every frame";
+
+        c.refill(s);
+        frame.draw(fig);
+        EXPECT_EQ(pipelines(frame.backend.series_draws()), full);
+    }
+}
+
+// The export and the renderer draw the same primitives, so these hold for both.
+
+namespace
+{
+
+std::string svg_of(const std::function<void(Axes&)>& fill)
+{
+    Figure fig({.width = 400, .height = 300});
+    fill(fig.subplot(1, 1, 1));
+    fig.legend().visible = false;
+    fig.compute_layout();
+    return SvgExporter::to_string(fig);
+}
+
+// Values of `attribute` in the elements of class `cls`, in document order.
+std::vector<double> svg_values(const std::string& svg,
+                               const std::string& cls,
+                               const char*        attribute)
+{
+    std::vector<double> out;
+    const std::string   key = std::string(" ") + attribute + "=\"";
+    for (size_t at = svg.find('<'); at != std::string::npos; at = svg.find('<', at + 1))
+    {
+        const std::string tag = svg.substr(at, svg.find('>', at) - at);
+        if (tag.find("class=\"" + cls + "\"") == std::string::npos)
+            continue;
+        if (const size_t v = tag.find(key); v != std::string::npos)
+            out.push_back(std::strtod(tag.c_str() + v + key.size(), nullptr));
+    }
+    return out;
+}
+
+}   // namespace
+
+TEST(SeriesDraws, SvgOutlineAlphaMatchesTheRenderer)
+{
+    auto       fill = [](Axes& ax) { ax.bar(kX, kY).color(Color{0.2f, 0.4f, 0.6f, 0.5f}); };
+    const auto gpu  = draws_of(fill, /*dark=*/false);
+    ASSERT_EQ(gpu.size(), 2u);
+    EXPECT_FLOAT_EQ(gpu[1].pc.color[3], 0.5f);
+    // Was the series alpha twice: 0.25.
+    const auto svg = svg_values(svg_of(fill), "bar", "stroke-opacity");
+    ASSERT_EQ(svg.size(), 1u);
+    EXPECT_NEAR(svg[0], 0.5, 1e-3);
+}
+
+TEST(SeriesDraws, SvgArrowheadsAreOpaque)
+{
+    const std::string svg = svg_of(
+        [](Axes& ax) { ax.shapes().rect(0.0f, 0.0f, 2.0f, 1.0f).arrow(0.0f, 0.0f, 3.0f, 3.0f); });
+    // Only the translucent rectangle has an opacity; the head was at 0.5.
+    const auto faded = svg_values(svg, "shape", "fill-opacity");
+    EXPECT_EQ(faded.size(), 1u) << svg;
+}
+
+TEST(SeriesDraws, SvgContourMovesWithItsOffsetAndKeepsItsAlpha)
+{
+    auto contour = [](double offset)
+    {
+        return svg_of(
+            [offset](Axes& ax)
+            {
+                auto& c = ax.contour(grid(12, 10), 12, 10, 5);
+                c.color(Color{1.0f, 0.0f, 0.0f, 0.5f});
+                c.x_offset(offset);
+                ax.xlim(0.0, 20.0);
+                ax.ylim(0.0, 10.0);
+            });
+    };
+    const auto alpha = svg_values(contour(0.0), "contour", "stroke-opacity");
+    ASSERT_EQ(alpha.size(), 1u);
+    EXPECT_NEAR(alpha[0], 0.5, 1e-3);
+    EXPECT_NE(contour(0.0), contour(5.0)) << "the renderer draws it at its offset";
+}
+
+TEST(SeriesDraws, SvgContourLevelsKeepTheAlphaOfTheirColormap)
+{
+    const std::vector<Color> half = {Color{1.0f, 0.0f, 0.0f, 0.5f}, Color{0.0f, 0.0f, 1.0f, 0.5f}};
+    auto                     fill = [&](Axes& ax)
+    { ax.contour(grid(12, 10), 12, 10, 5).colormap(Colormap::from_colors(half)); };
+    const auto gpu = draws_of(fill);
+    const auto svg = svg_values(svg_of(fill), "contour", "stroke-opacity");
+    ASSERT_GT(gpu.size(), 1u);
+    ASSERT_EQ(svg.size(), gpu.size()) << "a level drawn opaque has no opacity attribute";
+    for (size_t i = 0; i < svg.size(); ++i)
+    {
+        EXPECT_NEAR(gpu[i].pc.color[3], 0.5, 1e-2);
+        EXPECT_NEAR(svg[i], gpu[i].pc.color[3], 2e-3);
+    }
+}
+
+TEST(SeriesModules, EveryTypeIsFoundAndListsWhatItDraws)
+{
+    std::set<std::string> found;
+    for (const Scene& scene : kScenes)
+    {
+        Figure fig({.width = 1200, .height = 800});
+        scene.fill(fig);
+        for (auto& ax : fig.axes())
+            for (auto& s : ax->series())
+            {
+                const SeriesModule* module = find_series_module(*s);
+                if (!module)   // lines and images
+                    continue;
+                if (module->rebuild)
+                    module->rebuild(*s);
+                SeriesDraws draws;
+                module->build(
+                    SeriesView{.series = *s, .color = s->color(), .background = colors::white},
+                    draws);
+                const SeriesGeometry g = module->geometry(*s);
+                EXPECT_FALSE(draws.items().empty()) << module->name;
+                for (const auto& p : draws.items())
+                {
+                    const bool   outliers = p.points == SeriesPrimitive::Points::Outliers;
+                    const size_t size = p.kind == SeriesPrimitive::Kind::Fill ? g.fill.size() / 3
+                                        : outliers                            ? g.outlier_x.size()
+                                                                              : g.x.size();
+                    ASSERT_GT(p.count, 0u) << module->name;
+                    EXPECT_LT(p.first + size_t{p.count - 1} * p.stride, size) << module->name;
+                }
+                found.insert(module->name);
+            }
+    }
+    EXPECT_EQ(found.size(), 9u) << "every module has a series in the scenes";
+
+    LineSeries line;
+    EXPECT_EQ(find_series_module(line), nullptr);
 }

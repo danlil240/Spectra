@@ -11,6 +11,7 @@
 #include <map>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "render/backend.hpp"
@@ -20,9 +21,9 @@ namespace spectra::test
 
 struct LoggedDraw
 {
-    PipelineType        pipeline = PipelineType::Line;
-    uint32_t            vertices = 0;
-    uint32_t            first    = 0;
+    PipelineType        pipeline       = PipelineType::Line;
+    uint32_t            vertices       = 0;
+    uint32_t            first          = 0;
     uint32_t            instances      = 0;   // 0: not instanced
     uint32_t            first_instance = 0;
     uint64_t            buffer         = 0;
@@ -35,6 +36,9 @@ class DrawLogBackend : public Backend
    public:
     std::vector<LoggedDraw> draws;
     std::string             uploads;   // one line per buffer / texture upload, with a content hash
+    // Buffers and textures that did not exist when a draw used them.  The real
+    // backends forget a handle as soon as it is destroyed.
+    size_t dead_handles = 0;
 
     // The draws that go through one of the pipelines a 2D series uses.
     [[nodiscard]] std::vector<LoggedDraw> series_draws() const
@@ -53,20 +57,21 @@ class DrawLogBackend : public Backend
         for (const auto& d : series_draws())
         {
             const auto& pc = d.pc;
-            out += std::format("{} n={} first={} inst={}+{} buf={} rgba={},{},{},{} op={} off={},{}",
-                               name(d.pipeline),
-                               d.vertices,
-                               d.first,
-                               d.instances,
-                               d.first_instance,
-                               d.buffer,
-                               pc.color[0],
-                               pc.color[1],
-                               pc.color[2],
-                               pc.color[3],
-                               pc.opacity,
-                               pc.data_offset_x,
-                               pc.data_offset_y);
+            out +=
+                std::format("{} n={} first={} inst={}+{} buf={} rgba={},{},{},{} op={} off={},{}",
+                            name(d.pipeline),
+                            d.vertices,
+                            d.first,
+                            d.instances,
+                            d.first_instance,
+                            d.buffer,
+                            pc.color[0],
+                            pc.color[1],
+                            pc.color[2],
+                            pc.color[3],
+                            pc.opacity,
+                            pc.data_offset_x,
+                            pc.data_offset_y);
             uint32_t pad[2];
             std::memcpy(pad, pc._pad2, sizeof(pad));
             switch (d.pipeline)
@@ -141,8 +146,12 @@ class DrawLogBackend : public Backend
         pipelines_[h.id] = type;
         return h;
     }
-    BufferHandle create_buffer(BufferUsage, size_t) override { return BufferHandle{next_id_++}; }
-    void         destroy_buffer(BufferHandle) override {}
+    BufferHandle create_buffer(BufferUsage, size_t) override
+    {
+        live_.insert(next_id_);
+        return BufferHandle{next_id_++};
+    }
+    void destroy_buffer(BufferHandle h) override { live_.erase(h.id); }
     void upload_buffer(BufferHandle h, const void* data, size_t bytes, size_t offset) override
     {
         uploads += std::format("buffer {} {}+{} {:x}\n", h.id, offset, bytes, hash(data, bytes));
@@ -150,6 +159,7 @@ class DrawLogBackend : public Backend
     TextureHandle create_texture(uint32_t w, uint32_t h, const uint8_t* rgba) override
     {
         const TextureHandle t{next_id_++};
+        live_.insert(t.id);
         uploads += std::format("texture {} {}x{} {:x}\n",
                                t.id,
                                w,
@@ -157,7 +167,7 @@ class DrawLogBackend : public Backend
                                rgba ? hash(rgba, size_t{w} * h * 4) : 0);
         return t;
     }
-    void destroy_texture(TextureHandle) override {}
+    void destroy_texture(TextureHandle h) override { live_.erase(h.id); }
 
     bool begin_frame(FrameProfiler*) override { return true; }
     void end_frame(FrameProfiler*) override {}
@@ -165,10 +175,15 @@ class DrawLogBackend : public Backend
     void end_render_pass() override {}
 
     void bind_pipeline(PipelineHandle h) override { state_.pipeline = pipelines_[h.id]; }
-    void bind_buffer(BufferHandle h, uint32_t) override { state_.buffer = h.id; }
+    void bind_buffer(BufferHandle h, uint32_t) override
+    {
+        check(h.id);
+        state_.buffer = h.id;
+    }
     void bind_index_buffer(BufferHandle) override {}
     void bind_texture(TextureHandle h, uint32_t binding) override
     {
+        check(h.id);
         if (binding < 2)
             state_.textures[binding] = h.id;
     }
@@ -190,6 +205,7 @@ class DrawLogBackend : public Backend
     uint32_t swapchain_height() const override { return 0; }
 
    private:
+    void check(uint64_t id) { dead_handles += live_.contains(id) ? 0 : 1; }
     void add(uint32_t vertices, uint32_t first, uint32_t instances, uint32_t first_instance)
     {
         LoggedDraw d     = state_;
@@ -210,6 +226,7 @@ class DrawLogBackend : public Backend
 
     LoggedDraw                                 state_;
     std::unordered_map<uint64_t, PipelineType> pipelines_;
+    std::unordered_set<uint64_t>               live_;   // buffers and textures
     uint64_t                                   next_id_ = 1;
 };
 

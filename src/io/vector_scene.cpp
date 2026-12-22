@@ -51,13 +51,13 @@
 #include "core/image_colormap.hpp"
 #include "core/label_layout.hpp"
 #include "draw/data_map.hpp"
+#include "draw/scatter_marker.hpp"
+#include "draw/series_module.hpp"
 #include <limits>
 
 #include "data/line_decimation.hpp"
 #include "io/svg_label_metrics.hpp"
 #include "io/text_metrics.hpp"
-#include "render/scatter_marker.hpp"
-#include "render/stat_fill_style.hpp"
 #include "ui/overlay/legend_layout.hpp"
 
 namespace spectra
@@ -953,26 +953,8 @@ void emit_fill(SceneContext&          c,
 
 // ─── 2D series ──────────────────────────────────────────────────────────────
 
-// The renderer regenerates stat/shape geometry at upload time.  An export that
-// runs before (or without) a render must not read stale geometry, so dirty
-// series are exported from a rebuilt copy (ShapeSeries only builds lazily).
-template <typename T>
-const T* fresh_geometry(const T* s, std::unique_ptr<T>& holder, bool always = false)
-{
-    if (!s || !(always || s->is_dirty()))
-        return s;
-    holder = std::make_unique<T>(*s);
-    holder->rebuild_geometry();
-    return holder.get();
-}
-
 void emit_custom_series_2d(SceneContext& c, const CustomSeries& cs, const DataToSvg& m);
 void emit_image_series(SceneContext& c, const ImageSeries& img, const DataToSvg& m, float alpha);
-void emit_contour_series(SceneContext&        c,
-                         const ContourSeries& ct,
-                         const DataToSvg&     m,
-                         const Color&         col,
-                         float                alpha);
 
 // True when the finite x values never decrease (NaN / inf gaps are skipped).
 bool finite_x_is_sorted(std::span<const float> x)
@@ -1079,11 +1061,116 @@ void emit_line_path(SceneContext&     c,
     }
 }
 
+// The points' colours through the primitive's colormap, or none.
+std::vector<Color> point_colors(const SeriesPrimitive& p, std::span<const float> values)
+{
+    std::vector<Color> out;
+    if (!p.colormap || p.flat)
+        return out;
+    const float range = p.value_max - p.value_min;
+    out.reserve(values.size());
+    for (const float v : values)
+    {
+        const float t = std::fabs(range) > 1e-20f ? (v - p.value_min) / range : 0.5f;
+        out.push_back(std::isfinite(v) ? scatter_colormap(*p.colormap, t)
+                                       : Color{p.color.r, p.color.g, p.color.b, 1.0f});
+    }
+    return out;
+}
+
+// A series drawn by its module (draw/series_module.hpp): the primitives the
+// renderer draws, from the same geometry on the CPU.
+void emit_module_series(SceneContext&       c,
+                        const SeriesModule& module,
+                        const Series&       s,
+                        const DataToSvg&    m)
+{
+    const std::unique_ptr<Series> copy = module.rebuilt_copy ? module.rebuilt_copy(s) : nullptr;
+    const Series&                 src  = copy ? *copy : s;
+
+    Color color = theme_series_color(s, c.style);
+    color.a     = series_alpha(s);
+    SeriesDraws draws;
+    module.build(SeriesView{.series = src, .color = color, .background = c.style.background},
+                 draws);
+
+    const SeriesGeometry g    = module.geometry(src);
+    const double         xoff = s.x_offset();
+    const double         yoff = s.y_offset();
+    for (const SeriesPrimitive& p : draws.items())
+    {
+        const bool outliers = p.points == SeriesPrimitive::Points::Outliers;
+        const auto xs       = outliers ? g.outlier_x : g.x;
+        const auto ys       = outliers ? g.outlier_y : g.y;
+        switch (p.kind)
+        {
+            case SeriesPrimitive::Kind::Fill:
+                emit_fill(c,
+                          g.fill.subspan(size_t{p.first} * 3, size_t{p.count} * 3),
+                          m,
+                          xoff,
+                          yoff,
+                          p.color,
+                          p.color.a,
+                          p.name);
+                break;
+            case SeriesPrimitive::Kind::Polyline:
+                emit_stroke_path(c,
+                                 polyline_path(xs.subspan(p.first, p.count),
+                                               ys.subspan(p.first, p.count),
+                                               m,
+                                               xoff,
+                                               yoff),
+                                 p.name,
+                                 p.color,
+                                 p.color.a,
+                                 p.size,
+                                 p.line);
+                break;
+            case SeriesPrimitive::Kind::Markers:
+            {
+                const std::vector<Color> colors = point_colors(p, g.values);
+                const ScatterMarker      mk = scatter_marker(p.marker, !colors.empty(), c.style);
+                const bool               every_point = p.stride == 1;
+                std::vector<float>       px;
+                std::vector<float>       py;
+                if (!every_point)
+                    for (size_t i = 0; i < p.count; ++i)
+                    {
+                        px.push_back(xs[p.first + i * p.stride]);
+                        py.push_back(ys[p.first + i * p.stride]);
+                    }
+                // Points picked here or in a rebuilt copy die before the
+                // recorded list is replayed, so they are not borrowed.
+                emit_markers(c,
+                             every_point ? xs.subspan(p.first, p.count) : px,
+                             every_point ? ys.subspan(p.first, p.count) : py,
+                             m,
+                             xoff,
+                             yoff,
+                             mk.style,
+                             p.size,
+                             p.color,
+                             p.color.a,
+                             colors,
+                             mk.edge_mix,
+                             /*borrow=*/every_point && !copy);
+                break;
+            }
+        }
+    }
+}
+
 void emit_series_2d(SceneContext& c, const Series& s, const DataToSvg& m)
 {
     if (auto* cs = dynamic_cast<const CustomSeries*>(&s))
     {
         emit_custom_series_2d(c, *cs, m);
+        return;
+    }
+    if (const SeriesModule* module = find_series_module(s))
+    {
+        emit_module_series(c, *module, s, m);
         return;
     }
     const SvgStyle& st    = c.style;
@@ -1092,45 +1179,6 @@ void emit_series_2d(SceneContext& c, const Series& s, const DataToSvg& m)
     const double    xoff  = s.x_offset();
     const double    yoff  = s.y_offset();
     const auto&     style = s.plot_style();
-
-    // Fill + outline series (render_2d.cpp: per-type fill alpha / outline width).
-    auto fill_and_outline = [&](std::span<const float> fill,
-                                std::span<const float> lx,
-                                std::span<const float> ly,
-                                float                  fill_alpha,
-                                float                  outline_w,
-                                const char*            cls)
-    {
-        emit_fill(c, fill, m, xoff, yoff, col, alpha * fill_alpha, cls);
-        if (lx.size() > 1)
-            emit_stroke_path(c, polyline_path(lx, ly, m, xoff, yoff), cls, col, alpha, outline_w);
-    };
-
-    // Flat stat fill + thin outline (render_2d.cpp: Renderer::draw_stat_fill).
-    // Only the first `outline_points` outline points form the edge.
-    const float bg_luma   = stat_relative_luminance(st.background);
-    auto        stat_fill = [&](std::span<const float> fill,
-                         std::span<const float> lx,
-                         std::span<const float> ly,
-                         size_t                 outline_points,
-                         const StatFillStyle&   fs,
-                         const char*            cls)
-    {
-        if (fs.fill_alpha > 0.0f)
-            emit_fill(c, fill, m, xoff, yoff, col, alpha * fs.fill_alpha, cls);
-        outline_points = std::min({outline_points, lx.size(), ly.size()});
-        if (fs.edge_width > 0.0f && outline_points > 1)
-        {
-            const Color edge = stat_edge_color(fs, col, bg_luma);
-            emit_stroke_path(
-                c,
-                polyline_path(lx.first(outline_points), ly.first(outline_points), m, xoff, yoff),
-                cls,
-                Color{edge.r, edge.g, edge.b, col.a},
-                alpha * edge.a,
-                fs.edge_width);
-        }
-    };
 
     if (auto* ls = dynamic_cast<const LineSeries*>(&s))
     {
@@ -1148,173 +1196,9 @@ void emit_series_2d(SceneContext& c, const Series& s, const DataToSvg& m)
                          col,
                          alpha);
     }
-    else if (auto* sc = dynamic_cast<const ScatterSeries*>(&s))
-    {
-        std::vector<Color> per_point;
-        if (sc->has_colormap())
-        {
-            const auto  vals  = sc->color_values_data();
-            const float lo    = sc->colormap_min();
-            const float range = sc->colormap_max() - lo;
-            per_point.reserve(vals.size());
-            for (float v : vals)
-            {
-                const float t = std::fabs(range) > 1e-20f ? (v - lo) / range : 0.5f;
-                per_point.push_back(std::isfinite(v) ? scatter_colormap(sc->cmap(), t)
-                                                     : Color{col.r, col.g, col.b, 1.0f});
-            }
-        }
-        // Same marker as the renderer; the colormap is drawn when the
-        // colour values cover the points (otherwise the series colour).
-        const ScatterMarker mk = scatter_marker(style.marker_style, !per_point.empty(), st);
-        emit_markers(c,
-                     sc->x_data(),
-                     sc->y_data(),
-                     m,
-                     xoff,
-                     yoff,
-                     mk.style,
-                     sc->size(),
-                     col,
-                     alpha,
-                     per_point,
-                     mk.edge_mix);
-    }
-    else if (auto* bp_src = dynamic_cast<const BoxPlotSeries*>(&s))
-    {
-        std::unique_ptr<BoxPlotSeries> bp_copy;
-        const BoxPlotSeries*           bp = fresh_geometry(bp_src, bp_copy);
-        const size_t med_at               = std::min(bp->median_first_point(), bp->point_count());
-        stat_fill(bp->fill_verts(), bp->x_data(), bp->y_data(), med_at, bp->fill_style(), "box");
-        if (bp->point_count() > med_at + 1)
-        {
-            const Color ink = stat_median_color(col, bp->fill_alpha(), st.background);
-            emit_stroke_path(c,
-                             polyline_path(bp->x_data().subspan(med_at),
-                                           bp->y_data().subspan(med_at),
-                                           m,
-                                           xoff,
-                                           yoff),
-                             "box-median",
-                             ink,
-                             alpha,
-                             stat_median_width(bp->edge_width()));
-        }
-        if (bp->outlier_count() > 0)
-            // The outlier geometry may live in a rebuilt copy that dies here.
-            emit_markers(c,
-                         bp->outlier_x(),
-                         bp->outlier_y(),
-                         m,
-                         xoff,
-                         yoff,
-                         MarkerStyle::Circle,
-                         5.0f,
-                         col,
-                         alpha,
-                         {},
-                         0.0f,
-                         /*borrow=*/false);
-    }
-    else if (auto* vn_src = dynamic_cast<const ViolinSeries*>(&s))
-    {
-        std::unique_ptr<ViolinSeries> vn_copy;
-        const ViolinSeries*           vn = fresh_geometry(vn_src, vn_copy);
-        stat_fill(vn->fill_verts(),
-                  vn->x_data(),
-                  vn->y_data(),
-                  vn->point_count(),
-                  vn->fill_style(),
-                  "violin");
-    }
-    else if (auto* hs_src = dynamic_cast<const HistogramSeries*>(&s))
-    {
-        std::unique_ptr<HistogramSeries> hs_copy;
-        const HistogramSeries*           hs = fresh_geometry(hs_src, hs_copy);
-        stat_fill(hs->fill_verts(),
-                  hs->x_data(),
-                  hs->y_data(),
-                  hs->point_count(),
-                  hs->fill_style(),
-                  "histogram");
-    }
-    else if (auto* bs_src = dynamic_cast<const BarSeries*>(&s))
-    {
-        std::unique_ptr<BarSeries> bs_copy;
-        const BarSeries*           bs = fresh_geometry(bs_src, bs_copy);
-        stat_fill(bs->fill_verts(),
-                  bs->x_data(),
-                  bs->y_data(),
-                  bs->point_count(),
-                  bs->fill_style(),
-                  "bar");
-    }
-    else if (auto* band_src = dynamic_cast<const BandSeries*>(&s))
-    {
-        std::unique_ptr<BandSeries> band_copy;
-        const BandSeries*           band = fresh_geometry(band_src, band_copy);
-        emit_fill(c, band->fill_verts(), m, xoff, yoff, col, alpha * band->fill_opacity(), "band");
-        if (band->show_edges() && band->edge_width() > 0.0f && band->point_count() > 1)
-            emit_stroke_path(c,
-                             polyline_path(band->x_data(), band->y_data(), m, xoff, yoff),
-                             "band",
-                             col,
-                             alpha,
-                             band->edge_width());
-    }
-    else if (auto* stem_src = dynamic_cast<const StemSeries*>(&s))
-    {
-        std::unique_ptr<StemSeries> stem_copy;
-        const StemSeries*           stem = fresh_geometry(stem_src, stem_copy);
-        if (stem->point_count() > 1)
-        {
-            emit_stroke_path(c,
-                             polyline_path(stem->x_data(), stem->y_data(), m, xoff, yoff),
-                             "stem",
-                             col,
-                             alpha,
-                             stem->stem_width());
-            if (stem->show_heads())
-            {
-                // Geometry is (x, baseline), (x, y), (NaN, NaN) per stem; heads sit on the tips.
-                std::vector<float> hx, hy;
-                const auto         sx = stem->x_data();
-                const auto         sy = stem->y_data();
-                for (size_t i = 1; i < sx.size() && i < sy.size(); i += 3)
-                {
-                    hx.push_back(sx[i]);
-                    hy.push_back(sy[i]);
-                }
-                // The tips are a local vector that dies here.
-                emit_markers(c,
-                             hx,
-                             hy,
-                             m,
-                             xoff,
-                             yoff,
-                             MarkerStyle::FilledCircle,
-                             style.marker_size > 0.0f ? style.marker_size : 6.0f,
-                             col,
-                             alpha,
-                             {},
-                             0.0f,
-                             /*borrow=*/false);
-            }
-        }
-    }
-    else if (auto* sh_src = dynamic_cast<const ShapeSeries*>(&s))
-    {
-        std::unique_ptr<ShapeSeries> sh_copy;
-        const ShapeSeries*           sh = fresh_geometry(sh_src, sh_copy, true);
-        fill_and_outline(sh->fill_verts(), sh->x_data(), sh->y_data(), 0.50f, 1.5f, "shape");
-    }
     else if (auto* img = dynamic_cast<const ImageSeries*>(&s))
     {
         emit_image_series(c, *img, m, s.opacity());
-    }
-    else if (auto* ct = dynamic_cast<const ContourSeries*>(&s))
-    {
-        emit_contour_series(c, *ct, m, col, alpha);
     }
 }
 
@@ -1674,42 +1558,6 @@ void emit_image_series(SceneContext& c, const ImageSeries& img, const DataToSvg&
                 lum > 0.5f ? Color{0.102f, 0.102f, 0.102f, 1.0f} : Color{1.0f, 1.0f, 1.0f, 1.0f};
             emit_text(c.w, text, px, py, TICK_FONT_PX, tc, "middle", VAlign::Middle);
         }
-    }
-}
-
-// ContourSeries: one path per level in its colormap colour (or all levels in
-// the series colour).
-void emit_contour_series(SceneContext&        c,
-                         const ContourSeries& ct,
-                         const DataToSvg&     m,
-                         const Color&         col,
-                         float                alpha)
-{
-    const auto& style = ct.plot_style();
-    if (!style.has_line() || ct.point_count() < 2)
-        return;
-    if (!ct.uses_colormap())
-    {
-        emit_stroke_path(c,
-                         polyline_path(ct.x_data(), ct.y_data(), m, 0.0, 0.0),
-                         "contour",
-                         col,
-                         alpha,
-                         ct.width(),
-                         style.line_style);
-        return;
-    }
-    for (const auto& r : ct.level_ranges())
-    {
-        const auto x = ct.x_data().subspan(r.first_point, r.point_count);
-        const auto y = ct.y_data().subspan(r.first_point, r.point_count);
-        emit_stroke_path(c,
-                         polyline_path(x, y, m, 0.0, 0.0),
-                         "contour",
-                         ct.level_color(r.level),
-                         alpha,
-                         ct.width(),
-                         style.line_style);
     }
 }
 
@@ -2523,17 +2371,17 @@ void emit_axes_2d(SceneContext& c, const Axes& axes, const LegendConfig& legend)
         auto* shape_src = dynamic_cast<const ShapeSeries*>(sp.get());
         if (!shape_src || !shape_src->visible())
             continue;
-        std::unique_ptr<ShapeSeries> shape_copy;
-        const ShapeSeries*           shape = fresh_geometry(shape_src, shape_copy, true);
-        const Color                  sc    = theme_series_color(*shape, st);
-        for (const auto& ann : shape->text_annotations())
+        ShapeSeries shape = *shape_src;   // its text is generated with the geometry
+        shape.rebuild_geometry();
+        const Color sc = theme_series_color(shape, st);
+        for (const auto& ann : shape.text_annotations())
         {
             Color tc = ann.text_color.a > 0.01f ? ann.text_color : sc;
-            tc.a *= shape->opacity();
+            tc.a *= shape.opacity();
             emit_text(c.w,
                       ann.content,
-                      m.map_x(shape->x_offset() + ann.x),
-                      m.map_y(shape->y_offset() + ann.y),
+                      m.map_x(shape.x_offset() + ann.x),
+                      m.map_y(shape.y_offset() + ann.y),
                       ann.font_size > 0.0f ? ann.font_size : LABEL_FONT_PX,
                       tc,
                       anchors[std::clamp(ann.align, 0, 2)],

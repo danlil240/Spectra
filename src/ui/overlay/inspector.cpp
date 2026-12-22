@@ -2559,7 +2559,7 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
                                                            "Filled Diamond",
                                                            "Filled Triangle Up"};
                 // A scatter without a marker style draws a filled dot
-                // (render/scatter_marker.hpp): show that, not "None".
+                // (draw/scatter_marker.hpp): show that, not "None".
                 const char* names[18];
                 std::copy(std::begin(marker_style_names), std::end(marker_style_names), names);
                 if (scatter2d || scatter3d)

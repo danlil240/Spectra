@@ -12,9 +12,7 @@
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
 #include <spectra/series_image.hpp>
-#include <spectra/series_shapes.hpp>
 #include <spectra/series_shapes3d.hpp>
-#include <spectra/series_stats.hpp>
 
 #include "core/axis_scale.hpp"
 #include "core/image_colormap.hpp"
@@ -264,8 +262,7 @@ void Renderer::upload_series_data(Series&   series,
     auto map_y = [&](double y) { return static_cast<float>(to_axis_space(yscale, y) - origin_y); };
 
     // Try 2D series first
-    auto* line    = dynamic_cast<LineSeries*>(&series);
-    auto* scatter = dynamic_cast<ScatterSeries*>(&series);
+    auto* line = dynamic_cast<LineSeries*>(&series);
 
     // Try chunked series
     auto* chunked_line = dynamic_cast<ChunkedLineSeries*>(&series);
@@ -275,31 +272,19 @@ void Renderer::upload_series_data(Series&   series,
     auto* scatter3d = dynamic_cast<ScatterSeries3D*>(&series);
     auto* surface   = dynamic_cast<SurfaceSeries*>(&series);
     auto* mesh      = dynamic_cast<MeshSeries*>(&series);
+    auto* shape3d   = dynamic_cast<ShapeSeries3D*>(&series);
 
-    // Try statistical series
-    auto* boxplot   = dynamic_cast<BoxPlotSeries*>(&series);
-    auto* violin    = dynamic_cast<ViolinSeries*>(&series);
-    auto* histogram = dynamic_cast<HistogramSeries*>(&series);
-    auto* bar       = dynamic_cast<BarSeries*>(&series);
-    auto* band      = dynamic_cast<BandSeries*>(&series);
-    auto* stem      = dynamic_cast<StemSeries*>(&series);
-
-    // Try shape series
-    auto* shape   = dynamic_cast<ShapeSeries*>(&series);
-    auto* shape3d = dynamic_cast<ShapeSeries3D*>(&series);
-
-    // Try grid-valued series
-    auto* image   = dynamic_cast<ImageSeries*>(&series);
-    auto* contour = dynamic_cast<ContourSeries*>(&series);
+    auto* image = dynamic_cast<ImageSeries*>(&series);
 
     // Try custom plugin series
     auto* custom = dynamic_cast<CustomSeries*>(&series);
 
+    // The other 2D types draw through their module
+    const SeriesModule* module = nullptr;
+
     SeriesType detected = SeriesType::Unknown;
     if (line)
         detected = SeriesType::Line2D;
-    else if (scatter)
-        detected = SeriesType::Scatter2D;
     else if (chunked_line)
         detected = SeriesType::ChunkedLine2D;
     else if (line3d)
@@ -310,28 +295,14 @@ void Renderer::upload_series_data(Series&   series,
         detected = SeriesType::Surface3D;
     else if (mesh)
         detected = SeriesType::Mesh3D;
-    else if (boxplot)
-        detected = SeriesType::BoxPlot2D;
-    else if (violin)
-        detected = SeriesType::Violin2D;
-    else if (histogram)
-        detected = SeriesType::Histogram2D;
-    else if (bar)
-        detected = SeriesType::Bar2D;
-    else if (band)
-        detected = SeriesType::Band2D;
-    else if (stem)
-        detected = SeriesType::Stem2D;
-    else if (shape)
-        detected = SeriesType::Shape2D;
     else if (shape3d)
         detected = SeriesType::Shape3D;
     else if (image)
         detected = SeriesType::Image2D;
-    else if (contour)
-        detected = SeriesType::Contour2D;
     else if (custom)
         detected = SeriesType::Custom;
+    else if ((module = find_series_module(series)) != nullptr)
+        detected = SeriesType::Module;
 
     auto& gpu = series_gpu_data_[&series];
 
@@ -340,7 +311,8 @@ void Renderer::upload_series_data(Series&   series,
     // that a new series allocated at the same address would inherit -- drawing
     // a line with the old scatter's pipeline.  Retire such stale entries.
     if (gpu.type != SeriesType::Unknown
-        && (gpu.type != detected || (custom && gpu.custom_type_name != custom->type_name())))
+        && (gpu.type != detected || gpu.module != module
+            || (custom && gpu.custom_type_name != custom->type_name())))
     {
         deletion_ring_[deletion_ring_write_].push_back(std::move(gpu));
         gpu = SeriesGpuData{};
@@ -349,7 +321,8 @@ void Renderer::upload_series_data(Series&   series,
     // Tag series type on first encounter (avoids dynamic_cast in render_series)
     if (gpu.type == SeriesType::Unknown)
     {
-        gpu.type = detected;
+        gpu.type   = detected;
+        gpu.module = module;
         if (custom)
             gpu.custom_type_name = custom->type_name();
     }
@@ -383,96 +356,37 @@ void Renderer::upload_series_data(Series&   series,
         }
     }
 
-    if (line || scatter || boxplot || violin || histogram || bar || band || stem || shape
-        || contour)
+    if (line || module)
     {
-        const float* x_data = nullptr;
-        const float* y_data = nullptr;
-        size_t       count  = 0;
-
+        SeriesGeometry geometry;
         if (line)
         {
-            x_data = line->x_data().data();
-            y_data = line->y_data().data();
-            count  = line->point_count();
+            geometry.x = line->x_data().first(line->point_count());
+            geometry.y = line->y_data().first(line->point_count());
         }
-        else if (scatter)
+        else
         {
-            x_data = scatter->x_data().data();
-            y_data = scatter->y_data().data();
-            count  = scatter->point_count();
+            if (module->rebuild)
+                module->rebuild(series);
+            geometry = module->geometry(series);
         }
-        else if (boxplot)
-        {
-            boxplot->rebuild_geometry();
-            x_data = boxplot->x_data().data();
-            y_data = boxplot->y_data().data();
-            count  = boxplot->point_count();
-        }
-        else if (violin)
-        {
-            violin->rebuild_geometry();
-            x_data = violin->x_data().data();
-            y_data = violin->y_data().data();
-            count  = violin->point_count();
-        }
-        else if (histogram)
-        {
-            histogram->rebuild_geometry();
-            x_data = histogram->x_data().data();
-            y_data = histogram->y_data().data();
-            count  = histogram->point_count();
-        }
-        else if (bar)
-        {
-            bar->rebuild_geometry();
-            x_data = bar->x_data().data();
-            y_data = bar->y_data().data();
-            count  = bar->point_count();
-        }
-        else if (band)
-        {
-            band->rebuild_geometry();
-            x_data = band->x_data().data();
-            y_data = band->y_data().data();
-            count  = band->point_count();
-        }
-        else if (stem)
-        {
-            stem->rebuild_geometry();
-            x_data = stem->x_data().data();
-            y_data = stem->y_data().data();
-            count  = stem->point_count();
-        }
-        else if (shape)
-        {
-            shape->rebuild_geometry();
-            x_data = shape->x_data().data();
-            y_data = shape->y_data().data();
-            count  = shape->point_count();
-        }
-        else if (contour)
-        {
-            // Geometry is rebuilt by every ContourSeries setter.
-            x_data = contour->x_data().data();
-            y_data = contour->y_data().data();
-            count  = contour->point_count();
-        }
+        const float* x_data = geometry.x.data();
+        const float* y_data = geometry.y.data();
+        const size_t count  = std::min(geometry.x.size(), geometry.y.size());
 
         if (count == 0)
         {
-            if (contour)
-            {
-                // No iso-lines (e.g. levels outside the data): stop drawing
-                // the previous upload.
-                gpu.uploaded_count = 0;
-                series.clear_dirty();
-            }
+            // Emptied (or iso-line levels outside the data): stop drawing the
+            // previous upload.
+            gpu.uploaded_count    = 0;
+            gpu.fill_vertex_count = 0;
+            gpu.outlier_count     = 0;
+            series.clear_dirty();
             return;
         }
 
         const bool use_scatter_colormap =
-            scatter && scatter->has_colormap() && scatter_colormap_pipeline_;
+            geometry.values.size() >= count && scatter_colormap_pipeline_;
         const size_t stride_floats = use_scatter_colormap ? 4 : 2;
         size_t       byte_size     = count * stride_floats * sizeof(float);
         if (!gpu.ssbo || gpu.ssbo_capacity < count || gpu.ssbo_stride_floats != stride_floats)
@@ -507,7 +421,7 @@ void Renderer::upload_series_data(Series&   series,
             upload_scratch_[base + 1] = map_y(static_cast<double>(y_data[i]) + yoff);
             if (use_scatter_colormap)
             {
-                upload_scratch_[base + 2] = scatter->color_values_data()[i];
+                upload_scratch_[base + 2] = geometry.values[i];
                 upload_scratch_[base + 3] = 0.0f;
             }
         }
@@ -518,43 +432,12 @@ void Renderer::upload_series_data(Series&   series,
         gpu.origin_y       = origin_y;
         gpu.upload_xscale  = xscale;
         gpu.upload_yscale  = yscale;
-        if (line || contour)
+        if (stride_floats == 2)
             store_line_points(gpu, series, upload_scratch_.data(), count);
 
         // Upload fill geometry for statistical series (interleaved {x,y,alpha} vertex buffer)
-        std::span<const float> fill_verts;
-        size_t                 fill_count = 0;
-        if (boxplot && boxplot->fill_vertex_count() > 0)
-        {
-            fill_verts = boxplot->fill_verts();
-            fill_count = boxplot->fill_vertex_count();
-        }
-        else if (violin && violin->fill_vertex_count() > 0)
-        {
-            fill_verts = violin->fill_verts();
-            fill_count = violin->fill_vertex_count();
-        }
-        else if (histogram && histogram->fill_vertex_count() > 0)
-        {
-            fill_verts = histogram->fill_verts();
-            fill_count = histogram->fill_vertex_count();
-        }
-        else if (bar && bar->fill_vertex_count() > 0)
-        {
-            fill_verts = bar->fill_verts();
-            fill_count = bar->fill_vertex_count();
-        }
-        else if (band && band->fill_vertex_count() > 0)
-        {
-            fill_verts = band->fill_verts();
-            fill_count = band->fill_vertex_count();
-        }
-        else if (shape && shape->fill_vertex_count() > 0)
-        {
-            fill_verts = shape->fill_verts();
-            fill_count = shape->fill_vertex_count();
-        }
-
+        const std::span<const float> fill_verts = geometry.fill;
+        const size_t                 fill_count = fill_verts.size() / 3;
         if (fill_count > 0)
         {
             // 3 floats per vertex: x, y, alpha — apply origin offset
@@ -597,10 +480,10 @@ void Renderer::upload_series_data(Series&   series,
             gpu.fill_vertex_count = 0;
         }
 
-        // Upload outlier data for box plots (persistent buffer, avoids in-flight destruction)
-        if (boxplot && boxplot->outlier_count() > 0)
+        // Upload outlier points (persistent buffer, avoids in-flight destruction)
+        if (const size_t out_count = std::min(geometry.outlier_x.size(), geometry.outlier_y.size());
+            out_count > 0)
         {
-            size_t out_count     = boxplot->outlier_count();
             size_t out_byte_size = out_count * 2 * sizeof(float);
             if (!gpu.outlier_buffer || gpu.outlier_capacity < out_count)
             {
@@ -614,8 +497,8 @@ void Renderer::upload_series_data(Series&   series,
             size_t out_floats = out_count * 2;
             if (upload_scratch_.size() < out_floats)
                 upload_scratch_.resize(out_floats);
-            const float* ox = boxplot->outlier_x().data();
-            const float* oy = boxplot->outlier_y().data();
+            const float* ox = geometry.outlier_x.data();
+            const float* oy = geometry.outlier_y.data();
             for (size_t i = 0; i < out_count; ++i)
             {
                 upload_scratch_[i * 2]     = map_x(static_cast<double>(ox[i]) + xoff);
@@ -624,7 +507,7 @@ void Renderer::upload_series_data(Series&   series,
             backend_.upload_buffer(gpu.outlier_buffer, upload_scratch_.data(), out_byte_size);
             gpu.outlier_count = out_count;
         }
-        else if (boxplot)
+        else
         {
             gpu.outlier_count = 0;
         }

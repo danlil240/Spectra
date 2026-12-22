@@ -1,0 +1,99 @@
+#pragma once
+
+// The built-in series modules (one .cpp each) and what they share.
+
+#include <algorithm>
+#include <memory>
+
+#include "draw/series_module.hpp"
+#include "draw/stat_fill_style.hpp"
+
+namespace spectra
+{
+
+extern const SeriesModule BAND_MODULE;
+extern const SeriesModule BAR_MODULE;
+extern const SeriesModule BOX_PLOT_MODULE;
+extern const SeriesModule CONTOUR_MODULE;
+extern const SeriesModule HISTOGRAM_MODULE;
+extern const SeriesModule SCATTER_MODULE;
+extern const SeriesModule SHAPE_MODULE;
+extern const SeriesModule STEM_MODULE;
+extern const SeriesModule VIOLIN_MODULE;
+
+namespace series_module
+{
+
+// SeriesModule functions for a series class T.
+
+template <typename T>
+bool matches(const Series& s)
+{
+    return dynamic_cast<const T*>(&s) != nullptr;
+}
+
+template <typename T>
+const T& as(const SeriesView& view)
+{
+    return static_cast<const T&>(view.series);
+}
+
+template <typename T>
+void rebuild(Series& s)
+{
+    static_cast<T&>(s).rebuild_geometry();
+}
+
+template <typename T>
+std::unique_ptr<Series> rebuilt_copy(const Series& s)
+{
+    if (!s.is_dirty())
+        return nullptr;
+    auto copy = std::make_unique<T>(static_cast<const T&>(s));
+    copy->rebuild_geometry();
+    return copy;
+}
+
+// Points and fill vertices, for the classes that have both.
+template <typename T>
+SeriesGeometry outline_and_fill(const Series& s)
+{
+    const auto&    t = static_cast<const T&>(s);
+    SeriesGeometry g;
+    g.x    = t.x_data();
+    g.y    = t.y_data();
+    g.fill = t.fill_verts();
+    return g;
+}
+
+inline Color faded(Color c, float alpha)
+{
+    c.a *= alpha;
+    return c;
+}
+
+// Flat fill at the style's alpha, then the first `outline_points` points as a
+// thin edge in the style's edge colour (by default a shade of the fill that
+// contrasts with the canvas).
+inline void stat_fill(SeriesDraws&         out,
+                      const char*          name,
+                      const SeriesView&    view,
+                      const StatFillStyle& style,
+                      size_t               fill_vertices,
+                      size_t               outline_points)
+{
+    if (style.fill_alpha > 0.0f)
+        out.fill(name, 0, fill_vertices, faded(view.color, style.fill_alpha));
+    if (style.edge_width > 0.0f && outline_points > 1)
+    {
+        const Color& c = view.color;
+        Color        edge =
+            stat_edge_color(style, Color{c.r, c.g, c.b}, stat_relative_luminance(view.background));
+        edge.a = c.a * edge.a;
+        out.polyline(name, 0, outline_points, edge, style.edge_width);
+    }
+}
+
+}   // namespace series_module
+
+}   // namespace spectra

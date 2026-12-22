@@ -8,6 +8,7 @@
 
 #include "backend.hpp"
 #include "data/line_density.hpp"
+#include "draw/series_module.hpp"
 #include "gpu_command_list.hpp"
 #include "series_type_registry.hpp"
 #include "text_fit.hpp"
@@ -17,7 +18,6 @@
 namespace spectra
 {
 class Axes3D;
-struct StatFillStyle;
 class FigureViewModel;
 }   // namespace spectra
 
@@ -602,23 +602,15 @@ class Renderer
     enum class SeriesType : uint8_t
     {
         Unknown = 0,
+        Module,   // drawn by its series module (SeriesGpuData::module)
         Line2D,
-        Scatter2D,
         Line3D,
         Scatter3D,
         Surface3D,
         Mesh3D,
-        BoxPlot2D,
-        Violin2D,
-        Histogram2D,
-        Bar2D,
-        Band2D,
-        Stem2D,
-        Shape2D,
         Shape3D,
         ChunkedLine2D,   // ChunkedLineSeries — demand-loaded, LoD-aware
         Image2D,         // ImageSeries — value texture + colormap LUT (Image2D pipeline)
-        Contour2D,       // ContourSeries — iso-lines through the line pipeline
         Custom,          // Plugin-defined custom series type
     };
 
@@ -645,6 +637,8 @@ class Renderer
         size_t       outlier_count    = 0;
         size_t       outlier_capacity = 0;   // Allocated outlier capacity
         SeriesType   type             = SeriesType::Unknown;
+        // What draws the series when type is Module.
+        const SeriesModule* module = nullptr;
         // Camera-relative rendering: double-precision origin subtracted
         // from data during upload.  Eliminates catastrophic cancellation
         // at deep zoom by keeping GPU floats small.
@@ -758,12 +752,18 @@ class Renderer
     static LineDrawRange line_segments_to_draw(const SeriesGpuData& gpu,
                                                const LineDrawRange& range);
 
-    // Flat fill + thin outline of a bar / histogram / box / violin series
-    // (render_2d.cpp).
-    void draw_stat_fill(SeriesGpuData&             gpu,
-                        const SeriesPushConstants& pc,
-                        const StatFillStyle&       style,
-                        size_t                     outline_points);
+    // Series modules (draw/series_module.hpp): what a series draws is listed in
+    // series_draws_, then drawn from its GPU buffers (render_2d.cpp).
+    SeriesView  series_view(const Series& series, const Color& color) const;
+    void        draw_series_primitives(SeriesGpuData&                   gpu,
+                                       const SeriesPushConstants&       base,
+                                       std::span<const SeriesPrimitive> primitives);
+    void        draw_series_markers(SeriesGpuData&         gpu,
+                                    SeriesPushConstants    pc,
+                                    const SeriesPrimitive& p,
+                                    BufferHandle           points,
+                                    uint32_t               count);
+    SeriesDraws series_draws_;
     // Incremented by begin_render_pass(); tags per-pass state such as
     // SeriesGpuData::sorted_ready_serial.
     uint64_t render_pass_serial_ = 0;

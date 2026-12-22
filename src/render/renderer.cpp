@@ -1650,20 +1650,21 @@ void Renderer::render_axes(AxesBase&   axes,
             bool need_upload = series_ptr->is_dirty() || gpu.plugin_state_released
                                || gpu.upload_xscale != xscale || gpu.upload_yscale != yscale;
 
-            // Shape arrowheads are sized in screen pixels: rebuild them when the
-            // data-per-pixel scale changes (zoom, pan across limits, resize).
-            if (axes2d && (gpu.type == SeriesType::Shape2D || gpu.type == SeriesType::Unknown))
+            // Parts sized in screen pixels (shape arrowheads): rebuild them when
+            // the data-per-pixel scale changes (zoom, pan across limits, resize).
+            // The entry may be another series' that lived at this address (see
+            // upload_series_data), hence the matches().
+            const SeriesModule* module =
+                gpu.type == SeriesType::Unknown ? find_series_module(*series_ptr) : gpu.module;
+            if (axes2d && module && module->set_pixel_scale && module->matches(*series_ptr))
             {
-                if (auto* shape = dynamic_cast<ShapeSeries*>(series_ptr.get()))
-                {
-                    const auto& agpu = axes_gpu_data_[&axes];
-                    float dppx = static_cast<float>((agpu.cached_xlim_max - agpu.cached_xlim_min)
-                                                    / viewport.w);
-                    float dppy = static_cast<float>((agpu.cached_ylim_max - agpu.cached_ylim_min)
-                                                    / viewport.h);
-                    if (shape->set_pixel_scale(dppx, dppy))
-                        need_upload = true;
-                }
+                const auto& agpu = axes_gpu_data_[&axes];
+                const auto  dppx =
+                    static_cast<float>((agpu.cached_xlim_max - agpu.cached_xlim_min) / viewport.w);
+                const auto dppy =
+                    static_cast<float>((agpu.cached_ylim_max - agpu.cached_ylim_min) / viewport.h);
+                if (module->set_pixel_scale(*series_ptr, dppx, dppy))
+                    need_upload = true;
             }
             // A decimated line was built for one view: rebuild it when the
             // view changes, and switch between full and decimated geometry.

@@ -1,4 +1,4 @@
-// render_2d.cpp — 2D series rendering (line, scatter, stat fill) and selection highlight.
+// render_2d.cpp — series rendering (module primitives, lines, images, 3D) and selection highlight.
 // Split from renderer.cpp for focused module ownership.
 
 #include "renderer.hpp"
@@ -13,9 +13,7 @@
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
 #include <spectra/series_image.hpp>
-#include <spectra/series_shapes.hpp>
 #include <spectra/series_shapes3d.hpp>
-#include <spectra/series_stats.hpp>
 
 #include "ui/viewmodel/figure_view_model.hpp"
 #include "ui/viewmodel/series_view_model.hpp"
@@ -24,8 +22,7 @@
 #include "core/axis_scale.hpp"
 #include "data/line_decimation.hpp"
 #include "render/line_geometry.hpp"
-#include "render/scatter_marker.hpp"
-#include "render/stat_fill_style.hpp"
+#include "draw/scatter_marker.hpp"
 #include "ui/theme/theme.hpp"
 
 namespace spectra
@@ -79,6 +76,22 @@ size_t line_draw_point_limit(size_t point_count, size_t uploaded_count, bool dec
     return decimated ? point_count : std::min(point_count, uploaded_count);
 }
 
+namespace
+{
+
+void set_line_dash(SeriesPushConstants& pc, LineStyle style, float width)
+{
+    if (style == LineStyle::Solid || style == LineStyle::None)
+        return;
+    const DashPattern dp = get_dash_pattern(style, width);
+    for (int i = 0; i < dp.count && i < 8; ++i)
+        pc.dash_pattern[i] = dp.segments[i];
+    pc.dash_total = dp.total;
+    pc.dash_count = dp.count;
+}
+
+}   // namespace
+
 // Segment range of a Line2D's ssbo to draw for the visible point range:
 // the plain points, the step vertices between the visible data points, or
 // every vertex of an M4-decimated line (built for the visible range only).
@@ -109,36 +122,121 @@ LineDrawRange Renderer::line_segments_to_draw(const SeriesGpuData& gpu, const Li
     return r;
 }
 
-// Flat stat fill (bars, histograms, box plots, violins) at the series' fill
-// alpha, then the first `outline_points` outline points as a thin edge in the
-// style's edge colour (by default a theme-aware shade of the fill).
-void Renderer::draw_stat_fill(SeriesGpuData&             gpu,
-                              const SeriesPushConstants& pc,
-                              const StatFillStyle&       style,
-                              size_t                     outline_points)
+// Draws what a series module listed, from the series' uploaded buffers.  `base`
+// holds what every primitive shares (offset, opacity); counts are bounded by
+// what was uploaded.
+void Renderer::draw_series_primitives(SeriesGpuData&                   gpu,
+                                      const SeriesPushConstants&       base,
+                                      std::span<const SeriesPrimitive> primitives)
 {
-    if (gpu.fill_buffer && gpu.fill_vertex_count > 0 && style.fill_alpha > 0.0f)
+    using Kind = SeriesPrimitive::Kind;
+    for (const SeriesPrimitive& p : primitives)
     {
-        cmd().bind_pipeline(stat_fill_pipeline_);
-        SeriesPushConstants fill_pc = pc;
-        fill_pc.color[3] *= style.fill_alpha;
-        cmd().push_constants(fill_pc);
-        cmd().bind_buffer(gpu.fill_buffer, 0);
-        cmd().draw(static_cast<uint32_t>(gpu.fill_vertex_count));
+        const bool   outliers = p.points == SeriesPrimitive::Points::Outliers;
+        const size_t uploaded = p.kind == Kind::Fill ? gpu.fill_vertex_count
+                                : outliers           ? gpu.outlier_count
+                                                     : gpu.uploaded_count;
+        if (p.first >= uploaded)
+            continue;
+        const auto available = static_cast<uint32_t>(uploaded) - p.first;
+
+        SeriesPushConstants pc = base;
+        pc.color[0]            = p.color.r;
+        pc.color[1]            = p.color.g;
+        pc.color[2]            = p.color.b;
+        pc.color[3]            = p.color.a;
+        switch (p.kind)
+        {
+            case Kind::Fill:
+                if (!gpu.fill_buffer)
+                    break;
+                cmd().bind_pipeline(stat_fill_pipeline_);
+                cmd().push_constants(pc);
+                cmd().bind_buffer(gpu.fill_buffer, 0);
+                cmd().draw(std::min(p.count, available), p.first);
+                break;
+            case Kind::Polyline:
+            {
+                const uint32_t count = std::min(p.count, available);
+                if (count < 2)
+                    break;
+                pc.line_width = p.size;
+                set_line_dash(pc, p.line, p.size);
+                draw_polyline(pc, gpu, p.first, count - 1);
+                break;
+            }
+            case Kind::Markers:
+                draw_series_markers(gpu,
+                                    pc,
+                                    p,
+                                    outliers ? gpu.outlier_buffer : gpu.ssbo,
+                                    std::min(p.count, (available + p.stride - 1) / p.stride));
+                break;
+        }
     }
-    if (style.edge_width > 0.0f && outline_points > 1)
+}
+
+void Renderer::draw_series_markers(SeriesGpuData&         gpu,
+                                   SeriesPushConstants    pc,
+                                   const SeriesPrimitive& p,
+                                   BufferHandle           points,
+                                   uint32_t               count)
+{
+    if (count == 0 || !points)
+        return;
+    // Points with a colormap value are a vec4 buffer (x, y, value, pad) with a
+    // vertex shader of its own, which also draws them in one colour.  The
+    // fragment shader maps the value, so a new range needs no upload.
+    const bool with_values =
+        p.points == SeriesPrimitive::Points::Data && gpu.ssbo_stride_floats == 4;
+    if (p.colormap && !p.flat && !with_values)
+        note_unsupported("colormapped scatter (drawn in one color)");
+    const bool colormapped = p.colormap && !p.flat && with_values;
+
+    TextureHandle lut;   // set 2 of scatter_colormap.frag, declared for every draw
+    if (with_values)
     {
-        const Color         edge    = stat_edge_color(style,
-                                           Color{pc.color[0], pc.color[1], pc.color[2]},
-                                           plot_colors().bg_canvas.luminance());
-        SeriesPushConstants edge_pc = pc;
-        edge_pc.color[0]            = edge.r;
-        edge_pc.color[1]            = edge.g;
-        edge_pc.color[2]            = edge.b;
-        edge_pc.color[3]            = pc.color[3] * edge.a;
-        edge_pc.line_width          = style.edge_width;
-        draw_polyline(edge_pc, gpu, 0, static_cast<uint32_t>(outline_points) - 1);
+        lut = p.colormap ? colormap_lut(gpu, *p.colormap) : gpu.lut_texture;
+        if (!lut)
+            lut = colormap_lut(gpu, Colormap{});
+        if (!lut)
+            return;
     }
+    if (colormapped)
+    {
+        pc.dash_count      = 1;
+        pc.dash_pattern[0] = p.value_min;
+        pc.dash_pattern[1] = p.value_max;
+        pc._pad2[0]        = 1.0f;
+    }
+    const ScatterMarkerParams marker =
+        resolve_scatter_marker(p.marker, colormapped, plot_colors().bg_canvas.luminance());
+    pc.marker_type = marker.marker_type;
+    pc._pad2[1]    = marker.edge_mix;
+    pc.point_size  = p.size;
+
+    cmd().bind_pipeline(with_values ? scatter_colormap_pipeline_ : scatter_pipeline_);
+    if (with_values)
+        cmd().bind_texture(lut, 1);
+    cmd().push_constants(pc);
+    cmd().bind_buffer(points, 0);
+    // The first point is the first *instance*: scatter.vert reads
+    // points[gl_InstanceIndex] and uses gl_VertexIndex % 6 as the corner.
+    if (p.stride == 1)
+        cmd().draw_instanced(6, count, 0, p.first);
+    else
+        for (uint32_t i = 0; i < count; ++i)
+            cmd().draw_instanced(6, 1, 0, p.first + i * p.stride);
+}
+
+SeriesView Renderer::series_view(const Series& series, const Color& color) const
+{
+    const auto& bg = plot_colors().bg_canvas;
+    SeriesView  view{.series = series, .color = color, .background = Color{bg.r, bg.g, bg.b}};
+    view.recolor = [](const void* self, const Color& c)
+    { return static_cast<const Renderer*>(self)->series_view_color(c); };
+    view.recolor_ctx = this;
+    return view;
 }
 
 bool Renderer::draw_density_line(const LineSeries&          line,
@@ -316,14 +414,7 @@ void Renderer::render_series(Series&             series,
         case SeriesType::Line2D:
         {
             auto* line = static_cast<LineSeries*>(&series);
-            if (style.line_style != LineStyle::Solid && style.line_style != LineStyle::None)
-            {
-                DashPattern dp = get_dash_pattern(style.line_style, line->width());
-                for (int i = 0; i < dp.count && i < 8; ++i)
-                    pc.dash_pattern[i] = dp.segments[i];
-                pc.dash_total = dp.total;
-                pc.dash_count = dp.count;
-            }
+            set_line_dash(pc, style.line_style, line->width());
 
             // Compute visible segment range via binary search on sorted x_data.
             // For unsorted data, fall back to drawing all segments.  Counts are
@@ -395,14 +486,7 @@ void Renderer::render_series(Series&             series,
             if (gpu.uploaded_count < 2)
                 break;
 
-            if (style.line_style != LineStyle::Solid && style.line_style != LineStyle::None)
-            {
-                DashPattern dp = get_dash_pattern(style.line_style, cl->width());
-                for (int i = 0; i < dp.count && i < 8; ++i)
-                    pc.dash_pattern[i] = dp.segments[i];
-                pc.dash_total = dp.total;
-                pc.dash_count = dp.count;
-            }
+            set_line_dash(pc, style.line_style, cl->width());
 
             uint32_t seg_count = static_cast<uint32_t>(gpu.uploaded_count) - 1;
             auto     pt_count  = static_cast<uint32_t>(gpu.uploaded_count);
@@ -422,44 +506,13 @@ void Renderer::render_series(Series&             series,
             }
             break;
         }
-        case SeriesType::Scatter2D:
-        {
-            auto* scatter = static_cast<ScatterSeries*>(&series);
-            // Scalar-valued scatter uses a vec4 SSBO (x, y, value, pad) and a
-            // dedicated vertex shader. The fragment shader maps the scalar on
-            // the GPU so changing ranges never requires CPU color expansion.
-            const bool use_colormap = scatter->has_colormap() && scatter_colormap_pipeline_
-                                      && gpu.ssbo_stride_floats == 4;
-            if (scatter->has_colormap() && !scatter_colormap_pipeline_)
-                note_unsupported("colormapped scatter (drawn in one color)");
-            // Colormap lookup table (set 2 of scatter_colormap.frag).
-            const TextureHandle lut =
-                use_colormap ? colormap_lut(gpu, scatter->cmap()) : TextureHandle{};
-            if (use_colormap && !lut)
-                break;   // the vec4 SSBO needs the colormap pipeline
-            if (use_colormap)
-            {
-                pc.dash_count      = 1;
-                pc.dash_pattern[0] = scatter->colormap_min();
-                pc.dash_pattern[1] = scatter->colormap_max();
-                pc._pad2[0]        = 1.0f;
-            }
-            cmd().bind_pipeline(use_colormap ? scatter_colormap_pipeline_ : scatter_pipeline_);
-            if (use_colormap)
-                cmd().bind_texture(lut, 1);
-            pc.point_size = scatter->size();
-            // No explicit marker style: filled dot with a theme-contrasting edge.
-            const ScatterMarkerParams marker =
-                resolve_scatter_marker(style.marker_style,
-                                       use_colormap,
-                                       plot_colors().bg_canvas.luminance());
-            pc.marker_type = marker.marker_type;
-            pc._pad2[1]    = marker.edge_mix;
-            cmd().push_constants(pc);
-            cmd().bind_buffer(gpu.ssbo, 0);
-            cmd().draw_instanced(6, static_cast<uint32_t>(scatter->point_count()));
+        case SeriesType::Module:
+            series_draws_.clear();
+            gpu.module->build(
+                series_view(series, Color{pc.color[0], pc.color[1], pc.color[2], pc.color[3]}),
+                series_draws_);
+            draw_series_primitives(gpu, pc, series_draws_.items());
             break;
-        }
         case SeriesType::Line3D:
         {
             if (!require_pipeline(line3d_pipeline_, "3D line"))
@@ -666,140 +719,6 @@ void Renderer::render_series(Series&             series,
             }
             break;
         }
-        case SeriesType::BoxPlot2D:
-        {
-            auto*        bp     = static_cast<BoxPlotSeries*>(&series);
-            const size_t n_pts  = bp->point_count();
-            const size_t med_at = std::min(bp->median_first_point(), n_pts);
-            draw_stat_fill(gpu, pc, bp->fill_style(), med_at);
-            // Median on top, in an ink colour that contrasts with the fill.
-            if (n_pts > med_at + 1)
-            {
-                const auto& bg  = plot_colors().bg_canvas;
-                const Color ink = stat_median_color(Color{pc.color[0], pc.color[1], pc.color[2]},
-                                                    bp->fill_alpha(),
-                                                    Color{bg.r, bg.g, bg.b});
-                SeriesPushConstants med_pc = pc;
-                med_pc.color[0]            = ink.r;
-                med_pc.color[1]            = ink.g;
-                med_pc.color[2]            = ink.b;
-                med_pc.line_width          = stat_median_width(bp->edge_width());
-                draw_polyline(med_pc,
-                              gpu,
-                              static_cast<uint32_t>(med_at),
-                              static_cast<uint32_t>(n_pts - med_at) - 1);
-            }
-            // Render outliers as scatter points (using persistent buffer from upload)
-            if (gpu.outlier_buffer && gpu.outlier_count > 0)
-            {
-                cmd().bind_pipeline(scatter_pipeline_);
-                pc.point_size  = 5.0f;
-                pc.marker_type = static_cast<uint32_t>(MarkerStyle::Circle);
-                cmd().push_constants(pc);
-                cmd().bind_buffer(gpu.outlier_buffer, 0);
-                cmd().draw_instanced(6, static_cast<uint32_t>(gpu.outlier_count));
-            }
-            break;
-        }
-        case SeriesType::Violin2D:
-        {
-            auto* vn = static_cast<ViolinSeries*>(&series);
-            draw_stat_fill(gpu, pc, vn->fill_style(), vn->point_count());
-            break;
-        }
-        case SeriesType::Histogram2D:
-        {
-            auto* hist = static_cast<HistogramSeries*>(&series);
-            draw_stat_fill(gpu, pc, hist->fill_style(), hist->point_count());
-            break;
-        }
-        case SeriesType::Bar2D:
-        {
-            auto* bs = static_cast<BarSeries*>(&series);
-            draw_stat_fill(gpu, pc, bs->fill_style(), bs->point_count());
-            break;
-        }
-        case SeriesType::Band2D:
-        {
-            auto* band = static_cast<BandSeries*>(&series);
-            if (gpu.fill_buffer && gpu.fill_vertex_count > 0)
-            {
-                cmd().bind_pipeline(stat_fill_pipeline_);
-                SeriesPushConstants fill_pc = pc;
-                fill_pc.color[3] *= band->fill_opacity();
-                cmd().push_constants(fill_pc);
-                cmd().bind_buffer(gpu.fill_buffer, 0);
-                cmd().draw(static_cast<uint32_t>(gpu.fill_vertex_count));
-            }
-            if (band->show_edges() && band->edge_width() > 0.0f && band->point_count() > 1)
-            {
-                pc.line_width = band->edge_width();
-                draw_polyline(pc, gpu, 0, static_cast<uint32_t>(band->point_count()) - 1);
-            }
-            break;
-        }
-        case SeriesType::Stem2D:
-        {
-            auto* stem = static_cast<StemSeries*>(&series);
-            // Draw stems as line segments
-            if (stem->point_count() > 1)
-            {
-                pc.line_width  = stem->stem_width();
-                pc.marker_type = 0;   // suppress markers on line vertices (NaN breaks)
-                draw_polyline(pc, gpu, 0, static_cast<uint32_t>(stem->point_count()) - 1);
-                // Draw head markers if enabled
-                if (stem->show_heads())
-                {
-                    cmd().bind_pipeline(scatter_pipeline_);
-                    pc.point_size  = style.marker_size > 0.0f ? style.marker_size : 6.0f;
-                    pc.marker_type = static_cast<uint32_t>(MarkerStyle::FilledCircle);
-                    cmd().push_constants(pc);
-                    cmd().bind_buffer(gpu.ssbo, 0);
-                    // The SSBO holds 3 vertices per stem: (x, baseline), (x, y),
-                    // (NaN, NaN).  The scatter shader reads points[gl_InstanceIndex],
-                    // so draw one instance per stem with firstInstance = 3*i + 1
-                    // to place each head on its tip vertex (first_vertex stays 0 so
-                    // gl_VertexIndex % 6 still enumerates the quad corners).
-                    const size_t stem_count = gpu.uploaded_count / 3;
-                    for (size_t i = 0; i < stem_count; ++i)
-                        cmd().draw_instanced(6, 1, 0, static_cast<uint32_t>(i * 3 + 1));
-                }
-            }
-            break;
-        }
-        case SeriesType::Shape2D:
-        {
-            auto* sh = static_cast<ShapeSeries*>(&series);
-            // Draw fill with per-vertex gradient alpha; arrowheads (the tail of the
-            // fill buffer) are drawn opaque.
-            if (gpu.fill_buffer && gpu.fill_vertex_count > 0)
-            {
-                const auto total = static_cast<uint32_t>(gpu.fill_vertex_count);
-                const auto solid_first =
-                    std::min(total, static_cast<uint32_t>(sh->solid_fill_first_vertex()));
-                cmd().bind_pipeline(stat_fill_pipeline_);
-                cmd().bind_buffer(gpu.fill_buffer, 0);
-                if (solid_first > 0)
-                {
-                    SeriesPushConstants fill_pc = pc;
-                    fill_pc.color[3] *= 0.50f;
-                    cmd().push_constants(fill_pc);
-                    cmd().draw(solid_first);
-                }
-                if (solid_first < total)
-                {
-                    cmd().push_constants(pc);
-                    cmd().draw(total - solid_first, solid_first);
-                }
-            }
-            // Draw outline
-            if (sh->point_count() > 1)
-            {
-                pc.line_width = 1.5f;
-                draw_polyline(pc, gpu, 0, static_cast<uint32_t>(sh->point_count()) - 1);
-            }
-            break;
-        }
         case SeriesType::Shape3D:
         {
             if (!require_pipeline(mesh3d_pipeline_, "3D shape"))
@@ -981,48 +900,6 @@ void Renderer::render_series(Series&             series,
             cmd().draw(6);
             break;
         }
-        case SeriesType::Contour2D:
-        {
-            auto*        ct = static_cast<ContourSeries*>(&series);
-            const size_t n  = std::min(gpu.uploaded_count, ct->point_count());
-            if (n < 2 || !style.has_line())
-                break;
-            if (style.line_style != LineStyle::Solid)
-            {
-                DashPattern dp = get_dash_pattern(style.line_style, ct->width());
-                for (int i = 0; i < dp.count && i < 8; ++i)
-                    pc.dash_pattern[i] = dp.segments[i];
-                pc.dash_total = dp.total;
-                pc.dash_count = dp.count;
-            }
-            pc.line_width  = ct->width();
-            pc.marker_type = 0;
-            if (!ct->uses_colormap())
-            {
-                draw_polyline(pc, gpu, 0, static_cast<uint32_t>(n - 1));
-                break;
-            }
-            // One draw per level, each in its colormap colour.
-            const float alpha = pc.color[3];
-            for (const auto& r : ct->level_ranges())
-            {
-                if (r.first_point >= n)
-                    break;
-                const size_t count = std::min(r.point_count, n - r.first_point);
-                if (count < 2)
-                    continue;
-                const Color c = series_view_color(ct->level_color(r.level));
-                pc.color[0]   = c.r;
-                pc.color[1]   = c.g;
-                pc.color[2]   = c.b;
-                pc.color[3]   = c.a * alpha;
-                draw_polyline(pc,
-                              gpu,
-                              static_cast<uint32_t>(r.first_point),
-                              static_cast<uint32_t>(count - 1));
-            }
-            break;
-        }
         case SeriesType::Unknown:
             break;
     }
@@ -1183,29 +1060,15 @@ void Renderer::render_selection_halo(AxesBase& axes, const Series& series)
                 }
                 break;
             }
-            case SeriesType::Scatter2D:
-            {
-                auto* scatter = static_cast<const ScatterSeries*>(sel);
-                if (scatter->point_count() == 0)
+            case SeriesType::Module:
+                if (!gpu.module->halo)
                     break;
-                // The colormap pipeline (vec4 SSBO) also needs its lookup table bound.
-                const bool          cmap_ssbo = gpu.ssbo_stride_floats == 4;
-                const TextureHandle lut =
-                    cmap_ssbo ? colormap_lut(gpu, scatter->cmap()) : TextureHandle{};
-                if (cmap_ssbo && !lut)
-                    break;
-                cmd().bind_pipeline(cmap_ssbo ? scatter_colormap_pipeline_ : scatter_pipeline_);
-                if (cmap_ssbo)
-                    cmd().bind_texture(lut, 1);
-                pc.point_size  = scatter->size() + SELECTION_HALO_EXTRA_PX;
-                pc.marker_type = static_cast<uint32_t>(MarkerStyle::FilledCircle);
-                pc.dash_count  = 0;
-                pc._pad2[0]    = 0.0f;
-                cmd().push_constants(pc);
-                cmd().bind_buffer(gpu.ssbo, 0);
-                cmd().draw_instanced(6, static_cast<uint32_t>(scatter->point_count()));
+                series_draws_.clear();
+                gpu.module->halo(
+                    series_view(series, Color{pc.color[0], pc.color[1], pc.color[2], pc.color[3]}),
+                    series_draws_);
+                draw_series_primitives(gpu, pc, series_draws_.items());
                 break;
-            }
             case SeriesType::Line3D:
             {
                 auto* line3d = static_cast<const LineSeries3D*>(sel);

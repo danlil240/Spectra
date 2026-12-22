@@ -3,7 +3,7 @@
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
 
-#include "render/scatter_marker.hpp"
+#include "draw/scatter_marker.hpp"
 
 using namespace spectra;
 

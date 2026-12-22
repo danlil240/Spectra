@@ -1,0 +1,51 @@
+#include <spectra/series_shapes.hpp>
+
+#include "draw/series/modules.hpp"
+
+namespace spectra
+{
+
+namespace
+{
+
+constexpr float FILL_ALPHA       = 0.50f;
+constexpr float OUTLINE_WIDTH_PX = 1.5f;
+
+void build(const SeriesView& view, SeriesDraws& out)
+{
+    const auto&  s     = series_module::as<ShapeSeries>(view);
+    const size_t total = s.fill_vertex_count();
+    // Arrowheads, the tail of the fill, are opaque.
+    const size_t heads = std::min(total, s.solid_fill_first_vertex());
+    out.fill("shape", 0, heads, series_module::faded(view.color, FILL_ALPHA));
+    out.fill("shape", heads, total - heads, view.color);
+    if (s.point_count() > 1)
+        out.polyline("shape", 0, s.point_count(), view.color, OUTLINE_WIDTH_PX);
+}
+
+// Always a copy: the geometry is generated lazily, whatever the dirty flag says.
+std::unique_ptr<Series> rebuilt_copy(const Series& s)
+{
+    auto copy = std::make_unique<ShapeSeries>(static_cast<const ShapeSeries&>(s));
+    copy->rebuild_geometry();
+    return copy;
+}
+
+bool set_pixel_scale(Series& s, float data_per_px_x, float data_per_px_y)
+{
+    return static_cast<ShapeSeries&>(s).set_pixel_scale(data_per_px_x, data_per_px_y);
+}
+
+}   // namespace
+
+const SeriesModule SHAPE_MODULE = {
+    .name            = "shape",
+    .matches         = series_module::matches<ShapeSeries>,
+    .geometry        = series_module::outline_and_fill<ShapeSeries>,
+    .build           = build,
+    .rebuild         = series_module::rebuild<ShapeSeries>,
+    .rebuilt_copy    = rebuilt_copy,
+    .set_pixel_scale = set_pixel_scale,
+};
+
+}   // namespace spectra

@@ -60,6 +60,28 @@ inline double choose_stream_origin(double first_value)
     return first_value;
 }
 
+// Float storage for an absolute (double) streamed point.  The first point
+// into an empty axis without an origin picks one (choose_stream_origin).
+struct StoredPoint
+{
+    float x;
+    float y;
+};
+
+inline StoredPoint to_stored_point(double  x,
+                                   double  y,
+                                   bool    x_empty,
+                                   bool    y_empty,
+                                   double& x_offset,
+                                   double& y_offset)
+{
+    if (x_empty && x_offset == 0.0)
+        x_offset = choose_stream_origin(x);
+    if (y_empty && y_offset == 0.0)
+        y_offset = choose_stream_origin(y);
+    return {static_cast<float>(x - x_offset), static_cast<float>(y - y_offset)};
+}
+
 // Convert doubles to float offsets from `origin` (computed in double).
 inline std::vector<float> to_float_offsets(std::span<const double> values, double origin)
 {

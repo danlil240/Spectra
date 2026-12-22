@@ -125,6 +125,8 @@ summarise the main changes rather than listing every commit.
   chunked line; they stayed on screen.
 - The highlight of a selected chunked line follows the line's width and style, a chunked line of one
   point shows its marker, and zooming far into a chunked line keeps its precision.
+- Double values appended to an empty chunked line (`append(t, y)` with a Unix time, for example) pick
+  the series' `x_offset()` / `y_offset()`, as in other lines. The times were rounded to 128 seconds.
 - The legend shows a series the same way in the window, in PNG images and in SVG and PDF files: a
   stem series has a stem, a scatter series without a marker style a disc (a ring on dark
   backgrounds before, unlike the plot), a wireframe surface or mesh a line, a colormapped scatter

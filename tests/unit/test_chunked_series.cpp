@@ -312,3 +312,43 @@ TEST(ChunkedLineSeries, MemoryBytesReported)
 
     EXPECT_GT(series.memory_bytes(), 0u);
 }
+
+// ─── Double-precision streaming ─────────────────────────────────────────────
+
+TEST(ChunkedLineSeries, DoubleAppendsKeepUnixTimesApart)
+{
+    constexpr double  T0 = 1'700'000'000.0;
+    ChunkedLineSeries series;
+    for (int i = 0; i < 1000; ++i)
+        series.append(T0 + i * 0.001, 1.0e7 + i * 0.01);
+
+    EXPECT_DOUBLE_EQ(series.x_offset(), T0);
+    EXPECT_DOUBLE_EQ(series.y_offset(), 1.0e7);
+    const auto x = series.x_range(0, series.point_count());
+    const auto y = series.y_range(0, series.point_count());
+    ASSERT_EQ(x.size(), 1000u);
+    for (int i = 0; i < 1000; ++i)
+    {
+        EXPECT_NEAR(series.x_offset() + x[i], T0 + i * 0.001, 1e-6) << i;
+        EXPECT_NEAR(series.y_offset() + y[i], 1.0e7 + i * 0.01, 1e-5) << i;
+    }
+
+    EXPECT_EQ(series.erase_before(T0 + 0.4995), 500u);
+    EXPECT_EQ(series.point_count(), 500u);
+}
+
+TEST(ChunkedLineSeries, DoubleAppendsKeepAnOffsetThatIsSetAndSmallValues)
+{
+    ChunkedLineSeries set;
+    set.x_offset(1'699'999'000.0);
+    set.append(1'700'000'000.0, 2.0);
+    EXPECT_DOUBLE_EQ(set.x_offset(), 1'699'999'000.0);
+    EXPECT_FLOAT_EQ(set.x_range(0, 1)[0], 1000.0f);
+
+    ChunkedLineSeries small;
+    small.append(0.5, 2.0);
+    small.append(5000.0, 3000.0);
+    EXPECT_DOUBLE_EQ(small.x_offset(), 0.0);
+    EXPECT_DOUBLE_EQ(small.y_offset(), 0.0);
+    EXPECT_FLOAT_EQ(small.x_range(1, 1)[0], 5000.0f);
+}

@@ -61,7 +61,8 @@ class ChunkedLineSeries : public Series
                                            std::size_t        count);
 
     /// Append a single point (streaming).  A double-precision call
-    /// (Series::append(double, double)) is stored relative to the offsets.
+    /// (Series::append(double, double)) is stored relative to the offsets;
+    /// the first one into an empty series picks them, as in a LineSeries.
     using Series::append;
     void append(float x, float y) override;
 
@@ -211,6 +212,9 @@ class ChunkedLineSeries : public Series
         return *this;
     }
     ChunkedLineSeries& format(std::string_view fmt);
+
+   protected:
+    void append_f64(double x, double y) override;
 
    private:
     void rebuild_lod_if_needed() const;

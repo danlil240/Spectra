@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "core/data_origin.hpp"
 #include "data/chunked_array.hpp"
 #include "data/decimation.hpp"
 #include "data/lod_cache.hpp"
@@ -210,6 +211,13 @@ void ChunkedLineSeries::append(float x, float y)
     impl_->lod_dirty = true;
     dirty_           = true;
     enforce_memory_budget();
+}
+
+void ChunkedLineSeries::append_f64(double x, double y)
+{
+    const bool empty = impl_->x.empty();
+    const auto p     = detail::to_stored_point(x, y, empty, empty, x_offset_, y_offset_);
+    append(p.x, p.y);
 }
 
 void ChunkedLineSeries::append_batch(std::span<const float> x, std::span<const float> y)

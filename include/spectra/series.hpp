@@ -386,8 +386,8 @@ class Series
 
     // Double-precision streaming hooks behind the append()/erase_*() templates.
     // The defaults convert to the float forms relative to the current offsets;
-    // LineSeries / ScatterSeries also pick the first origin and stay
-    // consistent in thread-safe mode.
+    // LineSeries, ScatterSeries and ChunkedLineSeries also pick the first
+    // origin; the first two stay consistent in thread-safe mode too.
     virtual void   append_f64(double x, double y);
     virtual size_t erase_before_f64(double x_threshold);
     virtual size_t erase_after_f64(double x_threshold);

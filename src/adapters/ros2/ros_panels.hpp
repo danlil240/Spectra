@@ -235,6 +235,8 @@ class RosPanels
 
     // Topics of the open bag: the Topic Monitor counts them from playback.
     std::unordered_set<std::string> bag_topic_names_;
+    // Frames until Bag Playback comes to the front, after a bag was opened.
+    int raise_playback_{0};
 
     std::function<int()> stats_plot_slot_;
 

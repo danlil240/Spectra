@@ -27,12 +27,16 @@
 #include "plugin/ros_bag_transport.hpp"
 #include "plugin/ros_expressions.hpp"
 #include "plugin/ros_live_plots.hpp"
+#include "plugin/ros_plots_panel.hpp"
 #include "plugin/ros_recording.hpp"
 #include "plugin/ros_topic_provider.hpp"
 #include "ros_core.hpp"
 #include "topic_subscription_hub.hpp"
 #ifdef SPECTRA_ROS2_BAG
     #include "float64_test_bag.hpp"
+#endif
+#ifdef SPECTRA_USE_IMGUI
+    #include <imgui.h>
 #endif
 
 using namespace spectra;
@@ -757,3 +761,69 @@ int main(int argc, char** argv)
     rclcpp::shutdown();
     return rc;
 }
+
+#ifdef SPECTRA_USE_IMGUI
+// The number fields of the Live Plots panel: a value applies when the user is
+// done with it, not digit by digit.
+TEST_F(RosTopicProviderTest, LivePlotsPanelAppliesATypedTimeWindow)
+{
+    RosLivePlots  plots(*core_, origin_ns_);
+    int           changes = 0;
+    RosPlotsPanel panel(*core_,
+                        plots,
+                        {.figures         = [] { return std::vector<Figure*>{}; },
+                         .set_time_source = [](TimeSource) {},
+                         .plot            = [](const RosPlotSpec&) {},
+                         .changed         = [&] { ++changes; }});
+
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1280.0f, 800.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.IniFilename = nullptr;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            w = 0, h = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &w, &h);
+    const auto frame = [&]
+    {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+        ImGui::SetNextWindowSize(ImVec2(500.0f, 500.0f));
+        panel.draw(nullptr);
+        ImGui::Render();
+    };
+    frame();
+    frame();
+    // The first field, right below the title bar.
+    const ImGuiStyle& style = ImGui::GetStyle();
+    io.AddMousePosEvent(style.WindowPadding.x + 20.0f,
+                        ImGui::GetFrameHeight() * 1.5f + style.WindowPadding.y);
+    frame();
+    io.AddMouseButtonEvent(0, true);
+    frame();
+    io.AddMouseButtonEvent(0, false);
+    frame();
+    EXPECT_TRUE(io.WantTextInput);
+    io.AddKeyEvent(ImGuiMod_Ctrl, true);
+    io.AddKeyEvent(ImGuiKey_A, true);
+    frame();
+    io.AddKeyEvent(ImGuiKey_A, false);
+    io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    frame();
+    const double before = plots.view_seconds();
+    io.AddInputCharactersUTF8("12");
+    for (int i = 0; i < 4; ++i)
+        frame();
+    EXPECT_DOUBLE_EQ(plots.view_seconds(), before);
+    EXPECT_EQ(changes, 0);
+    io.AddKeyEvent(ImGuiKey_Enter, true);
+    frame();
+    io.AddKeyEvent(ImGuiKey_Enter, false);
+    frame();
+    frame();
+    EXPECT_DOUBLE_EQ(plots.view_seconds(), 12.0);
+    EXPECT_EQ(changes, 1);
+    ImGui::DestroyContext();
+}
+#endif

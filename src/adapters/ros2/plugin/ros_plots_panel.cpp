@@ -17,6 +17,19 @@
 namespace spectra::adapters::ros2
 {
 
+#ifdef SPECTRA_USE_IMGUI
+namespace
+{
+// A number field; true once when the user is done with a changed value.  Not
+// ImGuiInputTextFlags_EnterReturnsTrue: ImGui refuses it on number fields.
+bool input_number(const char* label, double& value)
+{
+    ImGui::InputDouble(label, &value, 0.0, 0.0, "%g");
+    return ImGui::IsItemDeactivatedAfterEdit();
+}
+}   // namespace
+#endif
+
 RosPlotsPanel::RosPlotsPanel(RosCore& core, RosLivePlots& plots, Actions actions)
     : core_(core), plots_(plots), actions_(std::move(actions))
 {
@@ -46,12 +59,7 @@ void RosPlotsPanel::draw_time_settings()
     const float field_w = ImGui::GetFontSize() * 8.0f;
     double      view    = plots_.view_seconds();
     ImGui::SetNextItemWidth(field_w);
-    if (ImGui::InputDouble("Time window (s)",
-                           &view,
-                           0.0,
-                           0.0,
-                           "%g",
-                           ImGuiInputTextFlags_EnterReturnsTrue))
+    if (input_number("Time window (s)", view))
     {
         const std::vector<Figure*> figures = actions_.figures();
         plots_.set_view_seconds(view, figures);
@@ -72,13 +80,7 @@ void RosPlotsPanel::draw_time_settings()
     {
         double history = plots_.history_seconds();
         ImGui::SetNextItemWidth(field_w);
-        if (ImGui::InputDouble("History (s)",
-                               &history,
-                               0.0,
-                               0.0,
-                               "%g",
-                               ImGuiInputTextFlags_EnterReturnsTrue)
-            && history > 0.0)
+        if (input_number("History (s)", history) && history > 0.0)
         {
             plots_.set_history_seconds(history);
             changed = true;
@@ -175,20 +177,10 @@ void RosPlotsPanel::draw_lines()
         double offset = line.spec.offset;
         ImGui::TableNextColumn();
         ImGui::SetNextItemWidth(-1.0f);
-        bool edited = ImGui::InputDouble("##scale",
-                                         &scale,
-                                         0.0,
-                                         0.0,
-                                         "%g",
-                                         ImGuiInputTextFlags_EnterReturnsTrue);
+        bool edited = input_number("##scale", scale);
         ImGui::TableNextColumn();
         ImGui::SetNextItemWidth(-1.0f);
-        edited |= ImGui::InputDouble("##offset",
-                                     &offset,
-                                     0.0,
-                                     0.0,
-                                     "%g",
-                                     ImGuiInputTextFlags_EnterReturnsTrue);
+        edited |= input_number("##offset", offset);
         if (edited && plots_.set_scale(*line.series, scale, offset))
             changed();
         ImGui::PopID();

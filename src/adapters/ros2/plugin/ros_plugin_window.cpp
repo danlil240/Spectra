@@ -449,7 +449,7 @@ void RosPluginWindow::register_panels()
     expression.title           = kExpressionTitle;
     expression.category        = "ROS Plots";
     expression.icon            = spectra::ui::Icon::Edit;
-    expression.slot            = DockSlot::Right;
+    expression.slot            = DockSlot::Bottom;
     expression.default_visible = false;
     registry.add(std::make_unique<CallbackPanel>(
         std::move(expression),

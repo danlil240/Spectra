@@ -2388,6 +2388,10 @@ if(SPECTRA_USE_ROS2)
         ${CMAKE_SOURCE_DIR}/src/adapters/ros2
         ${CMAKE_CURRENT_SOURCE_DIR}/util
     )
+    # The test that draws a panel needs imgui.h.
+    if(SPECTRA_USE_IMGUI AND DEFINED imgui_SOURCE_DIR)
+        target_include_directories(unit_test_ros_topic_provider SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+    endif()
     add_test(NAME unit_test_ros_topic_provider COMMAND unit_test_ros_topic_provider)
     set_tests_properties(unit_test_ros_topic_provider PROPERTIES LABELS "ros2")
 

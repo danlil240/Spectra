@@ -53,7 +53,6 @@
     #include "ui/figures/tab_drag_controller.hpp"
     #include "ui/theme/theme.hpp"
     #include "ui/animation/timeline_editor.hpp"
-    #include "ui/app/ros2_adapter_state.hpp"
     #include "widgets.hpp"
 
     #include <atomic>

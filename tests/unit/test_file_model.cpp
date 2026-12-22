@@ -1579,6 +1579,39 @@ TEST_F(FileModelFixture, SaveThenOpenRestoresFiguresWithData)
     fs::remove_all(dir);
 }
 
+// Add-on settings come back with the file, before anything else needs them,
+// and stay in it when the add-on is not there.
+TEST_F(FileModelFixture, AddonSettingsAreSavedWithTheFile)
+{
+    const fs::path dir  = fresh_dir("addon_settings");
+    const auto     path = (dir / "flight.spectra").string();
+    {
+        auto  fig = figure_with_line();
+        auto& ui  = build(registry_.register_figure(std::move(fig)));
+        ui.addon_settings.add(
+            "PX4",
+            [](AddonSettings::Target) { return std::string("bands on"); },
+            [](const std::string&) {});
+        ASSERT_TRUE(ui.document.save_to(path));
+    }
+    auto& ui = build(INVALID_FIGURE_ID);
+    ASSERT_TRUE(ui.open_file_fn(path));
+    EXPECT_EQ(ui.addon_settings.missing(), std::vector<std::string>{"PX4"});
+    const auto& toasts = ui.toasts.toasts();
+    EXPECT_TRUE(std::any_of(toasts.begin(),
+                            toasts.end(),
+                            [](const auto& t)
+                            { return t.detail.find("PX4") != std::string::npos; }));
+
+    std::string got;
+    ui.addon_settings.add(
+        "PX4",
+        [](AddonSettings::Target) { return std::string(); },
+        [&got](const std::string& text) { got = text; });
+    EXPECT_EQ(got, "bands on");
+    fs::remove_all(dir);
+}
+
 // A damaged figure in a workspace is reported, and the file does not become
 // the save target (saving would write it again without that figure).
 TEST_F(FileModelFixture, DamagedFigureInWorkspaceIsReportedAndNotAdopted)

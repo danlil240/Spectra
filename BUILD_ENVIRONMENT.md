@@ -402,10 +402,12 @@ binaries.
 | `SPECTRA_USE_FFMPEG` | ON | `ffmpeg` in PATH at runtime | Video export via ffmpeg pipe |
 | `SPECTRA_USE_EIGEN` | ON | `libeigen3-dev` | Eigen3 vector adapters |
 | `SPECTRA_USE_QT` | OFF | `qt6-base-dev` | Qt6 adapter for embedding |
-| `SPECTRA_USE_ROS2` | ON* | Sourced ROS2 workspace | ROS2 adapter (auto-disables if not found) |
+| `SPECTRA_USE_ROS2` | OFF | Sourced ROS2 workspace | ROS2 adapter (a warning, and no adapter, if ROS 2 is not found) |
 | `SPECTRA_ROS2_BAG` | ON* | `rosbag2_cpp`, `rosbag2_storage` | rosbag2 playback/recording |
-| `SPECTRA_BUILD_ROS_PLUGIN` | ON* | `SPECTRA_USE_ROS2`, Linux | The main app's ROS 2 plugin (`plugins/libspectra_ros.so`), see §4 |
+| `SPECTRA_BUILD_ROS_PLUGIN` | follows `SPECTRA_USE_ROS2`* | `SPECTRA_USE_ROS2`, Linux | The main app's ROS 2 plugin (`plugins/libspectra_ros.so`), see §4 |
 | `SPECTRA_USE_PX4` | ON | None (POSIX only) | PX4 ULog adapter + MAVLink (the ULog parser itself is always built, for the main app's log browser) |
+| `SPECTRA_PX4_PLUGIN` | ON | — | PX4 add-on of `spectra` and `spectra-window`: flight-log view and live MAVLink |
+| `SPECTRA_PX4_PLUGIN_LOADABLE` | ON on Linux* | `SPECTRA_PX4_PLUGIN`, Linux | Build it as `plugins/libspectra_px4.so` instead of linking it in (*OFF in Python wheels) |
 | `SPECTRA_USE_MCAP` | ON | foxglove/mcap (fetched); optional `libzstd-dev`, `liblz4-dev` | MCAP files in the log browser. zstd/lz4 chunks are read when the libraries are found at configure time; without them such a file is reported with a hint to convert it |
 | `SPECTRA_USE_WEBGPU` | OFF | Dawn or Emscripten | Experimental WebGPU backend |
 | `SPECTRA_BUILD_EXAMPLES` | ON | — | ~47 runnable example programs |
@@ -428,12 +430,12 @@ binaries.
 | `SPECTRA_RUNTIME_MODE` | `multiproc` | — | `inproc` or `multiproc` |
 | `SPECTRA_PRESENT_MODE` | `FIFO` | — | Vulkan present mode: `FIFO`, `MAILBOX`, `IMMEDIATE` |
 
-> *`SPECTRA_USE_ROS2` and `SPECTRA_ROS2_BAG` default to ON in CMakeLists.txt but
-> **auto-disable** gracefully when `ament_cmake` is not found. They do **not** fail the build.
-> `SPECTRA_BUILD_ROS_PLUGIN` follows `SPECTRA_USE_ROS2` on Linux.
+> *`SPECTRA_ROS2_BAG` and `SPECTRA_BUILD_ROS_PLUGIN` (Linux) only matter with
+> `SPECTRA_USE_ROS2=ON`. A sourced ROS 2 alone does not switch it on. A build directory configured
+> before 0.8.0 keeps its cached value.
 >
 > When Spectra is a **subproject** (`add_subdirectory()` / `FetchContent`),
-> `SPECTRA_BUILD_EXAMPLES`, `SPECTRA_BUILD_TESTS`, `SPECTRA_USE_ROS2` and `SPECTRA_USE_PX4`
+> `SPECTRA_BUILD_EXAMPLES`, `SPECTRA_BUILD_TESTS` and `SPECTRA_USE_PX4`
 > default to OFF (they follow `PROJECT_IS_TOP_LEVEL`), CPack is not included, and nothing is
 > written into the source tree.
 
@@ -637,7 +639,7 @@ Expected: **0 tests failed** on `ctest -LE gpu`.
 | `Pillow not found` (status message) | Optional: install `python3-pillow` for resized hicolor icons; without it the source icon is installed to `share/pixmaps` |
 | FetchContent download fails / offline | Use system packages or `FETCHCONTENT_SOURCE_DIR_<NAME>` (§11) |
 | `packaging_manifests_match_version` fails | Run `tools/update_packaging.sh` after bumping `version.txt` and commit |
-| `ament_cmake not found` | Normal — ROS2 auto-disables. Set `-DSPECTRA_USE_ROS2=OFF` to silence |
+| `ament_cmake was not found` | Source ROS 2 before configuring with `-DSPECTRA_USE_ROS2=ON` |
 | Golden tests fail — no Vulkan device | Use lavapipe (see Section 14) |
 | `GLFW_BUILD_TESTS` conflict | GLFW builds from source; conflict is handled by CMakeLists.txt |
 | Clang build: `-Werror` fails | Ensure Clang 17+; use `-DCMAKE_CXX_COMPILER=clang++-17` |

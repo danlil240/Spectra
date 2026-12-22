@@ -277,6 +277,7 @@ set(SPECTRA_UNIT_TESTS
     test_plugin_api
     test_workspace_v3
     test_layout_bindings
+    test_addon_settings
     test_phase3_integration
     test_math3d
     test_3d_pipelines
@@ -2464,31 +2465,6 @@ if(SPECTRA_USE_ROS2)
         set_tests_properties(unit_test_bag_series_loader PROPERTIES LABELS "ros2")
     endif()
 
-    # G2: Tools → ROS2 Adapter menu integration tests.
-    # Tests ros2_adapter_state flag lifecycle and command registry metadata.
-    # Pure C++ logic — no ROS2 runtime, no ImGui context, no GLFW window needed.
-    # Uses gtest_main (no custom main / no RclcppEnvironment).
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros2_menu_integration.cpp)
-        add_executable(unit_test_ros2_menu_integration
-            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros2_menu_integration.cpp
-        )
-        target_link_libraries(unit_test_ros2_menu_integration PRIVATE
-            spectra_ros2_adapter
-            GTest::gtest_main
-        )
-        target_compile_features(unit_test_ros2_menu_integration PRIVATE cxx_std_20)
-        target_include_directories(unit_test_ros2_menu_integration PRIVATE
-            ${CMAKE_SOURCE_DIR}/src
-            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
-            ${CMAKE_CURRENT_SOURCE_DIR}/util
-        )
-        target_compile_definitions(unit_test_ros2_menu_integration PRIVATE
-            SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-        )
-        add_test(NAME unit_test_ros2_menu_integration COMMAND unit_test_ros2_menu_integration)
-        set_tests_properties(unit_test_ros2_menu_integration PROPERTIES LABELS "ros2")
-    endif()
-
     # RosScreenshotExport tests (E3) — pure C++ logic, no ROS2 runtime needed.
     # Uses gtest_main (no custom main) since no RclcppEnvironment is required.
     # Writes real PNG files to /tmp to validate stb_image_write integration.
@@ -3173,6 +3149,23 @@ if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN AND SPECTRA_USE_IMGUI AND DEFINED imgui
     add_dependencies(unit_test_native_plugin_loader
         mock_native_plugin mock_native_plugin_bad mock_native_other
         mock_native_throw mock_native_throw_create)
+endif()
+
+# The PX4 plugin of spectra and spectra-window, loaded from its manifest into a
+# test executable that exports Spectra like they do and links no PX4 code.
+if(TARGET spectra_px4_plugin)
+    add_spectra_test(unit test_px4_plugin)
+    target_link_libraries(unit_test_px4_plugin PRIVATE ${CMAKE_DL_LIBS})
+    target_include_directories(unit_test_px4_plugin SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+    target_compile_definitions(unit_test_px4_plugin PRIVATE
+        SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+        SPECTRA_TEST_PX4_PLUGIN_DIR="${CMAKE_BINARY_DIR}/plugins")
+    spectra_export_host_symbols(unit_test_px4_plugin)
+    add_dependencies(unit_test_px4_plugin spectra_px4_plugin)
+    add_test(NAME px4_plugin_no_spectra_copy
+        COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/unit/check_plugin_no_spectra_copy.sh
+                $<TARGET_FILE:spectra-app> $<TARGET_FILE:spectra_px4_plugin>)
+    set_tests_properties(unit_test_px4_plugin px4_plugin_no_spectra_copy PROPERTIES LABELS "px4")
 endif()
 
 # The main app's ROS 2 plugin, loaded from its manifest as the app loads it.

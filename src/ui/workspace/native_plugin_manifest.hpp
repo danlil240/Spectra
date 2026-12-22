@@ -31,8 +31,12 @@ struct NativePluginManifest
     std::string                                      description;
     std::string                                      manifest_path;
     std::vector<std::pair<std::string, std::string>> requires_env;
+    std::string                                      requires_hint;     // how to set requires_env
     std::vector<std::string>                         file_extensions;   // lower case, no dot
     bool                                             opens_directories = false;
+    // spectra-window (the windows of Python and Rust programs) loads it too;
+    // others make spectra run in-process.
+    bool window_agent = false;
 
     // The library's full path (the manifest's directory + library).
     std::string library_path() const;
@@ -45,9 +49,16 @@ std::optional<NativePluginManifest> load_native_plugin_manifest(const std::strin
 // Where native plugins are looked for, in order: each entry of
 // SPECTRA_PLUGIN_PATH (colon-separated, @p env_plugin_path), then the
 // install tree (<exe dir>/../lib/spectra/plugins), then the build tree
-// (<exe dir>/plugins).
+// (<exe dir>/plugins), then the user's own folder (@p config_dir/addons, for an
+// AppImage or an unpacked archive).  The user's folder comes last: a copy left
+// there from an older version must not hide the installed one.
 std::vector<std::string> native_plugin_search_dirs(std::string_view exe_dir,
-                                                   const char*      env_plugin_path);
+                                                   const char*      env_plugin_path,
+                                                   std::string_view config_dir);
+
+// The same for this process: its executable, environment and config directory.
+// Empty where native plugins do not load.
+std::vector<std::string> native_plugin_search_dirs();
 
 // Every *.plugin.json in @p dirs, in order; the first manifest of a name wins.
 // Directories that do not exist are skipped silently.

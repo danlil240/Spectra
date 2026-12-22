@@ -40,7 +40,8 @@ class NativePluginLoader
     NativePluginLoader& operator=(const NativePluginLoader&) = delete;
 
     // Discovers manifests in @p dirs and loads those native_plugin_rejection()
-    // accepts; the others get their reason in status().
+    // accepts; the others get their reason in status().  One with the name of
+    // a built-in plugin that runs is skipped.
     void load_all(const std::vector<std::string>& dirs, const EnvLookup& env);
     void load(const std::vector<NativePluginManifest>& manifests, const EnvLookup& env);
     // Creates the plugins compiled into the program (see

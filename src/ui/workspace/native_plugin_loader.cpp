@@ -101,6 +101,18 @@ void NativePluginLoader::load(const std::vector<NativePluginManifest>& manifests
 {
     for (const auto& m : manifests)
     {
+        // Linked into this program already (load_builtin).
+        if (std::any_of(plugins_.begin(),
+                        plugins_.end(),
+                        [&](const Loaded& l)
+                        { return l.status_index == kNoStatus && l.name == m.name; }))
+        {
+            SPECTRA_LOG_INFO("plugin",
+                             "Native plugin '{}' is built in: {} not loaded",
+                             m.name,
+                             m.manifest_path);
+            continue;
+        }
         NativePluginStatus st{m.name, m.manifest_path, {}, {}, false, true};
         if (std::find(disabled_names_.begin(), disabled_names_.end(), m.name)
             != disabled_names_.end())

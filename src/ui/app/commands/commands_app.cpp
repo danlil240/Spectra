@@ -7,7 +7,6 @@
 #include <spectra/figure_registry.hpp>
 #include <spectra/logger.hpp>
 
-#include "ui/app/ros2_adapter_state.hpp"
 #include "ui/app/session_runtime.hpp"
 #include "ui/app/window_ui_context.hpp"
 #include "ui/figures/figure_manager.hpp"
@@ -22,15 +21,6 @@
 #ifdef SPECTRA_USE_GLFW
     #include "render/vulkan/window_context.hpp"
     #include "ui/window/window_manager.hpp"
-#endif
-
-#ifdef SPECTRA_USE_ROS2
-    #if defined(__unix__) || defined(__APPLE__)
-        #include <sys/types.h>
-        #include <unistd.h>
-    #endif
-    #include <cstdlib>
-    #include <thread>
 #endif
 
 // Help command needs process-launch primitives on every platform.
@@ -329,44 +319,6 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
              }});
     }
     #endif   // SPECTRA_USE_GLFW
-
-    // ─── ROS2 Adapter command ────────────────────────────────────────────
-    #ifdef SPECTRA_USE_ROS2
-    cmds.push_back(
-        {"tools.ros2_adapter",
-         "ROS2 Adapter",
-         "",
-         "Tools",
-         static_cast<uint16_t>(ui::Icon::Wrench),
-         []()
-         {
-        #if defined(__unix__) || defined(__APPLE__)
-             pid_t pid = fork();
-             if (pid == 0)
-             {
-                 execlp("spectra-ros", "spectra-ros", static_cast<char*>(nullptr));
-                 _exit(127);
-             }
-             else if (pid > 0)
-             {
-                 SPECTRA_LOG_INFO("ros2_adapter",
-                                  "Launched spectra-ros (pid=" + std::to_string(pid) + ")");
-             }
-             else
-             {
-                 SPECTRA_LOG_ERROR("ros2_adapter", "fork() failed — cannot launch spectra-ros");
-                 spectra::ros2_adapter_set_error("Failed to fork() a child process.\n"
-                                                 "Cannot launch spectra-ros.");
-             }
-        #elif defined(_WIN32)
-             std::thread([]() { std::system("start spectra-ros"); }).detach();
-        #else
-             SPECTRA_LOG_ERROR("ros2_adapter", "Launching spectra-ros is not supported here");
-             spectra::ros2_adapter_set_error("Launching spectra-ros is not supported on this "
-                                             "platform.");
-        #endif
-         }});
-    #endif   // SPECTRA_USE_ROS2
 
     // ─── Help: the in-app shortcut sheet (F1, and ? bound in the shortcut
     // manager), which links to the online documentation ──────────────────

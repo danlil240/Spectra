@@ -15,6 +15,7 @@
 #include <string_view>
 #include <vector>
 
+#include "ui/workspace/addon_settings.hpp"
 #include "ui/workspace/plugin_api.hpp"   // SPECTRA_PLUGIN_API
 
 namespace spectra
@@ -95,6 +96,21 @@ class WindowHost
     // The window's Log Browser (file views: LogBrowserPanel::add_file_view);
     // null when the window has none.
     virtual ui::logs::LogBrowserPanel* log_browser() { return nullptr; }
+
+    // Stores text under the plugin's name in the window's file (File > Save,
+    // layouts, autosave).  `save` returns it; `restore` gets it back when a
+    // file is opened into the window, before its data bindings are resolved,
+    // or at once when settings are waiting for this plugin.  Without the
+    // plugin the file keeps them.  For what belongs to the file only: the
+    // user's own settings go in NativePluginHost::config_dir().
+    virtual void add_file_settings(const std::string& /*plugin_name*/,
+                                   AddonSettings::SaveFn /*save*/,
+                                   AddonSettings::RestoreFn /*restore*/)
+    {
+    }
+    // The user changed something `save` returns: the file has unsaved changes.
+    virtual void file_settings_changed() {}
+    virtual void remove_file_settings(const std::string& /*plugin_name*/) {}
 
     // Opens `path` as File > Open would (plugins' file handlers first, then
     // the built-in types).  False when nothing opened it.

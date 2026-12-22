@@ -26,6 +26,11 @@ echo "=== Building Spectra AppImage v${VERSION} ==="
 rm -rf "$APPDIR"
 # Spectra only: the PX4 and ROS add-ons ship as their own packages.
 cmake --install "$BUILD_DIR" --prefix "$APPDIR/usr" --component Unspecified
+# An AppImage takes no add-on packages: it brings the PX4 plugin along.
+if ls "$BUILD_DIR"/plugins/*spectra_px4* > /dev/null 2>&1; then
+    mkdir -p "$APPDIR/usr/lib/spectra/plugins"
+    cp "$BUILD_DIR"/plugins/*spectra_px4* "$APPDIR/usr/lib/spectra/plugins/"
+fi
 
 # 2. Copy desktop file and icon to expected locations
 mkdir -p "$APPDIR/usr/share/applications"

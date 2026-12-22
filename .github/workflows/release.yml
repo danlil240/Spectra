@@ -156,6 +156,7 @@ jobs:
             -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} \
             -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc" \
             -DCMAKE_SHARED_LINKER_FLAGS="-static-libstdc++ -static-libgcc" \
+            -DCMAKE_MODULE_LINKER_FLAGS="-static-libstdc++ -static-libgcc" \
             -DSPECTRA_BUILD_TESTS=OFF \
             -DSPECTRA_BUILD_EXAMPLES=OFF \
             -DSPECTRA_PKG_DISTRO_CODENAME=${{ matrix.codename }}
@@ -169,9 +170,10 @@ jobs:
           # RPM must build: a broken RPM fails the release instead of silently
           # disappearing from the assets (CI builds it on ubuntu-22.04 too).
           cpack -G RPM
-          # The PX4 viewer is an add-on with its own packages (spectra-px4).
+          # PX4 is an add-on with its own packages (spectra-px4): the viewer
+          # and the plugin of the spectra app.
           cpack -G "TGZ;DEB;RPM" -D SPECTRA_CPACK_FLAVOR=px4
-          if dpkg-deb -c spectra_*.deb | grep -E "spectra-(px4|ros)"; then
+          if dpkg-deb -c spectra_*.deb | grep -E "spectra[-_](px4|ros)"; then
             echo "::error::spectra .deb contains add-on files"; exit 1
           fi
 
@@ -199,6 +201,8 @@ jobs:
           RUN ! ldd "$(command -v spectra-px4)" | grep -q "not found"
           DOCKEOF
           docker build -f /tmp/Dockerfile.deb-test -t spectra-deb-smoke build/
+          docker run --rm -v "$PWD:/w:ro" "ubuntu:${{ matrix.docker_tag }}" \
+            bash /w/packaging/px4/smoke-test.sh /w/build /w/tests/data/ulog/px4_fixture.ulg
 
       - name: Build AppImage
         run: |

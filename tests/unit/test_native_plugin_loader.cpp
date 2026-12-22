@@ -206,6 +206,32 @@ TEST_F(NativeLoaderTest, LoadsAndAttachesToExistingWindows)
     EXPECT_EQ(mock_items(*ui_[0]), 5);
 }
 
+namespace
+{
+class IdlePlugin final : public NativePlugin
+{
+   public:
+    void attach_window(WindowHost&) override {}
+    void detach_window(WindowHost&) override {}
+    void shutdown() override {}
+};
+}   // namespace
+
+// An add-on linked into the program and also installed as a library runs once.
+TEST_F(NativeLoaderTest, BuiltInPluginIsNotLoadedAgain)
+{
+    NativePluginLoader loader(host_);
+    loader.load_builtin({{"mock", [](NativePluginHost&) -> NativePluginCreateResult {
+                              return {std::make_unique<IdlePlugin>(), {}};
+                          }}});
+    ASSERT_EQ(loader.loaded_count(), 1u);
+    loader.attach_window(window(0));
+    loader.load({mock_manifest()}, no_env());
+    EXPECT_EQ(loader.loaded_count(), 1u);
+    EXPECT_TRUE(loader.status().empty());
+    EXPECT_EQ(mock_items(*ui_[0]), 0);
+}
+
 TEST_F(NativeLoaderTest, WindowCreatedLaterIsAttached)
 {
     NativePluginLoader loader(host_);

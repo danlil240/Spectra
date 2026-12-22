@@ -296,7 +296,7 @@
 
           <div class="callout" style="margin-top:1rem">
             <strong>Zero impact when OFF.</strong> With <code>SPECTRA_USE_ROS2=OFF</code>
-            (pass it when building without a sourced ROS 2 workspace), no ROS2 headers are
+            (the default, also with ROS 2 sourced), no ROS2 headers are
             included and no ROS2 dependencies are required. Spectra's release packages and
             Python wheels are built this way. All adapter code is fully gated behind the CMake option.
           </div>
@@ -992,8 +992,8 @@
             <tbody>
               <tr>
                 <td><code>SPECTRA_USE_ROS2</code></td>
-                <td><code>ON</code> in a top-level build</td>
-                <td>Enable the ROS2 adapter. Requires ROS2 workspace sourced; pass <code>OFF</code> to build without ROS 2.</td>
+                <td><code>OFF</code></td>
+                <td>Enable the ROS2 adapter. Requires ROS2 workspace sourced.</td>
               </tr>
               <tr>
                 <td><code>SPECTRA_ROS2_BAG</code></td>

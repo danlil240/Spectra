@@ -340,12 +340,11 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         if (ui_ctx.plugin_file_open && ui_ctx.plugin_file_open(path))
             return true;
         std::error_code ec;
-        // A ROS 2 .db3 bag (folder or file) without the ROS 2 plugin: say
-        // which tool opens it.  With the plugin, the Log Browser reads .db3.
-        if (is_ros2_sqlite_bag(path) && !ui_ctx.log_browser_panel.can_open(path))
+        // An add-on's file without the add-on: say which one opens it.
+        if (const auto hint = addon_hint(path);
+            !hint.empty() && !ui_ctx.log_browser_panel.can_open(path))
         {
-            toasts.error("Cannot open " + file_name_of(path),
-                         std::string("It is a ROS 2 bag (.db3). ") + ROS2_BAG_HINT);
+            toasts.error("Cannot open " + file_name_of(path), std::string(hint));
             return false;
         }
         if (std::filesystem::is_directory(path, ec))
@@ -522,6 +521,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         data.last_export_dir = ui_ctx.last_export_dir;
         if (ui_ctx.plugin_manager)
             data.plugin_state = ui_ctx.plugin_manager->serialize_state();
+        data.addon_settings = ui_ctx.addon_settings.capture(AddonSettings::Target::File);
         return data;
     };
 
@@ -679,6 +679,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         // Unresolved series show "[unresolved: ...]" in the legend; save their real labels.
         layout_session.with_saved_labels([&]() { data = capture_workspace(); });
         Workspace::make_layout(data);
+        data.addon_settings    = ui_ctx.addon_settings.capture(AddonSettings::Target::Layout);
         data.data_palette_name = tm.current_data_palette_name();
 
         // Store figure positions, not this session's figure ids.
@@ -792,8 +793,20 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                             });
                     }});
 
+    // Add-on settings of a file opened into an empty window.
+    auto restore_addon_settings = [&](const WorkspaceData& data)
+    {
+        ui_ctx.addon_settings.restore(data.addon_settings);
+        std::string names;
+        for (const std::string& name : ui_ctx.addon_settings.missing())
+            names += (names.empty() ? "" : ", ") + name;
+        if (!names.empty())
+            toasts.info("This file uses add-ons that are not loaded",
+                        names + ". Their settings stay in the file.");
+    };
+
     // Open a layout: new figures (tabs) whose series re-resolve their bindings.
-    auto open_json_layout = [&](const std::string& path) -> bool
+    auto open_json_layout = [&, restore_addon_settings](const std::string& path) -> bool
     {
         WorkspaceData data;
         if (!Workspace::load(path, data))
@@ -824,8 +837,11 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         }
         layout_session.last_dir = abs_path.parent_path().string();
 
-        const bool fresh  = fig_mgr.count() == 0;
-        auto       result = instantiate_layout(data, registry, layout_session.resolver());
+        const bool fresh = fig_mgr.count() == 0;
+        // First: an add-on may bring back the source the bindings name.
+        if (fresh)
+            restore_addon_settings(data);
+        auto result = instantiate_layout(data, registry, layout_session.resolver());
         for (size_t i = 0; i < result.figure_ids.size(); ++i)
         {
             const FigureId id = result.figure_ids[i];
@@ -890,7 +906,8 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
     // A workspace document (File > Save): its figures, with data, become new
     // tabs.  Into an empty window it also brings the window state back.
     // @p damaged counts the figures that could not be loaded (skipped).
-    auto open_workspace_document_counted = [&](const std::string& path, size_t& damaged) -> bool
+    auto open_workspace_document_counted = [&, restore_addon_settings](const std::string& path,
+                                                                       size_t& damaged) -> bool
     {
         damaged = 0;
         std::string               bytes;
@@ -959,6 +976,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                 data_interaction->set_tooltip(data.interaction.tooltip_enabled);
                 data_interaction->set_spikes3d(data.interaction.spikes3d_enabled);
             }
+            restore_addon_settings(data);
             // The view the file was last looked at with (pan / zoom after
             // the last save), when every figure loaded.
             if (new_ids.size() == contents.figure_blobs.size())

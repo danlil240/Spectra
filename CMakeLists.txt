@@ -166,7 +166,8 @@ option(SPECTRA_USE_EIGEN   "Enable Eigen vector adapters"         ON)
 option(SPECTRA_USE_MCAP    "Open MCAP logs in the log browser (fetches foxglove/mcap)" ON)
 # Developer/integration features default to ON only for top-level builds so
 # that add_subdirectory()/FetchContent consumers get just the library.
-option(SPECTRA_USE_ROS2    "Enable ROS2 adapter (requires sourced ROS2 workspace)" ${SPECTRA_IS_TOP_LEVEL})
+# Off unless asked for: a sourced ROS (or /opt/ros) must not change a normal build.
+option(SPECTRA_USE_ROS2    "Build the ROS 2 add-on (needs ROS 2 on this machine)"  OFF)
 option(SPECTRA_ROS2_BAG    "Enable rosbag2 support (requires rosbag2 packages)"    ON)
 # The main app's ROS 2 plugin (lib/spectra/plugins/libspectra_ros.so), loaded
 # when ROS 2 is sourced.  Linux only: it resolves Spectra from the executable.
@@ -179,15 +180,26 @@ option(SPECTRA_BUILD_ROS_PLUGIN "Build the main app's ROS 2 plugin (needs SPECTR
        ${_spectra_ros_plugin_default})
 option(SPECTRA_USE_PX4     "Build the spectra-px4 flight-log viewer (needs the PX4 add-on library)" ${SPECTRA_IS_TOP_LEVEL})
 # The PX4 add-on library (spectra_px4: ULog flight modes, events, params and
-# presets; live MAVLink), linked into the Spectra apps as a built-in plugin.
-# Core Spectra holds no PX4 code: with this and SPECTRA_USE_PX4 off, none is built.
+# presets; live MAVLink) as a plugin of the Spectra apps.  Core Spectra holds no
+# PX4 code: with this and SPECTRA_USE_PX4 off, none is built.
 if(EMSCRIPTEN)
     set(_spectra_px4_plugin_default OFF)   # no sockets for MAVLink
 else()
     set(_spectra_px4_plugin_default ON)
 endif()
-option(SPECTRA_PX4_PLUGIN "Link the PX4 add-on into the Spectra apps as a built-in plugin"
+option(SPECTRA_PX4_PLUGIN "Build the PX4 add-on as a plugin of the Spectra apps"
        ${_spectra_px4_plugin_default})
+# On Linux it is a library the apps load (plugins/libspectra_px4.so, package
+# spectra-px4).  Elsewhere, and in Python wheels, which have no add-on package,
+# it is linked into them.
+if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN AND NOT SPECTRA_PYTHON_WHEEL)
+    set(_spectra_px4_loadable_default ON)
+else()
+    set(_spectra_px4_loadable_default OFF)
+endif()
+option(SPECTRA_PX4_PLUGIN_LOADABLE
+       "Build the PX4 plugin as a library the apps load instead of linking it in (Linux)"
+       ${_spectra_px4_loadable_default})
 option(SPECTRA_USE_WEBGPU  "Enable WebGPU/wasm rendering backend (requires Dawn or wgpu-native)" OFF)
 option(SPECTRA_BUILD_EXAMPLES "Build example programs"            ${SPECTRA_IS_TOP_LEVEL})
 option(SPECTRA_BUILD_QT_EXAMPLE "Build the Qt6 embed example"     OFF)
@@ -888,6 +900,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/commands/series_transform.cpp
         src/ui/commands/series_combine.cpp
         src/ui/workspace/workspace.cpp
+        src/ui/workspace/addon_settings.cpp
         src/ui/workspace/workspace_autosave.cpp
         src/ui/workspace/workspace_document.cpp
         src/ui/workspace/document_tracker.cpp
@@ -1226,7 +1239,8 @@ endif()
 
 # The PX4 add-on as a built-in plugin of the Spectra apps (spectra,
 # spectra-window): each registers it at start (SPECTRA_WITH_PX4_PLUGIN).  The
-# Linux wheel runtime already holds its objects.
+# Linux wheel runtime already holds its objects.  Not when it is a library the
+# apps load (SPECTRA_PX4_PLUGIN_LOADABLE).
 set(_app_px4_plugin "")
 if(SPECTRA_PX4_PLUGIN AND TARGET spectra_px4)
     if(NOT _app_runtime STREQUAL "spectra_wheel")
@@ -1234,7 +1248,7 @@ if(SPECTRA_PX4_PLUGIN AND TARGET spectra_px4)
     endif()
 endif()
 function(spectra_link_px4_plugin _target)
-    if(SPECTRA_PX4_PLUGIN AND TARGET spectra_px4)
+    if(SPECTRA_PX4_PLUGIN AND TARGET spectra_px4 AND NOT SPECTRA_PX4_PLUGIN_LOADABLE)
         target_link_libraries(${_target} PRIVATE ${_app_px4_plugin})
         target_compile_definitions(${_target} PRIVATE SPECTRA_WITH_PX4_PLUGIN)
     endif()
@@ -1271,6 +1285,11 @@ endif()
 # exported executable), before tests/.
 if(SPECTRA_BUILD_ROS_PLUGIN AND TARGET spectra_ros_core_objects AND TARGET spectra-app)
     add_subdirectory(src/adapters/ros2/plugin)
+endif()
+
+# The PX4 plugin of spectra and spectra-window.
+if(SPECTRA_PX4_PLUGIN AND SPECTRA_PX4_PLUGIN_LOADABLE AND TARGET spectra_px4 AND TARGET spectra-app)
+    add_subdirectory(src/adapters/px4/plugin)
 endif()
 
 # Multi-process daemon + window agent binaries
@@ -1310,6 +1329,11 @@ if(SPECTRA_BUILD_APPS AND SPECTRA_RUNTIME_MODE STREQUAL "multiproc")
         )
         target_link_libraries(spectra-window PRIVATE ${_app_runtime})
         spectra_link_px4_plugin(spectra-window)
+        # It loads the native plugins whose manifest says "window_agent".
+        if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN AND NOT TARGET spectra_wheel)
+            spectra_export_host_symbols(spectra-window)
+            target_compile_definitions(spectra-window PRIVATE SPECTRA_AGENT_LOADS_PLUGINS)
+        endif()
         # The window agent uses GlfwAdapter, so it needs no second GLFW copy.
         if(SPECTRA_USE_GLFW AND DEFINED _spectra_glfw_link AND NOT TARGET spectra_wheel)
             target_link_libraries(spectra-window PRIVATE ${_spectra_glfw_link})

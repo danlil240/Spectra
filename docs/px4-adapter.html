@@ -92,8 +92,9 @@
         <div class="container">
           <h2>Install</h2>
           <p>
-            Spectra PX4 is an add-on with its own package. It runs on its own, so you do not need
-            to install Spectra first, and there is nothing to build. Get the files from the
+            Spectra PX4 is an add-on with its own package, and there is nothing to build. On Windows
+            and macOS it runs on its own. On Ubuntu it also adds the flight-log view and live
+            MAVLink to Spectra (from 0.8.0 on), so it installs Spectra too. Get the files from the
             <a href="https://github.com/danlil240/Spectra/releases/latest">latest release</a>.
             Separate packages start with version 0.5.2; in 0.5.1 <code>spectra-px4</code> came
             inside the main Spectra download.
@@ -122,7 +123,10 @@ spectra-px4 flight.ulg</code></pre>
 tar -xzf spectra-px4-*-Darwin.tar.gz
 xattr -dr com.apple.quarantine spectra-px4-*-Darwin
 ./spectra-px4-*-Darwin/bin/spectra-px4 flight.ulg</code></pre>
-          <p>The main <code>spectra</code> app opens ULog files too, with the same log panel.</p>
+          <p>The main <code>spectra</code> app opens ULog files too. With the add-on (built in on
+            Windows and macOS, the <code>spectra-px4</code> package on Ubuntu) it shows the same log
+            panel, with flight modes, events, parameters and presets; without it, the plain list of
+            fields.</p>
           <h3>Build from source</h3>
           <pre><code>cmake -B build -DSPECTRA_USE_PX4=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target spectra-px4 -j$(nproc)

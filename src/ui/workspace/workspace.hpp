@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <spectra/fwd.hpp>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -249,6 +250,9 @@ struct WorkspaceData
 
     // v4: Mode transition state (serialized JSON from ModeTransition)
     std::string mode_transition_state;
+
+    // What each add-on stores in the file, by add-on name (addon_settings.hpp).
+    std::map<std::string, std::string> addon_settings;
 
     // Last directory used for image/video export. Empty = use $HOME.
     std::string last_export_dir;

@@ -606,7 +606,9 @@ plugins (the app, a test) calls `spectra_export_host_symbols(<target>)`.
 ### Manifest
 
 `<name>.plugin.json` next to the library, in `plugins/` next to the executable,
-`lib/spectra/plugins` of the install or a directory on `SPECTRA_PLUGIN_PATH`:
+`lib/spectra/plugins` of the install, a directory on `SPECTRA_PLUGIN_PATH`, or
+`<config dir>/addons` (`~/.config/spectra/addons`; for an AppImage or an
+unpacked archive, searched last):
 
 ```json
 {
@@ -616,6 +618,7 @@ plugins (the app, a test) calls `spectra_export_host_symbols(<target>)`.
   "version": "0.5.0",
   "build_id": "<SPECTRA_BUILD_ID>",
   "requires_env": {"ROS_DISTRO": "jazzy"},
+  "requires_hint": "ROS 2 jazzy: source /opt/ros/jazzy/setup.bash",
   "file_extensions": ["db3", "mcap"],
   "opens_directories": true,
   "description": "ROS 2 topics, TF, 3D scene, bags, parameters and services"
@@ -624,7 +627,7 @@ plugins (the app, a test) calls `spectra_export_host_symbols(<target>)`.
 
 The library is opened only when `build_id` matches and every `requires_env`
 variable has its value; otherwise the Plugins panel shows why it was not
-loaded. `file_extensions` and `opens_directories` let the command line accept
+loaded (`requires_hint` says how to set the variables). `file_extensions` and `opens_directories` let the command line accept
 those files and folders.
 
 ### Entry point and lifetime
@@ -655,6 +658,12 @@ spectra_native_plugin_entry();   // {SPECTRA_BUILD_ID, create}
   empty window, and Log Browser file views (`ui/logs/log_file_view.hpp`: a
   richer view of the log files it understands). `detach_window()` removes all
   of it; the GPU is idle then, so GPU objects can be released.
+- `WindowHost::add_file_settings()` stores a text of the plugin in the window's
+  file (File > Save, layouts, autosave) under the plugin's name. A file opened
+  without the plugin keeps the text and says which add-on it belongs to. Leave
+  paths, hosts and devices out of what goes into a layout
+  (`AddonSettings::Target::Layout`), and call `file_settings_changed()` when the
+  user changes one of these settings. Per-user settings belong in `config_dir()`.
 - `shutdown()` runs after every window is detached. The library stays loaded
   until the process exits.
 - Everything runs on the main thread, except `request_redraw()`, which any
@@ -672,10 +681,17 @@ A program can also link a native plugin in and register it at start with
 `register_builtin_native_plugin(name, create)`
 (`ui/workspace/builtin_native_plugins.hpp`). A built-in plugin uses the same
 interface, needs no manifest or shared library, runs on every platform and is
-not listed in the Plugins panel. The PX4 add-on is one: the `spectra_px4`
-library (`src/adapters/px4/`) adds the ULog flight-log view of the Log Browser
-and live MAVLink, and the `spectra` and `spectra-window` programs register it
-(`SPECTRA_PX4_PLUGIN`, on by default). Core Spectra includes no add-on code;
+not listed in the Plugins panel. The PX4 add-on is one on Windows, macOS and in
+Python wheels: the `spectra_px4` library (`src/adapters/px4/`) adds the ULog
+flight-log view of the Log Browser and live MAVLink, and the `spectra` and
+`spectra-window` programs register it (`SPECTRA_PX4_PLUGIN`, on by default). On
+Linux the same code is a loaded plugin, `plugins/libspectra_px4.so`
+(`SPECTRA_PX4_PLUGIN_LOADABLE`). A plugin with the name of a built-in one is not
+loaded.
+
+`spectra-window` loads only plugins whose manifest has `"window_agent": true`.
+When any other native plugin can be loaded, `spectra` runs in-process instead of
+attaching to a running backend. Core Spectra includes no add-on code;
 `tools/check_core_addon_free.py` checks that.
 
 ---

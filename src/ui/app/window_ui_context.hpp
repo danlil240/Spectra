@@ -40,6 +40,7 @@
     #include "ui/data_sidebar/data_sidebar.hpp"
     #include "ui/logs/log_browser_panel.hpp"
     #include "ui/topics/topics_panel.hpp"
+    #include "ui/workspace/addon_settings.hpp"
     #include "ui/workspace/layout_session.hpp"
     #include "ui/workspace/document_session.hpp"
     #include "ui/overlay/toast_queue.hpp"
@@ -137,6 +138,9 @@ struct WindowUIContext
 
     // Opened layout files: binding providers, recent layouts, Data Bindings window.
     LayoutSession layout_session;
+
+    // What the add-ons store in this window's file.
+    AddonSettings addon_settings;
 
     // Notifications (save/export/open results), drawn bottom-right.
     ui::ToastQueue toasts;

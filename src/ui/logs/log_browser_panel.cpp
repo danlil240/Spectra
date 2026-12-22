@@ -2,11 +2,13 @@
 
 #include "log_browser_panel.hpp"
 
+#include "ui/app/launch_files.hpp"
 #include "ui/data/csv_plot.hpp"
 #include "ui/data/time_axis.hpp"
 
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/logger.hpp>
 #include <spectra/series.hpp>
 
 #include <algorithm>
@@ -55,6 +57,7 @@ void LogBrowserPanel::set_status(std::string msg, bool error)
 {
     status_       = std::move(msg);
     status_error_ = error;
+    hint_size_    = 0;
 }
 
 bool LogBrowserPanel::can_open(const std::string& path) const
@@ -93,10 +96,15 @@ bool LogBrowserPanel::open_file(const std::string& path)
     const bool has_warnings = !f.reader->warnings().empty();
     if (has_warnings)
         msg += ". " + f.reader->warnings().front();
-    set_status(std::move(msg), false);
 
     files_.push_back(std::move(f));
     make_view(files_.back());
+    std::string hint;
+    if (const auto text = addon_hint(path); !files_.back().view && !text.empty())
+        hint.append(". ").append(text);
+    SPECTRA_LOG_INFO("logs", "{}{}", msg, hint);
+    set_status(msg + hint, false);
+    hint_size_ = hint.size();
     return true;
 }
 
@@ -124,6 +132,12 @@ uint64_t LogBrowserPanel::add_file_view(LogFileViewFactory factory)
     view_factories_.push_back({id, std::move(factory)});
     for (auto& f : files_)
         make_view(f);
+    // The add-on that the last opened file asked for is here now.
+    if (hint_size_ > 0 && !files_.empty() && files_.back().view)
+    {
+        status_.resize(status_.size() - hint_size_);
+        hint_size_ = 0;
+    }
     return id;
 }
 

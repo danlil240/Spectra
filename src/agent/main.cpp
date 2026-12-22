@@ -98,6 +98,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -105,9 +106,19 @@
 #ifdef SPECTRA_AGENT_BUILTIN_PLUGINS
 namespace
 {
-// The built-in plugins of this program (the PX4 add-on), attached to every
-// window as App does for the in-process runtime.  Loaded native plugins are
-// App's alone.
+// The plugins of this program, attached to every window as App does for the
+// in-process runtime: built-in ones, and loaded ones whose manifest says
+// "window_agent" (the PX4 add-on is one or the other).
+std::vector<spectra::NativePluginManifest> agent_plugin_manifests()
+{
+    std::vector<spectra::NativePluginManifest> out;
+    #ifdef SPECTRA_AGENT_LOADS_PLUGINS
+    out = spectra::discover_native_plugins(spectra::native_plugin_search_dirs());
+    std::erase_if(out, [](const spectra::NativePluginManifest& m) { return !m.window_agent; });
+    #endif
+    return out;
+}
+
 struct AgentPlugins
 {
     spectra::logs::LogReaderRegistry                                   log_readers;
@@ -779,29 +790,34 @@ int main(int argc, char* argv[])
 #endif
 
 #ifdef SPECTRA_AGENT_BUILTIN_PLUGINS
-    // Built-in plugins: attached to this window and every later one, detached
-    // from a window before it is destroyed.
-    std::unique_ptr<AgentPlugins> builtin_plugins;
-    if (window_mgr && backend && !spectra::builtin_native_plugins().empty())
+    // Plugins: attached to this window and every later one, detached from a
+    // window before it is destroyed.
+    std::unique_ptr<AgentPlugins>                    agent_plugins;
+    const std::vector<spectra::NativePluginManifest> plugin_manifests = agent_plugin_manifests();
+    if (window_mgr && backend
+        && (!spectra::builtin_native_plugins().empty() || !plugin_manifests.empty()))
     {
-        builtin_plugins       = std::make_unique<AgentPlugins>();
-        builtin_plugins->host = std::make_unique<spectra::AppNativePluginHost>(
-            builtin_plugins->log_readers,
-            builtin_plugins->data_sources,
-            builtin_plugins->file_handlers,
+        agent_plugins       = std::make_unique<AgentPlugins>();
+        agent_plugins->host = std::make_unique<spectra::AppNativePluginHost>(
+            agent_plugins->log_readers,
+            agent_plugins->data_sources,
+            agent_plugins->file_handlers,
             []() { spectra::WindowManager::wake_from_any_thread(); });
-        builtin_plugins->loader =
-            std::make_unique<spectra::NativePluginLoader>(*builtin_plugins->host);
-        builtin_plugins->loader->load_builtin(spectra::builtin_native_plugins());
+        agent_plugins->loader = std::make_unique<spectra::NativePluginLoader>(*agent_plugins->host);
+        agent_plugins->loader->load_builtin(spectra::builtin_native_plugins());
+        agent_plugins->loader->set_disabled_names(settings_store.data().disabled_native_plugins);
+        agent_plugins->loader->load(plugin_manifests,
+                                    [](const char* name) -> const char*
+                                    { return std::getenv(name); });
         spectra::Backend* plugin_backend = backend.get();
         for (auto* wctx : window_mgr->windows())
             if (wctx)
-                builtin_plugins->attach(*wctx, *plugin_backend);
+                agent_plugins->attach(*wctx, *plugin_backend);
         window_mgr->set_window_ui_created_handler(
-            [plugins = builtin_plugins.get(), plugin_backend](spectra::WindowContext& wctx)
+            [plugins = agent_plugins.get(), plugin_backend](spectra::WindowContext& wctx)
             { plugins->attach(wctx, *plugin_backend); });
         window_mgr->set_window_ui_destroying_handler(
-            [plugins = builtin_plugins.get()](spectra::WindowContext& wctx)
+            [plugins = agent_plugins.get()](spectra::WindowContext& wctx)
             { plugins->detach(wctx); });
     }
 #endif
@@ -1882,15 +1898,15 @@ int main(int argc, char* argv[])
 
 #ifdef SPECTRA_AGENT_BUILTIN_PLUGINS
     // Plugins leave every window before the windows go.
-    if (builtin_plugins)
+    if (agent_plugins)
     {
         if (window_mgr)
         {
             window_mgr->set_window_ui_created_handler({});
             window_mgr->set_window_ui_destroying_handler({});
         }
-        builtin_plugins->loader->shutdown();
-        builtin_plugins.reset();
+        agent_plugins->loader->shutdown();
+        agent_plugins.reset();
     }
 #endif
 

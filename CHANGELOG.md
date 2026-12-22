@@ -24,6 +24,7 @@ summarise the main changes rather than listing every commit.
   your own presets.
 - The MAVLink panel shows every channel with its live value to drag or double-click onto a plot, pauses
   the plots while it keeps recording, sets the history window, and asks the vehicle for message rates.
+- Large ULog and MCAP files are read in the background, with a progress bar and a Cancel button.
 - An add-on can keep its settings in the window's `.spectra` file.
 - Spectra also loads add-ons from `~/.config/spectra/addons`, so an AppImage or an unpacked archive can
   use them (the plugin library and its `.plugin.json` from a package of the same version).
@@ -40,7 +41,6 @@ summarise the main changes rather than listing every commit.
   menus, keys, start page and saved files, with the flight logs and the MAVLink link docked beside the
   plots. Saved sessions and presets of earlier versions still open. What works differently:
   - A preset, and a second log, opens a new figure instead of replacing the plots.
-  - Opening a log waits until it is read; there is no progress bar.
   - `--chunked` and `--budget` are accepted and do nothing.
 - **Building from source:** `SPECTRA_USE_ROS2` is now off by default, so a sourced ROS 2 no longer
   changes a normal build. Pass `-DSPECTRA_USE_ROS2=ON` for `spectra-ros` and the ROS 2 plugin.

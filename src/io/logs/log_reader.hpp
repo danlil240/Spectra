@@ -13,6 +13,8 @@
 // Readers report failures through return values and last_error(); they never
 // throw.  Not thread-safe: use one reader from one thread at a time.
 
+#include <atomic>
+#include <cstdint>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -41,6 +43,16 @@ struct LogSeries
     std::vector<float>  values;   // same length as time
 };
 
+// For an open() that runs on a worker thread; either pointer may be null, and
+// both must outlive the call.
+struct LoadHooks
+{
+    // Receives how far open() is, in bytes of the file.
+    std::atomic<uint64_t>* bytes_read = nullptr;
+    // Once set, open() stops soon and fails with last_error() "cancelled".
+    const std::atomic<bool>* cancel = nullptr;
+};
+
 class LogReader
 {
    public:
@@ -51,6 +63,9 @@ class LogReader
 
     // Open and index `path`.  Returns false and sets last_error() on failure.
     virtual bool open(const std::string& path) = 0;
+
+    // Used by the next open().  A reader may ignore them.
+    void set_load_hooks(LoadHooks hooks) { hooks_ = hooks; }
 
     // Every plottable field, grouped by topic (topics appear contiguously).
     virtual const std::vector<LogField>& fields() const = 0;
@@ -84,6 +99,7 @@ class LogReader
     std::string              path_;
     std::vector<std::string> warnings_;
     mutable std::string      error_;
+    LoadHooks                hooks_;
 };
 
 // ─── Field tree (for browsers) ──────────────────────────────────────────────

@@ -12,7 +12,11 @@
 #include <spectra/series.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <exception>
 #include <filesystem>
+#include <future>
 #include <span>
 #include <utility>
 
@@ -28,9 +32,24 @@ namespace spectra::ui::logs
 
 namespace sl = spectra::logs;
 
+struct LogBrowserPanel::LoadJob
+{
+    std::string                    path;
+    std::unique_ptr<sl::LogReader> reader;   // the worker's until `result` is ready
+    LoadedFn                       done;
+    uint64_t                       size = 0;
+    std::atomic<uint64_t>          bytes_read{0};
+    std::atomic<bool>              cancel{false};
+    std::string                    exception;   // what() of one thrown while reading
+    std::future<bool>              result;      // last: its destructor waits for the worker
+};
+
 LogBrowserPanel::LogBrowserPanel() = default;
 LogBrowserPanel::~LogBrowserPanel()
 {
+    for (auto& job : loads_)
+        job->cancel = true;
+    loads_.clear();   // waits for the one being read
     // Views first: they may refer to their files' readers.
     for (auto& f : files_)
         f.view.reset();
@@ -77,7 +96,121 @@ bool LogBrowserPanel::open_file(const std::string& path)
         set_status(error, true);
         return false;
     }
+    add_file(path, std::move(reader));
+    return true;
+}
 
+LogBrowserPanel::OpenState LogBrowserPanel::open(const std::string& path, LoadedFn done)
+{
+    std::error_code ec;
+    const auto      size = std::filesystem::file_size(path, ec);
+    if (ec || size < background_bytes_ || !registry().opens_in_background(path))
+        return open_file(path) ? OpenState::Opened : OpenState::Failed;
+
+    visible_ = true;
+    for (const auto& job : loads_)
+        if (job->path == path && !job->cancel)
+            return OpenState::Loading;
+    auto        job = std::make_unique<LoadJob>();
+    std::string error;
+    job->reader = registry().create_for(path, &error);
+    if (!job->reader)
+    {
+        set_status(error, true);
+        return OpenState::Failed;
+    }
+    job->path = path;
+    job->done = std::move(done);
+    job->size = size;
+    loads_.push_back(std::move(job));
+    start_next_load();
+    return OpenState::Loading;
+}
+
+void LogBrowserPanel::start_next_load()
+{
+    if (loads_.empty() || loads_.front()->result.valid())
+        return;
+    LoadJob& job = *loads_.front();
+    job.reader->set_load_hooks({&job.bytes_read, &job.cancel});
+    job.result = std::async(std::launch::async,
+                            [&job]
+                            {
+                                try
+                                {
+                                    return job.reader->open(job.path);
+                                }
+                                catch (const std::exception& e)
+                                {
+                                    job.exception = e.what();
+                                    return false;
+                                }
+                            });
+}
+
+bool LogBrowserPanel::is_loading(const std::string& path) const
+{
+    return std::any_of(loads_.begin(),
+                       loads_.end(),
+                       [&](const auto& job) { return job->path == path; });
+}
+
+std::optional<LogBrowserPanel::Loading> LogBrowserPanel::loading() const
+{
+    if (loads_.empty())
+        return std::nullopt;
+    const LoadJob& job = *loads_.front();
+    Loading        out;
+    out.name = std::filesystem::path(job.path).filename().string();
+    if (job.size > 0)
+        out.fraction = std::min(1.0f,
+                                static_cast<float>(job.bytes_read.load(std::memory_order_relaxed))
+                                    / static_cast<float>(job.size));
+    return out;
+}
+
+void LogBrowserPanel::cancel_loading()
+{
+    if (!loads_.empty())
+        loads_.front()->cancel = true;
+}
+
+void LogBrowserPanel::poll_loading()
+{
+    if (loads_.empty()
+        || loads_.front()->result.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+        return;
+    // Out of the queue first: `done` may open another file.
+    const std::unique_ptr<LoadJob> job = std::move(loads_.front());
+    loads_.pop_front();
+    const bool read = job->result.get();
+    start_next_load();
+
+    OpenState state = OpenState::Opened;
+    if (job->cancel)
+    {
+        state = OpenState::Cancelled;
+        set_status("Stopped reading " + std::filesystem::path(job->path).filename().string(),
+                   false);
+    }
+    else if (!read)
+    {
+        state = OpenState::Failed;
+        set_status(std::string(job->reader->format_name()) + ": "
+                       + (job->exception.empty() ? job->reader->last_error() : job->exception),
+                   true);
+    }
+    else
+    {
+        job->reader->set_load_hooks({});
+        add_file(job->path, std::move(job->reader));
+    }
+    if (job->done)
+        job->done(state);
+}
+
+void LogBrowserPanel::add_file(const std::string& path, std::unique_ptr<sl::LogReader> reader)
+{
     // Re-opening a file replaces its entry (fresh contents, new id so stale
     // drag payloads cannot address the new field list).
     files_.erase(std::remove_if(files_.begin(),
@@ -106,7 +239,6 @@ bool LogBrowserPanel::open_file(const std::string& path)
     SPECTRA_LOG_INFO("logs", "{}{}", msg, hint);
     set_status(msg + hint, false);
     hint_size_ = hint.size();
-    return true;
 }
 
 void LogBrowserPanel::make_view(OpenFile& file)

@@ -18,7 +18,9 @@
 #pragma once
 
 #include <cstdint>
+#include <deque>
 #include <functional>
+#include <optional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -100,6 +102,38 @@ class LogBrowserPanel
     bool open_file(const std::string& path);
     void close_file(uint32_t file_id);
 
+    enum class OpenState
+    {
+        Opened,
+        Loading,   // on a worker thread: poll_loading() adds it when it is read
+        Failed,    // status() says why
+        Cancelled,
+    };
+    // Called by poll_loading() once a file that was Loading is Opened, Failed
+    // or Cancelled.
+    using LoadedFn = std::function<void(OpenState)>;
+
+    // Like open_file(), but reads a large file on a worker thread when its
+    // format allows that, one file at a time in the order of the calls.  A
+    // file that is loading already is not read twice (`done` is dropped).
+    OpenState open(const std::string& path, LoadedFn done = {});
+
+    struct Loading
+    {
+        std::string name;   // file name without directories
+        float       fraction = 0.0f;
+    };
+    // Whether `path` is being read or waits for its turn.
+    bool is_loading(const std::string& path) const;
+    // The file being read now, if any.
+    std::optional<Loading> loading() const;
+    // Stops reading that file; the ones behind it are read next.
+    void cancel_loading();
+    // Once per frame, on the UI thread: takes in a file that has been read.
+    void poll_loading();
+    // Files smaller than this are read at once.
+    void set_background_bytes(uint64_t bytes) { background_bytes_ = bytes; }
+
     const std::vector<OpenFile>& files() const { return files_; }
     const OpenFile*              find_file(uint32_t file_id) const;
     OpenFile*                    find_file(uint32_t file_id);
@@ -166,6 +200,11 @@ class LogBrowserPanel
         LogFileViewFactory make;
     };
 
+    // A file being read on a worker thread, or waiting for its turn.
+    struct LoadJob;
+
+    void add_file(const std::string& path, std::unique_ptr<spectra::logs::LogReader> reader);
+    void start_next_load();
     // Asks the factories, in order, for a view of `file` (one without a view).
     void make_view(OpenFile& file);
     void draw_file(OpenFile& file, bool filtering);
@@ -178,6 +217,9 @@ class LogBrowserPanel
 
     std::vector<OpenFile> files_;
     uint32_t              next_file_id_ = 1;
+
+    std::deque<std::unique_ptr<LoadJob>> loads_;   // the first one is being read
+    uint64_t                             background_bytes_ = 8u * 1024u * 1024u;
 
     AxesProvider             axes_provider_;
     OpenDialogFn             open_dialog_cb_;

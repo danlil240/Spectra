@@ -363,6 +363,12 @@ class Px4Window
         ui::logs::LogBrowserPanel* logs = host_.log_browser();
         if (!logs)
             return redraw;
+        if (!compare_path_.empty())
+        {
+            if (logs->is_loading(compare_path_))
+                return redraw;
+            take_compare_log(*logs);
+        }
         std::vector<uint32_t> fresh;
         for (const auto& f : logs->files())
             if (seen_logs_.insert(f.id).second)
@@ -373,6 +379,9 @@ class Px4Window
                 open_log(*view);
                 redraw = true;
             }
+        // A session whose log is gone has nothing left to bring back.
+        if (!logs->loading())
+            restore_.reset();
         if (keeps_session_)
             save_session();
         return redraw;
@@ -400,7 +409,12 @@ class Px4Window
             if (!last.groups.empty() && view.draw_layout("Last session", last.groups))
                 return;
         }
-        view.apply_preset(default_preset_name());
+        // Drawn for the user, not asked for: a log without these fields opens
+        // with its usual line, not with an error.
+        ui::logs::LogBrowserPanel& logs   = *host_.log_browser();
+        const std::string          status = logs.status();
+        if (!view.apply_preset(default_preset_name()))
+            logs.set_status(status, false);
     }
 
     // ─── The last session ────────────────────────────────────────────────
@@ -596,23 +610,33 @@ class Px4Window
         ui::logs::LogBrowserPanel* logs = host_.log_browser();
         if (logs)
             logs->set_visible(true);
+        // Before the first log: they are read in this order.
         if (logs && !cfg.compare_file.empty())
         {
-            if (logs->open_file(cfg.compare_file))
-            {
-                compare_with_ = logs->files().back().id;
-                seen_logs_.insert(compare_with_);   // drawn with the first log
-            }
-            else
-                host_.toasts().error("Could not open " + cfg.compare_file, logs->status());
+            compare_path_ = cfg.compare_file;
+            logs->open(cfg.compare_file);
         }
         if (cfg.ulog_file.empty())
             restore_live_plots();
         else if (!host_.open_path(cfg.ulog_file))
             SPECTRA_LOG_WARN("px4", "could not open {}", cfg.ulog_file);
-        // A session whose log is gone has nothing left to bring back.
-        if (!current_log() || (compare_with_ != 0 && current_log()->id == compare_with_))
-            restore_.reset();
+    }
+
+    // The log to compare with has been read, or cannot be: it is drawn with the
+    // first log instead of by itself.
+    void take_compare_log(const ui::logs::LogBrowserPanel& logs)
+    {
+        const auto file = std::find_if(logs.files().begin(),
+                                       logs.files().end(),
+                                       [&](const auto& f) { return f.path == compare_path_; });
+        if (file != logs.files().end())
+        {
+            compare_with_ = file->id;
+            seen_logs_.insert(compare_with_);
+        }
+        else
+            host_.toasts().error("Could not open " + compare_path_, logs.status());
+        compare_path_.clear();
     }
 
     bool background_tick()
@@ -648,6 +672,7 @@ class Px4Window
     AppStart*   start_;
     // Logs whose plots were drawn, by their id in the Log Browser.
     std::unordered_set<uint32_t>          seen_logs_;
+    std::string                           compare_path_;       // log B while it is read
     uint32_t                              compare_with_ = 0;   // log B of the next log opened
     std::optional<Px4Session>             restore_;            // for the first log opened
     bool                                  keeps_session_ = false;

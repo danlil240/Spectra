@@ -631,7 +631,9 @@ class ImGuiIntegration
     // open_path() on the next frame (menu items whose click would edit the
     // recent list the menu is built from).
     void request_open_path(std::string path) { pending_open_paths_.push_back(std::move(path)); }
-    // Opens @p path in the log browser and records it as a recent file.
+    // Opens @p path in the log browser and records it as a recent file.  A large
+    // log is read on a worker thread: true then means that it has started, and
+    // a failure is reported as a toast.
     bool                         open_log_file(const std::string& path);
     ui::settings::SettingsStore* settings_store() const { return settings_store_; }
 
@@ -1659,6 +1661,8 @@ class ImGuiIntegration
     void load_csv_into_dialog(const std::string& path);
     void finish_csv_load(const std::string& path, std::shared_ptr<const CsvData> data);
     void draw_csv_loading();
+    void finish_log_open(const std::string& path, bool in_sidebar);
+    void draw_log_loading();
     bool csv_target_has_other_data() const;
 };
 

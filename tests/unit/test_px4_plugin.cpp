@@ -39,6 +39,7 @@
 #include "io/logs/log_reader_registry.hpp"
 #include "ui/logs/log_browser_panel.hpp"
 #include "adapters/data_source_registry.hpp"
+#include "ulog_builder.hpp"
 
 using namespace spectra;
 
@@ -185,7 +186,11 @@ class Px4PluginTest : public ::testing::Test
                 const FigureId id = ui_[i]->fig_mgr->create_figure(FigureConfig{});
                 return registry_.get(id);
             });
-        ui_[i]->open_file_fn = [&logs](const std::string& path) { return logs.open_file(path); };
+        using State          = ui::logs::LogBrowserPanel::OpenState;
+        ui_[i]->open_file_fn = [&logs](const std::string& path)
+        { return logs.open(path) != State::Failed; };
+        if (read_in_background_)
+            logs.set_background_bytes(0);
     }
 
     // A second flight: the fixture under another name.
@@ -223,6 +228,7 @@ class Px4PluginTest : public ::testing::Test
 
     std::filesystem::path               dir_;
     std::vector<std::string>            figure_titles_;
+    bool                                read_in_background_ = false;
     NullBackend                         backend_;
     ui::ThemeManager                    theme_mgr_;
     FigureRegistry                      registry_;
@@ -357,6 +363,52 @@ TEST_F(Px4PluginTest, ComparesTwoLogsFromTheCommandLine)
                 ++(s->label().rfind("B: ", 0) == 0 ? compared : own);
     EXPECT_GT(own, 0u);
     EXPECT_EQ(compared, own);   // the same flight twice
+    EXPECT_EQ(loader_->status()[0].problem, "");
+}
+
+// Nothing went wrong when a log has none of the fields of the usual plots.
+TEST_F(Px4PluginTest, ALogWithoutTheUsualFieldsOpensWithoutAnError)
+{
+    ULogBuilder builder;
+    builder.add_format("my_topic:uint64_t timestamp;float a");
+    builder.add_subscription(0, 1, "my_topic");
+    const float v = 1.0f;
+    builder.add_data(1, 1000000, reinterpret_cast<const uint8_t*>(&v), sizeof(v));
+    const std::string path = builder.write_to_file((dir_ / "custom.ulg").string());
+
+    WindowHost& w = restart({path});
+    ASSERT_EQ(w.log_browser()->files().size(), 1u);
+    EXPECT_FALSE(w.log_browser()->status_is_error());
+    EXPECT_EQ(w.log_browser()->status().rfind("Opened custom.ulg", 0), 0u)
+        << w.log_browser()->status();
+}
+
+// Large logs are read while the window runs; the plots come when both are there.
+TEST_F(Px4PluginTest, WaitsForLogsThatAreReadInTheBackground)
+{
+    read_in_background_       = true;
+    const auto finish_reading = [this](WindowHost& w)
+    {
+        EXPECT_TRUE(w.log_browser()->loading());
+        EXPECT_TRUE(figure_titles_.empty());
+        for (int i = 0; i < 10000 && w.log_browser()->loading(); ++i)
+        {
+            w.log_browser()->poll_loading();
+            ui_[0]->run_background_ticks();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        EXPECT_EQ(w.log_browser()->files().size(), 2u);
+    };
+    finish_reading(restart({kLog, "--compare", second_log()}));
+    EXPECT_EQ(figure_titles_, std::vector<std::string>{"Flight Overview - px4_fixture.ulg"});
+    EXPECT_EQ(ui_[0]->title_document(), "px4_fixture.ulg");
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    ui_[0]->run_background_ticks();
+    EXPECT_NE(session_text().find("second.ulg"), std::string::npos) << session_text();
+
+    // The last session waits for its logs too.
+    finish_reading(restart({}));
+    EXPECT_EQ(figure_titles_, std::vector<std::string>{"Last session - px4_fixture.ulg"});
     EXPECT_EQ(loader_->status()[0].problem, "");
 }
 

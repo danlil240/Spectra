@@ -138,8 +138,8 @@ std::unique_ptr<LogReader> LogReaderRegistry::create(std::string_view format_nam
     return nullptr;
 }
 
-std::unique_ptr<LogReader> LogReaderRegistry::open(const std::string& path,
-                                                   std::string*       error) const
+std::unique_ptr<LogReader> LogReaderRegistry::create_for(const std::string& path,
+                                                         std::string*       error) const
 {
     auto set_error = [error](std::string msg)
     {
@@ -163,13 +163,29 @@ std::unique_ptr<LogReader> LogReaderRegistry::open(const std::string& path,
 
     auto reader = create(format);
     if (!reader)
-    {
         set_error("No reader for format " + format);
-        return nullptr;
-    }
-    if (!reader->open(path))
+    return reader;
+}
+
+bool LogReaderRegistry::opens_in_background(const std::string& path) const
+{
+    const std::string format = detect(path);
+    for (const auto& e : snapshot())
     {
-        set_error(format + ": " + reader->last_error());
+        if (e.info.name == format)
+            return e.info.background;
+    }
+    return false;
+}
+
+std::unique_ptr<LogReader> LogReaderRegistry::open(const std::string& path,
+                                                   std::string*       error) const
+{
+    auto reader = create_for(path, error);
+    if (reader && !reader->open(path))
+    {
+        if (error)
+            *error = std::string(reader->format_name()) + ": " + reader->last_error();
         return nullptr;
     }
     return reader;
@@ -178,13 +194,13 @@ std::unique_ptr<LogReader> LogReaderRegistry::open(const std::string& path,
 void register_builtin_log_readers(LogReaderRegistry& registry)
 {
     registry.register_format(
-        {"ULog", {"ulg"}},
+        {"ULog", {"ulg"}, /*background=*/true},
         []() -> std::unique_ptr<LogReader> { return std::make_unique<ULogLogReader>(); },
         [](std::span<const uint8_t> head) { return ULogLogReader::has_magic(head); });
 
 #ifdef SPECTRA_HAS_MCAP
     registry.register_format(
-        {"MCAP", {"mcap"}},
+        {"MCAP", {"mcap"}, /*background=*/true},
         []() -> std::unique_ptr<LogReader> { return std::make_unique<McapLogReader>(); },
         [](std::span<const uint8_t> head) { return McapLogReader::has_magic(head); });
 #endif

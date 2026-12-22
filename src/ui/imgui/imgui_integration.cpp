@@ -504,6 +504,9 @@ bool ImGuiIntegration::has_active_chrome_animations() const
     // result is picked up on a frame.
     if (csv_load_)
         return true;
+    // The same for a large log.
+    if (log_browser_panel_ && log_browser_panel_->loading())
+        return true;
     // Export dialog: the preview debounce and the background render are only
     // picked up on a frame, so keep frames coming until the preview lands.
     if (export_dialog_ && export_dialog_->wants_frames())
@@ -2056,21 +2059,35 @@ bool ImGuiIntegration::open_log_file(const std::string& path)
     const bool in_sidebar = data_sidebar_ && !log_browser_panel_->is_visible();
     if (app_shell_)
         app_shell_->set_panel_visible(in_sidebar ? "core.data" : "core.logs", true);
-    const bool opened = log_browser_panel_->open_file(path);
+    using OpenState       = ui::logs::LogBrowserPanel::OpenState;
+    const OpenState state = log_browser_panel_->open(
+        path,
+        [this, path, in_sidebar](OpenState loaded)
+        {
+            if (loaded == OpenState::Opened)
+                finish_log_open(path, in_sidebar);
+            else if (loaded == OpenState::Failed && toasts_)
+                toasts_->error("Could not open " + std::filesystem::path(path).filename().string(),
+                               log_browser_panel_->status());
+        });
     if (in_sidebar)
     {
-        // open_file() raises the window; keep it closed.
+        // open() raises the window; keep it closed.
         log_browser_panel_->set_visible(false);
         if (app_shell_)
             app_shell_->set_panel_visible("core.logs", false);
     }
-    if (!opened)
-        return false;
+    if (state == OpenState::Opened)
+        finish_log_open(path, in_sidebar);
+    return state != OpenState::Failed;
+}
+
+void ImGuiIntegration::finish_log_open(const std::string& path, bool in_sidebar)
+{
     pending_log_reveal_          = in_sidebar;
     log_reveal_figure_requested_ = false;
     if (settings_store_)
         settings_store_->add_recent_file(path);
-    return true;
 }
 
 void ImGuiIntegration::open_file_with_dialog()
@@ -2165,6 +2182,13 @@ void ImGuiIntegration::process_pending_opens()
         {
             draw_csv_loading();
         }
+    }
+    // The same for a large log.
+    if (log_browser_panel_)
+    {
+        log_browser_panel_->poll_loading();
+        if (!csv_load_)
+            draw_log_loading();
     }
     if (!csv_dialog_open_ && !csv_load_ && !pending_csv_loads_.empty())
     {

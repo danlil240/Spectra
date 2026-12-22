@@ -27,23 +27,23 @@
     #include "ui/overlay/visibility_refit.hpp"
     #include "ui/data/axis_link.hpp"
     #include "ui/input/tool_hints.hpp"
+    #include "ui/logs/log_browser_panel.hpp"
     #include "ui/commands/shortcut_manager.hpp"
     #include "ui/commands/command_registry.hpp"
 
 namespace spectra
 {
 
-void ImGuiIntegration::draw_csv_loading()
+namespace
 {
-    if (!csv_load_)
-        return;
-    const auto&       colors = ui::theme();
-    ImGuiIO&          io     = ImGui::GetIO();
-    const size_t      slash  = csv_load_->path.find_last_of("/\\");
-    const std::string name =
-        slash == std::string::npos ? csv_load_->path : csv_load_->path.substr(slash + 1);
-    const float fraction =
-        std::clamp(csv_load_->progress.load(std::memory_order_relaxed), 0.0f, 1.0f);
+
+// The box shown while a file is read on a worker thread.  With `can_cancel`,
+// true when its Cancel button was pressed.
+bool draw_loading_box(const std::string& name, float fraction, bool can_cancel)
+{
+    const auto&    colors = ui::theme();
+    const ImGuiIO& io     = ImGui::GetIO();
+    fraction              = std::clamp(fraction, 0.0f, 1.0f);
 
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
                             ImGuiCond_Always,
@@ -54,7 +54,8 @@ void ImGuiIntegration::draw_csv_loading()
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, ui::tokens::RADIUS_MD);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
                         ImVec2(ui::tokens::SPACE_4, ui::tokens::SPACE_3));
-    if (ImGui::Begin("##csv_loading",
+    bool cancel = false;
+    if (ImGui::Begin("##file_loading",
                      nullptr,
                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove
                          | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing
@@ -64,10 +65,33 @@ void ImGuiIntegration::draw_csv_loading()
         std::snprintf(text, sizeof(text), "Loading... %d%%", static_cast<int>(fraction * 100.0f));
         ImGui::TextUnformatted(name.c_str());
         ImGui::ProgressBar(fraction, ImVec2(-FLT_MIN, 0.0f), text);
+        if (can_cancel)
+            cancel = ImGui::Button("Cancel");
     }
     ImGui::End();
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(2);
+    return cancel;
+}
+
+}   // namespace
+
+void ImGuiIntegration::draw_csv_loading()
+{
+    if (!csv_load_)
+        return;
+    const size_t slash = csv_load_->path.find_last_of("/\\");
+    draw_loading_box(
+        slash == std::string::npos ? csv_load_->path : csv_load_->path.substr(slash + 1),
+        csv_load_->progress.load(std::memory_order_relaxed),
+        /*can_cancel=*/false);
+}
+
+void ImGuiIntegration::draw_log_loading()
+{
+    if (const auto loading = log_browser_panel_ ? log_browser_panel_->loading() : std::nullopt)
+        if (draw_loading_box(loading->name, loading->fraction, /*can_cancel=*/true))
+            log_browser_panel_->cancel_loading();
 }
 
 void ImGuiIntegration::draw_csv_dialog()

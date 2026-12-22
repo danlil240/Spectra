@@ -1,6 +1,8 @@
 #include "mcap_log_reader.hpp"
 
 #include <algorithm>
+#include <system_error>
+#include <filesystem>
 #include <numeric>
 #include <unordered_map>
 
@@ -254,10 +256,25 @@ bool McapLogReader::open(const std::string& path)
         return s;
     };
 
+    // How far it is: messages read of those the summary counts.
+    std::error_code ec;
+    const auto      file_size = static_cast<double>(std::filesystem::file_size(path, ec));
+    const uint64_t  total     = reader.statistics() ? reader.statistics()->messageCount : 0;
+    uint64_t        count     = 0;
+
     std::string path_buf;
     auto        messages = reader.readMessages(on_problem);
     for (const auto& mv : messages)
     {
+        if (hooks_.cancel && hooks_.cancel->load(std::memory_order_relaxed))
+        {
+            reader.close();
+            return fail("cancelled");
+        }
+        if (++count; hooks_.bytes_read && total > 0 && !ec)
+            hooks_.bytes_read->store(static_cast<uint64_t>(file_size * static_cast<double>(count)
+                                                           / static_cast<double>(total)),
+                                     std::memory_order_relaxed);
         if (!mv.channel)
             continue;
         ChannelState& s = state_for(mv);

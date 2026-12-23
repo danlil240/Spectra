@@ -191,12 +191,20 @@ bool VulkanBackend::readback_framebuffer(uint8_t* out_rgba, uint32_t width, uint
     vk::GpuBuffer temp_staging;
     if (owns_staging)
     {
-        temp_staging = vk::GpuBuffer::create(
-            ctx_.device,
-            ctx_.physical_device,
-            buffer_size,
-            VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        try
+        {
+            temp_staging = vk::GpuBuffer::create(
+                ctx_.device,
+                ctx_.physical_device,
+                buffer_size,
+                VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        }
+        catch (const std::exception& e)
+        {
+            report_no_buffer_memory(buffer_size, e.what());
+            return false;
+        }
         copy_dst = temp_staging.buffer();
     }
 
@@ -496,13 +504,23 @@ bool VulkanBackend::do_capture_before_present()
     // Wait for rendering to complete before reading back
     vkQueueWaitIdle(ctx_.graphics_queue);
 
-    VkDeviceSize buffer_size = static_cast<VkDeviceSize>(width) * height * 4;
-    auto         staging     = vk::GpuBuffer::create(
-        ctx_.device,
-        ctx_.physical_device,
-        buffer_size,
-        VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    VkDeviceSize  buffer_size = static_cast<VkDeviceSize>(width) * height * 4;
+    vk::GpuBuffer staging;
+    try
+    {
+        staging = vk::GpuBuffer::create(
+            ctx_.device,
+            ctx_.physical_device,
+            buffer_size,
+            VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    }
+    catch (const std::exception& e)
+    {
+        report_no_buffer_memory(buffer_size, e.what());
+        cancel_pending_capture();
+        return false;
+    }
 
     VkCommandBufferAllocateInfo alloc_info{};
     alloc_info.sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;

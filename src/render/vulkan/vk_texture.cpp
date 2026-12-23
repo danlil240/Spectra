@@ -174,6 +174,65 @@ void VulkanBackend::record_texture_upload(VkCommandBuffer     cmd,
                          &barrier);
 }
 
+bool VulkanBackend::upload_texture(const TextureEntry& tex,
+                                   const void*         texels,
+                                   VkDeviceSize        size_bytes,
+                                   bool                in_use)
+{
+    vk::GpuBuffer staging;
+    try
+    {
+        staging = vk::GpuBuffer::create(
+            ctx_.device,
+            ctx_.physical_device,
+            size_bytes,
+            VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    }
+    catch (const std::exception& e)
+    {
+        report_no_buffer_memory(size_bytes, e.what());
+        return false;
+    }
+    staging.upload(texels, size_bytes);
+
+    VkCommandBufferAllocateInfo cmd_alloc{};
+    cmd_alloc.sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    cmd_alloc.commandPool        = command_pool_;
+    cmd_alloc.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    cmd_alloc.commandBufferCount = 1;
+    VkCommandBuffer cmd          = VK_NULL_HANDLE;
+    if (vkAllocateCommandBuffers(ctx_.device, &cmd_alloc, &cmd) != VK_SUCCESS)
+        return false;
+
+    VkCommandBufferBeginInfo begin{};
+    begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    vkBeginCommandBuffer(cmd, &begin);
+    record_texture_upload(cmd, tex, staging.buffer(), in_use);
+    vkEndCommandBuffer(cmd);
+
+    // Submitted ahead of the frame being recorded, whose draws therefore see
+    // the new pixels.  Nothing waits: the barriers order it on the queue.
+    VkSubmitInfo submit{};
+    submit.sType              = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    submit.commandBufferCount = 1;
+    submit.pCommandBuffers    = &cmd;
+    const VkResult result     = vkQueueSubmit(ctx_.graphics_queue, 1, &submit, VK_NULL_HANDLE);
+    if (result != VK_SUCCESS)
+    {
+        if (result == VK_ERROR_DEVICE_LOST)
+            device_lost_ = true;
+        SPECTRA_LOG_ERROR("vulkan",
+                          "Texture upload: submit failed with result "
+                              + std::to_string(static_cast<int>(result)));
+        vkFreeCommandBuffers(ctx_.device, command_pool_, 1, &cmd);
+        return false;
+    }
+    pending_upload_frees_.push_back({cmd, std::move(staging), frame_counter_});
+    return true;
+}
+
 TextureHandle VulkanBackend::create_texture(uint32_t       width,
                                             uint32_t       height,
                                             const uint8_t* rgba_data)
@@ -256,61 +315,6 @@ TextureHandle VulkanBackend::create_texture(uint32_t       width,
         return fail();
     vkBindImageMemory(ctx_.device, tex.image, tex.memory, 0);
 
-    // Upload pixel data via staging buffer
-    if (rgba_data)
-    {
-        vk::GpuBuffer staging;
-        try
-        {
-            staging = vk::GpuBuffer::create(
-                ctx_.device,
-                ctx_.physical_device,
-                image_size,
-                VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-            staging.upload(rgba_data, image_size);
-        }
-        catch (const std::exception& e)
-        {
-            SPECTRA_LOG_ERROR("vulkan", "Texture staging buffer failed: {}", e.what());
-            staging.destroy();
-            return fail();
-        }
-
-        // One-shot command buffer for layout transition + copy
-        VkCommandBufferAllocateInfo cmd_alloc{};
-        cmd_alloc.sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-        cmd_alloc.commandPool        = command_pool_;
-        cmd_alloc.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        cmd_alloc.commandBufferCount = 1;
-
-        VkCommandBuffer cmd = VK_NULL_HANDLE;
-        if (vkAllocateCommandBuffers(ctx_.device, &cmd_alloc, &cmd) != VK_SUCCESS)
-        {
-            staging.destroy();
-            return fail();
-        }
-
-        VkCommandBufferBeginInfo begin{};
-        begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-        vkBeginCommandBuffer(cmd, &begin);
-
-        record_texture_upload(cmd, tex, staging.buffer(), /*in_use=*/false);
-
-        vkEndCommandBuffer(cmd);
-
-        VkSubmitInfo submit{};
-        submit.sType              = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-        submit.commandBufferCount = 1;
-        submit.pCommandBuffers    = &cmd;
-        vkQueueSubmit(ctx_.graphics_queue, 1, &submit, VK_NULL_HANDLE);
-        vkQueueWaitIdle(ctx_.graphics_queue);
-
-        vkFreeCommandBuffers(ctx_.device, command_pool_, 1, &cmd);
-        staging.destroy();
-    }
-
     // Create image view
     VkImageViewCreateInfo view_info{};
     view_info.sType                           = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
@@ -360,6 +364,10 @@ TextureHandle VulkanBackend::create_texture(uint32_t       width,
 
     vkUpdateDescriptorSets(ctx_.device, 1, &write, 0, nullptr);
 
+    // Last, as nothing can be destroyed at once while the GPU copies.
+    if (rgba_data && !upload_texture(tex, rgba_data, image_size, /*in_use=*/false))
+        return fail();
+
     TextureHandle h;
     h.id            = next_texture_id_++;
     textures_[h.id] = tex;
@@ -378,64 +386,10 @@ bool VulkanBackend::update_texture(TextureHandle  handle,
         return false;
     }
 
-    const VkDeviceSize image_size = static_cast<VkDeviceSize>(width) * height * 4;
-    VkCommandBuffer    cmd        = VK_NULL_HANDLE;
-    vk::GpuBuffer      staging;
-    try
-    {
-        staging = vk::GpuBuffer::create(
-            ctx_.device,
-            ctx_.physical_device,
-            image_size,
-            VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-        staging.upload(rgba_data, image_size);
-    }
-    catch (const std::exception& e)
-    {
-        SPECTRA_LOG_ERROR("vulkan", std::string("update_texture: ") + e.what());
-        staging.destroy();
-        return false;
-    }
-
-    VkCommandBufferAllocateInfo cmd_alloc{};
-    cmd_alloc.sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-    cmd_alloc.commandPool        = command_pool_;
-    cmd_alloc.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    cmd_alloc.commandBufferCount = 1;
-    if (vkAllocateCommandBuffers(ctx_.device, &cmd_alloc, &cmd) != VK_SUCCESS)
-    {
-        staging.destroy();
-        return false;
-    }
-
-    VkCommandBufferBeginInfo begin{};
-    begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    vkBeginCommandBuffer(cmd, &begin);
-    record_texture_upload(cmd, it->second, staging.buffer(), /*in_use=*/true);
-    vkEndCommandBuffer(cmd);
-
-    // Submitted ahead of the frame being recorded, whose draws therefore see
-    // the new pixels.  Nothing waits: the barriers order it on the queue.
-    VkSubmitInfo submit{};
-    submit.sType              = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    submit.commandBufferCount = 1;
-    submit.pCommandBuffers    = &cmd;
-    const VkResult result     = vkQueueSubmit(ctx_.graphics_queue, 1, &submit, VK_NULL_HANDLE);
-    if (result != VK_SUCCESS)
-    {
-        if (result == VK_ERROR_DEVICE_LOST)
-            device_lost_ = true;
-        SPECTRA_LOG_ERROR("vulkan",
-                          "update_texture: submit failed with result "
-                              + std::to_string(static_cast<int>(result)));
-        vkFreeCommandBuffers(ctx_.device, command_pool_, 1, &cmd);
-        staging.destroy();
-        return false;
-    }
-    pending_upload_frees_.push_back({cmd, std::move(staging), frame_counter_});
-    return true;
+    return upload_texture(it->second,
+                          rgba_data,
+                          static_cast<VkDeviceSize>(width) * height * 4,
+                          /*in_use=*/true);
 }
 
 uint64_t VulkanBackend::imgui_texture_id(TextureHandle handle) const
@@ -466,8 +420,11 @@ TextureHandle VulkanBackend::create_data_texture(uint32_t     width,
         return TextureHandle{};
     }
 
-    TextureEntry tex{};
-    auto         fail = [&]()
+    const VkDeviceSize byte_size = static_cast<VkDeviceSize>(width) * height * sizeof(float);
+    TextureEntry       tex{};
+    tex.width  = width;
+    tex.height = height;
+    auto fail  = [&]()
     {
         destroy_texture_entry_now(tex);
         return TextureHandle{};
@@ -512,98 +469,6 @@ TextureHandle VulkanBackend::create_data_texture(uint32_t     width,
         return fail();
     vkBindImageMemory(ctx_.device, tex.image, tex.memory, 0);
 
-    // Upload through a staging buffer with a one-shot command buffer.
-    const VkDeviceSize byte_size = static_cast<VkDeviceSize>(width) * height * sizeof(float);
-    vk::GpuBuffer      staging;
-    try
-    {
-        staging = vk::GpuBuffer::create(
-            ctx_.device,
-            ctx_.physical_device,
-            byte_size,
-            VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    }
-    catch (const std::exception& e)
-    {
-        SPECTRA_LOG_ERROR("vulkan", "Data texture staging buffer failed: {}", e.what());
-        return fail();
-    }
-    staging.upload(values, byte_size);
-
-    VkCommandBufferAllocateInfo cmd_alloc{};
-    cmd_alloc.sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-    cmd_alloc.commandPool        = command_pool_;
-    cmd_alloc.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    cmd_alloc.commandBufferCount = 1;
-    VkCommandBuffer cmd          = VK_NULL_HANDLE;
-    if (vkAllocateCommandBuffers(ctx_.device, &cmd_alloc, &cmd) != VK_SUCCESS)
-    {
-        staging.destroy();
-        return fail();
-    }
-
-    VkCommandBufferBeginInfo begin{};
-    begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    vkBeginCommandBuffer(cmd, &begin);
-
-    VkImageMemoryBarrier barrier{};
-    barrier.sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-    barrier.oldLayout           = VK_IMAGE_LAYOUT_UNDEFINED;
-    barrier.newLayout           = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barrier.image               = tex.image;
-    barrier.subresourceRange    = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    barrier.srcAccessMask       = 0;
-    barrier.dstAccessMask       = VK_ACCESS_TRANSFER_WRITE_BIT;
-    vkCmdPipelineBarrier(cmd,
-                         VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                         VK_PIPELINE_STAGE_TRANSFER_BIT,
-                         0,
-                         0,
-                         nullptr,
-                         0,
-                         nullptr,
-                         1,
-                         &barrier);
-
-    VkBufferImageCopy region{};
-    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    region.imageExtent      = {width, height, 1};
-    vkCmdCopyBufferToImage(cmd,
-                           staging.buffer(),
-                           tex.image,
-                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                           1,
-                           &region);
-
-    barrier.oldLayout     = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-    barrier.newLayout     = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-    vkCmdPipelineBarrier(cmd,
-                         VK_PIPELINE_STAGE_TRANSFER_BIT,
-                         VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                         0,
-                         0,
-                         nullptr,
-                         0,
-                         nullptr,
-                         1,
-                         &barrier);
-    vkEndCommandBuffer(cmd);
-
-    VkSubmitInfo submit{};
-    submit.sType              = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    submit.commandBufferCount = 1;
-    submit.pCommandBuffers    = &cmd;
-    vkQueueSubmit(ctx_.graphics_queue, 1, &submit, VK_NULL_HANDLE);
-    vkQueueWaitIdle(ctx_.graphics_queue);
-    vkFreeCommandBuffers(ctx_.device, command_pool_, 1, &cmd);
-    staging.destroy();
-
     VkImageViewCreateInfo view_info{};
     view_info.sType            = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
     view_info.image            = tex.image;
@@ -641,6 +506,11 @@ TextureHandle VulkanBackend::create_data_texture(uint32_t     width,
     write.descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     write.pImageInfo      = &img_info;
     vkUpdateDescriptorSets(ctx_.device, 1, &write, 0, nullptr);
+
+    tex.mip_levels = 1;
+    if (!upload_texture(tex, values, byte_size, /*in_use=*/false))
+        return fail();
+    tex.mip_levels = 0;   // not updatable
 
     TextureHandle h;
     h.id            = next_texture_id_++;

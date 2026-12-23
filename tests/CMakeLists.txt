@@ -424,6 +424,7 @@ set(SPECTRA_UNIT_TESTS
     test_socket_watcher
     test_figure_clock
     test_offscreen_png_queue
+    test_3d_overlap_gpu
 )
 
 # Mock transform plugin — shared library loaded by test_plugin_transforms
@@ -658,6 +659,7 @@ set(SPECTRA_GPU_TESTS
     test_figure_export_gpu
     test_offscreen_export_gpu
     test_window_png_export_gpu
+    test_3d_overlap_gpu
 )
 
 foreach(_test ${SPECTRA_UNIT_TESTS})

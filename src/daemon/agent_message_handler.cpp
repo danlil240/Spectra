@@ -599,6 +599,8 @@ HandleResult handle_req_apply_ops(DaemonContext& ctx, ClientSlot& slot, const ip
                       why);
         return HandleResult::Continue;
     }
+    // What waits goes first, so the windows get both in the model's order.
+    flush_waiting(ctx, req->figure_id);
     ctx.store.follow_points(req->figure_id, req->ops);
     if (!ctx.store.apply_ops(req->figure_id, req->ops, &why))
     {

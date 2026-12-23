@@ -15,6 +15,7 @@ Usage::
 
 from __future__ import annotations
 
+import numbers
 import os
 import threading
 import time as _time
@@ -22,7 +23,7 @@ from typing import Iterable, List, Optional, Sequence
 
 from . import _codec as codec
 from . import _protocol as P
-from ._errors import BackendError, ConnectionError, ProtocolError
+from ._errors import BackendError, ConnectionError, ProtocolError, TimeoutError
 from ._launcher import ensure_backend, resolve_socket_candidates, resolve_socket_path
 from ._log import log
 from ._transport import Transport
@@ -97,6 +98,8 @@ class Publisher:
         self._next_request_id = 0
         self._session_id = 0
         self._closed = False
+        self._dropped = 0
+        self._unanswered = 0   # id of a request that was not answered in time
         self._transport: Optional[Transport] = None
 
         # Initial connection must succeed — otherwise the user's program can't
@@ -122,6 +125,11 @@ class Publisher:
     def is_connected(self) -> bool:
         return self._transport_is_alive()
 
+    @property
+    def dropped(self) -> int:
+        """Samples that were lost: no broker could be reached, or it did not answer."""
+        return self._dropped
+
     def publish(self, *args) -> None:
         """Publish one or more samples.
 
@@ -133,8 +141,9 @@ class Publisher:
 
         If the broker has gone away (UI closed, daemon exited), the call
         attempts a rate-limited reconnect.  If reconnect doesn't immediately
-        succeed the sample is dropped silently and the publish loop keeps
-        running — matching the C++ ``spectra::Publisher`` policy.
+        succeed the sample is dropped (:attr:`dropped` counts them) and the
+        publish loop keeps running — matching the C++ ``spectra::Publisher``
+        policy.
         """
         samples = self._flatten(args)
         if not samples:
@@ -148,10 +157,18 @@ class Publisher:
         # First attempt — on the existing connection if any.
         if self._transport is not None and not self._transport_is_alive():
             self._drop_transport()
+        if not self._caught_up():
+            self._dropped += len(samples) // self._stride
+            return
 
         if self._transport is not None and self._transport.is_open:
             try:
                 self._request(P.REQ_PUBLISH_TOPIC_SAMPLES, payload)
+                return
+            except TimeoutError as e:
+                # The broker has them and answers later: sent again, they would
+                # be on the topic twice.
+                log.debug("publish was not answered in time: %s", e)
                 return
             except (ConnectionError, BrokenPipeError, OSError) as e:
                 log.debug("publish failed, will try reconnect: %s", e)
@@ -160,12 +177,16 @@ class Publisher:
         # Try to reconnect (rate-limited). If the broker isn't back yet, drop
         # this sample and report success so the caller's loop keeps running.
         if not self._maybe_reconnect():
+            self._dropped += len(samples) // self._stride
             return
 
         try:
             self._request(P.REQ_PUBLISH_TOPIC_SAMPLES, payload)
+        except TimeoutError as e:
+            log.debug("publish was not answered in time: %s", e)
         except (ConnectionError, BrokenPipeError, OSError) as e:
             log.debug("publish failed after reconnect, dropping sample: %s", e)
+            self._dropped += len(samples) // self._stride
             self._drop_transport()
 
     def close(self) -> None:
@@ -201,6 +222,24 @@ class Publisher:
                 pass
             self._transport = None
         self._session_id = 0
+        self._unanswered = 0
+
+    def _caught_up(self) -> bool:
+        """False while the broker has not answered a late request: it is busy, and a
+        publish loop does not wait for it again."""
+        with self._lock:
+            while self._unanswered and self._transport is not None:
+                try:
+                    if not self._transport.wait_readable(0):
+                        return False
+                    msg = self._transport.recv()
+                except (ConnectionError, ProtocolError, ValueError, OSError):
+                    msg = None
+                if msg is None:
+                    self._drop_transport()
+                elif msg["header"].get("request_id") == self._unanswered:
+                    self._unanswered = 0
+        return True
 
     def _transport_is_alive(self) -> bool:
         if self._transport is None or not self._transport.is_open:
@@ -311,7 +350,7 @@ class Publisher:
         return self._connect_and_declare()
 
     def _flatten(self, args: tuple) -> List[float]:
-        if len(args) == self._stride and all(isinstance(a, (int, float)) for a in args):
+        if len(args) == self._stride and all(isinstance(a, numbers.Real) for a in args):
             return [float(a) for a in args]
         if len(args) == self._stride and all(hasattr(a, "__iter__") for a in args):
             # Batch as one sequence per component: publish(xs, ys[, zs]).
@@ -328,7 +367,7 @@ class Publisher:
             if hasattr(arg, "__iter__"):
                 out: List[float] = []
                 for item in arg:
-                    if isinstance(item, (int, float)):
+                    if isinstance(item, numbers.Real):
                         out.append(float(item))
                     elif hasattr(item, "__iter__"):
                         sub = list(item)
@@ -355,7 +394,11 @@ class Publisher:
                 session_id=self._session_id,
             )
             while True:
-                msg = self._transport.recv()
+                try:
+                    msg = self._transport.recv()
+                except TimeoutError:
+                    self._unanswered = req_id
+                    raise
                 if msg is None:
                     raise ConnectionError("Backend closed connection")
                 hdr = msg["header"]

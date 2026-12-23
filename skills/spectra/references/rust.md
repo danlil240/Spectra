@@ -150,6 +150,8 @@ fn main() -> spectra_plot::Result<()> {
 - Choose the frame from `frame.t`, not from a counter, so that a slow computer keeps the right
   speed.
 - 2D series use `set_data` and `append`; 3D series use `set_data_xyz` and `append_xyz`.
+- `set_max_points(n)` keeps the newest `n` points of a stream; `set_grid(&values)` gives an image,
+  heatmap or contour new values.
 - Set the limits yourself: they do not follow the updates.
 - Handle errors inside the closure with `let _ =`: updates fail once the window is closed.
 

@@ -116,9 +116,8 @@ fn make(s: &Session) -> (Vec<u16>, String) {
     b.set_visible(false).unwrap();
     c.set_opacity(0.5).unwrap();
     a.set_line_width(3.5).unwrap();
-    // No width: nothing is sent.
     for no_width in [&dots, &stem, &band, &bars, &iso, &p3, &surf] {
-        no_width.set_line_width(4.0).unwrap();
+        assert!(no_width.set_line_width(4.0).is_err());
     }
     flat.set_title("flat").unwrap();
     m.set_label("flat line").unwrap();

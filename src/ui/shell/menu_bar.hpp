@@ -3,6 +3,7 @@
     #include <cstdint>
     #include <deque>
     #include <functional>
+    #include <span>
     #include <string>
     #include <string_view>
     #include <vector>
@@ -108,9 +109,22 @@ class MenuBar
     // draw_fn renders a menu (e.g. hover-switch popups) and calls items() for
     // its rows only while the menu is open: building them asks every item
     // whether it can run, which is too much work for every frame.
-    void draw_inline(const std::function<void(const char*                                   label,
-                                              const spectra::ImGuiIntegration::MenuItemsFn& items)>&
-                         draw_fn) const;
+    // With label_width (the drawn width of a menu's button) the menus that a
+    // narrow window has no room for are together in a last menu, "More".
+    void draw_inline(
+        const std::function<void(const char*                                   label,
+                                 const spectra::ImGuiIntegration::MenuItemsFn& items)>& draw_fn,
+        const std::function<float(const char*)>& label_width = {}) const;
+
+    // How many menus fit side by side in @p available; when not all do, there
+    // is room for one of width @p more after them.
+    static size_t menus_that_fit(std::span<const float> widths,
+                                 float                  spacing,
+                                 float                  more,
+                                 float                  available);
+
+    // The items of the menus from the @p first on, each group under its name.
+    std::vector<spectra::ImGuiIntegration::MenuItem> imgui_items_from(size_t first) const;
 
     // A menu's items as drawn: its item source, or its actions with their shortcuts.
     std::vector<spectra::ImGuiIntegration::MenuItem> imgui_items(const Menu& menu) const;

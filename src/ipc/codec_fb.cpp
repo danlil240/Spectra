@@ -815,8 +815,15 @@ std::vector<uint8_t> encode_fb_req_export_figure(const ReqExportFigurePayload& p
     auto                           path   = fbb.CreateString(p.path);
     auto                           format = fbb.CreateString(p.format);
     auto                           theme  = fbb.CreateString(p.theme);
-    auto                           offset =
-        fb::CreateReqExportFigurePayload(fbb, p.figure_id, path, format, p.width, p.height, theme);
+    auto                           offset = fb::CreateReqExportFigurePayload(fbb,
+                                                   p.figure_id,
+                                                   path,
+                                                   format,
+                                                   p.width,
+                                                   p.height,
+                                                   theme,
+                                                   p.transparent,
+                                                   p.vectors_only);
     fbb.Finish(offset);
     return finalize(fbb);
 }
@@ -838,6 +845,8 @@ std::optional<ReqExportFigurePayload> decode_fb_req_export_figure(std::span<cons
     p.height = fb->height();
     if (fb->theme())
         p.theme = fb->theme()->str();
+    p.transparent  = fb->transparent();
+    p.vectors_only = fb->vectors_only();
     return p;
 }
 
@@ -859,6 +868,7 @@ std::vector<uint8_t> encode_fb_req_append_data(const ReqAppendDataPayload& p)
         b.add_data64(data64_off);
     else if (!p.data.empty())
         b.add_data(data_off);
+    b.add_max_points(p.max_points);
     fbb.Finish(b.Finish());
     return finalize(fbb);
 }
@@ -873,6 +883,7 @@ std::optional<ReqAppendDataPayload> decode_fb_req_append_data(std::span<const ui
     ReqAppendDataPayload p;
     p.figure_id    = fb->figure_id();
     p.series_index = fb->series_index();
+    p.max_points   = fb->max_points();
     if (fb->data64())
         p.data.assign(fb->data64()->begin(), fb->data64()->end());
     else if (fb->data())

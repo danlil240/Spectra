@@ -1038,7 +1038,18 @@ bool append_points(std::span<const uint8_t> bytes, Series& series)
     else if (p->type == fb::SeriesSamples::ScatterData && scatter)
         Stored::append(*scatter, p->x, p->y);
     else
-        return false;
+    {
+        const auto add = [&p](auto* s)
+        {
+            for (size_t i = 0; s && i < p->z.size(); ++i)
+                s->append(p->x.floats[i], p->y.floats[i], p->z[i]);
+            return s != nullptr;
+        };
+        if (p->type == fb::SeriesSamples::Line3DData)
+            return add(dynamic_cast<LineSeries3D*>(&series));
+        return p->type == fb::SeriesSamples::Scatter3DData
+               && add(dynamic_cast<ScatterSeries3D*>(&series));
+    }
     return true;
 }
 

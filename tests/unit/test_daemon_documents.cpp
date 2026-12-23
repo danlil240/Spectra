@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <functional>
 #include <span>
@@ -31,6 +32,7 @@
 #include "ipc/figure_ops.hpp"
 #include "model_edits.hpp"
 #include "support/series_samples.hpp"
+#include "ui/figures/figure_registry.hpp"
 
 using namespace spectra;
 
@@ -2405,4 +2407,125 @@ TEST_F(DaemonDocuments, APointsOpPastTheEndIsRefused)
     EXPECT_FALSE(h->model.apply_ops(h->id, std::vector<ipc::SeriesOp>{points}, &why));
     EXPECT_FALSE(why.empty());
     EXPECT_EQ(h->model.revision(), rev);
+}
+
+// subplot(2, 1, 2) as the first one landed in the upper cell.
+TEST(DaemonFigures, ASubplotIsInTheCellThatWasAskedFor)
+{
+    daemon::FigureStore model;
+    const uint64_t      id      = model.create_figure("grid");
+    bool                created = false;
+    const auto          cell    = [&](int rows, int cols, int index)
+    {
+        const int32_t axes = model.add_subplot(id, rows, cols, index, false, &created);
+        EXPECT_GE(axes, 0);
+        return axes;
+    };
+    const int32_t low = cell(2, 2, 3);
+    EXPECT_TRUE(created);
+    EXPECT_EQ(cell(2, 2, 3), low);   // the same again
+    EXPECT_FALSE(created);
+    EXPECT_NE(cell(2, 2, 2), low);
+    const auto bytes = ipc::encode_figure_doc(*model.live_figure(id));
+    const auto doc   = doc::decode<doc::fb::FigureDocT>(bytes);
+    ASSERT_TRUE(doc);
+    ASSERT_EQ(doc->axes.size(), 2u);
+    EXPECT_EQ(doc->axes[0]->cell, 1);
+    EXPECT_EQ(doc->axes[1]->cell, 2);
+
+    for (const auto [rows, cols, index] : {std::array{2, 2, 5}, {2, 2, 0}, {0, 2, 1}, {2, -1, 1}})
+        EXPECT_EQ(model.add_subplot(id, rows, cols, index, false, &created), -1) << index;
+    EXPECT_EQ(ipc::encode_figure_doc(*model.live_figure(id)), bytes);
+}
+
+// A new tab, or one that a program closes: the other figures of the window
+// stay the objects they are, wherever the user put them.
+TEST(FigureDocuments, FiguresOfTheWindowStayWhenTheListChanges)
+{
+    FigureRegistry registry;
+    const FigureId own    = registry.register_figure(std::make_unique<Figure>(FigureConfig{}));
+    const auto     listed = [](uint64_t id)
+    {
+        ipc::SnapshotFigureState s;
+        s.figure_id = id;
+        return s;
+    };
+    const auto build = [](const ipc::SnapshotFigureState& s)
+    { return s.figure_id == 9 ? nullptr : std::make_unique<Figure>(FigureConfig{}); };
+    std::vector<FigureId> ids;
+    std::vector<uint64_t> built;
+
+    std::vector<ipc::SnapshotFigureState> list{listed(1), listed(2)};
+    auto change = agent::follow_list(registry, list, {}, build, ids, built);
+    EXPECT_EQ(change.added, ids);
+    EXPECT_TRUE(change.gone.empty());
+    const Figure* const one = registry.get(ids[0]);
+    const Figure* const two = registry.get(ids[1]);
+
+    list.push_back(listed(3));
+    change = agent::follow_list(registry, list, {}, build, ids, built);
+    EXPECT_EQ(change.added.size(), 1u);
+    EXPECT_TRUE(change.gone.empty());
+    EXPECT_EQ(registry.get(ids[0]), one);
+    EXPECT_EQ(registry.get(ids[1]), two);
+
+    // 1 goes, 2 must be built again, 9 does not build: it is asked for again
+    // the next time.
+    const std::vector<FigureId> before = ids;
+    list                               = {listed(2), listed(3), listed(9)};
+    const uint64_t broken              = 2;
+    change = agent::follow_list(registry, list, {&broken, 1}, build, ids, built);
+    EXPECT_EQ(change.gone, (std::vector<FigureId>{before[0], before[1]}));
+    EXPECT_EQ(ids[1], before[2]);
+    EXPECT_EQ(built, (std::vector<uint64_t>{2, 3, 0}));
+    const std::vector<FigureId> last = ids;
+    change                           = agent::follow_list(registry, list, {}, build, ids, built);
+    EXPECT_EQ(change.gone, std::vector<FigureId>{last[2]});
+    EXPECT_NE(registry.get(own), nullptr);
+}
+
+// An animated program sent each series whole for every frame, also when it had
+// only added points.
+TEST(FigureDocuments, OnlyAddedPointsAreSentAgain)
+{
+    const auto check = [](auto series, auto copy)
+    {
+        for (int i = 0; i < 5000; ++i)
+            series.append(1.7e9 + 0.25 * i, 0.1 * i);
+        ipc::SentSamples sent;
+        const auto       sync = [&]
+        {
+            size_t bytes = 0;
+            for (const auto& block : ipc::changed_samples(series, 0, sent))
+            {
+                bytes += block.data.size();
+                EXPECT_TRUE(ipc::apply_series_samples(copy, block));
+            }
+            EXPECT_EQ(doc::encode_samples(copy), doc::encode_samples(series));
+            return bytes;
+        };
+        EXPECT_GT(sync(), 40'000u);
+        EXPECT_EQ(sync(), 0u);
+        series.append(1.7e9 + 1250.0, 1.0);
+        EXPECT_LT(sync(), 1'000u);
+        // A rolling window: one more at the end, some fewer at the start.
+        series.append(1.7e9 + 1250.25, 2.0);
+        series.trim_to_max_points(4000);
+        EXPECT_LT(sync(), 1'000u);
+        // Everything else is sent whole.
+        series.trim_to_max_points(3000);
+        EXPECT_GT(sync(), 20'000u);
+        const std::vector<float> x{1.f, 2.f}, y{3.f, 4.f};
+        series.set_x(x);
+        series.set_y(y);
+        EXPECT_GT(sync(), 0u);
+        series.append(3.0f, 5.0f);
+        sync();
+        for (int i = 0; i < 100; ++i)   // past everything that was sent
+            series.append(4.0f + float(i), 5.0f);
+        series.trim_to_max_points(10);
+        sync();
+    };
+    check(LineSeries{}, LineSeries{});
+    check(ScatterSeries{}, ScatterSeries{});
 }

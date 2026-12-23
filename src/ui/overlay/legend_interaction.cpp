@@ -338,6 +338,7 @@ void LegendInteraction::forget_figure(uintptr_t figure_id)
             best_corner_.erase(key);
             best_corner_moved_at_.erase(key);
             best_corner_inputs_.erase(key);
+            streaming_.erase(key);
             overflow_cells_.erase(key);
             scroll_offsets_.erase(key);
             it = window_slots_.erase(it);
@@ -610,6 +611,8 @@ bool LegendInteraction::draw(AxesBase&           axes,
         const auto* axes2d = dynamic_cast<const Axes*>(&axes);
         const bool  following =
             axes2d && axes2d->has_presented_buffer() && axes2d->is_presented_buffer_following();
+        const bool streaming =
+            streaming_[key].update(legend_layout::data_generation(axes), ImGui::GetTime());
         const bool mouse_held = ImGui::IsMouseDown(ImGuiMouseButton_Left)
                                 || ImGui::IsMouseDown(ImGuiMouseButton_Right)
                                 || ImGui::IsMouseDown(ImGuiMouseButton_Middle);
@@ -623,7 +626,7 @@ bool LegendInteraction::draw(AxesBase&           axes,
                                                        requested,
                                                        prev);
             },
-            following || mouse_held,
+            following || streaming || mouse_held,
             ImGui::GetTime(),
             best_corner_moved_at_[key],
             legend_layout::best_corner_inputs(axes, viewport, legend_w, legend_h),

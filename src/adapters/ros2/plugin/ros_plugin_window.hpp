@@ -172,6 +172,7 @@ class RosPluginWindow final : public RosPanelActions
 
     // Recording into `options.path`, and its end, with a notification.
     void start_recording(const RosRecordingOptions& options);
+    void recording_finished(const RosRecording& recording);
     void stop_recording();
     // While a bag is open, the keys that play and pan drive it.
     void update_bag_keys();

@@ -753,6 +753,8 @@ bool RosPluginWindow::background_tick()
     {
         if (const std::string error = recording->take_error(); !error.empty())
             host_.toasts().error("Bag recording", error);
+        if (recording->take_finished())
+            recording_finished(*recording);
     }
 
     const double now_s = steady_seconds();
@@ -786,7 +788,7 @@ bool RosPluginWindow::background_tick()
 
     const BagPlayer* player = plugin_.core().bag_player();
     if (fed || (player && player->is_open() && player->is_playing())
-        || (recording && recording->active()) || video_->active())
+        || (recording && (recording->active() || recording->saving())) || video_->active())
         return true;
     for (const std::string& id : panel_ids_)
     {
@@ -1278,19 +1280,37 @@ void RosPluginWindow::start_recording(const RosRecordingOptions& options)
     RosRecording* recording = plugin_.recording();
     std::string   error;
     if (!recording || !recording->start(options, error))
+    {
         host_.toasts().error("Could not start recording", error);
-    else
-        host_.toasts().info("Recording to " + recording->path());
+        return;
+    }
+    host_.toasts().info("Recording to " + recording->path());
+    std::string skipped;
+    size_t      count = 0;
+    for (const RecordedTopic& topic : recording->topics())
+    {
+        if (!topic.skipped.empty() && ++count <= 5)
+            skipped += topic.name + ": " + topic.skipped + "\n";
+    }
+    if (count > 0)
+        host_.toasts().warning(
+            std::to_string(count) + (count == 1 ? " topic is" : " topics are") + " not recorded",
+            skipped);
+}
+
+void RosPluginWindow::recording_finished(const RosRecording& recording)
+{
+    host_.toasts().success("Recorded " + std::to_string(recording.messages()) + " messages",
+                           recording.path());
+    if (const std::string silent = silent_topics_text(recording.topics()); !silent.empty())
+        host_.toasts().warning("Some topics are empty in the bag", silent);
 }
 
 void RosPluginWindow::stop_recording()
 {
     RosRecording* recording = plugin_.recording();
-    if (!recording || !recording->active())
-        return;
-    recording->stop();
-    host_.toasts().success("Recorded " + std::to_string(recording->messages()) + " messages",
-                           recording->path());
+    if (recording)
+        recording->stop();   // poll() reports the finished bag
 }
 
 void RosPluginWindow::run_bag_action(RosBagTransport::Action action)

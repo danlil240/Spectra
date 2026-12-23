@@ -62,10 +62,15 @@ summarise the main changes rather than listing every commit.
 - What only the old `spectra-ros` window had: a time window per plot, the plot templates (Compare
   Fields, Multi-Axis, Diagnostics View, Rate Monitor), saving `.spectra-ros-session` files, the
   `ros.export.*` commands with `SPECTRA_ROS_EXPORT_DIR`, the "behind by" note on slow plots, the
-  series controls in Topic Statistics (use the Inspector), and moving a live line to another plot.
-  Importing a session into the open one is now File > Open, which adds its plots. Closing a bag leaves
-  its lines in the plots; they do not turn back to live data. Ctrl+Shift+D copies the plotted data,
-  not Ctrl+C.
+  series controls in Topic Statistics (use the Inspector), a clock per plot (Live Plots sets it for the
+  window), moving a live line to another plot, the scale and offset of lines from a bag, the progress
+  of a loading bag, Clear All Plots, Pause All Scroll and Resume All Scroll, and the menus Recent Bags
+  and Recent Sessions (the start page lists opened bag files). Importing a session into the open one is
+  now File > Open, which adds its plots. Ctrl+Shift+D copies the plotted data, not Ctrl+C.
+- Opening a bag in `spectra-ros` no longer turns the plots on screen into plots of the bag, or changes
+  the panel layout. Live lines stay live, plots still waiting for their topic are filled from the bag, and
+  Bag Playback opens; a bag on the command line still starts with the bag-review layout. Closing a bag
+  leaves its lines in the plots; they do not turn back to live data.
 - The `ros2_demo` example.
 
 ### Fixed

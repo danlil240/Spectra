@@ -374,6 +374,15 @@ AxesBase* slot_axes(Figure& fig, size_t i)
     return nullptr;
 }
 
+std::vector<bool> legends_kept_inside(Figure& fig, size_t slots)
+{
+    std::vector<bool> keep(slots, false);
+    for (size_t i = 0; i < slots; ++i)
+        if (const AxesBase* a = slot_axes(fig, i))
+            keep[i] = legend_layout::keeps_side(*a);
+    return keep;
+}
+
 // Hide the tick labels of inner shared axes: x on axes with an x-share peer
 // below them in the same column, y on axes with a y-share peer to their left
 // in the same row (matplotlib's label_outer for sharex / sharey).
@@ -435,10 +444,13 @@ void apply_subplot_layout(Figure&                  fig,
     room.left.assign(cols, margins.left);
     room.top.assign(rows, margins.top);
     room.bottom.assign(rows, margins.bottom);
-    apply_subplot_layout(fig, rects, room);
+    apply_subplot_layout(fig, rects, room, legends_kept_inside(fig, rects.size()));
 }
 
-void apply_subplot_layout(Figure& fig, const std::vector<Rect>& rects, const SubplotRoom& room)
+void apply_subplot_layout(Figure&                  fig,
+                          const std::vector<Rect>& rects,
+                          const SubplotRoom&       room,
+                          const std::vector<bool>& keep_legend_inside)
 {
     const int    cols  = std::max(1, fig.grid_cols());
     const size_t slots = rects.size();
@@ -458,8 +470,9 @@ void apply_subplot_layout(Figure& fig, const std::vector<Rect>& rects, const Sub
         AxesBase* a = slot_axes(fig, i);
         if (!a)
             continue;
-        legend_w[i] = legend_layout::reserved_width(*a, fig.legend(), rects[i]);
-        auto* a2    = dynamic_cast<Axes*>(a);
+        legend_w[i] =
+            legend_layout::reserved_width(*a, fig.legend(), rects[i], 0.0f, keep_legend_inside[i]);
+        auto* a2 = dynamic_cast<Axes*>(a);
         if (!a2)
             continue;
         a2->set_viewport(rects[i], legend_w[i]);   // provisional: tick count follows the height
@@ -508,7 +521,8 @@ void apply_subplot_layout(Figure& fig, const std::vector<Rect>& rects, const Sub
             const float w = legend_layout::reserved_width(*fig.axes()[i],
                                                           fig.legend(),
                                                           rects[i],
-                                                          col_strip[col]);
+                                                          col_strip[col],
+                                                          keep_legend_inside[i]);
             if (w > 0.0f)
             {
                 legend_w[i]    = w;
@@ -631,6 +645,9 @@ float layout_figure(Figure&                               fig,
     for (Axes* a : axes_with_twins(fig))
         update_layout_hold(*a, text_scale, content.w, content.h, now);
 
+    // Before the provisional viewports below: they mark axes as laid out.
+    const std::vector<bool> keep_legend_inside = legends_kept_inside(fig, slots);
+
     // Manual spacing first: the final one when constrained layout is off, the
     // provisional viewports the labels are measured at otherwise.
     std::vector<AxesDecorations> decor(slots);
@@ -653,7 +670,12 @@ float layout_figure(Figure&                               fig,
             Axes* a = fig.axes()[i].get();
             if (!a)
                 continue;
-            a->set_viewport(rects0[i], legend_layout::reserved_width(*a, fig.legend(), rects0[i]));
+            a->set_viewport(rects0[i],
+                            legend_layout::reserved_width(*a,
+                                                          fig.legend(),
+                                                          rects0[i],
+                                                          0.0f,
+                                                          keep_legend_inside[i]));
             decor[i] = measure_decorations(*a);
         }
         sp = compute_figure_spacing(fig, decor, content.w, content.h - band, outer, text_scale);
@@ -699,7 +721,7 @@ float layout_figure(Figure&                               fig,
         room.bottom[r]  = std::max(0.0f, sp.row_gaps[r] - top_need);
         room.top[r + 1] = std::max(0.0f, sp.row_gaps[r] - bottom_need);
     }
-    apply_subplot_layout(fig, rects, room);
+    apply_subplot_layout(fig, rects, room, keep_legend_inside);
 
     if (band > 0.0f && !rects.empty())
     {

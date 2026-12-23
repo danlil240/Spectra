@@ -1535,16 +1535,14 @@ void ImGuiIntegration::draw_plot_overlays(Figure& figure)
         const float overlay_ui_scale =
             ImGui::GetStyle().FontScaleMain * ImGui::GetStyle().FontScaleDpi;
 
-        const auto& all_axes = figure.all_axes();
-        for (int ai = 0; ai < static_cast<int>(all_axes.size()); ++ai)
+        const auto draw_for = [&](const AxesBase* ax, size_t index)
         {
-            const auto& ax = all_axes[static_cast<size_t>(ai)];
             if (!ax)
-                continue;
+                return;
 
             Rect vp = ax->viewport();
             if (vp.w <= 0.0f || vp.h <= 0.0f)
-                continue;
+                return;
 
             bool is_hovered = (io.MousePos.x >= vp.x && io.MousePos.x <= vp.x + vp.w
                                && io.MousePos.y >= vp.y && io.MousePos.y <= vp.y + vp.h);
@@ -1559,7 +1557,7 @@ void ImGuiIntegration::draw_plot_overlays(Figure& figure)
             ctx.is_hovered = is_hovered;
             ctx.figure_id =
                 static_cast<uint32_t>(reinterpret_cast<uintptr_t>(&figure) & 0xFFFFFFFF);
-            ctx.axes_index   = ai;
+            ctx.axes_index   = static_cast<int>(index);
             ctx.series_count = static_cast<int>(ax->series().size());
             ctx.draw_list    = static_cast<void*>(overlay_dl);
             ctx.theme        = theme_mgr_ ? &theme_mgr_->colors() : nullptr;
@@ -1567,7 +1565,11 @@ void ImGuiIntegration::draw_plot_overlays(Figure& figure)
             ctx.font_size    = ImGui::GetFontSize();
 
             overlay_registry_->draw_all(ctx);
-        }
+        };
+        for (size_t i = 0; i < figure.axes().size(); ++i)
+            draw_for(figure.axes()[i].get(), i);
+        for (size_t i = 0; i < figure.all_axes().size(); ++i)
+            draw_for(figure.all_axes()[i].get(), i);
     }
 }
 

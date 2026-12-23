@@ -649,7 +649,8 @@ void App::run_multiproc()
         if (scheduler)
             scheduler->begin_frame();
 
-        int  timeout_ms     = scheduler ? 0 : 1000;
+        // Without an animation: how soon data from another thread shows.
+        int  timeout_ms     = scheduler ? 0 : 33;
         bool exit_requested = false;
 
         while (true)
@@ -688,6 +689,14 @@ void App::run_multiproc()
             if (!send_msg(*conn, ipc::MessageType::EVT_HEARTBEAT, session_id, window_id, {}))
                 break;
             last_heartbeat = now;
+        }
+
+        for (auto id : registry_.all_ids())
+        {
+            Figure* fig  = registry_.get(id);
+            auto    sent = sent_docs.find(id);
+            if (fig && ipc::take_new_data(*fig) && !scheduler && sent != sent_docs.end())
+                sync_document(*fig, sent->second);
         }
 
         if (scheduler)

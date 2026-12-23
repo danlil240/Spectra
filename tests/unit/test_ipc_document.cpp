@@ -547,3 +547,20 @@ TEST(IpcDocument, AStructureChangeKeepsTheReceiversSamples)
     test::expect_same_doc(capture_document(*built), capture_document(app));
     test::expect_same_samples(test::samples_of(*built, BLOCK), test::samples_of(app, BLOCK));
 }
+
+// A figure without an animation: points another thread adds were never sent.
+TEST(IpcDocument, PointsOfAnotherThreadAreNewData)
+{
+    Figure             fig;
+    std::vector<float> v = {0.f, 1.f};
+    auto&              line = fig.subplot(1, 1, 1).line(v, v);
+    line.set_thread_safe(true);
+    line.clear_dirty();
+    EXPECT_FALSE(ipc::take_new_data(fig));
+    std::thread([&] { line.append(2.f, 5.f); }).join();
+    EXPECT_TRUE(ipc::take_new_data(fig));
+    ASSERT_EQ(line.point_count(), 3u);
+    EXPECT_EQ(line.y_data()[2], 5.f);
+    line.clear_dirty();   // sent
+    EXPECT_FALSE(ipc::take_new_data(fig));
+}

@@ -21,6 +21,7 @@
     #include "ui/input/input.hpp"
     #include "legend_interaction.hpp"
     #include "offview_hint.hpp"
+    #include "sample_blocks.hpp"
     #include "ui/commands/undo_manager.hpp"
     #include "ui/input/region_select.hpp"
     #include "tooltip.hpp"
@@ -535,6 +536,20 @@ class DataInteraction
     // so it stays in the correct subplot when the cursor moves.
     LivePtr<Axes>  region_axes_                = nullptr;
     mutable size_t last_query_points_examined_ = 0;
+    // What the result of the search depends on, and its last result: an animation
+    // under a resting pointer does not repeat a long search.  Empty with 3D axes.
+    void nearest_key(const CursorReadout& cursor, Figure& figure, std::vector<double>& key) const;
+    NearestPointResult          search_nearest(const CursorReadout& cursor, Figure& figure) const;
+    mutable std::vector<double> nearest_key_, nearest_key_scratch_;
+    mutable NearestPointResult  nearest_result_;
+
+    // For the search for the nearest sample, of series in unsorted order.
+    const SampleBlocks&               sample_blocks(const Series&           series,
+                                                    const data::SampleView& x,
+                                                    const data::SampleView& y,
+                                                    size_t                  count) const;
+    mutable std::vector<SampleBlocks> sample_blocks_;
+    mutable std::vector<double>       block_distance_;   // reused by each search
 };
 
 }   // namespace spectra

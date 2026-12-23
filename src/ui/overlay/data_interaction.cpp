@@ -2023,9 +2023,75 @@ void DataInteraction::end_annotation_drag()
     annotations_.end_drag();
 }
 
+const SampleBlocks& DataInteraction::sample_blocks(const Series&           series,
+                                                   const data::SampleView& x,
+                                                   const data::SampleView& y,
+                                                   size_t                  count) const
+{
+    auto it = std::find_if(sample_blocks_.begin(),
+                           sample_blocks_.end(),
+                           [&](const SampleBlocks& b) { return b.series == series.instance_id(); });
+    if (it == sample_blocks_.end())
+    {
+        it         = sample_blocks_.emplace(sample_blocks_.end());
+        it->series = series.instance_id();
+    }
+    if (it->count != count || it->generation != series.change_generation())
+    {
+        it->generation = series.change_generation();
+        it->build(x, y, count);
+    }
+    it->used = true;
+    return *it;
+}
+
+void DataInteraction::nearest_key(const CursorReadout& cursor,
+                                  Figure&              figure,
+                                  std::vector<double>& key) const
+{
+    key.clear();
+    for (const auto& ax : figure.all_axes())
+        if (dynamic_cast<const Axes3D*>(ax.get()))
+            return;
+    // IDs and generations are counters, exact as doubles.
+    const auto add = [&](auto... v) { (key.push_back(static_cast<double>(v)), ...); };
+    add(figure.instance_id(),
+        cursor.valid,
+        cursor.screen_x,
+        cursor.screen_y,
+        tooltip_.snap_radius());
+    for (const Axes* ax : axes_with_twins(figure))
+    {
+        const Rect&      vp = ax->viewport();
+        const AxisLimits x  = ax->x_limits();
+        const AxisLimits y  = ax->y_limits();
+        add(ax->instance_id(), vp.x, vp.y, vp.w, vp.h, x.min, x.max, y.min, y.max);
+        add(static_cast<int>(ax->xscale()), static_cast<int>(ax->yscale()), ax->series().size());
+        for (const auto& s : ax->series())
+            if (s)
+                add(s->instance_id(), s->change_generation(), s->visible());
+    }
+}
+
 NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Figure& figure) const
 {
+    nearest_key(cursor, figure, nearest_key_scratch_);
+    if (!nearest_key_scratch_.empty() && nearest_key_scratch_ == nearest_key_)
+    {
+        last_query_points_examined_ = 0;
+        return nearest_result_;
+    }
+    nearest_result_ = search_nearest(cursor, figure);
+    std::swap(nearest_key_, nearest_key_scratch_);
+    return nearest_result_;
+}
+
+NearestPointResult DataInteraction::search_nearest(const CursorReadout& cursor,
+                                                   Figure&              figure) const
+{
     last_query_points_examined_ = 0;
+    for (SampleBlocks& b : sample_blocks_)
+        b.used = false;
     NearestPointResult best;
     best.found       = false;
     best.distance_px = std::numeric_limits<float>::max();
@@ -2398,18 +2464,44 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
                              probe::sorted_window(x_data.first(count), at, at).begin);
             }
 
-            scan_polyline(
-                s,
-                series_counter,
-                query_begin,
-                query_end,
-                [&](size_t i) { return x_data[i]; },
-                [&](size_t i) { return y_data[i]; },
-                true,
-                has_line,
-                HoverHitKind::Segment);
+            const auto scan = [&](size_t b, size_t e)
+            {
+                scan_polyline(
+                    s,
+                    series_counter,
+                    b,
+                    e,
+                    [&](size_t i) { return x_data[i]; },
+                    [&](size_t i) { return y_data[i]; },
+                    true,
+                    has_line,
+                    HoverHitKind::Segment);
+            };
+            if (x_sorted || count < 16 * SampleBlocks::BLOCK)
+            {
+                scan(query_begin, query_end);
+                continue;
+            }
+
+            // Unsorted: only the blocks near the pointer, the nearest one first.
+            const SampleBlocks& blocks = sample_blocks(*s, x_data, y_data, count);
+            block_distance_.clear();
+            for (const SampleBlocks::Box& box : blocks.boxes)
+                block_distance_.push_back(
+                    distance2_to_box(map, box, s->x_offset(), s->y_offset(), cx, cy));
+            const auto scan_block = [&](size_t b)
+            { scan(b * SampleBlocks::BLOCK, std::min(count, (b + 1) * SampleBlocks::BLOCK + 1)); };
+            const auto first =
+                static_cast<size_t>(std::min_element(block_distance_.begin(), block_distance_.end())
+                                    - block_distance_.begin());
+            if (std::isfinite(block_distance_[first]))
+                scan_block(first);
+            for (size_t b = 0; b < block_distance_.size(); ++b)
+                if (b != first && (block_distance_[b] < best_dist2 || block_distance_[b] <= snap2))
+                    scan_block(b);
         }
     }
+    std::erase_if(sample_blocks_, [](const SampleBlocks& b) { return !b.used; });
 
     // Pick between the vertex, segment and area candidates.
     if (seg_best.found && seg_dist2 <= snap2)

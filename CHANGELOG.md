@@ -34,9 +34,9 @@ summarise the main changes rather than listing every commit.
 - An add-on can keep its settings in the window's `.spectra` file.
 - **Python on Windows:** `pip install spectra-plot` works there, with plot windows, live data, `savefig`
   and notebooks (Windows 10 1803 or newer). The wheel does not contain the app.
-- **C++ on Windows:** C++ apps can show their figures through `spectra-backend` (`SPECTRA_SOCKET` or
-  `AppConfig::socket_path`), `spectra` attaches to a backend that already runs, and topics can be
-  published and plotted between programs.
+- **C++ and Rust on Windows:** C++ apps can show their figures through `spectra-backend`
+  (`SPECTRA_SOCKET` or `AppConfig::socket_path`), `spectra` attaches to a backend that already runs,
+  topics can be published and plotted between programs, and the Rust client connects.
 - The macOS wheels contain the library for `EmbedSurface`, the notebook canvas and
   `Session(transport="local")`.
 - **Python without a backend process:** `Session(transport="local")`, or `SPECTRA_TRANSPORT=local` for

@@ -47,6 +47,8 @@ mod set_properties_it;
 mod style;
 mod topic;
 mod transport;
+#[cfg(windows)]
+mod windows;
 
 pub use animation::{Animator, FramePacer};
 pub use annotation::{Halo, TextAnnotation, TextBox, TextOptions};

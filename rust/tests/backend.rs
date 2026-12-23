@@ -4,10 +4,14 @@
 //! need a display, e.g. `xvfb-run -a cargo test`). Each test gets its own
 //! session on one private broker socket.
 
+#[cfg(unix)]
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+#[cfg(windows)]
+use uds_windows::UnixStream;
 
 use spectra_plot::*;
 
@@ -67,7 +71,6 @@ fn assert_png(path: &std::path::Path) {
 }
 
 /// A program that shows no window leaves no backend behind.
-#[cfg(unix)]
 #[test]
 fn the_backend_ends_with_its_last_client() {
     if socket().is_none() {
@@ -76,10 +79,10 @@ fn the_backend_ends_with_its_last_client() {
     let sock = std::env::temp_dir().join(format!("spectra-rust-end-{}.sock", std::process::id()));
     let s = connect(&sock.display().to_string());
     s.figure("a").unwrap();
-    assert!(std::os::unix::net::UnixStream::connect(&sock).is_ok());
+    assert!(UnixStream::connect(&sock).is_ok());
     drop(s);
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while std::os::unix::net::UnixStream::connect(&sock).is_ok() {
+    while UnixStream::connect(&sock).is_ok() {
         assert!(
             std::time::Instant::now() < deadline,
             "the backend still runs"

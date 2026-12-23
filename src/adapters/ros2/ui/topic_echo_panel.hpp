@@ -84,7 +84,6 @@ struct EchoFieldValue
     };
     Exact    exact{Exact::No};
     uint64_t bits{0};
-    bool     is_open{false};   // tree-node open state (render thread only)
 };
 
 // ---------------------------------------------------------------------------
@@ -344,9 +343,9 @@ class TopicEchoPanel
     void draw_controls();
     void draw_view_mode_bar();
     void draw_message_list(const Messages& snap, const EchoMessage& shown);
-    void draw_message_content(const EchoMessage& msg);
-    void draw_message_tree(EchoMessage& msg);
-    void draw_field_node(EchoFieldValue&                    fv,
+    void draw_message_content(const std::shared_ptr<const EchoMessage>& msg);
+    void draw_message_tree(const EchoMessage& msg);
+    void draw_field_node(const EchoFieldValue&              fv,
                          size_t&                            idx,
                          const std::vector<EchoFieldValue>& all_fields);
 
@@ -401,9 +400,14 @@ class TopicEchoPanel
     bool         echo_live_{true};
     char         message_filter_[96]{};
 
-    bool   bag_echo_mode_{false};
-    double bag_playhead_sec_{0.0};
-    bool   bag_playhead_follow_{true};
+    // The Raw or JSON text of the message on screen, made once.
+    std::shared_ptr<const EchoMessage> view_text_of_;
+    bool                               view_text_json_{false};
+    std::string                        view_text_;
+
+    std::atomic<bool> bag_echo_mode_{false};   // read by the callback
+    double            bag_playhead_sec_{0.0};
+    bool              bag_playhead_follow_{true};
 
     std::shared_ptr<const EchoMessage> message_to_show(const Messages& snap) const;
     int                                find_nearest_bag_message_index(const Messages& snap) const;

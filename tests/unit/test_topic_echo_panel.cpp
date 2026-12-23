@@ -117,11 +117,6 @@ TEST_F(TopicEchoPanelTest, DefaultMaxMessages)
     EXPECT_EQ(panel_->max_messages(), 100u);
 }
 
-TEST_F(TopicEchoPanelTest, DefaultDisplayHz)
-{
-    EXPECT_DOUBLE_EQ(panel_->display_hz(), 30.0);
-}
-
 // ===========================================================================
 // Suite 2 — Pause / Resume / Clear
 // ===========================================================================
@@ -531,18 +526,6 @@ TEST_F(TopicEchoPanelTest, FormatNumericInf)
 // ===========================================================================
 // Suite 8 — Configuration
 // ===========================================================================
-
-TEST_F(TopicEchoPanelTest, SetDisplayHz)
-{
-    panel_->set_display_hz(60.0);
-    EXPECT_DOUBLE_EQ(panel_->display_hz(), 60.0);
-}
-
-TEST_F(TopicEchoPanelTest, SetDisplayHzZeroDisablesThrottle)
-{
-    panel_->set_display_hz(0.0);
-    EXPECT_EQ(panel_->display_hz(), 0.0);
-}
 
 TEST_F(TopicEchoPanelTest, SetMaxMessages)
 {

@@ -1651,6 +1651,79 @@ TEST_F(FileModelFixture, SaveThenOpenRestoresFiguresWithData)
     fs::remove_all(dir);
 }
 
+// Linked axes are linked again after the file is opened, in the figure they
+// were linked in; linking is an edit that Save keeps.
+TEST_F(FileModelFixture, AxisLinksAreSavedWithTheFile)
+{
+    const fs::path dir     = fresh_dir("links");
+    const auto     subplot = []()
+    {
+        auto fig = std::make_unique<Figure>();
+        for (int i = 1; i <= 2; ++i)
+            fig->subplot(2, 1, i).line(std::vector<float>{0.0f, 1.0f},
+                                       std::vector<float>{0.0f, 1.0f});
+        return fig;
+    };
+    const FigureId first  = registry_.register_figure(subplot());
+    const FigureId second = registry_.register_figure(subplot());
+    auto&          ui     = build(first);
+    if (ui.fig_mgr->count() < 2u)
+        ui.fig_mgr->add_figure(second, FigureState{});
+    ASSERT_EQ(ui.fig_mgr->figure_ids(), (std::vector<FigureId>{first, second}));
+    const std::string path = (dir / "links.spectra").string();
+    ui.document.set_path(path);
+    ASSERT_TRUE(ui.cmd_registry.execute("file.save"));
+    ui.document.detect_changes();
+    ASSERT_FALSE(ui.document.is_modified());
+
+    ui.fig_mgr->switch_to(second);
+    ASSERT_TRUE(ui.cmd_registry.execute("axes.link_x"));
+    ASSERT_TRUE(ui.axis_link_mgr.is_linked(registry_.get(second)->axes()[0].get()));
+    ui.document.detect_changes();
+    EXPECT_TRUE(ui.document.is_modified()) << "linking changes what Save writes";
+    ASSERT_TRUE(ui.cmd_registry.execute("file.save"));
+
+    ui_ctx_.reset();
+    auto& ui2 = build(INVALID_FIGURE_ID);
+    ASSERT_TRUE(ui2.open_file_fn(path));
+    ASSERT_EQ(ui2.fig_mgr->count(), 2u);
+    Figure* a = registry_.get(ui2.fig_mgr->figure_ids()[0]);
+    Figure* b = registry_.get(ui2.fig_mgr->figure_ids()[1]);
+    ASSERT_TRUE(a && b && b->axes().size() == 2u);
+    EXPECT_FALSE(ui2.axis_link_mgr.is_linked(a->axes()[0].get()));
+    EXPECT_EQ(ui2.axis_link_mgr.linked_peers(b->axes()[0].get()),
+              std::vector<Axes*>{b->axes_mut()[1].get()});
+    const auto groups = ui2.axis_link_mgr.groups_for(b->axes()[0].get());
+    ASSERT_EQ(groups.size(), 1u);
+    EXPECT_EQ(ui2.axis_link_mgr.group(groups[0])->axis, LinkAxis::X);
+    ui2.document.detect_changes();
+    EXPECT_FALSE(ui2.document.is_modified());
+
+    // A layout file brings them back too.
+    std::vector<Axes*> all;
+    for (Figure* fig : {a, b})
+        for (auto& ax : fig->axes_mut())
+            all.push_back(ax.get());
+    WorkspaceData layout   = Workspace::capture({a, b}, 1, "", true, 0.0f, false);
+    layout.axis_link_state = ui2.axis_link_mgr.serialize(
+        [&all](const Axes* ax)
+        { return static_cast<int>(std::find(all.begin(), all.end(), ax) - all.begin()); });
+    Workspace::make_layout(layout);
+    const std::string layout_path = (dir / "links_layout.spectra").string();
+    ASSERT_TRUE(Workspace::save(layout_path, layout));
+    ui_ctx_.reset();
+    auto& ui3 = build(INVALID_FIGURE_ID);
+    ASSERT_TRUE(ui3.open_file_fn(layout_path));
+    ASSERT_EQ(ui3.fig_mgr->count(), 2u);
+    Figure* c = registry_.get(ui3.fig_mgr->figure_ids()[0]);
+    Figure* d = registry_.get(ui3.fig_mgr->figure_ids()[1]);
+    ASSERT_TRUE(c && d && d->axes().size() == 2u);
+    EXPECT_FALSE(ui3.axis_link_mgr.is_linked(c->axes()[0].get()));
+    EXPECT_EQ(ui3.axis_link_mgr.linked_peers(d->axes()[0].get()),
+              std::vector<Axes*>{d->axes_mut()[1].get()});
+    fs::remove_all(dir);
+}
+
 // Add-on settings come back with the file, before anything else needs them,
 // and stay in it when the add-on is not there.
 TEST_F(FileModelFixture, AddonSettingsAreSavedWithTheFile)

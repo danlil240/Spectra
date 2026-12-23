@@ -425,11 +425,11 @@ TEST(SeriesDraws, FillAndOutlineColours)
 TEST(SeriesDraws, StemHeadsSitOnTheTips)
 {
     const auto d = draws_of([](Axes& ax) { ax.stem(kX, kY); });
-    EXPECT_EQ(pipelines(d), "line scatter scatter scatter scatter scatter");
-    ASSERT_EQ(d.size(), 1 + kX.size());
-    // Three points per stem: baseline, tip, break.
-    for (size_t i = 0; i < kX.size(); ++i)
-        EXPECT_EQ(d[i + 1].first_instance, i * 3 + 1);
+    ASSERT_EQ(pipelines(d), "line scatter");
+    EXPECT_EQ(d[1].instances, kX.size());
+    // Three points per stem: baseline, tip, break.  Every third, from the second.
+    EXPECT_EQ(d[1].first_instance, 0u);
+    EXPECT_EQ(d[1].pc.line_style, 1u << 16 | 3u);
 }
 
 TEST(SeriesDraws, ShapeArrowheadsAreOpaque)

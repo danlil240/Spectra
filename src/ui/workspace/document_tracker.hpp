@@ -49,6 +49,8 @@ class DocumentTracker
     bool is_modified() const;
     // True for every tracked figure after mark_modified().
     bool is_figure_modified(FigureId id) const;
+    // True for the figures the last mark_saved() covered: those in the file.
+    bool was_saved(FigureId id) const;
     // Number of modified figures (structure changes not counted).
     size_t modified_figure_count() const;
 
@@ -60,6 +62,7 @@ class DocumentTracker
         bool     modified = false;
     };
     std::unordered_map<FigureId, Entry> figures_;
+    std::vector<FigureId>               saved_ids_;
     Entry                               structure_;
     bool                                initialized_ = false;
     bool                                forced_      = false;

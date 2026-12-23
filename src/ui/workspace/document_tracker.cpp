@@ -1,5 +1,6 @@
 #include "document_tracker.hpp"
 
+#include <algorithm>
 #include <cstring>
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
@@ -181,8 +182,12 @@ void DocumentTracker::absorb(const Snapshot& now)
 void DocumentTracker::mark_saved(const Snapshot& now)
 {
     figures_.clear();
+    saved_ids_.clear();
     for (const auto& [id, fp] : now.figures)
+    {
         figures_[id] = Entry{fp, fp, false};
+        saved_ids_.push_back(id);
+    }
     structure_   = Entry{now.structure, now.structure, false};
     initialized_ = true;
     forced_      = false;
@@ -208,6 +213,11 @@ bool DocumentTracker::is_figure_modified(FigureId id) const
     // A document-wide mark (restored autosave, merged open) cannot say which
     // figure changed: treat every figure as modified so closing one prompts.
     return forced_ || it->second.modified;
+}
+
+bool DocumentTracker::was_saved(FigureId id) const
+{
+    return std::find(saved_ids_.begin(), saved_ids_.end(), id) != saved_ids_.end();
 }
 
 size_t DocumentTracker::modified_figure_count() const

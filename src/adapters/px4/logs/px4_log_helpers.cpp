@@ -184,7 +184,7 @@ std::string log_field_summary(std::string_view        type,
         text += rate < 1.0 ? std::format(", {:.2f} Hz", rate) : std::format(", {:.1f} Hz", rate);
     double lo  = 0.0;
     double hi  = 0.0;
-    bool  any = false;
+    bool   any = false;
     for (size_t i = 0; i < n; ++i)
     {
         const double v = values[i];
@@ -493,8 +493,16 @@ std::vector<size_t> filter_parameter_order(std::span<const ParamRow> rows,
 
 std::string parameter_value_text(double value, bool is_float)
 {
-    return is_float ? std::format("{:.6f}", value)
+    return is_float ? std::format("{:.7g}", value)
                     : std::format("{}", static_cast<long long>(std::llround(value)));
+}
+
+std::string info_value_text(const ULogInfoMessage& info)
+{
+    const auto* raw = std::get_if<std::string>(&info.value);
+    if (raw && !info.type_str.starts_with("char"))
+        return std::format("{} bytes", raw->size());
+    return info.as_string();
 }
 
 std::string parameter_change_text(const ParamRow& row, double time_offset_s)

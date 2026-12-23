@@ -250,6 +250,9 @@ std::vector<size_t> filter_parameter_order(std::span<const ParamRow> rows,
 // "0.150000" for a float, "3" for an integer parameter.
 std::string parameter_value_text(double value, bool is_float);
 
+// The value of an information record; its size when it is binary data.
+std::string info_value_text(const ULogInfoMessage& info);
+
 // "12.340 s -> 0.5" (first change time minus `time_offset_s`, value after the
 // last change), with " (3 changes)" when there were several; empty when the
 // row did not change.

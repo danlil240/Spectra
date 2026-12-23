@@ -708,7 +708,7 @@ bool ULogReader::parse_header(const uint8_t* data, size_t size)
     // Check magic bytes.
     if (std::memcmp(data, k_magic, k_magic_size) != 0)
     {
-        last_error_ = "ULogReader: invalid ULog magic bytes";
+        last_error_ = "this is not a ULog file";
         return false;
     }
 

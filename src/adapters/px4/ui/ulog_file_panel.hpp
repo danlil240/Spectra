@@ -161,6 +161,9 @@ class ULogFilePanel
         const Px4TopicLister* mgr{nullptr};
         uint64_t              generation{static_cast<uint64_t>(-1)};
         std::vector<TopicRow> rows;
+        // What `filter` leaves of each row.
+        std::string             filter;
+        std::vector<TopicMatch> matches;
     };
     const std::vector<TopicRow>& topic_rows(const ULogReader&     reader,
                                             const Px4TopicLister& mgr,

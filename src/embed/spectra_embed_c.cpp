@@ -11,7 +11,9 @@
 #include <spectra/plot_style.hpp>
 
 #include "../daemon/local_client.hpp"
+#include "../doc/doc_state.hpp"
 #include "../ipc/codec.hpp"
+#include "../ipc/figure_document.hpp"
 #include "embed_detail.hpp"
 
 #include <algorithm>
@@ -20,7 +22,10 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <type_traits>
 #include <unordered_map>
+#include <variant>
 #include <vector>
 
 // Opaque handle wrappers — the C API uses pointers to these.
@@ -333,6 +338,99 @@ static void c_guard_void(F&& body) noexcept
     {
         set_last_error("unknown C++ exception");
     }
+}
+
+// ── Properties by name ───────────────────────────────────────────────────────
+
+enum NodeType
+{
+    NODE_FIGURE = 1,
+    NODE_AXES,
+    NODE_ANNOTATION,
+    NODE_SERIES
+};
+
+static spectra::TextAnnotation* c_annotation_at(SpectraAxes* ax, int index);
+
+// Calls @p use with the C++ object of @p node, and the name of its state table
+// (the series type's own one with @p own_table).  Throws for a bad node.
+template <typename F>
+static auto with_node(const SpectraNode& node, bool own_table, F&& use)
+{
+    if (node.handle && (node.type == NODE_SERIES || !own_table))
+    {
+        if (node.type == NODE_FIGURE)
+            return use(*static_cast<SpectraFigure*>(node.handle)->ptr, "FigureState");
+        if (node.type == NODE_AXES)
+        {
+            auto* ax = static_cast<SpectraAxes*>(node.handle);
+            return ax->axes_3d ? use(*ax->axes_3d, "Axes3DState") : use(*ax->axes_2d, "AxesState");
+        }
+        if (node.type == NODE_ANNOTATION)
+        {
+            if (auto* note = c_annotation_at(static_cast<SpectraAxes*>(node.handle), node.index))
+                return use(*note, "AnnotationState");
+        }
+        if (node.type == NODE_SERIES)
+        {
+            auto& series = *static_cast<SpectraSeries*>(node.handle)->ptr;
+            return use(series, own_table ? spectra::doc::kind_table_name(series) : "SeriesState");
+        }
+    }
+    throw std::invalid_argument("not a node of a plot");
+}
+
+static int set_state(const SpectraNode&        node,
+                     bool                      own_table,
+                     std::span<const uint16_t> props,
+                     std::span<const uint8_t>  state)
+{
+    const bool ok =
+        with_node(node,
+                  own_table,
+                  [&](auto& object, const char*)
+                  {
+                      if constexpr (std::is_same_v<decltype(object), spectra::Series&>)
+                          if (own_table)
+                              return spectra::doc::set_kind_properties(object, props, state);
+                      return spectra::doc::set_properties(object, props, state);
+                  });
+    if (!ok)
+        throw std::invalid_argument(
+            "the state does not verify, or a property ID is not one of the node's");
+    return 1;
+}
+
+static int set_named(SpectraNode                        node,
+                     const char*                        name,
+                     const spectra::doc::PropertyValue& value) noexcept
+{
+    auto body = [&]() -> int
+    {
+        if (!name)
+            throw std::invalid_argument("property name is NULL");
+        const auto table = [](auto&, const char* t) { return std::string_view(t); };
+        // Every series' table, then its type's own.
+        std::string why;
+        bool        own = false;
+        auto p = spectra::doc::named_property(with_node(node, false, table), name, value, &why);
+        if (!p && node.type == NODE_SERIES)
+        {
+            // The first reason stands when the name is in the first table.
+            const auto common = with_node(node, false, table);
+            const bool known =
+                spectra::doc::named_property(common, name, std::monostate{}).has_value();
+            if (!known)
+            {
+                own = true;
+                p   = spectra::doc::named_property(with_node(node, true, table), name, value, &why);
+            }
+        }
+        if (!p)
+            throw std::invalid_argument(why);
+        return set_state(node, own, {&p->id, 1}, p->state);
+    };
+    return c_guard<int>(0, body);
 }
 
 // Annotation @p index of a 2D axes handle, or nullptr.
@@ -1990,6 +2088,98 @@ extern "C"
     {
         auto body = [&]() { delete[] pixels; };
         c_guard_void(body);
+    }
+
+    // ── Any property ────────────────────────────────────────────────────────────
+
+    SpectraNode spectra_figure_node(SpectraFigure* fig)
+    {
+        return {fig, NODE_FIGURE, 0};
+    }
+
+    SpectraNode spectra_axes_node(SpectraAxes* ax)
+    {
+        return {ax, NODE_AXES, 0};
+    }
+
+    SpectraNode spectra_annotation_node(SpectraAxes* ax, int index)
+    {
+        return {ax, NODE_ANNOTATION, index};
+    }
+
+    SpectraNode spectra_series_node(SpectraSeries* s)
+    {
+        return {s, NODE_SERIES, 0};
+    }
+
+    int spectra_set_bool(SpectraNode node, const char* name, int value)
+    {
+        return set_named(node, name, value != 0);
+    }
+
+    int spectra_set_int(SpectraNode node, const char* name, int64_t value)
+    {
+        return set_named(node, name, value);
+    }
+
+    int spectra_set_float(SpectraNode node, const char* name, double value)
+    {
+        return set_named(node, name, value);
+    }
+
+    int spectra_set_string(SpectraNode node, const char* name, const char* value)
+    {
+        return set_named(node, name, std::string_view(value ? value : ""));
+    }
+
+    int spectra_set_color(SpectraNode node, const char* name, float r, float g, float b, float a)
+    {
+        return set_named(node, name, spectra::doc::fb::Color(r, g, b, a));
+    }
+
+    int spectra_set_default(SpectraNode node, const char* name)
+    {
+        return set_named(node, name, std::monostate{});
+    }
+
+    int spectra_set_state(SpectraNode     node,
+                          int             own_table,
+                          const uint16_t* props,
+                          size_t          count,
+                          const uint8_t*  state,
+                          size_t          size)
+    {
+        auto body = [&]() -> int
+        {
+            if ((!props && count) || !state)
+                throw std::invalid_argument("spectra_set_state: null argument");
+            return set_state(node, own_table != 0, {props, count}, {state, size});
+        };
+        return c_guard<int>(0, body);
+    }
+
+    const char* spectra_node_table(SpectraNode node, int own_table)
+    {
+        auto body = [&]
+        { return with_node(node, own_table != 0, [](auto&, const char* t) { return t; }); };
+        return c_guard<const char*>(nullptr, body);
+    }
+
+    uint8_t* spectra_figure_document(SpectraFigure* fig, size_t* size)
+    {
+        if (size)
+            *size = 0;
+        auto body = [&]() -> uint8_t*
+        {
+            if (!fig || !size)
+                throw std::invalid_argument("spectra_figure_document: null argument");
+            const auto doc = spectra::ipc::encode_figure_doc(*fig->ptr);
+            auto*      out = new uint8_t[doc.size() + 1];
+            std::copy(doc.begin(), doc.end(), out);
+            *size = doc.size();
+            return out;
+        };
+        return c_guard<uint8_t*>(nullptr, body);
     }
 
     // ── In-process client ───────────────────────────────────────────────────────

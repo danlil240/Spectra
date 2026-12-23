@@ -9,7 +9,9 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 #include "doc/generated/doc_state_props.hpp"
@@ -310,6 +312,29 @@ bool set_properties(Series&                   series,
 bool set_kind_properties(Series&                   series,
                          std::span<const uint16_t> props,
                          std::span<const uint8_t>  state);
+
+// A value for named_property(); monostate makes the property absent, which
+// for a number, bool or enum is its default.
+using PropertyValue =
+    std::variant<std::monostate, bool, int64_t, double, std::string_view, fb::Color>;
+
+struct NamedProperty
+{
+    uint16_t             id = 0;
+    std::vector<uint8_t> state;   // a buffer of the table that holds it
+};
+
+// Property @p name of node table @p table ("AxesState") with @p value, for
+// set_properties(): numbers, bools, strings, enums (by name or number) and
+// colours.  Nothing, and the reason in @p why, when the table has no such
+// property or the value does not fit its type or range.
+std::optional<NamedProperty> named_property(std::string_view     table,
+                                            std::string_view     name,
+                                            const PropertyValue& value,
+                                            std::string*         why = nullptr);
+
+// The name of the series type's own table: "LineState", "BarState", ...
+const char* kind_table_name(const Series& series);
 
 // encode_samples() one buffer at a time: @p write gets each buffer, which
 // lives only during the call.  False when a buffer cannot be made (as

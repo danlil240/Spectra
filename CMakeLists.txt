@@ -1202,7 +1202,11 @@ elseif(SPECTRA_BUILD_EMBED_SHARED)
     target_include_directories(spectra_embed PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src
         ${CMAKE_CURRENT_BINARY_DIR}/generated
+        ${CMAKE_CURRENT_BINARY_DIR}/generated/flatbuffers   # document state (src/doc)
     )
+    # The C API sets properties through the document state (src/doc).
+    target_include_directories(spectra_embed SYSTEM PRIVATE ${SPECTRA_FLATBUFFERS_INCLUDE_DIRS})
+    add_dependencies(spectra_embed spectra_flatbuffers_gen)
     # When ImGui is enabled, the embed surface uses it for full UI rendering.
     # Forward ImGui include paths so embed_surface.cpp can find imgui headers.
     if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3) AND DEFINED imgui_SOURCE_DIR)

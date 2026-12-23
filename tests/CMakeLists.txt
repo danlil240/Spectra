@@ -419,6 +419,7 @@ set(SPECTRA_UNIT_TESTS
     test_window_placement
     test_tab_title_fit
     test_embed_annotations_c
+    test_embed_properties_c
 )
 
 # Mock transform plugin — shared library loaded by test_plugin_transforms
@@ -643,6 +644,7 @@ set(SPECTRA_GPU_TESTS
     test_3d_lighting
     test_cvd_preview_gpu
     test_embed_annotations_c
+    test_embed_properties_c
     test_ui_shell_welcome_gpu
     test_context_menu_input_gpu
     test_imgui_descriptor_pool_gpu

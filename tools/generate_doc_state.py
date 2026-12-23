@@ -759,7 +759,7 @@ def gen_python_page(nodes: list[Node], schema: dict) -> str:
         "",
         "```python",
         'fig.set(legend_position="TopLeft", margin_left=90)',
-        'ax.set(minor_grid=True, tick_length=8, x_limits=(0, 10), tick_color="gray")',
+        'ax.set(minor_grid=False, tick_length=8, x_limits=(0, 10), tick_color="gray")',
         'series.set(line_style="--", width=3, color="C1")',
         "ax.properties()    # {name: type}, for the object at hand",
         "```",

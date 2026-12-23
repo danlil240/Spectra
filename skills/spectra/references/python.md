@@ -213,7 +213,7 @@ with ax.batch() as b:                 # one round trip for several changes
     b.set_ylabel("value")
     b.set_xlim(0, 2)
 series.set(line_style=":", color="C1", show_in_legend=False)     # any property, one message
-ax.set(minor_grid=True, tick_length=8, tick_color="gray")
+ax.set(minor_grid=False, tick_length=8, tick_color="gray")
 fig.set(legend_position="TopLeft", margin_left=90)
 print(ax.properties())                # {name: type}; also on figures, series and annotations
 fig.apply_style("talk")

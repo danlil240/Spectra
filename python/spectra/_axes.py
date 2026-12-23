@@ -532,7 +532,7 @@ class Axes:
     def set(self, **properties) -> None:
         """Set any properties of the axes in one message::
 
-            ax.set(minor_grid=True, tick_length=8, x_limits=(0, 10), ylabel="V")
+            ax.set(minor_grid=False, tick_length=8, x_limits=(0, 10), ylabel="V")
 
         The names are those of :meth:`properties`; docs/python_properties.md
         has their defaults and notes.  ValueError for a wrong name or value,

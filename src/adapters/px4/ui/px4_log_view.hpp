@@ -158,9 +158,10 @@ class Px4LogView
     // The axes of `figure` this log decorates (its time axes).
     std::vector<Axes*> time_axes(Figure& figure) const;
 
-    // Moves the time axes of `figure` so that `t` (log time, seconds) is in
-    // the middle.  False when `figure` has none.
-    bool center_on(Figure& figure, double t) const;
+    // Brings `t` (log time, seconds) into view on the time axes of `figure` and marks it
+    // with a line (one of the events, so Events off hides it).  False when `figure` has
+    // none.
+    bool center_on(Figure& figure, double t);
 
     // ─── CSV ─────────────────────────────────────────────────────────────
 
@@ -199,6 +200,7 @@ class Px4LogView
         bool                       modes{false};
         bool                       events{false};
         double                     offset{0.0};
+        std::optional<double>      mark;
     };
     struct Spectrogram
     {
@@ -222,6 +224,7 @@ class Px4LogView
     std::unordered_map<std::uint64_t, PlottedField> plotted_;   // Series::instance_id()
     std::unordered_map<std::uint64_t, Spectrogram>  images_;    // Series::instance_id()
     std::unordered_map<std::uint64_t, SubplotGroup> derived_;   // Axes::instance_id()
+    std::optional<double>                           mark_;      // the time asked for last
     double                                          offset_{0.0};
     std::string                                     time_label_{"Time (s)"};
     bool                                            show_modes_{true};

@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -24,9 +25,10 @@
 #include "adapters/px4/logs/px4_plot_groups.hpp"
 #include "adapters/px4/logs/px4_timeline.hpp"
 
+#include <spectra/axes.hpp>
+
 namespace spectra
 {
-class Axes;
 class Figure;
 class ImageSeries;
 class LineSeries;
@@ -42,11 +44,13 @@ inline constexpr float kModeBandOpacity  = 0.14f;
 inline constexpr float kDropoutOpacity   = 0.30f;
 inline constexpr float kEventLineOpacity = 0.75f;
 
-// Samples of `log` into `line`, broken where the log has a gap.
+// Samples of `log` into `line`, broken where the log has a gap and, with `full_turn`
+// (one turn in the unit of the values), where an angle wraps.
 void set_field_samples(LineSeries&         line,
                        const Px4LogFields& log,
                        std::vector<double> times,
-                       std::vector<double> values);
+                       std::vector<double> values,
+                       double              full_turn = 0.0);
 
 // Marks `s` as a decoration: theme colour slot, label, no autoscale, no legend.
 void style_timeline_decor(Series& s, int color_slot, const std::string& label);
@@ -59,8 +63,12 @@ Series* add_mode_band(Axes&              ax,
                       const std::string& label,
                       float              opacity = kModeBandOpacity);
 
-// A dashed vertical line at t.
-Series* add_event_line(Axes& ax, double t, int color_slot, const std::string& label);
+// A vertical line at t.
+Series* add_event_line(Axes&              ax,
+                       double             t,
+                       int                color_slot,
+                       const std::string& label,
+                       const char*        style = "--");
 
 // Adds the bands (`modes`), then the dropout bands and event lines (`events`) of
 // `timeline` to `ax`, `offset` seconds earlier than logged (a time origin).
@@ -176,7 +184,10 @@ SubplotGroup px4_trajectory_group(const Px4LogFields& log);
 
 // ─── Navigation ──────────────────────────────────────────────────────────
 
-// Moves each axes' X range so that `t` is in its middle, keeping its width.
-void center_axes_on(std::span<Axes* const> axes, double t);
+// The X range of the same width that shows `t`: around it, but not past the ends of the
+// data.  Nothing when `view` shows it already.
+std::optional<AxisLimits> view_showing(AxisLimits view, AxisLimits data, double t);
+// Moves each axes to that range.
+void show_time_on(std::span<Axes* const> axes, AxisLimits data, double t);
 
 }   // namespace spectra::px4

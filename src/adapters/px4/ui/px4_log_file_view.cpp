@@ -10,6 +10,8 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <iterator>
+#include <fstream>
 #include <limits>
 #include <unordered_set>
 #include <utility>
@@ -325,11 +327,38 @@ bool Px4LogFileView::delete_preset(const std::string& name)
     const auto names = list_preset_files(presets_dir_);
     if (std::find(names.begin(), names.end(), name) == names.end())
         return false;
+    const auto  path = std::filesystem::path(presets_dir_) / (name + ".json");
+    std::string text;
+    if (std::ifstream in(path, std::ios::binary); in)
+        text.assign(std::istreambuf_iterator<char>(in), {});
     std::error_code ec;
-    const bool      gone =
-        std::filesystem::remove(std::filesystem::path(presets_dir_) / (name + ".json"), ec);
-    browser_.set_status(gone ? "Deleted preset " + name : "Could not delete preset " + name, !gone);
+    const bool      gone = std::filesystem::remove(path, ec);
+    if (gone)
+        deleted_preset_ = {name, std::move(text)};
+    browser_.set_status(gone ? "Deleted preset " + name + " (Preset > Delete restores it)"
+                             : "Could not delete preset " + name,
+                        !gone);
     return gone;
+}
+
+bool Px4LogFileView::restore_preset()
+{
+    const auto& [name, text] = deleted_preset_;
+    const auto      path     = std::filesystem::path(presets_dir_) / (name + ".json");
+    std::error_code ec;
+    if (name.empty() || std::filesystem::exists(path, ec))
+        return false;
+    std::ofstream out(path, std::ios::binary);
+    out << text;
+    out.close();
+    if (!out)
+    {
+        browser_.set_status("Could not restore preset " + name, true);
+        return false;
+    }
+    browser_.set_status("Restored preset " + name, false);
+    deleted_preset_ = {};
+    return true;
 }
 
 // ─── Time origin ─────────────────────────────────────────────────────────
@@ -582,7 +611,11 @@ void Px4LogFileView::field_plotted(Axes& ax, LineSeries& line, const spectra::lo
     std::vector<double> times;
     std::vector<double> values;
     if (view_.fields().read(topic, field.path, -1, multi_id, times, values))
-        set_field_samples(line, view_.fields(), std::move(times), std::move(values));
+        set_field_samples(line,
+                          view_.fields(),
+                          std::move(times),
+                          std::move(values),
+                          angle_full_turn(topic, field.path));
     view_.adopt(ax, line, std::move(topic), field.path, multi_id);
 }
 
@@ -663,9 +696,9 @@ void Px4LogFileView::draw_preset_menu(Figure* figure)
             ImGui::CloseCurrentPopup();
     ImGui::EndDisabled();
 
-    if (saved_menu_.empty())
+    if (saved_menu_.empty() && deleted_preset_.first.empty())
         return;
-    if (ImGui::BeginMenu("Rename"))
+    if (!saved_menu_.empty() && ImGui::BeginMenu("Rename"))
     {
         for (const auto& name : saved_menu_)
         {
@@ -691,6 +724,14 @@ void Px4LogFileView::draw_preset_menu(Figure* figure)
         for (const auto& name : saved_menu_)
             if (ImGui::MenuItem(name.c_str()))
                 delete_preset(name);
+        if (!deleted_preset_.first.empty())
+        {
+            if (!saved_menu_.empty())
+                ImGui::Separator();
+            const std::string label = "Restore " + deleted_preset_.first;
+            if (ImGui::MenuItem(label.c_str()))
+                restore_preset();
+        }
         ImGui::EndMenu();
     }
 }
@@ -707,7 +748,7 @@ void Px4LogFileView::draw_time_menu()
     ImGui::Separator();
     double shift = manual_offset_;
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
-    if (ImGui::InputDouble("Shift left [s]", &shift, 0.1, 1.0, "%.3f"))
+    if (ImGui::InputDouble("Shift left (s)", &shift, 0.1, 1.0, "%.3f"))
         set_manual_offset(shift);
 }
 

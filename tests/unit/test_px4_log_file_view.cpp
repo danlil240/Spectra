@@ -22,8 +22,10 @@
 #include "adapters/px4/logs/px4_log_helpers.hpp"
 #include "adapters/px4/logs/px4_presets.hpp"
 #include "adapters/px4/ui/px4_log_file_view.hpp"
+#include "adapters/px4/ui/px4_ulog_binding.hpp"
 #include "ui/logs/log_browser_panel.hpp"
 #include "ui/theme/theme.hpp"
+#include "ui/workspace/data_binding.hpp"
 #include "ulog_builder.hpp"
 
 using spectra::Axes;
@@ -347,17 +349,42 @@ TEST_F(Px4LogFileViewTest, CsvExportWritesThePlottedFields)
     EXPECT_FALSE(std::filesystem::exists(csv));
 }
 
-TEST_F(Px4LogFileViewTest, SeekCentresThePlotsOfTheLog)
+// A saved layout names the source of each line; a formula has none.
+TEST_F(Px4LogFileViewTest, ALineOfTheLogCanBeFoundAgain)
+{
+    Figure      fig;
+    LineSeries* line = view_->plot_field("battery_status", "voltage_v", 0, &fig.subplot(1, 1, 1));
+    ASSERT_NE(line, nullptr);
+    const auto b = spectra::parse_data_binding(line->data_binding());
+    ASSERT_TRUE(b.has_value()) << line->data_binding();
+    EXPECT_EQ(b->scheme, spectra::BindingScheme::Ulog);
+
+    spectra::px4::Px4UlogBindingProvider provider([this] { return view_->log().fields(); });
+    LineSeries                           again;
+    ASSERT_EQ(provider.bind_ulog(b->source, b->field, again).status, spectra::BindingStatus::Bound);
+    EXPECT_TRUE(std::ranges::equal(again.y_data(), line->y_data()));
+    EXPECT_TRUE(std::ranges::equal(again.x_data(), line->x_data()));
+}
+
+TEST_F(Px4LogFileViewTest, SeekShowsAndMarksTheTime)
 {
     Figure fig;
     Axes&  ax    = fig.subplot(2, 1, 1);
     Axes&  other = fig.subplot(2, 1, 2);
     ASSERT_NE(view_->plot_field("battery_status", "voltage_v", 0, &ax), nullptr);
-    ax.xlim(1.0, 3.0);
+    panel_.update_figure(fig);
+    const size_t events = event_line_count(ax);
+    ax.xlim(1.0, 2.0);
     other.xlim(100.0, 200.0);
-    ASSERT_TRUE(view_->center_on(fig, 10.0));
-    EXPECT_DOUBLE_EQ(ax.x_limits().min, 9.0);
-    EXPECT_DOUBLE_EQ(ax.x_limits().max, 11.0);
+    ASSERT_TRUE(view_->center_on(fig, 1.8));   // in view already: only marked
+    EXPECT_DOUBLE_EQ(ax.x_limits().min, 1.0);
+    panel_.update_figure(fig);
+    EXPECT_EQ(event_line_count(ax), events + 1);
+    ASSERT_TRUE(view_->center_on(fig, 4.0));   // not past the end of the log
+    EXPECT_DOUBLE_EQ(ax.x_limits().min, 3.0);
+    EXPECT_DOUBLE_EQ(ax.x_limits().max, 4.0);
+    panel_.update_figure(fig);
+    EXPECT_EQ(event_line_count(ax), events + 1);     // one mark at a time
     EXPECT_DOUBLE_EQ(other.x_limits().min, 100.0);   // not a plot of this log
 
     Figure none;
@@ -367,9 +394,9 @@ TEST_F(Px4LogFileViewTest, SeekCentresThePlotsOfTheLog)
     // Times of the log, also when the plots count from the arming at 3 s.
     ASSERT_TRUE(view_->set_time_origin(spectra::px4::TimeOrigin::Arming));
     panel_.update_figure(fig);
-    ASSERT_TRUE(view_->center_on(fig, 3.0));
-    EXPECT_NEAR(ax.x_limits().min, -1.0, 1e-9);
-    EXPECT_NEAR(ax.x_limits().max, 1.0, 1e-9);
+    ASSERT_TRUE(view_->center_on(fig, 2.0));   // was 3 to 4 s, now 0 to 1 s after arming
+    EXPECT_NEAR(ax.x_limits().min, -1.5, 1e-9);
+    EXPECT_NEAR(ax.x_limits().max, -0.5, 1e-9);
 }
 
 TEST_F(Px4LogFileViewTest, DrawsTheULogViewWithImGui)
@@ -460,7 +487,7 @@ TEST_F(Px4LogFileViewTest, TheTimeOriginMovesThePlotsAndKeepsThePartInView)
         EXPECT_NEAR(first_x(*fields_of(*ax).front()), -2.0, 1e-6);
         EXPECT_NEAR(ax->x_limits().min, -1.0, 1e-9);
         EXPECT_NEAR(ax->x_limits().max, 1.0, 1e-9);
-        EXPECT_EQ(ax->xlabel(), "Time since arming [s]");
+        EXPECT_EQ(ax->xlabel(), "Time since arming (s)");
         EXPECT_GT(band_count(*ax), 0u);
     }
     // Another frame moves nothing further.
@@ -624,6 +651,25 @@ TEST_F(Px4LogFileViewTest, APresetWithAHebrewNameIsSavedListedAndDeleted)
     EXPECT_TRUE(std::filesystem::exists(std::filesystem::path(presets_dir_)
                                         / u8"\u05d8\u05d9\u05e1\u05d4.json"));
     EXPECT_TRUE(view_->delete_preset(name));
+}
+
+TEST_F(Px4LogFileViewTest, ADeletedPresetCanBeRestored)
+{
+    Figure figure{spectra::FigureConfig{}};
+    ASSERT_NE(view_->plot_field("battery_status", "voltage_v", 0, &figure.subplot(1, 1, 1)),
+              nullptr);
+    ASSERT_TRUE(view_->save_preset("Mine", figure));
+    EXPECT_FALSE(view_->restore_preset());   // nothing deleted
+    ASSERT_TRUE(view_->delete_preset("Mine"));
+    EXPECT_TRUE(spectra::px4::list_preset_files(presets_dir_).empty());
+    ASSERT_TRUE(view_->restore_preset());
+    EXPECT_EQ(spectra::px4::list_preset_files(presets_dir_), std::vector<std::string>{"Mine"});
+    EXPECT_TRUE(view_->apply_preset("Mine"));
+
+    // A preset saved under the name since then stays.
+    ASSERT_TRUE(view_->delete_preset("Mine"));
+    ASSERT_TRUE(view_->save_preset("Mine", figure));
+    EXPECT_FALSE(view_->restore_preset());
 }
 
 TEST_F(Px4LogFileViewTest, ARenameNeverReplacesAnotherPreset)

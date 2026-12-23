@@ -93,6 +93,8 @@ class Px4LogFileView final : public ui::logs::LogFileView
     bool                      save_preset(const std::string& name, const Figure& figure);
     bool                      rename_preset(const std::string& from, const std::string& to);
     bool                      delete_preset(const std::string& name);
+    // Writes the preset deleted last again, unless its name was taken since.
+    bool restore_preset();
 
     // ─── Time origin ─────────────────────────────────────────────────────
 
@@ -154,13 +156,14 @@ class Px4LogFileView final : public ui::logs::LogFileView
     void draw_compare_menu(Figure* figure);
     void draw_add_menu(Figure* figure);
 
-    ui::logs::LogBrowserPanel&                          browser_;
-    Px4LogView                                          view_;
-    uint32_t                                            file_id_ = 0;
-    std::string                                         name_;
-    std::string                                         presets_dir_;
-    Live                                                live_;
-    TimeOrigin                                          origin_ = TimeOrigin::Boot;
+    ui::logs::LogBrowserPanel&          browser_;
+    Px4LogView                          view_;
+    uint32_t                            file_id_ = 0;
+    std::string                         name_;
+    std::string                         presets_dir_;
+    std::pair<std::string, std::string> deleted_preset_;   // name and text of the last one
+    Live                                live_;
+    TimeOrigin                          origin_ = TimeOrigin::Boot;
     mutable std::map<TimeOrigin, std::optional<double>> origin_offsets_;
     double                                              manual_offset_ = 0.0;
     uint32_t                                            compare_id_    = 0;   // Log Browser file id

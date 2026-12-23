@@ -18,6 +18,7 @@
 #include "adapters/px4/logs/px4_instances.hpp"
 #include "io/logs/ulog_log_reader.hpp"
 #include "adapters/px4/ui/ulog_file_panel.hpp"
+#include "ui/workspace/data_binding.hpp"
 
 namespace spectra::px4
 {
@@ -57,8 +58,15 @@ std::vector<Series*> series_with(const Axes& ax, const std::vector<std::uint64_t
 {
     std::vector<Series*> out;
     out.reserve(ids.size());
+    const auto& own  = ax.series();
+    size_t      next = 0;   // they usually follow each other on the axes
     for (std::uint64_t id : ids)
     {
+        if (next < own.size() && own[next]->instance_id() == id)
+        {
+            out.push_back(own[next++].get());
+            continue;
+        }
         const Axes* holders[] = {&ax, ax.twin()};
         for (const Axes* h : holders)
         {
@@ -68,11 +76,30 @@ std::vector<Series*> series_with(const Axes& ax, const std::vector<std::uint64_t
                 if (sp->instance_id() == id)
                 {
                     out.push_back(sp.get());
+                    if (h == &ax)
+                        next = static_cast<size_t>(&sp - own.data()) + 1;
                     break;
                 }
         }
     }
     return out;
+}
+
+// Names the source of a line of the first log, so that a layout finds it again.  A formula
+// and a scaled field have no such name.
+void bind_to_log(Series&            line,
+                 const std::string& topic,
+                 const std::string& path,
+                 uint8_t            multi_id,
+                 double             scale)
+{
+    if (topic == kFormulaTopic || scale != 1.0)
+        return;
+    DataBinding b;
+    b.scheme = BindingScheme::Ulog;
+    b.source = multi_id == 0 ? topic : topic + "/" + std::to_string(multi_id);
+    b.field  = path;
+    line.set_data_binding(format_data_binding(b));
 }
 
 }   // namespace
@@ -99,6 +126,8 @@ LineSeries* Px4LogView::plot_field(Axes&              ax,
     if (!line)
         return nullptr;
     plotted_[line->instance_id()] = {topic, path, multi_id, style.scale};
+    if (style.decorate)   // not the second log of a comparison
+        bind_to_log(*line, topic, path, multi_id, style.scale);
     shift_series(ax);
     if (first && ax.xlabel().empty())
         ax.xlabel(time_label_);
@@ -112,7 +141,11 @@ void Px4LogView::take(const Px4PresetPlot& out, uint8_t log_id)
 {
     for (const auto& f : out.fields)
         if (f.log_id == log_id)
+        {
             plotted_[f.series->instance_id()] = {f.topic, f.path, f.multi_id, f.scale};
+            if (log_id == 0)
+                bind_to_log(*f.series, f.topic, f.path, f.multi_id, f.scale);
+        }
     for (const auto& s : out.spectrograms)
         if (s.log_id == log_id)
             images_[s.image->instance_id()] = {s.t0, s.t1, s.f0, s.f1};
@@ -278,6 +311,14 @@ void Px4LogView::redecorate(Axes& ax, AxesDecor& d)
     d.series.clear();
     for (Series* s : add_timeline(ax, timeline_, show_modes_, show_events_, offset_))
         d.series.push_back(s->instance_id());
+    if (show_events_ && mark_)
+        d.series.push_back(add_event_line(ax,
+                                          *mark_ - offset_,
+                                          px4_event_color_slot(Px4EventKind::Message),
+                                          "Selected time",
+                                          "-")
+                               ->instance_id());
+    d.mark   = mark_;
     d.modes  = show_modes_;
     d.events = show_events_;
     d.offset = offset_;
@@ -345,18 +386,27 @@ void Px4LogView::update(Figure& figure)
                       const auto it = decor_.find(ax.instance_id());
                       if (it == decor_.end())
                           return;
-                      AxesDecor& d = it->second;
+                      AxesDecor&           d    = it->second;
+                      std::vector<Series*> held = series_with(ax, d.series);
                       // Its decorations were removed with the rest of the plot.
-                      if (!d.series.empty() && !holds_any(ax, d.series))
+                      if (!d.series.empty() && held.empty())
                       {
                           decor_.erase(it);
                           return;
                       }
                       // Forget decorations removed by hand.
-                      std::erase_if(d.series, [&ax](std::uint64_t id) { return !held_by(ax, id); });
-                      if (d.modes != show_modes_ || d.events != show_events_ || d.offset != offset_)
+                      if (held.size() != d.series.size())
+                      {
+                          d.series.clear();
+                          for (const Series* s : held)
+                              d.series.push_back(s->instance_id());
+                      }
+                      if (d.modes != show_modes_ || d.events != show_events_ || d.offset != offset_
+                          || d.mark != mark_)
+                      {
                           redecorate(ax, d);
-                      const std::vector<Series*> held = series_with(ax, d.series);
+                          held = series_with(ax, d.series);
+                      }
                       refit_mode_bands(ax, held);
                   });
 }
@@ -373,12 +423,17 @@ std::vector<Axes*> Px4LogView::time_axes(Figure& figure) const
     return out;
 }
 
-bool Px4LogView::center_on(Figure& figure, double t) const
+bool Px4LogView::center_on(Figure& figure, double t)
 {
     const std::vector<Axes*> axes = time_axes(figure);
     if (axes.empty())
         return false;
-    center_axes_on(axes, t - offset_);
+    const auto span = px4_log_time_span(fields_.reader());
+    AxisLimits data{t - offset_, t - offset_};
+    if (span)
+        data = {span->first_s - offset_, span->last_s - offset_};
+    show_time_on(axes, data, t - offset_);
+    mark_ = t;
     return true;
 }
 

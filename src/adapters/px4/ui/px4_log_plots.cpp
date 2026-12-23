@@ -10,6 +10,7 @@
 #include <cmath>
 #include <format>
 
+#include "adapters/px4/logs/px4_derived.hpp"
 #include "adapters/px4/logs/px4_instances.hpp"
 #include "adapters/px4/logs/px4_plot_kinds.hpp"
 #include "adapters/px4/logs/px4_presets.hpp"
@@ -45,9 +46,13 @@ Series* add_mode_band(Axes&              ax,
     return &band;
 }
 
-Series* add_event_line(Axes& ax, double t, int color_slot, const std::string& label)
+Series* add_event_line(Axes&              ax,
+                       double             t,
+                       int                color_slot,
+                       const std::string& label,
+                       const char*        style)
 {
-    auto& line = ax.vline(t, "--");
+    auto& line = ax.vline(t, style);
     line.opacity(kEventLineOpacity);
     style_timeline_decor(line, color_slot, label);
     return &line;
@@ -111,12 +116,21 @@ bool axes_hold(const Axes& ax, const Series* s)
 
 void refit_mode_bands(Axes& ax, std::span<Series* const> series)
 {
-    const AxisLimits yl = ax.y_limits();
+    const AxisLimits yl   = ax.y_limits();
+    const auto&      held = ax.series();
+    size_t           next = 0;   // they usually follow each other on the axes
     for (Series* s : series)
     {
         // A decoration removed by hand (Inspector) is freed: compare the
         // pointer before touching the object.
-        if (!axes_hold(ax, s))
+        if (next < held.size() && held[next].get() == s)
+            ++next;
+        else if (const auto at = std::find_if(held.begin(),
+                                              held.end(),
+                                              [s](const auto& sp) { return sp.get() == s; });
+                 at != held.end())
+            next = static_cast<size_t>(at - held.begin()) + 1;
+        else
             continue;
         auto* band = dynamic_cast<BandSeries*>(s);
         if (!band || band->sample_count() != 2)
@@ -139,8 +153,10 @@ void refit_mode_bands(Axes& ax, std::span<Series* const> series)
 void set_field_samples(LineSeries&         line,
                        const Px4LogFields& log,
                        std::vector<double> times,
-                       std::vector<double> values)
+                       std::vector<double> values,
+                       double              full_turn)
 {
+    break_at_angle_wraps(times, values, std::abs(full_turn));
     if (log.valid())
         px4_break_at_gaps(times, values, px4_dropouts(log.reader()));
     line.set_x(std::span<const double>(times));
@@ -167,7 +183,11 @@ LineSeries* plot_px4_field(Axes&               ax,
         for (double& v : values)
             v *= scale;
     auto& line = ax.line();
-    set_field_samples(line, log, std::move(times), std::move(values));
+    set_field_samples(line,
+                      log,
+                      std::move(times),
+                      std::move(values),
+                      scale * angle_full_turn(topic, path));
     line.label(label.empty() ? px4_default_field_label(topic, path, multi_id) : label);
     return &line;
 }
@@ -176,14 +196,9 @@ std::pair<int, int> px4_auto_plot_grid(int n)
 {
     if (n <= 3)
         return {std::max(1, n), 1};
-    // Tile into columns so each plot keeps a usable height instead of stacking
-    // every group into one column that overflows the canvas.  Two columns up to
-    // eight groups: a third column leaves no room for the legends beside the
-    // plots, so a seventh subplot moved every legend inside, over the curves
-    // (QA S7-15).  Rows stay at four or fewer up to twelve groups.
-    const int cols = n <= 8 ? 2 : 3;
-    const int rows = (n + cols - 1) / cols;
-    return {rows, cols};
+    // Two columns: a third one leaves no room for the legends beside the plots
+    // (QA S7-15).  With more rows than fit the page scrolls.
+    return {(n + 1) / 2, 2};
 }
 
 // ─── Presets ─────────────────────────────────────────────────────────────
@@ -209,7 +224,11 @@ void draw_time_group(Axes&                   ax,
         const AutoPlotField& f      = *d.field;
         Axes&                target = f.right_axis ? ax.twinx() : ax;
         auto&                line   = target.line();
-        set_field_samples(line, *d.log, std::move(d.times), std::move(d.values));
+        set_field_samples(line,
+                          *d.log,
+                          std::move(d.times),
+                          std::move(d.values),
+                          f.scale * angle_full_turn(f.topic, f.key().path()));
         line.label(f.label);
         out.fields.push_back({&line, f.topic, f.key().path(), f.multi_id, f.log_id, f.scale});
     }
@@ -249,6 +268,7 @@ void draw_spectrum_group(Axes&                   ax,
     for (FieldData& d : data)
     {
         cut_to_range(group, d);
+        drop_non_finite(d.times, d.values);
         const std::vector<float> values(d.values.begin(), d.values.end());
         SpectrumSeries           sp = spectrum_series(d.times, values);
         if (!sp.ok())
@@ -270,7 +290,8 @@ void draw_spectrogram_group(Axes& ax, std::vector<FieldData>& data, Px4PresetPlo
     // One image per subplot: the first field.
     if (data.empty())
         return;
-    const FieldData&         d = data.front();
+    FieldData& d = data.front();
+    drop_non_finite(d.times, d.values);
     const std::vector<float> values(d.values.begin(), d.values.end());
     const SpectrogramImage   img = spectrogram_image(d.times, values);
     if (!img.ok())
@@ -579,18 +600,34 @@ Px4PresetPlot plot_px4_layout(Figure&                   figure,
 
 // ─── Navigation ──────────────────────────────────────────────────────────
 
-void center_axes_on(std::span<Axes* const> axes, double t)
+std::optional<AxisLimits> view_showing(AxisLimits view, AxisLimits data, double t)
 {
+    const double half = 0.5 * (view.max - view.min);
+    if (!(half > 0.0) || !std::isfinite(half) || !std::isfinite(t))
+        return std::nullopt;
+    if (t >= view.min && t <= view.max)
+        return std::nullopt;
+    double mid = t;
+    // Not past the ends of the data, unless `t` is there itself.
+    if (data.max - data.min >= 2.0 * half)
+        mid = std::clamp(t, data.min + half, data.max - half);
+    else if (data.max > data.min)
+        mid = 0.5 * (data.min + data.max);
+    if (t < mid - half || t > mid + half)
+        mid = t;
+    return AxisLimits{mid - half, mid + half};
+}
+
+void show_time_on(std::span<Axes* const> axes, AxisLimits data, double t)
+{
+    // Read before any is set: linked axes take each other's limits.
+    std::vector<std::pair<Axes*, AxisLimits>> moves;
     for (Axes* ax : axes)
-    {
-        if (!ax)
-            continue;
-        const AxisLimits xl   = ax->x_limits();
-        const double     half = 0.5 * (xl.max - xl.min);
-        if (!(half > 0.0) || !std::isfinite(half))
-            continue;
-        ax->xlim(t - half, t + half);
-    }
+        if (ax)
+            if (const auto to = view_showing(ax->x_limits(), data, t))
+                moves.emplace_back(ax, *to);
+    for (const auto& [ax, to] : moves)
+        ax->xlim(to.min, to.max);
 }
 
 }   // namespace spectra::px4

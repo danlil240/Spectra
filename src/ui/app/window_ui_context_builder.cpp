@@ -1,5 +1,6 @@
 #include "window_ui_context_builder.hpp"
 
+#include <algorithm>
 #include <spectra/figure_registry.hpp>
 
 #include <utility>
@@ -275,13 +276,18 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
 
     if (options.ops_undo)
     {
-        // This window's figures, looked up in the registry: a step still
-        // reaches its figure after the figure moved to another window.
+        // This window's figures only: the steps of a figure that moves to
+        // another window go with it (finish_figure_move()), and what is left
+        // here must not change a plot out of sight.
         ui->ops_undo = OpsUndo::install(
             ui->undo_mgr,
             OpsUndo::Figures{
                 [fm = ui->fig_mgr] { return fm->figure_ids(); },
-                [registry = options.registry](FigureId id) { return registry->get(id); },
+                [fm = ui->fig_mgr, registry = options.registry](FigureId id) -> Figure*
+                {
+                    const auto& ids = fm->figure_ids();
+                    return std::ranges::find(ids, id) != ids.end() ? registry->get(id) : nullptr;
+                },
                 // Undo took series or axes away: no
                 // window's UI may keep them.
                 [ctx = ui.get(), registry = options.registry, wm = options.window_manager](

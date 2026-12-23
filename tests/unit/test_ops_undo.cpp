@@ -917,3 +917,100 @@ TEST(OpsUndo, NestedEditStructureFoldsIntoOneStep)
     ASSERT_TRUE(app.mgr.undo());
     EXPECT_EQ(ax->series().size(), 2u);   // not deferred: the flips apply at once
 }
+
+// A figure moved to another window: its steps go along, on top of what that
+// window has; the other figures' steps stay, and its view steps (they run in
+// the old window only) are dropped.
+TEST(OpsUndo, StepsFollowTheFigureToAnotherWindow)
+{
+    FigureRegistry registry;
+    const FigureId a = registry.register_figure(make_figure());
+    const FigureId b = registry.register_figure(make_figure());
+    const FigureId c = registry.register_figure(make_figure());
+
+    struct Window
+    {
+        std::vector<FigureId>    ids;
+        UndoManager              mgr;
+        std::shared_ptr<OpsUndo> undo;
+        Window(FigureRegistry& registry, std::vector<FigureId> figures) : ids(std::move(figures))
+        {
+            undo = OpsUndo::install(
+                mgr,
+                OpsUndo::Figures{
+                    [this] { return ids; },
+                    [this, &registry](FigureId id) -> Figure*
+                    { return std::ranges::count(ids, id) ? registry.get(id) : nullptr; }});
+        }
+    };
+    Window     w1(registry, {a, b}), w2(registry, {c});
+    const auto title = [&](FigureId id) -> std::string
+    { return registry.get(id)->axes()[0]->title(); };
+    const auto rename = [&](Window& w, FigureId id, const char* text)
+    {
+        Figure& fig = *registry.get(id);
+        edit(&w.mgr, fig, "Title", [&] { fig.axes_mut()[0]->title(text); });
+    };
+
+    rename(w1, a, "a1");
+    rename(w1, b, "b1");
+    int view_undone = 0;
+    w1.mgr.push(UndoAction{"Pan", [&] { ++view_undone; }, [] {}, registry.get(b)});
+    w1.mgr.begin_group("Two titles");
+    rename(w1, b, "b2");
+    rename(w1, b, "b3");
+    w1.mgr.end_group();
+    rename(w1, b, "b4");
+    ASSERT_TRUE(w1.mgr.undo());
+    ASSERT_EQ(title(b), "b3");
+    rename(w2, c, "c1");
+
+    auto steps = w1.undo->take_figure(w1.mgr, b, registry.get(b));
+    std::erase(w1.ids, b);
+    w2.ids.push_back(b);
+    w2.undo->adopt_figure(w2.mgr, std::move(steps));
+
+    // The old window undoes its own figure only.
+    EXPECT_EQ(w1.mgr.undo_count(), 1u);
+    EXPECT_FALSE(w1.mgr.can_redo());
+    ASSERT_TRUE(w1.mgr.undo());
+    EXPECT_EQ(title(a), "T0");
+    EXPECT_EQ(title(b), "b3");
+    EXPECT_EQ(view_undone, 0);
+
+    // The new window goes on where the old one stopped.
+    ASSERT_TRUE(w2.mgr.redo());
+    EXPECT_EQ(title(b), "b4");
+    ASSERT_TRUE(w2.mgr.undo());
+    EXPECT_EQ(title(b), "b3");
+    ASSERT_TRUE(w2.mgr.undo());
+    EXPECT_EQ(title(b), "b1");
+    ASSERT_TRUE(w2.mgr.undo());
+    EXPECT_EQ(title(b), "T0");
+    EXPECT_EQ(title(c), "c1");
+    ASSERT_TRUE(w2.mgr.undo());
+    EXPECT_EQ(title(c), "T0");
+    EXPECT_FALSE(w2.mgr.can_undo());
+}
+
+// The same while a structure undo waits for the frame end: it is done in the
+// new window.
+TEST(OpsUndo, AWaitingUndoFollowsTheFigure)
+{
+    Installed from, to;
+    from.undo->set_deferred(true);
+    to.undo->set_deferred(true);
+    ASSERT_TRUE(edit_structure(&from.mgr,
+                               from.fig(),
+                               "Add",
+                               [&](StructureChange&) { from.ax->line(XS, YS); }));
+    ASSERT_TRUE(from.mgr.undo());
+    ASSERT_TRUE(from.undo->deferred());
+
+    auto steps = from.undo->take_figure(from.mgr, from.ids[0], nullptr);
+    EXPECT_FALSE(from.undo->deferred());
+    EXPECT_EQ(from.mgr.redo_count(), 0u);
+    to.undo->adopt_figure(to.mgr, std::move(steps));
+    EXPECT_TRUE(to.undo->deferred());
+    EXPECT_EQ(to.mgr.redo_count(), 1u);
+}

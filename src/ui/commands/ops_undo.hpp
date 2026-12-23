@@ -33,14 +33,24 @@
 #include <vector>
 
 #include "ipc/message.hpp"
+#include "ui/commands/undo_manager.hpp"
 
 namespace spectra
 {
 
 class Figure;
-class UndoManager;
 struct DocEdit;
-struct UndoAction;
+
+class OpsUndo;
+
+// One undo step: what it flips, and the window that flips it.
+struct OpsStep
+{
+    std::weak_ptr<OpsUndo>     owner;
+    FigureId                   figure = 0;
+    std::vector<ipc::SeriesOp> ops;         // what undoes (or redoes) it
+    std::atomic<size_t>        bytes = 0;   // ipc::ops_bytes(ops), for UndoAction::bytes
+};
 
 class OpsUndo : public std::enable_shared_from_this<OpsUndo>
 {
@@ -87,13 +97,22 @@ class OpsUndo : public std::enable_shared_from_this<OpsUndo>
     // True while flips wait for apply_deferred().
     bool deferred() const { return !waiting_.empty(); }
 
-   private:
-    struct Step
+    // The undo steps of one figure on their way to another window.
+    struct FigureSteps
     {
-        FigureId                   figure = 0;
-        std::vector<ipc::SeriesOp> ops;         // what undoes (or redoes) it
-        std::atomic<size_t>        bytes = 0;   // ipc::ops_bytes(ops), for UndoAction::bytes
+        UndoManager::Taken                    actions;
+        std::vector<std::shared_ptr<OpsStep>> waiting;
     };
+    // Takes the steps that change only figure @p id out of @p mgr, whose edit
+    // hook this is.  Steps that only this window can run (its view history:
+    // @p key, the figure, owns them) are dropped; one that changes other
+    // figures too stays here for those.
+    FigureSteps take_figure(UndoManager& mgr, FigureId id, const Figure* key);
+    // Puts them on top of @p mgr, whose edit hook this is.
+    void adopt_figure(UndoManager& mgr, FigureSteps steps);
+
+   private:
+    using Step = OpsStep;
 
     void flip_or_wait(const std::shared_ptr<Step>& step);
     void flip(Step& step);

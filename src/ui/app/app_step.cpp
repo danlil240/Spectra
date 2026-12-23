@@ -19,6 +19,7 @@
 #include "io/export_registry.hpp"
 #include "io/logs/log_reader_registry.hpp"
 #include "math/data_transform.hpp"
+#include "render/msaa_setting.hpp"
 #include "render/renderer.hpp"
 #include "ui/app/render_to_file.hpp"
 #include "ui/app/run_mode.hpp"
@@ -153,6 +154,7 @@ App::App(const AppConfig& config) : config_(config)
 #endif
         return;
     }
+    backend_->set_msaa_samples(msaa_setting(config_.msaa));
 
     // Create the App-owned ThemeManager and register it as the active instance
     // so ThemeManager::instance() returns this object instead of the fallback

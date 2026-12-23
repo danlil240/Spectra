@@ -232,7 +232,7 @@ bool ImGuiIntegration::init(VulkanBackend& backend, GLFWwindow* window, bool ins
     ii.MinImageCount                = backend.min_image_count();
     ii.ImageCount                   = backend.image_count();
     ii.PipelineInfoMain.RenderPass  = backend.render_pass();
-    ii.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
+    ii.PipelineInfoMain.MSAASamples = static_cast<VkSampleCountFlagBits>(backend.msaa_samples());
 
     ImGui_ImplVulkan_Init(&ii);
 
@@ -285,7 +285,7 @@ bool ImGuiIntegration::init_sdl3(VulkanBackend& backend, SDL_Window* window)
     ii.MinImageCount                = backend.min_image_count();
     ii.ImageCount                   = backend.image_count();
     ii.PipelineInfoMain.RenderPass  = backend.render_pass();
-    ii.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
+    ii.PipelineInfoMain.MSAASamples = static_cast<VkSampleCountFlagBits>(backend.msaa_samples());
 
     ImGui_ImplVulkan_Init(&ii);
 
@@ -461,10 +461,11 @@ void ImGuiIntegration::on_swapchain_recreated(VulkanBackend& backend)
         ii.QueueFamily    = backend.graphics_queue_family();
         ii.Queue          = backend.graphics_queue();
         use_private_imgui_descriptor_pool(ii);
-        ii.MinImageCount                = backend.min_image_count();
-        ii.ImageCount                   = backend.image_count();
-        ii.PipelineInfoMain.RenderPass  = current_rp;
-        ii.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
+        ii.MinImageCount               = backend.min_image_count();
+        ii.ImageCount                  = backend.image_count();
+        ii.PipelineInfoMain.RenderPass = current_rp;
+        ii.PipelineInfoMain.MSAASamples =
+            static_cast<VkSampleCountFlagBits>(backend.msaa_samples());
 
         ImGui_ImplVulkan_Init(&ii);
 

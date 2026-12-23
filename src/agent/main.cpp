@@ -23,6 +23,7 @@
 #include "agent/window_undo.hpp"
 #include "../ipc/message.hpp"
 #include "../ipc/transport.hpp"
+#include "../render/msaa_setting.hpp"
 #include "../render/renderer.hpp"
 #include "../render/vulkan/vk_backend.hpp"
 #include "ui/commands/command_queue.hpp"
@@ -579,6 +580,7 @@ int main(int argc, char* argv[])
         SPECTRA_LOG_ERROR("window", "Failed to initialize Vulkan backend");
         return 1;
     }
+    backend->set_msaa_samples(spectra::msaa_setting());
 
     // Agent-owned ThemeManager (no App in multiproc mode).
     // Register it as the active instance so ThemeManager::instance() returns

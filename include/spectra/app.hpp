@@ -72,6 +72,10 @@ struct AppConfig
     /// Add-on to start for and its arguments (`spectra --addon NAME ARGS...`):
     /// the first element is the add-on's name.  Empty = none.
     std::vector<std::string> addon_args{};
+    /// Samples per pixel that smooth the outlines of 3D surfaces, meshes and
+    /// filled shapes, on screen and in exports: 1 (off), 2, 4 or 8.  Lowered to
+    /// what the GPU can do.  The SPECTRA_MSAA environment variable overrides it.
+    uint32_t msaa = 4;
 };
 
 class SessionRuntime;

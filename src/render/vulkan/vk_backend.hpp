@@ -286,9 +286,13 @@ class VulkanBackend : public Backend
    private:
     vk::DeviceContext    ctx_;
     vk::OffscreenContext offscreen_;
-    bool                 headless_    = false;
-    bool                 device_lost_ = false;   // set on VK_ERROR_DEVICE_LOST — unrecoverable
-    float                pixel_scale_ = 1.0f;    // framebuffer px per logical px (HiDPI export)
+    // After render targets could not be made: true when it is worth trying again
+    // without MSAA, whose images need most of the memory.
+    bool give_up_msaa(const char* reason);
+
+    bool  headless_    = false;
+    bool  device_lost_ = false;   // set on VK_ERROR_DEVICE_LOST — unrecoverable
+    float pixel_scale_ = 1.0f;    // framebuffer px per logical px (HiDPI export)
     const platform::SurfaceHost* surface_host_                    = nullptr;
     VmaAllocator                 vma_allocator_                   = nullptr;
     bool                         memory_budget_extension_enabled_ = false;
@@ -496,11 +500,11 @@ class VulkanBackend : public Backend
     // The buffer bound last does not exist, for example because there was no
     // memory for it: what would be drawn now is left out, as it would read the
     // buffer bound before.
-    bool             geometry_missing_        = false;
-    bool             indices_missing_         = false;
-    bool             pipeline_reads_buffer_   = true;   // image quads do not
-    VkInstance       external_instance_       = VK_NULL_HANDLE;
-    bool             owns_instance_           = true;
+    bool       geometry_missing_      = false;
+    bool       indices_missing_       = false;
+    bool       pipeline_reads_buffer_ = true;   // image quads do not
+    VkInstance external_instance_     = VK_NULL_HANDLE;
+    bool       owns_instance_         = true;
 };
 
 }   // namespace spectra

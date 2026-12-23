@@ -526,6 +526,8 @@ bool VulkanBackend::create_swapchain(uint32_t width, uint32_t height)
     }
     catch (const std::exception& e)
     {
+        if (give_up_msaa(e.what()))
+            return create_swapchain(width, height);
         SPECTRA_LOG_ERROR("vulkan", "Swapchain creation failed: {}", e.what());
         return false;
     }
@@ -776,6 +778,26 @@ void VulkanBackend::set_msaa_samples(uint32_t samples)
     msaa_samples_ = count;
 }
 
+bool VulkanBackend::give_up_msaa(const char* reason)
+{
+    // Pipelines are for one number of samples: those of windows are shared with
+    // other windows, and those of plugins cannot be made again here.
+    const bool keep = std::any_of(pipelines_.begin(),
+                                  pipelines_.end(),
+                                  [&](const auto& p) {
+                                      return p.second != VK_NULL_HANDLE
+                                             && (!headless_ || !pipeline_types_.contains(p.first));
+                                  });
+    if (msaa_samples_ == 1 || keep)
+        return false;
+    SPECTRA_LOG_WARN("vulkan", "No {}x MSAA: {}", msaa_samples_, reason);
+    msaa_samples_ = 1;
+    for (auto& [id, pipeline] : pipelines_)
+        if (VkPipeline old = std::exchange(pipeline, VK_NULL_HANDLE); old != VK_NULL_HANDLE)
+            pending_pipeline_frees_.push_back({old, frame_counter_});
+    return true;
+}
+
 bool VulkanBackend::create_offscreen_framebuffer(uint32_t width, uint32_t height)
 {
     try
@@ -793,6 +815,13 @@ bool VulkanBackend::create_offscreen_framebuffer(uint32_t width, uint32_t height
     }
     catch (const std::exception& e)
     {
+        if (give_up_msaa(e.what()))
+        {
+            if (!create_offscreen_framebuffer(width, height))
+                return false;
+            ensure_pipelines();
+            return true;
+        }
         SPECTRA_LOG_ERROR("vulkan", "Offscreen framebuffer creation failed: {}", e.what());
         return false;
     }
@@ -814,6 +843,7 @@ PipelineHandle VulkanBackend::create_pipeline(PipelineType type)
 
     pipelines_[h.id]        = create_pipeline_for_type(type, rp);
     pipeline_layouts_[h.id] = layout_for_type(type);
+    pipeline_types_[h.id]   = type;
     return h;
 }
 

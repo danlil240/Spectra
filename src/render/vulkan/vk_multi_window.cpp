@@ -251,7 +251,7 @@ bool VulkanBackend::init_window_context_with_imgui(WindowContext& wctx,
     ii.MinImageCount                = 2;
     ii.ImageCount                   = static_cast<uint32_t>(wctx.swapchain.images.size());
     ii.PipelineInfoMain.RenderPass  = wctx.swapchain.render_pass;
-    ii.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
+    ii.PipelineInfoMain.MSAASamples = static_cast<VkSampleCountFlagBits>(msaa_samples_);
 
     ImGui_ImplVulkan_Init(&ii);
 

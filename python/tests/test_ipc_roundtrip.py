@@ -1352,3 +1352,17 @@ def test_a_figure_that_is_saved_does_not_stop_the_others(backend_session, tmp_pa
         other.close()
     assert spent and (tmp_path / "big.png").stat().st_size > 0
     assert slowest < 0.5 * spent[0], (slowest, spent, answers)
+
+
+def test_a_figure_is_saved_without_its_background(backend_session, tmp_path):
+    fig = backend_session.figure()
+    fig.subplot(1, 1, 1).line([0.0, 1.0], [0.0, 1.0])
+    size = {}
+    for transparent in (False, True):
+        path = tmp_path / f"{transparent}.svg"
+        try:
+            fig.savefig(path, transparent=transparent)
+        except BackendError as exc:
+            pytest.skip(f"no renderer: {exc}")
+        size[transparent] = path.stat().st_size
+    assert size[True] < size[False]

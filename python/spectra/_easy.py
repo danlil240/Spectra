@@ -2658,7 +2658,8 @@ def loglog(*args, **kwargs):
 
 
 def savefig(path, width: int = 0, height: int = 0, format: Optional[str] = None,
-            theme: Optional[str] = None, dpi=None):
+            theme: Optional[str] = None, dpi=None, transparent: bool = False,
+            vectors_only: bool = False):
     """Save the current figure to a PNG, SVG or PDF file; returns the absolute path.
 
     The backend renders it offscreen (works before or without a window).
@@ -2666,6 +2667,8 @@ def savefig(path, width: int = 0, height: int = 0, format: Optional[str] = None,
     format follows the extension unless ``format`` is given.  Files use the
     light theme unless ``theme`` is given ("dark", ...; "" = the theme saved
     in the Spectra settings) or a plot style was applied to the figure.
+    ``transparent`` leaves the background out; ``vectors_only`` writes also a
+    very large series into an SVG or PDF as shapes, not as a picture.
 
     Usage::
 
@@ -2678,7 +2681,8 @@ def savefig(path, width: int = 0, height: int = 0, format: Optional[str] = None,
     if fig is None:
         raise RuntimeError("no figure to save: plot something first")
     _state._flush_pending_knobs()
-    return fig.savefig(path, width=width, height=height, format=format, theme=theme, dpi=dpi)
+    return fig.savefig(path, width=width, height=height, format=format, theme=theme, dpi=dpi,
+                       transparent=transparent, vectors_only=vectors_only)
 
 
 def legend(visible: bool = True):

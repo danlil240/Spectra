@@ -246,6 +246,8 @@ class Figure:
         format: Optional[str] = None,
         theme: Optional[str] = None,
         dpi=None,
+        transparent: bool = False,
+        vectors_only: bool = False,
     ) -> str:
         """Write this figure to a PNG, SVG or PDF file and return its absolute path.
 
@@ -263,6 +265,9 @@ class Figure:
         (:meth:`apply_style`), which then decides.
         ``dpi`` scales the raster PNG size relative to 96 DPI when ``width``
         and ``height`` are not specified explicitly.
+        ``transparent`` leaves the figure background out.  An SVG or PDF holds
+        a very large series as a picture, so that the file stays small;
+        ``vectors_only`` writes it as shapes too.
 
         Raises :class:`~spectra.BackendError` when the backend cannot write
         the file (bad directory, no GPU/Vulkan driver, ...).
@@ -279,7 +284,8 @@ class Figure:
                 raise ValueError(f"unsupported format {format!r}; use 'png', 'svg' or 'pdf'")
             with tempfile.TemporaryDirectory(prefix="spectra-savefig-") as tmp:
                 tmp_path = os.path.join(tmp, "figure." + fmt)
-                self.savefig(tmp_path, width=width, height=height, format=fmt, theme=theme, dpi=dpi)
+                self.savefig(tmp_path, width=width, height=height, format=fmt, theme=theme, dpi=dpi,
+                             transparent=transparent, vectors_only=vectors_only)
                 with open(tmp_path, "rb") as f:
                     path.write(f.read())
             return ""
@@ -320,6 +326,8 @@ class Figure:
             width=w,
             height=h,
             theme=str(theme),
+            transparent=bool(transparent),
+            vectors_only=bool(vectors_only),
         )
         self._session._request(P.REQ_EXPORT_FIGURE, payload)
         return target

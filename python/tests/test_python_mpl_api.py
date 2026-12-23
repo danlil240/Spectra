@@ -439,7 +439,8 @@ def test_savefig_delegates_to_current_figure(fake):
     out = sp.savefig("x.png", width=640, height=480)
     assert out == os.path.abspath("x.png")
     assert fig.saved == [("x.png", {"width": 640, "height": 480, "format": None,
-                                    "theme": None, "dpi": None})]
+                                    "theme": None, "dpi": None, "transparent": False,
+                                    "vectors_only": False})]
 
 
 def test_savefig_without_figure(monkeypatch):
@@ -551,7 +552,7 @@ def test_figure_savefig_request(tmp_path):
     assert mt == P.REQ_EXPORT_FIGURE
     d = codec.decode_req_export_figure(payload)
     assert d == {"figure_id": 9, "path": out, "format": "", "width": 10, "height": 20,
-                 "theme": "light"}
+                 "theme": "light", "transparent": False, "vectors_only": False}
     # No theme given: files are light; "" keeps the saved theme; a plot style decides itself.
     sess.requests.clear()
     fig.savefig(tmp_path / "b.png")
@@ -565,9 +566,11 @@ def test_figure_savefig_request(tmp_path):
     assert codec.decode_req_export_figure(sess.requests[0][1])["theme"] == ""
     fig._style = None
     sess.requests.clear()
-    fig.savefig(tmp_path / "a.pdf")
+    fig.savefig(tmp_path / "a.pdf", transparent=True, vectors_only=True)
     ((_, payload),) = sess.requests
-    assert codec.decode_req_export_figure(payload)["path"].endswith("a.pdf")
+    d = codec.decode_req_export_figure(payload)
+    assert d["path"].endswith("a.pdf")
+    assert d["transparent"] is True and d["vectors_only"] is True
     with pytest.raises(ValueError):
         fig.savefig("a.jpg")
     with pytest.raises(ValueError):
@@ -809,11 +812,12 @@ def test_pyplot_savefig_dpi_scales_figsize(monkeypatch, fake_plt):
     fig = plt.figure(figsize=(4, 3))
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
-        plt.savefig("o.png", dpi=200, bbox_inches="tight", transparent=True)
+        plt.savefig("o.png", dpi=200, bbox_inches="tight", transparent=True, metadata={})
+    assert fig.spectra_figure.saved[-1][1]["transparent"] is True
     assert fig.spectra_figure.saved[-1][1]["width"] == 800
     assert fig.spectra_figure.saved[-1][1]["height"] == 600
     assert [str(x.message) for x in w] == [
-        "spectra.pyplot.savefig: keyword 'transparent' is not supported and was ignored"]
+        "spectra.pyplot.savefig: keyword 'metadata' is not supported and was ignored"]
     fig.savefig("p.svg")
     assert fig.spectra_figure.saved[-1][0] == "p.svg"
 

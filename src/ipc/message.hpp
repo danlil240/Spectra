@@ -812,6 +812,8 @@ struct ReqExportFigurePayload
     uint32_t    width  = 0;   // PNG size in pixels; 0 = the figure's size
     uint32_t    height = 0;
     std::string theme;   // e.g. "light"; empty = the user's saved theme
+    bool        transparent  = false;   // no figure background
+    bool        vectors_only = false;   // SVG, PDF: never embed a large series as a picture
 };
 
 // Python → Backend: start live streaming / animation at target FPS.

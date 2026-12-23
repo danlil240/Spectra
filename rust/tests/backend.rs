@@ -402,6 +402,15 @@ fn export_png_and_svg() {
     )
     .unwrap();
     assert_png(&path);
+    let path = out_dir().join("transparent.svg");
+    let opts = ExportOptions {
+        theme: String::new(),
+        transparent: true,
+        ..Default::default()
+    };
+    fig.savefig_with(&path, &opts).unwrap();
+    let transparent = std::fs::read_to_string(&path).unwrap();
+    assert!(transparent.len() < svg.len()); // no background rectangle
 }
 
 #[test]

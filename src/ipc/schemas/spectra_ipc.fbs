@@ -345,6 +345,8 @@ table ReqExportFigurePayload {
     width: uint32 = 0;
     height: uint32 = 0;
     theme: string;    // empty = the user's saved theme
+    transparent: bool = false;    // no figure background
+    vectors_only: bool = false;   // svg, pdf: never embed a large series as a picture
 }
 
 table ReqAppendDataPayload {

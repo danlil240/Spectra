@@ -415,6 +415,7 @@ pub(crate) fn encode_export_figure(
     width: u32,
     height: u32,
     theme: &str,
+    (transparent, vectors_only): (bool, bool),
 ) -> Vec<u8> {
     let mut fbb = FlatBufferBuilder::with_capacity(256);
     let path = fbb.create_string(path);
@@ -429,6 +430,8 @@ pub(crate) fn encode_export_figure(
             width,
             height,
             theme: Some(theme),
+            transparent,
+            vectors_only,
         },
     );
     finish(fbb, root)

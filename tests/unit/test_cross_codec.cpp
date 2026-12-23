@@ -202,6 +202,8 @@ TEST_F(CrossCodecCppRead, DecodeReqExportFigure)
     EXPECT_EQ(req->width, 640u);
     EXPECT_EQ(req->height, 480u);
     EXPECT_EQ(req->theme, "light");
+    EXPECT_FALSE(req->transparent);
+    EXPECT_TRUE(req->vectors_only);
 }
 
 TEST_F(CrossCodecCppRead, DecodeReqDestroyFigure)

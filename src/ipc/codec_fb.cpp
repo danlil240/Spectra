@@ -816,7 +816,15 @@ std::vector<uint8_t> encode_fb_req_export_figure(const ReqExportFigurePayload& p
     auto                           format = fbb.CreateString(p.format);
     auto                           theme  = fbb.CreateString(p.theme);
     auto                           offset =
-        fb::CreateReqExportFigurePayload(fbb, p.figure_id, path, format, p.width, p.height, theme);
+        fb::CreateReqExportFigurePayload(fbb,
+                                         p.figure_id,
+                                         path,
+                                         format,
+                                         p.width,
+                                         p.height,
+                                         theme,
+                                         p.transparent,
+                                         p.vectors_only);
     fbb.Finish(offset);
     return finalize(fbb);
 }
@@ -838,6 +846,8 @@ std::optional<ReqExportFigurePayload> decode_fb_req_export_figure(std::span<cons
     p.height = fb->height();
     if (fb->theme())
         p.theme = fb->theme()->str();
+    p.transparent  = fb->transparent();
+    p.vectors_only = fb->vectors_only();
     return p;
 }
 

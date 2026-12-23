@@ -78,7 +78,8 @@ def write_payloads(out_dir: str) -> None:
 
     # req_export_figure.bin
     data = encode_req_export_figure(
-        figure_id=42, path="/tmp/cross/plot.svg", fmt="svg", width=640, height=480, theme="light"
+        figure_id=42, path="/tmp/cross/plot.svg", fmt="svg", width=640, height=480, theme="light",
+        vectors_only=True,
     )
     with open(os.path.join(out_dir, "req_export_figure.bin"), "wb") as f:
         f.write(data)
@@ -158,7 +159,8 @@ class TestExportFigurePayload:
         assert data[0] == P.PAYLOAD_FORMAT_FLATBUFFERS
         d = decode_req_export_figure(data)
         assert d == {"figure_id": 7, "path": "/a b/ü.png", "format": "png",
-                     "width": 800, "height": 600, "theme": "dark"}
+                     "width": 800, "height": 600, "theme": "dark",
+                     "transparent": False, "vectors_only": False}
 
     def test_defaults(self):
         d = decode_req_export_figure(encode_req_export_figure(figure_id=1, path="/x.png"))

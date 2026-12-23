@@ -209,6 +209,8 @@ class Figure:
     @property
     def is_visible(self) -> bool:
         """Whether this figure's window is currently open."""
+        if self._visible and self._session is not None:
+            self._session._read_waiting_events()
         return self._visible
 
     @property

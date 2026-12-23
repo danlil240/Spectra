@@ -226,9 +226,10 @@ void ExportQueue::run()
         jobs_.pop_front();
         running_ = true;
         lock.unlock();
-        Done done{.figure_id  = job.document.figure_id,
-                  .client_id  = job.client_id,
-                  .request_id = job.request_id};
+        Done done;
+        done.figure_id  = job.document.figure_id;
+        done.client_id  = job.client_id;
+        done.request_id = job.request_id;
         try
         {
             done.result = export_figure(job.document, job.request);

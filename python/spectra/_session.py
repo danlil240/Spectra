@@ -571,6 +571,18 @@ class Session:
         self._handle_event(msg)
         return True
 
+    def _read_waiting_events(self) -> None:
+        """Handle the messages that have arrived, without waiting for more."""
+        try:
+            while (self._transport is not None and not self._lock.locked()
+                   and self._transport.wait_readable(0)):
+                if not self._read_event(0):
+                    for fig in self._figures:
+                        fig._visible = False
+                    break
+        except (ValueError, OSError):   # closed meanwhile
+            pass
+
     @property
     def blob_store(self) -> BlobStore:
         """Access the blob store for shared memory management."""

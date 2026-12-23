@@ -1929,6 +1929,24 @@ int main(int argc, char* argv[])
                 session.redraw_tracker().mark_dirty("png export");
         }
 
+        // ── Figures the user closed here (a tab, one window of several) ──
+        for (size_t i = std::min(all_ids.size(), built_figures.size()); i-- > 0;)
+        {
+            const uint64_t id = built_figures[i];
+            if (id == 0 || registry.get(all_ids[i]))
+                continue;
+            all_ids.erase(all_ids.begin() + static_cast<std::ptrdiff_t>(i));
+            built_figures.erase(built_figures.begin() + static_cast<std::ptrdiff_t>(i));
+            std::erase(assigned_figures, id);
+            std::erase_if(figure_cache, [id](const auto& f) { return f.figure_id == id; });
+            document_cache.erase(id);
+            send_ipc(*conn,
+                     spectra::ipc::MessageType::REQ_CLOSE_FIGURE,
+                     session_id,
+                     ipc_window_id,
+                     spectra::ipc::encode_req_close_figure({id}));
+        }
+
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
         // Auto-exit when the last window has been closed by the user.
         // Without this, closing the window via the X button leaves the agent

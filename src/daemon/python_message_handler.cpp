@@ -569,6 +569,14 @@ HandleResult handle_req_close_figure(DaemonContext& ctx, ClientSlot& slot, const
         return HandleResult::Continue;
     }
 
+    // From a window: its user closed this figure there, and others are open.
+    if (slot.window_id != ipc::INVALID_WINDOW)
+    {
+        if (ctx.graph.unassign_figure(req->figure_id, slot.window_id))
+            notify_python_window_closed(ctx, req->figure_id, slot.window_id, "user_close");
+        return HandleResult::Continue;
+    }
+
     SPECTRA_LOG_DEBUG("daemon",
                       "Python: REQ_CLOSE_FIGURE figure={} (closing window, keeping figure)",
                       req->figure_id);

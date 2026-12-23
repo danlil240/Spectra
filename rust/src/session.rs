@@ -522,6 +522,24 @@ impl Session {
         }
     }
 
+    /// Handle the messages that have arrived, without waiting for more.
+    pub(crate) fn read_waiting_events(&self) {
+        while let Ok(mut guard) = self.inner.transport.try_lock() {
+            let Some(t) = guard.as_mut().filter(|t| t.readable()) else {
+                return;
+            };
+            match t.poll(Duration::ZERO) {
+                Ok(Polled::Message(m)) => self.handle_event(&m),
+                Ok(Polled::Nothing) => return,
+                Ok(Polled::Closed) | Err(_) => {
+                    *guard = None;
+                    self.mark_all_hidden();
+                    return;
+                }
+            }
+        }
+    }
+
     fn mark_all_hidden(&self) {
         for f in lock(&self.inner.figures).iter() {
             f.visible.store(false, Ordering::SeqCst);

@@ -285,6 +285,9 @@ impl Figure {
 
     /// Whether the figure's window is open.
     pub fn is_visible(&self) -> bool {
+        if self.state.visible.load(Ordering::SeqCst) {
+            self.session.read_waiting_events();
+        }
         self.state.visible.load(Ordering::SeqCst)
     }
 

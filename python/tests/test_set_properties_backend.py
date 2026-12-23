@@ -1,5 +1,6 @@
-"""Every property a Python client can set, set on a real spectra-backend with
-set() and read back from the figure's document (REQ_GET_DOCUMENT).
+"""Every property a Python client can set, set with set() and read back from the
+figure's document (REQ_GET_DOCUMENT), on a real spectra-backend and in a session
+that draws in this process.
 
 The names and types come from the schema, so a property added there is tested
 here.  Needs a built backend, like test_ipc_roundtrip.py.
@@ -15,7 +16,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from spectra._doc_schema import PROPERTIES, SERIES_TABLES  # noqa: E402
 from tests.doc_decode import decode_document  # noqa: E402
 from tests.property_samples import same, sample  # noqa: E402
-from tests.test_ipc_roundtrip import pytestmark, session  # noqa: E402,F401
+from tests.test_ipc_roundtrip import backend_session, session  # noqa: E402,F401
 
 NODES = ["FigureState", "AxesState", "Axes3DState", "AnnotationState", "SeriesState"]
 

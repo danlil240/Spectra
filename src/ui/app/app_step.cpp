@@ -556,9 +556,8 @@ static void host_plugin_ui(PluginUiRegistry& plugin_ui, WindowUIContext* ctx)
 // Called before `dying` (a window's UI context) is destroyed.  When it hosts
 // the plugin manager's command registry, shortcuts and undo stack, plugins
 // must not outlive it bound to them: they registered commands and undo
-// actions there and were handed its raw handles at init.  With another open
-// window they are reloaded against that window's context (keeping their
-// enabled state); with none left (the app is closing) they are unloaded now,
+// actions there.  With another open window they move to that window's context
+// and keep running; with none left (the app is closing) they are unloaded now,
 // while every host object is still alive.  Main thread, GPU idle.
 static void release_plugin_ui_host(PluginManager&    plugin_manager,
                                    PluginUiRegistry& plugin_ui,
@@ -579,39 +578,19 @@ static void release_plugin_ui_host(PluginManager&    plugin_manager,
         }
     }
 
-    struct Reload
-    {
-        std::string name;
-        std::string path;
-        bool        enabled = true;
-    };
-    std::vector<Reload> reload;
     if (next)
     {
-        for (const auto& p : plugin_manager.plugins())
-        {
-            if (p.loaded)
-                reload.push_back({p.name, p.path, p.enabled});
-        }
+        plugin_manager.move_to_window(&next->cmd_registry, &next->shortcut_mgr, &next->undo_mgr);
     }
-
-    plugin_manager.unload_all();
-    plugin_manager.set_command_registry(next ? &next->cmd_registry : nullptr);
-    plugin_manager.set_shortcut_manager(next ? &next->shortcut_mgr : nullptr);
-    plugin_manager.set_undo_manager(next ? &next->undo_mgr : nullptr);
+    else
+    {
+        plugin_manager.unload_all();
+        plugin_manager.set_command_registry(nullptr);
+        plugin_manager.set_shortcut_manager(nullptr);
+        plugin_manager.set_undo_manager(nullptr);
+    }
     host_plugin_ui(plugin_ui, next);
     host = next;
-
-    for (const auto& r : reload)
-    {
-        if (!plugin_manager.load_plugin(r.path))
-        {
-            SPECTRA_LOG_WARN("plugin", "Failed to reload plugin '{}' for a new window", r.name);
-            continue;
-        }
-        if (!r.enabled)
-            plugin_manager.set_plugin_enabled(r.name, false);
-    }
 }
 #endif
 

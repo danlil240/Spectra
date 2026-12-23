@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -118,7 +119,18 @@ class CommandRegistry
     // every-word match; shorter ones also match scattered letters.
     static int fuzzy_score(const std::string& query, const std::string& text);
 
+    // The registry calls on this one go to; this one itself by default.  Plugins keep one
+    // handle for as long as they are loaded, while the window it stands for may change
+    // (PluginManager::move_to_window()).
+    CommandRegistry& target()
+    {
+        CommandRegistry* to = forward_to_.load();
+        return to ? *to : *this;
+    }
+    void set_forward(CommandRegistry* to) { forward_to_.store(to); }
+
    private:
+    std::atomic<CommandRegistry*>            forward_to_{nullptr};
     mutable std::mutex                       mutex_;
     std::unordered_map<std::string, Command> commands_;
     std::vector<std::string>                 recent_ids_;   // Most recent first

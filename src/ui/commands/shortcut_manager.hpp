@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -139,7 +140,18 @@ class ShortcutManager
     // Clear all bindings.
     void clear();
 
+    // The manager calls on this one go to; this one itself by default.  Plugins keep one
+    // handle for as long as they are loaded, while the window it stands for may change
+    // (PluginManager::move_to_window()).
+    ShortcutManager& target()
+    {
+        ShortcutManager* to = forward_to_.load();
+        return to ? *to : *this;
+    }
+    void set_forward(ShortcutManager* to) { forward_to_.store(to); }
+
    private:
+    std::atomic<ShortcutManager*>                           forward_to_{nullptr};
     CommandRegistry*                                        registry_ = nullptr;
     mutable std::mutex                                      mutex_;
     std::unordered_map<Shortcut, std::string, ShortcutHash> bindings_;

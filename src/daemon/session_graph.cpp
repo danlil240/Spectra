@@ -14,7 +14,6 @@ ipc::WindowId SessionGraph::add_agent(ipc::ProcessId pid, int connection_fd)
     entry.process_id     = pid;
     entry.connection_fd  = connection_fd;
     entry.last_heartbeat = std::chrono::steady_clock::now();
-    entry.alive          = true;
     agents_[wid]         = std::move(entry);
     return wid;
 }
@@ -70,7 +69,7 @@ std::vector<ipc::WindowId> SessionGraph::stale_agents(std::chrono::milliseconds 
     std::vector<ipc::WindowId> result;
     for (auto& [wid, agent] : agents_)
     {
-        if (agent.alive && (now - agent.last_heartbeat) > timeout)
+        if (agent.connection_fd == -1 && (now - agent.last_heartbeat) > timeout)
             result.push_back(wid);
     }
     return result;

@@ -334,6 +334,7 @@ file(GLOB_RECURSE SPECTRA_DOC_SOURCES   src/doc/*.cpp)
 file(GLOB_RECURSE SPECTRA_IPC_SOURCES   src/ipc/*.cpp)
 file(GLOB SPECTRA_DAEMON_SOURCES
     src/daemon/session_graph.cpp
+    src/daemon/heartbeat_monitor.cpp
     src/daemon/process_manager.cpp
     src/daemon/figure_store.cpp
     src/daemon/window_feed.cpp
@@ -1297,7 +1298,6 @@ if(SPECTRA_BUILD_APPS AND SPECTRA_RUNTIME_MODE STREQUAL "multiproc")
         add_executable(spectra-backend
             src/daemon/main.cpp
             src/daemon/agent_message_handler.cpp
-            src/daemon/heartbeat_monitor.cpp
         )
         target_link_libraries(spectra-backend PRIVATE ${_app_runtime})
         target_compile_features(spectra-backend PRIVATE cxx_std_20)

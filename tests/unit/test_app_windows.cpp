@@ -6,16 +6,19 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "daemon/agent_message_handler.hpp"
 #include "daemon/daemon_server.hpp"
 #include "daemon/figure_store.hpp"
+#include "daemon/heartbeat_monitor.hpp"
 #include "daemon/process_manager.hpp"
 #include "daemon/session_graph.hpp"
 #include "daemon/topic_registry.hpp"
@@ -192,6 +195,19 @@ TEST(AppWindows, AnAppEndsWhenItsWindowCrashesBesideAnotherWindow)
 
     window.crashes();
     EXPECT_TRUE(app.is_told_to_end());
+}
+
+TEST(AppWindows, ABusyWindowIsNotClosed)
+{
+    FakeBackend              b;
+    FakeWindow               window = python_window(b);
+    b.graph.claim_pending_agent(b.clients[0].conn->fd());
+    daemon::HeartbeatMonitor monitor(std::chrono::milliseconds(1), std::chrono::milliseconds(0));
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));   // and no heartbeat
+    monitor.tick(b.ctx);
+    ASSERT_EQ(b.clients.size(), 1u);
+    EXPECT_TRUE(b.clients[0].conn->is_open());
+    EXPECT_FALSE(b.graph.figures_for_window(b.clients[0].window_id).empty());
 }
 
 // An app draws faster than its window reads: what the window did not read does

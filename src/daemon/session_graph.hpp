@@ -20,7 +20,6 @@ struct AgentEntry
     int                                   connection_fd = -1;
     std::vector<uint64_t>                 assigned_figures;
     std::chrono::steady_clock::time_point last_heartbeat;
-    bool                                  alive = true;
 };
 
 // Tracks a figure in the session.
@@ -54,7 +53,8 @@ class SessionGraph
     // Update heartbeat timestamp for an agent.
     void heartbeat(ipc::WindowId wid);
 
-    // Returns window IDs of agents whose heartbeat is older than `timeout`.
+    // Returns window IDs of agents that did not connect within `timeout` (of
+    // add_agent() or the last heartbeat()).
     std::vector<ipc::WindowId> stale_agents(std::chrono::milliseconds timeout) const;
 
     // --- Figure management ---

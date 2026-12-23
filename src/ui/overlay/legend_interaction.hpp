@@ -89,6 +89,9 @@ class LegendInteraction
 
     // ─── Queries ────────────────────────────────────────────────────────
 
+    // A row is still fading after the last update().
+    bool animating() const { return rows_fading_; }
+
     // Get the effective opacity for a series (for use by the renderer).
     float series_opacity(const Series* series) const;
 
@@ -292,6 +295,7 @@ class LegendInteraction
     LegendSolo                 solo_;
     ContextRequest             context_request_;
     VisibilityEdit             visibility_edit_;
+    bool                       rows_fading_  = false;
     bool                       elide_middle_ = false;   // its names start alike
     std::vector<const Series*> selected_series_;
 

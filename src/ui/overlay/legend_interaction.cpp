@@ -408,6 +408,7 @@ void LegendInteraction::update(float dt, Figure& figure)
     hovered_this_frame_id_ = 0;
 
     // Animate opacity for all tracked series
+    rows_fading_ = false;
     for (auto& [series_id, state] : series_states_)
     {
         float speed = (toggle_duration_ > 0.0f) ? (1.0f / toggle_duration_) : 100.0f;
@@ -419,6 +420,7 @@ void LegendInteraction::update(float dt, Figure& figure)
             {
                 state.opacity = state.target_opacity;
             }
+            rows_fading_ = rows_fading_ || state.opacity != state.target_opacity;
         }
     }
 
@@ -603,6 +605,19 @@ bool LegendInteraction::draw(AxesBase&           axes,
     float       legend_h   = grid.height;
     if (scrollable)
         legend_w += 8.0f;   // room for scrollbar
+    // Not one the user dragged somewhere.
+    float dragged_x = 0.0f;
+    float dragged_y = 0.0f;
+    if (requested == LegendPosition::Best
+        && !drag_offset(figure_id, axes_index, dragged_x, dragged_y)
+        && legend_layout::on_hover_only(viewport, legend_w, legend_h, label_w, max_label_w)
+        && !ImGui::IsMouseHoveringRect(ImVec2(viewport.x, viewport.y),
+                                       ImVec2(viewport.x + viewport.w, viewport.y + viewport.h),
+                                       false))
+    {
+        overflow_cells_.erase(key);
+        return false;
+    }
 
     // Resolve LegendPosition::Best to the corner with the least data overlap.
     auto                 it       = best_corner_.find(key);
@@ -805,6 +820,14 @@ bool LegendInteraction::draw(AxesBase&           axes,
             }
             else if (drag_armed_ && drag_figure_ == figure_id && drag_axes_index_ == axes_index)
             {
+                // Keep the offset the card stopped at, not how far past the
+                // edge the pointer went: the next drag moves it at once.
+                if (dragging_)
+                {
+                    const Rect rest = legend_layout::place(region, position, legend_w, legend_h);
+                    offset.dx       = box.x - rest.x;
+                    offset.dy       = box.y - rest.y;
+                }
                 dragging_   = false;
                 drag_armed_ = false;
             }

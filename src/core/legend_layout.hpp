@@ -1311,6 +1311,23 @@ inline float reserved_width(const AxesBase&     axes,
                     detail::auto_strip_cap(cfg, label_w, cell.w));
 }
 
+// In a plot too narrow for a strip beside it, an automatic legend that covers
+// more than this share of the plot, or has no room for its names, is shown in
+// the window only while the pointer is over the plot.  Images keep it.
+inline constexpr float SMALL_PLOT_W           = AUTO_OUTSIDE_MIN_PLOT_W + AUTO_OUTSIDE_KEEP_LABEL_W;
+inline constexpr float SMALL_PLOT_MAX_COVER   = 0.25f;
+inline constexpr float SMALL_PLOT_MIN_LABEL_W = 32.0f;
+inline bool            on_hover_only(const Rect& plot,
+                                     float       box_w,
+                                     float       box_h,
+                                     float       label_w,
+                                     float       widest_label_w)
+{
+    return plot.w < SMALL_PLOT_W
+           && (box_w * box_h > SMALL_PLOT_MAX_COVER * plot.w * plot.h
+               || label_w < std::min(SMALL_PLOT_MIN_LABEL_W, widest_label_w));
+}
+
 // Position the legend drawers (window, GPU/PNG, SVG) use: OutsideRight for a
 // Best legend the figure layout reserved a strip for (see reserved_width),
 // else the configured position.

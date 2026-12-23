@@ -766,17 +766,6 @@ void SettingsStore::clear_recent_files()
     notify_change();
 }
 
-bool remember_toggle_themes(const ui::ThemeManager& tm, SettingsStore& store)
-{
-    SettingsData& d = store.data_mut();
-    if (d.last_dark_theme == tm.last_dark_theme() && d.last_light_theme == tm.last_light_theme())
-        return false;
-    d.last_dark_theme  = tm.last_dark_theme();
-    d.last_light_theme = tm.last_light_theme();
-    store.notify_change();
-    return true;
-}
-
 void SettingsStore::notify_change()
 {
     // Tick number format / decimal separator apply to every plot at once.

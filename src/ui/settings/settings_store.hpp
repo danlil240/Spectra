@@ -158,7 +158,7 @@ struct AppearanceState
 
 AppearanceState appearance_state(const ui::ThemeManager& tm, const SettingsData& d);
 
-// Settings-panel selection: makes @p theme active and saves it as the
+// A choice in Settings or by a command: makes @p theme active and saves it as the
 // startup default (notifies @p store).  Returns false when the theme is not
 // registered, in which case nothing changes.
 bool select_theme(ui::ThemeManager& tm, SettingsStore& store, const std::string& theme);
@@ -185,10 +185,6 @@ void apply_startup_appearance(ui::ThemeManager&   tm,
 // custom glass when they differ from the theme's defaults, cleared otherwise.
 // Notifies (saves) only when the stored value changed; returns true then.
 bool remember_glass(const ui::ThemeManager& tm, SettingsStore& store);
-
-// Copy the theme manager's last dark / light theme into @p store; notifies
-// (saves) only when they changed.  Returns true when they changed.
-bool remember_toggle_themes(const ui::ThemeManager& tm, SettingsStore& store);
 
 class SettingsStore
 {

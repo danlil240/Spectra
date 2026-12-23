@@ -340,7 +340,7 @@ class Renderer
     // Paint FigureStyle::background over the figure region when the figure
     // overrides the theme canvas colour (the render-pass clear always uses the theme).
     void render_figure_background(Figure& figure);
-    // `scissor` (optional) replaces the viewport as the clip rectangle.
+    // `scissor` (optional) replaces the viewport as the area that is drawn on.
     void render_axes(AxesBase&   axes,
                      const Rect& viewport,
                      uint32_t    fig_width,
@@ -674,8 +674,8 @@ class Renderer
         // Line2D drawn from derived geometry (step corners and/or M4
         // decimation): the ssbo holds line_vertex_count line vertices, then
         // (steps with markers) the data points for the markers at marker_base.
-        bool      line_transformed  = false;
-        bool      line_decimated    = false;
+        bool line_transformed = false;
+        bool line_decimated   = false;
         // The line vertices are the data points from line_window_first on.
         bool      line_window       = false;
         uint32_t  line_window_first = 0;

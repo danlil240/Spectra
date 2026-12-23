@@ -9,6 +9,7 @@
 #include <spectra/series3d.hpp>
 
 #include <algorithm>
+#include <cstdlib>
 #include <functional>
 #include <string>
 #include <vector>
@@ -184,4 +185,37 @@ TEST(Overlap3DGpu, AThinStrokeHidesTheOneBehindIt)
     if (!seen.ok)
         GTEST_SKIP() << "No Vulkan device";
     EXPECT_LT(seen.bluest, 60) << "the far marker shows through the near one";
+}
+
+// The front corner of the box is a little below the plot area in the start
+// view.  It is drawn there, in the margin, and at the place it projects to.
+TEST(Start3DViewGpu, TheFrontCornerOfTheBoxIsDrawn)
+{
+    App app({.headless = true, .socket_path = ""});
+    if (!app.ok())
+        GTEST_SKIP() << "No Vulkan device";
+    auto& fig = app.figure({.width = 1280, .height = 960});
+    auto& ax  = fig.subplot3d(1, 1, 1);
+    ax.xlim(-1.0, 1.0);
+    ax.ylim(-1.0, 1.0);
+    ax.zlim(-1.0, 1.0);
+    ax.grid_planes(Axes3D::GridPlane::None);
+    fig.legend().visible = false;
+    app.run();
+
+    std::vector<uint8_t> px(size_t{1280} * 960 * 4);
+    ASSERT_TRUE(app.backend()->readback_framebuffer(px.data(), 1280, 960));
+    const auto at     = [&](int x, int y) { return &px[(static_cast<size_t>(y) * 1280 + x) * 4]; };
+    const auto corner = project_axes3d_data_point(ax, {1.0, 1.0, -1.0});
+    const int  cx     = static_cast<int>(corner.screen_x);
+    const int  cy     = static_cast<int>(corner.screen_y);
+    ASSERT_GT(corner.screen_y, ax.viewport().y + ax.viewport().h + 4.0f);
+
+    const uint8_t* background = at(2, 2);
+    int            drawn      = 0;
+    for (int y = cy - 2; y <= cy + 1; ++y)
+        for (int x = cx - 4; x <= cx + 4; ++x)
+            for (int c = 0; c < 3; ++c)
+                drawn = std::max(drawn, std::abs(at(x, y)[c] - background[c]));
+    EXPECT_GT(drawn, 25) << "nothing at the corner";
 }

@@ -129,7 +129,10 @@ struct Rect
 class SeriesDirtyFlag
 {
    public:
-    SeriesDirtyFlag(bool v = true) : flag_(v), generation_(next_generation()) {}
+    SeriesDirtyFlag(bool v = true)
+        : flag_(v), generation_(next_generation()), revision_(generation())
+    {
+    }
     SeriesDirtyFlag(const SeriesDirtyFlag&)            = delete;
     SeriesDirtyFlag& operator=(const SeriesDirtyFlag&) = delete;
 
@@ -147,9 +150,22 @@ class SeriesDirtyFlag
     void store(bool v, std::memory_order order = std::memory_order_seq_cst)
     {
         if (v)
-            generation_.store(next_generation(), std::memory_order_relaxed);
+        {
+            const std::uint64_t g = next_generation();
+            generation_.store(g, std::memory_order_relaxed);
+            revision_.store(g, std::memory_order_relaxed);
+        }
         flag_.store(v, order);
     }
+    /// Raises the flag and the generation, not the revision: for a property
+    /// that is saved on its own, or one the layout works out.
+    void restyle()
+    {
+        generation_.store(next_generation(), std::memory_order_relaxed);
+        flag_.store(true);
+    }
+    std::uint64_t revision() const { return revision_.load(std::memory_order_relaxed); }
+    void          set_revision(std::uint64_t r) { revision_.store(r, std::memory_order_relaxed); }
     std::uint64_t generation() const { return generation_.load(std::memory_order_relaxed); }
     /// Raises the flag but keeps the generation: for changes derived from the
     /// environment (theme colours resolved while drawing), not from the content.
@@ -162,6 +178,7 @@ class SeriesDirtyFlag
 
     std::atomic<bool>          flag_;
     std::atomic<std::uint64_t> generation_;
+    std::atomic<std::uint64_t> revision_;
 };
 
 /// @brief Base class of everything that can be drawn in an axes.
@@ -293,8 +310,14 @@ class Series
     /// Changes every time the series is marked dirty (data, offsets or
     /// style) and survives clear_dirty().  For caches keyed on series content.
     std::uint64_t change_generation() const { return dirty_.generation(); }
-    void          clear_dirty() { dirty_ = false; }
-    void          mark_dirty();
+    /// Changes with the samples (data and offsets) only, not with the style.
+    /// Undo gives a series the revision back that its restored samples had, so
+    /// two equal revisions mean equal samples.
+    std::uint64_t data_revision() const { return dirty_.revision(); }
+    /// For undo only: says that the samples are those of revision @p r again.
+    void restore_data_revision(std::uint64_t r) { dirty_.set_revision(r); }
+    void clear_dirty() { dirty_ = false; }
+    void mark_dirty();
 
     /// Process-unique id of this series object, never reused (unlike its
     /// address); a copy gets a new one.  Lets long-lived references such as
@@ -329,7 +352,7 @@ class Series
         color_            = c;
         auto_color_index_ = -1;
         color_letter_     = '\0';
-        dirty_            = true;
+        dirty_.restyle();
     }
 
     // ── Event system integration ──
@@ -345,28 +368,28 @@ class Series
     Series& line_style(LineStyle s)
     {
         style_.line_style = s;
-        dirty_            = true;
+        dirty_.restyle();
         return *this;
     }
     /// @brief Set the marker shape.
     Series& marker_style(MarkerStyle s)
     {
         style_.marker_style = s;
-        dirty_              = true;
+        dirty_.restyle();
         return *this;
     }
     /// @brief Set the marker size in pixels.
     Series& marker_size(float s)
     {
         style_.marker_size = s;
-        dirty_             = true;
+        dirty_.restyle();
         return *this;
     }
     /// @brief Set opacity in [0, 1].
     Series& opacity(float o)
     {
         style_.opacity = o;
-        dirty_         = true;
+        dirty_.restyle();
         return *this;
     }
     /// @brief Apply a complete PlotStyle.
@@ -517,7 +540,7 @@ class LineSeries : public Series
     LineSeries& width(float w)
     {
         line_width_ = w;
-        dirty_      = true;
+        dirty_.restyle();
         return *this;
     }
     /// @brief Line width in pixels.
@@ -529,7 +552,7 @@ class LineSeries : public Series
     LineSeries& draw_style(DrawStyle s)
     {
         draw_style_ = s;
-        dirty_      = true;
+        dirty_.restyle();
         return *this;
     }
     DrawStyle draw_style() const { return draw_style_; }
@@ -542,7 +565,7 @@ class LineSeries : public Series
     LineSeries& dense_mode(DenseLineMode m)
     {
         dense_mode_ = m;
-        dirty_      = true;
+        dirty_.restyle();
         return *this;
     }
     DenseLineMode dense_mode() const { return dense_mode_; }
@@ -709,7 +732,7 @@ class ScatterSeries : public Series
     ScatterSeries& size(float s)
     {
         point_size_ = s;
-        dirty_      = true;
+        dirty_.restyle();
         return *this;
     }
     /// @brief Marker size in pixels.
@@ -798,14 +821,14 @@ class ScatterSeries : public Series
     ScatterSeries& colormap(ColormapType cm)
     {
         colormap_ = Colormap(cm, colormap_.is_reversed());
-        dirty_    = true;
+        dirty_.restyle();
         return *this;
     }
     /// Set the colormap: built-in, reversed or user (Colormap::from_colors).
     ScatterSeries& colormap(const Colormap& cm)
     {
         colormap_ = cm;
-        dirty_    = true;
+        dirty_.restyle();
         return *this;
     }
     /// Set the colormap by matplotlib name ("viridis", "RdBu_r"); unknown names give None.
@@ -820,7 +843,7 @@ class ScatterSeries : public Series
     ScatterSeries& colormap_reversed(bool reversed)
     {
         colormap_ = colormap_.reversed(reversed);
-        dirty_    = true;
+        dirty_.restyle();
         return *this;
     }
     bool colormap_reversed() const { return colormap_.is_reversed(); }
@@ -832,7 +855,7 @@ class ScatterSeries : public Series
         colormap_min_ = min_val;
         colormap_max_ = max_val;
         colormap_set_ = true;
-        dirty_        = true;
+        dirty_.restyle();
         return *this;
     }
     // Drop a manual range and fall back to the data range of color_values_.

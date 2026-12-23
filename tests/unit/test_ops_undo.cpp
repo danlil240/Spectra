@@ -27,6 +27,7 @@
 #include "ui/commands/undo_manager.hpp"
 #include "ui/commands/undoable_property.hpp"
 #include "ui/overlay/inspector_undo.hpp"
+#include "ui/workspace/document_tracker.hpp"
 
 using namespace spectra;
 
@@ -935,12 +936,13 @@ TEST(OpsUndo, StepsFollowTheFigureToAnotherWindow)
         std::shared_ptr<OpsUndo> undo;
         Window(FigureRegistry& registry, std::vector<FigureId> figures) : ids(std::move(figures))
         {
-            undo = OpsUndo::install(
-                mgr,
-                OpsUndo::Figures{
-                    [this] { return ids; },
-                    [this, &registry](FigureId id) -> Figure*
-                    { return std::ranges::count(ids, id) ? registry.get(id) : nullptr; }});
+            undo = OpsUndo::install(mgr,
+                                    OpsUndo::Figures{[this] { return ids; },
+                                                     [this, &registry](FigureId id) -> Figure* {
+                                                         return std::ranges::count(ids, id)
+                                                                    ? registry.get(id)
+                                                                    : nullptr;
+                                                     }});
         }
     };
     Window     w1(registry, {a, b}), w2(registry, {c});
@@ -1013,4 +1015,95 @@ TEST(OpsUndo, AWaitingUndoFollowsTheFigure)
     to.undo->adopt_figure(to.mgr, std::move(steps));
     EXPECT_TRUE(to.undo->deferred());
     EXPECT_EQ(to.mgr.redo_count(), 1u);
+}
+
+// "Unsaved changes" compares fingerprints: after an undo the document is the
+// saved one again, after a redo the edited one.
+TEST(OpsUndo, UndoGivesTheSavedFingerprintBack)
+{
+    // By the hook's step and by pointer.
+    for (const bool hooked : {true, false})
+    {
+        SCOPED_TRACE(hooked);
+        Fixture app;
+        if (!hooked)
+            app.mgr.set_edit_hook({});
+        const auto check =
+            [&](const char* what, const std::function<void(StructureChange&)>& change)
+        {
+            SCOPED_TRACE(what);
+            const uint64_t saved = figure_fingerprint(app.fig());
+            ASSERT_TRUE(edit_structure(&app.mgr, app.fig(), what, change));
+            const uint64_t edited = figure_fingerprint(app.fig());
+            EXPECT_NE(edited, saved);
+            for (int i = 0; i < 2; ++i)
+            {
+                ASSERT_TRUE(app.mgr.undo());
+                EXPECT_EQ(figure_fingerprint(app.fig()), saved);
+                ASSERT_TRUE(app.mgr.redo());
+                EXPECT_EQ(figure_fingerprint(app.fig()), edited);
+            }
+            ASSERT_TRUE(app.mgr.undo());
+        };
+        check("add", [&](StructureChange&) { app.ax->line(XS, YS); });
+        check("delete",
+              [&](StructureChange&)
+              {
+                  keep_samples(*app.series(0));
+                  app.ax->remove_series(0);
+              });
+        check("transform",
+              [&](StructureChange& told)
+              {
+                  auto* s = static_cast<LineSeries*>(app.series(1));
+                  keep_samples(*s);
+                  s->set_y(std::vector<float>{4.f, 5.f, 6.f});
+                  told.resampled.push_back(s);
+              });
+        check("point",
+              [&](StructureChange& told)
+              {
+                  auto* s = static_cast<LineSeries*>(app.series(1));
+                  keep_points(*s, 1, 1);
+                  s->set_point_y(1, 42.f);
+                  told.points.push_back({s, 1, 1});
+              });
+
+        // A style edit, dragged in steps.
+        const uint64_t saved = figure_fingerprint(app.fig());
+        const float    was   = app.series(0)->opacity();
+        app.series(0)->opacity(0.5f);
+        app.series(0)->opacity(was);
+        ASSERT_TRUE(edit(&app.mgr, app.fig(), "opacity", [&] { app.series(0)->opacity(0.2f); }));
+        EXPECT_NE(figure_fingerprint(app.fig()), saved);
+        ASSERT_TRUE(app.mgr.undo());
+        EXPECT_EQ(figure_fingerprint(app.fig()), saved);
+    }
+}
+
+// Samples that no undo step holds stay an unsaved change.
+TEST(OpsUndo, UndoDoesNotHideOtherNewSamples)
+{
+    Fixture        app;
+    auto*          s     = static_cast<LineSeries*>(app.series(0));
+    const uint64_t saved = figure_fingerprint(app.fig());
+    ASSERT_TRUE(edit_structure(&app.mgr,
+                               app.fig(),
+                               "point",
+                               [&](StructureChange& told)
+                               {
+                                   keep_points(*s, 1, 1);
+                                   s->set_point_y(1, 42.f);
+                                   told.points.push_back({s, 1, 1});
+                               }));
+    s->append(3.f, 9.f);
+    ASSERT_TRUE(app.mgr.undo());
+    EXPECT_NE(figure_fingerprint(app.fig()), saved);
+
+    // Nor does the undo of a style edit made after them.
+    const uint64_t before = figure_fingerprint(app.fig());
+    ASSERT_TRUE(edit(&app.mgr, app.fig(), "opacity", [&] { s->opacity(0.2f); }));
+    s->append(4.f, 9.f);
+    ASSERT_TRUE(app.mgr.undo());
+    EXPECT_NE(figure_fingerprint(app.fig()), before);
 }

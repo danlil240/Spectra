@@ -424,7 +424,7 @@ std::size_t ChunkedLineSeries::chunk_size() const
 ChunkedLineSeries& ChunkedLineSeries::width(float w)
 {
     impl_->line_width = w;
-    dirty_            = true;
+    dirty_.restyle();
     return *this;
 }
 

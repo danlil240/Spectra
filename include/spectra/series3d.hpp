@@ -38,7 +38,7 @@ class LineSeries3D : public Series
     LineSeries3D& width(float w)
     {
         line_width_ = w;
-        dirty_      = true;
+        dirty_.restyle();
         return *this;
     }
     float width() const { return line_width_; }
@@ -158,7 +158,7 @@ class ScatterSeries3D : public Series
     ScatterSeries3D& size(float s)
     {
         point_size_ = s;
-        dirty_      = true;
+        dirty_.restyle();
         return *this;
     }
     float size() const { return point_size_; }
@@ -253,14 +253,14 @@ class ScatterSeries3D : public Series
     ScatterSeries3D& colormap(ColormapType cm)
     {
         colormap_ = Colormap(cm, colormap_.is_reversed());
-        dirty_    = true;
+        dirty_.restyle();
         return *this;
     }
     // Built-in, reversed or user colormap (Colormap::from_colors).
     ScatterSeries3D& colormap(const Colormap& cm)
     {
         colormap_ = cm;
-        dirty_    = true;
+        dirty_.restyle();
         return *this;
     }
     // Colormap by matplotlib name ("viridis", "RdBu_r"); unknown names give None.
@@ -274,7 +274,7 @@ class ScatterSeries3D : public Series
     ScatterSeries3D& colormap_reversed(bool reversed)
     {
         colormap_ = colormap_.reversed(reversed);
-        dirty_    = true;
+        dirty_.restyle();
         return *this;
     }
     bool colormap_reversed() const { return colormap_.is_reversed(); }
@@ -286,7 +286,7 @@ class ScatterSeries3D : public Series
         colormap_min_ = min_val;
         colormap_max_ = max_val;
         colormap_set_ = true;
-        dirty_        = true;
+        dirty_.restyle();
         return *this;
     }
     ScatterSeries3D& clear_colormap_range();
@@ -388,14 +388,14 @@ class SurfaceSeries : public Series
     SurfaceSeries& colormap(ColormapType cm)
     {
         colormap_ = Colormap(cm, colormap_.is_reversed());
-        dirty_    = true;
+        dirty_.restyle();
         return *this;
     }
     // Built-in, reversed or user colormap (Colormap::from_colors).
     SurfaceSeries& colormap(const Colormap& cm)
     {
         colormap_ = cm;
-        dirty_    = true;
+        dirty_.restyle();
         return *this;
     }
     // matplotlib name ("viridis", "RdBu_r"); unknown names give None.
@@ -407,7 +407,7 @@ class SurfaceSeries : public Series
     SurfaceSeries& colormap_reversed(bool reversed)
     {
         colormap_ = colormap_.reversed(reversed);
-        dirty_    = true;
+        dirty_.restyle();
         return *this;
     }
     bool colormap_reversed() const { return colormap_.is_reversed(); }
@@ -497,7 +497,7 @@ class SurfaceSeries : public Series
     SurfaceSeries& wireframe(bool w)
     {
         wireframe_ = w;
-        dirty_     = true;
+        dirty_.restyle();
         return *this;
     }
     bool wireframe() const { return wireframe_; }
@@ -508,7 +508,7 @@ class SurfaceSeries : public Series
     SurfaceSeries& colormap_alpha(bool enabled)
     {
         colormap_alpha_ = enabled;
-        dirty_          = true;
+        dirty_.restyle();
         return *this;
     }
     bool colormap_alpha() const { return colormap_alpha_; }
@@ -542,7 +542,7 @@ class SurfaceSeries : public Series
     SurfaceSeries& show_edges(bool enabled)
     {
         show_edges_ = enabled;
-        dirty_      = true;
+        dirty_.restyle();
         return *this;
     }
     bool           show_edges() const { return show_edges_; }
@@ -560,14 +560,14 @@ class SurfaceSeries : public Series
     SurfaceSeries& contour_projection(bool enabled)
     {
         contour_projection_ = enabled;
-        dirty_              = true;
+        dirty_.restyle();
         return *this;
     }
     bool           contour_projection() const { return contour_projection_; }
     SurfaceSeries& contour_levels(int n)
     {
         contour_levels_ = std::max(n, 1);
-        dirty_          = true;
+        dirty_.restyle();
         return *this;
     }
     int contour_levels() const { return contour_levels_; }

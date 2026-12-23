@@ -91,8 +91,8 @@ void hash_colormap(Hasher& h, const Colormap& cm)
     }
 }
 
-// The properties a series type adds.  Setters often do not raise the data
-// generation, so each one is read.  Shapes are left out: every change of them
+// The properties a series type adds.  Their setters do not raise the data
+// revision, so each one is read.  Shapes are left out: every change of them
 // goes through the series and does raise it.
 void hash_kind(Hasher& h, const Series& series)
 {
@@ -213,7 +213,6 @@ void hash_ticks(Hasher& h, const TickResult* t)
 
 void hash_axes(Hasher& h, const AxesBase& ax)
 {
-    h.value(reinterpret_cast<uintptr_t>(&ax));
     h.values(ax.get_title(), ax.grid_enabled());
     const auto& st = ax.axis_style();
     h.values(st.tick_color, st.label_color, st.grid_color, st.tick_length, st.label_size);
@@ -249,9 +248,7 @@ void hash_axes(Hasher& h, const AxesBase& ax)
     for (const auto& s : ax.series())
     {
         if (s)
-            h.values(reinterpret_cast<uintptr_t>(s.get()),
-                     s->change_generation(),
-                     series_properties_fingerprint(*s));
+            h.values(s->data_revision(), series_properties_fingerprint(*s));
     }
 }
 

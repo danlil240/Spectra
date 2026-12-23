@@ -168,7 +168,7 @@ ScatterSeries3D& ScatterSeries3D::clear_colormap_range()
 {
     colormap_set_ = false;
     recompute_colormap_range();
-    dirty_ = true;
+    dirty_.restyle();
     return *this;
 }
 
@@ -526,7 +526,7 @@ MeshSeries& MeshSeries::wireframe(bool w)
 {
     wireframe_ = w;
     rebuild_edges();
-    dirty_ = true;
+    dirty_.restyle();
     return *this;
 }
 
@@ -615,7 +615,7 @@ void MeshSeries::get_bounds(vec3& min_out, vec3& max_out) const
 SurfaceSeries& SurfaceSeries::colormap(const std::string& name)
 {
     colormap_ = Colormap::from_name(name).value_or(Colormap{});
-    dirty_    = true;
+    dirty_.restyle();
     return *this;
 }
 

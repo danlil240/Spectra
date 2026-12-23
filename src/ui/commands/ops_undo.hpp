@@ -33,6 +33,7 @@
 #include <vector>
 
 #include "ipc/message.hpp"
+#include "ui/commands/doc_edit.hpp"
 #include "ui/commands/undo_manager.hpp"
 
 namespace spectra
@@ -50,6 +51,7 @@ struct OpsStep
     FigureId                   figure = 0;
     std::vector<ipc::SeriesOp> ops;         // what undoes (or redoes) it
     std::atomic<size_t>        bytes = 0;   // ipc::ops_bytes(ops), for UndoAction::bytes
+    StepRevisions              revisions;   // a structure step's
 };
 
 class OpsUndo : public std::enable_shared_from_this<OpsUndo>

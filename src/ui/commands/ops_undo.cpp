@@ -96,6 +96,7 @@ bool OpsUndo::edited(const DocEdit& edit, UndoAction& action)
             edit.refused = true;   // a step by pointer would drop the axes too
             return false;
         }
+        step->revisions = {data_revisions(edit.figure, edit.structure->leaving), edit.revisions};
     }
     else
         step->ops = edit.inverse;
@@ -189,7 +190,7 @@ void OpsUndo::flip(Step& step)
 
     std::string                        why;
     std::vector<std::unique_ptr<Axes>> dropped;
-    if (!flip_ops(*fig, step.ops, &why, &dropped))
+    if (!flip_ops(*fig, step.ops, &why, &dropped, &step.revisions))
         SPECTRA_LOG_WARN("undo", "figure {}: undo step does not flip: {}", step.figure, why);
     step.bytes = ipc::ops_bytes(step.ops);
     if (!figures_.dropped)

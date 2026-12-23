@@ -74,7 +74,7 @@ struct TopicStats
     // Ring of message sizes (bytes) — same indices as timestamps
     std::deque<size_t> sizes;
 
-    // Last computed values (updated each draw frame by prune_and_compute())
+    // Last computed values (updated a few times a second by prune_and_compute())
     double hz{0.0};              // messages per second (raw)
     double displayed_hz{0.0};    // EMA-smoothed Hz shown in the UI
     double bandwidth_bps{0.0};   // bytes per second
@@ -319,33 +319,75 @@ class TopicListPanel
     void                set_category_filter(TopicCategoryFilter filter);
 
    private:
+    // ---------- tree structure -----------------------------------------------
+
+    // One node in the namespace tree.  Topics are indices into topics_, sorted by name.
+    struct NamespaceNode
+    {
+        std::string              ns;         // full namespace prefix
+        std::string              label;      // last segment (for display)
+        std::vector<size_t>      topics;     // leaf topics under this ns
+        std::vector<size_t>      rows;       // those the filter lets through
+        std::vector<std::string> children;   // child namespace prefixes, sorted
+
+        // True if this node or a descendant has a topic passing the filter.
+        bool visible_in_subtree{false};
+    };
+
+    // What a row shows of a topic's statistics.
+    struct RowStats
+    {
+        double            displayed_hz{0.0};
+        double            bandwidth_bps{0.0};
+        bool              active{false};
+        int64_t           age_ns{-1};   // of the last message; -1: none
+        std::deque<float> hz_history;
+    };
+
+    // Lower-case texts the filters look at.
+    struct SearchKey
+    {
+        std::string name;
+        std::string type;    // the first one
+        std::string types;   // all of them
+    };
+
     // ---------- internal helpers ---------------------------------------------
 
-    // Rebuild namespace_tree_ from topics_.  Called whenever topics_ changes.
-    void rebuild_tree();
+    // Refresh what is kept beside topics_.  Called whenever topics_ changes; the tree only
+    // when the names do.
+    void           index_topics();
+    void           rebuild_tree();
+    NamespaceNode& namespace_node(const std::string& ns);
+
+    // Fill row_stats_ from stats_map_; `compute` also moves the averaging window on.
+    void update_rates(bool compute);
+
+    // Refresh the lists of rows that pass the filter if they are out of date.
+    // Caller holds topics_mutex_.
+    void update_rows();
+    bool update_subtree_rows(NamespaceNode& node, const std::vector<char>& listed);
 
     // Split a topic name into its namespace prefix and leaf name.
     // e.g. "/robot/arm/joint_states" → ("/robot/arm", "joint_states")
     static std::pair<std::string, std::string> split_namespace(const std::string& topic_name);
-
-    // Refresh NamespaceNode::visible_in_subtree if it is out of date.
-    // Caller holds topics_mutex_ and must not hold stats_mutex_.
-    void update_tree_visibility();
-
-    bool update_subtree_visibility(
-        const std::string&                                       ns,
-        const std::unordered_map<std::string, const TopicInfo*>& topics_by_name);
 
     void append_visible_entries(const std::string& ns, std::vector<std::string>& out) const;
 
     // Render one namespace group node (recursive).
     void draw_namespace_node(const std::string& ns, int depth);
 
-    // Render one topic row (columns already pushed).
-    void draw_topic_row(const TopicInfo& info, TopicStats& stats);
+    // Render one topic row (columns already pushed); `index` into topics_.
+    void draw_topic_row(size_t index);
 
     // Render one topic in the adaptive compact list layout.
-    void draw_topic_card(const TopicInfo& info, const TopicStats& stats);
+    void draw_topic_card(size_t index);
+
+    // Render rows with `draw_one`, only those on screen.  `height` is the height of a row,
+    // kept from frame to frame (0: not known yet).
+    void draw_visible(const std::vector<size_t>& rows,
+                      float&                     height,
+                      void (TopicListPanel::*draw_one)(size_t));
 
     // Render a compact card list for narrow side-panel widths.
     void draw_compact_topic_list(float height);
@@ -364,8 +406,9 @@ class TopicListPanel
     // "Active: 3 / 12" under the list, with the number of topics that are measured.
     void draw_footer();
 
-    bool passes_topic_filter(const TopicInfo& info, const TopicStats& stats) const;
-    bool matches_text_filter(const TopicInfo& info) const;
+    // For the topic at `index` in topics_.
+    bool passes_topic_filter(size_t index) const;
+    bool matches_text_filter(size_t index) const;
     bool is_favorite(const std::string& topic_name) const;
 
     // Schema of a message type, built on first use and cached (render thread).
@@ -393,25 +436,10 @@ class TopicListPanel
     // Format bytes/sec as compact string ("1.2 KB/s", "—" if 0).
     static std::string format_bw(double bps);
 
-    static std::string format_age(int64_t now_ns, int64_t last_msg_ns);
+    static std::string format_age(int64_t age_ns);
 
     // Returns now in nanoseconds (wall clock).
     static int64_t now_ns();
-
-    // ---------- tree structure -----------------------------------------------
-
-    // One node in the namespace tree.
-    struct NamespaceNode
-    {
-        std::string              ns;            // full namespace prefix
-        std::string              label;         // last segment (for display)
-        std::vector<std::string> topic_names;   // leaf topics under this ns
-        std::vector<std::string> children;      // child namespace prefixes
-        bool                     open{true};    // ImGui tree state
-
-        // True if this node or a descendant has a topic passing the filter.
-        bool visible_in_subtree{false};
-    };
 
     // ---------- data ---------------------------------------------------------
 
@@ -426,16 +454,38 @@ class TopicListPanel
     std::vector<TopicInfo> live_topics_;   // snapshot from last discovery refresh
     std::vector<TopicInfo> bag_topics_;    // topics of the open bag
 
+    // Beside topics_, entry by entry (render-thread only).
+    std::vector<SearchKey>                  search_keys_;
+    std::vector<RowStats>                   row_stats_;
+    std::unordered_map<std::string, size_t> topic_index_;   // name → index
+    std::vector<size_t>                     by_name_;       // indices sorted by name
+    int64_t                                 last_rates_ns_{0};
+    size_t                                  measured_count_{0};
+    size_t                                  active_count_{0};
+
+    // The rows that pass the filter, sorted by name.
+    bool                rows_dirty_{true};
+    std::vector<size_t> favorite_rows_;
+    std::vector<size_t> flat_rows_;   // all but the favorites
+    std::vector<size_t> root_rows_;   // those of root_topics_
+
+    // Height of a table row and of a card, for the current font and layout.
+    float row_height_{0.0f};
+    float card_height_{0.0f};
+    float row_font_size_{0.0f};
+    bool  row_actions_{false};
+
     // Namespace tree (render-thread only — rebuilt under topics_mutex_).
     std::unordered_map<std::string, NamespaceNode> ns_tree_;
     std::vector<std::string>                       root_namespaces_;   // top-level ns prefixes
-    std::vector<std::string>                       root_topics_;       // topics at "/" level
+    std::vector<size_t>                            root_topics_;       // topics at "/" level
 
     // UI state (render-thread only).
     std::string         selected_topic_;
     char                filter_buf_[256]{};
     bool                focus_search_{false};
     std::string         filter_str_;
+    std::string         filter_key_;   // filter_str_ in lower case
     TopicCategoryFilter category_filter_{TopicCategoryFilter::All};
     bool                group_by_namespace_{true};
     int                 stale_threshold_ms_{2000};
@@ -452,15 +502,6 @@ class TopicListPanel
 
     // The columns actually drawn this frame: the ones switched on that fit the panel width.
     TopicColumnPlan col_plan_{};
-
-    // Cached filtered list (rebuilt each frame if dirty).
-    mutable bool                     filter_dirty_{true};
-    mutable std::vector<std::string> filtered_names_;   // filtered topic names
-
-    // Set when NamespaceNode::visible_in_subtree needs recomputing.
-    bool tree_visibility_dirty_{true};
-    // Favorites listed above the tree; they do not count towards node visibility.
-    std::vector<std::string> drawn_favorites_;
 
     // Rows on screen in the last draw().
     std::vector<MonitoredTopic> shown_topics_;

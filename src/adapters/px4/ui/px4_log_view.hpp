@@ -132,7 +132,8 @@ class Px4LogView
     // Plotted X = log time - `offset`, on every plot of this log; `label` is
     // the X label that says so.  Applied to each figure by update(), which
     // keeps the part of the flight in view.
-    void               set_time_offset(double offset, std::string label);
+    // `time_of_day`: X is then seconds of the day, shown as hours, minutes and seconds.
+    void               set_time_offset(double offset, std::string label, bool time_of_day = false);
     double             time_offset() const { return offset_; }
     const std::string& time_label() const { return time_label_; }
 
@@ -215,6 +216,7 @@ class Px4LogView
         double                     offset{0.0};
         std::optional<double>      mark;
         std::optional<std::string> xlabel;   // the time label as last set by the view
+        bool                       time_of_day{false};   // the same
     };
     struct Spectrogram
     {
@@ -227,6 +229,7 @@ class Px4LogView
     void take(const Px4PresetPlot& out, uint8_t log_id);
     // Moves the series of this log on `ax` to the time offset.
     bool shift_series(Axes& ax);
+    void label_image(Axes& ax);
     void apply_time_offset(Figure& figure);
     void label_time_axes(Figure& figure);
     // The time offset the spectrogram on `ax` is drawn with.
@@ -243,6 +246,7 @@ class Px4LogView
     std::optional<double>                           mark_;      // the time asked for last
     double                                          offset_{0.0};
     std::string                                     time_label_{"Time (s)"};
+    bool                                            time_of_day_{false};
     bool                                            show_modes_{true};
     bool                                            show_events_{true};
     std::unique_ptr<ULogFilePanel>                  panel_;

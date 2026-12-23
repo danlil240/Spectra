@@ -1,6 +1,7 @@
 #include "adapters/px4/logs/px4_log_helpers.hpp"
 
 #include "core/label_layout.hpp"
+#include "core/datetime_ticks.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -544,7 +545,12 @@ std::string info_value_text(const ULogInfoMessage& info)
     return info.as_string();
 }
 
-std::string parameter_change_text(const ParamRow& row, double time_offset_s)
+std::string plot_time_text(double t, bool time_of_day)
+{
+    return time_of_day ? format_datetime_readout(t, 1e-3) : std::format("{:.3f} s", t);
+}
+
+std::string parameter_change_text(const ParamRow& row, double time_offset_s, bool time_of_day)
 {
     if (!row.changed)
         return {};
@@ -552,8 +558,8 @@ std::string parameter_change_text(const ParamRow& row, double time_offset_s)
     if (row.first_change_us == 0)
         text = "at log start";
     else
-        text = std::format("{:.3f} s",
-                           static_cast<double>(row.first_change_us) * 1e-6 - time_offset_s);
+        text = plot_time_text(static_cast<double>(row.first_change_us) * 1e-6 - time_offset_s,
+                              time_of_day);
     text += " -> " + parameter_value_text(row.final_value, row.param.is_float);
     if (row.change_count > 1)
         text += std::format(" ({} changes)", row.change_count);

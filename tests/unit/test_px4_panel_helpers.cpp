@@ -55,6 +55,12 @@ std::vector<ULogParameter> sample_params()
 
 }   // namespace
 
+TEST(MetadataTextTest, TimesReadAsOnThePlots)
+{
+    EXPECT_EQ(plot_time_text(12.34, false), "12.340 s");
+    EXPECT_EQ(plot_time_text(12.0 * 3600.0 + 15.123, true), "12:00:15.123");
+}
+
 TEST(MetadataTextTest, ReleaseAndUtc)
 {
     EXPECT_EQ(px4_release_text(0x010F02FF), "1.15.2");

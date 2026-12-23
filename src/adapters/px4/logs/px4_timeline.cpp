@@ -695,7 +695,7 @@ const char* time_origin_axis_label(TimeOrigin origin)
         case TimeOrigin::Arming:
             return "Time since arming (s)";
         case TimeOrigin::Utc:
-            return "UTC time of day (s)";
+            return "UTC time of day";
     }
     return "Time since boot (s)";
 }

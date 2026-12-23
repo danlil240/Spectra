@@ -647,6 +647,46 @@ TEST_F(Px4LogFileViewLoading, AnOpenPresetIsShownAgain)
 
 // ─── Time origin ─────────────────────────────────────────────────────────
 
+// With UTC the axis shows the time of day as a clock does, and plain seconds after it.
+TEST_F(Px4LogFileViewTest, UtcIsShownAsATimeOfDay)
+{
+    ULogBuilder builder;
+    builder.add_format("battery_status:uint64_t timestamp;float voltage_v");
+    builder.add_format("vehicle_gps_position:uint64_t timestamp;uint64_t time_utc_usec");
+    builder.add_subscription(0, 1, "battery_status");
+    builder.add_subscription(0, 2, "vehicle_gps_position");
+    for (uint64_t i = 1; i <= 3; ++i)
+    {
+        const float    v   = 12.0f;
+        const uint64_t utc = (1772366400ull + i) * 1000000ull;   // 2026-03-01 12:00:01 ...
+        builder.add_data(1, i * 1000000, reinterpret_cast<const uint8_t*>(&v), sizeof(v));
+        builder.add_data(2, i * 1000000, reinterpret_cast<const uint8_t*>(&utc), sizeof(utc));
+    }
+    const std::string path = builder.write_to_file(temp_path("utc.ulg"));
+    ASSERT_TRUE(panel_.open_file(path)) << panel_.status();
+    Px4LogFileView* view = find_px4_file_view(panel_, panel_.files().back().id);
+    ASSERT_NE(view, nullptr);
+    Figure figure{spectra::FigureConfig{}};
+    Axes&  ax = figure.subplot(1, 1, 1);
+    ASSERT_NE(view->plot_field("battery_status", "voltage_v", 0, &ax), nullptr);
+
+    ASSERT_TRUE(view->set_time_origin(spectra::px4::TimeOrigin::Utc)) << panel_.status();
+    panel_.update_figure(figure);
+    EXPECT_NEAR(first_x(*fields_of(ax).front()), 12.0 * 3600.0 + 1.0, 1e-6);
+    EXPECT_TRUE(ax.xaxis_datetime());
+    EXPECT_EQ(ax.xlabel(), "UTC time of day");
+    ax.xaxis_datetime(false);   // the user's choice stays
+    panel_.update_figure(figure);
+    EXPECT_FALSE(ax.xaxis_datetime());
+
+    ax.xaxis_datetime(true);
+    ASSERT_TRUE(view->set_time_origin(spectra::px4::TimeOrigin::Boot));
+    panel_.update_figure(figure);
+    EXPECT_FALSE(ax.xaxis_datetime());
+    EXPECT_NEAR(first_x(*fields_of(ax).front()), 1.0, 1e-6);
+    std::filesystem::remove(path);
+}
+
 TEST_F(Px4LogFileViewTest, TheTimeOriginMovesThePlotsAndKeepsThePartInView)
 {
     Figure figure{spectra::FigureConfig{}};

@@ -860,7 +860,7 @@ void ULogFilePanel::draw_params_table()
                 ImGui::TextColored(muted, "-");
             ImGui::TableNextColumn();
             if (row.changed)
-                ImGui::TextColored(warn, "%s", parameter_change_text(row, time_offset_s_).c_str());
+                ImGui::TextColored(warn, "%s", parameter_change_text(row, time_offset_s_, time_of_day_).c_str());
             if (has_other)
             {
                 ImGui::TableNextColumn();
@@ -942,7 +942,9 @@ void ULogFilePanel::draw_log_messages()
             ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY))
     {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Time (s)", ImGuiTableColumnFlags_WidthFixed, 80.0f);
+        ImGui::TableSetupColumn(time_of_day_ ? "Time (UTC)" : "Time (s)",
+                                ImGuiTableColumnFlags_WidthFixed,
+                                ImGui::CalcTextSize("00:00:00.000").x + 4.0f);
         ImGui::TableSetupColumn("Level", ImGuiTableColumnFlags_WidthFixed, 60.0f);
         ImGui::TableSetupColumn("Message");
         ImGui::TableHeadersRow();
@@ -954,11 +956,18 @@ void ULogFilePanel::draw_log_messages()
             ImGui::TableNextColumn();
             const double t = static_cast<double>(log.timestamp_us) * 1e-6;
             char         label[48];
-            std::snprintf(label,
-                          sizeof(label),
-                          "%.3f##log%p",
-                          t - time_offset_s_,
-                          static_cast<const void*>(&log));
+            if (time_of_day_)
+                std::snprintf(label,
+                              sizeof(label),
+                              "%s##log%p",
+                              plot_time_text(t - time_offset_s_, true).c_str(),
+                              static_cast<const void*>(&log));
+            else
+                std::snprintf(label,
+                              sizeof(label),
+                              "%.3f##log%p",
+                              t - time_offset_s_,
+                              static_cast<const void*>(&log));
             // A row with a timestamp seeks the plots when clicked.
             if (ImGui::Selectable(label, false, ImGuiSelectableFlags_SpanAllColumns)
                 && log.timestamp_us > 0 && seek_cb_)

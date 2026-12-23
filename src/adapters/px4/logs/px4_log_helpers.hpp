@@ -266,7 +266,12 @@ std::string info_value_text(const ULogInfoMessage& info);
 // "12.340 s -> 0.5" (first change time minus `time_offset_s`, value after the
 // last change), with " (3 changes)" when there were several; empty when the
 // row did not change.
-std::string parameter_change_text(const ParamRow& row, double time_offset_s);
+std::string parameter_change_text(const ParamRow& row,
+                                  double          time_offset_s,
+                                  bool            time_of_day = false);
+
+// A time as the plots show it: "12.340 s", or "12:00:15.123" as the time of day.
+std::string plot_time_text(double t, bool time_of_day);
 
 // QGroundControl parameter file: a comment header, then one line per parameter
 // "<vehicle id>\t<component id>\t<name>\t<value>\t<MAV_PARAM_TYPE>" (9 = REAL32,

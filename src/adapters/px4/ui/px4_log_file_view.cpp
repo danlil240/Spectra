@@ -663,8 +663,9 @@ void Px4LogFileView::apply_time_offset()
     const double offset = origin_offset(origin_).value_or(0.0) + manual_offset_;
     view_.set_time_offset(
         offset,
-        origin_ == TimeOrigin::Boot ? "Time (s)" : time_origin_axis_label(origin_));
-    view_.panel().set_time_offset(offset);
+        origin_ == TimeOrigin::Boot ? "Time (s)" : time_origin_axis_label(origin_),
+        origin_ == TimeOrigin::Utc);
+    view_.panel().set_time_offset(offset, origin_ == TimeOrigin::Utc);
 }
 
 // ─── Comparison ──────────────────────────────────────────────────────────

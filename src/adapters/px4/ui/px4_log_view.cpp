@@ -174,7 +174,7 @@ Px4PresetPlot Px4LogView::plot_preset(Figure&                   figure,
                   [&](Axes& ax)
                   {
                       if (shift_series(ax) && derived_group(ax))
-                          ax.xlabel(time_label_);
+                          label_image(ax);
                       if (comparison)
                           comparison->shift_series(ax);
                   });
@@ -228,7 +228,7 @@ Px4PresetPlot Px4LogView::add_group(Axes&               ax,
     for (const auto& d : out.derived)
         derived_[d.axes->instance_id()] = d.group;
     if (shift_series(ax) && derived_group(ax))
-        ax.xlabel(time_label_);
+        label_image(ax);
     if (comparison)
         comparison->shift_series(ax);
     if (decor != decor_.end())
@@ -278,10 +278,18 @@ const SubplotGroup* Px4LogView::derived_group(const Axes& ax) const
 
 // ─── Time origin ─────────────────────────────────────────────────────────
 
-void Px4LogView::set_time_offset(double offset, std::string label)
+void Px4LogView::set_time_offset(double offset, std::string label, bool time_of_day)
 {
-    offset_     = offset;
-    time_label_ = std::move(label);
+    offset_      = offset;
+    time_label_  = std::move(label);
+    time_of_day_ = time_of_day;
+}
+
+// The time axis of a Spectrogram.
+void Px4LogView::label_image(Axes& ax)
+{
+    ax.xlabel(time_label_);
+    ax.xaxis_datetime(time_of_day_);
 }
 
 bool Px4LogView::shift_series(Axes& ax)
@@ -349,7 +357,7 @@ void Px4LogView::apply_time_offset(Figure& figure)
                       if (before == offset_)
                           return;
                       if (!mine)
-                          ax.xlabel(time_label_);
+                          label_image(ax);
                       if (const auto xl = ax.explicit_xlim(); xl && !ax.has_presented_buffer())
                           views.push_back(
                               {&ax, {xl->min + (before - offset_), xl->max + (before - offset_)}});
@@ -432,6 +440,11 @@ void Px4LogView::label_time_axes(Figure& figure)
             continue;
         AxesDecor&         d       = it->second;
         const std::string& current = axes[i]->xlabel();
+        if (d.time_of_day != time_of_day_)
+        {
+            axes[i]->xaxis_datetime(time_of_day_);
+            d.time_of_day = time_of_day_;
+        }
         if (!d.xlabel || current != *d.xlabel)
             continue;   // named by hand
         bool below = false;

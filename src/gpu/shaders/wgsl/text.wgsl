@@ -81,9 +81,13 @@ fn vs_main(
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    let coverage = textureSample(font_tex, font_smp, in.frag_uv).a;
+    // The atlas has 4 texels per pixel of the font's own size, and each holds the
+    // coverage of a whole pixel around it (see text.frag).
+    let coverage = textureSampleGrad(font_tex,
+                                     font_smp,
+                                     in.frag_uv,
+                                     dpdx(in.frag_uv) * 0.25,
+                                     dpdy(in.frag_uv) * 0.25).a;
     if coverage < 0.005 { discard; }
-
-    let alpha = smoothstep(0.05, 0.55, coverage);
-    return vec4<f32>(in.frag_color.rgb, in.frag_color.a * alpha);
+    return vec4<f32>(in.frag_color.rgb, in.frag_color.a * coverage);
 }

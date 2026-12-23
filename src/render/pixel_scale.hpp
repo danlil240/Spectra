@@ -68,6 +68,20 @@ inline PixelRect covering_pixels(float x0, float y0, float x1, float y1)
                      static_cast<uint32_t>(bottom - top)};
 }
 
+// The centre of the framebuffer pixel that `v` (in logical pixels) falls into,
+// and the pixel edge nearest to it.
+inline float pixel_centre(float v, float scale)
+{
+    const float s = scale > 0.0f ? scale : 1.0f;
+    return (std::floor(v * s + 1e-3f) + 0.5f) / s;
+}
+
+inline float pixel_edge(float v, float scale)
+{
+    const float s = scale > 0.0f ? scale : 1.0f;
+    return std::floor(v * s + 0.5f) / s;
+}
+
 // Logical size of `px` framebuffer pixels at `scale` framebuffer pixels per
 // logical pixel (the inverse of Backend::pixel_scale()).
 inline uint32_t logical_extent(uint32_t px, float scale)

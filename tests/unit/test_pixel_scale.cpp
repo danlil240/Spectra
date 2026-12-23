@@ -7,6 +7,8 @@
 
 using spectra::compute_surface_scale;
 using spectra::covering_pixels;
+using spectra::pixel_centre;
+using spectra::pixel_edge;
 using spectra::scale_scissor_rect;
 
 TEST(SurfaceScale, SameSizeIsUnscaled)
@@ -68,6 +70,17 @@ TEST(ScissorRect, CoversEveryPixelOfAFractionalRect)
     EXPECT_EQ(r.w, 100u);
     EXPECT_EQ(r.h, 50u);
     EXPECT_EQ(covering_pixels(5.0f, 5.0f, 5.0f, 5.0f).w, 0u);
+}
+
+TEST(PixelGrid, CentresAndEdgesOfFramebufferPixels)
+{
+    EXPECT_FLOAT_EQ(pixel_centre(10.0f, 1.0f), 10.5f);
+    EXPECT_FLOAT_EQ(pixel_centre(10.9f, 1.0f), 10.5f);
+    EXPECT_FLOAT_EQ(pixel_centre(9.9999f, 1.0f), 10.5f) << "10, but for rounding";
+    EXPECT_FLOAT_EQ(pixel_centre(10.3f, 2.0f), 10.25f);
+    EXPECT_FLOAT_EQ(pixel_edge(10.4f, 1.0f), 10.0f);
+    EXPECT_FLOAT_EQ(pixel_edge(10.4f, 2.0f), 10.5f);
+    EXPECT_FLOAT_EQ(pixel_edge(-0.6f, 1.0f), -1.0f);
 }
 
 TEST(ScissorRect, UnscaledPassesThrough)

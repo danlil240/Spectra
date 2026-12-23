@@ -737,7 +737,7 @@ void Renderer::begin_render_pass()
     // begin_frame() succeeds, NOT here.  This ensures the fence wait has
     // completed before any GPU resources are freed.
 
-    text_renderer_.begin_frame_recording(backend_.current_flight_frame());
+    text_renderer_.begin_frame_recording(backend_.current_flight_frame(), backend_.pixel_scale());
     truncated_text_regions_.clear();
     plot_label_regions_.clear();
     ++render_pass_serial_;
@@ -754,7 +754,7 @@ void Renderer::begin_render_pass()
 
 void Renderer::begin_render_pass(const Color& clear_color)
 {
-    text_renderer_.begin_frame_recording(backend_.current_flight_frame());
+    text_renderer_.begin_frame_recording(backend_.current_flight_frame(), backend_.pixel_scale());
     truncated_text_regions_.clear();
     plot_label_regions_.clear();
     ++render_pass_serial_;

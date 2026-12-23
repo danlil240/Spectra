@@ -6,6 +6,7 @@
 #include <fstream>
 
 #include "font_fallback.hpp"
+#include "pixel_scale.hpp"
 
 #define STB_TRUETYPE_IMPLEMENTATION
 #include <stb_truetype.h>
@@ -796,6 +797,25 @@ GlyphInfo scaled_glyph(GlyphInfo g, float scale)
 
 }   // namespace
 
+void TextRenderer::start_on_pixel(float& pivot_x,
+                                  float& pivot_y,
+                                  float& x,
+                                  float& y,
+                                  float  cos_a,
+                                  float  sin_a) const
+{
+    if (std::fabs(cos_a) > 1e-3f && std::fabs(sin_a) > 1e-3f)
+        return;
+    const float sx = pivot_x + (x - pivot_x) * cos_a - (y - pivot_y) * sin_a;
+    const float sy = pivot_y + (x - pivot_x) * sin_a + (y - pivot_y) * cos_a;
+    const float dx = pixel_edge(sx, pixel_scale_) - sx;
+    const float dy = pixel_edge(sy, pixel_scale_) - sy;
+    pivot_x += dx;
+    pivot_y += dy;
+    x += dx;
+    y += dy;
+}
+
 void TextRenderer::draw_text(const std::string& text,
                              float              x,
                              float              y,
@@ -839,6 +859,7 @@ void TextRenderer::draw_text(const std::string& text,
     // Cursor positioned at baseline. GetPackedQuad offsets are baseline-relative.
     float cursor_x = x + offset_x;
     float cursor_y = y + offset_y + fd.ascent * scale;
+    start_on_pixel(x, y, cursor_x, cursor_y, 1.0f, 0.0f);
 
     for (size_t i = 0; i < text.size();)
     {
@@ -926,8 +947,9 @@ void TextRenderer::queue_math_text(std::vector<TextVertex>& target,
     else if (valign == TextVAlign::Bottom)
         offset_y = -ml.height;
 
-    const float origin_x = x + offset_x;
-    const float baseline = y + offset_y + ml.baseline;
+    float origin_x = x + offset_x;
+    float baseline = y + offset_y + ml.baseline;
+    start_on_pixel(x, y, origin_x, baseline, cos_a, sin_a);
     const float shift_px = fd.pixel_size * scale;
     for (const mathtext::Run& run : ml.runs)
     {
@@ -1081,6 +1103,7 @@ void TextRenderer::draw_text_rotated(const std::string& text,
 
     float cursor_x = x + offset_x;
     float cursor_y = y + offset_y + fd.ascent * scale;
+    start_on_pixel(x, y, cursor_x, cursor_y, cos_a, sin_a);
 
     for (size_t i = 0; i < text.size();)
     {
@@ -1199,8 +1222,9 @@ void TextRenderer::flush_batch(Backend&                 backend,
     verts.clear();
 }
 
-void TextRenderer::begin_frame_recording(uint32_t flight_index)
+void TextRenderer::begin_frame_recording(uint32_t flight_index, float pixel_scale)
 {
+    pixel_scale_ = pixel_scale;
     ++frame_serial_;
     flush_slot_base_    = (flight_index % TEXT_FLIGHT_FRAMES) * MAX_TEXT_FLUSHES_PER_FRAME;
     flush_cursor_       = 0;

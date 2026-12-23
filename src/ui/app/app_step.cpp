@@ -1416,6 +1416,22 @@ void App::interactive_frame()
 
 App::StepResult App::step()
 {
+    if (!runtime_)
+        return run_frame(0.0);
+    WindowManager* windows = nullptr;
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+    windows = runtime_->window_mgr.get();
+#endif
+    // The program has the loop: it may have changed the figures since the last
+    // step, and it has other work than to wait for events.
+    runtime_->session.draw_program_changes(windows);
+    const StepResult result = run_frame(1.0 / 60.0);
+    runtime_->session.remember_shown(windows);
+    return result;
+}
+
+App::StepResult App::run_frame(double idle_wait_s)
+{
     StepResult result;
     if (!runtime_ || window_failed_)
     {
@@ -1426,6 +1442,7 @@ App::StepResult App::step()
     auto& rt = *runtime_;
 
     auto step_start = std::chrono::steady_clock::now();
+    rt.session.set_idle_wait(idle_wait_s);
 
     // The window it pointed into may have closed since the last step.
     rt.ui_ctx_ptr = ui_context();

@@ -60,6 +60,9 @@ class RedrawTracker
         grace_frames_ = GRACE_FRAME_COUNT;
     }
 
+    // Draws the current frame only, without the extra frames of mark_dirty().
+    void draw_once() { dirty_ = true; }
+
     // What the windows show, as a hash of their figures and tabs.  A change (a
     // preset picked in a menu) is made while the frame is built, after parts of it
     // were drawn: the next frames show it everywhere.

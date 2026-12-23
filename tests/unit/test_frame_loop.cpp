@@ -31,6 +31,10 @@
     #include <GLFW/glfw3.h>
 #endif
 
+#ifdef SPECTRA_USE_IMGUI
+    #include <imgui.h>
+#endif
+
 using namespace spectra;
 
 #if defined(SPECTRA_USE_GLFW) && defined(SPECTRA_USE_IMGUI)
@@ -127,6 +131,52 @@ TEST_F(FrameLoop, AFrameDuringAWindowDragShowsNewData)
     ASSERT_EQ(line_->x_data().size(), 3u);
     app_->window_manager()->request_interactive_frame();
     EXPECT_EQ(line_->x_data().size(), 4u);
+}
+
+// A program with its own loop around step().
+TEST_F(FrameLoop, WhatAProgramChangesBetweenStepsIsDrawn)
+{
+    const RedrawTracker& tracker = app_->session()->redraw_tracker();
+    line_->append(3.0f, 1.0f);
+    app_->step();
+    EXPECT_FALSE(tracker.is_idle()) << "new samples";
+    settle();
+    app_->figure_registry().get(window().active_figure_id)->axes_mut()[0]->xlim(0.0, 2.0);
+    app_->step();
+    EXPECT_FALSE(tracker.is_idle()) << "new limits";
+    settle();
+    app_->step();
+    EXPECT_TRUE(tracker.is_idle()) << "nothing changed";
+}
+
+TEST_F(FrameLoop, AStepWithNothingToDrawTakesNoLongerThanAFrame)
+{
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < 20; ++i)
+        app_->step();
+    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(1));
+}
+
+TEST_F(FrameLoop, ATextFieldWithTheFocusOnlyBlinks)
+{
+    ASSERT_TRUE(window().ui_ctx->cmd_registry.execute("app.command_palette"));
+    app_->session()->redraw_tracker().mark_dirty("test");
+    auto* context = static_cast<ImGuiContext*>(window().imgui_context);
+    ImGui::SetCurrentContext(context);
+    const auto run = [&](std::chrono::milliseconds time)
+    {
+        const int  first = ImGui::GetFrameCount();
+        const auto start = std::chrono::steady_clock::now();
+        while (std::chrono::steady_clock::now() - start < time)
+            app_->step();
+        ImGui::SetCurrentContext(context);
+        return ImGui::GetFrameCount() - first;
+    };
+    run(std::chrono::milliseconds(700));   // the palette opens
+    ASSERT_TRUE(ImGui::GetIO().WantTextInput);
+    const int frames = run(std::chrono::seconds(1));
+    EXPECT_GE(frames, 3) << "the caret does not blink";
+    EXPECT_LE(frames, 12) << "drawn all the time";
 }
 
 // The pointer leaves the bar and the wheel turns before the next frame.

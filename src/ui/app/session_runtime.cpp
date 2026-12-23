@@ -35,6 +35,8 @@
     #include <imgui.h>
     #include "ui/imgui/nav_request.hpp"
     #include "ui/theme/theme_imgui.hpp"
+    #include "ui/workspace/document_tracker.hpp"
+    #include "ui/workspace/view_state.hpp"
     #include <cmath>
 #endif
 
@@ -67,6 +69,36 @@ std::vector<WindowUIContext*> open_window_contexts(const WindowManager* window_m
                 open.push_back(wctx->ui_ctx.get());
     return open;
 }
+
+    #ifdef SPECTRA_USE_IMGUI
+void add_hash(uint64_t& h, uint64_t v)
+{
+    h = (h ^ v) * 1099511628211ull;   // FNV-1a
+}
+
+// The figures on screen in a window with their data, styles and views.
+uint64_t shown_content(WindowContext& w, FigureRegistry& registry)
+{
+    uint64_t h = 1469598103934665603ull;
+    if (!w.ui_ctx)
+        return h;
+    for (const Figure* fig :
+         WindowRuntime::shown_figures(*w.ui_ctx, registry.get(w.active_figure_id)))
+    {
+        add_hash(h, figure_fingerprint(*fig));
+        add_hash(h, view_fingerprint({fig}));
+    }
+    return h;
+}
+
+uint64_t shown_in_all(WindowManager& windows, FigureRegistry& registry)
+{
+    uint64_t h = 1469598103934665603ull;
+    for (auto* w : windows.windows())
+        add_hash(h, shown_content(*w, registry));
+    return h;
+}
+    #endif
 }   // namespace
 #endif
 
@@ -252,7 +284,9 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
     const auto frame_now = AnimationTickGate::Clock::now();
     animation_due_tick   = scheduled_animation && animation_tick_gate_.should_tick(frame_now);
     allow_animation_tick = (not vsync_mode) || (not scheduled_animation) || animation_due_tick;
-    should_render_tick   = headless || (not redraw_tracker_.is_idle()) || animation_due_tick;
+    if (caret_shown_ && std::chrono::steady_clock::now() >= next_caret_frame_)
+        redraw_tracker_.draw_once();
+    should_render_tick = headless || (not redraw_tracker_.is_idle()) || animation_due_tick;
 
     animation_dt = scheduler.dt();
     if (vsync_mode && scheduled_animation)
@@ -1074,6 +1108,7 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
         ImGuiContext* prev_ctx = ImGui::GetCurrentContext();
         uint64_t      shown    = 1469598103934665603ull;   // FNV-1a
         const auto    add      = [&shown](uint64_t v) { shown = (shown ^ v) * 1099511628211ull; };
+        bool          caret    = false;
         for (auto* wctx : window_mgr->windows())
         {
             if (!wctx || wctx->should_close || !wctx->imgui_context)
@@ -1085,8 +1120,11 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             ImGui::SetCurrentContext(static_cast<ImGuiContext*>(wctx->imgui_context));
             ImGuiIO& io = ImGui::GetIO();
 
-            // Active ImGui widget sustained across frames (slider drag, text input).
-            if (ImGui::IsAnyItemActive() || io.WantTextInput)
+            // Active ImGui widget sustained across frames (slider drag, text
+            // selection).  A text field that waits for keys only blinks.
+            if (io.WantTextInput && !ImGui::IsAnyMouseDown())
+                caret = true;
+            else if (ImGui::IsAnyItemActive() || io.WantTextInput)
                 redraw_tracker_.mark_dirty("imgui_active");
 
             // A focus request (a dialog focusing its text field as it
@@ -1102,16 +1140,26 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
         if (prev_ctx)
             ImGui::SetCurrentContext(prev_ctx);
         redraw_tracker_.note_shown(shown);
+        if (should_render_tick || !caret_shown_)
+            next_caret_frame_ = std::chrono::steady_clock::now() + CARET_FRAME;
+        caret_shown_ = caret;
 
         SPECTRA_PROFILE_BEGIN(profiler_, "poll_events");
         const bool keep_animating = has_any_animation || has_ui_chrome_animation;
         if (!keep_animating && redraw_tracker_.is_idle())
         {
-            double wait_timeout_s = 0.1;
+            double wait_timeout_s = idle_wait_s_;
             if (vsync_mode && scheduled_animation)
             {
                 wait_timeout_s =
-                    animation_tick_gate_.wait_timeout_seconds(AnimationTickGate::Clock::now(), 0.1);
+                    animation_tick_gate_.wait_timeout_seconds(AnimationTickGate::Clock::now(),
+                                                              idle_wait_s_);
+            }
+            if (caret_shown_)
+            {
+                const std::chrono::duration<double> blink =
+                    next_caret_frame_ - std::chrono::steady_clock::now();
+                wait_timeout_s = std::clamp(blink.count(), 0.0, wait_timeout_s);
             }
             window_mgr->wait_events_timeout(wait_timeout_s);
         }
@@ -1171,6 +1219,31 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
 
     return frame_state;
 }
+
+#if defined(SPECTRA_USE_IMGUI) && (defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3))
+void SessionRuntime::draw_program_changes(WindowManager* window_mgr)
+{
+    if (window_mgr && shown_at_rest_ && *shown_at_rest_ != shown_in_all(*window_mgr, registry_))
+        redraw_tracker_.mark_dirty("program change");
+    if (!redraw_tracker_.is_idle())
+        shown_at_rest_.reset();
+}
+
+void SessionRuntime::remember_shown(WindowManager* window_mgr)
+{
+    if (!redraw_tracker_.is_idle())
+        shown_at_rest_.reset();
+    else if (window_mgr && !shown_at_rest_)
+        shown_at_rest_ = shown_in_all(*window_mgr, registry_);
+}
+#else
+void SessionRuntime::draw_program_changes(WindowManager*)
+{
+    redraw_tracker_.mark_dirty("program step");
+}
+
+void SessionRuntime::remember_shown(WindowManager*) {}
+#endif
 
 void SessionRuntime::commit_thread_safe_series(const std::vector<WindowUIContext*>& windows,
                                                [[maybe_unused]] WindowManager*      window_mgr)

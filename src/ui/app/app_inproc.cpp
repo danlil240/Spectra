@@ -8,6 +8,7 @@
 
 #include "render/renderer.hpp"
 #include "render/vulkan/vk_backend.hpp"
+#include "session_runtime.hpp"
 
 #include <chrono>
 
@@ -33,7 +34,7 @@ void App::run_inproc()
             SPECTRA_LOG_INFO("app", "Exit requested (signal) — shutting down");
             break;
         }
-        auto result = step();
+        auto result = run_frame(SessionRuntime::IDLE_WAIT_S);
         if (result.should_exit)
             break;
     }

@@ -465,6 +465,10 @@ class VulkanBackend : public Backend
     };
     PendingCapture pending_capture_;
     bool           do_capture_before_present();
+    // Begins a command buffer for a copy to the CPU; null (and logged) on failure.
+    VkCommandBuffer begin_capture_commands();
+    // Submits it, waits and frees it.  False when the copy did not run.
+    bool finish_capture_commands(VkCommandBuffer cmd);
 
     // Current frame state
     VkPipelineLayout current_pipeline_layout_ = VK_NULL_HANDLE;

@@ -393,6 +393,7 @@ void ImGuiIntegration::shutdown()
     if (this_ctx)
         ImGui::SetCurrentContext(this_ctx);
 
+    FileDialogService::instance().cancel_for_context(this_ctx);
     destroy_logo_textures();
     ImGui_ImplVulkan_Shutdown();
     if (!headless_)

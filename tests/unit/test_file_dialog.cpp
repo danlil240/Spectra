@@ -14,6 +14,10 @@
 
 #include "ui/native_dialog_policy.hpp"
 
+#ifdef SPECTRA_USE_IMGUI
+    #include <imgui.h>
+#endif
+
 using namespace spectra;
 namespace fs = std::filesystem;
 
@@ -187,3 +191,80 @@ TEST_F(FileDialogTest, AutomationUsesTheInAppPrompt)
     EXPECT_TRUE(chosen.empty());
     set_native_dialogs_enabled(was_enabled);
 }
+
+// The native dialog asks about the name as typed.  Without an extension that
+// is not the file that gets written: "plot" replaced plot.png unasked.
+TEST_F(FileDialogTest, ANameWithoutExtensionAsksBeforeReplacing)
+{
+    const bool was_enabled = native_dialogs_enabled();
+    set_native_dialogs_enabled(false);
+    FileDialogService service;
+    std::string       chosen;
+    const auto        accept = [&](const std::string& p) { chosen = p; };
+
+    service.request(save_request(), accept);
+    service.accept_native((dir_ / "plot").string());
+    EXPECT_EQ(chosen, "");
+    ASSERT_TRUE(service.prompt_open());
+    EXPECT_EQ(service.prompt_text(), (dir_ / "plot.png").string());
+    EXPECT_NE(service.prompt_message().find("already exists"), std::string::npos);
+    EXPECT_TRUE(service.submit_prompt());
+    EXPECT_EQ(chosen, (dir_ / "plot.png").string());
+
+    // A new name is completed without a question.
+    service.request(save_request(), accept);
+    service.accept_native((dir_ / "fresh").string());
+    EXPECT_FALSE(service.active());
+    EXPECT_EQ(chosen, (dir_ / "fresh.png").string());
+
+    // With its extension the dialog has asked already.
+    service.request(save_request(), accept);
+    service.accept_native((dir_ / "plot.png").string());
+    EXPECT_FALSE(service.active());
+    EXPECT_EQ(chosen, (dir_ / "plot.png").string());
+
+    // Opening takes the file as it is.
+    FileDialogRequest open = save_request();
+    open.kind              = FileDialogRequest::Kind::Open;
+    service.request(open, accept);
+    service.accept_native((dir_ / "plot").string());
+    EXPECT_FALSE(service.active());
+    EXPECT_EQ(chosen, (dir_ / "plot").string());
+    set_native_dialogs_enabled(was_enabled);
+}
+
+#ifdef SPECTRA_USE_IMGUI
+// The callback of a request belongs to the window that made it: it must not
+// run after the window closed, nor keep other windows from asking.
+TEST_F(FileDialogTest, AClosingWindowTakesItsRequestAlong)
+{
+    const bool was_enabled = native_dialogs_enabled();
+    set_native_dialogs_enabled(false);
+    ImGuiContext* before = ImGui::GetCurrentContext();
+    ImGuiContext* a      = ImGui::CreateContext();
+    ImGuiContext* b      = ImGui::CreateContext();
+
+    FileDialogService service;
+    std::string       chosen;
+    ImGui::SetCurrentContext(a);
+    service.request(save_request(), [&](const std::string& p) { chosen = "a:" + p; });
+
+    service.cancel_for_context(b);   // another window closes
+    EXPECT_TRUE(service.active());
+    service.cancel_for_context(a);
+    EXPECT_FALSE(service.active());
+    EXPECT_EQ(chosen, "");
+
+    ImGui::SetCurrentContext(b);
+    service.request(save_request(), [&](const std::string& p) { chosen = "b:" + p; });
+    EXPECT_TRUE(service.take_reports().empty());
+    service.set_prompt_text((dir_ / "new.png").string());
+    EXPECT_TRUE(service.submit_prompt());
+    EXPECT_EQ(chosen, "b:" + (dir_ / "new.png").string());
+
+    ImGui::DestroyContext(a);
+    ImGui::DestroyContext(b);
+    ImGui::SetCurrentContext(before);
+    set_native_dialogs_enabled(was_enabled);
+}
+#endif

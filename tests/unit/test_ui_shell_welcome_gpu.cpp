@@ -24,9 +24,11 @@
     #include "ui/commands/series_ops.hpp"
     #include "ui/commands/undo_manager.hpp"
     #include "ui/data_sidebar/data_sidebar.hpp"
+    #include "ui/dialogs/file_dialog.hpp"
     #include "ui/docking/dock_system.hpp"
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/input/input.hpp"
+    #include "ui/native_dialog_policy.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/workspace/document_session.hpp"
     #include "ui/workspace/workspace_document.hpp"
@@ -83,6 +85,40 @@ TEST(UiShellWelcomeGpu, CommandPaletteDrawsWithoutAFigure)
         EXPECT_EQ(names.front(), "File");
     }
 
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
+// A window that closes while its file dialog is open: the dialog's callback
+// points into the window, so the request goes with it.
+TEST(UiShellWelcomeGpu, ClosingAWindowCancelsItsFileDialog)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+    const bool native_was = native_dialogs_enabled();
+    set_native_dialogs_enabled(false);
+    auto& dialogs = FileDialogService::instance();
+    dialogs.cancel();
+    {
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+        ImGuiIntegration::HeadlessFrameInput fi{};
+        fi.display_w = 800.0f;
+        fi.display_h = 600.0f;
+        ui.new_frame_headless(fi);
+        dialogs.request(FileDialogRequest{}, [](const std::string&) {});
+        ImGui::EndFrame();
+        EXPECT_TRUE(dialogs.active());
+    }
+    EXPECT_FALSE(dialogs.active());
+    dialogs.cancel();
+    set_native_dialogs_enabled(native_was);
     ui::ThemeManager::set_current(nullptr);
     backend.shutdown();
 }

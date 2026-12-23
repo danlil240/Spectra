@@ -126,6 +126,26 @@ TEST_F(WindowQuit, CancelledExitKeepsEveryWindowAndTheShownFigure)
     EXPECT_EQ(wm->window_count(), 0u);
 }
 
+// Alt+F4 on an idle window with unsaved changes: the question waited for the
+// next mouse move, because nothing asked for a frame.
+TEST_F(WindowQuit, CloseQuestionIsDrawnByAnIdleWindow)
+{
+    WindowManager*   wm    = app_->window_manager();
+    WindowContext*   win   = wm->windows().front();
+    DocumentSession& doc   = win->ui_ctx->document;
+    RedrawTracker&   frame = app_->session()->redraw_tracker();
+    doc.mark_modified();
+    frame.set_continuous(false);
+    for (int i = 0; i < 100 && !frame.is_idle(); ++i)
+        frame.end_frame();
+    ASSERT_TRUE(frame.is_idle());
+
+    wm->request_close(win->id);
+    EXPECT_TRUE(doc.prompt().is_open());
+    EXPECT_TRUE(frame.needs_redraw());
+    doc.resolve_prompt(UnsavedChangesPrompt::Choice::Cancel);
+}
+
 // QA S2-24: New Window copied the active figure (all its series) into the
 // new window.  It now opens an empty figure.
 TEST_F(WindowQuit, NewWindowOpensAnEmptyFigure)

@@ -607,9 +607,9 @@ bool ImGuiIntegration::plot_csv_selection()
             auto* csv = data_sidebar_->csv_provider();
             csv->set_x_column(csv->file_id(csv_file_path_), request.x_col);
         }
-        // Every series the callback creates is one undo step.  Histograms go
-        // to subplots or a figure of their own: undo takes those away too.
-        if (request.kind == PlotKind::Histogram && request.z_col < 0)
+        // Everything the callback creates is one undo step: the series, and
+        // the subplots or the figure it made for them.
+        if (request.z_col < 0)
         {
             plot_as_one_step(series_ops_host_,
                              new_figure_fn_,

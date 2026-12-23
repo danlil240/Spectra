@@ -189,6 +189,42 @@ TEST_F(GlfwFileDropTest, DroppedCsvOpensAndPlotsItsValues)
     app.shutdown_runtime();
 }
 
+// Undo of a CSV import left its empty subplots behind.
+TEST_F(GlfwFileDropTest, UndoOfACsvImportTakesItsSubplotsAway)
+{
+    const fs::path a = write("speeds.csv", "t,speed,alt\n0,1.5,10\n1,2.5,20\n2,4,30\n");
+
+    App app({.headless = false, .socket_path = ""});
+    if (!app.ok())
+        GTEST_SKIP() << "No Vulkan device / window";
+    Figure& fig = app.figure({.width = 640, .height = 480});
+    app.init_runtime();
+    auto* wm = app.window_manager();
+    auto* ui = app.ui_context();
+    if (!wm || wm->windows().empty() || !ui || !ui->imgui_ui)
+        GTEST_SKIP() << "No window";
+    auto* win = static_cast<GLFWwindow*>(wm->windows()[0]->glfw_window);
+    step(app, 2);
+    auto live_axes = [&fig]()
+    { return std::count_if(fig.axes().begin(), fig.axes().end(), [](auto& ax) { return !!ax; }); };
+    const auto before = live_axes();
+
+    ASSERT_TRUE(glfw_drop(win, {a.string()}));
+    step(app, 2);
+    ASSERT_TRUE(ui->imgui_ui->csv_dialog_open());
+    ui->imgui_ui->csv_picker().choose_layout(CsvPlotLayout::Subplots);
+    ASSERT_TRUE(ui->imgui_ui->plot_csv_selection());
+    step(app, 2);
+    ASSERT_GE(live_axes(), 2);
+    // The tab is named after the file.
+    EXPECT_EQ(ui->fig_mgr->get_title(ui->fig_mgr->active_index()), "speeds");
+
+    ASSERT_TRUE(ui->undo_mgr.undo());
+    step(app, 2);
+    EXPECT_EQ(live_axes(), before);
+    app.shutdown_runtime();
+}
+
 TEST_F(GlfwFileDropTest, UnreadableCsvDropShowsTheError)
 {
     const fs::path bad = write("empty.csv", "");

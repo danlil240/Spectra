@@ -17,10 +17,24 @@ int64_t steady_now_ns()
 }
 }   // namespace
 
-void DisplaySubscription::Feed::arrived()
+void DisplaySubscription::Feed::take(const std::function<void()>& show)
 {
-    std::lock_guard<std::mutex> lock(age_mutex);
-    age.arrived(steady_now_ns());
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        age.arrived(steady_now_ns());
+    }
+    std::string problem;
+    try
+    {
+        show();
+    }
+    catch (const std::exception& ex)
+    {
+        problem = std::string("Message not shown: ") + ex.what();
+        errors.report(topic, ex.what());
+    }
+    std::lock_guard<std::mutex> lock(mutex);
+    failure = std::move(problem);
 }
 
 void DisplaySubscription::enable(rclcpp::Node::SharedPtr node)
@@ -45,14 +59,11 @@ void DisplaySubscription::close()
 {
     problem_    = "Waiting for topic";
     wrong_type_ = false;
-    subscription_.reset();
-    // Dropping the subscription does not stop a callback that already runs.
+    // Dropping the subscription would not stop a callback that already runs.
     if (feed_)
-    {
-        feed_->gate.close();
-        feed_->gate.wait_for_current();
-        feed_.reset();
-    }
+        feed_->thread.stop();
+    subscription_.reset();
+    feed_.reset();
 }
 
 std::optional<std::string> DisplaySubscription::due(const TopicDiscovery*           discovery,
@@ -92,6 +103,11 @@ void DisplaySubscription::describe(DisplayFacts& facts) const
     facts.subscription_problem = problem_;
     facts.wrong_type           = wrong_type_;
     facts.silent_for           = silent_for();
+    if (feed_)
+    {
+        std::lock_guard<std::mutex> lock(feed_->mutex);
+        facts.message_problem = feed_->failure;
+    }
 }
 
 std::optional<double> DisplaySubscription::silent_for() const
@@ -99,7 +115,7 @@ std::optional<double> DisplaySubscription::silent_for() const
     // The last message of a latched topic holds until there is another one.
     if (!feed_ || qos_.latched())
         return std::nullopt;
-    std::lock_guard<std::mutex> lock(feed_->age_mutex);
+    std::lock_guard<std::mutex> lock(feed_->mutex);
     return feed_->age.silent_for(steady_now_ns());
 }
 

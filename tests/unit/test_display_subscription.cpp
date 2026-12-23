@@ -7,6 +7,7 @@
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <thread>
 
@@ -72,6 +73,20 @@ class DisplayTopics : public ::testing::Test
         return true;
     }
 
+    // Subscribes to a String topic that a publisher offers already.
+    template <typename Fn>
+    bool subscribe(DisplaySubscription& subscription, const std::string& topic, Fn on_message)
+    {
+        subscription.enable(node_);
+        return until([&] { return subscription.active(); },
+                     [&]
+                     {
+                         discovery_->refresh();
+                         if (subscription.due(discovery_.get(), topic, {"std_msgs/msg/String"}))
+                             subscription.subscribe<String>(topic, 10, on_message);
+                     });
+    }
+
     std::shared_ptr<rclcpp::Node>                              node_;
     std::shared_ptr<rclcpp::Node>                              publisher_;
     std::unique_ptr<TopicDiscovery>                            discovery_;
@@ -100,22 +115,14 @@ TEST_F(DisplayTopics, CloseWaitsForTheRunningCallbackAndEndsTheRest)
     std::atomic<int>    started{0};
     std::atomic<int>    finished{0};
     DisplaySubscription subscription;
-    subscription.enable(node_);
-    ASSERT_TRUE(
-        until([&] { return subscription.active(); },
-              [&]
-              {
-                  discovery_->refresh();
-                  if (subscription.due(discovery_.get(), "/close_waits", {"std_msgs/msg/String"}))
-                      subscription.subscribe<String>("/close_waits",
-                                                     10,
-                                                     [&](const String::ConstSharedPtr&)
-                                                     {
-                                                         ++started;
-                                                         std::this_thread::sleep_for(200ms);
-                                                         ++finished;
-                                                     });
-              }));
+    ASSERT_TRUE(subscribe(subscription,
+                          "/close_waits",
+                          [&](const String::ConstSharedPtr&)
+                          {
+                              ++started;
+                              std::this_thread::sleep_for(200ms);
+                              ++finished;
+                          }));
     ASSERT_TRUE(until([&] { return started > finished; }, [&] { pub->publish(String{}); }));
 
     subscription.close();
@@ -128,6 +135,70 @@ TEST_F(DisplayTopics, CloseWaitsForTheRunningCallbackAndEndsTheRest)
         std::this_thread::sleep_for(20ms);
     }
     EXPECT_EQ(started, at_close);
+}
+
+// Converting a large message takes long.
+TEST_F(DisplayTopics, ABusyDisplayHoldsUpNeitherTfNorAnotherDisplay)
+{
+    auto big   = publisher_->create_publisher<String>("/busy", 10);
+    auto small = publisher_->create_publisher<String>("/quick", 10);
+    auto tf_pub =
+        publisher_->create_publisher<tf2_msgs::msg::TFMessage>("/tf", rclcpp::QoS(10).reliable());
+    std::atomic<bool>   busy{false};
+    std::atomic<bool>   release{false};
+    std::atomic<int>    quick_messages{0};
+    DisplaySubscription slow;
+    DisplaySubscription quick;
+    TfListener          tf;
+    tf.set_node(node_);
+    tf.start();
+    ASSERT_TRUE(subscribe(slow,
+                          "/busy",
+                          [&](const String::ConstSharedPtr&)
+                          {
+                              busy = true;
+                              for (int i = 0; i < 1000 && !release; ++i)
+                                  std::this_thread::sleep_for(10ms);
+                          }));
+    ASSERT_TRUE(
+        subscribe(quick, "/quick", [&](const String::ConstSharedPtr&) { ++quick_messages; }));
+    ASSERT_TRUE(until([&] { return busy.load(); }, [&] { big->publish(String{}); }));
+
+    quick_messages = 0;
+    EXPECT_TRUE(until([&] { return quick_messages > 0; }, [&] { small->publish(String{}); }));
+    EXPECT_TRUE(until([&] { return tf.buffer().has_frame("base"); },
+                      [&] { tf_pub->publish(one_transform("base")); }));
+    release = true;
+    slow.close();
+    quick.close();
+    tf.stop();
+}
+
+TEST_F(DisplayTopics, AMessageThatFailsIsNamedInTheStatus)
+{
+    auto                pub = publisher_->create_publisher<String>("/fails", 10);
+    DisplaySubscription subscription;
+    ASSERT_TRUE(subscribe(subscription,
+                          "/fails",
+                          [](const String::ConstSharedPtr& message)
+                          {
+                              if (message->data == "bad")
+                                  throw std::runtime_error("no such encoding");
+                          }));
+    const auto state = [&]
+    {
+        DisplayFacts facts;
+        facts.has_data = true;
+        subscription.describe(facts);
+        return display_state(facts);
+    };
+    String bad;
+    bad.data = "bad";
+    EXPECT_TRUE(
+        until([&] { return state().status == DisplayStatus::Error; }, [&] { pub->publish(bad); }));
+    EXPECT_NE(state().text.find("no such encoding"), std::string::npos) << state().text;
+    EXPECT_TRUE(until([&] { return state().status == DisplayStatus::Ok; },
+                      [&] { pub->publish(String{}); }));
 }
 
 // Displays that come and go while clouds arrive.  Run it with the address sanitizer: without

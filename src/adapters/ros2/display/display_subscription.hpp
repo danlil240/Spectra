@@ -2,10 +2,11 @@
 
 // DisplaySubscription — the one way a 3D display subscribes to its topic.
 //
-// The callback runs on an executor thread and may use the display that owns this object:
-// close() and the destructor return only when no call is running and none will start.  Make
-// it the last member of the display, so that it goes first, and call close(), which
-// set_topic() and disable() do too, without holding a lock that the callback takes.
+// The callback runs on a thread of this subscription, so that a large message holds up
+// neither the other displays nor TF.  It may use the display that owns this object: close()
+// and the destructor return only when no call is running and none will start.  Make it the
+// last member of the display, so that it goes first, and call close(), which restart() and
+// disable() do too, without holding a lock that the callback takes.
 //
 // It also looks for the topic again until it exists, subscribes with a QoS that fits the
 // publishers and does so again when they change, and knows when messages are overdue.
@@ -25,11 +26,12 @@
 
 #include <rclcpp/rclcpp.hpp>
 
-#include "callback_gate.hpp"
+#include "display/callback_thread.hpp"
 #include "display/display_qos.hpp"
 #include "display/display_state.hpp"
 #include "display/message_age.hpp"
 #include "display/subscribe_retry.hpp"
+#include "ros_error.hpp"
 
 namespace spectra::adapters::ros2
 {
@@ -63,27 +65,24 @@ class DisplaySubscription
     template <typename MsgT, typename Fn>
     void subscribe(const std::string& topic, size_t depth, Fn on_message)
     {
-        auto feed = std::make_shared<Feed>();
+        close();
         try
         {
-            subscription_ = node_->create_subscription<MsgT>(
+            feed_ = std::make_unique<Feed>(*node_, topic);
+            rclcpp::SubscriptionOptions options;
+            options.callback_group = feed_->thread.group();
+            subscription_          = node_->create_subscription<MsgT>(
                 topic,
                 qos_.choose(*node_, topic, depth),
-                [feed, on_message = std::move(on_message)](typename MsgT::ConstSharedPtr msg)
-                {
-                    call_through_gate(feed->gate,
-                                      [&]
-                                      {
-                                          feed->arrived();
-                                          on_message(msg);
-                                      });
-                });
-            feed_ = std::move(feed);
+                [feed = feed_.get(), on_message = std::move(on_message)](
+                    typename MsgT::ConstSharedPtr msg) { feed->take([&] { on_message(msg); }); },
+                options);
             problem_.clear();
             retry_.done();
         }
         catch (const std::exception& ex)
         {
+            close();
             problem_ = ex.what();
         }
     }
@@ -95,20 +94,28 @@ class DisplaySubscription
     std::optional<double> silent_for() const;
 
    private:
-    // Owned together with the callback.
+    // What the callback uses.
     struct Feed
     {
-        CallbackGate gate;
+        Feed(rclcpp::Node& node, std::string topic_name)
+            : topic(std::move(topic_name)), thread(node)
+        {
+        }
 
-        void arrived();
+        // Runs `show`; an exception is logged and kept for the status.
+        void take(const std::function<void()>& show);
 
-        std::mutex age_mutex;
-        MessageAge age;
+        const std::string  topic;
+        mutable std::mutex mutex;   // guards the two below
+        MessageAge         age;
+        std::string        failure;   // of the last message
+        RosErrorSink       errors;
+        CallbackThread     thread;   // last: it stops first
     };
 
     rclcpp::Node::SharedPtr             node_;
     rclcpp::SubscriptionBase::SharedPtr subscription_;
-    std::shared_ptr<Feed>               feed_;
+    std::unique_ptr<Feed>               feed_;
     DisplayQos                          qos_;
     SubscribeRetry                      retry_;
     std::string                         problem_;

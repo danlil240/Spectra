@@ -48,7 +48,7 @@ struct DisplayContext
 // One entry of the Displays panel.
 //
 // Everything runs on the UI thread except the subscription callbacks of the
-// topic displays, which run on an executor thread: what they share with the
+// topic displays, each on a thread of its own: what they share with the
 // rest is atomic or guarded by the display's own mutex.  Displays subscribe
 // through DisplaySubscription, which ends those callbacks before the display
 // goes.

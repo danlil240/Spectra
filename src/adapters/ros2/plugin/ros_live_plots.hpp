@@ -128,6 +128,9 @@ class RosLivePlots
     // Stops feeding a line (it keeps its data).
     void release(uint64_t instance);
     // What went wrong when a topic appeared, once; empty when nothing did.
+    // Called on the hub thread for the first message after a tick() that is for a shown
+    // figure: the window may be asleep until its next tick.  Set it before plotting.
+    void        set_wake(std::function<void()> wake) { wake_ = std::move(wake); }
     std::string take_error() { return std::exchange(error_, {}); }
 
     // The live lines on `figures`, in the order they were made.
@@ -185,6 +188,7 @@ class RosLivePlots
     {
         std::atomic<int64_t> last_ns{0};
         std::atomic<int64_t> interval_ns{0};
+        std::atomic<bool>    wake_wanted{false};   // on screen, and nothing new since tick()
     };
     struct Topic
     {
@@ -221,9 +225,11 @@ class RosLivePlots
     };
 
     Topic* subscribe(const std::string& topic, std::string& error);
-    void   release_unused(const std::string& topic);
-    void   drop_feed(std::unordered_map<const Series*, Feed>::iterator it);
-    void   release_unused(const std::vector<std::string>& topics);
+    // The next message of each topic that `figure` plots calls the wake function.
+    void want_wake(Figure& figure);
+    void release_unused(const std::string& topic);
+    void drop_feed(std::unordered_map<const Series*, Feed>::iterator it);
+    void release_unused(const std::vector<std::string>& topics);
     // A feed for `spec` on `ax`, connected when its topics are known.
     bool make_feed(const RosPlotSpec& spec, const Axes& ax, Feed& feed, std::string& error);
     void attach(LineSeries& line, Axes& ax, Feed feed);
@@ -253,6 +259,7 @@ class RosLivePlots
     std::string                             error_;
 
     std::function<void(uint64_t, const RosPlotSpec&)> lost_;
+    std::function<void()>                             wake_;
 };
 
 }   // namespace spectra::adapters::ros2

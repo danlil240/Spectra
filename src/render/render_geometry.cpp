@@ -32,6 +32,7 @@
 #include "core/annotation_layout.hpp"
 #include "draw/plot_colors.hpp"
 #include "draw/plot_theme.hpp"
+#include "render/pixel_scale.hpp"
 
 namespace spectra
 {
@@ -762,10 +763,8 @@ void Renderer::render_grid_2d(Figure& figure)
         auto& gpu = axes_gpu_data_[axes2d];
 
         // Scissor to axes viewport so grid lines don't bleed outside
-        backend_.set_scissor(static_cast<int32_t>(sc_x0),
-                             static_cast<int32_t>(sc_y0),
-                             static_cast<uint32_t>(sc_x1 - sc_x0),
-                             static_cast<uint32_t>(sc_y1 - sc_y0));
+        const PixelRect clip = covering_pixels(sc_x0, sc_y0, sc_x1, sc_y1);
+        backend_.set_scissor(clip.x, clip.y, clip.w, clip.h);
         backend_.bind_pipeline(grid_pipeline_);
 
         auto draw_lines = [&](const std::vector<FrameLine>& lines,
@@ -1148,10 +1147,8 @@ void Renderer::render_annotation_arrows(Axes& axes, uint32_t slot, float fw, flo
     const float sc_y1 = std::min(fh, vp.y + vp.h);
     if (!(sc_x1 > sc_x0) || !(sc_y1 > sc_y0))
         return;
-    backend_.set_scissor(static_cast<int32_t>(sc_x0),
-                         static_cast<int32_t>(sc_y0),
-                         static_cast<uint32_t>(sc_x1 - sc_x0),
-                         static_cast<uint32_t>(sc_y1 - sc_y0));
+    const PixelRect clip = covering_pixels(sc_x0, sc_y0, sc_x1, sc_y1);
+    backend_.set_scissor(clip.x, clip.y, clip.w, clip.h);
 
     backend_.bind_pipeline(stat_fill_pipeline_);
     backend_.bind_buffer(gpu.annotation_buffer[slot], 0);

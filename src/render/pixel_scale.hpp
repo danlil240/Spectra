@@ -53,6 +53,21 @@ inline PixelRect scale_scissor_rect(int32_t  x,
                      static_cast<uint32_t>(y1 - y0)};
 }
 
+// Every whole pixel that the rectangle from (x0, y0) to (x1, y1) touches.  An
+// edge that only misses a whole pixel by rounding is on it.
+inline PixelRect covering_pixels(float x0, float y0, float x1, float y1)
+{
+    constexpr float kEps   = 1e-3f;
+    const float     left   = std::floor(x0 + kEps);
+    const float     top    = std::floor(y0 + kEps);
+    const float     right  = std::max(std::ceil(x1 - kEps), left);
+    const float     bottom = std::max(std::ceil(y1 - kEps), top);
+    return PixelRect{static_cast<int32_t>(left),
+                     static_cast<int32_t>(top),
+                     static_cast<uint32_t>(right - left),
+                     static_cast<uint32_t>(bottom - top)};
+}
+
 // Logical size of `px` framebuffer pixels at `scale` framebuffer pixels per
 // logical pixel (the inverse of Backend::pixel_scale()).
 inline uint32_t logical_extent(uint32_t px, float scale)

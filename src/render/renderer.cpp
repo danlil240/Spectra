@@ -1,6 +1,7 @@
 #include "renderer.hpp"
 
 #include "render/line_geometry.hpp"
+#include "render/pixel_scale.hpp"
 
 #include <cmath>
 
@@ -1072,14 +1073,10 @@ void Renderer::render_axes(AxesBase&   axes,
     float       sy   = std::max(0.0f, clip.y);
     float       sx2  = std::min(static_cast<float>(fig_width), clip.x + clip.w);
     float       sy2  = std::min(static_cast<float>(fig_height), clip.y + clip.h);
-    float       sw   = std::max(0.0f, sx2 - sx);
-    float       sh   = std::max(0.0f, sy2 - sy);
 
     // Set scissor to clamped axes viewport
-    backend_.set_scissor(static_cast<int32_t>(sx),
-                         static_cast<int32_t>(sy),
-                         static_cast<uint32_t>(sw),
-                         static_cast<uint32_t>(sh));
+    const PixelRect clip_px = covering_pixels(sx, sy, sx2, sy2);
+    backend_.set_scissor(clip_px.x, clip_px.y, clip_px.w, clip_px.h);
 
     // Set viewport (Vulkan viewport can have negative origin for proper rendering)
     backend_.set_viewport(viewport.x, viewport.y, viewport.w, viewport.h);

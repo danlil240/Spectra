@@ -379,17 +379,11 @@ class DataInteraction
     // StepFigure; Series::instance_id(), Axes::node_id()), find them in that
     // figure and do nothing when they are not there.  `hint` is the list
     // index the object had.
-    void restore_tip(const StepFigure& on,
-                     size_t            hint,
-                     const DataMarker& snap,
-                     std::uint64_t     series_id);
-    void take_tip(const StepFigure& on,
-                  size_t            hint,
-                  const DataMarker& snap,
-                  std::uint64_t     series_id);
+    void restore_tip(const StepFigure& on, size_t hint, const DataMarker& snap, SeriesKey series);
+    void take_tip(const StepFigure& on, size_t hint, const DataMarker& snap, SeriesKey series);
     void move_tip(const StepFigure& on,
                   size_t            hint,
-                  std::uint64_t     series_id,
+                  SeriesKey         series,
                   size_t            from_pt,
                   size_t            to_pt);
     // The step for pinning (pin) or removing a tip: one of the two above each way.

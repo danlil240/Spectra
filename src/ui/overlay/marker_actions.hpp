@@ -43,15 +43,29 @@ struct FigureLookup
 // lives in that axes.  Pointers are only compared, never dereferenced.
 bool marker_in_figure(const DataMarker& m, const Figure& figure);
 
-// The series with Series::instance_id() @p id in @p figure (2D or 3D axes),
-// or nullptr once it is gone.  Undo steps hold a tip's series by this id: an
-// address can be reused by a later series.
-const Series* find_series_by_id(const Figure& figure, std::uint64_t id);
+// How undo steps hold a tip's series (an address can be reused by a later
+// one).  Undo and redo of a plot make its series again: a new instance with
+// the node ID of the old one.
+struct SeriesKey
+{
+    std::uint64_t instance = 0;   // Series::instance_id()
+    std::uint64_t node     = 0;   // Series::node_id(), 0: none
+
+    SeriesKey() = default;
+    SeriesKey(std::uint64_t instance_id) : instance(instance_id) {}
+    explicit SeriesKey(const DataMarker& tip);
+
+    bool matches(const Series& series) const;
+};
+
+// The series @p key names in @p figure (2D or 3D axes), or nullptr once it is
+// gone.
+const Series* find_series_by_id(const Figure& figure, SeriesKey key);
 
 // @p tip with its series and its axes (axes, or axes3d for a 3D tip) set to
-// the live ones of @p figure that hold the series @p series_id; std::nullopt
+// the live ones of @p figure that hold the series @p key names; std::nullopt
 // once that series is gone.
-std::optional<DataMarker> rebind_tip(DataMarker tip, std::uint64_t series_id, const Figure& figure);
+std::optional<DataMarker> rebind_tip(DataMarker tip, SeriesKey key, const Figure& figure);
 
 // Indices into @p markers of the tips that belong to @p figure.
 std::vector<size_t> figure_marker_indices(const std::vector<DataMarker>& markers,

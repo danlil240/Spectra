@@ -792,12 +792,12 @@ Figure* DataInteraction::resolve(const StepFigure& on, Figure* current) const
 void DataInteraction::restore_tip(const StepFigure& on,
                                   size_t            hint,
                                   const DataMarker& snap,
-                                  std::uint64_t     series_id)
+                                  SeriesKey         series)
 {
     const Figure* fig = resolve(on, last_figure_);
     if (!fig)
         return;
-    const std::optional<DataMarker> live = rebind_tip(snap, series_id, *fig);
+    const std::optional<DataMarker> live = rebind_tip(snap, series, *fig);
     if (live && marker_in_figure(*live, *fig))
         markers_.insert(hint, *live);
 }
@@ -805,12 +805,12 @@ void DataInteraction::restore_tip(const StepFigure& on,
 void DataInteraction::take_tip(const StepFigure& on,
                                size_t            hint,
                                const DataMarker& snap,
-                               std::uint64_t     series_id)
+                               SeriesKey         series)
 {
     const Figure* fig = resolve(on, last_figure_);
     if (!fig)
         return;
-    const Series* s = find_series_by_id(*fig, series_id);
+    const Series* s = find_series_by_id(*fig, series);
     if (!s)
         return;
     const DataMarker* m = markers_.marker(hint);
@@ -832,14 +832,14 @@ void DataInteraction::take_tip(const StepFigure& on,
 
 void DataInteraction::move_tip(const StepFigure& on,
                                size_t            hint,
-                               std::uint64_t     series_id,
+                               SeriesKey         series,
                                size_t            from_pt,
                                size_t            to_pt)
 {
     const Figure* fig = resolve(on, last_figure_);
     if (!fig)
         return;
-    const Series* s = find_series_by_id(*fig, series_id);
+    const Series* s = find_series_by_id(*fig, series);
     if (!s)
         return;
     const DataMarker* m = markers_.marker(hint);
@@ -864,10 +864,10 @@ UndoAction DataInteraction::tip_step(std::string       label,
                                      size_t            idx,
                                      const DataMarker& snap)
 {
-    const std::uint64_t sid   = snap.series.id();
-    const StepFigure    on    = step_figure(last_figure_);
-    const auto          alive = alive_.watch();
-    auto                take  = [this, alive, on, idx, snap, sid]()
+    const SeriesKey  sid(snap);
+    const StepFigure on    = step_figure(last_figure_);
+    const auto       alive = alive_.watch();
+    auto             take  = [this, alive, on, idx, snap, sid]()
     {
         if (!alive.expired())
             take_tip(on, idx, snap, sid);
@@ -1325,9 +1325,9 @@ void DataInteraction::end_marker_drag(double screen_x, double screen_y, bool mov
             const size_t from_pt = drag_start_point_;
             const size_t to_pt   = m->point_index;
             // The series is live here; the step holds its id, not the pointer.
-            const std::uint64_t sid   = m->series.id();
-            const StepFigure    on    = step_figure(last_figure_);
-            const auto          alive = alive_.watch();
+            const SeriesKey  sid(*m);
+            const StepFigure on    = step_figure(last_figure_);
+            const auto       alive = alive_.watch();
             undo_mgr_->push(UndoAction{"Move data tip",
                                        [this, alive, on, uidx, sid, from_pt, to_pt]()
                                        {
@@ -1470,10 +1470,10 @@ bool DataInteraction::step_selected_markers(int delta, bool to_extremum)
     bool any = false;
     struct Move
     {
-        size_t        idx;
-        std::uint64_t sid;
-        size_t        from_pt;
-        size_t        to_pt;
+        size_t    idx;
+        SeriesKey sid;
+        size_t    from_pt;
+        size_t    to_pt;
     };
     std::vector<Move> moves;
     for (size_t i = 0; i < markers_.count(); ++i)
@@ -1491,7 +1491,7 @@ bool DataInteraction::step_selected_markers(int delta, bool to_extremum)
         {
             if (*next != m->point_index)
             {
-                moves.push_back({i, m->series.id(), m->point_index, *next});
+                moves.push_back({i, SeriesKey(*m), m->point_index, *next});
                 markers_.move_to_point(i, *next);
             }
         }

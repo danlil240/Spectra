@@ -371,6 +371,7 @@ RosPluginWindow::RosPluginWindow(RosPlugin& plugin, WindowHost& host) : plugin_(
 RosPluginWindow::~RosPluginWindow()
 {
     PluginErrors& errors = plugin_.errors();
+    guarded(errors, "ROS video recording", [&] { video_->stop(); });
     // Nothing of this window is drawn or ticked after this.
     guarded(errors, "ROS detach window", [&] { unregister_all(); });
     // The GPU is idle: the backend frees these once no frame uses them.

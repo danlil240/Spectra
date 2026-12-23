@@ -15,6 +15,7 @@
 #include "ros2_bridge.hpp"
 #include "ros_core.hpp"
 #include "topic_discovery.hpp"
+#include "ui/dialogs/file_dialog.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
@@ -80,8 +81,9 @@ bool RosRecording::start(const RosRecordingOptions& options, std::string& error)
         error = "There is no topic to record";
         return false;
     }
-    const std::string path = options.path.empty() ? default_recording_path() : options.path;
-    std::error_code   ec;
+    const std::string path =
+        options.path.empty() ? default_recording_path() : expand_user_path(options.path);
+    std::error_code ec;
     if (std::filesystem::exists(path, ec))
     {
         error = path + " exists already";

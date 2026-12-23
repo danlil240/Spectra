@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "ui/animation/recording_export.hpp"
+#include "ui/dialogs/file_dialog.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
@@ -77,7 +78,7 @@ RosVideoRecording::RosVideoRecording(Actions actions) : actions_(std::move(actio
 RosVideoRecording::~RosVideoRecording()
 {
     if (active())
-        session_->cancel();
+        session_->finish();   // keeps what was recorded
 }
 
 bool RosVideoRecording::active() const
@@ -110,9 +111,10 @@ bool RosVideoRecording::start(const RosVideoOptions& options, std::string& error
         return false;
     }
     // MP4 needs even sizes; the last row or column is left out.
-    config.width       = std::max(2u, config.width & ~1u);
-    config.height      = std::max(2u, config.height & ~1u);
-    path_              = options.path.empty() ? default_video_path(options.format) : options.path;
+    config.width  = std::max(2u, config.width & ~1u);
+    config.height = std::max(2u, config.height & ~1u);
+    path_ =
+        options.path.empty() ? default_video_path(options.format) : expand_user_path(options.path);
     fps_               = std::clamp(options.fps, 1.0, kMaxFps);
     config.output_path = path_;
     config.fps         = static_cast<float>(fps_);

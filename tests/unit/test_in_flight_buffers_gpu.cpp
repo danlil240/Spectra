@@ -429,6 +429,24 @@ TEST_F(InFlightBuffers, PipelineOutlivesTheFrameThatUsesIt)
     EXPECT_EQ(g_destroyed_pipelines, before + 1) << "not destroyed after the frame completed";
 }
 
+// A colormap, image or glyph atlas may be created in any frame.
+TEST_F(InFlightBuffers, CreatingATextureDoesNotWaitForTheGpu)
+{
+    const std::vector<uint8_t> rgba(64 * 64 * 4, 200);
+    const std::vector<float>   values(64 * 64, 0.5f);
+    ASSERT_TRUE(begin());
+    g_queue_waits = 0;
+
+    const TextureHandle image = backend_->create_texture(64, 64, rgba.data());
+    const TextureHandle data  = backend_->create_data_texture(64, 64, values.data());
+    EXPECT_TRUE(image);
+    EXPECT_TRUE(data);
+    backend_->destroy_texture(image);   // while the copy may still be running
+    EXPECT_EQ(g_queue_waits, 0);
+    EXPECT_FALSE(backend_->update_texture(data, 64, 64, rgba.data())) << "not an RGBA texture";
+    end();
+}
+
 // Windows share the renderer, but none may wait until the GPU has finished the
 // frame of another one: that makes every extra window cost a full GPU frame.
 TEST(InFlightFrames, WindowsDoNotWaitForEachOther)

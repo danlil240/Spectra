@@ -406,6 +406,12 @@ class VulkanBackend : public Backend
                                       const TextureEntry& tex,
                                       VkBuffer            staging,
                                       bool                in_use);
+    // Submits that copy, ahead of the frame being recorded, without waiting for
+    // it: from then on the image must not be destroyed at once.
+    bool upload_texture(const TextureEntry& tex,
+                        const void*         texels,
+                        VkDeviceSize        size_bytes,
+                        bool                in_use);
 
     // One-shot texture uploads submitted without waiting; the command buffer
     // and staging buffer are freed by the pending_buffer_frees_ rules.

@@ -115,6 +115,9 @@ class RegionSelect
     // Dismiss / clear the current selection.
     void dismiss();
 
+    // Still fading after the last frame that drew it.
+    bool animating() const;
+
     // ─── State queries ──────────────────────────────────────────────────
 
     bool is_dragging() const { return dragging_; }
@@ -196,6 +199,8 @@ class RegionSelect
 
     // Animation
     float             opacity_           = 0.0f;
+    float             target_            = 0.0f;   // the fade ends here
+    int               drawn_             = -1;     // frame of the last draw
     TransitionEngine* transition_engine_ = nullptr;
 
     // Fonts

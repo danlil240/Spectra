@@ -22,6 +22,7 @@
     #include "doc/doc_state.hpp"
     #include "ui/overlay/data_interaction.hpp"
     #include "ui/commands/undo_manager.hpp"
+    #include "ui/data/axis_link.hpp"
     #include "ui/input/gesture_recognizer.hpp"
     #include "ui/input/input.hpp"
     #include "ui/theme/theme.hpp"
@@ -1829,6 +1830,52 @@ TEST(DataInteractionHover, InactivePaneShowsItsOverlaysAndTakesThePointer)
 
     t.di.clear_figure_cache(&t.b);
     EXPECT_FALSE(t.di.nearest_point().found);
+}
+
+// The crosshair in one pane shows its place on the linked axes of another.
+TEST(DataInteractionHover, LinkedPaneShowsThePlaceOfTheCrosshair)
+{
+    TwoFigures t;
+    t.ax_a.set_viewport(Rect{0.0f, 0.0f, 440.0f, 600.0f});
+    t.ax_b.set_viewport(Rect{460.0f, 0.0f, 440.0f, 600.0f});
+    t.ax_a.xlim(0.0, 10.0);
+    t.ax_b.xlim(0.0, 10.0);
+    AxisLinkManager links;
+    t.di.set_axis_link_manager(&links);
+    t.di.set_theme_manager(&t.theme);
+    t.di.set_crosshair(true);
+    t.cur.screen_x = 110.0;   // x = 2.5
+    t.cur.screen_y = 300.0;
+
+    ImDrawList dl(ImGui::GetDrawListSharedData());
+    dl._ResetForNewFrame();
+    dl.PushClipRectFullScreen();
+    dl.PushTexture(ImGui::GetIO().Fonts->TexRef);
+    t.di.update(t.cur, t.a);
+    for (int i = 0; i < 100; ++i)   // fade in
+        t.di.draw_overlays(900.0f, 600.0f, &t.a, &dl);
+
+    const auto on_b = [&]()
+    {
+        t.di.update(t.cur, t.a);
+        ImDrawList list(ImGui::GetDrawListSharedData());
+        list._ResetForNewFrame();
+        list.PushClipRectFullScreen();
+        list.PushTexture(ImGui::GetIO().Fonts->TexRef);
+        t.di.draw_pinned_overlays(t.b, &list);
+        float lo = 1e9f, hi = -1e9f;
+        for (const ImDrawVert& v : list.VtxBuffer)
+        {
+            lo = std::min(lo, v.pos.x);
+            hi = std::max(hi, v.pos.x);
+        }
+        return std::make_pair(lo, hi);
+    };
+    EXPECT_GT(on_b().first, on_b().second);   // nothing drawn
+    links.link(&t.ax_a, &t.ax_b, LinkAxis::X);
+    const auto [lo, hi] = on_b();   // one vertical line
+    EXPECT_NEAR(lo, 460.0f + 110.0f, 3.0f);
+    EXPECT_NEAR(hi, 460.0f + 110.0f, 3.0f);
 }
 
 // The boxes of data tips and notes grow with the UI scale, and so does the

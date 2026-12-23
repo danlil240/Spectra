@@ -145,8 +145,13 @@ class DataInteraction
 
     // Tooltip control
     bool tooltip_active() const { return tooltip_.enabled(); }
-    // The hover tooltip is fading in or out: keep drawing frames (S5-12).
-    bool tooltip_animating() const { return tooltip_.animating(); }
+    // The hover tooltip, crosshair, a legend row or the region is fading in or
+    // out: keep drawing frames (S5-12).
+    bool fading() const
+    {
+        return tooltip_.animating() || crosshair_.animating() || legend_.animating()
+               || region_.animating();
+    }
     void set_tooltip(bool e) { tooltip_.set_enabled(e); }
 
     // True while something else has the pointer, such as a panel that lies over the axes or hides
@@ -280,6 +285,9 @@ class DataInteraction
     // Set optional UndoManager so marker & annotation edits support Ctrl+Z / Ctrl+Y.
     void set_undo_manager(class UndoManager* um);
 
+    // The key that fits the active axes, for hints; empty: none is bound.
+    void set_fit_key(std::function<std::string()> key) { fit_key_ = std::move(key); }
+
     // Undo steps that reach this object hold alive() and do nothing once it expired.
     std::weak_ptr<const void> alive() const { return alive_.watch(); }
 
@@ -304,6 +312,8 @@ class DataInteraction
     // Set snap radius for nearest-point detection (in pixels)
     void  set_snap_radius(float px);
     float snap_radius() const { return tooltip_.snap_radius(); }
+    // How far from a sample a click still selects it or pins a tip.
+    float select_radius() const;
 
     // Invalidate cached figure pointer (call when a figure is destroyed).
     // Scoped strictly to @p fig when non-null so closing one tab never wipes
@@ -472,18 +482,19 @@ class DataInteraction
         return AxisMapping(active_viewport_, {xlim_min_, xlim_max_}, {ylim_min_, ylim_max_});
     }
 
-    NearestPointResult   nearest_;
-    Tooltip              tooltip_;
-    Crosshair            crosshair_;
-    CompareReadout       compare_;
-    bool                 compare_drawn_      = false;
-    bool                 compare_suppressed_ = false;
-    bool                 hover_suppressed_   = false;
-    bool                 spikes3d_enabled_   = true;
-    bool                 spikes3d_drawn_     = false;
-    DataMarkerManager    markers_;
-    AnnotationManager    annotations_;
-    AnnotationPlace      edited_place_;   // of the annotation whose text is open
+    NearestPointResult           nearest_;
+    Tooltip                      tooltip_;
+    Crosshair                    crosshair_;
+    CompareReadout               compare_;
+    bool                         compare_drawn_      = false;
+    bool                         compare_suppressed_ = false;
+    bool                         hover_suppressed_   = false;
+    bool                         spikes3d_enabled_   = true;
+    bool                         spikes3d_drawn_     = false;
+    DataMarkerManager            markers_;
+    AnnotationManager            annotations_;
+    std::function<std::string()> fit_key_;
+    AnnotationPlace              edited_place_;   // of the annotation whose text is open
 
     std::optional<Annotation> dragged_before_;   // the annotation a drag started on
     size_t                    dragged_index_ = 0;

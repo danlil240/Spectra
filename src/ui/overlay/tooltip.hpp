@@ -107,12 +107,12 @@ class Tooltip
               float                     window_height,
               ImDrawList*               dl = nullptr);
 
-    // Configuration
+    // Configuration.  Radii are set at 100 % and read at the UI scale.
     void  set_snap_radius(float px) { snap_radius_px_ = px; }
-    float snap_radius() const { return snap_radius_px_; }
+    float snap_radius() const { return snap_radius_px_ * scale(); }
 
     void  set_snap_radius_3d(float px) { snap_radius_3d_px_ = px; }
-    float snap_radius_3d() const { return snap_radius_3d_px_; }
+    float snap_radius_3d() const { return snap_radius_3d_px_ * scale(); }
 
     void set_enabled(bool e) { enabled_ = e; }
     bool enabled() const { return enabled_; }
@@ -132,6 +132,8 @@ class Tooltip
     void set_theme_manager(ui::ThemeManager* tm) { theme_mgr_ = tm; }
 
    private:
+    float scale() const;   // UI scale, at least 1
+
     ui::ThemeManager* theme_mgr_         = nullptr;
     ImFont*           font_body_         = nullptr;
     ImFont*           font_heading_      = nullptr;

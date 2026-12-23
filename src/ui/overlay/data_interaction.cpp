@@ -383,6 +383,28 @@ void DataInteraction::draw_pinned_overlays(Figure& figure, ImDrawList* dl)
         if (axes_ptr)
             annotations_.draw(AxisMapping(*axes_ptr), 1.0f, axes_ptr.get(), dl);
     }
+
+    // The crosshair is in another pane: its place on the axes linked to that one.
+    if (!axis_link_mgr_ || &figure == (pointer_figure_ ? pointer_figure_ : last_figure_))
+        return;
+    for (auto& axes_ptr : figure.axes())
+    {
+        const Axes*        ax     = axes_ptr.get();
+        const SharedCursor cursor = axis_link_mgr_->shared_cursor_for(ax);
+        if (!cursor.valid || cursor.source_axes == ax)
+            continue;
+        const auto at = [&](LinkAxis dim, double value)
+        {
+            const auto peers = axis_link_mgr_->linked_peers(ax, dim);
+            return std::find(peers.begin(), peers.end(), cursor.source_axes) != peers.end()
+                       ? value
+                       : std::numeric_limits<double>::quiet_NaN();
+        };
+        crosshair_.draw_linked(*ax,
+                               at(LinkAxis::X, cursor.data_x),
+                               at(LinkAxis::Y, cursor.data_y),
+                               dl);
+    }
 }
 
 void DataInteraction::draw_overlays(float       window_width,
@@ -542,9 +564,11 @@ int DataInteraction::draw_offview_hints(Figure& figure, ImDrawList* dl)
         }
 
         // One line in the middle of the plot: what happened and the way back.
-        const char*  hint = "No data in view \xc2\xb7 press A to fit";
-        const ImVec2 ts   = ImGui::CalcTextSize(hint);
-        const float  pad  = 8.0f;
+        const std::string key  = fit_key_ ? fit_key_() : "A";
+        const std::string hint = "No data in view \xc2\xb7 "
+                                 + (key.empty() ? "double-click" : "press " + key) + " to fit";
+        const ImVec2 ts  = ImGui::CalcTextSize(hint.c_str());
+        const float  pad = 8.0f;
         const ImVec2 b0(mid.x - ts.x * 0.5f - pad, mid.y - ts.y * 0.5f - pad * 0.5f);
         const ImVec2 b1(mid.x + ts.x * 0.5f + pad, mid.y + ts.y * 0.5f + pad * 0.5f);
         dl->AddRectFilled(
@@ -556,7 +580,7 @@ int DataInteraction::draw_offview_hints(Figure& figure, ImDrawList* dl)
         dl->AddText(ImVec2(mid.x - ts.x * 0.5f, mid.y - ts.y * 0.5f),
                     ImGui::ColorConvertFloat4ToU32(
                         ImVec4(c.text_secondary.r, c.text_secondary.g, c.text_secondary.b, 1.0f)),
-                    hint);
+                    hint.c_str());
     }
     return drawn;
 }
@@ -1007,10 +1031,14 @@ void DataInteraction::set_undo_manager(UndoManager* um)
         });
 }
 
+float DataInteraction::select_radius() const
+{
+    return 30.0f * (theme_mgr_ ? std::max(1.0f, theme_mgr_->ui_scale()) : 1.0f);
+}
+
 bool DataInteraction::try_toggle_datatip_at_nearest()
 {
-    constexpr float SELECT_SNAP_PX = 30.0f;
-    if (!nearest_.found || nearest_.distance_px > SELECT_SNAP_PX)
+    if (!nearest_.found || nearest_.distance_px > select_radius())
         return false;
     if (nearest_.kind == HoverHitKind::Gap)
         return false;   // nothing drawn there to pin a tip on
@@ -1203,8 +1231,7 @@ bool DataInteraction::on_mouse_click_series_only(double screen_x, double screen_
     if (!active_axes_ || !last_figure_)
         return false;
 
-    constexpr float SELECT_SNAP_PX = 30.0f;
-    if (nearest_.found && nearest_.distance_px <= SELECT_SNAP_PX)
+    if (nearest_.found && nearest_.distance_px <= select_radius())
     {
         return dispatch_series_selection_from_nearest();
     }
@@ -1852,16 +1879,15 @@ void DataInteraction::select_series_in_rect(const BoxZoomRect& rect, Figure& fig
             // Stems, bars and bins are hit on their area, samples and the
             // lines between them where they are drawn.
             const Series& series = *series_ptr;
-            bool          hit =
-                probe::area_in_box(series, box_x_lo, box_x_hi, box_y_lo, box_y_hi);
-            const auto* line       = dynamic_cast<const LineSeries*>(&series);
-            const auto* chunked    = dynamic_cast<const ChunkedLineSeries*>(&series);
-            const bool  joined     = (line && line->line_style() != LineStyle::None)
+            bool          hit  = probe::area_in_box(series, box_x_lo, box_x_hi, box_y_lo, box_y_hi);
+            const auto*   line = dynamic_cast<const LineSeries*>(&series);
+            const auto*   chunked = dynamic_cast<const ChunkedLineSeries*>(&series);
+            const bool    joined  = (line && line->line_style() != LineStyle::None)
                                 || (chunked && chunked->line_style() != LineStyle::None);
-            const bool  has_points = line || chunked || dynamic_cast<const ScatterSeries*>(&series);
-            double      prev_x     = std::numeric_limits<double>::quiet_NaN();
-            double      prev_y     = prev_x;
-            const auto  touches    = [&](size_t, double x, double y)
+            const bool has_points = line || chunked || dynamic_cast<const ScatterSeries*>(&series);
+            double     prev_x     = std::numeric_limits<double>::quiet_NaN();
+            double     prev_y     = prev_x;
+            const auto touches    = [&](size_t, double x, double y)
             {
                 if (!map.x_drawable(x) || !map.y_drawable(y))
                 {
@@ -1912,7 +1938,7 @@ bool DataInteraction::on_mouse_click_annotate(int button, double screen_x, doubl
                                         active_axes_);
         if (idx >= 0)
         {
-            const size_t uidx = static_cast<size_t>(idx);
+            const size_t          uidx  = static_cast<size_t>(idx);
             const Annotation      snap  = annotations_.annotations()[uidx];
             const AnnotationPlace place = annotation_place(snap);
             annotations_.remove(uidx);
@@ -2195,6 +2221,18 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
             }
         };
 
+        // Very dense windows (zoomed far out): scan the samples closest to the
+        // cursor (sorted sample @p mid) only, the rest are sub-pixel.
+        const auto keep_closest = [](size_t& b, size_t& e, size_t mid)
+        {
+            constexpr size_t MAX_SCAN = size_t(1) << 18;
+            if (e - b <= MAX_SCAN)
+                return;
+            mid = std::clamp(mid, b, e);
+            b   = mid > b + MAX_SCAN / 2 ? mid - MAX_SCAN / 2 : b;
+            e   = std::min(e, b + MAX_SCAN);
+        };
+
         int series_counter = -1;
         for (auto& series_ptr : axes_ptr->series())
         {
@@ -2241,15 +2279,7 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
                     --b;
                 if (e < total)
                     ++e;
-                // Very dense windows (zoomed far out): scan the samples
-                // closest to the cursor only, the rest are sub-pixel.
-                constexpr size_t MAX_CHUNKED_SCAN = size_t(1) << 18;
-                if (e - b > MAX_CHUNKED_SCAN)
-                {
-                    const size_t mid = std::clamp(lower(cur_dx - xoff), b, e);
-                    b = mid > b + MAX_CHUNKED_SCAN / 2 ? mid - MAX_CHUNKED_SCAN / 2 : b;
-                    e = std::min(e, b + MAX_CHUNKED_SCAN);
-                }
+                keep_closest(b, e, lower(cur_dx - xoff));
                 scan_polyline(s,
                               series_counter,
                               b,
@@ -2360,8 +2390,12 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
             {
                 const auto q =
                     probe::sorted_window(x_data.first(count), win_lo - xoff, win_hi - xoff);
-                query_begin = q.begin;
-                query_end   = q.end;
+                query_begin     = q.begin;
+                query_end       = q.end;
+                const double at = cur_dx - xoff;
+                keep_closest(query_begin,
+                             query_end,
+                             probe::sorted_window(x_data.first(count), at, at).begin);
             }
 
             scan_polyline(

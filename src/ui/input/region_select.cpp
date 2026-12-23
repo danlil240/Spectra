@@ -152,7 +152,7 @@ void RegionSelect::begin(double screen_x, double screen_y, const AxisMapping& ma
     data_x1_ = data_x0_;
     data_y1_ = data_y0_;
 
-    opacity_       = 0.0f;
+    opacity_ = 0.0f;
 }
 
 void RegionSelect::update_drag(double screen_x, double screen_y, const AxisMapping& map)
@@ -188,12 +188,17 @@ void RegionSelect::finish(const Axes* axes)
         compute_statistics(*axes);
 }
 
+bool RegionSelect::animating() const
+{
+    return opacity_ != target_ && drawn_ == ImGui::GetFrameCount();
+}
+
 void RegionSelect::dismiss()
 {
     dragging_      = false;
     has_selection_ = false;
     stats_         = {};
-    opacity_ = 0.0f;
+    opacity_       = 0.0f;
 }
 
 // ─── Statistics ─────────────────────────────────────────────────────────────
@@ -216,8 +221,8 @@ struct RunningStats
 
     void add(double x, double y)
     {
-        const bool first = count++ == 0;
-        const double d   = y - mean;
+        const bool   first = count++ == 0;
+        const double d     = y - mean;
         mean += d / static_cast<double>(count);
         spread += d * (y - mean);
         sum_sq += y * y;
@@ -329,6 +334,8 @@ void RegionSelect::draw(const AxisMapping& map, float window_width, float window
     // Animate opacity
     float target = visible ? 1.0f : 0.0f;
     float dt     = ImGui::GetIO().DeltaTime;
+    target_      = target;
+    drawn_       = ImGui::GetFrameCount();
     opacity_ += (target - opacity_) * std::min(1.0f, 12.0f * dt);
     if (std::abs(opacity_ - target) < 0.01f)
         opacity_ = target;

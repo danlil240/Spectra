@@ -377,6 +377,14 @@ TEST(Column, ACopySharesTheChunksUntilOneChanges)
         {"erase front", [](Column& c) { c.erase_front(3); }},
         {"erase back", [](Column& c) { c.erase_back(3); }},
         {"clear", [](Column& c) { c.clear(); }},
+        {"append", [](Column& c) { c.append(std::vector<float>(9, 1.0f)); }},
+        {"chunk size", [](Column& c) { c.set_chunk_size(3); }},
+        {"align",
+         [](Column& c)
+         {
+             c.erase_front(3);
+             c.align_front();
+         }},
     };
     for (const auto& [name, change] : changes)
     {

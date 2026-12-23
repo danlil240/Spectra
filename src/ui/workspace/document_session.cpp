@@ -199,6 +199,9 @@ DocumentSession::~DocumentSession()
         // Without telling anyone: the window is going away.
         if (job_->ok && saved_tracker_)
             tracker_ = std::move(*saved_tracker_);
+        // "Don't Save" while it was written.
+        if (job_->discarded)
+            remove_autosave_file();
         job_.reset();
     }
     // A window closed with nothing unsaved needs no recovery file.  One that

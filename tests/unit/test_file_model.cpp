@@ -1518,6 +1518,29 @@ TEST(DocumentSession, AutosavesInTheBackground)
     EXPECT_TRUE(s.doc.autosave().due());
 }
 
+// "Don't Save" while the autosave is written, and the window is gone before the
+// next frame: nothing is offered at the next start.
+TEST(DocumentSession, ADiscardedAutosaveGoesWithItsWindow)
+{
+    const fs::path dir = fresh_dir("background_discard");
+    std::string    file;
+    {
+        BackgroundSaves s("background_discard_saves");
+        s.doc.enable_autosave(dir.string());
+        s.doc.autosave().set_debounce(std::chrono::seconds(0));
+        s.doc.autosave().set_interval(std::chrono::seconds(0));
+        file = s.doc.autosave().autosave_path();
+        s.edit("one");
+        s.doc.tick_autosave();
+        EXPECT_FALSE(s.doc.confirm_close_window({}));
+        s.doc.resolve_prompt(UnsavedChangesPrompt::Choice::DontSave);
+        EXPECT_TRUE(s.doc.is_modified());
+    }
+    EXPECT_FALSE(fs::exists(file));
+    EXPECT_FALSE(fs::exists(DocumentSession::recovery_info_path(file)));
+    fs::remove_all(dir);
+}
+
 // A user who relies on the autosave must hear that there is none.
 TEST(DocumentSession, AFailingAutosaveIsSaidOnce)
 {

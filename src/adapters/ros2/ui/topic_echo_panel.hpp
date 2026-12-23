@@ -298,11 +298,19 @@ class TopicEchoPanel
     // Extract wall-clock time in seconds.
     static double wall_time_s_now();
 
-    // Recursively walk FieldDescriptors, appending EchoFieldValues.
+    // Recursively walk FieldDescriptors, appending EchoFieldValues.  A field's
+    // path is @p prefix and its full_path without the first @p skip characters.
     static void extract_fields(const void*                         msg_ptr,
                                const std::vector<FieldDescriptor>& fields,
                                std::vector<EchoFieldValue>&        out,
-                               int                                 depth);
+                               int                                 depth,
+                               const std::string&                  prefix,
+                               size_t                              skip);
+    static void extract_array(const uint8_t*               field,
+                              const FieldDescriptor&       fd,
+                              std::vector<EchoFieldValue>& out,
+                              int                          depth,
+                              const std::string&           path);
 
     // Extract a single field value from msg_ptr at given offset/type.
     static EchoFieldValue make_scalar_value(const void*            msg_ptr,

@@ -1,6 +1,7 @@
 #include "ui/topic_echo_panel.hpp"
 #include "ui/field_drag_drop.hpp"
 
+#include "field_path.hpp"
 #include "large_message_types.hpp"
 
 #include <algorithm>
@@ -444,22 +445,117 @@ void TopicEchoPanel::on_message(const EchoSource& source, const HubMessage& msg)
     msg.seq          = seq;
     msg.timestamp_ns = timestamp_ns;
     msg.wall_time_s  = wall_time_s;
-    extract_fields(msg_ptr, schema.fields, msg.fields, 0);
+    extract_fields(msg_ptr, schema.fields, msg.fields, 0, "", 0);
     return msg;
 }
+
+namespace
+{
+
+// The most entries the elements of message arrays may bring a message to: a
+// tree of nested arrays stops growing here.
+constexpr size_t kMaxEchoFields = 2048;
+
+template <typename T>
+double read_as(const uint8_t* ptr)
+{
+    T v{};
+    std::memcpy(&v, ptr, sizeof(v));
+    return static_cast<double>(v);
+}
+
+double read_numeric(FieldType type, const uint8_t* ptr)
+{
+    switch (type)
+    {
+        case FieldType::Bool:
+            return *ptr ? 1.0 : 0.0;
+        case FieldType::Byte:
+        case FieldType::Uint8:
+            return read_as<uint8_t>(ptr);
+        case FieldType::Char:
+        case FieldType::Int8:
+            return read_as<int8_t>(ptr);
+        case FieldType::Int16:
+            return read_as<int16_t>(ptr);
+        case FieldType::Uint16:
+            return read_as<uint16_t>(ptr);
+        case FieldType::Int32:
+            return read_as<int32_t>(ptr);
+        case FieldType::Uint32:
+            return read_as<uint32_t>(ptr);
+        case FieldType::Int64:
+            return read_as<int64_t>(ptr);
+        case FieldType::Uint64:
+            return read_as<uint64_t>(ptr);
+        case FieldType::Float32:
+            return read_as<float>(ptr);
+        case FieldType::Float64:
+            return read_as<double>(ptr);
+        default:
+            return 0.0;
+    }
+}
+
+std::string read_string(const uint8_t* ptr)
+{
+    const auto& s = *reinterpret_cast<const std::string*>(ptr);
+    return s.size() > 128 ? s.substr(0, 128) + "..." : s;
+}
+
+// sizeof one element of an array field; 0 when unknown.
+size_t array_element_size(const FieldDescriptor& fd)
+{
+    switch (fd.type)
+    {
+        case FieldType::Bool:
+        case FieldType::Byte:
+        case FieldType::Char:
+        case FieldType::Int8:
+        case FieldType::Uint8:
+            return 1;
+        case FieldType::Int16:
+        case FieldType::Uint16:
+            return 2;
+        case FieldType::Int32:
+        case FieldType::Uint32:
+        case FieldType::Float32:
+            return 4;
+        case FieldType::Int64:
+        case FieldType::Uint64:
+        case FieldType::Float64:
+            return 8;
+        case FieldType::String:
+            return sizeof(std::string);
+        case FieldType::WString:
+            return sizeof(std::u16string);
+        case FieldType::Message:
+            return fd.message_size;
+        default:
+            return 0;
+    }
+}
+
+}   // namespace
 
 /*static*/ void TopicEchoPanel::extract_fields(const void*                         msg_ptr,
                                                const std::vector<FieldDescriptor>& fields,
                                                std::vector<EchoFieldValue>&        out,
-                                               int                                 depth)
+                                               int                                 depth,
+                                               const std::string&                  prefix,
+                                               size_t                              skip)
 {
     for (const auto& fd : fields)
     {
+        // The schema path of a field in an array element has no index:
+        // "status.name" of element 2 is "status[2]" + ".name".
+        const std::string path = prefix + fd.full_path.substr(skip);
+
         if (fd.type == FieldType::Message && !fd.children.empty() && !fd.is_array)
         {
             // Nested message: emit a header entry then recurse.
             EchoFieldValue hdr;
-            hdr.path         = fd.full_path;
+            hdr.path         = path;
             hdr.display_name = fd.name;
             hdr.depth        = depth;
             hdr.kind         = EchoFieldValue::Kind::NestedHead;
@@ -467,208 +563,95 @@ void TopicEchoPanel::on_message(const EchoSource& source, const HubMessage& msg)
 
             // The nested struct starts at offset fd.offset inside msg_ptr.
             const uint8_t* nested_ptr = static_cast<const uint8_t*>(msg_ptr) + fd.offset;
-            extract_fields(nested_ptr, fd.children, out, depth + 1);
+            extract_fields(nested_ptr, fd.children, out, depth + 1, prefix, skip);
             continue;
         }
 
         if (fd.is_array || fd.is_dynamic_array)
         {
-            // Array: emit a header with count, then up to 64 elements.
-            const uint8_t* base  = static_cast<const uint8_t*>(msg_ptr) + fd.offset;
-            size_t         count = 0;
-
-            // Determine element byte-size from type (needed for dynamic array
-            // count computation below).
-            size_t elem_sz = 0;
-            if (fd.type != FieldType::Message && is_numeric(fd.type))
-            {
-                elem_sz = 8;   // default: double/int64
-                switch (fd.type)
-                {
-                    case FieldType::Bool:
-                    case FieldType::Byte:
-                    case FieldType::Char:
-                    case FieldType::Int8:
-                    case FieldType::Uint8:
-                        elem_sz = 1;
-                        break;
-                    case FieldType::Int16:
-                    case FieldType::Uint16:
-                        elem_sz = 2;
-                        break;
-                    case FieldType::Int32:
-                    case FieldType::Uint32:
-                    case FieldType::Float32:
-                        elem_sz = 4;
-                        break;
-                    case FieldType::Float64:
-                    case FieldType::Int64:
-                    case FieldType::Uint64:
-                    default:
-                        elem_sz = 8;
-                        break;
-                }
-            }
-
-            if (fd.is_dynamic_array)
-            {
-                // std::vector layout (libstdc++/libc++):
-                //   offset 0:              _M_start         (T*)
-                //   offset sizeof(void*):  _M_finish        (T*)
-                //   offset 2*sizeof(void*): _M_end_of_storage (T*)
-                // Count = (_M_finish - _M_start) / sizeof(T).
-                const uint8_t* start_ptr  = nullptr;
-                const uint8_t* finish_ptr = nullptr;
-                std::memcpy(&start_ptr, base, sizeof(void*));
-                std::memcpy(&finish_ptr, base + sizeof(void*), sizeof(void*));
-                if (start_ptr && finish_ptr >= start_ptr && elem_sz > 0)
-                {
-                    count = static_cast<size_t>(finish_ptr - start_ptr) / elem_sz;
-                }
-            }
-            else
-            {
-                count = static_cast<size_t>(fd.array_size);
-            }
-
-            EchoFieldValue arr_hdr;
-            arr_hdr.path         = fd.full_path;
-            arr_hdr.display_name = fd.name;
-            arr_hdr.depth        = depth;
-            arr_hdr.kind         = EchoFieldValue::Kind::ArrayHead;
-            arr_hdr.array_len    = static_cast<int>(count);
-            out.push_back(std::move(arr_hdr));
-
-            if (fd.type != FieldType::Message && is_numeric(fd.type))
-            {
-                // Numeric array elements.
-                const uint8_t* data_ptr = nullptr;
-                if (fd.is_dynamic_array)
-                {
-                    // First 8 bytes of std::vector are the data pointer.
-                    std::memcpy(&data_ptr, base, sizeof(void*));
-                }
-                else
-                {
-                    data_ptr = base;
-                }
-
-                const size_t max_elems = std::min(count, size_t{64});
-                for (size_t i = 0; i < max_elems && data_ptr; ++i)
-                {
-                    double         val = 0.0;
-                    const uint8_t* ep  = data_ptr + i * elem_sz;
-                    switch (fd.type)
-                    {
-                        case FieldType::Bool:
-                        {
-                            uint8_t v = 0;
-                            std::memcpy(&v, ep, 1);
-                            val = v ? 1.0 : 0.0;
-                            break;
-                        }
-                        case FieldType::Byte:
-                        {
-                            uint8_t v = 0;
-                            std::memcpy(&v, ep, 1);
-                            val = static_cast<double>(v);
-                            break;
-                        }
-                        case FieldType::Char:
-                        {
-                            int8_t v = 0;
-                            std::memcpy(&v, ep, 1);
-                            val = static_cast<double>(v);
-                            break;
-                        }
-                        case FieldType::Int8:
-                        {
-                            int8_t v = 0;
-                            std::memcpy(&v, ep, 1);
-                            val = static_cast<double>(v);
-                            break;
-                        }
-                        case FieldType::Uint8:
-                        {
-                            uint8_t v = 0;
-                            std::memcpy(&v, ep, 1);
-                            val = static_cast<double>(v);
-                            break;
-                        }
-                        case FieldType::Int16:
-                        {
-                            int16_t v = 0;
-                            std::memcpy(&v, ep, 2);
-                            val = static_cast<double>(v);
-                            break;
-                        }
-                        case FieldType::Uint16:
-                        {
-                            uint16_t v = 0;
-                            std::memcpy(&v, ep, 2);
-                            val = static_cast<double>(v);
-                            break;
-                        }
-                        case FieldType::Int32:
-                        {
-                            int32_t v = 0;
-                            std::memcpy(&v, ep, 4);
-                            val = static_cast<double>(v);
-                            break;
-                        }
-                        case FieldType::Uint32:
-                        {
-                            uint32_t v = 0;
-                            std::memcpy(&v, ep, 4);
-                            val = static_cast<double>(v);
-                            break;
-                        }
-                        case FieldType::Float32:
-                        {
-                            float v = NAN;
-                            std::memcpy(&v, ep, 4);
-                            val = static_cast<double>(v);
-                            break;
-                        }
-                        case FieldType::Float64:
-                        {
-                            double v = NAN;
-                            std::memcpy(&v, ep, 8);
-                            val = v;
-                            break;
-                        }
-                        case FieldType::Int64:
-                        {
-                            int64_t v = 0;
-                            std::memcpy(&v, ep, 8);
-                            val = static_cast<double>(v);
-                            break;
-                        }
-                        case FieldType::Uint64:
-                        {
-                            uint64_t v = 0;
-                            std::memcpy(&v, ep, 8);
-                            val = static_cast<double>(v);
-                            break;
-                        }
-                        default:
-                            break;
-                    }
-
-                    EchoFieldValue elem;
-                    elem.path         = fd.full_path + "[" + std::to_string(i) + "]";
-                    elem.display_name = "[" + std::to_string(i) + "]";
-                    elem.depth        = depth + 1;
-                    elem.kind         = EchoFieldValue::Kind::ArrayElement;
-                    elem.numeric      = val;
-                    out.push_back(std::move(elem));
-                }
-            }
+            extract_array(static_cast<const uint8_t*>(msg_ptr) + fd.offset, fd, out, depth, path);
             continue;
         }
 
         // Scalar field.
         out.push_back(make_scalar_value(msg_ptr, fd, depth));
+        out.back().path = path;
+    }
+}
+
+// An array: a header with its length, then its first elements.
+/*static*/ void TopicEchoPanel::extract_array(const uint8_t*               field,
+                                              const FieldDescriptor&       fd,
+                                              std::vector<EchoFieldValue>& out,
+                                              int                          depth,
+                                              const std::string&           path)
+{
+    // std::vector<bool> is a bit set; its bytes are not elements.
+    const auto* bits = fd.is_dynamic_array && fd.type == FieldType::Bool
+                           ? reinterpret_cast<const std::vector<bool>*>(field)
+                           : nullptr;
+
+    const size_t   stride = array_element_size(fd);
+    const uint8_t* data   = field;
+    size_t         count  = fd.array_size;
+    if (bits)
+    {
+        count = bits->size();
+    }
+    else if (fd.is_dynamic_array)
+    {
+        // std::vector starts with its begin and end pointers (libstdc++, libc++).
+        const uint8_t* finish = nullptr;
+        std::memcpy(&data, field, sizeof(void*));
+        std::memcpy(&finish, field + sizeof(void*), sizeof(void*));
+        count =
+            data && finish >= data && stride > 0 ? static_cast<size_t>(finish - data) / stride : 0;
+    }
+
+    EchoFieldValue head;
+    head.path         = path;
+    head.display_name = fd.name;
+    head.depth        = depth;
+    head.kind         = EchoFieldValue::Kind::ArrayHead;
+    head.array_len    = static_cast<int>(count);
+    out.push_back(std::move(head));
+
+    const bool messages = fd.type == FieldType::Message;
+    if (stride == 0 || (messages && fd.children.empty())
+        || (!messages && fd.type != FieldType::String && !is_numeric(fd.type)))
+        return;
+
+    const size_t shown =
+        std::min(count, messages ? kMaxTreeMessageArrayElements : kMaxTreeArrayElements);
+    for (size_t i = 0; i < shown; ++i)
+    {
+        if (messages && out.size() >= kMaxEchoFields)
+            return;
+        const uint8_t* element = bits ? nullptr : data + i * stride;
+
+        EchoFieldValue value;
+        value.path         = array_element_path(path, i);
+        value.display_name = "[" + std::to_string(i) + "]";
+        value.depth        = depth + 1;
+        if (messages)
+        {
+            const std::string element_path = value.path;
+            value.kind                     = EchoFieldValue::Kind::NestedHead;
+            out.push_back(std::move(value));
+            extract_fields(element, fd.children, out, depth + 2, element_path, fd.full_path.size());
+            continue;
+        }
+        if (fd.type == FieldType::String)
+        {
+            value.kind = EchoFieldValue::Kind::Text;
+            value.text = read_string(element);
+        }
+        else
+        {
+            value.kind    = EchoFieldValue::Kind::ArrayElement;
+            value.numeric = bits ? ((*bits)[i] ? 1.0 : 0.0) : read_numeric(fd.type, element);
+        }
+        out.push_back(std::move(value));
     }
 }
 
@@ -682,122 +665,16 @@ void TopicEchoPanel::on_message(const EchoSource& source, const HubMessage& msg)
     fv.depth        = depth;
 
     const uint8_t* ptr = static_cast<const uint8_t*>(msg_ptr) + fd.offset;
-
-    switch (fd.type)
+    if (is_numeric(fd.type))
     {
-        case FieldType::Bool:
-        {
-            uint8_t v = 0;
-            std::memcpy(&v, ptr, 1);
-            fv.kind    = EchoFieldValue::Kind::Numeric;
-            fv.numeric = v ? 1.0 : 0.0;
-            break;
-        }
-        case FieldType::Byte:
-        case FieldType::Uint8:
-        {
-            uint8_t v = 0;
-            std::memcpy(&v, ptr, 1);
-            fv.kind    = EchoFieldValue::Kind::Numeric;
-            fv.numeric = static_cast<double>(v);
-            break;
-        }
-        case FieldType::Char:
-        case FieldType::Int8:
-        {
-            int8_t v = 0;
-            std::memcpy(&v, ptr, 1);
-            fv.kind    = EchoFieldValue::Kind::Numeric;
-            fv.numeric = static_cast<double>(v);
-            break;
-        }
-        case FieldType::Int16:
-        {
-            int16_t v = 0;
-            std::memcpy(&v, ptr, 2);
-            fv.kind    = EchoFieldValue::Kind::Numeric;
-            fv.numeric = static_cast<double>(v);
-            break;
-        }
-        case FieldType::Uint16:
-        {
-            uint16_t v = 0;
-            std::memcpy(&v, ptr, 2);
-            fv.kind    = EchoFieldValue::Kind::Numeric;
-            fv.numeric = static_cast<double>(v);
-            break;
-        }
-        case FieldType::Int32:
-        {
-            int32_t v = 0;
-            std::memcpy(&v, ptr, 4);
-            fv.kind    = EchoFieldValue::Kind::Numeric;
-            fv.numeric = static_cast<double>(v);
-            break;
-        }
-        case FieldType::Uint32:
-        {
-            uint32_t v = 0;
-            std::memcpy(&v, ptr, 4);
-            fv.kind    = EchoFieldValue::Kind::Numeric;
-            fv.numeric = static_cast<double>(v);
-            break;
-        }
-        case FieldType::Int64:
-        {
-            int64_t v = 0;
-            std::memcpy(&v, ptr, 8);
-            fv.kind    = EchoFieldValue::Kind::Numeric;
-            fv.numeric = static_cast<double>(v);
-            break;
-        }
-        case FieldType::Uint64:
-        {
-            uint64_t v = 0;
-            std::memcpy(&v, ptr, 8);
-            fv.kind    = EchoFieldValue::Kind::Numeric;
-            fv.numeric = static_cast<double>(v);
-            break;
-        }
-        case FieldType::Float32:
-        {
-            float v = 0.0f;
-            std::memcpy(&v, ptr, 4);
-            fv.kind    = EchoFieldValue::Kind::Numeric;
-            fv.numeric = static_cast<double>(v);
-            break;
-        }
-        case FieldType::Float64:
-        {
-            double v = 0.0;
-            std::memcpy(&v, ptr, 8);
-            fv.kind    = EchoFieldValue::Kind::Numeric;
-            fv.numeric = v;
-            break;
-        }
-        case FieldType::String:
-        {
-            // std::string layout: SSO or heap pointer at offset 0.
-            const auto* s = reinterpret_cast<const std::string*>(ptr);
-            fv.kind       = EchoFieldValue::Kind::Text;
-            if (s->size() > 128)
-            {
-                fv.text = s->substr(0, 128) + "...";
-            }
-            else
-            {
-                fv.text = *s;
-            }
-            break;
-        }
-        default:
-        {
-            fv.kind = EchoFieldValue::Kind::Text;
-            fv.text = "(unsupported)";
-            break;
-        }
+        fv.kind    = EchoFieldValue::Kind::Numeric;
+        fv.numeric = read_numeric(fd.type, ptr);
     }
-
+    else
+    {
+        fv.kind = EchoFieldValue::Kind::Text;
+        fv.text = fd.type == FieldType::String ? read_string(ptr) : "(unsupported)";
+    }
     return fv;
 }
 

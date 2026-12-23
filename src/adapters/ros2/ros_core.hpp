@@ -125,6 +125,8 @@ class RosCore
     RosLogViewer*        log_viewer() const { return log_viewer_.get(); }
     BagPlayer*           bag_player() const { return bag_player_.get(); }
     BagDisplaySync*      bag_display_sync() const { return bag_display_sync_.get(); }
+    // The 3D view is still catching up with the playhead of the bag: it needs more frames.
+    bool bag_feed_behind() const { return bag_feed_behind_; }
 
     TfListener&                                  tf() { return tf_; }
     DisplayRegistry&                             display_registry() { return display_registry_; }
@@ -200,6 +202,7 @@ class RosCore
     std::unique_ptr<RosLogViewer>        log_viewer_;
     std::unique_ptr<BagPlayer>           bag_player_;
     std::unique_ptr<BagDisplaySync>      bag_display_sync_;
+    bool                                 bag_feed_behind_{false};
     TfListener                           tf_;
 
     DisplayRegistry                             display_registry_;

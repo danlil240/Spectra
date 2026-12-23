@@ -43,43 +43,31 @@ BagPlayer::~BagPlayer()
 
 bool BagPlayer::open(const std::string& bag_path, const std::vector<std::string>& topics)
 {
-    std::lock_guard<std::mutex> lk(mutex_);
-
     // Close any existing bag first.
-    if (open_)
+    close();
+    BagReader reader;
+    if (!reader.open(bag_path))
     {
-        // (Internal close without locking again.)
-        reader_.close();
-        lookahead_msg_.reset();
-        open_                  = false;
-        state_                 = PlayerState::Stopped;
-        playhead_sec_          = 0.0;
-        bag_time_ns_           = 0;
-        total_injected_        = 0;
-        total_decode_failures_ = 0;
-        topic_fields_.clear();
-    }
-
-    if (!reader_.open(bag_path))
-    {
-        last_error_ = reader_.last_error();
+        std::lock_guard<std::mutex> lk(mutex_);
+        last_error_ = reader.last_error();
         return false;
     }
+    if (!topics.empty())
+        reader.set_topic_filter(topics);
+    open(std::move(reader), bag_path);
+    return true;
+}
 
+void BagPlayer::open(BagReader&& reader, const std::string& bag_path)
+{
+    close();
+    std::lock_guard<std::mutex> lk(mutex_);
+    std::swap(reader_, reader);
     bag_path_    = bag_path;
     metadata_    = reader_.metadata();
     bag_time_ns_ = metadata_.start_time_ns;
     open_        = true;
     last_error_.clear();
-    playhead_sec_          = 0.0;
-    total_injected_        = 0;
-    total_decode_failures_ = 0;
-
-    // Apply topic filter to reader.
-    if (!topics.empty())
-        reader_.set_topic_filter(topics);
-
-    return true;
 }
 
 void BagPlayer::close()
@@ -354,12 +342,14 @@ bool BagPlayer::advance(double dt)
     // Check if we've reached (or passed) the end.
     if (new_ph >= dur)
     {
-        if (loop_)
+        if (!inject_until(metadata_.end_time_ns))
         {
-            // Inject remaining messages up to end.
-            const int64_t end_ns = metadata_.end_time_ns;
-            inject_until(end_ns);
-
+            // More than one frame takes: wait at the end until the rest is out.
+            playhead_sec_ = dur;
+            bag_time_ns_  = metadata_.end_time_ns;
+        }
+        else if (loop_)
+        {
             // Loop: reset to beginning.
             playhead_sec_ = 0.0;
             bag_time_ns_  = metadata_.start_time_ns;
@@ -369,9 +359,6 @@ bool BagPlayer::advance(double dt)
         }
         else
         {
-            // Play remaining messages up to the end.
-            inject_until(metadata_.end_time_ns);
-
             playhead_sec_ = dur;
             bag_time_ns_  = metadata_.end_time_ns;
             set_state(PlayerState::Stopped);
@@ -444,7 +431,7 @@ uint64_t BagPlayer::total_decode_failures() const noexcept
 // Private: inject_until
 // ---------------------------------------------------------------------------
 
-uint32_t BagPlayer::inject_until(int64_t end_ns)
+bool BagPlayer::inject_until(int64_t end_ns)
 {
     // Called with mutex_ already held.
     uint32_t       injected   = 0;
@@ -455,9 +442,9 @@ uint32_t BagPlayer::inject_until(int64_t end_ns)
     {
         auto& la = *lookahead_msg_;
         if (la.timestamp_ns > end_ns)
-            return 0;   // still ahead of current window
+            return true;   // still ahead of current window
 
-        inject_message(la);
+        inject_message(std::move(la));
         ++injected;
         ++total_injected_;
         lookahead_msg_.reset();
@@ -467,41 +454,44 @@ uint32_t BagPlayer::inject_until(int64_t end_ns)
     while (reader_.has_next() && injected < max_inject)
     {
         if (!reader_.read_next(msg))
-            break;
+            return true;
 
         if (msg.timestamp_ns > end_ns)
         {
             // Cache the overshot message for the next advance() call
             // instead of seeking back (rosbag2 reopens the DB on seek).
             lookahead_msg_ = std::move(msg);
-            break;
+            return true;
         }
 
-        inject_message(msg);
+        inject_message(std::move(msg));
         ++injected;
         ++total_injected_;
     }
 
-    return injected;
+    return !reader_.has_next();
 }
 
 // ---------------------------------------------------------------------------
 // Private: inject_message
 // ---------------------------------------------------------------------------
 
-void BagPlayer::inject_message(const BagMessage& msg)
+void BagPlayer::inject_message(BagMessage&& msg)
 {
     // Called with mutex_ already held. Callbacks are queued, not invoked.
 
     if (!msg.valid())
         return;
 
+    // Nothing consumes decoded values: skip the deserialization, and the copy.
+    if (!on_message_)
+    {
+        if (on_raw_message_)
+            pending_events_.push_back([cb = on_raw_message_, m = std::move(msg)] { cb(m); });
+        return;
+    }
     if (on_raw_message_)
         pending_events_.push_back([cb = on_raw_message_, m = msg] { cb(m); });
-
-    // Nothing consumes decoded values: skip the deserialization.
-    if (!on_message_)
-        return;
 
     // Lazy-build the decoder and the accessors for this topic's numeric fields.
     auto& tf = topic_fields_[msg.topic];

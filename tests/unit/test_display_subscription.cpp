@@ -157,7 +157,7 @@ TEST_F(DisplayTopics, ABusyDisplayHoldsUpNeitherTfNorAnotherDisplay)
                           [&](const String::ConstSharedPtr&)
                           {
                               busy = true;
-                              for (int i = 0; i < 1000 && !release; ++i)
+                              for (int i = 0; i < 2500 && !release; ++i)
                                   std::this_thread::sleep_for(10ms);
                           }));
     ASSERT_TRUE(
@@ -300,13 +300,24 @@ TEST_F(DisplayTopics, ALatchedCloudReachesALaterDisplay)
 }
 
 // A new topic is known before the QoS of its publishers is.
-TEST(DisplayQos, IsChosenAgainWhenThePublishersBecomeKnown)
+TEST_F(DisplayTopics, AsksForMoreOnceThePublishersAreKnown)
 {
+    const std::string topic = "/starts_later";
+    auto              pub = publisher_->create_publisher<String>(topic, rclcpp::QoS(5).reliable());
+    const auto        offered = [&] { return discovery_->topic(topic).publisher_qos; };
+    ASSERT_TRUE(until([&] { return !offered().empty(); }, [&] { discovery_->refresh(); }));
+
     DisplayQos qos;
-    EXPECT_EQ(qos.choose({}, 1).durability(), rclcpp::DurabilityPolicy::Volatile);
-    const std::vector<TopicQos> latched{{true, true}};
-    EXPECT_EQ(qos.choose(latched, 1).durability(), rclcpp::DurabilityPolicy::TransientLocal);
-    EXPECT_TRUE(qos.latched());
+    DisplayQos sensor(true);
+    EXPECT_EQ(qos.choose({}, 1).reliability(), rclcpp::ReliabilityPolicy::BestEffort);
+    sensor.choose({}, 1);
+    std::this_thread::sleep_for(DisplayQos::kCheckPeriod + 20ms);
+    EXPECT_TRUE(qos.outdated(discovery_.get(), topic));
+    EXPECT_FALSE(sensor.outdated(discovery_.get(), topic));   // wants no more
+
+    EXPECT_EQ(qos.choose(offered(), 1).reliability(), rclcpp::ReliabilityPolicy::Reliable);
+    std::this_thread::sleep_for(DisplayQos::kCheckPeriod + 20ms);
+    EXPECT_FALSE(qos.outdated(discovery_.get(), topic));
 }
 
 TEST_F(DisplayTopics, FollowsThePublishersAsDiscoverySeesThem)

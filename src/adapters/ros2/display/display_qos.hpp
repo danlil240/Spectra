@@ -6,6 +6,8 @@
     #include <cstddef>
     #include <span>
     #include <string>
+    #include <utility>
+    #include <vector>
 
     #include <rclcpp/rclcpp.hpp>
 
@@ -31,9 +33,8 @@ class DisplayQos
     // The QoS to subscribe with now.
     rclcpp::QoS choose(std::span<const TopicQos> offered, size_t depth)
     {
-        requested_ = choose_subscription_qos(offered);
-        if (stream_ && !requested_.transient_local)
-            requested_.reliable = false;
+        guessed_    = offered.empty();
+        requested_  = wanted(offered);
         next_check_ = std::chrono::steady_clock::now() + kCheckPeriod;
         return make_qos(requested_, depth);
     }
@@ -45,15 +46,29 @@ class DisplayQos
         const auto now = std::chrono::steady_clock::now();
         if (!discovery || now < next_check_)
             return false;
-        next_check_ = now + kCheckPeriod;
-        return subscription_qos_outdated(requested_, discovery->topic(topic).publisher_qos);
+        next_check_                         = now + kCheckPeriod;
+        const std::vector<TopicQos> offered = discovery->topic(topic).publisher_qos;
+        if (offered.empty())
+            return false;
+        if (std::exchange(guessed_, false))
+            return wanted(offered) != requested_;
+        return subscription_qos_outdated(requested_, offered);
     }
 
     // Every publisher keeps its last message for late subscribers.
     bool latched() const { return requested_.transient_local; }
 
    private:
+    TopicQos wanted(std::span<const TopicQos> offered) const
+    {
+        TopicQos qos = choose_subscription_qos(offered);
+        if (stream_ && !qos.transient_local)
+            qos.reliable = false;
+        return qos;
+    }
+
     bool                                  stream_;
+    bool                                  guessed_{false};   // requested_, without a publisher
     TopicQos                              requested_;
     std::chrono::steady_clock::time_point next_check_{};
 };

@@ -106,6 +106,8 @@ summarise the main changes rather than listing every commit.
 - A ROS bag plot stayed empty when its tab was moved to another window while the bag was still being read.
 - Switching the ROS 2 add-on off and on again closed its panels in every window; in `spectra-ros`, in
   every window but the first.
+- Spectra ended at the start when `RMW_IMPLEMENTATION` named a ROS middleware that is not installed.
+  It now starts without the ROS 2 add-on, and the Plugins panel says what is missing.
 
 ## [0.7.0] - 2026-12-22
 

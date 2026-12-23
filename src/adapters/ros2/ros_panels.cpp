@@ -235,7 +235,8 @@ void RosPanels::poll(double now_s, float dt)
         actions_.request_plot_drop(payload, target);
     update_topic_monitors(now_s);
     update_echo_subscription(now_s);
-    node_graph_->tick(dt);
+    if (node_graph_->take_shown())
+        node_graph_->tick(dt);
     diagnostics_->poll();
 }
 

@@ -108,6 +108,8 @@ summarise the main changes rather than listing every commit.
   every window but the first.
 - Spectra ended at the start when `RMW_IMPLEMENTATION` named a ROS middleware that is not installed.
   It now starts without the ROS 2 add-on, and the Plugins panel says what is missing.
+- A figure shown in two embedded views at once was drawn in only one of them, or without its latest
+  changes.
 
 ## [0.7.0] - 2026-12-22
 

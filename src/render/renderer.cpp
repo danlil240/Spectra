@@ -1282,7 +1282,7 @@ void Renderer::render_axes(AxesBase&   axes,
 
             auto gpu_it = series_gpu_data_.find(series_ptr.get());
             if (series_ptr->is_dirty() || gpu_it == series_gpu_data_.end()
-                || gpu_it->second.type == SeriesType::Unknown
+                || gpu_it->second.uploaded_generation != series_ptr->change_generation()
                 || gpu_it->second.plugin_state_released)
             {
                 upload_series_data(*series_ptr);
@@ -1501,8 +1501,10 @@ void Renderer::render_axes(AxesBase&   axes,
             auto& gpu = series_gpu_data_[series_ptr.get()];
 
             // Determine if camera-relative re-upload is needed
-            bool need_upload = series_ptr->is_dirty() || gpu.plugin_state_released
-                               || gpu.upload_xscale != xscale || gpu.upload_yscale != yscale;
+            bool need_upload = series_ptr->is_dirty()
+                               || gpu.uploaded_generation != series_ptr->change_generation()
+                               || gpu.plugin_state_released || gpu.upload_xscale != xscale
+                               || gpu.upload_yscale != yscale;
 
             // Parts sized in screen pixels (shape arrowheads): rebuild them when
             // the data-per-pixel scale changes (zoom, pan across limits, resize).

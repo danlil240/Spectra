@@ -758,10 +758,15 @@ std::unique_ptr<Connection> Client::connect(const std::string& path)
     const auto addr = address_of(path);
     if (!addr)
         return nullptr;
-    // On Windows others may be able to put a socket where clients look for one.
-    if (const auto file = file_at(path); file && file->foreign)
+    // On Windows others may be able to put a socket where clients look for one,
+    // and to hide that it is theirs.
+    const auto file = file_at(path);
+    if (!file || file->foreign)
     {
-        SPECTRA_LOG_WARN("ipc", "Not connecting to {}: it belongs to another account", path);
+        SPECTRA_LOG_WARN("ipc",
+                         "Not connecting to {}: {}",
+                         path,
+                         file ? "it belongs to another account" : "cannot tell whose it is");
         return nullptr;
     }
     const int fd = new_socket();

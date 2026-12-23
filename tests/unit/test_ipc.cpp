@@ -338,6 +338,14 @@ TEST(IpcMessage, MagicBytes)
 #if defined(__linux__) || defined(_WIN32)
 
     #ifdef _WIN32
+        #ifndef NOMINMAX
+            #define NOMINMAX
+        #endif
+        #ifndef WIN32_LEAN_AND_MEAN
+            #define WIN32_LEAN_AND_MEAN
+        #endif
+        #include <windows.h>
+        #include <sddl.h>
         #include <process.h>
         #define getpid _getpid
     #endif
@@ -410,6 +418,39 @@ TEST(IpcTransport, ClientConnectRefused)
     auto conn = Client::connect(socket_path("nonexistent"));
     EXPECT_EQ(conn, nullptr);
 }
+
+    #ifdef _WIN32
+TEST(IpcTransport, ClientRefusesASocketWhoseOwnerIsHidden)
+{
+    const std::string path = socket_path("hidden");
+    Server            server;
+    ASSERT_TRUE(server.listen(path));
+    ASSERT_NE(Client::connect(path), nullptr);
+
+    // Everything is allowed but READ_CONTROL.  The entry for "owner rights" (OW)
+    // takes away that the owner may always read it.
+    PSECURITY_DESCRIPTOR access = nullptr;
+    ASSERT_TRUE(::ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;0x1d01ff;;;OW)",
+                                                                       SDDL_REVISION_1,
+                                                                       &access,
+                                                                       nullptr));
+    HANDLE file = ::CreateFileW(std::filesystem::path(path).c_str(),
+                                WRITE_DAC,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                nullptr,
+                                OPEN_EXISTING,
+                                FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+                                nullptr);
+    ASSERT_NE(file, INVALID_HANDLE_VALUE);
+    EXPECT_TRUE(::SetKernelObjectSecurity(file, DACL_SECURITY_INFORMATION, access));
+    ::CloseHandle(file);
+    ::LocalFree(access);
+
+    EXPECT_EQ(Client::connect(path), nullptr);
+    server.close();
+    ::DeleteFileW(std::filesystem::path(path).c_str());   // close() cannot tell that it is its own
+}
+    #endif
 
 TEST(IpcTransport, ConnectionSendRecv)
 {

@@ -17,8 +17,11 @@
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
 #include <spectra/series_shapes3d.hpp>
+#include <spectra/series_stats.hpp>
+#include <string>
 #include <vector>
 
+#include "core/legend_layout.hpp"
 #include "ui/overlay/axes3d_pick.hpp"
 
 using namespace spectra;
@@ -359,4 +362,87 @@ TEST(AxesLimitCache, AnAppendToALongLiveWindowIsCheap)
     const double one    = best_seconds(append, [&] { sink += ax.y_limits().max; });
     EXPECT_GT(sink, 0.0);
     EXPECT_LT(one * 10.0, all) << "first query " << all << " s";
+}
+
+TEST(AxesLimitCache, TicksFollowWhatTheyAreMadeFrom)
+{
+    Axes ax;
+    ax.set_viewport(Rect{0.0f, 0.0f, 600.0f, 400.0f});
+    const std::vector<float> x{1.0f, 2.0f, 3.0f};
+    const std::vector<float> y{1.0f, 10.0f, 100.0f};
+    BarSeries&               bars   = ax.bar(x, y);
+    const auto               labels = [&] { return ax.compute_x_ticks().labels; };
+    const auto               ticks  = [&] { return ax.compute_y_ticks().positions; };
+
+    const auto numbers = labels();
+    EXPECT_EQ(labels(), numbers);
+    bars.categories({"a", "b", "c"});
+    EXPECT_EQ(labels(), (std::vector<std::string>{"a", "b", "c"}));
+    bars.categories({});
+    EXPECT_EQ(labels(), numbers);
+
+    const auto linear = ticks();
+    ax.yscale(ScaleType::Log10);
+    const auto decades = ticks();
+    EXPECT_NE(decades, linear);
+    ax.ylim(1.0, 1e6);
+    EXPECT_NE(ticks(), decades);
+    ax.yscale(ScaleType::Linear);
+    ax.ylim(0.0, 100.0);
+    const auto tall = ticks();
+    ax.set_viewport(Rect{0.0f, 0.0f, 600.0f, 60.0f});
+    EXPECT_LT(ticks().size(), tall.size());
+
+    const auto plain = labels();
+    ax.xaxis_datetime(true);
+    EXPECT_NE(labels(), plain);
+    ax.xticks({1.5}, {"here"});
+    EXPECT_EQ(labels(), (std::vector<std::string>{"here"}));
+}
+
+TEST(AxesLimitCache, SharedLimitsFollowEveryMember)
+{
+    Axes                     a, b;
+    const std::vector<float> zero_one{0.0f, 1.0f};
+    const std::vector<float> zero_ten{0.0f, 10.0f};
+    const std::vector<float> zero_hundred{0.0f, 100.0f};
+    a.line(zero_one, zero_one);
+    LineSeries& wide = b.line(zero_ten, zero_hundred);
+    b.sharex(a);
+    EXPECT_GE(a.x_limits().max, 10.0);
+    EXPECT_LT(a.x_limits().max, 20.0);
+    EXPECT_LT(a.y_limits().max, 2.0);   // only x is shared
+    wide.set_x(zero_hundred);
+    EXPECT_GE(a.x_limits().max, 100.0);
+    EXPECT_EQ(a.x_limits().max, b.x_limits().max);
+    LineSeries& more = b.line(zero_one, zero_one);
+    wide.visible(false);
+    EXPECT_LT(a.x_limits().max, 2.0);
+    more.set_x(zero_ten);
+    EXPECT_GE(a.x_limits().max, 10.0);
+    b.unshare_x();
+    EXPECT_LT(a.x_limits().max, 2.0);
+}
+
+TEST(AxesLimitCache, ABestLegendSeesNewDataAndANewView)
+{
+    Axes               ax;
+    const Rect         plot{0.0f, 0.0f, 600.0f, 400.0f};
+    std::vector<float> x, up, down;
+    for (int i = 0; i <= 200; ++i)
+    {
+        x.push_back(static_cast<float>(i));
+        up.push_back(static_cast<float>(i));
+        down.push_back(static_cast<float>(200 - i));
+    }
+    LineSeries& line   = ax.line(x, up);
+    const auto  corner = [&]
+    { return legend_layout::choose_best_corner(ax, plot, 150.0f, 80.0f, 8.0f); };
+    EXPECT_EQ(corner(), LegendPosition::TopLeft);
+    EXPECT_EQ(corner(), LegendPosition::TopLeft);
+    line.set_y(down);
+    EXPECT_EQ(corner(), LegendPosition::TopRight);
+    // Only the start of the curve, along the top: the first free corner is below.
+    ax.xlim(0.0, 10.0);
+    EXPECT_EQ(corner(), LegendPosition::BottomLeft);
 }

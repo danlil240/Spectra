@@ -738,6 +738,7 @@ class BarSeries : public Series
     BarSeries& categories(std::vector<std::string> labels)
     {
         categories_ = std::move(labels);
+        dirty_      = true;
         return *this;
     }
     const std::vector<std::string>& categories() const { return categories_; }

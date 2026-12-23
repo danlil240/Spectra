@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <chrono>
 #include <functional>
 #include <cstdint>
@@ -656,7 +657,11 @@ class Axes : public AxesBase
     /// @brief Limits auto_fit() would give for the current data and autoscale
     /// mode; the view is not changed.  Hidden series are not fitted (unless
     /// every series is hidden).
-    void fitted_limits(AxisLimits& x, AxisLimits& y) const { auto_limits(x, y); }
+    void fitted_limits(AxisLimits& x, AxisLimits& y) const
+    {
+        x = auto_limits(true);
+        y = auto_limits(false);
+    }
 
     // ── Continuous topic-driven auto-zoom ──
     //
@@ -706,8 +711,19 @@ class Axes : public AxesBase
     };
     LayoutHold& layout_hold() const { return layout_hold_; }
 
+    /// @brief How much a legend in each inside corner covers, as last counted
+    /// by legend_layout.hpp for the view and data that `inputs` stands for.
+    /// [0]: for the choice of the corner, [1]: whether it fits inside at all.
+    struct LegendScores
+    {
+        std::uint64_t              inputs = 0;
+        std::array<std::size_t, 4> corner{};
+    };
+    std::array<LegendScores, 2>& legend_scores() const { return legend_scores_; }
+
    private:
-    mutable LayoutHold layout_hold_;
+    mutable LayoutHold                  layout_hold_;
+    mutable std::array<LegendScores, 2> legend_scores_;
 
     LineSeries&    line_f64(std::span<const double> x, std::span<const double> y);
     ScatterSeries& scatter_f64(std::span<const double> x, std::span<const double> y);
@@ -737,12 +753,24 @@ class Axes : public AxesBase
     // Union of the cached data extents of every member of a share group, x
     // (x_axis) or y: ext/sticky are [min, max, min_pos] as in DataExtentCache.
     // Locks each member's extent_mutex_ in turn; the caller holds none.
-    static void group_extent(const AxesShareGroup& g,
-                             bool                  x_axis,
-                             double (&ext)[3],
-                             double (&sticky)[3]);
-    // Autoscaled limits from the (group) data extents and the autoscale mode.
-    void auto_limits(AxisLimits& xl, AxisLimits& yl) const;
+    static void group_extent(AxesShareGroup& g, bool x_axis, double (&ext)[3], double (&sticky)[3]);
+    // Autoscaled limits of one axis from the (group) data extents and the
+    // autoscale mode.
+    AxisLimits auto_limits(bool x_axis) const;
+
+    // The ticks of one axis, as last made.  A frame asks for them many times,
+    // from the layout to the labels.
+    struct TickCache
+    {
+        std::vector<std::uint64_t> content;   // series: bars and boxes place ticks
+        AxisLimits                 limits{};
+        double                     axis_px  = 0.0;
+        ScaleType                  scale    = ScaleType::Linear;
+        bool                       datetime = false;
+        bool                       valid    = false;
+        TickResult                 ticks;
+    };
+    TickResult ticks_of(bool x_axis) const;
 
     // presented_buffer(): latest x of the data, and the y extent of the samples
     // inside the last window asked for.  Cached like DataExtentCache.
@@ -766,6 +794,8 @@ class Axes : public AxesBase
     mutable std::mutex      extent_mutex_;
     mutable DataExtentCache extent_cache_;
     mutable LiveWindowCache live_cache_;
+    mutable std::mutex      tick_mutex_;
+    mutable TickCache       tick_cache_[2];   // x, y
 
     std::optional<AxisLimits> xlim_;
     std::optional<AxisLimits> ylim_;

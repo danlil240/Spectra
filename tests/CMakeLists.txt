@@ -740,7 +740,7 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
             target_include_directories(unit_${_test} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
         endif()
         # UI shell follow-ups draw tooltip / status bar into a bare ImGui context.
-        if(_test MATCHES "^test_(ui_shell_fixes|ui_shell_welcome_gpu|context_menu_input_gpu|imgui_descriptor_pool_gpu|shell_dock_slot)$" AND DEFINED imgui_SOURCE_DIR)
+        if(_test MATCHES "^test_(ui_shell_fixes|ui_shell_welcome_gpu|context_menu_input_gpu|imgui_descriptor_pool_gpu|shell_dock_slot|offscreen_export_gpu|frame_loop)$" AND DEFINED imgui_SOURCE_DIR)
             target_include_directories(unit_${_test} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
         endif()
         # The resize case drives the GLFW window directly; glfw is PRIVATE to

@@ -158,6 +158,7 @@ App::App(const AppConfig& config) : config_(config)
     // (Thread-scoped when another App in this process already owns it, e.g.
     // the Export dialog's headless preview App on a worker thread.)
     theme_mgr_ = std::make_unique<ui::ThemeManager>();
+    theme_mgr_->set_styles_imgui(!config_.headless);
     ui::ThemeManager::claim_current(theme_mgr_.get());
     theme_mgr_->ensure_initialized();
 
@@ -704,7 +705,9 @@ static void rewire_topics_panel_if_needed(InprocTopicServer&  server,
 // ─── init_runtime ────────────────────────────────────────────────────────────
 void App::init_runtime()
 {
-    PerfMetrics::instance().mark_startup_begin();
+    // The numbers of the process, so not those of a headless export App in it.
+    if (!config_.headless)
+        PerfMetrics::instance().mark_startup_begin();
 
     if (!initialized_ || !backend_ || !renderer_)
     {
@@ -1331,7 +1334,8 @@ void App::init_runtime()
         rt.udp_bridge = start_udp_bridge_from_env(*rt.topic_server);
     }
 
-    PerfMetrics::instance().mark_startup_end();
+    if (!config_.headless)
+        PerfMetrics::instance().mark_startup_end();
     SPECTRA_LOG_INFO("app",
                      "Startup completed in "
                          + std::to_string(PerfMetrics::instance().startup_total_us() / 1000.0)
@@ -1653,6 +1657,11 @@ void App::shutdown_runtime()
 
     SPECTRA_LOG_INFO("main_loop", "Exited main render loop");
 
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+    // Images still being rendered are waited for: not with a frozen window.
+    if (rt.window_mgr)
+        rt.window_mgr->hide_all();
+#endif
     rt.png_export.finish_offscreen(registry_);
 
     // Stop before MCP/automation: the topic worker may call UI callbacks that

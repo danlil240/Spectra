@@ -1965,7 +1965,10 @@ int main(int argc, char* argv[])
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
     if (window_mgr)
+    {
         window_mgr->set_interactive_frame_handler({});
+        window_mgr->hide_all();   // images still being rendered are waited for
+    }
     backend_watcher.reset();
 #endif
     png_export.finish_offscreen(registry);

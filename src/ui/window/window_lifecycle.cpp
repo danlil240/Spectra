@@ -52,9 +52,44 @@
 namespace spectra
 {
 
+struct WindowManager::UnfinishedExports
+{
+#ifdef SPECTRA_USE_IMGUI
+    ExportOptionsDialog::Unfinished rest;
+#endif
+};
+
 WindowManager::~WindowManager()
 {
     shutdown();
+}
+
+void WindowManager::collect_unfinished_exports([[maybe_unused]] bool wait)
+{
+#ifdef SPECTRA_USE_IMGUI
+    std::erase_if(unfinished_exports_,
+                  [wait](const std::shared_ptr<UnfinishedExports>& e)
+                  {
+                      if (!wait && e->rest.busy())
+                          return false;
+                      e->rest.finish();
+                      return true;
+                  });
+#endif
+}
+
+void WindowManager::hide_all()
+{
+    for (const auto& wctx : windows_)
+    {
+        if (!wctx->glfw_window)
+            continue;
+#ifdef SPECTRA_USE_GLFW
+        glfwHideWindow(static_cast<GLFWwindow*>(wctx->glfw_window));
+#elif defined(SPECTRA_USE_SDL3)
+        SDL_HideWindow(static_cast<SDL_Window*>(wctx->glfw_window));
+#endif
+    }
 }
 
 void WindowManager::init(VulkanBackend*    backend,
@@ -428,6 +463,13 @@ void WindowManager::destroy_window(uint32_t window_id)
         // ImGuiIntegration::shutdown() already destroyed the ImGui context.
         // Null it out so destroy_window_context() doesn't double-shutdown.
         wctx.imgui_context = nullptr;
+        // Images it still renders do not hold up this window or the others.
+        auto unfinished = std::make_shared<UnfinishedExports>(
+            UnfinishedExports{wctx.ui_ctx->export_dialog.take_unfinished()});
+        if (unfinished->rest.busy())
+            unfinished_exports_.push_back(std::move(unfinished));
+        else
+            unfinished->rest.finish();
 #endif
         wctx.ui_ctx.reset();
     }
@@ -461,6 +503,8 @@ void WindowManager::destroy_window(uint32_t window_id)
 
 void WindowManager::process_pending_closes()
 {
+    collect_unfinished_exports(false);
+
     // Check GLFW should_close flags on all windows
 #ifdef SPECTRA_USE_GLFW
     for (auto& wctx : windows_)
@@ -502,6 +546,8 @@ void WindowManager::shutdown()
         std::lock_guard lock(wake_gate_->mutex);
         wake_gate_->open = false;
     }
+
+    collect_unfinished_exports(true);
 
     if (!backend_)
         return;

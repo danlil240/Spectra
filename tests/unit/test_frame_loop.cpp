@@ -10,6 +10,8 @@
 
 #include <chrono>
 #include <cstdlib>
+#include <filesystem>
+#include <iterator>
 #include <memory>
 #include <vector>
 
@@ -17,7 +19,10 @@
 #include "render/vulkan/window_context.hpp"
 #include "ui/app/session_runtime.hpp"
 #include "ui/app/window_ui_context.hpp"
+#include "ui/commands/command_registry.hpp"
+#include "ui/figures/figure_manager.hpp"
 #include "ui/window/window_manager.hpp"
+#include "ui/workspace/document_session.hpp"
 
 #ifdef SPECTRA_USE_GLFW
     #define GLFW_INCLUDE_NONE
@@ -120,6 +125,50 @@ TEST_F(FrameLoop, AFrameDuringAWindowDragShowsNewData)
     ASSERT_EQ(line_->x_data().size(), 3u);
     app_->window_manager()->request_interactive_frame();
     EXPECT_EQ(line_->x_data().size(), 4u);
+}
+
+// Images the closed window still renders are finished in the background: the
+// other windows do not stand still for them.
+TEST_F(FrameLoop, ClosingAWindowDoesNotWaitForItsImages)
+{
+    namespace fs = std::filesystem;
+    ASSERT_TRUE(window().ui_ctx->cmd_registry.execute("app.new_window"));
+    settle();
+    WindowManager& wm = *app_->window_manager();
+    ASSERT_EQ(wm.window_count(), 2u);
+    WindowContext& closing = *wm.windows().back();
+
+    const fs::path dir = fs::temp_directory_path() / "spectra_frame_loop_exports";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const auto written = [&dir]
+    { return std::distance(fs::directory_iterator(dir), fs::directory_iterator()); };
+    for (int i = 0; i < 4; ++i)
+        closing.ui_ctx->export_dialog.start_export(*app_->figure_registry().get(
+                                                       closing.active_figure_id),
+                                                   {},
+                                                   (dir / (std::to_string(i) + ".png")).string());
+    wm.destroy_window(closing.id);
+    EXPECT_LT(written(), 4);
+    app_->shutdown_runtime();
+    EXPECT_EQ(written(), 4);
+    fs::remove_all(dir);
+}
+
+TEST_F(FrameLoop, AFigureDeletedWhileItsImageIsRenderedIsStillWritten)
+{
+    const auto png = std::filesystem::temp_directory_path() / "spectra_frame_loop_deleted.png";
+    std::filesystem::remove(png);
+    WindowUIContext& ui = *window().ui_ctx;
+    app_->figure_registry().get(window().active_figure_id)->save_png(png.string());
+    app_->step();   // starts the render
+    ui.fig_mgr->queue_close_keep_window(ui.fig_mgr->active_index());
+    app_->session()->redraw_tracker().mark_dirty("test");
+    settle();
+    EXPECT_EQ(ui.fig_mgr->count(), 0u);
+    app_->shutdown_runtime();
+    EXPECT_TRUE(std::filesystem::exists(png));
+    std::filesystem::remove(png);
 }
 
 #else

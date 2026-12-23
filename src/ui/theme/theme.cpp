@@ -637,7 +637,7 @@ bool ThemeManager::is_palette_transitioning() const
 
 void ThemeManager::apply_to_imgui()
 {
-    if (!current_theme_ || ImGui::GetCurrentContext() == nullptr)
+    if (!styles_imgui_ || !current_theme_ || ImGui::GetCurrentContext() == nullptr)
         return;
 
     auto& style = ImGui::GetStyle();

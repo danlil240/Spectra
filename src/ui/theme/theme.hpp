@@ -193,6 +193,10 @@ class ThemeManager : public PlotTheme
     void                   set_ui_scale(float scale);
     float                  ui_scale() const { return ui_scale_; }
 
+    // False: never touches the current ImGui context.  For the headless App that
+    // renders an export on a worker thread while a window builds its UI.
+    void set_styles_imgui(bool on) { styles_imgui_ = on; }
+
     // Theme application
     void apply_to_imgui();                              // Updates all ImGui style colors
     void apply_to_renderer(class Renderer& renderer);   // Updates plot colors
@@ -357,6 +361,7 @@ class ThemeManager : public PlotTheme
     bool unregister_user_theme(const std::string& id);
     bool unregister_user_data_palette(const std::string& id);
 
+    bool                                   styles_imgui_ = true;
     std::unordered_map<std::string, Theme> themes_;
     std::string                            current_theme_name_ = "night";
     Theme*                                 current_theme_      = nullptr;

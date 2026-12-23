@@ -124,6 +124,9 @@ class WindowManager
     // resources before cleanup.  Do NOT call while iterating windows().
     void destroy_window(uint32_t window_id);
 
+    // Takes every window off the screen, before the app waits for its last work.
+    void hide_all();
+
     // Process any windows that have been marked for close (either via
     // request_close or GLFW's should_close flag).
     void process_pending_closes();
@@ -528,6 +531,11 @@ class WindowManager
     RedrawRequestHandler    redraw_request_handler_;
     InteractiveFrameHandler interactive_frame_handler_;
     bool                    interactive_frame_in_flight_ = false;
+
+    // Images that closed windows had not finished exporting.
+    struct UnfinishedExports;
+    std::vector<std::shared_ptr<UnfinishedExports>> unfinished_exports_;
+    void collect_unfinished_exports(bool wait);
 
     // OS file drop handler
     FileDropHandler            file_drop_handler_;

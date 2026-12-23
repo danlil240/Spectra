@@ -676,11 +676,16 @@ def tab(title: str = ""):
     return fig
 
 
-def subplot(rows: int, cols: int, index: int):
+def subplot(rows: int, cols: Optional[int] = None, index: Optional[int] = None):
     """Select a subplot. Creates the figure if needed.
 
-    Uses 1-based indexing: subplot(2, 1, 1) = top of 2-row layout.
+    Uses 1-based indexing: subplot(2, 1, 1) = top of 2-row layout.  The short
+    form subplot(211) is the same.
     """
+    if cols is None and index is None and 111 <= rows <= 999:
+        rows, cols, index = rows // 100, rows // 10 % 10, rows % 10
+    if cols is None or index is None:
+        raise TypeError("subplot() takes rows, cols and index, or one number such as 211")
     fig = _state._ensure_figure()
     cache_key = (fig.id, rows, cols, index)
     cached = _state._subplot_cache.get(cache_key)
@@ -689,8 +694,8 @@ def subplot(rows: int, cols: int, index: int):
         _state._current_axes = cached
         _state._current_axes3d = None
         return cached
-    _state._current_axes_key = (rows, cols, index)
     _state._current_axes = fig.subplot(rows, cols, index)
+    _state._current_axes_key = (rows, cols, index)
     _state._current_axes3d = None
     _state._subplot_cache[cache_key] = _state._current_axes
     return _state._current_axes

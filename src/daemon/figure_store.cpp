@@ -426,7 +426,43 @@ bool FigureStore::get_grid(uint64_t figure_id, int32_t& rows, int32_t& cols) con
 
 uint32_t FigureStore::add_axes(uint64_t figure_id, bool is_3d)
 {
-    return new_axes(figure_id, is_3d, nullptr);
+    std::lock_guard lock(mu_);
+    FigureData*     fd = owned(figure_id);
+    return fd ? new_axes(*fd, is_3d, nullptr) : 0;
+}
+
+int32_t FigureStore::add_subplot(uint64_t figure_id,
+                                 int32_t  rows,
+                                 int32_t  cols,
+                                 int32_t  index,
+                                 bool     is_3d,
+                                 bool*    created)
+{
+    if (created)
+        *created = false;
+    if (rows < 1 || cols < 1 || rows > MAX_GRID_DIM || cols > MAX_GRID_DIM || index < 1
+        || index > rows * cols)
+        return -1;
+    std::lock_guard lock(mu_);
+    FigureData*     fd = owned(figure_id);
+    if (!fd)
+        return -1;
+    Figure&    fig      = *fd->live;
+    const bool own_grid = rows == fig.grid_rows() && cols == fig.grid_cols();
+    fig.set_grid(std::max(rows, fig.grid_rows()), std::max(cols, fig.grid_cols()));
+    const int slot = (index - 1) / cols * fig.grid_cols() + (index - 1) % cols;
+    if (own_grid)
+    {
+        const auto      at = static_cast<size_t>(slot);
+        const AxesBase* there =
+            is_3d ? (at < fig.all_axes().size() ? fig.all_axes()[at].get() : nullptr)
+                  : (at < fig.axes().size() ? fig.axes()[at].get() : nullptr);
+        if (const int32_t i = there ? axes_index_of(*fd, there) : -1; i >= 0)
+            return i;
+    }
+    if (created)
+        *created = true;
+    return static_cast<int32_t>(new_axes(*fd, is_3d, nullptr, slot));
 }
 
 uint32_t FigureStore::add_axes(uint64_t figure_id,
@@ -437,16 +473,16 @@ uint32_t FigureStore::add_axes(uint64_t figure_id,
                                bool     is_3d)
 {
     const double limits[4] = {x_min, x_max, y_min, y_max};
-    return new_axes(figure_id, is_3d, limits);
-}
-
-uint32_t FigureStore::new_axes(uint64_t figure_id, bool is_3d, const double* limits)
-{
     std::lock_guard lock(mu_);
     FigureData*     fd = owned(figure_id);
-    if (!fd || fd->axes.size() >= MAX_AXES)
+    return fd ? new_axes(*fd, is_3d, limits) : 0;
+}
+
+uint32_t FigureStore::new_axes(FigureData& fd, bool is_3d, const double* limits, int slot)
+{
+    if (fd.axes.size() >= MAX_AXES)
         return 0;
-    Figure& fig = *fd->live;
+    Figure& fig = *fd.live;
 
     // The next grid slot: the first cell neither axes() nor all_axes() holds
     // (a window's Layout may have moved or removed axes, so the count of
@@ -457,9 +493,12 @@ uint32_t FigureStore::new_axes(uint64_t figure_id, bool is_3d, const double* lim
         return (i < fig.axes().size() && fig.axes()[i] != nullptr)
                || (i < fig.all_axes().size() && fig.all_axes()[i] != nullptr);
     };
-    int slot = 0;
-    while (taken(static_cast<size_t>(slot)))
-        ++slot;
+    if (slot < 0 || taken(static_cast<size_t>(slot)))
+    {
+        slot = 0;
+        while (taken(static_cast<size_t>(slot)))
+            ++slot;
+    }
     int       rows = std::max(1, fig.grid_rows());
     const int cols = std::max(1, fig.grid_cols());
     while (rows * cols < slot + 1)
@@ -487,9 +526,9 @@ uint32_t FigureStore::new_axes(uint64_t figure_id, bool is_3d, const double* lim
         }
         ax = &a2;
     }
-    fd->axes.push_back(ax);
+    fd.axes.push_back(ax);
     bump_revision();
-    return static_cast<uint32_t>(fd->axes.size() - 1);
+    return static_cast<uint32_t>(fd.axes.size() - 1);
 }
 
 int32_t FigureStore::add_twin_axes(uint64_t figure_id, uint32_t host_index, bool* created)

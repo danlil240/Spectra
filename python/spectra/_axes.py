@@ -44,6 +44,7 @@ class Axes:
         "_twin_host",
         "_xlim",
         "_ylim",
+        "_cell",
     )
 
     def __init__(self, session: Session, figure_id: int, axes_index: int, is_3d: bool = False) -> None:
@@ -62,6 +63,8 @@ class Axes:
         # Limits last sent with set_xlim() / set_ylim() (None: never set).
         self._xlim: Optional[Tuple[float, float]] = None
         self._ylim: Optional[Tuple[float, float]] = None
+        # (rows, cols, index) it was made with, set by Figure (None: a twin).
+        self._cell: Optional[Tuple[int, int, int]] = None
 
     @property
     def index(self) -> int:

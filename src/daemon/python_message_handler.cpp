@@ -144,17 +144,35 @@ HandleResult handle_req_create_axes(DaemonContext& ctx, ClientSlot& slot, const 
         return HandleResult::Continue;
     }
 
-    ctx.store.set_grid(req->figure_id, req->grid_rows, req->grid_cols);
-
-    auto axes_idx = ctx.store.add_axes(req->figure_id, req->is_3d);
+    bool       created = false;
+    const auto at      = ctx.store.add_subplot(req->figure_id,
+                                          req->grid_rows,
+                                          req->grid_cols,
+                                          req->grid_index,
+                                          req->is_3d,
+                                          &created);
+    if (at < 0)
+    {
+        send_resp_err(*slot.conn,
+                      ctx.graph.session_id(),
+                      msg.header.request_id,
+                      400,
+                      "No subplot " + std::to_string(req->grid_index) + " in a grid of "
+                          + std::to_string(req->grid_rows) + " x "
+                          + std::to_string(req->grid_cols));
+        return HandleResult::Continue;
+    }
+    const auto axes_idx = static_cast<uint32_t>(at);
 
     SPECTRA_LOG_DEBUG("daemon",
-                      "Python: created axes {}{} in figure {}",
+                      "Python: {} axes {}{} in figure {}",
+                      created ? "created" : "found",
                       axes_idx,
                       req->is_3d ? " (3D)" : "",
                       req->figure_id);
 
     // Broadcast ADD_AXES diff to all agents
+    if (created)
     {
         ipc::DiffOp add_op;
         add_op.type       = ipc::DiffOp::Type::ADD_AXES;

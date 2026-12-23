@@ -169,37 +169,35 @@ class Figure:
 
     def subplot(self, rows: int, cols: int, index: int) -> Axes:
         """Create or get a subplot axes. Uses 1-based MATLAB-style indexing."""
-        from ._axes import Axes
-
-        payload = codec.encode_req_create_axes(
-            figure_id=self._id,
-            rows=rows,
-            cols=cols,
-            index=index,
-        )
-        resp = self._session._request(P.REQ_CREATE_AXES, payload)
-        _, axes_index = codec.decode_resp_axes_created(resp["payload"])
-
-        ax = Axes(self._session, self._id, axes_index)
-        ax._figure_axes = self._axes_list
-        self._axes_list.append(ax)
-        return ax
+        return self._subplot(rows, cols, index, is_3d=False)
 
     def subplot3d(self, rows: int = 1, cols: int = 1, index: int = 1) -> Axes:
         """Create or get a 3D subplot axes. Uses 1-based MATLAB-style indexing."""
+        return self._subplot(rows, cols, index, is_3d=True)
+
+    def _subplot(self, rows: int, cols: int, index: int, is_3d: bool) -> Axes:
         from ._axes import Axes
 
+        if rows < 1 or cols < 1:
+            raise ValueError(f"subplot: a grid of {rows} x {cols} has no cells")
+        if not 1 <= index <= rows * cols:
+            raise ValueError(
+                f"subplot: index must be 1..{rows * cols} in a {rows} x {cols} grid, got {index}")
         payload = codec.encode_req_create_axes(
             figure_id=self._id,
             rows=rows,
             cols=cols,
             index=index,
-            is_3d=True,
+            is_3d=is_3d,
         )
         resp = self._session._request(P.REQ_CREATE_AXES, payload)
         _, axes_index = codec.decode_resp_axes_created(resp["payload"])
 
-        ax = Axes(self._session, self._id, axes_index, is_3d=True)
+        for ax in self._axes_list:
+            if ax.index == axes_index:
+                return ax
+        ax = Axes(self._session, self._id, axes_index, is_3d=is_3d)
+        ax._cell = (int(rows), int(cols), int(index))
         ax._figure_axes = self._axes_list
         self._axes_list.append(ax)
         return ax

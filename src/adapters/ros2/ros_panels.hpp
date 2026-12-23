@@ -86,6 +86,8 @@ class RosPanelActions
     virtual void request_close_bag()                               = 0;
     virtual bool is_favorite_topic(const std::string& topic) const = 0;
     virtual void toggle_favorite_topic(const std::string& topic)   = 0;
+    // Draw the scene in `frame`; empty = automatic.
+    virtual void request_fixed_frame(const std::string& frame) = 0;
 };
 
 class RosPanels
@@ -109,6 +111,9 @@ class RosPanels
     // Stats show (and drop the ones gone), keep the echoed topic subscribed
     // while it is on screen, tick the node graph and diagnostics.
     void poll(double now_s, float dt);
+
+    // Changes when a panel has something new that RosCore::activity() does not know of.
+    uint64_t activity() const;
 
     // Echo (unless pinned) and Stats follow `topic`.
     void show_topic(const std::string& topic, const std::string& type);
@@ -149,6 +154,7 @@ class RosPanels
     void draw_log_viewer(bool* p_open);
     void draw_diagnostics(bool* p_open);
     void draw_displays(bool* p_open);
+    void draw_fixed_frame_choice();
     void draw_node_graph(bool* p_open);
     void draw_scene_viewport(bool* p_open);
     void draw_inspector(bool* p_open);

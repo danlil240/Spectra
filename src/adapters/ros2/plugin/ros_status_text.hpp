@@ -3,6 +3,7 @@
 // The ROS segment of the status bar, as text.
 
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <string>
 
@@ -24,7 +25,11 @@ struct RosStatus
     bool        recording{false};
     double      recorded_s{0.0};
     size_t      recorded_messages{0};
-    size_t      waiting{0};   // plots whose topic nobody publishes yet
+    size_t      recording_dropped{0};   // messages missing in the recording
+    size_t      waiting{0};             // plots whose topic nobody publishes yet
+    // Samples of the live lines that are not shown, see RosLivePlots::Losses.
+    uint64_t dropped_samples{0};
+    uint64_t late_samples{0};
 };
 
 inline std::string ros_status_text(const RosStatus& s)
@@ -59,10 +64,30 @@ inline std::string ros_status_text(const RosStatus& s)
                       s.recorded_s,
                       s.recorded_messages);
         out += buf;
+        if (s.recording_dropped > 0)
+            out += ", " + std::to_string(s.recording_dropped) + " dropped";
     }
     if (s.waiting > 0)
         out += "  |  waiting for " + std::to_string(s.waiting)
                + (s.waiting == 1 ? " topic" : " topics");
+    if (s.dropped_samples > 0)
+        out += "  |  " + std::to_string(s.dropped_samples) + " samples lost";
+    if (s.late_samples > 0)
+        out += "  |  " + std::to_string(s.late_samples) + " samples out of order";
+    return out;
+}
+
+// What the counts of losses in ros_status_text() mean; empty when there are none.
+inline std::string ros_losses_text(const RosStatus& s)
+{
+    std::string out;
+    if (s.recording && s.recording_dropped > 0)
+        out += "Dropped: the disk is too slow for the recording.\n";
+    if (s.dropped_samples > 0)
+        out += "Lost: they came while this window was too busy to take them.\n";
+    if (s.late_samples > 0)
+        out += "Out of order: a line shows no sample that is older than its last one. "
+               "With several publishers on a topic, plot by receive time.\n";
     return out;
 }
 

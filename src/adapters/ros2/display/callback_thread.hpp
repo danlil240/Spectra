@@ -51,9 +51,9 @@ class CallbackThread
     {
         while (rclcpp::ok() && !stop_.load(std::memory_order_acquire))
         {
-            // The timeout is for a cancel() that comes just before the wait.
+            // cancel() ends the wait, also one that has yet to begin.
             if (!errors_.guard("ROS display thread",
-                               [this] { executor_.spin_once(std::chrono::milliseconds(50)); }))
+                               [this] { executor_.spin_once(std::chrono::milliseconds(500)); }))
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
     }

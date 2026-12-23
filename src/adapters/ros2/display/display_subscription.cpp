@@ -22,6 +22,7 @@ void DisplaySubscription::Feed::take(const std::function<void()>& show)
     {
         std::lock_guard<std::mutex> lock(mutex);
         age.arrived(steady_now_ns());
+        ++messages;
     }
     std::string problem;
     try
@@ -108,6 +109,7 @@ void DisplaySubscription::describe(DisplayFacts& facts) const
     {
         std::lock_guard<std::mutex> lock(feed_->mutex);
         facts.message_problem = feed_->failure;
+        facts.messages        = feed_->messages;
     }
 }
 

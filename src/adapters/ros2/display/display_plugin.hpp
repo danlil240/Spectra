@@ -123,6 +123,9 @@ class DisplayPlugin
             images_ = nullptr;
     }
 
+    // Changes while messages arrive.
+    uint64_t messages() const { return messages_; }
+
     DisplayStatus      status() const { return status_; }
     const std::string& status_text() const { return status_text_; }
 
@@ -145,6 +148,7 @@ class DisplayPlugin
     {
         if (status_ == DisplayStatus::Disabled)
             return;
+        messages_          = facts.messages;
         facts.bag_mode     = bag_mode_;
         DisplayState state = display_state(facts);
         status_            = state.status;
@@ -164,6 +168,7 @@ class DisplayPlugin
     DisplayStatus status_{DisplayStatus::Disabled};
     std::string   status_text_{"Disabled"};
     std::string   topic_;
+    uint64_t      messages_{0};
 
    private:
     mutable std::mutex context_mutex_;

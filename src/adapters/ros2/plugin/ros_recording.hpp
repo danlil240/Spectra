@@ -34,6 +34,8 @@ struct RosRecordingOptions
 // "<folder>/rosbag2_2026_12_31-23_59_59", as `ros2 bag record` names a bag, in
 // the home folder (the working directory without one).
 std::string default_recording_path();
+// `path`, or the first of path_2, path_3, ... that does not exist yet.
+std::string next_free_path(const std::string& path);
 // What `ros2 bag record` of this ROS distro writes: "mcap" or "sqlite3".
 std::string default_storage();
 
@@ -83,9 +85,10 @@ class RosRecordPanel
    public:
     struct Actions
     {
-        std::function<void(const RosRecordingOptions&)> start;
-        std::function<void()>                           stop;
-        std::function<void(const std::string& path)>    open;   // the finished bag
+        // Returns why it did not start; empty when it did.
+        std::function<std::string(const RosRecordingOptions&)> start;
+        std::function<void()>                                  stop;
+        std::function<void(const std::string& path)>           open;   // the finished bag
     };
     RosRecordPanel(RosCore& core, RosRecording& recording, Actions actions);
 
@@ -106,6 +109,7 @@ class RosRecordPanel
     double                split_mb_{0.0};
     double                split_s_{0.0};
     char                  path_[1024]{};
+    std::string           start_error_;
 
     std::vector<RecordedTopic> shown_topics_;   // looked at twice a second
     double                     topics_time_{-1.0};

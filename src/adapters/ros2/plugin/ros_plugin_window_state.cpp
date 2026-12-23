@@ -70,7 +70,7 @@ RosSavedState RosPluginWindow::capture_settings() const
     s.layout          = "default";
     s.time_window_s   = plots_->view_seconds();
     s.pruning_enabled = plots_->history_seconds() > 0.0;
-    s.fixed_frame     = core.fixed_frame();
+    s.fixed_frame     = core.chosen_fixed_frame();
     if (const RosPluginBag* bag = plugin_.bag())
         s.bag_path = bag->is_open() ? bag->path() : bag->opening_path();
     for (const ExpressionPreset& p : expressions_->editor().presets())

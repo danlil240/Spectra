@@ -85,6 +85,8 @@ bool RosCore::init(int argc, char** argv)
         [this, hub = bridge_->hub()]()
         {
             hub->update_qos();
+            if (log_viewer_)
+                log_viewer_->update_qos();
             tf_.check_publishers();
         });
 
@@ -122,8 +124,10 @@ void RosCore::install_arrival_observer()
 {
     // Runs on the hub thread.
     bridge_->hub()->set_arrival_observer(
-        [this, stamped_types = std::unordered_map<std::string, bool>{}](
-            const TopicArrival& arrival) mutable
+        [this,
+         clock = bridge_->node()->get_clock(),
+         stamped_types =
+             std::unordered_map<std::string, bool>{}](const TopicArrival& arrival) mutable
         {
             const size_t bytes = arrival.message.size();
             ++total_messages_;
@@ -145,10 +149,9 @@ void RosCore::install_arrival_observer()
                     std::span<const uint8_t>(rcl.buffer, rcl.buffer_length));
                 if (stamp_ns)
                 {
-                    const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                               std::chrono::system_clock::now().time_since_epoch())
-                                               .count();
-                    latency_us = header_latency_us(now_ns, *stamp_ns);
+                    // Simulated time when the node uses it, else the system clock.
+                    const int64_t now_ns = clock->now().nanoseconds();
+                    latency_us           = header_latency_us(now_ns, *stamp_ns);
                 }
             }
 
@@ -272,6 +275,26 @@ void RosCore::shutdown()
     initialized_ = false;
 }
 
+void RosCore::set_fixed_frame(std::string frame)
+{
+    fixed_frame_     = frame;
+    chosen_frame_    = std::move(frame);
+    frame_tree_seen_ = 0;
+}
+
+uint64_t RosCore::activity() const
+{
+    uint64_t count = total_messages() + tf_.buffer().update_count();
+    if (log_viewer_)
+        count += log_viewer_->total_received();
+    for (const auto& display : displays_)
+    {
+        if (display)
+            count += display->messages();
+    }
+    return count;
+}
+
 std::vector<std::string> RosCore::known_frames() const
 {
     std::set<std::string> frames;
@@ -375,13 +398,13 @@ void RosCore::refresh_scene(float dt, const RosSceneFrame& frame)
 {
     scene_.clear();
 
-    if (fixed_frame_.empty())
+    // "map" may come after "odom": the root is looked up again when the tree changes.
+    if (const uint64_t tree = tf_.buffer().tree_rebuild_count();
+        chosen_frame_.empty() && tree != frame_tree_seen_)
     {
-        const TfTreeSnapshot snapshot = tf_.buffer().snapshot();
-        if (!snapshot.roots.empty())
-            fixed_frame_ = snapshot.roots.front();
-        else if (!snapshot.frames.empty())
-            fixed_frame_ = snapshot.frames.front().frame_id;
+        frame_tree_seen_ = tree;
+        if (std::string root = tf_.buffer().main_root(); !root.empty())
+            fixed_frame_ = std::move(root);
     }
 
     DisplayContext context   = display_context(frame.images);

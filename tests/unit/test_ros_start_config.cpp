@@ -236,4 +236,17 @@ TEST(RosStatusText, SaysWhatIsGoingOn)
     s.recorded_s        = 12.4;
     s.recorded_messages = 345;
     EXPECT_EQ(ros_status_text(s), "ROS /spectra_ros on domain 0  |  REC 12 s, 345 messages");
+
+    s.recording_dropped = 6;
+    EXPECT_EQ(ros_status_text(s),
+              "ROS /spectra_ros on domain 0  |  REC 12 s, 345 messages, 6 dropped");
+    EXPECT_NE(ros_losses_text(s), "");
+
+    s.recording = false;
+    EXPECT_EQ(ros_losses_text(s), "");
+    s.dropped_samples = 5;
+    s.late_samples    = 2;
+    EXPECT_EQ(ros_status_text(s),
+              "ROS /spectra_ros on domain 0  |  5 samples lost  |  2 samples out of order");
+    EXPECT_NE(ros_losses_text(s), "");
 }

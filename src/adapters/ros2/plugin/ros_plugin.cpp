@@ -386,6 +386,9 @@ void RosPlugin::process_tick()
     last_tick_ = now;
 
     guarded(errors_, "ROS last session", [&] { autosave(now); });
+    // With simulated time there is none until /clock is published.
+    if (origin_ns_ == 0)
+        origin_ns_ = core_->bridge()->node()->now().nanoseconds();
     guarded(errors_, "ROS topic events", [&] { core_->poll(); });
     if (bag_)
         guarded(errors_, "ROS bag playback", [&] { bag_->advance(dt); });

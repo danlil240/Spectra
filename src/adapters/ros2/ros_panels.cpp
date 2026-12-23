@@ -48,6 +48,7 @@ RosPanels::RosPanels(RosCore& core, RosPanelActions& actions)
     diagnostics_->start();
 
     displays_ = std::make_unique<DisplaysPanel>();
+    displays_->set_header([this] { draw_fixed_frame_choice(); });
     displays_->set_title("Displays");
 
     node_graph_ = std::make_unique<NodeGraphPanel>();
@@ -67,6 +68,19 @@ RosPanels::RosPanels(RosCore& core, RosPanelActions& actions)
     param_editor_ = std::make_unique<ParamEditorPanel>(bridge->node());
     param_editor_->set_title("Parameter Editor");
     param_editor_->set_live_edit(true);
+    param_editor_->set_node_list(
+        [this]
+        {
+            std::vector<std::string> names;
+            for (const NodeInfo& node : core_.discovery()->nodes())
+            {
+                // Names with an underscore in front are hidden ones, such as those of ros2
+                // commands.
+                if (!node.name.starts_with('_'))
+                    names.push_back(node.full_name);
+            }
+            return names;
+        });
 
     service_caller_ = std::make_unique<ServiceCallerPanel>(core_.service_caller());
     service_caller_->set_title("Service Caller");
@@ -255,6 +269,11 @@ void RosPanels::poll(double now_s, float dt)
     diagnostics_->poll();
 }
 
+uint64_t RosPanels::activity() const
+{
+    return diagnostics_->activity() + node_graph_->layout_step_count();
+}
+
 void RosPanels::update_topic_monitors(double now_s)
 {
     Ros2Bridge* bridge = core_.bridge();
@@ -429,6 +448,33 @@ void RosPanels::draw_displays(bool* p_open)
     displays_->draw(p_open, core_.display_registry(), context, core_.displays());
 #else
     (void)p_open;
+#endif
+}
+
+void RosPanels::draw_fixed_frame_choice()
+{
+#ifdef SPECTRA_USE_IMGUI
+    const std::string& chosen    = core_.chosen_fixed_frame();
+    const std::string& current   = core_.fixed_frame();
+    const std::string  automatic = current.empty() || !chosen.empty()
+                                       ? std::string("Automatic")
+                                       : "Automatic (" + current + ")";
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Fixed frame");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::BeginCombo("##fixed_frame", chosen.empty() ? automatic.c_str() : chosen.c_str()))
+    {
+        if (ImGui::Selectable(automatic.c_str(), chosen.empty()))
+            actions_.request_fixed_frame({});
+        for (const std::string& frame : core_.known_frames())
+        {
+            if (ImGui::Selectable(frame.c_str(), frame == chosen))
+                actions_.request_fixed_frame(frame);
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::Separator();
 #endif
 }
 

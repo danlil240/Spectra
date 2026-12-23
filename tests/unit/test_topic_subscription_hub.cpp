@@ -168,6 +168,42 @@ TEST_F(TopicSubscriptionHubTest, ConsumersShareOneSubscriptionAndOneDecode)
     EXPECT_EQ(hub_->subscription(topic)->decoded_count(), static_cast<uint64_t>(kMessages));
 }
 
+#if RCLCPP_VERSION_MAJOR >= 28
+// One thread serves all topics: a message that waits for a slow one keeps the time it came.
+TEST_F(TopicSubscriptionHubTest, AWaitingMessageKeepsItsArrivalTime)
+{
+    using namespace std::chrono_literals;
+    auto                 slow_pub = publisher(name("slow"), rclcpp::QoS(10).reliable());
+    auto                 fast_pub = publisher(name("fast"), rclcpp::QoS(10).reliable());
+    std::atomic<bool>    busy{false};
+    std::atomic<int64_t> receive_ns{0};
+    auto                 slow = hub_->attach(name("slow"),
+                             kFloat64,
+                                             {},
+                             [&](const HubMessage&)
+                             {
+                                 busy = true;
+                                 std::this_thread::sleep_for(400ms);
+                             });
+    auto                 fast = hub_->attach(name("fast"),
+                             kFloat64,
+                                             {},
+                             [&](const HubMessage& m) { receive_ns = m.receive_ns; });
+    ASSERT_TRUE(wait_until(
+        [&] {
+            return slow_pub->get_subscription_count() >= 1
+                   && fast_pub->get_subscription_count() >= 1;
+        }));
+    slow_pub->publish(float64(1.0));
+    ASSERT_TRUE(wait_until([&] { return busy.load(); }));
+    const int64_t sent_ns = node_->now().nanoseconds();
+    fast_pub->publish(float64(2.0));
+    ASSERT_TRUE(wait_until([&] { return receive_ns.load() != 0; }));
+    EXPECT_GE(receive_ns.load(), sent_ns);
+    EXPECT_LT(receive_ns.load() - sent_ns, 200'000'000);
+}
+#endif
+
 TEST_F(TopicSubscriptionHubTest, SubscriptionGoesAwayWithTheLastHandle)
 {
     const std::string topic = name("refcount");

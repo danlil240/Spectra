@@ -72,6 +72,7 @@ void TfBuffer::inject_transform(const TransformStamp& ts)
 
     std::lock_guard<std::mutex> lock(mutex_);
     const uint64_t              recv_ns = ts.recv_ns != 0 ? ts.recv_ns : now_unlocked();
+    ++update_count_;
 
     TimedTransform timed;
     timed.stamp_ns  = ts.stamp_ns;
@@ -135,6 +136,35 @@ uint64_t TfBuffer::tree_rebuild_count() const
     return tree_rebuild_count_;
 }
 
+uint64_t TfBuffer::update_count() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return update_count_;
+}
+
+std::string TfBuffer::main_root() const
+{
+    std::lock_guard<std::mutex>             lock(mutex_);
+    std::unordered_map<std::string, size_t> below;
+    for (const auto& [frame, stats] : frames_)
+    {
+        const std::vector<std::string> chain = chain_to_root_unlocked(frame);
+        if (!chain.empty())
+            ++below[chain.back()];
+    }
+    std::string root;
+    size_t      most = 0;
+    for (const auto& [name, count] : below)
+    {
+        if (count > most || (count == most && name < root))
+        {
+            root = name;
+            most = count;
+        }
+    }
+    return root;
+}
+
 void TfBuffer::clear()
 {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -142,6 +172,7 @@ void TfBuffer::clear()
     parent_of_.clear();
     children_of_.clear();
     history_by_child_.clear();
+    ++tree_rebuild_count_;
 }
 
 void TfBuffer::clear_dynamic()

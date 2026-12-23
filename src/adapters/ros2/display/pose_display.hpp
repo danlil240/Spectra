@@ -45,12 +45,12 @@ class PoseDisplay : public DisplayPlugin
    private:
     void ensure_subscription();
 
-    std::atomic<bool>     use_message_stamp_{true};
-    float                 shaft_length_{0.8f};
-    float                 shaft_width_{0.08f};
-    float                 head_length_{0.25f};
-    float                 head_width_{0.16f};
-    spectra::Color        color_{1.0f, 0.55f, 0.31f, 1.0f};
+    std::atomic<bool> use_message_stamp_{true};
+    float             shaft_length_{0.8f};
+    float             shaft_width_{0.08f};
+    float             head_length_{0.25f};
+    float             head_width_{0.16f};
+    spectra::Color    color_{1.0f, 0.55f, 0.31f, 1.0f};
 
     mutable std::mutex               frame_mutex_;   // latest_frame_, pose_
     std::shared_ptr<const PoseFrame> latest_frame_;

@@ -3,6 +3,7 @@
 // See bag_playback_panel.hpp for design notes.
 
 #include "bag_playback_panel.hpp"
+#include "toolbar_wrap.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -105,7 +106,26 @@ void BagPlaybackPanel::draw_inline()
 void BagPlaybackPanel::draw_toolbar()
 {
     const bool   has_player = (player_ != nullptr && player_->is_open());
-    const ImVec2 kTransportBtn(28.0f, 22.0f);
+    const float  line_h     = ImGui::GetFrameHeight();   // follows the font and the DPI scale
+    const ImVec2 kTransportBtn(line_h * 1.3f, line_h);
+    // A step is one message: the triangle ends at a bar, unlike that of Play.
+    const auto draw_step_icon = [](float direction)
+    {
+        const ImVec2 bmin = ImGui::GetItemRectMin();
+        const ImVec2 bmax = ImGui::GetItemRectMax();
+        const float  cx   = (bmin.x + bmax.x) * 0.5f;
+        const float  cy   = (bmin.y + bmax.y) * 0.5f;
+        const float  r    = (bmax.y - bmin.y) * 0.26f;
+        const float  tip  = cx + direction * r * 0.6f;
+        const ImU32  col  = ImGui::GetColorU32(ImGuiCol_Text);
+        ImDrawList*  dl   = ImGui::GetWindowDrawList();
+        dl->AddTriangleFilled({tip, cy},
+                              {tip - direction * r * 1.4f, cy - r},
+                              {tip - direction * r * 1.4f, cy + r},
+                              col);
+        const float bar = tip + direction * r * 0.35f;
+        dl->AddLine({bar, cy - r}, {bar, cy + r}, col, std::max(1.5f, r * 0.35f));
+    };
 
     // Seek-to-start button.
     if (ImGui::Button("##seek_start", kTransportBtn))
@@ -138,19 +158,7 @@ void BagPlaybackPanel::draw_toolbar()
         if (has_player)
             player_->step_backward();
     }
-    {
-        ImDrawList*  dl   = ImGui::GetWindowDrawList();
-        const ImVec2 bmin = ImGui::GetItemRectMin();
-        const ImVec2 bmax = ImGui::GetItemRectMax();
-        const float  cx   = (bmin.x + bmax.x) * 0.5f;
-        const float  cy   = (bmin.y + bmax.y) * 0.5f;
-        const float  r    = (bmax.y - bmin.y) * 0.28f;
-        const ImU32  col  = ImGui::GetColorU32(ImGuiCol_Text);
-        dl->AddTriangleFilled({cx - r * 0.6f, cy},
-                              {cx + r * 0.8f, cy - r},
-                              {cx + r * 0.8f, cy + r},
-                              col);
-    }
+    draw_step_icon(-1.0f);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Step back");
 
@@ -219,30 +227,17 @@ void BagPlaybackPanel::draw_toolbar()
         if (has_player)
             player_->step_forward();
     }
-    {
-        ImDrawList*  dl   = ImGui::GetWindowDrawList();
-        const ImVec2 bmin = ImGui::GetItemRectMin();
-        const ImVec2 bmax = ImGui::GetItemRectMax();
-        const float  cx   = (bmin.x + bmax.x) * 0.5f;
-        const float  cy   = (bmin.y + bmax.y) * 0.5f;
-        const float  r    = (bmax.y - bmin.y) * 0.28f;
-        const ImU32  col  = ImGui::GetColorU32(ImGuiCol_Text);
-        dl->AddTriangleFilled({cx + r * 0.6f, cy},
-                              {cx - r * 0.8f, cy - r},
-                              {cx - r * 0.8f, cy + r},
-                              col);
-    }
+    draw_step_icon(1.0f);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Step forward");
 
-    ImGui::SameLine();
-
     // Time display.
-    const double cur_sec = has_player ? player_->playhead_sec() : 0.0;
-    const double dur_sec = has_player ? player_->duration_sec() : 0.0;
-    ImGui::TextDisabled("%s / %s", format_time(cur_sec).c_str(), format_time(dur_sec).c_str());
-
-    ImGui::SameLine();
+    const double      cur_sec   = has_player ? player_->playhead_sec() : 0.0;
+    const double      dur_sec   = has_player ? player_->duration_sec() : 0.0;
+    const std::string time_text = format_time(cur_sec) + " / " + format_time(dur_sec);
+    same_line_if_fits(ImGui::CalcTextSize(time_text.c_str()).x);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("%s", time_text.c_str());
 
     // Rate slider.
     if (show_rate_slider_)
@@ -251,7 +246,9 @@ void BagPlaybackPanel::draw_toolbar()
         if (!rate_slider_dirty_)
             rate_slider_ = static_cast<float>(cur_rate);
 
-        ImGui::SetNextItemWidth(90.0f);
+        const float slider_w = ImGui::GetFontSize() * 6.0f;
+        same_line_if_fits(slider_w);
+        ImGui::SetNextItemWidth(slider_w);
         ImGui::PushID("##rate_slider");
         if (ImGui::SliderFloat("##r",
                                &rate_slider_,
@@ -269,14 +266,13 @@ void BagPlaybackPanel::draw_toolbar()
         ImGui::PopID();
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Playback rate (0.1× – 10×)");
-
-        ImGui::SameLine();
     }
 
     // Loop toggle.
     if (show_loop_button_)
     {
         const bool looping = has_player && player_->loop();
+        same_line_if_fits(button_width("Loop"));
         if (looping)
             ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
         if (ImGui::Button("Loop"))
@@ -306,7 +302,7 @@ void BagPlaybackPanel::draw_progress_bar()
 
     ImGui::PushID("##prog_bar");
 
-    const float  bar_h = progress_bar_height_;
+    const float  bar_h = std::max(progress_bar_height_, ImGui::GetFontSize() * 0.7f);
     const float  bar_w = ImGui::GetContentRegionAvail().x;
     const ImVec2 pos   = ImGui::GetCursorScreenPos();
 
@@ -391,13 +387,10 @@ void BagPlaybackPanel::draw_status_line()
                             : player_->is_paused() ? "Paused"
                                                    : "Stopped";
 
-    const uint64_t injected = std::min<uint64_t>(player_->total_injected(), meta.message_count);
-
     ImGui::Separator();
-    ImGui::TextDisabled("%s  |  %.1f s  |  %llu / %llu played  |  %s",
+    ImGui::TextDisabled("%s  |  %.1f s  |  %llu messages  |  %s",
                         meta.path.empty() ? "(no bag)" : meta.path.c_str(),
                         meta.duration_sec(),
-                        static_cast<unsigned long long>(injected),
                         static_cast<unsigned long long>(meta.message_count),
                         state_str);
 }

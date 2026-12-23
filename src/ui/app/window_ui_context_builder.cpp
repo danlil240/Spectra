@@ -23,8 +23,11 @@
 
     #include "ui/commands/ops_undo.hpp"
     #include "ui/commands/series_ops.hpp"
+    #include "ui/data/csv_plot.hpp"
     #include "ui/data_sidebar/builtin_providers.hpp"
+    #include "ui/export_dialog.hpp"
     #include "ui/figures/figure_manager.hpp"
+    #include "ui/figures/subplot_ops.hpp"
     #include "ui/figures/tab_bar.hpp"
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/shell/spectra_app_shell.hpp"
@@ -73,6 +76,106 @@ void rename_figure_undoable(FigureManager&     fig_mgr,
                           [apply, before]() { apply(before); },
                           [apply, title]() { apply(title); },
                           &UI_STATE_OWNER});
+}
+
+// Where the CSV picker and the log browser of a window put what they plot:
+// the figure this window shows, or a new one in it.
+void wire_file_plots(WindowUIContext& ui, FigureRegistry& registry)
+{
+    auto& fig_mgr = *ui.fig_mgr;
+    ui.imgui_ui->set_csv_plot_callback(
+        [&fig_mgr, &registry](const CsvPlotRequest& request)
+        {
+            FigureId active_id = fig_mgr.active_index();
+            Figure*  fig       = registry.get(active_id);
+            // A new figure when asked for, when there is none, and when the
+            // request does not fit the active one: 3D next to 2D axes, or
+            // a column of subplots in a multi-column grid.
+            bool fresh = !fig || request.layout == CsvPlotLayout::NewFigure;
+            if (fig && request.z_col >= 0 && !fig->axes().empty())
+                fresh = true;
+            if (fig && request.layout == CsvPlotLayout::Subplots && fig->grid_cols() > 1)
+                fresh = true;
+            // "New figure" on a figure that is still empty just uses it.
+            if (fig && fresh && request.layout == CsvPlotLayout::NewFigure)
+            {
+                bool has_series = false;
+                for (const auto& ax : fig->axes())
+                    has_series = has_series || (ax && !ax->series().empty());
+                for (const auto& ax : fig->all_axes())
+                    has_series = has_series || (ax && !ax->series().empty());
+                if (!has_series && (request.z_col < 0 || fig->axes().empty()))
+                    fresh = false;
+            }
+            // A histogram next to other data needs a subplot of its own:
+            // a new figure when this one has no room for it.
+            if (fig && !fresh && request.kind == PlotKind::Histogram && request.z_col < 0
+                && !fig->axes().empty() && fig->axes().front()
+                && !histogram_fits_on(*fig->axes().front())
+                && !figure_has_room_for_subplot(*fig))
+                fresh = true;
+            if (fresh)
+            {
+                active_id = fig_mgr.create_figure(FigureConfig{});
+                fig       = registry.get(active_id);
+                if (!fig)
+                    return;
+            }
+            // Same helper as the Data sidebar: column offsets, datetime
+            // axis, labels and layout bindings are applied in one place.
+            // A file dropped on a subplot joins that subplot.
+            Axes* target = nullptr;
+            if (!fresh && request.has_drop_point && request.layout == CsvPlotLayout::SameAxes)
+                target = csv_axes_at(*fig, request.drop_x, request.drop_y);
+            plot_csv_selection(*fig, target, request);
+        });
+
+    // Log browser: double-click / welcome-screen drops plot into the
+    // active figure's first axes, creating a figure when there is none.
+    auto& log_panel = ui.log_browser_panel;
+    log_panel.set_axes_provider(
+        [&fig_mgr, &registry, undo = &ui.undo_mgr]() -> Axes*
+        {
+            FigureId active_id = fig_mgr.active_index();
+            Figure*  fig       = registry.get(active_id);
+            if (!fig)
+            {
+                active_id = fig_mgr.create_figure(FigureConfig{});
+                fig       = registry.get(active_id);
+                if (!fig)
+                    return nullptr;
+            }
+            if (!fig->axes().empty() && fig->axes().front())
+                return fig->axes().front().get();
+            return &first_plot_or_new(undo, *fig);
+        });
+    // ULog presets: each in a new figure, named after the preset and the log.
+    log_panel.set_figure_factory(
+        [&fig_mgr, &registry](const std::string& title) -> Figure*
+        {
+            const FigureId id = fig_mgr.create_figure(FigureConfig{});
+            if (!registry.get(id))
+                return nullptr;
+            fig_mgr.set_title(id, title);
+            fig_mgr.switch_to(id);
+            return registry.get(id);
+        });
+    log_panel.set_save_path_callback(
+        [ui_ctx = &ui](const std::string& default_name) -> std::string
+        {
+            const char* patterns[] = {"*.csv"};
+            std::string start_dir  = ui_ctx->export_start_dir();
+            auto        path       = spectra::ask_export_path("Export Log Fields as CSV",
+                                                 default_name.c_str(),
+                                                 1,
+                                                 patterns,
+                                                 "CSV file",
+                                                 start_dir);
+            if (!path)
+                return {};
+            ui_ctx->last_export_dir = start_dir;
+            return *path;
+        });
 }
 #endif
 
@@ -510,7 +613,7 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                     }
                     return {nullptr, nullptr};
                 });
-            // Field menu "Plot as" (S2-38): the plotted CSV line becomes a
+            // Field menu "Plot as": the plotted CSV line becomes a
             // scatter / bar in its place, or a histogram (on axes of its own).
             // Counts before a Data panel plot (the plot observer below).
             auto counts = std::make_shared<series_ops::SeriesCounts>();
@@ -654,6 +757,9 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             if (imgui_raw)
                 imgui_raw->select_series_in_rect(entries);
         });
+
+    if (ui->imgui_ui && ui->fig_mgr && options.registry)
+        wire_file_plots(*ui, *options.registry);
 
     if (ui->imgui_ui)
     {

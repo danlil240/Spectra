@@ -42,7 +42,6 @@
     #include "ui/app/register_commands.hpp"
     #include "ui/figures/figure_manager.hpp"
     #include <spectra/figure_registry.hpp>
-    #include "ui/figures/subplot_ops.hpp"
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/figures/tab_bar.hpp"
 #endif
@@ -1019,8 +1018,7 @@ bool WindowManager::init_window_ui(WindowContext& wctx, FigureId initial_figure_
 
     wire_tab_drag_handlers(*ui);
 
-    // Peer-window parity: wire Detach to Window + CSV plot + Log Browser axes provider
-    // on secondary windows just like the initial window.
+    // Peer-window parity: Detach to Window works in every window.
     if (ui->imgui_ui && ui->fig_mgr)
     {
         auto* fig_mgr_ptr = ui->fig_mgr;
@@ -1038,22 +1036,6 @@ bool WindowManager::init_window_ui(WindowContext& wctx, FigureId initial_figure_
                     handler(fid, w, h, title, static_cast<int>(sx), static_cast<int>(sy));
                 });
         }
-        ui->log_browser_panel.set_axes_provider(
-            [fig_mgr_ptr, reg, undo = &ui->undo_mgr]() -> Axes*
-            {
-                FigureId active_id = fig_mgr_ptr->active_index();
-                Figure*  fig       = reg ? reg->get(active_id) : nullptr;
-                if (!fig)
-                {
-                    active_id = fig_mgr_ptr->create_figure(FigureConfig{});
-                    fig       = reg ? reg->get(active_id) : nullptr;
-                    if (!fig)
-                        return nullptr;
-                }
-                if (!fig->axes().empty() && fig->axes().front())
-                    return fig->axes().front().get();
-                return &first_plot_or_new(undo, *fig);
-            });
     }
 
     SPECTRA_LOG_DEBUG("imgui", "Created ImGui context for window " + std::to_string(wctx.id));

@@ -700,6 +700,7 @@ class ImGuiIntegration
     // plots it with plot_csv_selection() (ui/data/csv_plot.hpp).
     using CsvPlotCallback = std::function<void(const CsvPlotRequest& request)>;
     void set_csv_plot_callback(CsvPlotCallback cb) { csv_plot_cb_ = std::move(cb); }
+    const CsvPlotCallback& csv_plot_callback() const { return csv_plot_cb_; }
 
     // Queue a CSV file for loading (e.g. from OS drag-and-drop).
     // The file is parsed and the column picker dialog is opened on the next build_ui() call.

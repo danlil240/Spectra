@@ -58,7 +58,8 @@ class FrameLoop : public ::testing::Test
             GTEST_SKIP() << "No display (run under xvfb-run)";
         app_     = std::make_unique<App>(AppConfig{.headless = false, .socket_path = ""});
         auto& ax = app_->figure({.width = 640, .height = 480}).subplot(1, 1, 1);
-        line_    = &ax.line(std::vector<float>{0.0f, 1.0f, 2.0f}, std::vector<float>{0.0f, 1.0f, 0.0f});
+        line_ =
+            &ax.line(std::vector<float>{0.0f, 1.0f, 2.0f}, std::vector<float>{0.0f, 1.0f, 0.0f});
         app_->init_runtime();
         if (!app_->backend() || app_->backend()->swapchain_width() == 0 || !app_->session()
             || !app_->window_manager())
@@ -133,6 +134,39 @@ TEST_F(FrameLoop, AFrameDuringAWindowDragShowsNewData)
     EXPECT_EQ(line_->x_data().size(), 4u);
 }
 
+// The legend, data tips, cursor and plugin overlays are drawn where the plot is
+// in the same frame, also while a resize or a panel moves it.
+TEST_F(FrameLoop, OverlaysAreDrawnWhereThePlotIsInTheSameFrame)
+{
+    Rect overlay{};
+    app_->window_manager()->overlay_registry().register_overlay(
+        "test",
+        [&overlay](const OverlayDrawContext& c)
+        { overlay = Rect{c.viewport_x, c.viewport_y, c.viewport_w, c.viewport_h}; });
+    const auto& ax    = *app_->figure_registry().get(window().active_figure_id)->axes()[0];
+    const auto  check = [&](const char* what)
+    {
+        const Rect first = ax.viewport();
+        bool       moved = false;
+        for (int i = 0; i < 30; ++i)
+        {
+            app_->session()->redraw_tracker().mark_dirty("test");
+            app_->step();
+            const Rect vp = ax.viewport();
+            moved         = moved || vp.w != first.w;
+            ASSERT_FLOAT_EQ(overlay.x, vp.x) << what << ", frame " << i;
+            ASSERT_FLOAT_EQ(overlay.w, vp.w) << what << ", frame " << i;
+            ASSERT_FLOAT_EQ(overlay.h, vp.h) << what << ", frame " << i;
+        }
+        EXPECT_TRUE(moved) << what;
+    };
+    ASSERT_TRUE(window().ui_ctx->cmd_registry.execute("panel.toggle_inspector"));
+    check("inspector");
+    glfwSetWindowSize(static_cast<GLFWwindow*>(window().glfw_window), 1100, 800);
+    check("resize");
+    app_->window_manager()->overlay_registry().unregister_overlay("test");
+}
+
 // A program with its own loop around step().
 TEST_F(FrameLoop, WhatAProgramChangesBetweenStepsIsDrawn)
 {
@@ -144,9 +178,7 @@ TEST_F(FrameLoop, WhatAProgramChangesBetweenStepsIsDrawn)
     app_->figure_registry().get(window().active_figure_id)->axes_mut()[0]->xlim(0.0, 2.0);
     app_->step();
     EXPECT_FALSE(tracker.is_idle()) << "new limits";
-    settle();
-    app_->step();
-    EXPECT_TRUE(tracker.is_idle()) << "nothing changed";
+    settle();   // nothing more changes: it rests again
 }
 
 TEST_F(FrameLoop, AStepWithNothingToDrawTakesNoLongerThanAFrame)
@@ -228,10 +260,10 @@ TEST_F(FrameLoop, ClosingAWindowDoesNotWaitForItsImages)
     const auto written = [&dir]
     { return std::distance(fs::directory_iterator(dir), fs::directory_iterator()); };
     for (int i = 0; i < 4; ++i)
-        closing.ui_ctx->export_dialog.start_export(*app_->figure_registry().get(
-                                                       closing.active_figure_id),
-                                                   {},
-                                                   (dir / (std::to_string(i) + ".png")).string());
+        closing.ui_ctx->export_dialog.start_export(
+            *app_->figure_registry().get(closing.active_figure_id),
+            {},
+            (dir / (std::to_string(i) + ".png")).string());
     wm.destroy_window(closing.id);
     EXPECT_LT(written(), 4);
     app_->shutdown_runtime();

@@ -535,7 +535,7 @@ class WindowManager
     // Images that closed windows had not finished exporting.
     struct UnfinishedExports;
     std::vector<std::shared_ptr<UnfinishedExports>> unfinished_exports_;
-    void collect_unfinished_exports(bool wait);
+    void                                            collect_unfinished_exports(bool wait);
 
     // OS file drop handler
     FileDropHandler            file_drop_handler_;

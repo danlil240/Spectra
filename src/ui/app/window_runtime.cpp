@@ -531,6 +531,131 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
     }
 #endif
 
+#ifdef SPECTRA_USE_IMGUI
+    // Lays out the panes and the axes of the shown figures on the canvas.
+    const auto place_figures = [&]()
+    {
+        const Rect canvas = imgui_ui->get_layout_manager().canvas_rect();
+
+        // Update dock system layout with current canvas bounds
+        dock_system.split_view().set_ui_scale(
+            imgui_ui->theme_mgr() ? imgui_ui->theme_mgr()->ui_scale() : 1.0f);
+        dock_system.update_layout(canvas);
+
+        // The UI scale setting also scales the plot text, tick marks and
+        // margins on screen (exports lay out at scale 1).
+        const float plot_scale = imgui_ui->theme_mgr() ? imgui_ui->theme_mgr()->ui_scale() : 1.0f;
+
+        if (dock_system.is_split())
+        {
+            // Per-pane layout: each pane renders its own figure
+            auto pane_infos = dock_system.get_pane_infos();
+            for (const auto& pinfo : pane_infos)
+            {
+                {
+                    auto* fig = registry_.get(pinfo.figure_index);
+                    if (!fig)
+                        continue;
+                    // Use figure's style margins, clamped to fit pane bounds
+                    const auto& fs_style = fig->style();
+                    Margins     pane_margins;
+                    pane_margins.left =
+                        std::min(fs_style.margin_left * plot_scale, pinfo.bounds.w * 0.3f);
+                    pane_margins.right =
+                        std::min(fs_style.margin_right * plot_scale, pinfo.bounds.w * 0.2f);
+                    pane_margins.bottom =
+                        std::min(fs_style.margin_bottom * plot_scale, pinfo.bounds.h * 0.3f);
+                    pane_margins.top =
+                        std::min(fs_style.margin_top * plot_scale, pinfo.bounds.h * 0.2f);
+
+                    // A pane is a fraction of the window: let a subplot
+                    // grid shrink to fit it instead of keeping the
+                    // full-window minimum row height and cutting off the
+                    // bottom rows.
+                    const float rows = static_cast<float>(std::max(1, fig->grid_rows()));
+                    const float min_sub_h =
+                        std::min(fs_style.min_subplot_height,
+                                 std::max(60.0f * plot_scale, pinfo.bounds.h / rows * 0.5f));
+                    const float origin_y  = pinfo.bounds.y - fig->scroll_offset_y();
+                    const float content_h = layout_figure(
+                        *fig,
+                        Rect{pinfo.bounds.x, origin_y, pinfo.bounds.w, pinfo.bounds.h},
+                        pane_margins,
+                        min_sub_h,
+                        plot_scale);
+                    fig->set_content_height(content_h);
+
+                    // Clamp scroll offset to valid range
+                    float max_scroll = std::max(0.0f, content_h - pinfo.bounds.h);
+                    if (fig->scroll_offset_y() > max_scroll)
+                        fig->set_scroll_offset_y(max_scroll);
+                    if (fig->scroll_offset_y() < 0.0f)
+                        fig->set_scroll_offset_y(0.0f);
+                }
+            }
+        }
+        else if (active_figure)
+        {
+            SplitPane* root = dock_system.split_view().root();
+            Rect       cb   = (root && root->is_leaf()) ? root->content_bounds() : canvas;
+            // Use figure's style margins for layout
+            const auto& af_style = active_figure->style();
+            Margins     fig_margins;
+            fig_margins.left = af_style.margin_left * plot_scale;
+            // Keep the plot clear of the inspector tab on the canvas' right edge.
+            fig_margins.right =
+                LayoutManager::plot_margin_right(af_style.margin_right * plot_scale);
+            fig_margins.top    = af_style.margin_top * plot_scale;
+            fig_margins.bottom = af_style.margin_bottom * plot_scale;
+
+            const float min_sub_h = af_style.min_subplot_height;
+            const float origin_y  = cb.y - active_figure->scroll_offset_y();
+            const float content_h = layout_figure(*active_figure,
+                                                  Rect{cb.x, origin_y, cb.w, cb.h},
+                                                  fig_margins,
+                                                  min_sub_h,
+                                                  plot_scale);
+            active_figure->set_content_height(content_h);
+
+            // Clamp scroll offset to valid range
+            float max_scroll = std::max(0.0f, content_h - cb.h);
+            if (active_figure->scroll_offset_y() > max_scroll)
+                active_figure->set_scroll_offset_y(max_scroll);
+            if (active_figure->scroll_offset_y() < 0.0f)
+                active_figure->set_scroll_offset_y(0.0f);
+        }
+    };
+    // The figures on the canvas with their axes, to see whether all have a place.
+    const auto shown_grid = [&]()
+    {
+        std::vector<uintptr_t> grid;
+        for (const Figure* fig : shown_figures(ui_ctx, active_figure))
+        {
+            grid.push_back(reinterpret_cast<uintptr_t>(fig));
+            grid.push_back(static_cast<uintptr_t>(fig->grid_rows()));
+            grid.push_back(static_cast<uintptr_t>(fig->grid_cols()));
+            for (const auto& ax : fig->axes())
+                grid.push_back(reinterpret_cast<uintptr_t>(ax.get()));
+            for (const auto& ax : fig->all_axes())
+                grid.push_back(reinterpret_cast<uintptr_t>(ax.get()));
+        }
+        return grid;
+    };
+    std::vector<uintptr_t> placed_grid;
+    if (imgui_ui)
+    {
+        // Before build_ui(): the legend, data tips and other overlays it draws
+        // use the axes' places of this frame, the ones the plot is drawn at.
+        ImGuiIO& io     = ImGui::GetIO();
+        auto&    layout = imgui_ui->get_layout_manager();
+        layout.set_tab_bar_visible(false);
+        layout.set_nav_rail_visible(imgui_ui->is_nav_rail_visible());
+        imgui_ui->update_layout(io.DisplaySize.x, io.DisplaySize.y, io.DeltaTime);
+        place_figures();
+        placed_grid = shown_grid();
+    }
+#endif
+
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
     // Update input handler with current active axes viewport
     if (active_figure && !active_figure->axes().empty() && active_figure->axes()[0])
@@ -875,108 +1000,17 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
     }
 #endif
 
-    // Compute subplot layout AFTER build_ui() so that nav rail / inspector
-    // toggles from the current frame are immediately reflected.
+    // A pane, figure or subplot that is new since build_ui() has no place yet.
+    // Everything else the UI changed (a panel opened, a splitter dragged) moves
+    // the plot and its overlays together in the next frame.
     {
         if (profiler)
             profiler->begin_stage("scene_update");
 #ifdef SPECTRA_USE_IMGUI
         if (imgui_ui)
         {
-            ImGuiIO& io = ImGui::GetIO();
-            imgui_ui->get_layout_manager().set_nav_rail_visible(imgui_ui->is_nav_rail_visible());
-            imgui_ui->update_layout(io.DisplaySize.x, io.DisplaySize.y, io.DeltaTime);
-
-            const Rect canvas = imgui_ui->get_layout_manager().canvas_rect();
-
-            // Update dock system layout with current canvas bounds
-            dock_system.split_view().set_ui_scale(
-                imgui_ui->theme_mgr() ? imgui_ui->theme_mgr()->ui_scale() : 1.0f);
-            dock_system.update_layout(canvas);
-
-            // The UI scale setting also scales the plot text, tick marks and
-            // margins on screen (exports lay out at scale 1).
-            const float plot_scale =
-                imgui_ui->theme_mgr() ? imgui_ui->theme_mgr()->ui_scale() : 1.0f;
-
-            if (dock_system.is_split())
-            {
-                // Per-pane layout: each pane renders its own figure
-                auto pane_infos = dock_system.get_pane_infos();
-                for (const auto& pinfo : pane_infos)
-                {
-                    {
-                        auto* fig = registry_.get(pinfo.figure_index);
-                        if (!fig)
-                            continue;
-                        // Use figure's style margins, clamped to fit pane bounds
-                        const auto& fs_style = fig->style();
-                        Margins     pane_margins;
-                        pane_margins.left =
-                            std::min(fs_style.margin_left * plot_scale, pinfo.bounds.w * 0.3f);
-                        pane_margins.right =
-                            std::min(fs_style.margin_right * plot_scale, pinfo.bounds.w * 0.2f);
-                        pane_margins.bottom =
-                            std::min(fs_style.margin_bottom * plot_scale, pinfo.bounds.h * 0.3f);
-                        pane_margins.top =
-                            std::min(fs_style.margin_top * plot_scale, pinfo.bounds.h * 0.2f);
-
-                        // A pane is a fraction of the window: let a subplot
-                        // grid shrink to fit it instead of keeping the
-                        // full-window minimum row height and cutting off the
-                        // bottom rows.
-                        const float rows = static_cast<float>(std::max(1, fig->grid_rows()));
-                        const float min_sub_h =
-                            std::min(fs_style.min_subplot_height,
-                                     std::max(60.0f * plot_scale, pinfo.bounds.h / rows * 0.5f));
-                        const float origin_y  = pinfo.bounds.y - fig->scroll_offset_y();
-                        const float content_h = layout_figure(
-                            *fig,
-                            Rect{pinfo.bounds.x, origin_y, pinfo.bounds.w, pinfo.bounds.h},
-                            pane_margins,
-                            min_sub_h,
-                            plot_scale);
-                        fig->set_content_height(content_h);
-
-                        // Clamp scroll offset to valid range
-                        float max_scroll = std::max(0.0f, content_h - pinfo.bounds.h);
-                        if (fig->scroll_offset_y() > max_scroll)
-                            fig->set_scroll_offset_y(max_scroll);
-                        if (fig->scroll_offset_y() < 0.0f)
-                            fig->set_scroll_offset_y(0.0f);
-                    }
-                }
-            }
-            else if (active_figure)
-            {
-                SplitPane* root = dock_system.split_view().root();
-                Rect       cb   = (root && root->is_leaf()) ? root->content_bounds() : canvas;
-                // Use figure's style margins for layout
-                const auto& af_style = active_figure->style();
-                Margins     fig_margins;
-                fig_margins.left = af_style.margin_left * plot_scale;
-                // Keep the plot clear of the inspector tab on the canvas' right edge.
-                fig_margins.right =
-                    LayoutManager::plot_margin_right(af_style.margin_right * plot_scale);
-                fig_margins.top    = af_style.margin_top * plot_scale;
-                fig_margins.bottom = af_style.margin_bottom * plot_scale;
-
-                const float min_sub_h = af_style.min_subplot_height;
-                const float origin_y  = cb.y - active_figure->scroll_offset_y();
-                const float content_h = layout_figure(*active_figure,
-                                                      Rect{cb.x, origin_y, cb.w, cb.h},
-                                                      fig_margins,
-                                                      min_sub_h,
-                                                      plot_scale);
-                active_figure->set_content_height(content_h);
-
-                // Clamp scroll offset to valid range
-                float max_scroll = std::max(0.0f, content_h - cb.h);
-                if (active_figure->scroll_offset_y() > max_scroll)
-                    active_figure->set_scroll_offset_y(max_scroll);
-                if (active_figure->scroll_offset_y() < 0.0f)
-                    active_figure->set_scroll_offset_y(0.0f);
-            }
+            if (shown_grid() != placed_grid)
+                place_figures();
         }
         else if (active_figure)
         {

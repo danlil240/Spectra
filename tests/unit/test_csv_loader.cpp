@@ -585,7 +585,7 @@ TEST(CsvLoader, ACancelledParseStopsSoonWithoutData)
                               [&] { return spectra::parse_csv_text(text, &progress, &cancel); });
     while (progress.load() == 0.0f)
         std::this_thread::yield();
-    cancel                 = true;
+    cancel                   = true;
     const spectra::CsvData d = parsing.get();
     EXPECT_EQ(d.error, "Cancelled");
     EXPECT_EQ(d.num_rows, 0u);

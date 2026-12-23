@@ -99,9 +99,13 @@ class RecordingBackend : public spectra::Backend
         pipelines_[handle.id] = type;
         return handle;
     }
+    bool out_of_memory = false;   // no buffer can be created
+
     spectra::BufferHandle create_buffer(spectra::BufferUsage usage, size_t size) override
     {
         spectra::BufferHandle handle;
+        if (out_of_memory)
+            return handle;
         handle.id          = ++next_id_;
         buffers[handle.id] = {usage, std::vector<uint8_t>(size), 0};
         return handle;

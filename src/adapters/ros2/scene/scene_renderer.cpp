@@ -56,11 +56,8 @@ void set_region(Backend& backend, const Rect& viewport)
 }
 }   // namespace
 
-void SceneRenderer::ensure_pipelines(Backend& backend)
+void SceneRenderer::create_pipelines(Backend& backend)
 {
-    if (pipelines_ready_)
-        return;
-
     marker_pipeline_             = backend.create_pipeline(PipelineType::Marker3D);
     marker_transparent_pipeline_ = backend.create_pipeline(PipelineType::Marker3D_Transparent);
     points_pipeline_             = backend.create_pipeline(PipelineType::PointCloud);
@@ -69,20 +66,39 @@ void SceneRenderer::ensure_pipelines(Backend& backend)
     line_transparent_pipeline_   = backend.create_pipeline(PipelineType::SceneLine3D_Transparent);
     image_pipeline_              = backend.create_pipeline(PipelineType::Image3D);
     overlay_pipeline_            = backend.create_pipeline(PipelineType::Overlay);
-    frame_ubo_                   = backend.create_buffer(BufferUsage::Uniform, sizeof(FrameUBO));
+    pipelines_ready_             = true;
+}
 
-    // Static geometry, written once before anything draws it.
+bool SceneRenderer::ensure_pipelines(Backend& backend)
+{
+    const auto have_buffers = [&]
+    { return frame_ubo_ && background_vbo_ && image_quad_vbo_ && builtin_vbo_ && builtin_ibo_; };
+    if (pipelines_ready_ && have_buffers())
+        return true;
+    if (!pipelines_ready_)
+        create_pipelines(backend);
+
+    // Static geometry, written once before anything draws it.  What the GPU had
+    // no memory for is tried again in the next frame.
+    const auto create = [&](BufferHandle& buffer, BufferUsage usage, const void* data, size_t bytes)
+    {
+        if (buffer)
+            return;
+        buffer = backend.create_buffer(usage, bytes);
+        if (buffer && data != nullptr)
+            backend.upload_buffer(buffer, data, bytes);
+    };
+    create(frame_ubo_, BufferUsage::Uniform, nullptr, sizeof(FrameUBO));
+
     const float
         background[12]{0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f};
-    background_vbo_ = backend.create_buffer(BufferUsage::Vertex, sizeof(background));
-    backend.upload_buffer(background_vbo_, background, sizeof(background));
+    create(background_vbo_, BufferUsage::Vertex, background, sizeof(background));
 
     // {x, y, z, u, v}; row 0 of the image is at +Y.
     const float quad[30]{-0.5f, -0.5f, 0.0f, 0.0f, 1.0f, 0.5f,  -0.5f, 0.0f, 1.0f, 1.0f,
                          0.5f,  0.5f,  0.0f, 1.0f, 0.0f, -0.5f, -0.5f, 0.0f, 0.0f, 1.0f,
                          0.5f,  0.5f,  0.0f, 1.0f, 0.0f, -0.5f, 0.5f,  0.0f, 0.0f, 0.0f};
-    image_quad_vbo_ = backend.create_buffer(BufferUsage::Vertex, sizeof(quad));
-    backend.upload_buffer(image_quad_vbo_, quad, sizeof(quad));
+    create(image_quad_vbo_, BufferUsage::Vertex, quad, sizeof(quad));
 
     std::vector<spectra::SceneMeshVertex> vertices;
     std::vector<uint32_t>                 indices;
@@ -113,14 +129,15 @@ void SceneRenderer::ensure_pipelines(Backend& backend)
         }
         range.index_count = static_cast<uint32_t>(indices.size()) - range.first_index;
     }
-    const size_t vertex_bytes = vertices.size() * sizeof(spectra::SceneMeshVertex);
-    const size_t index_bytes  = indices.size() * sizeof(uint32_t);
-    builtin_vbo_              = backend.create_buffer(BufferUsage::Vertex, vertex_bytes);
-    backend.upload_buffer(builtin_vbo_, vertices.data(), vertex_bytes);
-    builtin_ibo_ = backend.create_buffer(BufferUsage::Index, index_bytes);
-    backend.upload_buffer(builtin_ibo_, indices.data(), index_bytes);
-
-    pipelines_ready_ = true;
+    create(builtin_vbo_,
+           BufferUsage::Vertex,
+           vertices.data(),
+           vertices.size() * sizeof(spectra::SceneMeshVertex));
+    create(builtin_ibo_,
+           BufferUsage::Index,
+           indices.data(),
+           indices.size() * sizeof(uint32_t));
+    return have_buffers();
 }
 
 void SceneRenderer::render_background(Backend&                    backend,
@@ -334,7 +351,11 @@ void SceneRenderer::render_geometry(Backend&                    backend,
         return;
     }
 
-    ensure_pipelines(backend);
+    if (!ensure_pipelines(backend))
+    {
+        images.sync(backend);
+        return;
+    }
     bound_ = {};
     ++frame_;
 

@@ -107,6 +107,7 @@ bool VulkanBackend::begin_frame(FrameProfiler* profiler)
     }
     // The slot's previous submission (and every earlier one on the queue) is done.
     note_fence_completed(*active_window_, active_window_->current_flight_frame);
+    free_retired_swapchains(*active_window_);
 
     // Acquire next swapchain image BEFORE resetting fence.
     // Bounded timeout prevents indefinite stalls when the compositor

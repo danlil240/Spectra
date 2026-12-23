@@ -256,6 +256,9 @@ class VulkanBackend : public Backend
     // Destroy every swapchain-owned resource of a window except the render
     // pass (shared with pipelines), leaving the context empty but reusable.
     void release_swapchain_keep_render_pass(WindowContext& wctx);
+    // Free the replaced swapchains the GPU is done with, or all of them when it
+    // is known to be idle.
+    void free_retired_swapchains(WindowContext& wctx, bool idle = false);
     // Replace `wctx`'s fence for `slot` with a new, signalled one.
     // Used when a submit that should have signalled it failed.
     void replace_fence_signaled(WindowContext& wctx, uint32_t slot);

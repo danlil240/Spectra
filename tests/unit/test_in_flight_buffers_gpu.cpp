@@ -26,6 +26,10 @@
 
 #ifdef __linux__
     #include <dlfcn.h>
+    #ifdef SPECTRA_USE_GLFW
+        #define GLFW_INCLUDE_NONE
+        #include <GLFW/glfw3.h>
+    #endif
 
 // Calls the code under test makes into the Vulkan loader.  These definitions
 // take precedence over the loader's, count the call and forward it.
@@ -483,4 +487,41 @@ TEST(InFlightFrames, WindowsDoNotWaitForEachOther)
     EXPECT_EQ(windows->windows().size(), 4u);
     app.shutdown_runtime();
 }
+
+    #ifdef SPECTRA_USE_GLFW
+// Every step of a window resize replaces the swapchain.  Waiting for the GPU to
+// finish all frames each time makes the drag stutter.
+TEST(InFlightFrames, ResizingAWindowDoesNotWaitForTheGpu)
+{
+    if (!has_display())
+        GTEST_SKIP() << "No display (run under xvfb-run)";
+
+    App                      app(AppConfig{.headless = false, .socket_path = ""});
+    const std::vector<float> x{0.0f, 1.0f, 2.0f};
+    app.figure({.width = 640, .height = 480}).subplot(1, 1, 1).line(x, x);
+    app.init_runtime();
+    WindowManager* windows = app.window_manager();
+    if (!app.session() || !windows || windows->windows().empty())
+        GTEST_SKIP() << "No windowed Vulkan backend";
+    auto* window = static_cast<GLFWwindow*>(windows->windows().front()->glfw_window);
+    for (int i = 0; i < 10; ++i)
+        app.step();
+
+    const uint32_t first_width  = app.backend()->swapchain_width();
+    constexpr int  STEPS        = 40;
+    int            steps_waited = 0;
+    for (int i = 0; i < STEPS; ++i)
+    {
+        g_queue_waits = 0;
+        glfwSetWindowSize(window, 700 + i * 4, 520 + i * 2);
+        app.step();
+        steps_waited += g_queue_waits > 0 ? 1 : 0;
+    }
+    for (int i = 0; i < 5; ++i)
+        app.step();
+    EXPECT_NE(app.backend()->swapchain_width(), first_width);
+    EXPECT_LT(steps_waited, STEPS / 4);
+    app.shutdown_runtime();
+}
+    #endif
 #endif

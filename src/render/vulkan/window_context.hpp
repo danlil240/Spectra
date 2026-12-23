@@ -61,6 +61,17 @@ struct WindowContext
     VkSurfaceKHR         surface = VK_NULL_HANDLE;
     vk::SwapchainContext swapchain;
 
+    // Swapchains that a resize replaced while frames of them were in flight,
+    // with the semaphores their presents wait on.  Freed by the submission
+    // counter (vk::deferred_free_is_safe).
+    struct RetiredSwapchain
+    {
+        vk::SwapchainContext     swapchain;
+        std::vector<VkSemaphore> render_finished_semaphores;
+        uint64_t                 retired_at = 0;
+    };
+    std::vector<RetiredSwapchain> retired_swapchains;
+
     // Per-window command buffers (one per frame in flight, 1 for headless)
     std::vector<VkCommandBuffer> command_buffers;
     VkCommandBuffer              current_cmd              = VK_NULL_HANDLE;

@@ -7,6 +7,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/logger.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series3d.hpp>
 
 #include "core/series_columns.hpp"
 #include "core/stored_samples.hpp"
@@ -182,12 +183,9 @@ bool append_points(Series& series, std::span<const uint8_t> bytes, uint32_t keep
 {
     if (!doc::append_points(bytes, series))
         return false;
-    if (keep == 0)
-        return true;
-    if (auto* line = dynamic_cast<LineSeries*>(&series))
-        return line->trim_to_max_points(keep) > 0 || line->point_count() <= keep;
-    auto* scatter = dynamic_cast<ScatterSeries*>(&series);
-    return scatter && scatter->point_count() <= keep;   // a scatter does not trim
+    if (keep > 0)
+        series.trim_to_max_points(keep);
+    return true;
 }
 
 template <class T>
@@ -243,11 +241,12 @@ bool take_new_data(Figure& figure)
 
 bool apply_series_samples(Series& series, const FigureSamples& s)
 {
-    // Points appended to a line or scatter series (a chunked line appends
-    // every buffer itself).
+    // Points appended to a line or scatter series, 2D or 3D (a chunked line
+    // appends every buffer itself).
     if (s.append && !dynamic_cast<ChunkedLineSeries*>(&series))
     {
-        if (dynamic_cast<LineSeries*>(&series) || dynamic_cast<ScatterSeries*>(&series))
+        if (dynamic_cast<LineSeries*>(&series) || dynamic_cast<ScatterSeries*>(&series)
+            || dynamic_cast<LineSeries3D*>(&series) || dynamic_cast<ScatterSeries3D*>(&series))
             return append_points(series, s.data, s.keep_points);
     }
     // A chunked line's buffers append: replacing starts from nothing.
@@ -304,6 +303,10 @@ void FigureDocument::store(FigureSamples s)
     auto one = folded<LineSeries>(mine);
     if (one.empty())
         one = folded<ScatterSeries>(mine);
+    if (one.empty())
+        one = folded<LineSeries3D>(mine);
+    if (one.empty())
+        one = folded<ScatterSeries3D>(mine);
     if (one.empty())
         return;   // a chunked line, or samples that do not fold
     std::erase_if(samples, [&](const FigureSamples& o) { return o.series_index == index; });

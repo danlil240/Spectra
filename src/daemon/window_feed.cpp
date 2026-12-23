@@ -8,6 +8,7 @@
 #include <span>
 #include <spectra/logger.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series3d.hpp>
 
 #include "../core/series_columns.hpp"
 #include "../doc/doc_state.hpp"
@@ -45,7 +46,7 @@ std::vector<uint64_t> series_ids(const Figure& fig)
     return ids;
 }
 
-// The newest @p points points of a line or scatter series, as STATE_SAMPLES
+// The newest @p points points of a line or scatter series (2D or 3D), as STATE_SAMPLES
 // blocks that append them; empty when the series has fewer (trimmed past
 // them) or is of another type.
 std::vector<ipc::FigureSamples> newest_points(const Series& s,
@@ -53,6 +54,25 @@ std::vector<ipc::FigureSamples> newest_points(const Series& s,
                                               size_t        points,
                                               uint32_t      keep)
 {
+    const auto newest_3d = [&](size_t count) -> std::vector<ipc::FigureSamples>
+    {
+        if (points == 0 || points > count)
+            return {};
+        auto bytes = doc::encode_points(s, count - points, points);
+        if (bytes.empty() || bytes.size() + 1024 > ipc::MAX_PAYLOAD_SIZE)
+            return {};
+        std::vector<ipc::FigureSamples> out(1);
+        out[0].series_index = index;
+        out[0].append       = true;
+        out[0].data         = std::move(bytes);
+        out[0].keep_points  = keep;
+        return out;
+    };
+    if (auto* l3 = dynamic_cast<const LineSeries3D*>(&s))
+        return newest_3d(l3->point_count());
+    if (auto* s3 = dynamic_cast<const ScatterSeries3D*>(&s))
+        return newest_3d(s3->point_count());
+
     data::SampleView xs, ys;
     if (auto* line = dynamic_cast<const LineSeries*>(&s))
     {
@@ -107,6 +127,9 @@ void WindowFeed::points_appended(uint64_t figure_id, uint64_t series, size_t poi
     {
         if (a.id == series)
         {
+            // Points dropped in between do not come back with a wider window.
+            if (a.keep != 0 && (keep == 0 || keep > a.keep))
+                samples_replaced(figure_id, series);
             a.points += points;
             a.keep = keep;
             return;

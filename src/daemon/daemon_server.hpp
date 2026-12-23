@@ -188,6 +188,8 @@ class PublishScope
 
 // Sends every waiting figure's update now.
 void flush_waiting(DaemonContext& ctx);
+// Sends figure @p id's update now, if one waits.
+void flush_waiting(DaemonContext& ctx, uint64_t id);
 // Sends the waiting figures that are due and whose windows are ready.
 void flush_due(DaemonContext& ctx);
 // How long the loop may sleep before flush_due() has work, in ms; -1 when

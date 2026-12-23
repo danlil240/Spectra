@@ -1329,8 +1329,13 @@ int main(int argc, char* argv[])
         for (const uint64_t id : window_undo->take_rebuild())
             rebuild_ids.push_back(id);
 
-        // ── Drain all pending IPC messages (non-blocking) ────────────────
-        for (;;)
+        // ── Take the pending IPC messages (non-blocking) ─────────────────
+        // A program that sends faster than they apply does not keep the window
+        // from drawing: the rest waits for the next pass, which the watcher
+        // starts at once.
+        const auto take_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(8);
+        for (bool first = true; first || std::chrono::steady_clock::now() < take_until;
+             first      = false)
         {
             spectra::ipc::PollSocket backend{.fd = conn->fd()};
             if (spectra::ipc::poll_sockets({&backend, 1}, 0) <= 0)

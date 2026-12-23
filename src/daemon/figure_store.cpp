@@ -138,14 +138,6 @@ Series* add_typed_series(AxesBase& ax, const std::string& type)
     return &ax.adopt_series(std::move(s));
 }
 
-// Keeps the newest @p keep of @p v's points (all when keep is 0).
-template <typename T>
-void keep_newest(std::vector<T>& v, size_t keep)
-{
-    if (keep > 0 && v.size() > keep)
-        v.erase(v.begin(), v.end() - static_cast<std::ptrdiff_t>(keep));
-}
-
 // The current limits of an axes (2D or 3D).
 bool limits_of(const AxesBase* ax, AxisLimits& x, AxisLimits& y, AxisLimits* z = nullptr)
 {
@@ -184,14 +176,6 @@ using Stored = detail::StoredSamples;
 Stored::Values doubles(const std::vector<double>& v)
 {
     return {.floats = {}, .doubles = v};
-}
-
-std::vector<double> all(const data::SampleView& v)
-{
-    std::vector<double> out(v.size());
-    for (size_t i = 0; i < out.size(); ++i)
-        out[i] = v[i];
-    return out;
 }
 
 ipc::DiffOp axes_op(ipc::DiffOp::Type type, uint64_t figure_id, uint32_t axes_index)
@@ -1185,59 +1169,36 @@ ipc::DiffOp FigureStore::append_series_data(uint64_t                   figure_id
     auto*      sc   = dynamic_cast<ScatterSeries*>(s);
     auto*      l3   = dynamic_cast<LineSeries3D*>(s);
     auto*      s3   = dynamic_cast<ScatterSeries3D*>(s);
-    if ((line || (sc && keep == 0)) && data.size() % 2 == 0)
+    size_t     added = 0;
+    if ((line || sc) && data.size() % 2 == 0)
     {
-        // A line, or a scatter without a rolling window: the points are
-        // appended here and in the windows.
         const auto [xs, ys] = deinterleave<2, double>(data);
         if (line)
             Stored::append(*line, doubles(xs), doubles(ys));
         else
             Stored::append(*sc, doubles(xs), doubles(ys));
-        if (keep > 0 && line)
-            line->trim_to_max_points(keep);
-        if (observer_)
-            observer_->points_appended(fd->id, s->instance_id(), data.size() / 2, keep);
-    }
-    else if (sc && data.size() % 2 == 0)
-    {
-        // A scatter's rolling window: the windows take its samples whole.
-        std::vector<double> xs = all(x_samples(*sc));
-        std::vector<double> ys = all(y_samples(*sc));
-        for (size_t i = 0; i + 1 < data.size(); i += 2)
-        {
-            xs.push_back(data[i]);
-            ys.push_back(data[i + 1]);
-        }
-        keep_newest(xs, keep);
-        keep_newest(ys, keep);
-        Stored::set(*sc, doubles(xs), doubles(ys));
-        note_samples(*fd, s);
+        added = data.size() / 2;
     }
     else if ((l3 || s3) && data.size() % 3 == 0)
     {
-        // 3D points: the windows take the samples whole.
-        auto grow = [&](auto& p)
+        for (size_t i = 0; i + 2 < data.size(); i += 3)
         {
-            std::vector<float> xs(p.x_data().begin(), p.x_data().end());
-            std::vector<float> ys(p.y_data().begin(), p.y_data().end());
-            std::vector<float> zs(p.z_data().begin(), p.z_data().end());
-            for (size_t i = 0; i + 2 < data.size(); i += 3)
-            {
-                xs.push_back(static_cast<float>(data[i]));
-                ys.push_back(static_cast<float>(data[i + 1]));
-                zs.push_back(static_cast<float>(data[i + 2]));
-            }
-            keep_newest(xs, keep);
-            keep_newest(ys, keep);
-            keep_newest(zs, keep);
-            p.set_x(xs).set_y(ys).set_z(zs);
-        };
-        if (l3)
-            grow(*l3);
-        else
-            grow(*s3);
-        note_samples(*fd, s);
+            const auto x = static_cast<float>(data[i]);
+            const auto y = static_cast<float>(data[i + 1]);
+            const auto z = static_cast<float>(data[i + 2]);
+            if (l3)
+                l3->append(x, y, z);
+            else
+                s3->append(x, y, z);
+        }
+        added = data.size() / 3;
+    }
+    if (added > 0)
+    {
+        if (keep > 0)
+            s->trim_to_max_points(keep);
+        if (observer_)
+            observer_->points_appended(fd->id, s->instance_id(), added, keep);
     }
     op.f1 = s->x_offset();
     op.f2 = s->y_offset();

@@ -580,3 +580,24 @@ TEST(CsvDates, OtherTextIsNoDate)
         EXPECT_FALSE(d.plottable(0)) << cell;
     }
 }
+
+// Cells that are no numbers become gaps: the user is told how many and where.
+TEST(CsvProblems, BadCellsAndLongRowsAreCounted)
+{
+    const auto good = spectra::parse_csv_text("t,v\n0,1\n1,\n2,NA\n3,4,\n");
+    EXPECT_EQ(good.unreadable_cells, 0u) << "empty cells and NA say themselves that they are none";
+    EXPECT_EQ(good.long_rows, 0u);
+    EXPECT_EQ(spectra::csv_problems(good), "");
+
+    // Line numbers are those of the file, comments and blank lines included.
+    const auto bad = spectra::parse_csv_text(
+        "# log\n\nt,v,name\n0,1,a\n1,oops,b\n#### broken ####,,\n3,4,d,9,9\n4,5,e\n5,x7,f\n");
+    EXPECT_EQ(bad.num_rows, 5u);
+    EXPECT_EQ(bad.unreadable_cells, 2u) << "words in a text column are not an error";
+    EXPECT_EQ(bad.first_unreadable_line, 5u);
+    EXPECT_EQ(bad.long_rows, 1u);
+    EXPECT_EQ(bad.first_long_line, 7u);
+    EXPECT_EQ(spectra::csv_problems(bad),
+              "2 cells are not a number and left as gaps (first in line 5). 1 row has more cells "
+              "than there are columns (line 7): the rest is ignored.");
+}

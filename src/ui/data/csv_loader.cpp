@@ -782,6 +782,20 @@ void split_line(std::string_view               line,
     }
 }
 
+// Words that mean "no value here".
+bool says_no_value(std::string_view field)
+{
+    std::string word(field);
+    std::transform(word.begin(),
+                   word.end(),
+                   word.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    for (const char* none : {"na", "n/a", "nan", "null", "none", "nil", "-", "--", "?"})
+        if (word == none)
+            return true;
+    return false;
+}
+
 }   // namespace
 
 bool CsvData::plottable(size_t column) const
@@ -972,7 +986,10 @@ CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
     std::vector<size_t>     numeric_cells(ncols, 0);
     std::vector<size_t>     datetime_cells(ncols, 0);
     std::vector<size_t>     text_cells(ncols, 0);
-    const double            nan = std::numeric_limits<double>::quiet_NaN();
+    std::vector<size_t>     unreadable_cells(ncols, 0);
+    std::vector<size_t>     first_unreadable(ncols, 0);   // position in the text
+    size_t                  first_long_row = 0;
+    const double            nan            = std::numeric_limits<double>::quiet_NaN();
 
     // A date that ends with the year, or a time alone.
     auto parse_other_date = [&](DateColumn& col, std::string_view field, double& value)
@@ -999,10 +1016,18 @@ CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
     size_t                  rows         = 0;
     while (pos < text.size())
     {
-        const std::string_view line = next_line(text, pos);
+        const size_t           line_start = pos;
+        const std::string_view line       = next_line(text, pos);
         if (is_skippable_line(line))
             continue;
         split_line(line, delim, fields, scratch);
+        // A delimiter at the end of a row makes one empty cell more.
+        if (fields.size() > ncols
+            && std::any_of(fields.begin() + static_cast<std::ptrdiff_t>(ncols),
+                           fields.end(),
+                           [](const auto& f) { return !f.empty(); })
+            && result.long_rows++ == 0)
+            first_long_row = line_start;
         if (rows < PREVIEW_ROWS)
         {
             auto& row = result.preview.emplace_back(ncols);
@@ -1040,6 +1065,8 @@ CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
             else
             {
                 ++text_cells[c];
+                if (!says_no_value(field) && unreadable_cells[c]++ == 0)
+                    first_unreadable[c] = line_start;
                 result.columns[c].push_back(nan);
             }
         }
@@ -1054,13 +1081,20 @@ CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
     result.column_date_ambiguous.resize(ncols, 0);
     result.column_is_text.resize(ncols, 0);
     result.column_is_datetime.resize(ncols, 0);
-    size_t total_numeric = 0;
+    size_t total_numeric       = 0;
+    size_t first_unreadable_at = 0;
     for (size_t c = 0; c < ncols; ++c)
     {
         total_numeric += numeric_cells[c];
         // Mostly words (or nothing at all): a text column, not plottable.
         result.column_is_text[c]     = (numeric_cells[c] == 0 || text_cells[c] > numeric_cells[c]);
         result.column_is_datetime[c] = (datetime_cells[c] * 2 > numeric_cells[c]);
+        if (result.column_is_text[c] == 0 && unreadable_cells[c] > 0)
+        {
+            if (result.unreadable_cells == 0 || first_unreadable[c] < first_unreadable_at)
+                first_unreadable_at = first_unreadable[c];
+            result.unreadable_cells += unreadable_cells[c];
+        }
         if (result.column_is_datetime[c] == 0)
             continue;
         if (dates[c].form == DateColumn::Form::Short)
@@ -1077,6 +1111,17 @@ CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
     if (progress)
         progress->store(1.0f, std::memory_order_relaxed);
 
+    const auto line_number = [text](size_t at)
+    {
+        return static_cast<size_t>(
+                   std::count(text.begin(), text.begin() + static_cast<std::ptrdiff_t>(at), '\n'))
+               + 1;
+    };
+    if (result.unreadable_cells > 0)
+        result.first_unreadable_line = line_number(first_unreadable_at);
+    if (result.long_rows > 0)
+        result.first_long_line = line_number(first_long_row);
+
     if (rows == 0)
         result.error = has_header ? "No data rows below the header" : "File is empty";
     else if (total_numeric == 0 && ncols == 1)
@@ -1085,6 +1130,20 @@ CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
     else if (total_numeric == 0)
         result.error = "No numeric values found";
     return result;
+}
+
+std::string csv_problems(const CsvData& data)
+{
+    std::string out;
+    if (const size_t n = data.unreadable_cells; n > 0)
+        out = std::to_string(n) + (n == 1 ? " cell is" : " cells are")
+              + " not a number and left as " + (n == 1 ? "a gap (line " : "gaps (first in line ")
+              + std::to_string(data.first_unreadable_line) + ").";
+    if (const size_t n = data.long_rows; n > 0)
+        out += (out.empty() ? "" : " ") + std::to_string(n) + (n == 1 ? " row has" : " rows have")
+               + " more cells than there are columns (" + (n == 1 ? "line " : "first in line ")
+               + std::to_string(data.first_long_line) + "): the rest is ignored.";
+    return out;
 }
 
 CsvData csv_with_date_order(CsvData data, size_t column, CsvDateOrder order)

@@ -179,8 +179,14 @@ void ImGuiIntegration::draw_csv_dialog()
                 ImGui::PushStyleColor(ImGuiCol_Text, text_secondary);
                 ImGui::PushTextWrapPos(0.0f);
                 ImGui::TextUnformatted(info.c_str());
-                ImGui::PopTextWrapPos();
                 ImGui::PopStyleColor();
+                if (const std::string problems = csv_problems(*data); !problems.empty())
+                {
+                    ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(theme_colors().warning));
+                    ImGui::TextUnformatted(problems.c_str());
+                    ImGui::PopStyleColor();
+                }
+                ImGui::PopTextWrapPos();
             }
 
             // ── X / Z columns ──────────────────────────────────────────

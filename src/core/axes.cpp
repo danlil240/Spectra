@@ -1171,6 +1171,14 @@ bool detail::data_center(const Axes& axes, double& cx, double& cy)
     return std::isfinite(cx) && std::isfinite(cy);
 }
 
+// Room on each side of data that is all one value: half a unit, but the axis
+// must still tell a tiny value from 0 and a huge one from its neighbours.
+static double single_value_pad(double v)
+{
+    const double size = std::abs(v);
+    return size > 0.0 && size < 0.05 ? 0.5 * size : std::max(0.5, 1e-12 * size);
+}
+
 // Turn a raw extent into axis limits.  `pad` adds 5% of the span on each side
 // (Fit/Padded); otherwise the extent is used as-is (Tight).  For log axes the
 // fit uses only positive values and pads multiplicatively so the lower limit
@@ -1185,7 +1193,7 @@ static AxisLimits finalize_extent(const AxisExtent& e, bool pad, ScaleType scale
         double hi = signed_sqrt(e.max);
         double p  = (hi - lo) * 0.05;
         if (p == 0.0)
-            p = 0.5;
+            p = single_value_pad(lo);
         return {signed_square(lo - p), signed_square(hi + p)};
     }
     if (is_log_scale(scale) && e.has_positive())
@@ -1218,14 +1226,15 @@ static AxisLimits finalize_extent(const AxisExtent& e, bool pad, ScaleType scale
     {
         double p = (hi - lo) * 0.05;
         if (p == 0.0)
-            p = 0.5;
+            p = single_value_pad(lo);
         lo -= p;
         hi += p;
     }
     else if (hi == lo)
     {
-        lo -= 0.5;
-        hi += 0.5;
+        const double p = single_value_pad(lo);
+        lo -= p;
+        hi += p;
     }
     return {lo, hi};
 }

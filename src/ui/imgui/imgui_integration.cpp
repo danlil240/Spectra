@@ -1019,10 +1019,8 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     {
         float target_h = (show_timeline_ && timeline_editor_) ? timeline_height_ : 0.0f;
         float cur_h    = layout_manager_->bottom_panel_height();
-        float new_h    = cur_h + (target_h - cur_h) * std::min(1.0f, 12.0f * dt);
-        if (std::abs(new_h - target_h) < 0.5f)
-            new_h = target_h;
-        layout_manager_->set_bottom_panel_height(new_h);
+        layout_manager_->set_bottom_panel_height(
+            LayoutManager::smooth_toward(cur_h, target_h, 12.0f, reduced_motion_ ? 0.0f : dt));
     }
 
     // Opaque chrome backdrops cover the plot clear color in UI zones during

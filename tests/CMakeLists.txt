@@ -421,6 +421,7 @@ set(SPECTRA_UNIT_TESTS
     test_embed_annotations_c
     test_embed_properties_c
     test_redraw_shown
+    test_tab_drag_start
 )
 
 # Mock transform plugin — shared library loaded by test_plugin_transforms

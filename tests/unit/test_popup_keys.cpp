@@ -118,6 +118,39 @@ TEST_F(PopupKeysTest, ArrowsMoveInAnOpenListAndDoNotReachThePlot)
     EXPECT_FALSE(ImGui::GetIO().WantCaptureKeyboard);   // the plot has the keys again
 }
 
+TEST_F(PopupKeysTest, ATextFieldInAPopupKeepsTheKeys)
+{
+    char       text[64] = "";
+    bool       open     = true;
+    bool       active   = false;
+    const auto content  = [&]()
+    {
+        if (open)
+            ImGui::OpenPopup("rename");
+        open = false;
+        if (ImGui::BeginPopup("rename"))
+        {
+            if (ImGui::IsWindowAppearing())
+                ImGui::SetKeyboardFocusHere();
+            ImGui::InputText("##name", text, sizeof(text));
+            active = ImGui::IsItemActive();
+            ImGui::Button("OK");
+            ImGui::EndPopup();
+        }
+    };
+    for (int i = 0; i < 4; ++i)
+        frame(content);
+    ASSERT_TRUE(active);
+    EXPECT_FALSE(spectra::ui::list_or_menu_open());
+    press(ImGuiKey_DownArrow, content);
+    frame(content);
+    EXPECT_TRUE(active);
+    ImGui::GetIO().AddInputCharactersUTF8("x");
+    frame(content);
+    frame(content);
+    EXPECT_STREQ(text, "x");
+}
+
 TEST_F(PopupKeysTest, ClearButtonWorksWhileTheSearchIsEdited)
 {
     char       text[64] = "";

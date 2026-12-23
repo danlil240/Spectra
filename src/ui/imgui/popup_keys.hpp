@@ -9,11 +9,12 @@ namespace spectra::ui
 {
 
 // A list or menu is open (a dropdown, a context menu, a menu of the menu bar), and no dialog
-// lies over it.  The keys belong to it then, not to the plot behind it.
+// lies over it.  The keys belong to it then, not to the plot behind it.  While a text field is
+// edited they belong to that field: Down must not take the focus away from it.
 inline bool list_or_menu_open()
 {
     const ImGuiContext* ctx = ImGui::GetCurrentContext();
-    if (!ctx || ctx->OpenPopupStack.empty())
+    if (!ctx || ctx->OpenPopupStack.empty() || ctx->IO.WantTextInput)
         return false;
     const ImGuiWindow* top = ctx->OpenPopupStack.back().Window;
     return top && (top->Flags & ImGuiWindowFlags_Modal) == 0;

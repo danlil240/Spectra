@@ -141,6 +141,9 @@ class TopicDiscovery
     // Returns an empty TopicInfo (name == "") if not found.
     TopicInfo topic(const std::string& name) const;
 
+    // The ROS domain the node is on.
+    std::size_t domain_id() const;
+
     // Number of known topics / services / nodes.
     std::size_t topic_count() const;
     std::size_t service_count() const;

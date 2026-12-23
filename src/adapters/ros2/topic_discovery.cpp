@@ -310,6 +310,11 @@ TopicInfo TopicDiscovery::topic(const std::string& name) const
     return it->second;
 }
 
+std::size_t TopicDiscovery::domain_id() const
+{
+    return node_->get_node_base_interface()->get_context()->get_domain_id();
+}
+
 std::size_t TopicDiscovery::topic_count() const
 {
     std::lock_guard<std::mutex> lock(mutex_);

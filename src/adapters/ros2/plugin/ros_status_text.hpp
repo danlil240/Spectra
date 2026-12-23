@@ -13,6 +13,7 @@ struct RosStatus
 {
     bool        running{false};   // the node's executor spins
     std::string node;             // "/spectra_ros"
+    size_t      domain{0};        // ROS_DOMAIN_ID
     bool        sim_time{false};
     std::string bag;       // name of the open bag, empty when none
     std::string opening;   // name of a bag that is being opened, and since when
@@ -28,7 +29,8 @@ struct RosStatus
 
 inline std::string ros_status_text(const RosStatus& s)
 {
-    std::string out = s.running ? "ROS " + s.node : std::string("ROS stopped");
+    std::string out = s.running ? "ROS " + s.node + " on domain " + std::to_string(s.domain)
+                                : std::string("ROS stopped");
     if (s.sim_time)
         out += "  |  sim time";
     if (!s.bag.empty())

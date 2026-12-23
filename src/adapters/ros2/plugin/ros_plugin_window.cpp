@@ -1024,8 +1024,10 @@ RosStatus RosPluginWindow::status() const
     const RosCore&    core   = plugin_.core();
     const Ros2Bridge* bridge = core.bridge();
     RosStatus         out;
-    out.running             = bridge && bridge->state() == BridgeState::Spinning;
-    out.node                = node_name(core);
+    out.running = bridge && bridge->state() == BridgeState::Spinning;
+    out.node    = node_name(core);
+    if (bridge && bridge->node())
+        out.domain = bridge->node()->get_node_base_interface()->get_context()->get_domain_id();
     out.sim_time            = bridge && bridge->use_sim_time();
     out.waiting             = plots_->waiting().size();
     const BagPlayer* player = core.bag_player();

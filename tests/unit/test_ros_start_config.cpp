@@ -207,7 +207,7 @@ TEST(RosStatusText, NamesTheBagThatIsBeingOpened)
     s.node      = "/n";
     s.opening   = "run.mcap";
     s.opening_s = 12.4;
-    EXPECT_EQ(ros_status_text(s), "ROS /n  |  opening run.mcap (12 s)");
+    EXPECT_EQ(ros_status_text(s), "ROS /n on domain 0  |  opening run.mcap (12 s)");
 }
 
 TEST(RosStatusText, SaysWhatIsGoingOn)
@@ -216,23 +216,24 @@ TEST(RosStatusText, SaysWhatIsGoingOn)
     EXPECT_EQ(ros_status_text(s), "ROS stopped");
     s.running = true;
     s.node    = "/spectra_ros";
-    EXPECT_EQ(ros_status_text(s), "ROS /spectra_ros");
+    EXPECT_EQ(ros_status_text(s), "ROS /spectra_ros on domain 0");
     s.sim_time   = true;
     s.bag        = "run";
     s.playhead_s = 1.25;
     s.duration_s = 60;
     s.waiting    = 1;
-    EXPECT_EQ(
-        ros_status_text(s),
-        "ROS /spectra_ros  |  sim time  |  run 1.2 / 60.0 s (paused)  |  waiting for 1 topic");
+    EXPECT_EQ(ros_status_text(s),
+              "ROS /spectra_ros on domain 0  |  sim time  |  run 1.2 / 60.0 s (paused)  |  waiting "
+              "for 1 topic");
     s.bag_playing = true;
     s.waiting     = 2;
     s.sim_time    = false;
-    EXPECT_EQ(ros_status_text(s), "ROS /spectra_ros  |  run 1.2 / 60.0 s  |  waiting for 2 topics");
+    EXPECT_EQ(ros_status_text(s),
+              "ROS /spectra_ros on domain 0  |  run 1.2 / 60.0 s  |  waiting for 2 topics");
     s.bag.clear();
     s.waiting           = 0;
     s.recording         = true;
     s.recorded_s        = 12.4;
     s.recorded_messages = 345;
-    EXPECT_EQ(ros_status_text(s), "ROS /spectra_ros  |  REC 12 s, 345 messages");
+    EXPECT_EQ(ros_status_text(s), "ROS /spectra_ros on domain 0  |  REC 12 s, 345 messages");
 }

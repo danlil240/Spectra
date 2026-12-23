@@ -111,7 +111,8 @@ RosSavedState RosPluginWindow::capture_session() const
                           columns.show_hz,
                           columns.show_pubs,
                           columns.show_subs,
-                          columns.show_bw};
+                          columns.show_bw,
+                          columns.show_age};
 
     s.link_x = false;
     return state;
@@ -217,7 +218,8 @@ void RosPluginWindow::apply_panels(const RosSavedState& state)
                                                  .show_hz   = s.topic_monitor.show_hz,
                                                  .show_pubs = s.topic_monitor.show_pubs,
                                                  .show_subs = s.topic_monitor.show_subs,
-                                                 .show_bw   = s.topic_monitor.show_bw});
+                                                 .show_bw   = s.topic_monitor.show_bw,
+                                                 .show_age  = s.topic_monitor.show_age});
     apply_settings(state);
 }
 

@@ -717,7 +717,83 @@ TEST(EmbedSurface, RedrawCallback)
             surface.update(0.016f);   // the frame callback asks again
         });
     surface.set_theme("dark");
-    EXPECT_EQ(calls, 1);
+    EXPECT_EQ(calls, 2);   // reported once more, and not for ever
+}
+
+TEST(EmbedSurface, AnAnimationEndsInAHostThatPaintsInsideTheCallback)
+{
+    EmbedConfig cfg;
+    cfg.width  = 400;
+    cfg.height = 300;
+    EmbedSurface surface(cfg);
+    if (!surface.is_valid())
+        GTEST_SKIP() << "No Vulkan device";
+    auto& ax = surface.figure().subplot(1, 1, 1);
+    ax.xlim(0.0f, 1.0f);
+    ax.ylim(0.0f, 1.0f);
+    std::vector<uint8_t> pixels(400 * 300 * 4);
+    ASSERT_TRUE(surface.render_to_buffer(pixels.data()));
+
+    int        calls = 0;
+    int        depth = 0;
+    AxisLimits painted{};
+    surface.set_redraw_callback(
+        [&]()
+        {
+            EXPECT_EQ(++depth, 1);
+            ++calls;
+            EXPECT_TRUE(surface.render_to_buffer(pixels.data()));
+            painted = ax.x_limits();
+            surface.update(0.016f);
+            --depth;
+        });
+    surface.inject_scroll(0.0f, 1.0f, 200.0f, 150.0f);   // an animated zoom
+    EXPECT_GT(calls, 2);
+    EXPECT_LT(calls, 1000);
+
+    // It is over, and the last picture shows its end.
+    const AxisLimits end = ax.x_limits();
+    EXPECT_LT(end.max - end.min, 1.0);
+    EXPECT_EQ(painted.min, end.min);
+    EXPECT_EQ(painted.max, end.max);
+    calls = 0;
+    for (int i = 0; i < 10; ++i)
+        surface.update(0.016f);
+    EXPECT_EQ(calls, 0);
+    EXPECT_EQ(ax.x_limits().min, end.min);
+}
+
+// The panels slide to their places over the first pictures.
+TEST(EmbedSurface, TheUiMovesByTheTimeOfTheHost)
+{
+    const auto pictures_until_still = [](float dt)
+    {
+        EmbedConfig cfg;
+        cfg.width             = 400;
+        cfg.height            = 300;
+        cfg.show_imgui_chrome = true;
+        EmbedSurface surface(cfg);
+        if (!surface.is_valid())
+            return 0;
+        surface.figure().subplot(1, 1, 1);
+        std::vector<uint8_t> pixels(400 * 300 * 4);
+        bool                 asked = false;
+        surface.set_redraw_callback([&]() { asked = true; });
+        int pictures = 0;
+        do
+        {
+            asked = false;
+            surface.update(dt);
+            EXPECT_TRUE(surface.render_to_buffer(pixels.data()));
+            surface.update(0.0f);
+        } while (asked && ++pictures < 1000);
+        return pictures;
+    };
+    const int at_30 = pictures_until_still(1.0f / 30.0f);
+    if (at_30 == 0)
+        GTEST_SKIP() << "No Vulkan device, or nothing moves";
+    const int at_120 = pictures_until_still(1.0f / 120.0f);
+    EXPECT_GT(at_120, 2 * at_30) << at_30 << " pictures at 30 fps";
 }
 
 TEST(EmbedSurface, TooltipCallback)
@@ -1124,4 +1200,100 @@ TEST(EmbedSurface, TitlesOf2DAnd3DSubplotsShareARow)
     EXPECT_LT(t2, static_cast<int>(vp2.y));
     EXPECT_LT(t3, static_cast<int>(vp3.y));
     EXPECT_LE(std::abs(t2 - t3), 2) << "2D title top " << t2 << ", 3D title top " << t3;
+}
+
+namespace
+{
+struct CSurface
+{
+    SpectraEmbed*  embed  = spectra_embed_create(400, 300);
+    SpectraFigure* figure = spectra_embed_figure(embed);
+    SpectraAxes*   axes   = spectra_figure_subplot(figure, 1, 1, 1);
+    ~CSurface() { spectra_embed_destroy(embed); }
+
+    std::vector<uint8_t> picture() const
+    {
+        std::vector<uint8_t> pixels(400 * 300 * 4);
+        EXPECT_EQ(spectra_embed_render(embed, pixels.data()), 1);
+        return pixels;
+    }
+};
+}   // namespace
+
+TEST(EmbedCApi, UnixTimesKeepTheirSeconds)
+{
+    const double              t0 = 1766480523.0;
+    const std::vector<double> x  = {t0, t0 + 0.5, t0 + 1.0, t0 + 1.5};
+    const std::vector<double> y  = {1.0, 2.0, 3.0, 4.0};
+    for (const bool scatter : {false, true})
+    {
+        CSurface       s;
+        SpectraSeries* series = scatter
+                                    ? spectra_axes_scatter_f64(s.axes, x.data(), y.data(), 4, "a")
+                                    : spectra_axes_line_f64(s.axes, x.data(), y.data(), 4, "a");
+        ASSERT_NE(series, nullptr);
+        double lo = 0.0, hi = 0.0;
+        ASSERT_EQ(spectra_axes_get_xlim(s.axes, &lo, &hi), 1);
+        EXPECT_NEAR(lo, t0, 0.5);
+        EXPECT_NEAR(hi, t0 + 1.5, 0.5);
+
+        // A live series: only the newest points stay.
+        spectra_series_set_capacity(series, 3);
+        spectra_series_append_xy_f64(series, t0 + 100.0, 5.0);
+        const std::vector<double> more = {t0 + 101.0, t0 + 102.0};
+        spectra_series_append_data_f64(series, more.data(), y.data(), 2);
+        ASSERT_EQ(spectra_axes_get_xlim(s.axes, &lo, &hi), 1);
+        EXPECT_NEAR(lo, t0 + 100.0, 0.5);
+        EXPECT_NEAR(hi, t0 + 102.0, 0.5);
+
+        // New data in float, after a series of doubles, is absolute too.
+        const std::vector<float> xf = {1.0f, 2.0f};
+        spectra_series_set_data(series, xf.data(), xf.data(), 2);
+        spectra_series_append_xy(series, 3.0f, 3.0f);
+        ASSERT_EQ(spectra_axes_get_xlim(s.axes, &lo, &hi), 1);
+        EXPECT_NEAR(lo, 1.0, 0.5);
+        EXPECT_NEAR(hi, 3.0, 0.5);
+
+        spectra_series_set_data_f64(series, x.data(), y.data(), 4);
+        ASSERT_EQ(spectra_axes_get_xlim(s.axes, &lo, &hi), 1);
+        EXPECT_NEAR(lo, t0, 0.5);
+        spectra_axes_set_xlim_f64(s.axes, t0 + 0.25, t0 + 0.75);
+        ASSERT_EQ(spectra_axes_get_xlim(s.axes, &lo, &hi), 1);
+        EXPECT_EQ(lo, t0 + 0.25);
+        EXPECT_EQ(hi, t0 + 0.75);
+    }
+}
+
+TEST(EmbedCApi, WrongArgumentsLeaveAMessage)
+{
+    CSurface    s;
+    const float v = 1.0f;
+    EXPECT_EQ(spectra_axes_line(nullptr, &v, &v, 1, nullptr), nullptr);
+    EXPECT_STRNE(spectra_last_error(), "");
+
+    EXPECT_NE(spectra_axes_line(s.axes, &v, &v, 1, nullptr), nullptr);
+    EXPECT_STREQ(spectra_last_error(), "");
+
+    SpectraAxes* cube = spectra_figure_subplot3d(s.figure, 1, 2, 2);
+    ASSERT_NE(cube, nullptr);
+    spectra_axes_set_xlim(cube, 0.0f, 1.0f);   // a 2D call
+    EXPECT_STRNE(spectra_last_error(), "");
+}
+
+TEST(EmbedCApi, TheFigureTitleIsShownOnce)
+{
+    CSurface titled_after;
+    spectra_figure_set_title(titled_after.figure, "Title");
+
+    SpectraEmbed* e = spectra_embed_create(400, 300);
+    ASSERT_NE(e, nullptr);
+    if (spectra_embed_is_valid(e) == 0)
+        GTEST_SKIP() << "No Vulkan device";
+    spectra_figure_set_title(spectra_embed_figure(e), "Title");
+    spectra_figure_subplot(spectra_embed_figure(e), 1, 1, 1);
+    std::vector<uint8_t> titled_before(400 * 300 * 4);
+    ASSERT_EQ(spectra_embed_render(e, titled_before.data()), 1);
+    spectra_embed_destroy(e);
+
+    EXPECT_TRUE(titled_after.picture() == titled_before);
 }

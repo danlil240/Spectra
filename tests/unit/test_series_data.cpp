@@ -306,3 +306,24 @@ TEST(LineSeries, TrimToMaxPoints)
     EXPECT_FLOAT_EQ(s.x_data()[0], 3.0f);
     EXPECT_FLOAT_EQ(s.y_data()[0], 30.0f);
 }
+
+TEST(SeriesData, AScatterKeepsItsNewestPoints)
+{
+    const double              t0 = 1766480523.0;
+    const std::vector<double> x  = {t0, t0 + 0.25, t0 + 0.5, t0 + 0.75};
+    const std::vector<double> y  = {1.0, 2.0, 3.0, 4.0};
+    ScatterSeries             s(x, y);
+    s.color_values(std::vector<float>{10.0f, 20.0f, 30.0f, 40.0f});
+    s.clear_dirty();
+
+    EXPECT_EQ(s.trim_to_max_points(4), 0u);
+    EXPECT_FALSE(s.is_dirty());
+    EXPECT_EQ(s.trim_to_max_points(2), 2u);
+
+    ASSERT_EQ(s.point_count(), 2u);
+    EXPECT_TRUE(s.is_dirty());
+    EXPECT_EQ(s.x_offset() + s.x_at(0), t0 + 0.5);
+    EXPECT_EQ(s.y_offset() + s.y_at(1), 4.0);
+    ASSERT_EQ(s.color_values_data().size(), 2u);
+    EXPECT_EQ(s.color_values_data()[0], 30.0f);
+}

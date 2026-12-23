@@ -450,11 +450,23 @@ class Px4Bridge
     // one source, except those stamped from another epoch than the first.
     struct TimeAnchor
     {
-        double offset{0.0};
-        double last_src{0.0};
+        double   offset{0.0};
+        double   last_src{0.0};
+        uint32_t restarts{0};   // how often the vehicle's clock started again
     };
-    std::unordered_map<uint64_t, TimeAnchor> anchors_;
-    std::unordered_map<uint64_t, uint64_t>   anchor_of_;   // channel → its anchor
+    // How the stamps of one channel went so far (see map_time()).
+    struct ChannelClock
+    {
+        uint64_t anchor{0};
+        double   wrap_s{0.0};     // a 32-bit stamp starts again at 0 after this; 0: never
+        double   last_src{0.0};   // without the wraps
+        double   last_rx{0.0};
+        uint32_t restarts{0};   // of the anchor, when the last message came
+        bool     went_back{false};
+        double   back_src{0.0};   // the stamp that was older than the one before
+    };
+    std::unordered_map<uint64_t, TimeAnchor>   anchors_;
+    std::unordered_map<uint64_t, ChannelClock> clocks_;
 
     StateCallback      state_cb_;
     mutable std::mutex error_mutex_;

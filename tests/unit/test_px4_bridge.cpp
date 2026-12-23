@@ -878,3 +878,176 @@ TEST(Px4BridgeStream, EverySplitGivesTheSameFrames)
         EXPECT_EQ(bridge.packets_lost(), 0u);
     }
 }
+
+// ---------------------------------------------------------------------------
+// Time stamps: repeated, late, wrapped, restarted
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+std::vector<uint8_t> altitude_frame(double boot_s)   // 64-bit microseconds
+{
+    std::vector<uint8_t> p(32, 0);
+    put<uint64_t>(p, 0, static_cast<uint64_t>(std::llround(boot_s * 1e6)));
+    put<float>(p, 8, 1.0f);
+    return make_frame(true, 141, 47, p);
+}
+
+std::vector<uint8_t> servo_frame(double boot_s)   // the low 32 bits of the microseconds
+{
+    std::vector<uint8_t> p(37, 0);
+    put<uint32_t>(p, 0, static_cast<uint32_t>(std::llround(boot_s * 1e6)));
+    p[20] = 1;
+    return make_frame(true, 36, 222, p);
+}
+
+std::vector<uint8_t> home_frame(double set_at_s)   // stamped with the time home was set
+{
+    std::vector<uint8_t> p(60, 0);
+    put<uint64_t>(p, 52, static_cast<uint64_t>(std::llround(set_at_s * 1e6)));
+    return make_frame(true, 242, 104, p);
+}
+
+double latest_time(const Px4Bridge& b, const std::string& channel)
+{
+    const auto m = b.channel_latest(channel);
+    if (!m)
+    {
+        ADD_FAILURE() << "no channel " << channel;
+        return std::nan("");
+    }
+    return m->time_s;
+}
+
+// A bridge on a clock the test sets; `now` is also the session time.
+struct ClockedBridge
+{
+    double    now = 0.0;
+    Px4Bridge bridge;
+    ClockedBridge()
+    {
+        bridge.set_clock([this]() { return now; });
+        bridge.begin_session();
+        bridge.begin_listening();
+    }
+};
+
+}   // namespace
+
+TEST(Px4BridgeTime, ARepeatedOldHomePositionMovesNoOtherMessage)
+{
+    ClockedBridge c;
+    // Connected 100 s after boot; home is set 30 s later and repeated every 2 s.
+    for (int i = 0; i <= 1300; ++i)
+    {
+        c.now = 0.1 * i;
+        feed(c.bridge, altitude_frame(100.0 + c.now));
+        if (i >= 300 && i % 20 == 0)
+        {
+            feed(c.bridge, home_frame(130.0));
+            ASSERT_NEAR(latest_time(c.bridge, "HOME_POSITION"), c.now, 1e-6);
+        }
+        ASSERT_NEAR(latest_time(c.bridge, "ALTITUDE"), c.now, 1e-6);
+    }
+}
+
+TEST(Px4BridgeTime, AnOldHomePositionThatComesFirstSetsNoOffset)
+{
+    ClockedBridge c;
+    c.now = 1.0;
+    feed(c.bridge, home_frame(80.0));   // home was set 20 s ago
+    feed(c.bridge, altitude_frame(100.0));
+    EXPECT_NEAR(latest_time(c.bridge, "ALTITUDE"), 1.0, 1e-6);
+}
+
+TEST(Px4BridgeTime, MicrosecondsOf32BitsWrapWithoutAJump)
+{
+    // Uptime 4200 s to 4400 s; the 32-bit stamp starts again at 4294.97 s.
+    for (const bool servo_first : {false, true})
+    {
+        ClockedBridge c;
+        for (int i = 0; i <= 1000; ++i)
+        {
+            c.now = 0.2 * i;
+            if (servo_first)
+                feed(c.bridge, servo_frame(4200.0 + c.now));
+            feed(c.bridge, altitude_frame(4200.0 + c.now));
+            if (!servo_first)
+                feed(c.bridge, servo_frame(4200.0 + c.now));
+            ASSERT_NEAR(latest_time(c.bridge, "ALTITUDE"), c.now, 1e-6);
+            ASSERT_NEAR(latest_time(c.bridge, "SERVO_OUTPUT_RAW"), c.now, 1e-6);
+        }
+    }
+}
+
+TEST(Px4BridgeTime, ASessionThatStartsAfterTheWrapHasOneTimeBase)
+{
+    ClockedBridge c;
+    for (int i = 0; i <= 50; ++i)
+    {
+        c.now = 0.2 * i;
+        feed(c.bridge, altitude_frame(9000.0 + c.now));
+        // Sent late the first time: the offset is still that of the source.
+        feed(c.bridge, servo_frame(9000.0 + c.now - (i == 0 ? 0.5 : 0.0)));
+    }
+    EXPECT_NEAR(latest_time(c.bridge, "SERVO_OUTPUT_RAW"), c.now, 1e-6);
+}
+
+TEST(Px4BridgeTime, AWrapDuringALinkOutageGoesOn)
+{
+    ClockedBridge c;
+    feed(c.bridge, altitude_frame(4200.0));
+    feed(c.bridge, servo_frame(4200.0));
+    c.now = 200.0;   // 200 s without the link
+    feed(c.bridge, servo_frame(4400.0));
+    EXPECT_NEAR(latest_time(c.bridge, "SERVO_OUTPUT_RAW"), 200.0, 1e-6);
+    feed(c.bridge, altitude_frame(4400.0));
+    EXPECT_NEAR(latest_time(c.bridge, "ALTITUDE"), 200.0, 1e-6);
+}
+
+TEST(Px4BridgeTime, ALateDatagramChangesNothingForTheNextOnes)
+{
+    ClockedBridge c;
+    for (int i = 0; i <= 100; ++i)
+    {
+        c.now = 0.1 * i;
+        feed(c.bridge, altitude_frame(500.0 + c.now));
+        if (i == 50)
+        {
+            feed(c.bridge, altitude_frame(503.0));   // 2 s late: keeps its own time
+            EXPECT_NEAR(latest_time(c.bridge, "ALTITUDE"), 3.0, 1e-6);
+        }
+        else
+            ASSERT_NEAR(latest_time(c.bridge, "ALTITUDE"), c.now, 1e-6);
+    }
+}
+
+TEST(Px4BridgeTime, ARebootStartsAgainAtNow)
+{
+    // Rebooted after 1000 s and, close to the wrap of the 32-bit stamp, 4100 s.
+    for (const double uptime : {1000.0, 4100.0})
+    {
+        ClockedBridge c;
+        for (int i = 0; i <= 100; ++i)
+        {
+            c.now = 0.1 * i;
+            feed(c.bridge, altitude_frame(uptime + c.now));
+            feed(c.bridge, servo_frame(uptime + c.now));
+        }
+        // 20 s later it is back, 5 s after its boot.
+        double last = 0.0;
+        for (int i = 0; i <= 100; ++i)
+        {
+            c.now = 30.0 + 0.1 * i;
+            for (const auto& f : {servo_frame(5.0 + 0.1 * i), altitude_frame(5.0 + 0.1 * i)})
+                feed(c.bridge, f);
+            if (i == 0)
+                continue;   // one old stamp may be a late datagram
+            ASSERT_NEAR(latest_time(c.bridge, "SERVO_OUTPUT_RAW"), c.now, 0.11);
+            ASSERT_NEAR(latest_time(c.bridge, "ALTITUDE"), c.now, 0.11);
+            ASSERT_GT(latest_time(c.bridge, "ALTITUDE"), last);
+            last = latest_time(c.bridge, "ALTITUDE");
+        }
+    }
+}

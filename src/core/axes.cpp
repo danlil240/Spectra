@@ -412,6 +412,8 @@ void Axes::xlim(double min, double max)
 {
     // Explicit X limits freeze live follow, but keep the configured buffer so
     // users can resume via the Live button.
+    if (!std::isfinite(min) || !std::isfinite(max))
+        return;   // nothing can be drawn between them
     presented_buffer_following_ = false;
     xlim_                       = AxisLimits{min, max};
     if (event_system_)
@@ -442,6 +444,8 @@ void Axes::ylim(double min, double max)
 {
     // Y overrides are independent from live X-follow: callers can keep a
     // streaming time window while locking or zooming the Y axis manually.
+    if (!std::isfinite(min) || !std::isfinite(max))
+        return;
     ylim_ = AxisLimits{min, max};
     if (event_system_)
     {

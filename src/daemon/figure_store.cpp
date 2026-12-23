@@ -798,7 +798,8 @@ bool FigureStore::set_properties(uint64_t                  figure_id,
                                                       "other clients cannot change it"
                                               : "Figure not found");
     const std::string bad_state =
-        "The state does not verify, or a property ID is not one of the node's";
+        "The state does not verify, a limit is not finite, or a property ID is not one of the "
+        "node's";
     auto has = [&](auto prop)
     { return std::find(props.begin(), props.end(), static_cast<uint16_t>(prop)) != props.end(); };
 

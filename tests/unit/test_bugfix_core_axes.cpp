@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <gtest/gtest.h>
 #include <spectra/axes.hpp>
+#include <spectra/axes3d.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series_stats.hpp>
@@ -354,4 +355,26 @@ TEST(BugfixCoreAxes, AutoFitFallsBackToHiddenWhenNothingVisible)
     EXPECT_DOUBLE_EQ(ax.y_limits().min, 5.0);
     EXPECT_DOUBLE_EQ(ax.y_limits().max, 7.0);
     EXPECT_DOUBLE_EQ(ax.x_limits().max, 2.0);
+}
+
+// NaN limits (the minimum of data with a gap) gave an empty plot, and a window
+// that drew all the time.
+TEST(BugfixCoreAxes, LimitsThatAreNotNumbersAreIgnored)
+{
+    const double nan = std::nan("");
+    const double inf = HUGE_VAL;
+    Axes         ax;
+    ax.xlim(nan, 1.0);
+    EXPECT_FALSE(ax.explicit_xlim());
+    ax.xlim(2.0, 3.0);
+    ax.ylim(4.0, 5.0);
+    ax.xlim(0.0, inf);
+    ax.ylim(0.0, nan);
+    EXPECT_DOUBLE_EQ(ax.x_limits().min, 2.0);
+    EXPECT_DOUBLE_EQ(ax.y_limits().max, 5.0);
+
+    Axes3D ax3;
+    ax3.zlim(2.0, 3.0);
+    ax3.zlim(nan, nan);
+    EXPECT_DOUBLE_EQ(ax3.z_limits().min, 2.0);
 }

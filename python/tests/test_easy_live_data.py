@@ -23,6 +23,10 @@ def easy(session, monkeypatch):  # noqa: F811
     return state
 
 
+def _axes(easy):
+    return _doc(easy._session, easy._current_fig.id)["axes"][0]["axes"][1]
+
+
 def _series(easy):
     if easy._current_fig is None:
         return []
@@ -63,6 +67,21 @@ def test_an_unknown_keyword_is_an_error(easy, call):
     with pytest.raises(TypeError, match="'colour'; did you mean 'color'"):
         call(colour="red")
     assert _series(easy) == []
+
+
+def test_limits_must_be_finite(easy):
+    sp.plot([0, 1], [1, 2])
+    nan, inf = float("nan"), float("inf")
+    ax = easy._current_axes
+    for call in (sp.xlim, sp.ylim, ax.set_xlim, ax.set_ylim):
+        for limits in ((nan, 1.0), (0.0, inf)):
+            with pytest.raises(ValueError, match="finite"):
+                call(*limits)
+    before = _axes(easy)["y_limits"]
+    # A client without that check.
+    with pytest.raises(sp.BackendError, match="finite"):
+        ax._set_properties({"y_limits": (0.0, nan)})
+    assert _axes(easy)["y_limits"] == before
 
 
 class _Column:

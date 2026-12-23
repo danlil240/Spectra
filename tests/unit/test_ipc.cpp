@@ -345,7 +345,9 @@ TEST(IpcMessage, MagicBytes)
 // A socket path of this process in the directory Spectra uses.
 static std::string socket_path(const std::string& name)
 {
-    return runtime_dir() + "/spectra-" + name + "-" + std::to_string(::getpid()) + ".sock";
+    const std::string dir = runtime_dir();
+    std::filesystem::create_directories(dir);
+    return dir + "/spectra-" + name + "-" + std::to_string(::getpid()) + ".sock";
 }
 
 TEST(IpcTransport, DefaultSocketPath)

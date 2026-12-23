@@ -151,7 +151,8 @@ int poll_sockets(std::span<PollSocket> sockets, int timeout_ms);
 
 // Directory used for Spectra's Unix sockets: $XDG_RUNTIME_DIR when set and
 // short enough for a `spectra-<pid>.sock` path to fit in sun_path, otherwise
-// std::filesystem::temp_directory_path() ($TMPDIR or /tmp).
+// std::filesystem::temp_directory_path() ($TMPDIR or /tmp).  On Windows always
+// %TEMP%\spectra, which Server::listen() makes when needed.
 // All components (app, daemon, publishers) must agree on it for discovery.
 std::string runtime_dir();
 

@@ -12,6 +12,7 @@
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <vector>
 
 #include <spectra/logger.hpp>
 
@@ -27,6 +28,7 @@
     #endif
 // clang-format off
     #include <winsock2.h>   // before windows.h
+    #include <aclapi.h>
     #include <afunix.h>
     #include <windows.h>
 // clang-format on
@@ -52,6 +54,7 @@ struct FileId
 {
     bool     exists    = false;
     bool     is_socket = false;
+    bool     foreign   = false;   // Windows: made by another account
     uint64_t dev       = 0;
     uint64_t ino       = 0;
 };
@@ -133,16 +136,90 @@ void set_nonblocking(int fd, bool on)
     ::ioctlsocket(native(fd), FIONBIO, &mode);
 }
 
+// Opens the file itself, also when it is a socket or a link.
+HANDLE open_file(const std::string& path, DWORD access)
+{
+    return ::CreateFileW(spectra::path_from_utf8(path).c_str(),
+                         access,
+                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                         nullptr,
+                         OPEN_EXISTING,
+                         FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+                         nullptr);
+}
+
+// The security identifier of the account this process runs as; empty when unknown.
+std::vector<BYTE> own_account()
+{
+    std::vector<BYTE> sid;
+    HANDLE            token = nullptr;
+    if (!::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &token))
+        return sid;
+    alignas(TOKEN_USER) BYTE user[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+    DWORD                    size = 0;
+    if (::GetTokenInformation(token, TokenUser, user, sizeof(user), &size))
+    {
+        const auto* own = static_cast<const BYTE*>(reinterpret_cast<TOKEN_USER*>(user)->User.Sid);
+        sid.assign(own, own + ::GetLengthSid(const_cast<BYTE*>(own)));
+    }
+    ::CloseHandle(token);
+    return sid;
+}
+
+// Whether another account made the open file @p h.  An elevated process makes
+// files that belong to the administrators, who can read everything anyway.
+bool is_foreign(HANDLE h)
+{
+    PSID                 owner      = nullptr;
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (::GetSecurityInfo(h,
+                          SE_FILE_OBJECT,
+                          OWNER_SECURITY_INFORMATION,
+                          &owner,
+                          nullptr,
+                          nullptr,
+                          nullptr,
+                          &descriptor)
+        != ERROR_SUCCESS)
+        return true;
+    std::vector<BYTE> own     = own_account();
+    const bool        trusted = owner
+                         && ((!own.empty() && ::EqualSid(owner, own.data()))
+                             || ::IsWellKnownSid(owner, WinBuiltinAdministratorsSid)
+                             || ::IsWellKnownSid(owner, WinLocalSystemSid));
+    ::LocalFree(descriptor);
+    return !trusted;
+}
+
+// Gives this account, and nobody else, access to the file: what its directory
+// would pass on to it is dropped.
+bool make_private(const std::string& path)
+{
+    std::vector<BYTE> own = own_account();
+    alignas(ACL) BYTE list[sizeof(ACL) + sizeof(ACCESS_ALLOWED_ACE) + SECURITY_MAX_SID_SIZE];
+    auto*             acl = reinterpret_cast<ACL*>(list);
+    if (own.empty() || !::InitializeAcl(acl, sizeof(list), ACL_REVISION)
+        || !::AddAccessAllowedAce(acl, ACL_REVISION, FILE_ALL_ACCESS, own.data()))
+        return false;
+    HANDLE h = open_file(path, READ_CONTROL | WRITE_DAC);
+    if (h == INVALID_HANDLE_VALUE)
+        return false;
+    const DWORD error =
+        ::SetSecurityInfo(h,
+                          SE_FILE_OBJECT,
+                          DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                          nullptr,
+                          nullptr,
+                          acl,
+                          nullptr);
+    ::CloseHandle(h);
+    return error == ERROR_SUCCESS;
+}
+
 // std::nullopt: could not tell.
 std::optional<FileId> file_at(const std::string& path)
 {
-    HANDLE h = ::CreateFileW(spectra::path_from_utf8(path).c_str(),
-                             FILE_READ_ATTRIBUTES,
-                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                             nullptr,
-                             OPEN_EXISTING,
-                             FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
-                             nullptr);
+    HANDLE h = open_file(path, FILE_READ_ATTRIBUTES | READ_CONTROL);
     if (h == INVALID_HANDLE_VALUE)
     {
         const DWORD error = ::GetLastError();
@@ -155,6 +232,7 @@ std::optional<FileId> file_at(const std::string& path)
     const bool                 known =
         ::GetFileInformationByHandle(h, &info)
         && ::GetFileInformationByHandleEx(h, FileAttributeTagInfo, &tag, sizeof(tag));
+    const bool foreign = known && is_foreign(h);
     ::CloseHandle(h);
     if (!known)
         return std::nullopt;
@@ -164,8 +242,9 @@ std::optional<FileId> file_at(const std::string& path)
     id.exists    = true;
     id.is_socket = (tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0
                    && tag.ReparseTag == UNIX_SOCKET_TAG;
-    id.dev = info.dwVolumeSerialNumber;
-    id.ino = (static_cast<uint64_t>(info.nFileIndexHigh) << 32) | info.nFileIndexLow;
+    id.foreign = foreign;
+    id.dev     = info.dwVolumeSerialNumber;
+    id.ino     = (static_cast<uint64_t>(info.nFileIndexHigh) << 32) | info.nFileIndexLow;
     return id;
 }
 
@@ -174,12 +253,16 @@ bool remove_file(const std::string& path)
     return ::DeleteFileW(spectra::path_from_utf8(path).c_str()) != 0;
 }
 
-// TODO(port): the socket file gets the access list of its directory, and that of
-// the temp directory can let other accounts in.  Set an owner-only list here,
-// before listen(): until then nobody can connect.
+// Creates the socket file owner-only.  Nobody can connect before listen(), so
+// it may get its access list after bind().
 bool bind_private(int fd, const sockaddr_un& addr)
 {
-    return ::bind(native(fd), reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) == 0;
+    if (::bind(native(fd), reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) != 0)
+        return false;
+    if (make_private(addr.sun_path))
+        return true;
+    remove_file(addr.sun_path);
+    return false;
 }
 
 #else
@@ -515,6 +598,14 @@ bool Server::listen(const std::string& path)
     const auto addr = address_of(path);
     if (!addr)
         return false;
+#ifdef _WIN32
+    // Not the temp directory itself, so it may not exist yet.
+    if (const auto dir = path_from_utf8(runtime_dir()); path_from_utf8(path).parent_path() == dir)
+    {
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+    }
+#endif
     const int fd = new_socket();
     if (fd < 0)
         return false;
@@ -603,6 +694,12 @@ std::unique_ptr<Connection> Client::connect(const std::string& path)
     const auto addr = address_of(path);
     if (!addr)
         return nullptr;
+    // On Windows others may be able to put a socket where clients look for one.
+    if (const auto file = file_at(path); file && file->foreign)
+    {
+        SPECTRA_LOG_WARN("ipc", "Not connecting to {}: it belongs to another account", path);
+        return nullptr;
+    }
     const int fd = new_socket();
     if (fd < 0)
         return nullptr;
@@ -659,7 +756,9 @@ int poll_sockets(std::span<PollSocket> sockets, int timeout_ms)
 
 std::string runtime_dir()
 {
-    // Keep in sync with _runtime_socket_dir() in python/spectra/_launcher.py.
+    // Keep in sync with _runtime_socket_dir() in python/spectra/_launcher.py
+    // and runtime_socket_dir() in rust/src/launcher.rs.
+#ifndef _WIN32
     const char* xdg = std::getenv("XDG_RUNTIME_DIR");
     if (xdg && xdg[0] != '\0')
     {
@@ -671,6 +770,7 @@ std::string runtime_dir()
             return xdg;
         SPECTRA_LOG_DEBUG("ipc", "XDG_RUNTIME_DIR too long for a Unix socket; using temp dir");
     }
+#endif
 
     std::error_code ec;
     auto            tmp = std::filesystem::temp_directory_path(ec);
@@ -686,6 +786,9 @@ std::string runtime_dir()
         dir = "/tmp";   // invalid $TMPDIR: same fallback as the Python launcher
 #endif
     }
+#ifdef _WIN32
+    dir += "/spectra";   // %TEMP% holds thousands of files, and clients list this one
+#endif
     return dir;
 }
 

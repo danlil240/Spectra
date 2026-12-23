@@ -16,19 +16,16 @@ from ._log import log
 
 
 def connect_unix_socket(path: str, timeout: Optional[float]) -> socket.socket:
-    """A socket connected to the Unix domain socket at *path*.
-
-    Windows has these sockets (since 10 1803) but Python's ``socket`` module does
-    not offer their address family there: the connect goes through Winsock, and
-    everything after it through the usual socket object.
-    """
+    """A socket connected to the Unix domain socket at *path*."""
     family = getattr(socket, "AF_UNIX", None)
     if family is None and sys.platform != "win32":
         raise OSError("AF_UNIX sockets are not supported on this platform")
     sock = socket.socket(1 if family is None else family, socket.SOCK_STREAM)
     try:
         if family is None:
-            _winsock_connect(sock, path)   # answers at once: the peer is on this machine
+            from . import _windows
+
+            _windows.connect(sock, path)   # answers at once: the peer is on this machine
             sock.settimeout(timeout)
         else:
             sock.settimeout(timeout)
@@ -37,22 +34,6 @@ def connect_unix_socket(path: str, timeout: Optional[float]) -> socket.socket:
         sock.close()
         raise
     return sock
-
-
-def _winsock_connect(sock: socket.socket, path: str) -> None:
-    name = path.encode("utf-8")
-    if len(name) > 107:
-        raise OSError(f"socket path is too long ({len(name)} bytes, limit 107): {path}")
-
-    class SockaddrUn(ctypes.Structure):
-        _fields_ = [("family", ctypes.c_ushort), ("path", ctypes.c_char * 108)]
-
-    winsock = ctypes.WinDLL("ws2_32")
-    winsock.connect.argtypes = [ctypes.c_size_t, ctypes.c_void_p, ctypes.c_int]
-    address = SockaddrUn(1, name)
-    if winsock.connect(sock.fileno(), ctypes.byref(address), ctypes.sizeof(address)) != 0:
-        code = winsock.WSAGetLastError()
-        raise OSError(None, ctypes.FormatError(code), path, code)
 
 
 class Transport:

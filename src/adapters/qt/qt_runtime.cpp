@@ -552,6 +552,11 @@ void QtRuntime::mark_swapchain_dirty()
     mark_swapchain_dirty(primary_window_);
 }
 
+bool QtRuntime::device_lost() const
+{
+    return backend_ && backend_->is_device_lost();
+}
+
 bool QtRuntime::begin_frame(QWindow* window)
 {
     if (!initialized_ || !window || !backend_ || !renderer_)

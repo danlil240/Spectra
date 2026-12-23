@@ -10,6 +10,7 @@
 #include "data/block_bounds.hpp"
 #include "data/column.hpp"
 #include "core/stored_samples.hpp"
+#include "data/line_breaks.hpp"
 #include "data/mapped_file.hpp"
 #include "data/minmax_levels.hpp"
 
@@ -23,6 +24,7 @@ struct ChunkedLineSeries::Impl
 
     // Derived from the columns; each catches up when it is asked.
     data::MinMaxLevels levels;   // of y, while lod_enabled
+    data::LineBreaks   breaks;
     data::BlockBounds  x_bounds;
     data::BlockBounds  y_bounds;
 
@@ -43,6 +45,7 @@ struct ChunkedLineSeries::Impl
         x.clear();
         y.clear();
         levels.clear();
+        breaks.clear();
         x_bounds.clear();
         y_bounds.clear();
         x_sorted  = true;
@@ -85,12 +88,18 @@ struct ChunkedLineSeries::Impl
         return lo;
     }
 
-    // Points of [lo, hi) to draw with a budget; `ends` keeps lo and hi - 1.
-    std::vector<std::size_t> select(std::size_t lo, std::size_t hi, std::size_t max, bool ends);
+    // Points of [lo, hi), which are `width` wide in x, to draw with a budget;
+    // `ends` keeps lo and hi - 1.
+    std::vector<std::size_t> select(std::size_t lo,
+                                    std::size_t hi,
+                                    double      width,
+                                    std::size_t max,
+                                    bool        ends);
 };
 
 std::vector<std::size_t> ChunkedLineSeries::Impl::select(std::size_t lo,
                                                          std::size_t hi,
+                                                         double      width,
                                                          std::size_t max,
                                                          bool        ends)
 {
@@ -108,6 +117,7 @@ std::vector<std::size_t> ChunkedLineSeries::Impl::select(std::size_t lo,
 
     if (lod_enabled)
         levels.update(y);
+    breaks.update(x, y);
 
     // Buckets of 2^shift points, two points each, aligned to the stream index:
     // they stay the same points while data is appended and the view moves.
@@ -119,8 +129,19 @@ std::vector<std::size_t> ChunkedLineSeries::Impl::select(std::size_t lo,
     const auto          buckets = [&] { return ((end - 1) >> shift) - (begin >> shift) + 1; };
     while (buckets() > 1 && 2 * buckets() > budget)
         ++shift;
+    // Breaks of the line that are wide enough to see at this resolution.
+    // Narrower ones are samples missing here and there: drawing those would
+    // tear the line apart in every bucket.
+    const auto visible_breaks = [&]
+    { return breaks.wider_than(width / static_cast<double>(buckets()), begin, end, buckets()); };
+    std::vector<std::uint64_t> wide = visible_breaks();
+    while (buckets() > 1 && 2 * buckets() + wide.size() > budget)
+    {
+        ++shift;
+        wide = visible_breaks();
+    }
 
-    out.reserve(2 * buckets() + 2);
+    out.reserve(2 * buckets() + wide.size() + 2);
     if (ends)
         out.push_back(lo);
     const auto add = [&](std::uint64_t i)
@@ -129,15 +150,22 @@ std::vector<std::size_t> ChunkedLineSeries::Impl::select(std::size_t lo,
         if (out.empty() || out.back() != at)
             out.push_back(at);
     };
+    auto       next_break = wide.begin();
+    const auto add_sample = [&](std::uint64_t i)
+    {
+        while (next_break != wide.end() && *next_break < i)
+            add(*next_break++);
+        add(i);
+    };
     for (std::uint64_t b = begin >> shift; b <= (end - 1) >> shift; ++b)
     {
         const data::MinMax m =
             levels.find(y, std::max(begin, b << shift), std::min(end, (b + 1) << shift));
-        add(std::min(m.lo, m.hi));
-        add(std::max(m.lo, m.hi));
+        add_sample(std::min(m.lo, m.hi));
+        add_sample(std::max(m.lo, m.hi));
     }
     if (ends)
-        add(end - 1);
+        add_sample(end - 1);
 
     if (levels.level_count() > 0 && shift >= data::MinMaxLevels::FIRST_SHIFT)
     {
@@ -414,7 +442,8 @@ std::size_t ChunkedLineSeries::point_count() const
 
 std::size_t ChunkedLineSeries::memory_bytes() const
 {
-    return impl_->x.memory_bytes() + impl_->y.memory_bytes() + impl_->levels.memory_bytes();
+    return impl_->x.memory_bytes() + impl_->y.memory_bytes() + impl_->levels.memory_bytes()
+           + impl_->breaks.memory_bytes();
 }
 
 ChunkedLineSeries::DataBounds ChunkedLineSeries::data_bounds() const
@@ -485,6 +514,17 @@ std::size_t ChunkedLineSeries::lower_index(double x) const
     return impl_->partition(0, [x](double v) { return v < x; });
 }
 
+// How wide points [lo, hi) are in x.
+double ChunkedLineSeries::shown_width(std::size_t lo, std::size_t hi) const
+{
+    if (hi <= lo)
+        return 0.0;
+    if (impl_->sorted())
+        return impl_->x[hi - 1] - impl_->x[lo];
+    const DataBounds bounds = data_bounds();
+    return bounds.has_x ? bounds.x_max - bounds.x_min : 0.0;
+}
+
 std::vector<std::size_t> ChunkedLineSeries::visible_points(double      x_min,
                                                            double      x_max,
                                                            std::size_t max_points) const
@@ -500,7 +540,7 @@ std::vector<std::size_t> ChunkedLineSeries::visible_points(double      x_min,
         lo -= lo > 0 ? 1 : 0;
         hi += hi < impl_->x.size() ? 1 : 0;
     }
-    return impl_->select(lo, hi, max_points, true);
+    return impl_->select(lo, hi, shown_width(lo, hi), max_points, true);
 }
 
 ChunkedLineSeries::VisibleData ChunkedLineSeries::visible_data(float       x_min,
@@ -521,7 +561,7 @@ ChunkedLineSeries::VisibleData ChunkedLineSeries::visible_data(float       x_min
         hi                = impl_->partition(lo, [to](double v) { return v <= to; });
     }
 
-    const auto  points = impl_->select(lo, hi, max_points, false);
+    const auto  points = impl_->select(lo, hi, shown_width(lo, hi), max_points, false);
     VisibleData out;
     out.x.reserve(points.size());
     out.y.reserve(points.size());

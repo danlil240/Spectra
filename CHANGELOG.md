@@ -101,6 +101,8 @@ summarise the main changes rather than listing every commit.
 - The example launch files in `examples/ros2_launch` passed `--window`, which `spectra-ros` does not
   have, and several topics as one argument it could not read. They now plot what they say; their
   `window` argument is gone.
+- A line broken by NaN at a jump in time was drawn across the jump when it was zoomed out (lines of
+  chunked series, such as live streams and flight logs).
 
 ## [0.7.0] - 2026-12-22
 

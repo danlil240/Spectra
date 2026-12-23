@@ -5,7 +5,6 @@
 
 #include <gtest/gtest.h>
 
-#include <algorithm>
 #include <atomic>
 #include <memory>
 #include <vector>
@@ -61,51 +60,59 @@ bool has_message(const ipc::Connection& conn)
     return ipc::poll_sockets({&socket, 1}, 0) == 1;
 }
 
-// A C++ app with one figure, in a window of its own.
+// A window that shows one figure.
+struct FakeWindow
+{
+    // Takes the window of @p figure_id, which is starting.
+    FakeWindow(FakeBackend& backend, uint64_t figure_id)
+        : b(backend), slot(b.clients.size()), conn(b.connect(daemon::ClientType::AGENT))
+    {
+        for (const auto id : b.graph.all_window_ids())
+        {
+            if (b.graph.figures_for_window(id) == std::vector<uint64_t>{figure_id})
+                b.clients[slot].window_id = id;
+        }
+        EXPECT_NE(b.clients[slot].window_id, ipc::INVALID_WINDOW);
+    }
+
+    void user_closes()
+    {
+        ipc::Message m;
+        m.header.type = ipc::MessageType::EVT_WINDOW;
+        daemon::handle_evt_window(b.ctx, b.clients[slot], m);
+        b.clients[slot].window_id = ipc::INVALID_WINDOW;
+    }
+
+    void crashes()
+    {
+        b.clients[slot].conn->close();
+        daemon::release_client_slot(b.ctx, b.clients[slot], "agent_lost");
+    }
+
+    FakeBackend&                     b;
+    size_t                           slot;
+    std::unique_ptr<ipc::Connection> conn;
+};
+
+// A C++ app that sends one figure.
 struct FakeApp
 {
-    explicit FakeApp(FakeBackend& backend) : b(backend), conn(b.connect(daemon::ClientType::APP))
-    {
-        const size_t slot = b.clients.size() - 1;
-        // It has just connected: its first window is still to come.
-        daemon::end_apps_without_windows(b.ctx);
-        EXPECT_FALSE(has_message(*conn));
+    static constexpr uint64_t FIGURE = 100;
 
-        const auto                before = b.graph.all_window_ids();
+    explicit FakeApp(FakeBackend& backend)
+        : b(backend), slot(b.clients.size()), conn(b.connect(daemon::ClientType::APP))
+    {
+    }
+
+    void sends_its_figure()
+    {
         ipc::StateSnapshotPayload snap;
         snap.figures.resize(1);
-        snap.figures[0].figure_id = 100;
+        snap.figures[0].figure_id = FIGURE;
         ipc::Message m;
         m.header.type = ipc::MessageType::STATE_SNAPSHOT;
         m.payload     = ipc::encode_state_snapshot(snap);
         daemon::handle_state_snapshot(b.ctx, b.clients[slot], m);
-
-        // The window is starting.
-        daemon::end_apps_without_windows(b.ctx);
-        EXPECT_FALSE(has_message(*conn));
-
-        window_conn = b.connect(daemon::ClientType::AGENT);
-        window_slot = b.clients.size() - 1;
-        for (const auto id : b.graph.all_window_ids())
-        {
-            if (std::find(before.begin(), before.end(), id) == before.end())
-                b.clients[window_slot].window_id = id;
-        }
-        EXPECT_NE(b.clients[window_slot].window_id, ipc::INVALID_WINDOW);
-    }
-
-    void user_closes_window()
-    {
-        ipc::Message m;
-        m.header.type = ipc::MessageType::EVT_WINDOW;
-        daemon::handle_evt_window(b.ctx, b.clients[window_slot], m);
-        b.clients[window_slot].window_id = ipc::INVALID_WINDOW;
-    }
-
-    void window_crashes()
-    {
-        b.clients[window_slot].conn->close();
-        daemon::release_client_slot(b.ctx, b.clients[window_slot], "agent_lost");
     }
 
     // Whether the backend tells it to end now.
@@ -119,10 +126,18 @@ struct FakeApp
     }
 
     FakeBackend&                     b;
+    size_t                           slot;
     std::unique_ptr<ipc::Connection> conn;
-    std::unique_ptr<ipc::Connection> window_conn;
-    size_t                           window_slot = 0;
 };
+
+// The window of a Python session that uses the same backend.
+FakeWindow python_window(FakeBackend& b)
+{
+    constexpr uint64_t FIGURE = 200;
+    b.graph.register_figure(FIGURE, "Python");
+    EXPECT_TRUE(b.graph.assign_figure(FIGURE, b.graph.add_agent(0, -1)));
+    return {b, FIGURE};
+}
 
 }   // namespace
 
@@ -130,37 +145,39 @@ TEST(AppWindows, AnAppIsToldToEndWhenItsLastWindowCloses)
 {
     FakeBackend b;
     FakeApp     app(b);
+    EXPECT_FALSE(app.is_told_to_end()) << "its first window is still to come";
+    app.sends_its_figure();
+    EXPECT_FALSE(app.is_told_to_end()) << "its window is starting";
+    FakeWindow window(b, FakeApp::FIGURE);
     EXPECT_FALSE(app.is_told_to_end());
 
-    app.user_closes_window();
+    window.user_closes();
     EXPECT_TRUE(app.is_told_to_end());
     EXPECT_FALSE(app.is_told_to_end()) << "told twice";
 }
 
-TEST(AppWindows, AnAppLivesOnWhileAnotherWindowShowsItsFigures)
+TEST(AppWindows, AnAppLivesOnWhileAnotherWindowShowsItsFigure)
 {
     FakeBackend b;
-    FakeApp     first(b);
-    FakeApp     second(b);
+    FakeApp     app(b);
+    app.sends_its_figure();
+    FakeWindow window(b, FakeApp::FIGURE);
+    FakeWindow python = python_window(b);
 
-    // The figure of the closed window moves to the other one.
-    first.user_closes_window();
-    EXPECT_FALSE(first.is_told_to_end());
-    EXPECT_FALSE(second.is_told_to_end());
-
-    second.user_closes_window();
-    daemon::end_apps_without_windows(b.ctx);
-    EXPECT_TRUE(has_message(*first.conn));
-    EXPECT_TRUE(has_message(*second.conn));
+    window.user_closes();   // its figure moves to the other window
+    EXPECT_FALSE(app.is_told_to_end());
+    python.user_closes();
+    EXPECT_TRUE(app.is_told_to_end());
 }
 
-TEST(AppWindows, AnAppEndsWhenItsWindowCrashesThoughAnotherAppHasOne)
+TEST(AppWindows, AnAppEndsWhenItsWindowCrashesBesideAnotherWindow)
 {
     FakeBackend b;
-    FakeApp     first(b);
-    FakeApp     second(b);
+    FakeApp     app(b);
+    app.sends_its_figure();
+    FakeWindow window(b, FakeApp::FIGURE);
+    FakeWindow python = python_window(b);
 
-    first.window_crashes();
-    EXPECT_TRUE(first.is_told_to_end());
-    EXPECT_FALSE(second.is_told_to_end());
+    window.crashes();
+    EXPECT_TRUE(app.is_told_to_end());
 }

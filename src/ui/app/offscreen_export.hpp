@@ -22,6 +22,7 @@ namespace spectra
 {
 
 class Figure;
+class VulkanBackend;
 
 struct OffscreenExportJob
 {
@@ -34,6 +35,9 @@ struct OffscreenExportJob
     std::string export_theme;   ///< ExportOptions::theme ("" = app_theme)
     std::string style;          ///< plot style to apply first ("" = keep)
     bool        transparent = false;
+    /// The backend of the windows: rendering on its device does not stop them,
+    /// starting another one can.  It must outlive the job.  Null: a new device.
+    const VulkanBackend* device_of = nullptr;
 };
 
 /// Write a .spectra copy of `figure` to `path` (UI thread).

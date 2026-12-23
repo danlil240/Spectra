@@ -44,6 +44,13 @@ class VulkanBackend : public Backend
     // Adopt an externally owned VkInstance before init(). The backend will not
     // destroy an external instance on shutdown().
     void set_external_instance(VkInstance instance) { external_instance_ = instance; }
+
+    // Draw on the device of @p owner, on a queue of its own, instead of making a
+    // device in init(): while a driver makes one, every other thread that draws
+    // may have to wait (55 to 115 ms on NVIDIA).  @p owner must outlive this
+    // backend, can be drawing on another thread, and lends its device to one
+    // backend at a time.  False when its device has no second queue.
+    bool share_device(const VulkanBackend& owner);
     bool query_framebuffer_size(void* native_window, uint32_t& width, uint32_t& height) const;
     bool query_window_framebuffer_size(const WindowContext& wctx,
                                        uint32_t&            width,
@@ -493,6 +500,12 @@ class VulkanBackend : public Backend
     bool       pipeline_reads_buffer_ = true;   // image quads do not
     VkInstance external_instance_     = VK_NULL_HANDLE;
     bool       owns_instance_         = true;
+    // Set by share_device(): the device is another backend's.
+    std::optional<vk::DeviceContext> shared_device_;
+
+    // The queues of this backend only: vkDeviceWaitIdle() may not run while
+    // another thread submits to the device.
+    VkResult wait_for_queues();
 };
 
 }   // namespace spectra

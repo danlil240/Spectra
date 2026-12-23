@@ -124,7 +124,7 @@ bool run_offscreen_export(const OffscreenExportJob& job, std::string* error)
     cfg.headless     = true;
     cfg.theme        = job.app_theme;
     cfg.data_palette = job.app_palette;
-    App app(cfg);
+    App app(cfg, job.device_of);
     if (!app.ok())
         return fail("Export: no render backend available (Vulkan failed to initialize)");
 

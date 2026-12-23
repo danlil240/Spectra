@@ -143,8 +143,9 @@ OffscreenExportJob ExportOptionsDialog::make_job(const Figure&               fig
                                                  const ExportDialogSettings& s) const
 {
     OffscreenExportJob job;
-    job.format = s.format;
-    job.size   = ui::settings::resolve_export_size(s, figure.width(), figure.height());
+    job.device_of = backend_;
+    job.format    = s.format;
+    job.size      = ui::settings::resolve_export_size(s, figure.width(), figure.height());
     if (theme_mgr_)
     {
         job.app_theme   = theme_mgr_->current_theme_name();

@@ -298,7 +298,7 @@ void VulkanBackend::destroy_window_context(WindowContext& wctx)
     // referenced by pending vkQueueSubmit/vkQueuePresentKHR operations.
     if (ctx_.device != VK_NULL_HANDLE)
     {
-        if (vkDeviceWaitIdle(ctx_.device) == VK_SUCCESS)
+        if (wait_for_queues() == VK_SUCCESS)
             note_all_submissions_completed();
     }
 

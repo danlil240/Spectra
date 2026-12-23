@@ -26,6 +26,7 @@
 namespace spectra
 {
 
+class VulkanBackend;
 class Figure;
 
 namespace ui
@@ -48,6 +49,8 @@ class ExportOptionsDialog
 
     void set_settings_store(ui::settings::SettingsStore* store) { store_ = store; }
     void set_theme_manager(ui::ThemeManager* tm) { theme_mgr_ = tm; }
+    /// The windows' backend: images are rendered on its device.
+    void set_backend(const VulkanBackend* backend) { backend_ = backend; }
     /// Folder the save dialog starts in (asked each time it opens).
     void set_start_dir_fn(std::function<std::string()> fn) { start_dir_fn_ = std::move(fn); }
     /// File name (no extension) suggested in the save dialog, e.g. the figure
@@ -157,6 +160,7 @@ class ExportOptionsDialog
 
     ui::settings::SettingsStore*                                store_     = nullptr;
     ui::ThemeManager*                                           theme_mgr_ = nullptr;
+    const VulkanBackend*                                        backend_   = nullptr;
     std::function<std::string()>                                start_dir_fn_;
     std::function<std::string()>                                default_name_fn_;
     std::function<uint64_t(const Figure&)>                      figure_id_fn_;

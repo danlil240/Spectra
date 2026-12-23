@@ -16,6 +16,9 @@
 namespace spectra
 {
 
+class VulkanBackend;
+struct OffscreenExportJob;
+
 /// @brief GPU backend used for rendering.
 enum class RenderBackend
 {
@@ -222,6 +225,10 @@ class App
     KnobManager* knob_manager() const { return knob_manager_; }
 
    private:
+    /// Headless, drawing on the device of another backend (exports of a window).
+    App(const AppConfig& config, const VulkanBackend* device_of);
+    friend bool run_offscreen_export(const OffscreenExportJob& job, std::string* error);
+
     void run_inproc();
     void run_multiproc();
     void render_secondary_window(struct WindowContext* wctx);

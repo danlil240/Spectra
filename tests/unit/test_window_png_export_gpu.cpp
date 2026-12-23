@@ -82,7 +82,7 @@ TEST_F(ServiceWindowExportsGpu, AnImageIsRenderedInTheBackground)
 
     spectra::WindowPngExport png;
     bool                     woken = false;
-    png.render_offscreen(*registry.get(id), id, nullptr, [&]() { woken = true; });
+    png.render_offscreen(*registry.get(id), id, nullptr, nullptr, [&]() { woken = true; });
     EXPECT_TRUE(registry.get(id)->export_req_.png_path.empty());
     if (png.finish_offscreen(registry) == 1)
     {

@@ -948,6 +948,7 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     ui->settings_panel.set_shortcut_config(&ui->settings_cfg);
     ui->export_dialog.set_settings_store(ui->settings_store);
     ui->export_dialog.set_theme_manager(options.theme_mgr);
+    ui->export_dialog.set_backend(options.backend);
     ui->export_dialog.set_start_dir_fn([ui_raw = ui.get()]()
                                        { return ui_raw->export_start_dir(); });
     if (ui->imgui_ui)

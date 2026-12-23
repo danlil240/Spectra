@@ -114,7 +114,12 @@ bool VulkanBackend::init(bool headless)
                              + (enable_validation ? "enabled" : "disabled")
                              + " (set SPECTRA_VALIDATION=1 to enable)");
 
-        if (external_instance_ != VK_NULL_HANDLE)
+        if (shared_device_)
+        {
+            ctx_           = *shared_device_;
+            owns_instance_ = false;
+        }
+        else if (external_instance_ != VK_NULL_HANDLE)
         {
             ctx_.instance  = external_instance_;
             owns_instance_ = false;
@@ -132,9 +137,12 @@ bool VulkanBackend::init(bool headless)
         }
 
         // For headless, pick device without surface
-        ctx_.physical_device = vk::pick_physical_device(ctx_.instance, active_window_->surface);
-        ctx_.queue_families =
-            vk::find_queue_families(ctx_.physical_device, active_window_->surface);
+        if (!shared_device_)
+        {
+            ctx_.physical_device = vk::pick_physical_device(ctx_.instance, active_window_->surface);
+            ctx_.queue_families =
+                vk::find_queue_families(ctx_.physical_device, active_window_->surface);
+        }
 
         // When not headless, force swapchain extension even though surface doesn't exist yet
         // (surface is created later by GLFW adapter, but device needs the extension at creation
@@ -170,8 +178,10 @@ bool VulkanBackend::init(bool headless)
             }
             ctx_.queue_families.present = ctx_.queue_families.graphics;
         }
-        ctx_.device =
-            vk::create_logical_device(ctx_.physical_device, ctx_.queue_families, enable_validation);
+        if (!shared_device_)
+            ctx_.device = vk::create_logical_device(ctx_.physical_device,
+                                                    ctx_.queue_families,
+                                                    enable_validation);
         {
             // create_logical_device enables wideLines exactly when supported.
             VkPhysicalDeviceFeatures supported{};
@@ -179,10 +189,18 @@ bool VulkanBackend::init(bool headless)
             ctx_.wide_lines_enabled = supported.wideLines == VK_TRUE;
         }
 
-        vkGetDeviceQueue(ctx_.device,
-                         ctx_.queue_families.graphics.value(),
-                         0,
-                         &ctx_.graphics_queue);
+        if (!shared_device_)
+        {
+            vkGetDeviceQueue(ctx_.device,
+                             ctx_.queue_families.graphics.value(),
+                             0,
+                             &ctx_.graphics_queue);
+            if (vk::graphics_queue_count(ctx_.physical_device, ctx_.queue_families) > 1)
+                vkGetDeviceQueue(ctx_.device,
+                                 ctx_.queue_families.graphics.value(),
+                                 1,
+                                 &ctx_.spare_queue);
+        }
         if (ctx_.queue_families.has_present())
         {
             vkGetDeviceQueue(ctx_.device,
@@ -273,11 +291,34 @@ bool VulkanBackend::init(bool headless)
     }
 }
 
+bool VulkanBackend::share_device(const VulkanBackend& owner)
+{
+    if (owner.ctx_.device == VK_NULL_HANDLE || owner.ctx_.spare_queue == VK_NULL_HANDLE)
+        return false;
+    vk::DeviceContext& shared = shared_device_.emplace();
+    shared.instance           = owner.ctx_.instance;
+    shared.physical_device    = owner.ctx_.physical_device;
+    shared.device             = owner.ctx_.device;
+    shared.graphics_queue     = owner.ctx_.spare_queue;
+    shared.queue_families     = vk::find_queue_families(shared.physical_device, VK_NULL_HANDLE);
+    shared.queue_families.graphics = owner.ctx_.queue_families.graphics;
+    return true;
+}
+
+VkResult VulkanBackend::wait_for_queues()
+{
+    const VkResult result = vkQueueWaitIdle(ctx_.graphics_queue);
+    if (result == VK_SUCCESS && ctx_.present_queue != VK_NULL_HANDLE
+        && ctx_.present_queue != ctx_.graphics_queue)
+        return vkQueueWaitIdle(ctx_.present_queue);
+    return result;
+}
+
 void VulkanBackend::wait_idle()
 {
     if (ctx_.device != VK_NULL_HANDLE)
     {
-        if (vkDeviceWaitIdle(ctx_.device) == VK_SUCCESS)
+        if (wait_for_queues() == VK_SUCCESS)
             note_all_submissions_completed();
     }
 }
@@ -287,7 +328,7 @@ void VulkanBackend::shutdown()
     if (ctx_.device == VK_NULL_HANDLE)
         return;
 
-    vkDeviceWaitIdle(ctx_.device);
+    wait_for_queues();
 
     // GPU is fully idle — flush all deferred buffer deletions
     flush_pending_buffer_frees(/*force_all=*/true);
@@ -367,7 +408,8 @@ void VulkanBackend::shutdown()
         vma_allocator_ = nullptr;
     }
 
-    vkDestroyDevice(ctx_.device, nullptr);
+    if (!shared_device_)
+        vkDestroyDevice(ctx_.device, nullptr);
 
     if (ctx_.debug_messenger != VK_NULL_HANDLE)
         vk::destroy_debug_messenger(ctx_.instance, ctx_.debug_messenger);

@@ -104,7 +104,9 @@ namespace spectra
 {
 
 // ─── App ctor/dtor (must be here where AppRuntime is complete) ───────────────
-App::App(const AppConfig& config) : config_(config)
+App::App(const AppConfig& config) : App(config, nullptr) {}
+
+App::App(const AppConfig& config, const VulkanBackend* device_of) : config_(config)
 {
     // Install the default console/file sinks unless the host application has
     // already configured logging (its own sinks or setup_dual_logging()).
@@ -132,7 +134,10 @@ App::App(const AppConfig& config) : config_(config)
     }
 #endif
 
-    backend_ = std::make_unique<VulkanBackend>();
+    auto vulkan = std::make_unique<VulkanBackend>();
+    if (device_of)
+        vulkan->share_device(*device_of);
+    backend_ = std::move(vulkan);
 #ifdef SPECTRA_USE_WEBGPU
     if (config_.backend == RenderBackend::WebGPU)
         backend_ = std::make_unique<WebGPUBackend>();

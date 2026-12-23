@@ -416,8 +416,7 @@ void WindowManager::destroy_window(uint32_t window_id)
     // Wait for all GPU work to complete before destroying any resources.
     // Without this, ImGui shutdown frees descriptor sets / pipelines / buffers
     // that are still referenced by in-flight command buffers.
-    if (backend_->device() != VK_NULL_HANDLE)
-        vkDeviceWaitIdle(backend_->device());
+    backend_->wait_idle();
 
     // Plugins detach here, while the window's figures still exist.
     if (wctx.ui_ctx && window_ui_destroying_handler_)
@@ -564,8 +563,7 @@ void WindowManager::shutdown()
         return;
 
     // Wait for all GPU work to complete before destroying any window resources.
-    if (backend_->device() != VK_NULL_HANDLE)
-        vkDeviceWaitIdle(backend_->device());
+    backend_->wait_idle();
 
     // Destroy all windows (reverse order)
     while (!windows_.empty())
@@ -672,6 +670,7 @@ WindowUIContextBuildOptions WindowManager::make_ui_build_options(WindowContext& 
     WindowUIContextBuildOptions options;
     options.registry                = registry_;
     options.theme_mgr               = theme_mgr_;
+    options.backend                 = backend_;
     options.initial_figure_id       = initial_figure_id;
     options.plugin_manager          = plugin_manager_;
     options.export_format_registry  = export_format_registry_;

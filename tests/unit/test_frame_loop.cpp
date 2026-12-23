@@ -395,6 +395,25 @@ TEST_F(FrameLoop, ClosingAWindowDoesNotWaitForItsImages)
     fs::remove_all(dir);
 }
 
+// Making a device can stop the drawing of every window for some frames.
+TEST_F(FrameLoop, AnImageIsRenderedOnTheDeviceOfTheWindow)
+{
+    auto&         windows = *static_cast<VulkanBackend*>(app_->backend());
+    VulkanBackend image;
+    const bool    shared = image.share_device(windows);
+    ASSERT_TRUE(image.init(true));
+    EXPECT_EQ(image.device() == windows.device(), shared);
+    EXPECT_NE(image.graphics_queue(), windows.graphics_queue());
+    ASSERT_TRUE(image.create_offscreen_framebuffer(64, 64));
+    image.shutdown();
+
+    app_->session()->redraw_tracker().mark_dirty("test");
+    settle();
+    EXPECT_FALSE(windows.is_device_lost());
+    if (!shared)
+        GTEST_SKIP() << "The device has one graphics queue: an image gets its own device";
+}
+
 TEST_F(FrameLoop, AFigureDeletedWhileItsImageIsRenderedIsStillWritten)
 {
     const auto png = std::filesystem::temp_directory_path() / "spectra_frame_loop_deleted.png";

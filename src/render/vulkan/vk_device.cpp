@@ -361,6 +361,17 @@ std::vector<const char*> get_required_device_extensions(VkPhysicalDevice physica
     return exts;
 }
 
+uint32_t graphics_queue_count(VkPhysicalDevice physical_device, const QueueFamilyIndices& indices)
+{
+    uint32_t count = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(physical_device, &count, nullptr);
+    std::vector<VkQueueFamilyProperties> families(count);
+    vkGetPhysicalDeviceQueueFamilyProperties(physical_device, &count, families.data());
+    return indices.graphics.has_value() && *indices.graphics < count
+               ? std::min(families[*indices.graphics].queueCount, 2u)
+               : 1u;
+}
+
 VkDevice create_logical_device(VkPhysicalDevice          physical_device,
                                const QueueFamilyIndices& indices,
                                bool                      enable_validation)
@@ -371,7 +382,8 @@ VkDevice create_logical_device(VkPhysicalDevice          physical_device,
     if (indices.present.has_value())
         unique_families.insert(indices.present.value());
 
-    float                                priority = 1.0f;
+    // What is on screen goes before an image rendered for a file.
+    const float                          priorities[] = {1.0f, 0.5f};
     std::vector<VkDeviceQueueCreateInfo> queue_infos;
     for (uint32_t family : unique_families)
     {
@@ -379,7 +391,9 @@ VkDevice create_logical_device(VkPhysicalDevice          physical_device,
         qi.sType            = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
         qi.queueFamilyIndex = family;
         qi.queueCount       = 1;
-        qi.pQueuePriorities = &priority;
+        if (family == indices.graphics)
+            qi.queueCount = graphics_queue_count(physical_device, indices);
+        qi.pQueuePriorities = priorities;
         queue_infos.push_back(qi);
     }
 

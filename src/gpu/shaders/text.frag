@@ -13,6 +13,9 @@ void main() {
     // coverage of a whole pixel around it.  So one texel is the answer at that
     // size; averaging a pixel's worth of them again would only blur it.
     float coverage = textureGrad(font_atlas, frag_uv, dFdx(frag_uv) * 0.25, dFdy(frag_uv) * 0.25).a;
+    // Strokes thinner than a pixel never cover one: raise the contrast around one
+    // half, so that they reach their full colour without getting heavier.
+    coverage = clamp((coverage - 0.2) / 0.6, 0.0, 1.0);
     if (coverage < 0.005)
         discard;
 

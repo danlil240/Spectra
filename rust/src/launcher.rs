@@ -91,10 +91,7 @@ fn broker_sockets(dir: &Path) -> Vec<(SystemTime, String)> {
 
 /// Live broker sockets in `dir` that are not in `exclude`, newest first. Each is
 /// probed when it is asked for: the probe of a live one takes a moment.
-fn live_brokers<'a>(
-    dir: &Path,
-    exclude: &'a HashSet<String>,
-) -> impl Iterator<Item = String> + 'a {
+fn live_brokers<'a>(dir: &Path, exclude: &'a HashSet<String>) -> impl Iterator<Item = String> + 'a {
     let mut socks = broker_sockets(dir);
     socks.sort_by_key(|s| std::cmp::Reverse(s.0));
     socks

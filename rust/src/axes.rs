@@ -200,11 +200,7 @@ fn limits(is_3d: bool, axis: usize, lim: impl Into<Option<(f64, f64)>>) -> AnyAx
 
 /// [`limits`] as a change.  For the automatic ones, which [`Axes::set`] would
 /// take for limits of the caller's.
-fn limits_change(
-    is_3d: bool,
-    axis: usize,
-    lim: impl Into<Option<(f64, f64)>>,
-) -> NodeChange {
+fn limits_change(is_3d: bool, axis: usize, lim: impl Into<Option<(f64, f64)>>) -> NodeChange {
     change_fields(PropertyNode::AXES, [limits(is_3d, axis, lim).field()])
 }
 

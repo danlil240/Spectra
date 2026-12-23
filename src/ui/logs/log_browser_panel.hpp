@@ -142,7 +142,8 @@ class LogBrowserPanel
     void cancel_loading();
     // Once per frame, on the UI thread: takes in a file that has been read.
     void poll_loading();
-    // Files smaller than this are read at once.
+    // Files smaller than this are read at once.  Small: a compressed log holds
+    // ten to twenty times its size.
     void set_background_bytes(uint64_t bytes) { background_bytes_ = bytes; }
 
     const std::vector<OpenFile>& files() const { return files_; }
@@ -229,7 +230,7 @@ class LogBrowserPanel
     uint32_t              next_file_id_ = 1;
 
     std::deque<std::unique_ptr<LoadJob>> loads_;   // the first one is being read
-    uint64_t                             background_bytes_ = 8u * 1024u * 1024u;
+    uint64_t                             background_bytes_ = 1024u * 1024u;
 
     AxesProvider             axes_provider_;
     PlotStepFn               plot_step_;

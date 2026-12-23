@@ -1,10 +1,11 @@
-// A C++ app that shows its figures through the backend ends when the windows
-// opened for them are closed: the backend tells it, once.  The handlers run
-// here as the backend runs them, on a DaemonContext, with the app and a window
-// on socket pairs.
+// A C++ app that shows its figures through the backend ends when none of them is
+// in a window any more: the backend tells it, once.  The handlers run here as the
+// backend runs them, on a DaemonContext, with the app and its window on socket
+// pairs.
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <memory>
 #include <vector>
@@ -37,6 +38,8 @@ struct FakeBackend
     daemon::DaemonContext
         ctx{graph, model, feed, processes, clients, running, topics, true, nullptr, {}, nullptr};
 
+    FakeBackend() { processes.set_agent_path("spectra-window-that-does-not-exist"); }
+
     // The other end of a new client.
     std::unique_ptr<ipc::Connection> connect(daemon::ClientType type)
     {
@@ -58,41 +61,106 @@ bool has_message(const ipc::Connection& conn)
     return ipc::poll_sockets({&socket, 1}, 0) == 1;
 }
 
+// A C++ app with one figure, in a window of its own.
+struct FakeApp
+{
+    explicit FakeApp(FakeBackend& backend) : b(backend), conn(b.connect(daemon::ClientType::APP))
+    {
+        const size_t slot = b.clients.size() - 1;
+        // It has just connected: its first window is still to come.
+        daemon::end_apps_without_windows(b.ctx);
+        EXPECT_FALSE(has_message(*conn));
+
+        const auto                before = b.graph.all_window_ids();
+        ipc::StateSnapshotPayload snap;
+        snap.figures.resize(1);
+        snap.figures[0].figure_id = 100;
+        ipc::Message m;
+        m.header.type = ipc::MessageType::STATE_SNAPSHOT;
+        m.payload     = ipc::encode_state_snapshot(snap);
+        daemon::handle_state_snapshot(b.ctx, b.clients[slot], m);
+
+        // The window is starting.
+        daemon::end_apps_without_windows(b.ctx);
+        EXPECT_FALSE(has_message(*conn));
+
+        window_conn = b.connect(daemon::ClientType::AGENT);
+        window_slot = b.clients.size() - 1;
+        for (const auto id : b.graph.all_window_ids())
+        {
+            if (std::find(before.begin(), before.end(), id) == before.end())
+                b.clients[window_slot].window_id = id;
+        }
+        EXPECT_NE(b.clients[window_slot].window_id, ipc::INVALID_WINDOW);
+    }
+
+    void user_closes_window()
+    {
+        ipc::Message m;
+        m.header.type = ipc::MessageType::EVT_WINDOW;
+        daemon::handle_evt_window(b.ctx, b.clients[window_slot], m);
+        b.clients[window_slot].window_id = ipc::INVALID_WINDOW;
+    }
+
+    void window_crashes()
+    {
+        b.clients[window_slot].conn->close();
+        daemon::release_client_slot(b.ctx, b.clients[window_slot], "agent_lost");
+    }
+
+    // Whether the backend tells it to end now.
+    bool is_told_to_end()
+    {
+        daemon::end_apps_without_windows(b.ctx);
+        if (!has_message(*conn))
+            return false;
+        const auto told = conn->recv();
+        return told && told->header.type == ipc::MessageType::CMD_CLOSE_WINDOW;
+    }
+
+    FakeBackend&                     b;
+    std::unique_ptr<ipc::Connection> conn;
+    std::unique_ptr<ipc::Connection> window_conn;
+    size_t                           window_slot = 0;
+};
+
 }   // namespace
 
 TEST(AppWindows, AnAppIsToldToEndWhenItsLastWindowCloses)
 {
     FakeBackend b;
-    const auto  app = b.connect(daemon::ClientType::APP);
+    FakeApp     app(b);
+    EXPECT_FALSE(app.is_told_to_end());
 
-    // It has just connected: its first window is still to come.
+    app.user_closes_window();
+    EXPECT_TRUE(app.is_told_to_end());
+    EXPECT_FALSE(app.is_told_to_end()) << "told twice";
+}
+
+TEST(AppWindows, AnAppLivesOnWhileAnotherWindowShowsItsFigures)
+{
+    FakeBackend b;
+    FakeApp     first(b);
+    FakeApp     second(b);
+
+    // The figure of the closed window moves to the other one.
+    first.user_closes_window();
+    EXPECT_FALSE(first.is_told_to_end());
+    EXPECT_FALSE(second.is_told_to_end());
+
+    second.user_closes_window();
     daemon::end_apps_without_windows(b.ctx);
-    EXPECT_FALSE(has_message(*app));
+    EXPECT_TRUE(has_message(*first.conn));
+    EXPECT_TRUE(has_message(*second.conn));
+}
 
-    b.processes.set_agent_path("spectra-window-that-does-not-exist");
-    ipc::StateSnapshotPayload snap;
-    snap.figures.resize(1);
-    snap.figures[0].figure_id = 100;
-    ipc::Message m;
-    m.header.type = ipc::MessageType::STATE_SNAPSHOT;
-    m.payload     = ipc::encode_state_snapshot(snap);
-    daemon::handle_state_snapshot(b.ctx, b.clients[0], m);
-    ASSERT_EQ(b.graph.all_window_ids().size(), 1u);
+TEST(AppWindows, AnAppEndsWhenItsWindowCrashesThoughAnotherAppHasOne)
+{
+    FakeBackend b;
+    FakeApp     first(b);
+    FakeApp     second(b);
 
-    // The window is starting, or open.
-    daemon::end_apps_without_windows(b.ctx);
-    EXPECT_FALSE(has_message(*app));
-
-    const auto window      = b.connect(daemon::ClientType::AGENT);
-    b.clients[1].window_id = b.graph.all_window_ids()[0];
-    m.header.type          = ipc::MessageType::EVT_WINDOW;
-    daemon::handle_evt_window(b.ctx, b.clients[1], m);
-    daemon::end_apps_without_windows(b.ctx);
-    ASSERT_TRUE(has_message(*app));
-    const auto told = app->recv();
-    ASSERT_TRUE(told);
-    EXPECT_EQ(told->header.type, ipc::MessageType::CMD_CLOSE_WINDOW);
-
-    daemon::end_apps_without_windows(b.ctx);
-    EXPECT_FALSE(has_message(*app)) << "told twice";
+    first.window_crashes();
+    EXPECT_TRUE(first.is_told_to_end());
+    EXPECT_FALSE(second.is_told_to_end());
 }

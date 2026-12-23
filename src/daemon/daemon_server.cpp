@@ -411,13 +411,12 @@ void redistribute_orphaned_figures(DaemonContext& ctx, const std::vector<uint64_
 
 void end_apps_without_windows(DaemonContext& ctx)
 {
-    if (!ctx.graph.is_empty())   // also a window that is still starting is in it
-        return;
     for (auto& c : ctx.clients)
     {
-        if (!c.has_windows)
+        // A window that is still starting has its figures already.
+        if (c.app_figures.empty() || ctx.graph.any_in_window(c.app_figures))
             continue;
-        c.has_windows = false;
+        c.app_figures.clear();
         if (c.conn && c.conn->is_open())
             send_close_window(*c.conn, c.window_id, ctx.graph.session_id(), "windows_closed");
     }

@@ -29,9 +29,10 @@ struct ClientSlot
     ipc::WindowId                    window_id      = ipc::INVALID_WINDOW;
     bool                             handshake_done = false;
     bool       is_source_client = false;   // true = app pushing figures (not a render agent)
-    bool       has_windows      = false;   // an app: windows were opened for its figures
     ClientType client_type      = ClientType::UNKNOWN;
     uint64_t   client_id        = 0;   // monotonic, set on accept
+    // The figures an app sent, until it is told to end.
+    std::vector<uint64_t> app_figures;
     // Protocol 2 document messages from an app, and its full documents
     // waiting for the STATE_SNAPSHOT that names their figures.
     ipc::DocumentReceiver                             documents;
@@ -177,7 +178,8 @@ void notify_python_window_closed(DaemonContext&     ctx,
 // Redistribute orphaned figures to the first remaining agent.
 void redistribute_orphaned_figures(DaemonContext& ctx, const std::vector<uint64_t>& orphaned);
 
-// Tell each app whose windows were opened, and are all closed now, to end.
+// Tell each app that sent figures to end when none of them is in a window any
+// more.  The figures of a window the user closes move to another open one.
 void end_apps_without_windows(DaemonContext& ctx);
 
 // Release everything a client slot owns before the slot is erased: removes its

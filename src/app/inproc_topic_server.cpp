@@ -5,6 +5,12 @@
 #include <cstdio>
 #include <cstring>
 #include <spectra/logger.hpp>
+#ifdef _WIN32
+    #include <process.h>
+    #define getpid _getpid
+#else
+    #include <unistd.h>
+#endif
 
 #include "../ipc/codec.hpp"
 #include "../ipc/transport.hpp"

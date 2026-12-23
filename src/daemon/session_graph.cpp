@@ -175,6 +175,19 @@ void SessionGraph::remove_figure(uint64_t figure_id)
     figures_.erase(fit);
 }
 
+bool SessionGraph::any_in_window(const std::vector<uint64_t>& figure_ids) const
+{
+    std::lock_guard lock(mu_);
+    return std::any_of(figure_ids.begin(),
+                       figure_ids.end(),
+                       [this](uint64_t id)
+                       {
+                           const auto it = figures_.find(id);
+                           return it != figures_.end()
+                                  && it->second.assigned_window != ipc::INVALID_WINDOW;
+                       });
+}
+
 std::vector<uint64_t> SessionGraph::figures_for_window(ipc::WindowId wid) const
 {
     std::lock_guard lock(mu_);

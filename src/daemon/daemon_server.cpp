@@ -459,6 +459,21 @@ bool waits_to_send(const DaemonContext& ctx, const ClientSlot& c)
     return wanted && !is_ready(c);
 }
 
+void set_live_fps(DaemonContext& ctx, uint64_t figure_id, bool live, float fps)
+{
+    ctx.store.set_live_fps(figure_id, live ? fps : 0.0f);
+    ipc::DiffOp op;
+    op.type      = ipc::DiffOp::Type::SET_LIVE_FPS;
+    op.figure_id = figure_id;
+    op.f1        = live ? fps : 0.0;
+    op.bool_val  = live;
+    ipc::StateDiffPayload diff;
+    diff.base_revision = ctx.store.revision();
+    diff.new_revision  = ctx.store.revision();
+    diff.ops.push_back(std::move(op));
+    broadcast_diff_to_agents(ctx, diff);
+}
+
 void broadcast_diff_to_agents(DaemonContext& ctx, const ipc::StateDiffPayload& diff)
 {
     publish_to_windows(ctx, diff);
@@ -545,9 +560,21 @@ std::string failed_to_start(const std::string& how)
 
 void release_client_slot(DaemonContext& ctx, ClientSlot& slot, const std::string& reason)
 {
+    // Nothing streams into its figures any more: a window that stays open is at rest.
+    std::unordered_set<uint64_t> live = std::move(slot.live_figures);
+    slot.live_figures.clear();
     for (const auto& [app_id, id] : slot.app_ids)
+    {
         ctx.ended_figures.push_back(id);
+        live.insert(id);
+    }
     slot.app_ids.clear();
+    for (const uint64_t id : live)
+        if (ctx.store.has_figure(id)
+            && std::none_of(ctx.clients.begin(),
+                            ctx.clients.end(),
+                            [&](const ClientSlot& c) { return c.live_figures.contains(id); }))
+            set_live_fps(ctx, id, false, 0.0f);
     if (slot.window_id != ipc::INVALID_WINDOW)
     {
         const auto wid = slot.window_id;

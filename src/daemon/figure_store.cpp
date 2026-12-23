@@ -1214,8 +1214,8 @@ ipc::DiffOp FigureStore::append_series_data(uint64_t                   figure_id
 void FigureStore::set_live_fps(uint64_t figure_id, float fps)
 {
     std::lock_guard lock(mu_);
-    if (FigureData* fd = owned(figure_id))
-        fd->live_fps = fps;
+    if (auto it = figures_.find(figure_id); it != figures_.end())
+        it->second.live_fps = fps;
 }
 
 bool FigureStore::add_knob(const ipc::SnapshotKnobState& knob)

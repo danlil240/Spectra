@@ -999,21 +999,11 @@ HandleResult set_live_redraw(DaemonContext&                          ctx,
         return HandleResult::Continue;
     }
 
-    ctx.store.set_live_fps(req->figure_id, enable ? req->fps : 0.0f);
-
-    ipc::StateDiffPayload diff;
-    auto                  base_rev = ctx.store.revision();
-
-    ipc::DiffOp op;
-    op.type      = ipc::DiffOp::Type::SET_LIVE_FPS;
-    op.figure_id = req->figure_id;
-    op.f1        = enable ? req->fps : 0.0;
-    op.bool_val  = enable;
-    diff.ops.push_back(std::move(op));
-
-    diff.base_revision = base_rev;
-    diff.new_revision  = ctx.store.revision();
-    broadcast_diff_to_agents(ctx, diff);
+    if (enable)
+        slot.live_figures.insert(req->figure_id);
+    else
+        slot.live_figures.erase(req->figure_id);
+    set_live_fps(ctx, req->figure_id, enable, req->fps);
 
     send_resp_ok(*slot.conn, ctx.graph.session_id(), msg.header.request_id);
     return HandleResult::Continue;

@@ -35,6 +35,8 @@ struct ClientSlot
     // A window: it sent a heartbeat, so it opened; and the backend told it to close.
     bool opened  = false;
     bool closing = false;
+    // The figures it streams live (REQ_ANIM_START).
+    std::unordered_set<uint64_t> live_figures;
     // The figures an app sent, until it is told to end.
     std::vector<uint64_t> app_figures;
     // Every figure an app sent, by the id the app gives it.  Each app numbers
@@ -194,6 +196,10 @@ int publish_timeout_ms(const DaemonContext& ctx);
 // Whether something waits until the socket of @p c takes more: the loop polls
 // it for writing.
 bool waits_to_send(const DaemonContext& ctx, const ClientSlot& c);
+
+// Switches the continuous redraw of a figure's windows on or off, for windows
+// that open later too.
+void set_live_fps(DaemonContext& ctx, uint64_t figure_id, bool live, float fps);
 
 // publish_to_windows().
 void broadcast_diff_to_agents(DaemonContext& ctx, const ipc::StateDiffPayload& diff);

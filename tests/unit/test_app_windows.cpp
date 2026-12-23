@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <map>
 #include <memory>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
@@ -452,4 +453,45 @@ TEST(AppWindows, TheFigureOfAnEndedAppGoesWithItsWindow)
     window.user_closes();
     daemon::drop_ended_figures(b.ctx);
     EXPECT_FALSE(b.model.has_figure(id));
+}
+
+// A window that stays after its script or app ended drew at full speed for ever.
+TEST(AppWindows, AWindowIsAtRestWhenItsClientIsGone)
+{
+    FakeBackend   b;
+    AppWithFigure app(b, "app");
+    FakeWindow    window(b, app.id());
+    const auto    python_slot = b.clients.size();
+    const auto    python      = b.connect(daemon::ClientType::PYTHON);
+    const auto    figure      = b.model.create_figure("live");
+    b.graph.register_figure(figure, "live");
+    b.graph.assign_figure(figure, b.clients[window.slot].window_id);
+    b.clients[python_slot].live_figures.insert(figure);
+    daemon::set_live_fps(b.ctx, figure, true, 30.0f);
+    daemon::set_live_fps(b.ctx, app.id(), true, 60.0f);
+
+    auto rates = [&]
+    {
+        std::map<uint64_t, double> fps;
+        while (has_message(*window.conn))
+        {
+            const auto m = window.conn->recv();
+            if (!m || m->header.type != ipc::MessageType::STATE_DIFF)
+                continue;
+            const auto diff = ipc::decode_state_diff(m->payload);
+            for (const auto& op : diff->ops)
+                if (op.type == ipc::DiffOp::Type::SET_LIVE_FPS)
+                    fps[op.figure_id] = op.bool_val ? op.f1 : 0.0;
+        }
+        return fps;
+    };
+    using Rates = std::map<uint64_t, double>;
+    EXPECT_EQ(rates(), (Rates{{figure, 30.0}, {app.id(), 60.0}}));
+    b.clients[python_slot].conn->close();
+    daemon::release_client_slot(b.ctx, b.clients[python_slot], "agent_lost");
+    EXPECT_EQ(rates(), (Rates{{figure, 0.0}}));
+    const auto app_figure = app.id();
+    b.clients[app.slot].conn->close();
+    daemon::release_client_slot(b.ctx, b.clients[app.slot], "source_disconnected");
+    EXPECT_EQ(rates(), (Rates{{app_figure, 0.0}}));
 }

@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <exception>
 #include <filesystem>
 #include <memory>
 #include <system_error>
@@ -175,6 +176,70 @@ FigureExportResult export_figure(const ipc::FigureDocument&         document,
     }
     SPECTRA_LOG_INFO("daemon", "Exported figure {} to {}", document.figure_id, req.path);
     return {};
+}
+
+ExportQueue::~ExportQueue()
+{
+    {
+        std::lock_guard lock(mu_);
+        stop_ = true;
+        jobs_.clear();
+    }
+    wake_.notify_all();
+    if (worker_.joinable())
+        worker_.join();
+}
+
+void ExportQueue::add(Job job)
+{
+    {
+        std::lock_guard lock(mu_);
+        jobs_.push_back(std::move(job));
+    }
+    if (!worker_.joinable())
+        worker_ = std::thread(&ExportQueue::run, this);
+    wake_.notify_all();
+}
+
+bool ExportQueue::busy() const
+{
+    std::lock_guard lock(mu_);
+    return running_ || !jobs_.empty() || !done_.empty();
+}
+
+std::vector<ExportQueue::Done> ExportQueue::take_done()
+{
+    std::lock_guard lock(mu_);
+    return std::exchange(done_, {});
+}
+
+void ExportQueue::run()
+{
+    std::unique_lock lock(mu_);
+    while (true)
+    {
+        wake_.wait(lock, [this] { return stop_ || !jobs_.empty(); });
+        if (stop_)
+            return;
+        const Job job = std::move(jobs_.front());
+        jobs_.pop_front();
+        running_ = true;
+        lock.unlock();
+        Done done{.figure_id  = job.document.figure_id,
+                  .client_id  = job.client_id,
+                  .request_id = job.request_id};
+        try
+        {
+            done.result = export_figure(job.document, job.request);
+        }
+        catch (const std::exception& e)
+        {
+            done.result = fail(500, std::string("export: ") + e.what());
+        }
+        lock.lock();
+        running_ = false;
+        done_.push_back(std::move(done));
+    }
 }
 
 }   // namespace spectra::daemon

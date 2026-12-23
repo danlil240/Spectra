@@ -13,6 +13,7 @@
 #include "../ipc/message.hpp"
 #include "../ipc/transport.hpp"
 #include "client_router.hpp"
+#include "figure_export.hpp"
 #include "figure_store.hpp"
 #include "process_manager.hpp"
 #include "publish_pacer.hpp"
@@ -92,7 +93,13 @@ struct DaemonContext
     std::vector<uint64_t> ended_figures = {};
     // By figure id; flush_due() sends them.
     std::unordered_map<uint64_t, HeldAppChange> held_app_changes = {};
+    // Owned by the daemon main loop, which sends the answers.  Null: a figure
+    // is exported while its client's request is handled.
+    ExportQueue* exports = nullptr;
 };
+
+// Answers the clients whose figures were exported.
+void answer_exports(DaemonContext& ctx);
 
 // ─── Helper functions (shared across handlers) ─────────────────────────────
 

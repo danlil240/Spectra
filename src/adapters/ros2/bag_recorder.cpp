@@ -15,6 +15,7 @@
     #include <filesystem>
     #include <sstream>
     #include <stdexcept>
+    #include <utility>
 
     #include <rcutils/allocator.h>
     #include <rcutils/types/uint8_array.h>
@@ -22,9 +23,15 @@
     #include <rosbag2_storage/storage_options.hpp>
 
     #include "bag_message_compat.hpp"
+    #include "publisher_qos.hpp"
 
 namespace spectra::adapters::ros2
 {
+
+// Messages of one topic that DDS may hold until the executor takes them.
+static constexpr size_t kQueueDepth = 1000;
+// How often the publishers are looked at while recording.
+static constexpr std::chrono::seconds kPublisherLook{2};
 
 // ---------------------------------------------------------------------------
 // Construction / destruction
@@ -81,13 +88,11 @@ const std::string& BagRecorder::storage_id() const noexcept
 
 void BagRecorder::set_reliable_qos(bool reliable) noexcept
 {
-    std::lock_guard<std::mutex> lk(mutex_);
     reliable_qos_ = reliable;
 }
 
 bool BagRecorder::reliable_qos() const noexcept
 {
-    std::lock_guard<std::mutex> lk(mutex_);
     return reliable_qos_;
 }
 
@@ -119,14 +124,17 @@ bool BagRecorder::start(const std::string& bag_path, const std::vector<std::stri
 {
     std::lock_guard<std::mutex> life(lifecycle_mutex_);
 
-    // Checked before the writer thread is touched: the running recording needs it.
+    // Checked before the writer thread is touched, and without waiting for the disk: the
+    // running recording needs the one, and holds mutex_ for the other.
+    if (state_ == RecordingState::Recording)
     {
-        std::lock_guard<std::mutex> lk(mutex_);
-        if (state_ == RecordingState::Recording)
-        {
-            last_error_ = "BagRecorder::start() called while already recording";
-            return false;
-        }
+        set_error("BagRecorder::start() called while already recording");
+        return false;
+    }
+    if (state_ == RecordingState::Stopping)
+    {
+        set_error("still writing the last recording");
+        return false;
     }
 
     // A writer thread left over from a recording that ended on a write failure.
@@ -135,12 +143,12 @@ bool BagRecorder::start(const std::string& bag_path, const std::vector<std::stri
     std::lock_guard<std::mutex> lk(mutex_);
     if (!node_)
     {
-        last_error_ = "BagRecorder::start() called with null node";
+        set_error("BagRecorder::start() called with null node");
         return false;
     }
     if (bag_path.empty())
     {
-        last_error_ = "BagRecorder::start() called with empty path";
+        set_error("BagRecorder::start() called with empty path");
         return false;
     }
 
@@ -149,9 +157,7 @@ bool BagRecorder::start(const std::string& bag_path, const std::vector<std::stri
     bytes_total_       = 0;
     bytes_since_split_ = 0;
     split_index_       = 0;
-    last_error_.clear();
-    topic_type_map_.clear();
-    subscriptions_.clear();
+    clear_error();
     dropped_.store(0);
     {
         std::lock_guard<std::mutex> qlk(queue_mutex_);
@@ -162,7 +168,6 @@ bool BagRecorder::start(const std::string& bag_path, const std::vector<std::stri
     }
 
     base_path_ = bag_path;
-    topics_    = topics;
 
     // Determine actual storage ID
     const std::string sid =
@@ -175,61 +180,58 @@ bool BagRecorder::start(const std::string& bag_path, const std::vector<std::stri
         return false;
     }
 
-    // Subscribe to requested topics
-    if (!subscribe_topics())
-    {
-        close_writer();
-        return false;
-    }
-
     start_time_       = std::chrono::steady_clock::now();
     split_start_time_ = start_time_;
-    state_            = RecordingState::Recording;
 
+    // Accept before subscribing: a latched message comes at once, and only once.
     accepting_.store(true);
-    try
+    bool ok = subscribe_topics(topics);
+    if (ok)
     {
-        writer_thread_ = std::thread([this] { writer_loop(); });
+        state_ = RecordingState::Recording;
+        try
+        {
+            writer_thread_ = std::thread([this] { writer_loop(); });
+        }
+        catch (const std::exception& e)
+        {
+            set_error(std::string("cannot start the writer thread: ") + e.what());
+            ok = false;
+        }
     }
-    catch (const std::exception& e)
+    if (!ok)
     {
         accepting_.store(false);
-        last_error_ = std::string("cannot start the writer thread: ") + e.what();
-        subscriptions_.clear();
+        cancel_subscriptions();
         close_writer();
         state_ = RecordingState::Idle;
-        return false;
+        std::lock_guard<std::mutex> qlk(queue_mutex_);
+        queue_.clear();
+        queued_bytes_ = 0;
     }
+    return ok;
+}
 
-    return true;
+void BagRecorder::request_stop()
+{
+    accepting_.store(false);
+    RecordingState expected = RecordingState::Recording;
+    state_.compare_exchange_strong(expected, RecordingState::Stopping);
+    cancel_subscriptions();
+    {
+        std::lock_guard<std::mutex> qlk(queue_mutex_);
+        writer_stop_ = true;
+    }
+    queue_cv_.notify_all();
 }
 
 void BagRecorder::stop()
 {
     std::lock_guard<std::mutex> life(lifecycle_mutex_);
-
-    {
-        std::lock_guard<std::mutex> lk(mutex_);
-        if (state_ == RecordingState::Idle && !writer_thread_.joinable())
-        {
-            return;
-        }
-        state_ = RecordingState::Stopping;
-
-        // Cancel all subscriptions: no new messages enter the queue.
-        subscriptions_.clear();
-    }
-    accepting_.store(false);
-
-    // Let the writer thread drain what is queued, then finish.  mutex_ must not be
-    // held here: the writer takes it for every message.
+    if (!writer_thread_.joinable())
+        return;
+    request_stop();
     shutdown_writer_thread();
-
-    // Finalize the current bag file
-    std::lock_guard<std::mutex> lk(mutex_);
-    close_writer();
-    state_ = RecordingState::Idle;
-    topic_type_map_.clear();
 }
 
 void BagRecorder::shutdown_writer_thread()
@@ -251,13 +253,11 @@ void BagRecorder::shutdown_writer_thread()
 
 RecordingState BagRecorder::state() const noexcept
 {
-    std::lock_guard<std::mutex> lk(mutex_);
     return state_;
 }
 
 bool BagRecorder::is_recording() const noexcept
 {
-    std::lock_guard<std::mutex> lk(mutex_);
     return state_ == RecordingState::Recording;
 }
 
@@ -275,41 +275,52 @@ std::string BagRecorder::current_path() const
 
 uint64_t BagRecorder::recorded_message_count() const noexcept
 {
-    std::lock_guard<std::mutex> lk(mutex_);
     return message_count_;
 }
 
 uint64_t BagRecorder::recorded_bytes() const noexcept
 {
-    std::lock_guard<std::mutex> lk(mutex_);
     return bytes_total_;
 }
 
 double BagRecorder::elapsed_seconds() const noexcept
 {
-    std::lock_guard<std::mutex> lk(mutex_);
     if (state_ == RecordingState::Idle)
     {
         return 0.0;
     }
     const auto now = std::chrono::steady_clock::now();
-    return std::chrono::duration<double>(now - start_time_).count();
+    return std::chrono::duration<double>(now - start_time_.load()).count();
 }
 
 uint32_t BagRecorder::split_index() const noexcept
 {
-    std::lock_guard<std::mutex> lk(mutex_);
     return split_index_;
 }
 
 std::vector<std::string> BagRecorder::recorded_topics() const
 {
-    std::lock_guard<std::mutex> lk(mutex_);
     if (state_ == RecordingState::Idle)
     {
         return {};
     }
-    return topics_;
+    std::vector<std::string> names;
+    for (const RecordedTopic& topic : topic_status())
+    {
+        if (topic.skipped.empty())
+            names.push_back(topic.name);
+    }
+    return names;
+}
+
+std::vector<RecordedTopic> BagRecorder::topic_status() const
+{
+    std::lock_guard<std::mutex> lk(topics_mutex_);
+    std::vector<RecordedTopic>  out;
+    out.reserve(topics_.size());
+    for (const Topic& topic : topics_)
+        out.push_back(topic.status);
+    return out;
 }
 
 uint64_t BagRecorder::dropped_message_count() const noexcept
@@ -352,112 +363,219 @@ void BagRecorder::set_error_callback(ErrorCallback cb)
 // Error handling
 // ---------------------------------------------------------------------------
 
-const std::string& BagRecorder::last_error() const noexcept
+std::string BagRecorder::last_error() const
 {
-    std::lock_guard<std::mutex> lk(mutex_);
+    std::lock_guard<std::mutex> lk(error_mutex_);
     return last_error_;
+}
+
+void BagRecorder::set_error(std::string text)
+{
+    std::lock_guard<std::mutex> lk(error_mutex_);
+    last_error_ = std::move(text);
 }
 
 void BagRecorder::clear_error() noexcept
 {
-    std::lock_guard<std::mutex> lk(mutex_);
+    std::lock_guard<std::mutex> lk(error_mutex_);
     last_error_.clear();
 }
 
 // ---------------------------------------------------------------------------
-// Private — subscribe_topics
+// Private — subscriptions
 // ---------------------------------------------------------------------------
 
-bool BagRecorder::subscribe_topics()
+bool BagRecorder::subscribe_topics(const std::vector<std::string>& topics)
 {
     // Called with mutex_ held.
-    if (!node_)
     {
-        last_error_ = "null node";
-        return false;
+        std::lock_guard<std::mutex> lk(topics_mutex_);
+        topics_.clear();
+        topic_index_.clear();
     }
-    if (topics_.empty())
+    if (topics.empty())
     {
-        last_error_ = "no topics to record";
+        set_error("no topics to record");
         return false;
     }
 
-    // Discover topic type info for the requested topics.
     // NOTE: get_topic_names_and_types() is a DDS graph API call.  When called
     // from a non-executor thread it can deadlock with rmw_fastrtps's discovery
     // thread when namespaced participants are present.  Bag recording is
     // user-initiated and infrequent, so the risk is low.  A future improvement
     // would be to resolve types from a TopicDiscovery cache instead.
-    const auto graph_topics = node_->get_topic_names_and_types();
-    for (const auto& [tname, ttypes] : graph_topics)
+    const auto graph = node_->get_topic_names_and_types();
+
+    std::vector<Topic>                      made;
+    std::unordered_map<std::string, size_t> index;
+    size_t                                  recorded = 0;
+    for (const std::string& name : topics)
     {
-        if (!ttypes.empty())
+        if (!index.emplace(name, made.size()).second)
+            continue;   // asked for twice
+        Topic& topic      = made.emplace_back();
+        topic.status.name = name;
+        const auto known  = graph.find(name);
+        if (known == graph.end() || known->second.empty())
         {
-            topic_type_map_[tname] = ttypes.front();
+            topic.status.skipped = "there is no such topic";
+            continue;
         }
-    }
+        topic.type = known->second.front();
 
-    // Build QoS
-    auto qos = reliable_qos_ ? rclcpp::QoS(rclcpp::KeepLast(1000)).reliable()
-                             : rclcpp::QoS(rclcpp::KeepLast(1000)).best_effort();
-
-    // Subscribe to each requested topic
-    for (const auto& topic : topics_)
-    {
-        // Resolve type
-        auto it = topic_type_map_.find(topic);
-        if (it == topic_type_map_.end())
-        {
-            last_error_ = "topic not found in ROS2 graph: " + topic;
-            subscriptions_.clear();
-            return false;
-        }
-        const std::string& msg_type = it->second;
-
-        // Register topic with the writer (must happen before first write)
+        // The writer has to know the topic before the first message.
         rosbag2_storage::TopicMetadata tm;
-        tm.name                 = topic;
-        tm.type                 = msg_type;
+        tm.name                 = name;
+        tm.type                 = topic.type;
         tm.serialization_format = "cdr";
+        bool in_bag             = false;
         try
         {
             writer_->create_topic(tm);
+            in_bag                  = true;
+            const auto offered      = offered_by_publishers(*node_, name);
+            topic.status.publishers = offered.size();
+            topic.qos               = choose_qos(offered);
+            topic.feed              = subscribe(name, topic.type, topic.qos);
+            ++recorded;
         }
         catch (const std::exception& e)
         {
-            last_error_ = std::string("create_topic failed for ") + topic + ": " + e.what();
-            subscriptions_.clear();
-            return false;
-        }
-
-        // Create generic subscription
-        try
-        {
-            auto sub = node_->create_generic_subscription(
-                topic,
-                msg_type,
-                qos,
-                [this, topic, msg_type](sub_compat::SerializedMessageCallbackArg msg)
-                { on_message(topic, msg_type, msg); });
-            subscriptions_.push_back(std::move(sub));
-        }
-        catch (const std::exception& e)
-        {
-            last_error_ = std::string("subscription failed for ") + topic + ": " + e.what();
-            subscriptions_.clear();
-            return false;
+            topic.status.skipped = e.what();
+            try
+            {
+                if (in_bag)
+                    writer_->remove_topic(tm);
+            }
+            catch (const std::exception&)
+            {
+                // It stays in the bag without messages.
+            }
         }
     }
 
-    return true;
+    if (recorded == 0)
+        set_error(made.front().status.name + ": " + made.front().status.skipped);
+
+    std::lock_guard<std::mutex> lk(topics_mutex_);
+    topics_      = std::move(made);
+    topic_index_ = std::move(index);
+    return recorded > 0;
+}
+
+TopicQos BagRecorder::choose_qos(const std::vector<TopicQos>& offered) const
+{
+    TopicQos want = choose_subscription_qos(offered);
+    want.reliable = want.reliable && reliable_qos_;
+    return want;
+}
+
+BagRecorder::Feed BagRecorder::subscribe(const std::string& topic,
+                                         const std::string& type,
+                                         const TopicQos&    qos)
+{
+    Feed feed;
+    feed.gate         = std::make_shared<CallbackGate>();
+    feed.subscription = node_->create_generic_subscription(
+        topic,
+        type,
+        make_qos(qos, kQueueDepth),
+        [this, topic, gate = feed.gate](sub_compat::SerializedMessageCallbackArg msg)
+        { call_through_gate(*gate, [&] { on_message(topic, msg); }); });
+    return feed;
+}
+
+void BagRecorder::Feed::close()
+{
+    if (gate)
+    {
+        gate->close();
+        gate->wait_for_current();
+    }
+    subscription.reset();
+    gate.reset();
+}
+
+void BagRecorder::cancel_subscriptions()
+{
+    std::vector<Feed> feeds;
+    {
+        std::lock_guard<std::mutex> lk(topics_mutex_);
+        for (Topic& topic : topics_)
+            feeds.push_back(std::exchange(topic.feed, {}));
+    }
+    for (Feed& feed : feeds)
+        feed.close();
+}
+
+void BagRecorder::update_subscriptions()
+{
+    size_t count = 0;
+    {
+        std::lock_guard<std::mutex> lk(topics_mutex_);
+        count = topics_.size();
+    }
+    for (size_t i = 0; i < count && accepting_; ++i)
+    {
+        std::string name;
+        std::string type;
+        TopicQos    current;
+        bool        has_messages = false;
+        {
+            std::lock_guard<std::mutex> lk(topics_mutex_);
+            const Topic&                topic = topics_[i];
+            if (!topic.status.skipped.empty())
+                continue;
+            name         = topic.status.name;
+            type         = topic.type;
+            current      = topic.qos;
+            has_messages = topic.status.messages > 0;
+        }
+        const std::vector<TopicQos> offered = offered_by_publishers(*node_, name);
+        const TopicQos              want    = choose_qos(offered);
+        // Asking for what the publishers kept would bring messages the bag has already.
+        const bool only_latched = !current.transient_local && want.transient_local
+                                  && !(current.reliable && !want.reliable);
+        const bool again =
+            subscription_qos_outdated(current, offered) && !(only_latched && has_messages);
+
+        Feed feed;
+        if (again)
+        {
+            Feed old;
+            {
+                std::lock_guard<std::mutex> lk(topics_mutex_);
+                old = std::exchange(topics_[i].feed, {});
+            }
+            old.close();   // first, or a message could come through both
+            try
+            {
+                feed = subscribe(name, type, want);
+            }
+            catch (const std::exception&)
+            {
+                // The type was loaded before; tried again at the next look.
+            }
+        }
+        {
+            std::lock_guard<std::mutex> lk(topics_mutex_);
+            Topic&                      topic = topics_[i];
+            topic.status.publishers           = offered.size();
+            if (again && accepting_ && feed.subscription)
+            {
+                topic.qos  = want;
+                topic.feed = std::exchange(feed, {});
+            }
+        }
+        feed.close();   // stopped meanwhile
+    }
 }
 
 // ---------------------------------------------------------------------------
 // Private — on_message (executor thread)
 // ---------------------------------------------------------------------------
 
-void BagRecorder::on_message(const std::string& topic_name,
-                             const std::string& /*message_type*/,
+void BagRecorder::on_message(const std::string&                       topic_name,
                              sub_compat::SerializedMessageCallbackArg msg)
 {
     if (!msg)
@@ -516,23 +634,39 @@ bool BagRecorder::enqueue_message(const std::string& topic,
 
 void BagRecorder::writer_loop()
 {
+    auto next_look = std::chrono::steady_clock::now() + kPublisherLook;
     for (;;)
     {
         QueuedMessage m;
+        bool          have = false;
         {
             std::unique_lock<std::mutex> lk(queue_mutex_);
-            queue_cv_.wait(lk,
-                           [this] { return writer_stop_ || (!queue_.empty() && !writer_paused_); });
-            if (queue_.empty())
+            queue_cv_.wait_until(lk,
+                                 next_look,
+                                 [this]
+                                 { return writer_stop_ || (!queue_.empty() && !writer_paused_); });
+            if (queue_.empty() && writer_stop_)
+                break;   // stopped and drained
+            if (!queue_.empty() && (writer_stop_ || !writer_paused_))
             {
-                return;   // stopped and drained
+                m = std::move(queue_.front());
+                queue_.pop_front();
+                queued_bytes_ -= m.bytes.size();
+                have = true;
             }
-            m = std::move(queue_.front());
-            queue_.pop_front();
-            queued_bytes_ -= m.bytes.size();
         }
-        write_message(m);
+        if (have)
+            write_message(m);
+        if (accepting_ && std::chrono::steady_clock::now() >= next_look)
+            update_subscriptions();
+        if (std::chrono::steady_clock::now() >= next_look)
+            next_look = std::chrono::steady_clock::now() + kPublisherLook;
     }
+
+    // The bag is complete.
+    std::lock_guard<std::mutex> lk(mutex_);
+    close_writer();
+    state_ = RecordingState::Idle;
 }
 
 void BagRecorder::write_message(const QueuedMessage& m)
@@ -565,11 +699,11 @@ void BagRecorder::write_message(const QueuedMessage& m)
     auto allocator = rcutils_get_default_allocator();
     if (rcutils_uint8_array_init(arr, m.bytes.size(), &allocator) != RCUTILS_RET_OK)
     {
-        last_error_ = "write error: out of memory";
+        set_error("write error: out of memory");
         ++dropped_;
         if (error_cb_)
         {
-            error_cb_(last_error_);
+            error_cb_(last_error());
         }
         return;
     }
@@ -587,17 +721,22 @@ void BagRecorder::write_message(const QueuedMessage& m)
     }
     catch (const std::exception& e)
     {
-        last_error_ = std::string("write error: ") + e.what();
+        set_error(std::string("write error: ") + e.what());
         ++dropped_;
         if (error_cb_)
         {
-            error_cb_(last_error_);
+            error_cb_(last_error());
         }
         return;
     }
 
     ++message_count_;
     bytes_total_ += msg_bytes;
+    {
+        std::lock_guard<std::mutex> tlk(topics_mutex_);
+        if (const auto it = topic_index_.find(m.topic); it != topic_index_.end())
+            ++topics_[it->second].status.messages;
+    }
     bytes_since_split_ += msg_bytes;
 
     // Check auto-split after updating counters
@@ -663,22 +802,31 @@ void BagRecorder::do_split()
     {
         // Error already set by open_writer; stop recording.  The writer thread
         // stays up (dropping what is queued) until stop() or start() joins it.
-        state_ = RecordingState::Idle;
         accepting_.store(false);
-        subscriptions_.clear();
+        state_ = RecordingState::Idle;
+        cancel_subscriptions();
         if (error_cb_)
         {
-            error_cb_("Recording ended: " + last_error_);
+            error_cb_("Recording ended: " + last_error());
         }
         return;
     }
 
-    // Re-register all topics with the new writer
-    for (const auto& [tname, ttype] : topic_type_map_)
+    // Register the topics with the new writer
+    std::vector<std::pair<std::string, std::string>> recorded;
+    {
+        std::lock_guard<std::mutex> tlk(topics_mutex_);
+        for (const Topic& topic : topics_)
+        {
+            if (topic.status.skipped.empty())
+                recorded.emplace_back(topic.status.name, topic.type);
+        }
+    }
+    for (const auto& [name, type] : recorded)
     {
         rosbag2_storage::TopicMetadata tm;
-        tm.name                 = tname;
-        tm.type                 = ttype;
+        tm.name                 = name;
+        tm.type                 = type;
         tm.serialization_format = "cdr";
         try
         {
@@ -686,10 +834,10 @@ void BagRecorder::do_split()
         }
         catch (const std::exception& e)
         {
-            last_error_ = std::string("re-register topic on split: ") + e.what();
+            set_error(std::string("re-register topic on split: ") + e.what());
             if (error_cb_)
             {
-                error_cb_(last_error_);
+                error_cb_(last_error());
             }
         }
     }
@@ -731,7 +879,7 @@ bool BagRecorder::open_writer(const std::string& path, const std::string& sid)
     }
     catch (const std::exception& e)
     {
-        last_error_ = std::string("failed to open bag '") + path + "': " + e.what();
+        set_error(std::string("failed to open bag '") + path + "': " + e.what());
         writer_.reset();
         return false;
     }

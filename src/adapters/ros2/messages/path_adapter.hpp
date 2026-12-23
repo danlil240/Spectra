@@ -71,14 +71,13 @@ inline spectra::quat orientation_to_quat(const geometry_msgs::msg::Quaternion& o
 inline std::optional<PathFrame> adapt_path_message(const nav_msgs::msg::Path& message,
                                                    const std::string&         topic)
 {
-    if (message.poses.empty())
-        return std::nullopt;
-
     PathFrame frame;
     frame.topic      = topic;
     frame.frame_id   = message.header.frame_id;
     frame.stamp_ns   = path_detail::stamp_to_ns(message.header.stamp);
     frame.pose_count = message.poses.size();
+    if (message.poses.empty())
+        return frame;   // the planner took its path back
 
     spectra::vec3 min_bounds{
         std::numeric_limits<double>::infinity(),

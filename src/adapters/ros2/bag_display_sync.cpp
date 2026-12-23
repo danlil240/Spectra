@@ -104,6 +104,14 @@ bool BagDisplaySync::open(const std::string& bag_path)
     return true;
 }
 
+void BagDisplaySync::open(BagReader&& reader, const std::string& bag_path)
+{
+    close();
+    std::swap(reader_, reader);
+    bag_path_ = bag_path;
+    open_     = true;
+}
+
 void BagDisplaySync::close()
 {
     reader_.close();
@@ -114,6 +122,7 @@ void BagDisplaySync::close()
     synced_        = false;
     key_           = SyncKey{};
     lookahead_.reset();
+    behind_            = false;
     last_playhead_sec_ = 0.0;
 }
 
@@ -152,6 +161,7 @@ void BagDisplaySync::reset_playback_state(TfBuffer&                    tf_buffer
     if (!open_)
         tf_buffer.set_playback_time_ns(0);
     synced_ = false;
+    behind_ = false;
     lookahead_.reset();
 }
 
@@ -222,12 +232,13 @@ void BagDisplaySync::sync_to_playhead(double                      playhead_sec,
     {
         restart_from_beginning(tf_buffer, displays);
     }
-    else if (playhead_clamped - last_playhead_sec_ < 1e-6)
+    else if (!behind_ && playhead_clamped - last_playhead_sec_ < 1e-6)
     {
         return;
     }
 
     last_playhead_sec_ = playhead_clamped;
+    behind_            = false;
 
     const int64_t end_ns = bag_start_time_ns + static_cast<int64_t>(playhead_clamped * 1e9);
     tf_buffer.set_playback_time_ns(static_cast<uint64_t>(std::max<int64_t>(end_ns, 0)));
@@ -243,6 +254,7 @@ void BagDisplaySync::sync_to_playhead(double                      playhead_sec,
         lookahead_.reset();
     }
 
+    const auto start = std::chrono::steady_clock::now();
     BagMessage msg;
     while (reader_.has_next())
     {
@@ -255,6 +267,13 @@ void BagDisplaySync::sync_to_playhead(double                      playhead_sec,
             break;
         }
         process_message(msg, tf_buffer, active);
+        if (std::chrono::steady_clock::now() - start >= frame_budget_)
+        {
+            behind_ = true;
+            last_playhead_sec_ =
+                std::max(0.0, static_cast<double>(msg.timestamp_ns - bag_start_time_ns) * 1e-9);
+            break;
+        }
     }
 }
 
@@ -476,6 +495,7 @@ bool BagDisplaySync::open(const std::string&)
 {
     return false;
 }
+void BagDisplaySync::open(BagReader&&, const std::string&) {}
 void BagDisplaySync::close() {}
 void BagDisplaySync::reset_playback_state(TfBuffer&, std::vector<DisplayPlugin*>&) {}
 void BagDisplaySync::load_static_transforms() {}

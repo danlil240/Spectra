@@ -217,9 +217,7 @@ void ImageDisplay::draw_inspector_ui()
 void ImageDisplay::draw_auxiliary_ui()
 {
 #ifdef SPECTRA_USE_IMGUI
-    if (!ImGui::GetCurrentContext() || !enabled_ || !panel_visible_)
-        return;
-    if (mode_ != Mode::Panel2D && mode_ != Mode::PanelAndBillboard)
+    if (!ImGui::GetCurrentContext() || !shows_window())
         return;
 
     // The identity of the window is the display's: neither another topic nor a second
@@ -263,6 +261,10 @@ void ImageDisplay::draw_auxiliary_ui()
                              static_cast<int>(size.x),
                              static_cast<int>(size.y)};
     }
+    if (dock_attempts_ && dock_current_window(*dock_place_, (*dock_attempts_)++))
+        dock_attempts_.reset();
+    if (!dock_attempts_)
+        dock_place_ = current_window_dock_place(dock_place_);
     if (!open)
     {
         ImGui::End();
@@ -330,6 +332,10 @@ std::string ImageDisplay::serialize_config_blob() const
         out.set("window_width", (*window_place_)[2]);
         out.set("window_height", (*window_place_)[3]);
     }
+#ifdef SPECTRA_USE_IMGUI
+    if (dock_place_)
+        dock_place_->write(out);
+#endif
     return out.text();
 }
 
@@ -353,6 +359,12 @@ void ImageDisplay::deserialize_config_blob(const std::string& blob)
         window_place_  = place;
         window_placed_ = false;
     }
+#ifdef SPECTRA_USE_IMGUI
+    dock_place_ = WindowDockPlace::read(in);
+    dock_attempts_.reset();
+    if (dock_place_)
+        dock_attempts_ = 0;
+#endif
 
     set_topic(topic);
     mode_ = static_cast<Mode>(mode);

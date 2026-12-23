@@ -870,6 +870,109 @@ TEST_F(TopicEchoPanelTest, EchoMessageKindVariants)
     EXPECT_EQ(panel_->message_count(), 1u);
 }
 
+// A picked message stays, also when newer ones have pushed it out of the list.
+TEST_F(TopicEchoPanelTest, APickedMessageStays)
+{
+    panel_->set_max_messages(3);
+    EXPECT_EQ(panel_->shown_message(), nullptr);
+    for (uint64_t seq = 0; seq < 3; ++seq)
+        panel_->inject_message(make_msg(seq, static_cast<double>(seq)));
+    EXPECT_EQ(panel_->shown_message()->seq, 2u);   // the latest
+
+    panel_->select_message(1);
+    EXPECT_FALSE(panel_->echo_live());
+    for (uint64_t seq = 3; seq < 20; ++seq)
+    {
+        panel_->inject_message(make_msg(seq, static_cast<double>(seq)));
+        ASSERT_EQ(panel_->shown_message()->seq, 1u);
+    }
+    EXPECT_DOUBLE_EQ(panel_->shown_message()->fields[0].numeric, 1.0);
+
+    panel_->set_echo_live(true);
+    EXPECT_EQ(panel_->shown_message()->seq, 19u);
+    panel_->select_message(18);
+    panel_->clear();
+    EXPECT_EQ(panel_->shown_message(), nullptr);
+}
+
+TEST_F(TopicEchoPanelTest, SixtyFourBitIntegersKeepEveryDigit)
+{
+    struct Numbers
+    {
+        int64_t  stamp = 1798058104178637704;
+        uint64_t hash  = 18446744073709551615u;
+        int64_t  list[2]{-9007199254740993, 5};
+    } numbers;
+    ros2::MessageSchema schema;
+    const auto          add = [&](const char* name, ros2::FieldType type, size_t offset, size_t n)
+    {
+        ros2::FieldDescriptor fd;
+        fd.name       = name;
+        fd.full_path  = name;
+        fd.type       = type;
+        fd.offset     = offset;
+        fd.is_array   = n > 0;
+        fd.array_size = n;
+        schema.fields.push_back(fd);
+    };
+    add("stamp", ros2::FieldType::Int64, offsetof(Numbers, stamp), 0);
+    add("hash", ros2::FieldType::Uint64, offsetof(Numbers, hash), 0);
+    add("list", ros2::FieldType::Int64, offsetof(Numbers, list), 2);
+
+    const auto msg = ros2::TopicEchoPanel::build_echo_message(&numbers, schema, 1, 0, 0.0);
+    ASSERT_EQ(msg.fields.size(), 5u);
+    EXPECT_EQ(ros2::TopicEchoPanel::field_value_text(msg.fields[0]), "1798058104178637704");
+    EXPECT_EQ(ros2::TopicEchoPanel::field_value_text(msg.fields[1]), "18446744073709551615");
+    const std::string json = ros2::TopicEchoPanel::format_message_json(msg);
+    EXPECT_NE(json.find("\"stamp\": 1798058104178637704"), std::string::npos) << json;
+    EXPECT_NE(json.find("\"list[0]\": -9007199254740993"), std::string::npos) << json;
+}
+
+TEST_F(TopicEchoPanelTest, CopyHasTheWholeTextAndSaysWhatIsMissing)
+{
+    struct Texts
+    {
+        std::string      text = std::string(1000, 'a') + "\xc3\xa9";
+        std::u16string   wide = u"\u05e9\u05dc\u05d5\u05dd \U0001F600";
+        std::vector<int> many = std::vector<int>(500, 7);
+    } texts;
+    ros2::MessageSchema schema;
+    const auto          add = [&](const char* name, ros2::FieldType type, size_t offset, bool array)
+    {
+        ros2::FieldDescriptor fd;
+        fd.name             = name;
+        fd.full_path        = name;
+        fd.type             = type;
+        fd.offset           = offset;
+        fd.is_array         = array;
+        fd.is_dynamic_array = array;
+        schema.fields.push_back(fd);
+    };
+    const auto at = [&](const auto& member)
+    {
+        return static_cast<size_t>(reinterpret_cast<const char*>(&member)
+                                   - reinterpret_cast<const char*>(&texts));
+    };
+    add("text", ros2::FieldType::String, at(texts.text), false);
+    add("wide", ros2::FieldType::WString, at(texts.wide), false);
+    add("many", ros2::FieldType::Int32, at(texts.many), true);
+
+    const auto        msg = ros2::TopicEchoPanel::build_echo_message(&texts, schema, 1, 0, 0.0);
+    const std::string raw = ros2::TopicEchoPanel::format_message_raw(msg);
+    EXPECT_NE(raw.find(texts.text), std::string::npos);
+    EXPECT_NE(raw.find("wide: \xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d \xf0\x9f\x98\x80"),
+              std::string::npos);
+    EXPECT_NE(raw.find("many[...]: 436 more of 500"), std::string::npos) << raw;
+    const std::string json = ros2::TopicEchoPanel::format_message_json(msg);
+    EXPECT_NE(json.find(texts.text), std::string::npos);
+    EXPECT_NE(json.find("\"many[...]\": \"436 more of 500\""), std::string::npos) << json;
+
+    // The views show a part, of whole characters.
+    EXPECT_EQ(ros2::TopicEchoPanel::field_value_text(msg.fields[0], 3), "aaa...");
+    EXPECT_EQ(ros2::TopicEchoPanel::field_value_text(msg.fields[0], 1001),
+              std::string(1000, 'a') + "...");
+}
+
 TEST_F(TopicEchoPanelTest, FormatMessageJsonQuotesNonFiniteNumbers)
 {
     ros2::EchoMessage msg;

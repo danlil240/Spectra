@@ -431,6 +431,7 @@ set(SPECTRA_UNIT_TESTS
     test_line3d_joints_gpu
     test_image_minify_gpu
     test_msaa_gpu
+    test_popup_keys
 )
 
 # Mock transform plugin — shared library loaded by test_plugin_transforms
@@ -686,7 +687,7 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
         continue()
     endif()
     # The log browser panel, the data sidebar and the Export dialog back end are part of the ImGui UI.
-    if(_test MATCHES "^test_(log_browser_panel|px4_log_file_view|data_sidebar|offscreen_export_gpu)$" AND NOT DEFINED imgui_SOURCE_DIR)
+    if(_test MATCHES "^test_(log_browser_panel|px4_log_file_view|data_sidebar|offscreen_export_gpu|popup_keys)$" AND NOT DEFINED imgui_SOURCE_DIR)
         continue()
     endif()
     # Tests of the PX4 add-on (spectra_px4), not of core Spectra.
@@ -740,7 +741,7 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
         # during a theme transition; settings_layout drives the Settings modal;
         # font_fallback checks ImGui decodes code points above U+FFFF;
         # window_ops checks a data tip goes with a series a live op removes.
-        if(_test MATCHES "^test_(crosshair_mapping|series_probe|log_overlays|log_browser_panel|px4_log_file_view|mavlink_live|data_sidebar|double_precision_data|data_interaction|legend_bounds|canvas_overlay_layer|submenu_placement|legend_font_size|inspector|overlay_text_fit|settings_layout|theme|timeline_editor|font_fallback|marker_actions|window_ops|ui_bridge|file_dialog)$" AND DEFINED imgui_SOURCE_DIR)
+        if(_test MATCHES "^test_(crosshair_mapping|series_probe|log_overlays|log_browser_panel|px4_log_file_view|mavlink_live|data_sidebar|double_precision_data|data_interaction|legend_bounds|canvas_overlay_layer|submenu_placement|legend_font_size|inspector|overlay_text_fit|settings_layout|theme|timeline_editor|font_fallback|marker_actions|window_ops|ui_bridge|file_dialog|popup_keys)$" AND DEFINED imgui_SOURCE_DIR)
             target_include_directories(unit_${_test} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
         endif()
         # UI shell follow-ups draw tooltip / status bar into a bare ImGui context.
@@ -2046,6 +2047,10 @@ if(SPECTRA_USE_ROS2)
         target_compile_definitions(unit_test_node_graph_panel PRIVATE
             SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
         )
+        # The test that draws the panel needs imgui.h.
+        if(SPECTRA_USE_IMGUI AND DEFINED imgui_SOURCE_DIR)
+            target_include_directories(unit_test_node_graph_panel SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+        endif()
         add_test(NAME unit_test_node_graph_panel COMMAND unit_test_node_graph_panel)
         set_tests_properties(unit_test_node_graph_panel PROPERTIES LABELS "ros2")
     endif()
@@ -2424,6 +2429,25 @@ if(SPECTRA_USE_ROS2)
         set_tests_properties(unit_test_param_editor_panel PROPERTIES LABELS "ros2")
     endif()
 
+    # ParamEditorPanel against nodes with real parameter services.
+    add_executable(unit_test_param_editor_services
+        ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_param_editor_services.cpp
+    )
+    target_link_libraries(unit_test_param_editor_services PRIVATE
+        spectra_ros2_adapter
+        GTest::gtest
+    )
+    target_compile_features(unit_test_param_editor_services PRIVATE cxx_std_20)
+    target_include_directories(unit_test_param_editor_services PRIVATE
+        ${CMAKE_SOURCE_DIR}/src
+        ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+    )
+    if(SPECTRA_USE_IMGUI AND DEFINED imgui_SOURCE_DIR)
+        target_include_directories(unit_test_param_editor_services SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+    endif()
+    add_test(NAME unit_test_param_editor_services COMMAND unit_test_param_editor_services)
+    set_tests_properties(unit_test_param_editor_services PROPERTIES LABELS "ros2")
+
     # H1: Discovery + Introspection unit tests — requires ROS2 runtime for
     # graph queries; uses custom main() with shared RclcppEnvironment.
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_discovery_introspection.cpp)
@@ -2603,6 +2627,7 @@ if(SPECTRA_USE_ROS2)
         unit_test_display_subscription
         unit_test_ros_topic_provider
         unit_test_ros_bag_plots
+        unit_test_param_editor_services
     )
     foreach(_ros2_runtime_test IN LISTS SPECTRA_ROS2_DDS_RUNTIME_TESTS)
         if(TEST ${_ros2_runtime_test})

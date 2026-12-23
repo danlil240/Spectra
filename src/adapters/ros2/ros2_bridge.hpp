@@ -5,7 +5,8 @@
 // Owns a single rclcpp::Node plus a dedicated background spin thread that
 // drives the executor.  Services, parameters, timers and the subscriptions made
 // directly on the node are processed on that thread; the topics read through hub()
-// are delivered on the hub's own thread.  The render thread never blocks on ROS2.
+// are delivered on the hub's own thread, those of a 3D display on the display's.  The render thread
+// never blocks on ROS2.
 //
 // Typical usage:
 //   Ros2Bridge bridge;

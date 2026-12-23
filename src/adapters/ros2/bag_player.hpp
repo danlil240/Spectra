@@ -112,6 +112,9 @@ class BagPlayer
     // Optionally restrict playback to the given topics (empty = all).
     // Returns true on success; false sets last_error().
     bool open(const std::string& bag_path, const std::vector<std::string>& topics = {});
+    // The same with a reader that has `bag_path` open already (another thread may have
+    // opened it).
+    void open(BagReader&& reader, const std::string& bag_path);
 
     // Close the bag and reset to Stopped state.
     void close();
@@ -241,11 +244,11 @@ class BagPlayer
     // ------------------------------------------------------------------
 
     // Read and inject messages from bag_time_ns_cursor_ up to end_ns.
-    // Returns the number of messages injected.
-    uint32_t inject_until(int64_t end_ns);
+    // Returns false when more are left than one frame takes.
+    bool inject_until(int64_t end_ns);
 
     // Hand a single BagMessage to the raw-message and decoded-field callbacks.
-    void inject_message(const BagMessage& msg);
+    void inject_message(BagMessage&& msg);
 
     struct TopicFields;
     // Count a skipped message; the first one per topic is logged.

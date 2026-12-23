@@ -24,6 +24,21 @@ int frames_until_idle(RedrawTracker& tracker, uint64_t shown)
 
 }   // namespace
 
+// A click is handled in the first frame after its event.  The figure it opens is on
+// screen in the frames after that one.
+TEST(RedrawShown, AClickThatOpensAFigureGetsMoreFramesThanAPlainClick)
+{
+    const auto frames_after_click = [](uint64_t shown_after)
+    {
+        RedrawTracker tracker;
+        frames_until_idle(tracker, 1);
+        tracker.mark_dirty("click");
+        tracker.end_frame();
+        return frames_until_idle(tracker, shown_after);
+    };
+    EXPECT_GT(frames_after_click(2), frames_after_click(1));
+}
+
 TEST(RedrawShown, AnotherFigureIsDrawnInTheFramesAfterTheChange)
 {
     RedrawTracker tracker;

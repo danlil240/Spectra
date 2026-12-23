@@ -582,6 +582,16 @@ TEST_F(Px4LogFileViewTest, AFigureIsSavedAsAPresetAndDrawnAgain)
                                    &figure,
                                    error))
         << error;
+    const std::string csv = temp_path("px4_formula.csv");
+    ASSERT_TRUE(view_->export_csv(figure, csv)) << panel_.status();
+    std::ifstream in(csv);
+    std::string   header, row;
+    std::getline(in, header);
+    std::getline(in, row);
+    in.close();
+    std::filesystem::remove(csv);
+    EXPECT_EQ(std::count(header.begin(), header.end(), ','), 2) << header;
+    EXPECT_NEAR(std::stod(row.substr(row.rfind(',') + 1)), 11.9 * 5.0, 1e-3) << row;
     ASSERT_FALSE(view_->save_preset("  ", figure));
     ASSERT_TRUE(view_->save_preset("my power", figure)) << panel_.status();
 

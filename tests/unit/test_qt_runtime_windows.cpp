@@ -98,6 +98,43 @@ TEST_F(QtRuntimeWindows, ADeletedWindowIsDetached)
     rt_.shutdown();
 }
 
+#ifdef SPECTRA_USE_IMGUI
+// A host detaches a hidden canvas and attaches it again; its input handler goes on
+// with the same hover state.
+TEST_F(QtRuntimeWindows, ADetachedWindowCanBeAttachedAgain)
+{
+    auto                  w = shown_window();
+    spectra::InputHandler input;
+    input.set_figure(&fig_);
+    rt_.set_input_handler(w.get(), &input);
+    if (!attach(*w))
+        GTEST_SKIP() << "no window surface";
+    input.on_mouse_move(200.0, 150.0);
+    ASSERT_TRUE(renders(*w));
+
+    rt_.detach_window(w.get());
+    EXPECT_FALSE(rt_.has_window(w.get()));
+    input.on_mouse_move(210.0, 150.0);   // Qt can still send events
+    rt_.set_input_handler(w.get(), &input);
+    ASSERT_TRUE(attach(*w));
+    for (int i = 0; i < 3; ++i)
+    {
+        input.on_mouse_move(200.0 + i, 150.0);
+        EXPECT_TRUE(renders(*w));
+    }
+
+    // Qt destroys the native surface and makes a new one.
+    w->destroy();
+    EXPECT_FALSE(rt_.has_window(w.get()));
+    w->show();
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 200);
+    if (attach(*w))
+        EXPECT_TRUE(renders(*w));
+    w.reset();
+    rt_.shutdown();
+}
+#endif
+
 TEST_F(QtRuntimeWindows, AWindowIsDrawnWhileItIsResized)
 {
     auto w = shown_window();

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cfloat>
 #include <cstring>
 #include <unordered_set>
 
@@ -10,6 +11,7 @@
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
     #include "ui/theme/theme_imgui.hpp"
+    #include "ui/toolbar_wrap.hpp"
 #endif
 
 namespace spectra::adapters::ros2
@@ -80,23 +82,45 @@ const char* type_leaf(const std::string& type_name)
     return slash == std::string::npos ? type_name.c_str() : type_name.c_str() + slash + 1;
 }
 
-void seed_topic_if_possible(DisplayPlugin& display, const DisplayContext& context)
-{
-    if (!display.topic().empty())
-        return;
+}   // namespace
 
-    const auto matches = matching_topics(display, context);
-    if (!matches.empty())
-        display.set_topic(matches.front().name);
+std::string initial_topic(const DisplayPlugin& display, const DisplayContext& context)
+{
+    const std::string wanted  = display.topic();
+    const auto        matches = matching_topics(display, context);
+    if (matches.empty() || std::ranges::find(matches, wanted, &TopicInfo::name) != matches.end())
+        return wanted;
+
+    // A robot has one description; other strings are not one.
+    if (display.compatible_message_types().front() == "std_msgs/msg/String" && !wanted.empty())
+        return wanted;
+
+    const std::string leaf = wanted.substr(std::min(wanted.rfind('/'), wanted.size()));
+    if (!leaf.empty())
+    {
+        const auto same_name = std::ranges::find_if(matches,
+                                                    [&leaf](const TopicInfo& topic)
+                                                    { return topic.name.ends_with(leaf); });
+        if (same_name != matches.end())
+            return same_name->name;
+    }
+    return matches.front().name;
 }
+
+#ifdef SPECTRA_USE_IMGUI
+namespace
+{
 
 bool draw_topic_selector(DisplayPlugin& display, const DisplayContext& context)
 {
     const auto matches = matching_topics(display, context);
+    // The label is above the fields: topic names need the width of a narrow panel.
+    ImGui::TextUnformatted("Topic");
     if (!matches.empty())
     {
         std::string current_label = display.topic().empty() ? "(choose topic)" : display.topic();
-        if (ImGui::BeginCombo("Topic", current_label.c_str()))
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::BeginCombo("##topic", current_label.c_str()))
         {
             const bool none_selected = display.topic().empty();
             if (ImGui::Selectable("(none)", none_selected))
@@ -133,8 +157,8 @@ bool draw_topic_selector(DisplayPlugin& display, const DisplayContext& context)
         std::memcpy(manual_buf.data(), last_topic.data(), n);
         manual_buf[n] = '\0';
     }
-    const char* input_label = matches.empty() ? "Topic" : "Custom Topic";
-    if (ImGui::InputTextWithHint(input_label,
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::InputTextWithHint("##custom_topic",
                                  "/topic/name (Enter to apply)",
                                  manual_buf.data(),
                                  manual_buf.size(),
@@ -143,6 +167,8 @@ bool draw_topic_selector(DisplayPlugin& display, const DisplayContext& context)
         display.set_topic(manual_buf.data());
         last_topic = display.topic();
     }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Type any topic name and press Enter");
     return !matches.empty();
 }
 
@@ -154,7 +180,7 @@ void add_display_instance(const DisplayRegistry&                       registry,
 {
     if (auto display = registry.create(type_id))
     {
-        seed_topic_if_possible(*display, context);
+        display->set_topic(initial_topic(*display, context));
         if (display->enabled())
             display->on_enable(context);
         displays.push_back(std::move(display));
@@ -163,6 +189,7 @@ void add_display_instance(const DisplayRegistry&                       registry,
 }
 
 }   // namespace
+#endif
 
 void DisplaysPanel::draw(bool*                                        p_open,
                          const DisplayRegistry&                       registry,
@@ -180,12 +207,12 @@ void DisplaysPanel::draw(bool*                                        p_open,
 
     if (displays.empty())
     {
-        ImGui::TextDisabled("No displays yet. Click Add Display to visualize 3D topics.");
+        ImGui::TextWrapped("No displays yet. Click Add Display to visualize 3D topics.");
     }
 
     if (ImGui::Button("Add Display"))
         ImGui::OpenPopup("##add_display_popup");
-    ImGui::SameLine();
+    same_line_if_fits(button_width("Remove Selected"));
     const bool can_remove =
         selected_index_ >= 0 && selected_index_ < static_cast<int>(displays.size());
     if (ImGui::Button("Remove Selected") && can_remove)
@@ -265,9 +292,10 @@ void DisplaysPanel::draw(bool*                                        p_open,
 
     ImGui::Separator();
     if (!displays.empty()
-        && ImGui::BeginTable("##displays_list",
-                             2,
-                             ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp))
+        && ImGui::BeginTable(
+            "##displays_list",
+            2,
+            ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_Resizable))
     {
         ImGui::TableSetupColumn("Display", ImGuiTableColumnFlags_WidthStretch, 2.2f);
         ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthStretch, 1.0f);
@@ -295,6 +323,8 @@ void DisplaysPanel::draw(bool*                                        p_open,
                 label += " [" + display->topic() + "]";
             if (ImGui::Selectable(label.c_str(), selected_index_ == index))
                 selected_index_ = index;
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+                ImGui::SetTooltip("%s", label.c_str());
 
             ImGui::TableSetColumnIndex(1);
             if (display->status() != DisplayStatus::Disabled)
@@ -329,10 +359,13 @@ void DisplaysPanel::draw(bool*                                        p_open,
         {
             const bool has_selector = draw_topic_selector(selected_display, context);
             if (!has_selector)
-                ImGui::TextDisabled("No compatible live or bag topics found yet.");
+                ImGui::TextWrapped("No compatible live or bag topics found yet.");
             ImGui::Separator();
         }
+        // Room for the labels right of the fields.
+        ImGui::PushItemWidth(-ImGui::GetFontSize() * 9.0f);
         selected_display.draw_inspector_ui();
+        ImGui::PopItemWidth();
     }
 
     ImGui::End();

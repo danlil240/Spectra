@@ -33,24 +33,6 @@ bool is_ident_char(char c)
     return is_ident_start(c) || is_digit(c);
 }
 
-// Euler angle `axis` (0 roll, 1 pitch, 2 yaw) of four quaternion components.
-void euler_axis_from_components(const std::vector<std::vector<double>>& times,
-                                const std::vector<std::vector<double>>& values,
-                                int                                     axis,
-                                std::vector<double>&                    out_t,
-                                std::vector<double>&                    out_v)
-{
-    std::vector<SignalView> views;
-    views.reserve(4);
-    for (size_t k = 0; k < 4; ++k)
-        views.push_back({times[k], values[k]});
-    std::vector<double> roll;
-    std::vector<double> pitch;
-    std::vector<double> yaw;
-    euler_from_quaternion_series(views, out_t, roll, pitch, yaw);
-    out_v = axis == 0 ? std::move(roll) : (axis == 1 ? std::move(pitch) : std::move(yaw));
-}
-
 constexpr DerivedSignalDef euler_def(const char* topic,
                                      const char* name,
                                      int         axis,
@@ -196,6 +178,9 @@ std::vector<double> resample_linear(SignalView src, std::span<const double> dst_
         return out;
     const auto first = src.t.begin();
     const auto last  = first + static_cast<std::ptrdiff_t>(n);
+    // The fields of one topic share their times: nothing to interpolate.
+    if (std::equal(first, last, dst_t.begin(), dst_t.end()))
+        return {src.v.begin(), src.v.begin() + static_cast<std::ptrdiff_t>(n)};
     for (size_t i = 0; i < dst_t.size(); ++i)
     {
         const double t = dst_t[i];
@@ -390,14 +375,70 @@ std::vector<std::string> available_derived_signals(std::string_view     topic,
     return names;
 }
 
+namespace
+{
+
+// The angles of the quaternion array `path`; null when it cannot be read.
+const EulerCache::Angles* euler_angles(const std::string& topic,
+                                       uint8_t            multi_id,
+                                       const char*        path,
+                                       const FieldReader& read,
+                                       EulerCache&        cache)
+{
+    const auto key = std::make_tuple(topic, multi_id, std::string(path));
+    if (const auto it = cache.angles.find(key); it != cache.angles.end())
+        return &it->second;
+    std::vector<double>     times[4];
+    std::vector<double>     values[4];
+    std::vector<SignalView> views;
+    for (int k = 0; k < 4; ++k)
+    {
+        if (!read(topic, multi_id, indexed(path, k), times[k], values[k]) || times[k].empty())
+            return nullptr;
+        views.push_back({times[k], values[k]});
+    }
+    EulerCache::Angles& a = cache.angles[key];
+    euler_from_quaternion_series(views, a.t, a.rpy[0], a.rpy[1], a.rpy[2]);
+    return &a;
+}
+
+}   // namespace
+
 bool compute_derived_signal(const DerivedSignalDef& def,
                             uint8_t                 multi_id,
                             const FieldReader&      read,
                             std::vector<double>&    t,
-                            std::vector<double>&    v)
+                            std::vector<double>&    v,
+                            EulerCache*             cache)
 {
     t.clear();
     v.clear();
+    if (def.kind == DerivedKind::Euler || def.kind == DerivedKind::EulerError)
+    {
+        EulerCache  local;
+        EulerCache& from = cache ? *cache : local;
+        const auto* est  = euler_angles(def.topic, multi_id, def.path_a, read, from);
+        if (!est)
+            return false;
+        std::vector<double> et = est->t;
+        std::vector<double> ev = est->rpy[def.axis];
+        drop_non_finite(et, ev);
+        if (def.kind == DerivedKind::Euler)
+        {
+            t = std::move(et);
+            v = std::move(ev);
+            return !t.empty();
+        }
+        const auto* sp = euler_angles(def.topic_b, 0, def.path_b, read, from);
+        if (!sp)
+            return false;
+        std::vector<double> st = sp->t;
+        std::vector<double> sv = sp->rpy[def.axis];
+        drop_non_finite(st, sv);
+        tracking_error({et, ev}, {st, sv}, /*wrap_angle=*/true, t, v);
+        return !t.empty();
+    }
+
     const auto                       inputs = derived_inputs(def, multi_id);
     std::vector<std::vector<double>> times(inputs.size());
     std::vector<std::vector<double>> values(inputs.size());
@@ -411,26 +452,8 @@ bool compute_derived_signal(const DerivedSignalDef& def,
     switch (def.kind)
     {
         case DerivedKind::Euler:
-            euler_axis_from_components(times, values, def.axis, t, v);
-            drop_non_finite(t, v);
-            break;
         case DerivedKind::EulerError:
-        {
-            const std::vector<std::vector<double>> est_t(times.begin(), times.begin() + 4);
-            const std::vector<std::vector<double>> est_v(values.begin(), values.begin() + 4);
-            const std::vector<std::vector<double>> sp_t(times.begin() + 4, times.end());
-            const std::vector<std::vector<double>> sp_v(values.begin() + 4, values.end());
-            std::vector<double>                    et;
-            std::vector<double>                    ev;
-            std::vector<double>                    st;
-            std::vector<double>                    sv;
-            euler_axis_from_components(est_t, est_v, def.axis, et, ev);
-            euler_axis_from_components(sp_t, sp_v, def.axis, st, sv);
-            drop_non_finite(et, ev);
-            drop_non_finite(st, sv);
-            tracking_error({et, ev}, {st, sv}, /*wrap_angle=*/true, t, v);
-            break;
-        }
+            break;   // above
         case DerivedKind::Norm:
         {
             std::vector<SignalView> views;

@@ -479,6 +479,31 @@ TEST(Px4DerivedTable, ComputesEulerErrorAndNormsFromAReader)
 
     std::vector<double> t;
     std::vector<double> v;
+
+    // One read of the quaternions serves all angles, with the same result.
+    size_t            reads    = 0;
+    const FieldReader counting = [&](const std::string&   topic,
+                                     uint8_t              multi_id,
+                                     const std::string&   path,
+                                     std::vector<double>& ts,
+                                     std::vector<double>& vs)
+    {
+        ++reads;
+        return read(topic, multi_id, path, ts, vs);
+    };
+    EulerCache cache;
+    for (const char* name : {"roll_deg", "pitch_deg", "yaw_deg", "roll_error_deg"})
+    {
+        const DerivedSignalDef& def = *find_derived_signal("vehicle_attitude", name);
+        ASSERT_TRUE(compute_derived_signal(def, 0, counting, t, v, &cache)) << name;
+        std::vector<double> t1;
+        std::vector<double> v1;
+        ASSERT_TRUE(compute_derived_signal(def, 0, read, t1, v1)) << name;
+        EXPECT_EQ(t, t1) << name;
+        EXPECT_EQ(v, v1) << name;
+    }
+    EXPECT_EQ(reads, 8u);
+
     ASSERT_TRUE(compute_derived_signal(*find_derived_signal("vehicle_attitude", "roll_error_deg"),
                                        0,
                                        read,

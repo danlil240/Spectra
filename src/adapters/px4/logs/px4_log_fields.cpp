@@ -23,6 +23,13 @@ Px4LogFields::Px4LogFields(const logs::ULogLogReader& index) : ulog_(&index.ulog
 {
 }
 
+Px4LogFields Px4LogFields::with_euler_cache() const
+{
+    Px4LogFields out = *this;
+    out.euler_cache_ = std::make_shared<EulerCache>();
+    return out;
+}
+
 bool Px4LogFields::valid() const
 {
     return ulog_ && ulog_->is_open() && index_;
@@ -153,7 +160,8 @@ bool Px4LogFields::read(const std::string&   topic,
                    std::vector<double>& ts,
                    std::vector<double>& vs) { return read(t, p, -1, m, ts, vs); },
             times,
-            values);
+            values,
+            euler_cache_.get());
     }
 
     logs::LogSeries series;

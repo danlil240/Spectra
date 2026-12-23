@@ -501,12 +501,26 @@ Px4PresetPlot plot_px4_layout(Figure&                   figure,
     if (sources.comparison)
         wanted += add_comparison_fields(groups, *sources.comparison);
 
+    Px4PlotSources reading = sources;
+    Px4LogFields   log;
+    Px4LogFields   comparison;
+    if (sources.log)
+    {
+        log         = sources.log->with_euler_cache();
+        reading.log = &log;
+    }
+    if (sources.comparison)
+    {
+        comparison         = sources.comparison->with_euler_cache();
+        reading.comparison = &comparison;
+    }
+
     // Read every field first: a group whose fields all fail to read is not drawn.
     std::vector<std::pair<const SubplotGroup*, std::vector<FieldData>>> drawn;
     size_t                                                              kept = 0;
     for (const SubplotGroup& g : groups)
     {
-        std::vector<FieldData> data = read_group(g, sources);
+        std::vector<FieldData> data = read_group(g, reading);
         kept += data.size();
         if (!data.empty() || has_live(g, sources))
             drawn.emplace_back(&g, std::move(data));

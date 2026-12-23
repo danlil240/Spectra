@@ -25,9 +25,11 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -164,12 +166,26 @@ std::vector<std::string> available_derived_signals(std::string_view     topic,
                                                    uint8_t              multi_id,
                                                    const FieldPresence& has);
 
+// The Euler angles of the quaternions computed so far, by topic, instance and
+// path: a preset asks for roll, pitch and yaw of the same few quaternions.
+struct EulerCache
+{
+    struct Angles
+    {
+        std::vector<double> t;
+        std::vector<double> rpy[3];   // deg
+    };
+    std::map<std::tuple<std::string, uint8_t, std::string>, Angles> angles;
+};
+
 // Computes `def`.  False when an input cannot be read or no sample is left.
+// With `cache`, a quaternion is read and converted once for all its signals.
 bool compute_derived_signal(const DerivedSignalDef& def,
                             uint8_t                 multi_id,
                             const FieldReader&      read,
                             std::vector<double>&    t,
-                            std::vector<double>&    v);
+                            std::vector<double>&    v,
+                            EulerCache*             cache = nullptr);
 
 // ---------------------------------------------------------------------------
 // User formulas

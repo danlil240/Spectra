@@ -9,6 +9,7 @@
 // A non-owning view: the reader and the index must outlive it.
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -23,6 +24,8 @@ class ULogLogReader;
 
 namespace spectra::px4
 {
+
+struct EulerCache;
 
 // What a topic tree lists: the topic keys ("name", "name[N]") and the field
 // paths of one instance.  Implemented over a log (Px4LogFields).
@@ -55,6 +58,10 @@ class Px4LogFields : public Px4TopicLister
     }
     // Over the parser the index reads (index.ulog()).
     explicit Px4LogFields(const logs::ULogLogReader& index);
+
+    // A view that computes the Euler angles of each quaternion once, for reading
+    // many derived signals in a row.  It holds them until it is destroyed.
+    Px4LogFields with_euler_cache() const;
 
     bool valid() const;
     // The parsed log; only when valid().
@@ -103,6 +110,8 @@ class Px4LogFields : public Px4TopicLister
    private:
     const ULogReader*          ulog_{nullptr};
     const logs::ULogLogReader* index_{nullptr};
+
+    std::shared_ptr<EulerCache> euler_cache_;
 };
 
 }   // namespace spectra::px4

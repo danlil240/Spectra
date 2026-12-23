@@ -111,8 +111,7 @@ void wire_file_plots(WindowUIContext& ui, FigureRegistry& registry)
             // a new figure when this one has no room for it.
             if (fig && !fresh && request.kind == PlotKind::Histogram && request.z_col < 0
                 && !fig->axes().empty() && fig->axes().front()
-                && !histogram_fits_on(*fig->axes().front())
-                && !figure_has_room_for_subplot(*fig))
+                && !histogram_fits_on(*fig->axes().front()) && !figure_has_room_for_subplot(*fig))
                 fresh = true;
             if (fresh)
             {

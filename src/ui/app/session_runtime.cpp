@@ -279,11 +279,12 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                 continue;
             }
 
+            if (wctx->awaiting_first_frame)
+                redraw_tracker_.mark_dirty("first frame");
+
             // A minimised window goes on (its on_frame may collect data) but is
             // not drawn: Windows cannot present to it, and trying again and
             // again kept a CPU core busy.  A capture still gets its frame.
-            if (wctx->awaiting_first_frame)
-                redraw_tracker_.mark_dirty("first frame");
             const bool minimized = window_mgr->is_minimized(*wctx);
             if (wctx->minimized && !minimized)
                 redraw_tracker_.mark_dirty("restored");
@@ -785,10 +786,8 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                 continue;
             auto* src_fm = src_wctx->ui_ctx->fig_mgr;
 
-            Figure*     moved_figure   = registry_.get(pd.figure_id);
-            MovedFigure moved          = begin_figure_move(*src_wctx->ui_ctx,
-                                                  pd.figure_id,
-                                                  moved_figure);
+            Figure*     moved_figure = registry_.get(pd.figure_id);
+            MovedFigure moved = begin_figure_move(*src_wctx->ui_ctx, pd.figure_id, moved_figure);
             FigureState detached_state = src_fm->remove_figure(pd.figure_id);
 
             // Remove figure from dock system split panes
@@ -888,9 +887,7 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
 
             // Remove from source
             Figure*     moved_figure = registry_.get(pm.figure_id);
-            MovedFigure moved        = begin_figure_move(*src_wctx->ui_ctx,
-                                                  pm.figure_id,
-                                                  moved_figure);
+            MovedFigure moved = begin_figure_move(*src_wctx->ui_ctx, pm.figure_id, moved_figure);
             FigureState moved_state = src_fm->remove_figure(pm.figure_id);
             auto&       src_dock    = src_wctx->ui_ctx->dock_system;
             if (src_dock.is_split())

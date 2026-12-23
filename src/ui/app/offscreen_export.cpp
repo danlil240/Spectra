@@ -8,8 +8,11 @@
 #include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <system_error>
 
+#include "platform/clipboard_image.hpp"
 #include "stb_image.h"
 #include "ui/app/window_png_export.hpp"
 #include "ui/workspace/figure_serializer.hpp"
@@ -45,6 +48,58 @@ std::string offscreen_temp_path(const std::string& extension)
                              + std::to_string(stamp) + "-" + std::to_string(counter.fetch_add(1))
                              + "." + extension;
     return (dir / name).string();
+}
+
+bool snapshot_offscreen_job(const Figure& figure, OffscreenExportJob& job)
+{
+    job.figure_file = offscreen_temp_path("spectra");
+    if (snapshot_figure(figure, job.figure_file))
+        return true;
+    std::error_code ec;
+    fs::remove(job.figure_file, ec);
+    return false;
+}
+
+void render_offscreen_image(OffscreenExportJob job, OffscreenPngQueue::Image& image)
+{
+    const bool temporary = image.request.png_path.empty();
+    job.out_path         = temporary ? offscreen_temp_path("png") : image.request.png_path;
+    image.ok             = run_offscreen_export(job, &image.error);
+    if (image.ok && image.request.copy_to_clipboard)
+    {
+        std::ifstream in(job.out_path, std::ios::binary);
+        image.clipboard_png.assign(std::istreambuf_iterator<char>(in),
+                                   std::istreambuf_iterator<char>());
+    }
+    std::error_code ec;
+    fs::remove(job.figure_file, ec);
+    if (temporary)
+        fs::remove(job.out_path, ec);
+}
+
+bool deliver_offscreen_image(OffscreenPngQueue::Image& image)
+{
+    const FigureExportRequest& req = image.request;
+    if (!image.ok)
+        return false;
+    if (!req.png_path.empty())
+        SPECTRA_LOG_INFO("export", "Saved: " + req.png_path);
+    if (!req.copy_to_clipboard)
+        return true;
+    std::string why;
+    if (!image.clipboard_png.empty()
+        && platform::copy_image_to_clipboard(image.clipboard_png.data(),
+                                             image.clipboard_png.size(),
+                                             &why))
+    {
+        SPECTRA_LOG_INFO("export", "Figure copied to clipboard");
+        return true;
+    }
+    image.error = why.empty() ? "the clipboard did not accept the image" : why;
+    if (req.png_path.empty())
+        return false;
+    SPECTRA_LOG_WARN("export", "Clipboard image copy failed: {}", image.error);
+    return true;
 }
 
 bool run_offscreen_export(const OffscreenExportJob& job, std::string* error)

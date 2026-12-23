@@ -6,6 +6,7 @@
 #include <spectra/logger.hpp>
 
 #include "event_wait.hpp"
+#include "platform/x11_pointer.hpp"
 #include "render/vulkan/window_context.hpp"
 #include "ui/app/window_ui_context.hpp"
 
@@ -49,6 +50,18 @@ void WindowManager::wake_from_any_thread()
     ev.type = SDL_EVENT_USER;
     SDL_PushEvent(&ev);
 #endif
+}
+
+std::function<void()> WindowManager::waker() const
+{
+    return [gate = wake_gate_]()
+    {
+        // Held while posting: shutdown() waits, so the windowing library is
+        // still there.
+        std::lock_guard lock(gate->mutex);
+        if (gate->open)
+            wake_from_any_thread();
+    };
 }
 
 void WindowManager::wait_events_timeout(double timeout_seconds)
@@ -117,6 +130,16 @@ WindowContext* WindowManager::find_window_for(const WindowUIContext* ui) const
     return nullptr;
 }
 
+WindowUIContext* WindowManager::first_ui_context() const
+{
+    for (const auto* wctx : active_ptrs_)
+    {
+        if (wctx && wctx->ui_ctx && !wctx->should_close && !wctx->is_preview && !wctx->is_panel)
+            return wctx->ui_ctx.get();
+    }
+    return nullptr;
+}
+
 bool WindowManager::close_window_with_last_figure(const WindowUIContext* ui)
 {
     WindowContext* wctx = find_window_for(ui);
@@ -171,6 +194,27 @@ void WindowManager::rebuild_active_list()
         if (!wctx->should_close)
             active_ptrs_.push_back(wctx.get());
     }
+}
+
+bool WindowManager::is_minimized(const WindowContext& wctx) const
+{
+    if (!wctx.glfw_window)
+        return false;
+#ifdef SPECTRA_USE_GLFW
+    auto* win = static_cast<GLFWwindow*>(wctx.glfw_window);
+    int   w   = 0;
+    int   h   = 0;
+    glfwGetFramebufferSize(win, &w, &h);
+    return nothing_visible(glfwGetWindowAttrib(win, GLFW_ICONIFIED) == GLFW_TRUE, w, h);
+#elif defined(SPECTRA_USE_SDL3)
+    auto* win = static_cast<SDL_Window*>(wctx.glfw_window);
+    int   w   = 0;
+    int   h   = 0;
+    SDL_GetWindowSizeInPixels(win, &w, &h);
+    return nothing_visible((SDL_GetWindowFlags(win) & SDL_WINDOW_MINIMIZED) != 0, w, h);
+#else
+    return false;
+#endif
 }
 
 bool WindowManager::dispatch_file_drop(uint32_t window_id, const char* path)
@@ -323,6 +367,27 @@ void WindowManager::end_mouse_release_tracking()
 {
     mouse_release_tracking_ = false;
     mouse_release_seen_     = false;
+    suppress_release_until_ = {};
+}
+
+void WindowManager::ignore_false_release()
+{
+    if (mouse_release_tracking_)
+        suppress_release_until_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
+}
+
+void WindowManager::on_drag_button_released()
+{
+    if (!mouse_release_tracking_)
+        return;
+    if (std::chrono::steady_clock::now() < suppress_release_until_)
+    {
+        // The false release or a quick real one: the server knows.  Where
+        // there is none to ask, no window system sends false ones.
+        if (platform::x11_left_button_down().value_or(false))
+            return;
+    }
+    mouse_release_seen_ = true;
 }
 
 // ── Window title / cascade placement ────────────────────────────────────────
@@ -399,6 +464,8 @@ bool WindowManager::next_cascade_position(uint32_t width, uint32_t height, int& 
     {
         if (!w || w->is_preview || w->is_panel || w->should_close || !w->glfw_window)
             continue;
+        if (w->awaiting_first_frame)
+            continue;   // not placed yet
         if (!anchor || w->is_focused)
             anchor = w;
         ++count;

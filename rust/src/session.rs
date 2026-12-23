@@ -15,7 +15,7 @@ use std::collections::HashSet;
 use crate::launcher;
 use crate::protocol as p;
 use crate::style::PlotStyle;
-use crate::transport::{Polled, Transport};
+use crate::transport::{wait_readable, Polled, Transport};
 
 /// Reply timeout of a small request ($SPECTRA_IPC_TIMEOUT overrides, in seconds).
 const DEFAULT_IPC_TIMEOUT: f64 = 5.0;
@@ -306,10 +306,19 @@ impl Session {
     pub fn with_options(opts: SessionOptions) -> Result<Session> {
         let (transport, welcome, path) =
             connect_with_retry(opts.socket.as_deref(), opts.auto_launch, &opts.client_name)?;
-        Ok(Session {
+        Ok(Session::over(
+            transport,
+            welcome.session_id,
+            path,
+            opts.client_name,
+        ))
+    }
+
+    fn over(transport: Transport, session_id: u64, path: String, client_name: String) -> Session {
+        Session {
             inner: Arc::new(Inner {
                 transport: Mutex::new(Some(transport)),
-                session_id: AtomicU64::new(welcome.session_id),
+                session_id: AtomicU64::new(session_id),
                 next_request_id: AtomicU64::new(0),
                 socket_path: Mutex::new(path),
                 figures: Mutex::new(Vec::new()),
@@ -319,11 +328,11 @@ impl Session {
                 data_bytes: AtomicU64::new(0),
                 closed: AtomicBool::new(false),
                 default_style: Mutex::new(None),
-                client_name: opts.client_name.clone(),
+                client_name,
                 #[cfg(test)]
                 sent: Mutex::new(None),
             }),
-        })
+        }
     }
 
     /// Session id assigned by the backend.
@@ -459,32 +468,49 @@ impl Session {
             Some(due) => timeout.min(due.saturating_duration_since(Instant::now())),
             None => timeout,
         };
-        let alive = {
-            match self.inner.transport.try_lock() {
-                Ok(mut guard) => match guard.as_mut() {
-                    None => false,
-                    Some(t) => match t.poll(timeout) {
-                        Ok(Polled::Message(m)) => {
-                            self.handle_event(&m);
-                            true
-                        }
-                        Ok(Polled::Nothing) => true,
-                        Ok(Polled::Closed) | Err(_) => {
-                            *guard = None;
-                            self.mark_all_hidden();
-                            false
-                        }
-                    },
-                },
-                // Another thread is mid-request: it will queue our events.
-                Err(_) => {
-                    thread::sleep(timeout.min(Duration::from_millis(5)));
-                    true
-                }
-            }
-        };
+        let alive = self.wait_for_event(timeout);
         self.dispatch_animations();
         Ok(alive)
+    }
+
+    fn wait_for_event(&self, timeout: Duration) -> bool {
+        // While another thread is mid-request, it queues our events.
+        let request_runs = || {
+            thread::sleep(timeout.min(Duration::from_millis(5)));
+            true
+        };
+        let stream = match self.inner.transport.try_lock() {
+            Ok(guard) => match guard.as_ref() {
+                None => return false,
+                Some(t) => t.stream(),
+            },
+            Err(_) => return request_runs(),
+        };
+        // Without the lock: a request of another thread must not wait for this.
+        if let Ok(false) = stream.and_then(|s| wait_readable(&s, timeout)) {
+            return true;
+        }
+        let Ok(mut guard) = self.inner.transport.try_lock() else {
+            return request_runs();
+        };
+        let Some(t) = guard.as_mut() else {
+            return false;
+        };
+        if !t.readable() {
+            return true; // it was the reply to such a request
+        }
+        match t.poll(Duration::ZERO) {
+            Ok(Polled::Message(m)) => {
+                self.handle_event(&m);
+                true
+            }
+            Ok(Polled::Nothing) => true,
+            Ok(Polled::Closed) | Err(_) => {
+                *guard = None;
+                self.mark_all_hidden();
+                false
+            }
+        }
     }
 
     fn mark_all_hidden(&self) {
@@ -809,5 +835,46 @@ mod tests {
             }
             other => panic!("expected a backend error, got {other:?}"),
         }
+    }
+
+    // show() and sleep() held the connection while they waited for a window
+    // event, so another thread got one update through per wait.
+    #[cfg(unix)]
+    #[test]
+    fn waiting_for_events_does_not_hold_up_another_thread() {
+        let (client, server) = crate::transport::Stream::pair().unwrap();
+        let answers = thread::spawn(move || {
+            let mut server = Transport::over(server);
+            while let Ok(m) = server.poll(Duration::from_secs(10)) {
+                match m {
+                    Polled::Message(m) if m.header.request_id != 0 => {
+                        let (kind, id) = (p::RESP_OK, m.header.request_id);
+                        server.send(kind, &[], id, 0).unwrap();
+                    }
+                    _ => break,
+                }
+            }
+        });
+        let session = Session::over(Transport::over(client), 1, String::new(), "t".into());
+        let worker = {
+            let session = session.clone();
+            thread::spawn(move || {
+                let mut slowest = Duration::ZERO;
+                for _ in 0..50 {
+                    let start = Instant::now();
+                    session.request(p::REQ_APPEND_DATA, &[]).unwrap();
+                    slowest = slowest.max(start.elapsed());
+                    thread::sleep(Duration::from_millis(2));
+                }
+                slowest
+            })
+        };
+        while !worker.is_finished() {
+            assert!(session.pump(Duration::from_secs(1)).unwrap());
+        }
+        let slowest = worker.join().unwrap();
+        assert!(slowest < Duration::from_millis(500), "{slowest:?}");
+        session.close();
+        answers.join().unwrap();
     }
 }

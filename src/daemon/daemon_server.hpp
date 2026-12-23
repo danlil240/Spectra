@@ -5,6 +5,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <initializer_list>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -31,8 +32,16 @@ struct ClientSlot
     bool       is_source_client = false;   // true = app pushing figures (not a render agent)
     ClientType client_type      = ClientType::UNKNOWN;
     uint64_t   client_id        = 0;   // monotonic, set on accept
+    // A window: it sent a heartbeat, so it opened; and the backend told it to close.
+    bool opened  = false;
+    bool closing = false;
+    // The figures it streams live (REQ_ANIM_START).
+    std::unordered_set<uint64_t> live_figures;
     // The figures an app sent, until it is told to end.
     std::vector<uint64_t> app_figures;
+    // Every figure an app sent, by the id the app gives it.  Each app numbers
+    // its figures from the same start, so the backend's id can differ.
+    std::unordered_map<uint64_t, uint64_t> app_ids;
     // Protocol 2 document messages from an app, and its full documents
     // waiting for the STATE_SNAPSHOT that names their figures.
     ipc::DocumentReceiver                             documents;
@@ -48,6 +57,15 @@ enum class HandleResult
 };
 
 class SamplesChunkAssembler;
+
+// What an app changed in one of its figures while a window that shows it did
+// not read: its state now goes in one update when the window reads again.
+struct HeldAppChange
+{
+    bool                         whole      = false;   // the document with all samples
+    bool                         properties = false;
+    std::unordered_set<uint32_t> series;   // new samples, by series index
+};
 
 // Shared context passed to all message handlers.
 struct DaemonContext
@@ -70,6 +88,10 @@ struct DaemonContext
     PublishPacer* pacer = nullptr;
     // False in a LocalClient: REQ_SHOW is refused, with a reason.
     bool has_windows = true;
+    // Figures of apps that are gone (drop_ended_figures()).
+    std::vector<uint64_t> ended_figures = {};
+    // By figure id; flush_due() sends them.
+    std::unordered_map<uint64_t, HeldAppChange> held_app_changes = {};
 };
 
 // ─── Helper functions (shared across handlers) ─────────────────────────────
@@ -135,13 +157,23 @@ void publish_to_windows(DaemonContext&               ctx,
 // Sends STATE_OPS @p p to every window that shows figure p.figure_id.
 void send_state_ops(DaemonContext& ctx, const ipc::StateOpsPayload& p);
 
+// Call before a client's request changes the part @p what of figure @p id (any
+// number that names the part): sends the frame that waits when it changed the same
+// part before, so that windows get whole frames (PublishPacer).
+void     begin_change(DaemonContext& ctx, uint64_t id, uint64_t what);
+uint64_t part_id(ipc::MessageType type, std::initializer_list<uint64_t> numbers);
+
+// Whether every window that shows figure @p id took all it was sent.
+bool windows_ready(const DaemonContext& ctx, uint64_t id);
+
 // Whether a message of type @p t is a client's change that the windows may
-// get later (PublishPacer).  Every other message first sends what waits.
+// get later (PublishPacer).
 bool defers_publish(ipc::MessageType t);
 
 // While alive, publish_to_windows() may hold back the change a message of
-// type @p t makes (defers_publish()); a message of any other type first
-// sends everything that waits.  No-op without ctx.pacer.
+// type @p t makes (defers_publish()).  A window's own change
+// (REQ_APPLY_OPS) first sends everything that waits, so that the windows get
+// both in the order the model took them.  No-op without ctx.pacer.
 class PublishScope
 {
    public:
@@ -156,12 +188,18 @@ class PublishScope
 
 // Sends every waiting figure's update now.
 void flush_waiting(DaemonContext& ctx);
-// Sends the waiting figures that are due and whose windows can take data
-// without blocking, and those past PublishPacer::CAP whatever their windows.
+// Sends the waiting figures that are due and whose windows are ready.
 void flush_due(DaemonContext& ctx);
 // How long the loop may sleep before flush_due() has work, in ms; -1 when
-// nothing waits.
+// nothing waits, or only for a window (waits_to_send()).
 int publish_timeout_ms(const DaemonContext& ctx);
+// Whether something waits until the socket of @p c takes more: the loop polls
+// it for writing.
+bool waits_to_send(const DaemonContext& ctx, const ClientSlot& c);
+
+// Switches the continuous redraw of a figure's windows on or off, for windows
+// that open later too.
+void set_live_fps(DaemonContext& ctx, uint64_t figure_id, bool live, float fps);
 
 // publish_to_windows().
 void broadcast_diff_to_agents(DaemonContext& ctx, const ipc::StateDiffPayload& diff);
@@ -175,12 +213,21 @@ void notify_python_window_closed(DaemonContext&     ctx,
                                  ipc::WindowId      window_id,
                                  const std::string& reason);
 
-// Redistribute orphaned figures to the first remaining agent.
-void redistribute_orphaned_figures(DaemonContext& ctx, const std::vector<uint64_t>& orphaned);
-
 // Tell each app that sent figures to end when none of them is in a window any
-// more.  The figures of a window the user closes move to another open one.
+// more.
 void end_apps_without_windows(DaemonContext& ctx);
+
+// Removes the figures of apps that are gone from the model once no window shows
+// them: nobody can show them again.
+void drop_ended_figures(DaemonContext& ctx);
+
+// Whether another client is connected, or a window shows a figure that the app
+// @p slot did not send.
+bool others_use_backend(const DaemonContext& ctx, const ClientSlot& slot);
+
+// The reason of EVT_WINDOW_CLOSED for a window whose process ended (@p how) or
+// whose connection was lost before it opened.  Clients look for the first words.
+std::string failed_to_start(const std::string& how);
 
 // Release everything a client slot owns before the slot is erased: removes its
 // agent from the session graph (notifying Python clients about orphaned

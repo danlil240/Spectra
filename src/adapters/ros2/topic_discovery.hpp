@@ -24,6 +24,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <rclcpp/rclcpp.hpp>
@@ -53,9 +54,10 @@ struct TopicInfo
     int                      subscriber_count{0};
     int                      local_publisher_count{0};
     int                      local_subscriber_count{0};
-    QosInfo                  qos;                // QoS of first publisher (if any)
-    std::vector<std::string> publisher_nodes;    // fully-qualified publisher node names
-    std::vector<std::string> subscriber_nodes;   // fully-qualified subscriber node names
+    bool                     details_known{false};   // the counts above and all below were read
+    QosInfo                  qos;                    // QoS of first publisher (if any)
+    std::vector<std::string> publisher_nodes;        // fully-qualified publisher node names
+    std::vector<std::string> subscriber_nodes;       // fully-qualified subscriber node names
 };
 
 struct ServiceInfo
@@ -102,6 +104,9 @@ class TopicDiscovery
     // this only wakes the discovery thread and returns immediately.  When not
     // started there is no thread to wake, so the pass runs on the caller.
     void refresh();
+
+    // The topics on screen: their counts and QoS are read before those of the others.
+    void set_shown_topics(std::vector<std::string> names);
 
     // True once the first graph query has been published to the accessors.
     bool first_refresh_done() const { return first_refresh_done_.load(std::memory_order_acquire); }
@@ -173,7 +178,9 @@ class TopicDiscovery
 
     // Lazily enrich a small batch of topics with per-topic DDS data
     // (pub/sub counts, QoS).  Called after do_refresh(), outside the mutex.
-    void enrich_batch();
+    void                     enrich_batch();
+    void                     enrich(const std::string& name);
+    std::vector<std::string> next_to_enrich(size_t count);
 
     // Enrich ALL topics at once (used by passes requested with refresh()).
     void enrich_all();
@@ -227,20 +234,16 @@ class TopicDiscovery
     std::atomic<uint64_t> generation_{0};
 
     // Rolling index for lazy per-topic enrichment (pub/sub counts, QoS).
-    size_t enrich_index_{0};
+    size_t                   enrich_index_{0};
+    size_t                   shown_index_{0};
+    std::vector<std::string> shown_topics_;   // guarded by mutex_
 
-    // Cooldown counter: when the DDS topology changes (new topics/services/
-    // nodes appear), we skip ALL DDS graph queries for a few refresh
-    // cycles to let rmw_fastrtps's internal discovery settle.  Without
-    // this cooldown, rapid DDS graph reads contend with the FastDDS
-    // discovery thread's writer lock on the participant database.
-    int enrich_cooldown_{0};
-
-    // Full-query cooldown: when > 0, skip the core graph queries
-    // (query_topics, query_services, query_nodes) in addition to
-    // enrichment.  Set on topology change to avoid hammering DDS during
-    // active discovery bursts (e.g. namespaced node join).
+    // Passes to skip before the graph is read again, and how many passes that read it have
+    // found a change one after the other: the more, the longer the pause.  Gives
+    // rmw_fastrtps's discovery room while many nodes join.
     int query_cooldown_{0};
+    int changes_in_a_row_{0};
+    int details_skipped_{0};   // passes without enrich_batch() because of a change
 };
 
 }   // namespace spectra::adapters::ros2

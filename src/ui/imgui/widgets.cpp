@@ -1782,13 +1782,28 @@ bool search_box(char* buf, size_t buf_size, const char* placeholder, bool* chang
 
     if (buf && buf[0] != '\0')
     {
-        const float btn = tokens::SEARCH_CLEAR_BTN_SIZE;
-        ImGui::SetCursorScreenPos(
-            ImVec2(max.x - btn - tokens::SPACE_1, min.y + (max.y - min.y - btn) * 0.5f));
-        if (toolbar_button(ui::Icon::Close, "Clear search", false))
+        // Not an item of its own: the text field under it keeps the mouse while it is edited.
+        const float  btn = tokens::SEARCH_CLEAR_BTN_SIZE;
+        const ImVec2 btn_min(max.x - btn - tokens::SPACE_1, min.y + (max.y - min.y - btn) * 0.5f);
+        const ImVec2 btn_max(btn_min.x + btn, btn_min.y + btn);
+        const bool hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)
+                             && ImGui::IsMouseHoveringRect(btn_min, btn_max);
+        if (hovered)
         {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Arrow);
+            ImGui::SetTooltip("Clear search");
+        }
+        const char*  icon = icon_str(ui::Icon::Close);
+        const ImVec2 size = ImGui::CalcTextSize(icon);
+        dl->AddText(ImVec2(btn_min.x + (btn - size.x) * 0.5f, btn_min.y + (btn - size.y) * 0.5f),
+                    to_imu32(hovered ? c.text_primary : c.text_secondary),
+                    icon);
+        if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+        {
+            ImGui::ClearActiveID();   // the field would write its text back
             buf[0]        = '\0';
             local_changed = true;
+            log_ui_action("widget", "Clear search", "ok", "search_box");
         }
     }
 

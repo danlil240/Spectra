@@ -279,16 +279,11 @@ void WindowManager::glfw_mouse_button_callback(GLFWwindow* window, int button, i
 
     // Track mouse release for tab drag (callback-based).
     // This runs before the ui_ctx check so it catches events on preview windows too.
-    // We suppress releases that arrive within the suppression window — the WM
-    // temporarily grabs the pointer when a new GLFW window is created/mapped,
-    // sending a real ButtonRelease to the source window.  That release is an
-    // artifact, not the user lifting their finger.
-    if (mgr->mouse_release_tracking_ && button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_RELEASE)
-    {
-        auto now = std::chrono::steady_clock::now();
-        if (now >= mgr->suppress_release_until_)
-            mgr->mouse_release_seen_ = true;
-    }
+    // Shortly after a new window was shown the release may be a false one: the
+    // X11 window manager grabs the pointer when a window is mapped, which sends
+    // a ButtonRelease to the source window.
+    if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_RELEASE)
+        mgr->on_drag_button_released();
 
     WindowContext* wctx = mgr->find_by_glfw_window(window);
     if (!wctx || !wctx->ui_ctx)
@@ -513,8 +508,9 @@ void WindowManager::glfw_key_callback(GLFWwindow* window,
     constexpr int GLFW_KEY_DELETE_ = 261;
     constexpr int GLFW_KEY_ESC_    = 256;
     // A modal dialog (Settings, export, confirm prompts) owns the keyboard:
-    // no shortcut may act on the plot behind it.
-    if (imgui_ui && imgui_ui->modal_open())
+    // no shortcut may act on the plot behind it.  So does an open list or menu; a key
+    // that was down before it opened is still released.
+    if (imgui_ui && (imgui_ui->modal_open() || (imgui_ui->popup_open() && action != GLFW_RELEASE)))
     {
         if (prev_ctx)
             ImGui::SetCurrentContext(prev_ctx);

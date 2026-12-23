@@ -35,6 +35,7 @@
     #include "spectra_icon_embedded.hpp"
 
     #include "ui/imgui/nav_request.hpp"
+    #include "ui/imgui/popup_keys.hpp"
     #include "ui/overlay/canvas_overlay_layer.hpp"
     #include "ui/overlay/measure_math.hpp"
     #include "ui/overlay/submenu_placement.hpp"
@@ -578,8 +579,11 @@ void ImGuiIntegration::new_frame()
     #endif
     restyle_if_theme_changed();
     enable_docking_for_panels();
+    ui::update_popup_navigation();
     ImGui::NewFrame();
     frames_due_ = ui::frames_due_after_input(*ImGui::GetCurrentContext(), frames_due_);
+    if (export_dialog_)
+        export_dialog_->poll_exports();
 
     // Update layout with current window size and delta time
     ImGuiIO& io = ImGui::GetIO();
@@ -746,8 +750,11 @@ void ImGuiIntegration::new_frame_headless(const HeadlessFrameInput& input)
     ImGui_ImplVulkan_NewFrame();
     restyle_if_theme_changed();
     enable_docking_for_panels();
+    ui::update_popup_navigation();
     ImGui::NewFrame();
     frames_due_ = ui::frames_due_after_input(*ImGui::GetCurrentContext(), frames_due_);
+    if (export_dialog_)
+        export_dialog_->poll_exports();
 
     // Update layout with current display size and delta time
     update_layout(input.display_w, input.display_h, io.DeltaTime);
@@ -2770,6 +2777,11 @@ bool ImGuiIntegration::wants_capture_mouse_at(float x, float y) const
 bool ImGuiIntegration::modal_open() const
 {
     return initialized_ && ImGui::GetTopMostPopupModal() != nullptr;
+}
+
+bool ImGuiIntegration::popup_open() const
+{
+    return initialized_ && ui::list_or_menu_open();
 }
 
 bool ImGuiIntegration::wants_capture_keyboard() const

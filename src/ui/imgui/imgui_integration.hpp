@@ -231,7 +231,9 @@ class ImGuiIntegration
 
    public:
     // A popup modal (Settings, export dialog, confirm prompt) is open.
-    bool               modal_open() const;
+    bool modal_open() const;
+    // A list or menu is open on top; the keys are for it.
+    bool               popup_open() const;
     bool               is_tab_interacting() const;
     bool               is_menu_open() const { return !open_menu_label_.empty(); }
     const std::string& open_menu_label() const { return open_menu_label_; }
@@ -702,6 +704,7 @@ class ImGuiIntegration
     // plots it with plot_csv_selection() (ui/data/csv_plot.hpp).
     using CsvPlotCallback = std::function<void(const CsvPlotRequest& request)>;
     void set_csv_plot_callback(CsvPlotCallback cb) { csv_plot_cb_ = std::move(cb); }
+    const CsvPlotCallback& csv_plot_callback() const { return csv_plot_cb_; }
 
     // Queue a CSV file for loading (e.g. from OS drag-and-drop).
     // The file is parsed and the column picker dialog is opened on the next build_ui() call.

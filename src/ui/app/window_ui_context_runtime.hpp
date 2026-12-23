@@ -3,6 +3,11 @@
 #include <functional>
 #include <spectra/fwd.hpp>
 
+#ifdef SPECTRA_USE_IMGUI
+    #include "ui/workspace/document_session.hpp"
+    #include "ui/workspace/overlay_snapshot.hpp"
+#endif
+
 namespace spectra
 {
 
@@ -49,6 +54,22 @@ std::function<void(float)> make_series_anim_callback(const FigureRegistry&      
                                                      std::function<void(Series&, float)> apply);
 
 #ifdef SPECTRA_USE_IMGUI
+// What a figure takes along to another window besides its FigureState: its
+// unsaved state (and file), data tips, notes and dragged legends.
+struct MovedFigure
+{
+    DocumentSession::HandedFigure document;
+    OverlaySnapshot               overlays;
+};
+// Call before the figure leaves @p from ...
+MovedFigure begin_figure_move(WindowUIContext& from, FigureId id, const Figure* figure);
+// ... and when @p to shows it (either may be null).
+void finish_figure_move(WindowUIContext* from,
+                        WindowUIContext* to,
+                        FigureId         id,
+                        Figure*          figure,
+                        MovedFigure      moved);
+
 void wire_window_ui_runtime(const WindowUIContextRuntimeWireOptions& options);
 void capture_figure_home_limits(FigureRegistry& registry, FigureManager& fig_mgr);
 #endif

@@ -238,12 +238,8 @@ void WindowManager::process_sdl3_events()
                 int mods   = sdl3_to_spectra_mods(SDL_GetModState());
 
                 // Callback-based mouse release tracking (tab drag)
-                if (mouse_release_tracking_ && button == 0 && action == 0)
-                {
-                    auto now = std::chrono::steady_clock::now();
-                    if (now >= suppress_release_until_)
-                        mouse_release_seen_ = true;
-                }
+                if (button == 0 && action == 0)
+                    on_drag_button_released();
 
                 for (auto* wctx : active_ptrs_)
                 {
@@ -448,6 +444,17 @@ void WindowManager::process_sdl3_events()
                             auto& shortcut_mgr  = ui.shortcut_mgr;
 
                             if (ui.settings_panel.is_capturing_shortcut())
+                            {
+                                if (prev_ctx)
+                                    ImGui::SetCurrentContext(prev_ctx);
+                                request_redraw("sdl_key");
+                                break;
+                            }
+
+                            // An open list or menu owns the keys; a key that was down
+                            // before it opened is still released.
+                            if (imgui_ui && imgui_ui->popup_open()
+                                && event.type == SDL_EVENT_KEY_DOWN)
                             {
                                 if (prev_ctx)
                                     ImGui::SetCurrentContext(prev_ctx);

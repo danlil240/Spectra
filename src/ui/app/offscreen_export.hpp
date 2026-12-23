@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "ui/app/offscreen_png_queue.hpp"
 #include "ui/settings/export_settings.hpp"
 
 namespace spectra
@@ -38,6 +39,9 @@ struct OffscreenExportJob
 /// Write a .spectra copy of `figure` to `path` (UI thread).
 bool snapshot_figure(const Figure& figure, const std::string& path);
 
+/// The same to a temporary file, set as the job's figure_file.
+bool snapshot_offscreen_job(const Figure& figure, OffscreenExportJob& job);
+
 /// A unique temporary file path with the given extension (no file is created).
 std::string offscreen_temp_path(const std::string& extension);
 
@@ -45,6 +49,14 @@ std::string offscreen_temp_path(const std::string& extension);
 /// run on a worker thread (it owns its own App, renderer and GPU device).
 /// Returns false and sets `error` on failure.
 bool run_offscreen_export(const OffscreenExportJob& job, std::string* error = nullptr);
+
+/// Render `job` for `image`: to the file it asks for, or the bytes for the
+/// clipboard.  Deletes the job's copy of the figure.  Blocks; any thread.
+void render_offscreen_image(OffscreenExportJob job, OffscreenPngQueue::Image& image);
+
+/// Then, on the main thread: put the bytes on the clipboard.  False, with
+/// image.error set, when nothing of the request could be done.
+bool deliver_offscreen_image(OffscreenPngQueue::Image& image);
 
 struct PreviewImage
 {

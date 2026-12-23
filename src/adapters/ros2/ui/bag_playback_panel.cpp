@@ -316,7 +316,9 @@ void BagPlaybackPanel::draw_progress_bar()
     {
         const float  mx = ImGui::GetIO().MousePos.x - pos.x;
         const double f  = std::clamp(static_cast<double>(mx / bar_w), 0.0, 1.0);
-        player_->seek_fraction(f);
+        // Not again while the mouse rests: a seek opens the bag again.
+        if (std::abs(f * dur - player_->playhead_sec()) > 1e-6)
+            player_->seek_fraction(f);
     }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Scrub to position");

@@ -1,5 +1,6 @@
 #include "ui/log_viewer_panel.hpp"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstring>
@@ -131,6 +132,20 @@ void LogViewerPanel::maybe_refresh()
     if (now - last_refresh_time_s_ < display_interval_s_)
         return;
     last_refresh_time_s_ = now;
+    refresh();
+}
+
+const LogEntry* LogViewerPanel::selected_entry() const
+{
+    const bool any = selected_row_ >= 0 && selected_row_ < static_cast<int>(cached_entries_.size());
+    return any ? &cached_entries_[static_cast<size_t>(selected_row_)] : nullptr;
+}
+
+void LogViewerPanel::refresh()
+{
+    const LogEntry* selected = selected_entry();
+    const uint64_t  seq      = selected ? selected->seq : 0;
+    const bool      any      = selected != nullptr;
 
     cached_entries_ = shown_entries();
     visible_count_  = cached_entries_.size();
@@ -142,9 +157,10 @@ void LogViewerPanel::maybe_refresh()
             cached_entries_.begin()
                 + static_cast<ptrdiff_t>(cached_entries_.size() - max_display_rows_));
 
-    // Clamp selected row.
-    if (selected_row_ >= static_cast<int>(cached_entries_.size()))
-        selected_row_ = -1;
+    // The selection stays on its message, not on its row.
+    const auto it = std::ranges::find(cached_entries_, seq, &LogEntry::seq);
+    selected_row_ =
+        any && it != cached_entries_.end() ? static_cast<int>(it - cached_entries_.begin()) : -1;
 }
 
 // ---------------------------------------------------------------------------
@@ -570,7 +586,7 @@ void LogViewerPanel::draw_table(const std::vector<LogEntry>& entries)
     {
         const LogEntry& e = entries[i];
 
-        ImGui::PushID(i);
+        ImGui::PushID(static_cast<int>(e.seq));   // an open menu stays with its message
         ImGui::TableNextRow();
 
         const bool   is_selected = (selected_row_ == i);

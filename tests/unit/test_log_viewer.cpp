@@ -561,6 +561,30 @@ TEST(LogViewerPanel, ConstructionDefaults)
     EXPECT_EQ(panel.visible_count(), 0u);
 }
 
+// The viewer keeps the newest messages: rows move up as others arrive.
+TEST(LogViewerPanel, SelectionStaysOnItsMessage)
+{
+    auto           v = make_viewer(4);
+    LogViewerPanel panel(*v);
+    for (int i = 1; i <= 4; ++i)
+        v->inject(make(i, LogSeverity::Info, "n", "message " + std::to_string(i)));
+    panel.refresh();
+    panel.select_row(2);
+    ASSERT_NE(panel.selected_entry(), nullptr);
+    EXPECT_EQ(panel.selected_entry()->message, "message 3");
+
+    v->inject(make(5, LogSeverity::Info, "n", "message 5"));
+    panel.refresh();
+    ASSERT_NE(panel.selected_entry(), nullptr);
+    EXPECT_EQ(panel.selected_entry()->message, "message 3");
+    EXPECT_EQ(panel.selected_row(), 1);
+
+    for (int i = 6; i <= 9; ++i)
+        v->inject(make(i, LogSeverity::Info, "n", "message " + std::to_string(i)));
+    panel.refresh();
+    EXPECT_EQ(panel.selected_entry(), nullptr);   // gone
+}
+
 TEST(LogViewerPanel, BuildCopyTextEmpty)
 {
     auto           v = make_viewer(100);

@@ -320,6 +320,9 @@ class Series
 
     /// Set a callback invoked when background data arrives (for waking idle loops).
     void set_wake_fn(std::function<void()> fn);
+    /// True when set_wake_fn() gave a thread-safe series a callback.  The app
+    /// sets its own on those without one, so new data shows at once.
+    bool has_wake_fn() const;
     /// @brief Set the colour (non-fluent form).
     void set_color(const Color& c)
     {

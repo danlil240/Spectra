@@ -8,6 +8,8 @@
 #include "anim/frame_scheduler.hpp"
 #include "core/figure_layout.hpp"
 #include "core/layout.hpp"
+#include "core/series_columns.hpp"
+#include "figure_clock.hpp"
 #include "render/renderer.hpp"
 #include "series_removal_wiring.hpp"
 #include "render/vulkan/vk_backend.hpp"
@@ -309,7 +311,7 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
             const bool playing =
                 tl_state == PlaybackState::Playing || tl_state == PlaybackState::Recording;
             if (playing)
-                fig->anim_.time += frame.dt;
+                advance_figure_clock(fig->anim_, frame.dt);
             else
                 frame.dt = 0.0f;
             frame.elapsed_sec = fig->anim_.time;
@@ -317,7 +319,7 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
             fig->anim_.on_frame(frame);
         }
 #else
-        fig->anim_.time += frame.dt;
+        advance_figure_clock(fig->anim_, frame.dt);
         frame.elapsed_sec = fig->anim_.time;
         fig->anim_.on_frame(frame);
 #endif
@@ -369,6 +371,9 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
             // from its own clock instead of jumping it to a stale playhead.
             ui_ctx.timeline_figure_id = active_figure_id;
             const float t             = active_figure->anim_.time;
+            // Its own end: playing stops there.
+            if (active_figure->anim_.duration > 0.0f)
+                timeline_editor.set_duration(active_figure->anim_.duration);
             if (t > timeline_editor.duration())
                 timeline_editor.set_duration(t + 30.0f);
             timeline_editor.set_playhead(t);

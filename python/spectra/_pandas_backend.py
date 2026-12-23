@@ -8,8 +8,10 @@ pyplot Axes drawn into (pass ``ax=`` to reuse one).
 
 from __future__ import annotations
 
+import warnings
 from typing import Any, List
 
+_warned: set = set()   # options without an effect that were reported
 _KINDS = ("line", "scatter", "bar", "barh", "hist", "box", "area")
 
 
@@ -46,18 +48,24 @@ def plot(data, kind: str = "line", **kwargs):
     grid = kwargs.pop("grid", None)
     legend = kwargs.pop("legend", True)
     figsize = kwargs.pop("figsize", None)
-    kwargs.pop("label", None)   # column names label the series
+    label = kwargs.pop("label", None)
     x_col = kwargs.pop("x", None)
     y_col = kwargs.pop("y", None)
     bins = kwargs.pop("bins", 10)
-    # pandas passes many matplotlib-only options (subplots, sharex, ...): the
-    # ones not handled above are dropped.
-    style = {k: kwargs[k] for k in ("color", "alpha", "linewidth", "lw") if k in kwargs}
+    style = {k: kwargs.pop(k) for k in ("color", "alpha", "linewidth", "lw") if k in kwargs}
+    is_frame = hasattr(data, "columns")
+    if is_frame and label is not None:
+        kwargs["label"] = label   # the column names label its lines
+    for option, value in kwargs.items():
+        if value is None or value is False or option in _warned:
+            continue
+        _warned.add(option)
+        warnings.warn(f"the spectra pandas backend ignores the option {option!r}",
+                      UserWarning, stacklevel=2)
 
     if ax is None:
         _, ax = plt.subplots(figsize=figsize) if figsize is not None else plt.subplots()
 
-    is_frame = hasattr(data, "columns")
     if kind == "scatter":
         if not is_frame or x_col is None or y_col is None:
             raise ValueError("kind='scatter' needs a DataFrame and x=, y= column names")
@@ -74,6 +82,8 @@ def plot(data, kind: str = "line", **kwargs):
         if is_frame and y_col is not None:
             frame = frame[[y_col] if isinstance(y_col, (str, int)) else list(y_col)]
         cols = _columns(frame)
+        if label is not None and not is_frame:
+            cols = [(str(label), cols[0][1])]
         if not cols:
             raise TypeError("no numeric data to plot")
         xs, names = _index_values(index)

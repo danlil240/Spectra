@@ -181,6 +181,7 @@ TEST(TimelineAutoplay, StopsWhatTheWindowWasMadeWith)
     // From here on it is the user's.
     live = {1};
     TimelineAutoplay taken_over(true);
+    EXPECT_EQ(taken_over.update(1, State::Playing, animated), Action::None);
     EXPECT_EQ(taken_over.update(1, State::Stopped, animated), Action::None);
     EXPECT_EQ(taken_over.update(1, State::Playing, animated), Action::None);
     live = {};

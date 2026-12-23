@@ -1028,10 +1028,16 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
         // Aggregate across ALL open windows so an active text input or drag in
         // window 1 isn't masked when window 2 happens to be last in the loop.
         ImGuiContext* prev_ctx = ImGui::GetCurrentContext();
+        uint64_t      shown    = 1469598103934665603ull;   // FNV-1a
+        const auto    add      = [&shown](uint64_t v) { shown = (shown ^ v) * 1099511628211ull; };
         for (auto* wctx : window_mgr->windows())
         {
             if (!wctx || wctx->should_close || !wctx->imgui_context)
                 continue;
+            add(wctx->id);
+            add(wctx->active_figure_id);
+            for (const FigureId id : wctx->assigned_figures)
+                add(id);
             ImGui::SetCurrentContext(static_cast<ImGuiContext*>(wctx->imgui_context));
             ImGuiIO& io = ImGui::GetIO();
 
@@ -1051,6 +1057,7 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
         }
         if (prev_ctx)
             ImGui::SetCurrentContext(prev_ctx);
+        redraw_tracker_.note_shown(shown);
 
         SPECTRA_PROFILE_BEGIN(profiler_, "poll_events");
         const bool keep_animating = has_any_animation || has_ui_chrome_animation;

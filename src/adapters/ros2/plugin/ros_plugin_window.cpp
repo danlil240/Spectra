@@ -10,6 +10,7 @@
 #include <string_view>
 
 #include "bag_player.hpp"
+#include "figure_lines.hpp"
 #include "plugin_guard.hpp"
 #include "ros2_bridge.hpp"
 #include "ros_bag_plots.hpp"
@@ -980,25 +981,17 @@ void RosPluginWindow::fill_waiting_from_bag()
     {
         if (!bag_plots_->has(w.spec))
             continue;
-        for (Figure* fig : all_figures())
-        {
-            for (auto& ax : fig->axes_mut())
-            {
-                if (!ax)
-                    continue;
-                for (const auto& s : ax->series())
-                {
-                    auto* line = dynamic_cast<LineSeries*>(s.get());
-                    if (!line || line->instance_id() != w.instance)
-                        continue;
-                    std::string error;
-                    if (bag_plots_->fill(*line, *ax, w.spec, error))
-                        plots_->release(w.instance);
-                    else
-                        set_status(error, true);
-                }
-            }
-        }
+        for_each_line(all_figures(),
+                      [&](LineSeries& line, Axes& ax)
+                      {
+                          if (line.instance_id() != w.instance)
+                              return;
+                          std::string error;
+                          if (bag_plots_->fill(line, ax, w.spec, error))
+                              plots_->release(w.instance);
+                          else
+                              set_status(error, true);
+                      });
     }
 }
 
@@ -1089,25 +1082,20 @@ void RosPluginWindow::export_csv_dialog()
 void RosPluginWindow::export_csv(const std::string& path)
 {
     std::vector<RosCsvLine> lines;
-    const BagPlayer*        player = plugin_.core().bag_player();
-    if (const Figure* fig = host_.figures().active_figure())
-    {
-        for (const auto& ax : fig->axes())
+    const BagPlayer*        player   = plugin_.core().bag_player();
+    Figure*                 active[] = {host_.figures().active_figure()};
+    for_each_line(
+        active,
+        [&](const LineSeries& line, const Axes&)
         {
-            for (size_t i = 0; ax && i < ax->series().size(); ++i)
-            {
-                const auto*        line = dynamic_cast<const LineSeries*>(ax->series()[i].get());
-                const RosPlotSpec* spec = line ? spec_of(*line) : nullptr;
-                if (!spec || spec->is_xy())
-                    continue;
-                const bool from_bag = !plots_->spec_of(*line) && player;
-                lines.push_back(
-                    {line,
-                     line->label(),
-                     from_bag ? player->metadata().start_time_ns : plugin_.origin_ns()});
-            }
-        }
-    }
+            const RosPlotSpec* spec = spec_of(line);
+            if (!spec || spec->is_xy())
+                return;
+            const bool from_bag = !plots_->spec_of(line) && player;
+            lines.push_back({&line,
+                             line.label(),
+                             from_bag ? player->metadata().start_time_ns : plugin_.origin_ns()});
+        });
     const CsvExportResult csv = ros_lines_csv(lines);
     if (!csv.ok)
         host_.toasts().error("CSV export", csv.error);

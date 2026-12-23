@@ -1173,10 +1173,14 @@ TEST_F(RosPluginTest, WaitingPlotIsFilledFromABagOpenedLater)
     NativePluginLoader& loader = load();
     loader.attach_window(window(0));
     pass(0);
-    const auto& ax = *ui_[0]->fig_mgr->active_figure()->axes()[0];
+    auto& ax = *ui_[0]->fig_mgr->active_figure()->axes_mut()[0];
     ASSERT_EQ(ax.series().size(), 1u);
     const auto* line = dynamic_cast<const LineSeries*>(ax.series()[0].get());
     ASSERT_NE(line, nullptr);
+    // One on the right y axis waits like the others.
+    LineSeries& right = ax.twinx().line();
+    right.set_data_binding("ros:///b/wait#data");
+    ui_[0]->cmd_registry.execute("ros.reconnect_plots");
     host_.files_.open(1, bag.storage);
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (line->point_count() < 3 && std::chrono::steady_clock::now() < until)
@@ -1184,8 +1188,10 @@ TEST_F(RosPluginTest, WaitingPlotIsFilledFromABagOpenedLater)
         pass(0);
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
+    pass(0);
     EXPECT_EQ(line->point_count(), 3u);
     EXPECT_EQ(line->label(), "/b/wait/data");
+    EXPECT_EQ(right.point_count(), 3u);
 }
 
 // Space plays the bag while one is open, and does what it did before after.

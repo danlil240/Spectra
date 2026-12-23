@@ -166,6 +166,41 @@ TEST(RosSavedStateTest, PlotsComeBackWithTheirLook)
     EXPECT_EQ(again.axes()[3]->series()[0]->label(), "speed");
 }
 
+TEST(RosSavedStateTest, LinesOnTheRightAxisComeBackThere)
+{
+    const RosPlotSpec left{.topic = "/l", .field = "data"};
+    const RosPlotSpec right{.topic = "/r", .field = "data"};
+    const RosPlotSpec computed = expression_spec();
+    Figure            fig;
+    Axes&             ax = fig.subplot(1, 2, 2);
+    LineSeries&       a  = ax.line();
+    LineSeries&       b  = ax.twinx().line();
+    LineSeries&       c  = ax.twinx().line();
+    ax.twinx().ylim(-3.0, 3.0);
+
+    RosSavedState state;
+    ASSERT_TRUE(capture_plots(
+        fig,
+        [&](const LineSeries& s) -> const RosPlotSpec* {
+            return &s == &a ? &left : &s == &b ? &right : &s == &c ? &computed : nullptr;
+        },
+        state.session));
+    RosSavedState read;
+    std::string   error;
+    ASSERT_TRUE(from_text(to_text(state), read, error)) << error;
+
+    Figure     again;
+    const auto specs = build(read.session, again);
+    ASSERT_EQ(specs.size(), 3u);
+    const Axes& host = *again.axes().at(1);
+    EXPECT_EQ(host.series().size(), 1u);
+    ASSERT_NE(host.twin(), nullptr);
+    EXPECT_EQ(host.twin()->series().size(), 2u);
+    ASSERT_TRUE(host.twin()->explicit_ylim());
+    EXPECT_DOUBLE_EQ(host.twin()->explicit_ylim()->max, 3.0);
+    EXPECT_FALSE(host.explicit_ylim());
+}
+
 // Files spectra-ros wrote: version 1, and a grid smaller than its plots.
 TEST(RosSavedStateTest, SessionsOfSpectraRosOpen)
 {

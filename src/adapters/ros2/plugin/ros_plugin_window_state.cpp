@@ -16,6 +16,7 @@
 #include <utility>
 
 #include "bag_player.hpp"
+#include "figure_lines.hpp"
 #include "plugin_guard.hpp"
 #include "ros_bag_plots.hpp"
 #include "ros_expressions.hpp"
@@ -49,26 +50,6 @@ std::optional<std::string> read_text(const std::string& path)
     return std::string(std::istreambuf_iterator<char>(in), {});
 }
 
-template <class Fn>
-void for_each_line(const std::vector<Figure*>& figures, Fn&& fn)
-{
-    for (Figure* fig : figures)
-    {
-        for (auto& ax : fig->axes_mut())
-        {
-            for (Axes* a : {ax.get(), ax ? ax->twin() : nullptr})
-            {
-                if (!a)
-                    continue;
-                for (const auto& s : a->series())
-                {
-                    if (auto* line = dynamic_cast<LineSeries*>(s.get()))
-                        fn(*line, *a);
-                }
-            }
-        }
-    }
-}
 }   // namespace
 
 const RosPlotSpec* RosPluginWindow::spec_of(const LineSeries& line) const
@@ -356,7 +337,9 @@ void RosPluginWindow::restore_file_settings(const std::string& text)
     {
         if (saved.figure >= figures.size() || saved.axes >= figures[saved.figure]->axes().size())
             continue;
-        auto& ax = figures[saved.figure]->axes_mut()[saved.axes];
+        Axes* ax = figures[saved.figure]->axes_mut()[saved.axes].get();
+        if (ax && saved.right)
+            ax = ax->twin();
         if (ax && saved.series < ax->series().size())
             ax->series_mut()[saved.series]->set_data_binding(saved.binding);
     }
@@ -379,11 +362,14 @@ std::vector<RosSavedState::Line> RosPluginWindow::saved_lines()
         const auto& axes = figures[f]->axes();
         for (size_t a = 0; a < axes.size(); ++a)
         {
-            for (size_t s = 0; axes[a] && s < axes[a]->series().size(); ++s)
+            for (const Axes* ax : {axes[a].get(), axes[a] ? axes[a]->twin() : nullptr})
             {
-                const std::string& uri = axes[a]->series()[s]->data_binding();
-                if (parse_plot_binding(uri))
-                    out.push_back({f, a, s, uri});
+                for (size_t s = 0; ax && s < ax->series().size(); ++s)
+                {
+                    const std::string& uri = ax->series()[s]->data_binding();
+                    if (parse_plot_binding(uri))
+                        out.push_back({f, a, s, uri, ax->is_twin()});
+                }
             }
         }
     }
@@ -458,7 +444,7 @@ BindingResult RosPluginWindow::resolve_binding(const std::string& uri,
     Figure*       fig = host_.figures().get_figure(figure);
     if (!fig)
         return result;
-    for_each_line({fig},
+    for_each_line({&fig, 1},
                   [&](LineSeries& line, Axes& ax)
                   {
                       if (&line == &series)

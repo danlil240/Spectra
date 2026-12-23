@@ -129,7 +129,7 @@ json to_json(const SeriesStyleEntry& style)
 
 json to_json(const SubscriptionEntry& entry)
 {
-    return json{
+    json out{
         {"topic", entry.topic},
         {"field_path", entry.field_path},
         {"type_name", entry.type_name},
@@ -145,6 +145,9 @@ json to_json(const SubscriptionEntry& entry)
         {"y_min", entry.y_min},
         {"y_max", entry.y_max},
     };
+    if (entry.right_axis)
+        out["right_axis"] = true;
+    return out;
 }
 
 json to_json(const ExpressionEntry::VarBinding& binding)
@@ -163,7 +166,7 @@ json to_json(const ExpressionEntry& entry)
     for (const auto& binding : entry.bindings)
         bindings.push_back(to_json(binding));
 
-    return json{
+    json out{
         {"expression", entry.expression},
         {"label", entry.label},
         {"subplot_slot", entry.subplot_slot},
@@ -171,6 +174,9 @@ json to_json(const ExpressionEntry& entry)
         {"style", to_json(entry.style)},
         {"bindings", std::move(bindings)},
     };
+    if (entry.right_axis)
+        out["right_axis"] = true;
+    return out;
 }
 
 json to_json(const ExpressionPresetEntry& entry)
@@ -428,6 +434,7 @@ bool deserialize_session_v2_json(const json& root, RosSession& out, std::string&
             entry.field_path    = item.value("field_path", std::string{});
             entry.type_name     = item.value("type_name", std::string{});
             entry.subplot_slot  = item.value("subplot_slot", 0);
+            entry.right_axis    = item.value("right_axis", false);
             entry.time_window_s = item.value("time_window_s", 0.0);
             entry.scroll_paused = item.value("scroll_paused", false);
             entry.time_source =
@@ -456,6 +463,7 @@ bool deserialize_session_v2_json(const json& root, RosSession& out, std::string&
             entry.expression   = item.value("expression", std::string{});
             entry.label        = item.value("label", std::string{});
             entry.subplot_slot = item.value("subplot_slot", 0);
+            entry.right_axis   = item.value("right_axis", false);
             entry.time_source =
                 time_source_from_name(item.value("time_source", std::string{"receive"}));
             if (const auto style_it = item.find("style"); style_it != item.end())

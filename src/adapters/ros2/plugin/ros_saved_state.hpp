@@ -41,6 +41,7 @@ struct RosSavedState
         size_t      axes   = 0;
         size_t      series = 0;
         std::string binding;
+        bool        right = false;   // on the right y axis of `axes`
     };
     std::vector<Line> lines{};
 

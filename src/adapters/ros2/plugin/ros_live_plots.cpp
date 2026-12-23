@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "default_plot_field.hpp"
+#include "figure_lines.hpp"
 #include "message_introspector.hpp"
 #include "ros2_bridge.hpp"
 #include "ros_core.hpp"
@@ -38,19 +39,6 @@ constexpr int64_t kClockRestartNs = kNsPerS;
 // One late message may too, so it takes this many in a row.
 constexpr double kStampRestartS       = 1.0;
 constexpr int    kStampRestartSamples = 3;
-
-template <class Fn>
-void for_each_axes(Figure& figure, Fn&& fn)
-{
-    for (auto& axp : figure.axes_mut())
-    {
-        if (!axp)
-            continue;
-        fn(*axp);
-        if (Axes* twin = axp->twin())
-            fn(*twin);
-    }
-}
 
 }   // namespace
 
@@ -270,6 +258,8 @@ std::vector<RosLivePlots::LivePlot> RosLivePlots::plots(std::span<Figure* const>
 
 bool RosLivePlots::has_time(const Axes& ax, double t) const
 {
+    if (ax.twin() && has_time(*ax.twin(), t))
+        return true;
     for (const auto& sp : ax.series())
     {
         const auto* line = dynamic_cast<const LineSeries*>(sp.get());

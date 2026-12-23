@@ -242,3 +242,45 @@ def test_a_stream_keeps_its_newest_points(easy):
     assert list(_samples_x(easy, track)) == [1, 2, 3]
     with pytest.raises(TypeError, match="append_xyz"):
         line.append_xyz([1], [2], [3])
+
+
+def test_dates_without_a_time(easy):
+    import datetime
+
+    days = [datetime.date(2026, 3, d) for d in (1, 2, 3)]
+    line = sp.plot(days, [1, 2, 3])
+    assert _samples_x(easy, line)[0] == datetime.datetime(2026, 3, 1).timestamp()
+
+
+def test_an_error_names_the_argument_and_leaves_nothing(easy):
+    with pytest.raises(ValueError, match="x must be a list or array of numbers"):
+        sp.plot(["a", "b"], [1, 2])
+    with pytest.raises(TypeError, match="y must be a list or array of numbers"):
+        sp.plot([1, 2], None)
+    with pytest.raises(ValueError):
+        sp.plot([1, 2], [3, 4], width="a")
+    with pytest.raises(TypeError, match="no line width"):
+        sp.scatter([1, 2], [3, 4], lw=2)
+    assert _series(easy) == []
+    sp.plot([1, 2], [3, 4], label=3)
+    assert _series(easy)[0]["series"]["label"] == "3"
+
+
+def test_values_that_cannot_be_drawn_give_a_warning(easy):
+    with pytest.warns(UserWarning, match="too large to draw"):
+        sp.plot([0, 1], [0, 1e300])
+
+
+def test_a_surface_from_the_x_of_columns_and_the_y_of_rows(easy):
+    before = sp.plot([0, 1], [0, 1])
+    with pytest.raises(ValueError, match="got 3 x, 2 y and 5 z values"):
+        sp.surf([0, 1, 2], [0, 1], [1, 2, 3, 4, 5])
+    with pytest.raises(ValueError, match="x and z must have same length"):
+        sp.plot3([1, 2], [1, 2], [1, 2, 3])
+    # A refused one leaves the figure as it was.
+    assert len(_doc(easy._session, before.figure_id)["axes"]) == 1
+
+    short = sp.surf([0, 1, 2], [10, 20], [[1, 2, 3], [4, 5, 6]])
+    full = sp.surf([0, 1, 2] * 2, [10] * 3 + [20] * 3, [1, 2, 3, 4, 5, 6])
+    data = _doc(easy._session, short.figure_id)["data"]
+    assert data[short.index]["samples"] == data[full.index]["samples"]

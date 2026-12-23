@@ -286,7 +286,7 @@ def _find_backend_binary() -> Optional[str]:
 
 
 def ensure_backend(
-    socket_path: str, timeout: float = 5.0, exclude: Optional[Iterable[str]] = None
+    socket_path: str, timeout: float = 10.0, exclude: Optional[Iterable[str]] = None
 ) -> str:
     """Ensure a backend is running. Returns the socket path actually in use.
 

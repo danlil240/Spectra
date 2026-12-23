@@ -548,7 +548,12 @@ impl Series {
         self.set_props(match self.kind() {
             SeriesKind::Line => vec![LineProp::Width(width).into()],
             SeriesKind::Line3d => vec![Line3dProp::Width(width).into()],
-            _ => vec![], // no width: nothing is sent
+            kind => {
+                return Err(Error::invalid(format!(
+                    "a {} series has no line width",
+                    kind.wire_name()
+                )))
+            }
         })
     }
 

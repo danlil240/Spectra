@@ -373,15 +373,18 @@ def test_set_properties_gives_the_recorded_figure(session):
     assert _close(limits(box), (-4.0, 4.0, -3.0, 3.0))
 
 
-def test_set_line_width_without_a_width_sends_nothing(session):
-    """Only line series have a width: on a scatter the setter sends nothing."""
+def test_set_line_width_without_a_width_is_an_error(session):
+    """Only line series have a width: a scatter says so, and sends nothing."""
     ax = session.figure().subplot(1, 1, 1)
     dots = ax.scatter([0.0, 1.0], [0.0, 1.0])
     sent = []
     request = session._request
     session._request = lambda t, p=b"": (sent.append(t), request(t, p))[1]
     try:
-        dots.set_line_width(4.0)
+        with pytest.raises(TypeError, match="'scatter' series has no line width"):
+            dots.set_line_width(4.0)
+        with pytest.raises(ValueError, match="palette index"):
+            dots.set_palette_index(1000000)
     finally:
         session._request = request
     assert sent == []

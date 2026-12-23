@@ -390,7 +390,7 @@ HandleResult handle_req_show(DaemonContext& ctx, ClientSlot& slot, const ipc::Me
                                     req->window_id,
                                     ctx.graph.session_id(),
                                     assigned,
-                                    assigned.empty() ? req->figure_id : assigned[0]);
+                                    req->figure_id);
 
                 send_figures(*c.conn,
                              req->window_id,

@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import atexit
 import bisect
+import datetime
 import math
 import numbers
 import threading
@@ -113,6 +114,8 @@ def _numpy_to_list(np: Any, arr: Any) -> List[float]:
 def _scalar_to_float(v: Any) -> float:
     if v is None:
         return float("nan")
+    if isinstance(v, datetime.date) and not isinstance(v, datetime.datetime):
+        v = datetime.datetime(v.year, v.month, v.day)
     ts = getattr(v, "timestamp", None)
     if callable(ts):  # datetime / pandas.Timestamp
         try:
@@ -253,7 +256,7 @@ def _is_datetime_like(data: Any) -> bool:
         for v in data:
             if v is None:
                 continue
-            return isinstance(v, _dt.datetime) or type(v).__name__ in ("Timestamp", "datetime64")
+            return isinstance(v, _dt.date) or type(v).__name__ in ("Timestamp", "datetime64")
     return False
 
 
@@ -863,6 +866,7 @@ def plot(
         return _plot_dataframe(args[0], color=color, width=width, label=label,
                                linestyle=line_token, marker=marker_token, **kwargs)
     x, y = _parse_xy_args(args, as_array=True)
+    _validate_1d_lengths(("x", x), ("y", y))
     if not label and len(args) == 1:
         label = _series_name(args[0])
     ax = _state._ensure_axes()
@@ -2204,6 +2208,10 @@ def _auto_fit_axes(ax, x: Any, y: Any,
     by = _finite_bounds(y)
     if bx is None or by is None:
         return
+    if max(abs(v) for v in bx[:2] + by[:2]) > 3.4e38:
+        import warnings
+
+        warnings.warn("values beyond 3.4e38 are too large to draw", stacklevel=3)
     new = [bx[0], bx[1], by[0], by[1], bx[2], by[2]]
 
     # Accumulate with existing bounds for this axes
@@ -2244,6 +2252,35 @@ def _auto_fit_axes3d(ax, x: List[float], y: List[float], z: List[float]) -> None
 
 # ─── 3D Plotting ─────────────────────────────────────────────────────────────
 
+def _xyz_lists(x: ArrayLike, y: ArrayLike, z: ArrayLike):
+    lists = _to_list(x), _to_list(y), _to_list(z)
+    _validate_1d_lengths(*zip("xyz", lists))
+    return lists
+
+
+def _flat(data: Any) -> Any:
+    """The values of a 2-D grid row after row, also of nested lists."""
+    if isinstance(data, (list, tuple)) and data and isinstance(data[0], (list, tuple)):
+        return [v for row in data for v in row]
+    return data
+
+
+def _surface_lists(x: ArrayLike, y: ArrayLike, z: ArrayLike):
+    """x, y and z of every point of a surface, from meshgrids or from the x of
+    each column and the y of each row."""
+    xv, yv, zv = _to_list(_flat(x)), _to_list(_flat(y)), _to_list(_flat(z))
+    if len(xv) != len(zv) or len(yv) != len(zv):
+        if len(xv) * len(yv) != len(zv):
+            raise ValueError(
+                "surf(x, y, z): z needs one value for each x and y of a meshgrid, or "
+                "len(y) rows of len(x) values; got "
+                f"{len(xv)} x, {len(yv)} y and {len(zv)} z values")
+        cols, rows = xv, yv
+        xv = cols * len(rows)
+        yv = [v for v in rows for _ in cols]
+    return xv, yv, zv
+
+
 def plot3(
     x: ArrayLike,
     y: ArrayLike,
@@ -2263,9 +2300,7 @@ def plot3(
         sp.plot3(x, y, z, color="red", label="helix", depthshade=True)
     """
     _check_color(color)
-    xv = _to_list(x)
-    yv = _to_list(y)
-    zv = _to_list(z)
+    xv, yv, zv = _xyz_lists(x, y, z)
     ax = _state._ensure_axes3d()
     series = ax._add_series_3d("line3d", xv, yv, zv, label=label)
     _apply_series_style(series, color=color, width=width)
@@ -2296,9 +2331,7 @@ def scatter3(
         sp.scatter3(x, y, z, color="blue", size=3, depthshade=False)
     """
     _check_color(color)
-    xv = _to_list(x)
-    yv = _to_list(y)
-    zv = _to_list(z)
+    xv, yv, zv = _xyz_lists(x, y, z)
     ax = _state._ensure_axes3d()
     series = ax._add_series_3d("scatter3d", xv, yv, zv, label=label)
     _apply_series_style(series, color=color, size=size)
@@ -2331,18 +2364,18 @@ def surf(
 
     Usage::
 
-        X, Y = np.meshgrid(np.linspace(-3, 3, 50), np.linspace(-3, 3, 50))
+        x = y = np.linspace(-3, 3, 50)
+        X, Y = np.meshgrid(x, y)
         Z = np.sin(X) * np.cos(Y)
         sp.surf(X, Y, Z)
+        sp.surf(x, y, Z)   # the same: Z[row][col] is at (x[col], y[row])
         sp.surf(X, Y, Z, edges=True, contours=12)
         sp.surf(X, Y, Z, cmap="plasma", vmin=-1, vmax=1)
     """
     _check_color(color)
     if (vmin is None) != (vmax is None):
         raise ValueError("give both vmin and vmax, or neither")
-    xv = _to_list(x)
-    yv = _to_list(y)
-    zv = _to_list(z)
+    xv, yv, zv = _surface_lists(x, y, z)
     ax = _state._ensure_axes3d()
     series = ax._add_series_3d("surface", xv, yv, zv, label=label or "surface")
     _apply_color(series, color)
@@ -3132,11 +3165,16 @@ def _parse_xy_args(args, as_array: bool = False) -> Tuple[Any, Any]:
     With ``as_array`` the values come back as float64 NumPy arrays when NumPy
     is installed (lists otherwise).
     """
-    conv = _to_values if as_array else _to_list
+    def conv(data, name):
+        try:
+            return _to_values(data) if as_array else _to_list(data)
+        except (TypeError, ValueError) as exc:
+            raise type(exc)(f"{name} must be a list or array of numbers: {exc}") from None
+
     if len(args) == 0:
         return [], []
     elif len(args) == 1:
-        y = conv(args[0])
+        y = conv(args[0], "y")
         index = getattr(args[0], "index", None)
         if index is not None and not callable(index) and hasattr(args[0], "to_numpy"):
             # pandas Series: plot against its index
@@ -3147,9 +3185,7 @@ def _parse_xy_args(args, as_array: bool = False) -> Tuple[Any, Any]:
     else:
         if len(args) > 2:
             raise TypeError(f"expected y or x, y but got {len(args)} positional arguments")
-        x = conv(args[0])
-        y = conv(args[1])
-        return x, y
+        return conv(args[0], "x"), conv(args[1], "y")
 
 
 # Other names of the _apply_series_style() keywords.
@@ -3193,6 +3229,20 @@ def _apply_series_style(
     ``_STYLE_ALIASES`` has the other names of the keywords; the callers refuse
     unknown ones first (``_check_style_kwargs``).
     """
+    try:
+        _style_series(series, color, width, size, opacity, linestyle, marker, kwargs)
+    except (TypeError, ValueError):
+        _discard(series)   # no half-made plot after an error
+        raise
+
+
+def _discard(series) -> None:
+    for ax in (_state._current_axes, _state._current_axes3d):
+        if ax is not None and series in ax._series_list:
+            ax.remove_series(ax._series_list.index(series))
+
+
+def _style_series(series, color, width, size, opacity, linestyle, marker, kwargs) -> None:
     given = {_STYLE_ALIASES[k]: v for k, v in kwargs.items() if k in _STYLE_ALIASES}
     width = given.get("width") if width is None else width
     size = given.get("size") if size is None else size

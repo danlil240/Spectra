@@ -630,20 +630,18 @@ class Series:
         if self._type == "mesh":
             raise TypeError("set_data_xyz() cannot give a 'mesh' its triangles")
         xa, ya, za = _as_float64(x), _as_float64(y), _as_float64(z)
+        _validate_1d_lengths(*(
+            (name, value if array is None else array)
+            for name, value, array in (("x", x, xa), ("y", y, ya), ("z", z, za))))
         if self._type == "surface":
             if xa is not None and ya is not None and za is not None:
                 x, y, z = xa, ya, za
             self._set_samples(_surface_samples(x, y, z))
             return
         if xa is not None and ya is not None and za is not None:
-            n = min(xa.size, ya.size, za.size)
-            x, y, z = xa[:n], ya[:n], za[:n]
+            x, y, z = xa, ya, za
         else:
-            xf = _to_float_list(x)
-            yf = _to_float_list(y)
-            zf = _to_float_list(z)
-            n = min(len(xf), len(yf), len(zf))
-            x, y, z = xf[:n], yf[:n], zf[:n]
+            x, y, z = _to_float_list(x), _to_float_list(y), _to_float_list(z)
         writer = _samples.scatter3d if self._type == "scatter3d" else _samples.line3d
         self._set_samples(writer(x, y, z))
 
@@ -746,17 +744,14 @@ class Series:
         theme and data palette and re-resolves it when either changes.
         """
         index = int(index)
-        if index < 0:
-            raise ValueError("palette index must be >= 0, got %d" % index)
-        if index < 1000000:
-            self._set_properties({"color": ("PaletteColor", {"slot": index})})
-            return
+        if not 0 <= index < 1000000:
+            raise ValueError("palette index must be 0 to 999999, got %d" % index)
+        self._set_properties({"color": ("PaletteColor", {"slot": index})})
 
     def set_line_width(self, width: float) -> None:
-        # Lines have a width (LineState, Line3DState); other types ignore it.
         table = {"line": "LineState", "line3d": "Line3DState"}.get(self._type)
         if table is None:
-            return
+            raise TypeError(f"a {self._type!r} series has no line width")
         self._session._set_properties(
             self._figure_id, P.NODE_SERIES_KIND, self._index, table, {"width": float(width)}
         )

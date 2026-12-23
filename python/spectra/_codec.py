@@ -224,7 +224,7 @@ def encode_req_create_axes(figure_id: int, rows: int, cols: int, index: int, is_
                                               twin_of=twin_of)
 
 def encode_req_add_series(figure_id: int, axes_index: int, series_type: str, label: str = "") -> bytes:
-    return fb_codec.encode_fb_req_add_series(figure_id=figure_id, axes_index=axes_index, series_type=series_type, label=label)
+    return fb_codec.encode_fb_req_add_series(figure_id=figure_id, axes_index=axes_index, series_type=series_type, label=str(label))
 
 def encode_req_append_data(figure_id: int, series_index: int, data, max_points: int = 0) -> bytes:
     """@p data: interleaved x, y (, z) values, a list or a 1-D NumPy array.

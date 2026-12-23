@@ -339,7 +339,7 @@ class Session:
                 if hdr["type"] == P.RESP_ERR:
                     rid, code, message = codec.decode_resp_err(msg["payload"])
                     if rid == req_id or rid == 0:
-                        log.error("backend error code=%d msg=%s", code, message)
+                        log.debug("backend error code=%d msg=%s", code, message)
                         raise BackendError(code, message)
 
                 # Check for matching request_id
@@ -539,6 +539,8 @@ class Session:
             if ready and not self._read_event():
                 break
 
+        if any(f._visible for f in self._figures) and not self._closed:
+            log.warning("the connection to the Spectra backend was lost; its windows are closed")
         log.debug("show() returning")
 
     def _read_event(self, wait: float = 0.01) -> bool:

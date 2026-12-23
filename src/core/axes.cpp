@@ -27,6 +27,7 @@
 #include "core/datetime_ticks.hpp"
 #include "core/series_columns.hpp"
 #include "core/series_content_key.hpp"
+#include "core/stored_samples.hpp"
 #include "data/block_bounds.hpp"
 #include "data/float_scan.hpp"
 #include "data/line_decimation.hpp"
@@ -1339,21 +1340,54 @@ static bool windowed_y_extent(const std::vector<std::unique_ptr<Series>>& series
     double current_yoff = 0.0;
 
     auto consume_xy =
-        [&](const data::SampleView& xd, const data::SampleView& yd, bool x_sorted = false)
+        [&](const data::SampleView& xd, const data::SampleView& yd)
     {
         const size_t n = std::min(xd.size(), yd.size());
-        for (size_t i = x_sorted ? xd.first(n).lower_bound(window_min - current_xoff) : 0; i < n;
-             ++i)
+        for (size_t i = 0; i < n; ++i)
         {
             const double x = xd[i] + current_xoff;
-            if (x_sorted && x > window_max)
-                break;
             const double y = yd[i] + current_yoff;
             if (!std::isfinite(x) || !std::isfinite(y) || x < window_min || x > window_max)
                 continue;
             y_ext.consume(y);
             has_y = true;
         }
+    };
+
+    // Ascending x: the points [lo, hi) of the window, without looking at each.
+    auto consume_sorted = [&](size_t n, auto&& x_at, auto&& y_bounds)
+    {
+        const auto position = [&](auto&& before)
+        {
+            size_t lo = 0;
+            for (size_t hi = n; lo < hi;)
+            {
+                const size_t mid = lo + (hi - lo) / 2;
+                if (before(x_at(mid) + current_xoff))
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+            return lo;
+        };
+        const size_t lo = position([&](double x) { return x < window_min; });
+        const size_t hi = position([&](double x) { return x <= window_max; });
+        if (lo >= hi)
+            return;
+        const data::Bounds b = y_bounds(lo, hi);
+        consume_bounds(b, y_ext, current_yoff);
+        has_y = has_y || b.has;
+    };
+    auto consume_points = [&](const auto& s)
+    {
+        const detail::SeriesColumns& c = s.columns();
+        if (c.x_sorted())
+            consume_sorted(
+                c.point_count(),
+                [&](size_t i) { return c.x()[i]; },
+                [&](size_t lo, size_t hi) { return c.y_bounds(current_yoff, lo, hi); });
+        else
+            consume_xy(c.x(), c.y());
     };
 
     auto consume_stems = [&](const StemSeries& stem)
@@ -1384,9 +1418,9 @@ static bool windowed_y_extent(const std::vector<std::unique_ptr<Series>>& series
         current_xoff = s->x_offset();
         current_yoff = s->y_offset();
         if (auto* ls = dynamic_cast<const LineSeries*>(s.get()))
-            consume_xy(x_samples(*ls), y_samples(*ls), ls->x_is_sorted());
+            consume_points(*ls);
         if (auto* ss = dynamic_cast<const ScatterSeries*>(s.get()))
-            consume_xy(x_samples(*ss), y_samples(*ss), ss->x_is_sorted());
+            consume_points(*ss);
         if (auto* bp = dynamic_cast<const BoxPlotSeries*>(s.get()))
             consume_xy(bp->x_data(), bp->y_data());
         if (auto* vn = dynamic_cast<const ViolinSeries*>(s.get()))
@@ -1406,20 +1440,14 @@ static bool windowed_y_extent(const std::vector<std::unique_ptr<Series>>& series
             consume_xy(sh->x_data(), sh->y_data());
         if (auto* cs = dynamic_cast<const ChunkedLineSeries*>(s.get()))
         {
-            const bool        sorted = cs->x_is_sorted();
-            const std::size_t n      = cs->point_count();
-            for (std::size_t i = sorted ? cs->lower_index(window_min - current_xoff) : 0; i < n;
-                 ++i)
-            {
-                const double x = cs->x_at(i) + current_xoff;
-                if (sorted && x > window_max)
-                    break;
-                const double y = cs->y_at(i) + current_yoff;
-                if (!std::isfinite(x) || !std::isfinite(y) || x < window_min || x > window_max)
-                    continue;
-                y_ext.consume(y);
-                has_y = true;
-            }
+            using detail::StoredSamples;
+            if (cs->x_is_sorted())
+                consume_sorted(
+                    cs->point_count(),
+                    [&](size_t i) { return cs->x_at(i); },
+                    [&](size_t lo, size_t hi) { return StoredSamples::y_bounds(*cs, lo, hi); });
+            else
+                consume_xy(StoredSamples::x(*cs), StoredSamples::y(*cs));
         }
     }
 

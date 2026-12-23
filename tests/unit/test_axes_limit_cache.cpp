@@ -11,6 +11,7 @@
 #include <gtest/gtest.h>
 #include <limits>
 #include <spectra/axes.hpp>
+#include <spectra/chunked_series.hpp>
 #include <spectra/axes3d.hpp>
 #include <spectra/camera.hpp>
 #include <spectra/series.hpp>
@@ -306,4 +307,56 @@ TEST(AxesLimitCache, LiveHeadFollowsDataChanges)
     EXPECT_DOUBLE_EQ(ax.presented_buffer_head().value_or(-1.0), 109.0);
     ax.clear_series();
     EXPECT_FALSE(ax.presented_buffer_head().has_value());
+}
+
+// The y range of a live window comes from summaries of whole blocks.  It must
+// be the one of the samples in the window, wherever that starts and ends.
+TEST(AxesLimitCache, TheLiveWindowFindsEveryExtreme)
+{
+    constexpr int      N = 20'000;
+    std::vector<float> x(N);
+    std::vector<float> y(N);
+    for (int i = 0; i < N; ++i)
+    {
+        x[i] = static_cast<float>(i);
+        y[i] = static_cast<float>((i * 7919) % 10'007) - 5000.0f;
+    }
+    for (const bool chunked : {false, true})
+    {
+        Axes ax;
+        if (chunked)
+            ax.chunked_line().set_data(x, y);
+        else
+            ax.line(x, y);
+        for (const int width : {1, 100, 4096, 9000, 19'999})
+        {
+            ax.presented_buffer(static_cast<float>(width));
+            float lo = std::numeric_limits<float>::max();
+            float hi = std::numeric_limits<float>::lowest();
+            for (int i = N - 1 - width; i < N; ++i)
+            {
+                lo = std::min(lo, y[i]);
+                hi = std::max(hi, y[i]);
+            }
+            const double     pad = 0.05 * (static_cast<double>(hi) - lo);
+            const AxisLimits l   = ax.y_limits();
+            EXPECT_NEAR(l.min, lo - pad, 1e-6) << chunked << " " << width;
+            EXPECT_NEAR(l.max, hi + pad, 1e-6) << chunked << " " << width;
+        }
+    }
+}
+
+TEST(AxesLimitCache, AnAppendToALongLiveWindowIsCheap)
+{
+    const auto  v = ramp(2'000'000, 0.0f, 1.0f);
+    Axes        ax;
+    LineSeries& line = ax.line(v, v);
+    ax.presented_buffer(2.0f);
+    double       sink   = 0.0;
+    float        x      = 1.0f;
+    const auto   append = [&] { line.append(x += 1e-4f, 0.5f); };
+    const double all    = best_seconds([&] { line.set_y(v); }, [&] { sink += ax.y_limits().max; });
+    const double one    = best_seconds(append, [&] { sink += ax.y_limits().max; });
+    EXPECT_GT(sink, 0.0);
+    EXPECT_LT(one * 10.0, all) << "first query " << all << " s";
 }

@@ -37,8 +37,8 @@ struct ChunkedLineSeries::Impl
     double      picked_x = 0.0;   // origins append_f64() picked, 0 = none
     double      picked_y = 0.0;
 
-    bool        x_sorted  = true;   // of the first sorted_to points
-    std::size_t sorted_to = 0;
+    std::uint64_t ascends_from = 0;   // stream index: from there to sorted_to x is sorted
+    std::size_t   sorted_to    = 0;
 
     void clear()
     {
@@ -48,8 +48,8 @@ struct ChunkedLineSeries::Impl
         breaks.clear();
         x_bounds.clear();
         y_bounds.clear();
-        x_sorted  = true;
-        sorted_to = 0;
+        ascends_from = 0;
+        sorted_to    = 0;
     }
 
     std::size_t erase_front(std::size_t count)
@@ -62,13 +62,17 @@ struct ChunkedLineSeries::Impl
 
     bool sorted()
     {
-        for (; x_sorted && sorted_to < x.size(); ++sorted_to)
+        double last = sorted_to > 0 ? x[sorted_to - 1] : 0.0;
+        for (; sorted_to < x.size(); ++sorted_to)
         {
             const double v = x[sorted_to];
-            // NaN compares false: not sorted.
-            x_sorted = sorted_to == 0 ? !std::isnan(v) : v >= x[sorted_to - 1];
+            if (std::isnan(v))
+                ascends_from = x.first_index() + sorted_to + 1;
+            else if (sorted_to > 0 && v < last)
+                ascends_from = x.first_index() + sorted_to;
+            last = v;
         }
-        return x_sorted;
+        return x.first_index() >= ascends_from;
     }
 
     // First point in [from, size) for which `before` is false.
@@ -359,6 +363,13 @@ data::SampleView detail::StoredSamples::x(const ChunkedLineSeries& s)
 data::SampleView detail::StoredSamples::y(const ChunkedLineSeries& s)
 {
     return s.impl_->y;
+}
+
+data::Bounds detail::StoredSamples::y_bounds(const ChunkedLineSeries& s,
+                                             std::size_t              lo,
+                                             std::size_t              hi)
+{
+    return s.impl_->y_bounds.range(s.impl_->y, s.y_offset_, lo, hi);
 }
 
 std::size_t ChunkedLineSeries::erase_before(float x_threshold)

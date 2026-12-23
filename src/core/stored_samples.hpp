@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/block_bounds.hpp"
 #include "data/column.hpp"
 #include "data/sample_view.hpp"
 
@@ -37,6 +38,8 @@ struct StoredSamples
 
     static data::SampleView x(const ChunkedLineSeries& s);
     static data::SampleView y(const ChunkedLineSeries& s);
+    // Extent of the finite y of the points [lo, hi); see data::Bounds.
+    static data::Bounds y_bounds(const ChunkedLineSeries& s, std::size_t lo, std::size_t hi);
 
    private:
     template <typename S>

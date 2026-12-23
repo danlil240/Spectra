@@ -32,6 +32,13 @@ TEST(LineSeries, ConstructWithData)
     EXPECT_FLOAT_EQ(yd[1], 5.0f);
 }
 
+template <typename S>
+class TrimmedStream : public testing::Test
+{
+};
+using TrimmedStreams = testing::Types<LineSeries, ScatterSeries>;
+TYPED_TEST_SUITE(TrimmedStream, TrimmedStreams);
+
 TEST(LineSeries, TracksMonotonicXForIndexedInteraction)
 {
     std::vector<float> sorted_x = {1.0f, 2.0f, 3.0f};
@@ -47,6 +54,35 @@ TEST(LineSeries, TracksMonotonicXForIndexedInteraction)
     std::vector<float> replacement = {-2.0f, -1.0f, 0.0f};
     series.set_x(replacement);
     EXPECT_TRUE(series.x_is_sorted());
+}
+
+// A late sample or a missing time counts only while it is there: a live stream
+// gets its fast paths back once it was trimmed away.
+TYPED_TEST(TrimmedStream, IsSortedAgainWithoutTheLateSample)
+{
+    TypeParam s;
+    for (const float x : {0.0f, 1.0f, 0.5f, 2.0f, 3.0f})
+        s.append(x, 0.0f);
+    EXPECT_FALSE(s.x_is_sorted());
+    s.trim_to_max_points(4);   // 1, 0.5, 2, 3
+    EXPECT_FALSE(s.x_is_sorted());
+    s.trim_to_max_points(3);   // 0.5, 2, 3
+    EXPECT_TRUE(s.x_is_sorted());
+
+    s.append(std::numeric_limits<float>::quiet_NaN(), 0.0f);
+    s.append(4.0f, 0.0f);
+    s.trim_to_max_points(2);
+    EXPECT_FALSE(s.x_is_sorted());
+    s.trim_to_max_points(1);
+    EXPECT_TRUE(s.x_is_sorted());
+
+    // Replaced as a whole, the last fault decides.
+    const std::vector<float> x = {3.0f, 1.0f, 2.0f, 0.0f, 5.0f, 6.0f};
+    s.set_x(x).set_y(x);
+    s.trim_to_max_points(4);
+    EXPECT_FALSE(s.x_is_sorted());
+    s.trim_to_max_points(3);
+    EXPECT_TRUE(s.x_is_sorted());
 }
 
 TEST(LineSeries, TracksMonotonicXAcrossThreadSafeCommits)

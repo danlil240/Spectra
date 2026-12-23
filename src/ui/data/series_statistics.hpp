@@ -5,6 +5,7 @@
 // figure).  No ImGui.
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
@@ -61,6 +62,40 @@ struct SeriesStatistics
 // samples whose x lies in [lo, hi] count (series without x samples ignore it).
 SeriesStatistics compute_series_statistics(const Series&         s,
                                            std::optional<XRange> x_range = std::nullopt);
+
+// ─── Extent of an axes' data ────────────────────────────────────────────────
+
+struct AxesExtent
+{
+    size_t points = 0;   // of every series, hidden ones too
+    // Ranges with the x/y offsets applied; lo > hi when there is no sample.
+    XRange x;
+    XRange y;
+};
+
+AxesExtent compute_axes_extent(const Axes& ax);
+
+// compute_axes_extent() of the axes asked for last.  It reads every sample, so
+// it runs again only when a series, its data or its offset changed.
+class AxesExtentCache
+{
+   public:
+    const AxesExtent& get(const Axes& ax);
+    uint64_t          computed() const { return computed_; }   // times it ran
+
+   private:
+    struct Key
+    {
+        uint64_t series                       = 0;
+        uint64_t generation                   = 0;
+        double   x_offset                     = 0.0;
+        double   y_offset                     = 0.0;
+        bool     operator==(const Key&) const = default;
+    };
+    std::vector<Key> key_;
+    AxesExtent       extent_;
+    uint64_t         computed_ = 0;
+};
 
 // ─── Statistics table ───────────────────────────────────────────────────────
 

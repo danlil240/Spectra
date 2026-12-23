@@ -2931,61 +2931,28 @@ void Inspector::draw_series_sparkline(const Series& s)
 
 void Inspector::draw_axes_statistics(const Axes& ax)
 {
-    size_t total_points   = 0;
-    size_t visible_series = 0;
-    size_t total_series   = ax.series().size();
+    const size_t visible =
+        static_cast<size_t>(std::count_if(ax.series().begin(),
+                                          ax.series().end(),
+                                          [](const auto& s) { return s && s->visible(); }));
+    const AxesExtent& extent = axes_extent_.get(ax);
 
-    double global_ymin = std::numeric_limits<double>::max();
-    double global_ymax = std::numeric_limits<double>::lowest();
-    double global_xmin = std::numeric_limits<double>::max();
-    double global_xmax = std::numeric_limits<double>::lowest();
+    widgets::stat_row("Visible", std::format("{} / {}", visible, ax.series().size()).c_str());
+    widgets::stat_row("Total Points", std::format("{}", extent.points).c_str());
 
-    for (const auto& s : ax.series())
-    {
-        if (!s)
-            continue;
-        if (s->visible())
-            visible_series++;
-
-        data::SampleView x_data;
-        data::SampleView y_data;
-        size_t           count = 0;
-        get_series_data(*s, x_data, y_data, count);
-        total_points += count;
-
-        const auto extend = [](const data::SampleView& v, double offset, double& lo, double& hi)
-        {
-            v.for_each_run(0,
-                           v.size(),
-                           [&](auto run, size_t)
-                           {
-                               for (const double sample : run)
-                               {
-                                   lo = std::min(lo, offset + sample);
-                                   hi = std::max(hi, offset + sample);
-                               }
-                           });
-        };
-        extend(x_data, s->x_offset(), global_xmin, global_xmax);
-        extend(y_data, s->y_offset(), global_ymin, global_ymax);
-    }
-
-    widgets::stat_row("Visible", std::format("{} / {}", visible_series, total_series).c_str());
-    widgets::stat_row("Total Points", std::format("{}", total_points).c_str());
-
-    if (total_points > 0)
+    if (extent.points > 0)
     {
         widgets::small_spacing();
 
-        if (global_xmin <= global_xmax)
+        if (extent.x.lo <= extent.x.hi)
         {
             widgets::stat_row("X Extent",
-                              std::format("[{:.4g}, {:.4g}]", global_xmin, global_xmax).c_str());
+                              std::format("[{:.4g}, {:.4g}]", extent.x.lo, extent.x.hi).c_str());
         }
-        if (global_ymin <= global_ymax)
+        if (extent.y.lo <= extent.y.hi)
         {
             widgets::stat_row("Y Extent",
-                              std::format("[{:.4g}, {:.4g}]", global_ymin, global_ymax).c_str());
+                              std::format("[{:.4g}, {:.4g}]", extent.y.lo, extent.y.hi).c_str());
         }
     }
 }

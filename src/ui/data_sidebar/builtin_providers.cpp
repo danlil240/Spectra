@@ -289,6 +289,13 @@ uint64_t CsvProvider::add_file(const std::string& path, std::shared_ptr<const Cs
     return files_.back().id;
 }
 
+void CsvProvider::replace_data(const std::string& path, std::shared_ptr<const CsvData> data)
+{
+    for (auto& f : files_)
+        if (f.path == path && data)
+            f.data = data;
+}
+
 uint64_t CsvProvider::file_id(const std::string& path) const
 {
     for (const auto& f : files_)
@@ -351,6 +358,13 @@ void CsvProvider::list_sources(std::vector<DataSource>& out)
             else if (static_cast<int>(c) == xc)
             {
                 f.detail = d.is_datetime(c) ? "x, date/time" : "x";
+            }
+            // A guess the user has to know about (03/04/2024).
+            if (d.ambiguous_date(c))
+            {
+                f.detail += f.detail.empty() ? "" : ", ";
+                f.detail += d.date_order(c) == CsvDateOrder::DayFirst ? "day first?"
+                                                                      : "month first?";
             }
             f.key = c;
             src.fields.push_back(std::move(f));

@@ -75,6 +75,26 @@ bool CsvPickerModel::x_in_order() const
     return x_in_order_;
 }
 
+bool CsvPickerModel::x_date_ambiguous() const
+{
+    return data_ && x_col_ >= 0 && data_->ambiguous_date(static_cast<size_t>(x_col_));
+}
+
+CsvDateOrder CsvPickerModel::x_date_order() const
+{
+    return data_ && x_col_ >= 0 ? data_->date_order(static_cast<size_t>(x_col_))
+                                : CsvDateOrder::None;
+}
+
+void CsvPickerModel::set_x_date_order(CsvDateOrder order)
+{
+    if (!x_date_ambiguous() || order == x_date_order())
+        return;
+    data_ = std::make_shared<const CsvData>(
+        csv_with_date_order(*data_, static_cast<size_t>(x_col_), order));
+    x_order_col_ = -2;
+}
+
 void CsvPickerModel::set_z_col(int column)
 {
     z_col_ = column;

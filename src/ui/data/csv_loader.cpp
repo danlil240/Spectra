@@ -74,46 +74,6 @@ bool try_parse_decimal_comma(std::string_view s, double& out)
     return try_parse_double(std::string_view(buf, s.size()), out);
 }
 
-// True when float storage would round `value` by more than half a unit in the
-// last decimal written in `field` ("47.3977419": 5e-8; float spacing there is
-// 3.8e-6), i.e. the column needs a double base to keep the digits it was
-// written with.  "102.9989" or "0.1" are held well enough by float.
-bool float_loses_written_digits(std::string_view field, double value)
-{
-    const double err = std::abs(static_cast<double>(static_cast<float>(value)) - value);
-    if (err == 0.0)
-        return false;
-    const size_t     e        = field.find_first_of("eE");
-    std::string_view mantissa = field.substr(0, e);
-    int              exp10    = 0;
-    if (e != std::string_view::npos)
-    {
-        // The field already parsed as a number, so the exponent is digits.
-        const std::string_view ex  = field.substr(e + 1);
-        const bool             neg = !ex.empty() && ex.front() == '-';
-        for (char c : ex)
-            if (c >= '0' && c <= '9')
-                exp10 = std::min(exp10 * 10 + (c - '0'), 400);
-        if (neg)
-            exp10 = -exp10;
-    }
-    int          decimals = 0;
-    const size_t dot      = mantissa.find_first_of(".,");
-    if (dot != std::string_view::npos)
-        for (char c : mantissa.substr(dot + 1))
-            decimals += (c >= '0' && c <= '9') ? 1 : 0;
-    // 10^k from a table: this runs for every value of a column whose decimals
-    // float can't hold exactly, so std::pow showed in the load time.
-    static constexpr double kPow10[] = {
-        1e-24, 1e-23, 1e-22, 1e-21, 1e-20, 1e-19, 1e-18, 1e-17, 1e-16, 1e-15, 1e-14, 1e-13, 1e-12,
-        1e-11, 1e-10, 1e-9,  1e-8,  1e-7,  1e-6,  1e-5,  1e-4,  1e-3,  1e-2,  1e-1,  1e0,   1e1,
-        1e2,   1e3,   1e4,   1e5,   1e6,   1e7,   1e8,   1e9,   1e10,  1e11,  1e12,  1e13,  1e14,
-        1e15,  1e16,  1e17,  1e18,  1e19,  1e20,  1e21,  1e22,  1e23,  1e24};
-    const int    k    = exp10 - decimals;
-    const double unit = (k >= -24 && k <= 24) ? kPow10[k + 24] : std::pow(10.0, k);
-    return err > 0.5 * unit;
-}
-
 bool parse_fixed_width_int(std::string_view s, size_t pos, size_t width, int& out)
 {
     if (pos + width > s.size())
@@ -411,6 +371,240 @@ bool try_parse_datetime(std::string_view view, double& out)
     return true;
 }
 
+// Up to `max_digits` digits at `pos`, which moves past them.
+bool parse_number(std::string_view s, size_t& pos, size_t max_digits, int& out)
+{
+    size_t width = 0;
+    while (width < max_digits && pos + width < s.size()
+           && std::isdigit(static_cast<unsigned char>(s[pos + width])))
+        ++width;
+    if (width == 0 || !parse_fixed_width_int(s, pos, width, out))
+        return false;
+    pos += width;
+    return true;
+}
+
+// The rest of `s` from `pos` as a clock time: "9:30", "09:30:15.250",
+// "3:04 PM", "09:30Z".  Seconds since midnight.
+bool parse_clock(std::string_view s, size_t pos, int max_hour, double& out)
+{
+    int    hour     = 0;
+    int    minute   = 0;
+    int    second   = 0;
+    double fraction = 0.0;
+    if (!parse_number(s, pos, 3, hour) || pos >= s.size() || s[pos] != ':')
+        return false;
+    ++pos;
+    if (!parse_fixed_width_int(s, pos, 2, minute))
+        return false;
+    pos += 2;
+    if (pos < s.size() && s[pos] == ':')
+    {
+        ++pos;
+        if (!parse_fixed_width_int(s, pos, 2, second))
+            return false;
+        pos += 2;
+        if (pos < s.size() && (s[pos] == '.' || s[pos] == ',')
+            && !parse_fractional_part(s, pos, fraction))
+            return false;
+    }
+    skip_spaces(s, pos);
+    if (pos + 2 == s.size() && (s[pos + 1] == 'M' || s[pos + 1] == 'm'))
+    {
+        const bool pm = s[pos] == 'P' || s[pos] == 'p';
+        if ((!pm && s[pos] != 'A' && s[pos] != 'a') || hour < 1 || hour > 12)
+            return false;
+        hour = hour % 12 + (pm ? 12 : 0);
+        pos += 2;
+    }
+    else if (pos + 1 == s.size() && (s[pos] == 'Z' || s[pos] == 'z'))
+    {
+        ++pos;
+    }
+    if (pos != s.size() || hour > max_hour || minute > 59 || second > 59)
+        return false;
+    out = static_cast<double>(hour * 3600 + minute * 60 + second) + fraction;
+    return true;
+}
+
+bool epoch_day(int year, int month, int day, double& out)
+{
+    using namespace std::chrono;
+    const year_month_day ymd{std::chrono::year{year},
+                             std::chrono::month{static_cast<unsigned>(month)},
+                             std::chrono::day{static_cast<unsigned>(day)}};
+    if (!ymd.ok())
+        return false;
+    out = duration<double>(sys_days{ymd}.time_since_epoch()).count();
+    return true;
+}
+
+// A date that ends with the year, alone or with a time.
+struct ShortDate
+{
+    int    first     = 0;   // day or month: the column decides
+    int    second    = 0;
+    int    year      = 0;
+    double time      = 0.0;   // seconds since midnight
+    char   separator = '.';
+};
+
+bool try_parse_short_date(std::string_view s, ShortDate& out)
+{
+    size_t pos = 0;
+    if (!parse_number(s, pos, 2, out.first) || pos >= s.size() || !is_date_separator(s[pos]))
+        return false;
+    out.separator = s[pos++];
+    if (!parse_number(s, pos, 2, out.second) || pos >= s.size() || s[pos] != out.separator)
+        return false;
+    ++pos;
+    if (!parse_fixed_width_int(s, pos, 4, out.year))
+        return false;
+    pos += 4;
+    out.time = 0.0;
+    if (pos == s.size())
+        return true;
+    if (s[pos] == 'T' || s[pos] == ',')
+        ++pos;
+    else if (!std::isspace(static_cast<unsigned char>(s[pos])))
+        return false;
+    skip_spaces(s, pos);
+    return parse_clock(s, pos, 23, out.time);
+}
+
+bool short_date_value(const ShortDate& d, CsvDateOrder order, double& out)
+{
+    const bool day_first = order == CsvDateOrder::DayFirst;
+    if (!epoch_day(d.year, day_first ? d.second : d.first, day_first ? d.first : d.second, out))
+        return false;
+    out += d.time;
+    return true;
+}
+
+// Text that is one date, time or both in any of the forms a cell may have.
+bool is_date_or_time(std::string_view s)
+{
+    s = trim_view(s);
+    double    value = 0.0;
+    ShortDate date;
+    return try_parse_datetime(s, value) || parse_clock(s, 0, 999, value)
+           || (try_parse_short_date(s, date)
+               && (short_date_value(date, CsvDateOrder::DayFirst, value)
+                   || short_date_value(date, CsvDateOrder::MonthFirst, value)));
+}
+
+// A date whose day and month could be each other, with the two exchanged; any
+// other date is returned as it is.
+double exchange_day_and_month(double t)
+{
+    using namespace std::chrono;
+    if (!(std::abs(t) < 1e12))   // also NaN: an empty cell
+        return t;
+    const double         day = std::floor(t / 86400.0);
+    const year_month_day ymd{sys_days{days{static_cast<int>(day)}}};
+    double               exchanged = 0.0;
+    if (static_cast<unsigned>(ymd.day()) > 12
+        || !epoch_day(static_cast<int>(ymd.year()),
+                      static_cast<int>(static_cast<unsigned>(ymd.day())),
+                      static_cast<int>(static_cast<unsigned>(ymd.month())),
+                      exchanged))
+        return t;
+    return exchanged + (t - day * 86400.0);
+}
+
+bool in_order(const std::vector<double>& values)
+{
+    double prev = -std::numeric_limits<double>::infinity();
+    for (double v : values)
+    {
+        if (!std::isfinite(v))
+            continue;
+        if (v < prev)
+            return false;
+        prev = v;
+    }
+    return true;
+}
+
+// The dates and times of one column, counted while its cells are read.
+struct DateColumn
+{
+    enum class Form : uint8_t
+    {
+        None,
+        YearFirst,
+        Short,
+        Clock,
+    };
+    // The first date of a column sets its form; one of another form is no
+    // date of this column (its cell stays empty).
+    bool accept(Form f)
+    {
+        if (form == Form::None)
+            form = f;
+        return form == f;
+    }
+
+    Form   form            = Form::None;
+    char   separator       = '.';
+    size_t day_first_only  = 0;   // dates that cannot start with the month
+    size_t month_first_only = 0;
+};
+
+// The order of a column's short dates.  `values` were read day first, those
+// that cannot be so month first, and are brought into the order found.
+CsvDateOrder settle_date_order(const DateColumn& dates, std::vector<double>& values, bool& ambiguous)
+{
+    using enum CsvDateOrder;
+    ambiguous = false;
+    if (dates.day_first_only != dates.month_first_only)
+    {
+        // Both kinds in one column: no order fits, the more common one wins.
+        ambiguous = dates.day_first_only > 0 && dates.month_first_only > 0;
+        if (dates.day_first_only > dates.month_first_only)
+            return DayFirst;
+        for (double& v : values)
+            v = exchange_day_and_month(v);
+        return MonthFirst;
+    }
+    // Dots are used day first only.
+    if (dates.separator == '.')
+        return DayFirst;
+
+    // Nothing in the dates decides.  Rows are mostly in order of time; else
+    // slashes are read as in US files and dashes day first.
+    ambiguous                       = true;
+    std::vector<double> month_first = values;
+    for (double& v : month_first)
+        v = exchange_day_and_month(v);
+    const bool d_ok = in_order(values);
+    const bool m_ok = in_order(month_first);
+    if (d_ok != m_ok ? d_ok : dates.separator != '/')
+        return DayFirst;
+    values = std::move(month_first);
+    return MonthFirst;
+}
+
+// Times alone that pass midnight go on into the next day, when that puts the
+// whole column in order.
+void unroll_midnights(std::vector<double>& values)
+{
+    std::vector<double> unrolled = values;
+    double              days     = 0.0;
+    double              prev     = std::numeric_limits<double>::quiet_NaN();
+    for (double& v : unrolled)
+    {
+        if (!std::isfinite(v))
+            continue;
+        if (v < prev - 43200.0)
+            days += 86400.0;
+        prev = v;
+        v += days;
+    }
+    if (days > 0.0 && in_order(unrolled))
+        values = std::move(unrolled);
+}
+
 // Next line of `text` from `pos` (which moves past it), without its line end.
 std::string_view next_line(std::string_view text, size_t& pos)
 {
@@ -509,9 +703,7 @@ char detect_delimiter(const std::vector<std::string_view>& sample)
         bool      alike  = target > 0;
         for (std::string_view line : sample)
         {
-            double when = 0.0;
-            if (!alike || count_whitespace_runs(line) != target
-                || try_parse_datetime(trim_view(line), when))
+            if (!alike || count_whitespace_runs(line) != target || is_date_or_time(line))
             {
                 alike = false;
                 break;
@@ -727,7 +919,7 @@ CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
     for (std::string_view f : fields)
     {
         double dummy = 0.0;
-        if (!f.empty() && !try_parse_double(f, dummy) && !try_parse_datetime(f, dummy)
+        if (!f.empty() && !try_parse_double(f, dummy) && !is_date_or_time(f)
             && !(delim != ',' && try_parse_decimal_comma(f, dummy)))
         {
             has_header = true;
@@ -762,7 +954,7 @@ CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
     }
     const size_t ncols = result.num_cols;
 
-    // Rows are parsed straight from the buffer into float columns.
+    // Rows are parsed straight from the buffer into the columns.
     pos = first_line_pos;
     if (has_header)
         next_line(text, pos);
@@ -774,31 +966,31 @@ CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
     for (auto& col : result.columns)
         col.reserve(row_estimate);
 
-    // Per-column double base for values that exceed float precision
-    // (datetimes, large numbers, and values written with more digits than
-    // float holds, such as GPS latitude 47.3977419 or pressure 101325.123).
-    // It is chosen at the first such value and the rows stored before it are
-    // rebased, so every row of a column is relative to the same base:
-    // absolute = column_offsets[c] + columns[c][i].
-    std::vector<double>  base(ncols, 0.0);
-    std::vector<uint8_t> has_base(ncols, 0);
-    std::vector<size_t>  numeric_cells(ncols, 0);
-    std::vector<size_t>  datetime_cells(ncols, 0);
-    std::vector<size_t>  text_cells(ncols, 0);
-    const float          nan = std::numeric_limits<float>::quiet_NaN();
+    std::vector<DateColumn> dates(ncols);
+    std::vector<size_t>     numeric_cells(ncols, 0);
+    std::vector<size_t>     datetime_cells(ncols, 0);
+    std::vector<size_t>     text_cells(ncols, 0);
+    const double            nan = std::numeric_limits<double>::quiet_NaN();
 
-    auto store = [&](size_t c, double value, bool force_base, std::string_view field)
+    // A date that ends with the year, or a time alone.
+    auto parse_other_date = [&](DateColumn& col, std::string_view field, double& value)
     {
-        auto& col = result.columns[c];
-        if (has_base[c] == 0 && std::isfinite(value)
-            && (force_base || std::abs(value) > 1e6 || float_loses_written_digits(field, value)))
-        {
-            has_base[c] = 1;
-            base[c]     = value;
-            for (float& earlier : col)
-                earlier = static_cast<float>(static_cast<double>(earlier) - value);
-        }
-        col.push_back(static_cast<float>(value - base[c]));
+        using enum CsvDateOrder;
+        ShortDate date;
+        if (parse_clock(field, 0, 999, value))
+            return col.accept(DateColumn::Form::Clock);
+        if (!try_parse_short_date(field, date))
+            return false;
+        const bool day_first = short_date_value(date, DayFirst, value);
+        if ((!day_first && !short_date_value(date, MonthFirst, value))
+            || !col.accept(DateColumn::Form::Short))
+            return false;
+        col.separator = date.separator;
+        if (!day_first)
+            ++col.month_first_only;
+        else if (date.first > 12)
+            ++col.day_first_only;
+        return true;
     };
 
     static constexpr size_t PREVIEW_ROWS = 8;
@@ -824,17 +1016,24 @@ CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
                 // Missing cell: a gap in the line, never a zero.
                 result.columns[c].push_back(nan);
             }
-            else if (looks_like_datetime_candidate(field) && try_parse_datetime(field, value))
+            else if (looks_like_datetime_candidate(field) && try_parse_datetime(field, value)
+                     && dates[c].accept(DateColumn::Form::YearFirst))
             {
                 ++numeric_cells[c];
                 ++datetime_cells[c];
-                store(c, value, true, field);
+                result.columns[c].push_back(value);
             }
             else if (try_parse_double(field, value)
                      || (delim != ',' && try_parse_decimal_comma(field, value)))
             {
                 ++numeric_cells[c];
-                store(c, value, false, field);
+                result.columns[c].push_back(value);
+            }
+            else if (parse_other_date(dates[c], field, value))
+            {
+                ++numeric_cells[c];
+                ++datetime_cells[c];
+                result.columns[c].push_back(value);
             }
             else
             {
@@ -848,8 +1047,9 @@ CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
                             std::memory_order_relaxed);
     }
 
-    result.num_rows       = rows;
-    result.column_offsets = std::move(base);
+    result.num_rows = rows;
+    result.column_date_order.resize(ncols, CsvDateOrder::None);
+    result.column_date_ambiguous.resize(ncols, 0);
     result.column_is_text.resize(ncols, 0);
     result.column_is_datetime.resize(ncols, 0);
     size_t total_numeric = 0;
@@ -859,6 +1059,19 @@ CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
         // Mostly words (or nothing at all): a text column, not plottable.
         result.column_is_text[c]     = (numeric_cells[c] == 0 || text_cells[c] > numeric_cells[c]);
         result.column_is_datetime[c] = (datetime_cells[c] * 2 > numeric_cells[c]);
+        if (result.column_is_datetime[c] == 0)
+            continue;
+        if (dates[c].form == DateColumn::Form::Short)
+        {
+            bool ambiguous = false;
+            result.column_date_order[c] =
+                settle_date_order(dates[c], result.columns[c], ambiguous);
+            result.column_date_ambiguous[c] = ambiguous ? 1 : 0;
+        }
+        else if (dates[c].form == DateColumn::Form::Clock)
+        {
+            unroll_midnights(result.columns[c]);
+        }
     }
     if (progress)
         progress->store(1.0f, std::memory_order_relaxed);
@@ -871,6 +1084,17 @@ CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
     else if (total_numeric == 0)
         result.error = "No numeric values found";
     return result;
+}
+
+CsvData csv_with_date_order(CsvData data, size_t column, CsvDateOrder order)
+{
+    if (!data.ambiguous_date(column) || order == CsvDateOrder::None
+        || order == data.date_order(column))
+        return data;
+    for (double& v : data.columns[column])
+        v = exchange_day_and_month(v);
+    data.column_date_order[column] = order;
+    return data;
 }
 
 std::vector<std::string> list_csv_files(const std::string& directory)

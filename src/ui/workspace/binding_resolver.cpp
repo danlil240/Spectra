@@ -1,10 +1,12 @@
 #include "binding_resolver.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <spectra/series.hpp>
 #include <system_error>
 
+#include "core/data_origin.hpp"
 #include "data_binding.hpp"
 #include "math/data_transform.hpp"
 
@@ -65,7 +67,8 @@ const CsvData& FileCsvBindingProvider::load(const std::string& path)
 
 void apply_transform_steps(std::span<const LayoutTransformStep> steps,
                            std::vector<float>&                  x,
-                           std::vector<float>&                  y)
+                           std::vector<float>&                  y,
+                           double*                              y_origin)
 {
     for (const auto& step : steps)
     {
@@ -91,9 +94,20 @@ void apply_transform_steps(std::span<const LayoutTransformStep> steps,
             default:
                 break;
         }
+        const DataTransform transform(type, params);
+        if (y_origin && *y_origin != 0.0)
+        {
+            const auto origin = transform.result_origin(*y_origin);
+            if (!origin)   // it needs the values themselves
+            {
+                for (float& v : y)
+                    v = static_cast<float>(*y_origin + static_cast<double>(v));
+            }
+            *y_origin = origin.value_or(0.0);
+        }
         std::vector<float> x_out;
         std::vector<float> y_out;
-        DataTransform(type, params).apply_y(x, y, x_out, y_out);
+        transform.apply_y(x, y, x_out, y_out);
         x = std::move(x_out);
         y = std::move(y_out);
     }
@@ -184,45 +198,57 @@ BindingResult BindingResolver::resolve(const std::string&                   uri,
                     return unresolved("no column '" + binding->x_field + "' in " + binding->source);
             }
 
-            auto offset_of = [&](int c)
-            {
-                return static_cast<size_t>(c) < data.column_offsets.size()
-                           ? data.column_offsets[static_cast<size_t>(c)]
-                           : 0.0;
-            };
-            std::vector<float> y = data.columns[static_cast<size_t>(y_col)];
-            std::vector<float> x;
-            double             x_offset = 0.0;
+            std::vector<double> y = data.columns[static_cast<size_t>(y_col)];
+            std::vector<double> x;
             if (x_col >= 0)
             {
-                x        = data.columns[static_cast<size_t>(x_col)];
-                x_offset = offset_of(x_col);
+                // Dates that read both ways: as they were read when it was saved.
+                const auto   xc    = static_cast<size_t>(x_col);
+                const auto   order = binding->x_dates == "dmy"   ? CsvDateOrder::DayFirst
+                                     : binding->x_dates == "mdy" ? CsvDateOrder::MonthFirst
+                                                                 : CsvDateOrder::None;
+                const bool   other = data.ambiguous_date(xc) && order != CsvDateOrder::None
+                                   && order != data.date_order(xc);
+                x = other ? csv_with_date_order(data, xc, order).columns[xc] : data.columns[xc];
             }
             else
             {
                 x.resize(y.size());
                 for (size_t i = 0; i < x.size(); ++i)
-                    x[i] = static_cast<float>(i);
-            }
-            double y_offset = offset_of(y_col);
-            if (!steps.empty())
-            {
-                // Transforms work on values: fold the column base in first.
-                if (y_offset != 0.0)
-                {
-                    for (auto& v : y)
-                        v = static_cast<float>(y_offset + v);
-                    y_offset = 0.0;
-                }
-                apply_transform_steps(steps, x, y);
+                    x[i] = static_cast<double>(i);
             }
 
-            if (line)
-                line->set_x(std::span<const float>(x)).set_y(std::span<const float>(y));
+            const auto set = [&](auto xs, auto ys)
+            {
+                if (line)
+                    line->set_x(xs).set_y(ys);
+                else
+                    scatter->set_x(xs).set_y(ys);
+            };
+            if (steps.empty())
+            {
+                set(std::span<const double>(x), std::span<const double>(y));
+            }
             else
-                scatter->set_x(std::span<const float>(x)).set_y(std::span<const float>(y));
-            series.x_offset(x_offset);
-            series.y_offset(y_offset);
+            {
+                // Transforms work on floats, relative to origins that keep the
+                // digits.  The frequencies of an FFT have no origin.
+                double             x_origin = detail::choose_data_origin(x);
+                double             y_origin = detail::choose_data_origin(y);
+                std::vector<float> xs       = detail::to_float_offsets(x, x_origin);
+                std::vector<float> ys       = detail::to_float_offsets(y, y_origin);
+                apply_transform_steps(steps, xs, ys, &y_origin);
+                if (std::any_of(steps.begin(),
+                                steps.end(),
+                                [](const LayoutTransformStep& s) {
+                                    return s.enabled
+                                           && s.type == static_cast<int>(TransformType::FFT);
+                                }))
+                    x_origin = 0.0;
+                set(std::span<const float>(xs), std::span<const float>(ys));
+                series.x_offset(x_origin);
+                series.y_offset(y_origin);
+            }
             return {BindingStatus::Bound, std::to_string(y.size()) + " points from " + path};
         }
 

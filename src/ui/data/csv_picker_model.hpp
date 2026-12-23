@@ -33,6 +33,12 @@ class CsvPickerModel
     bool x_in_order() const;
     bool sort_by_x() const { return sort_by_x_; }
     void set_sort_by_x(bool on) { sort_by_x_ = on; }
+    // The x column holds dates that can be read day first or month first
+    // (03/04/2024): the picker shows which one it took and lets the user
+    // change it.  Changing it gives shared_data() the new times.
+    bool         x_date_ambiguous() const;
+    CsvDateOrder x_date_order() const;
+    void         set_x_date_order(CsvDateOrder order);
     int  z_col() const { return z_col_; }   // -1: 2D
     void set_z_col(int column);
 

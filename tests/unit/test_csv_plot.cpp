@@ -2,6 +2,7 @@
 // plot_csv_column(), so offsets, datetime axes and labels cannot diverge.
 
 #include <cmath>
+#include <format>
 #include <memory>
 #include <string>
 #include <vector>
@@ -616,4 +617,74 @@ TEST(CsvPickerModel, OffersToSortAnXColumnOutOfOrder)
     EXPECT_FLOAT_EQ(line->y_data()[4], 7.0f);
     // The picker's data is not changed.
     EXPECT_FLOAT_EQ(data->columns[0][0], 2.0f);
+}
+
+// ─── Precision and dates ────────────────────────────────────────────────────
+
+TEST(CsvPlot, EveryValueReachesTheSeriesAsWritten)
+{
+    std::string text = "t,lat\n";
+    for (int i = 0; i < 100; ++i)
+        text += std::format("{:.6f},{:.7f}\n", 1.7e9 + i * 1e-3, 47.3977419 + i * 1e-7);
+    const auto  data = parse(text);
+    Axes        ax;
+    LineSeries* line = plot_csv_column(ax, *data, "log.csv", 0, 1);
+    ASSERT_NE(line, nullptr);
+    for (size_t i = 0; i < 100; ++i)
+    {
+        EXPECT_DOUBLE_EQ(line->x_offset() + line->x_at(i), data->columns[0][i]);
+        EXPECT_DOUBLE_EQ(line->y_offset() + line->y_at(i), data->columns[1][i]);
+    }
+}
+
+// Floats step by 0.4 m at that latitude and by half a metre at that northing.
+TEST(CsvPlot, A3dPlotOfLargeCoordinatesStartsAtANamedOrigin)
+{
+    std::string text = "lat,north,h\n";
+    for (int i = 0; i < 100; ++i)
+        text += std::format("{:.7f},{:.2f},{}\n", 47.3977 + i * 1e-6, 5250000.0 + i * 0.01, i);
+    CsvPlotRequest req;
+    req.path   = "log.csv";
+    req.data   = parse(text);
+    req.x_col  = 0;
+    req.y_cols = {1};
+    req.z_col  = 2;
+    Figure fig;
+    ASSERT_EQ(plot_csv_selection(fig, nullptr, req), 1u);
+    auto& ax = fig.subplot3d(1, 1, 1);
+    EXPECT_EQ(ax.xlabel(), "lat \xE2\x88\x92 47.3977");
+    EXPECT_EQ(ax.ylabel(), "north \xE2\x88\x92 5250000");
+    EXPECT_EQ(ax.zlabel(), "h");   // floats hold it as it is
+    const auto check = [&](size_t index)
+    {
+        const auto* s = dynamic_cast<const LineSeries3D*>(ax.series()[index].get());
+        ASSERT_NE(s, nullptr);
+        EXPECT_NEAR(s->x_data()[99], 0.000099, 1e-9);
+        EXPECT_NEAR(s->y_data()[99], 0.99, 1e-6);
+        EXPECT_EQ(s->z_data()[99], 99.0f);
+    };
+    check(0);
+    // A second file joins at the same origin.
+    ASSERT_EQ(plot_csv_selection(fig, nullptr, req), 1u);
+    ASSERT_EQ(ax.series().size(), 2u);
+    check(1);
+}
+
+TEST(CsvPicker, TheUserSeesAndChangesAnAmbiguousDateOrder)
+{
+    CsvPickerModel m;
+    m.reset(parse("day,v\n01/02/2024,1\n02/02/2024,2\n"));
+    ASSERT_TRUE(m.x_date_ambiguous());
+    EXPECT_EQ(m.x_date_order(), CsvDateOrder::MonthFirst);
+    const double before = m.data()->columns[0][0];
+    m.set_x_date_order(CsvDateOrder::DayFirst);
+    EXPECT_TRUE(m.x_date_ambiguous());   // still shown, still a choice
+    EXPECT_EQ(m.data()->columns[0][0] - before, 30 * 86400.0);   // 1 February, not 2 January
+    EXPECT_EQ(m.make_request("a.csv", false).data, m.shared_data());
+
+    // A saved layout remembers the choice.
+    EXPECT_EQ(csv_column_binding(*m.data(), "a.csv", 0, 1), "csv://a.csv?x=day&dates=dmy#v");
+
+    m.reset(parse("day,v\n01/02/2024,1\n13/02/2024,2\n"));
+    EXPECT_FALSE(m.x_date_ambiguous());
 }

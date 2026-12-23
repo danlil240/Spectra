@@ -111,16 +111,15 @@ class FakeCsv : public CsvBindingProvider
         return it == files.end() ? missing : it->second;
     }
 
-    void add(const std::string&              name,
-             std::vector<std::string>        headers,
-             std::vector<std::vector<float>> cols)
+    void add(const std::string&               name,
+             std::vector<std::string>         headers,
+             std::vector<std::vector<double>> cols)
     {
         CsvData d;
         d.headers  = std::move(headers);
         d.columns  = std::move(cols);
         d.num_cols = d.columns.size();
         d.num_rows = d.columns.empty() ? 0 : d.columns[0].size();
-        d.column_offsets.assign(d.num_cols, 0.0);
         files[name] = std::move(d);
     }
 };
@@ -216,6 +215,10 @@ TEST(DataBindingUri, CsvWithAndWithoutXColumn)
     ASSERT_TRUE(no_x);
     EXPECT_TRUE(no_x->x_field.empty());
     EXPECT_EQ(csv_binding_uri("data.csv", "", "y"), "csv://data.csv#y");
+    const auto dated = parse_data_binding("csv://data.csv?x=day&dates=dmy#y");
+    ASSERT_TRUE(dated.has_value());
+    EXPECT_EQ(dated->x_dates, "dmy");
+    EXPECT_EQ(format_data_binding(*dated), "csv://data.csv?x=day&dates=dmy#y");
 
     // Unknown query keys are ignored (forward compatibility).
     auto extra = parse_data_binding("csv://d.csv?unit=m&x=t#y");
@@ -708,6 +711,39 @@ TEST(LayoutResolve, FileCsvProviderSearchesDirsAndPickedFiles)
     csv.set_file("teammate.csv", other.string());
     EXPECT_EQ(fs::path(csv.locate("teammate.csv")), other);
     fs::remove_all(dir);
+}
+
+// Wide values with small changes: a 0.01 Pa step on 101325 Pa, 7 decimals of
+// latitude.  Neither the values nor their derivative may come out as stairs.
+TEST(LayoutResolve, CsvValuesKeepTheirDigitsAlsoThroughATransform)
+{
+    FakeCsv             csv;
+    std::vector<double> t;
+    std::vector<double> p;
+    for (int i = 0; i < 100; ++i)
+    {
+        t.push_back(1.7e9 + 0.01 * i);
+        p.push_back(101325.0 + 0.001 * i);
+    }
+    csv.add("log.csv", {"t", "p"}, {t, p});
+    BindingResolver resolver(nullptr, &csv);
+
+    LineSeries plain;
+    ASSERT_EQ(resolver.resolve("csv://log.csv?x=t#p", plain, 1, 0, {}).status,
+              BindingStatus::Bound);
+    for (size_t i = 0; i < t.size(); ++i)
+    {
+        EXPECT_DOUBLE_EQ(plain.x_offset() + plain.x_at(i), t[i]);
+        EXPECT_DOUBLE_EQ(plain.y_offset() + plain.y_at(i), p[i]);
+    }
+
+    const LayoutTransformStep step{static_cast<int>(TransformType::Derivative), 0.0f, true};
+    LineSeries                slope;
+    ASSERT_EQ(resolver.resolve("csv://log.csv?x=t#p", slope, 1, 0, std::span(&step, 1)).status,
+              BindingStatus::Bound);
+    EXPECT_EQ(slope.y_offset(), 0.0);
+    for (float v : slope.y_data())
+        EXPECT_NEAR(v, 0.1f, 1e-3f);
 }
 
 TEST(LayoutResolve, TransformStepsMatchDataTransforms)

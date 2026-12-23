@@ -96,9 +96,11 @@ void ImGuiIntegration::draw_log_loading()
 
 void ImGuiIntegration::draw_csv_dialog()
 {
-    const auto&    colors = ui::theme();
-    const CsvData* data   = csv_picker_.data();
-    ImGuiIO&       io     = ImGui::GetIO();
+    const auto& colors = ui::theme();
+    // Held for the whole frame: another date order replaces the picker's data.
+    const std::shared_ptr<const CsvData> shown = csv_picker_.shared_data();
+    const CsvData*                       data  = shown.get();
+    ImGuiIO&                             io    = ImGui::GetIO();
 
     const ImVec4 text_secondary = ui::to_imvec4(colors.text_secondary, 1.0f);
     const ImVec4 text_tertiary  = ui::to_imvec4(colors.text_tertiary, 1.0f);
@@ -230,6 +232,28 @@ void ImGuiIntegration::draw_csv_dialog()
                          csv_picker_.z_col(),
                          "(none)",
                          [&](int c) { csv_picker_.set_z_col(c); });
+            // Dates such as 03/04/2024 read both ways: show which one was
+            // taken, and let the user change it.
+            if (csv_picker_.x_date_ambiguous())
+            {
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextColored(ui::to_imvec4(colors.warning),
+                                   "The dates in %s read both ways:",
+                                   column_name(csv_picker_.x_col(), "x").c_str());
+                const CsvDateOrder order  = csv_picker_.x_date_order();
+                auto               choice = [&](const char* text, CsvDateOrder to)
+                {
+                    ImGui::SameLine();
+                    if (!ImGui::RadioButton(text, order == to) || order == to)
+                        return;
+                    csv_picker_.set_x_date_order(to);
+                    if (data_sidebar_ && data_sidebar_->csv_provider())
+                        data_sidebar_->csv_provider()->replace_data(csv_file_path_,
+                                                                    csv_picker_.shared_data());
+                };
+                choice("Day first##csv_dates", CsvDateOrder::DayFirst);
+                choice("Month first##csv_dates", CsvDateOrder::MonthFirst);
+            }
             // An x column out of order draws a line back and forth across
             // the plot: say so, and offer to sort the rows by x.
             if (!csv_picker_.x_in_order())

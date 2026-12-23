@@ -28,6 +28,11 @@ ImDrawList* canvas_overlay_draw_list();
 // otherwise created behind every other window.
 void raise_current_window_to_canvas_overlay();
 
+// Whether the mouse can reach what is drawn on the canvas itself and tests the
+// raw position (pane tabs, splitters): no modal is open and no menu, popup or
+// floating panel is under the pointer.
+bool canvas_has_pointer();
+
 }   // namespace spectra::ui
 
 #endif   // SPECTRA_USE_IMGUI

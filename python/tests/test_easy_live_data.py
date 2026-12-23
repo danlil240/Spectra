@@ -1,5 +1,5 @@
 """spectra.plot() and its relatives against a real backend: what their arguments
-do."""
+do, and how the view follows data that changes."""
 
 import os
 import sys
@@ -9,7 +9,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import spectra as sp  # noqa: E402
-from spectra import _easy  # noqa: E402
+from spectra import _easy, pyplot as plt  # noqa: E402
 from tests.test_ipc_roundtrip import _doc, backend_session, session  # noqa: E402,F401
 
 
@@ -82,6 +82,37 @@ def test_limits_must_be_finite(easy):
     with pytest.raises(sp.BackendError, match="finite"):
         ax._set_properties({"y_limits": (0.0, nan)})
     assert _axes(easy)["y_limits"] == before
+
+
+def test_the_view_follows_data_that_changes(easy):
+    line = sp.plot([0.0], [0.0])
+    assert _axes(easy).get("x_limits") is not None
+    line.set_data([0.0, 50.0], [0.0, 9.0])
+    state = _axes(easy)
+    assert state.get("x_limits") is None and state.get("y_limits") is None
+
+    # So does a line that sp.append() extends; a new line fits the axes again.
+    line = sp.plot([0.0, 1.0], [0.0, 1.0])
+    assert _axes(easy).get("x_limits") is not None
+    sp.append(line, 60.0, 5.0)
+    assert _axes(easy).get("x_limits") is None
+
+
+def test_limits_the_user_set_stay(easy):
+    line = sp.plot([0.0], [0.0])
+    sp.xlim(0, 10)
+    easy._current_axes.set_ylim(-3, 3)
+    line.set_data([0.0, 50.0], [0.0, 9.0])
+    state = _axes(easy)
+    assert (state["x_limits"]["lower"], state["x_limits"]["upper"]) == (0.0, 10.0)
+    assert (state["y_limits"]["lower"], state["y_limits"]["upper"]) == (-3.0, 3.0)
+
+
+def test_pyplot_keeps_the_view_as_matplotlib_does(easy):
+    line, = plt.plot([0.0, 1.0], [0.0, 1.0])
+    before = _axes(easy)["x_limits"]
+    line.set_data([0.0, 50.0], [0.0, 9.0])
+    assert _axes(easy)["x_limits"] == before
 
 
 class _Column:

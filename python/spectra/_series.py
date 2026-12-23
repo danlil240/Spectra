@@ -378,6 +378,7 @@ class Series:
         "_xdata",
         "_ydata",
         "_easy_auto_x",
+        "_fitted_axes",
     )
 
     def __init__(
@@ -410,6 +411,8 @@ class Series:
         self._xdata = None
         self._ydata = None
         self._easy_auto_x = 0.0
+        # The axes whose limits plot() fitted to this series' first data.
+        self._fitted_axes = None
 
     @property
     def index(self) -> int:
@@ -460,9 +463,16 @@ class Series:
                                    color_values=colors)
         else:
             buf = _samples.line(x, y, x_offset=origin[0], y_offset=origin[1])
+        self._data_changes()
         self._set_samples(buf)
         self._origin = origin
         self._has_data = len(x) > 0
+
+    def _data_changes(self) -> None:
+        if self._fitted_axes is not None:
+            from ._easy import _follow_data
+
+            _follow_data(self._fitted_axes)
 
     # matplotlib Line2D names: update one coordinate and keep the other.
 
@@ -575,6 +585,7 @@ class Series:
         data = _try_interleave_numpy(x, y)
         if data is None:
             data = _interleave_xy(x, y)
+        self._data_changes()
         payload = codec.encode_req_append_data(
             figure_id=self._figure_id,
             series_index=self._index,

@@ -386,6 +386,8 @@ class _EasyState:
         # (fig, axes) -> [sx_lo, sx_hi, sy_lo, sy_hi]: sticky edges (bar baselines)
         self._axes_sticky: dict = {}
         self._errorbar_counts: dict = {}  # (figure_id, axes_index) -> errorbar calls
+        # (figure_id, axes_index, "x" | "y") -> the limits _apply_fit() sent last.
+        self._fitted_limits: dict = {}
         self._axes_scales: dict = {}  # (figure_id, axes_index) -> [xscale, yscale]
         self._axes_bars: dict = {}  # (figure_id, axes_index) -> [(x, h, bottom, horiz, width)]
         self._datetime_axes: set = set()  # (figure_id, axes_index) with date-time x ticks
@@ -526,6 +528,7 @@ class _EasyState:
         self._deferred.clear()
         self._manual_limits.clear()
         self._axes_bounds.clear()
+        self._fitted_limits.clear()
         self._axes_sticky.clear()
         self._errorbar_counts.clear()
         self._axes_scales.clear()
@@ -857,6 +860,7 @@ def plot(
         label = _series_name(args[0])
     ax = _state._ensure_axes()
     series = ax.line(x, y, label=label)
+    series._fitted_axes = ax
     _apply_series_style(series, color=color, width=width, linestyle=line_token,
                         marker=marker_token, **kwargs)
     _mark_datetime_x(ax, _xy_args_datetime(args))
@@ -949,6 +953,7 @@ def _plot_dataframe(df: Any, color=None, width=None, label: str = "", **kwargs):
         y = _to_values(df[c])
         lbl = f"{label}{c}" if label else str(c)
         s = ax.line(x, y, label=lbl)
+        s._fitted_axes = ax
         _apply_series_style(s, color=color, width=width, **kwargs)
         _auto_fit_axes(ax, x, y)
         series_list.append(s)
@@ -1003,6 +1008,7 @@ def scatter(
             raise ValueError(f"c has {len(values)} values but there are {len(x)} points")
     ax = _state._ensure_axes()
     series = ax.scatter(x, y, label=label)
+    series._fitted_axes = ax
     _apply_series_style(series, color=color, size=size, marker=marker, **kwargs)
     if values is not None:
         series.set_color_values(values)
@@ -2068,12 +2074,32 @@ def _apply_fit(ax) -> None:
             for t in x_targets:
                 if (t._figure_id, t._index, "x") not in manual:
                     t.set_xlim(*xr)
+                    t = getattr(t, "_twin_host", None) or t   # whose x axis it is
+                    _state._fitted_limits[(t._figure_id, t._index, "x")] = tuple(xr)
         if yr is not None:
             for t in y_targets:
                 if (t._figure_id, t._index, "y") not in manual:
                     t.set_ylim(*yr)
+                    _state._fitted_limits[(t._figure_id, t._index, "y")] = tuple(yr)
     except Exception:
         pass
+
+
+def _follow_data(ax) -> None:
+    """Hand the limits plot() fitted to the window, which fits them to the data
+    from now on: for a series whose data changes (``Series._fitted_axes``).
+
+    Limits the user set stay, and so does a view the user zoomed in the window.
+    """
+    key = (ax._figure_id, ax._index)
+    for axis, attr in (("x", "_xlim"), ("y", "_ylim")):
+        _, members = _shared_bounds(key, axis)
+        for t in members or (ax,):
+            if axis == "x":
+                t = t._twin_host or t
+            fitted = _state._fitted_limits.pop((t._figure_id, t._index, axis), None)
+            if fitted is not None and fitted == getattr(t, attr):
+                t.set(**{axis + "_limits": None})
 
 
 def _share_axes(fig, axes_list, cols: int, sharex=False, sharey=False) -> None:
@@ -3031,6 +3057,8 @@ def _forget_axes_extent(ax) -> None:
     for d in (_state._axes_bounds, _state._axes_sticky, _state._errorbar_counts,
               _state._axes_bars):
         d.pop(ax_key, None)
+    for axis in ("x", "y"):
+        _state._fitted_limits.pop(ax_key + (axis,), None)
     _auto_limits(ax)
 
 

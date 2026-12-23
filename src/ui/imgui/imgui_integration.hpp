@@ -588,7 +588,7 @@ class ImGuiIntegration
     }
     LayoutSession*           layout_session() const { return layout_session_; }
     // The recent files of the start page and File > Open Recent, up to date.
-    const WelcomeRecent& recent();
+    const WelcomeRecent&     recent();
     ui::topics::TopicsPanel* topics_panel() const { return topics_panel_; }
 
     // Log browser panel (ULog / MCAP files) — owned externally (WindowUIContext).

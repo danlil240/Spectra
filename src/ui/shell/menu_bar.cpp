@@ -271,7 +271,7 @@ void MenuBar::bind_panel_registry(PanelRegistry&   registry,
 }
 
 void MenuBar::draw_inline(
-    const std::function<void(const char*                                     label,
+    const std::function<void(const char*                                   label,
                              const spectra::ImGuiIntegration::MenuItemsFn& items)>& draw_fn) const
 {
     if (!draw_fn)

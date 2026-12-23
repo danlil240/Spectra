@@ -254,7 +254,8 @@ std::string plot_as_blocked_reason(const Series& s, PlotKind kind)
         if (n == 0)
             return "No finite values to draw";
         if (n > BAR_MAX_POINTS)
-            return std::to_string(std::min(x.size(), y.size())) + " samples are too many for one bar each (at most "
+            return std::to_string(std::min(x.size(), y.size()))
+                   + " samples are too many for one bar each (at most "
                    + std::to_string(BAR_MAX_POINTS) + "): use Histogram or Line";
     }
     return {};

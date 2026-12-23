@@ -522,9 +522,8 @@ void WindowManager::glfw_key_callback(GLFWwindow* window,
     int layout_key = key;
         #ifndef __EMSCRIPTEN__
     if (key != GLFW_KEY_UNKNOWN)
-        layout_key = layout_shortcut_key(key,
-                                         glfwGetKeyName(key, scancode),
-                                         glfwGetKeyName(GLFW_KEY_A, 0));
+        layout_key =
+            layout_shortcut_key(key, glfwGetKeyName(key, scancode), glfwGetKeyName(GLFW_KEY_A, 0));
         #endif
     bool is_app_shortcut = false;
     if (action == GLFW_PRESS_VAL_)

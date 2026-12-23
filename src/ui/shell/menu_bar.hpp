@@ -108,10 +108,9 @@ class MenuBar
     // draw_fn renders a menu (e.g. hover-switch popups) and calls items() for
     // its rows only while the menu is open: building them asks every item
     // whether it can run, which is too much work for every frame.
-    void draw_inline(
-        const std::function<void(const char*                                     label,
-                                 const spectra::ImGuiIntegration::MenuItemsFn& items)>& draw_fn)
-        const;
+    void draw_inline(const std::function<void(const char*                                   label,
+                                              const spectra::ImGuiIntegration::MenuItemsFn& items)>&
+                         draw_fn) const;
 
     // A menu's items as drawn: its item source, or its actions with their shortcuts.
     std::vector<spectra::ImGuiIntegration::MenuItem> imgui_items(const Menu& menu) const;

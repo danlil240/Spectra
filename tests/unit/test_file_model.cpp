@@ -579,7 +579,7 @@ TEST(DocumentSession, ClosingTheFiguresOfAFileForgetsTheFile)
     // Closed and saved before the next frame.
     shown = {{1, first.get()}};
     doc.adopt_opened("c.spectra");
-    shown = {{3, other.get()}};
+    shown     = {{3, other.get()}};
     int asked = 0;
     doc.set_ask_save_path_fn(
         [&](const std::string&)

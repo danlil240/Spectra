@@ -74,8 +74,8 @@ pip install spectra-plot
 
 Python wheels do not require a compiler, CMake, or Vulkan SDK on the target machine. They still require the target machine to have working Vulkan runtime support. The wheel also installs the `spectra` command, which starts the desktop app.
 
-The Windows wheel draws in the Python process, without the app and without windows: `savefig` and
-notebook images work, `show()` and `use_window()` raise an error that says so. For windows, use WSL2.
+The Windows wheel does not contain the app, so there is no `spectra` command. Plot windows, live data
+and `savefig` work as on Linux and macOS.
 
 ## Quick Start
 
@@ -281,7 +281,7 @@ notebooks, or any Python application.
 
 ```bash
 # Platform wheel from PyPI (bundles the desktop app, spectra-backend and spectra-window;
-# on Windows only the library that saves figures)
+# on Windows without the desktop app)
 pip install spectra-plot
 spectra   # launch the desktop app
 
@@ -340,8 +340,7 @@ zooming), `sp.use_inline(width=..., height=..., theme=...)` switches back; the
 - **Headless** (CI, servers, the matplotlib "Agg" case): set `SPECTRA_DISPLAY=inline` (or call
   `sp.use_inline()`). No window is opened by any API and `show()` returns at once; `savefig`
   renders offscreen. Without a display and without this setting, `show()` raises an error that
-  says so. Python on Windows has no windows either: there the first `sp.plot` warns once, and this
-  setting turns the warning off.
+  says so.
 - **Files**: `savefig("plot.png" | ".svg" | ".pdf")` renders offscreen and returns once the file
   is written. Files use the light theme unless you pass `theme=` (`"dark"`, a theme name, or `""`
   for the theme saved in the Spectra settings) or applied a plot style to the figure.

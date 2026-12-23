@@ -3,24 +3,18 @@
 import os
 import platform as _platform
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import time
-from typing import Iterable, Optional
+from typing import IO, Iterable, Optional
 
 from ._log import log
 
 _IS_WINDOWS = _platform.system() == "Windows"
 
-# The spectra-backend daemon is Linux/macOS only (src/daemon/main.cpp).
-_WINDOWS_UNSUPPORTED = (
-    "Spectra cannot open plot windows from Python on Windows yet: they need the "
-    "spectra-backend process, which runs on Linux and macOS only. Save the figure "
-    "with savefig() or show it in a notebook, or run Python in WSL2, where windows "
-    "open through WSLg."
-)
-_LOCAL_HAS_NO_WINDOWS = (
+LOCAL_HAS_NO_WINDOWS = (
     "This session draws in the Python process (transport='local') and has no windows. "
     "Save the figure with savefig() or show it in a notebook, or use a session with "
     "the Spectra backend."
@@ -29,23 +23,17 @@ _LOCAL_HAS_NO_WINDOWS = (
 
 def default_transport() -> str:
     """How Session() draws when it is not told: "socket" (a backend process) or "local"."""
-    return os.environ.get("SPECTRA_TRANSPORT") or ("local" if _IS_WINDOWS else "socket")
-
-
-def no_windows_reason() -> str:
-    """Why a session in this process opens no windows."""
-    return _WINDOWS_UNSUPPORTED if _IS_WINDOWS else _LOCAL_HAS_NO_WINDOWS
+    return os.environ.get("SPECTRA_TRANSPORT") or "socket"
 
 
 def _runtime_socket_dir() -> str:
     """Directory the C++ side (daemon + inproc broker) places broker sockets in."""
     if _IS_WINDOWS:
-        temp = os.environ.get(
-            "TEMP",
-            os.environ.get(
-                "TMP",
-                os.path.join(os.path.expanduser("~"), "AppData", "Local", "Temp"),
-            ),
+        # TMP before TEMP, as in std::filesystem::temp_directory_path().
+        temp = (
+            os.environ.get("TMP")
+            or os.environ.get("TEMP")
+            or os.path.join(os.path.expanduser("~"), "AppData", "Local", "Temp")
         )
         return os.path.join(temp, "spectra")
     # Mirrors spectra::ipc::runtime_dir() in src/ipc/transport.cpp:
@@ -76,14 +64,29 @@ def _posix_temp_dir() -> str:
 
 
 def _sun_path_max() -> int:
-    """Usable bytes in sockaddr_un.sun_path (incl. NUL): 108 Linux, 104 BSD/macOS."""
-    return 108 if sys.platform.startswith("linux") else 104
+    """Usable bytes in sockaddr_un.sun_path (incl. NUL): 108 Linux and Windows, 104 BSD/macOS."""
+    return 108 if sys.platform.startswith(("linux", "win")) else 104
 
 
 def _socket_path_fits(path: str) -> bool:
-    if _IS_WINDOWS:
-        return True
     return len(os.fsencode(path)) < _sun_path_max()
+
+
+def _broker_sockets() -> set:
+    """Paths of the `spectra-*.sock` files in the runtime dir, live or not."""
+    dir_ = _runtime_socket_dir()
+    try:
+        names = os.listdir(dir_)
+    except OSError:
+        return set()
+    # `spectra-auto-<pid>.sock` is the UI automation server, not a topic broker.
+    return {
+        os.path.join(dir_, name)
+        for name in names
+        if name.startswith("spectra-")
+        and name.endswith(".sock")
+        and not name.startswith("spectra-auto-")
+    }
 
 
 def _discover_live_brokers(exclude: Optional[Iterable[str]] = None) -> list[str]:
@@ -95,23 +98,8 @@ def _discover_live_brokers(exclude: Optional[Iterable[str]] = None) -> list[str]
     that respond to a connect probe. The publisher still performs the full
     HELLO/WELCOME/DECLARE handshake on each candidate before trusting it.
     """
-    skip = set(exclude or ())
-    dir_ = _runtime_socket_dir()
-    try:
-        entries = os.listdir(dir_)
-    except OSError:
-        return []
     candidates = []
-    for name in entries:
-        if not name.startswith("spectra-") or not name.endswith(".sock"):
-            continue
-        # Skip the automation socket (`spectra-auto-<pid>.sock`) — that's the
-        # UI automation server, not the topic broker.
-        if name.startswith("spectra-auto-"):
-            continue
-        full = os.path.join(dir_, name)
-        if full in skip:
-            continue
+    for full in _broker_sockets() - set(exclude or ()):
         try:
             mtime = os.path.getmtime(full)
         except OSError:
@@ -193,6 +181,12 @@ def _can_connect(path: str) -> bool:
     except OSError:
         log.debug("launcher _can_connect: unavailable %s", path)
         return False
+
+
+def _is_socket(st: os.stat_result) -> bool:
+    if _IS_WINDOWS:
+        return getattr(st, "st_reparse_tag", 0) == 0x80000023  # IO_REPARSE_TAG_AF_UNIX
+    return stat.S_ISSOCK(st.st_mode)
 
 
 def _is_native_binary(path: str) -> bool:
@@ -321,9 +315,6 @@ def ensure_backend(
         log.info("launcher attaching to live broker socket=%s", rediscovered)
         return rediscovered
 
-    if _IS_WINDOWS and not os.environ.get("SPECTRA_BACKEND_PATH"):
-        raise RuntimeError(_WINDOWS_UNSUPPORTED)
-
     binary = _find_backend_binary()
     if binary is None:
         _dl_hint = ""
@@ -377,14 +368,12 @@ def ensure_backend(
 
         # Remove stale socket file — NEVER unlink a regular file, symlink, or directory.
         if os.path.lexists(socket_path):
-            import stat as _stat
-
             try:
                 st = os.lstat(socket_path)
             except OSError:
                 st = None
             if st is not None:
-                if not _IS_WINDOWS and not _stat.S_ISSOCK(st.st_mode):
+                if not _is_socket(st):
                     raise RuntimeError(
                         f"Refusing to overwrite non-socket path {socket_path!r}; "
                         "check SPECTRA_SOCKET."
@@ -398,17 +387,10 @@ def ensure_backend(
     # Launch backend. Its stderr goes to a file (never an unread PIPE: a
     # long-lived daemon would block once the pipe buffer fills) so that a
     # startup failure can be reported with the backend's own error message.
+    # The temporary one has no name, or loses it with the backend (Windows), so
+    # logs do not pile up; set SPECTRA_DEBUG_LOG to keep the backend's.
     _debug_log = os.environ.get("SPECTRA_DEBUG_LOG")
-    if _debug_log:
-        stderr_path = _debug_log
-        _stderr_target = open(_debug_log, "w")
-        _owns_stderr_file = False
-    else:
-        import tempfile
-
-        fd, stderr_path = tempfile.mkstemp(prefix="spectra-backend-", suffix=".log")
-        _stderr_target = os.fdopen(fd, "w")
-        _owns_stderr_file = True
+    _stderr_target = open(_debug_log, "w+b") if _debug_log else tempfile.TemporaryFile()
     popen_kwargs: dict = dict(
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
@@ -423,17 +405,7 @@ def ensure_backend(
 
     # Snapshot existing broker sockets so we can identify the newly-launched
     # daemon's socket when --socket is not pinned.
-    pre_existing: set = set()
-    if not socket_path:
-        try:
-            pre_existing = {
-                os.path.join(_runtime_socket_dir(), n)
-                for n in os.listdir(_runtime_socket_dir())
-                if n.startswith("spectra-") and n.endswith(".sock")
-                and not n.startswith("spectra-auto-")
-            }
-        except OSError:
-            pre_existing = set()
+    pre_existing = set() if socket_path else _broker_sockets()
 
     # --idle-exit: the daemon we start ends itself once the last window is
     # closed and no Python client is connected, so nothing outlives a script
@@ -441,58 +413,32 @@ def ensure_backend(
     argv = [binary, "--idle-exit"]
     if socket_path:
         argv += ["--socket", socket_path]
-    try:
+    with _stderr_target:
         proc = subprocess.Popen(argv, **popen_kwargs)
-    finally:
-        _stderr_target.close()  # the child holds its own descriptor
-    log.info(
-        "launcher started backend pid=%s binary=%s socket=%s",
-        proc.pid, binary, socket_path or "<default>",
-    )
+        log.info(
+            "launcher started backend pid=%s binary=%s socket=%s",
+            proc.pid, binary, socket_path or "<default>",
+        )
 
-    def _started(path: str) -> str:
-        log.info("launcher backend ready socket=%s", path)
-        if _owns_stderr_file and not _IS_WINDOWS:
-            # The daemon keeps its descriptor; drop the name so temp logs do
-            # not pile up (set SPECTRA_DEBUG_LOG to keep the backend log).
-            try:
-                os.unlink(stderr_path)
-            except OSError:
-                pass
-        return path
+        # Wait for socket to appear and be connectable.
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if socket_path:
+                candidates = [socket_path]
+            else:
+                # Find a newly-created spectra-*.sock that wasn't there before.
+                candidates = sorted(_broker_sockets() - pre_existing)
+            for path in candidates:
+                if _can_connect(path):
+                    log.info("launcher backend ready socket=%s", path)
+                    return path
+            # If the process already exited, don't keep waiting
+            if proc.poll() is not None:
+                break
+            time.sleep(0.05)
 
-    # Wait for socket to appear and be connectable.
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if socket_path:
-            if _can_connect(socket_path):
-                return _started(socket_path)
-        else:
-            # Find a newly-created spectra-*.sock that wasn't there before.
-            try:
-                current = {
-                    os.path.join(_runtime_socket_dir(), n)
-                    for n in os.listdir(_runtime_socket_dir())
-                    if n.startswith("spectra-") and n.endswith(".sock")
-                    and not n.startswith("spectra-auto-")
-                }
-            except OSError:
-                current = set()
-            for p in sorted(current - pre_existing):
-                if _can_connect(p):
-                    return _started(p)
-        # If the process already exited, don't keep waiting
-        if proc.poll() is not None:
-            break
-        time.sleep(0.05)
-
-    exit_code = proc.poll()
-    stderr_text = _read_tail(stderr_path)
-    if _owns_stderr_file:
-        try:
-            os.unlink(stderr_path)
-        except OSError:
-            pass
+        exit_code = proc.poll()
+        stderr_text = _read_tail(_stderr_target)
 
     if exit_code is not None:
         what = f"spectra-backend exited during startup with code {exit_code}"
@@ -505,14 +451,12 @@ def ensure_backend(
     raise RuntimeError(f"{what}.\nBinary: {binary}\nSocket: {shown_socket}{hint}")
 
 
-def _read_tail(path: str, max_bytes: int = 8192) -> str:
-    """Return the last *max_bytes* of a text file (best effort)."""
+def _read_tail(log_file: IO[bytes], max_bytes: int = 8192) -> str:
+    """Return the last *max_bytes* of an open log file (best effort)."""
     try:
-        with open(path, "rb") as f:
-            f.seek(0, os.SEEK_END)
-            size = f.tell()
-            f.seek(max(0, size - max_bytes))
-            data = f.read()
+        size = log_file.seek(0, os.SEEK_END)
+        log_file.seek(max(0, size - max_bytes))
+        data = log_file.read()
     except OSError:
         return ""
     return data.decode(errors="replace").rstrip()

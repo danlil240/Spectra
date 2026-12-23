@@ -196,7 +196,7 @@ def test_display_check_only_applies_to_x11_platforms(monkeypatch):
 def test_a_session_without_windows_says_so_once_and_show_raises(session, monkeypatch):
     session._local = True
     monkeypatch.setattr(easy._state, "_warned_no_display", False)
-    with pytest.warns(RuntimeWarning, match="has no windows|on Windows yet"):
+    with pytest.warns(RuntimeWarning, match="has no windows"):
         sp.plot([1, 2, 3])
     with warnings.catch_warnings():
         warnings.simplefilter("error")

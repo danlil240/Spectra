@@ -40,9 +40,8 @@ pip install spectra-plot      # Python API, the spectra app, spectra-backend
 spectra --version
 ```
 
-No compiler or Vulkan SDK is needed. On Windows the package only saves figures (`savefig`) and
-shows them in notebooks: no windows, no `sp.live`, no `spectra` command. Use WSL2 for those, where
-WSLg shows the windows.
+No compiler or Vulkan SDK is needed. The Windows package does not contain the app, so there is no
+`spectra` command; its installer is on the releases page.
 
 **C++ on Ubuntu 22.04 / 24.04 / 26.04:** add the APT repository and install the `spectra`
 package. It contains the app, the headers, the static libraries and the CMake package.
@@ -299,7 +298,6 @@ the command list, a client without MCP support, and how to get through file dial
 | No Vulkan device at all | Install a Vulkan driver (`mesa-vulkan-drivers` on Ubuntu). Check with `vulkaninfo --summary`. |
 | "cannot open a window: no display found" | Headless machine: use `SPECTRA_DISPLAY=inline` and `savefig`. |
 | `spectra-backend native binary not found` | Install the `spectra-plot` wheel or the apt package, or set `SPECTRA_BACKEND_PATH`. |
-| "cannot open plot windows from Python on Windows yet" | Use `savefig` or a notebook, or run in WSL2. `SPECTRA_DISPLAY=inline` turns the warning of `sp.plot` off. |
 | "this PC has no Vulkan (vulkan-1.dll)" | Install or update the graphics driver. |
 | `find_package(spectra)` cannot find Vulkan | `sudo apt install libvulkan-dev`. |
 | A topic plot stays empty | The topic name must match exactly; list topics in the app's Topics panel. Python's `subscribe_topic` needs the publisher to have declared the topic first. |

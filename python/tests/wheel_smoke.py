@@ -8,22 +8,37 @@ is never on sys.path, e.g.:
 
 It checks that:
   * the package imports (runtime deps such as flatbuffers are installed),
-  * the bundled spectra, spectra-backend and spectra-window are present and executable,
+  * the bundled spectra-backend, spectra-window and (not on Windows) spectra are
+    present and executable,
   * the launcher resolves the bundled backend (no download fallback),
   * a figure can be created, plotted and shown through the bundled daemon,
   * the bundled library renders a frame in this process, and a session without a
     backend saves PNG, SVG and PDF files.
 
-``--library`` runs only the last check.  So does Windows, whose wheel has no
-programs; there sp.Session() needs no arguments for a session of that kind.
+``--library`` runs only the last check.
 """
 import os
 import signal
+import subprocess
 import sys
 import tempfile
 import time
 
 WINDOWS = sys.platform == "win32"
+EXE = ".exe" if WINDOWS else ""
+
+
+def window_agent_runs(agent: str) -> bool:
+    if WINDOWS:
+        command = ["tasklist", "/fi", "imagename eq spectra-window.exe", "/nh"]
+        return b"spectra-window.exe" in subprocess.check_output(command)
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            if os.path.realpath(f"/proc/{pid}/exe") == os.path.realpath(agent):
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def check_programs(sp, pkg_dir: str) -> str:
@@ -31,14 +46,14 @@ def check_programs(sp, pkg_dir: str) -> str:
     from spectra import _launcher
 
     bin_dir = os.path.join(pkg_dir, "_bin")
-    for name in ("spectra", "spectra-backend", "spectra-window"):
-        path = os.path.join(bin_dir, name)
+    for name in ("spectra-backend", "spectra-window") + (() if WINDOWS else ("spectra",)):
+        path = os.path.join(bin_dir, name + EXE)
         if not (os.path.isfile(path) and os.access(path, os.X_OK)):
             return f"bundled {name} missing or not executable: {path}"
 
     os.environ.pop("SPECTRA_BACKEND_PATH", None)
     found = _launcher._find_backend_binary()
-    expected = os.path.join(bin_dir, "spectra-backend")
+    expected = os.path.join(bin_dir, "spectra-backend" + EXE)
     if found != expected:
         return f"launcher resolved {found!r}, expected bundled {expected!r}"
     print(f"bundled backend: {found}")
@@ -52,18 +67,10 @@ def check_programs(sp, pkg_dir: str) -> str:
         return f"figure {fig.id} not known to backend: {s.list_figures()}"
 
     # The daemon must have spawned the *bundled* window agent.
-    agent = os.path.join(bin_dir, "spectra-window")
-    if sys.platform.startswith("linux"):
+    agent = os.path.join(bin_dir, "spectra-window" + EXE)
+    if WINDOWS or sys.platform.startswith("linux"):
         deadline = time.monotonic() + 15.0
-        seen = False
-        while time.monotonic() < deadline and not seen:
-            for pid in filter(str.isdigit, os.listdir("/proc")):
-                try:
-                    if os.path.realpath(f"/proc/{pid}/exe") == os.path.realpath(agent):
-                        seen = True
-                        break
-                except OSError:
-                    continue
+        while not (seen := window_agent_runs(agent)) and time.monotonic() < deadline:
             time.sleep(0.25)
         if not seen:
             return f"bundled window agent never started: {agent}"
@@ -90,7 +97,7 @@ def check_library(sp, pkg_dir: str) -> str:
         return f"embed render returned {len(pixels)} bytes"
     print(f"bundled embed library renders: {lib}")
 
-    local = sp.Session() if WINDOWS else sp.Session(transport="local")
+    local = sp.Session(transport="local")
     fig = local.figure("local")
     fig.subplot(1, 1, 1).line([0.0, 1.0, 2.0], [0.0, 1.0, 4.0])
     with tempfile.TemporaryDirectory() as tmp:
@@ -130,7 +137,7 @@ def main() -> int:
     print(f"spectra {sp.__version__} from {pkg_dir}")
 
     problem = ""
-    if not WINDOWS and "--library" not in sys.argv[1:]:
+    if "--library" not in sys.argv[1:]:
         problem = check_programs(sp, pkg_dir)
     problem = problem or check_library(sp, pkg_dir)
     print(f"FAIL: {problem}" if problem else "SMOKE OK")

@@ -93,8 +93,7 @@ def test_macos_and_windows_wheels_bundle_the_embed_library():
         if o["inherit"]["cmake"]["args"] == "append"
     }
     assert args["darwin"] == ["-DSPECTRA_BUILD_EMBED_SHARED=ON"]
-    # The daemon does not run on Windows: a bundled one would only fail to start.
-    assert args["win32"] == ["-DSPECTRA_BUILD_EMBED_SHARED=ON", "-DSPECTRA_BUILD_APPS=OFF"]
+    assert args["win32"] == ["-DSPECTRA_BUILD_EMBED_SHARED=ON"]
 
 
 def test_wheel_installs_only_python_component():

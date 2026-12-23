@@ -224,14 +224,7 @@ endif()
 option(SPECTRA_INSTALL        "Generate install rules and the spectra CMake package" ${_spectra_install_default})
 option(SPECTRA_PYTHON_WHEEL  "Install the Python wheel runtime and programs" OFF)
 
-# The Windows wheel holds only the embed library: the spectra-backend daemon,
-# which opens Python's windows, is Linux/macOS only.
 if(SPECTRA_PYTHON_WHEEL AND WIN32)
-    if(SPECTRA_BUILD_APPS OR NOT SPECTRA_BUILD_EMBED_SHARED)
-        message(FATAL_ERROR
-            "A Windows wheel needs -DSPECTRA_BUILD_EMBED_SHARED=ON -DSPECTRA_BUILD_APPS=OFF "
-            "(pyproject.toml sets both).")
-    endif()
     # python.exe does not ship msvcp140.dll, and a PC may not have it.
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
@@ -1262,7 +1255,9 @@ set_source_files_properties(src/ui/workspace/native_plugin_manifest.cpp
     PROPERTIES INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 
 # spectra — main application executable (welcome screen, no initial figure)
+# Not in the Windows wheel, where nothing is shared and each program adds its full size.
 if(SPECTRA_BUILD_APPS AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3)
+   AND NOT (SPECTRA_PYTHON_WHEEL AND WIN32)
    AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/app/main.cpp)
     add_executable(spectra-app src/app/main.cpp)
     target_link_libraries(spectra-app PRIVATE ${_app_runtime})
@@ -1488,7 +1483,7 @@ endif()
 
 endif() # SPECTRA_INSTALL
 
-# Keep the three programs adjacent for daemon and window discovery.
+# Keep the programs adjacent for daemon and window discovery.
 # Only the python_wheel component is included by scikit-build-core.
 if(SPECTRA_PYTHON_WHEEL)
     foreach(_spectra_wheel_bin spectra-app spectra-backend spectra-window)

@@ -377,8 +377,7 @@ cd python && pytest tests/ -v
 ```
 
 Platform wheel (compiles the C++ tree and bundles `spectra-backend` +
-`spectra-window` in `spectra/_bin/`, and the embed library in `spectra/_lib/`; on
-Windows only the library. Only the `python_wheel` CMake install component goes into
+`spectra-window` in `spectra/_bin/`, and the embed library in `spectra/_lib/`. Only the `python_wheel` CMake install component goes into
 the wheel):
 
 ```bash

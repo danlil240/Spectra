@@ -2,8 +2,8 @@
 #
 # Built with scikit-build-core: a regular build (`pip wheel .`, `pip install .`,
 # cibuildwheel) compiles the C++ tree and bundles the app, daemon
-# and window agent into `spectra/_bin/` inside the wheel (on Windows only the
-# library that draws in the Python process, `spectra/_lib/`).
+# and window agent into `spectra/_bin/` inside the wheel (on Windows without the
+# app).
 #
 # Pure-Python development (no C++ build; the launcher then finds the backend in
 # ./build/ or via $SPECTRA_BACKEND_PATH):
@@ -120,11 +120,10 @@ if.platform-system = "darwin"
 inherit.cmake.args = "append"
 cmake.args = ["-DSPECTRA_BUILD_EMBED_SHARED=ON"]
 
-# No programs on Windows: the daemon needs Unix domain sockets.
 [[tool.scikit-build.overrides]]
 if.platform-system = "win32"
 inherit.cmake.args = "append"
-cmake.args = ["-DSPECTRA_BUILD_EMBED_SHARED=ON", "-DSPECTRA_BUILD_APPS=OFF"]
+cmake.args = ["-DSPECTRA_BUILD_EMBED_SHARED=ON"]
 
 [tool.scikit-build.metadata.version]
 provider = "scikit_build_core.metadata.regex"

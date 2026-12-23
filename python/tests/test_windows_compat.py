@@ -5,22 +5,7 @@ import sys
 import tempfile
 from unittest import mock
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "python"))
-
-from spectra._launcher import (
-    resolve_socket_path,
-    _is_native_binary,
-    _find_backend_binary,
-    _can_connect,
-)
-
-
-#!/usr/bin/env python3
-"""Tests for Windows compatibility in launcher, transport, and CLI modules."""
-import os
-import sys
-import tempfile
-from unittest import mock
+import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "python"))
 
@@ -46,7 +31,10 @@ class TestResolveSocketPath:
     @mock.patch("spectra._launcher._IS_WINDOWS", True)
     @mock.patch("spectra._launcher._discover_live_brokers", return_value=[])
     def test_windows_default_uses_temp(self, _mock_discover):
-        env = {"TEMP": r"C:\Users\test\AppData\Local\Temp"}
+        env = {
+            "TMP": r"C:\Users\test\AppData\Local\Temp",
+            "TEMP": r"C:\somewhere\else",
+        }
         # Remove SPECTRA_SOCKET to avoid interference
         env_clean = {k: v for k, v in os.environ.items()
                      if k not in ("SPECTRA_SOCKET",)}
@@ -224,57 +212,43 @@ class TestTransportConnect:
                 _socket.AF_UNIX = original
 
 
-@mock.patch("spectra._launcher._IS_WINDOWS", True)
-class TestSessionsOnWindows:
-    """The backend does not run there: a session draws in the Python process."""
-
-    def _env(self, **values):
-        env = {k: v for k, v in os.environ.items() if not k.startswith("SPECTRA_")}
-        return mock.patch.dict(os.environ, {**env, **values}, clear=True)
-
-    def test_a_session_draws_in_this_process(self):
-        from spectra import _session
-
-        with self._env(), mock.patch.object(_session.Session, "_connect") as connect:
-            s = _session.Session()
-            assert s._local and connect.call_count == 1
-
-    def test_a_backend_is_refused_with_the_reason(self):
-        import pytest
-
-        from spectra._session import Session
-
-        with self._env(), pytest.raises(RuntimeError, match="on Windows yet.*WSL2"):
-            Session(socket=r"C:\spectra.sock")
-        with self._env(SPECTRA_TRANSPORT="socket"), pytest.raises(RuntimeError, match="WSL2"):
-            Session()
-
-    def test_use_window_raises_before_a_session_exists(self):
-        import pytest
-
-        import spectra as sp
-        from spectra import _easy
-
-        with self._env(), mock.patch.object(_easy._state, "_session", None):
-            with pytest.raises(RuntimeError, match="savefig"):
-                sp.use_window()
-
-    def test_the_commands_say_what_the_wheel_lacks(self):
-        import pytest
-
+class TestCommandsOnWindows:
+    def test_the_app_command_says_what_the_wheel_lacks(self):
         from spectra import _cli
 
         with mock.patch.object(_cli._platform, "system", return_value="Windows"):
             with pytest.raises(SystemExit, match="installer"):
                 _cli.app_main()
-            with pytest.raises(SystemExit, match="WSL2"):
+
+    def test_the_backend_command_waits_for_the_backend(self):
+        from spectra import _cli
+
+        with mock.patch.object(_cli._platform, "system", return_value="Windows"), \
+                mock.patch("spectra._launcher._find_backend_binary", return_value="b.exe"), \
+                mock.patch.object(_cli.sys, "argv", ["spectra-backend", "--help"]), \
+                mock.patch.object(_cli.subprocess, "call", return_value=3) as call:
+            with pytest.raises(SystemExit) as info:
                 _cli.backend_main()
+        assert info.value.code == 3
+        call.assert_called_once_with(["b.exe", "--help"])
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows accounts")
+class TestFileOwner:
+    def test_own_file_and_system_file(self, tmp_path):
+        from spectra import _windows
+
+        mine = tmp_path / "\u05e9\u05dc\u05d9.txt"
+        mine.write_text("")
+        own = {_windows.current_account(), *_windows._TRUSTED_OWNERS}
+        assert _windows.current_account().startswith("S-1-5-21-")
+        assert _windows.file_owner(str(mine)) in own
+        program = os.path.join(os.environ["SystemRoot"], "System32", "cmd.exe")
+        assert _windows.file_owner(program) not in own   # TrustedInstaller
 
 
 class TestLoadLibrary:
     def test_a_pc_without_vulkan_gets_the_reason(self):
-        import pytest
-
         from spectra import _embed
 
         with mock.patch.object(_embed, "_lib", None), \

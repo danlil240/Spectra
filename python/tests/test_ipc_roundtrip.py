@@ -81,6 +81,34 @@ def backend_session():
         log.close()
 
 
+def test_a_session_starts_a_backend_and_the_next_one_finds_it(monkeypatch):
+    """Session() without a socket: the runtime directory is all both sides know."""
+    if _backend_binary() is None:
+        pytest.skip("spectra-backend not built")
+    from spectra import _launcher
+
+    base = tempfile.mkdtemp(prefix="spx")
+    for name in ("TMP", "TEMP", "TMPDIR"):
+        monkeypatch.setenv(name, base)
+    for name in ("XDG_RUNTIME_DIR", "SPECTRA_SOCKET", "SPECTRA_TRANSPORT", "SPECTRA_DEBUG_LOG"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("SPECTRA_BACKEND_PATH", _backend_binary())
+    monkeypatch.setattr(tempfile, "tempdir", base)
+    with Session() as first:
+        fig = first.figure("found")
+        assert os.path.dirname(first._socket_path) == _launcher._runtime_socket_dir()
+        with Session() as second:
+            assert second._socket_path == first._socket_path
+        assert first.list_figures() == [fig.id]
+    # Nobody uses the backend any more: it ends, and takes its files along.
+    deadline = time.monotonic() + 15.0
+    left = None
+    while left != [] and time.monotonic() < deadline:
+        left = [name for _, _, names in os.walk(base) for name in names]
+        time.sleep(0.1)
+    assert left == []
+
+
 @pytest.fixture(params=["backend", "local"])
 def session(request):
     """The same requests, answered by a backend process and by this process."""
@@ -1158,7 +1186,7 @@ def test_the_easy_api_draws_in_a_local_session(monkeypatch, tmp_path):
     _easy._state.shutdown()
     monkeypatch.setattr(_easy._state, "_warned_no_display", False)
     try:
-        with pytest.warns(RuntimeWarning, match="has no windows|on Windows yet"):
+        with pytest.warns(RuntimeWarning, match="has no windows"):
             sp.plot([0.0, 1.0, 2.0], [1.0, 3.0, 2.0])
         sp.savefig(str(tmp_path / "easy.png"))
         assert (tmp_path / "easy.png").read_bytes().startswith(b"\x89PNG")

@@ -6,7 +6,7 @@ name: Python wheels
 #
 # One wheel per platform (py3-none, see wheel.py-api in pyproject.toml): the
 # wheel holds no Python extension module, only the Python package and the
-# desktop app, daemon, agent and library (Windows: only the library). cibuildwheel
+# desktop app, daemon, agent and library (Windows: without the app). cibuildwheel
 # builds it once with the oldest Python, then installs and tests that same wheel on
 # every listed version.
 
@@ -19,9 +19,13 @@ on:
       - CMakeLists.txt
       - cmake/spectra_app_exports.map
       - src/agent/main.cpp
+      - src/daemon/process_manager.cpp
+      - src/ipc/transport.cpp
       - python/spectra/_cli.py
       - python/spectra/_embed.py
+      - python/spectra/_launcher.py
       - python/spectra/_transport.py
+      - python/spectra/_windows.py
       - src/daemon/figure_export.cpp
       - .github/workflows/wheels.yml
       - .github/scripts/check_wheel.py
@@ -229,7 +233,7 @@ jobs:
 
       # From the installed wheel, outside the checkout.  The Linux wheel gets its
       # render test in the release workflow (wheel-smoke-linux).
-      - name: Save figures with the wheel (Windows)
+      - name: Use the wheel (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -242,11 +246,13 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           # The tests import the checkout's Python code; the library is the wheel's.
           $env:SPECTRA_EMBED_LIB = & $python -I -c "from spectra import _embed; print(_embed._find_library())"
+          $env:SPECTRA_BACKEND_PATH = & $python -I -c "from spectra import _launcher; print(_launcher._find_backend_binary())"
+          $env:SPECTRA_NO_NATIVE_DIALOGS = "1"
           $env:SPECTRA_CONFIG_DIR = "$env:RUNNER_TEMP\spectra-config"
           Set-Location "$env:GITHUB_WORKSPACE\python"
           & $python -m pytest -q -rs tests/test_ipc_roundtrip.py tests/test_set_properties_backend.py `
             tests/test_embed.py tests/test_embed_set_properties.py tests/test_easy_embed.py `
-            tests/test_windows_compat.py
+            tests/test_windows_compat.py tests/test_launcher.py tests/test_windows_window.py
           exit $LASTEXITCODE
 
       # Not on the Intel runner: Metal aborts on its virtual GPU while MoltenVK

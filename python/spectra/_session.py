@@ -82,9 +82,8 @@ class Session:
 
     A ``transport="local"`` session draws in this process: figures can be saved
     and shown inline, but not in windows, and there are no topics.  It needs
-    libspectra_embed (part of the wheels).  It is what ``Session()`` makes on
-    Windows, where the backend does not run; elsewhere ``SPECTRA_TRANSPORT=local``
-    chooses it for sessions that name neither a transport nor a socket.
+    libspectra_embed (part of the wheels).  ``SPECTRA_TRANSPORT=local`` chooses
+    it for sessions that name neither a transport nor a socket.
     """
 
     def __init__(

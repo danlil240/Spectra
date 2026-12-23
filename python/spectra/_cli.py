@@ -2,6 +2,7 @@
 
 import os
 import platform as _platform
+import subprocess
 import sys
 
 
@@ -26,11 +27,6 @@ def backend_main():
     version from GitHub Releases (SHA-256 verified against the release's
     SHA256SUMS) and exits without running them.
     """
-    if _platform.system() == "Windows":
-        from ._launcher import _WINDOWS_UNSUPPORTED
-
-        sys.exit(_WINDOWS_UNSUPPORTED)
-
     if len(sys.argv) > 1 and sys.argv[1] == "--download":
         from ._download import download_backend
 
@@ -80,4 +76,7 @@ def backend_main():
         )
         sys.exit(1)
 
+    if _platform.system() == "Windows":
+        # There execv() starts a new process and returns to the shell at once.
+        sys.exit(subprocess.call([binary] + sys.argv[1:]))
     os.execv(binary, [binary] + sys.argv[1:])

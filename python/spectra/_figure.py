@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, List, Optional
 from . import _protocol as P
 from . import _codec as codec
 from ._errors import BackendError
-from ._launcher import no_windows_reason
+from ._launcher import LOCAL_HAS_NO_WINDOWS
 
 if TYPE_CHECKING:
     from ._session import Session
@@ -227,10 +227,10 @@ class Figure:
                        ``other_fig.window_id`` to get a valid window ID.
 
         Raises :class:`~spectra.BackendError` in a session without a backend
-        (``transport="local"``, the default on Windows): it has no windows.
+        (``transport="local"``): it has no windows.
         """
         if getattr(self._session, "_local", False):
-            raise BackendError(501, no_windows_reason())
+            raise BackendError(501, LOCAL_HAS_NO_WINDOWS)
         payload = codec.encode_req_show(self._id, window_id=window_id)
         resp = self._session._request(P.REQ_SHOW, payload)
         # Backend returns the window_id in the response header

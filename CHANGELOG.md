@@ -32,9 +32,8 @@ summarise the main changes rather than listing every commit.
   the plots while it keeps recording, sets the history window, and asks the vehicle for message rates.
 - Large ULog and MCAP files are read in the background, with a progress bar and a Cancel button.
 - An add-on can keep its settings in the window's `.spectra` file.
-- **Python on Windows:** `pip install spectra-plot` works there and draws in the Python process:
-  `savefig` writes PNG, SVG and PDF, and notebooks show figures. There are no windows yet, so `show()`
-  and `use_window()` raise an error with the reason, and the wheel does not contain the app.
+- **Python on Windows:** `pip install spectra-plot` works there, with plot windows, live data, `savefig`
+  and notebooks (Windows 10 1803 or newer). The wheel does not contain the app.
 - The macOS wheels contain the library for `EmbedSurface`, the notebook canvas and
   `Session(transport="local")`.
 - **Python without a backend process:** `Session(transport="local")`, or `SPECTRA_TRANSPORT=local` for

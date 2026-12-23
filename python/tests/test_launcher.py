@@ -1,38 +1,63 @@
 """Tests for spectra._launcher: socket-dir fallback and startup error reporting."""
 import os
+import pathlib
+import shutil
 import stat
 import sys
+import tempfile
 
 import pytest
 
-from spectra import _launcher
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="UNIX sockets / shebang scripts")
+from spectra import _launcher  # noqa: E402
+from tests.unix_server import unix_server  # noqa: E402
+
+WINDOWS = sys.platform == "win32"
+posix_only = pytest.mark.skipif(WINDOWS, reason="XDG_RUNTIME_DIR and TMPDIR are not used there")
 
 
 def _fake_backend(tmp_path, body):
     script = tmp_path / "fake-backend"
     script.write_text(f"#!{sys.executable}\nimport sys, time\n{body}\n")
+    if WINDOWS:
+        starter = tmp_path / "fake-backend.bat"
+        starter.write_text(f'@"{sys.executable}" "{script}" %*\n')
+        return str(starter)
     script.chmod(script.stat().st_mode | stat.S_IXUSR)
     return str(script)
 
 
 @pytest.fixture
-def isolated_runtime(tmp_path, monkeypatch):
-    run = tmp_path / "run"
-    run.mkdir()
-    monkeypatch.setenv("XDG_RUNTIME_DIR", str(run))
+def short_dir():
+    """Not tmp_path, whose name is too long for a socket on Windows and macOS."""
+    name = tempfile.mkdtemp(prefix="spx")
+    yield pathlib.Path(name)
+    shutil.rmtree(name, ignore_errors=True)
+
+
+@pytest.fixture
+def isolated_runtime(short_dir, monkeypatch):
+    run = short_dir
+    if WINDOWS:
+        monkeypatch.setenv("TMP", str(run))
+        run = run / "spectra"
+        run.mkdir()
+    else:
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(run))
     monkeypatch.delenv("SPECTRA_SOCKET", raising=False)
     monkeypatch.delenv("SPECTRA_DEBUG_LOG", raising=False)
     monkeypatch.setenv("SPECTRA_NO_DOWNLOAD", "1")
     return run
 
 
+@posix_only
 def test_runtime_dir_uses_short_xdg(monkeypatch):
     monkeypatch.setenv("XDG_RUNTIME_DIR", "/run/user/1000")
     assert _launcher._runtime_socket_dir() == "/run/user/1000"
 
 
+@posix_only
 def test_runtime_dir_falls_back_when_xdg_too_long(monkeypatch):
     long_dir = "/tmp/" + "x" * 120
     monkeypatch.setenv("XDG_RUNTIME_DIR", long_dir)
@@ -41,6 +66,7 @@ def test_runtime_dir_falls_back_when_xdg_too_long(monkeypatch):
     assert _launcher._runtime_socket_dir() == "/tmp"
 
 
+@posix_only
 def test_runtime_dir_uses_tmpdir_like_cpp(tmp_path, monkeypatch):
     # Without XDG, mirror std::filesystem::temp_directory_path() ($TMPDIR).
     monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
@@ -80,6 +106,7 @@ def test_startup_timeout_surfaces_backend_stderr(tmp_path, isolated_runtime, mon
     assert "still booting" in msg
 
 
+@posix_only
 def test_long_xdg_pins_short_socket(tmp_path, monkeypatch):
     long_dir = tmp_path / ("d" * 100)
     long_dir.mkdir()
@@ -114,6 +141,50 @@ def test_explicit_socket_too_long_is_rejected(tmp_path, isolated_runtime, monkey
         _launcher.ensure_backend("/tmp/" + "s" * 200 + ".sock", timeout=1.0)
 
 
+def test_discovery_finds_only_live_brokers(isolated_runtime):
+    stale = isolated_runtime / "spectra-1.sock"
+    unix_server(stale).close()   # the file stays, as after a crash
+    old = unix_server(isolated_runtime / "spectra-2.sock")
+    new = unix_server(isolated_runtime / "spectra-3.sock")
+    automation = unix_server(isolated_runtime / "spectra-auto-4.sock")
+    with old, new, automation:
+        found = _launcher._discover_live_brokers()
+        assert sorted(found) == [str(isolated_runtime / f"spectra-{n}.sock") for n in (2, 3)]
+        assert _launcher._discover_live_brokers(exclude=found[:1]) == found[1:]
+    assert os.path.lexists(stale)
+
+
+def test_a_stale_socket_is_replaced_but_a_file_is_not(tmp_path, isolated_runtime, monkeypatch):
+    backend = _fake_backend(tmp_path, "sys.exit(0)")
+    monkeypatch.setenv("SPECTRA_BACKEND_PATH", backend)
+    stale = isolated_runtime / "stale.sock"
+    unix_server(stale).close()
+    with pytest.raises(RuntimeError, match="exited during startup"):
+        _launcher.ensure_backend(str(stale), timeout=5.0)
+    assert not os.path.lexists(stale)
+
+    plain = tmp_path / "notes.txt"
+    plain.write_text("keep me")
+    with pytest.raises(RuntimeError, match="non-socket"):
+        _launcher.ensure_backend(str(plain), timeout=5.0)
+    assert plain.read_text() == "keep me"
+
+
+@pytest.mark.skipif(not WINDOWS, reason="elsewhere the mode of the socket file decides")
+def test_a_socket_of_another_account_is_not_used(isolated_runtime, monkeypatch):
+    from spectra import _windows
+    from spectra._errors import ConnectionError as SpectraConnectionError
+    from spectra._transport import Transport
+
+    path = str(isolated_runtime / "spectra-5.sock")
+    with unix_server(path):
+        assert _launcher._discover_live_brokers() == [path]
+        monkeypatch.setattr(_windows, "file_owner", lambda _path: "S-1-5-21-1-2-3-1001")
+        assert _launcher._discover_live_brokers() == []
+        with pytest.raises(SpectraConnectionError, match="another account"):
+            Transport.connect(path)
+
+
 def test_missing_binary_suggests_verified_download(isolated_runtime, monkeypatch):
     monkeypatch.delenv("SPECTRA_BACKEND_PATH", raising=False)
     monkeypatch.delenv("SPECTRA_NO_DOWNLOAD", raising=False)
@@ -127,21 +198,6 @@ def test_missing_binary_suggests_verified_download(isolated_runtime, monkeypatch
 
     monkeypatch.setattr(dl, "download_backend", _no_network)
     with pytest.raises(RuntimeError, match="spectra-backend --download"):
-        _launcher.ensure_backend("", timeout=1.0)
-
-
-def test_windows_says_unsupported_instead_of_searching(isolated_runtime, monkeypatch):
-    # QA H2: on native Windows the launcher must say why nothing can start,
-    # not look for (or download) a backend that refuses to run there.
-    monkeypatch.delenv("SPECTRA_BACKEND_PATH", raising=False)
-    monkeypatch.setattr(_launcher, "_IS_WINDOWS", True)
-    monkeypatch.setattr(_launcher, "_discover_live_broker", lambda *_a, **_k: None)
-
-    def _no_search():
-        raise AssertionError("must not look for a backend on Windows")
-
-    monkeypatch.setattr(_launcher, "_find_backend_binary", _no_search)
-    with pytest.raises(RuntimeError, match="WSL2"):
         _launcher.ensure_backend("", timeout=1.0)
 
 

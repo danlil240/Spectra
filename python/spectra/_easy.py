@@ -548,14 +548,14 @@ atexit.register(_state.shutdown)
 
 def _no_windows() -> str:
     """Why the easy API's session opens no windows ("" when it does)."""
-    from ._launcher import default_transport, no_windows_reason
+    from ._launcher import LOCAL_HAS_NO_WINDOWS, default_transport
 
     session = _state._session
     if session is None:
         local = default_transport() == "local"
     else:
         local = getattr(session, "_local", False)
-    return no_windows_reason() if local else ""
+    return LOCAL_HAS_NO_WINDOWS if local else ""
 
 
 def _display_problem() -> str:
@@ -2880,7 +2880,7 @@ def show(block: bool = True):
     immediately; outside Jupyter it does nothing (headless mode).
 
     Raises ``RuntimeError`` when no window can open: no X11/Wayland display, or
-    Python on Windows, where figures are saved or shown in a notebook.
+    a session that draws in this process (``SPECTRA_TRANSPORT=local``).
     """
     from . import _inline
 

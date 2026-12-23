@@ -107,9 +107,10 @@ class Px4Window
 {
    public:
     // `start` is null when Spectra was not started for this add-on.
-    Px4Window(WindowHost& host, Problem& problem, AppStart* start)
+    Px4Window(WindowHost& host, NativePluginHost& app, Problem& problem, AppStart* start)
         : host_(host), problem_(problem), start_(start)
     {
+        live_.set_wake([&app] { app.request_redraw("MAVLink"); });
         try
         {
             attach();
@@ -771,8 +772,10 @@ class Px4Window
 class Px4Plugin final : public NativePlugin
 {
    public:
-    Px4Plugin(const std::optional<std::vector<std::string>>& launch_args,
+    Px4Plugin(NativePluginHost&                              app,
+              const std::optional<std::vector<std::string>>& launch_args,
               const std::string&                             config_dir)
+        : app_(app)
     {
         if (!launch_args)
             return;
@@ -788,7 +791,10 @@ class Px4Plugin final : public NativePlugin
         problem_.guard(
             "window setup",
             [&]
-            { windows_.push_back(std::make_unique<Px4Window>(window, problem_, start_.get())); });
+            {
+                windows_.push_back(
+                    std::make_unique<Px4Window>(window, app_, problem_, start_.get()));
+            });
     }
 
     void detach_window(WindowHost& window) override
@@ -810,6 +816,7 @@ class Px4Plugin final : public NativePlugin
     std::string problem() const override { return problem_.text; }
 
    private:
+    NativePluginHost&                       app_;
     Problem                                 problem_;   // outlives the windows
     std::unique_ptr<AppStart>               start_;     // so does this
     std::vector<std::unique_ptr<Px4Window>> windows_;
@@ -819,7 +826,9 @@ class Px4Plugin final : public NativePlugin
 
 NativePluginCreateResult create_px4_plugin(NativePluginHost& host)
 {
-    return {std::make_unique<Px4Plugin>(host.launch_args(kPx4PluginName), host.config_dir()), {}};
+    return {
+        std::make_unique<Px4Plugin>(host, host.launch_args(kPx4PluginName), host.config_dir()),
+        {}};
 }
 
 void register_px4_builtin_plugin()

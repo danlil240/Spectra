@@ -238,6 +238,53 @@ TEST(MavlinkLive, LinkStateFollowsTheBridge)
     EXPECT_EQ(MavlinkLive::link_state(c), MavlinkLive::LinkState::Stopped);
 }
 
+// A window at rest draws ten times a second.  Data for a plotted field wakes it,
+// once per frame; other messages do not.
+TEST(MavlinkLive, DataForAPlottedFieldAsksForAFrame)
+{
+    MavlinkLive live;
+    std::string error;
+    double      now   = 0.0;
+    int         wakes = 0;
+    live.set_wake([&wakes] { ++wakes; });
+    const uint32_t id     = live.add("udp://:14550", error);
+    auto&          bridge = *live.find(id)->bridge;
+    bridge.set_clock([&now]() { return now; });
+    bridge.begin_listening();
+    uint32_t   boot_ms = 1000;
+    const auto send    = [&](int count)
+    {
+        for (int i = 0; i < count; ++i)
+        {
+            now += 0.02;
+            boot_ms += 20;
+            const auto f = attitude_frame(boot_ms, 0.0f, static_cast<uint8_t>(boot_ms / 20));
+            bridge.process_datagram(f.data(), f.size());
+        }
+    };
+    send(5);
+    EXPECT_EQ(wakes, 0);   // nothing is plotted
+
+    Figure        fig;
+    Axes&         ax      = fig.subplot(1, 1, 1);
+    Figure* const shown[] = {&fig};
+    ASSERT_NE(live.plot(id, "ATTITUDE", "roll", ax, error), nullptr) << error;
+    live.tick(shown);
+    send(3);
+    EXPECT_EQ(wakes, 1);
+    live.tick(shown);
+    send(3);
+    EXPECT_EQ(wakes, 2);
+
+    // The line is gone: the frame that finds out is the last one asked for.
+    ax.clear_series();
+    live.tick(shown);
+    send(3);
+    live.tick(shown);
+    send(3);
+    EXPECT_EQ(wakes, 2);
+}
+
 // Some links send nothing until they hear a ground station, which looks like a
 // dead link: after a few seconds the panel says what to try.
 TEST(MavlinkLive, ASilentLinkSaysWhatToTry)

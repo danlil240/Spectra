@@ -86,6 +86,9 @@ class MavlinkLive
     uint32_t connect(const std::string& link, std::string& error);
     // The same without starting it (tests feed frames through the bridge).
     uint32_t add(const std::string& link, std::string& error);
+    // Called on a receive thread when data for a plotted field came; the window
+    // draws a new frame then.  For the connections added after it.
+    void set_wake(std::function<void()> wake) { wake_ = std::move(wake); }
 
     bool start(uint32_t id, std::string& error);
     void stop(uint32_t id);
@@ -228,6 +231,7 @@ class MavlinkLive
 
     std::vector<std::unique_ptr<Connection>> connections_;
     uint32_t                                 next_id_ = 1;
+    std::function<void()>                    wake_;
     std::unordered_map<uint64_t, Feed>       feeds_;   // Series::instance_id()
     std::vector<px4::TelemetryMessage>       scratch_;
     std::vector<LinkState>                   last_states_;   // seen by tick()

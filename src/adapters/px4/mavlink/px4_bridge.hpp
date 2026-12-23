@@ -103,6 +103,9 @@ struct TelemetryChannel
     uint8_t  compid{0};
     uint32_t uid{0};   // tells the channels of one bridge apart in read cursors
 
+    // Set by a reader, cleared by the next message (see Px4Bridge::set_on_new_data).
+    mutable std::atomic<bool> awaited{false};
+
     // Connection (see Px4Bridge::begin_session) of the newest message.
     // Guarded by the bridge's channel lock.
     uint32_t session{0};
@@ -262,6 +265,11 @@ class Px4Bridge
     size_t channel_read_since(const std::string&             name,
                               uint64_t&                      cursor,
                               std::vector<TelemetryMessage>& out) const;
+
+    // Called on the worker thread for the first message of a channel after each
+    // channel_read_since() of it: a plot has read the channel and waits for more.
+    // Set before start().
+    void set_on_new_data(std::function<void()> wake) { on_new_data_ = std::move(wake); }
 
     // Packet loss from the MAVLink sequence numbers, summed over all
     // (sysid, compid) sources.  Sequences wrap at 255.
@@ -430,7 +438,8 @@ class Px4Bridge
 
     // Time base.  clock_ is set before start(); origin_s_ is written by
     // start()/set_clock() before the receive thread exists.
-    ClockFn clock_;
+    ClockFn               clock_;
+    std::function<void()> on_new_data_;
     double  origin_s_{0.0};
     bool    session_started_{false};
 

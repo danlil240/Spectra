@@ -420,6 +420,9 @@ size_t Px4Bridge::channel_read_since(const std::string&             name,
     if (!ch)
         return 0;
 
+    // Before the read: a message that comes during it is read or wakes the reader.
+    ch->awaited.store(true, std::memory_order_release);
+
     const uint64_t owner = static_cast<uint64_t>(ch->uid) << CURSOR_COUNT_BITS;
     uint64_t       count = cursor & CURSOR_COUNT_MASK;
     if (cursor != 0 && (cursor & ~CURSOR_COUNT_MASK) != owner)
@@ -975,8 +978,11 @@ void Px4Bridge::handle_message(TelemetryMessage msg, double now)
     if (msg.msg_id == MSG_COMMAND_ACK)
         handle_command_ack(msg);
 
-    get_channel(msg).push(std::move(msg));
+    TelemetryChannel& ch = get_channel(msg);
+    ch.push(std::move(msg));
     total_msg_count_.fetch_add(1, std::memory_order_relaxed);
+    if (on_new_data_ && ch.awaited.exchange(false, std::memory_order_acq_rel))
+        on_new_data_();
 }
 
 TelemetryChannel& Px4Bridge::get_channel(const TelemetryMessage& msg)

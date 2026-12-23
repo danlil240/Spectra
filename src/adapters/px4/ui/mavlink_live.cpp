@@ -80,6 +80,7 @@ uint32_t MavlinkLive::add(const std::string& link, std::string& error)
     }
     c->bridge->set_send_heartbeat(send_heartbeat_);
     c->bridge->set_rate_requests_allowed(rate_requests_);
+    c->bridge->set_on_new_data(wake_);
     connections_.push_back(std::move(c));
     return connections_.back()->id;
 }

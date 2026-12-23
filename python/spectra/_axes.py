@@ -150,7 +150,9 @@ class Axes:
         ``fill_alpha``, ``edge_width`` and ``edge_color`` style the bins as in
         :meth:`bar`.
         """
-        vals = [v for v in _floats(values) if math.isfinite(v)]
+        from ._easy import _finite_values
+
+        vals = _finite_values(values)
         nbins = max(1, int(bins))
         kind_values = {"bins": nbins, "cumulative": bool(cumulative),
                        "density": bool(density)}
@@ -169,7 +171,9 @@ class Axes:
         label: str = "",
     ) -> Series:
         """Add a filled band between ``lower`` and ``upper`` (fill_between)."""
-        xv, lo, hi = _floats(x), _floats(lower), _floats(upper)
+        from ._easy import _to_values
+
+        xv, lo, hi = _to_values(x), _to_values(lower), _to_values(upper)
         if not len(xv) == len(lo) == len(hi):
             raise ValueError(
                 f"x, lower and upper must have the same length ({len(xv)}, {len(lo)}, {len(hi)})"
@@ -221,6 +225,8 @@ class Axes:
         edges in data space (default: cell (c, r) centred on (c, r)).
         ``origin="lower"`` puts row 0 at the bottom; ``interpolation`` is
         "nearest" (flat cells) or "bilinear".  NaN cells are transparent.
+        ``series.set_data(values)`` replaces the values in place, for video or
+        a live map.
         """
         rows, cols, channels, flat = _grid(values, allow_rgb=True)
         return self._add_image(flat, rows, cols, channels, cmap=cmap, vmin=vmin, vmax=vmax,
@@ -286,6 +292,13 @@ class Axes:
             "contour", label, "ContourState", kind_values,
             _samples.contour(cols, rows, flat, xs, ys))
         _apply_cmap(series, cmap, vmin, vmax, flat)
+
+        def replace(new) -> None:
+            if (vmin is None) != (vmax is None):
+                _apply_cmap(series, None, vmin, vmax, new)
+            series._set_samples(_samples.contour(cols, rows, new, xs, ys))
+
+        series._grid = (rows, cols, 1, replace)
         return series
 
     def contourf(
@@ -349,6 +362,17 @@ class Axes:
             _samples.image(cols, rows, channels, flat))
         if channels == 1:
             _apply_cmap(series, cmap, vmin, vmax, flat)
+
+        def replace(new) -> None:
+            if levels and len(levels) == 1:   # that many over the range of the data
+                self._session._set_properties(
+                    self._figure_id, P.NODE_SERIES_KIND, series._index, "ImageState",
+                    {"levels": _image_levels(levels, new, channels)})
+            if (vmin is None) != (vmax is None):
+                _apply_cmap(series, None, vmin, vmax, new)
+            series._set_samples(_samples.image(cols, rows, channels, new))
+
+        series._grid = (rows, cols, channels, replace)
         if alpha is not None:
             series.set_opacity(float(alpha))
         return series
@@ -995,7 +1019,8 @@ def _fill_style(fill_alpha: Optional[float], edge_width: Optional[float],
 
 
 def _grid(values, allow_rgb: bool):
-    """2D grid (or RGB(A) image) -> (rows, cols, channels, row-major floats)."""
+    """2D grid (or RGB(A) image) -> (rows, cols, channels, row-major values:
+    a float32 array, or a list without NumPy)."""
     try:
         import numpy as np
     except ImportError:  # pragma: no cover - numpy is optional
@@ -1012,10 +1037,10 @@ def _grid(values, allow_rgb: bool):
             rows, cols, ch = arr.shape
             if ch == 3:
                 arr = np.concatenate([arr, np.ones((rows, cols, 1), dtype=np.float32)], axis=2)
-            return rows, cols, 4, np.clip(arr, 0.0, 1.0).ravel().tolist()
+            return rows, cols, 4, np.clip(arr, 0.0, 1.0).ravel()
         if arr.ndim != 2 or arr.shape[0] == 0 or arr.shape[1] == 0:
             raise ValueError(f"expected a 2D grid of values, got shape {arr.shape}")
-        return arr.shape[0], arr.shape[1], 1, arr.ravel().tolist()
+        return arr.shape[0], arr.shape[1], 1, arr.ravel()
     rows_list = [list(r) for r in values]
     if not rows_list or not rows_list[0]:
         raise ValueError("expected a non-empty 2D grid of values")
@@ -1059,17 +1084,24 @@ def _levels_arg(levels):
     return len(values), values
 
 
+def _finite_range(values) -> Optional[Tuple[float, float]]:
+    """(min, max) of the finite values, or None."""
+    from ._easy import _finite_bounds
+
+    bounds = _finite_bounds(values)
+    return None if bounds is None else bounds[:2]
+
+
 def _image_levels(levels, flat, channels) -> List[float]:
     """ImageState.levels for a 1-channel grid: a single value is the number of
     nice levels over the data's range (auto_levels, cover_range); >= 2 finite
     sorted values are sent as given.  Nothing for other channel counts."""
     lv = [float(v) for v in (levels or [])]
     if len(lv) == 1 and channels == 1:
-        finite = [v for v in flat if math.isfinite(v)]
-        if not finite:
+        span = _finite_range(flat)
+        if span is None:
             return []
-        return _samples.auto_levels(min(finite), max(finite),
-                                    int(max(1.0, min(256.0, lv[0]))), True)
+        return _samples.auto_levels(*span, int(max(1.0, min(256.0, lv[0]))), True)
     if len(lv) >= 2 and all(math.isfinite(v) for v in lv) \
             and all(a <= b for a, b in zip(lv, lv[1:])):
         return lv
@@ -1082,9 +1114,9 @@ def _apply_cmap(series, cmap, vmin, vmax, values) -> None:
         series.set_colormap(cmap)
     if vmin is None and vmax is None:
         return
-    finite = [v for v in values if math.isfinite(v)] or [0.0, 1.0]
-    lo = min(finite) if vmin is None else float(vmin)
-    hi = max(finite) if vmax is None else float(vmax)
+    span = _finite_range(values) or (0.0, 1.0)
+    lo = span[0] if vmin is None else float(vmin)
+    hi = span[1] if vmax is None else float(vmax)
     series.set_colormap_range(lo, hi)
 
 def _floats(data) -> List[float]:

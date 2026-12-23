@@ -191,7 +191,7 @@ def test_subplots_are_where_they_were_asked_for(easy):
     bottom = sp.subplot(2, 2, 3)
     top = sp.subplot(222)
     cells = [a.get("cell") for a in _doc(easy._session, easy._current_fig.id)["axes"]]
-    assert cells == [2, 1]
+    assert cells == [1, 2]
     # The same position again is the same axes.
     fig = easy._current_fig
     assert fig.subplot(2, 2, 3) is bottom and fig.subplot(2, 2, 2) is top
@@ -215,7 +215,8 @@ def test_a_restored_session_has_its_subplots(easy, tmp_path):
     old, new = (_doc(easy._session, f)["axes"] for f in (fig.id, restored))
     assert [(a.get("cell"), a.get("twin_of"), a["axes"][0]) for a in new] == [
         (a.get("cell"), a.get("twin_of"), a["axes"][0]) for a in old]
-    assert len(new) == 3 and new[0]["cell"] == 1 and new[1]["twin_of"] == 0
+    assert [a["axes"][0] for a in new if a["cell"] == 0] == ["Axes3DState"]
+    assert [a["axes"][0] for a in new if a["cell"] == 1][0] == "AxesState" and len(new) == 3
 
 
 def _samples_x(easy, series):
@@ -249,7 +250,10 @@ def test_dates_without_a_time(easy):
 
     days = [datetime.date(2026, 3, d) for d in (1, 2, 3)]
     line = sp.plot(days, [1, 2, 3])
-    assert _samples_x(easy, line)[0] == datetime.datetime(2026, 3, 1).timestamp()
+    data = _doc(easy._session, line.figure_id)["data"][line.index]
+    assert data["x_offset"] + _samples_x(easy, line)[0] == (
+        datetime.datetime(2026, 3, 1).timestamp())
+    assert _doc(easy._session, line.figure_id)["axes"][0]["axes"][1]["x_datetime"]
 
 
 def test_an_error_names_the_argument_and_leaves_nothing(easy):
@@ -284,3 +288,48 @@ def test_a_surface_from_the_x_of_columns_and_the_y_of_rows(easy):
     full = sp.surf([0, 1, 2] * 2, [10] * 3 + [20] * 3, [1, 2, 3, 4, 5, 6])
     data = _doc(easy._session, short.figure_id)["data"]
     assert data[short.index]["samples"] == data[full.index]["samples"]
+
+
+def test_new_values_of_an_image_in_place(easy):
+    def samples(series):
+        return _doc(easy._session, series.figure_id)["data"][series.index]["samples"][1]
+
+    image = sp.imshow([[1, 2, 3], [4, 5, 6]])
+    image.set_data([[6, 5, 4], [3, 2, float("nan")]])
+    held = samples(image)
+    assert (held["cols"], held["rows"]) == (3, 2)
+    assert held["values"][:5] == [6, 5, 4, 3, 2]
+    assert len(_series(easy)) == 1   # it is the same series
+    with pytest.raises(ValueError, match="needs 2 rows and 3 columns of values"):
+        image.set_data([[1, 2], [3, 4]])
+    with pytest.raises(ValueError, match="expected a 2D grid"):
+        image.set_data([[[1, 2, 3]] * 3] * 2)
+    with pytest.raises(TypeError, match="one 2D grid"):
+        image.set_data([1], [2])
+    with pytest.raises(TypeError, match="needs x and y"):
+        sp.plot([1, 2], [3, 4]).set_data([1, 2])
+
+    lines = sp.contour([0, 1], [5, 6], [[1, 2], [3, 4]])
+    lines.set_data([[4, 3], [2, 1]])
+    held = samples(lines)
+    assert held["z"] == [4, 3, 2, 1] and held["y_coords"] == [5, 6]
+
+    # About so many levels, over the range of the values that are shown.
+    filled = sp.contourf([[0, 1], [2, 3]], levels=4)
+    filled.set_data([[0, 10], [20, 30]])
+    levels = _series(easy)[filled.index]["kind"][1]["levels"]
+    assert levels[-1] >= 30
+
+
+def test_a_histogram_and_a_band_from_arrays(easy):
+    np = pytest.importorskip("numpy")
+    values = np.array([0.0, 1.0, 1.0, np.nan, 4.0, np.inf])
+    assert _easy._histogram_counts(values[[0, 1, 2, 4]], 4, False, False) == \
+        _easy._histogram_counts([0.0, 1.0, 1.0, 4.0], 4, False, False) == \
+        (0.0, 4.0, [1.0, 2.0, 0.0, 1.0])
+    sp.hist(values, bins=4)
+    sp.fill_between(np.arange(3.0), np.array([1.0, -1.0, 2.0]))
+    doc = _doc(easy._session, easy._current_fig.id)["data"]
+    assert list(doc[0]["samples"][1]["values"]) == [0, 1, 1, 4]
+    assert list(doc[1]["samples"][1]["lower"]) == [0, -1, 0]
+    assert list(doc[1]["samples"][1]["upper"]) == [1, 0, 2]

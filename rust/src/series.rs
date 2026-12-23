@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::axes::Axes;
+use crate::axes::{grid_values, image_levels, rgba_values, Axes};
 use crate::codec;
 use crate::color::{Color, ColorSpec, IntoColor};
 use crate::data::{self, Values};
@@ -164,6 +164,18 @@ fn surface_grid(x: &[f32], y: &[f32], z: &[f32]) -> (Vec<f32>, Vec<f32>, Vec<f32
     (ux, uy, zg)
 }
 
+/// The grid of an image or contour series, for [`Series::set_grid`].
+pub(crate) struct Grid {
+    pub cols: usize,
+    pub rows: usize,
+    /// Values per cell: 1, or 4 (RGBA).
+    pub channels: usize,
+    /// Node coordinates of contour lines.
+    pub coords: Option<(Vec<f32>, Vec<f32>)>,
+    /// Filled contours with about this many levels over the range of the data.
+    pub level_count: Option<f32>,
+}
+
 pub(crate) struct SeriesState {
     /// Figure-wide index; shifts down when an earlier series is removed.
     pub index: AtomicU32,
@@ -179,6 +191,7 @@ pub(crate) struct SeriesState {
     pub max_points: AtomicU32,
     pub removed: AtomicBool,
     pub topic: Mutex<Option<String>>,
+    pub grid: Mutex<Option<Grid>>,
 }
 
 impl SeriesState {
@@ -193,6 +206,7 @@ impl SeriesState {
             max_points: AtomicU32::new(0),
             removed: AtomicBool::new(false),
             topic: Mutex::new(None),
+            grid: Mutex::new(None),
         }
     }
 }
@@ -363,6 +377,44 @@ impl Series {
         *lock(&self.state.origin) = origin;
         self.state.has_data.store(!x.is_empty(), Ordering::SeqCst);
         Ok(())
+    }
+
+    /// Replace the values of an image, heatmap or contour series in place, for
+    /// video or a live map: row after row, in as many columns and rows as
+    /// before. An RGB(A) image takes 3 or 4 values per pixel.
+    pub fn set_grid(&self, values: &(impl Values + ?Sized)) -> Result<&Self> {
+        self.check_alive()?;
+        let grid = lock(&self.state.grid);
+        let Some(g) = grid.as_ref() else {
+            return Err(Error::invalid(format!(
+                "set_grid is for image and contour series, not {}",
+                self.kind().wire_name()
+            )));
+        };
+        let v = values.as_f64();
+        let v = if g.channels == 4 {
+            let channels = if v.len() == g.cols * g.rows * 3 { 3 } else { 4 };
+            rgba_values(&v, g.cols, g.rows, channels)?
+        } else {
+            grid_values(&v, g.cols, g.rows, 1)?
+        };
+        let (cols, rows) = (g.cols as u32, g.rows as u32);
+        let buf = match self.kind() {
+            SeriesKind::Contour => {
+                let coords = g.coords.as_ref();
+                let coords = coords.map(|(xs, ys)| (xs.as_slice(), ys.as_slice()));
+                samples::contour(cols, rows, &v, coords, 0.0, 0.0)
+            }
+            _ => {
+                if let Some(count) = g.level_count {
+                    let levels = image_levels(Some(&[count]), g.channels, &v);
+                    self.set([ImageProp::Levels(levels)])?;
+                }
+                samples::image(cols, rows, g.channels as u8, &v, 0.0, 0.0)
+            }
+        };
+        self.set_samples(&buf)?;
+        Ok(self)
     }
 
     /// Send one finished `SeriesData` buffer ([`samples`]), chunked when it

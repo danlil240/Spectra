@@ -380,6 +380,7 @@ class Series:
         "_easy_auto_x",
         "_fitted_axes",
         "_max_points",
+        "_grid",
     )
 
     def __init__(
@@ -415,6 +416,9 @@ class Series:
         # The axes whose limits plot() fitted to this series' first data.
         self._fitted_axes = None
         self._max_points = 0
+        # Of an image or contour: (rows, cols, channels, function that replaces
+        # the values).
+        self._grid = None
 
     @property
     def index(self) -> int:
@@ -435,9 +439,10 @@ class Series:
     def set_data(
         self,
         x: Union[List[float], "object"],
-        y: Union[List[float], "object"],
+        y: Union[List[float], "object", None] = None,
     ) -> None:
-        """Set the x/y data for this series.
+        """Set the x/y data for this series, or ``set_data(z)`` the values of an
+        image, heatmap or contour plot, in as many rows and columns as before.
 
         One REQ_SET_SAMPLES carries the SeriesData buffer; arrays exceeding
         CHUNK_SIZE (~128 MiB) are split into multiple chunked messages, which
@@ -447,6 +452,13 @@ class Series:
         (e.g. epoch timestamps) are sent as offsets from an origin stored in the
         buffer.
         """
+        if self._grid is not None:
+            if y is not None:
+                raise TypeError(f"set_data(z) of a {self._type!r} series takes one 2D grid")
+            self._replace_grid(x)
+            return
+        if y is None:
+            raise TypeError(f"set_data(x, y) of a {self._type!r} series needs x and y")
         if self._type.endswith("3d"):
             raise TypeError(f"set_data(x, y) has no z for a {self._type!r} series; "
                             "use set_data_xyz(x, y, z)")
@@ -469,6 +481,18 @@ class Series:
         self._set_samples(buf)
         self._origin = origin
         self._has_data = len(x) > 0
+
+    def _replace_grid(self, values) -> None:
+        from ._axes import _grid
+
+        rows, cols, channels, replace = self._grid
+        r, c, ch, flat = _grid(values, allow_rgb=channels == 4)
+        if (r, c, ch) != (rows, cols, channels):
+            kind = {1: "values", 4: "RGB(A) pixels"}
+            raise ValueError(
+                f"set_data(z) needs {rows} rows and {cols} columns of {kind[channels]}, as "
+                f"the plot has; got {r} rows and {c} columns of {kind[ch]}")
+        replace(flat)
 
     def _data_changes(self) -> None:
         if self._fitted_axes is not None:

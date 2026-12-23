@@ -99,7 +99,7 @@ def test_two_coordinates_for_a_3d_series_are_refused(session, kind):  # noqa: F8
     corners = [0.0, 1.0], [0.0, 1.0], [0.0, 1.0]
     series = fig.subplot3d(1, 1, 1)._add_series_3d(kind, *corners)
     for call in (series.append, series.set_data):
-        with pytest.raises(TypeError, match="set_data_xyz"):
+        with pytest.raises(TypeError, match="_xyz"):
             call([5.0, 6.0, 7.0], [5.0, 6.0, 7.0])
     # Another client's request that does not fit is an error, not a success.
     with pytest.raises(Exception, match="x, y, z"):

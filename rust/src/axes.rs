@@ -14,7 +14,7 @@ use crate::generated::fb::PropertyNode;
 use crate::props::*;
 use crate::protocol as p;
 use crate::samples;
-use crate::series::{Series, SeriesKind, SeriesState};
+use crate::series::{Grid, Series, SeriesKind, SeriesState};
 use crate::session::{lock, Session};
 use crate::style::{BarMode, DrawStyle, Format, LightMode, Scale, Share};
 
@@ -1030,14 +1030,7 @@ impl Axes {
         if channels != 3 && channels != 4 {
             return Err(Error::invalid("channels must be 3 (RGB) or 4 (RGBA)"));
         }
-        let px = grid_values(&pixels.as_f64(), cols, rows, channels)?;
-        let mut rgba = Vec::with_capacity(cols * rows * 4);
-        for cell in px.chunks(channels) {
-            rgba.extend(cell.iter().map(|v| v.clamp(0.0, 1.0)));
-            if channels == 3 {
-                rgba.push(1.0);
-            }
-        }
+        let rgba = rgba_values(&pixels.as_f64(), cols, rows, channels)?;
         self.image_impl(rgba, cols, rows, 4, opts, None, &[], &[], None)
     }
 
@@ -1156,6 +1149,13 @@ impl Axes {
             0.0,
         );
         let s = self.stats_series(SeriesKind::Contour, &opts.label, props, data)?;
+        *lock(&s.state.grid) = Some(Grid {
+            cols,
+            rows,
+            channels: 1,
+            coords: coord_f32,
+            level_count: None,
+        });
         let (x0, x1, y0, y1) = match &coords {
             Some((xs, ys)) => {
                 let bx = data::finite_bounds(xs).unwrap_or((0.0, 0.0, None));
@@ -1260,6 +1260,10 @@ impl Axes {
         ];
         props.extend(decimals.map(|d| ImageProp::ValueDecimals(d as i32)));
         props.extend(opts.extent.map(|e| ImageProp::Extent(Some(e))));
+        let level_count = match levels {
+            Some([count]) => Some(*count),
+            _ => None,
+        };
         let levels = image_levels(levels, channels, &values);
         if !levels.is_empty() {
             props.push(ImageProp::Levels(levels));
@@ -1276,6 +1280,13 @@ impl Axes {
             props,
             samples::image(cols as u32, rows as u32, channels as u8, &values, 0.0, 0.0),
         )?;
+        *lock(&s.state.grid) = Some(Grid {
+            cols,
+            rows,
+            channels,
+            coords: None,
+            level_count,
+        });
         let [x0, x1, y0, y1] = match opts.extent {
             Some(e) => e,
             None if node_aligned => [0.0, (cols - 1) as f64, 0.0, (rows - 1) as f64],
@@ -2422,7 +2433,25 @@ fn percentile(sorted: &[f64], p: f64) -> f64 {
 /// The image series' contour levels. A single value with one channel is a
 /// level count: expand it to that many automatic levels over the finite
 /// values. Two or more values are sent only when finite and ascending.
-fn image_levels(levels: Option<&[f32]>, channels: usize, values: &[f32]) -> Vec<f32> {
+/// The RGBA values of pixels with 3 or 4 `channels`.
+pub(crate) fn rgba_values(
+    v: &[f64],
+    cols: usize,
+    rows: usize,
+    channels: usize,
+) -> Result<Vec<f32>> {
+    let px = grid_values(v, cols, rows, channels)?;
+    let mut rgba = Vec::with_capacity(cols * rows * 4);
+    for cell in px.chunks(channels) {
+        rgba.extend(cell.iter().map(|v| v.clamp(0.0, 1.0)));
+        if channels == 3 {
+            rgba.push(1.0);
+        }
+    }
+    Ok(rgba)
+}
+
+pub(crate) fn image_levels(levels: Option<&[f32]>, channels: usize, values: &[f32]) -> Vec<f32> {
     match levels {
         Some([count]) if channels == 1 => {
             let fin: Vec<f32> = values.iter().copied().filter(|v| v.is_finite()).collect();
@@ -2519,7 +2548,12 @@ fn histogram_counts(
 }
 
 /// Grid values as f32, checking there are `cols * rows * per_cell` of them.
-fn grid_values(v: &[f64], cols: usize, rows: usize, per_cell: usize) -> Result<Vec<f32>> {
+pub(crate) fn grid_values(
+    v: &[f64],
+    cols: usize,
+    rows: usize,
+    per_cell: usize,
+) -> Result<Vec<f32>> {
     if cols == 0 || rows == 0 {
         return Err(Error::invalid(
             "a grid needs at least one column and one row",

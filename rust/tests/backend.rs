@@ -723,3 +723,24 @@ fn a_stream_keeps_its_newest_points() {
     track.set_max_points(None).unwrap();
     assert!(track.set_max_points(0).is_err());
 }
+
+#[test]
+fn a_grid_series_takes_new_values_in_place() {
+    let Some((s, _g)) = session() else { return };
+    let fig = s.figure("new values").unwrap();
+    let ax = fig.subplot(1, 1, 1).unwrap();
+    let image = ax.imshow(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0], 3, 2).unwrap();
+    let before = fig.to_png(300, 200).unwrap();
+    image.set_grid(&[6.0, 5.0, 4.0, 3.0, 2.0, 1.0]).unwrap();
+    assert_ne!(before, fig.to_png(300, 200).unwrap());
+    image.set_grid(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]).unwrap();
+    assert_eq!(before, fig.to_png(300, 200).unwrap());
+    assert!(image.set_grid(&[1.0, 2.0]).is_err());
+
+    let lines = ax.contour(&[1.0, 2.0, 3.0, 4.0], 2, 2, 5).unwrap();
+    lines.set_grid(&[4.0, 3.0, 2.0, 1.0]).unwrap();
+    let filled = ax.contourf(&[1.0, 2.0, 3.0, 4.0], 2, 2, 5).unwrap();
+    filled.set_grid(&[40.0, 30.0, 20.0, 10.0]).unwrap();
+    let line = ax.line(&[1.0, 2.0], &[1.0, 2.0]).unwrap();
+    assert!(line.set_grid(&[1.0]).is_err());
+}

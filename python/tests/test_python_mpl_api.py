@@ -114,10 +114,14 @@ class _FakeAxes:
         return self._add("stem", x=list(x), y=list(y), baseline=baseline, label=label)
 
     def imshow(self, values, **kw):
-        return self._add("imshow", values=values, **kw)
+        s = self._add("imshow", values=values, **kw)
+        s._grid = (len(values), len(values[0]), 1, None)
+        return s
 
     def heatmap(self, values, **kw):
-        return self._add("heatmap", values=values, **kw)
+        s = self._add("heatmap", values=values, **kw)
+        s._grid = (len(values), len(values[0]), 1, None)
+        return s
 
     def contour(self, z, x=None, y=None, **kw):
         return self._add("contour", z=z, xs=x, ys=y, **kw)

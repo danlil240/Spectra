@@ -182,11 +182,13 @@ def test_surface_list_input_matches(monkeypatch):
 def test_line3d_and_scatter3d_send_their_tables_a_mesh_refuses_points():
     sess = _FakeSession()
     s = Series(sess, 7, 0, "line3d")
-    s.set_data_xyz([0.0, 1.0, 2.0, 3.0], [3.0, 4.0, 5.0], [6.0, 7.0, 8.0])
+    with pytest.raises(ValueError, match="x and y must have same length"):
+        s.set_data_xyz([0.0, 1.0, 2.0, 3.0], [3.0, 4.0, 5.0], [6.0, 7.0, 8.0])
+    assert sess.requests == []
+    s.set_data_xyz([0.0, 1.0, 2.0], [3.0, 4.0, 5.0], [6.0, 7.0, 8.0])
     assert [t for t, _ in sess.requests] == [P.REQ_SET_SAMPLES]
     xoff, yoff, t, m = read_series(_decode(sess.requests[0][1])[2])
     assert t == 13                                     # Line3DData
-    # Truncated to the shortest input, as before.
     assert _vec(m, 0) == [0.0, 1.0, 2.0]
     assert _vec(m, 1) == [3.0, 4.0, 5.0]
     assert _vec(m, 2) == [6.0, 7.0, 8.0]

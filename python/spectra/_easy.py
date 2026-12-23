@@ -1178,18 +1178,35 @@ def errorbar(
     return data_series, bar_series
 
 
-def _histogram_counts(values: List[float], bins: int, density: bool,
+def _finite_values(data: ArrayLike) -> Any:
+    """The finite ones of @p data: a NumPy array, or a list without NumPy."""
+    values = _to_values(data)
+    if isinstance(values, list):
+        return [v for v in values if math.isfinite(v)]
+    import numpy as np
+
+    return values[np.isfinite(values)]
+
+
+def _histogram_counts(values: Any, bins: int, density: bool,
                       cumulative: bool) -> Tuple[float, float, List[float]]:
     """(lo, hi, per-bin heights) as the native HistogramSeries computes them."""
-    lo, hi = min(values), max(values)
+    lo, hi, _ = _finite_bounds(values)
     if lo == hi:
         hi = lo + max(1.0, abs(lo) * 1e-6)
     bin_width = (hi - lo) / bins
-    counts = [0.0] * bins
-    for v in values:
-        t = (v - lo) / bin_width
-        idx = bins - 1 if not (t < bins) else (0 if t <= 0 else int(t))
-        counts[min(idx, bins - 1)] += 1.0
+    if isinstance(values, list):
+        counts = [0.0] * bins
+        for v in values:
+            t = (v - lo) / bin_width
+            idx = bins - 1 if not (t < bins) else (0 if t <= 0 else int(t))
+            counts[min(idx, bins - 1)] += 1.0
+    else:
+        import numpy as np
+
+        t = (values - lo) / bin_width
+        idx = np.where(t < bins, np.maximum(t, 0), bins - 1).astype(np.int64)
+        counts = np.bincount(np.minimum(idx, bins - 1), minlength=bins).astype(float).tolist()
     if cumulative:
         for i in range(1, bins):
             counts[i] += counts[i - 1]
@@ -1228,8 +1245,8 @@ def hist(
         raise TypeError("bins must be an int (number of equal-width bins)")
     if bins < 1:
         raise ValueError("bins must be >= 1")
-    values = [v for v in _to_list(data) if math.isfinite(v)]
-    if not values:
+    values = _finite_values(data)
+    if len(values) == 0:
         return None
     lo, hi, counts = _histogram_counts(values, bins, density, cumulative)
 
@@ -1396,24 +1413,28 @@ def fill_between(
         sp.fill_between(x, y)          # down to 0
     """
     _check_color(color)
-    xv = _to_list(x)
-    a = _to_list(y1)
-    if isinstance(y2, (int, float)):
-        b = [float(y2)] * len(xv)
-    else:
-        b = _to_list(y2)
+    xv = _to_values(x)
+    a = _to_values(y1)
+    b = _to_values([float(y2)] * len(xv) if isinstance(y2, (int, float)) else y2)
     if not len(xv) == len(a) == len(b):
         raise ValueError(f"x, y1 and y2 must have the same length ({len(xv)}, {len(a)}, {len(b)})")
-    lower = [min(p, q) for p, q in zip(a, b)]
-    upper = [max(p, q) for p, q in zip(a, b)]
+    if isinstance(a, list):
+        lower = [min(p, q) for p, q in zip(a, b)]
+        upper = [max(p, q) for p, q in zip(a, b)]
+        ys = lower + upper
+    else:
+        import numpy as np
+
+        lower, upper = np.where(b < a, b, a), np.where(b > a, b, a)
+        ys = np.concatenate([lower, upper])
     ax = _state._ensure_axes()
     series = ax.band(xv, lower, upper, fill_opacity=float(alpha), edge_width=float(edge_width),
                      show_edges=edges, label=label)
     _apply_color(series, color)
     _mark_datetime_x(ax, _is_datetime_like(x))
     # A constant edge (fill down to a baseline) is sticky, like a bar baseline.
-    sticky = [e[0] for e in (lower, upper) if e and all(v == e[0] for v in e)]
-    _auto_fit_axes(ax, xv + xv, lower + upper, sticky_y=sticky)
+    sticky = [float(e[0]) for e in (lower, upper) if len(e) and all(v == e[0] for v in e)]
+    _auto_fit_axes(ax, xv, ys, sticky_y=sticky)
     _state._show_if_pending()
     return series
 
@@ -2437,7 +2458,7 @@ def imshow(values: Any, cmap: Any = None, vmin: Optional[float] = None,
     ax = _state._ensure_axes()
     series = ax.imshow(values, cmap=cmap, vmin=vmin, vmax=vmax, extent=extent, origin=origin,
                        interpolation=interpolation, label=label, alpha=alpha)
-    rows, cols, _, _ = _grid_shape(values)
+    rows, cols, _, _ = series._grid
     x0, x1, y0, y1 = extent if extent is not None else (-0.5, cols - 0.5, -0.5, rows - 0.5)
     _fit_grid(ax, float(x0), float(x1), float(y0), float(y1))
     _state._show_if_pending()
@@ -2458,7 +2479,7 @@ def heatmap(values: Any, col_names: Optional[Sequence[str]] = None,
     ax = _state._ensure_axes()
     series = ax.heatmap(values, col_names=col_names, row_names=row_names, decimals=decimals,
                         cmap=cmap, vmin=vmin, vmax=vmax, label=label)
-    rows, cols, _, _ = _grid_shape(values)
+    rows, cols, _, _ = series._grid
     _fit_grid(ax, -0.5, cols - 0.5, -0.5, rows - 0.5)
     _state._show_if_pending()
     return series

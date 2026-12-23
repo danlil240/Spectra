@@ -262,6 +262,29 @@ TEST(Material, SurfaceSeriesChaining)
     EXPECT_FLOAT_EQ(ref.opacity(), 0.8f);
 }
 
+// --- Texture creation ---
+
+// A texture the device cannot make is an invalid handle, which the renderer
+// checks; it was a valid one with nothing behind it.
+TEST(TextureCreation, ImpossibleSizesGiveAnInvalidHandle)
+{
+    AppConfig config;
+    config.headless = true;
+    App   app(config);
+    auto* backend = app.backend();
+    ASSERT_NE(backend, nullptr);
+
+    const std::vector<uint8_t> pixels(4 * 4 * 4, 255);
+    TextureHandle              good = backend->create_texture(4, 4, pixels.data());
+    EXPECT_TRUE(good);
+    backend->destroy_texture(good);
+
+    EXPECT_FALSE(backend->create_texture(0, 4, nullptr));
+    EXPECT_FALSE(backend->create_texture(4, 0, nullptr));
+    // Wider than any device's maxImageDimension2D.
+    EXPECT_FALSE(backend->create_texture(1u << 24, 1, nullptr));
+}
+
 // --- MSAA configuration tests ---
 
 TEST(MSAA, DefaultSampleCount)

@@ -170,10 +170,9 @@ void ExportOptionsDialog::start_job(const Figure&      figure,
         return;
     }
     // No wake function: wants_frames() keeps frames coming until it is ready.
-    exports_.push(
-        std::move(image),
-        [job](OffscreenPngQueue::Image& img) { render_offscreen_image(job, img); },
-        {});
+    exports_.push(std::move(image),
+                  [job](OffscreenPngQueue::Image& img) { render_offscreen_image(job, img); },
+                  {});
 }
 
 void ExportOptionsDialog::poll_exports()
@@ -199,9 +198,9 @@ void ExportOptionsDialog::finish_job(OffscreenPngQueue::Image& image)
     }
     else if (on_error_)
     {
-        on_error_(path.empty() ? std::string("Could not copy the figure")
-                               : "Could not export "
-                                     + std::filesystem::path(path).filename().string(),
+        on_error_(path.empty()
+                      ? std::string("Could not copy the figure")
+                      : "Could not export " + std::filesystem::path(path).filename().string(),
                   image.error.empty() ? std::string("Export failed") : image.error);
     }
 

@@ -251,62 +251,62 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
                                 window_mgr->request_close(wctx->id);
                         }});
 
-        cmds.push_back(
-            {"figure.move_to_window",
-             "Move Figure to Window",
-             "Ctrl+Shift+M",
-             "App",
-             static_cast<uint16_t>(ui::Icon::Plus),
-             [&, window_mgr]()
-             {
-                 if (fig_mgr.count() <= 1)
-                 {
-                     ui_ctx.toasts.info_replacing("figure.move_to_window",
-                                                  "Nothing to move",
-                                                  "This is the window's only figure; a window "
-                                                  "keeps at least one");
-                     return;
-                 }
-                 if (!window_mgr || window_mgr->windows().empty())
-                     return;
-                 auto* src_wctx = window_mgr->focused_window();
-                 if (!src_wctx)
-                     src_wctx = window_mgr->windows()[0];
+        cmds.push_back({"figure.move_to_window",
+                        "Move Figure to Window",
+                        "Ctrl+Shift+M",
+                        "App",
+                        static_cast<uint16_t>(ui::Icon::Plus),
+                        [&, window_mgr]()
+                        {
+                            if (fig_mgr.count() <= 1)
+                            {
+                                ui_ctx.toasts.info_replacing(
+                                    "figure.move_to_window",
+                                    "Nothing to move",
+                                    "This is the window's only figure; a window "
+                                    "keeps at least one");
+                                return;
+                            }
+                            if (!window_mgr || window_mgr->windows().empty())
+                                return;
+                            auto* src_wctx = window_mgr->focused_window();
+                            if (!src_wctx)
+                                src_wctx = window_mgr->windows()[0];
 
-                 FigureId fig_id = active_figure_id;
-                 if (fig_id == INVALID_FIGURE_ID)
-                     return;
+                            FigureId fig_id = active_figure_id;
+                            if (fig_id == INVALID_FIGURE_ID)
+                                return;
 
-                 WindowContext* target = nullptr;
-                 for (auto* wctx : window_mgr->windows())
-                 {
-                     if (wctx != src_wctx && !wctx->is_preview && !wctx->is_panel && wctx->ui_ctx
-                         && wctx->ui_ctx->fig_mgr)
-                     {
-                         target = wctx;
-                         break;
-                     }
-                 }
+                            WindowContext* target = nullptr;
+                            for (auto* wctx : window_mgr->windows())
+                            {
+                                if (wctx != src_wctx && !wctx->is_preview && !wctx->is_panel
+                                    && wctx->ui_ctx && wctx->ui_ctx->fig_mgr)
+                                {
+                                    target = wctx;
+                                    break;
+                                }
+                            }
 
-                 if (target)
-                 {
-                     window_mgr->move_figure(fig_id, src_wctx->id, target->id);
-                 }
-                 else
-                 {
-                     Figure*     fig   = registry.get(fig_id);
-                     uint32_t    w     = fig ? fig->width() : 800;
-                     uint32_t    h     = fig ? fig->height() : 600;
-                     std::string title = fig_mgr.get_title(fig_id);
+                            if (target)
+                            {
+                                window_mgr->move_figure(fig_id, src_wctx->id, target->id);
+                            }
+                            else
+                            {
+                                Figure*     fig   = registry.get(fig_id);
+                                uint32_t    w     = fig ? fig->width() : 800;
+                                uint32_t    h     = fig ? fig->height() : 600;
+                                std::string title = fig_mgr.get_title(fig_id);
 
-                     window_mgr->detach_figure(fig_id,
-                                               w,
-                                               h,
-                                               title,
-                                               WindowManager::WINDOW_POS_AUTO,
-                                               WindowManager::WINDOW_POS_AUTO);
-                 }
-             }});
+                                window_mgr->detach_figure(fig_id,
+                                                          w,
+                                                          h,
+                                                          title,
+                                                          WindowManager::WINDOW_POS_AUTO,
+                                                          WindowManager::WINDOW_POS_AUTO);
+                            }
+                        }});
     }
     #endif   // SPECTRA_USE_GLFW
 

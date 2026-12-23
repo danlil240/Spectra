@@ -1155,7 +1155,7 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
 }
 
 void SessionRuntime::commit_thread_safe_series(const std::vector<WindowUIContext*>& windows,
-                                               [[maybe_unused]] WindowManager* window_mgr)
+                                               [[maybe_unused]] WindowManager*      window_mgr)
 {
     const std::vector<FigureId> ids        = registry_.all_ids();
     bool                        any_shared = false;

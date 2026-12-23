@@ -351,12 +351,12 @@ DocumentSession::HandedFigure DocumentSession::hand_over_figure(FigureId id)
         autosave_.mark_dirty();
 
     HandedFigure out;
-    out.forced                = tracker_.is_forced();
-    out.state                 = tracker_.take_figure(id);
-    const bool file_left_here = std::any_of(now.figures.begin(),
-                                            now.figures.end(),
-                                            [&](const auto& f)
-                                            { return f.first != id && tracker_.was_saved(f.first); });
+    out.forced = tracker_.is_forced();
+    out.state  = tracker_.take_figure(id);
+    const bool file_left_here =
+        std::any_of(now.figures.begin(),
+                    now.figures.end(),
+                    [&](const auto& f) { return f.first != id && tracker_.was_saved(f.first); });
     if (!path_.empty() && tracker_.was_saved(id) && !file_left_here)
     {
         flush_view_state();
@@ -414,8 +414,8 @@ void DocumentSession::adopt_figure(FigureId id, HandedFigure figure)
     if (!path_.empty() && tracker_.was_saved(id))
         state.unfiled = figure.forced || (took && (figure.others_in_file || !alone));
     else
-        state.unfiled = state.added || state.unfiled || figure.forced || figure.left_file
-                        || !path_.empty();
+        state.unfiled =
+            state.added || state.unfiled || figure.forced || figure.left_file || !path_.empty();
     state.added = false;
     tracker_.put_figure(id, state, now);
     if (path_.empty() && !tracker_.is_modified())

@@ -151,12 +151,12 @@ class DocumentSession
     // adopt_figure() on the new window once it shows the figure.
     struct HandedFigure
     {
-        DocumentTracker::Entry               state;
-        std::string                          path;                    // the file, when it goes along
-        bool                                 others_in_file = false;  // it held more than this figure
-        bool                                 left_file      = false;  // the file stays behind
-        bool                                 forced         = false;  // whole document was modified
-        std::vector<std::string>             restored_files;
+        DocumentTracker::Entry   state;
+        std::string              path;                     // the file, when it goes along
+        bool                     others_in_file = false;   // it held more than this figure
+        bool                     left_file      = false;   // the file stays behind
+        bool                     forced         = false;   // whole document was modified
+        std::vector<std::string> restored_files;
         WorkspaceAutosave::Clock::time_point restored_at{};
     };
     HandedFigure hand_over_figure(FigureId id);

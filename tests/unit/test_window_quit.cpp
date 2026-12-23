@@ -475,8 +475,8 @@ TEST_F(WindowQuit, QuickReleaseAfterTearOffIsNotLost)
 // An animation with an end stops there; the window and its work stay.
 TEST_F(WindowQuit, FiniteAnimationLeavesTheWindowOpen)
 {
-    WindowUIContext& ui  = *app_->window_manager()->windows().front()->ui_ctx;
-    Figure&          fig = *ui.fig_mgr->active_figure();
+    WindowUIContext& ui   = *app_->window_manager()->windows().front()->ui_ctx;
+    Figure&          fig  = *ui.fig_mgr->active_figure();
     float            last = -1.0f;
     fig.animate().duration(0.1f).on_frame([&](Frame& f) { last = f.elapsed_sec; }).play();
     ui.timeline_editor.play();

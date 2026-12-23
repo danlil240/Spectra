@@ -243,6 +243,10 @@ class DataInteraction
     using RegionActionCallback =
         std::function<void(bool export_csv, const Axes* axes, double x_min, double x_max)>;
     void set_region_action_callback(RegionActionCallback cb);
+    void set_region_zoom_callback(RegionSelect::ZoomCallback cb)
+    {
+        region_.set_zoom_callback(std::move(cb));
+    }
 
     // Rectangle multi-select: select all series whose data intersects a screen-space rectangle.
     // Fires the on_rect_series_selected_ callback with all matching series.

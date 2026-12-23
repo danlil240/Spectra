@@ -155,6 +155,10 @@ class RegionSelect
     };
     void set_action_callback(std::function<void(Action)> cb) { on_action_ = std::move(cb); }
 
+    // "Zoom to ROI": whoever records view changes applies it.
+    using ZoomCallback = std::function<void(Axes*, AxisLimits, AxisLimits)>;
+    void set_zoom_callback(ZoomCallback cb) { on_zoom_ = std::move(cb); }
+
    private:
     // Draw the floating mini-toolbar with statistics.  @p target is the
     // resolved target axes (nullptr when none was set); never dereferenced
@@ -173,6 +177,7 @@ class RegionSelect
     void compute_statistics(const Axes& axes);
 
     std::function<void(Action)> on_action_;
+    ZoomCallback                on_zoom_;
 
     bool dragging_      = false;
     bool has_selection_ = false;

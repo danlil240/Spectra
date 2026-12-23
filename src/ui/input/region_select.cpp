@@ -528,9 +528,19 @@ void RegionSelect::draw_mini_toolbar(float       rx0,
             ImGui::SameLine();
             if (ImGui::SmallButton("Zoom to ROI"))
             {
-                target->xlim(x_lo, x_hi);
-                target->ylim(y_lo, y_hi);
+                Axes* const      ax = target;
+                const AxisLimits x{x_lo, x_hi};
+                const AxisLimits y{y_lo, y_hi};
                 dismiss();
+                if (on_zoom_)
+                {
+                    on_zoom_(ax, x, y);
+                }
+                else
+                {
+                    ax->xlim(x.min, x.max);
+                    ax->ylim(y.min, y.max);
+                }
             }
         }
         if (on_action_)

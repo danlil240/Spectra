@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <gtest/gtest.h>
 #include <spectra/axes.hpp>
 
@@ -150,7 +151,38 @@ TEST(AnimationController, NewLimitAnimCancelsPrevious)
     EXPECT_EQ(ctrl.active_count(), 1u);
 }
 
+// Half way through, a log axis is half way on screen, not at half the values.
+TEST(AnimationController, LogLimitsMoveEvenlyOnScreen)
+{
+    AnimationController ctrl;
+    Axes                ax;
+    ax.xscale(ScaleType::Log10);
+    ax.xlim(1.0, 10.0);
+    ax.ylim(0.0, 1.0);
+    ctrl.animate_axis_limits(ax, {1.0, 1e6}, {0.0, 3.0}, 1.0f, ease::linear);
+    ctrl.update(0.5f);
+    EXPECT_NEAR(std::log10(ax.x_limits().max), 3.5, 1e-9);
+    EXPECT_NEAR(ax.y_limits().max, 2.0, 1e-9);
+}
+
 // ─── Inertial pan ───────────────────────────────────────────────────────────
+
+TEST(AnimationController, AGlideCoversTheSameDistanceAtAnyFrameRate)
+{
+    const auto glide = [](int frames)
+    {
+        AnimationController ctrl;
+        Axes                ax;
+        ax.xlim(0.0, 10.0);
+        ax.ylim(0.0, 10.0);
+        ctrl.animate_inertial_pan(ax, 6.0f, 0.0f, 0.3f);
+        for (int i = 0; i < frames; ++i)
+            ctrl.update(0.31f / static_cast<float>(frames));
+        return ax.x_limits().min;
+    };
+    EXPECT_NEAR(glide(2), 0.6, 1e-5);
+    EXPECT_NEAR(glide(60), 0.6, 1e-5);
+}
 
 TEST(AnimationController, InertialPanMovesLimits)
 {

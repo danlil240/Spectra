@@ -169,6 +169,18 @@ inline AxisLimits translate_limits(ScaleType s, AxisLimits lim, double delta)
     return {from_axis_space(s, a.min + delta), from_axis_space(s, a.max + delta)};
 }
 
+/// Limits @p f of the way (0..1) from @p from to @p to, in axis space: an
+/// animated view moves evenly on screen on a log / sqrt axis too.
+inline AxisLimits lerp_limits(ScaleType s, AxisLimits from, AxisLimits to, double f)
+{
+    if (!is_nonlinear_scale(s))
+        return {from.min + (to.min - from.min) * f, from.max + (to.max - from.max) * f};
+    const AxisLimits a = axis_space_limits(s, from);
+    const AxisLimits b = axis_space_limits(s, to);
+    return {from_axis_space(s, a.min + (b.min - a.min) * f),
+            from_axis_space(s, a.max + (b.max - a.max) * f)};
+}
+
 /// Minor tick positions (data space) for a log axis within [lo, hi]:
 /// 2..9 × 10^k for Log10 and 1.25, 1.5, 1.75 × 2^k for Log2 (each decade /
 /// octave split into equal linear steps).  Returns nothing for non-log scales,

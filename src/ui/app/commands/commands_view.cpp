@@ -128,16 +128,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
              }
              else if (auto* ax = input_handler.keyboard_axes())
              {
-                 // The subplot, with its right Y axis (twinx) when it has one.
-                 if (ax->is_twin())
-                     ax = ax->twin_host();
-                 auto before = input_handler.capture_view_with_twin(ax);
-                 ax->auto_fit();
-                 axis_link_mgr.propagate_limits(ax, ax->x_limits(), ax->y_limits());
-                 input_handler.record_view_change(nullptr,
-                                                  "Auto-fit axes",
-                                                  std::move(before),
-                                                  input_handler.capture_view_with_twin(ax));
+                 input_handler.fit_axes_with_links(ax, "Auto-fit axes");
              }
          }});
 

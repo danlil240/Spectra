@@ -643,19 +643,7 @@ void InputHandler::handle_mouse_button_pan(int action, int mods, double x, doubl
             }
             if (active_axes_)
             {
-                const ViewState before = capture_view_with_twin(active_axes_);
-                ViewState       fitted;
-                fit_axes(active_axes_, fitted);
-                // Propagate auto-fit to linked axes
-                if (axis_link_mgr_)
-                {
-                    const AxesView& f = fitted.front();
-                    axis_link_mgr_->propagate_limits(f.axes, f.x, f.y);
-                }
-                ViewState after = capture_view_with_twin(active_axes_);
-                for (const AxesView& v : fitted)
-                    set_axes_view(after, v);
-                record_view_change(figure_, "Auto-fit", before, std::move(after));
+                fit_axes_with_links(active_axes_, "Auto-fit");
                 return;   // Don't start a pan drag on double-click
             }
         }
@@ -665,10 +653,9 @@ void InputHandler::handle_mouse_button_pan(int action, int mods, double x, doubl
         drag_moved_      = false;
         drag_start_x_    = x;
         drag_start_y_    = y;
-        last_move_x_     = x;
-        last_move_y_     = y;
-        last_move_time_  = Clock::now();
-        drag_start_time_ = last_move_time_;
+        drag_start_time_ = Clock::now();
+        pan_trail_.clear();
+        add_pan_sample(x, y);
 
         auto xlim            = active_axes_->x_limits();
         auto ylim            = active_axes_->y_limits();
@@ -728,83 +715,64 @@ void InputHandler::handle_mouse_button_pan(int action, int mods, double x, doubl
         if (gesture_)
             gesture_->cancel_click();
 
-        // Compute release velocity for inertial pan
-        if ((transition_engine_ || anim_ctrl_) && active_axes_)
-        {
-            auto  now        = Clock::now();
-            float dt_sec     = std::chrono::duration<float>(now - last_move_time_).count();
-            float drag_total = std::chrono::duration<float>(now - drag_start_time_).count();
-
-            // Only apply inertia if the drag was short and recent movement exists
-            if (dt_sec < 0.1f && dt_sec > 0.0f && drag_total > 0.05f)
-            {
-                // Skip inertia if mouse barely moved — prevents spurious
-                // acceleration from sub-pixel or 1-2 px jitter on release
-                auto            dx_px               = static_cast<float>(x - last_move_x_);
-                auto            dy_px               = static_cast<float>(y - last_move_y_);
-                float           dist_px             = std::sqrt(dx_px * dx_px + dy_px * dy_px);
-                constexpr float MIN_RELEASE_DIST_PX = 2.0f;
-
-                if (dist_px >= MIN_RELEASE_DIST_PX)
-                {
-                    // Velocity in axis space (decades / octaves per second on a
-                    // log axis) so the glide continues the drag at the same
-                    // screen speed; the animation applies it the same way.
-                    const auto&      vp = viewport_for_axes(active_axes_);
-                    const AxisLimits xlim =
-                        axis_space_limits(active_axes_->xscale(), active_axes_->x_limits());
-                    const AxisLimits ylim =
-                        axis_space_limits(active_axes_->yscale(), active_axes_->y_limits());
-
-                    double x_range = xlim.max - xlim.min;
-                    double y_range = ylim.max - ylim.min;
-
-                    // Use a minimum dt floor to prevent velocity blow-up from
-                    // sub-millisecond intervals between last move and release
-                    constexpr float MIN_DT_SEC   = 0.008f;   // 8ms floor
-                    float           effective_dt = std::max(dt_sec, MIN_DT_SEC);
-
-                    // Screen velocity → axis-space velocity
-                    double vx_screen = dx_px / effective_dt;
-                    double vy_screen = dy_px / effective_dt;
-
-                    // Clamp screen velocity as a safety net
-                    constexpr double MAX_SCREEN_VEL = 3000.0;   // px/sec
-                    vx_screen = std::clamp(vx_screen, -MAX_SCREEN_VEL, MAX_SCREEN_VEL);
-                    vy_screen = std::clamp(vy_screen, -MAX_SCREEN_VEL, MAX_SCREEN_VEL);
-
-                    auto vx_data = static_cast<float>(-vx_screen * x_range / vp.w);
-                    auto vy_data = static_cast<float>(vy_screen * y_range / vp.h);
-
-                    float speed = std::sqrt(vx_data * vx_data + vy_data * vy_data);
-                    if (speed > MIN_INERTIA_VELOCITY)
-                    {
-                        SPECTRA_LOG_DEBUG("input",
-                                          "Inertial pan: v=(" + std::to_string(vx_data) + ", "
-                                              + std::to_string(vy_data) + ")");
-                        if (transition_engine_)
-                        {
-                            transition_engine_->animate_inertial_pan(*active_axes_,
-                                                                     vx_data,
-                                                                     vy_data,
-                                                                     PAN_INERTIA_DURATION);
-                        }
-                        else if (anim_ctrl_)
-                        {
-                            anim_ctrl_->animate_inertial_pan(*active_axes_,
-                                                             vx_data,
-                                                             vy_data,
-                                                             PAN_INERTIA_DURATION);
-                        }
-                    }
-                }
-            }
-        }
+        start_pan_glide(x, y);
 
         // One history entry per drag; an inertial glide is folded into it
         // when it ends (finalize_pending_view).
         end_view_gesture("Pan", has_active_animations());
     }
+}
+
+// ─── Glide after a pan ─────────────────────────────────────────────────────
+
+void InputHandler::add_pan_sample(double x, double y)
+{
+    const Clock::time_point now = Clock::now();
+    pan_trail_.push_back({now, x, y});
+    // One sample older than the window stays: where the pointer was then.
+    const auto first = std::find_if(pan_trail_.begin(),
+                                    pan_trail_.end(),
+                                    [&](const PanSample& p)
+                                    { return now - p.time < PAN_GLIDE_WINDOW; });
+    if (first - pan_trail_.begin() > 1)
+        pan_trail_.erase(pan_trail_.begin(), first - 1);
+}
+
+void InputHandler::start_pan_glide(double x, double y)
+{
+    if ((!transition_engine_ && !anim_ctrl_) || !active_axes_)
+        return;
+    add_pan_sample(x, y);
+    // The speed over the last moments of the drag: a pointer that rested
+    // before the button went up does not glide, and neither does a flick.
+    const PanSample&  from = pan_trail_.front();
+    const PanSample&  to   = pan_trail_.back();
+    using Seconds          = std::chrono::duration<double>;
+    constexpr double MIN_S = 0.008;
+    constexpr double MAX_S = Seconds(PAN_GLIDE_WINDOW).count();
+    const double     dt    = std::clamp(Seconds(to.time - from.time).count(), MIN_S, MAX_S);
+    double           vx_px = (to.x - from.x) / dt;
+    double           vy_px = (to.y - from.y) / dt;
+    if (std::hypot(vx_px, vy_px) < MIN_GLIDE_SPEED_PX
+        || Seconds(to.time - drag_start_time_).count() < 0.05)
+        return;
+    constexpr double MAX_PX = 3000.0;
+    vx_px                   = std::clamp(vx_px, -MAX_PX, MAX_PX);
+    vy_px                   = std::clamp(vy_px, -MAX_PX, MAX_PX);
+
+    // In axis space per second (decades / octaves on a log axis), so the
+    // glide goes on at the drag's speed on screen.
+    Axes&            ax = *active_axes_;
+    const Rect&      vp = viewport_for_axes(active_axes_);
+    const AxisLimits lx = axis_space_limits(ax.xscale(), ax.x_limits());
+    const AxisLimits ly = axis_space_limits(ax.yscale(), ax.y_limits());
+    const auto       vx = static_cast<float>(-vx_px * (lx.max - lx.min) / vp.w);
+    const auto       vy = static_cast<float>(vy_px * (ly.max - ly.min) / vp.h);
+    if (transition_engine_)
+        transition_engine_->animate_inertial_pan(ax, vx, vy, PAN_INERTIA_DURATION);
+    else
+        anim_ctrl_->animate_inertial_pan(ax, vx, vy, PAN_INERTIA_DURATION);
+    leading_axes_.emplace_back(&ax);
 }
 
 // ─── 3D camera drag (orbit/pan) on mouse move ──────────────────────────────
@@ -984,10 +952,11 @@ void InputHandler::handle_mouse_move_rclick_zoom(double x, double y)
             else if (rclick_zoom_axis_ == ZoomAxis::X || rclick_zoom_axis_ == ZoomAxis::XY)
             {
                 // Zoom anchored at drag-start X position:
-                const AxisLimits z        = zoom_limits_about(active_axes_->xscale(),
-                                                       active_axes_->x_limits(),
-                                                       anchor_x,
-                                                       factor_x);
+                const AxisLimits from     = active_axes_->x_limits();
+                const AxisLimits z        = clamp_max_span(
+                    active_axes_->xscale(),
+                    from,
+                    zoom_limits_about(active_axes_->xscale(), from, anchor_x, factor_x));
                 double           new_xmin = z.min;
                 double           new_xmax = z.max;
                 {
@@ -1008,10 +977,11 @@ void InputHandler::handle_mouse_move_rclick_zoom(double x, double y)
             if (rclick_zoom_axis_ == ZoomAxis::Y || rclick_zoom_axis_ == ZoomAxis::XY)
             {
                 // Zoom anchored at drag-start Y position
-                const AxisLimits z        = zoom_limits_about(active_axes_->yscale(),
-                                                       active_axes_->y_limits(),
-                                                       anchor_y,
-                                                       factor_y);
+                const AxisLimits from     = active_axes_->y_limits();
+                const AxisLimits z        = clamp_max_span(
+                    active_axes_->yscale(),
+                    from,
+                    zoom_limits_about(active_axes_->yscale(), from, anchor_y, factor_y));
                 double           new_ymin = z.min;
                 double           new_ymax = z.max;
                 {
@@ -1058,10 +1028,7 @@ void InputHandler::handle_mouse_move_pan_drag(double x, double y)
 
     if (tool_mode_ == ToolMode::Pan)
     {
-        // Track velocity for inertial pan
-        last_move_x_    = x;
-        last_move_y_    = y;
-        last_move_time_ = Clock::now();
+        add_pan_sample(x, y);
         if (!pan_threshold_passed(x, y))
             return;
 
@@ -1225,24 +1192,31 @@ void InputHandler::handle_scroll_2d(double   x_offset,
     // space so the cursor stays fixed on screen.
     if (y_offset != 0.0)
     {
-        bool at_limit = false;
+        bool at_limit  = false;
+        bool at_widest = false;
         if (zoom_x)
         {
             bool             clamped = false;
-            const AxisLimits zx      = clamp_min_span(
-                zoom_limits_about(active_axes_->xscale(), active_axes_->x_limits(), data_x, factor),
+            const AxisLimits from    = active_axes_->x_limits();
+            AxisLimits       zx      = clamp_min_span(
+                zoom_limits_about(active_axes_->xscale(), from, data_x, factor),
                 &clamped);
-            active_axes_->xlim(zx.min, zx.max);
             at_limit = at_limit || clamped;
+            zx       = clamp_max_span(active_axes_->xscale(), from, zx, &clamped);
+            at_widest = at_widest || clamped;
+            active_axes_->xlim(zx.min, zx.max);
         }
         if (zoom_y)
         {
             bool             clamped = false;
-            const AxisLimits zy      = clamp_min_span(
-                zoom_limits_about(active_axes_->yscale(), active_axes_->y_limits(), data_y, factor),
+            const AxisLimits from    = active_axes_->y_limits();
+            AxisLimits       zy      = clamp_min_span(
+                zoom_limits_about(active_axes_->yscale(), from, data_y, factor),
                 &clamped);
-            active_axes_->ylim(zy.min, zy.max);
             at_limit = at_limit || clamped;
+            zy       = clamp_max_span(active_axes_->yscale(), from, zy, &clamped);
+            at_widest = at_widest || clamped;
+            active_axes_->ylim(zy.min, zy.max);
         }
         // Zooming further would only blur the numbers: say so (S3-09).
 #ifdef SPECTRA_USE_IMGUI
@@ -1250,8 +1224,13 @@ void InputHandler::handle_scroll_2d(double   x_offset,
             toasts_->info_replacing("view.max_zoom",
                                     "Maximum zoom",
                                     "The view cannot get narrower at these values");
+        if (at_widest && toasts_)
+            toasts_->info_replacing("view.min_zoom",
+                                    "Minimum zoom",
+                                    "The view cannot get wider");
 #else
         (void)at_limit;
+        (void)at_widest;
 #endif
         label = axes == ViewAxes::X ? "Zoom X" : (axes == ViewAxes::Y ? "Zoom Y" : "Zoom");
         key   = "zoom";
@@ -1375,12 +1354,92 @@ void InputHandler::cancel_view_animations(Axes* ax)
         anim_ctrl_->cancel_for_axes(ax);
 }
 
-void InputHandler::fit_axes(Axes* ax, ViewState& after, const HomeView* home)
+void InputHandler::move_linked(Axes*      ax,
+                               AxisLimits x,
+                               AxisLimits y,
+                               bool       animated,
+                               ViewState& after)
+{
+    if (!ax || !axis_link_mgr_)
+        return;
+    const std::vector<Axes*> peers = axis_link_mgr_->linked_peers(ax);
+    if (peers.empty())
+        return;
+    ViewState now;
+    for (Axes* peer : peers)
+    {
+        cancel_view_animations(peer);
+        now.push_back(axes_view_of(*peer));
+    }
+    axis_link_mgr_->propagate_limits(ax, x, y);
+    for (Axes* peer : peers)
+        set_axes_view(after, axes_view_of(*peer));
+    if (!animated)
+        return;
+    // Back to where they are now; update() moves them along with @p ax.
+    for (const AxesView& v : now)
+    {
+        const AxisLimits px = v.axes->x_limits();
+        const AxisLimits py = v.axes->y_limits();
+        if (px.min != v.x.min || px.max != v.x.max)
+            v.axes->xlim(v.x.min, v.x.max);
+        if (py.min != v.y.min || py.max != v.y.max)
+            v.axes->ylim(v.y.min, v.y.max);
+    }
+    leading_axes_.emplace_back(ax);
+}
+
+void InputHandler::fit_axes_with_links(Axes* ax, const char* label)
 {
     if (ax && ax->is_twin())
         ax = ax->twin_host();
     if (!ax)
         return;
+    finalize_pending_view();
+    const ViewState before   = capture_view_with_twin(ax);
+    ViewState       after    = before;
+    const bool      animated = fit_axes(ax, after);
+    if (const AxesView* fitted = find_axes_view(after, ax))
+    {
+        const AxisLimits x = fitted->x;
+        const AxisLimits y = fitted->y;
+        move_linked(ax, x, y, animated, after);
+    }
+    record_view_change(figure_, label, before, std::move(after));
+}
+
+void InputHandler::zoom_view(Axes* ax, AxisLimits x, AxisLimits y, const char* label)
+{
+    if (!ax)
+        return;
+    finalize_pending_view();
+    const ViewState before   = capture_view(ax);
+    ViewState       after    = before;
+    const bool      animated = transition_engine_ || anim_ctrl_;
+    if (transition_engine_)
+    {
+        transition_engine_->animate_limits(*ax, x, y, ZOOM_ANIM_DURATION, ease::ease_out);
+    }
+    else if (anim_ctrl_)
+    {
+        anim_ctrl_->animate_axis_limits(*ax, x, y, ZOOM_ANIM_DURATION, ease::ease_out);
+    }
+    else
+    {
+        set_axes_xlim(ax, x.min, x.max);
+        set_axes_ylim(ax, y.min, y.max);
+    }
+    set_axes_view(after, ax, x, y);
+    move_linked(ax, x, y, animated, after);
+    record_view_change(figure_, label, before, std::move(after));
+}
+
+bool InputHandler::fit_axes(Axes* ax, ViewState& after, const HomeView* home)
+{
+    if (ax && ax->is_twin())
+        ax = ax->twin_host();
+    if (!ax)
+        return false;
     cancel_view_animations(ax);
     const AxisLimits old_x  = ax->x_limits();
     const AxisLimits old_y  = ax->y_limits();
@@ -1393,7 +1452,7 @@ void InputHandler::fit_axes(Axes* ax, ViewState& after, const HomeView* home)
     // its data, Axes::sync_twin_y), and a plot that follows live data (fixed
     // limits on the way there would stop it).
     if (ax->twin() || target.following || (!transition_engine_ && !anim_ctrl_))
-        return;
+        return false;
     ax->xlim(old_x.min, old_x.max);
     ax->ylim(old_y.min, old_y.max);
     if (transition_engine_)
@@ -1410,6 +1469,7 @@ void InputHandler::fit_axes(Axes* ax, ViewState& after, const HomeView* home)
                                         ease::ease_out);
     std::erase_if(running_fits_, [ax](const AxesView& f) { return f.axes == ax; });
     running_fits_.push_back(target);
+    return true;
 }
 
 void InputHandler::settle_fits()

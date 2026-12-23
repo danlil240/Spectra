@@ -171,7 +171,7 @@ class InputHandler
     GestureRecognizer* gesture_recognizer() const { return gesture_; }
 
     // Set the data interaction layer (owned externally)
-    void             set_data_interaction(DataInteraction* di) { data_interaction_ = di; }
+    void             set_data_interaction(DataInteraction* di);
     DataInteraction* data_interaction() const { return data_interaction_; }
 
     // Set the transition engine (owned externally by App)
@@ -272,7 +272,14 @@ class InputHandler
     // it back to @p home: animated, and automatic once it gets there, so the
     // plot goes on scaling to new data.  A plot following live data keeps
     // following.  Sets the final views in @p after; the caller records them.
-    void fit_axes(Axes* ax, ViewState& after, const HomeView* home = nullptr);
+    // Returns whether the view is still on its way there (animated).
+    bool fit_axes(Axes* ax, ViewState& after, const HomeView* home = nullptr);
+    // Fit one subplot (its right Y axis too) as one history entry; the axes
+    // linked to it move with it.  The fit of the A key, of a double-click and
+    // of the menus.
+    void fit_axes_with_links(Axes* ax, const char* label);
+    // Zoom to these limits as one history entry, animated; linked axes follow.
+    void zoom_view(Axes* ax, AxisLimits x, AxisLimits y, const char* label);
 
     // True if any interaction animation is running (zoom, pan inertia, auto-fit)
     bool has_active_animations() const;
@@ -432,6 +439,16 @@ class InputHandler
 
     // ─── View history helpers (input_pan_zoom.cpp) ──────────────────────
     void cancel_view_animations(Axes* ax);
+    // The axes linked to @p ax go to @p x, @p y with it: at once, or
+    // (@p animated) in step with its running animation.  @p after gets the
+    // limits they end at.
+    void move_linked(Axes* ax, AxisLimits x, AxisLimits y, bool animated, ViewState& after);
+    // Start the glide after a pan drag released at (x, y).
+    void start_pan_glide(double x, double y);
+    // A drag that is moving the view (pan, right-drag zoom, 3D camera).
+    bool view_drag_active() const;
+    // Drop such a drag and put the view back where it started.
+    void cancel_view_drag();
     // Fits that reached their target become automatic (fit_axes()).
     void settle_fits();
     // True once the left-button pan moved far enough not to be a click.
@@ -690,12 +707,22 @@ class InputHandler
     static constexpr float  RCLICK_AXIS_1D_THRESHOLD_DEG =
         15.0f;   // 2D cone half-angle for pure X/Y
 
-    // Inertial pan tracking: velocity in screen px/sec at drag release
-    double last_move_x_ = 0.0;
-    double last_move_y_ = 0.0;
-    using Clock         = std::chrono::steady_clock;
-    Clock::time_point last_move_time_{};
-    Clock::time_point drag_start_time_{};
+    // Pointer positions of the last PAN_GLIDE_WINDOW of a pan drag (and the
+    // one before it): the speed at the release.
+    using Clock = std::chrono::steady_clock;
+    struct PanSample
+    {
+        Clock::time_point time{};
+        double            x = 0.0;
+        double            y = 0.0;
+    };
+    std::vector<PanSample>                     pan_trail_;
+    Clock::time_point                          drag_start_time_{};
+    static constexpr std::chrono::milliseconds PAN_GLIDE_WINDOW{80};
+    void                                       add_pan_sample(double x, double y);
+
+    // Axes whose animation the axes linked to them follow (move_linked()).
+    std::vector<LivePtr<Axes>> leading_axes_;
 
     // Zoom factor per scroll tick (0.25 = 25% range change per tick)
     static constexpr float ZOOM_FACTOR = 0.25f;
@@ -709,8 +736,8 @@ class InputHandler
     // Auto-fit animation duration (seconds)
     static constexpr float AUTOFIT_ANIM_DURATION = 0.25f;
 
-    // Minimum velocity (data-space units/sec) to trigger inertial pan
-    static constexpr float MIN_INERTIA_VELOCITY = 0.01f;
+    // Slowest release that glides, in pixels per second.
+    static constexpr double MIN_GLIDE_SPEED_PX = 60.0;
 
     // GLFW key constants (to avoid including GLFW in header)
     static constexpr int KEY_R       = 82;

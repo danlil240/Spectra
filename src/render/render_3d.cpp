@@ -416,12 +416,13 @@ void Renderer::render_series3d(Series& series, SeriesGpuData& gpu, const Series3
         series3d_draws_.front().first = part.first;
         series3d_draws_.front().count = part.count;
     }
-    draw_series3d_primitives(gpu, pc, /*overlay=*/false);
+    draw_series3d_primitives(gpu, pc, /*overlay=*/false, part.pass);
 }
 
 void Renderer::draw_series3d_primitives(SeriesGpuData&             gpu,
                                         const SeriesPushConstants& base,
-                                        bool                       overlay)
+                                        bool                       overlay,
+                                        Series3DPart::Pass         pass)
 {
     using Kind = Series3DPrimitive::Kind;
 
@@ -436,7 +437,9 @@ void Renderer::draw_series3d_primitives(SeriesGpuData&             gpu,
             continue;
         const auto available = static_cast<uint32_t>(uploaded) - p.first;
         const auto count = p.kind == Kind::FloorLines ? available : std::min(p.count, available);
-        const bool blend = p.translucent() && !overlay;
+        // The edge pass blends too, so it uses the pipelines without depth writes.
+        const bool edge  = pass == Series3DPart::Pass::Edge;
+        const bool blend = (p.translucent() || edge) && !overlay;
 
         SeriesPushConstants pc = base;
         pc.color[0]            = p.color.r;
@@ -457,6 +460,7 @@ void Renderer::draw_series3d_primitives(SeriesGpuData&             gpu,
                     break;
                 pc.line_width = p.size;
                 pc._pad2[0]   = p.depth_shade;   // line3d.frag
+                pc._pad2[1]   = static_cast<float>(pass);
                 cmd().bind_pipeline(blend ? line3d_transparent_pipeline_ : line3d_pipeline_);
                 cmd().push_constants(pc);
                 cmd().bind_buffer(gpu.ssbo, 0);
@@ -478,6 +482,7 @@ void Renderer::draw_series3d_primitives(SeriesGpuData&             gpu,
                 pc._pad2[1]          = marker.edge_mix;
                 pc.point_size        = per_point && p.flat ? p.grow : p.size + p.grow;
                 pc.dash_total        = p.depth_shade;
+                pc.dash_count        = static_cast<int32_t>(pass);   // scatter3d.frag
                 cmd().bind_pipeline(blend ? scatter3d_transparent_pipeline_ : scatter3d_pipeline_);
                 cmd().push_constants(pc);
                 cmd().bind_buffer(gpu.ssbo, 0);

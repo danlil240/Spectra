@@ -116,6 +116,32 @@ TEST(LogBrowserPanel, DroppedULogOpensAndPlotsIntoAxes)
     EXPECT_EQ(field_count(ax), 2u);
 }
 
+// A drone that moves a centimetre per sample: a float holds latitudes in steps
+// of 0.4 m, which would draw stairs.
+TEST(LogBrowserPanel, GpsPositionsArePlottedExactly)
+{
+    ULogBuilder b;
+    b.add_format("gps:uint64_t timestamp;double lat;");
+    b.add_subscription(0, 1, "gps");
+    const auto lat = [](size_t i) { return 47.3977419 + 1e-7 * static_cast<double>(i); };
+    for (size_t i = 0; i < 20; ++i)
+    {
+        const double v = lat(i);
+        b.add_data(1, 1'000'000 + 100'000 * i, reinterpret_cast<const uint8_t*>(&v), sizeof(v));
+    }
+    const std::string path = b.write_to_file(temp_path("gps.ulg"));
+
+    LogBrowserPanel panel;
+    ASSERT_TRUE(panel.open_file(path)) << panel.status();
+    Figure            fig({.width = 640, .height = 480});
+    const LineSeries* line = panel.plot_field(panel.files()[0].id, 0, &fig.subplot(1, 1, 1));
+    ASSERT_NE(line, nullptr) << panel.status();
+    ASSERT_EQ(line->point_count(), 20u);
+    for (size_t i = 0; i < 20; ++i)
+        EXPECT_NEAR(line->y_offset() + line->y_at(i), lat(i), 1e-12);
+    std::filesystem::remove(path);
+}
+
 TEST(LogBrowserPanel, UsesAxesProviderWithoutTarget)
 {
     LogBrowserPanel panel;   // no registry wired: built-in readers

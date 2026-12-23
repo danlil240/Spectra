@@ -53,6 +53,17 @@ class ULogBuilder
         add_message('A', payload.data(), payload.size());
     }
 
+    // A row of any packed fields.
+    template <class T>
+    void add_row(uint16_t msg_id, uint64_t timestamp, const T& fields)
+    {
+        std::vector<uint8_t> payload(10 + sizeof(T));
+        std::memcpy(payload.data(), &msg_id, 2);
+        std::memcpy(payload.data() + 2, &timestamp, 8);
+        std::memcpy(payload.data() + 10, &fields, sizeof(T));
+        add_message('D', payload.data(), payload.size());
+    }
+
     void add_data(uint16_t msg_id, uint64_t timestamp, std::vector<float> values)
     {
         std::vector<uint8_t> payload;
@@ -211,6 +222,35 @@ TEST(Px4CsvExport, DerivedSignalsExportLikeLoggedFields)
     const Export missing = run_export(path, opts);
     EXPECT_FALSE(missing.ok);
     EXPECT_NE(missing.error.find("roll_error_deg"), std::string::npos) << missing.error;
+    std::filesystem::remove(path);
+}
+
+// A degree in a float has steps of a metre, a microsecond clock steps of minutes.
+TEST(Px4CsvExport, DoublesAndLargeIntegersKeepEveryDigit)
+{
+    struct Row
+    {
+        double  lat;
+        int64_t utc_us;
+        int32_t raw;
+        float   eph;
+    };
+    static_assert(sizeof(Row) == 24);
+    ULogBuilder b;
+    b.add_format("fix:uint64_t timestamp;double lat;int64_t utc_us;int32_t raw;float eph");
+    b.add_subscription(0, 1, "fix");
+    b.add_row(1, 1000000, Row{12.3456789012, 1700000000123456, 123456789, 0.1f});
+    b.add_row(1, 1200000, Row{12.3456789013, 1700000000323456, -1234567936, 1.25f});
+    const std::string path = b.write("digits");
+
+    Px4CsvExportOptions opts;
+    opts.columns   = {"fix.lat", "fix.utc_us", "fix.raw", "fix.eph"};
+    const Export e = run_export(path, opts);
+    ASSERT_TRUE(e.ok) << e.error;
+    EXPECT_EQ(e.csv,
+              "time_s,fix.lat,fix.utc_us,fix.raw,fix.eph\n"
+              "0.000000,12.3456789012,1700000000123456,123456789,0.1\n"
+              "0.200000,12.3456789013,1700000000323456,-1234567936,1.25\n");
     std::filesystem::remove(path);
 }
 

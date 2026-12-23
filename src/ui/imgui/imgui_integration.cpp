@@ -34,6 +34,7 @@
     // Embedded Spectra logo icon
     #include "spectra_icon_embedded.hpp"
 
+    #include "ui/overlay/canvas_overlay_layer.hpp"
     #include "ui/overlay/measure_math.hpp"
     #include "ui/overlay/submenu_placement.hpp"
     #include "ui/theme/glass_draw.hpp"
@@ -435,6 +436,9 @@ void ImGuiIntegration::on_swapchain_recreated(VulkanBackend& backend)
     if (!initialized_)
         return;
 
+    // A host with several canvases calls this between their frames.
+    if (imgui_context_)
+        ImGui::SetCurrentContext(imgui_context_);
     ImGui_ImplVulkan_SetMinImageCount(backend.min_image_count());
 
     // Section 3F constraint 5: If the render pass handle changed (e.g. format
@@ -1180,6 +1184,18 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
             overlay_dl = ImGui::GetWindowDrawList();
         ImGui::End();
         ImGui::PopStyleVar(2);
+    }
+    // Where each figure is visible, as in the layout of the plots.
+    if (layout_manager_)
+    {
+        const SplitPane* root = dock_system_ ? dock_system_->split_view().root() : nullptr;
+        ui::set_figure_area(
+            &figure,
+            root && root->is_leaf() ? root->content_bounds() : layout_manager_->canvas_rect());
+        if (dock_system_ && dock_system_->is_split() && get_figure_ptr_)
+            for (const auto& pane : dock_system_->get_pane_infos())
+                if (const Figure* shown = get_figure_ptr_(pane.figure_index))
+                    ui::set_figure_area(shown, pane.bounds);
     }
     if (data_interaction_)
     {

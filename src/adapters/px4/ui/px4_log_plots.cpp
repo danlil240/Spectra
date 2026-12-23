@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 
 #include "adapters/px4/logs/px4_instances.hpp"
 #include "adapters/px4/logs/px4_plot_kinds.hpp"
@@ -66,6 +67,14 @@ std::vector<Series*> add_timeline(Axes&              ax,
                                           span.t1 - offset,
                                           px4_mode_color_slot(span.nav_state),
                                           span.name));
+    if (events)
+        for (const Px4Dropout& d : timeline.dropouts)
+            added.push_back(add_mode_band(ax,
+                                          d.t0 - offset,
+                                          d.t1 - offset,
+                                          px4_event_color_slot(Px4EventKind::FailsafeOn),
+                                          std::format("Dropout {:.0f} ms", (d.t1 - d.t0) * 1e3),
+                                          kDropoutOpacity));
     if (events)
         for (const Px4Event& ev : timeline.events)
             added.push_back(
@@ -127,6 +136,17 @@ void refit_mode_bands(Axes& ax, std::span<Series* const> series)
 
 // ─── Fields ──────────────────────────────────────────────────────────────
 
+void set_field_samples(LineSeries&         line,
+                       const Px4LogFields& log,
+                       std::vector<double> times,
+                       std::vector<double> values)
+{
+    if (log.valid())
+        px4_break_at_gaps(times, values, px4_dropouts(log.reader()));
+    line.set_x(std::span<const double>(times));
+    line.set_y(std::span<const double>(values));
+}
+
 LineSeries* plot_px4_field(Axes&               ax,
                            const Px4LogFields& log,
                            const std::string&  topic,
@@ -134,21 +154,20 @@ LineSeries* plot_px4_field(Axes&               ax,
                            uint8_t             multi_id,
                            std::string&        error,
                            const std::string&  label,
-                           float               scale)
+                           double              scale)
 {
     std::vector<double> times;
-    std::vector<float>  values;
+    std::vector<double> values;
     if (!log.read(topic, path, -1, multi_id, times, values) || times.empty())
     {
         error = "No samples for " + px4_default_field_label(topic, path, multi_id);
         return nullptr;
     }
-    if (scale != 1.0f)
-        for (float& v : values)
+    if (scale != 1.0)
+        for (double& v : values)
             v *= scale;
     auto& line = ax.line();
-    line.set_x(std::span<const double>(times));
-    line.set_y(std::span<const float>(values));
+    set_field_samples(line, log, std::move(times), std::move(values));
     line.label(label.empty() ? px4_default_field_label(topic, path, multi_id) : label);
     return &line;
 }
@@ -175,8 +194,9 @@ namespace
 struct FieldData
 {
     const AutoPlotField* field{nullptr};
+    const Px4LogFields*  log{nullptr};
     std::vector<double>  times;
-    std::vector<float>   values;
+    std::vector<double>  values;
 };
 
 void draw_time_group(Axes&                   ax,
@@ -189,8 +209,7 @@ void draw_time_group(Axes&                   ax,
         const AutoPlotField& f      = *d.field;
         Axes&                target = f.right_axis ? ax.twinx() : ax;
         auto&                line   = target.line();
-        line.set_x(std::span<const double>(d.times));
-        line.set_y(std::span<const float>(d.values));
+        set_field_samples(line, *d.log, std::move(d.times), std::move(d.values));
         line.label(f.label);
         out.fields.push_back({&line, f.topic, f.key().path(), f.multi_id, f.log_id, f.scale});
     }
@@ -218,8 +237,8 @@ void cut_to_range(const SubplotGroup& group, FieldData& d)
     const size_t from = static_cast<size_t>(lo - d.times.begin());
     const size_t to   = static_cast<size_t>(hi - d.times.begin());
     d.times           = std::vector<double>(lo, hi);
-    d.values          = std::vector<float>(d.values.begin() + static_cast<std::ptrdiff_t>(from),
-                                  d.values.begin() + static_cast<std::ptrdiff_t>(to));
+    d.values          = std::vector<double>(d.values.begin() + static_cast<std::ptrdiff_t>(from),
+                                   d.values.begin() + static_cast<std::ptrdiff_t>(to));
 }
 
 void draw_spectrum_group(Axes&                   ax,
@@ -230,7 +249,8 @@ void draw_spectrum_group(Axes&                   ax,
     for (FieldData& d : data)
     {
         cut_to_range(group, d);
-        SpectrumSeries sp = spectrum_series(d.times, d.values);
+        const std::vector<float> values(d.values.begin(), d.values.end());
+        SpectrumSeries           sp = spectrum_series(d.times, values);
         if (!sp.ok())
         {
             out.warnings.push_back("No spectrum for " + d.field->label + ": " + sp.error);
@@ -250,8 +270,9 @@ void draw_spectrogram_group(Axes& ax, std::vector<FieldData>& data, Px4PresetPlo
     // One image per subplot: the first field.
     if (data.empty())
         return;
-    const FieldData&       d   = data.front();
-    const SpectrogramImage img = spectrogram_image(d.times, d.values);
+    const FieldData&         d = data.front();
+    const std::vector<float> values(d.values.begin(), d.values.end());
+    const SpectrogramImage   img = spectrogram_image(d.times, values);
     if (!img.ok())
     {
         out.warnings.push_back("No spectrogram for " + d.field->label + ": " + img.error);
@@ -279,7 +300,7 @@ void draw_trajectory_group(Axes& ax, const SubplotGroup& group, std::vector<Fiel
             continue;
         auto& line = ax.line();
         line.set_x(std::span<const double>(tr.x));
-        line.set_y(std::span<const float>(tr.y));
+        line.set_y(std::span<const double>(tr.y));
         line.label(data[i + 1].field->label);
     }
     ax.xlabel(group.xlabel.empty() ? "East [m]" : group.xlabel);
@@ -341,7 +362,11 @@ size_t add_comparison_fields(std::vector<SubplotGroup>& groups, const Px4LogFiel
     return added;
 }
 
-std::vector<FieldData> read_group(const SubplotGroup& group, const Px4PlotSources& src)
+// The samples of the group's fields.  A field that never has a value (a motor the
+// vehicle does not have is NaN) is left out and counted in `blank`.
+std::vector<FieldData> read_group(const SubplotGroup&   group,
+                                  const Px4PlotSources& src,
+                                  size_t&               blank)
 {
     std::vector<FieldData> data;
     for (const AutoPlotField& f : group.fields)
@@ -351,11 +376,20 @@ std::vector<FieldData> read_group(const SubplotGroup& group, const Px4PlotSource
             continue;
         FieldData d;
         d.field = &f;
+        d.log   = log;
         if (!log->read(f.topic, f.field, f.array_idx, f.multi_id, d.times, d.values)
             || d.times.empty())
             continue;
-        if (f.scale != 1.0f)
-            for (float& v : d.values)
+        if (group.kind == SubplotKind::Time
+            && std::all_of(d.values.begin(),
+                           d.values.end(),
+                           [](double v) { return std::isnan(v); }))
+        {
+            ++blank;
+            continue;
+        }
+        if (f.scale != 1.0)
+            for (double& v : d.values)
                 v *= f.scale;
         data.push_back(std::move(d));
     }
@@ -470,8 +504,10 @@ Px4PresetPlot plot_px4_group(Axes& ax, SubplotGroup group, const Px4PlotSources&
         out.missing = wanted;
         return out;
     }
-    std::vector<FieldData> data = read_group(one.front(), sources);
-    out.missing                 = wanted > data.size() ? wanted - data.size() : 0;
+    size_t                 blank = 0;
+    std::vector<FieldData> data  = read_group(one.front(), sources, blank);
+    const size_t           found = data.size() + blank;
+    out.missing                  = wanted > found ? wanted - found : 0;
     if (!data.empty() || has_live(one.front(), sources))
         draw_group(ax, one.front(), data, sources, out);
     return out;
@@ -499,13 +535,28 @@ Px4PresetPlot plot_px4_layout(Figure&                   figure,
     if (sources.comparison)
         wanted += add_comparison_fields(groups, *sources.comparison);
 
+    Px4PlotSources reading = sources;
+    Px4LogFields   log;
+    Px4LogFields   comparison;
+    if (sources.log)
+    {
+        log         = sources.log->with_euler_cache();
+        reading.log = &log;
+    }
+    if (sources.comparison)
+    {
+        comparison         = sources.comparison->with_euler_cache();
+        reading.comparison = &comparison;
+    }
+
     // Read every field first: a group whose fields all fail to read is not drawn.
     std::vector<std::pair<const SubplotGroup*, std::vector<FieldData>>> drawn;
     size_t                                                              kept = 0;
     for (const SubplotGroup& g : groups)
     {
-        std::vector<FieldData> data = read_group(g, sources);
-        kept += data.size();
+        size_t                 blank = 0;
+        std::vector<FieldData> data  = read_group(g, reading, blank);
+        kept += data.size() + blank;
         if (!data.empty() || has_live(g, sources))
             drawn.emplace_back(&g, std::move(data));
     }

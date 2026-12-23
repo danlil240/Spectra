@@ -152,7 +152,7 @@ std::optional<DataBinding> parse_data_binding(std::string_view uri, std::string*
             return fail(error, "CSV binding has an empty column name");
         b.source = std::move(*file);
         b.field  = std::move(*column);
-        // Query: key=value pairs separated by '&'.  Only "x" is defined;
+        // Query: key=value pairs separated by '&'.  "x" and "dates" are defined;
         // unknown keys are ignored so newer files still open.
         while (!query.empty())
         {
@@ -168,6 +168,11 @@ std::optional<DataBinding> parse_data_binding(std::string_view uri, std::string*
                 if (!x)
                     return fail(error, "bad percent-encoding in CSV x column");
                 b.x_field = std::move(*x);
+            }
+            else if (const auto dates = pair.substr(eq + 1);
+                     pair.substr(0, eq) == "dates" && (dates == "dmy" || dates == "mdy"))
+            {
+                b.x_dates = std::string(dates);
             }
         }
         return b;
@@ -208,6 +213,8 @@ std::string format_data_binding(const DataBinding& b)
             {
                 out += "?x=";
                 out += encode_component(b.x_field);
+                if (!b.x_dates.empty())
+                    out += "&dates=" + encode_component(b.x_dates);
             }
             out += '#';
             out += encode_component(b.field);

@@ -420,6 +420,10 @@ set(SPECTRA_UNIT_TESTS
     test_tab_title_fit
     test_embed_annotations_c
     test_embed_properties_c
+    test_3d_overlap_gpu
+    test_redraw_shown
+    test_tab_drag_start
+    test_qt_resize_throttle
 )
 
 # Mock transform plugin — shared library loaded by test_plugin_transforms
@@ -654,6 +658,7 @@ set(SPECTRA_GPU_TESTS
     test_figure_export_gpu
     test_offscreen_export_gpu
     test_window_png_export_gpu
+    test_3d_overlap_gpu
 )
 
 foreach(_test ${SPECTRA_UNIT_TESTS})
@@ -1075,6 +1080,29 @@ if(TARGET spectra_qt_adapter)
         add_test(NAME unit_test_qt_runtime_hidpi COMMAND unit_test_qt_runtime_hidpi)
     endif()
     set_tests_properties(unit_test_qt_runtime_hidpi PROPERTIES
+        LABELS "gpu;qt"
+        RESOURCE_LOCK gpu
+        SKIP_RETURN_CODE 77
+        ENVIRONMENT "QT_QPA_PLATFORM=xcb")
+endif()
+
+# QtRuntime with several windows and windows that go away.  Same needs as above.
+if(TARGET spectra_qt_adapter)
+    add_executable(unit_test_qt_runtime_windows unit/test_qt_runtime_windows.cpp)
+    target_link_libraries(unit_test_qt_runtime_windows PRIVATE spectra_qt_adapter GTest::gtest)
+    target_compile_features(unit_test_qt_runtime_windows PRIVATE cxx_std_20)
+    target_include_directories(unit_test_qt_runtime_windows PRIVATE
+        ${CMAKE_SOURCE_DIR}/src
+        ${CMAKE_BINARY_DIR}/generated
+    )
+    find_program(SPECTRA_XVFB_RUN xvfb-run)
+    if(SPECTRA_XVFB_RUN)
+        add_test(NAME unit_test_qt_runtime_windows
+            COMMAND ${SPECTRA_XVFB_RUN} -a $<TARGET_FILE:unit_test_qt_runtime_windows>)
+    else()
+        add_test(NAME unit_test_qt_runtime_windows COMMAND unit_test_qt_runtime_windows)
+    endif()
+    set_tests_properties(unit_test_qt_runtime_windows PROPERTIES
         LABELS "gpu;qt"
         RESOURCE_LOCK gpu
         SKIP_RETURN_CODE 77

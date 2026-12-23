@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <mutex>
 #include <shared_mutex>
 #include <span>
@@ -82,6 +83,12 @@ class DataTransform
                  std::span<const float> y_in,
                  std::vector<float>&    x_out,
                  std::vector<float>&    y_out) const;
+
+    // The result for y given relative to `y_origin` (value = y_origin + y):
+    // it is relative to the returned origin.  Floats hold small changes of a
+    // large value (101325.12 Pa, a UTM northing) only that way.  nullopt: the
+    // transform needs the values themselves.
+    std::optional<double> result_origin(double y_origin) const;
 
     // Apply to a single value (for per-element transforms only).
     // Returns NaN for transforms that require the full array.

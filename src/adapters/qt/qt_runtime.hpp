@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 
 #include <QtCore/QPointF>
 #include <QtGui/QPalette>
@@ -15,6 +16,7 @@
 #include "render/pixel_scale.hpp"
 #include "ui/theme/theme.hpp"
 
+class QObject;
 class QWindow;
 
 namespace spectra
@@ -82,6 +84,9 @@ class QtRuntime
     // width/height are the framebuffer size in pixels: window->size() * devicePixelRatio().
     // The QWindow must have surfaceType() == QSurface::VulkanSurface.
     // Returns true on success.
+    // The window is detached by itself when it is deleted or its native surface goes away
+    // (QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed); attach it again when Qt has made
+    // a new surface.  Its input handler is kept for that.
     bool attach_window(QWindow* window, uint32_t width, uint32_t height);
     void detach_window(QWindow* window);
     bool has_window(QWindow* window) const;
@@ -164,7 +169,7 @@ class QtRuntime
     {
         std::unique_ptr<WindowContext>        window_ctx;
         InputHandler*                         input_handler = nullptr;
-        std::chrono::steady_clock::time_point last_resize_request{};
+        std::chrono::steady_clock::time_point last_resize_rebuild{};
         bool                                  resize_pending           = false;
         uint32_t                              swapchain_recreate_count = 0;
         uint32_t                              frame_skip_count         = 0;
@@ -180,7 +185,23 @@ class QtRuntime
         bool    mouse_down[5] = {};
         float   wheel_x       = 0.0f;
         float   wheel_y       = 0.0f;
+
+#ifdef SPECTRA_USE_IMGUI
+        // Each canvas has its own UI: hover, pressed buttons and the text field with
+        // the keyboard belong to one window.
+        std::unique_ptr<ImGuiIntegration>     imgui_ui;
+        std::chrono::steady_clock::time_point ui_last_frame_time{};
+        bool                                  ui_has_last_frame_time = false;
+#endif
     };
+
+    // Detaches `window` when it goes away.
+    void watch(QWindow* window);
+    // detach_window() without forgetting the input handler.
+    void release_window(QWindow* window);
+#ifdef SPECTRA_USE_IMGUI
+    void create_window_ui(QWindow* window, WindowState& state);
+#endif
 
     WindowState*       find_window_state(QWindow* window);
     const WindowState* find_window_state(QWindow* window) const;
@@ -198,19 +219,17 @@ class QtRuntime
     std::unique_ptr<Renderer>                                  renderer_;
     std::unordered_map<QWindow*, std::unique_ptr<WindowState>> window_states_;
     std::unordered_map<QWindow*, InputHandler*>                pending_input_handlers_;
+    std::unique_ptr<QObject>                                   watcher_;
+    std::unordered_set<QWindow*>                               watched_;
     QWindow*                                                   primary_window_       = nullptr;
     QWindow*                                                   current_frame_window_ = nullptr;
     uint32_t                                                   next_window_id_       = 1;
 
 #ifdef SPECTRA_USE_IMGUI
-    std::unique_ptr<ImGuiIntegration>     imgui_ui_;
-    std::unique_ptr<DataInteraction>      data_interaction_;
-    std::chrono::steady_clock::time_point ui_last_frame_time_{};
-    bool                                  ui_has_last_frame_time_ = false;
+    // One per window, kept until the window is deleted: input handlers point to them,
+    // also while the window is detached.
+    std::unordered_map<QWindow*, std::unique_ptr<DataInteraction>> data_interactions_;
 #endif
-
-    // Debounce: track last resize request time to coalesce rapid resizes.
-    static constexpr std::chrono::milliseconds k_resize_debounce{50};
 };
 
 }   // namespace spectra::adapters::qt

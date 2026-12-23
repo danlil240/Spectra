@@ -106,9 +106,12 @@ LineSeries* Px4LogFileView::plot_field(const std::string& topic,
         browser_.set_status(error, true);
         return nullptr;
     }
-    browser_.set_status(
-        "Plotted " + line->label() + " (" + std::to_string(line->point_count()) + " samples)",
-        false);
+    // Without the points that only break the line.
+    const auto samples = std::count_if(line->y_data().begin(),
+                                       line->y_data().end(),
+                                       [](float y) { return !std::isnan(y); });
+    browser_.set_status("Plotted " + line->label() + " (" + std::to_string(samples) + " samples)",
+                        false);
     return line;
 }
 
@@ -494,7 +497,7 @@ bool Px4LogFileView::add_formula(const std::string& label,
     const std::string text =
         expression.substr(first, expression.find_last_not_of(" \t") - first + 1);
     std::vector<double> times;
-    std::vector<float>  values;
+    std::vector<double> values;
     if (!view_.fields().evaluate_formula_text(text, times, values, error))
         return false;
     // Without a label the plot names the fields, not the whole expression.
@@ -541,17 +544,22 @@ bool Px4LogFileView::add_trajectory(Figure* figure)
 
 bool Px4LogFileView::export_csv(const Figure& figure, const std::string& path)
 {
-    std::string       error;
-    Px4CsvExportStats stats;
-    if (!view_.export_csv(figure, path, error, &stats))
+    std::string              error;
+    Px4CsvExportStats        stats;
+    std::vector<std::string> skipped;
+    if (!view_.export_csv(figure, path, error, &stats, &skipped))
     {
         browser_.set_status("CSV export failed: " + error, true);
         return false;
     }
-    browser_.set_status("Wrote " + std::to_string(stats.rows) + " rows of "
-                            + std::to_string(stats.columns) + " fields to "
-                            + std::filesystem::path(path).filename().string(),
-                        false);
+    std::string text = "Wrote " + std::to_string(stats.rows) + " rows of "
+                       + std::to_string(stats.columns) + " fields to "
+                       + std::filesystem::path(path).filename().string();
+    for (size_t i = 0; i < skipped.size() && i < 3; ++i)
+        text += (i == 0 ? ". Not of this log, left out: " : ", ") + skipped[i];
+    if (skipped.size() > 3)
+        text += " and " + std::to_string(skipped.size() - 3) + " more";
+    browser_.set_status(text, false);
     return true;
 }
 
@@ -571,6 +579,10 @@ void Px4LogFileView::field_plotted(Axes& ax, LineSeries& line, const spectra::lo
     // sidebar): the log's flight modes and events go on the axes, and the
     // field counts for CSV export.
     auto [topic, multi_id] = Px4LogFields::split_topic_key(field.topic);
+    std::vector<double> times;
+    std::vector<double> values;
+    if (view_.fields().read(topic, field.path, -1, multi_id, times, values))
+        set_field_samples(line, view_.fields(), std::move(times), std::move(values));
     view_.adopt(ax, line, std::move(topic), field.path, multi_id);
 }
 
@@ -598,7 +610,9 @@ void Px4LogFileView::draw_mode_names(const Figure& figure) const
         return;
     const ImU32 text =
         ImGui::ColorConvertFloat4ToU32(ui::to_imvec4(ui::theme().text_primary, 0.9f));
-    dl->PushClipRect(ImVec2(vp.x, vp.y), ImVec2(vp.x + vp.w, vp.y + vp.h), true);
+    // Not over the tab strip or a panel when the page of plots is scrolled.
+    const Rect seen = ui::intersect(vp, ui::figure_area(&figure));
+    dl->PushClipRect(ImVec2(seen.x, seen.y), ImVec2(seen.x + seen.w, seen.y + seen.h), true);
     for (const auto& [span, band] : strip.bands)
     {
         const double offset = view_.time_offset();
@@ -805,7 +819,8 @@ void Px4LogFileView::draw(Figure* figure)
     if (ImGui::Checkbox("Events", &events))
         view_.set_show_events(events);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Mark arming, failsafes, parameter changes and warnings");
+        ImGui::SetTooltip(
+            "Mark arming, failsafes, parameter changes, warnings and logging dropouts");
 
     next_control("Export CSV...");
     ImGui::BeginDisabled(figure == nullptr || !browser_.can_ask_save_path());
@@ -820,7 +835,8 @@ void Px4LogFileView::draw(Figure* figure)
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip(
             "Write the fields of this log plotted in the current figure to a CSV file\n"
-            "(time in seconds since boot, one row per logged timestamp)");
+            "as plotted (time from the time origin, converted values), one row per logged\n"
+            "timestamp. Lines of another log and live lines are left out.");
 
     const std::string time = std::string("Time: ") + time_origin_name(origin_);
     next_control(time.c_str());

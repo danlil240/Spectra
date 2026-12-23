@@ -191,7 +191,9 @@ size_t resolve_preset_fields(std::vector<SubplotGroup>& groups,
                         instance_for(alt.topic, alt.field, alt.multi_id, alt.auto_instance);
                     if (!lookup(alt.topic, id, alt.field))
                         continue;
-                    if (f.label == first_default)
+                    if (!alt.label.empty())
+                        f.label = alt.label;
+                    else if (f.label == first_default)
                         f.label = px4_default_field_label(alt.topic, alt.field, id);
                     f.topic     = alt.topic;
                     f.field     = alt.field;

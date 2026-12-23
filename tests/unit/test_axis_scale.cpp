@@ -571,6 +571,22 @@ TEST(ZoomCenter, ZoomLimitsCenteredInAxisSpace)
 
 // ─── Fixed ticks (matplotlib xticks / yticks) ───────────────────────────────
 
+TEST(FixedTicks, LabelsShowThePositionTheyMark)
+{
+    Axes ax;
+    ax.xlim(0.0, 100.0);
+    const auto labels = [&](std::vector<double> t)
+    {
+        ax.xticks(std::move(t));
+        return ax.compute_x_ticks().labels;
+    };
+    using Labels = std::vector<std::string>;
+    EXPECT_EQ(labels({1.25, 40.0, 80.0}), (Labels{"1.25", "40.00", "80.00"}));
+    EXPECT_EQ(labels({3.14159, 50.0}), (Labels{"3.14159", "50.00000"}));
+    EXPECT_EQ(labels({10.0, 20.0}), (Labels{"10", "20"}));
+    EXPECT_EQ(labels({0.1 + 0.2, 0.5}), (Labels{"0.3", "0.5"}));
+}
+
 TEST(FixedTicks, PositionsInsideLimitsWithLabelsOrFormattedValues)
 {
     Axes ax;

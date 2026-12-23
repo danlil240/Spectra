@@ -92,16 +92,16 @@ using spectra::SpectrumSeries;
 struct TrajectorySeries
 {
     std::vector<double> x;
-    std::vector<float>  y;
+    std::vector<double> y;
 };
 
 // Pairs the field (tx, x) with (ty, y): y is linearly resampled onto tx and
 // the samples outside the overlap of the two time ranges (where the resample
 // has no value) are dropped.  Empty when either input is empty.
 [[nodiscard]] inline TrajectorySeries trajectory_series(std::span<const double> tx,
-                                                        std::span<const float>  x,
+                                                        std::span<const double> x,
                                                         std::span<const double> ty,
-                                                        std::span<const float>  y)
+                                                        std::span<const double> y)
 {
     TrajectorySeries out;
     const size_t     nx = std::min(tx.size(), x.size());
@@ -109,7 +109,7 @@ struct TrajectorySeries
     if (nx == 0 || ny == 0)
         return out;
 
-    const std::vector<float> y_on_x =
+    const std::vector<double> y_on_x =
         resample_linear(SignalView{ty.first(ny), y.first(ny)}, tx.first(nx));
     out.x.reserve(nx);
     out.y.reserve(nx);

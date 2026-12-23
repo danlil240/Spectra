@@ -7,9 +7,11 @@
 
 #include <spectra/axes.hpp>
 
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "adapters/px4/logs/px4_plot_kinds.hpp"
@@ -58,7 +60,9 @@ struct FieldAlternative
     bool auto_instance{false};
     // Scale of this source when it differs from the field's (a field PX4 renamed
     // and changed units: roll_body in rad became the derived roll_deg).
-    std::optional<float> scale{};
+    std::optional<double> scale{};
+    // Label when this source is used; empty: the field's own.
+    std::string label{};
 };
 
 struct AutoPlotField
@@ -73,7 +77,7 @@ struct AutoPlotField
     bool        auto_instance{false};
     uint8_t     log_id{0};   // 0 primary log, 1 comparison log (see SeriesKey)
     std::string label;
-    float       scale{1.0f};   // applied to the extracted values (unit conversion)
+    double      scale{1.0};    // applied to the extracted values (unit conversion)
     bool        live{false};   // samples come from the live MAVLink link
     // Drawn against the subplot's right (twin) Y axis.
     bool right_axis{false};
@@ -82,7 +86,7 @@ struct AutoPlotField
     std::vector<FieldAlternative> alternatives;
 
     std::vector<double> times;
-    std::vector<float>  values;
+    std::vector<double> values;
 
     SeriesKey key() const { return {topic, field, array_idx, multi_id, log_id}; }
 };
@@ -122,7 +126,7 @@ struct SubplotGroup
     {
         std::string         label;
         std::vector<double> x;
-        std::vector<float>  y;
+        std::vector<double> y;
     };
     std::vector<DerivedLine> derived;
     // Spectrogram: the image, and the time offset it was last drawn with.
@@ -132,6 +136,7 @@ struct SubplotGroup
     const spectra::Axes*                derived_axes{nullptr};
     bool                                derived_dirty{true};
     // Trajectory: the box of the track, and the limits last set to show it to scale.
+    bool                track_known{false};
     spectra::AxisLimits track_x{}, track_y{};
     spectra::AxisLimits scaled_x{}, scaled_y{};
 
@@ -141,5 +146,40 @@ struct SubplotGroup
     bool                 style_dirty{true};
     const spectra::Axes* styled_axes{nullptr};
 };
+
+// Keeps a track to scale while the plot area changes size and after "fit to data".
+// `group` remembers the box of the track, (x, y) at the first call, and the limits
+// it returned last.  Nothing to set when (x, y) is right already, the plot area has
+// no size yet, or (x, y) is a view the user chose (pan, zoom).
+[[nodiscard]] inline std::optional<std::pair<spectra::AxisLimits, spectra::AxisLimits>>
+next_track_limits(SubplotGroup&              group,
+                  const spectra::AxisLimits& x,
+                  const spectra::AxisLimits& y,
+                  float                      w,
+                  float                      h)
+{
+    if (!(w > 0.0f) || !(h > 0.0f))
+        return std::nullopt;
+    const auto same = [](const spectra::AxisLimits& a, const spectra::AxisLimits& b)
+    {
+        const double tol = 1e-6 * std::abs(b.max - b.min);
+        return std::abs(a.min - b.min) <= tol && std::abs(a.max - b.max) <= tol;
+    };
+    if (!group.track_known)
+    {
+        group.track_known = true;
+        group.track_x     = x;
+        group.track_y     = y;
+    }
+    else if (!(same(x, group.scaled_x) && same(y, group.scaled_y))
+             && !(same(x, group.track_x) && same(y, group.track_y)))
+        return std::nullopt;
+    const auto to  = equal_scale_limits(group.track_x, group.track_y, w, h);
+    group.scaled_x = to.first;
+    group.scaled_y = to.second;
+    if (same(x, to.first) && same(y, to.second))
+        return std::nullopt;
+    return to;
+}
 
 }   // namespace spectra::px4

@@ -462,6 +462,9 @@ class Axes : public AxesBase
     /// @brief Choose how auto_fit() computes limits.
     void autoscale_mode(AutoscaleMode mode);
     /// @brief Show only the most recent @p seconds of x data and follow new data (streaming).
+    ///
+    /// Axes that share x (sharex(), a twinx() twin) show one window: it is set,
+    /// paused and resumed on all of them and ends at the newest sample of any.
     void presented_buffer(float seconds);
     /// @brief Pin the right edge of the presented buffer window.
     void set_presented_buffer_right_edge(double x);
@@ -623,7 +626,8 @@ class Axes : public AxesBase
     }
     float presented_buffer_seconds() const { return presented_buffer_seconds_.value_or(0.0f); }
     /// Right edge the live window follows: the pinned right edge when one is
-    /// set, else the latest x sample.  nullopt without a presented buffer or data.
+    /// set, else the latest x sample of the axes that share x.  nullopt without a presented buffer
+    /// or data.
     std::optional<double> presented_buffer_head() const;
     /// The pinned right edge (set_presented_buffer_right_edge()), if any.
     std::optional<double> presented_buffer_right_edge() const

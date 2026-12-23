@@ -105,19 +105,21 @@ void main() {
     v_line_length = seg_length;
     v_along_line = along * seg_length;
 
-    // Compute cumulative distance along the polyline for dash patterns.
-    // Walk backwards through the SSBO to sum actual screen-space segment
-    // lengths. Cap the walk at 512 segments to bound GPU cost.
+    // Distance along the polyline up to this segment, for dash patterns only:
+    // it walks backwards through the SSBO to sum the screen-space segment
+    // lengths, at most 512 to bound the cost.
     float cumul = 0.0;
-    int walk_limit = min(segment_index, 512);
-    for (int i = segment_index - 1; i >= segment_index - walk_limit; --i) {
-        vec3 a = points[i].xyz     + data_offset;
-        vec3 b = points[i + 1].xyz + data_offset;
-        vec4 ca = vp * (model * vec4(a, 1.0));
-        vec4 cb = vp * (model * vec4(b, 1.0));
-        vec2 sa = (ca.xy / ca.w * 0.5 + 0.5) * viewport_size;
-        vec2 sb = (cb.xy / cb.w * 0.5 + 0.5) * viewport_size;
-        cumul += length(sb - sa);
+    if (dash_count > 0) {
+        int walk_limit = min(segment_index, 512);
+        for (int i = segment_index - 1; i >= segment_index - walk_limit; --i) {
+            vec3 a = points[i].xyz     + data_offset;
+            vec3 b = points[i + 1].xyz + data_offset;
+            vec4 ca = vp * (model * vec4(a, 1.0));
+            vec4 cb = vp * (model * vec4(b, 1.0));
+            vec2 sa = (ca.xy / ca.w * 0.5 + 0.5) * viewport_size;
+            vec2 sb = (cb.xy / cb.w * 0.5 + 0.5) * viewport_size;
+            cumul += length(sb - sa);
+        }
     }
     v_cumulative_dist = cumul + along * seg_length;
     v_model_pos = mix(mp0.xyz, mp1.xyz, along);

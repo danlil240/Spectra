@@ -158,6 +158,9 @@ class CsvProvider final : public DataProvider
     // unless it is the only one.
     static int x_column(const CsvData& data);
 
+    // The same file read another way (csv_with_date_order()): its entry stays.
+    void replace_data(const std::string& path, std::shared_ptr<const CsvData> data);
+
     // Id of the loaded file at `path`, 0 when it is not loaded.
     uint64_t file_id(const std::string& path) const;
     // Plot the file's columns against `column` from now on (-1: the row

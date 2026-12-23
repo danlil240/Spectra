@@ -320,7 +320,7 @@ const std::string& ULogFilePanel::field_hover_text(const ULogReader&     reader,
         && field_hover_.key == key)
         return field_hover_.text;
     std::vector<double> times;
-    std::vector<float>  values;
+    std::vector<double> values;
     const std::string   type = log_field_type(reader, topic, path);
     field_hover_.generation  = reader.generation();
     field_hover_.log_id      = log_id;

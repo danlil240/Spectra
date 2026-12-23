@@ -97,7 +97,11 @@ GpuBuffer GpuBuffer::create(VkDevice              device,
     // Persistently map host-visible buffers
     if (memory_properties & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)
     {
-        vkMapMemory(device, buf.memory_, 0, size, 0, &buf.mapped_);
+        if (vkMapMemory(device, buf.memory_, 0, size, 0, &buf.mapped_) != VK_SUCCESS)
+        {
+            buf.mapped_ = nullptr;
+            throw std::runtime_error("Failed to map buffer memory");
+        }
     }
 
     return buf;

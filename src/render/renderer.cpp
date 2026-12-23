@@ -650,6 +650,8 @@ bool Renderer::init()
 
     // Create frame UBO buffer
     frame_ubo_buffer_ = backend_.create_buffer(BufferUsage::Uniform, sizeof(FrameUBO));
+    if (!frame_ubo_buffer_)
+        return false;
 
     // Initialize text renderer — prefer embedded font data (zero file dependencies),
     // fall back to disk paths for development builds.

@@ -436,6 +436,9 @@ class VulkanBackend : public Backend
     std::vector<uint64_t> ubo_slot_submit_;
     bool                  ubo_overflow_logged_ = false;
 
+    void report_no_buffer_memory(VkDeviceSize size_bytes, const char* reason);
+    bool no_buffer_memory_logged_ = false;
+
     // Pending framebuffer capture (filled by end_frame between submit and present)
     struct PendingCapture
     {
@@ -456,6 +459,12 @@ class VulkanBackend : public Backend
 
     // Current frame state
     VkPipelineLayout current_pipeline_layout_ = VK_NULL_HANDLE;
+    // The buffer bound last does not exist, for example because there was no
+    // memory for it: what would be drawn now is left out, as it would read the
+    // buffer bound before.
+    bool             geometry_missing_        = false;
+    bool             indices_missing_         = false;
+    bool             pipeline_reads_buffer_   = true;   // image quads do not
     VkInstance       external_instance_       = VK_NULL_HANDLE;
     bool             owns_instance_           = true;
 };

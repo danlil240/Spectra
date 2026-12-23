@@ -381,6 +381,8 @@ void VulkanBackend::begin_render_pass(const Color& clear_color)
     }
 
     vkCmdBeginRenderPass(active_window_->current_cmd, &info, VK_SUBPASS_CONTENTS_INLINE);
+    geometry_missing_ = false;
+    indices_missing_  = false;
 }
 
 void VulkanBackend::end_render_pass()
@@ -397,6 +399,9 @@ void VulkanBackend::bind_pipeline(PipelineHandle handle)
         auto layout_it = pipeline_layouts_.find(handle.id);
         current_pipeline_layout_ =
             (layout_it != pipeline_layouts_.end()) ? layout_it->second : pipeline_layout_;
+        const auto type_it     = pipeline_types_.find(handle.id);
+        pipeline_reads_buffer_ =
+            type_it == pipeline_types_.end() || type_it->second != PipelineType::Image2D;
     }
 }
 
@@ -404,10 +409,16 @@ void VulkanBackend::bind_buffer(BufferHandle handle, uint32_t binding)
 {
     auto it = buffers_.find(handle.id);
     if (it == buffers_.end())
+    {
+        geometry_missing_ = true;
         return;
+    }
 
     auto& entry    = it->second;
     entry.last_use = frame_counter_ + 1;   // the submission being recorded
+    if (entry.usage != BufferUsage::Uniform)
+        geometry_missing_ =
+            entry.usage == BufferUsage::Storage && entry.descriptor_set == VK_NULL_HANDLE;
 
     VkPipelineLayout layout =
         current_pipeline_layout_ ? current_pipeline_layout_ : pipeline_layout_;
@@ -447,7 +458,8 @@ void VulkanBackend::bind_buffer(BufferHandle handle, uint32_t binding)
 void VulkanBackend::bind_index_buffer(BufferHandle handle)
 {
     auto it = buffers_.find(handle.id);
-    if (it == buffers_.end())
+    indices_missing_ = it == buffers_.end();
+    if (indices_missing_)
         return;
 
     auto& entry    = it->second;
@@ -541,6 +553,8 @@ void VulkanBackend::set_line_width(float width)
 
 void VulkanBackend::draw(uint32_t vertex_count, uint32_t first_vertex)
 {
+    if (geometry_missing_ && pipeline_reads_buffer_)
+        return;
     vkCmdDraw(active_window_->current_cmd, vertex_count, 1, first_vertex, 0);
 }
 
@@ -549,6 +563,8 @@ void VulkanBackend::draw_instanced(uint32_t vertex_count,
                                    uint32_t first_vertex,
                                    uint32_t first_instance)
 {
+    if (geometry_missing_ && pipeline_reads_buffer_)
+        return;
     vkCmdDraw(active_window_->current_cmd,
               vertex_count,
               instance_count,
@@ -558,6 +574,8 @@ void VulkanBackend::draw_instanced(uint32_t vertex_count,
 
 void VulkanBackend::draw_indexed(uint32_t index_count, uint32_t first_index, int32_t vertex_offset)
 {
+    if (geometry_missing_ || indices_missing_)
+        return;
     vkCmdDrawIndexed(active_window_->current_cmd, index_count, 1, first_index, vertex_offset, 0);
 }
 
@@ -567,6 +585,8 @@ void VulkanBackend::draw_indexed_instanced(uint32_t index_count,
                                            int32_t  vertex_offset,
                                            uint32_t first_instance)
 {
+    if (geometry_missing_ || indices_missing_)
+        return;
     vkCmdDrawIndexed(active_window_->current_cmd,
                      index_count,
                      instance_count,

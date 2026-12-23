@@ -36,6 +36,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <stdexcept>
+#include <utility>
 
 #define VMA_IMPLEMENTATION
 #include <vk_mem_alloc.h>
@@ -1317,8 +1318,16 @@ void VulkanBackend::free_buffer_memory(BufferMemory& mem)
 BufferHandle VulkanBackend::create_buffer(BufferUsage usage, size_t size_bytes)
 {
     BufferEntry entry;
-    static_cast<BufferMemory&>(entry) = create_buffer_memory(usage, size_bytes);
-    entry.usage                       = usage;
+    try
+    {
+        static_cast<BufferMemory&>(entry) = create_buffer_memory(usage, size_bytes);
+    }
+    catch (const std::exception& e)
+    {
+        report_no_buffer_memory(size_bytes, e.what());
+        return {};
+    }
+    entry.usage = usage;
 
     BufferHandle h;
     h.id = next_buffer_id_++;
@@ -1333,6 +1342,18 @@ BufferHandle VulkanBackend::create_buffer(BufferUsage usage, size_t size_bytes)
 
     buffers_.emplace(h.id, std::move(entry));
     return h;
+}
+
+void VulkanBackend::report_no_buffer_memory(VkDeviceSize size_bytes, const char* reason)
+{
+    // What failed is usually tried again for every frame.
+    if (std::exchange(no_buffer_memory_logged_, true))
+        return;
+    SPECTRA_LOG_ERROR("vulkan",
+                      "No GPU memory for a buffer of {} bytes ({}). What needs it is not drawn or "
+                      "not updated. Further failures are not reported",
+                      size_bytes,
+                      reason);
 }
 
 void VulkanBackend::destroy_buffer(BufferHandle handle)
@@ -1453,9 +1474,7 @@ void VulkanBackend::prepare_buffer_write(BufferEntry& entry, VkDeviceSize offset
             }
             catch (const std::exception& e)
             {
-                SPECTRA_LOG_ERROR(
-                    "vulkan",
-                    "upload_buffer: no memory for a second copy: " + std::string(e.what()));
+                report_no_buffer_memory(entry.gpu_buffer.size(), e.what());
             }
         }
         if (spare != entry.spares.end())

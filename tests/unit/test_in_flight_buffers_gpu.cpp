@@ -13,6 +13,7 @@
 #include <spectra/app.hpp>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/logger.hpp>
 #include <spectra/series.hpp>
 #include <vector>
 
@@ -268,6 +269,51 @@ TEST_F(InFlightBuffers, PartialWriteKeepsTheRestOfTheBuffer)
             EXPECT_EQ(lit(part * 20 + 14), place[part] == 1) << "part " << part;
         }
     }
+}
+
+// Without memory for a buffer the frame goes on, without the draws that need it:
+// they must not read the buffer bound before.
+TEST_F(InFlightBuffers, DrawsWithoutTheirBufferAreLeftOut)
+{
+    auto       errors = std::make_shared<int>(0);
+    const auto sink   = Logger::instance().add_sink(
+        [errors](const Logger::LogEntry& e) { *errors += e.level >= LogLevel::Error ? 1 : 0; });
+
+    constexpr size_t TOO_MUCH = size_t{1} << 50;
+    BufferHandle     none;
+    for (const BufferUsage usage : {BufferUsage::Storage, BufferUsage::Vertex, BufferUsage::Index})
+    {
+        ASSERT_NO_THROW(none = backend_->create_buffer(usage, TOO_MUCH));
+        EXPECT_FALSE(none);
+    }
+    EXPECT_EQ(*errors, 1) << "said once, not for every buffer of every frame";
+    Logger::instance().remove_sink(sink);
+
+    const auto         verts = quad(0.0f, 8.0f);
+    const BufferHandle vb    = backend_->create_buffer(BufferUsage::Vertex, sizeof(verts));
+    backend_->upload_buffer(vb, verts.data(), sizeof(verts));
+    const std::array<uint32_t, 6> indices{0, 1, 2, 3, 4, 5};
+    const BufferHandle ib = backend_->create_buffer(BufferUsage::Index, sizeof(indices));
+    backend_->upload_buffer(ib, indices.data(), sizeof(indices));
+
+    ASSERT_TRUE(begin());
+    backend_->bind_buffer(vb, 0);
+    backend_->draw(6);
+
+    SeriesPushConstants black{};
+    black.color[3] = 1.0f;
+    black.opacity  = 1.0f;
+    backend_->push_constants(black);
+    backend_->bind_index_buffer(none);
+    backend_->draw_indexed(6);
+    backend_->bind_index_buffer(ib);
+    backend_->upload_buffer(none, verts.data(), sizeof(verts));
+    backend_->bind_buffer(none, 0);
+    backend_->draw(6);
+    backend_->draw_instanced(6, 1);
+    backend_->draw_indexed(6);
+    end();
+    EXPECT_TRUE(lit(4)) << "a draw used the buffer bound before";
 }
 
 // A plot whose points arrive over many frames ends up as the same picture as one

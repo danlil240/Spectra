@@ -86,4 +86,21 @@ TEST(ZoomLevel, DegenerateRangesReportHundredPercent)
     EXPECT_DOUBLE_EQ(zoom_level_for_ranges(-1.0, 10.0), 1.0);
 }
 
+// Two files opened one after the other: each has one series in its first axes,
+// but the extents of the first are not those of the second.
+TEST(WindowDefaults, ZoomExtentsBelongToTheAxesAndDataTheyWereTakenFrom)
+{
+    Figure a, b;
+    Axes&  ax = a.subplot(1, 1, 1);
+    Axes&  bx = b.subplot(1, 1, 1);
+    auto&  la = ax.line(std::vector<float>{0, 22}, std::vector<float>{0, 1});
+    bx.line(std::vector<float>{0, 300}, std::vector<float>{0, 1});
+    const auto key = zoom_data_key(ax);
+    EXPECT_NE(key, zoom_data_key(bx));
+    EXPECT_EQ(key, zoom_data_key(ax));
+    la.append(500.0f, 2.0f);
+    la.clear_dirty();   // uploaded before the next look at it
+    EXPECT_NE(key, zoom_data_key(ax));
+}
+
 }   // namespace spectra

@@ -685,23 +685,11 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
 
             auto& zoom_vm = fig_mgr.active_state();
 
-            // Invalidate cache when series count changes or any series is dirty
-            size_t series_count = ax->series().size();
-            bool   needs_recompute =
-                !zoom_vm.zoom_cache_valid() || series_count != zoom_vm.cached_zoom_series_count();
-            if (!needs_recompute)
-            {
-                for (auto& s : ax->series())
-                {
-                    if (s && s->is_dirty())
-                    {
-                        needs_recompute = true;
-                        break;
-                    }
-                }
-            }
-
-            if (needs_recompute)
+            // The state of the active tab may still be another figure's while
+            // tabs switch: the extents count only for the axes and the data
+            // they were taken from.
+            const std::uint64_t zoom_data = zoom_data_key(*ax);
+            if (!zoom_vm.zoom_cache_valid() || zoom_data != zoom_vm.zoom_cache_key())
             {
                 float data_min   = std::numeric_limits<float>::infinity();
                 float data_max   = -std::numeric_limits<float>::infinity();
@@ -731,7 +719,7 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
                     else if (auto* sc = dynamic_cast<ScatterSeries*>(s.get()))
                         accumulate(*sc);
                 }
-                zoom_vm.set_zoom_cache(data_min, data_max, series_count);
+                zoom_vm.set_zoom_cache(data_min, data_max, zoom_data);
                 zoom_vm.set_zoom_cache_y(data_y_min, data_y_max);
             }
 

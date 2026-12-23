@@ -215,7 +215,7 @@ TEST(FigureViewModelTest, ZoomCacheAccessors)
     EXPECT_TRUE(vm.zoom_cache_valid());
     EXPECT_FLOAT_EQ(vm.cached_data_min(), -100.0f);
     EXPECT_FLOAT_EQ(vm.cached_data_max(), 100.0f);
-    EXPECT_EQ(vm.cached_zoom_series_count(), 5u);
+    EXPECT_EQ(vm.zoom_cache_key(), 5u);
 
     vm.invalidate_zoom_cache();
     EXPECT_FALSE(vm.zoom_cache_valid());
@@ -293,7 +293,7 @@ TEST(FigureViewModelTest, DefaultPerFigureViewState)
     EXPECT_EQ(vm.home_limits_for(&ax), nullptr);
     EXPECT_FLOAT_EQ(vm.cached_data_min(), 0.0f);
     EXPECT_FLOAT_EQ(vm.cached_data_max(), 0.0f);
-    EXPECT_EQ(vm.cached_zoom_series_count(), 0u);
+    EXPECT_EQ(vm.zoom_cache_key(), 0u);
     EXPECT_FALSE(vm.zoom_cache_valid());
 }
 

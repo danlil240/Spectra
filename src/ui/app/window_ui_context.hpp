@@ -187,7 +187,7 @@ struct WindowUIContext
     Figure*  per_window_active_figure    = nullptr;
     FigureId per_window_active_figure_id = INVALID_FIGURE_ID;
 
-    // NOTE: cached_data_min/max, cached_zoom_series_count, zoom_cache_valid
+    // NOTE: cached_data_min/max, zoom_cache_key, zoom_cache_valid
     // have been migrated to FigureViewModel (per-figure state).
 #endif
 

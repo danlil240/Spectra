@@ -27,9 +27,12 @@ class HeartbeatMonitor
     void tick(DaemonContext& ctx);
 
    private:
+    static constexpr auto REAP_INTERVAL = std::chrono::milliseconds(100);
+
     std::chrono::milliseconds             agent_timeout_;
     std::chrono::milliseconds             check_interval_;
     std::chrono::steady_clock::time_point last_check_;
+    std::chrono::steady_clock::time_point last_reap_;
 };
 
 }   // namespace spectra::daemon

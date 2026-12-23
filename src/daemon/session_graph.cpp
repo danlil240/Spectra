@@ -18,12 +18,12 @@ ipc::WindowId SessionGraph::add_agent(ipc::ProcessId pid, int connection_fd)
     return wid;
 }
 
-ipc::WindowId SessionGraph::claim_pending_agent(int connection_fd)
+ipc::WindowId SessionGraph::claim_pending_agent(int connection_fd, ipc::WindowId wanted)
 {
     std::lock_guard lock(mu_);
     for (auto& [wid, agent] : agents_)
     {
-        if (agent.connection_fd == -1)
+        if (agent.connection_fd == -1 && (wanted == ipc::INVALID_WINDOW || wanted == wid))
         {
             agent.connection_fd  = connection_fd;
             agent.last_heartbeat = std::chrono::steady_clock::now();

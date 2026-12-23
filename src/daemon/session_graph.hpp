@@ -42,10 +42,12 @@ class SessionGraph
     // Register a new agent. Returns the assigned WindowId.
     ipc::WindowId add_agent(ipc::ProcessId pid, int connection_fd);
 
-    // Claim a pre-registered agent slot (connection_fd == -1).
+    // Claim a pre-registered agent slot (connection_fd == -1): @p wanted's, or
+    // any when @p wanted is INVALID_WINDOW.
     // Returns the WindowId of the claimed slot, or INVALID_WINDOW if none available.
     // Updates the slot's connection_fd and heartbeat.
-    ipc::WindowId claim_pending_agent(int connection_fd);
+    ipc::WindowId claim_pending_agent(int           connection_fd,
+                                      ipc::WindowId wanted = ipc::INVALID_WINDOW);
 
     // Remove an agent by window ID. Returns its assigned figures.
     std::vector<uint64_t> remove_agent(ipc::WindowId wid);

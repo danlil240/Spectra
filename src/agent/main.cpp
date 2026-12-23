@@ -301,15 +301,17 @@ int main(int argc, char* argv[])
                       << "Options:\n"
                       << "  --socket <path>  Unix socket path to connect to\n"
                       << "  --cascade-index <n>  Offset the window n cascade steps\n"
+                      << "  --window <id>    The backend's window this process is for\n"
                       << "  --version, -v    Print version and exit\n"
                       << "  --help, -h       Show this help\n";
             return 0;
         }
     }
 
-    // Parse --socket <path> and --cascade-index <n> arguments
-    std::string socket_path;
-    int         cascade_index = 0;
+    // Parse --socket <path>, --cascade-index <n> and --window <id> arguments
+    std::string            socket_path;
+    int                    cascade_index = 0;
+    spectra::ipc::WindowId spawned_for   = spectra::ipc::INVALID_WINDOW;
     for (int i = 1; i < argc; ++i)
     {
         const std::string arg = argv[i];
@@ -321,6 +323,17 @@ int main(int argc, char* argv[])
                 return 2;
             }
             socket_path = argv[++i];
+        }
+        else if (arg == "--window")
+        {
+            char* end = nullptr;
+            if (i + 1 < argc)
+                spawned_for = std::strtoull(argv[++i], &end, 10);
+            if (!end || *end != '\0' || end == argv[i])
+            {
+                std::cerr << "[spectra-window] --window requires an integer argument\n";
+                return 2;
+            }
         }
         else if (arg == "--cascade-index")
         {
@@ -387,6 +400,7 @@ int main(int argc, char* argv[])
     {
         spectra::ipc::Message hello_msg;
         hello_msg.header.type        = spectra::ipc::MessageType::HELLO;
+        hello_msg.header.window_id   = spawned_for;
         hello_msg.payload            = spectra::ipc::encode_hello(hello);
         hello_msg.header.payload_len = static_cast<uint32_t>(hello_msg.payload.size());
         if (!conn->send(hello_msg))
@@ -901,8 +915,9 @@ int main(int argc, char* argv[])
     // Phase 5: Main loop — SessionRuntime + IPC polling
     // ═══════════════════════════════════════════════════════════════════════
 
-    auto last_heartbeat     = std::chrono::steady_clock::now();
     auto heartbeat_interval = std::chrono::milliseconds(heartbeat_ms);
+    // The first one goes at once: it tells the backend that the window opened.
+    auto last_heartbeat = std::chrono::steady_clock::now() - heartbeat_interval;
 
     // Timeline transport sent to the app (SET_ANIM_PLAYBACK) and the IPC
     // figures whose timeline was auto-started once.

@@ -1,15 +1,18 @@
-"""Other threads use the session while one waits for its windows."""
+"""A session that waits for its windows: other threads use it, windows fail."""
 
 import os
 import sys
 import threading
 import time
+import types
+import warnings
 
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from spectra import _easy  # noqa: E402
+from spectra._session import Session  # noqa: E402
 from tests.test_ipc_roundtrip import backend_session, session  # noqa: E402,F401
 
 
@@ -64,3 +67,28 @@ def test_a_curve_follows_its_slider_at_the_rate_of_the_display(session, monkeypa
 
 def test_a_slider_at_rest_is_read_seldom():
     assert _easy._knob_poll_interval(float("inf")) >= 0.05
+
+
+def test_a_window_that_did_not_open_is_reported(monkeypatch):
+    from spectra._codec import PayloadEncoder
+    from spectra import _protocol as P
+
+    session = object.__new__(Session)
+    session._closed = True
+    fig = types.SimpleNamespace(_id=4, _visible=True)
+    session._figures = [fig]
+
+    def closed(reason):
+        enc = PayloadEncoder()
+        enc.put_u64(P.TAG_FIGURE_ID, 4)
+        enc.put_string(P.TAG_REASON, reason)
+        fig._visible = True
+        session._handle_event(
+            {"header": {"type": P.EVT_WINDOW_CLOSED}, "payload": enc.take()})
+        assert not fig._visible
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        closed("user_close")
+    with pytest.warns(RuntimeWarning, match="did not open .exit code 1."):
+        closed("failed to start: exit code 1")

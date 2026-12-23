@@ -32,6 +32,9 @@ struct ClientSlot
     bool       is_source_client = false;   // true = app pushing figures (not a render agent)
     ClientType client_type      = ClientType::UNKNOWN;
     uint64_t   client_id        = 0;   // monotonic, set on accept
+    // A window: it sent a heartbeat, so it opened; and the backend told it to close.
+    bool opened  = false;
+    bool closing = false;
     // The figures an app sent, until it is told to end.
     std::vector<uint64_t> app_figures;
     // Every figure an app sent, by the id the app gives it.  Each app numbers
@@ -215,6 +218,10 @@ void drop_ended_figures(DaemonContext& ctx);
 // Whether another client is connected, or a window shows a figure that the app
 // @p slot did not send.
 bool others_use_backend(const DaemonContext& ctx, const ClientSlot& slot);
+
+// The reason of EVT_WINDOW_CLOSED for a window whose process ended (@p how) or
+// whose connection was lost before it opened.  Clients look for the first words.
+std::string failed_to_start(const std::string& how);
 
 // Release everything a client slot owns before the slot is erased: removes its
 // agent from the session graph (notifying Python clients about orphaned

@@ -214,6 +214,91 @@ TEST(AppWindows, ABusyWindowIsNotClosed)
     EXPECT_FALSE(b.graph.figures_for_window(b.clients[0].window_id).empty());
 }
 
+namespace
+{
+// What @p client is told about a window that closed; empty when nothing.
+std::string closed_reason(ipc::Connection& client)
+{
+    if (!has_message(client))
+        return {};
+    const auto m = client.recv();
+    if (!m || m->header.type != ipc::MessageType::EVT_WINDOW_CLOSED)
+        return {};
+    const auto evt = ipc::decode_evt_window_closed(m->payload);
+    return evt ? evt->reason : std::string{};
+}
+}   // namespace
+
+// The client waits for its window in show(), and heard of it after 15 s, as if
+// the user had closed it.
+TEST(AppWindows, AWindowThatCannotStartIsReportedAsThat)
+{
+#ifdef _WIN32
+    GTEST_SKIP() << "needs a program that ends at once whatever its arguments";
+#else
+    FakeBackend b;
+    const auto  python = b.connect(daemon::ClientType::PYTHON);
+    b.processes.set_agent_path("false");   // ends with code 1, before it connects
+    b.processes.set_socket_path("/tmp/none.sock");
+    b.graph.register_figure(7, "f");
+    const auto wid = b.graph.add_agent(0, -1);
+    b.graph.assign_figure(7, wid);
+    ASSERT_GT(b.processes.spawn_agent_for_window(wid), 0);
+
+    daemon::HeartbeatMonitor monitor;
+    std::string              reason;
+    const auto               end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (reason.empty() && std::chrono::steady_clock::now() < end)
+    {
+        monitor.tick(b.ctx);
+        reason = closed_reason(*python);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    EXPECT_EQ(reason, "failed to start: exit code 1");
+    EXPECT_TRUE(b.graph.is_empty());
+#endif
+}
+
+TEST(AppWindows, AWindowLostBeforeItOpenedFailedToStart)
+{
+    FakeBackend b;
+    const auto  python = b.connect(daemon::ClientType::PYTHON);
+    {
+        FakeWindow window = python_window(b);
+        window.crashes();   // no Vulkan driver, say
+        EXPECT_EQ(closed_reason(*python).rfind("failed to start", 0), 0u);
+    }
+    {
+        FakeWindow window = python_window(b);
+        daemon::handle_heartbeat(b.ctx, b.clients[window.slot], {});
+        window.crashes();
+        EXPECT_EQ(closed_reason(*python), "agent_lost");
+    }
+}
+
+// Each window process takes the window it was spawned for.
+TEST(AppWindows, AWindowProcessTakesItsOwnWindow)
+{
+    FakeBackend b;
+    for (int i = 0; i < 5; ++i)
+        b.graph.add_agent(0, -1);
+    for (const ipc::WindowId wid : {3, 1, 5, 2, 4})
+    {
+        const size_t slot = b.clients.size();
+        const auto   conn = b.connect(daemon::ClientType::AGENT);
+        ipc::Message hello;
+        hello.header.type      = ipc::MessageType::HELLO;
+        hello.header.window_id = wid;
+        ipc::HelloPayload p;
+        p.protocol_major = ipc::PROTOCOL_MAJOR;
+        p.protocol_minor = ipc::PROTOCOL_MINOR;
+        p.agent_build    = "spectra-window/test";
+        hello.payload    = ipc::encode_hello(p);
+        daemon::handle_hello(b.ctx, b.clients[slot], hello);
+        EXPECT_EQ(b.clients[slot].window_id, wid);
+    }
+}
+
 // An app draws faster than its window reads: what the window did not read does
 // not pile up, and it ends with the app's figure as it is.
 TEST(AppWindows, AWindowThatDoesNotReadGetsTheAppsNewestFigure)

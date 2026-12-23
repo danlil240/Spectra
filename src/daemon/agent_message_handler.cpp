@@ -56,10 +56,9 @@ HandleResult handle_hello(DaemonContext& ctx, ClientSlot& slot, const ipc::Messa
     ipc::WindowId wid = ipc::INVALID_WINDOW;
     if (ctype == ClientType::AGENT)
     {
-        // Try to claim a pre-registered agent slot (created by
-        // STATE_SNAPSHOT or REQ_DETACH_FIGURE handlers).
-        // If none available, register as a brand-new agent.
-        wid = ctx.graph.claim_pending_agent(slot.conn->fd());
+        // The window it was spawned for (it names it), or any that waits for
+        // its process.  If none does, register as a brand-new agent.
+        wid = ctx.graph.claim_pending_agent(slot.conn->fd(), msg.header.window_id);
         if (wid == ipc::INVALID_WINDOW)
             wid = ctx.graph.add_agent(0, slot.conn->fd());
     }
@@ -87,6 +86,7 @@ HandleResult handle_hello(DaemonContext& ctx, ClientSlot& slot, const ipc::Messa
     // A window that was closed before its agent connected: close it now.
     if (ctype == ClientType::AGENT && ctx.closing_windows.erase(wid) > 0)
     {
+        slot.closing = true;
         send_close_window(*slot.conn, wid, ctx.graph.session_id(), "closed before start");
         return HandleResult::Continue;
     }
@@ -110,6 +110,7 @@ HandleResult handle_hello(DaemonContext& ctx, ClientSlot& slot, const ipc::Messa
 
 HandleResult handle_heartbeat(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& /*msg*/)
 {
+    slot.opened = true;
     if (slot.window_id != ipc::INVALID_WINDOW)
         ctx.graph.heartbeat(slot.window_id);
     return HandleResult::Continue;
@@ -119,7 +120,8 @@ HandleResult handle_req_create_window(DaemonContext& ctx, ClientSlot& slot, cons
 {
     std::cerr << "[spectra-backend] REQ_CREATE_WINDOW from window=" << slot.window_id << "\n";
 
-    pid_t pid = ctx.proc_mgr.spawn_agent();
+    const auto new_wid = ctx.graph.add_agent(0, -1);
+    pid_t      pid     = ctx.proc_mgr.spawn_agent_for_window(new_wid);
     if (pid > 0)
     {
         std::cerr << "[spectra-backend] Spawned new agent pid=" << pid << "\n";
@@ -128,6 +130,7 @@ HandleResult handle_req_create_window(DaemonContext& ctx, ClientSlot& slot, cons
     else
     {
         std::cerr << "[spectra-backend] Failed to spawn agent\n";
+        ctx.graph.remove_agent(new_wid);
         send_resp_err(*slot.conn,
                       ctx.graph.session_id(),
                       msg.header.request_id,
@@ -382,7 +385,7 @@ HandleResult handle_state_snapshot(DaemonContext& ctx, ClientSlot& slot, const i
             ctx.graph.assign_figure(new_ids[fi], pre_wid);
         ctx.graph.heartbeat(pre_wid);
 
-        pid_t pid = ctx.proc_mgr.spawn_agent();
+        pid_t pid = ctx.proc_mgr.spawn_agent_for_window(pre_wid);
         if (pid <= 0)
         {
             std::cerr << "[spectra-backend] Failed to spawn agent for group " << wg << "\n";
@@ -402,7 +405,7 @@ HandleResult handle_state_snapshot(DaemonContext& ctx, ClientSlot& slot, const i
         ctx.graph.assign_figure(new_ids[fi], pre_wid);
         ctx.graph.heartbeat(pre_wid);
 
-        pid_t pid = ctx.proc_mgr.spawn_agent();
+        pid_t pid = ctx.proc_mgr.spawn_agent_for_window(pre_wid);
         if (pid <= 0)
         {
             std::cerr << "[spectra-backend] Failed to spawn agent for figure " << new_ids[fi]

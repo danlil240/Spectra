@@ -395,7 +395,7 @@ HandleResult handle_req_show(DaemonContext& ctx, ClientSlot& slot, const ipc::Me
         ctx.graph.assign_figure(req->figure_id, new_wid);
         ctx.graph.heartbeat(new_wid);
 
-        pid_t pid = ctx.proc_mgr.spawn_agent();
+        pid_t pid = ctx.proc_mgr.spawn_agent_for_window(new_wid);
         if (pid > 0)
         {
             SPECTRA_LOG_INFO("daemon",
@@ -527,6 +527,7 @@ static void close_window(DaemonContext& ctx, ipc::WindowId wid, const std::strin
     {
         if (c.window_id == wid && c.conn)
         {
+            c.closing = true;
             send_close_window(*c.conn, wid, ctx.graph.session_id(), reason);
             return;
         }

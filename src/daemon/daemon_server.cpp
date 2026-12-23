@@ -538,6 +538,11 @@ bool others_use_backend(const DaemonContext& ctx, const ClientSlot& slot)
     return false;
 }
 
+std::string failed_to_start(const std::string& how)
+{
+    return "failed to start: " + how;
+}
+
 void release_client_slot(DaemonContext& ctx, ClientSlot& slot, const std::string& reason)
 {
     for (const auto& [app_id, id] : slot.app_ids)
@@ -548,8 +553,11 @@ void release_client_slot(DaemonContext& ctx, ClientSlot& slot, const std::string
         const auto wid = slot.window_id;
         slot.window_id = ipc::INVALID_WINDOW;
         auto orphaned  = ctx.graph.remove_agent(wid);
+        // A window that closes says so first (EVT_WINDOW): this one has no figures then.
+        const std::string why =
+            slot.opened || slot.closing ? reason : failed_to_start("its process ended");
         for (auto fid : orphaned)
-            notify_python_window_closed(ctx, fid, wid, reason);
+            notify_python_window_closed(ctx, fid, wid, why);
     }
     if (slot.client_id != 0)
     {

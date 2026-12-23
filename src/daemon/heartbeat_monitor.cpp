@@ -16,6 +16,27 @@ HeartbeatMonitor::HeartbeatMonitor(std::chrono::milliseconds agent_timeout,
 void HeartbeatMonitor::tick(DaemonContext& ctx)
 {
     auto now = std::chrono::steady_clock::now();
+
+    // A window whose process ended before it connected (no display, a library
+    // missing) closes now: a client may wait for it in show().
+    if (now - last_reap_ >= REAP_INTERVAL)
+    {
+        last_reap_ = now;
+        for (const auto& ended : ctx.proc_mgr.reap_finished())
+        {
+            const AgentEntry* window = ctx.graph.agent(ended.window_id);
+            if (!window || window->connection_fd != -1)
+                continue;
+            SPECTRA_LOG_WARN("daemon", "Window {} ended early: {}", ended.window_id, ended.how);
+            ctx.closing_windows.erase(ended.window_id);
+            for (auto fid : ctx.graph.remove_agent(ended.window_id))
+                notify_python_window_closed(ctx,
+                                            fid,
+                                            ended.window_id,
+                                            failed_to_start(ended.how));
+        }
+    }
+
     if (now - last_check_ < check_interval_)
         return;
     last_check_ = now;
@@ -23,13 +44,15 @@ void HeartbeatMonitor::tick(DaemonContext& ctx)
     // Windows that did not connect
     for (auto wid : ctx.graph.stale_agents(agent_timeout_))
     {
+        if (ctx.proc_mgr.pid_for_window(wid) != 0)
+            continue;   // its process runs: a slow start
         SPECTRA_LOG_WARN("daemon", "Window {} did not connect", wid);
 
         auto orphaned = ctx.graph.remove_agent(wid);
 
         // Notify Python clients about closed figures
         for (auto fid : orphaned)
-            notify_python_window_closed(ctx, fid, wid, "heartbeat_timeout");
+            notify_python_window_closed(ctx, fid, wid, failed_to_start("it did not connect"));
     }
 
     // Remove closed connections. Release what each closed slot owns first
@@ -54,14 +77,6 @@ void HeartbeatMonitor::tick(DaemonContext& ctx)
                                  clients.end(),
                                  [](const ClientSlot& c) { return !c.conn || !c.conn->is_open(); }),
                   clients.end());
-
-    // Reap zombie child processes
-    auto reaped = ctx.proc_mgr.reap_finished();
-    for (auto pid : reaped)
-    {
-        SPECTRA_LOG_DEBUG("daemon", "Reaped child process pid={}", pid);
-        ctx.proc_mgr.remove_process(pid);
-    }
 
     // Auto-spawned daemons exit when the session is empty. Manually started
     // daemons stay up as brokers until signaled.

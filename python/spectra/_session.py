@@ -394,6 +394,16 @@ class Session:
             figure_id, window_id, reason = codec.decode_evt_window_closed(msg["payload"])
             log.info("EVT_WINDOW_CLOSED figure=%d window=%d reason=%s",
                      figure_id, window_id, reason)
+            if reason.startswith("failed to start"):
+                import warnings
+
+                warnings.warn(
+                    f"the window of figure {figure_id} did not open ({reason[17:]}). "
+                    "SPECTRA_DEBUG_LOG=<file>, set before the backend starts, keeps what "
+                    "the backend and its windows report.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
             # Mark figure as not visible
             for fig in self._figures:
                 if fig._id == figure_id:

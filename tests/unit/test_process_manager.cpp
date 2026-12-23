@@ -30,7 +30,7 @@ TEST(ProcessManager, SpawnFailsWithoutPaths)
 {
     ProcessManager pm;
     // No agent_path or socket_path set
-    pid_t pid = pm.spawn_agent();
+    pid_t pid = pm.spawn_agent_for_window(1);
     EXPECT_EQ(pid, -1);
     EXPECT_EQ(pm.process_count(), 0u);
 }
@@ -40,7 +40,7 @@ TEST(ProcessManager, SpawnFailsWithBadPath)
     ProcessManager pm;
     pm.set_agent_path("/nonexistent/spectra-window-fake");
     pm.set_socket_path("/tmp/test.sock");
-    pid_t pid = pm.spawn_agent();
+    pid_t pid = pm.spawn_agent_for_window(1);
     EXPECT_EQ(pid, -1);
     EXPECT_EQ(pm.process_count(), 0u);
 }
@@ -83,10 +83,10 @@ static const char* const QUICK_PROGRAM = "/bin/true";
     #endif
 
 // Reaps until @p count processes ended, for at most five seconds.
-static std::vector<pid_t> reap(ProcessManager& pm, size_t count)
+static std::vector<ProcessManager::Ended> reap(ProcessManager& pm, size_t count)
 {
-    std::vector<pid_t> all;
-    const auto         deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    std::vector<ProcessManager::Ended> all;
+    const auto                         deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     while (all.size() < count && std::chrono::steady_clock::now() < deadline)
     {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -102,7 +102,7 @@ TEST(ProcessManager, SpawnRealProcess)
     pm.set_agent_path(QUICK_PROGRAM);
     pm.set_socket_path("/tmp/test-dummy.sock");
 
-    pid_t pid = pm.spawn_agent();
+    pid_t pid = pm.spawn_agent_for_window(1);
     EXPECT_GT(pid, 0);
     EXPECT_EQ(pm.process_count(), 1u);
 
@@ -110,7 +110,9 @@ TEST(ProcessManager, SpawnRealProcess)
     EXPECT_EQ(reaped.size(), 1u);
     if (!reaped.empty())
     {
-        EXPECT_EQ(reaped[0], pid);
+        EXPECT_EQ(reaped[0].pid, pid);
+        EXPECT_EQ(reaped[0].window_id, 1u);
+        EXPECT_EQ(reaped[0].how.rfind("exit code ", 0), 0u) << reaped[0].how;
     }
     EXPECT_EQ(pm.process_count(), 0u);
 }
@@ -134,8 +136,8 @@ TEST(ProcessManager, AllProcesses)
     pm.set_agent_path(QUICK_PROGRAM);
     pm.set_socket_path("/tmp/test-dummy.sock");
 
-    pm.spawn_agent();
-    pm.spawn_agent();
+    pm.spawn_agent_for_window(1);
+    pm.spawn_agent_for_window(2);
     EXPECT_EQ(pm.process_count(), 2u);
 
     auto procs = pm.all_processes();

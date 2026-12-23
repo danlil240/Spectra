@@ -22,7 +22,7 @@ extern char** environ;
 namespace spectra::daemon
 {
 
-pid_t ProcessManager::spawn_agent()
+pid_t ProcessManager::spawn_agent_for_window(ipc::WindowId wid)
 {
     std::lock_guard lock(mu_);
 
@@ -34,10 +34,12 @@ pid_t ProcessManager::spawn_agent()
     // Cascade slot: each agent window opens offset from the previous ones
     // instead of stacked at the same spot (agents cannot see each other).
     const std::string cascade = std::to_string(processes_.size());
+    const std::string window  = std::to_string(wid);
 
 #ifdef _WIN32
-    const std::string args[] = {"--socket", socket_path_, "--cascade-index", cascade};
-    const auto        child  = platform::start_program(path_from_utf8(agent_path_), args);
+    const std::string args[] =
+        {"--socket", socket_path_, "--cascade-index", cascade, "--window", window};
+    const auto child = platform::start_program(path_from_utf8(agent_path_), args);
     if (!child)
         return -1;
     pid           = child.pid;
@@ -48,6 +50,8 @@ pid_t ProcessManager::spawn_agent()
                           socket_path_.c_str(),
                           "--cascade-index",
                           cascade.c_str(),
+                          "--window",
+                          window.c_str(),
                           nullptr};
 
     posix_spawn_file_actions_t actions;
@@ -75,24 +79,12 @@ pid_t ProcessManager::spawn_agent()
 #endif
 
     entry.pid         = pid;
+    entry.window_id   = wid;
     entry.socket_path = socket_path_;
     entry.alive       = true;
     processes_[pid]   = std::move(entry);
 
     SPECTRA_LOG_INFO("daemon", "Spawned agent pid={}", pid);
-    return pid;
-}
-
-pid_t ProcessManager::spawn_agent_for_window(ipc::WindowId wid)
-{
-    pid_t pid = spawn_agent();
-    if (pid > 0)
-    {
-        std::lock_guard lock(mu_);
-        auto            it = processes_.find(pid);
-        if (it != processes_.end())
-            it->second.window_id = wid;
-    }
     return pid;
 }
 
@@ -109,33 +101,34 @@ bool ProcessManager::is_alive(pid_t pid) const
 #endif
 }
 
-std::vector<pid_t> ProcessManager::reap_finished()
+std::vector<ProcessManager::Ended> ProcessManager::reap_finished()
 {
     std::lock_guard    lock(mu_);
-    std::vector<pid_t> reaped;
+    std::vector<Ended> reaped;
 
     for (auto it = processes_.begin(); it != processes_.end();)
     {
-        std::string reap_msg = "Reaped pid=" + std::to_string(it->first);
+        Ended ended{it->first, it->second.window_id, {}};
 #ifdef _WIN32
         const bool finished = platform::has_ended(it->second.process);
         if (finished)
-            reap_msg += " exit_code=" + std::to_string(platform::wait_for_exit(it->second.process));
+            ended.how =
+                "exit code " + std::to_string(platform::wait_for_exit(it->second.process));
 #else
         int        status   = 0;
         const bool finished = ::waitpid(it->first, &status, WNOHANG) > 0;
         if (finished && WIFEXITED(status))
-            reap_msg += " exit_code=" + std::to_string(WEXITSTATUS(status));
+            ended.how = "exit code " + std::to_string(WEXITSTATUS(status));
         else if (finished && WIFSIGNALED(status))
-            reap_msg += " signal=" + std::to_string(WTERMSIG(status));
+            ended.how = "signal " + std::to_string(WTERMSIG(status));
 #endif
         if (!finished)
         {
             ++it;
             continue;
         }
-        SPECTRA_LOG_DEBUG("daemon", "{}", reap_msg);
-        reaped.push_back(it->first);
+        SPECTRA_LOG_DEBUG("daemon", "Reaped pid={} {}", ended.pid, ended.how);
+        reaped.push_back(std::move(ended));
         it = processes_.erase(it);
     }
     return reaped;

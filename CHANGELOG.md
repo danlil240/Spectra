@@ -179,6 +179,8 @@ protocol is still 2.0, and the versions of saved files are those of 0.7.0.
 - A value edited in the data editor, or its undo and redo, could change another sample when a live
   stream dropped old samples at the same moment. It now changes the sample that was meant, or nothing
   when that one is gone.
+- Closing the last window of a program no longer writes into freed memory (since 0.4.0, mostly without a
+  visible effect).
 - CMake stops with an explanation when `SPECTRA_USE_IMGUI` or every window backend is off. Such a build
   never compiled.
 

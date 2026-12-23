@@ -2058,12 +2058,14 @@ void TopicListPanel::draw_schema_field(
             ImGui::SameLine();
             ImGui::TextColored(kEchoNumeric,
                                "%s",
-                               TopicEchoPanel::format_numeric(value->numeric).c_str());
+                               TopicEchoPanel::field_value_text(*value).c_str());
         }
         else if (value && value->kind == EchoFieldValue::Kind::Text)
         {
             ImGui::SameLine();
-            ImGui::TextColored(kEchoText, "\"%s\"", value->text.c_str());
+            ImGui::TextColored(kEchoText,
+                               "\"%s\"",
+                               TopicEchoPanel::field_value_text(*value, 128).c_str());
         }
     }
 

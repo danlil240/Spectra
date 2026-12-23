@@ -96,6 +96,12 @@ class LogViewerPanel
 
     bool auto_scroll() const { return auto_scroll_; }
     int  selected_row() const { return selected_row_; }
+    // The message of the detail pane, by its row in the table; it stays selected when
+    // other messages move it to another row.  Null when none is.
+    void            select_row(int row) { selected_row_ = row; }
+    const LogEntry* selected_entry() const;
+    // Takes the messages of the viewer now; draw() does it display_hz() times a second.
+    void refresh();
 
     // -----------------------------------------------------------------------
     // This panel's view of the shared log

@@ -234,7 +234,18 @@ bool Renderer::draw_series_primitives(const Series&                    series,
             case Kind::Markers:
             {
                 uint32_t first = range.first_pt;
-                if (p.samples && gpu.line_transformed)
+                if (p.samples && gpu.line_window)
+                {
+                    const uint32_t begin = gpu.line_window_first;
+                    const uint32_t end =
+                        std::min(first + range.pt_count, begin + gpu.line_vertex_count);
+                    first = std::max(first, begin);
+                    if (first >= end)
+                        break;
+                    range.pt_count = end - first;
+                    first -= begin;
+                }
+                else if (p.samples && gpu.line_transformed)
                 {
                     // Step corners replaced the points; those for markers follow
                     // the line's vertices.

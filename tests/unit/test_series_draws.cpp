@@ -647,6 +647,30 @@ TEST(SeriesDraws, HaloDotsCoverTheSamplesInView)
     EXPECT_EQ(pipelines(frame.backend.series_draws()), "line line");
 }
 
+// Only a part of a long line is uploaded when zoomed in: the dots start there.
+TEST(SeriesDraws, HaloDotsCoverTheSamplesInViewOfALongLine)
+{
+    const auto draws = [](DenseLineMode mode)
+    {
+        Figure fig({.width = 400, .height = 300});
+        auto&  ax   = fig.subplot(1, 1, 1);
+        auto&  line = ax.line(ramp(200'000), wave(200'000)).dense_mode(mode);
+        ax.xlim(5.0, 5.005);   // 100 samples
+
+        GpuFrame frame;
+        frame.renderer.set_selected_series({&line});
+        frame.draw(fig);
+        return frame.backend.series_draws();
+    };
+    const auto part = draws(DenseLineMode::Auto);
+    const auto all  = draws(DenseLineMode::Exact);
+    ASSERT_EQ(pipelines(all), "line scatter line");
+    ASSERT_EQ(pipelines(part), "line scatter line");
+    EXPECT_EQ(part[1].instances, all[1].instances);
+    EXPECT_EQ(part[1].first_instance, part[0].first / 6) << "the dots sit on the line";
+    EXPECT_EQ(all[1].first_instance, all[0].first / 6);
+}
+
 TEST(SeriesDraws, StepMarkersSitOnTheSamples)
 {
     const auto d =

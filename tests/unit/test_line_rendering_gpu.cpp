@@ -301,3 +301,38 @@ TEST(LineRenderingGpu, FarZoomedDashesCountFromTheFirstPoint)
     EXPECT_GT(inked, 100);
     EXPECT_GT(gaps, 10);
 }
+
+// Zoomed into a long line only the points near the view are uploaded.  The
+// picture is the same as with all of them.
+TEST(LineRenderingGpu, LongLineLooksTheSameWithPartOfItsPoints)
+{
+    std::vector<float> x(200'000);
+    std::vector<float> y(x.size());
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        x[i] = static_cast<float>(i);
+        y[i] = std::sin(static_cast<float>(i) * 0.05f);
+    }
+    for (const double from : {0.0, 100'000.0, 199'400.0})
+    {
+        SCOPED_TRACE(from);
+        Image      img[2];
+        const auto draw = [&](spectra::DenseLineMode mode, Image& out)
+        {
+            spectra::Rect vp{};
+            return render(
+                "long_line.png",
+                [&](spectra::Axes& ax)
+                {
+                    ax.line(x, y).width(3.0f).dense_mode(mode);
+                    ax.xlim(from, from + 600.0);
+                    ax.ylim(-1.2, 1.2);
+                },
+                out,
+                vp);
+        };
+        ASSERT_TRUE(draw(spectra::DenseLineMode::Auto, img[0]));
+        ASSERT_TRUE(draw(spectra::DenseLineMode::Exact, img[1]));
+        EXPECT_TRUE(img[0].rgba == img[1].rgba);
+    }
+}

@@ -416,10 +416,12 @@ TEST_F(RosTopicProviderTest, PlotOfAnUnknownTopicWaitsForIt)
     EXPECT_EQ(plots.waiting().size(), 2u);
     plots.tick(shown);
     EXPECT_EQ(plots.waiting().size(), 2u);
+    EXPECT_EQ(plots.note(ax), "Waiting for /tp/later");
 
     auto pub = publisher("/tp/later");
     plots.tick(shown);
     EXPECT_TRUE(plots.waiting().empty());
+    EXPECT_TRUE(wait_for([&] { return plots.note(ax) == "No message on /tp/later yet"; }));
     EXPECT_EQ(unnamed->label(), "/tp/later/data");
     wait_matched(pub);
     publish(pub, 1.0);
@@ -427,6 +429,20 @@ TEST_F(RosTopicProviderTest, PlotOfAnUnknownTopicWaitsForIt)
     EXPECT_TRUE(tick_until(plots, fig, *named, 2));
     EXPECT_TRUE(tick_until(plots, fig, *unnamed, 2));
     EXPECT_EQ(plots.take_error(), "");
+    EXPECT_EQ(plots.note(ax), "");
+}
+
+// A topic whose package is not installed here is listed, and says why it has no fields.
+TEST_F(RosTopicProviderTest, AMissingTypeSaysSo)
+{
+    RosLivePlots     plots(*core_, origin_ns_);
+    RosTopicProvider provider(*core_, plots);
+    known("/tp/foreign", "no_such_msgs/msg/Thing");
+    std::vector<DataSource> sources;
+    provider.list_sources(sources);
+    const DataSource* src = find_source(sources, "/tp/foreign");
+    ASSERT_NE(src, nullptr);
+    EXPECT_EQ(src->detail, "no_such_msgs/msg/Thing (not installed here)");
 }
 
 TEST_F(RosTopicProviderTest, WaitingPlotWithAWrongFieldSaysSo)
@@ -440,6 +456,8 @@ TEST_F(RosTopicProviderTest, WaitingPlotWithAWrongFieldSaysSo)
     plots.tick(shown);
     EXPECT_TRUE(plots.waiting().empty());
     EXPECT_EQ(plots.feed_count(), 0u);
+    EXPECT_EQ(plots.note(fig.subplot(1, 1, 1)), "No numeric field nope in /tp/wrong");
+    EXPECT_EQ(plots.losses().late, 0u);
     EXPECT_EQ(plots.take_error(), "No numeric field nope in /tp/wrong");
     EXPECT_EQ(plots.take_error(), "");
 }
@@ -614,6 +632,7 @@ TEST_F(RosTopicProviderTest, LinesStartAgainWhenTheStampsDo)
     ASSERT_TRUE(wait_last(120.0));
     EXPECT_EQ(plain->point_count(), 21u);
     EXPECT_EQ(computed->point_count(), 21u);
+    EXPECT_EQ(plots.losses().late, 2u);   // on both lines
 
     for (int i = 0; i < 10; ++i)
         send(100.0 + i);
@@ -799,6 +818,14 @@ TEST_F(RosTopicProviderTest, BagKeysPlayAndStep)
     shown.set_viewport({0.0f, 0.0f, 400.0f, 100.0f});
     Figure*         figures[] = {&fig};
     RosBagTransport transport([&](const Axes& ax) { return &ax == &shown; });
+
+    // The keys belong to the figure in use when it has data of its own.
+    Figure own, unused;
+    own.subplot(1, 1, 1).line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{0.0f, 1.0f});
+    unused.subplot(1, 1, 1);
+    EXPECT_FALSE(transport.takes_keys(&own));
+    EXPECT_TRUE(transport.takes_keys(&unused));
+    EXPECT_TRUE(transport.takes_keys(nullptr));
 
     transport.run(Action::PlayPause, player, figures);
     EXPECT_TRUE(player.is_playing());

@@ -39,6 +39,22 @@ RosBagTransport::Action RosBagTransport::action_for(std::string_view command_id)
     return Action::None;
 }
 
+bool RosBagTransport::takes_keys(const Figure* active) const
+{
+    if (!active)
+        return true;
+    bool empty = true;
+    for (const auto& ax : active->all_axes())
+        empty = empty && (!ax || ax->series().empty());
+    for (const auto& ax : active->axes())
+    {
+        if (ax && shows_bag_(*ax))
+            return true;
+        empty = empty && (!ax || ax->series().empty());
+    }
+    return empty;
+}
+
 PlotXAxis RosBagTransport::x_axis(const Axes& ax)
 {
     const Rect&      vp = ax.viewport();
@@ -101,8 +117,8 @@ void RosBagTransport::draw(BagPlayer& player, std::span<Figure* const> figures)
     if (!player.is_open())
         return;
     const ImGuiIO& io = ImGui::GetIO();
-    // A click, not the end of a pan or of a box zoom, on the plot itself and
-    // not on a panel, menu or the playhead.
+    // A click, not the end of a drag, on the numbers of the time axis: in the plot itself
+    // a click selects.
     const bool click = ImGui::IsMouseReleased(ImGuiMouseButton_Left)
                        && io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] < 9.0f
                        && io.KeyMods == ImGuiMod_None && !io.WantCaptureMouse;
@@ -114,10 +130,11 @@ void RosBagTransport::draw(BagPlayer& player, std::span<Figure* const> figures)
         {
             if (!ax || !shows_bag_(*ax))
                 continue;
-            const PlotXAxis axis = x_axis(*ax);
-            const Rect&     vp   = ax->viewport();
+            const PlotXAxis axis   = x_axis(*ax);
+            const Rect&     vp     = ax->viewport();
+            const float     bottom = vp.y + vp.h;
             if (click && io.MousePos.x >= vp.x && io.MousePos.x <= vp.x + vp.w
-                && io.MousePos.y >= vp.y && io.MousePos.y <= vp.y + vp.h)
+                && io.MousePos.y > bottom && io.MousePos.y <= bottom + ImGui::GetFontSize() * 1.8f)
                 player.seek(pixel_to_bag_time(axis,
                                               static_cast<double>(io.MousePos.x),
                                               player.duration_sec()));

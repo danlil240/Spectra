@@ -92,9 +92,12 @@ class AutomationServer
     std::mutex                     pending_mutex_;
     std::vector<AutomationRequest> pending_;
 
-    // Active client fds (for cleanup)
-    std::mutex       clients_mutex_;
-    std::vector<int> client_fds_;
+    // Open client fds.  Each client thread closes its own and touches this
+    // object until active_clients_ says it is done, which stop() waits for.
+    std::mutex              clients_mutex_;
+    std::condition_variable clients_cv_;
+    std::vector<int>        client_fds_;
+    size_t                  active_clients_ = 0;
 
     std::atomic<uint64_t> next_request_id_{1};
 

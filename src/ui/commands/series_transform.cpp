@@ -141,13 +141,17 @@ void set_samples(SeriesSnapshot& snap, SampleCopy x, std::vector<float> y)
     snap.y_doubles.clear();
 }
 
-Series* create_copy(Axes& ax, const Series* source, const SeriesSnapshot& snap, double x_off)
+Series* create_copy(Axes&                 ax,
+                    const Series*         source,
+                    const SeriesSnapshot& snap,
+                    double                x_off,
+                    double                y_off)
 {
     Series* s = SeriesClipboard::paste_to(ax, snap);
     if (!s)
         return nullptr;
     s->x_offset(x_off);
-    s->y_offset(0.0);
+    s->y_offset(y_off);
     const auto src_idx = source ? index_of(ax, source) : std::nullopt;
     const auto new_idx = index_of(ax, s);
     if (src_idx && new_idx && *new_idx != *src_idx + 1)
@@ -218,7 +222,7 @@ struct OverwriteRecord
     Axes*       axes   = nullptr;
     Series*     series = nullptr;
     SampleCopy  old_x, old_y, new_x, new_y;
-    double      old_x_off = 0.0, old_y_off = 0.0, new_x_off = 0.0;
+    double      old_x_off = 0.0, old_y_off = 0.0, new_x_off = 0.0, new_y_off = 0.0;
     std::string old_label, new_label;
 };
 
@@ -229,6 +233,7 @@ struct CopyRecord
     Series*        current = nullptr;   // the live copy, null while undone
     SeriesSnapshot snap;
     double         x_off = 0.0;
+    double         y_off = 0.0;
 };
 
 struct AxesRecord
@@ -288,14 +293,14 @@ void redo_state(TransformState& st)
     {
         if (!o.axes || !index_of(*o.axes, o.series))
             continue;
-        set_series_data(*o.series, o.new_x, o.new_y, o.new_x_off, 0.0);
+        set_series_data(*o.series, o.new_x, o.new_y, o.new_x_off, o.new_y_off);
         o.series->label(o.new_label);
     }
     for (auto& c : st.copies)
     {
         if (c.current || !c.axes)
             continue;
-        c.current = create_copy(*c.axes, c.source, c.snap, c.x_off);
+        c.current = create_copy(*c.axes, c.source, c.snap, c.x_off, c.y_off);
     }
     for (auto& a : st.axes)
     {
@@ -548,6 +553,7 @@ bool make_registry_transform_spec(const std::string& name, SeriesTransformSpec& 
                      std::span<const float> y,
                      std::vector<float>&    rx,
                      std::vector<float>&    ry) { xform.apply_y(x, y, rx, ry); };
+    out.result_origin = [xform](double y_origin) { return xform.result_origin(y_origin); };
     out.suffix        = transform_suffix(name);
     out.description   = "Transform: " + name;
     const auto t      = xform.type();
@@ -623,6 +629,7 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         size_t                index = 0;
         SampleCopy            x;
         std::vector<float>    y;
+        double                y_off = 0.0;   // value = y_off + y
     };
     std::vector<Pending> pending;
     pending.reserve(targets.size());
@@ -658,7 +665,13 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
             const auto             x_in = series_x(*t.series);
             std::span<const float> y_in = series_y(*t.series);
             std::vector<float>     y_logical;
-            if (y_off != 0.0)
+            const auto             origin =
+                y_off != 0.0 && spec.result_origin ? spec.result_origin(y_off) : std::nullopt;
+            if (origin)
+            {
+                p.y_off = *origin;
+            }
+            else if (y_off != 0.0)
             {
                 y_logical.resize(ys.size());
                 for (size_t i = 0; i < ys.size(); ++i)
@@ -744,8 +757,11 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                                                            == snap.auto_color_index;
                                          }))
                         snap.auto_color_index = unused_color_slot(*made);
-                    Series* s =
-                        create_copy(*made, nullptr, snap, spec.x_absolute ? 0.0 : src.x_offset());
+                    Series* s = create_copy(*made,
+                                            nullptr,
+                                            snap,
+                                            spec.x_absolute ? 0.0 : src.x_offset(),
+                                            p.y_off);
                     if (!s)
                         continue;
                     result.created.push_back(s);
@@ -816,9 +832,10 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                 o.new_x     = std::move(p.x);
                 o.new_y     = SampleCopy(std::move(p.y));
                 o.new_x_off = x_off;
+                o.new_y_off = p.y_off;
                 o.new_label = name;
                 keep_samples(src);   // the undo's Samples op holds them
-                set_series_data(src, o.new_x, o.new_y, o.new_x_off, 0.0);
+                set_series_data(src, o.new_x, o.new_y, o.new_x_off, o.new_y_off);
                 src.label(o.new_label);
                 told.resampled.push_back(&src);
                 state->overwrites.push_back(std::move(o));
@@ -833,11 +850,12 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                 c.snap.label   = name;
                 c.snap.visible = true;
                 c.x_off        = x_off;
+                c.y_off        = p.y_off;
                 if (named)
                     style_as_new_series(c.snap, *c.axes);
                 else
                     make_distinguishable(c.snap, *c.axes);
-                c.current = create_copy(*c.axes, c.source, c.snap, c.x_off);
+                c.current = create_copy(*c.axes, c.source, c.snap, c.x_off, c.y_off);
                 if (c.current)
                     result.created.push_back(c.current);
                 state->copies.push_back(std::move(c));

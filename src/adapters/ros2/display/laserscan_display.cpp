@@ -1,15 +1,17 @@
 #include "display/laserscan_display.hpp"
 
 #include <algorithm>
-#include <cstdio>
 #include <format>
 #include <utility>
 #include <vector>
 
+#include "display/config_blob.hpp"
 #include "display/display_colors.hpp"
+#include "display/setting_widgets.hpp"
 #include "scene/scene_manager.hpp"
 #include "tf/tf_buffer.hpp"
-#include "topic_discovery.hpp"
+
+#include <sensor_msgs/msg/laser_scan.hpp>
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
@@ -36,21 +38,14 @@ LaserScanDisplay::LaserScanDisplay()
 void LaserScanDisplay::on_enable(const DisplayContext& context)
 {
     update_context(context);
-#ifdef SPECTRA_USE_ROS2
-    node_ = context.node;
-#endif
-    subscribe_retry_.request();
+    subscription_.enable(context.node);
     status_      = DisplayStatus::Warn;
     status_text_ = "Waiting for laser scan topic";
 }
 
 void LaserScanDisplay::on_disable()
 {
-#ifdef SPECTRA_USE_ROS2
-    subscription_.reset();
-    node_.reset();
-#endif
-    subscribed_topic_.clear();
+    subscription_.disable();
     status_      = DisplayStatus::Disabled;
     status_text_ = "Disabled";
 }
@@ -58,13 +53,12 @@ void LaserScanDisplay::on_disable()
 void LaserScanDisplay::on_destroy()
 {
     on_disable();
-    std::lock_guard<std::mutex> lock(scans_mutex_);
-    scans_.clear();
+    clear_playback();
 }
 
 void LaserScanDisplay::trim_unlocked(size_t room_for)
 {
-    const auto limit = static_cast<size_t>(std::max(1, trail_size_));
+    const auto limit = static_cast<size_t>(std::max(1, trail_size_.load()));
     while (!scans_.empty() && scans_.size() + room_for > limit)
     {
         spare_keys_.push_back(scans_.front().id);
@@ -88,21 +82,18 @@ void LaserScanDisplay::on_update(float)
         problem = scan.pose.problem();   // of the newest
     }
 
-    if (status_ == DisplayStatus::Disabled)
-        return;
-    if (scans_.empty())
+    DisplayFacts facts;
+    subscription_.describe(facts);
+    facts.expected = "laser scan";
+    facts.has_data = !scans_.empty();
+    if (!scans_.empty())
     {
-        status_      = DisplayStatus::Warn;
-        status_text_ = subscribed_topic_.empty() ? "Waiting for laser scan topic"
-                                                 : "Subscribed, no scans received";
-        return;
+        facts.summary = std::to_string(scans_.back().frame->point_count) + " points";
+        if (scans_.size() > 1)
+            facts.summary += " x" + std::to_string(scans_.size());
+        facts.pose_problem = std::move(problem);
     }
-
-    status_      = DisplayStatus::Ok;
-    status_text_ = std::to_string(scans_.back().frame->point_count) + " points";
-    if (scans_.size() > 1)
-        status_text_ += " x" + std::to_string(scans_.size());
-    apply_pose_problem(problem);
+    show_state(std::move(facts));
 }
 
 void LaserScanDisplay::submit_renderables(SceneManager& scene)
@@ -118,7 +109,7 @@ void LaserScanDisplay::submit_renderables(SceneManager& scene)
     for (size_t index = 0; index < scans_.size(); ++index)
     {
         Scan& scan = scans_[index];
-        if (!scan.pose.valid())
+        if (!scan.pose.valid() || scan.frame->points.empty())
             continue;
         if (!scan.entity || restyled)
             rebuild_entity(scan);
@@ -227,12 +218,12 @@ void LaserScanDisplay::draw_inspector_ui()
     if (ImGui::Combo("Color Mode", &color_mode, color_modes, 3))
         color_mode_ = static_cast<ColorMode>(color_mode);
 
-    ImGui::SliderInt("Trail Size", &trail_size_, 1, 32);
-    ImGui::SliderFloat("Min Range", &min_range_filter_, 0.0f, 50.0f, "%.2f");
-    ImGui::SliderFloat("Max Range", &max_range_filter_, 0.1f, 200.0f, "%.2f");
+    slider("Trail Size", trail_size_, 1, 32);
+    slider("Min Range", min_range_filter_, 0.0f, 50.0f, "%.2f");
+    slider("Max Range", max_range_filter_, 0.1f, 200.0f, "%.2f");
     if (max_range_filter_ < min_range_filter_)
-        max_range_filter_ = min_range_filter_;
-    ImGui::Checkbox("Use Message Stamp", &use_message_stamp_);
+        max_range_filter_ = min_range_filter_.load();
+    checkbox("Use Message Stamp", use_message_stamp_);
     ImGui::Text("Stored scans: %zu", scan_count());
     ImGui::TextWrapped("Status: %s", status_text_.c_str());
 #endif
@@ -240,61 +231,51 @@ void LaserScanDisplay::draw_inspector_ui()
 
 void LaserScanDisplay::set_topic(const std::string& topic)
 {
+    if (topic == topic_)
+        return;
+    subscription_.restart();
     topic_ = topic;
-    topic_.copy(topic_input_.data(), topic_input_.size() - 1);
-    topic_input_[std::min(topic_.size(), topic_input_.size() - 1)] = '\0';
-    subscribe_retry_.request();
+    clear_playback();
 }
 
 std::string LaserScanDisplay::serialize_config_blob() const
 {
-    return std::format(
-        "topic={};render_style={};color_mode={};trail_size={};min_range={:.3f};max_range={:.3f};"
-        "use_message_stamp={}",
-        topic_,
-        static_cast<int>(render_style_),
-        static_cast<int>(color_mode_),
-        trail_size_,
-        min_range_filter_,
-        max_range_filter_,
-        use_message_stamp_ ? 1 : 0);
+    ConfigWriter out;
+    out.set("topic", topic_);
+    out.set("render_style", static_cast<int>(render_style_));
+    out.set("color_mode", static_cast<int>(color_mode_));
+    out.set("trail_size", trail_size_.load());
+    out.set("min_range", min_range_filter_.load());
+    out.set("max_range", max_range_filter_.load());
+    out.set("use_message_stamp", use_message_stamp_.load());
+    return out.text();
 }
 
 void LaserScanDisplay::deserialize_config_blob(const std::string& blob)
 {
-    if (blob.empty())
-        return;
+    const ConfigReader in(blob);
+    std::string        topic             = topic_;
+    int                render_style      = static_cast<int>(render_style_);
+    int                color_mode        = static_cast<int>(color_mode_);
+    int                trail_size        = trail_size_;
+    float              min_range         = min_range_filter_;
+    float              max_range         = max_range_filter_;
+    bool               use_message_stamp = use_message_stamp_;
+    in.get("topic", topic);
+    in.get("render_style", render_style, 0, 1);
+    in.get("color_mode", color_mode, 0, 2);
+    in.get("trail_size", trail_size, 1, 1000);
+    in.get("min_range", min_range, 0.0f, 1.0e6f);
+    in.get("max_range", max_range, 0.001f, 1.0e6f);
+    in.get("use_message_stamp", use_message_stamp);
 
-    char  topic[256]        = {};
-    int   render_style      = static_cast<int>(render_style_);
-    int   color_mode        = static_cast<int>(color_mode_);
-    int   trail_size        = trail_size_;
-    float min_range         = min_range_filter_;
-    float max_range         = max_range_filter_;
-    int   use_message_stamp = use_message_stamp_ ? 1 : 0;
-    if (std::sscanf(blob.c_str(),
-                    "topic=%255[^;];render_style=%d;color_mode=%d;trail_size=%d;min_range=%f;max_"
-                    "range=%f;use_message_stamp=%d",
-                    topic,
-                    &render_style,
-                    &color_mode,
-                    &trail_size,
-                    &min_range,
-                    &max_range,
-                    &use_message_stamp)
-        >= 1)
-    {
-        set_topic(topic);
-        render_style_ = static_cast<RenderStyle>(std::clamp(render_style, 0, 1));
-        color_mode_   = static_cast<ColorMode>(std::clamp(color_mode, 0, 2));
-        if (trail_size > 0)
-            trail_size_ = trail_size;
-        if (min_range >= 0.0f)
-            min_range_filter_ = min_range;
-        if (max_range > 0.0f)
-            max_range_filter_ = max_range;
-        use_message_stamp_ = use_message_stamp != 0;
-    }
+    set_topic(topic);
+    render_style_      = static_cast<RenderStyle>(render_style);
+    color_mode_        = static_cast<ColorMode>(color_mode);
+    trail_size_        = trail_size;
+    min_range_filter_  = min_range;
+    max_range_filter_  = max_range;
+    use_message_stamp_ = use_message_stamp;
 }
 
 void LaserScanDisplay::ingest_scan_frame(LaserScanFrame frame)
@@ -321,7 +302,7 @@ void LaserScanDisplay::ingest_scan_frame(LaserScanFrame frame)
     scans_.push_back(std::move(scan));
 }
 
-void LaserScanDisplay::clear_scan_history()
+void LaserScanDisplay::clear_playback()
 {
     std::lock_guard<std::mutex> lock(scans_mutex_);
     for (const Scan& scan : scans_)
@@ -337,46 +318,17 @@ size_t LaserScanDisplay::scan_count() const
 
 void LaserScanDisplay::ensure_subscription()
 {
-#ifdef SPECTRA_USE_ROS2
-    if (!subscribe_retry_.due())
+    if (!subscription_.due(topic_discovery_, topic_, compatible_message_types()))
         return;
-
-    subscription_.reset();
-    subscribed_topic_.clear();
-
-    if (!node_ || !topic_discovery_ || topic_.empty())
-        return;
-
-    const TopicInfo info = topic_discovery_->topic(topic_);
-    if (info.name.empty() || info.types.empty())
-    {
-        status_      = DisplayStatus::Warn;
-        status_text_ = "Topic not discovered yet";
-        return;
-    }
-    if (info.types.front() != "sensor_msgs/msg/LaserScan")
-    {
-        status_      = DisplayStatus::Error;
-        status_text_ = "Incompatible topic type: " + info.types.front();
-        return;
-    }
-
-    subscription_ = node_->create_subscription<sensor_msgs::msg::LaserScan>(
+    subscription_.subscribe<sensor_msgs::msg::LaserScan>(
         topic_,
-        rclcpp::QoS(rclcpp::KeepLast(32)).best_effort(),
-        [this](const sensor_msgs::msg::LaserScan::ConstSharedPtr msg)
+        32,
+        [this, topic = topic_](const sensor_msgs::msg::LaserScan::ConstSharedPtr& msg)
         {
-            auto frame =
-                adapt_laserscan_message(*msg, topic_, min_range_filter_, max_range_filter_);
-            if (frame.has_value())
+            if (auto frame =
+                    adapt_laserscan_message(*msg, topic, min_range_filter_, max_range_filter_))
                 ingest_scan_frame(std::move(*frame));
         });
-
-    subscribe_retry_.done();
-    subscribed_topic_ = topic_;
-    status_           = DisplayStatus::Ok;
-    status_text_      = "Subscribed to " + topic_;
-#endif
 }
 
 const char* LaserScanDisplay::render_style_name(RenderStyle style)

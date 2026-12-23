@@ -114,6 +114,15 @@ class FileDialogService
     void poll();
     /// Cancel the active request (kills a native child).
     void cancel();
+    /// The native dialog returned `path`.  Save: a name typed without an
+    /// extension gets it here, and when that file exists the in-app prompt
+    /// asks before replacing it (the dialog only checked the name as typed).
+    void accept_native(const std::string& path);
+#ifdef SPECTRA_USE_IMGUI
+    /// The window drawing with this ImGui context closes: a request it made is
+    /// cancelled, because its callback belongs to the window.
+    void cancel_for_context(const void* imgui_context);
+#endif
 
     // ── In-app prompt (also driven by tests) ────────────────────────────
     const std::string& prompt_text() const { return prompt_text_; }

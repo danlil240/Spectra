@@ -1,15 +1,14 @@
 #include "display/image_display.hpp"
 
 #include <algorithm>
-#include <cstdio>
 #include <format>
 #include <optional>
 #include <utility>
 
+#include "display/config_blob.hpp"
 #include "scene/scene_gpu_cache.hpp"
 #include "scene/scene_manager.hpp"
 #include "tf/tf_buffer.hpp"
-#include "topic_discovery.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
@@ -58,22 +57,14 @@ ImageDisplay::ImageDisplay()
 void ImageDisplay::on_enable(const DisplayContext& context)
 {
     update_context(context);
-#ifdef SPECTRA_USE_ROS2
-    node_ = context.node;
-#endif
-    subscribe_retry_.request();
+    subscription_.enable(context.node);
     status_      = DisplayStatus::Warn;
     status_text_ = "Waiting for image topic";
 }
 
 void ImageDisplay::on_disable()
 {
-#ifdef SPECTRA_USE_ROS2
-    image_subscription_.reset();
-    compressed_subscription_.reset();
-    node_.reset();
-#endif
-    subscribed_topic_.clear();
+    subscription_.disable();
     status_      = DisplayStatus::Disabled;
     status_text_ = "Disabled";
 }
@@ -89,10 +80,8 @@ void ImageDisplay::clear_playback()
     std::lock_guard<std::mutex> lock(frame_mutex_);
     latest_frame_.reset();
     pose_.reset();
-#ifdef SPECTRA_USE_ROS2
     raw_image_.reset();
     raw_compressed_.reset();
-#endif
     built_frame_.reset();
     entity_.reset();
 }
@@ -109,32 +98,25 @@ void ImageDisplay::on_update(float)
                       latest_frame_->frame_id,
                       use_message_stamp_ ? latest_frame_->stamp_ns : 0);
     }
-    if (status_ == DisplayStatus::Disabled)
-        return;
 
-    if (!latest_frame_)
+    DisplayFacts facts;
+    subscription_.describe(facts);
+    facts.expected = "image";
+    facts.has_data = latest_frame_ != nullptr;
+    if (latest_frame_)
     {
-        status_ = DisplayStatus::Warn;
-        status_text_ =
-            subscribed_topic_.empty() ? "Waiting for image topic" : "Subscribed, no image received";
-        return;
+        facts.data_unusable = !latest_frame_->image;
+        facts.data_problem  = latest_frame_->warning;
+        if (facts.data_unusable && facts.data_problem.empty())
+            facts.data_problem = "Unsupported image encoding";
+        facts.summary = std::format("{}x{} {}",
+                                    latest_frame_->width,
+                                    latest_frame_->height,
+                                    latest_frame_->encoding);
+        if (mode_ != Mode::Panel2D)
+            facts.pose_problem = pose_.problem();
     }
-
-    if (!latest_frame_->image)
-    {
-        status_ = DisplayStatus::Error;
-        status_text_ =
-            latest_frame_->warning.empty() ? "Unsupported image encoding" : latest_frame_->warning;
-        return;
-    }
-
-    status_      = DisplayStatus::Ok;
-    status_text_ = std::format("{}x{} {}",
-                               latest_frame_->width,
-                               latest_frame_->height,
-                               latest_frame_->encoding);
-    if (mode_ != Mode::Panel2D)
-        apply_pose_problem(pose_.problem());
+    show_state(std::move(facts));
 }
 
 void ImageDisplay::submit_renderables(SceneManager& scene)
@@ -240,13 +222,48 @@ void ImageDisplay::draw_auxiliary_ui()
     if (mode_ != Mode::Panel2D && mode_ != Mode::PanelAndBillboard)
         return;
 
+    // The identity of the window is the display's: neither another topic nor a second
+    // display of the same topic changes its place.
     std::string window_name = display_name();
     if (!topic_.empty())
         window_name += " [" + topic_ + "]";
+    window_name += "###image_display_" + std::to_string(image_id_.key);
 
-    const float unit = ImGui::GetFontSize();
-    ImGui::SetNextWindowSize(ImVec2(unit * 32.0f, unit * 28.0f), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin(window_name.c_str(), &panel_visible_))
+    const float          unit = ImGui::GetFontSize();
+    const ImGuiViewport& main = *ImGui::GetMainViewport();
+    if (window_place_ && !window_placed_)
+    {
+        const auto& [x, y, width, height] = *window_place_;
+        const ImVec2 size{std::max(static_cast<float>(width), unit * 8.0f),
+                          std::max(static_cast<float>(height), unit * 8.0f)};
+        const auto   inside = [](int position, float extent, float room)
+        { return std::clamp(static_cast<float>(position), 0.0f, std::max(0.0f, room - extent)); };
+        ImGui::SetNextWindowSize(size);
+        ImGui::SetNextWindowPos(ImVec2(main.Pos.x + inside(x, size.x, main.Size.x),
+                                       main.Pos.y + inside(y, size.y, main.Size.y)));
+    }
+    else
+    {
+        // In the middle, clear of the side panels.
+        const float step = static_cast<float>(image_id_.key % 6) * unit * 1.5f;
+        ImGui::SetNextWindowSize(ImVec2(unit * 32.0f, unit * 28.0f), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowPos(
+            ImVec2(main.GetWorkCenter().x + step, main.GetWorkCenter().y + step),
+            ImGuiCond_FirstUseEver,
+            ImVec2(0.5f, 0.5f));
+    }
+    window_placed_  = true;
+    const bool open = ImGui::Begin(window_name.c_str(), &panel_visible_);
+    if (!ImGui::IsWindowDocked() && !ImGui::IsWindowCollapsed())
+    {
+        const ImVec2 pos  = ImGui::GetWindowPos();
+        const ImVec2 size = ImGui::GetWindowSize();
+        window_place_     = {static_cast<int>(pos.x - main.Pos.x),
+                             static_cast<int>(pos.y - main.Pos.y),
+                             static_cast<int>(size.x),
+                             static_cast<int>(size.y)};
+    }
+    if (!open)
     {
         ImGui::End();
         return;
@@ -272,6 +289,13 @@ void ImageDisplay::draw_auxiliary_ui()
     else
     {
         ImGui::Text("%ux%u  %s", frame->width, frame->height, frame->encoding.c_str());
+        if (const auto silent = subscription_.silent_for())
+        {
+            ImGui::SameLine();
+            ImGui::TextColored(spectra::ui::to_imvec4(spectra::ui::theme().warning),
+                               "No data for %.0f s",
+                               *silent);
+        }
         ImGui::Text("Frame: %s", frame->frame_id.empty() ? "(none)" : frame->frame_id.c_str());
         ImGui::Separator();
         draw_picture(*frame, id, images_);
@@ -283,70 +307,58 @@ void ImageDisplay::draw_auxiliary_ui()
 
 void ImageDisplay::set_topic(const std::string& topic)
 {
+    if (topic == topic_)
+        return;
+    subscription_.restart();
     topic_ = topic;
-    subscribe_retry_.request();
+    clear_playback();
 }
 
 std::string ImageDisplay::serialize_config_blob() const
 {
-    return std::format("topic={};mode={};encoding_override={};panel_visible={};preview_max_dim={};"
-                       "use_message_stamp={}",
-                       topic_,
-                       static_cast<int>(mode_),
-                       static_cast<int>(encoding_override_),
-                       panel_visible_ ? 1 : 0,
-                       preview_max_dim_,
-                       use_message_stamp_ ? 1 : 0);
+    ConfigWriter out;
+    out.set("topic", topic_);
+    out.set("mode", static_cast<int>(mode_));
+    out.set("encoding_override", static_cast<int>(encoding_override_));
+    out.set("panel_visible", panel_visible_);
+    out.set("preview_max_dim", preview_max_dim_);
+    out.set("use_message_stamp", use_message_stamp_);
+    if (window_place_)
+    {
+        out.set("window_x", (*window_place_)[0]);
+        out.set("window_y", (*window_place_)[1]);
+        out.set("window_width", (*window_place_)[2]);
+        out.set("window_height", (*window_place_)[3]);
+    }
+    return out.text();
 }
 
 void ImageDisplay::deserialize_config_blob(const std::string& blob)
 {
-    if (blob.empty())
-        return;
+    const ConfigReader in(blob);
+    std::string        topic             = topic_;
+    int                mode              = static_cast<int>(mode_);
+    int                encoding_override = static_cast<int>(encoding_override_);
+    in.get("topic", topic);
+    in.get("mode", mode, 0, 2);
+    in.get("encoding_override", encoding_override, 0, 5);
+    in.get("panel_visible", panel_visible_);
+    in.get("preview_max_dim", preview_max_dim_, 16, 96);
 
-    char       topic[256]            = {};
-    int        mode                  = static_cast<int>(mode_);
-    int        encoding_override     = static_cast<int>(encoding_override_);
-    int        panel_visible         = panel_visible_ ? 1 : 0;
-    unsigned   preview_max_dim       = preview_max_dim_;
-    int        use_message_stamp     = use_message_stamp_ ? 1 : 0;
-    const bool has_encoding_override = blob.find("encoding_override=") != std::string::npos;
-    if (has_encoding_override
-        && std::sscanf(
-               blob.c_str(),
-               "topic=%255[^;];mode=%d;encoding_override=%d;panel_visible=%d;preview_max_dim=%u;"
-               "use_message_stamp=%d",
-               topic,
-               &mode,
-               &encoding_override,
-               &panel_visible,
-               &preview_max_dim,
-               &use_message_stamp)
-               >= 1)
+    constexpr int      kFar = 100'000;
+    std::array<int, 4> place{};
+    if (in.get("window_x", place[0], 0, kFar) && in.get("window_y", place[1], 0, kFar)
+        && in.get("window_width", place[2], 1, kFar) && in.get("window_height", place[3], 1, kFar))
     {
-        set_topic(topic);
-        mode_              = static_cast<Mode>(std::clamp(mode, 0, 2));
-        encoding_override_ = static_cast<EncodingOverride>(std::clamp(encoding_override, 0, 5));
-        panel_visible_     = panel_visible != 0;
-        preview_max_dim_   = std::clamp(preview_max_dim, 16u, 96u);
-        use_message_stamp_ = use_message_stamp != 0;
+        window_place_  = place;
+        window_placed_ = false;
     }
-    else if (std::sscanf(blob.c_str(),
-                         "topic=%255[^;];mode=%d;panel_visible=%d;preview_max_dim=%u;"
-                         "use_message_stamp=%d",
-                         topic,
-                         &mode,
-                         &panel_visible,
-                         &preview_max_dim,
-                         &use_message_stamp)
-             >= 1)
-    {
-        set_topic(topic);
-        mode_              = static_cast<Mode>(std::clamp(mode, 0, 2));
-        panel_visible_     = panel_visible != 0;
-        preview_max_dim_   = std::clamp(preview_max_dim, 16u, 96u);
-        use_message_stamp_ = use_message_stamp != 0;
-    }
+
+    set_topic(topic);
+    mode_ = static_cast<Mode>(mode);
+    std::lock_guard<std::mutex> lock(frame_mutex_);
+    encoding_override_ = static_cast<EncodingOverride>(encoding_override);
+    in.get("use_message_stamp", use_message_stamp_);
 }
 
 void ImageDisplay::ingest_image_frame(ImageFrame frame)
@@ -371,53 +383,21 @@ std::shared_ptr<const ImageFrame> ImageDisplay::latest_frame() const
 
 void ImageDisplay::ensure_subscription()
 {
-#ifdef SPECTRA_USE_ROS2
-    if (!subscribe_retry_.due())
+    const auto type = subscription_.due(topic_discovery_, topic_, compatible_message_types());
+    if (!type)
         return;
 
-    image_subscription_.reset();
-    compressed_subscription_.reset();
-    subscribed_topic_.clear();
-
-    if (!node_ || !topic_discovery_ || topic_.empty())
-        return;
-
-    const TopicInfo info = topic_discovery_->topic(topic_);
-    if (info.name.empty() || info.types.empty())
+    if (*type == "sensor_msgs/msg/Image")
     {
-        status_      = DisplayStatus::Warn;
-        status_text_ = "Topic not discovered yet";
-        return;
-    }
-
-    const auto qos = rclcpp::QoS(rclcpp::KeepLast(2)).best_effort();
-    if (info.types.front() == "sensor_msgs/msg/Image")
-    {
-        image_subscription_ = node_->create_subscription<sensor_msgs::msg::Image>(
+        subscription_.subscribe<sensor_msgs::msg::Image>(
             topic_,
-            qos,
-            [this, topic = topic_](sensor_msgs::msg::Image::ConstSharedPtr msg)
+            2,
+            [this, topic = topic_](const sensor_msgs::msg::Image::ConstSharedPtr& msg)
             {
                 {
                     std::lock_guard<std::mutex> lock(frame_mutex_);
-                    raw_image_ = std::move(msg);
+                    raw_image_ = msg;
                     raw_compressed_.reset();
-                    raw_topic_ = topic;
-                }
-                decode_latest_message();
-            });
-    }
-    else if (info.types.front() == "sensor_msgs/msg/CompressedImage")
-    {
-        compressed_subscription_ = node_->create_subscription<sensor_msgs::msg::CompressedImage>(
-            topic_,
-            qos,
-            [this, topic = topic_](sensor_msgs::msg::CompressedImage::ConstSharedPtr msg)
-            {
-                {
-                    std::lock_guard<std::mutex> lock(frame_mutex_);
-                    raw_compressed_ = std::move(msg);
-                    raw_image_.reset();
                     raw_topic_ = topic;
                 }
                 decode_latest_message();
@@ -425,21 +405,24 @@ void ImageDisplay::ensure_subscription()
     }
     else
     {
-        status_      = DisplayStatus::Error;
-        status_text_ = "Incompatible topic type: " + info.types.front();
-        return;
+        subscription_.subscribe<sensor_msgs::msg::CompressedImage>(
+            topic_,
+            2,
+            [this, topic = topic_](const sensor_msgs::msg::CompressedImage::ConstSharedPtr& msg)
+            {
+                {
+                    std::lock_guard<std::mutex> lock(frame_mutex_);
+                    raw_compressed_ = msg;
+                    raw_image_.reset();
+                    raw_topic_ = topic;
+                }
+                decode_latest_message();
+            });
     }
-
-    subscribe_retry_.done();
-    subscribed_topic_ = topic_;
-    status_           = DisplayStatus::Ok;
-    status_text_      = "Subscribed to " + topic_;
-#endif
 }
 
 void ImageDisplay::decode_latest_message()
 {
-#ifdef SPECTRA_USE_ROS2
     sensor_msgs::msg::Image::ConstSharedPtr           image;
     sensor_msgs::msg::CompressedImage::ConstSharedPtr compressed;
     std::string                                       topic;
@@ -461,7 +444,6 @@ void ImageDisplay::decode_latest_message()
         frame = adapt_compressed_image_message(*compressed, topic);
     if (frame)
         ingest_image_frame(std::move(*frame));
-#endif
 }
 
 const char* ImageDisplay::mode_name(Mode mode)

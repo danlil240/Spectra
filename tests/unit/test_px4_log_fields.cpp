@@ -45,7 +45,7 @@ void add_row(ULogBuilder& b, uint16_t msg_id, uint64_t ts, const std::vector<uin
 struct Samples
 {
     std::vector<double> times;
-    std::vector<float>  values;
+    std::vector<double> values;
 };
 
 Samples samples(const Px4LogFields& log,

@@ -183,7 +183,7 @@ TEST(PointCloudDisplay, ResolvesIntoFixedFrame)
 
 // --- Phase 6 expanded coverage ---
 
-TEST(PointCloudAdapter, EmptyCloudReturnsNullopt)
+TEST(PointCloudAdapter, EmptyCloudIsAFrameWithoutPoints)
 {
     sensor_msgs::msg::PointCloud2 msg;
     msg.header.frame_id      = "lidar";
@@ -209,7 +209,8 @@ TEST(PointCloudAdapter, EmptyCloudReturnsNullopt)
     msg.fields[2].count    = 1;
 
     const auto frame = adapt_pointcloud_message(msg, "/points", 100);
-    EXPECT_FALSE(frame.has_value());
+    ASSERT_TRUE(frame.has_value());
+    EXPECT_EQ(frame->point_count, 0u);
 }
 
 TEST(PointCloudAdapter, NanPointsHandledGracefully)
@@ -266,9 +267,22 @@ TEST(PointCloudDisplay, ConfigBlobRoundTrip)
     const auto blob = display.serialize_config_blob();
     EXPECT_NE(blob.find("topic=/lidar"), std::string::npos);
     EXPECT_NE(blob.find("color_mode=2"), std::string::npos);
-    EXPECT_NE(blob.find("point_size=5.00"), std::string::npos);
+    EXPECT_NE(blob.find("point_size=5"), std::string::npos);
     EXPECT_NE(blob.find("max_points=50000"), std::string::npos);
     EXPECT_NE(blob.find("use_message_stamp=0"), std::string::npos);
+}
+
+TEST(PointCloudDisplay, SettingsSurviveAnEmptyTopic)
+{
+    PointCloudDisplay display;
+    display.deserialize_config_blob(
+        "topic=/lidar;color_mode=2;point_size=5.00;max_points=50000;use_message_stamp=0");
+    display.set_topic("");
+
+    PointCloudDisplay restored;
+    restored.deserialize_config_blob(display.serialize_config_blob());
+    EXPECT_EQ(restored.topic(), "");
+    EXPECT_EQ(restored.serialize_config_blob(), display.serialize_config_blob());
 }
 
 TEST(PointCloudDisplay, ConfigBlobEmptyNoOp)
@@ -384,7 +398,7 @@ TEST(PointCloudAdapter, ZeroPointStepReturnsNullopt)
     EXPECT_FALSE(frame.has_value());
 }
 
-TEST(PointCloudAdapter, AllNanPointsReturnsNullopt)
+TEST(PointCloudAdapter, AllNanPointsIsAFrameWithoutPoints)
 {
     sensor_msgs::msg::PointCloud2 msg;
     msg.header.frame_id = "lidar";
@@ -413,7 +427,8 @@ TEST(PointCloudAdapter, AllNanPointsReturnsNullopt)
     std::memcpy(msg.data.data(), points, sizeof(points));
 
     const auto frame = adapt_pointcloud_message(msg, "/points", 100);
-    EXPECT_FALSE(frame.has_value());
+    ASSERT_TRUE(frame.has_value());
+    EXPECT_EQ(frame->point_count, 0u);
 }
 
 TEST(PointCloudAdapter, SinglePointHasCorrectBounds)
@@ -776,4 +791,30 @@ TEST(PointCloudDisplay, NewFixedFrameKeepsTheSubscription)
     }
 
     rclcpp::shutdown();
+}
+
+TEST(PointCloudDisplay, EmptyCloudClearsTheView)
+{
+    TfBuffer          buffer;
+    PointCloudDisplay display;
+    DisplayContext    context;
+    context.fixed_frame = "lidar";
+    context.tf_buffer   = &buffer;
+    display.on_enable(context);
+
+    const auto entities_after = [&](const sensor_msgs::msg::PointCloud2& cloud)
+    {
+        if (auto frame = adapt_pointcloud_message(cloud, "/points", 8))
+            display.ingest_pointcloud_frame(*frame);
+        display.on_update(0.016f);
+        SceneManager scene;
+        display.submit_renderables(scene);
+        return scene.entity_count();
+    };
+    auto empty  = make_cloud_xyz32();
+    empty.width = empty.row_step = 0;
+    empty.data.clear();
+
+    EXPECT_EQ(entities_after(make_cloud_xyz32()), 1u);
+    EXPECT_EQ(entities_after(empty), 0u);
 }

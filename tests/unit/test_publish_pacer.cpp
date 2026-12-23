@@ -13,6 +13,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "daemon/daemon_server.hpp"
@@ -145,7 +146,8 @@ struct PacedBackend
         int fds[2] = {-1, -1};
         EXPECT_TRUE(roomy_socketpair(fds));
         daemon::ClientSlot slot;
-        slot.conn           = std::make_unique<ipc::Connection>(fds[0]);
+        slot.conn = std::make_unique<ipc::Connection>(fds[0]);
+        slot.conn->set_buffered_send({});
         slot.handshake_done = true;
         slot.client_type    = type;
         slot.window_id      = wid;
@@ -188,6 +190,72 @@ struct PacedBackend
         return request(ipc::MessageType::REQ_SET_PROPERTIES,
                        ipc::encode_req_set_properties(p),
                        daemon::handle_req_set_properties);
+    }
+
+    bool x_limits(float min, float max)
+    {
+        doc::fb::AxesStateT st;
+        st.x_limits = std::make_unique<doc::fb::Limits>(min, max);
+        ipc::PropertyChange c;
+        c.figure_id = figure;
+        c.node      = ipc::PropertyNode::Axes;
+        c.props     = {static_cast<uint16_t>(doc::AxesProp::XLimits)};
+        c.state     = doc::encode(st);
+        ipc::ReqSetPropertiesPayload p;
+        p.changes.push_back(std::move(c));
+        return request(ipc::MessageType::REQ_SET_PROPERTIES,
+                       ipc::encode_req_set_properties(p),
+                       daemon::handle_req_set_properties);
+    }
+
+    bool set_data(uint32_t index, const std::vector<float>& xy)
+    {
+        ipc::ReqSetSamplesPayload p;
+        p.figure_id    = figure;
+        p.series_index = index;
+        p.samples      = samples_of<spectra::LineSeries>(
+            [&](auto& s)
+            {
+                std::vector<float> x, y;
+                for (size_t i = 0; i + 1 < xy.size(); i += 2)
+                {
+                    x.push_back(xy[i]);
+                    y.push_back(xy[i + 1]);
+                }
+                s.set_x(x);
+                s.set_y(y);
+            });
+        return request(ipc::MessageType::REQ_SET_SAMPLES,
+                       ipc::encode_req_set_samples(p),
+                       daemon::handle_req_set_samples);
+    }
+
+    bool add_series(const std::string& label)
+    {
+        ipc::ReqAddSeriesPayload p;
+        p.figure_id   = figure;
+        p.series_type = "line";
+        p.label       = label;
+        return request(ipc::MessageType::REQ_ADD_SERIES,
+                       ipc::encode_req_add_series(p),
+                       daemon::handle_req_add_series);
+    }
+
+    bool remove_series(uint32_t index)
+    {
+        ipc::ReqRemoveSeriesPayload p;
+        p.figure_id    = figure;
+        p.series_index = index;
+        return request(ipc::MessageType::REQ_REMOVE_SERIES,
+                       ipc::encode_req_remove_series(p),
+                       daemon::handle_req_remove_series);
+    }
+
+    // The loop sleeps for @p time, then sends what is due.
+    void pass(Clock::duration time)
+    {
+        t += time;
+        daemon::flush_due(ctx);
     }
 
     // Every message waiting for the window, fed to its copy; how many.
@@ -238,39 +306,110 @@ TEST(PublishPacer, AFigureSentInTheIntervalWaitsTillItEnds)
 {
     PublishPacer            p;
     const Clock::time_point t0{};
-    EXPECT_TRUE(p.admit(1, t0));          // nothing sent yet: at once
-    EXPECT_FALSE(p.admit(1, t0 + 1ms));   // in the interval: waits
-    EXPECT_FALSE(p.admit(1, t0 + 2ms));
-    EXPECT_TRUE(p.admit(2, t0 + 2ms));   // figures are paced apart
-    EXPECT_EQ(p.waiting(), std::vector<uint64_t>{1});
+    const auto              only = [](uint64_t id) { return std::vector<uint64_t>{id}; };
+    p.changed(1, t0);
+    EXPECT_EQ(p.due(t0), only(1));   // nothing sent yet: at once
+    p.sent(1, t0);
+    p.changed(1, t0 + 1ms);   // in the interval: waits
+    p.changed(1, t0 + 2ms);
+    p.changed(2, t0 + 2ms);
+    EXPECT_EQ(p.due(t0 + 2ms), only(2));   // figures are paced apart
+    p.sent(2, t0 + 2ms);
+    EXPECT_EQ(p.waiting(), only(1));
     EXPECT_TRUE(p.due(t0 + 15ms).empty());
-    ASSERT_TRUE(p.next_due());
-    EXPECT_EQ(*p.next_due(), t0 + PublishPacer::INTERVAL);
-    const auto due = p.due(t0 + PublishPacer::INTERVAL);
-    ASSERT_EQ(due.size(), 1u);
-    EXPECT_EQ(due[0].id, 1u);
-    EXPECT_FALSE(due[0].forced);
+    ASSERT_TRUE(p.next_due(t0 + 15ms));
+    EXPECT_EQ(*p.next_due(t0 + 15ms), t0 + PublishPacer::INTERVAL);
+    EXPECT_EQ(p.due(t0 + PublishPacer::INTERVAL), only(1));
     p.sent(1, t0 + PublishPacer::INTERVAL);
     EXPECT_TRUE(p.waiting().empty());
-    EXPECT_FALSE(p.next_due());
+    EXPECT_FALSE(p.next_due(t0));
     // A change after the interval goes at once again.
-    EXPECT_TRUE(p.admit(1, t0 + 40ms));
+    p.changed(1, t0 + 40ms);
+    EXPECT_EQ(p.due(t0 + 40ms), only(1));
 }
 
-TEST(PublishPacer, AWaitingFigureIsForcedAtTheCap)
+// A frame is new samples, then the limits.  The samples went first and the
+// limits an interval later: the curve jumped back and forth.
+TEST(PublishPacer, SamplesAndLimitsOfOneFrameGoTogether)
 {
-    PublishPacer            p;
-    const Clock::time_point t0{};
-    EXPECT_TRUE(p.admit(7, t0));
-    EXPECT_FALSE(p.admit(7, t0 + 5ms));   // waits from t0 + 5 ms
-    ASSERT_TRUE(p.next_cap());
-    EXPECT_EQ(*p.next_cap(), t0 + 5ms + PublishPacer::CAP);
-    // Due after the interval but not forced: a busy window may hold it ...
-    ASSERT_EQ(p.due(t0 + 100ms).size(), 1u);
-    EXPECT_FALSE(p.due(t0 + 100ms)[0].forced);
-    // ... until the cap.
-    ASSERT_EQ(p.due(t0 + 5ms + PublishPacer::CAP).size(), 1u);
-    EXPECT_TRUE(p.due(t0 + 5ms + PublishPacer::CAP)[0].forced);
+    PacedBackend b;
+    for (int frame = 1; frame <= 5; ++frame)
+    {
+        b.t += 33ms;
+        const float x = float(frame);
+        ASSERT_TRUE(b.set_data(0, {x, 0.f, x + 1.f, 1.f}));
+        b.pass(500us);
+        ASSERT_TRUE(b.x_limits(x, x + 1.f));
+        EXPECT_EQ(b.read_window(), 0) << "half a frame";
+        b.pass(PublishPacer::SETTLE);
+        EXPECT_EQ(b.read_window(), 2);
+        EXPECT_EQ(b.copy.figure->axes().at(0)->x_limits().min, double(x));
+        b.expect_level();
+    }
+}
+
+// The same without a pause between the frames, limits first.
+TEST(PublishPacer, AWindowGetsWholeFramesOfAClientThatDoesNotPause)
+{
+    PacedBackend b;
+    int          updates = 0;
+    for (int frame = 1; frame <= 200; ++frame)
+    {
+        const float x = float(frame);
+        ASSERT_TRUE(b.x_limits(x, x + 1.f));
+        b.pass(500us);
+        ASSERT_TRUE(b.set_data(0, {x, 0.f, x + 1.f, 1.f}));
+        b.pass(500us);
+        if (b.read_window() == 0)
+            continue;
+        ++updates;
+        const auto* line =
+            dynamic_cast<const LineSeries*>(ipc::figure_series(*b.copy.figure).at(0));
+        ASSERT_EQ(b.copy.figure->axes().at(0)->x_limits().min, double(line->x_data()[0])) << frame;
+    }
+    EXPECT_GE(updates, 9);   // 200 ms
+    EXPECT_LE(updates, 13);
+}
+
+// clear(), then imshow(): the plot was empty in between.
+TEST(PublishPacer, AReplacedSeriesIsNeverGone)
+{
+    PacedBackend b;
+    for (int frame = 0; frame < 5; ++frame)
+    {
+        b.t += 33ms;
+        for (uint32_t s = 3; s-- > 0;)
+            ASSERT_TRUE(b.remove_series(s));
+        b.pass(40ms);   // the client computes the next picture
+        for (uint32_t s = 0; s < 3; ++s)
+        {
+            ASSERT_TRUE(b.add_series("new"));
+            b.pass(20ms);
+            ASSERT_TRUE(b.set_data(s, {0.f, float(frame), 1.f, 2.f}));
+            b.pass(1ms);
+            EXPECT_EQ(b.read_window(), 0);
+        }
+        b.pass(PublishPacer::SETTLE);
+        EXPECT_GT(b.read_window(), 0);
+        b.expect_level();
+    }
+    // A client that adds without a pause.
+    int seen = 0;
+    for (int i = 0; i < 1500; ++i)
+    {
+        ASSERT_TRUE(b.add_series("more"));
+        ASSERT_TRUE(b.set_data(3 + i, {0.f, 1.f}));
+        b.pass(1ms);
+        seen += b.read_window() > 0;
+    }
+    EXPECT_GE(seen, 1);
+    // Removed and nothing after it: the window hears of it all the same.
+    b.t += 33ms;
+    ASSERT_TRUE(b.remove_series(0));
+    EXPECT_GE(daemon::publish_timeout_ms(b.ctx), 100);
+    b.pass(PublishPacer::HOLD);
+    EXPECT_GT(b.read_window(), 0);
+    b.expect_level();
 }
 
 // The stall this fixes: changes as fast as the client sends them each sent
@@ -304,41 +443,10 @@ TEST(PublishPacer, ABurstOfChangesReachesTheWindowAsTwoUpdates)
 TEST(PublishPacer, AddRemoveAddAndAppendsBeforeOneSend)
 {
     PacedBackend b;
-    ASSERT_TRUE(b.title("first"));   // sent at once: what follows waits
+    ASSERT_TRUE(b.title("first"));
+    b.pass(PublishPacer::SETTLE);   // sent: what follows waits
     ASSERT_EQ(b.read_window(), 1);
 
-    auto add = [&](const std::string& label)
-    {
-        ipc::ReqAddSeriesPayload p;
-        p.figure_id   = b.figure;
-        p.series_type = "line";
-        p.label       = label;
-        EXPECT_TRUE(b.request(ipc::MessageType::REQ_ADD_SERIES,
-                              ipc::encode_req_add_series(p),
-                              daemon::handle_req_add_series));
-    };
-    auto set_data = [&](uint32_t index, std::vector<float> xy)
-    {
-        const auto buf = samples_of<spectra::LineSeries>(
-            [xy](auto& s)
-            {
-                std::vector<float> x, y;
-                for (size_t i = 0; i + 1 < xy.size(); i += 2)
-                {
-                    x.push_back(xy[i]);
-                    y.push_back(xy[i + 1]);
-                }
-                s.set_x(x);
-                s.set_y(y);
-            });
-        ipc::ReqSetSamplesPayload p;
-        p.figure_id    = b.figure;
-        p.series_index = index;
-        p.samples      = buf;
-        EXPECT_TRUE(b.request(ipc::MessageType::REQ_SET_SAMPLES,
-                              ipc::encode_req_set_samples(p),
-                              daemon::handle_req_set_samples));
-    };
     auto append = [&](uint32_t index, std::vector<float> xy)
     {
         ipc::ReqAppendDataPayload p;
@@ -350,19 +458,12 @@ TEST(PublishPacer, AddRemoveAddAndAppendsBeforeOneSend)
                               daemon::handle_req_append_data));
     };
 
-    append(1, {2.f, 5.f});   // s1, before the structure changes
-    add("c");                // index 3
-    set_data(3, {0.f, 7.f, 1.f, 8.f});
-    {
-        ipc::ReqRemoveSeriesPayload p;
-        p.figure_id    = b.figure;
-        p.series_index = 0;   // s0: s1 is now 0, c is 2
-        EXPECT_TRUE(b.request(ipc::MessageType::REQ_REMOVE_SERIES,
-                              ipc::encode_req_remove_series(p),
-                              daemon::handle_req_remove_series));
-    }
-    add("d");   // index 3
-    set_data(3, {0.f, 9.f});
+    append(1, {2.f, 5.f});            // s1, before the structure changes
+    EXPECT_TRUE(b.add_series("c"));   // index 3
+    EXPECT_TRUE(b.set_data(3, {0.f, 7.f, 1.f, 8.f}));
+    EXPECT_TRUE(b.remove_series(0));   // s0: s1 is now 0, c is 2
+    EXPECT_TRUE(b.add_series("d"));    // index 3
+    EXPECT_TRUE(b.set_data(3, {0.f, 9.f}));
     append(0, {3.f, 6.f});           // s1 again: both appends add up
     append(2, {2.f, 9.f});           // c, new since the last send
     EXPECT_EQ(b.read_window(), 0);   // all of it waits
@@ -375,8 +476,8 @@ TEST(PublishPacer, AddRemoveAddAndAppendsBeforeOneSend)
 }
 
 // A window that does not read: replies do not wait for it, its socket full
-// holds a due update back (without blocking), and once it reads the update
-// goes.  On the code before the pacer the second request blocked.
+// holds a due update back (without blocking, however long it takes), and once
+// it reads the update goes.
 TEST(PublishPacer, AWindowThatDoesNotReadHoldsNoClientUp)
 {
 #ifndef __linux__
@@ -402,7 +503,12 @@ TEST(PublishPacer, AWindowThatDoesNotReadHoldsNoClientUp)
     b.t += PublishPacer::INTERVAL;
     daemon::flush_due(b.ctx);   // due, but the window cannot take it
     EXPECT_EQ(b.pacer.waiting(), std::vector<uint64_t>{b.figure});
-    EXPECT_EQ(daemon::publish_timeout_ms(b.ctx), 2);
+    EXPECT_EQ(daemon::publish_timeout_ms(b.ctx), -1) << "the loop waits for the socket";
+    EXPECT_TRUE(daemon::waits_to_send(b.ctx, b.clients[1]));
+    EXPECT_FALSE(daemon::waits_to_send(b.ctx, b.clients[0]));
+    b.t += 1h;
+    daemon::flush_due(b.ctx);
+    EXPECT_EQ(b.pacer.waiting(), std::vector<uint64_t>{b.figure});
 
     // The window reads: the first title, then the junk.
     auto first = b.window->recv();
@@ -421,9 +527,9 @@ TEST(PublishPacer, AWindowThatDoesNotReadHoldsNoClientUp)
 #endif
 }
 
-// Any message other than a client's change sends what waits first, so a
-// window's change, a show or a snapshot keeps its order with it.
-TEST(PublishPacer, AnyOtherMessageSendsWhatWaitsFirst)
+// A window's change sends what waits first, so the windows get both in the
+// model's order; a heartbeat or a poll of the snapshot sends nothing.
+TEST(PublishPacer, AWindowsChangeSendsWhatWaitsFirst)
 {
     PacedBackend b;
     ASSERT_TRUE(b.title("a"));
@@ -431,7 +537,11 @@ TEST(PublishPacer, AnyOtherMessageSendsWhatWaitsFirst)
     EXPECT_EQ(b.read_window(), 1);
     EXPECT_FALSE(b.pacer.waiting().empty());
     {
-        daemon::PublishScope scope(b.ctx, ipc::MessageType::REQ_SHOW);
+        daemon::PublishScope scope(b.ctx, ipc::MessageType::EVT_HEARTBEAT);
+    }
+    EXPECT_FALSE(b.pacer.waiting().empty());
+    {
+        daemon::PublishScope scope(b.ctx, ipc::MessageType::REQ_APPLY_OPS);
     }
     EXPECT_TRUE(b.pacer.waiting().empty());
     EXPECT_EQ(b.read_window(), 1);
@@ -443,4 +553,64 @@ TEST(PublishPacer, AnyOtherMessageSendsWhatWaitsFirst)
     ASSERT_TRUE(b.title("d"));
     EXPECT_EQ(b.read_window(), 2);
     EXPECT_EQ(b.window_title(), "d");
+}
+
+// A series update larger than the socket takes: the request is answered while
+// the window has read nothing, and later changes add nothing to what it has to
+// read but one update with the newest state.
+TEST(PublishPacer, ABusyWindowGetsTheNewestStateNotEveryChange)
+{
+    PacedBackend b;
+    auto         set_data = [&](float value)
+    {
+        ipc::ReqSetSamplesPayload p;
+        p.figure_id    = b.figure;
+        p.series_index = 0;
+        p.samples      = samples_of<spectra::LineSeries>(
+            [value](auto& s)
+            {
+                const std::vector<float> v(1'000'000, value);
+                s.set_x(v);
+                s.set_y(v);
+            });
+        return b.request(ipc::MessageType::REQ_SET_SAMPLES,
+                         ipc::encode_req_set_samples(p),
+                         daemon::handle_req_set_samples);
+    };
+    ASSERT_TRUE(set_data(0.f));
+    b.pass(PublishPacer::SETTLE);
+    const size_t unsent = b.clients[1].conn->unsent();
+    ASSERT_GT(unsent, size_t{1} << 20) << "the test needs an update that does not fit";
+    for (int i = 1; i <= 5; ++i)
+    {
+        b.t += 1s;
+        ASSERT_TRUE(set_data(float(i))) << i;
+        daemon::flush_due(b.ctx);
+    }
+    EXPECT_EQ(b.clients[1].conn->unsent(), unsent);
+    b.t += PublishPacer::SETTLE;
+
+    // The window reads what it was sent, then the newest state.
+    std::atomic<bool> stop{false};
+    std::thread       window(
+        [&]
+        {
+            while (!stop)
+                if (b.read_window() == 0)
+                    std::this_thread::sleep_for(1ms);
+        });
+    const auto end = std::chrono::steady_clock::now() + 20s;
+    while ((!b.pacer.waiting().empty() || b.clients[1].conn->unsent() > 0)
+           && std::chrono::steady_clock::now() < end)
+    {
+        b.clients[1].conn->flush();
+        daemon::flush_due(b.ctx);
+        std::this_thread::sleep_for(1ms);
+    }
+    std::this_thread::sleep_for(50ms);
+    stop = true;
+    window.join();
+    b.read_window();
+    EXPECT_EQ(b.copy.samples, 2);
+    b.expect_level();
 }

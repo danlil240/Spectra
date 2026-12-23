@@ -191,6 +191,7 @@ set(SPECTRA_ROS_CORE_SOURCES
     ui/field_drag_drop.cpp
     ui/node_graph_panel.cpp
     display/display_registry.cpp
+    display/display_subscription.cpp
     display/frame_pose.cpp
     display/display_colors.cpp
     display/grid_display.cpp

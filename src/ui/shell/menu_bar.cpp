@@ -271,16 +271,15 @@ void MenuBar::bind_panel_registry(PanelRegistry&   registry,
 }
 
 void MenuBar::draw_inline(
-    const std::function<void(const char*                                             label,
-                             const std::vector<spectra::ImGuiIntegration::MenuItem>& items)>&
-        draw_fn) const
+    const std::function<void(const char*                                   label,
+                             const spectra::ImGuiIntegration::MenuItemsFn& items)>& draw_fn) const
 {
     if (!draw_fn)
         return;
 
     for (const Menu& m : menus_)
     {
-        draw_fn(m.name().c_str(), imgui_items(m));
+        draw_fn(m.name().c_str(), [this, &m]() { return imgui_items(m); });
         ImGui::SameLine();
     }
 }
@@ -350,8 +349,7 @@ void MenuBar::draw_command_bar(spectra::ImGuiIntegration* imgui)
 
     for (const Menu& m : menus_)
     {
-        const auto items = imgui_items(m);
-        imgui->render_menubar_menu(m.name().c_str(), items);
+        imgui->render_menubar_menu(m.name().c_str(), [this, &m]() { return imgui_items(m); });
         ImGui::SameLine();
     }
 

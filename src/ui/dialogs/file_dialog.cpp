@@ -674,7 +674,7 @@ void FileDialogService::request(FileDialogRequest req, Callback on_accept)
                                                      desc,
                                                      0);
     state_                   = State::Native;
-    finish(result ? std::string(result) : std::string());
+    accept_native(result ? std::string(result) : std::string());
 #endif
 }
 
@@ -690,7 +690,7 @@ void FileDialogService::poll()
         case ChildOutcome::Running:
             return;
         case ChildOutcome::Accepted:
-            finish(path);
+            accept_native(path);
             return;
         case ChildOutcome::Cancelled:
             SPECTRA_LOG_INFO("dialog", "File dialog cancelled");
@@ -717,6 +717,34 @@ void FileDialogService::cancel()
     SPECTRA_LOG_INFO("dialog", "File dialog cancelled");
     finish({});
 }
+
+void FileDialogService::accept_native(const std::string& path)
+{
+    if (request_.kind != FileDialogRequest::Kind::Save || path.empty()
+        || fs::path(path).has_extension())
+    {
+        finish(path);
+        return;
+    }
+    const PromptValidation v = validate_prompt_path(request_, path, false);
+    if (v.needs_overwrite_confirm)
+    {
+        open_prompt({});
+        prompt_text_ = v.path;
+        std::string unused;
+        evaluate_prompt(unused);   // shows the question; Enter now replaces
+        return;
+    }
+    finish(v.ok ? v.path : path);
+}
+
+#ifdef SPECTRA_USE_IMGUI
+void FileDialogService::cancel_for_context(const void* imgui_context)
+{
+    if (imgui_context && owner_context_ == imgui_context)
+        cancel();
+}
+#endif
 
 std::optional<std::string> FileDialogService::run_blocking(const FileDialogRequest& req)
 {

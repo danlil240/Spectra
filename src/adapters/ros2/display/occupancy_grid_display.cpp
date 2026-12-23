@@ -6,7 +6,8 @@
 
 #include "scene/scene_manager.hpp"
 #include "tf/tf_buffer.hpp"
-#include "topic_discovery.hpp"
+
+#include <nav_msgs/msg/occupancy_grid.hpp>
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
@@ -23,21 +24,14 @@ OccupancyGridDisplay::OccupancyGridDisplay()
 void OccupancyGridDisplay::on_enable(const DisplayContext& context)
 {
     update_context(context);
-#ifdef SPECTRA_USE_ROS2
-    node_ = context.node;
-#endif
-    subscribe_retry_.request();
+    subscription_.enable(context.node);
     status_      = DisplayStatus::Warn;
     status_text_ = "Waiting for map topic";
 }
 
 void OccupancyGridDisplay::on_disable()
 {
-#ifdef SPECTRA_USE_ROS2
-    subscription_.reset();
-    node_.reset();
-#endif
-    subscribed_topic_.clear();
+    subscription_.disable();
     status_      = DisplayStatus::Disabled;
     status_text_ = "Disabled";
 }
@@ -45,9 +39,7 @@ void OccupancyGridDisplay::on_disable()
 void OccupancyGridDisplay::on_destroy()
 {
     on_disable();
-    std::lock_guard<std::mutex> lock(frame_mutex_);
-    frame_.reset();
-    pose_.reset();
+    clear_playback();
 }
 
 void OccupancyGridDisplay::on_update(float)
@@ -57,17 +49,17 @@ void OccupancyGridDisplay::on_update(float)
     std::lock_guard<std::mutex> lock(frame_mutex_);
     if (frame_)
         pose_.resolve(tf_buffer_, fixed_frame_, frame_->frame_id, frame_->stamp_ns);
-    if (status_ == DisplayStatus::Disabled)
-        return;
-    if (!frame_)
+
+    DisplayFacts facts;
+    subscription_.describe(facts);
+    facts.expected = "map";
+    facts.has_data = frame_ != nullptr;
+    if (frame_)
     {
-        status_      = DisplayStatus::Warn;
-        status_text_ = subscribed_topic_.empty() ? "Waiting for map topic" : "Subscribed, no map";
-        return;
+        facts.summary      = std::format("{}x{} cells", frame_->width, frame_->height);
+        facts.pose_problem = pose_.problem();
     }
-    status_      = DisplayStatus::Ok;
-    status_text_ = "OK";
-    apply_pose_problem(pose_.problem());
+    show_state(std::move(facts));
 }
 
 void OccupancyGridDisplay::submit_renderables(SceneManager& scene)
@@ -131,8 +123,11 @@ void OccupancyGridDisplay::rebuild_entity(const OccupancyGridFrame& frame)
 
 void OccupancyGridDisplay::set_topic(const std::string& topic)
 {
+    if (topic == topic_)
+        return;
+    subscription_.restart();
     topic_ = topic;
-    subscribe_retry_.request();
+    clear_playback();
 }
 
 void OccupancyGridDisplay::clear_playback()
@@ -211,43 +206,13 @@ std::shared_ptr<const OccupancyGridFrame> OccupancyGridDisplay::latest_frame() c
 
 void OccupancyGridDisplay::ensure_subscription()
 {
-#ifdef SPECTRA_USE_ROS2
-    if (node_ && subscription_ && subscription_qos_.outdated(*node_, topic_))
-        subscribe_retry_.request();
-    if (!subscribe_retry_.due())
+    if (!subscription_.due(topic_discovery_, topic_, compatible_message_types()))
         return;
-
-    subscription_.reset();
-    subscribed_topic_.clear();
-
-    if (!node_ || !topic_discovery_ || topic_.empty())
-        return;
-
-    const TopicInfo info = topic_discovery_->topic(topic_);
-    if (info.name.empty() || info.types.empty())
-    {
-        status_      = DisplayStatus::Warn;
-        status_text_ = "Topic not discovered yet";
-        return;
-    }
-    if (info.types.front() != "nav_msgs/msg/OccupancyGrid")
-    {
-        status_      = DisplayStatus::Error;
-        status_text_ = "Incompatible topic type: " + info.types.front();
-        return;
-    }
-
-    subscription_ = node_->create_subscription<nav_msgs::msg::OccupancyGrid>(
+    subscription_.subscribe<nav_msgs::msg::OccupancyGrid>(
         topic_,
-        subscription_qos_.choose(*node_, topic_, 1),
-        [this](const nav_msgs::msg::OccupancyGrid::ConstSharedPtr msg)
-        { ingest_grid_frame(decode_occupancy_grid(*msg, topic_)); });
-
-    subscribe_retry_.done();
-    subscribed_topic_ = topic_;
-    status_           = DisplayStatus::Ok;
-    status_text_      = "Subscribed to " + topic_;
-#endif
+        1,
+        [this, topic = topic_](const nav_msgs::msg::OccupancyGrid::ConstSharedPtr& msg)
+        { ingest_grid_frame(decode_occupancy_grid(*msg, topic)); });
 }
 
 }   // namespace spectra::adapters::ros2

@@ -334,6 +334,7 @@ file(GLOB_RECURSE SPECTRA_DOC_SOURCES   src/doc/*.cpp)
 file(GLOB_RECURSE SPECTRA_IPC_SOURCES   src/ipc/*.cpp)
 file(GLOB SPECTRA_DAEMON_SOURCES
     src/daemon/session_graph.cpp
+    src/daemon/heartbeat_monitor.cpp
     src/daemon/process_manager.cpp
     src/daemon/figure_store.cpp
     src/daemon/window_feed.cpp
@@ -343,6 +344,7 @@ file(GLOB SPECTRA_DAEMON_SOURCES
     src/daemon/topic_message_handler.cpp
     src/daemon/figure_export.cpp
     src/daemon/local_client.cpp
+    src/agent/socket_watcher.cpp
     src/agent/window_ops.cpp
     src/agent/window_replica.cpp
     src/agent/window_undo.cpp
@@ -364,6 +366,7 @@ foreach(_ui_src
     src/ui/app/window_manager_bootstrap.cpp
     src/ui/app/window_ui_context_runtime.cpp
     src/ui/app/window_png_export.cpp
+    src/ui/app/offscreen_png_queue.cpp
     src/ui/app/render_to_file.cpp
     src/ui/input/input.cpp
     src/ui/input/input_pan_zoom.cpp
@@ -1297,7 +1300,6 @@ if(SPECTRA_BUILD_APPS AND SPECTRA_RUNTIME_MODE STREQUAL "multiproc")
         add_executable(spectra-backend
             src/daemon/main.cpp
             src/daemon/agent_message_handler.cpp
-            src/daemon/heartbeat_monitor.cpp
         )
         target_link_libraries(spectra-backend PRIVATE ${_app_runtime})
         target_compile_features(spectra-backend PRIVATE cxx_std_20)

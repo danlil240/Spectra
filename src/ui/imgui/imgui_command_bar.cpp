@@ -222,7 +222,7 @@ bool ImGuiIntegration::icon_label_button_rail(const char* icon_codepoint,
                              tooltip);
 }
 
-void ImGuiIntegration::render_menubar_menu(const char* label, const std::vector<MenuItem>& items)
+void ImGuiIntegration::render_menubar_menu(const char* label, const MenuItemsFn& items)
 {
     draw_menubar_menu(label, items);
 }
@@ -276,8 +276,12 @@ void ImGuiIntegration::draw_fallback_menus()
 {
     ui::shell::MenuBar& bar = fallback_menu_bar();
     ui::shell::SpectraAppShell::sync_plugin_export_menu(bar, this);
-    ui::shell::SpectraAppShell::sync_recent_layouts_menu(bar, this);
-    bar.draw_inline([this](const char* label, const std::vector<MenuItem>& items)
+    if (const uint64_t now = recent().revision(); now != fallback_recent_revision_)
+    {
+        ui::shell::SpectraAppShell::sync_recent_layouts_menu(bar, this);
+        fallback_recent_revision_ = now;
+    }
+    bar.draw_inline([this](const char* label, const MenuItemsFn& items)
                     { draw_menubar_menu(label, items); });
 }
 
@@ -289,7 +293,7 @@ void ImGuiIntegration::draw_fallback_menus()
 //   • auto-close on mouse leave
 //   • hover-switch between adjacent menus
 //   • popup anchored to button's bottom-left corner
-void ImGuiIntegration::draw_menubar_menu(const char* label, const std::vector<MenuItem>& items)
+void ImGuiIntegration::draw_menubar_menu(const char* label, const MenuItemsFn& items)
 {
     const auto& colors       = theme_colors();
     bool        menu_is_open = open_menu_label_ == label;
@@ -408,7 +412,7 @@ void ImGuiIntegration::draw_menubar_menu(const char* label, const std::vector<Me
                 ui::tokens::RADIUS_LG + soff * 0.5f);
         }
 
-        draw_menu_rows(items, 0);
+        draw_menu_rows(items(), 0);
 
         ImGui::EndPopup();
     }
@@ -1326,6 +1330,7 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
 
 void ImGuiIntegration::set_settings_store(ui::settings::SettingsStore* store)
 {
+    recent_.recheck();
     settings_store_ = store;
     if (!settings_store_)
         return;

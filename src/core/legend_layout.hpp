@@ -1226,16 +1226,29 @@ inline size_t best_inside_overlap(const AxesBase& axes, const LegendConfig& cfg,
     return best;
 }
 
+// Whether a Best legend that is inside stays there whatever the view covers:
+// the axes were laid out before and show a chosen view (pan, zoom).  Moving
+// the legend out would shrink the plot under the pointer.  Automatic limits
+// and a live window decide anew, so a fit looks at the data again.
+inline bool keeps_side(const AxesBase& axes)
+{
+    const auto* a2 = dynamic_cast<const Axes*>(&axes);
+    return a2 && a2->viewport().w > 0.0f && (a2->explicit_xlim() || a2->explicit_ylim())
+           && !a2->is_presented_buffer_following();
+}
+
 // True when a Best legend of @p axes in layout cell @p cell should be placed
 // outside (see AUTO_OUTSIDE_COVERAGE).  Pure function of the cell, the
 // entries and the config (plus, for the data test, the previous layout), so
 // it does not oscillate between frames.  @p column_strip: width another
 // subplot's strip already takes from this cell (stacked plots line up), so
-// the data test scores the plot as it will be drawn.
+// the data test scores the plot as it will be drawn.  @p keep_inside skips
+// the data test: see keeps_side().
 inline bool auto_outside(const AxesBase&     axes,
                          const LegendConfig& cfg,
                          const Rect&         cell,
-                         float               column_strip = 0.0f)
+                         float               column_strip = 0.0f,
+                         bool                keep_inside  = false)
 {
     if (!cfg.visible || cfg.position != LegendPosition::Best || !(cell.w > 0.0f)
         || !(cell.h > 0.0f))
@@ -1248,10 +1261,11 @@ inline bool auto_outside(const AxesBase&     axes,
     // strip keeps it) so panning and zooming do not make the plot jump.
     Rect plot = cell;
     plot.w -= std::min(std::max(0.0f, column_strip), 0.5f * cell.w);
-    const bool large   = inside_coverage(entries, cfg, cell, &axes) > AUTO_OUTSIDE_COVERAGE;
-    const bool crowded = !large
-                         && (axes.outside_legend_area().w > 0.0f
-                             || best_inside_overlap(axes, cfg, plot) >= AUTO_OUTSIDE_CROWDED);
+    const bool large = inside_coverage(entries, cfg, cell, &axes) > AUTO_OUTSIDE_COVERAGE;
+    const bool crowded =
+        !large
+        && (axes.outside_legend_area().w > 0.0f
+            || (!keep_inside && best_inside_overlap(axes, cfg, plot) >= AUTO_OUTSIDE_CROWDED));
     if (!large && !crowded)
         return false;
     const float label_w = max_label_width(entries, layout_font_px(cfg), &axes);
@@ -1268,11 +1282,12 @@ inline bool auto_outside(const AxesBase&     axes,
 inline float reserved_width(const AxesBase&     axes,
                             const LegendConfig& cfg,
                             const Rect&         cell,
-                            float               column_strip = 0.0f)
+                            float               column_strip = 0.0f,
+                            bool                keep_inside  = false)
 {
     if (cfg.position == LegendPosition::OutsideRight)
         return outside_reserved_width(axes, cfg, cell.w);
-    if (!auto_outside(axes, cfg, cell, column_strip))
+    if (!auto_outside(axes, cfg, cell, column_strip, keep_inside))
         return 0.0f;
     LegendConfig outside = cfg;
     outside.position     = LegendPosition::OutsideRight;

@@ -420,6 +420,14 @@ set(SPECTRA_UNIT_TESTS
     test_tab_title_fit
     test_embed_annotations_c
     test_embed_properties_c
+    test_figure_handover
+    test_socket_watcher
+    test_figure_clock
+    test_offscreen_png_queue
+    test_3d_overlap_gpu
+    test_redraw_shown
+    test_tab_drag_start
+    test_qt_resize_throttle
 )
 
 # Mock transform plugin — shared library loaded by test_plugin_transforms
@@ -654,6 +662,7 @@ set(SPECTRA_GPU_TESTS
     test_figure_export_gpu
     test_offscreen_export_gpu
     test_window_png_export_gpu
+    test_3d_overlap_gpu
 )
 
 foreach(_test ${SPECTRA_UNIT_TESTS})
@@ -725,7 +734,7 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
         # during a theme transition; settings_layout drives the Settings modal;
         # font_fallback checks ImGui decodes code points above U+FFFF;
         # window_ops checks a data tip goes with a series a live op removes.
-        if(_test MATCHES "^test_(crosshair_mapping|series_probe|log_overlays|log_browser_panel|px4_log_file_view|mavlink_live|data_sidebar|double_precision_data|data_interaction|legend_bounds|canvas_overlay_layer|submenu_placement|legend_font_size|inspector|overlay_text_fit|settings_layout|theme|timeline_editor|font_fallback|marker_actions|window_ops|ui_bridge)$" AND DEFINED imgui_SOURCE_DIR)
+        if(_test MATCHES "^test_(crosshair_mapping|series_probe|log_overlays|log_browser_panel|px4_log_file_view|mavlink_live|data_sidebar|double_precision_data|data_interaction|legend_bounds|canvas_overlay_layer|submenu_placement|legend_font_size|inspector|overlay_text_fit|settings_layout|theme|timeline_editor|font_fallback|marker_actions|window_ops|ui_bridge|file_dialog)$" AND DEFINED imgui_SOURCE_DIR)
             target_include_directories(unit_${_test} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
         endif()
         # UI shell follow-ups draw tooltip / status bar into a bare ImGui context.
@@ -1075,6 +1084,29 @@ if(TARGET spectra_qt_adapter)
         add_test(NAME unit_test_qt_runtime_hidpi COMMAND unit_test_qt_runtime_hidpi)
     endif()
     set_tests_properties(unit_test_qt_runtime_hidpi PROPERTIES
+        LABELS "gpu;qt"
+        RESOURCE_LOCK gpu
+        SKIP_RETURN_CODE 77
+        ENVIRONMENT "QT_QPA_PLATFORM=xcb")
+endif()
+
+# QtRuntime with several windows and windows that go away.  Same needs as above.
+if(TARGET spectra_qt_adapter)
+    add_executable(unit_test_qt_runtime_windows unit/test_qt_runtime_windows.cpp)
+    target_link_libraries(unit_test_qt_runtime_windows PRIVATE spectra_qt_adapter GTest::gtest)
+    target_compile_features(unit_test_qt_runtime_windows PRIVATE cxx_std_20)
+    target_include_directories(unit_test_qt_runtime_windows PRIVATE
+        ${CMAKE_SOURCE_DIR}/src
+        ${CMAKE_BINARY_DIR}/generated
+    )
+    find_program(SPECTRA_XVFB_RUN xvfb-run)
+    if(SPECTRA_XVFB_RUN)
+        add_test(NAME unit_test_qt_runtime_windows
+            COMMAND ${SPECTRA_XVFB_RUN} -a $<TARGET_FILE:unit_test_qt_runtime_windows>)
+    else()
+        add_test(NAME unit_test_qt_runtime_windows COMMAND unit_test_qt_runtime_windows)
+    endif()
+    set_tests_properties(unit_test_qt_runtime_windows PROPERTIES
         LABELS "gpu;qt"
         RESOURCE_LOCK gpu
         SKIP_RETURN_CODE 77
@@ -1904,6 +1936,27 @@ if(SPECTRA_USE_ROS2)
         set_tests_properties(unit_test_pointcloud_display PROPERTIES LABELS "ros2")
     endif()
 
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_display_subscription.cpp)
+        add_executable(unit_test_display_subscription
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_display_subscription.cpp
+        )
+        target_link_libraries(unit_test_display_subscription PRIVATE
+            spectra_ros2_adapter
+            GTest::gtest_main
+        )
+        target_compile_features(unit_test_display_subscription PRIVATE cxx_std_20)
+        target_include_directories(unit_test_display_subscription PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+            ${CMAKE_CURRENT_SOURCE_DIR}/util
+        )
+        target_compile_definitions(unit_test_display_subscription PRIVATE
+            SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+        )
+        add_test(NAME unit_test_display_subscription COMMAND unit_test_display_subscription)
+        set_tests_properties(unit_test_display_subscription PROPERTIES LABELS "ros2")
+    endif()
+
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_laserscan_display.cpp)
         add_executable(unit_test_laserscan_display
             ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_laserscan_display.cpp
@@ -2560,6 +2613,7 @@ if(SPECTRA_USE_ROS2)
         unit_test_discovery_introspection
         unit_test_log_viewer
         unit_test_ros_core
+        unit_test_display_subscription
         unit_test_ros_topic_provider
         unit_test_ros_bag_plots
         unit_test_param_editor_services

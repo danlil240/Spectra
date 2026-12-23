@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -216,5 +217,53 @@ TEST(WelcomeRecent, SpectraFilesAreLabelledByContent)
     EXPECT_EQ(items[0].kind, "Workspace");
     EXPECT_EQ(items[1].kind, "Layout");
     EXPECT_EQ(items[2].kind, "Workspace");
+    fs::remove_all(dir);
+}
+
+// The menu bar and the start page ask for the recent files every frame; a
+// .spectra file was opened each time to name its kind.
+TEST(WelcomeRecent, FilesAreReadOnceUntilTheyChange)
+{
+    namespace fs       = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "spectra_recent_reads_test";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const std::string a = (dir / "a.spectra").string();
+    const std::string b = (dir / "b.spectra").string();
+    std::ofstream(a) << "a";
+    std::ofstream(b) << "b";
+
+    int                    reads = 0;
+    std::string            kind  = "Workspace";
+    spectra::WelcomeRecent recent(
+        [&](const std::string&, const std::string&)
+        {
+            ++reads;
+            return kind;
+        });
+    for (int frame = 0; frame < 100; ++frame)
+        recent.update({}, {a});
+    EXPECT_EQ(reads, 1);
+    const uint64_t revision = recent.revision();
+    ASSERT_EQ(recent.items().size(), 1u);
+    EXPECT_EQ(recent.items()[0].kind, "Workspace");
+
+    // Another file in the list: only that one is read.
+    recent.update({}, {b, a});
+    EXPECT_EQ(reads, 2);
+    EXPECT_NE(recent.revision(), revision);
+    recent.recheck();
+    recent.update({}, {b, a});
+    EXPECT_EQ(reads, 2);
+
+    // Saved as something else since.
+    kind = "Layout";
+    fs::last_write_time(a, fs::last_write_time(a) + std::chrono::seconds(10));
+    recent.recheck();
+    recent.update({}, {b, a});
+    EXPECT_EQ(reads, 3);
+    ASSERT_EQ(recent.items().size(), 2u);
+    EXPECT_EQ(recent.items()[0].kind, "Workspace");
+    EXPECT_EQ(recent.items()[1].kind, "Layout");
     fs::remove_all(dir);
 }

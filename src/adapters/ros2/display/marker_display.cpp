@@ -1,14 +1,16 @@
 #include "display/marker_display.hpp"
 
-#include <algorithm>
 #include <chrono>
-#include <cstdio>
-#include <format>
+#include <utility>
 
+#include "display/config_blob.hpp"
 #include "display/marker_scene.hpp"
+#include "display/setting_widgets.hpp"
 #include "scene/scene_manager.hpp"
 #include "tf/tf_buffer.hpp"
-#include "topic_discovery.hpp"
+
+#include <visualization_msgs/msg/marker.hpp>
+#include <visualization_msgs/msg/marker_array.hpp>
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
@@ -35,22 +37,14 @@ MarkerDisplay::MarkerDisplay()
 void MarkerDisplay::on_enable(const DisplayContext& context)
 {
     update_context(context);
-#ifdef SPECTRA_USE_ROS2
-    node_ = context.node;
-#endif
-    subscribe_retry_.request();
+    subscription_.enable(context.node);
     status_      = DisplayStatus::Warn;
     status_text_ = "Waiting for marker topic";
 }
 
 void MarkerDisplay::on_disable()
 {
-#ifdef SPECTRA_USE_ROS2
-    marker_sub_.reset();
-    marker_array_sub_.reset();
-    node_.reset();
-#endif
-    subscribed_topic_.clear();
+    subscription_.disable();
     subscribed_type_.clear();
     status_      = DisplayStatus::Disabled;
     status_text_ = "Disabled";
@@ -77,37 +71,22 @@ void MarkerDisplay::on_update(float)
     update_meshes();
 
     const size_t count = marker_count();
-    if (status_ != DisplayStatus::Disabled)
+    DisplayFacts facts;
+    subscription_.describe(facts);
+    facts.expected     = "marker";
+    facts.has_data     = count > 0;
+    facts.summary      = std::to_string(count) + " active markers";
+    facts.data_problem = mesh_problem_;
     {
-        if (count == 0)
+        std::lock_guard<std::mutex> lock(markers_mutex_);
+        for (const auto& [key, shared] : poses_)
         {
-            if (subscribed_topic_.empty())
-            {
-                status_      = DisplayStatus::Warn;
-                status_text_ = "Waiting for marker topic";
-            }
-            else
-            {
-                status_      = DisplayStatus::Warn;
-                status_text_ = "Subscribed, no markers received";
-            }
-        }
-        else
-        {
-            status_      = DisplayStatus::Ok;
-            status_text_ = std::to_string(count) + " active markers";
-            apply_pose_problem(mesh_problem_);
-            std::lock_guard<std::mutex> lock(markers_mutex_);
-            for (const auto& [key, shared] : poses_)
-            {
-                const std::string problem = shared->pose.problem();
-                if (problem.empty())
-                    continue;
-                apply_pose_problem(problem);
+            facts.pose_problem = shared->pose.problem();
+            if (!facts.pose_problem.empty())
                 break;
-            }
         }
     }
+    show_state(std::move(facts));
 }
 
 void MarkerDisplay::resolve_poses()
@@ -166,7 +145,7 @@ void MarkerDisplay::draw_inspector_ui()
     if (!ImGui::GetCurrentContext())
         return;
 
-    ImGui::Checkbox("Use Message Stamp", &use_message_stamp_);
+    checkbox("Use Message Stamp", use_message_stamp_);
     ImGui::Checkbox("Show Expired Count", &show_expired_count_);
     ImGui::Text("Active markers: %zu", marker_count());
     if (show_expired_count_)
@@ -179,44 +158,33 @@ void MarkerDisplay::draw_inspector_ui()
 
 void MarkerDisplay::set_topic(const std::string& topic)
 {
+    if (topic == topic_)
+        return;
+    subscription_.restart();
     topic_ = topic;
-    topic_.copy(topic_input_.data(), topic_input_.size() - 1);
-    topic_input_[std::min(topic_.size(), topic_input_.size() - 1)] = '\0';
-    subscribe_retry_.request();
+    subscribed_type_.clear();
+    clear_playback();
 }
 
 std::string MarkerDisplay::serialize_config_blob() const
 {
-    return std::format("topic={};use_message_stamp={};show_expired_count={}",
-                       topic_,
-                       use_message_stamp_ ? 1 : 0,
-                       show_expired_count_ ? 1 : 0);
+    ConfigWriter out;
+    out.set("topic", topic_);
+    out.set("use_message_stamp", use_message_stamp_.load());
+    out.set("show_expired_count", show_expired_count_);
+    return out.text();
 }
 
 void MarkerDisplay::deserialize_config_blob(const std::string& blob)
 {
-    if (blob.empty())
-        return;
-
-    char topic[256]         = {};
-    int  use_message_stamp  = use_message_stamp_ ? 1 : 0;
-    int  show_expired_count = show_expired_count_ ? 1 : 0;
-    if (std::sscanf(blob.c_str(),
-                    "topic=%255[^;];use_message_stamp=%d;show_expired_count=%d",
-                    topic,
-                    &use_message_stamp,
-                    &show_expired_count)
-        >= 1)
-    {
-        set_topic(topic);
-        use_message_stamp_  = use_message_stamp != 0;
-        show_expired_count_ = show_expired_count != 0;
-    }
-}
-
-void MarkerDisplay::ingest_marker_data(const MarkerData& marker)
-{
-    handle_marker(marker);
+    const ConfigReader in(blob);
+    std::string        topic             = topic_;
+    bool               use_message_stamp = use_message_stamp_;
+    in.get("topic", topic);
+    in.get("use_message_stamp", use_message_stamp);
+    in.get("show_expired_count", show_expired_count_);
+    set_topic(topic);
+    use_message_stamp_ = use_message_stamp;
 }
 
 size_t MarkerDisplay::marker_count() const
@@ -227,74 +195,43 @@ size_t MarkerDisplay::marker_count() const
 
 void MarkerDisplay::ensure_subscription()
 {
-#ifdef SPECTRA_USE_ROS2
-    if (node_ && (marker_sub_ || marker_array_sub_) && subscription_qos_.outdated(*node_, topic_))
-        subscribe_retry_.request();
-    if (!subscribe_retry_.due())
+    const auto type = subscription_.due(topic_discovery_, topic_, compatible_message_types());
+    if (!type)
         return;
 
-    marker_sub_.reset();
-    marker_array_sub_.reset();
-    subscribed_topic_.clear();
-    subscribed_type_.clear();
-
-    if (!node_ || !topic_discovery_ || topic_.empty())
-        return;
-
-    const TopicInfo info = topic_discovery_->topic(topic_);
-    if (info.name.empty() || info.types.empty())
+    subscribed_type_ = *type;
+    if (*type == "visualization_msgs/msg/Marker")
     {
-        status_      = DisplayStatus::Warn;
-        status_text_ = "Topic not discovered yet";
-        return;
-    }
-
-    const std::string type = info.types.front();
-    if (type == "visualization_msgs/msg/Marker")
-    {
-        marker_sub_ = node_->create_subscription<visualization_msgs::msg::Marker>(
+        subscription_.subscribe<visualization_msgs::msg::Marker>(
             topic_,
-            subscription_qos_.choose(*node_, topic_, 100),
-            [this](const visualization_msgs::msg::Marker::ConstSharedPtr msg)
+            100,
+            [this, topic = topic_](const visualization_msgs::msg::Marker::ConstSharedPtr& msg)
             {
-                auto marker = adapt_marker_message(*msg, topic_);
-                if (marker.has_value())
-                    handle_marker(*marker);
-            });
-    }
-    else if (type == "visualization_msgs/msg/MarkerArray")
-    {
-        marker_array_sub_ = node_->create_subscription<visualization_msgs::msg::MarkerArray>(
-            topic_,
-            subscription_qos_.choose(*node_, topic_, 100),
-            [this](const visualization_msgs::msg::MarkerArray::ConstSharedPtr msg)
-            {
-                for (const MarkerData& marker : adapt_marker_array_message(*msg, topic_))
-                    handle_marker(marker);
+                if (const auto marker = adapt_marker_message(*msg, topic))
+                    ingest_marker_data(*marker);
             });
     }
     else
     {
-        status_      = DisplayStatus::Error;
-        status_text_ = "Incompatible topic type: " + type;
-        return;
+        subscription_.subscribe<visualization_msgs::msg::MarkerArray>(
+            topic_,
+            100,
+            [this, topic = topic_](const visualization_msgs::msg::MarkerArray::ConstSharedPtr& msg)
+            {
+                for (const MarkerData& marker : adapt_marker_array_message(*msg, topic))
+                    ingest_marker_data(marker);
+            });
     }
-
-    subscribe_retry_.done();
-    subscribed_topic_ = topic_;
-    subscribed_type_  = type;
-    status_           = DisplayStatus::Ok;
-    status_text_      = "Subscribed to " + topic_;
-#endif
 }
 
 void MarkerDisplay::sweep_expired_markers()
 {
-    const uint64_t              now_ns = steady_now_ns();
+    // A paused bag stops the lifetimes too.
+    const uint64_t              now_ns = bag_mode_ ? bag_time_ns_ : steady_now_ns();
     std::lock_guard<std::mutex> lock(markers_mutex_);
     for (auto it = markers_.begin(); it != markers_.end();)
     {
-        if (it->second.expires_steady_ns != 0 && it->second.expires_steady_ns <= now_ns)
+        if (it->second.expires_ns != 0 && it->second.expires_ns <= now_ns)
         {
             ++expired_count_;
             it = markers_.erase(it);
@@ -306,10 +243,9 @@ void MarkerDisplay::sweep_expired_markers()
     }
 }
 
-void MarkerDisplay::handle_marker(const MarkerData& marker)
+void MarkerDisplay::ingest_marker_data(const MarkerData& marker, uint64_t now_ns)
 {
     const MarkerKey key{marker.ns, marker.id};
-#ifdef SPECTRA_USE_ROS2
     if (marker.action == visualization_msgs::msg::Marker::DELETEALL)
     {
         std::lock_guard<std::mutex> lock(markers_mutex_);
@@ -322,14 +258,14 @@ void MarkerDisplay::handle_marker(const MarkerData& marker)
         markers_.erase(key);
         return;
     }
-#endif
 
     if (marker.primitive == MarkerPrimitive::Unknown)
         return;
 
     StoredMarker stored;
-    stored.local             = marker.pose;
-    stored.expires_steady_ns = marker.lifetime_ns > 0 ? steady_now_ns() + marker.lifetime_ns : 0;
+    stored.local = marker.pose;
+    if (marker.lifetime_ns > 0)
+        stored.expires_ns = (now_ns != 0 ? now_ns : steady_now_ns()) + marker.lifetime_ns;
     {
         std::lock_guard<std::mutex> lock(markers_mutex_);
         const auto                  it = markers_.find(key);

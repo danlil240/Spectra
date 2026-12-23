@@ -60,7 +60,7 @@ json field_to_json(const AutoPlotField& f)
     j["multi_id"] = static_cast<int>(f.multi_id);
     j["field"]    = f.key().path();   // "q[2]" whether stored as ("q", 2) or ("q[2]", -1)
     j["label"]    = f.label;
-    j["scale"]    = static_cast<double>(f.scale);
+    j["scale"]    = f.scale;
     j["live"]     = f.live;
     if (f.log_id != 0)
         j["log"] = static_cast<int>(f.log_id);   // absent means the primary log
@@ -76,7 +76,9 @@ json field_to_json(const AutoPlotField& f)
             aj["multi_id"] = static_cast<int>(a.multi_id);
             aj["field"]    = a.field;
             if (a.scale)
-                aj["scale"] = static_cast<double>(*a.scale);
+                aj["scale"] = *a.scale;
+            if (!a.label.empty())
+                aj["label"] = a.label;
             alts.push_back(std::move(aj));
         }
         j["any_of"] = std::move(alts);
@@ -110,7 +112,8 @@ bool field_from_json(const json& j, AutoPlotField& out)
                                                       : parent_multi;
             a.auto_instance = !aj.contains("multi_id") && parent_auto;
             if (aj.contains("scale"))
-                a.scale = static_cast<float>(get_number(aj, "scale", 1.0));
+                a.scale = get_number(aj, "scale", 1.0);
+            a.label = get_string(aj, "label");
             if (!a.topic.empty() && !a.field.empty())
                 sources.push_back(std::move(a));
         }
@@ -126,7 +129,7 @@ bool field_from_json(const json& j, AutoPlotField& out)
     out.label     = get_string(j, "label");
     if (out.label.empty())
         out.label = px4_default_field_label(out.topic, out.field, out.multi_id);
-    out.scale      = static_cast<float>(get_number(j, "scale", 1.0));
+    out.scale      = get_number(j, "scale", 1.0);
     out.live       = get_bool(j, "live", false);
     out.log_id     = get_number(j, "log", 0.0) >= 1.0 ? 1 : 0;
     out.right_axis = get_bool(j, "right_axis", false);
@@ -167,8 +170,6 @@ std::string Px4Session::to_json_text() const
         root["comparison_time_origin"]     = time_origin_key(comparison_time_origin);
         root["comparison_manual_offset_s"] = comparison_manual_offset_s;
     }
-    if (panels_placed)
-        root["panels_placed"] = true;
 
     json groups_json = json::array();
     for (const auto& g : groups)
@@ -235,7 +236,6 @@ bool Px4Session::from_json_text(const std::string& text, std::string& error)
     s.send_heartbeat             = get_bool(root, "send_heartbeat", false);
     s.rate_requests              = get_bool(root, "rate_requests", true);
     s.comparison_file            = get_string(root, "comparison_file");
-    s.panels_placed              = get_bool(root, "panels_placed", false);
     s.comparison_time_origin     = time_origin_from_key(get_string(root, "comparison_time_origin"));
     s.comparison_manual_offset_s = get_number(root, "comparison_manual_offset_s", 0.0);
 

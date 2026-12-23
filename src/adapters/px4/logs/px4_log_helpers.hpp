@@ -139,7 +139,7 @@ std::string log_field_type(const ULogReader&  reader,
 // samples are skipped).  `type` empty is shown as "derived".
 std::string log_field_summary(std::string_view        type,
                               std::span<const double> times,
-                              std::span<const float>  values);
+                              std::span<const double> values);
 
 // What the filter text leaves of a topic.
 struct TopicMatch

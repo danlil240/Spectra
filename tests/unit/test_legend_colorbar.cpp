@@ -14,6 +14,7 @@
 #include <spectra/series3d.hpp>
 #include <spectra/series_shapes.hpp>
 #include <spectra/series_stats.hpp>
+#include <set>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -528,6 +529,29 @@ TEST(ColorbarLayout, TicksAreNiceAndInRange)
     ASSERT_EQ(q.size(), 5u);
     EXPECT_EQ(q[1].label, "0.25");
     EXPECT_EQ(q[4].label, "1.00");
+
+    // Large, small and offset ranges: every tick reads as its own value, with
+    // the common part in one label above the bar.
+    const auto numbers = [](double lo, double hi, std::string& shared)
+    {
+        std::vector<std::string> out;
+        for (const auto& t : colorbar_layout::compute_ticks(lo, hi, &shared))
+            out.push_back(t.label);
+        return out;
+    };
+    using Labels = std::vector<std::string>;
+    std::string shared;
+    EXPECT_EQ(numbers(100000.0, 104000.0, shared),
+              (Labels{"100000", "101000", "102000", "103000", "104000"}));
+    EXPECT_EQ(shared, "");
+    EXPECT_EQ(numbers(1e6, 1.04e6, shared), (Labels{"1.00", "1.01", "1.02", "1.03", "1.04"}));
+    EXPECT_EQ(shared,
+              "\xC3\x97"
+              "10\xE2\x81\xB6");   // x10^6
+    EXPECT_EQ(numbers(0.0, 2e-4, shared).size(), 5u);
+    EXPECT_FALSE(shared.empty());
+    const auto small = numbers(0.0, 2e-4, shared);
+    EXPECT_EQ(std::set<std::string>(small.begin(), small.end()).size(), small.size());
 
     const auto one = colorbar_layout::compute_ticks(2.0, 2.0);
     ASSERT_EQ(one.size(), 1u);
@@ -1102,6 +1126,49 @@ TEST(LegendAutoOutside, DataInEveryCornerMovesLegendOutside)
     ax.ylim(3.0f, 20.0f);
     fig.compute_layout();
     EXPECT_GT(ax.outside_legend_area().w, 0.0f);
+}
+
+// Zooming into data that covers every corner must not move the legend out and
+// shrink the plot under the pointer; a fit looks at the data again.
+TEST(LegendAutoOutside, ZoomKeepsTheLegendInside)
+{
+    Figure             fig({.width = 1200, .height = 700});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x(2000);
+    for (size_t i = 0; i < x.size(); ++i)
+        x[i] = static_cast<float>(i) * 0.05f;
+    for (int k = 0; k < 5; ++k)
+    {
+        // Lines close to y = 0, and one low and one high point at the end:
+        // the fitted view has room, a zoomed one is full.
+        std::vector<float> y(x.size());
+        for (size_t i = 0; i < x.size(); ++i)
+            y[i] = std::sin(x[i]) + 1.2f * static_cast<float>(k - 2);
+        y[x.size() - 2] = 60.0f;
+        y[x.size() - 1] = -60.0f;
+        ax.line(x, y).label("Line " + std::to_string(k));
+    }
+    fig.compute_layout();
+    ASSERT_EQ(ax.outside_legend_area().w, 0.0f);
+    const float width = ax.viewport().w;
+
+    ax.xlim(0.0, 10.0);
+    ax.ylim(-3.0, 3.0);
+    fig.compute_layout();
+    EXPECT_EQ(ax.outside_legend_area().w, 0.0f);
+    EXPECT_EQ(ax.viewport().w, width);
+
+    // The same view shown first: decided from what it covers.
+    Figure other({.width = 1200, .height = 700});
+    auto&  bx = other.subplot(1, 1, 1);
+    for (const auto& s : ax.series())
+        bx.line(static_cast<const LineSeries&>(*s).x_data(),
+                static_cast<const LineSeries&>(*s).y_data())
+            .label(s->label());
+    bx.xlim(0.0, 10.0);
+    bx.ylim(-3.0, 3.0);
+    other.compute_layout();
+    EXPECT_GT(bx.outside_legend_area().w, 0.0f);
 }
 
 TEST(LegendAutoOutside, MarkersHiddenInEveryCornerMoveLegendOutside)

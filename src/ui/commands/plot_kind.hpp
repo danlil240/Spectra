@@ -74,6 +74,8 @@ int histogram_auto_bins(std::span<const float> values);
 // Finite y values of a line, scatter or bar series with its y offset applied,
 // in sample order; a histogram's raw values.  Empty for other types.
 std::vector<float> finite_values(const Series& s);
+// !finite_values(s).empty(), without copying: stops at the first one.
+bool has_finite_value(const Series& s);
 
 // BAR_FILL_FRACTION of the smallest gap between distinct positions, 1 when
 // there is none (one sample, or all at one x).

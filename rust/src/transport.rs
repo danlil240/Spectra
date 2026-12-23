@@ -46,7 +46,44 @@ pub(crate) fn open_stream(path: &str) -> io::Result<Stream> {
     Stream::connect(path)
 }
 
+/// Wait up to `timeout` until `stream` has bytes to read or is closed.
+#[cfg(unix)]
+pub(crate) fn wait_readable(stream: &Stream, timeout: Duration) -> io::Result<bool> {
+    use std::os::fd::AsRawFd;
+    let mut fd = libc::pollfd {
+        fd: stream.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let ms = timeout.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as i32;
+    // SAFETY: poll() gets one pollfd, which outlives the call.
+    match unsafe { libc::poll(&mut fd, 1, ms) } {
+        n if n >= 0 => Ok(n > 0),
+        _ => match io::Error::last_os_error() {
+            e if e.kind() == io::ErrorKind::Interrupted => Ok(false),
+            e => Err(e),
+        },
+    }
+}
+#[cfg(windows)]
+pub(crate) use crate::windows::wait_readable;
+
 impl Transport {
+    /// The socket, to wait for a message without holding the transport.
+    pub fn stream(&self) -> io::Result<Stream> {
+        self.stream.try_clone()
+    }
+
+    /// Whether a message (or the end of the connection) can be read now.
+    pub fn readable(&self) -> bool {
+        wait_readable(&self.stream, Duration::ZERO).unwrap_or(true)
+    }
+
+    #[cfg(all(test, unix))]
+    pub fn over(stream: Stream) -> Self {
+        Transport { stream, seq: 0 }
+    }
+
     pub fn connect(path: &str) -> Result<Self> {
         let stream = open_stream(path)
             .map_err(|e| Error::connection(format!("cannot connect to {path}: {e}")))?;

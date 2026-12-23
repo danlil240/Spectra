@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 
 #include "tf/tf_buffer.hpp"
@@ -108,7 +109,8 @@ TEST(TfBuffer, SnapshotIncludesTreeStats)
     const auto snapshot = buffer.snapshot();
     EXPECT_EQ(snapshot.total_frames, 3u);
     EXPECT_EQ(snapshot.static_frames, 1u);
-    EXPECT_EQ(snapshot.dynamic_frames, 2u);
+    // The root "world" has no transform: neither static nor dynamic.
+    EXPECT_EQ(snapshot.dynamic_frames, 1u);
     EXPECT_NE(std::find(snapshot.roots.begin(), snapshot.roots.end(), "world"),
               snapshot.roots.end());
 }
@@ -594,4 +596,52 @@ TEST(TfBuffer, TreeRebuildsOnlyWhenEdgeChanges)
 
     buffer.inject_transform(make_ts("odom", "base_link", 0, 0, 0, 0, 0, 0, 1, false, 6'000));
     EXPECT_EQ(buffer.tree_rebuild_count(), first + 1);
+}
+
+// A looped bag or a restarted simulation: the frame follows again at once.
+TEST(TfBuffer, TimeThatGoesBackStartsOver)
+{
+    constexpr uint64_t kSecond = 1'000'000'000;
+    TfBuffer           buffer;
+    for (uint64_t s = 95; s <= 100; ++s)
+        buffer.inject_transform(make_ts("map", "base", 1.0, 0, 0, 0, 0, 0, 1, false, s * kSecond));
+    buffer.inject_transform(make_ts("map", "base", 2.0, 0, 0, 0, 0, 0, 1, false, 10 * kSecond));
+
+    EXPECT_DOUBLE_EQ(buffer.lookup_transform("map", "base").tx, 2.0);
+}
+
+TEST(TfBuffer, ALateSampleDoesNotStartOver)
+{
+    constexpr uint64_t kSecond = 1'000'000'000;
+    TfBuffer           buffer;
+    buffer.inject_transform(make_ts("map", "base", 1.0, 0, 0, 0, 0, 0, 1, false, 100 * kSecond));
+    buffer.inject_transform(make_ts("map", "base", 2.0, 0, 0, 0, 0, 0, 1, false, 99 * kSecond));
+
+    EXPECT_DOUBLE_EQ(buffer.lookup_transform("map", "base").tx, 1.0);
+}
+
+// Ten recorded seconds that arrive at once still have the rate they were recorded with.
+TEST(TfBuffer, PlaybackRatesAreThoseOfTheRecording)
+{
+    constexpr uint64_t kStart = 1'700'000'000'000'000'000;
+    constexpr uint64_t kStep  = 100'000'000;   // 10 Hz
+    TfBuffer           buffer;
+    buffer.set_playback_time_ns(kStart + 100 * kStep);
+    for (uint64_t i = 0; i <= 100; ++i)
+        buffer.inject_transform(
+            make_ts("map", "base", 0, 0, 0, 0, 0, 0, 1, false, kStart + i * kStep));
+
+    const auto snapshot = buffer.snapshot();
+    const auto base     = std::ranges::find(snapshot.frames, "base", &TfFrameStats::frame_id);
+    ASSERT_NE(base, snapshot.frames.end());
+    EXPECT_NEAR(base->hz, 10.0, 1.0);
+    EXPECT_FALSE(base->stale);
+
+    // Played again from the start.
+    buffer.set_playback_time_ns(kStart + 5 * kStep);
+    for (uint64_t i = 0; i <= 5; ++i)
+        buffer.inject_transform(
+            make_ts("map", "base", 0, 0, 0, 0, 0, 0, 1, false, kStart + i * kStep));
+    const auto again = buffer.snapshot();
+    EXPECT_NEAR(std::ranges::find(again.frames, "base", &TfFrameStats::frame_id)->hz, 6.0, 0.1);
 }

@@ -10,10 +10,19 @@ from . import _protocol as P
 from . import _codec as codec
 from . import _samples
 from ._doc_schema import ENUMS
+from ._series import _unmasked
 
 if TYPE_CHECKING:
     from ._session import Session
     from ._series import Series
+
+
+def _finite_limits(lo: float, hi: float) -> Tuple[float, float]:
+    """The limits as floats; ValueError for NaN or infinity, which draw nothing."""
+    lo, hi = float(lo), float(hi)
+    if not (math.isfinite(lo) and math.isfinite(hi)):
+        raise ValueError(f"axis limits must be finite, got {lo} and {hi}")
+    return lo, hi
 
 
 class Axes:
@@ -478,8 +487,9 @@ class Axes:
         if self._twin_host is not None:   # a twin's x axis is its host's
             self._twin_host.set_xlim(xmin, xmax)
             return
-        self._set_properties({"x_limits": (float(xmin), float(xmax))})
-        self._xlim = (float(xmin), float(xmax))
+        limits = _finite_limits(xmin, xmax)
+        self._set_properties({"x_limits": limits})
+        self._xlim = limits
 
     def get_xlim(self) -> Optional[Tuple[float, float]]:
         """The x limits last set from Python, or None (the window may have been
@@ -493,11 +503,12 @@ class Axes:
         return self._ylim
 
     def set_ylim(self, ymin: float, ymax: float) -> None:
-        self._set_properties({"y_limits": (float(ymin), float(ymax))})
-        self._ylim = (float(ymin), float(ymax))
+        limits = _finite_limits(ymin, ymax)
+        self._set_properties({"y_limits": limits})
+        self._ylim = limits
 
     def set_zlim(self, zmin: float, zmax: float) -> None:
-        self._set_3d_or_update({"z_limits": (float(zmin), float(zmax))})
+        self._set_3d_or_update({"z_limits": _finite_limits(zmin, zmax)})
 
     def set_light_mode(self, mode: str) -> None:
         """3D axes light: ``"fixed"`` (a direction tied to the data axes) or
@@ -987,11 +998,11 @@ def _grid(values, allow_rgb: bool):
     except ImportError:  # pragma: no cover - numpy is optional
         np = None
     if np is not None:
-        arr = np.asarray(values)
+        arr = np.asanyarray(values)
         if arr.dtype == object:
             raise ValueError("grid values must be numbers")
         is_int = np.issubdtype(arr.dtype, np.integer) or arr.dtype == np.bool_
-        arr = arr.astype(np.float32)
+        arr = np.asarray(_unmasked(np, arr)).astype(np.float32)
         if arr.ndim == 3 and allow_rgb and arr.shape[2] in (3, 4):
             if is_int:
                 arr = arr / 255.0
@@ -1435,10 +1446,10 @@ class _AxesBatchContext:
             self._changes.append((ax._figure_id, P.NODE_AXES, ax._index, table, values))
 
     def set_xlim(self, xmin: float, xmax: float) -> None:
-        self._add({"x_limits": (float(xmin), float(xmax))})
+        self._add({"x_limits": _finite_limits(xmin, xmax)})
 
     def set_ylim(self, ymin: float, ymax: float) -> None:
-        self._add({"y_limits": (float(ymin), float(ymax))})
+        self._add({"y_limits": _finite_limits(ymin, ymax)})
 
     def set_xlabel(self, label: str) -> None:
         self._add({"xlabel": label})

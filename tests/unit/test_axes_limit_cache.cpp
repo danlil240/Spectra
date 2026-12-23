@@ -229,6 +229,67 @@ TEST(AxesLimitCache, LiveWindowFollowsDataAndWindowChanges)
     EXPECT_DOUBLE_EQ(ax.y_limits().max, 2.0);
 }
 
+// Curves on the left and the right axis are drawn over one set of x labels:
+// following, pausing and resuming must keep both at the same times.
+TEST(AxesLiveWindow, TwinAndHostShowTheSameTimes)
+{
+    const std::vector<float> y = {0.0f, 1.0f};
+    Axes                     host;
+    host.line(std::vector<float>{0.0f, 20.0f}, y);
+    host.presented_buffer(5.0f);
+    Axes&       twin = host.twinx();
+    LineSeries& late = twin.line(std::vector<float>{0.0f, 18.0f}, y);   // its topic lags
+
+    const auto expect_window = [&](double lo, double hi)
+    {
+        for (const Axes* ax : {&host, &twin})
+        {
+            EXPECT_DOUBLE_EQ(ax->x_limits().min, lo);
+            EXPECT_DOUBLE_EQ(ax->x_limits().max, hi);
+        }
+    };
+    EXPECT_TRUE(twin.is_presented_buffer_following());
+    expect_window(15.0, 20.0);
+    late.append(22.0f, 1.0f);   // the newest sample of either
+    expect_window(17.0, 22.0);
+
+    host.xlim(1.0, 3.0);   // pan
+    EXPECT_FALSE(twin.is_presented_buffer_following());
+    expect_window(1.0, 3.0);
+    host.resume_follow();
+    EXPECT_TRUE(twin.is_presented_buffer_following());
+    expect_window(17.0, 22.0);
+
+    twin.presented_buffer(10.0f);
+    expect_window(12.0, 22.0);
+    host.set_presented_buffer_right_edge(30.0);
+    expect_window(20.0, 30.0);
+
+    host.autoscale_mode(spectra::AutoscaleMode::Manual);   // freezes the view
+    EXPECT_FALSE(twin.is_presented_buffer_following());
+    expect_window(20.0, 30.0);
+    host.presented_buffer(0.0f);
+    EXPECT_FALSE(twin.has_presented_buffer());
+}
+
+TEST(AxesLiveWindow, AxesThatStartToShareXTakeOneWindow)
+{
+    const std::vector<float> y = {0.0f, 1.0f};
+    Axes                     a;
+    Axes                     b;
+    a.line(std::vector<float>{0.0f, 8.0f}, y);
+    b.line(std::vector<float>{0.0f, 9.0f}, y);
+    a.xlim(0.0, 1.0);
+    b.presented_buffer(2.0f);
+    b.sharex(a);
+    for (const Axes* ax : {&a, &b})
+    {
+        EXPECT_TRUE(ax->is_presented_buffer_following());
+        EXPECT_DOUBLE_EQ(ax->x_limits().min, 7.0);
+        EXPECT_DOUBLE_EQ(ax->x_limits().max, 9.0);
+    }
+}
+
 TEST(AxesLimitCache, LiveHeadFollowsDataChanges)
 {
     const std::vector<float> x = {0.0f, 5.0f};

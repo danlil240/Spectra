@@ -279,16 +279,11 @@ void WindowManager::glfw_mouse_button_callback(GLFWwindow* window, int button, i
 
     // Track mouse release for tab drag (callback-based).
     // This runs before the ui_ctx check so it catches events on preview windows too.
-    // We suppress releases that arrive within the suppression window — the WM
-    // temporarily grabs the pointer when a new GLFW window is created/mapped,
-    // sending a real ButtonRelease to the source window.  That release is an
-    // artifact, not the user lifting their finger.
-    if (mgr->mouse_release_tracking_ && button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_RELEASE)
-    {
-        auto now = std::chrono::steady_clock::now();
-        if (now >= mgr->suppress_release_until_)
-            mgr->mouse_release_seen_ = true;
-    }
+    // Shortly after a new window was shown the release may be a false one: the
+    // X11 window manager grabs the pointer when a window is mapped, which sends
+    // a ButtonRelease to the source window.
+    if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_RELEASE)
+        mgr->on_drag_button_released();
 
     WindowContext* wctx = mgr->find_by_glfw_window(window);
     if (!wctx || !wctx->ui_ctx)
@@ -308,7 +303,9 @@ void WindowManager::glfw_mouse_button_callback(GLFWwindow* window, int button, i
     auto& imgui_ui      = ui.imgui_ui;
     auto& dock_system   = ui.dock_system;
 
-    if (ui.cmd_palette.is_open())
+    // The release of a drag that was running when the palette opened still
+    // ends it: the plot would follow the mouse once the palette closes.
+    if (ui.cmd_palette.is_open() && !(action == GLFW_RELEASE && input_handler.is_any_drag_active()))
     {
         if (prev_ctx)
             ImGui::SetCurrentContext(prev_ctx);
@@ -518,6 +515,13 @@ void WindowManager::glfw_key_callback(GLFWwindow* window,
             ImGui::SetCurrentContext(prev_ctx);
         return;
     }
+    // Shortcuts go by the printed letter, not by the position on a US keyboard.
+    int layout_key = key;
+        #ifndef __EMSCRIPTEN__
+    if (key != GLFW_KEY_UNKNOWN)
+        layout_key =
+            layout_shortcut_key(key, glfwGetKeyName(key, scancode), glfwGetKeyName(GLFW_KEY_A, 0));
+        #endif
     bool is_app_shortcut = false;
     if (action == GLFW_PRESS_VAL_)
     {
@@ -527,7 +531,7 @@ void WindowManager::glfw_key_callback(GLFWwindow* window,
             is_app_shortcut =
                 ((mods & GLFW_MOD_CTRL_) != 0 || key == GLFW_KEY_DELETE_ || key == GLFW_KEY_ESC_);
     }
-    if (is_app_shortcut && shortcut_mgr.on_key(key, action, mods))
+    if (is_app_shortcut && shortcut_mgr.on_key(layout_key, action, mods))
     {
         if (prev_ctx)
             ImGui::SetCurrentContext(prev_ctx);
@@ -540,14 +544,14 @@ void WindowManager::glfw_key_callback(GLFWwindow* window,
             ImGui::SetCurrentContext(prev_ctx);
         return;
     }
-    if (shortcut_mgr.on_key(key, action, mods))
+    if (shortcut_mgr.on_key(layout_key, action, mods))
     {
         if (prev_ctx)
             ImGui::SetCurrentContext(prev_ctx);
         return;
     }
 
-    input_handler.on_key(key, action, mods);
+    input_handler.on_key(layout_key, action, mods);
 
     // Restore previous ImGui context
     if (prev_ctx)

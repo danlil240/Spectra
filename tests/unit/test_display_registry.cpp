@@ -19,6 +19,7 @@
 #include "display/tf_display.hpp"
 #include "display/vector_display.hpp"
 #include "scene/scene_manager.hpp"
+#include "ui/displays_panel.hpp"
 
 using namespace spectra::adapters::ros2;
 
@@ -225,4 +226,34 @@ TEST(GridDisplay, ConfigBlobEmptyStringNoOp)
     display.deserialize_config_blob("");
     EXPECT_FLOAT_EQ(display.cell_size(), 1.0f);
     EXPECT_EQ(display.cell_count(), 20);
+}
+
+TEST(DisplaysPanel, ANewDisplayStartsOnATopicThatExists)
+{
+    LaserScanDisplay scan;
+    ASSERT_EQ(scan.topic(), "/scan");
+    const std::string type = "sensor_msgs/msg/LaserScan";
+    DisplayContext    context;
+
+    // Nothing to choose from: it shows up when its default is published.
+    context.bag_topics = {{"/image", "sensor_msgs/msg/Image"}};
+    EXPECT_EQ(initial_topic(scan, context), "/scan");
+
+    context.bag_topics = {{"/b_lidar", type}, {"/a_lidar", type}, {"/scan", "std_msgs/msg/String"}};
+    EXPECT_EQ(initial_topic(scan, context), "/a_lidar");
+
+    context.bag_topics.emplace_back("/front/scan", type);
+    EXPECT_EQ(initial_topic(scan, context), "/front/scan");
+
+    context.bag_topics.back() = {"/scan2", type};
+    context.bag_topics[2]     = {"/scan", type};
+    EXPECT_EQ(initial_topic(scan, context), "/scan");
+}
+
+TEST(DisplaysPanel, ARobotModelDoesNotTakeAnyString)
+{
+    RobotModelDisplay robot;
+    DisplayContext    context;
+    context.bag_topics = {{"/chatter", "std_msgs/msg/String"}};
+    EXPECT_EQ(initial_topic(robot, context), robot.topic());
 }

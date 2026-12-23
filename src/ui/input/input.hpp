@@ -268,6 +268,12 @@ class InputHandler
     double measure_end_data_x() const { return measure_end_data_x_; }
     double measure_end_data_y() const { return measure_end_data_y_; }
 
+    // Fit @p ax (a right Y axis: its plot, both y axes) to its data, or bring
+    // it back to @p home: animated, and automatic once it gets there, so the
+    // plot goes on scaling to new data.  A plot following live data keeps
+    // following.  Sets the final views in @p after; the caller records them.
+    void fit_axes(Axes* ax, ViewState& after, const HomeView* home = nullptr);
+
     // True if any interaction animation is running (zoom, pan inertia, auto-fit)
     bool has_active_animations() const;
 
@@ -426,6 +432,10 @@ class InputHandler
 
     // ─── View history helpers (input_pan_zoom.cpp) ──────────────────────
     void cancel_view_animations(Axes* ax);
+    // Fits that reached their target become automatic (fit_axes()).
+    void settle_fits();
+    // True once the left-button pan moved far enough not to be a click.
+    bool pan_threshold_passed(double x, double y);
     void apply_view(Figure* fig, const ViewState& state);
     // Start / finish a drag that changes the view of active_axes_.
     void begin_view_gesture();
@@ -549,6 +559,11 @@ class InputHandler
     // picks the next one from a live figure.
     bool active_lost_ = false;
 
+    // Fits on their way, by their final views (settle_fits()).
+    std::vector<AxesView> running_fits_;
+    // An animation was running after the last update().
+    bool animating_ = false;
+
     // Entry whose end state an animation is still producing
     std::shared_ptr<ViewHistoryEntry> pending_view_entry_;
     Figure*                           pending_view_figure_ = nullptr;
@@ -556,6 +571,7 @@ class InputHandler
     // Gutter drag (pans one axis)
     AxisGutter gutter_drag_        = AxisGutter::None;
     int        gutter_drag_button_ = 0;
+    bool       gutter_drag_moved_  = false;
     double     gutter_drag_x_      = 0.0;
     double     gutter_drag_y_      = 0.0;
     AxisLimits gutter_drag_lim_{};
@@ -615,8 +631,9 @@ class InputHandler
 
     // Pan tool: a data tip is being dragged along its series (not a pan).
     bool tip_dragging_ = false;
-    // Pan drag started on a live (following) axes: a plain click resumes it.
-    bool drag_start_following_ = false;
+    // The pan drag went past CLICK_THRESHOLD_PX; until then it moves nothing.
+    bool                    drag_moved_        = false;
+    static constexpr double CLICK_THRESHOLD_PX = 5.0;
 
     // Annotate tool state
     bool   annotate_dragging_     = false;
@@ -626,6 +643,7 @@ class InputHandler
 
     // Middle-mouse pan state (works in all tool modes for 2D axes)
     bool   middle_pan_dragging_ = false;
+    bool   middle_pan_moved_    = false;
     double middle_pan_start_x_  = 0.0;
     double middle_pan_start_y_  = 0.0;
     double middle_pan_xlim_min_ = 0.0;

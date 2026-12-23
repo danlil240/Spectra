@@ -9,6 +9,7 @@
 #include "core/figure_layout.hpp"
 #include "core/layout.hpp"
 #include "core/series_columns.hpp"
+#include "figure_clock.hpp"
 #include "render/renderer.hpp"
 #include "series_removal_wiring.hpp"
 #include "render/vulkan/vk_backend.hpp"
@@ -142,7 +143,6 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
     auto& timeline_editor  = ui_ctx.timeline_editor;
     auto& mode_transition  = ui_ctx.mode_transition;
     auto& fig_mgr          = *ui_ctx.fig_mgr;
-    auto& anim_controller  = ui_ctx.anim_controller;
 
     // Unsaved-changes tracking: edits made since the last frame (input
     // callbacks, the previous build_ui) count as the user's...
@@ -303,7 +303,7 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
             const bool playing =
                 tl_state == PlaybackState::Playing || tl_state == PlaybackState::Recording;
             if (playing)
-                fig->anim_.time += frame.dt;
+                advance_figure_clock(fig->anim_, frame.dt);
             else
                 frame.dt = 0.0f;
             frame.elapsed_sec = fig->anim_.time;
@@ -311,7 +311,7 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
             fig->anim_.on_frame(frame);
         }
 #else
-        fig->anim_.time += frame.dt;
+        advance_figure_clock(fig->anim_, frame.dt);
         frame.elapsed_sec = fig->anim_.time;
         fig->anim_.on_frame(frame);
 #endif
@@ -363,6 +363,9 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
             // from its own clock instead of jumping it to a stale playhead.
             ui_ctx.timeline_figure_id = active_figure_id;
             const float t             = active_figure->anim_.time;
+            // Its own end: playing stops there.
+            if (active_figure->anim_.duration > 0.0f)
+                timeline_editor.set_duration(active_figure->anim_.duration);
             if (t > timeline_editor.duration())
                 timeline_editor.set_duration(t + 30.0f);
             timeline_editor.set_playhead(t);
@@ -568,43 +571,14 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
         // Handle interaction state from UI — Home restores original view
         if (active_figure && imgui_ui->should_reset_view())
         {
-            auto&     active_vm = fig_mgr.active_state();
-            ViewState home_before;
-            ViewState home_after;
+            auto&     active_vm   = fig_mgr.active_state();
+            ViewState home_before = InputHandler::capture_figure_view(*active_figure);
+            ViewState home_after  = home_before;
             for (auto& ax : active_figure->axes_mut())
-            {
                 if (ax)
-                {
-                    home_before.push_back({ax.get(), ax->x_limits(), ax->y_limits()});
-                    if (const auto* home = active_vm.home_limits_for(ax.get()))
-                    {
-                        // Animate back to the user's original limits
-                        anim_controller.animate_axis_limits(*ax,
-                                                            home->x,
-                                                            home->y,
-                                                            0.25f,
-                                                            ease::ease_out);
-                        home_after.push_back({ax.get(), home->x, home->y});
-                    }
-                    else
-                    {
-                        // Fallback: auto-fit if we don't have saved limits
-                        auto old_xlim = ax->x_limits();
-                        auto old_ylim = ax->y_limits();
-                        ax->auto_fit();
-                        AxisLimits target_x = ax->x_limits();
-                        AxisLimits target_y = ax->y_limits();
-                        ax->xlim(old_xlim.min, old_xlim.max);
-                        ax->ylim(old_ylim.min, old_ylim.max);
-                        anim_controller.animate_axis_limits(*ax,
-                                                            target_x,
-                                                            target_y,
-                                                            0.25f,
-                                                            ease::ease_out);
-                        home_after.push_back({ax.get(), target_x, target_y});
-                    }
-                }
-            }
+                    ui_ctx.input_handler.fit_axes(ax.get(),
+                                                  home_after,
+                                                  active_vm.home_limits_for(ax.get()));
     #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
             // One Back / Forward entry and undo step, one group with the 3D
             // reset below.
@@ -679,7 +653,15 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
         // Update data interaction layer (nearest-point query, tooltip state)
         if (active_figure && data_interaction)
         {
-            data_interaction->update(readout, *active_figure);
+            // Hover works in every visible pane; a drag stays with its own.
+            Figure* pointed = active_figure;
+            if (!input_handler.is_any_drag_active())
+                pointed = imgui_ui
+                              ->canvas_spot_at(*active_figure,
+                                               static_cast<float>(readout.screen_x),
+                                               static_cast<float>(readout.screen_y))
+                              .figure;
+            data_interaction->update(readout, *active_figure, pointed);
             // Over a 3D axes the status bar shows the picked point's X/Y/Z.
             if (readout.over_3d)
             {
@@ -909,6 +891,8 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
             const Rect canvas = imgui_ui->get_layout_manager().canvas_rect();
 
             // Update dock system layout with current canvas bounds
+            dock_system.split_view().set_ui_scale(
+                imgui_ui->theme_mgr() ? imgui_ui->theme_mgr()->ui_scale() : 1.0f);
             dock_system.update_layout(canvas);
 
             // The UI scale setting also scales the plot text, tick marks and
@@ -1065,8 +1049,18 @@ bool WindowRuntime::background_tick(WindowUIContext& ui_ctx, Figure* active_figu
 #else
     (void)active_figure;
 #endif
+    if (!ui_ctx.has_background_ticks())
+        return redraw;
+#ifdef SPECTRA_USE_IMGUI
+    // What a plugin's tick changes (live samples) is not the user's edit;
+    // edits made before it are.
+    ui_ctx.document.detect_changes();
+#endif
     if (ui_ctx.run_background_ticks())
         redraw = true;
+#ifdef SPECTRA_USE_IMGUI
+    ui_ctx.document.absorb_external_changes();
+#endif
     return redraw;
 }
 
@@ -1164,7 +1158,18 @@ bool WindowRuntime::render(WindowUIContext& ui_ctx, FrameState& fs, FrameProfile
         // Release resources retired a few frames ago.
         renderer_.flush_pending_deletions();
 
-        renderer_.begin_render_pass();
+        bool pass_begun = false;
+#ifdef SPECTRA_USE_IMGUI
+        // The start page (no figure) has the colour of the app, not of a plot.
+        if (!active_figure && ui_ctx.imgui_ui && ui_ctx.imgui_ui->theme_mgr())
+        {
+            const auto& page = ui_ctx.imgui_ui->theme_mgr()->colors().bg_primary;
+            renderer_.begin_render_pass(Color(page.r, page.g, page.b, 1.0f));
+            pass_begun = true;
+        }
+#endif
+        if (!pass_begun)
+            renderer_.begin_render_pass();
 
         // The ImGui overlay (when present) draws the interactive legend on top
         // of this frame; otherwise the renderer draws it (headless export).

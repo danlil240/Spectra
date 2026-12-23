@@ -19,11 +19,14 @@
 namespace spectra
 {
 
-// Hash of what a save would store and the user can edit: subplot layout,
-// legend, axes titles/labels/grid, and per series its identity, data
-// generation (Series::change_generation()), label, visibility and style.
-// View state (axis limits, camera) is not part of it.
+// Hash of what a save would store and the user can edit: every property of the
+// figure, its axes, annotations and series, and per series its identity and
+// data generation (Series::change_generation()), never the samples.  View
+// state (axis limits, camera) and the figure's size are not part of it.
 uint64_t figure_fingerprint(const Figure& figure);
+
+// The properties of one series, without its identity and data generation.
+uint64_t series_properties_fingerprint(const Series& series);
 
 class DocumentTracker
 {
@@ -49,17 +52,36 @@ class DocumentTracker
     bool is_modified() const;
     // True for every tracked figure after mark_modified().
     bool is_figure_modified(FigureId id) const;
+    // True for the figures the last mark_saved() covered: those in the file.
+    bool was_saved(FigureId id) const;
     // Number of modified figures (structure changes not counted).
     size_t modified_figure_count() const;
 
-   private:
+    // ─── Moving a figure to another window ───────────────────────────────
+    // figure_fingerprint() does not depend on the window, so the state of a
+    // figure moves along and undoing back to the saved state still clears it.
     struct Entry
     {
         uint64_t saved    = 0;   // as last saved (program changes absorbed)
         uint64_t baseline = 0;   // as last seen
         bool     modified = false;
+        bool     added    = false;   // the user made it since the last save
+        bool     unfiled  = false;   // moved here; no file of this window holds it
     };
+    // Stops tracking a figure and returns its state (all clear if unknown).
+    Entry take_figure(FigureId id);
+    // Tracks a figure that came from another window; @p now is this window
+    // with the figure in it.
+    void put_figure(FigureId id, const Entry& entry, const Snapshot& now);
+    // The file came along with figure @p id and holds no other figure here.
+    void   set_saved_figure(FigureId id) { saved_ids_.assign(1, id); }
+    size_t saved_figure_count() const { return saved_ids_.size(); }
+    // mark_modified() is in effect.
+    bool is_forced() const { return forced_; }
+
+   private:
     std::unordered_map<FigureId, Entry> figures_;
+    std::vector<FigureId>               saved_ids_;   // figures of the last mark_saved()
     Entry                               structure_;
     bool                                initialized_ = false;
     bool                                forced_      = false;

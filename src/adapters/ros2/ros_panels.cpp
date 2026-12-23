@@ -56,6 +56,8 @@ RosPanels::RosPanels(RosCore& core, RosPanelActions& actions)
 
     scene_viewport_ = std::make_unique<SceneViewport>();
     scene_viewport_->set_title("Scene Viewport");
+    // render_scene() draws the scene under the canvas, which must not paint over it.
+    scene_viewport_->set_gpu_scene_rendering(true);
     inspector_ = std::make_unique<InspectorPanel>();
     inspector_->set_title("Inspector");
 
@@ -248,7 +250,8 @@ void RosPanels::poll(double now_s, float dt)
     update_topic_monitors(now_s);
     update_echo_subscription(now_s);
     topic_list_->release_unused_echoes(now_s);
-    node_graph_->tick(dt);
+    if (node_graph_->take_shown())
+        node_graph_->tick(dt);
     diagnostics_->poll();
 }
 

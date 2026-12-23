@@ -96,9 +96,11 @@ void ImGuiIntegration::draw_log_loading()
 
 void ImGuiIntegration::draw_csv_dialog()
 {
-    const auto&    colors = ui::theme();
-    const CsvData* data   = csv_picker_.data();
-    ImGuiIO&       io     = ImGui::GetIO();
+    const auto& colors = ui::theme();
+    // Held for the whole frame: another date order replaces the picker's data.
+    const std::shared_ptr<const CsvData> shown = csv_picker_.shared_data();
+    const CsvData*                       data  = shown.get();
+    ImGuiIO&                             io    = ImGui::GetIO();
 
     const ImVec4 text_secondary = ui::to_imvec4(colors.text_secondary, 1.0f);
     const ImVec4 text_tertiary  = ui::to_imvec4(colors.text_tertiary, 1.0f);
@@ -230,6 +232,28 @@ void ImGuiIntegration::draw_csv_dialog()
                          csv_picker_.z_col(),
                          "(none)",
                          [&](int c) { csv_picker_.set_z_col(c); });
+            // Dates such as 03/04/2024 read both ways: show which one was
+            // taken, and let the user change it.
+            if (csv_picker_.x_date_ambiguous())
+            {
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextColored(ui::to_imvec4(colors.warning),
+                                   "The dates in %s read both ways:",
+                                   column_name(csv_picker_.x_col(), "x").c_str());
+                const CsvDateOrder order  = csv_picker_.x_date_order();
+                auto               choice = [&](const char* text, CsvDateOrder to)
+                {
+                    ImGui::SameLine();
+                    if (!ImGui::RadioButton(text, order == to) || order == to)
+                        return;
+                    csv_picker_.set_x_date_order(to);
+                    if (data_sidebar_ && data_sidebar_->csv_provider())
+                        data_sidebar_->csv_provider()->replace_data(csv_file_path_,
+                                                                    csv_picker_.shared_data());
+                };
+                choice("Day first##csv_dates", CsvDateOrder::DayFirst);
+                choice("Month first##csv_dates", CsvDateOrder::MonthFirst);
+            }
             // An x column out of order draws a line back and forth across
             // the plot: say so, and offer to sort the rows by x.
             if (!csv_picker_.x_in_order())
@@ -787,9 +811,10 @@ void ImGuiIntegration::draw_transform_params_dialog()
                               std::vector<float>&    x_out,
                               std::vector<float>&    y_out)
             { xform.apply_y(x_in, y_in, x_out, y_out); };
-            spec.suffix      = xform.description();
-            spec.description = "Transform: " + xform.description();
-            auto mode        = transform_output_;
+            spec.result_origin = [xform](double y_origin) { return xform.result_origin(y_origin); };
+            spec.suffix        = xform.description();
+            spec.description   = "Transform: " + xform.description();
+            auto mode          = transform_output_;
             if (type == TransformType::FFT)
             {
                 // Frequencies never go on the time axes (S5-21).
@@ -1053,9 +1078,11 @@ void ImGuiIntegration::draw_cvd_preview_badge()
     const auto& c = ui::theme();
     // Top-left of the canvas, clear of the centred figure title and the legend.
     // (Below the figure tab strip of the pane, above the plot area's top edge.)
-    ImGui::SetNextWindowPos(ImVec2(canvas.x + ui::tokens::SPACE_3,
-                                   canvas.y + SplitPane::PANE_TAB_HEIGHT + ui::tokens::SPACE_1),
-                            ImGuiCond_Always);
+    ImGui::SetNextWindowPos(
+        ImVec2(canvas.x + ui::tokens::SPACE_3,
+               canvas.y + SplitPane::PANE_TAB_HEIGHT * (theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f)
+                   + ui::tokens::SPACE_1),
+        ImGuiCond_Always);
     // Size to content (also overrides any size request left over this frame).
     ImGui::SetNextWindowSize(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1.0f, 1.0f));
@@ -1538,15 +1565,7 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
         {
             auto live = series_ops::live_selection(series_ops_host_, selection_ctx_);
             selection_ctx_.clear();
-            std::vector<series_ops::SeriesRef> restorable;
-            for (const auto& ref : live)
-            {
-                if (series_ops::can_snapshot(*ref.series))
-                    restorable.push_back(ref);
-                else
-                    delete_series(ref.owner.axes, ref.series);
-            }
-            series_ops::remove_series(series_ops_host_, restorable, std::string(verb) + " series");
+            series_ops::remove_series(series_ops_host_, live, std::string(verb) + " series");
         };
 
         auto copy_selected_series = [this](bool cut)
@@ -1835,14 +1854,11 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 if (selection_ctx_.type == ui::SelectionType::Series)
                     selection_ctx_.clear();
                 // Deferred like every other removal: on_frame callbacks may hold
-                // the series.  Undoable for line / scatter series.
-                if (series_ops::can_snapshot(*target))
-                    series_ops::remove_series(
-                        series_ops_host_,
-                        {{series_ops::find_axes(series_ops_host_, series_owner), target}},
-                        "Remove series");
-                else
-                    delete_series(series_owner, target);
+                // the series.
+                series_ops::remove_series(
+                    series_ops_host_,
+                    {{series_ops::find_axes(series_ops_host_, series_owner), target}},
+                    "Remove series");
                 context_menu_series_ = nullptr;
             }
             draw_separator();

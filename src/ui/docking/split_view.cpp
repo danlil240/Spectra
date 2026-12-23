@@ -61,6 +61,23 @@ void SplitPane::insert_figure_at(FigureId fig_id, size_t insert_idx)
     set_active_local_index(pos);
 }
 
+std::vector<FigureId> SplitPane::tabs_besides(FigureId fig_id) const
+{
+    if (!has_figure(fig_id))
+        return {};
+    std::vector<FigureId> out = figure_indices_;
+    std::erase(out, fig_id);
+    return out;
+}
+
+std::vector<FigureId> SplitPane::tabs_right_of(FigureId fig_id) const
+{
+    const auto it = std::find(figure_indices_.begin(), figure_indices_.end(), fig_id);
+    if (it == figure_indices_.end())
+        return {};
+    return {it + 1, figure_indices_.end()};
+}
+
 bool SplitPane::reorder_figure(FigureId fig_id, size_t target_idx)
 {
     if (!is_leaf() || figure_indices_.size() < 2)
@@ -117,6 +134,15 @@ void SplitPane::swap_contents(SplitPane& other)
     std::swap(active_local_, other.active_local_);
 }
 
+void SplitPane::set_ui_scale(float scale)
+{
+    ui_scale_ = scale;
+    if (first_)
+        first_->set_ui_scale(scale);
+    if (second_)
+        second_->set_ui_scale(scale);
+}
+
 Rect SplitPane::content_bounds() const
 {
     if (!is_leaf())
@@ -125,9 +151,9 @@ Rect SplitPane::content_bounds() const
     if (!figure_indices_.empty())
     {
         return Rect{bounds_.x,
-                    bounds_.y + PANE_TAB_HEIGHT,
+                    bounds_.y + tab_height(),
                     bounds_.w,
-                    std::max(0.0f, bounds_.h - PANE_TAB_HEIGHT)};
+                    std::max(0.0f, bounds_.h - tab_height())};
     }
     return bounds_;
 }
@@ -826,6 +852,7 @@ void SplitViewManager::update_layout(const Rect& canvas_bounds)
     canvas_bounds_ = canvas_bounds;
     if (root_)
     {
+        root_->set_ui_scale(ui_scale_);
         root_->compute_layout(canvas_bounds);
     }
 }
@@ -1042,6 +1069,7 @@ void SplitViewManager::recompute_layout()
 {
     if (root_ && canvas_bounds_.w > 0.0f && canvas_bounds_.h > 0.0f)
     {
+        root_->set_ui_scale(ui_scale_);
         root_->compute_layout(canvas_bounds_);
     }
 }

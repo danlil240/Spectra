@@ -51,6 +51,7 @@ panes refer to figures by position in the file, not by this session's ids.
 | `topic://<name>` | Live [Spectra topic](topics.md), e.g. `topic://imu/accel_x` |
 | `csv://<file>#<column>` | Column of a CSV file; x is the row index |
 | `csv://<file>?x=<column>#<column>` | Same, with an x column, e.g. `csv://flight.csv?x=time#alt` |
+| `csv://<file>?x=<column>&dates=dmy#<column>` | Same, when the dates of the x column read both ways (03/04/2024): `dmy` day first, `mdy` month first |
 | `ulog://<topic>.<field>` | PX4 ULog field, e.g. `ulog://vehicle_attitude.roll` — **reserved**: saved and shown, not resolved yet |
 
 A layout is not a saved document: **File > Save** (`Ctrl+S`) writes a

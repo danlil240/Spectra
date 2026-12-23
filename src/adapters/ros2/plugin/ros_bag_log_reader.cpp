@@ -65,10 +65,8 @@ bool RosBagLogReader::read(size_t field_index, logs::LogSeries& out) const
     BagSeriesResult& r = results.front();
     if (!r.ok())
         return fail(r.error);
-    out.time = std::move(r.x);
-    out.values.reserve(r.y.size());
-    for (const double v : r.y)
-        out.values.push_back(static_cast<float>(v));
+    out.time   = std::move(r.x);
+    out.values = std::move(r.y);
     return true;
 }
 

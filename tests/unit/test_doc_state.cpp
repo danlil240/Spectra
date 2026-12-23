@@ -8,6 +8,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <spectra/annotation.hpp>
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
@@ -24,6 +25,7 @@
 #include "doc/doc_state.hpp"
 #include "doc_compare.hpp"
 #include "doc_fixture.hpp"
+#include "ui/workspace/document_tracker.hpp"
 
 using namespace spectra;
 using namespace spectra::doc;
@@ -55,10 +57,12 @@ struct Fresh<fb::Axes3DStateT>
     Axes3D& object = figure.subplot3d(1, 1, 1);
 };
 
+// An annotation is seen through its axes.
 template <>
 struct Fresh<fb::AnnotationStateT>
 {
-    TextAnnotation object{0.0f, 0.0f, ""};
+    Figure          figure;
+    TextAnnotation& object = figure.subplot(1, 1, 1).text(0.0f, 0.0f, "");
 };
 
 // What every series has, on a line series.
@@ -145,6 +149,59 @@ void check_reset(const S& s)
     expect_same(capture(fresh.object), S{}, "a reset to the defaults");
 }
 
+// ─── Unsaved changes ─────────────────────────────────────────────────────────
+// Setting any saved property makes the document modified, but for the view
+// (panning, zooming, orbiting), the figure's size (it follows the window) and
+// shapes, which count through the series' data generation.
+
+uint64_t fingerprint_of(const Fresh<fb::FigureStateT>& f)
+{
+    return figure_fingerprint(f.object);
+}
+uint64_t fingerprint_of(const Fresh<fb::AxesStateT>& f)
+{
+    return figure_fingerprint(f.figure);
+}
+uint64_t fingerprint_of(const Fresh<fb::Axes3DStateT>& f)
+{
+    return figure_fingerprint(f.figure);
+}
+template <class S>
+uint64_t fingerprint_of(const Fresh<S>& f)
+{
+    return series_properties_fingerprint(f.object);
+}
+
+uint64_t fingerprint_of(const Fresh<fb::AnnotationStateT>& f)
+{
+    return figure_fingerprint(f.figure);
+}
+
+template <class S, class P>
+bool counts_as_edit(P prop)
+{
+    const std::string name = prop_names<S>({prop});
+    if constexpr (std::is_same_v<S, fb::FigureStateT>)
+        return name != "width" && name != "height";
+    if constexpr (std::is_same_v<S, fb::AxesStateT>)
+        return name != "x_limits" && name != "y_limits" && name != "autoscale_mode"
+               && name != "live_window" && name != "live_window_edge";
+    if constexpr (std::is_same_v<S, fb::Axes3DStateT>)
+        return name.find("_limits") == std::string::npos && name.find("camera_") != 0;
+    return name != "shapes";
+}
+
+template <class S, class P>
+void check_unsaved(const S& s, P prop)
+{
+    Fresh<S> fresh;
+    apply(S{}, fresh.object);
+    const uint64_t before = fingerprint_of(fresh);
+    apply(s, fresh.object);
+    EXPECT_EQ(fingerprint_of(fresh) != before, (counts_as_edit<S>(prop)))
+        << prop_names<S>({prop}) << ": see figure_fingerprint()";
+}
+
 template <class S, class P>
 void check_property(const S& s, P prop)
 {
@@ -152,6 +209,7 @@ void check_property(const S& s, P prop)
     // round trips below would prove nothing about it.
     ASSERT_EQ(diff(S{}, s), std::vector<P>{prop});
     check_state(s);
+    check_unsaved(s, prop);
 
     // copy_props() moves this property alone (what IPC updates send).
     S copied;

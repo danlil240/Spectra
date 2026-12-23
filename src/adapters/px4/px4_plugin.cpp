@@ -107,9 +107,10 @@ class Px4Window
 {
    public:
     // `start` is null when Spectra was not started for this add-on.
-    Px4Window(WindowHost& host, Problem& problem, AppStart* start)
+    Px4Window(WindowHost& host, NativePluginHost& app, Problem& problem, AppStart* start)
         : host_(host), problem_(problem), start_(start)
     {
+        live_.set_wake([&app] { app.request_redraw("MAVLink"); });
         try
         {
             attach();
@@ -503,7 +504,6 @@ class Px4Window
     Px4Session capture_session()
     {
         Px4Session s;
-        s.panels_placed = true;
         // The next start may be in another folder.
         const auto whole_path = [](const std::string& path)
         {
@@ -548,7 +548,6 @@ class Px4Window
         if (restore_ && s.groups.empty())
         {
             Px4Session kept       = *restore_;
-            kept.panels_placed    = true;
             kept.history_window_s = s.history_window_s;
             kept.link             = s.link;
             kept.send_heartbeat   = s.send_heartbeat;
@@ -640,15 +639,12 @@ class Px4Window
         start_->keeper    = this;
         if (!start_->session_path.empty())
             load_session(cfg);
-        // Logs and the link beside the plots, as tabs of one column.  Once: then
-        // they stay where the user puts them.
-        if (!restore_ || !restore_->panels_placed)
-        {
-            if (ui::shell::Panel* logs = host_.panels().find("core.logs"))
-                logs->dock_at(ui::shell::DockSlot::Left, 0.32f);
-            if (panel_)
-                panel_->dock_at(ui::shell::DockSlot::Left, 0.32f);
-        }
+        // Logs and the link beside the plots, as tabs of one column.  At every
+        // start: where the user moved them is not saved.
+        if (ui::shell::Panel* logs = host_.panels().find("core.logs"))
+            logs->dock_at(ui::shell::DockSlot::Left, 0.32f);
+        if (panel_)
+            panel_->dock_at(ui::shell::DockSlot::Left, 0.32f);
         // The plots drawn now are on screen by then.
         next_save_ = std::chrono::steady_clock::now() + std::chrono::seconds(1);
 
@@ -771,8 +767,10 @@ class Px4Window
 class Px4Plugin final : public NativePlugin
 {
    public:
-    Px4Plugin(const std::optional<std::vector<std::string>>& launch_args,
+    Px4Plugin(NativePluginHost&                              app,
+              const std::optional<std::vector<std::string>>& launch_args,
               const std::string&                             config_dir)
+        : app_(app)
     {
         if (!launch_args)
             return;
@@ -785,10 +783,11 @@ class Px4Plugin final : public NativePlugin
 
     void attach_window(WindowHost& window) override
     {
-        problem_.guard(
-            "window setup",
-            [&]
-            { windows_.push_back(std::make_unique<Px4Window>(window, problem_, start_.get())); });
+        problem_.guard("window setup",
+                       [&] {
+                           windows_.push_back(
+                               std::make_unique<Px4Window>(window, app_, problem_, start_.get()));
+                       });
     }
 
     void detach_window(WindowHost& window) override
@@ -810,6 +809,7 @@ class Px4Plugin final : public NativePlugin
     std::string problem() const override { return problem_.text; }
 
    private:
+    NativePluginHost&                       app_;
     Problem                                 problem_;   // outlives the windows
     std::unique_ptr<AppStart>               start_;     // so does this
     std::vector<std::unique_ptr<Px4Window>> windows_;
@@ -819,7 +819,8 @@ class Px4Plugin final : public NativePlugin
 
 NativePluginCreateResult create_px4_plugin(NativePluginHost& host)
 {
-    return {std::make_unique<Px4Plugin>(host.launch_args(kPx4PluginName), host.config_dir()), {}};
+    return {std::make_unique<Px4Plugin>(host, host.launch_args(kPx4PluginName), host.config_dir()),
+            {}};
 }
 
 void register_px4_builtin_plugin()

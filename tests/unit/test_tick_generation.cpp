@@ -509,6 +509,50 @@ TEST(TickFormatting, LabelsMatchPositionsWithoutOffset)
     }
 }
 
+// Steps of 1e-6 and below: no label may lose the digits of its step (they
+// read "0" on every tick), in any number format and with an offset.
+TEST(TickFormatting, SmallStepsKeepTheirDigits)
+{
+    struct Restore
+    {
+        ~Restore() { set_tick_label_style({}); }
+    } restore;
+
+    for (TickNumberFormat format :
+         {TickNumberFormat::Auto, TickNumberFormat::Plain, TickNumberFormat::Scientific})
+    {
+        set_tick_label_style({format, '.'});
+        for (double base : {0.0, 0.003703, -0.003703, 1.0})
+        {
+            for (double step : {1e-6, 5e-7, 2.5e-7, 2e-9, 1e-12})
+            {
+                std::vector<double> pos;
+                for (int i = 0; i < 5; ++i)
+                    pos.push_back(base + i * step);
+                const TickFormat f = choose_tick_format(pos, step, pos.front(), pos.back());
+                for (double v : pos)
+                {
+                    const std::string label = format_tick_label(v, f);
+                    const double back = std::stod(label) * std::pow(10.0, f.exponent) + f.offset;
+                    EXPECT_NEAR(back, v, step * 0.01)
+                        << label << " step " << step << " format " << static_cast<int>(format);
+                }
+            }
+        }
+    }
+}
+
+TEST(TickFormatting, NarrowRangeNearZeroHasDistinctLabels)
+{
+    Axes ax;
+    ax.ylim(0.003703, 0.003707);
+    with_viewport(ax, 600.0f, 300.0f);
+    const auto t = ax.compute_y_ticks();
+    ASSERT_GE(t.labels.size(), 3u);
+    for (size_t i = 1; i < t.labels.size(); ++i)
+        EXPECT_NE(t.labels[i], t.labels[i - 1]);
+}
+
 // Settings -> Plot Defaults: tick number format and decimal separator.
 TEST(TickLabelStyle, FormatAndDecimalSeparator)
 {

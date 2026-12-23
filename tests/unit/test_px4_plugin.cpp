@@ -546,16 +546,19 @@ TEST_F(Px4PluginTest, SwitchedOnAgainItLeavesOpenLogsAlone)
     EXPECT_EQ(figure_titles_, std::vector<std::string>{"Flight Overview - second.ulg"});
 }
 
-// Beside the plots at the first start, then where the user puts them.
-TEST_F(Px4PluginTest, ThePanelsArePlacedOnce)
+// Beside the plots at every start: nothing saves where the user put them, so
+// from the second start on the Log Browser floated over the plots.
+TEST_F(Px4PluginTest, ThePanelsAreDockedAtEveryStart)
 {
-    const auto share = [this]
-    { return ui_[0]->app_shell->panels().find("px4.mavlink")->dock_share(); };
+    const auto share = [this](const char* id)
+    { return ui_[0]->app_shell->panels().find(id)->dock_share(); };
     restart({kLog});
-    EXPECT_GT(share(), 0.0f);
+    EXPECT_GT(share("core.logs"), 0.0f);
+    EXPECT_GT(share("px4.mavlink"), 0.0f);
     saved_session();
     restart({});
-    EXPECT_EQ(share(), 0.0f);
+    EXPECT_GT(share("core.logs"), 0.0f);
+    EXPECT_GT(share("px4.mavlink"), 0.0f);
 }
 
 TEST_F(Px4PluginTest, ASecondLogThatCannotBeReadSaysWhy)

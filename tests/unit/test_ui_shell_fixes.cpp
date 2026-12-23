@@ -417,6 +417,46 @@ TEST_F(UiShellFixture, StartPagePaletteSuggestsOpeningDataAndRecentFiles)
     ui.imgui_ui->set_settings_store(nullptr);
 }
 
+// The submenu is made only when the recent files change: it must be there from
+// the first frame, stay, and follow the list.
+TEST_F(UiShellFixture, OpenRecentFollowsTheRecentFiles)
+{
+    auto& ui = build(true);
+    ASSERT_NE(ui.app_shell, nullptr);
+    ui::settings::SettingsStore store;
+    const std::string           dir = std::filesystem::temp_directory_path().string();
+    store.add_recent_file(dir + "/first_recent.csv");
+    ui.imgui_ui->set_settings_store(&store);
+    const auto labels = [&]()
+    {
+        ui.app_shell->sync_before_frame();
+        std::vector<std::string> out;
+        const auto*              recent = find_item(ui.app_shell->menu_bar(),
+                                       "File",
+                                       ui::shell::SpectraAppShell::RECENT_LAYOUTS_MENU);
+        if (recent)
+            for (const auto& item : recent->submenu)
+                out.push_back(item.label);
+        return out;
+    };
+    for (int frame = 0; frame < 3; ++frame)
+    {
+        const auto now = labels();
+        ASSERT_FALSE(now.empty());
+        EXPECT_EQ(now[0], "first_recent.csv");
+    }
+    store.add_recent_file(dir + "/second_recent.csv");
+    auto now = labels();
+    ASSERT_GE(now.size(), 2u);
+    EXPECT_EQ(now[0], "second_recent.csv");
+    EXPECT_EQ(now[1], "first_recent.csv");
+    store.clear_recent_files();
+    now = labels();
+    ASSERT_EQ(now.size(), 1u);
+    EXPECT_EQ(now[0], "No Recent Files");
+    ui.imgui_ui->set_settings_store(nullptr);
+}
+
 TEST_F(UiShellFixture, FallbackPanelItemsTrackPanelState)
 {
     auto& ui = build(true);

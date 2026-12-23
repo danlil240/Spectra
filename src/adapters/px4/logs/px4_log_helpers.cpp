@@ -170,7 +170,7 @@ std::string log_field_type(const ULogReader&  reader,
 
 std::string log_field_summary(std::string_view        type,
                               std::span<const double> times,
-                              std::span<const float>  values)
+                              std::span<const double> values)
 {
     const size_t n    = std::min(times.size(), values.size());
     const double rate = n >= 2 && times[n - 1] > times[0]
@@ -182,12 +182,12 @@ std::string log_field_summary(std::string_view        type,
                                    n == 1 ? "" : "s");
     if (rate > 0.0)
         text += rate < 1.0 ? std::format(", {:.2f} Hz", rate) : std::format(", {:.1f} Hz", rate);
-    float lo  = 0.0f;
-    float hi  = 0.0f;
+    double lo  = 0.0;
+    double hi  = 0.0;
     bool  any = false;
     for (size_t i = 0; i < n; ++i)
     {
-        const float v = values[i];
+        const double v = values[i];
         if (std::isnan(v))
             continue;
         lo  = any ? std::min(lo, v) : v;

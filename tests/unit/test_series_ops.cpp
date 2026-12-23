@@ -5,6 +5,7 @@
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_image.hpp>
 #include <spectra/series_stats.hpp>
 
 #include <map>
@@ -13,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "ipc/figure_document.hpp"
 #include "ui/commands/ops_undo.hpp"
 #include "ui/commands/series_ops.hpp"
 #include "ui/commands/undo_manager.hpp"
@@ -647,13 +649,47 @@ TEST(SeriesOps, UndoAfterFigureClosedIsHarmless)
     EXPECT_TRUE(f.undo.redo());
 }
 
-TEST(SeriesOps, UnsupportedTypesAreLeftAlone)
+// Every plotted type comes back with its data, its place and the colour bar:
+// a deleted heat map or contour used to be gone for good.
+TEST(SeriesOps, RemovedHeatmapAndContourComeBack)
+{
+    const std::vector<float> grid = {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f};
+    Fixture                  f;
+    f.ax(1).heatmap(grid, 3, 2).label("map");
+    f.ax(1).contour(grid, 3, 2).label("lines");
+    f.ax(1).show_colorbar(true);
+    f.ax(1).set_colorbar_label("T (K)");
+    const auto before = ipc::encode_figure_doc(*f.figures[1]);
+
+    for (const char* name : {"map", "lines"})
+    {
+        Series* s = nullptr;
+        for (const auto& p : f.ax(1).series())
+            if (p->label() == name)
+                s = p.get();
+        ASSERT_NE(s, nullptr) << name;
+        EXPECT_EQ(series_ops::remove_series(f.host, {{f.ref(1), s}}, "Delete series"), 1u) << name;
+        ASSERT_EQ(f.ax(1).series().size(), 1u);
+        ASSERT_TRUE(f.undo.undo());
+        ASSERT_EQ(f.ax(1).series().size(), 2u) << name;
+        EXPECT_EQ(ipc::encode_figure_doc(*f.figures[1]), before) << name;
+    }
+    const auto* map = dynamic_cast<const ImageSeries*>(f.ax(1).series()[0].get());
+    ASSERT_NE(map, nullptr);
+    EXPECT_EQ(std::vector<float>(map->data().begin(), map->data().end()), grid);
+    EXPECT_TRUE(f.ax(1).colorbar_visible());
+    EXPECT_EQ(f.ax(1).colorbar_label(), "T (K)");
+}
+
+TEST(SeriesOps, TypesWithoutASnapshotAreRemovedButNotTransferred)
 {
     // Bars and histograms are supported since S2-38; box plots are not.
     Fixture f;
     auto&   h = f.ax(1).box_plot();
     EXPECT_FALSE(series_ops::can_snapshot(h));
-    EXPECT_EQ(series_ops::remove_series(f.host, {{f.ref(1), &h}}, "Cut series"), 0u);
+    EXPECT_EQ(series_ops::remove_series(f.host, {{f.ref(1), &h}}, "Remove series"), 1u);
+    EXPECT_TRUE(f.ax(1).series().empty());
+    ASSERT_TRUE(f.undo.undo());
     EXPECT_EQ(f.ax(1).series().size(), 1u);
 }
 

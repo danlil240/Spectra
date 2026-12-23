@@ -56,11 +56,12 @@ class _Programs:
     def agents(self):
         return _pids("spectra-window.exe") - self._before
 
-    def windows(self):
-        """Handles of the visible windows of those agents."""
+    def windows(self, owners=None):
+        """Handles of the visible windows of those agents, or of the processes `owners`."""
         from ctypes import wintypes as w
 
-        user32, owners, found = ctypes.WinDLL("user32"), self.agents(), []
+        user32, found = ctypes.WinDLL("user32"), []
+        owners = self.agents() if owners is None else owners
 
         @ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
         def visit(hwnd, _):
@@ -73,10 +74,10 @@ class _Programs:
         user32.EnumWindows(visit, 0)
         return found
 
-    def close_windows(self):
+    def close_windows(self, owners=None):
         from ctypes import wintypes as w
 
-        for hwnd in self.windows():
+        for hwnd in self.windows(owners):
             ctypes.WinDLL("user32").PostMessageW(w.HWND(hwnd), WM_CLOSE, 0, 0)
 
     def end(self):
@@ -174,6 +175,18 @@ def test_a_cpp_app_starts_a_backend_and_ends_with_its_window(programs, start):
     programs.close_windows()
     assert process.wait(20) == 0
     assert _wait(lambda: not programs.backends()), "the backend did not end"
+
+
+@pytest.mark.parametrize("name", [os.path.join("examples", "basic_line.exe"), "spectra.exe"])
+def test_a_program_with_its_own_window_ends_cleanly(programs, start, name):
+    """It used the UI of the closed window once more and crashed (0xC0000005)."""
+    process = start(_program(name), SPECTRA_NO_DAEMON_DISCOVERY="1")
+    assert _wait(lambda: programs.windows({process.pid})), "no window opened"
+    assert not programs.backends() and not programs.agents()
+
+    time.sleep(1.0)   # some frames
+    programs.close_windows({process.pid})
+    assert process.wait(20) == 0
 
 
 def test_the_app_attaches_to_a_running_backend(programs, start):

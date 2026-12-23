@@ -147,6 +147,13 @@ vec3 apply_depth_cue(vec3 rgb, vec3 world_pos, float strength) {
     return mix(rgb, depth_cue_color, s * t);
 }
 
+// Opaque ones draw in two passes: the core writes depth, then the soft edge,
+// which blends with what is behind and so writes none, once every core is there.
+// 0: everything, 1: core, 2: edge.
+bool other_pass(bool core, int pass) {
+    return pass != 0 && core != (pass == 1);
+}
+
 void main() {
     // Discard points outside the bounding box
     const float BOX_HS = 3.0; // must match Axes3D::box_half_size()
@@ -261,7 +268,16 @@ void main() {
         alpha = outer * inner;
     }
 
-    if (alpha < 0.002) discard;
+    // dash_count = pass.  Strokes hardly reach full coverage anywhere: most of
+    // their width is core, or they would not hide anything.
+    float core_alpha = 0.99;
+    if (!is_filled) {
+        float peak = smoothstep(aa, -aa, -0.5 * stroke_w);
+        core_alpha = 0.7 * peak * peak;
+    } else if (marker_type == 3u || marker_type == 4u) {
+        core_alpha = 0.7 * smoothstep(aa, -aa, -0.15);
+    }
+    if (alpha < 0.002 || other_pass(alpha >= core_alpha, dash_count)) discard;
 
     bool own_color = v_point_color.a >= 0.0;
     vec3 base_color = own_color ? v_point_color.rgb : color.rgb;

@@ -11,6 +11,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <system_error>
+#include <utility>
 
 #include "core/config_paths.hpp"
 #include "spectra/logger.hpp"
@@ -184,8 +185,33 @@ void DocumentSession::toast_error(const std::string& title, const std::string& d
         toasts_->error(title, detail);
 }
 
+bool DocumentSession::refuse_empty_save()
+{
+    // Without a snapshot callback the session cannot tell.
+    if (!snapshot_fn_ || !snapshot().figures.empty())
+        return false;
+    if (toasts_)
+        toasts_->info("Nothing to save", "This window has no figure");
+    return true;
+}
+
+void DocumentSession::drop_path_of_closed_file(const DocumentTracker::Snapshot& now)
+{
+    if (path_.empty())
+        return;
+    for (const auto& [id, fp] : now.figures)
+    {
+        if (tracker_.was_saved(id))
+            return;
+    }
+    path_.clear();
+}
+
 bool DocumentSession::save(std::function<void(bool)> done)
 {
+    // The tabs may have closed since the last frame.
+    if (snapshot_fn_)
+        drop_path_of_closed_file(snapshot());
     if (path_.empty())
         return save_as(std::move(done));
     const bool ok = save_to(path_);
@@ -196,6 +222,12 @@ bool DocumentSession::save(std::function<void(bool)> done)
 
 bool DocumentSession::save_as(std::function<void(bool)> done)
 {
+    if (refuse_empty_save())
+    {
+        if (done)
+            done(false);
+        return false;
+    }
     auto with_extension = [](std::string path)
     {
         if (!fs::path(path).has_extension())
@@ -235,6 +267,8 @@ bool DocumentSession::save_to(const std::string& path)
         toast_error("Could not save " + name, "nothing to save in this window");
         return false;
     }
+    if (refuse_empty_save())
+        return false;
     const std::optional<std::string> bytes = encode_fn_();
     if (!bytes)
     {
@@ -278,6 +312,7 @@ void DocumentSession::detect_changes()
     if (!snapshot_fn_)
         return;
     const auto now = snapshot();
+    drop_path_of_closed_file(now);
     if (now.figures.empty())
     {
         // Every figure is gone (closed with "Don't Save", or never made):
@@ -304,6 +339,98 @@ void DocumentSession::mark_modified()
 {
     tracker_.mark_modified();
     autosave_.mark_dirty();
+}
+
+// ─── Moving a figure to another window ───────────────────────────────────────
+
+DocumentSession::HandedFigure DocumentSession::hand_over_figure(FigureId id)
+{
+    // Edits made since the last check go along too.
+    const auto now = snapshot();
+    if (tracker_.detect(now))
+        autosave_.mark_dirty();
+
+    HandedFigure out;
+    out.forced = tracker_.is_forced();
+    out.state  = tracker_.take_figure(id);
+    const bool file_left_here =
+        std::any_of(now.figures.begin(),
+                    now.figures.end(),
+                    [&](const auto& f) { return f.first != id && tracker_.was_saved(f.first); });
+    if (!path_.empty() && tracker_.was_saved(id) && !file_left_here)
+    {
+        flush_view_state();
+        out.path           = std::exchange(path_, {});
+        out.others_in_file = tracker_.saved_figure_count() > 1;
+    }
+    else
+    {
+        out.left_file = !path_.empty();
+    }
+    // Work restored after a crash keeps its copy until an autosave has it.
+    if (now.figures.size() <= 1)
+    {
+        out.restored_files = std::exchange(restored_files_, {});
+        out.restored_at    = restored_at_;
+    }
+    return out;
+}
+
+void DocumentSession::hand_over_done()
+{
+    const auto now = snapshot();
+    if (now.figures.empty())
+    {
+        // Everything went to another window: nothing is lost when this closes.
+        path_.clear();
+        tracker_.mark_saved(now);
+        discard_autosave();
+        return;
+    }
+    // Without a file, a tab that went elsewhere is not a change to save.
+    if (path_.empty() && !tracker_.is_modified())
+        tracker_.absorb(now);
+    else
+        tracker_.detect(now);
+    if (tracker_.is_modified())
+        autosave_.mark_dirty();
+    else
+        discard_autosave();
+}
+
+void DocumentSession::adopt_figure(FigureId id, HandedFigure figure)
+{
+    const auto now   = snapshot();
+    const bool alone = now.figures.size() <= 1;
+    const bool took  = path_.empty() && !figure.path.empty();
+    if (took)
+    {
+        path_ = figure.path;
+        tracker_.set_saved_figure(id);
+        view_state_saved();
+    }
+    DocumentTracker::Entry state = figure.state;
+    // Unsaved here unless the file of this window has the figure.
+    if (!path_.empty() && tracker_.was_saved(id))
+        state.unfiled = figure.forced || (took && (figure.others_in_file || !alone));
+    else
+        state.unfiled =
+            state.added || state.unfiled || figure.forced || figure.left_file || !path_.empty();
+    state.added = false;
+    tracker_.put_figure(id, state, now);
+    if (path_.empty() && !tracker_.is_modified())
+        tracker_.absorb(now);
+    else
+        tracker_.detect(now);
+    if (!figure.restored_files.empty())
+    {
+        restored_files_.insert(restored_files_.end(),
+                               figure.restored_files.begin(),
+                               figure.restored_files.end());
+        restored_at_ = std::max(restored_at_, figure.restored_at);
+    }
+    if (tracker_.is_modified())
+        autosave_.mark_dirty();
 }
 
 void DocumentSession::set_ask_untitled(bool ask)
@@ -804,7 +931,10 @@ size_t DocumentSession::restore_recovery()
         // The recovered work is unsaved changes to the file it came from:
         // the title names that file and Save writes back to it.
         if (into_empty)
+        {
             path_ = original;
+            tracker_.mark_saved(snapshot());   // these are the figures of that file
+        }
         mark_modified();
         if (toasts_)
             toasts_->success(original.empty() ? std::string("Restored unsaved work")

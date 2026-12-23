@@ -650,6 +650,8 @@ bool Renderer::init()
 
     // Create frame UBO buffer
     frame_ubo_buffer_ = backend_.create_buffer(BufferUsage::Uniform, sizeof(FrameUBO));
+    if (!frame_ubo_buffer_)
+        return false;
 
     // Initialize text renderer — prefer embedded font data (zero file dependencies),
     // fall back to disk paths for development builds.
@@ -1330,6 +1332,15 @@ void Renderer::render_axes(AxesBase&   axes,
                     const Series3DGeometry g = module->geometry(*series_ptr);
                     prepare_mesh_sorted_indices(gpu, g.triangles, g.vertices, model_mat, cam);
                 }
+                using Kind = Series3DPrimitive::Kind;
+                if (!blends && (main.kind == Kind::Polyline || main.kind == Kind::Markers))
+                {
+                    opaque_entries.push_back(
+                        {series_ptr.get(), dist, {.pass = Series3DPart::Pass::Core}});
+                    transparent_entries.push_back(
+                        {series_ptr.get(), dist, {.pass = Series3DPart::Pass::Edge}});
+                    continue;
+                }
                 (blends ? transparent_entries : opaque_entries)
                     .push_back({series_ptr.get(), dist, {}});
                 continue;
@@ -1533,6 +1544,10 @@ void Renderer::render_axes(AxesBase&   axes,
                         && (gpu.decim_x_min != line_view_.x_min
                             || gpu.decim_x_max != line_view_.x_max
                             || gpu.decim_columns != line_view_.columns)))
+                    need_upload = true;
+                const bool window = line_wants_window(*line, line_view_);
+                if (window != gpu.line_window
+                    || (window && !line_window_covers(*line, gpu, line_view_)))
                     need_upload = true;
             }
             if (axes2d && gpu.view_points

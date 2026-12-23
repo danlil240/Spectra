@@ -60,6 +60,16 @@ class RedrawTracker
         grace_frames_ = GRACE_FRAME_COUNT;
     }
 
+    // What the windows show, as a hash of their figures and tabs.  A change (a
+    // preset picked in a menu) is made while the frame is built, after parts of it
+    // were drawn: the next frames show it everywhere.
+    void note_shown(uint64_t shown)
+    {
+        if (shown != shown_)
+            mark_dirty("figures");
+        shown_ = shown;
+    }
+
     // Returns true if the current frame should be rendered.
     bool needs_redraw() const { return dirty_ || grace_frames_ > 0 || always_on_; }
 
@@ -82,6 +92,7 @@ class RedrawTracker
     size_t frames_skipped_idle = 0;
 
    private:
+    uint64_t shown_        = 0;       // See note_shown()
     bool     dirty_        = true;    // Something changed this frame
     uint32_t grace_frames_ = 10;      // Extra frames after last dirty (let ImGui settle)
     bool     always_on_    = false;   // Animation or other continuous source active

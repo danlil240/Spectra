@@ -39,7 +39,14 @@ namespace spectra::px4
 // ─── Timeline decorations ────────────────────────────────────────────────
 
 inline constexpr float kModeBandOpacity  = 0.14f;
+inline constexpr float kDropoutOpacity   = 0.30f;
 inline constexpr float kEventLineOpacity = 0.75f;
+
+// Samples of `log` into `line`, broken where the log has a gap.
+void set_field_samples(LineSeries&         line,
+                       const Px4LogFields& log,
+                       std::vector<double> times,
+                       std::vector<double> values);
 
 // Marks `s` as a decoration: theme colour slot, label, no autoscale, no legend.
 void style_timeline_decor(Series& s, int color_slot, const std::string& label);
@@ -55,8 +62,9 @@ Series* add_mode_band(Axes&              ax,
 // A dashed vertical line at t.
 Series* add_event_line(Axes& ax, double t, int color_slot, const std::string& label);
 
-// Adds the bands (`modes`) and event lines (`events`) of `timeline` to `ax`,
-// `offset` seconds earlier than logged (a time origin).  Returns the series added.
+// Adds the bands (`modes`), then the dropout bands and event lines (`events`) of
+// `timeline` to `ax`, `offset` seconds earlier than logged (a time origin).
+// Returns the series added.
 std::vector<Series*> add_timeline(Axes&              ax,
                                   const Px4Timeline& timeline,
                                   bool               modes,
@@ -86,7 +94,7 @@ LineSeries* plot_px4_field(Axes&               ax,
                            uint8_t             multi_id,
                            std::string&        error,
                            const std::string&  label = {},
-                           float               scale = 1.0f);
+                           double              scale = 1.0);
 
 // Rows and columns for `n` subplots: one column up to three, then two up to six,
 // then three.
@@ -105,7 +113,7 @@ struct Px4PresetPlot
         std::string path;
         uint8_t     multi_id{0};
         uint8_t     log_id{0};   // 1: read from the comparison log
-        float       scale{1.0f};
+        double      scale{1.0};
     };
     // A Spectrogram's image; its X extent is log time.
     struct Spectrogram

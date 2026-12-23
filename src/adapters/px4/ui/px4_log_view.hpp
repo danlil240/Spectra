@@ -65,7 +65,7 @@ class Px4LogView
     struct FieldStyle
     {
         std::string label;   // default "topic.path"
-        float       scale{1.0f};
+        double      scale{1.0};
         // False: another log's flight modes are on the axes already.
         bool decorate{true};
     };
@@ -107,7 +107,7 @@ class Px4LogView
         std::string topic;
         std::string path;
         uint8_t     multi_id{0};
-        float       scale{1.0f};
+        double      scale{1.0};
         double      offset{0.0};   // the time offset it is drawn with
     };
     const PlottedField* plotted_field(const Series* s) const;
@@ -164,17 +164,28 @@ class Px4LogView
 
     // ─── CSV ─────────────────────────────────────────────────────────────
 
-    // "topic.field" (or "topic[N].field") of each field of this log plotted in
-    // `figure`, in plot order, without repeats.
-    std::vector<std::string> csv_columns(const Figure& figure) const;
+    // A line of `figure` as a CSV column: "topic.field" (or "topic[N].field")
+    // with the unit or factor of values that are not as logged ("... [deg]",
+    // "... x100").
+    struct CsvColumn
+    {
+        std::string  header;
+        PlottedField field;
+    };
+    // The fields of this log plotted in `figure`, in plot order, without repeats.
+    // The labels of the other lines (another log, live telemetry, a spectrum)
+    // go to `skipped`.
+    std::vector<CsvColumn> csv_columns(const Figure&             figure,
+                                       std::vector<std::string>* skipped = nullptr) const;
 
-    // Writes those fields to `path` (time in seconds since boot, as plotted,
-    // one row per logged timestamp).  False with `error` set when there is
-    // nothing to write or the file cannot be written.
-    bool export_csv(const Figure&      figure,
-                    const std::string& path,
-                    std::string&       error,
-                    Px4CsvExportStats* stats = nullptr) const;
+    // Writes those fields to `path` as plotted (the time from the time origin,
+    // the values with their scale), one row per logged timestamp.  False with
+    // `error` set when there is nothing to write or the file cannot be written.
+    bool export_csv(const Figure&             figure,
+                    const std::string&        path,
+                    std::string&              error,
+                    Px4CsvExportStats*        stats   = nullptr,
+                    std::vector<std::string>* skipped = nullptr) const;
 
     // ─── UI ──────────────────────────────────────────────────────────────
 

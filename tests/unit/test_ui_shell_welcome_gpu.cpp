@@ -24,9 +24,11 @@
     #include "ui/commands/series_ops.hpp"
     #include "ui/commands/undo_manager.hpp"
     #include "ui/data_sidebar/data_sidebar.hpp"
+    #include "ui/dialogs/file_dialog.hpp"
     #include "ui/docking/dock_system.hpp"
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/input/input.hpp"
+    #include "ui/native_dialog_policy.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/workspace/document_session.hpp"
     #include "ui/workspace/workspace_document.hpp"
@@ -83,6 +85,105 @@ TEST(UiShellWelcomeGpu, CommandPaletteDrawsWithoutAFigure)
         EXPECT_EQ(names.front(), "File");
     }
 
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
+// The rows of a menu are worked out only while it is open: the Plot menu alone
+// asks about every series of the plot.
+TEST(UiShellWelcomeGpu, AClosedMenuBuildsNoItems)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+    {
+        Figure fig(FigureConfig{.width = 800, .height = 600});
+        fig.subplot(1, 1, 1);
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+        int   built = 0;
+        auto& bar   = ui.fallback_menu_bar();
+        bar.menu("Axes").set_item_source(
+            [&built]()
+            {
+                ++built;
+                return std::vector<ImGuiIntegration::MenuItem>{ImGuiIntegration::MenuItem("Row")};
+            });
+        int asked = 0;
+        bar.menu("Plot").add({.label   = "Counted",
+                              .enabled = [&asked]()
+                              {
+                                  ++asked;
+                                  return true;
+                              }});
+
+        ImGuiIntegration::HeadlessFrameInput fi{};
+        fi.display_w = 800.0f;
+        fi.display_h = 600.0f;
+        auto frame   = [&]()
+        {
+            ui.new_frame_headless(fi);
+            ui.build_ui(fig);
+            ImGui::EndFrame();
+        };
+        for (int i = 0; i < 5; ++i)
+            frame();
+        EXPECT_EQ(built, 0);
+        EXPECT_EQ(asked, 0);
+
+        // Opened with a click, the menu has its rows.
+        Rect button;
+        ASSERT_TRUE(ui.menu_button_rect("Axes", button));
+        fi.mouse_x = button.x + button.w * 0.5f;
+        fi.mouse_y = button.y + button.h * 0.5f;
+        frame();
+        fi.mouse_down[0] = true;
+        frame();
+        fi.mouse_down[0] = false;
+        frame();
+        frame();
+        EXPECT_GT(built, 0);
+        EXPECT_EQ(asked, 0);
+    }
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
+// A window that closes while its file dialog is open: the dialog's callback
+// points into the window, so the request goes with it.
+TEST(UiShellWelcomeGpu, ClosingAWindowCancelsItsFileDialog)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+    const bool native_was = native_dialogs_enabled();
+    set_native_dialogs_enabled(false);
+    auto& dialogs = FileDialogService::instance();
+    dialogs.cancel();
+    {
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+        ImGuiIntegration::HeadlessFrameInput fi{};
+        fi.display_w = 800.0f;
+        fi.display_h = 600.0f;
+        ui.new_frame_headless(fi);
+        dialogs.request(FileDialogRequest{}, [](const std::string&) {});
+        ImGui::EndFrame();
+        EXPECT_TRUE(dialogs.active());
+    }
+    EXPECT_FALSE(dialogs.active());
+    dialogs.cancel();
+    set_native_dialogs_enabled(native_was);
     ui::ThemeManager::set_current(nullptr);
     backend.shutdown();
 }
@@ -215,6 +316,99 @@ TEST(UiShellWelcomeGpu, ASideGrowsForAPanelThatAsksForMore)
         ui::ThemeManager::set_current(nullptr);
         backend.shutdown();
     }
+}
+
+namespace
+{
+// Whether the UI paints anything over the point `p` in the frame just rendered.
+bool paints_over(const ImDrawData& data, const ImVec2& p)
+{
+    for (const ImDrawList* list : data.CmdLists)
+        for (const ImDrawCmd& cmd : list->CmdBuffer)
+        {
+            const ImVec4& clip = cmd.ClipRect;
+            if (p.x < clip.x || p.y < clip.y || p.x >= clip.z || p.y >= clip.w)
+                continue;
+            for (unsigned int i = 0; i + 2 < cmd.ElemCount; i += 3)
+            {
+                const auto vertex = [&](unsigned int k) -> const ImDrawVert&
+                {
+                    const auto at = static_cast<int>(cmd.IdxOffset + i + k);
+                    return list->VtxBuffer[static_cast<int>(cmd.VtxOffset) + list->IdxBuffer[at]];
+                };
+                const ImDrawVert& a = vertex(0);
+                const ImDrawVert& b = vertex(1);
+                const ImDrawVert& c = vertex(2);
+                if (((a.col | b.col | c.col) & IM_COL32_A_MASK) != 0
+                    && ImTriangleContainsPoint(a.pos, b.pos, c.pos, p))
+                    return true;
+            }
+        }
+    return false;
+}
+}   // namespace
+
+// The ROS 2 scene is drawn under the UI, in a docked panel without a
+// background.  The dock area and the start page painted over it.
+TEST(UiShellWelcomeGpu, NothingIsPaintedOverASceneInADockedPanel)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+    {
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ui::shell::SpectraAppShell shell(&ui);
+        ui.set_app_shell(&shell);
+        const auto add = [&](const char* title, ui::shell::DockSlot slot, float opacity)
+        {
+            ui::shell::PanelInfo info;
+            info.id              = title;
+            info.title           = title;
+            info.slot            = slot;
+            info.default_visible = true;
+            info.share           = 0.3f;
+            shell.panels().add(std::make_unique<ui::shell::CallbackPanel>(
+                info,
+                [title, opacity](bool* open)
+                {
+                    ImVec4 background = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
+                    background.w      = opacity;
+                    ImGui::PushStyleColor(ImGuiCol_WindowBg, background);
+                    ImGui::Begin(title, open);
+                    ImGui::End();
+                    ImGui::PopStyleColor();
+                }));
+        };
+        add("Scene", ui::shell::DockSlot::Right, 0.0f);
+        add("Usual", ui::shell::DockSlot::Left, 1.0f);
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+        for (int frame = 0; frame < 4; ++frame)
+        {
+            ImGuiIntegration::HeadlessFrameInput fi{};
+            fi.display_w = 800.0f;
+            fi.display_h = 600.0f;
+            ui.new_frame_headless(fi);
+            ui.build_empty_ui();
+            ImGui::Render();
+        }
+        const auto painted = [](const char* title)
+        {
+            const ImGuiWindow* w = ImGui::FindWindowByName(title);
+            return w && w->DockIsActive
+                   && paints_over(*ImGui::GetDrawData(), w->InnerRect.GetCenter());
+        };
+        ASSERT_TRUE(ImGui::FindWindowByName("Scene")->DockIsActive);
+        EXPECT_FALSE(painted("Scene"));
+        EXPECT_TRUE(painted("Usual"));   // the check sees what a panel paints
+        ui.set_app_shell(nullptr);
+    }
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
 }
 
 // The "Restore unsaved work?" prompt after a crash: Esc did nothing (only a

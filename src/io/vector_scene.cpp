@@ -2945,6 +2945,15 @@ void emit_colorbar(SceneContext& c, const AxesBase& axes)
     float cx = 0.0f;
     float cy = 0.0f;
     colorbar_layout::label_center(bar, cx, cy);
+    if (!colorbar->shared_label.empty())
+        emit_text(c.w,
+                  colorbar->shared_label,
+                  bar.x,
+                  bar.y - colorbar_layout::LABEL_GAP,
+                  TICK_FONT_PX,
+                  st.tick_label,
+                  "start",
+                  VAlign::Bottom);
     emit_text(c.w,
               axes.colorbar_label(),
               cx,

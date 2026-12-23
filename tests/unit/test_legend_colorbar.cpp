@@ -14,6 +14,7 @@
 #include <spectra/series3d.hpp>
 #include <spectra/series_shapes.hpp>
 #include <spectra/series_stats.hpp>
+#include <set>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -528,6 +529,27 @@ TEST(ColorbarLayout, TicksAreNiceAndInRange)
     ASSERT_EQ(q.size(), 5u);
     EXPECT_EQ(q[1].label, "0.25");
     EXPECT_EQ(q[4].label, "1.00");
+
+    // Large, small and offset ranges: every tick reads as its own value, with
+    // the common part in one label above the bar.
+    const auto numbers = [](double lo, double hi, std::string& shared)
+    {
+        std::vector<std::string> out;
+        for (const auto& t : colorbar_layout::compute_ticks(lo, hi, &shared))
+            out.push_back(t.label);
+        return out;
+    };
+    using Labels = std::vector<std::string>;
+    std::string shared;
+    EXPECT_EQ(numbers(100000.0, 104000.0, shared),
+              (Labels{"100000", "101000", "102000", "103000", "104000"}));
+    EXPECT_EQ(shared, "");
+    EXPECT_EQ(numbers(1e6, 1.04e6, shared), (Labels{"1.00", "1.01", "1.02", "1.03", "1.04"}));
+    EXPECT_EQ(shared, "\xC3\x97" "10\xE2\x81\xB6");   // x10^6
+    EXPECT_EQ(numbers(0.0, 2e-4, shared).size(), 5u);
+    EXPECT_FALSE(shared.empty());
+    const auto small = numbers(0.0, 2e-4, shared);
+    EXPECT_EQ(std::set<std::string>(small.begin(), small.end()).size(), small.size());
 
     const auto one = colorbar_layout::compute_ticks(2.0, 2.0);
     ASSERT_EQ(one.size(), 1u);

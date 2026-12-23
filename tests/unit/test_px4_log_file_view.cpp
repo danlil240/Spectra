@@ -96,11 +96,12 @@ std::string write_flight_ulog(const std::string& name, uint64_t delay_s = 0)
     return builder.write_to_file(temp_path(name + ".ulg"));
 }
 
+// Those that are shown.
 size_t band_count(const Axes& ax)
 {
     size_t n = 0;
     for (const auto& s : ax.series())
-        if (dynamic_cast<const spectra::BandSeries*>(s.get()))
+        if (s->visible() && dynamic_cast<const spectra::BandSeries*>(s.get()))
             ++n;
     return n;
 }
@@ -109,7 +110,8 @@ size_t event_line_count(const Axes& ax)
 {
     size_t n = 0;
     for (const auto& s : ax.series())
-        if (s->is_reference_line() && !dynamic_cast<const spectra::BandSeries*>(s.get()))
+        if (s->visible() && s->is_reference_line()
+            && !dynamic_cast<const spectra::BandSeries*>(s.get()))
             ++n;
     return n;
 }
@@ -211,8 +213,12 @@ TEST_F(Px4LogFileViewTest, FieldsComeWithFlightModesAndEventsThatToggle)
     EXPECT_EQ(field_count(ax), 2u);
     EXPECT_EQ(band_count(ax), 3u);
 
-    // The toggles apply when the figure is next on screen.
-    auto& view = view_->log();
+    // The toggles apply when the figure is next on screen.  The marks stay on the plot, as to
+    // make and free hundreds of them holds the window.
+    auto&                 view = view_->log();
+    std::vector<uint64_t> ids;
+    for (const auto& s : ax.series())
+        ids.push_back(s->instance_id());
     view.set_show_modes(false);
     panel_.update_figure(fig);
     EXPECT_EQ(band_count(ax), 0u);
@@ -224,7 +230,12 @@ TEST_F(Px4LogFileViewTest, FieldsComeWithFlightModesAndEventsThatToggle)
     view.set_show_events(true);
     panel_.update_figure(fig);
     EXPECT_EQ(band_count(ax), 3u);
+    EXPECT_EQ(event_line_count(ax), events);
     EXPECT_EQ(field_count(ax), 2u);
+    std::vector<uint64_t> after;
+    for (const auto& s : ax.series())
+        after.push_back(s->instance_id());
+    EXPECT_EQ(after, ids);
 
     // The bands follow the Y range.
     ax.ylim(-1000.0, 1000.0);

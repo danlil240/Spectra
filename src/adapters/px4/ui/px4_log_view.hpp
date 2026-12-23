@@ -226,9 +226,13 @@ class Px4LogView
    private:
     struct AxesDecor
     {
-        std::vector<std::uint64_t> series;   // Series::instance_id()
+        std::vector<std::uint64_t> series;   // Series::instance_id(), those not shown too
+        std::vector<std::uint64_t> event_series;   // of these, the dropouts and events
+        std::uint64_t              mark_series{0};
         bool                       modes{false};
         bool                       events{false};
+        bool                       has_modes{false};   // made, shown or not
+        bool                       has_events{false};
         double                     offset{0.0};
         std::optional<double>      mark;
         std::optional<std::string> xlabel;   // the time label as last set by the view
@@ -241,7 +245,12 @@ class Px4LogView
         double offset{0.0};
     };
 
+    // Makes the marks of `ax` anew.
     void redecorate(Axes& ax, AxesDecor& d);
+    // Shows, hides and moves the marks that are there.  A flight has hundreds, and to make or
+    // free their GPU buffers takes longer than many frames.
+    void restyle(Axes& ax, AxesDecor& d);
+    void put_time_mark(Axes& ax, AxesDecor& d);
     // Notes the lines of this log in `figure`, and finds those that undo or redo made anew.
     void track_lines(Figure& figure);
     void remember(const Series& line, PlottedField field);

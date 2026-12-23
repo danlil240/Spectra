@@ -462,19 +462,71 @@ void Px4LogView::redecorate(Axes& ax, AxesDecor& d)
     std::vector<Series*> old = series_with(ax, d.series);
     remove_series_from(ax, old);
     d.series.clear();
-    for (Series* s : add_timeline(ax, timeline_, show_modes_, show_events_, offset_))
+    d.event_series.clear();
+    d.mark_series = 0;
+    d.mark.reset();
+    for (Series* s : add_timeline(ax, timeline_, show_modes_, false, offset_))
         d.series.push_back(s->instance_id());
-    if (show_events_ && mark_)
-        d.series.push_back(add_event_line(ax,
-                                          *mark_ - offset_,
-                                          px4_event_color_slot(Px4EventKind::Message),
-                                          "Selected time",
-                                          "-")
-                               ->instance_id());
-    d.mark   = mark_;
+    for (Series* s : add_timeline(ax, timeline_, false, show_events_, offset_))
+    {
+        d.series.push_back(s->instance_id());
+        d.event_series.push_back(s->instance_id());
+    }
+    d.modes = d.has_modes = show_modes_;
+    d.events = d.has_events = show_events_;
+    d.offset                = offset_;
+    put_time_mark(ax, d);
+}
+
+void Px4LogView::put_time_mark(Axes& ax, AxesDecor& d)
+{
+    const std::optional<double> want = show_events_ ? mark_ : std::nullopt;
+    if (d.mark == want)
+        return;
+    if (d.mark_series != 0)
+    {
+        std::vector<Series*> old = series_with(ax, {d.mark_series});
+        remove_series_from(ax, old);
+        std::erase(d.series, d.mark_series);
+        d.mark_series = 0;
+    }
+    if (want)
+    {
+        d.mark_series = add_event_line(ax,
+                                       *want - offset_,
+                                       px4_event_color_slot(Px4EventKind::Message),
+                                       "Selected time",
+                                       "-")
+                            ->instance_id();
+        d.series.push_back(d.mark_series);
+    }
+    d.mark = want;
+}
+
+void Px4LogView::restyle(Axes& ax, AxesDecor& d)
+{
+    if ((show_modes_ && !d.has_modes) || (show_events_ && !d.has_events))
+    {
+        redecorate(ax, d);
+        return;
+    }
+    const std::unordered_set<std::uint64_t> events(d.event_series.begin(), d.event_series.end());
+    for (Series* s : series_with(ax, d.series))
+    {
+        const std::uint64_t id = s->instance_id();
+        if (d.offset != offset_)
+            s->x_offset(s->x_offset() + (d.offset - offset_));
+        if (id == d.mark_series)
+            continue;
+        const bool event = events.contains(id);
+        // Only on a click: one hidden by hand stays hidden until then.
+        if (event ? d.events != show_events_ : d.modes != show_modes_)
+            s->visible(event ? show_events_ : show_modes_);
+    }
     d.modes  = show_modes_;
     d.events = show_events_;
     d.offset = offset_;
+    put_time_mark(ax, d);
 }
 
 void Px4LogView::take_marks_off(Figure& figure)
@@ -503,11 +555,11 @@ void Px4LogView::decorate(Axes& ax)
     AxesDecor& d = decor_[ax.instance_id()];
     if (!d.xlabel && ax.xlabel() == time_label_)
         d.xlabel = time_label_;
-    // Already there (a second field on the same axes): leave it.
-    if (!d.series.empty() && holds_any(ax, d.series) && d.modes == show_modes_
-        && d.events == show_events_ && d.offset == offset_)
-        return;
-    redecorate(ax, d);
+    // Already there (a second field on the same axes): leave them.
+    if (!d.series.empty() && holds_any(ax, d.series))
+        restyle(ax, d);
+    else
+        redecorate(ax, d);
 }
 
 Px4LogView::ModeStrip Px4LogView::mode_strip(const Figure& figure) const
@@ -623,11 +675,12 @@ void Px4LogView::update(Figure& figure)
                           d.series.clear();
                           for (const Series* s : held)
                               d.series.push_back(s->instance_id());
+                          d.has_modes = d.has_events = false;   // all of them at the next click
                       }
                       if (d.modes != show_modes_ || d.events != show_events_ || d.offset != offset_
-                          || d.mark != mark_)
+                          || d.mark != (show_events_ ? mark_ : std::nullopt))
                       {
-                          redecorate(ax, d);
+                          restyle(ax, d);
                           held = series_with(ax, d.series);
                       }
                       refit_mode_bands(ax, held);

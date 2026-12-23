@@ -177,6 +177,47 @@ TEST_F(Px4LogPlotsTest, DoublesAndLargeIntegersReachThePlotWithEveryDigit)
     std::filesystem::remove(path, ec);
 }
 
+// A dropout of 0.8 s between two stretches at 50 Hz: the line breaks there, and a
+// band marks it.
+TEST_F(Px4LogPlotsTest, ADropoutBreaksTheLineAndIsMarked)
+{
+    ULogBuilder builder;
+    builder.add_format("imu:uint64_t timestamp;float a");
+    builder.add_subscription(0, 1, "imu");
+    const float a   = 2.0f;
+    const auto  row = [&](uint64_t us)
+    { builder.add_data(1, us, reinterpret_cast<const uint8_t*>(&a), sizeof(a)); };
+    for (uint64_t i = 0; i < 50; ++i)
+        row(1000000 + i * 20000);
+    builder.add_dropout(800);
+    for (uint64_t i = 0; i < 50; ++i)
+        row(2780000 + i * 20000);
+    const std::string path = builder.write_to_file(
+        (std::filesystem::temp_directory_path() / "spectra_px4_log_plots_dropout.ulg").string());
+    logs::ULogLogReader reader;
+    ASSERT_TRUE(reader.open(path));
+    const Px4LogFields log(reader);
+    Figure             fig;
+    Axes&              ax = fig.subplot(1, 1, 1);
+    std::string        error;
+    const LineSeries*  line = plot_px4_field(ax, log, "imu", "a", 0, error);
+    ASSERT_NE(line, nullptr) << error;
+    ASSERT_EQ(line->point_count(), 101u);
+    EXPECT_TRUE(std::isnan(line->y_at(50)));
+
+    const Px4Timeline timeline = build_px4_timeline(reader.ulog());
+    ASSERT_EQ(timeline.dropouts.size(), 1u);
+    EXPECT_NEAR(timeline.dropouts[0].t0, 1.98, 1e-6);
+    EXPECT_NEAR(timeline.dropouts[0].t1, 2.78, 1e-6);
+    const std::vector<Series*> decor = add_timeline(ax, timeline, true, true);
+    ASSERT_EQ(decor.size(), 1u);
+    EXPECT_EQ(decor[0]->label(), "Dropout 800 ms");
+    EXPECT_TRUE(decor[0]->excluded_from_autoscale());
+    EXPECT_EQ(add_timeline(ax, timeline, true, false).size(), 0u);
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
 TEST_F(Px4LogPlotsTest, TimelineAddsBandsAndEventLinesOutsideAutoscaleAndLegend)
 {
     const Px4Timeline timeline = build_px4_timeline(reader_.ulog());

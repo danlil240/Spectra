@@ -106,8 +106,12 @@ LineSeries* Px4LogFileView::plot_field(const std::string& topic,
         browser_.set_status(error, true);
         return nullptr;
     }
+    // Without the points that only break the line.
+    const auto samples = std::count_if(line->y_data().begin(),
+                                       line->y_data().end(),
+                                       [](float y) { return !std::isnan(y); });
     browser_.set_status(
-        "Plotted " + line->label() + " (" + std::to_string(line->point_count()) + " samples)",
+        "Plotted " + line->label() + " (" + std::to_string(samples) + " samples)",
         false);
     return line;
 }
@@ -571,6 +575,10 @@ void Px4LogFileView::field_plotted(Axes& ax, LineSeries& line, const spectra::lo
     // sidebar): the log's flight modes and events go on the axes, and the
     // field counts for CSV export.
     auto [topic, multi_id] = Px4LogFields::split_topic_key(field.topic);
+    std::vector<double> times;
+    std::vector<double> values;
+    if (view_.fields().read(topic, field.path, -1, multi_id, times, values))
+        set_field_samples(line, view_.fields(), std::move(times), std::move(values));
     view_.adopt(ax, line, std::move(topic), field.path, multi_id);
 }
 

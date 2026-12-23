@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <string>
 #include <utility>
 
@@ -285,6 +286,122 @@ std::vector<Px4Event> px4_select_message_events(const std::vector<Px4Event>& mes
     return merged;
 }
 
+std::vector<Px4Dropout> px4_dropouts(const ULogReader& reader)
+{
+    std::vector<Px4Dropout> out;
+    for (const auto& d : reader.dropouts())
+    {
+        if (d.duration_ms == 0)
+            continue;
+        const double t0 = static_cast<double>(d.timestamp_us) * 1e-6;
+        out.push_back({t0, t0 + static_cast<double>(d.duration_ms) * 1e-3});
+    }
+    std::stable_sort(out.begin(),
+                     out.end(),
+                     [](const Px4Dropout& a, const Px4Dropout& b) { return a.t0 < b.t0; });
+    return out;
+}
+
+std::vector<Px4Dropout> px4_select_dropouts(const std::vector<Px4Dropout>& all, size_t max_count)
+{
+    std::vector<Px4Dropout> out;
+    for (const Px4Dropout& d : all)
+    {
+        if (!out.empty() && d.t0 - out.back().t1 < 0.1)
+            out.back().t1 = std::max(out.back().t1, d.t1);
+        else
+            out.push_back(d);
+    }
+    if (out.size() > max_count)
+    {
+        std::stable_sort(out.begin(),
+                         out.end(),
+                         [](const Px4Dropout& a, const Px4Dropout& b)
+                         { return a.t1 - a.t0 > b.t1 - b.t0; });
+        out.resize(max_count);
+        std::sort(out.begin(),
+                  out.end(),
+                  [](const Px4Dropout& a, const Px4Dropout& b) { return a.t0 < b.t0; });
+    }
+    return out;
+}
+
+std::vector<size_t> px4_line_breaks(std::span<const double>        t,
+                                    const std::vector<Px4Dropout>& dropouts)
+{
+    constexpr double kGapFactor = 5.0;
+    constexpr double kMinGapS   = 0.5;
+    constexpr size_t kMinSteps  = 8;   // fewer say nothing about the rate
+
+    std::vector<double> steps;
+    steps.reserve(t.size());
+    for (size_t i = 1; i < t.size(); ++i)
+        if (t[i] > t[i - 1])
+            steps.push_back(t[i] - t[i - 1]);
+    std::vector<size_t> out;
+    if (steps.empty())
+        return out;
+    const auto mid = steps.begin() + static_cast<std::ptrdiff_t>(steps.size() / 2);
+    std::nth_element(steps.begin(), mid, steps.end());
+    const double usual = *mid;
+    const auto   uneven =
+        std::count_if(steps.begin(), steps.end(), [&](double s) { return s > 2.0 * usual; });
+    const bool steady =
+        steps.size() >= kMinSteps && static_cast<size_t>(uneven) * 10 <= steps.size();
+
+    size_t next = 0;   // the first dropout that ends after the sample before
+    for (size_t i = 1; i < t.size(); ++i)
+    {
+        const double from = t[i - 1];
+        const double step = t[i] - from;
+        if (!(step > 2.0 * usual))
+            continue;
+        if (steady && step > std::max(kMinGapS, kGapFactor * usual))
+        {
+            out.push_back(i);
+            continue;
+        }
+        while (next < dropouts.size() && dropouts[next].t1 <= from)
+            ++next;
+        double lost = 0.0;
+        for (size_t d = next; d < dropouts.size() && dropouts[d].t0 < t[i]; ++d)
+            lost += std::max(0.0, std::min(dropouts[d].t1, t[i]) - std::max(dropouts[d].t0, from));
+        if (lost >= 0.5 * step)
+            out.push_back(i);
+    }
+    return out;
+}
+
+void px4_break_at_gaps(std::vector<double>&           t,
+                       std::vector<double>&           v,
+                       const std::vector<Px4Dropout>& dropouts)
+{
+    if (t.size() != v.size())
+        return;
+    const std::vector<size_t> breaks = px4_line_breaks(t, dropouts);
+    if (breaks.empty())
+        return;
+    std::vector<double> bt;
+    std::vector<double> bv;
+    bt.reserve(t.size() + breaks.size());
+    bv.reserve(t.size() + breaks.size());
+    size_t from = 0;
+    for (const size_t i : breaks)
+    {
+        const auto a = static_cast<std::ptrdiff_t>(from);
+        const auto b = static_cast<std::ptrdiff_t>(i);
+        bt.insert(bt.end(), t.begin() + a, t.begin() + b);
+        bv.insert(bv.end(), v.begin() + a, v.begin() + b);
+        bt.push_back(0.5 * (t[i - 1] + t[i]));
+        bv.push_back(std::numeric_limits<double>::quiet_NaN());
+        from = i;
+    }
+    bt.insert(bt.end(), t.begin() + static_cast<std::ptrdiff_t>(from), t.end());
+    bv.insert(bv.end(), v.begin() + static_cast<std::ptrdiff_t>(from), v.end());
+    t = std::move(bt);
+    v = std::move(bv);
+}
+
 Px4BandExtent px4_band_extent(double y_lo, double y_hi)
 {
     if (!std::isfinite(y_lo) || !std::isfinite(y_hi))
@@ -430,6 +547,7 @@ Px4Timeline build_px4_timeline(const ULogReader& reader)
 
     add_parameter_events(reader, tl);
     add_message_events(reader, tl);
+    tl.dropouts = px4_select_dropouts(px4_dropouts(reader));
 
     std::stable_sort(tl.events.begin(),
                      tl.events.end(),

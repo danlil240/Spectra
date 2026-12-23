@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 
 #include "adapters/px4/logs/px4_instances.hpp"
 #include "adapters/px4/logs/px4_plot_kinds.hpp"
@@ -66,6 +67,14 @@ std::vector<Series*> add_timeline(Axes&              ax,
                                           span.t1 - offset,
                                           px4_mode_color_slot(span.nav_state),
                                           span.name));
+    if (events)
+        for (const Px4Dropout& d : timeline.dropouts)
+            added.push_back(add_mode_band(ax,
+                                          d.t0 - offset,
+                                          d.t1 - offset,
+                                          px4_event_color_slot(Px4EventKind::FailsafeOn),
+                                          std::format("Dropout {:.0f} ms", (d.t1 - d.t0) * 1e3),
+                                          kDropoutOpacity));
     if (events)
         for (const Px4Event& ev : timeline.events)
             added.push_back(
@@ -127,6 +136,17 @@ void refit_mode_bands(Axes& ax, std::span<Series* const> series)
 
 // ─── Fields ──────────────────────────────────────────────────────────────
 
+void set_field_samples(LineSeries&         line,
+                       const Px4LogFields& log,
+                       std::vector<double> times,
+                       std::vector<double> values)
+{
+    if (log.valid())
+        px4_break_at_gaps(times, values, px4_dropouts(log.reader()));
+    line.set_x(std::span<const double>(times));
+    line.set_y(std::span<const double>(values));
+}
+
 LineSeries* plot_px4_field(Axes&               ax,
                            const Px4LogFields& log,
                            const std::string&  topic,
@@ -147,8 +167,7 @@ LineSeries* plot_px4_field(Axes&               ax,
         for (double& v : values)
             v *= scale;
     auto& line = ax.line();
-    line.set_x(std::span<const double>(times));
-    line.set_y(std::span<const double>(values));
+    set_field_samples(line, log, std::move(times), std::move(values));
     line.label(label.empty() ? px4_default_field_label(topic, path, multi_id) : label);
     return &line;
 }
@@ -175,6 +194,7 @@ namespace
 struct FieldData
 {
     const AutoPlotField* field{nullptr};
+    const Px4LogFields*  log{nullptr};
     std::vector<double>  times;
     std::vector<double>  values;
 };
@@ -189,8 +209,7 @@ void draw_time_group(Axes&                   ax,
         const AutoPlotField& f      = *d.field;
         Axes&                target = f.right_axis ? ax.twinx() : ax;
         auto&                line   = target.line();
-        line.set_x(std::span<const double>(d.times));
-        line.set_y(std::span<const double>(d.values));
+        set_field_samples(line, *d.log, std::move(d.times), std::move(d.values));
         line.label(f.label);
         out.fields.push_back({&line, f.topic, f.key().path(), f.multi_id, f.log_id, f.scale});
     }
@@ -353,6 +372,7 @@ std::vector<FieldData> read_group(const SubplotGroup& group, const Px4PlotSource
             continue;
         FieldData d;
         d.field = &f;
+        d.log   = log;
         if (!log->read(f.topic, f.field, f.array_idx, f.multi_id, d.times, d.values)
             || d.times.empty())
             continue;

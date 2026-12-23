@@ -1710,9 +1710,12 @@ int main(int argc, char* argv[])
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
             if (window_mgr)
             {
+                std::vector<spectra::WindowContext*> emptied;
+                bool                                 others = false;
                 for (auto* wctx : window_mgr->windows())
                 {
-                    if (!wctx || wctx->is_preview || wctx->panel_draw_callback)
+                    if (!wctx || wctx->should_close || wctx->is_preview
+                        || wctx->panel_draw_callback)
                         continue;
                     auto&      shown = wctx->assigned_figures;
                     const bool had   = !shown.empty();
@@ -1725,9 +1728,14 @@ int main(int argc, char* argv[])
                     }
                     else if (!registry.get(wctx->active_figure_id) && !shown.empty())
                         wctx->active_figure_id = shown.front();
-                    else if (shown.empty() && had)
-                        window_mgr->retire_window(*wctx);   // its last figure is gone
+                    others = others || !shown.empty();
+                    if (had && shown.empty())
+                        emptied.push_back(wctx);
                 }
+                // A window whose last figure is gone closes while others show one.
+                if (others)
+                    for (auto* wctx : emptied)
+                        window_mgr->retire_window(*wctx);
             }
 #endif
             cache_dirty = false;

@@ -70,7 +70,7 @@ from typing import (
 
 from . import _colors
 from ._protocol import DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH
-from ._series import _unmasked
+from ._series import _unmasked, _validate_1d_lengths
 
 # Type alias for data that can be list, tuple, or numpy array
 ArrayLike = Union[List[float], Tuple[float, ...], Sequence[float], Any]
@@ -763,6 +763,26 @@ def _link_twin_x(host, twin) -> None:
 
 # ─── 2D Plotting ─────────────────────────────────────────────────────────────
 
+def _split_plot_args(args) -> List[Tuple[Any, Any, str]]:
+    """plot() positional args -> [(x or None, y, fmt), ...]."""
+    groups = []
+    args = list(args)
+    while args:
+        if len(args) >= 3 and isinstance(args[2], str):
+            groups.append((args[0], args[1], args[2]))
+            args = args[3:]
+        elif len(args) >= 2 and isinstance(args[1], str):
+            groups.append((None, args[0], args[1]))
+            args = args[2:]
+        elif len(args) >= 2:
+            groups.append((args[0], args[1], ""))
+            args = args[2:]
+        else:
+            groups.append((None, args[0], ""))
+            args = args[1:]
+    return groups
+
+
 def _split_fmt(args: tuple) -> Tuple[tuple, Optional[str]]:
     """Split a trailing MATLAB/matplotlib format string off plot()'s positional args."""
     if len(args) in (2, 3) and isinstance(args[-1], str):
@@ -790,7 +810,9 @@ def plot(
         sp.plot(x, y, color="red")        # with color
         sp.plot(x, y, linestyle=":", marker="s")
         sp.plot(x, y, label="sin(x)")     # with legend label
-        sp.plot(x, y, width=2)            # line width
+        sp.plot(x, y, width=2)            # line width (also linewidth=, lw=)
+        sp.plot(x, y, alpha=0.5)          # half transparent
+        a, b = sp.plot(x, y1, "r", x, y2, "b")   # several lines
 
     Format strings follow MATLAB/matplotlib: ``[colour][marker][line]`` with
     colours ``b g r c m y k w``, markers ``. o + x * s d D ^ v < > p h`` and
@@ -798,7 +820,8 @@ def plot(
     ``marker=`` override the format string.  NumPy arrays are sent as one
     float32 block, so millions of points take well under a second.
 
-    Returns the Series object for further customization.
+    Returns the Series object for further customization (a list of them for
+    several lines).
     """
     from ._style import resolve_style
 
@@ -810,6 +833,15 @@ def plot(
         extra = {k: v for k, v in (("color", color), ("label", label)) if v}
         return _pandas_plot(args[0], **extra, **kwargs)
 
+    _check_style_kwargs("plot", kwargs)
+    groups = _split_plot_args(args)
+    if len(groups) > 1:
+        for x, y, _ in groups:   # before anything is drawn
+            if x is not None:
+                _validate_1d_lengths(("x", x), ("y", y))
+        return [plot(*(g for g in group if g is not None and not (isinstance(g, str) and g == "")),
+                     color=color, width=width, label=label, linestyle=linestyle, marker=marker,
+                     **kwargs) for group in groups]
     args, fmt = _split_fmt(args)
     if linestyle is None and "ls" in kwargs:
         linestyle = kwargs.pop("ls")
@@ -959,6 +991,7 @@ def scatter(
         args = args[:-1]
         color = fcolor if color is None else color
         marker = fmarker if marker is None else marker
+    _check_style_kwargs("scatter", kwargs)
     _check_color(color)
     if (vmin is None) != (vmax is None):
         raise ValueError("give both vmin and vmax, or neither")
@@ -1655,6 +1688,7 @@ def fplot(
   Set ``interactive=True`` with *params* ``[(name, value, min, max), ...]`` to
   expose sliders for each coefficient (or use ``ifplot``).
     """
+    _check_style_kwargs("fplot", kwargs)
     _check_color(color)
     if interactive:
         return ifplot(func, xmin, xmax, n=n, color=color, width=width, label=label,
@@ -1890,6 +1924,7 @@ def ifplot(
         sp.ifplot(lambda x, a, b: a * x * x + b, -3, 3,
                   params=[("a", 0.2, -1, 1), ("b", 0, -2, 2)])
     """
+    _check_style_kwargs("ifplot", kwargs)
     _check_color(color)
     param_specs = params or []
     ax = _state._ensure_axes()
@@ -3065,9 +3100,31 @@ def _parse_xy_args(args, as_array: bool = False) -> Tuple[Any, Any]:
             x = _arange(len(y)) if as_array else [float(i) for i in range(len(y))]
         return x, y
     else:
+        if len(args) > 2:
+            raise TypeError(f"expected y or x, y but got {len(args)} positional arguments")
         x = conv(args[0])
         y = conv(args[1])
         return x, y
+
+
+# Other names of the _apply_series_style() keywords.
+_STYLE_ALIASES = {
+    "lw": "width", "linewidth": "width", "ms": "size", "markersize": "size",
+    "alpha": "opacity", "ls": "linestyle", "ds": "drawstyle",
+}
+_STYLE_KWARGS = ("width", "size", "opacity", "linestyle", "marker", "drawstyle", "where", "dense")
+
+
+def _check_style_kwargs(func: str, kwargs: dict) -> None:
+    """TypeError for a keyword that no style takes, before anything is drawn."""
+    known = _STYLE_KWARGS + tuple(_STYLE_ALIASES)
+    for name in kwargs:
+        if name not in known:
+            import difflib
+
+            close = difflib.get_close_matches(name, known + ("color", "label"), n=1)
+            hint = f"; did you mean {close[0]!r}?" if close else ""
+            raise TypeError(f"{func}() got an unexpected keyword argument {name!r}{hint}")
 
 
 def _apply_series_style(
@@ -3087,11 +3144,15 @@ def _apply_series_style(
     (``"pre"``/``"mid"``/``"post"``, as in matplotlib's ``step``) and
     ``dense`` (``"auto"``, ``"exact"`` or ``"density"``).
 
-    ``linestyle`` / ``marker`` are backend tokens or names (see _style.py);
-    ``ls`` is accepted as an alias of ``linestyle``.
+    ``linestyle`` / ``marker`` are backend tokens or names (see _style.py).
+    ``_STYLE_ALIASES`` has the other names of the keywords; the callers refuse
+    unknown ones first (``_check_style_kwargs``).
     """
-    if linestyle is None and "ls" in kwargs:
-        linestyle = kwargs.pop("ls")
+    given = {_STYLE_ALIASES[k]: v for k, v in kwargs.items() if k in _STYLE_ALIASES}
+    width = given.get("width") if width is None else width
+    size = given.get("size") if size is None else size
+    opacity = given.get("opacity") if opacity is None else opacity
+    linestyle = given.get("linestyle") if linestyle is None else linestyle
     _apply_color(series, color)
     if linestyle is not None:
         series.set_line_style(linestyle)
@@ -3103,7 +3164,7 @@ def _apply_series_style(
         series.set_marker_size(float(size))
     if opacity is not None:
         series.set_opacity(float(opacity))
-    drawstyle = kwargs.pop("drawstyle", None) or kwargs.pop("ds", None)
+    drawstyle = kwargs.pop("drawstyle", None) or given.get("drawstyle")
     where = kwargs.pop("where", None)
     if drawstyle is None and where is not None:
         drawstyle = f"steps-{where}"

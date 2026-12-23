@@ -130,24 +130,7 @@ def _is_fmt(v: Any) -> bool:
     return isinstance(v, str)
 
 
-def _split_plot_args(args: Sequence[Any]) -> List[Tuple[Any, Any, str]]:
-    """plot() positional args -> [(x or None, y, fmt), ...]."""
-    groups = []
-    args = list(args)
-    while args:
-        if len(args) >= 3 and _is_fmt(args[2]):
-            groups.append((args[0], args[1], args[2]))
-            args = args[3:]
-        elif len(args) >= 2 and _is_fmt(args[1]):
-            groups.append((None, args[0], args[1]))
-            args = args[2:]
-        elif len(args) >= 2:
-            groups.append((args[0], args[1], ""))
-            args = args[2:]
-        else:
-            groups.append((None, args[0], ""))
-            args = args[1:]
-    return groups
+_split_plot_args = _sp._split_plot_args
 
 
 class _Unsupported(NotImplementedError, AttributeError):

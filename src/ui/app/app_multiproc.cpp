@@ -560,7 +560,16 @@ void App::run_multiproc()
     };
     PlaybackClocks playback_clocks(mono_seconds());
     for (auto id : registry_.all_ids())
-        playback_clocks.add(id, group_of[id]);
+    {
+        const Figure* fig   = registry_.get(id);
+        const auto    group = group_of[id];
+        // A window opens with the first figure of its group in front.
+        const Figure* front = group ? registry_.get(window_groups[group - 1].front()) : fig;
+        playback_clocks.add(id,
+                            group,
+                            front && !front->has_animation(),
+                            !fig || fig->anim_duration() <= 0.0f);
+    }
     auto apply_app_diff = [&](const ipc::StateDiffPayload& diff)
     {
         for (const auto& op : diff.ops)

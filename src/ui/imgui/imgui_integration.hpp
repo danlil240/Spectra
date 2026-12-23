@@ -136,6 +136,9 @@ class ImGuiIntegration
         }
     };
 
+    // Builds the rows of a top-level menu; called only while the menu is open.
+    using MenuItemsFn = std::function<std::vector<MenuItem>()>;
+
     ImGuiIntegration();
     ~ImGuiIntegration();
 
@@ -926,7 +929,7 @@ class ImGuiIntegration
 
     // Shared shell framework.
     void populate_status_bar(ui::shell::StatusBar& bar);
-    void render_menubar_menu(const char* label, const std::vector<MenuItem>& items);
+    void render_menubar_menu(const char* label, const MenuItemsFn& items);
 
     ui::shell::SpectraAppShell* app_shell() const { return app_shell_; }
     void set_app_shell(ui::shell::SpectraAppShell* shell) { app_shell_ = shell; }
@@ -1037,7 +1040,7 @@ class ImGuiIntegration
                              const char*                  tooltip,
                              bool                         is_active  = false,
                              float                        icon_scale = 1.0f);
-    void draw_menubar_menu(const char* label, const std::vector<MenuItem>& items);
+    void draw_menubar_menu(const char* label, const MenuItemsFn& items);
     void draw_fallback_menus();
 
     bool     initialized_        = false;

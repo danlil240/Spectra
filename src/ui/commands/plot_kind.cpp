@@ -127,11 +127,12 @@ bool samples_of(const Series& s, std::span<const float>& x, std::span<const floa
     return false;
 }
 
-size_t finite_pairs(std::span<const float> x, std::span<const float> y)
+// Number of samples with both values finite; stops counting above @p limit.
+size_t finite_pairs(std::span<const float> x, std::span<const float> y, size_t limit)
 {
     const size_t n     = std::min(x.size(), y.size());
     size_t       count = 0;
-    for (size_t i = 0; i < n; ++i)
+    for (size_t i = 0; i < n && count <= limit; ++i)
         if (std::isfinite(x[i]) && std::isfinite(y[i]))
             ++count;
     return count;
@@ -192,6 +193,21 @@ std::vector<float> finite_values(const Series& s)
     return out;
 }
 
+bool has_finite_value(const Series& s)
+{
+    if (const auto* hist = dynamic_cast<const HistogramSeries*>(&s))
+        return std::ranges::any_of(hist->raw_values(), [](float v) { return std::isfinite(v); });
+    std::span<const float> x;
+    std::span<const float> y;
+    if (!samples_of(s, x, y))
+        return false;
+    const double y_off = s.y_offset();
+    return std::ranges::any_of(
+        y,
+        [y_off](float v)
+        { return std::isfinite(v) && std::isfinite(static_cast<double>(v) + y_off); });
+}
+
 float bar_width_for(std::span<const float> positions)
 {
     std::vector<float> sorted;
@@ -225,7 +241,7 @@ std::string plot_as_blocked_reason(const Series& s, PlotKind kind)
     samples_of(s, x, y);
     if (kind == PlotKind::Histogram)
     {
-        if (finite_values(s).empty())
+        if (!has_finite_value(s))
             return "No finite values to count";
         return {};
     }
@@ -233,11 +249,12 @@ std::string plot_as_blocked_reason(const Series& s, PlotKind kind)
         return "The series has no data";
     if (kind == PlotKind::Bar)
     {
-        const size_t n = finite_pairs(x, y);
+        // Asked while a menu is drawn: a long series is not read to its end.
+        const size_t n = finite_pairs(x, y, BAR_MAX_POINTS);
         if (n == 0)
             return "No finite values to draw";
         if (n > BAR_MAX_POINTS)
-            return std::to_string(n) + " samples are too many for one bar each (at most "
+            return std::to_string(std::min(x.size(), y.size())) + " samples are too many for one bar each (at most "
                    + std::to_string(BAR_MAX_POINTS) + "): use Histogram or Line";
     }
     return {};
@@ -885,7 +902,7 @@ PlotAsTargets resolve_plot_as_targets(const ui::SelectionContext& sel, Figure* f
     auto is_target = [](const Series* s)
     {
         const auto kind = plot_kind_of(*s);
-        return kind && *kind != PlotKind::Histogram && !finite_values(*s).empty();
+        return kind && *kind != PlotKind::Histogram && has_finite_value(*s);
     };
 
     if (sel.type == ui::SelectionType::Series && sel.figure == figure)

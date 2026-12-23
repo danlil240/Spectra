@@ -7,6 +7,10 @@
 
 #include <atomic>
 #include <memory>
+#include <spectra/axes.hpp>
+#include <spectra/figure.hpp>
+#include <spectra/series.hpp>
+#include <string>
 #include <vector>
 
 #include "daemon/agent_message_handler.hpp"
@@ -17,6 +21,7 @@
 #include "daemon/topic_registry.hpp"
 #include "daemon/window_feed.hpp"
 #include "ipc/codec.hpp"
+#include "ipc/figure_document.hpp"
 #include "ipc/transport.hpp"
 #include "sockets.hpp"
 
@@ -46,6 +51,7 @@ struct FakeBackend
         EXPECT_TRUE(test::roomy_socketpair(fds));
         daemon::ClientSlot slot;
         slot.conn             = std::make_unique<ipc::Connection>(fds[0]);
+        slot.conn->set_buffered_send({});
         slot.handshake_done   = true;
         slot.client_type      = type;
         slot.is_source_client = type == daemon::ClientType::APP;
@@ -115,6 +121,12 @@ struct FakeApp
         daemon::handle_state_snapshot(b.ctx, b.clients[slot], m);
     }
 
+    void sends(const std::vector<ipc::Message>& messages)
+    {
+        for (const auto& m : messages)
+            daemon::handle_document_message(b.ctx, b.clients[slot], m);
+    }
+
     // Whether the backend tells it to end now.
     bool is_told_to_end()
     {
@@ -180,4 +192,64 @@ TEST(AppWindows, AnAppEndsWhenItsWindowCrashesBesideAnotherWindow)
 
     window.crashes();
     EXPECT_TRUE(app.is_told_to_end());
+}
+
+// An app draws faster than its window reads: what the window did not read does
+// not pile up, and it ends with the app's figure as it is.
+TEST(AppWindows, AWindowThatDoesNotReadGetsTheAppsNewestFigure)
+{
+    FakeBackend        b;
+    FakeApp            app(b);
+    Figure             figure;
+    auto&              axes = figure.subplot(1, 1, 1);
+    std::vector<float> values(200'000, 0.f);
+    auto&              line = axes.line(values, values);
+    app.sends(
+        ipc::document_messages(*ipc::capture_figure_document(figure, FakeApp::FIGURE), 1, 0, 1));
+    app.sends_its_figure();
+    FakeWindow window(b, FakeApp::FIGURE);
+
+    auto draws_frame = [&](int i)
+    {
+        values.assign(values.size(), float(i));
+        line.set_y(values);
+        axes.title("frame " + std::to_string(i));
+        app.sends({ipc::properties_message(*ipc::capture_figure_document(figure, FakeApp::FIGURE),
+                                           1,
+                                           0,
+                                           1)});
+        for (const auto& block : ipc::series_samples(line, 0))
+            app.sends({ipc::samples_message(FakeApp::FIGURE, block, 1, 0)});
+        daemon::flush_due(b.ctx);
+    };
+    auto& to_window = *b.clients[window.slot].conn;
+    int   frame     = 0;
+    while (frame < 200)   // 160 MB
+        draws_frame(++frame);
+    EXPECT_FALSE(b.ctx.held_app_changes.empty());
+    EXPECT_LE(to_window.unsent(), 2'000'000u) << "at most the frame under way";
+
+    ipc::FigureDocument   shown;
+    ipc::DocumentReceiver receiver;
+    ipc::FigureSamples    samples;
+    while (has_message(*window.conn) || to_window.unsent() > 0 || !b.ctx.held_app_changes.empty())
+    {
+        to_window.flush();
+        daemon::flush_due(b.ctx);
+        if (!has_message(*window.conn))
+            continue;
+        const auto m = window.conn->recv();
+        ASSERT_TRUE(m);
+        auto event = receiver.receive(*m);
+        if (event && event->kind == ipc::DocumentReceiver::Event::Kind::Properties)
+            shown.doc = event->document.doc;
+        else if (event && event->kind == ipc::DocumentReceiver::Event::Kind::Samples)
+            samples = event->samples;
+    }
+    EXPECT_EQ(shown.doc, ipc::encode_figure_doc(figure));
+    Figure copy;
+    auto&  copied = copy.subplot(1, 1, 1).line(values, std::vector<float>(values.size(), 0.f));
+    samples.series_index = 0;
+    ASSERT_TRUE(ipc::apply_figure_samples(copy, samples));
+    EXPECT_EQ(copied.y_data().back(), 200.f);
 }

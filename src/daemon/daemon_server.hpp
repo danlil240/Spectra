@@ -49,6 +49,15 @@ enum class HandleResult
 
 class SamplesChunkAssembler;
 
+// What an app changed in one of its figures while a window that shows it did
+// not read: its state now goes in one update when the window reads again.
+struct HeldAppChange
+{
+    bool                         whole      = false;   // the document with all samples
+    bool                         properties = false;
+    std::unordered_set<uint32_t> series;   // new samples, by series index
+};
+
 // Shared context passed to all message handlers.
 struct DaemonContext
 {
@@ -70,6 +79,8 @@ struct DaemonContext
     PublishPacer* pacer = nullptr;
     // False in a LocalClient: REQ_SHOW is refused, with a reason.
     bool has_windows = true;
+    // By figure id; flush_due() sends them.
+    std::unordered_map<uint64_t, HeldAppChange> held_app_changes = {};
 };
 
 // ─── Helper functions (shared across handlers) ─────────────────────────────
@@ -135,13 +146,17 @@ void publish_to_windows(DaemonContext&               ctx,
 // Sends STATE_OPS @p p to every window that shows figure p.figure_id.
 void send_state_ops(DaemonContext& ctx, const ipc::StateOpsPayload& p);
 
+// Whether every window that shows figure @p id took all it was sent.
+bool windows_ready(const DaemonContext& ctx, uint64_t id);
+
 // Whether a message of type @p t is a client's change that the windows may
-// get later (PublishPacer).  Every other message first sends what waits.
+// get later (PublishPacer).
 bool defers_publish(ipc::MessageType t);
 
 // While alive, publish_to_windows() may hold back the change a message of
-// type @p t makes (defers_publish()); a message of any other type first
-// sends everything that waits.  No-op without ctx.pacer.
+// type @p t makes (defers_publish()).  A window's own change
+// (REQ_APPLY_OPS) first sends everything that waits, so that the windows get
+// both in the order the model took them.  No-op without ctx.pacer.
 class PublishScope
 {
    public:
@@ -156,12 +171,14 @@ class PublishScope
 
 // Sends every waiting figure's update now.
 void flush_waiting(DaemonContext& ctx);
-// Sends the waiting figures that are due and whose windows can take data
-// without blocking, and those past PublishPacer::CAP whatever their windows.
+// Sends the waiting figures that are due and whose windows are ready.
 void flush_due(DaemonContext& ctx);
 // How long the loop may sleep before flush_due() has work, in ms; -1 when
-// nothing waits.
+// nothing waits, or only for a window (waits_to_send()).
 int publish_timeout_ms(const DaemonContext& ctx);
+// Whether something waits until the socket of @p c takes more: the loop polls
+// it for writing.
+bool waits_to_send(const DaemonContext& ctx, const ClientSlot& c);
 
 // publish_to_windows().
 void broadcast_diff_to_agents(DaemonContext& ctx, const ipc::StateDiffPayload& diff);

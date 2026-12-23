@@ -1,7 +1,9 @@
 #pragma once
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <optional>
 #include <span>
@@ -36,8 +38,31 @@ class Connection
     // Whether send() can work: a valid fd, or a queue.
     bool is_open() const { return fd_ >= 0 || queue_ != nullptr; }
 
-    // Send a complete message. Returns true on success.
+    // Send a complete message. Returns true on success.  Waits until the peer
+    // took it, unless set_buffered_send().
     bool send(const Message& msg);
+
+    // For a loop that serves several peers: send() does not wait for a peer
+    // that does not read.  What its socket does not take stays here, in order,
+    // and goes with the next flush().  A peer that took nothing for
+    // @p limit.stuck while more than @p limit.bytes wait is closed (time
+    // alone closes nobody: a busy peer reads later).
+    struct UnsentLimit
+    {
+        size_t                    bytes = size_t{256} << 20;
+        std::chrono::milliseconds stuck{30000};
+    };
+    void set_buffered_send(UnsentLimit limit)
+    {
+        buffered_ = true;
+        limit_    = limit;
+    }
+
+    // Sends as much of what waits as the socket takes without waiting.
+    // Returns false when the connection failed (it is closed then).
+    bool flush();
+    // Bytes that wait for flush().
+    size_t unsent() const { return unsent_; }
 
     // Receive a complete message (blocking).
     // Returns std::nullopt on error, timeout or connection closed.  Any failure
@@ -62,6 +87,13 @@ class Connection
     std::vector<Message>* queue_            = nullptr;
     int                   recv_timeout_ms_  = -1;
     int                   stall_timeout_ms_ = -1;
+
+    bool                                  buffered_ = false;
+    UnsentLimit                           limit_;
+    std::chrono::steady_clock::time_point taken_;   // when the peer last took something
+    std::deque<std::vector<uint8_t>>      out_;          // whole messages, oldest first
+    size_t                                out_at_ = 0;   // bytes of out_.front() already sent
+    size_t                                unsent_ = 0;
 
     // Internal: read exactly `len` bytes into `buf`. Returns false on error/EOF
     // or when no data arrives within `first_timeout_ms` (for the first byte) /

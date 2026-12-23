@@ -506,6 +506,16 @@ HandleResult handle_document_message(DaemonContext& ctx, ClientSlot& slot, const
         }
     };
 
+    // A window that does not read gets the figure's state when it does, not
+    // every message until then.
+    auto hold = [&]() -> HeldAppChange*
+    {
+        const auto it = ctx.held_app_changes.find(id);
+        if (it != ctx.held_app_changes.end())
+            return &it->second;
+        return windows_ready(ctx, id) ? nullptr : &ctx.held_app_changes[id];
+    };
+
     switch (event->kind)
     {
         case Kind::Full:
@@ -523,6 +533,11 @@ HandleResult handle_document_message(DaemonContext& ctx, ClientSlot& slot, const
             }
             // A structure change of a figure the windows have.
             ctx.store.attach_document(id, event->document);
+            if (HeldAppChange* held = hold())
+            {
+                held->whole = true;
+                break;
+            }
             forward(
                 [&](ClientSlot& c)
                 {
@@ -534,21 +549,33 @@ HandleResult handle_document_message(DaemonContext& ctx, ClientSlot& slot, const
                 });
             break;
         case Kind::Properties:
-            if (ctx.store.set_document_properties(id, event->document.doc))
-                forward(
-                    [&](ClientSlot& c)
-                    {
-                        c.conn->send(ipc::properties_message(event->document,
-                                                             sid,
-                                                             c.window_id,
-                                                             ctx.store.revision()));
-                    });
+            if (!ctx.store.set_document_properties(id, event->document.doc))
+                break;
+            if (HeldAppChange* held = hold())
+            {
+                held->properties = true;
+                break;
+            }
+            forward(
+                [&](ClientSlot& c)
+                {
+                    c.conn->send(ipc::properties_message(event->document,
+                                                         sid,
+                                                         c.window_id,
+                                                         ctx.store.revision()));
+                });
             break;
         case Kind::Samples:
-            if (ctx.store.store_document_samples(id, event->samples))
-                forward(
-                    [&](ClientSlot& c)
-                    { c.conn->send(ipc::samples_message(id, event->samples, sid, c.window_id)); });
+            if (!ctx.store.store_document_samples(id, event->samples))
+                break;
+            if (HeldAppChange* held = hold())
+            {
+                held->series.insert(event->samples.series_index);
+                break;
+            }
+            forward(
+                [&](ClientSlot& c)
+                { c.conn->send(ipc::samples_message(id, event->samples, sid, c.window_id)); });
             break;
     }
     return HandleResult::Continue;

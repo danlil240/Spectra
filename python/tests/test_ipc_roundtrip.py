@@ -1043,3 +1043,14 @@ def test_line_axes_without_limits_fit_the_data(session):
     flags = [(s["series"].get("excluded_from_autoscale", False),
               s["series"].get("reference_line", False)) for s in f["series"]]
     assert sorted(flags) == [(False, False)] * 2 + [(True, True)] * 2
+
+
+def test_reconnect_returns_the_sessions_figures(session):
+    """reconnect() names the figures the backend holds, also over a new
+    connection after the old one is gone."""
+    ids = [session.figure(title=name).id for name in ("one", "two")]
+    assert sorted(session.reconnect()["figure_ids"]) == sorted(ids)
+
+    session._transport.close()
+    assert sorted(session.reconnect()["figure_ids"]) == sorted(ids)
+    assert sorted(session.list_figures()) == sorted(ids)

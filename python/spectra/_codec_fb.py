@@ -688,6 +688,14 @@ def decode_fb_resp_document(data: bytes) -> dict:
             "window_group": fb.WindowGroup(), "live_fps": fb.LiveFps()}
 
 
+def decode_fb_snapshot_figure_ids(data: bytes) -> list:
+    """Figure IDs of a STATE_SNAPSHOT / RESP_SNAPSHOT payload, in its order."""
+    from ._fb_generated.spectra.ipc.fb.StateSnapshotPayload import StateSnapshotPayload
+
+    snap = StateSnapshotPayload.GetRootAs(bytearray(_strip(data)), 0)
+    return [snap.Figures(i).FigureId() for i in range(snap.FiguresLength())]
+
+
 def decode_fb_snapshot_knobs(data: bytes) -> dict:
     """Extract knob name → value from a STATE_SNAPSHOT / RESP_SNAPSHOT payload."""
     from ._fb_generated.spectra.ipc.fb.StateSnapshotPayload import StateSnapshotPayload

@@ -58,6 +58,7 @@
 #include "draw/axes_frame.hpp"
 #include "draw/axes_labels.hpp"
 #include "draw/data_map.hpp"
+#include "draw/image_labels.hpp"
 #include "draw/legend.hpp"
 #include "draw/scatter_marker.hpp"
 #include "draw/series3d_module.hpp"
@@ -1544,12 +1545,14 @@ void emit_image_series(SceneContext& c, const ImageSeries& img, const DataToSvg&
     const auto       pixels = rasterize_image(img, w, h, (sx1 < sx0), (sy1 > sy0));
     c.w.image(6, left, top, sw, sh, pixels, w, h, cell_pixels, alpha, "image");
 
-    // Heatmap cell values (render_geometry.cpp: same size gates and contrast rule).
-    if (!img.show_values() || !img.has_colormap() || img.cols() * img.rows() > 40000)
-        return;
-    const double cell_w = sw / static_cast<double>(img.cols());
-    const double cell_h = sh / static_cast<double>(img.rows());
-    if (!(cell_w >= 12.0) || !(cell_h >= TICK_FONT_PX + 2.0))
+    // Heatmap cell values (render_geometry.cpp: same contrast rule).
+    const TextMeasure font{[](const std::string& t)
+                           { return static_cast<float>(measure_text_width(t, TICK_FONT_PX)); },
+                           static_cast<float>(TICK_FONT_PX)};
+    if (!image_cell_labels_fit(img,
+                               static_cast<float>(sw / static_cast<double>(img.cols())),
+                               static_cast<float>(sh / static_cast<double>(img.rows())),
+                               font))
         return;
     const auto lut  = image_colormap::build_lut(img.cmap(), img.levels());
     const auto vals = img.data();
@@ -1568,10 +1571,8 @@ void emit_image_series(SceneContext& c, const ImageSeries& img, const DataToSvg&
             if (px < m.vp_x || px > m.vp_x + m.vp_w || py < m.vp_y || py > m.vp_y + m.vp_h)
                 continue;
             const std::string text = std::format("{:.{}f}", v, img.value_decimals());
-            if (measure_text_width(text, TICK_FONT_PX) > cell_w - 2.0)
-                continue;
-            const float t = image_colormap::normalized(v, img.vmin(), img.vmax());
-            const Color cc =
+            const float       t    = image_colormap::normalized(v, img.vmin(), img.vmax());
+            const Color       cc =
                 image_colormap::lut_color(lut, image_colormap::lut_index(t, lut.size() / 4));
             const float lum = 0.2126f * cc.r + 0.7152f * cc.g + 0.0722f * cc.b;
             const Color tc =

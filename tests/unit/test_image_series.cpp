@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <gtest/gtest.h>
 #include <limits>
+#include <set>
 #include <spectra/axes.hpp>
 #include <spectra/export.hpp>
 #include <spectra/figure.hpp>
@@ -17,6 +18,7 @@
 #include "core/colorbar_layout.hpp"
 #include "core/contour.hpp"
 #include "core/image_colormap.hpp"
+#include "draw/image_labels.hpp"
 #include "stb_image.h"
 
 namespace spectra
@@ -677,6 +679,59 @@ TEST(ImageSvg, ImshowEmbedsOnePixelPerCell)
         }
     }
     stbi_image_free(px);
+}
+
+// A font whose "1" is 4 px wide and every other character 8 px.
+TEST(ImageLabels, TheWidestValueDecidesForAllCells)
+{
+    const TextMeasure font{[](const std::string& t)
+                           {
+                               float w = 0.0f;
+                               for (char c : t)
+                                   w += c == '1' ? 4.0f : 8.0f;
+                               return w;
+                           },
+                           10.0f};
+    const auto        fits = [&](std::vector<float> v, float cell_w, float cell_h = 20.0f)
+    {
+        ImageSeries img;
+        img.set_data(v, v.size(), 1);
+        img.show_values(true, 2);
+        return image_cell_labels_fit(img, cell_w, cell_h, font);
+    };
+    EXPECT_TRUE(fits({0.11f, 0.44f}, 34.0f));    // "0.44" is 32 px, and 2 px stay free
+    EXPECT_FALSE(fits({0.11f, 0.44f}, 33.0f));   // "0.11" alone would fit
+    EXPECT_FALSE(fits({-0.5f, 0.5f}, 34.0f));    // the sign counts
+    EXPECT_TRUE(fits({-0.5f, 0.5f}, 42.0f));
+    EXPECT_FALSE(fits({0.5f, 9.999f}, 34.0f));   // drawn as "10.00"
+    EXPECT_TRUE(fits({NaN, 0.5f, NaN}, 34.0f));
+    EXPECT_FALSE(fits({NaN, NaN}, 100.0f));
+    EXPECT_FALSE(fits({0.5f}, 100.0f, 11.0f));   // too low for a line of text
+}
+
+// Digits differ in width ("1" is narrow): with a decision per cell, cells about as
+// wide as a label showed only the values with a "1" in them.
+TEST(ImageSvg, EveryHeatmapCellHasItsValueOrNoneHas)
+{
+    constexpr size_t   cols = 30;
+    std::vector<float> v;
+    for (size_t i = 0; i < 2 * cols; ++i)
+        v.push_back(i % 2 ? 0.11f : 0.44f);
+
+    std::set<size_t> counts;
+    for (uint32_t width = 400; width <= 1600; width += 20)
+    {
+        Figure fig({.width = width, .height = 300});
+        fig.subplot(1, 1, 1).heatmap(v, cols, 2);
+        fig.compute_layout();
+        const std::string svg = SvgExporter::to_string(fig);
+        size_t            n   = 0;
+        for (const char* label : {">0.11</text>", ">0.44</text>"})
+            for (size_t at = svg.find(label); at != std::string::npos; at = svg.find(label, at + 1))
+                ++n;
+        counts.insert(n);
+    }
+    EXPECT_EQ(counts, (std::set<size_t>{0, v.size()}));
 }
 
 TEST(ImageSvg, HeatmapLabelsAndContourPaths)

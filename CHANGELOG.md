@@ -105,6 +105,8 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- A heatmap shows the value of every cell or of none. When the cells were about as wide as the numbers,
+  only the narrower numbers were printed.
 - Windows: a program that uses Spectra as a library can save figures under any file name; letters
   outside the system code page (Hebrew on an English Windows, for example) failed.
 - A backend that a Rust program started ended only when it was stopped by hand. Now it ends with the

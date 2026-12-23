@@ -124,13 +124,21 @@ class TimelineAutoplay
     {
         const bool stopped = state == RemotePlaybackState::Stopped;
         const bool ended   = std::erase_if(played_, [&](uint64_t id) { return !animated(id); }) > 0;
+        // Once it has stopped, only the user plays it again.
+        started_ = started_ && !stopped;
         if (shown != 0 && animated(shown))
-            return played_.insert(shown).second && stopped ? Action::Play : Action::None;
-        return ended && played_.empty() && !stopped ? Action::Stop : Action::None;
+        {
+            if (!played_.insert(shown).second || !stopped)
+                return Action::None;
+            started_ = true;
+            return Action::Play;
+        }
+        return ended && played_.empty() && started_ ? Action::Stop : Action::None;
     }
 
    private:
     std::unordered_set<uint64_t> played_;
+    bool                         started_ = false;   // by Action::Play, and not stopped since
 };
 
 }   // namespace spectra

@@ -38,7 +38,12 @@ RosBagPlots::RosBagPlots(RosCore& core, RosPluginBag& bag)
 {
 }
 
-RosBagPlots::~RosBagPlots() = default;
+RosBagPlots::~RosBagPlots()
+{
+    forget_old_bag();
+    for (const Pending& p : pending_)
+        bag_.unread().insert(p.instance);
+}
 
 std::string RosBagPlots::topic_type(const std::string& topic) const
 {
@@ -255,9 +260,25 @@ void RosBagPlots::show(LineSeries& line, Axes& ax, const Pending& read)
     }
 }
 
+void RosBagPlots::take_unread(std::span<Figure* const> figures)
+{
+    std::set<uint64_t>& unread = bag_.unread();
+    if (unread.empty())
+        return;
+    for_each_line(figures,
+                  [&](LineSeries& line, Axes&)
+                  {
+                      const uint64_t instance = line.instance_id();
+                      const auto     spec     = bag_.lines().find(instance);
+                      if (unread.erase(instance) != 0 && spec != bag_.lines().end())
+                          request(instance, RosPlotSpec(spec->second));
+                  });
+}
+
 bool RosBagPlots::tick(std::span<Figure* const> figures, std::string* error)
 {
     forget_old_bag();
+    take_unread(figures);
     if (!loader_ || pending_.empty())
         return false;
 
@@ -286,11 +307,13 @@ bool RosBagPlots::tick(std::span<Figure* const> figures, std::string* error)
                 continue;
             }
             auto [line, ax] = find_line(figures, p->instance);
-            if (!failed && line && ax)   // else closed before its data arrived
+            if (!failed && line && ax)
             {
                 show(*line, *ax, *p);
                 filled = true;
             }
+            else if (!failed)   // closed, or its tab is in another window now
+                bag_.unread().insert(p->instance);
             p = pending_.erase(p);
         }
         if (wanted && !result.ok() && error)

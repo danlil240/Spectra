@@ -833,6 +833,33 @@ TEST_F(RosPluginTest, LiveLinesGoOnInAnotherWindow)
     EXPECT_EQ(loader.status()[0].problem, "");
 }
 
+// A tab dragged to another window while its bag is still read: the plot is
+// filled there.
+TEST_F(RosPluginTest, BagLineMovedWhileLoadingIsFilledInTheOtherWindow)
+{
+    const auto bag = float64_test_bag::write("plugin_moved", "/b/moved", {1, 2, 3});
+    ASSERT_FALSE(bag.storage.empty());
+    host_.args                 = std::vector<std::string>{bag.folder, "--topics", "/b/moved"};
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    loader.attach_window(window(1));
+    pass(0);
+    LineSeries* line = first_line(0);
+    ASSERT_NE(line, nullptr);
+    ASSERT_EQ(line->point_count(), 0u);   // asked for in this pass
+    const FigureId id = ui_[0]->fig_mgr->active_index();
+    ui_[1]->fig_mgr->add_figure(id, ui_[0]->fig_mgr->remove_figure(id));
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (line->point_count() < 3 && std::chrono::steady_clock::now() < until)
+    {
+        pass(0);
+        pass(1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    EXPECT_EQ(line->point_count(), 3u);
+    EXPECT_EQ(loader.status()[0].problem, "");
+}
+
 // A plugin of the main app restores nothing and writes no session.
 TEST_F(RosPluginTest, MainAppKeepsNoLastSession)
 {

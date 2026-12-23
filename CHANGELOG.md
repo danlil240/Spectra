@@ -103,6 +103,7 @@ summarise the main changes rather than listing every commit.
   `window` argument is gone.
 - A line broken by NaN at a jump in time was drawn across the jump when it was zoomed out (lines of
   chunked series, such as live streams and flight logs).
+- A ROS bag plot stayed empty when its tab was moved to another window while the bag was still being read.
 
 ## [0.7.0] - 2026-12-22
 

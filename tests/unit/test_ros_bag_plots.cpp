@@ -322,6 +322,34 @@ TEST_F(RosBagPlotsTest, FigureClosedBeforeTheDataArrives)
     EXPECT_TRUE(other.axes()[0]->series().empty());
 }
 
+// Its tab went to another window before the data arrived, or this window's
+// plots went first (the window closed, the add-on was switched off).
+TEST_F(RosBagPlotsTest, LineTakenByAnotherWindowWhileItIsRead)
+{
+    open_bag(float64_test_bag::write("bag_plots_taken", "/bag_plots/t", {5, 6, 7}));
+    for (const bool closed : {false, true})
+    {
+        SCOPED_TRACE(closed);
+        Figure      fig;
+        std::string error;
+        LineSeries* line = bag_plots_->plot({.topic = "/bag_plots/t", .field = "data"},
+                                            fig.subplot(1, 1, 1),
+                                            error);
+        ASSERT_NE(line, nullptr) << error;
+        if (closed)
+            bag_plots_ = std::make_unique<RosBagPlots>(*core_, *bag_);
+        else
+            ASSERT_TRUE(load({}));
+        EXPECT_EQ(line->point_count(), 0u);
+
+        RosBagPlots   other(*core_, *bag_);
+        Figure* const figures[] = {&fig};
+        bool          filled    = false;   // tick() says so once
+        EXPECT_TRUE(wait_for([&] { return filled = filled || other.tick(figures); }));
+        EXPECT_EQ(ys(*line), (std::vector<double>{5, 6, 7}));
+    }
+}
+
 // Another bag opened while the first is read: the first bag's data never
 // lands in the plot.
 TEST_F(RosBagPlotsTest, BagReplacedBeforeTheDataArrives)

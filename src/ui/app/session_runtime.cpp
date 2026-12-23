@@ -56,6 +56,21 @@ SessionRuntime::SessionRuntime(Backend& backend, Renderer& renderer, FigureRegis
 SessionRuntime::~SessionRuntime() = default;
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+namespace
+{
+std::vector<WindowUIContext*> open_window_contexts(const WindowManager* window_mgr)
+{
+    std::vector<WindowUIContext*> open;
+    if (window_mgr)
+        for (const auto* wctx : window_mgr->windows())
+            if (wctx->ui_ctx)
+                open.push_back(wctx->ui_ctx.get());
+    return open;
+}
+}   // namespace
+#endif
+
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
 void SessionRuntime::pump_interactive_frame(FrameScheduler& scheduler,
                                             Animator&       animator,
                                             WindowManager*  window_mgr,
@@ -75,6 +90,7 @@ void SessionRuntime::pump_interactive_frame(FrameScheduler& scheduler,
     interactive_pump_depth_++;
 
     scheduler.begin_frame();
+    commit_thread_safe_series(open_window_contexts(window_mgr), window_mgr);
     animator.evaluate(scheduler.elapsed_seconds());
     const float animation_dt = scheduler.dt();
     redraw_tracker_.mark_dirty("interactive");
@@ -217,16 +233,11 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
 
     // Commit pending thread-safe series data from background threads.
     SPECTRA_PROFILE_BEGIN(profiler_, "series_commit");
-    std::vector<WindowUIContext*> open_windows;
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
-    if (window_mgr)
-    {
-        for (const auto* wctx : window_mgr->windows())
-            if (wctx->ui_ctx)
-                open_windows.push_back(wctx->ui_ctx.get());
-    }
+    commit_thread_safe_series(open_window_contexts(window_mgr), window_mgr);
+#else
+    commit_thread_safe_series({}, nullptr);
 #endif
-    commit_thread_safe_series(open_windows, window_mgr);
     SPECTRA_PROFILE_END(profiler_, "series_commit");
 
     // Evaluate the Animator (spectra/animator.hpp)

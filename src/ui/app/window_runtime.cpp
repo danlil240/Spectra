@@ -454,8 +454,11 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
                 live_fb_w > 0 && live_fb_h > 0
                 && (live_fb_w != vk->swapchain_width() || live_fb_h != vk->swapchain_height());
 
+            // A resize or expose event alone is no reason: the event may be older
+            // than the swapchain (render() made it again at the live size), and
+            // an uncovered window sends one without a new size.
             const bool want_recreate =
-                resize_active || needs_resize || aw->swapchain_dirty || aw->swapchain_invalidated;
+                resize_active || aw->swapchain_dirty || aw->swapchain_invalidated;
             if (want_recreate && live_fb_w > 0 && live_fb_h > 0)
             {
                 const uint32_t target_w = live_fb_w;
@@ -463,7 +466,6 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
                 SPECTRA_LOG_DEBUG("resize",
                                   "Recreating swapchain: " + std::to_string(target_w) + "x"
                                       + std::to_string(target_h));
-                needs_resize              = false;
                 aw->swapchain_invalidated = false;
                 vk->clear_swapchain_dirty();
                 backend_.recreate_swapchain(target_w, target_h);
@@ -482,10 +484,7 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
                 }
     #endif
             }
-            else if (needs_resize)
-            {
-                needs_resize = false;
-            }
+            needs_resize = false;
         }
     }
 #endif

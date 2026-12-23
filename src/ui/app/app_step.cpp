@@ -876,14 +876,7 @@ void App::init_runtime()
                 wm_opts.log_reader_registry    = &rt.log_reader_registry;
                 wm_opts.ops_undo               = true;
                 rt.window_mgr                  = create_configured_window_manager(wm_opts);
-                rt.window_mgr->set_interactive_frame_handler(
-                    [&rt]()
-                    {
-                        rt.session.pump_interactive_frame(rt.scheduler,
-                                                          rt.animator,
-                                                          rt.window_mgr.get(),
-                                                          rt.frame_state);
-                    });
+                rt.window_mgr->set_interactive_frame_handler([this]() { interactive_frame(); });
 
                 std::vector<FigureId> first_group =
                     window_groups.empty() ? std::vector<FigureId>{} : window_groups[0];
@@ -960,14 +953,7 @@ void App::init_runtime()
                 wm_opts.log_reader_registry    = &rt.log_reader_registry;
                 wm_opts.ops_undo               = true;
                 rt.window_mgr                  = create_configured_window_manager(wm_opts);
-                rt.window_mgr->set_interactive_frame_handler(
-                    [&rt]()
-                    {
-                        rt.session.pump_interactive_frame(rt.scheduler,
-                                                          rt.animator,
-                                                          rt.window_mgr.get(),
-                                                          rt.frame_state);
-                    });
+                rt.window_mgr->set_interactive_frame_handler([this]() { interactive_frame(); });
 
                 std::vector<FigureId> first_group =
                     window_groups.empty() ? std::vector<FigureId>{} : window_groups[0];
@@ -1397,6 +1383,33 @@ void App::write_pending_exports_offscreen()
     }
 }
 
+// Deliver topic samples queued by the topic server's worker thread.  Must run on
+// the main thread before the session commits pending series data, so that the
+// samples show up in this frame.
+void App::deliver_topic_samples()
+{
+    auto& rt = *runtime_;
+    if (!rt.topic_server)
+        return;
+    // Plugin data sources publish as topics "<source>/<series label>";
+    // their samples are queued like any publisher's and drained below.
+    pump_data_sources_to_topics(rt.data_source_registry, *rt.topic_server);
+    rt.topic_server->drain_pending();
+}
+
+void App::interactive_frame()
+{
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+    auto& rt = *runtime_;
+    rt.cmd_queue.drain();
+    deliver_topic_samples();
+    rt.session.pump_interactive_frame(rt.scheduler,
+                                      rt.animator,
+                                      rt.window_mgr.get(),
+                                      rt.frame_state);
+#endif
+}
+
 App::StepResult App::step()
 {
     StepResult result;
@@ -1421,16 +1434,7 @@ App::StepResult App::step()
         // the tick() will mark dirty when it processes them.
     }
 
-    // Deliver topic samples queued by the topic server's worker thread.  Must
-    // run on this (main) thread before tick() commits pending series data so
-    // the samples show up in this frame.
-    if (rt.topic_server)
-    {
-        // Plugin data sources publish as topics "<source>/<series label>";
-        // their samples are queued like any publisher's and drained below.
-        pump_data_sources_to_topics(rt.data_source_registry, *rt.topic_server);
-        rt.topic_server->drain_pending();
-    }
+    deliver_topic_samples();
 
     // A PNG capture with its own theme: the frame it reads back is drawn with
     // that theme (only the plot follows it; ImGui keeps its applied style),

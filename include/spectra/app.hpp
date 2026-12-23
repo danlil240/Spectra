@@ -222,6 +222,9 @@ class App
     void run_inproc();
     void run_multiproc();
     void render_secondary_window(struct WindowContext* wctx);
+    void deliver_topic_samples();
+    /// One frame while the OS keeps the event loop to itself (a window drag on Windows).
+    void interactive_frame();
 
     /// Opaque runtime state created by init_runtime(), destroyed by shutdown_runtime().
     struct AppRuntime;

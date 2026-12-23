@@ -113,6 +113,7 @@ class SessionRuntime
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
     // Win32: render synchronously while the OS size/move modal loop blocks tick().
+    // The caller delivers what it feeds the figures with (topics, IPC) first.
     void pump_interactive_frame(FrameScheduler& scheduler,
                                 Animator&       animator,
                                 WindowManager*  window_mgr,

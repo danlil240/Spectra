@@ -31,8 +31,11 @@ void put_gray(uint8_t* out, uint8_t value)
     out[3]                   = 255;
 }
 
-// Depth values, scaled to the range of the valid ones.
-void decode_range(const std::vector<float>& values, std::vector<uint8_t>& rgba, ImageFrame& frame)
+// Depth values, scaled to the range of the valid ones or to that of `scale`.
+void decode_range(const std::vector<float>& values,
+                  std::vector<uint8_t>&     rgba,
+                  ImageFrame&               frame,
+                  DepthScale*               scale)
 {
     const auto valid = [](float value) { return std::isfinite(value) && value != 0.0f; };
 
@@ -45,23 +48,30 @@ void decode_range(const std::vector<float>& values, std::vector<uint8_t>& rgba, 
         min_value = std::min(min_value, value);
         max_value = std::max(max_value, value);
     }
+    double low  = min_value;
+    double high = max_value;
     if (min_value <= max_value)
     {
         frame.range_min = min_value;
         frame.range_max = max_value;
+        if (scale)
+        {
+            scale->follow(low, high);
+            low  = scale->min.value_or(low);
+            high = scale->max.value_or(high);
+        }
     }
 
     // The nearest valid value is dark grey, not black like a missing one.
     constexpr double kDarkest = 24.0;
-    const double     span     = static_cast<double>(max_value) - static_cast<double>(min_value);
+    const double     span     = high - low;
     for (size_t i = 0; i < values.size(); ++i)
     {
         uint8_t level = 0;
         if (valid(values[i]))
         {
-            const double above_min =
-                static_cast<double>(values[i]) - static_cast<double>(min_value);
-            const double t = span > 0.0 ? above_min / span : 1.0;
+            const double above_min = static_cast<double>(values[i]) - low;
+            const double t         = span > 0.0 ? std::clamp(above_min / span, 0.0, 1.0) : 1.0;
             level = clamp_u8(static_cast<int>(std::lround(kDarkest + t * (255.0 - kDarkest))));
         }
         put_gray(&rgba[i * 4], level);
@@ -219,7 +229,23 @@ float load_f32(const uint8_t* data, bool swap)
 
 }   // namespace
 
-void decode_raw_image(const ImageView& view, ImageFrame& frame)
+void DepthScale::follow(double image_min, double image_max)
+{
+    if (!automatic)
+        return;
+    // Another scene, or the first image: nothing to stay close to.
+    if (!min || !max || image_min > *max || image_max < *min)
+    {
+        min = image_min;
+        max = image_max;
+        return;
+    }
+    constexpr double kStep = 0.05;   // of the way per image: most of it in 2 s at 30 Hz
+    *min += (image_min - *min) * kStep;
+    *max += (image_max - *max) * kStep;
+}
+
+void decode_raw_image(const ImageView& view, ImageFrame& frame, DepthScale* scale)
 {
     frame.encoding = std::string(view.encoding);
     frame.width    = view.width;
@@ -331,7 +357,7 @@ void decode_raw_image(const ImageView& view, ImageFrame& frame)
     if (format == RawFormat::Bayer)
         decode_bayer(view, view.encoding.substr(6, 4), rgba);
     if (!values.empty())
-        decode_range(values, rgba, frame);
+        decode_range(values, rgba, frame, scale);
 
     frame.is_color = encoding.bytes_per_pixel >= 3 && format != RawFormat::DepthF32;
     frame.is_color = frame.is_color || yuv || format == RawFormat::Bayer;
@@ -341,7 +367,8 @@ void decode_raw_image(const ImageView& view, ImageFrame& frame)
 void decode_compressed_image(const uint8_t*     data,
                              size_t             size,
                              const std::string& format,
-                             ImageFrame&        frame)
+                             ImageFrame&        frame,
+                             DepthScale*        scale)
 {
     frame.encoding = format;
     if (format.find("compressedDepth") != std::string::npos)
@@ -383,7 +410,7 @@ void decode_compressed_image(const uint8_t*     data,
         if (levels)
         {
             const std::vector<float> values(levels, levels + pixels);
-            decode_range(values, rgba, frame);
+            decode_range(values, rgba, frame, scale);
             decoded = true;
         }
         stbi_image_free(levels);
@@ -421,7 +448,8 @@ uint64_t stamp_to_ns(const builtin_interfaces::msg::Time& stamp)
 
 std::optional<ImageFrame> adapt_image_message(const sensor_msgs::msg::Image& message,
                                               const std::string&             topic,
-                                              const std::string&             encoding_override)
+                                              const std::string&             encoding_override,
+                                              DepthScale*                    scale)
 {
     if (message.width == 0 || message.height == 0 || message.data.empty())
         return std::nullopt;
@@ -434,7 +462,7 @@ std::optional<ImageFrame> adapt_image_message(const sensor_msgs::msg::Image& mes
     const std::string& encoding = encoding_override.empty() ? message.encoding : encoding_override;
     if (encoding == "jpeg" || encoding == "png")
     {
-        decode_compressed_image(message.data.data(), message.data.size(), encoding, frame);
+        decode_compressed_image(message.data.data(), message.data.size(), encoding, frame, scale);
         return frame;
     }
 
@@ -446,13 +474,14 @@ std::optional<ImageFrame> adapt_image_message(const sensor_msgs::msg::Image& mes
     view.step       = message.step;
     view.encoding   = encoding;
     view.big_endian = message.is_bigendian != 0;
-    decode_raw_image(view, frame);
+    decode_raw_image(view, frame, scale);
     return frame;
 }
 
 std::optional<ImageFrame> adapt_compressed_image_message(
     const sensor_msgs::msg::CompressedImage& message,
-    const std::string&                       topic)
+    const std::string&                       topic,
+    DepthScale*                              scale)
 {
     if (message.data.empty())
         return std::nullopt;
@@ -461,7 +490,7 @@ std::optional<ImageFrame> adapt_compressed_image_message(
     frame.topic    = topic;
     frame.frame_id = message.header.frame_id;
     frame.stamp_ns = stamp_to_ns(message.header.stamp);
-    decode_compressed_image(message.data.data(), message.data.size(), message.format, frame);
+    decode_compressed_image(message.data.data(), message.data.size(), message.format, frame, scale);
     return frame;
 }
 

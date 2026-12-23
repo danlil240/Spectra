@@ -399,14 +399,11 @@ void BagDisplaySync::process_message(const BagMessage&            msg,
         auto matches = find_displays<ImageDisplay>(displays, "image", msg.topic);
         if (!matches.empty())
         {
-            sensor_msgs::msg::Image image;
-            if (deserialize_cdr(msg.serialized_data, image))
+            auto image = std::make_shared<sensor_msgs::msg::Image>();
+            if (deserialize_cdr(msg.serialized_data, *image))
             {
-                if (auto frame = adapt_image_message(image, msg.topic))
-                {
-                    for (auto* display : matches)
-                        display->ingest_image_frame(*frame);
-                }
+                for (auto* display : matches)
+                    display->ingest_message(msg.topic, image);
             }
         }
         return;
@@ -417,14 +414,11 @@ void BagDisplaySync::process_message(const BagMessage&            msg,
         auto matches = find_displays<ImageDisplay>(displays, "image", msg.topic);
         if (!matches.empty())
         {
-            sensor_msgs::msg::CompressedImage image;
-            if (deserialize_cdr(msg.serialized_data, image))
+            auto image = std::make_shared<sensor_msgs::msg::CompressedImage>();
+            if (deserialize_cdr(msg.serialized_data, *image))
             {
-                if (auto frame = adapt_compressed_image_message(image, msg.topic))
-                {
-                    for (auto* display : matches)
-                        display->ingest_image_frame(*frame);
-                }
+                for (auto* display : matches)
+                    display->ingest_message(msg.topic, image);
             }
         }
         return;

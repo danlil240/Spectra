@@ -34,6 +34,7 @@
     // Embedded Spectra logo icon
     #include "spectra_icon_embedded.hpp"
 
+    #include "ui/imgui/nav_request.hpp"
     #include "ui/overlay/canvas_overlay_layer.hpp"
     #include "ui/overlay/measure_math.hpp"
     #include "ui/overlay/submenu_placement.hpp"
@@ -518,8 +519,13 @@ bool ImGuiIntegration::has_active_chrome_animations() const
     // A native file dialog runs as a child process polled once per frame.
     if (FileDialogService::instance().active())
         return true;
-    // The hover tooltip fading out: an idle app would keep it half drawn.
-    if (data_interaction_ && data_interaction_->tooltip_animating())
+    // A press and a release that came together are handled in two frames; what
+    // the second one opened (a context menu) needs frames to appear.
+    if (frames_due_ > 0)
+        return true;
+    // The hover tooltip, crosshair, legend rows or region fading: an idle app
+    // would keep them half drawn.
+    if (data_interaction_ && data_interaction_->fading())
         return true;
     // Modal scrim fading in/out (Settings): ImGui advances the
     // dim ratio per frame, so keep frames coming until it settles.
@@ -573,6 +579,7 @@ void ImGuiIntegration::new_frame()
     restyle_if_theme_changed();
     enable_docking_for_panels();
     ImGui::NewFrame();
+    frames_due_ = ui::frames_due_after_input(*ImGui::GetCurrentContext(), frames_due_);
 
     // Update layout with current window size and delta time
     ImGuiIO& io = ImGui::GetIO();
@@ -740,6 +747,7 @@ void ImGuiIntegration::new_frame_headless(const HeadlessFrameInput& input)
     restyle_if_theme_changed();
     enable_docking_for_panels();
     ImGui::NewFrame();
+    frames_due_ = ui::frames_due_after_input(*ImGui::GetCurrentContext(), frames_due_);
 
     // Update layout with current display size and delta time
     update_layout(input.display_w, input.display_h, io.DeltaTime);

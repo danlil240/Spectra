@@ -1151,6 +1151,8 @@ class ImGuiIntegration
     double cursor_data_z_     = 0.0;
     bool   cursor_data_valid_ = false;
     bool   cursor_data_3d_    = false;
+    bool   reduced_motion_    = false;
+    int    frames_due_        = 0;   // see ui::frames_due_after_input()
     float  zoom_level_        = 1.0f;
     float  zoom_level_y_      = 1.0f;
 

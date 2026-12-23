@@ -98,6 +98,21 @@ class RedrawTracker
     }
     bool needs_redraw() const { return all_need_redraw() || !windows_.empty(); }
 
+    // Whether the window will still be drawn after end_frame().
+    bool will_redraw(uint32_t window) const
+    {
+        return grace_frames_ > 1 || always_on_
+               || std::any_of(windows_.begin(),
+                              windows_.end(),
+                              [window](const Window& w) { return w.id == window && w.frames > 1; });
+    }
+
+    // The window is not drawn in this frame after all, but in the next.
+    void put_off(uint32_t window)
+    {
+        frames_of(window) = std::max({frames_of(window), grace_frames_, 1u}) + 1;
+    }
+
     // Returns true if we are currently idle (can use WaitEvents).
     bool is_idle() const { return !needs_redraw(); }
 

@@ -531,6 +531,7 @@ bool VulkanBackend::recreate_swapchain(uint32_t width, uint32_t height)
 
     if (device_lost_ || !active_window_)
         return false;
+    give_up_acquired_image(*active_window_);
 
     // A resize replaces the swapchain once per frame, so it must not wait for the
     // frames in flight: the old one is retired and freed when they are done.
@@ -1885,6 +1886,12 @@ void VulkanBackend::consume_unused_acquire(WindowContext& wctx)
             wctx.swapchain_dirty       = true;
         }
     }
+}
+
+void VulkanBackend::give_up_acquired_image(WindowContext& wctx)
+{
+    if (std::exchange(wctx.image_acquired, false) && !device_lost_)
+        consume_unused_acquire(wctx);
 }
 
 void VulkanBackend::note_fence_completed(const WindowContext& wctx, uint32_t slot)

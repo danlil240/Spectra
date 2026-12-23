@@ -161,6 +161,9 @@ class SessionRuntime
     // What the windows showed when the last step() left them at rest.
     std::optional<uint64_t> shown_at_rest_;
 
+    // Waits until the display of a window that is drawn next has an image free.
+    void wait_for_display(WindowManager& windows);
+
     // A text field has the focus: its caret blinks (0.8 s on, 0.4 s off).
     static constexpr std::chrono::milliseconds CARET_FRAME{200};
     bool                                       caret_window_ = false;

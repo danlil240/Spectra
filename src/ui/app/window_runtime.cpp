@@ -48,6 +48,7 @@
 #include <algorithm>
 #include <span>
 #include <string>
+#include <utility>
 
 namespace spectra
 {
@@ -135,6 +136,8 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
     auto* active_figure    = fs.active_figure;
     auto& active_figure_id = fs.active_figure_id;
     auto& has_animation    = fs.has_animation;
+    // With the time in which the window waited for its display.
+    const float frame_dt = scheduler.dt() + std::exchange(ui_ctx.waited_dt, 0.0f);
 
 #ifdef SPECTRA_USE_IMGUI
     auto& imgui_ui         = ui_ctx.imgui_ui;
@@ -154,7 +157,7 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
     // Update mode transition animation — only animate camera, never axis limits
     if (active_figure && mode_transition.is_active())
     {
-        mode_transition.update(scheduler.dt());
+        mode_transition.update(frame_dt);
 
         Axes3D* ax3d = nullptr;
         for (auto& ax_base : active_figure->all_axes())
@@ -187,7 +190,7 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
     // Update interaction animations (animated zoom, inertial pan, auto-fit)
     auto& input_handler = ui_ctx.input_handler;
-    input_handler.update(scheduler.dt());
+    input_handler.update(frame_dt);
 #endif
 
 #ifdef SPECTRA_USE_IMGUI
@@ -374,7 +377,7 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
         // An animated figure advances only on animation ticks (vsync gate);
         // any other timeline advances with wall time.
         const float tl_dt =
-            figure_animated ? (allow_animation_tick ? animation_dt : 0.0f) : scheduler.dt();
+            figure_animated ? (allow_animation_tick ? animation_dt : 0.0f) : frame_dt;
 
         // Open-ended animation (no duration set, no looping): grow the
         // timeline ahead of the playhead instead of stopping at its end.

@@ -124,6 +124,21 @@ TEST_F(FrameLoop, AWindowThatRestsAfterAResizeHasItsLastSize)
     EXPECT_FALSE(window().swapchain_dirty || window().swapchain_invalidated);
 }
 
+// The wait for the display comes before the input is read, not between reading it
+// and drawing, so a pan stays closer to the pointer.
+TEST_F(FrameLoop, TheNextImageIsThereBeforeTheInputIsRead)
+{
+    app_->session()->redraw_tracker().mark_dirty("test");
+    app_->step();
+    EXPECT_TRUE(window().image_acquired);
+
+    // An image that is not drawn into after all.
+    glfwSetWindowSize(static_cast<GLFWwindow*>(window().glfw_window), 900, 700);
+    settle();
+    EXPECT_EQ(window().swapchain.extent.width, 900u);
+    EXPECT_FALSE(window().image_acquired) << "kept while the window rests";
+}
+
 // Windows keeps the event loop to itself while a window is dragged; the frames
 // drawn meanwhile show data that arrives.
 TEST_F(FrameLoop, AFrameDuringAWindowDragShowsNewData)

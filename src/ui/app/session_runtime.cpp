@@ -45,6 +45,7 @@
 #include <chrono>
 #include <string>
 #include <thread>
+#include <utility>
 
 namespace spectra
 {
@@ -203,6 +204,35 @@ void SessionRuntime::pump_interactive_frame(FrameScheduler& scheduler,
 }
 #endif
 
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+void SessionRuntime::wait_for_display(WindowManager& windows)
+{
+    auto&                       vk = static_cast<VulkanBackend&>(backend_);
+    std::vector<WindowContext*> next;
+    for (auto* w : windows.windows())
+        if (w->ui_ctx && !w->should_close && !w->minimized && !w->needs_resize
+            && !w->awaiting_first_frame && !w->swapchain_dirty && !w->swapchain_invalidated
+            && redraw_tracker_.will_redraw(w->id))
+            next.push_back(w);
+    if (next.size() == 1)
+    {
+        vk.acquire_frame(*next.front(), VulkanBackend::FRAME_WAIT_NS);
+        return;
+    }
+    const auto give_up =
+        std::chrono::steady_clock::now() + std::chrono::nanoseconds(VulkanBackend::FRAME_WAIT_NS);
+    while (!next.empty() && std::chrono::steady_clock::now() < give_up)
+    {
+        bool busy = true;
+        for (auto* w : next)
+            busy = vk.acquire_frame(*w, 0) == VulkanBackend::FrameAcquire::Busy && busy;
+        if (!busy)
+            return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
+#endif
+
 void SessionRuntime::queue_detach(PendingDetach pd)
 {
     pending_detaches_.push_back(std::move(pd));
@@ -305,6 +335,23 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
 
         std::vector<WindowContext*> not_drawn;
 
+        // Displays of different speed: a window whose display still holds all of
+        // its images waits, while the others are drawn.
+        const auto waits_for_display = [&](WindowContext& w)
+        {
+            const bool others =
+                std::any_of(window_mgr->windows().begin(),
+                            window_mgr->windows().end(),
+                            [&](const WindowContext* o)
+                            { return o != &w && redraw_tracker_.needs_redraw(o->id); });
+            if (!others || w.awaiting_first_frame || w.ui_ctx->needs_resize || w.swapchain_dirty
+                || w.swapchain_invalidated
+                || vk->acquire_frame(w, 0) != VulkanBackend::FrameAcquire::Busy)
+                return false;
+            redraw_tracker_.put_off(w.id);
+            return true;
+        };
+
         for (auto* wctx : window_mgr->windows())
         {
             // Device lost is unrecoverable: stop rendering the remaining
@@ -383,7 +430,7 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             // Preview windows: render the preview card with actual figure data
             if (wctx->is_preview)
             {
-                if (not should_render_tick)
+                if (not should_render_tick || waits_for_display(*wctx))
                     continue;
 
                 if (wctx->ui_ctx && wctx->ui_ctx->imgui_ui)
@@ -686,16 +733,24 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                 not_drawn.push_back(wctx);
                 continue;
             }
+            if (!minimized && waits_for_display(*wctx))
+            {
+                wctx->ui_ctx->waited_dt += scheduler.dt();
+                if (allow_animation_tick)
+                    wctx->ui_ctx->waited_animation_dt += animation_dt;
+                continue;
+            }
             should_render_tick = true;
             caret_drawn        = caret_drawn || wctx->id == caret_window_;
 
             {
                 SPECTRA_PROFILE_SCOPE(profiler_, "win_update");
+                const float waited = std::exchange(wctx->ui_ctx->waited_animation_dt, 0.0f);
                 win_rt_.update(*wctx->ui_ctx,
                                win_fs,
                                scheduler,
-                               allow_animation_tick,
-                               animation_dt,
+                               allow_animation_tick || waited > 0.0f,
+                               (allow_animation_tick ? animation_dt : 0.0f) + waited,
                                &profiler_,
                                window_mgr);
             }
@@ -1182,6 +1237,8 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
         }
         else
         {
+            // Then the input is as new as can be when the frame is drawn.
+            wait_for_display(*window_mgr);
             window_mgr->poll_events();
         }
         SPECTRA_PROFILE_END(profiler_, "poll_events");

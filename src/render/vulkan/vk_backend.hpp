@@ -88,7 +88,22 @@ class VulkanBackend : public Backend
                                 VkImageView*  out_view) const;
 
     bool begin_frame(FrameProfiler* profiler = nullptr) override;
-    void end_frame(FrameProfiler* profiler = nullptr) override;
+
+    // The part of begin_frame() that waits: for the window's previous frame and
+    // for its display to give an image back.  Done earlier, before the input is
+    // read, the frame shows newer input.  Busy: not within `timeout_ns`.
+    enum class FrameAcquire
+    {
+        Ready,
+        Busy,
+        Failed,
+    };
+    // Long enough for any display, short enough to go on without one.
+    static constexpr uint64_t FRAME_WAIT_NS = 100'000'000;
+    FrameAcquire              acquire_frame(WindowContext& wctx,
+                                            uint64_t       timeout_ns,
+                                            FrameProfiler* profiler = nullptr);
+    void                      end_frame(FrameProfiler* profiler = nullptr) override;
 
     void begin_render_pass(const Color& clear_color) override;
     void end_render_pass() override;
@@ -267,6 +282,8 @@ class VulkanBackend : public Backend
     // with an empty batch that also signals the slot's fence, so the
     // semaphore can be reused safely.
     void consume_unused_acquire(WindowContext& wctx);
+    // The same for an image that acquire_frame() got and no frame was drawn into.
+    void give_up_acquired_image(WindowContext& wctx);
     // Record that the submission tracked by `wctx`'s fence `slot` completed.
     void note_fence_completed(const WindowContext& wctx, uint32_t slot);
     // Record that every submission so far has completed (queue/device idle).
@@ -471,11 +488,11 @@ class VulkanBackend : public Backend
     // The buffer bound last does not exist, for example because there was no
     // memory for it: what would be drawn now is left out, as it would read the
     // buffer bound before.
-    bool             geometry_missing_        = false;
-    bool             indices_missing_         = false;
-    bool             pipeline_reads_buffer_   = true;   // image quads do not
-    VkInstance       external_instance_       = VK_NULL_HANDLE;
-    bool             owns_instance_           = true;
+    bool       geometry_missing_      = false;
+    bool       indices_missing_       = false;
+    bool       pipeline_reads_buffer_ = true;   // image quads do not
+    VkInstance external_instance_     = VK_NULL_HANDLE;
+    bool       owns_instance_         = true;
 };
 
 }   // namespace spectra

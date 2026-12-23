@@ -40,10 +40,16 @@ namespace spectra::adapters::ros2
 namespace
 {
 
-void inject_tf_message(const tf2_msgs::msg::TFMessage& tf_msg, bool is_static, TfBuffer& tf_buffer)
+void inject_tf_message(const tf2_msgs::msg::TFMessage& tf_msg,
+                       uint64_t                        recorded_ns,
+                       TfBuffer&                       tf_buffer)
 {
     for (const auto& transform : tf_msg.transforms)
-        tf_buffer.inject_transform(adapt_tf_transform(transform, is_static));
+    {
+        TransformStamp stamp = adapt_tf_transform(transform, false);
+        stamp.recv_ns        = recorded_ns;   // rates and ages are those of the recording
+        tf_buffer.inject_transform(stamp);
+    }
 }
 
 template <typename DisplayT>
@@ -81,14 +87,6 @@ void clear_display_buffers(std::vector<DisplayPlugin*>& displays)
         if (!display)
             continue;
         display->clear_playback();
-        if (auto* ls = dynamic_cast<LaserScanDisplay*>(display))
-            ls->clear_scan_history();
-        if (auto* path = dynamic_cast<PathDisplay*>(display))
-            path->clear_playback_frame();
-        if (auto* pose = dynamic_cast<PoseDisplay*>(display))
-            pose->clear_playback_frame();
-        if (auto* cloud = dynamic_cast<PointCloudDisplay*>(display))
-            cloud->clear_playback_frame();
     }
 }
 
@@ -151,6 +149,8 @@ void BagDisplaySync::reset_playback_state(TfBuffer&                    tf_buffer
     tf_buffer.clear();
     for (const auto& stamp : static_tf_cache_)
         tf_buffer.inject_transform(stamp);
+    if (!open_)
+        tf_buffer.set_playback_time_ns(0);
     synced_ = false;
     lookahead_.reset();
 }
@@ -229,10 +229,11 @@ void BagDisplaySync::sync_to_playhead(double                      playhead_sec,
 
     last_playhead_sec_ = playhead_clamped;
 
+    const int64_t end_ns = bag_start_time_ns + static_cast<int64_t>(playhead_clamped * 1e9);
+    tf_buffer.set_playback_time_ns(static_cast<uint64_t>(std::max<int64_t>(end_ns, 0)));
+
     if (key_.topics.empty())
         return;
-
-    const int64_t end_ns = bag_start_time_ns + static_cast<int64_t>(playhead_clamped * 1e9);
 
     if (lookahead_.has_value())
     {
@@ -261,11 +262,12 @@ void BagDisplaySync::process_message(const BagMessage&            msg,
                                      TfBuffer&                    tf_buffer,
                                      std::vector<DisplayPlugin*>& displays)
 {
+    const auto stamp_ns = static_cast<uint64_t>(std::max<int64_t>(msg.timestamp_ns, 0));
     if (msg.topic == "/tf")
     {
         tf2_msgs::msg::TFMessage tf_msg;
         if (deserialize_cdr(msg.serialized_data, tf_msg))
-            inject_tf_message(tf_msg, false, tf_buffer);
+            inject_tf_message(tf_msg, stamp_ns, tf_buffer);
         return;
     }
 
@@ -420,7 +422,7 @@ void BagDisplaySync::process_message(const BagMessage&            msg,
                 if (auto data = adapt_marker_message(marker, msg.topic))
                 {
                     for (auto* display : matches)
-                        display->ingest_marker_data(*data);
+                        display->ingest_marker_data(*data, stamp_ns);
                 }
             }
         }
@@ -439,7 +441,7 @@ void BagDisplaySync::process_message(const BagMessage&            msg,
                 for (auto* display : matches)
                 {
                     for (const auto& marker : markers)
-                        display->ingest_marker_data(marker);
+                        display->ingest_marker_data(marker, stamp_ns);
                 }
             }
         }

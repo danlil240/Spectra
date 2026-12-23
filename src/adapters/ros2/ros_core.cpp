@@ -316,7 +316,8 @@ DisplayContext RosCore::display_context(SceneImageStore* images)
     context.topic_discovery = discovery_.get();
     context.images          = images;
     context.meshes          = &meshes_;
-    if (bag_player_ && bag_player_->is_open())
+    context.bag_mode        = bag_player_ && bag_player_->is_open();
+    if (context.bag_mode)
     {
         const auto& meta = bag_player_->metadata();
         context.bag_topics.reserve(meta.topics.size());
@@ -324,7 +325,9 @@ DisplayContext RosCore::display_context(SceneImageStore* images)
             context.bag_topics.emplace_back(t.name, t.type);
     }
 #ifdef SPECTRA_USE_ROS2
-    context.node = bridge_ ? bridge_->node() : nullptr;
+    context.live_node = bridge_ ? bridge_->node() : nullptr;
+    if (!context.bag_mode)
+        context.node = context.live_node;
 #endif
     return context;
 }
@@ -376,8 +379,23 @@ void RosCore::refresh_scene(float dt, const RosSceneFrame& frame)
     }
 
     DisplayContext context   = display_context(frame.images);
-    context.bag_mode         = frame.bag_mode;
+    context.bag_mode         = context.bag_mode || frame.bag_mode;
     context.bag_playhead_sec = frame.bag_playhead_sec;
+
+    // A bag opened or closed: the displays let go of the live topics, or take them up again.
+    const bool on_bag = bag_player_ && bag_player_->is_open();
+    if (std::exchange(displays_on_bag_, on_bag) != on_bag)
+    {
+        for (auto& display : displays_)
+        {
+            if (!display || !display->enabled())
+                continue;
+            display->on_disable();
+            display->clear_playback();
+            display->on_enable(context);
+            display_activation_state_[display.get()] = true;
+        }
+    }
 
     if (bag_display_sync_ && bag_display_sync_->is_open() && bag_player_ && bag_player_->is_open())
     {

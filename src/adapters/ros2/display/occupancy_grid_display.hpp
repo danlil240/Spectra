@@ -5,14 +5,9 @@
 #include <string>
 
 #include "display_plugin.hpp"
-#include "display_qos.hpp"
-#include "subscribe_retry.hpp"
+#include "display_subscription.hpp"
 #include "messages/occupancy_grid_adapter.hpp"
 #include "scene/scene_manager.hpp"
-
-#ifdef SPECTRA_USE_ROS2
-    #include <nav_msgs/msg/occupancy_grid.hpp>
-#endif
 
 namespace spectra::adapters::ros2
 {
@@ -50,9 +45,7 @@ class OccupancyGridDisplay : public DisplayPlugin
     void ensure_subscription();
     void rebuild_entity(const OccupancyGridFrame& frame);
 
-    SubscribeRetry subscribe_retry_;
-    std::string    subscribed_topic_;
-    float          alpha_{0.85f};
+    float alpha_{0.85f};
 
     mutable std::mutex                        frame_mutex_;   // frame_, pose_
     std::shared_ptr<const OccupancyGridFrame> frame_;
@@ -63,11 +56,7 @@ class OccupancyGridDisplay : public DisplayPlugin
     std::string                               built_topic_;
     std::shared_ptr<SceneEntity>              entity_;
 
-#ifdef SPECTRA_USE_ROS2
-    DisplayQos                                                    subscription_qos_;
-    rclcpp::Node::SharedPtr                                       node_;
-    rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr subscription_;
-#endif
+    DisplaySubscription subscription_;   // last: its callback uses the rest
 };
 
 }   // namespace spectra::adapters::ros2

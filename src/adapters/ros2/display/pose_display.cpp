@@ -5,9 +5,11 @@
 
 #include "display/config_blob.hpp"
 #include "display/pose_shape.hpp"
+#include "display/setting_widgets.hpp"
 #include "scene/scene_manager.hpp"
 #include "tf/tf_buffer.hpp"
-#include "topic_discovery.hpp"
+
+#include <geometry_msgs/msg/pose_stamped.hpp>
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
@@ -24,21 +26,14 @@ PoseDisplay::PoseDisplay()
 void PoseDisplay::on_enable(const DisplayContext& context)
 {
     update_context(context);
-#ifdef SPECTRA_USE_ROS2
-    node_ = context.node;
-#endif
-    subscribe_retry_.request();
+    subscription_.enable(context.node);
     status_      = DisplayStatus::Warn;
     status_text_ = "Waiting for pose topic";
 }
 
 void PoseDisplay::on_disable()
 {
-#ifdef SPECTRA_USE_ROS2
-    subscription_.reset();
-    node_.reset();
-#endif
-    subscribed_topic_.clear();
+    subscription_.disable();
     status_      = DisplayStatus::Disabled;
     status_text_ = "Disabled";
 }
@@ -46,8 +41,7 @@ void PoseDisplay::on_disable()
 void PoseDisplay::on_destroy()
 {
     on_disable();
-    std::lock_guard<std::mutex> lock(frame_mutex_);
-    latest_frame_.reset();
+    clear_playback();
 }
 
 void PoseDisplay::on_update(float)
@@ -60,20 +54,17 @@ void PoseDisplay::on_update(float)
                       fixed_frame_,
                       latest_frame_->frame_id,
                       use_message_stamp_ ? latest_frame_->stamp_ns : 0);
-    if (status_ == DisplayStatus::Disabled)
-        return;
 
-    if (!latest_frame_)
+    DisplayFacts facts;
+    subscription_.describe(facts);
+    facts.expected = "pose";
+    facts.has_data = latest_frame_ != nullptr;
+    if (latest_frame_)
     {
-        status_ = DisplayStatus::Warn;
-        status_text_ =
-            subscribed_topic_.empty() ? "Waiting for pose topic" : "Subscribed, no pose received";
-        return;
+        facts.summary      = "Pose received";
+        facts.pose_problem = pose_.problem();
     }
-
-    status_      = DisplayStatus::Ok;
-    status_text_ = "Pose received";
-    apply_pose_problem(pose_.problem());
+    show_state(std::move(facts));
 }
 
 void PoseDisplay::submit_renderables(SceneManager& scene)
@@ -127,7 +118,7 @@ void PoseDisplay::draw_inspector_ui()
     ImGui::SliderFloat("Head Length", &head_length_, 0.05f, 2.0f, "%.2f");
     ImGui::SliderFloat("Head Width", &head_width_, 0.05f, 2.0f, "%.2f");
     edit_color("Color", color_);
-    ImGui::Checkbox("Use Message Stamp", &use_message_stamp_);
+    checkbox("Use Message Stamp", use_message_stamp_);
 
     const auto frame = latest_frame();
     if (frame)
@@ -144,10 +135,11 @@ void PoseDisplay::draw_inspector_ui()
 
 void PoseDisplay::set_topic(const std::string& topic)
 {
+    if (topic == topic_)
+        return;
+    subscription_.restart();
     topic_ = topic;
-    topic_.copy(topic_input_.data(), topic_input_.size() - 1);
-    topic_input_[std::min(topic_.size(), topic_input_.size() - 1)] = '\0';
-    subscribe_retry_.request();
+    clear_playback();
 }
 
 std::string PoseDisplay::serialize_config_blob() const
@@ -158,7 +150,7 @@ std::string PoseDisplay::serialize_config_blob() const
     out.set("shaft_width", shaft_width_);
     out.set("head_length", head_length_);
     out.set("head_width", head_width_);
-    out.set("use_message_stamp", use_message_stamp_);
+    out.set("use_message_stamp", use_message_stamp_.load());
     out.set("color", color_);
     return out.text();
 }
@@ -173,7 +165,9 @@ void PoseDisplay::deserialize_config_blob(const std::string& blob)
     in.get("shaft_width", shaft_width_, 0.001f, 1000.0f);
     in.get("head_length", head_length_, 0.001f, 1000.0f);
     in.get("head_width", head_width_, 0.001f, 1000.0f);
-    in.get("use_message_stamp", use_message_stamp_);
+    bool use_message_stamp = use_message_stamp_;
+    if (in.get("use_message_stamp", use_message_stamp))
+        use_message_stamp_ = use_message_stamp;
     in.get("color", color_);
 }
 
@@ -192,7 +186,7 @@ void PoseDisplay::ingest_pose_frame(PoseFrame frame)
     pose_         = std::move(pose);
 }
 
-void PoseDisplay::clear_playback_frame()
+void PoseDisplay::clear_playback()
 {
     std::lock_guard<std::mutex> lock(frame_mutex_);
     latest_frame_.reset();
@@ -207,45 +201,16 @@ std::shared_ptr<const PoseFrame> PoseDisplay::latest_frame() const
 
 void PoseDisplay::ensure_subscription()
 {
-#ifdef SPECTRA_USE_ROS2
-    if (!subscribe_retry_.due())
+    if (!subscription_.due(topic_discovery_, topic_, compatible_message_types()))
         return;
-
-    subscription_.reset();
-    subscribed_topic_.clear();
-
-    if (!node_ || !topic_discovery_ || topic_.empty())
-        return;
-
-    const TopicInfo info = topic_discovery_->topic(topic_);
-    if (info.name.empty() || info.types.empty())
-    {
-        status_      = DisplayStatus::Warn;
-        status_text_ = "Topic not discovered yet";
-        return;
-    }
-    if (info.types.front() != "geometry_msgs/msg/PoseStamped")
-    {
-        status_      = DisplayStatus::Error;
-        status_text_ = "Incompatible topic type: " + info.types.front();
-        return;
-    }
-
-    subscription_ = node_->create_subscription<geometry_msgs::msg::PoseStamped>(
+    subscription_.subscribe<geometry_msgs::msg::PoseStamped>(
         topic_,
-        rclcpp::QoS(rclcpp::KeepLast(8)).best_effort(),
-        [this](const geometry_msgs::msg::PoseStamped::ConstSharedPtr msg)
+        8,
+        [this, topic = topic_](const geometry_msgs::msg::PoseStamped::ConstSharedPtr& msg)
         {
-            auto frame = adapt_pose_stamped_message(*msg, topic_);
-            if (frame.has_value())
+            if (auto frame = adapt_pose_stamped_message(*msg, topic))
                 ingest_pose_frame(std::move(*frame));
         });
-
-    subscribe_retry_.done();
-    subscribed_topic_ = topic_;
-    status_           = DisplayStatus::Ok;
-    status_text_      = "Subscribed to " + topic_;
-#endif
 }
 
 }   // namespace spectra::adapters::ros2

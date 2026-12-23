@@ -36,6 +36,7 @@
 #include "display/robot_model_display.hpp"
 #include "message_introspector.hpp"
 #include "ros2_bridge.hpp"
+#include "ros_core.hpp"
 #include "tf/tf_buffer.hpp"
 
 using namespace spectra::adapters::ros2;
@@ -373,6 +374,47 @@ TEST_F(BagDisplaySyncTest, PlayerOpenReadsNoMessages)
     ASSERT_TRUE(player->open(bag_dir_));
     EXPECT_EQ(player->reader_messages_read(), 0u);
     EXPECT_EQ(player->bag_open_count(), 1u);
+}
+
+// Live and recorded messages of one topic must not mix in the 3D view.
+TEST_F(BagDisplaySyncTest, DisplaysLeaveTheLiveTopicsWhileABagIsOpen)
+{
+    RosCoreConfig config;
+    config.node_name = "bag_or_live";
+    RosCore core(config);
+    ASSERT_TRUE(core.init(0, nullptr));
+    auto node      = rclcpp::Node::make_shared("bag_or_live_publisher");
+    auto publisher = node->create_publisher<nav_msgs::msg::Odometry>("/odom", 10);
+
+    auto odometry = core.display_registry().create("odometry");
+    ASSERT_NE(odometry, nullptr);
+    odometry->set_topic("/odom");
+    core.add_display(std::move(odometry));
+
+    const auto subscribed = [&](bool wanted)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+        while ((publisher->get_subscription_count() > 0) != wanted
+               && std::chrono::steady_clock::now() < deadline)
+        {
+            core.discovery()->refresh();
+            core.refresh_scene(0.016f, RosSceneFrame{});
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        return publisher->get_subscription_count() > 0;
+    };
+    EXPECT_TRUE(subscribed(true));
+
+    ASSERT_TRUE(core.bag_player()->open(bag_dir_));
+    ASSERT_TRUE(core.bag_display_sync()->open(bag_dir_));
+    EXPECT_FALSE(subscribed(false));
+    EXPECT_EQ(core.display_context(nullptr).node, nullptr);
+    EXPECT_NE(core.display_context(nullptr).live_node, nullptr);
+
+    core.bag_player()->close();
+    core.bag_display_sync()->close();
+    core.reset_bag_display_state();
+    EXPECT_TRUE(subscribed(true));
 }
 
 int main(int argc, char** argv)

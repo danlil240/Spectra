@@ -224,9 +224,9 @@ std::vector<Polyline> trace(std::span<const float> z, size_t cols, size_t rows, 
     return out;
 }
 
-std::vector<float> auto_levels(float zmin, float zmax, int n, bool cover_range)
+std::vector<double> nice_levels(double zmin, double zmax, int n, bool cover_range)
 {
-    std::vector<float> out;
+    std::vector<double> out;
     if (!std::isfinite(zmin) || !std::isfinite(zmax) || n < 1)
         return out;
     if (zmax < zmin)
@@ -239,7 +239,7 @@ std::vector<float> auto_levels(float zmin, float zmax, int n, bool cover_range)
         if (cover_range)
         {
             const double pad = std::max(std::abs(lo) * 0.05, 0.5);
-            out              = {static_cast<float>(lo - pad), static_cast<float>(lo + pad)};
+            out              = {lo - pad, lo + pad};
         }
         return out;
     }
@@ -267,11 +267,17 @@ std::vector<float> auto_levels(float zmin, float zmax, int n, bool cover_range)
             v = 0.0;
         if (!cover_range && (v <= lo + eps || v >= hi - eps))
             continue;
-        out.push_back(static_cast<float>(v));
+        out.push_back(v);
         if (out.size() > 1000)
             break;
     }
     return out;
+}
+
+std::vector<float> auto_levels(float zmin, float zmax, int n, bool cover_range)
+{
+    const auto levels = nice_levels(zmin, zmax, n, cover_range);
+    return {levels.begin(), levels.end()};
 }
 
 }   // namespace spectra::contour

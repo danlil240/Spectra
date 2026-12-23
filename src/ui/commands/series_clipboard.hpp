@@ -37,10 +37,11 @@ struct SeriesSnapshot
     std::vector<float> x_data;
     std::vector<float> y_data;
     std::vector<float> z_data;   // 3D only (empty for 2D)
-    // Line / Scatter: instead of x_data / y_data when a float does not hold
-    // every sample exactly.
+    // Lines and scatters: instead of x_data / y_data / z_data when a float does
+    // not hold every sample exactly.
     std::vector<double> x_doubles;
     std::vector<double> y_doubles;
+    std::vector<double> z_doubles;
     // Logical value = offset + stored float (Series::x_offset / y_offset):
     // epoch-scale or large-valued columns keep their place when moved.
     double x_offset = 0.0;

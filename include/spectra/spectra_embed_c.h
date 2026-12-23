@@ -189,6 +189,9 @@ extern "C"
 
     /* ── Series creation ───────────────────────────────────────────────────── */
 
+    /* Values are absolute.  A float holds about 7 digits: use the _f64 forms for
+     * larger ones, such as Unix times. */
+
     /* Add a line series. label can be NULL. Returns NULL on failure. */
     SpectraSeries* spectra_axes_line(SpectraAxes* ax,
                                      const float* x,
@@ -203,6 +206,17 @@ extern "C"
                                         uint32_t     count,
                                         const char*  label);
 
+    SpectraSeries* spectra_axes_line_f64(SpectraAxes*  ax,
+                                         const double* x,
+                                         const double* y,
+                                         uint32_t      count,
+                                         const char*   label);
+    SpectraSeries* spectra_axes_scatter_f64(SpectraAxes*  ax,
+                                            const double* x,
+                                            const double* y,
+                                            uint32_t      count,
+                                            const char*   label);
+
     /* ── Series data update ────────────────────────────────────────────────── */
 
     /* Update X data for an existing series. */
@@ -213,6 +227,14 @@ extern "C"
 
     /* Update both X and Y data atomically (no intermediate mismatch). */
     void spectra_series_set_data(SpectraSeries* s, const float* x, const float* y, uint32_t count);
+
+    /* The same with double values. */
+    void spectra_series_set_x_f64(SpectraSeries* s, const double* x, uint32_t count);
+    void spectra_series_set_y_f64(SpectraSeries* s, const double* y, uint32_t count);
+    void spectra_series_set_data_f64(SpectraSeries* s,
+                                     const double*  x,
+                                     const double*  y,
+                                     uint32_t       count);
 
     /* ── Series styling ─────────────────────────────────────────── */
 
@@ -240,6 +262,12 @@ extern "C"
                                     const float*   x,
                                     const float*   y,
                                     uint32_t       count);
+    /* The same with double values. */
+    void spectra_series_append_xy_f64(SpectraSeries* s, double x, double y);
+    void spectra_series_append_data_f64(SpectraSeries* s,
+                                        const double*  x,
+                                        const double*  y,
+                                        uint32_t       count);
     /* Configure a ring-buffer capacity (max retained points). 0 = unbounded.
      * When exceeded by appends, the oldest points are dropped. */
     void spectra_series_set_capacity(SpectraSeries* s, uint32_t max_points);
@@ -290,6 +318,29 @@ extern "C"
 
     /* Update Z data for a 3D line/scatter series. */
     void spectra_series_set_z(SpectraSeries* s, const float* z, uint32_t count);
+
+    /* The same with double values, for positions far from zero such as map
+     * coordinates in metres. */
+    SpectraSeries* spectra_axes3d_line_f64(SpectraAxes*  ax,
+                                           const double* x,
+                                           const double* y,
+                                           const double* z,
+                                           uint32_t      count,
+                                           const char*   label);
+    SpectraSeries* spectra_axes3d_scatter_f64(SpectraAxes*  ax,
+                                              const double* x,
+                                              const double* y,
+                                              const double* z,
+                                              uint32_t      count,
+                                              const char*   label);
+    SpectraSeries* spectra_axes3d_surf_f64(SpectraAxes*  ax,
+                                           const double* x_grid,
+                                           uint32_t      nx,
+                                           const double* y_grid,
+                                           uint32_t      ny,
+                                           const double* z_values,
+                                           const char*   label);
+    void           spectra_series_set_z_f64(SpectraSeries* s, const double* z, uint32_t count);
 
     /* Set colormap (SPECTRA_CMAP_*) — applies to surface series. */
     void spectra_series_set_colormap(SpectraSeries* s, int colormap);
@@ -390,7 +441,9 @@ extern "C"
 
     /* Redraw callback invoked when Spectra requests a repaint: after input, a
      * change to the surface, and from spectra_embed_update() while something
-     * animates.  Not called for data or axes that the host changes itself. */
+     * animates.  Requests made inside the callback are reported by calling it
+     * again when it returns, never inside it.  Not called for data or axes that
+     * the host changes itself. */
     typedef void (*SpectraRedrawCb)(void* user_data);
     void spectra_embed_set_redraw_callback(SpectraEmbed* s, SpectraRedrawCb cb, void* user_data);
 
@@ -447,6 +500,8 @@ extern "C"
     /* Set/get axis limits (manual zoom). Getters return 1 on success, 0 on failure. */
     void spectra_axes_set_xlim(SpectraAxes* ax, float min, float max);
     void spectra_axes_set_ylim(SpectraAxes* ax, float min, float max);
+    void spectra_axes_set_xlim_f64(SpectraAxes* ax, double min, double max);
+    void spectra_axes_set_ylim_f64(SpectraAxes* ax, double min, double max);
     int  spectra_axes_get_xlim(const SpectraAxes* ax, double* out_min, double* out_max);
     int  spectra_axes_get_ylim(const SpectraAxes* ax, double* out_min, double* out_max);
 

@@ -20,6 +20,7 @@
 #include "io/svg_export_internal.hpp"
 #include "ui/theme/svg_style.hpp"
 #include "ui/theme/theme.hpp"
+#include "window_ui_context.hpp"
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
     #include "ui/window/window_manager.hpp"
@@ -197,7 +198,10 @@ void WindowPngExport::collect(VulkanBackend* vk)
         if (ImageExporter::write_png(path_, pixels.data(), out_w, out_h))
             SPECTRA_LOG_INFO("export", "Saved PNG: " + path_);
         else
+        {
             SPECTRA_LOG_ERROR("export", "Failed to write PNG: " + path_);
+            failed_saves_.push_back(path_);
+        }
     }
     reset();
 }
@@ -437,6 +441,7 @@ bool write_vector_export(Figure&            f,
                          ui::ThemeManager*  theme_mgr,
                          const std::string& theme,
                          bool               transparent,
+                         bool               vectors_only,
                          Write&&            write)
 {
     ui::ScopedExportTheme export_theme(theme_mgr, theme);
@@ -454,6 +459,7 @@ bool write_vector_export(Figure&            f,
     SvgStyle style = theme_mgr ? ui::svg_style_from_theme(theme_mgr->plot_surface_colors(f.style()))
                                : SvgStyle{};
     style.transparent_background = transparent;
+    style.vectors_only           = vectors_only;
     return write(style);
 }
 
@@ -463,12 +469,14 @@ bool write_pending_svg(Figure& f, ui::ThemeManager* theme_mgr, const SvgExportHo
 {
     if (f.export_req_.svg_path.empty())
         return true;
-    const std::string path        = std::move(f.export_req_.svg_path);
-    const std::string theme       = std::move(f.export_req_.svg_theme);
-    const bool        transparent = f.export_req_.svg_transparent;
+    const std::string path         = std::move(f.export_req_.svg_path);
+    const std::string theme        = std::move(f.export_req_.svg_theme);
+    const bool        transparent  = f.export_req_.svg_transparent;
+    const bool        vectors_only = f.export_req_.svg_vectors_only;
     f.export_req_.svg_path.clear();
     f.export_req_.svg_theme.clear();
-    f.export_req_.svg_transparent = false;
+    f.export_req_.svg_transparent  = false;
+    f.export_req_.svg_vectors_only = false;
 
     // Plugin series are drawn by their type's vector export callback when the
     // caller supplies one (in-proc App); otherwise they become XML comments.
@@ -476,6 +484,7 @@ bool write_pending_svg(Figure& f, ui::ThemeManager* theme_mgr, const SvgExportHo
                                         theme_mgr,
                                         theme,
                                         transparent,
+                                        vectors_only,
                                         [&](const SvgStyle& style)
                                         {
                                             return svg_host
@@ -491,18 +500,21 @@ bool write_pending_pdf(Figure& f, ui::ThemeManager* theme_mgr, const SvgExportHo
 {
     if (f.export_req_.pdf_path.empty())
         return true;
-    const std::string path        = std::move(f.export_req_.pdf_path);
-    const std::string theme       = std::move(f.export_req_.pdf_theme);
-    const bool        transparent = f.export_req_.pdf_transparent;
+    const std::string path         = std::move(f.export_req_.pdf_path);
+    const std::string theme        = std::move(f.export_req_.pdf_theme);
+    const bool        transparent  = f.export_req_.pdf_transparent;
+    const bool        vectors_only = f.export_req_.pdf_vectors_only;
     f.export_req_.pdf_path.clear();
     f.export_req_.pdf_theme.clear();
-    f.export_req_.pdf_transparent = false;
+    f.export_req_.pdf_transparent  = false;
+    f.export_req_.pdf_vectors_only = false;
 
     const bool ok =
         write_vector_export(f,
                             theme_mgr,
                             theme,
                             transparent,
+                            vectors_only,
                             [&](const SvgStyle& style)
                             {
                                 const PdfPage page{&f, style};
@@ -515,6 +527,31 @@ bool write_pending_pdf(Figure& f, ui::ThemeManager* theme_mgr, const SvgExportHo
     return ok;
 }
 
+// Says in the window with @p active_id (else in the first one) which files could
+// not be written.  False without a window.
+static bool show_failed_saves(const std::vector<std::string>& files,
+                              WindowManager*                  window_mgr,
+                              uint64_t                        active_id)
+{
+#if defined(SPECTRA_USE_IMGUI) && (defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3))
+    if (files.empty() || !window_mgr)
+        return false;
+    WindowContext* window = find_window_for_figure(window_mgr, active_id);
+    if (!window && !window_mgr->windows().empty())
+        window = window_mgr->windows().front();
+    if (!window || !window->ui_ctx)
+        return false;
+    for (const std::string& file : files)
+        window->ui_ctx->toasts.error("Could not save the image", file);
+    return true;
+#else
+    (void)files;
+    (void)window_mgr;
+    (void)active_id;
+    return false;
+#endif
+}
+
 bool service_window_exports(WindowPngExport&     png_export,
                             FigureRegistry&      registry,
                             uint64_t             active_id,
@@ -523,6 +560,7 @@ bool service_window_exports(WindowPngExport&     png_export,
                             ui::ThemeManager*    theme_mgr,
                             const SvgExportHost* svg_host)
 {
+    png_export.failed_saves_.clear();
     png_export.collect(vk);
     png_export.collect_offscreen(registry);
 
@@ -572,12 +610,15 @@ bool service_window_exports(WindowPngExport&     png_export,
         Figure* fig = registry.get(id);
         if (!fig)
             continue;
-        if (!fig->export_req_.svg_path.empty())
-            write_pending_svg(*fig, theme_mgr, svg_host);
-        if (!fig->export_req_.pdf_path.empty())
-            write_pending_pdf(*fig, theme_mgr, svg_host);
+        const std::string svg = fig->export_req_.svg_path;
+        const std::string pdf = fig->export_req_.pdf_path;
+        if (!svg.empty() && !write_pending_svg(*fig, theme_mgr, svg_host))
+            png_export.failed_saves_.push_back(svg);
+        if (!pdf.empty() && !write_pending_pdf(*fig, theme_mgr, svg_host))
+            png_export.failed_saves_.push_back(pdf);
     }
-    return scheduled;
+    const bool shown = show_failed_saves(png_export.failed_saves_, window_mgr, active_id);
+    return scheduled || shown;
 }
 
 }   // namespace spectra

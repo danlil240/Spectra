@@ -618,11 +618,14 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_compile_options(spectra PRIVATE -Wno-error=maybe-uninitialized)
 endif()
 
+if(WIN32)
+    target_link_libraries(spectra-core PRIVATE winmm)   # a finer clock for short waits
+endif()
 target_link_libraries(spectra PUBLIC spectra-core Vulkan::Vulkan)
 # dlopen: fontconfig is loaded at run time for fallback-font lookup (font_fallback.cpp).
 target_link_libraries(spectra PRIVATE ${CMAKE_DL_LIBS})
 if(WIN32)
-    target_link_libraries(spectra PRIVATE ws2_32 winmm)   # sockets and their waits (src/ipc)
+    target_link_libraries(spectra PRIVATE ws2_32)   # sockets (src/ipc)
 endif()
 
 target_compile_definitions(spectra PUBLIC

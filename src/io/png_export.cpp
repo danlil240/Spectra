@@ -2,10 +2,9 @@
 
 #include <array>
 #include <cmath>
-#include <fstream>
 #include <vector>
 
-#include "core/utf8_path.hpp"
+#include "io/write_file.hpp"
 
 // Suppress warnings in third-party STB headers
 #if defined(__clang__)
@@ -71,9 +70,7 @@ bool ImageExporter::write_png(const std::string& path,
         put_be32(&chunk[17], ~crc);
         png.insert(png.begin() + 33, chunk.begin(), chunk.end());
     }
-    std::ofstream out(path_from_utf8(path), std::ios::binary | std::ios::trunc);
-    out.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
-    return out.good();
+    return io::write_file(path, {reinterpret_cast<const char*>(png.data()), png.size()});
 }
 
 std::vector<uint8_t> ImageExporter::write_png_to_memory(const uint8_t* rgba_data,

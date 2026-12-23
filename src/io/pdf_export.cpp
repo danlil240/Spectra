@@ -15,7 +15,6 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
-#include <fstream>
 #include <map>
 #include <set>
 #include <span>
@@ -29,11 +28,12 @@
 #include <vector>
 
 #include "draw/draw_list.hpp"
+#include "io/vector_style.hpp"
 #include "io/pdf_export_internal.hpp"
 #include "core/text_metrics.hpp"
-#include "core/utf8_path.hpp"
 #include "io/vector_scene.hpp"
 #include "io/vector_writer.hpp"
+#include "io/write_file.hpp"
 #include "io/zlib_compress.hpp"
 
 namespace spectra
@@ -488,57 +488,6 @@ class PdfResources
 
 // ─── Page writer ────────────────────────────────────────────────────────────
 
-// Style after SVG inheritance; defaults are SVG's initial values.
-struct Resolved
-{
-    Color              color          = {0.0f, 0.0f, 0.0f, 1.0f};
-    VectorPaint        fill           = VectorPaint::rgb({0.0f, 0.0f, 0.0f, 1.0f});
-    float              fill_opacity   = 1.0f;
-    VectorPaint        stroke         = VectorPaint::none();
-    float              stroke_width   = 1.0f;
-    float              stroke_opacity = 1.0f;
-    VectorLineJoin     join           = VectorLineJoin::Unset;   // miter
-    VectorLineCap      cap            = VectorLineCap::Unset;    // butt
-    std::vector<float> dash;
-};
-
-// `s` over `parent`.  Opacities of 1 mean "not specified" (the SVG writer omits
-// them), so they inherit like every unset field.
-Resolved resolve(const Resolved& parent, const VectorStyle& s)
-{
-    Resolved r = parent;
-    if (s.color)
-        r.color = *s.color;
-    if (s.fill.kind != PaintKind::Unset)
-        r.fill = s.fill;
-    if (s.fill_opacity < 0.999f)
-        r.fill_opacity = s.fill_opacity;
-    if (s.stroke.kind != PaintKind::Unset)
-        r.stroke = s.stroke;
-    if (s.stroke_width >= 0.0f)
-        r.stroke_width = s.stroke_width;
-    if (s.stroke_opacity < 0.999f)
-        r.stroke_opacity = s.stroke_opacity;
-    if (s.join != VectorLineJoin::Unset)
-        r.join = s.join;
-    if (s.cap != VectorLineCap::Unset)
-        r.cap = s.cap;
-    if (!s.dash.empty())
-        r.dash = s.dash;
-    return r;
-}
-
-bool paints(const VectorPaint& p)
-{
-    return p.kind == PaintKind::Rgb || p.kind == PaintKind::CurrentColor
-           || p.kind == PaintKind::Gradient;
-}
-
-Color paint_color(const VectorPaint& p, const Resolved& r)
-{
-    return p.kind == PaintKind::Rgb ? p.color : r.color;
-}
-
 class PdfPageWriter final : public VectorWriter
 {
    public:
@@ -607,7 +556,7 @@ class PdfPageWriter final : public VectorWriter
 
     void begin_group(const VectorGroup& g) override
     {
-        styles_.push_back(resolve(styles_.back(), g.style));
+        styles_.push_back(resolve_style(styles_.back(), g.style));
         const auto it      = clips_.find(g.clip);
         const bool clipped = it != clips_.end();
         clipped_.push_back(clipped);
@@ -671,10 +620,10 @@ class PdfPageWriter final : public VectorWriter
         const auto mk = markers_.find(marker);
         if (mk == markers_.end() || !std::isfinite(x) || !std::isfinite(y))
             return;
-        const Resolved r  = resolve(styles_.back(), s);
-        const float    op = clamp01(s.opacity);
-        const int      sa = per_mille(r.stroke_opacity * op);
-        const int      fa = per_mille(r.fill_opacity * op);
+        const ResolvedStyle r  = resolve_style(styles_.back(), s);
+        const float         op = clamp01(s.opacity);
+        const int           sa = per_mille(r.stroke_opacity * op);
+        const int           fa = per_mille(r.fill_opacity * op);
         set_fill(r.color);
         set_stroke(r.color);
         set_alpha(sa, fa);
@@ -951,10 +900,10 @@ class PdfPageWriter final : public VectorWriter
     {
         if (geom.empty())
             return;
-        const Resolved r    = resolve(styles_.back(), s);
-        const float    op   = clamp01(s.opacity);
-        bool           fill = can_fill && paints(r.fill);
-        const bool     stroke =
+        const ResolvedStyle r    = resolve_style(styles_.back(), s);
+        const float         op   = clamp01(s.opacity);
+        bool                fill = can_fill && paints(r.fill);
+        const bool          stroke =
             paints(r.stroke) && r.stroke.kind != PaintKind::Gradient && r.stroke_width > 0.0f;
         if (fill && r.fill.kind == PaintKind::Gradient)
         {
@@ -1059,7 +1008,7 @@ class PdfPageWriter final : public VectorWriter
     std::string                                      out_;
     GState                                           state_;
     std::vector<GState>                              saved_;
-    std::vector<Resolved>                            styles_;
+    std::vector<ResolvedStyle>                       styles_;
     std::vector<bool>                                clipped_;
     int                                              next_id_ = 0;
     std::map<int, std::array<double, 4>>             clips_;
@@ -1141,12 +1090,7 @@ bool pdf_export_write(const std::string&       path,
                       const SvgExportHost&     host)
 {
     const std::string content = pdf_export_to_string(pages, host);
-
-    std::ofstream file(path_from_utf8(path), std::ios::binary);
-    if (!file.is_open())
-        return false;
-    file << content;
-    return file.good();
+    return io::write_file(path, content);
 }
 
 // ─── PdfExporter ────────────────────────────────────────────────────────────

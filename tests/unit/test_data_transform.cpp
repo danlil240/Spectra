@@ -1425,3 +1425,53 @@ TEST(DataTransformFFT, SanitizesNaNAndSupportsHannAndRemoveDC)
     // DC component should be near zero after DC removal
     EXPECT_LT(fy[0], 0.2f);
 }
+
+TEST(DataTransformFFT, APauseInTheTimesDoesNotShiftTheFrequencies)
+{
+    // 100 Hz samples with one dropout of 60 s; the signal is 12.5 Hz.
+    constexpr size_t   n = 1024;
+    std::vector<float> x(n), y(n);
+    for (size_t i = 0; i < n; ++i)
+    {
+        x[i] = static_cast<float>(static_cast<double>(i) / 100.0 + (i >= 500 ? 60.0 : 0.0));
+        y[i] = static_cast<float>(std::sin(2.0 * M_PI * 12.5 * static_cast<double>(i) / 100.0));
+    }
+
+    DataTransform      t(TransformType::FFT);
+    std::vector<float> fx, fy;
+    t.apply_y(x, y, fx, fy);
+
+    ASSERT_EQ(fx.size(), n / 2 + 1);
+    EXPECT_NEAR(fx.back(), 50.0f, 0.05f);
+    const auto peak = static_cast<size_t>(std::max_element(fy.begin(), fy.end()) - fy.begin());
+    EXPECT_NEAR(fx[peak], 12.5f, 0.05f);
+}
+
+TEST(DataTransformFFT, LongSignalsKeepALowNoiseFloor)
+{
+    // A sine on an exact bin: the other bins hold only the rounding of the
+    // float samples, spread over all of them.
+    constexpr size_t   n   = size_t{1} << 18;
+    constexpr size_t   bin = 12345;
+    std::vector<float> x(n), y(n);
+    for (size_t i = 0; i < n; ++i)
+    {
+        x[i] = static_cast<float>(i);
+        y[i] = static_cast<float>(
+            std::sin(2.0 * M_PI * static_cast<double>((i * bin) % n) / static_cast<double>(n)));
+    }
+
+    TransformParams p;
+    p.fft_db = true;
+    DataTransform      t(TransformType::FFT, p);
+    std::vector<float> fx, fy;
+    t.apply_y(x, y, fx, fy);
+
+    ASSERT_EQ(fy.size(), n / 2 + 1);
+    EXPECT_NEAR(fy[bin], 0.0f, 1e-3f);
+    float noise = -1000.0f;
+    for (size_t i = 1; i < fy.size(); ++i)
+        if (i != bin)
+            noise = std::max(noise, fy[i]);
+    EXPECT_LT(noise, -160.0f);
+}

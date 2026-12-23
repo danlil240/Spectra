@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <clocale>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -579,4 +580,59 @@ TEST(CsvDates, OtherTextIsNoDate)
         const auto d = spectra::parse_csv_text(std::string("k,v\n") + cell + ",1\n");
         EXPECT_FALSE(d.plottable(0)) << cell;
     }
+}
+
+TEST(CsvLoader, AQuotedFieldMaySpanLines)
+{
+    TempCsvFile file("time,\"Temp\n(C)\",note\n"
+                     "1,10,\"first line\nsecond, line\n\"\"third\"\"\"\n"
+                     "2,20,plain\n");
+
+    const spectra::CsvData data = spectra::parse_csv(file.path());
+
+    ASSERT_TRUE(data.error.empty()) << data.error;
+    ASSERT_EQ(data.num_cols, 3u);
+    EXPECT_EQ(data.headers[1], "Temp (C)");
+    ASSERT_EQ(data.num_rows, 2u);
+    EXPECT_EQ(data.columns[0], (std::vector<double>{1.0, 2.0}));
+    EXPECT_EQ(data.columns[1], (std::vector<double>{10.0, 20.0}));
+    EXPECT_EQ(data.preview[0][2], "first line second, line \"third\"");
+}
+
+TEST(CsvLoader, AStrayQuoteLosesNoRows)
+{
+    // Inches, a quote in a comment, quotes that are never closed, and a quoted
+    // text whose next quote belongs to a later row.
+    TempCsvFile file("t,v,note\n"
+                     "1,10,5\" pipe\n"
+                     "2,20,6\" pipe\n"
+                     "# he said \"stop\n"
+                     "3,30,\"never closed\n"
+                     "4,40,\"closed\"\n"
+                     "5,50,\"also open\n"
+                     "6,60,end\n");
+
+    const spectra::CsvData data = spectra::parse_csv(file.path());
+
+    ASSERT_TRUE(data.error.empty()) << data.error;
+    EXPECT_EQ(data.columns[0], (std::vector<double>{1.0, 2.0, 3.0, 4.0, 5.0, 6.0}));
+    EXPECT_EQ(data.columns[1], (std::vector<double>{10.0, 20.0, 30.0, 40.0, 50.0, 60.0}));
+}
+
+TEST(CsvLoader, NumbersDoNotDependOnTheLocale)
+{
+    const std::string before = std::setlocale(LC_NUMERIC, nullptr);
+    bool              found  = false;
+    for (const char* name : {"de_DE.UTF-8", "de_DE.utf8", "de-DE", "fr_FR.UTF-8"})
+        found = found || std::setlocale(LC_NUMERIC, name) != nullptr;
+    if (!found)
+        GTEST_SKIP() << "no locale with a decimal comma installed";
+
+    TempCsvFile            file("t,v\n0.5,1.25e3\n1.5,-2.5\n");
+    const spectra::CsvData data = spectra::parse_csv(file.path());
+    std::setlocale(LC_NUMERIC, before.c_str());
+
+    ASSERT_TRUE(data.error.empty()) << data.error;
+    EXPECT_EQ(data.columns[0], (std::vector<double>{0.5, 1.5}));
+    EXPECT_EQ(data.columns[1], (std::vector<double>{1250.0, -2.5}));
 }

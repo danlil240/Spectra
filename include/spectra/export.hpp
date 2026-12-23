@@ -57,6 +57,10 @@ struct SvgStyle
     /// Leave out the background rectangle (a transparent page).  `background`
     /// still decides the ink colours that must contrast with it.
     bool transparent_background = false;
+
+    /// Write every series as shapes.  By default one of more than about 100,000
+    /// shapes is embedded as a picture: viewers open such a file slowly or not at all.
+    bool vectors_only = false;
 };
 
 class SvgExporter

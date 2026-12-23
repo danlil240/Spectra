@@ -290,3 +290,26 @@ TEST(LayoutHold, ChangeAfterAPauseStartsFromTheFreshLayout)
     EXPECT_TRUE(same(viewports(*fig), fresh_scrolling_pair(1.2)));
     EXPECT_FALSE(fig->axes()[0]->layout_hold().moving);
 }
+
+TEST(LayoutHold, AFrameIsDueOnceTheViewHasSettled)
+{
+    using spectra::layout_hold_due;
+    auto              fig = scrolling_pair(0.0);
+    Clock::time_point t   = Clock::now();
+    layout_at(*fig, t);
+    EXPECT_FALSE(layout_hold_due(*fig, t + ms(1000))) << "nothing has moved";
+    for (int k = 1; k <= 40; ++k)
+    {
+        t += ms(16);
+        fig->axes()[0]->xlim(0.02 * k, 10.0 + 0.02 * k);
+        layout_at(*fig, t);
+    }
+    EXPECT_FALSE(layout_hold_due(*fig, t + ms(200)));
+    EXPECT_TRUE(layout_hold_due(*fig, t + ms(450)));
+
+    // That frame releases the room; it does not ask for another one.
+    t += ms(450);
+    layout_at(*fig, t);
+    EXPECT_FALSE(layout_hold_due(*fig, t));
+    EXPECT_FALSE(layout_hold_due(*fig, t + ms(1000)));
+}

@@ -10,14 +10,12 @@ namespace
 
 using Kind = Series3DPrimitive::Kind;
 
-Series3DGeometry geometry(const Series& s)
+Series3DGeometry geometry(const Series& s, const vec3& origin)
 {
     const auto&      scatter = static_cast<const ScatterSeries3D&>(s);
     const size_t     n       = scatter.point_count();
     Series3DGeometry g;
-    g.x = scatter.x_data().first(n);
-    g.y = scatter.y_data().first(n);
-    g.z = scatter.z_data().first(n);
+    series_module::set_points(g, scatter, origin);
     if (scatter.has_sizes())
     {
         g.point_size.reserve(n);

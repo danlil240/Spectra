@@ -64,12 +64,13 @@ std::string superscript_int(int e)
 }
 
 // Compact positive number for the corner label: "100", "7.9", "1.7×10⁹", "10⁷".
+// Prints every digit clean() keeps, so offset + tick label is the exact value.
 std::string compact_number(double a)
 {
     if (a >= 1e-3 && a < 1e5)
-        return std::format("{:.12g}", a);
+        return std::format("{:.14g}", a);
     int         e  = static_cast<int>(std::floor(std::log10(a)));
-    std::string ms = std::format("{:.12g}", a / pow10i(e));
+    std::string ms = std::format("{:.14g}", a / pow10i(e));
     if (ms == "10")
     {
         ms = "1";

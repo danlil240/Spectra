@@ -27,6 +27,7 @@
 #include "core/datetime_ticks.hpp"
 #include "core/series_columns.hpp"
 #include "core/series_content_key.hpp"
+#include "core/stored_samples.hpp"
 #include "data/block_bounds.hpp"
 #include "data/float_scan.hpp"
 #include "data/line_decimation.hpp"
@@ -45,6 +46,14 @@ std::uint64_t AxesBase::next_instance_id()
 struct AxesShareGroup
 {
     std::vector<Axes*> members;
+
+    // The union of the members' data extents, as last made: every member asks
+    // for it many times per frame.  `key` holds the content keys of all members.
+    std::mutex                 mutex;
+    std::vector<std::uint64_t> key;
+    double                     extent[3] = {0.0, 0.0, 0.0};
+    double                     sticky[3] = {0.0, 0.0, 0.0};
+    bool                       valid     = false;
 };
 
 void AxesBase::set_viewport(const Rect& r, float outside_legend_width)
@@ -1171,6 +1180,14 @@ bool detail::data_center(const Axes& axes, double& cx, double& cy)
     return std::isfinite(cx) && std::isfinite(cy);
 }
 
+// Room on each side of data that is all one value: half a unit, but the axis
+// must still tell a tiny value from 0 and a huge one from its neighbours.
+static double single_value_pad(double v)
+{
+    const double size = std::abs(v);
+    return size > 0.0 && size < 0.05 ? 0.5 * size : std::max(0.5, 1e-12 * size);
+}
+
 // Turn a raw extent into axis limits.  `pad` adds 5% of the span on each side
 // (Fit/Padded); otherwise the extent is used as-is (Tight).  For log axes the
 // fit uses only positive values and pads multiplicatively so the lower limit
@@ -1185,7 +1202,7 @@ static AxisLimits finalize_extent(const AxisExtent& e, bool pad, ScaleType scale
         double hi = signed_sqrt(e.max);
         double p  = (hi - lo) * 0.05;
         if (p == 0.0)
-            p = 0.5;
+            p = single_value_pad(lo);
         return {signed_square(lo - p), signed_square(hi + p)};
     }
     if (is_log_scale(scale) && e.has_positive())
@@ -1218,14 +1235,15 @@ static AxisLimits finalize_extent(const AxisExtent& e, bool pad, ScaleType scale
     {
         double p = (hi - lo) * 0.05;
         if (p == 0.0)
-            p = 0.5;
+            p = single_value_pad(lo);
         lo -= p;
         hi += p;
     }
     else if (hi == lo)
     {
-        lo -= 0.5;
-        hi += 0.5;
+        const double p = single_value_pad(lo);
+        lo -= p;
+        hi += p;
     }
     return {lo, hi};
 }
@@ -1329,22 +1347,54 @@ static bool windowed_y_extent(const std::vector<std::unique_ptr<Series>>& series
     double current_xoff = 0.0;
     double current_yoff = 0.0;
 
-    auto consume_xy =
-        [&](const data::SampleView& xd, const data::SampleView& yd, bool x_sorted = false)
+    auto consume_xy = [&](const data::SampleView& xd, const data::SampleView& yd)
     {
         const size_t n = std::min(xd.size(), yd.size());
-        for (size_t i = x_sorted ? xd.first(n).lower_bound(window_min - current_xoff) : 0; i < n;
-             ++i)
+        for (size_t i = 0; i < n; ++i)
         {
             const double x = xd[i] + current_xoff;
-            if (x_sorted && x > window_max)
-                break;
             const double y = yd[i] + current_yoff;
             if (!std::isfinite(x) || !std::isfinite(y) || x < window_min || x > window_max)
                 continue;
             y_ext.consume(y);
             has_y = true;
         }
+    };
+
+    // Ascending x: the points [lo, hi) of the window, without looking at each.
+    auto consume_sorted = [&](size_t n, auto&& x_at, auto&& y_bounds)
+    {
+        const auto position = [&](auto&& before)
+        {
+            size_t lo = 0;
+            for (size_t hi = n; lo < hi;)
+            {
+                const size_t mid = lo + (hi - lo) / 2;
+                if (before(x_at(mid) + current_xoff))
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+            return lo;
+        };
+        const size_t lo = position([&](double x) { return x < window_min; });
+        const size_t hi = position([&](double x) { return x <= window_max; });
+        if (lo >= hi)
+            return;
+        const data::Bounds b = y_bounds(lo, hi);
+        consume_bounds(b, y_ext, current_yoff);
+        has_y = has_y || b.has;
+    };
+    auto consume_points = [&](const auto& s)
+    {
+        const detail::SeriesColumns& c = s.columns();
+        if (c.x_sorted())
+            consume_sorted(
+                c.point_count(),
+                [&](size_t i) { return c.x()[i]; },
+                [&](size_t lo, size_t hi) { return c.y_bounds(current_yoff, lo, hi); });
+        else
+            consume_xy(c.x(), c.y());
     };
 
     auto consume_stems = [&](const StemSeries& stem)
@@ -1375,9 +1425,9 @@ static bool windowed_y_extent(const std::vector<std::unique_ptr<Series>>& series
         current_xoff = s->x_offset();
         current_yoff = s->y_offset();
         if (auto* ls = dynamic_cast<const LineSeries*>(s.get()))
-            consume_xy(x_samples(*ls), y_samples(*ls), ls->x_is_sorted());
+            consume_points(*ls);
         if (auto* ss = dynamic_cast<const ScatterSeries*>(s.get()))
-            consume_xy(x_samples(*ss), y_samples(*ss), ss->x_is_sorted());
+            consume_points(*ss);
         if (auto* bp = dynamic_cast<const BoxPlotSeries*>(s.get()))
             consume_xy(bp->x_data(), bp->y_data());
         if (auto* vn = dynamic_cast<const ViolinSeries*>(s.get()))
@@ -1397,20 +1447,14 @@ static bool windowed_y_extent(const std::vector<std::unique_ptr<Series>>& series
             consume_xy(sh->x_data(), sh->y_data());
         if (auto* cs = dynamic_cast<const ChunkedLineSeries*>(s.get()))
         {
-            const bool        sorted = cs->x_is_sorted();
-            const std::size_t n      = cs->point_count();
-            for (std::size_t i = sorted ? cs->lower_index(window_min - current_xoff) : 0; i < n;
-                 ++i)
-            {
-                const double x = cs->x_at(i) + current_xoff;
-                if (sorted && x > window_max)
-                    break;
-                const double y = cs->y_at(i) + current_yoff;
-                if (!std::isfinite(x) || !std::isfinite(y) || x < window_min || x > window_max)
-                    continue;
-                y_ext.consume(y);
-                has_y = true;
-            }
+            using detail::StoredSamples;
+            if (cs->x_is_sorted())
+                consume_sorted(
+                    cs->point_count(),
+                    [&](size_t i) { return cs->x_at(i); },
+                    [&](size_t lo, size_t hi) { return StoredSamples::y_bounds(*cs, lo, hi); });
+            else
+                consume_xy(StoredSamples::x(*cs), StoredSamples::y(*cs));
         }
     }
 
@@ -1676,8 +1720,33 @@ bool Axes::windowed_y(double window_min, double window_max, double (&y)[3]) cons
     return c.y_found;
 }
 
-void Axes::group_extent(const AxesShareGroup& g, bool x_axis, double (&ext)[3], double (&sticky)[3])
+void Axes::group_extent(AxesShareGroup& g, bool x_axis, double (&ext)[3], double (&sticky)[3])
 {
+    std::lock_guard group_lock(g.mutex);
+    const auto      each_key = [&g](auto&& use)
+    {
+        for (const Axes* m : g.members)
+        {
+            if (!use(reinterpret_cast<std::uintptr_t>(m)))
+                return false;
+            for (const auto& s : m->series_)
+                if (!use(s ? s->change_generation() : 0)
+                    || !use(detail::series_autoscale_flags(s.get())))
+                    return false;
+        }
+        return true;
+    };
+    std::size_t at = 0;
+    const bool  current =
+        g.valid && each_key([&](std::uint64_t v) { return at < g.key.size() && g.key[at++] == v; })
+        && at == g.key.size();
+    if (current)
+    {
+        std::copy(std::begin(g.extent), std::end(g.extent), ext);
+        std::copy(std::begin(g.sticky), std::end(g.sticky), sticky);
+        return;
+    }
+
     const AxisExtent empty;
     ext[0] = sticky[0] = empty.min;
     ext[1] = sticky[1] = empty.max;
@@ -1695,9 +1764,19 @@ void Axes::group_extent(const AxesShareGroup& g, bool x_axis, double (&ext)[3], 
         sticky[1]         = std::max(sticky[1], s[1]);
         sticky[2]         = std::min(sticky[2], s[2]);
     }
+    g.key.clear();
+    each_key(
+        [&](std::uint64_t v)
+        {
+            g.key.push_back(v);
+            return true;
+        });
+    std::copy(std::begin(ext), std::end(ext), g.extent);
+    std::copy(std::begin(sticky), std::end(sticky), g.sticky);
+    g.valid = true;
 }
 
-void Axes::auto_limits(AxisLimits& xl, AxisLimits& yl) const
+AxisLimits Axes::auto_limits(bool x_axis) const
 {
     double ex[3];
     double ey[3];
@@ -1712,10 +1791,12 @@ void Axes::auto_limits(AxisLimits& xl, AxisLimits& yl) const
         std::copy(std::begin(c.sy), std::end(c.sy), esy);
     }
     // Shared axes autoscale to the data of the whole group.
-    if (x_shared())
+    if (x_axis && x_shared())
         group_extent(*share_x_, true, ex, esx);
-    if (y_shared())
+    if (!x_axis && y_shared())
         group_extent(*share_y_, false, ey, esy);
+    AxisLimits xl;
+    AxisLimits yl;
     data_extent_with_mode(to_extent(ex),
                           to_extent(ey),
                           to_extent(esx),
@@ -1725,6 +1806,7 @@ void Axes::auto_limits(AxisLimits& xl, AxisLimits& yl) const
                           yscale_,
                           xl,
                           yl);
+    return x_axis ? xl : yl;
 }
 
 AxisLimits Axes::x_limits() const
@@ -1756,10 +1838,7 @@ AxisLimits Axes::x_limits_unclamped() const
 
     if (xlim_.has_value() || autoscale_mode_ == AutoscaleMode::Manual)
         return xlim_.value_or(AxisLimits{0.0, 1.0});
-    AxisLimits xl;
-    AxisLimits yl;
-    auto_limits(xl, yl);
-    return xl;
+    return auto_limits(true);
 }
 
 AxisLimits Axes::y_limits_unclamped() const
@@ -1801,10 +1880,7 @@ AxisLimits Axes::y_limits_unclamped() const
         }
     }
 
-    AxisLimits xl;
-    AxisLimits yl;
-    auto_limits(xl, yl);
-    return yl;
+    return auto_limits(false);
 }
 
 void Axes::auto_fit()
@@ -2339,48 +2415,61 @@ void Axes::yticks(std::vector<double> positions, std::vector<std::string> labels
     manual_yticks_ = make_manual_ticks(std::move(positions), std::move(labels));
 }
 
-TickResult Axes::compute_x_ticks() const
+static TickResult make_ticks(const std::vector<std::unique_ptr<Series>>& series,
+                             bool                                        along_x,
+                             AxisLimits                                  lim,
+                             double                                      axis_px,
+                             ScaleType                                   scale,
+                             bool                                        datetime)
 {
-    auto lim = x_limits();
-    if (manual_xticks_)
-        return fixed_ticks(*manual_xticks_, lim, x_datetime_);
-    const auto opt = tick_options(series_, true, viewport_.w);
-    if (xscale_ == ScaleType::Linear)
+    if (scale == ScaleType::Linear)
     {
-        if (auto named = named_category_ticks(series_, true, lim, viewport_.w))
+        if (auto named = named_category_ticks(series, along_x, lim, axis_px))
             return std::move(*named);
     }
-    if (is_log_scale(xscale_))
-    {
-        return generate_log_ticks(lim.min, lim.max, log_scale_base(xscale_), opt);
-    }
-    if (is_sqrt_scale(xscale_))
+    const auto opt = tick_options(series, along_x, axis_px);
+    if (is_log_scale(scale))
+        return generate_log_ticks(lim.min, lim.max, log_scale_base(scale), opt);
+    if (is_sqrt_scale(scale))
         return generate_sqrt_ticks(lim.min, lim.max, opt);
-    if (x_datetime_)
+    if (datetime)
         return generate_datetime_ticks(lim.min, lim.max, opt);
     return generate_linear_ticks(lim.min, lim.max, opt);
 }
 
+TickResult Axes::ticks_of(bool x_axis) const
+{
+    const AxisLimits lim      = x_axis ? x_limits() : y_limits();
+    const bool       datetime = x_axis ? x_datetime_ : y_datetime_;
+    if (const auto& manual = x_axis ? manual_xticks_ : manual_yticks_)
+        return fixed_ticks(*manual, lim, datetime);
+    const double    axis_px = x_axis ? viewport_.w : viewport_.h;
+    const ScaleType scale   = x_axis ? xscale_ : yscale_;
+
+    std::lock_guard lock(tick_mutex_);
+    TickCache&      c = tick_cache_[x_axis ? 0 : 1];
+    if (c.valid && c.limits.min == lim.min && c.limits.max == lim.max && c.axis_px == axis_px
+        && c.scale == scale && c.datetime == datetime
+        && detail::series_content_key_matches(c.content, series_))
+        return c.ticks;
+    c.content  = detail::make_series_content_key(series_);
+    c.limits   = lim;
+    c.axis_px  = axis_px;
+    c.scale    = scale;
+    c.datetime = datetime;
+    c.ticks    = make_ticks(series_, x_axis, lim, axis_px, scale, datetime);
+    c.valid    = true;
+    return c.ticks;
+}
+
+TickResult Axes::compute_x_ticks() const
+{
+    return ticks_of(true);
+}
+
 TickResult Axes::compute_y_ticks() const
 {
-    auto lim = y_limits();
-    if (manual_yticks_)
-        return fixed_ticks(*manual_yticks_, lim, y_datetime_);
-    const auto opt = tick_options(series_, false, viewport_.h);
-    if (yscale_ == ScaleType::Linear)
-    {
-        if (auto named = named_category_ticks(series_, false, lim, viewport_.h))
-            return std::move(*named);
-    }
-    if (is_log_scale(yscale_))
-    {
-        return generate_log_ticks(lim.min, lim.max, log_scale_base(yscale_), opt);
-    }
-    if (is_sqrt_scale(yscale_))
-        return generate_sqrt_ticks(lim.min, lim.max, opt);
-    if (y_datetime_)
-        return generate_datetime_ticks(lim.min, lim.max, opt);
-    return generate_linear_ticks(lim.min, lim.max, opt);
+    return ticks_of(false);
 }
 
 }   // namespace spectra

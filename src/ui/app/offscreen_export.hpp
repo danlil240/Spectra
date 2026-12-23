@@ -33,7 +33,8 @@ struct OffscreenExportJob
     std::string app_palette;    ///< data palette it starts with
     std::string export_theme;   ///< ExportOptions::theme ("" = app_theme)
     std::string style;          ///< plot style to apply first ("" = keep)
-    bool        transparent = false;
+    bool        transparent  = false;
+    bool        vectors_only = false;   ///< ExportOptions::vectors_only
 };
 
 /// Write a .spectra copy of `figure` to `path` (UI thread).

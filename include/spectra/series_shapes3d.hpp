@@ -57,7 +57,7 @@ struct ShapeDef3D
     //   Cone:     x1, y1, z1, x2, y2, z2, radius (base)
     //   Arrow3D:  x1, y1, z1, x2, y2, z2, shaft_radius
     //   Plane:    cx, cy, cz, nx, ny, nz, half_size
-    float params[7] = {};
+    double params[7] = {};
 
     // Tessellation detail
     int segments = 32;
@@ -75,25 +75,31 @@ class ShapeSeries3D : public Series
     // ── Shape creation (fluent, returns *this for chaining) ──
 
     // Add a box centered at (cx,cy,cz) with half-extents (sx,sy,sz).
-    ShapeSeries3D& box(float cx, float cy, float cz, float sx, float sy, float sz);
+    ShapeSeries3D& box(double cx, double cy, double cz, double sx, double sy, double sz);
 
     // Add a sphere at (cx,cy,cz) with radius r.
-    ShapeSeries3D& sphere(float cx, float cy, float cz, float r);
+    ShapeSeries3D& sphere(double cx, double cy, double cz, double r);
 
     // Add a cylinder from (x1,y1,z1) to (x2,y2,z2) with given radius.
     ShapeSeries3D&
-    cylinder(float x1, float y1, float z1, float x2, float y2, float z2, float radius);
+    cylinder(double x1, double y1, double z1, double x2, double y2, double z2, double radius);
 
     // Add a cone from base (x1,y1,z1) to apex (x2,y2,z2) with base radius.
-    ShapeSeries3D& cone(float x1, float y1, float z1, float x2, float y2, float z2, float radius);
+    ShapeSeries3D&
+    cone(double x1, double y1, double z1, double x2, double y2, double z2, double radius);
 
     // Add a 3D arrow from (x1,y1,z1) to (x2,y2,z2) with shaft radius.
-    ShapeSeries3D&
-    arrow3d(float x1, float y1, float z1, float x2, float y2, float z2, float shaft_radius = 0.02f);
+    ShapeSeries3D& arrow3d(double x1,
+                           double y1,
+                           double z1,
+                           double x2,
+                           double y2,
+                           double z2,
+                           double shaft_radius = 0.02);
 
     // Add a plane at center (cx,cy,cz) with normal (nx,ny,nz) and half_size.
     ShapeSeries3D&
-    plane(float cx, float cy, float cz, float nx, float ny, float nz, float half_size = 1.0f);
+    plane(double cx, double cy, double cz, double nx, double ny, double nz, double half_size = 1.0);
 
     // ── Per-shape style modifiers (apply to the last added shape) ──
 
@@ -123,7 +129,10 @@ class ShapeSeries3D : public Series
         ensure_geometry();
         return vertices_;
     }
-    size_t vertex_count() const
+    // The same with positions relative to `origin`, which keeps those far from
+    // zero exact.
+    std::vector<float> vertices_relative_to(const vec3& origin) const;
+    size_t             vertex_count() const
     {
         ensure_geometry();
         return vertices_.size() / 6;
@@ -239,6 +248,8 @@ class ShapeSeries3D : public Series
     mutable std::vector<float>    vertices_;   // {x,y,z, nx,ny,nz} per vertex
     mutable std::vector<uint32_t> indices_;    // triangle indices
     mutable bool                  geometry_stale_ = false;
+    // Of the vertices, before they were rounded to float.
+    vec3 centroid_, bounds_min_, bounds_max_;
 
     // Regenerate vertices_/indices_ if shapes_ changed since the last build.
     void ensure_geometry() const;
@@ -251,6 +262,10 @@ class ShapeSeries3D : public Series
     mutable std::vector<DrawRange> draw_ranges_;
     // Per-shape index blocks (see shape_ranges()); same cache as draw_ranges_.
     mutable std::vector<ShapeIndexRange> shape_ranges_;
+
+    // Fills vertices_ (relative to `origin`), indices_ and the ranges.
+    void generate(const vec3& origin);
+    void measure(const vec3& origin);
 
     // Geometry generators
     void generate_box(const ShapeDef3D& def);

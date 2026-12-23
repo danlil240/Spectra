@@ -250,6 +250,15 @@ class SpectraVulkanWindow : public QWindow
         if (!isExposed())
             return;
 
+        // The GPU went away (driver reset or update): nothing can be drawn any
+        // more, so say it once instead of keeping a frozen picture.
+        if (runtime_->device_lost())
+        {
+            timer_->stop();
+            qWarning("The graphics device was lost; restart the application.");
+            return;
+        }
+
         // Framebuffer pixels: device-independent size * devicePixelRatio.
         const uint32_t w = spectra::framebuffer_extent(width(), devicePixelRatio());
         const uint32_t h = spectra::framebuffer_extent(height(), devicePixelRatio());

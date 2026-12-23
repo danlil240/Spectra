@@ -432,6 +432,8 @@ set(SPECTRA_UNIT_TESTS
     test_image_minify_gpu
     test_msaa_gpu
     test_popup_keys
+    test_raster_sink
+    test_exact_samples_3d
 )
 
 # Mock transform plugin — shared library loaded by test_plugin_transforms

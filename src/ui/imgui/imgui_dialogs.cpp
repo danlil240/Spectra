@@ -499,7 +499,7 @@ void ImGuiIntegration::draw_csv_dialog()
                 ImGui::PushClipRect(p, ImVec2(p.x + w, p.y + line_h), true);
                 ImGui::TextColored(can_plot ? text_secondary : ui::to_imvec4(colors.warning),
                                    "%s",
-                                   line.c_str());
+                                   visual_order(line).c_str());
                 ImGui::PopClipRect();
             }
 
@@ -616,7 +616,9 @@ void ImGuiIntegration::draw_csv_plot_as_combo(bool is_3d)
                + " against the row number";
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(ui::to_imvec4(theme_colors().text_tertiary, 1.0f), "%s", hint.c_str());
+    ImGui::TextColored(ui::to_imvec4(theme_colors().text_tertiary, 1.0f),
+                       "%s",
+                       visual_order(hint).c_str());
 }
 
 bool ImGuiIntegration::plot_csv_selection()

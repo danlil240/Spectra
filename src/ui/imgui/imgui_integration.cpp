@@ -2236,7 +2236,7 @@ std::string ImGuiIntegration::csv_dialog_title() const
     if (csv_batch_total_ > 1 && csv_batch_index_ >= 1)
         title += " (" + std::to_string(csv_batch_index_) + " of " + std::to_string(csv_batch_total_)
                  + ")";
-    return title;
+    return visual_order(title);
 }
 
 void ImGuiIntegration::load_csv_into_dialog(const std::string& path)

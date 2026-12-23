@@ -476,7 +476,7 @@ std::string RosPluginWindow::watched_settings() const
     s.camera_pose       = {};
     s.bag_path.clear();
     s.fixed_frame.clear();
-    if (s.displays.size() == 1 && s.displays[0].type_id == "grid")
+    if (!watches_displays_ || (s.displays.size() == 1 && s.displays[0].type_id == "grid"))
         s.displays.clear();
     return to_text(state);
 }
@@ -486,8 +486,10 @@ void RosPluginWindow::state_tick(double now_s)
     if (now_s - last_settings_check_s_ < kSettingsCheckS)
         return;
     last_settings_check_s_ = now_s;
+    const bool  displays   = plugin_.scene_owner() == this;
+    const bool  other      = std::exchange(watches_displays_, displays) != displays;
     std::string now        = watched_settings();
-    if (watched_settings_.empty())
+    if (watched_settings_.empty() || other)
         watched_settings_ = std::move(now);
     else if (now != watched_settings_)
     {

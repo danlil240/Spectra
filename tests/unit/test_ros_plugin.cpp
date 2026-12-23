@@ -946,6 +946,36 @@ TEST_F(RosPluginTest, ShownSceneStartsWithAGrid)
     EXPECT_NE(saved.at("ROS 2").find("\"grid\""), std::string::npos);
 }
 
+// The displays are the process's: a change in one window is no edit of the
+// file that is open in another.
+TEST_F(RosPluginTest, DisplaysOfOneWindowDoNotModifyAnother)
+{
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    loader.attach_window(window(1));
+    const auto next_check = [&]
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+        pass(0);
+        pass(1);
+    };
+    pass(0);
+    pass(1);
+    next_check();
+    next_check();
+    ASSERT_FALSE(ui_[1]->document.is_modified());
+    const auto settings = [](const std::string& displays) -> AddonSettings::Map
+    { return {{"ROS 2", R"({"version": 3, "scene": {"displays": [)" + displays + "]}}"}}; };
+    ui_[0]->addon_settings.restore(settings(R"({"type_id": "grid"}, {"type_id": "grid"})"));
+    next_check();
+    EXPECT_FALSE(ui_[1]->document.is_modified());
+    EXPECT_FALSE(ui_[0]->document.is_modified());   // it was opened, not edited
+    // The window that shows them does watch them.
+    ui_[1]->addon_settings.restore(settings(""));
+    next_check();
+    EXPECT_TRUE(ui_[0]->document.is_modified());
+}
+
 TEST_F(RosPluginTest, FilesWithoutRosStoreNothingOfIt)
 {
     load().attach_window(window(0));

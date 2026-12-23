@@ -143,7 +143,8 @@ class RosPluginWindow final : public RosPanelActions
     void reconnect_saved_plots();
     // Live lines that came with a figure of another window go on.
     void resume_lost_lines();
-    // The settings whose change is an edit of the file.
+    // The settings whose change is an edit of the file.  The displays are one
+    // list for the process: only the window that shows them watches them.
     std::string watched_settings() const;
     void        state_tick(double now_s);
     // A layout's line gets its ROS data (again).
@@ -214,6 +215,7 @@ class RosPluginWindow final : public RosPanelActions
     std::optional<RosStartArgs> start_;   // applied by the first tick
     std::string                 session_path_;
     std::string                 watched_settings_;
+    bool                        watches_displays_{false};
     double                      last_settings_check_s_{0.0};
     std::vector<std::string>    menu_frames_;   // in the Fixed Frame menu
     double                      last_frame_menu_s_{0.0};

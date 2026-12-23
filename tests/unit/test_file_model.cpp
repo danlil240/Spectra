@@ -14,10 +14,14 @@
     #include <iterator>
     #include <memory>
     #include <optional>
+    #include <spectra/annotation.hpp>
     #include <spectra/axes.hpp>
+    #include <spectra/axes3d.hpp>
+    #include <spectra/camera.hpp>
     #include <spectra/figure.hpp>
     #include <spectra/figure_registry.hpp>
     #include <spectra/series.hpp>
+    #include <spectra/series3d.hpp>
     #include <sstream>
     #include <string>
     #include <thread>
@@ -141,6 +145,43 @@ TEST(FigureFingerprint, ChangesWithContentNotWithView)
     const uint64_t before_add = figure_fingerprint(*fig);
     fig->axes()[0]->line();   // series added
     EXPECT_NE(before_add, figure_fingerprint(*fig));
+}
+
+// A log scale, a hidden border or a surface's material was lost on close
+// without a question.  test_doc_state.cpp checks every saved property.
+TEST(FigureFingerprint, AxisAndMaterialSettingsAreEdits)
+{
+    Figure fig;
+    auto&  ax = fig.subplot(1, 2, 1);
+    auto&  a3 = fig.subplot3d(1, 2, 2);
+    ax.text(0.0f, 0.0f, "note");
+    auto& mesh = a3.mesh(std::vector<float>(18, 0.0f), std::vector<uint32_t>{0, 1, 2});
+
+    uint64_t   last  = figure_fingerprint(fig);
+    const auto edits = [&](const char* what)
+    {
+        const uint64_t now = figure_fingerprint(fig);
+        EXPECT_NE(last, now) << what;
+        last = now;
+    };
+    ax.yscale(ScaleType::Log10);
+    edits("log scale");
+    ax.show_border(false);
+    edits("border");
+    ax.axis_style().grid_width = 3.0f;
+    edits("grid width");
+    ax.annotations()[0]->rotation(45.0f);
+    edits("annotation");
+    fig.legend().font_size = 20.0f;
+    edits("legend font");
+    a3.fog(0.5f);
+    edits("fog");
+    mesh.shininess(8.0f);
+    edits("material");
+
+    a3.camera().azimuth += 10.0f;
+    a3.camera().update_position_from_orbit();
+    EXPECT_EQ(last, figure_fingerprint(fig)) << "orbiting is not an edit";
 }
 
 TEST(FigureFingerprint, ThemeColourResolutionIsNotAnEdit)

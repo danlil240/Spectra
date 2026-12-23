@@ -317,8 +317,8 @@ TEST_F(Px4LogFileViewTest, CsvExportWritesThePlottedFields)
 
     // Another time origin and a converted field: the file is what the plot shows,
     // and a line that is not of this log is named.
-    std::string                             error;
-    spectra::px4::Px4LogView::FieldStyle    style;
+    std::string                          error;
+    spectra::px4::Px4LogView::FieldStyle style;
     style.scale = 180.0 / 3.14159265358979323846;
     Figure turned;
     Axes&  tax = turned.subplot(1, 1, 1);
@@ -328,9 +328,9 @@ TEST_F(Px4LogFileViewTest, CsvExportWritesThePlottedFields)
     ASSERT_TRUE(view_->set_time_origin(spectra::px4::TimeOrigin::LogStart));
     ASSERT_TRUE(view_->export_csv(turned, csv)) << panel_.status();
     EXPECT_NE(panel_.status().find("left out: roll (live)"), std::string::npos) << panel_.status();
-    std::ifstream     in2(csv);
-    std::string       header;
-    std::string       row;
+    std::ifstream in2(csv);
+    std::string   header;
+    std::string   row;
     std::getline(in2, header);
     std::getline(in2, row);
     in2.close();

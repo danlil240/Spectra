@@ -381,7 +381,9 @@ std::vector<FieldData> read_group(const SubplotGroup&   group,
             || d.times.empty())
             continue;
         if (group.kind == SubplotKind::Time
-            && std::all_of(d.values.begin(), d.values.end(), [](double v) { return std::isnan(v); }))
+            && std::all_of(d.values.begin(),
+                           d.values.end(),
+                           [](double v) { return std::isnan(v); }))
         {
             ++blank;
             continue;

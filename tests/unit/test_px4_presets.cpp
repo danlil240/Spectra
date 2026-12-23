@@ -308,8 +308,8 @@ TEST(Px4PresetsTest, FlightOverviewNamesMotorsAndOutputsForWhatTheyAre)
         return out;
     };
     EXPECT_EQ(labels(b, "new.ulg"),
-              (std::vector<std::string>{
-                  "motor 1", "motor 2", "motor 3", "motor 4", "motor 5", "motor 6"}));
+              (std::vector<
+                  std::string>{"motor 1", "motor 2", "motor 3", "motor 4", "motor 5", "motor 6"}));
     EXPECT_EQ(labels(old, "old.ulg"),
               (std::vector<std::string>{"output 1", "output 2", "output 3", "output 4"}));
 

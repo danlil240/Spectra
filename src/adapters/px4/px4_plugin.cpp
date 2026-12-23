@@ -788,13 +788,11 @@ class Px4Plugin final : public NativePlugin
 
     void attach_window(WindowHost& window) override
     {
-        problem_.guard(
-            "window setup",
-            [&]
-            {
-                windows_.push_back(
-                    std::make_unique<Px4Window>(window, app_, problem_, start_.get()));
-            });
+        problem_.guard("window setup",
+                       [&] {
+                           windows_.push_back(
+                               std::make_unique<Px4Window>(window, app_, problem_, start_.get()));
+                       });
     }
 
     void detach_window(WindowHost& window) override
@@ -826,9 +824,8 @@ class Px4Plugin final : public NativePlugin
 
 NativePluginCreateResult create_px4_plugin(NativePluginHost& host)
 {
-    return {
-        std::make_unique<Px4Plugin>(host, host.launch_args(kPx4PluginName), host.config_dir()),
-        {}};
+    return {std::make_unique<Px4Plugin>(host, host.launch_args(kPx4PluginName), host.config_dir()),
+            {}};
 }
 
 void register_px4_builtin_plugin()

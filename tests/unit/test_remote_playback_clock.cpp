@@ -3,6 +3,7 @@
 // clock (ui/app/remote_playback_clock.hpp).
 
 #include <gtest/gtest.h>
+#include <set>
 
 #include "ipc/codec.hpp"
 #include "ipc/message.hpp"
@@ -121,6 +122,53 @@ TEST(PlaybackSendFilter, FigureSwitchIsSent)
     PlaybackSendFilter f;
     f.should_send(100, RemotePlaybackState::Playing, 1.0, 0.0);
     EXPECT_TRUE(f.should_send(101, RemotePlaybackState::Playing, 1.016, 0.016));
+}
+
+// ─── TimelineAutoplay (agent side) ──────────────────────────────────────────
+
+TEST(TimelineAutoplay, PlaysWithAnAnimationAndStopsWithIt)
+{
+    using Action = TimelineAutoplay::Action;
+    using State  = RemotePlaybackState;
+    TimelineAutoplay   autoplay;
+    std::set<uint64_t> live;
+    const auto         animated = [&](uint64_t id) { return live.count(id) > 0; };
+
+    EXPECT_EQ(autoplay.update(1, State::Stopped, animated), Action::None);
+    live = {1};
+    EXPECT_EQ(autoplay.update(1, State::Stopped, animated), Action::Play);
+    // Only once: the user may stop it while the figure stays animated.
+    EXPECT_EQ(autoplay.update(1, State::Stopped, animated), Action::None);
+    // A playing timeline used to keep the window drawing after the animation.
+    live = {};
+    EXPECT_EQ(autoplay.update(1, State::Playing, animated), Action::Stop);
+    EXPECT_EQ(autoplay.update(1, State::Stopped, animated), Action::None);
+    live = {1};
+    EXPECT_EQ(autoplay.update(1, State::Stopped, animated), Action::Play);
+}
+
+TEST(TimelineAutoplay, StopsWithTheLastAnimatedFigureOnly)
+{
+    using Action = TimelineAutoplay::Action;
+    using State  = RemotePlaybackState;
+    TimelineAutoplay   autoplay;
+    std::set<uint64_t> live{1, 2};
+    const auto         animated = [&](uint64_t id) { return live.count(id) > 0; };
+
+    EXPECT_EQ(autoplay.update(1, State::Stopped, animated), Action::Play);
+    EXPECT_EQ(autoplay.update(2, State::Playing, animated), Action::None);
+    live = {2};
+    EXPECT_EQ(autoplay.update(1, State::Playing, animated), Action::None);
+    live = {};   // also when another figure, or none, is in front
+    EXPECT_EQ(autoplay.update(0, State::Playing, animated), Action::Stop);
+}
+
+TEST(TimelineAutoplay, LeavesTheUsersTimelineAlone)
+{
+    TimelineAutoplay autoplay;
+    const auto       animated = [](uint64_t) { return false; };
+    EXPECT_EQ(autoplay.update(1, RemotePlaybackState::Playing, animated),
+              TimelineAutoplay::Action::None);
 }
 
 // ─── Wire format ────────────────────────────────────────────────────────────

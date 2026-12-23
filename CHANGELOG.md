@@ -126,6 +126,9 @@ summarise the main changes rather than listing every commit.
   only the narrower numbers were printed.
 - Windows: a program that uses Spectra as a library can save figures under any file name; letters
   outside the system code page (Hebrew on an English Windows, for example) failed.
+- A window rests again when a live plot (`sp.live`) or another animation of a program ends. It went on
+  drawing at the frame rate: for up to a minute after an animation, and until it was closed after
+  `sp.live`.
 - Unsaved edits of a figure that keeps receiving live data are autosaved. Each new sample put the
   autosave off again, so a crash lost the edits.
 - A backend that a Rust program started ended only when it was stopped by hand. Now it ends with the

@@ -2793,6 +2793,13 @@ def live(
                 t += dt
                 pacer.pace(session)
         finally:
+            # Else the figure's window goes on redrawing at the frame rate, also
+            # one that shows it again later.
+            if not _state._shutting_down:
+                try:
+                    session._request(P.REQ_ANIM_STOP, codec.encode_req_anim_stop(fig_obj._id))
+                except Exception:
+                    pass   # the figure or the session is closed
             session._live_thread_count -= 1
             log.info("live thread stopped (count=%d)", session._live_thread_count)
 

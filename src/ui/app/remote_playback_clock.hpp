@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <unordered_set>
 
 namespace spectra
 {
@@ -101,6 +102,35 @@ class PlaybackSendFilter
     double              now_       = 0.0;
     double              last_send_ = 0.0;
     bool                has_prev_  = false;
+};
+
+// Agent side: an animated figure plays the window's timeline by itself, once,
+// and the timeline stops when its animation ends (a playing one keeps the
+// window drawing).  A timeline that the user plays is left alone.
+class TimelineAutoplay
+{
+   public:
+    enum class Action : uint8_t
+    {
+        None,
+        Play,
+        Stop,
+    };
+
+    // @p shown is the figure in front (0: none), @p state the timeline's, and
+    // animated(id) tells whether a figure still has an animation.
+    template <class IsAnimated>
+    Action update(uint64_t shown, RemotePlaybackState state, IsAnimated&& animated)
+    {
+        const bool stopped = state == RemotePlaybackState::Stopped;
+        const bool ended   = std::erase_if(played_, [&](uint64_t id) { return !animated(id); }) > 0;
+        if (shown != 0 && animated(shown))
+            return played_.insert(shown).second && stopped ? Action::Play : Action::None;
+        return ended && played_.empty() && !stopped ? Action::Stop : Action::None;
+    }
+
+   private:
+    std::unordered_set<uint64_t> played_;
 };
 
 }   // namespace spectra

@@ -261,6 +261,24 @@ def test_live_sets_title_and_label_and_stops_on_error(session, capsys):
     easy.stop_live()
 
 
+@pytest.mark.parametrize("window_closes", [False, True])
+def test_a_live_plot_that_ends_lets_the_window_rest(session, window_closes):
+    from spectra import _protocol as P
+
+    sent = []
+    session._request = lambda kind, *a, **k: sent.append(kind) or {}
+
+    def update(t):
+        if window_closes:
+            session.figures[0]._visible = False
+
+    sp.live(update, fps=200, duration=10.0 if window_closes else 0.02)
+    easy._state._live_threads[-1].join(timeout=2.0)
+    # The window redraws at the frame rate until it is told to stop.
+    assert [k for k in sent if k in (P.REQ_ANIM_START, P.REQ_ANIM_STOP)] == [
+        P.REQ_ANIM_START, P.REQ_ANIM_STOP]
+
+
 def test_live_animates_the_current_3d_axes(session, capsys):
     session._request = lambda *a, **k: {}
     ax = sp.subplot3d(1, 1, 1)

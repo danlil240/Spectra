@@ -25,6 +25,7 @@
 #include "io/svg_label_metrics.hpp"
 #include "core/text_metrics.hpp"
 #include "core/utf8_path.hpp"
+#include "io/write_file.hpp"
 #include "render/text_fit.hpp"
 #include "core/legend_layout.hpp"
 
@@ -36,6 +37,10 @@
 #define STBTT_STATIC
 #define STB_TRUETYPE_IMPLEMENTATION
 #include <stb_truetype.h>
+#ifdef __linux__
+    #include <csignal>
+    #include <sys/resource.h>
+#endif
 #if defined(__GNUC__)
     #pragma GCC diagnostic pop
 #endif
@@ -1971,3 +1976,55 @@ TEST(SvgExport, ALongPathIsAsShortAsItLooks)
 }
 
 }   // namespace spectra
+
+TEST(ExportFiles, AFailedWriteLeavesTheOldFile)
+{
+    namespace fs       = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "spectra_export_files";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const fs::path file = dir / "a.svg";
+    const auto     text = [&]
+    {
+        std::ifstream in(file, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+
+    EXPECT_TRUE(spectra::io::write_file(file.string(), "first"));
+    EXPECT_EQ(text(), "first");
+    EXPECT_TRUE(spectra::io::write_file(file.string(), "second"));
+    EXPECT_EQ(text(), "second");
+    EXPECT_FALSE(fs::exists(dir / "a.svg.part"));
+    EXPECT_FALSE(spectra::io::write_file((dir / "none" / "a.svg").string(), "x"));
+
+#ifdef __linux__
+    // No room for the new picture: files of this process end at 64 KiB.
+    rlimit before{};
+    ASSERT_EQ(getrlimit(RLIMIT_FSIZE, &before), 0);
+    const rlimit small{64 * 1024, before.rlim_max};
+    const auto   handler = std::signal(SIGXFSZ, SIG_IGN);
+    ASSERT_EQ(setrlimit(RLIMIT_FSIZE, &small), 0);
+    const bool written = spectra::io::write_file(file.string(), std::string(100 * 1024, 'x'));
+    setrlimit(RLIMIT_FSIZE, &before);
+    std::signal(SIGXFSZ, handler);
+    EXPECT_FALSE(written);
+    EXPECT_EQ(text(), "second");
+    EXPECT_FALSE(fs::exists(dir / "a.svg.part"));
+#endif
+
+    fs::remove_all(dir);
+}
+
+#ifdef __linux__
+TEST(ExportFiles, AFullDiskIsAFailure)
+{
+    if (!std::filesystem::exists("/dev/full"))
+        GTEST_SKIP();
+    spectra::Figure fig;
+    auto&           ax = fig.subplot(1, 1, 1);
+    ax.title("small enough to stay in the buffer until the file is closed");
+    EXPECT_FALSE(spectra::SvgExporter::write_svg("/dev/full", fig));
+    const std::vector<uint8_t> dot(4, 255);
+    EXPECT_FALSE(spectra::ImageExporter::write_png("/dev/full", dot.data(), 1, 1));
+}
+#endif

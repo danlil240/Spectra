@@ -385,8 +385,8 @@ jobs:
           path: build/*.tar.gz
 
   # ─── Windows Package (installer + .zip, EXPERIMENTAL) ──────────────────
-  # The multiproc backend does not run on Windows (no Unix domain socket
-  # daemon), so no Windows backend archive is published.
+  # The .zip contains spectra-backend and spectra-window too, so Windows has no
+  # backend archive of its own.
   package-windows:
     needs: ci-gate
     runs-on: windows-2022
@@ -451,7 +451,7 @@ jobs:
             build/*.exe
 
   # ─── Python Wheels (cibuildwheel) ───────────────────────────────────────
-  # The Windows wheel holds only the library: the multiproc backend does not run there.
+  # The Windows wheel has the backend and its window program, but not the app.
   python-wheels:
     needs: ci-gate
     uses: ./.github/workflows/wheels.yml
@@ -682,8 +682,7 @@ jobs:
 
       # Homebrew and AUR build from the GitHub source tarball of the tag; fill in
       # its real sha256 and attach the rendered manifests as release assets.
-      # (Scoop is skipped: its manifest only ships the multiproc backend .exe
-      # files, which do not work on Windows.)
+      # (Scoop is skipped: its manifest has never been tried.)
       - name: Render package manifests (Homebrew, AUR)
         env:
           TAG: ${{ github.ref_name }}
@@ -796,8 +795,8 @@ jobs:
             ```
             pip install spectra-plot
             ```
-            On Windows the package saves figures and shows them in notebooks; for
-            plot windows, install it inside WSL2.
+            On Windows (10 version 1803 or newer) the package opens plot windows and
+            saves figures; the Spectra app is a separate download, see below.
 
             **Rust:** `cargo add spectra-plot --git https://github.com/${{ github.repository }} --tag ${{ github.ref_name }}`
 
@@ -820,8 +819,8 @@ jobs:
 
             **Windows (experimental):** run `spectra-${{ steps.version.outputs.version }}-win64.exe`,
             which adds Spectra to the Start menu. `spectra-${{ steps.version.outputs.version }}-win64.zip`
-            has the same files without an installer: the in-process app and the C++
-            library.
+            has the same files without an installer: the app, the backend for C++ and
+            Rust programs, and the C++ library.
 
             ### Add-ons
 

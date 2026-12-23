@@ -545,15 +545,25 @@ TEST_F(TimelineRuler, ShiftOrMiddleDragPansWithoutScrubbing)
 
 TEST_F(TimelineRuler, CtrlWheelZoomsAroundTheCursor)
 {
+    ImGuiIO& io = ImGui::GetIO();
     te_.set_duration(60.0f);
-    te_.set_view_range(10.0f, 20.0f);
-    ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true);
-    frame(300.0f);
-    ImGui::GetIO().AddMouseWheelEvent(0.0f, 1.0f);
-    frame(300.0f);
-    frame(300.0f);
-    const float span = te_.view_end() - te_.view_start();
-    EXPECT_LT(span, 9.5f);
-    EXPECT_NEAR(te_.view_start() + 0.3f * span, 13.0f, 0.02f);
+    for (const bool mac : {false, true})
+    {
+        SCOPED_TRACE(mac ? "macOS keys" : "other keys");
+        // ImGui swaps Cmd and Ctrl on macOS: there the key is Cmd.
+        io.ConfigMacOSXBehaviors = mac;
+        const ImGuiKey ctrl      = mac ? ImGuiMod_Super : ImGuiMod_Ctrl;
+        te_.set_view_range(10.0f, 20.0f);
+        io.AddKeyEvent(ctrl, true);
+        frame(300.0f);
+        io.AddMouseWheelEvent(0.0f, 1.0f);
+        frame(300.0f);
+        frame(300.0f);
+        const float span = te_.view_end() - te_.view_start();
+        EXPECT_LT(span, 9.5f);
+        EXPECT_NEAR(te_.view_start() + 0.3f * span, 13.0f, 0.02f);
+        io.AddKeyEvent(ctrl, false);
+        frame(300.0f);
+    }
 }
 #endif

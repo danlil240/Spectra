@@ -556,8 +556,9 @@ void TimelineEditor::draw(float width, float height)
     { return view_start_ + (sx - origin.x) / px_per_sec; };
 
     if (hovered && !held)
-        ImGui::SetTooltip(
-            "Click or drag to scrub (hold Alt for unsnapped)\nCtrl+wheel zooms, Shift+drag pans");
+        ImGui::SetTooltip("Click or drag to scrub (hold Alt for unsnapped)\n"
+                          "%s+wheel zooms, Shift+drag pans",
+                          io.ConfigMacOSXBehaviors ? "Cmd" : "Ctrl");
 
     if (hovered
         && (ImGui::IsMouseClicked(ImGuiMouseButton_Middle)

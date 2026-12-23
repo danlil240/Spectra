@@ -61,7 +61,12 @@ struct spectra::ImGuiIntegration::CsvLoadJob
 {
     std::string          path;
     std::atomic<float>   progress{0.0f};
+    std::atomic<bool>    cancel{false};
     std::future<CsvData> result;
+
+    // `result` waits for the worker: a closing window must not wait for the
+    // rest of the file.
+    ~CsvLoadJob() { cancel = true; }
 };
 
 // Portable conversion: VkRenderPass is a pointer on 64-bit, uint64_t on 32-bit.

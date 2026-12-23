@@ -2265,7 +2265,8 @@ void ImGuiIntegration::load_csv_into_dialog(const std::string& path)
     csv_load_->path = path;
     csv_load_->result =
         std::async(std::launch::async,
-                   [path, progress = &csv_load_->progress]() { return parse_csv(path, progress); });
+                   [path, progress = &csv_load_->progress, cancel = &csv_load_->cancel]()
+                   { return parse_csv(path, progress, cancel); });
 }
 
 void ImGuiIntegration::finish_csv_load(const std::string& path, std::shared_ptr<const CsvData> data)

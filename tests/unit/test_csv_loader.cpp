@@ -6,7 +6,9 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <future>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -570,6 +572,25 @@ TEST(CsvDates, TimesAloneRunPastMidnight)
         spectra::parse_csv_text("t,v\n23:59:59.5,1\n00:00:00.5,2\n00:01,3\n");
     EXPECT_TRUE(d.is_datetime(0));
     EXPECT_EQ(d.columns[0], (std::vector<double>{86399.5, 86400.5, 86460.0}));
+}
+
+TEST(CsvLoader, ACancelledParseStopsSoonWithoutData)
+{
+    std::string text = "t,v\n";
+    for (int i = 0; i < 400'000; ++i)
+        text += std::to_string(i) + "," + std::to_string(i * 0.5) + "\n";
+    std::atomic<float> progress{0.0f};
+    std::atomic<bool>  cancel{false};
+    auto               parsing = std::async(std::launch::async,
+                              [&] { return spectra::parse_csv_text(text, &progress, &cancel); });
+    while (progress.load() == 0.0f)
+        std::this_thread::yield();
+    cancel                 = true;
+    const spectra::CsvData d = parsing.get();
+    EXPECT_EQ(d.error, "Cancelled");
+    EXPECT_EQ(d.num_rows, 0u);
+    EXPECT_TRUE(d.columns.empty());
+    EXPECT_LT(progress.load(), 1.0f);
 }
 
 TEST(CsvDates, OtherTextIsNoDate)

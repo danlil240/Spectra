@@ -1,5 +1,6 @@
 #include "document_tracker.hpp"
 
+#include <algorithm>
 #include <cstring>
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
@@ -137,7 +138,7 @@ bool DocumentTracker::detect(const Snapshot& now)
         if (it == figures_.end())
         {
             // A figure that appeared since the last check (structure tracks it).
-            figures_[id] = Entry{fp, fp, false};
+            figures_[id] = Entry{fp, fp, false, true};
             continue;
         }
         changed = check(it->second, fp) || changed;
@@ -181,8 +182,12 @@ void DocumentTracker::absorb(const Snapshot& now)
 void DocumentTracker::mark_saved(const Snapshot& now)
 {
     figures_.clear();
+    saved_ids_.clear();
     for (const auto& [id, fp] : now.figures)
+    {
         figures_[id] = Entry{fp, fp, false};
+        saved_ids_.push_back(id);
+    }
     structure_   = Entry{now.structure, now.structure, false};
     initialized_ = true;
     forced_      = false;
@@ -194,7 +199,7 @@ bool DocumentTracker::is_modified() const
         return true;
     for (const auto& [id, e] : figures_)
     {
-        if (e.modified)
+        if (e.modified || e.unfiled)
             return true;
     }
     return false;
@@ -207,15 +212,39 @@ bool DocumentTracker::is_figure_modified(FigureId id) const
         return false;
     // A document-wide mark (restored autosave, merged open) cannot say which
     // figure changed: treat every figure as modified so closing one prompts.
-    return forced_ || it->second.modified;
+    return forced_ || it->second.modified || it->second.unfiled;
 }
 
 size_t DocumentTracker::modified_figure_count() const
 {
     size_t n = 0;
     for (const auto& [id, e] : figures_)
-        n += e.modified ? 1 : 0;
+        n += (e.modified || e.unfiled) ? 1 : 0;
     return n;
+}
+
+bool DocumentTracker::was_saved(FigureId id) const
+{
+    return std::find(saved_ids_.begin(), saved_ids_.end(), id) != saved_ids_.end();
+}
+
+DocumentTracker::Entry DocumentTracker::take_figure(FigureId id)
+{
+    auto it = figures_.find(id);
+    if (it == figures_.end())
+        return {};
+    const Entry entry = it->second;
+    figures_.erase(it);
+    return entry;
+}
+
+void DocumentTracker::put_figure(FigureId id, const Entry& entry, const Snapshot& now)
+{
+    // A window that was just made has no baseline yet; without one the next
+    // check would call everything saved.
+    if (!initialized_)
+        mark_saved(now);
+    figures_[id] = entry;
 }
 
 }   // namespace spectra

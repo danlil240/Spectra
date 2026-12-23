@@ -299,22 +299,12 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
                      uint32_t    h     = fig ? fig->height() : 600;
                      std::string title = fig_mgr.get_title(fig_id);
 
-                     FigureState state = fig_mgr.remove_figure(fig_id);
-
-                     auto& pf = src_wctx->assigned_figures;
-                     pf.erase(std::remove(pf.begin(), pf.end(), fig_id), pf.end());
-                     if (src_wctx->active_figure_id == fig_id)
-                         src_wctx->active_figure_id = pf.empty() ? INVALID_FIGURE_ID : pf.front();
-
-                     auto* new_wctx = window_mgr->create_window_with_ui(w, h, title, fig_id);
-                     if (new_wctx && new_wctx->ui_ctx && new_wctx->ui_ctx->fig_mgr)
-                     {
-                         auto* new_fm              = new_wctx->ui_ctx->fig_mgr;
-                         new_fm->state(fig_id)     = std::move(state);
-                         std::string correct_title = new_fm->get_title(fig_id);
-                         if (new_fm->tab_bar())
-                             new_fm->tab_bar()->set_tab_title(0, correct_title);
-                     }
+                     window_mgr->detach_figure(fig_id,
+                                               w,
+                                               h,
+                                               title,
+                                               WindowManager::WINDOW_POS_AUTO,
+                                               WindowManager::WINDOW_POS_AUTO);
                  }
              }});
     }

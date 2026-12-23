@@ -9,6 +9,7 @@
 #include "render/vulkan/vk_backend.hpp"
 #include "render/vulkan/window_context.hpp"
 #include "ui/app/window_ui_context.hpp"
+#include "ui/app/window_ui_context_runtime.hpp"
 #include "ui/theme/theme.hpp"
 
 #ifdef SPECTRA_USE_GLFW
@@ -106,7 +107,9 @@ WindowContext* WindowManager::detach_figure(FigureId           figure_id,
 
 #ifdef SPECTRA_USE_IMGUI
     FigureState moved_state;
+    MovedFigure moved;
     bool        have_moved_state = false;
+    Figure*     moved_figure     = registry_ ? registry_->get(figure_id) : nullptr;
 #endif
     // Release the figure from its previous window only once the new one exists.
     if (src_wctx)
@@ -114,6 +117,7 @@ WindowContext* WindowManager::detach_figure(FigureId           figure_id,
 #ifdef SPECTRA_USE_IMGUI
         if (src_wctx->ui_ctx && src_wctx->ui_ctx->fig_mgr)
         {
+            moved          = begin_figure_move(*src_wctx->ui_ctx, figure_id, moved_figure);
             auto& src_dock = src_wctx->ui_ctx->dock_system;
             if (src_dock.is_split())
             {
@@ -146,6 +150,11 @@ WindowContext* WindowManager::detach_figure(FigureId           figure_id,
         std::string correct_title = new_fm->get_title(figure_id);
         if (new_fm->tab_bar())
             new_fm->tab_bar()->set_tab_title(0, correct_title);
+        finish_figure_move(src_wctx->ui_ctx.get(),
+                           wctx->ui_ctx.get(),
+                           figure_id,
+                           moved_figure,
+                           std::move(moved));
     }
 #endif
 
@@ -219,6 +228,8 @@ bool WindowManager::move_figure(FigureId figure_id, uint32_t from_window_id, uin
     if (from_wctx->ui_ctx && from_wctx->ui_ctx->fig_mgr)
     {
         // Remove from source FigureManager (preserves FigureState, does NOT unregister)
+        Figure*     moved_figure = registry_ ? registry_->get(figure_id) : nullptr;
+        MovedFigure moved        = begin_figure_move(*from_wctx->ui_ctx, figure_id, moved_figure);
         FigureState transferred_state = from_wctx->ui_ctx->fig_mgr->remove_figure(figure_id);
 
         // Remove from source DockSystem split panes if active (preserve sibling tabs!)
@@ -258,6 +269,12 @@ bool WindowManager::move_figure(FigureId figure_id, uint32_t from_window_id, uin
                 dst_dock.set_active_figure_index(figure_id);
             }
         }
+
+        finish_figure_move(from_wctx->ui_ctx.get(),
+                           to_wctx->ui_ctx.get(),
+                           figure_id,
+                           moved_figure,
+                           std::move(moved));
 
         // Update InputHandler in target window
         if (to_wctx->ui_ctx)

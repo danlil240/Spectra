@@ -93,6 +93,11 @@ class WindowManager
     // time.  Cancel on a prompt leaves every window open as it was.
     void request_quit();
 
+    // UI of the first open figure window, or nullptr when there is none.  Any
+    // window can close first (they are peers), so ask again after every
+    // process_pending_closes() instead of keeping the pointer.
+    WindowUIContext* first_ui_context() const;
+
     // Unsaved-changes guard for closing @p wctx: true = close now.  A window
     // whose document is modified shows Save / Don't Save / Cancel instead and
     // closes itself once the user picks Save or Don't Save.
@@ -100,6 +105,10 @@ class WindowManager
     // The same guard for one close / quit attempt; @p again runs once the
     // user picks Save or Don't Save.
     bool confirm_close(WindowContext& wctx, std::function<void()> again, uint64_t attempt);
+
+    // The last figure of @p wctx went to another window: hides the window now
+    // and destroys it with the next process_pending_closes(), without asking.
+    void retire_window(WindowContext& wctx);
 
     // Destroy a window immediately.  Waits for GPU idle on that window's
     // resources before cleanup.  Do NOT call while iterating windows().

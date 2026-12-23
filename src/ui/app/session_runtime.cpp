@@ -15,6 +15,7 @@
 #include <spectra/figure_registry.hpp>
 #include "ui/input/input.hpp"
 #include "window_ui_context.hpp"
+#include "window_ui_context_runtime.hpp"
 
 #ifdef SPECTRA_USE_GLFW
     #define GLFW_INCLUDE_NONE
@@ -763,6 +764,10 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                 continue;
             auto* src_fm = src_wctx->ui_ctx->fig_mgr;
 
+            Figure*     moved_figure   = registry_.get(pd.figure_id);
+            MovedFigure moved          = begin_figure_move(*src_wctx->ui_ctx,
+                                                  pd.figure_id,
+                                                  moved_figure);
             FigureState detached_state = src_fm->remove_figure(pd.figure_id);
 
             // Remove figure from dock system split panes
@@ -784,17 +789,8 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             if (src_wctx->active_figure_id == pd.figure_id)
                 src_wctx->active_figure_id = pf.empty() ? INVALID_FIGURE_ID : pf.front();
 
-            // Hide (don't destroy) empty windows — full destroy during the
-            // main loop can crash when the primary ImGui context is torn down.
-            if (pf.empty() && src_wctx->glfw_window)
-            {
-    #ifdef SPECTRA_USE_GLFW
-                glfwHideWindow(static_cast<GLFWwindow*>(src_wctx->glfw_window));
-    #elif defined(SPECTRA_USE_SDL3)
-                SDL_HideWindow(static_cast<SDL_Window*>(src_wctx->glfw_window));
-    #endif
-                src_wctx->should_close = true;
-            }
+            if (pf.empty())
+                window_mgr->retire_window(*src_wctx);
 
             auto* new_wctx = window_mgr->detach_figure(pd.figure_id,
                                                        pd.width,
@@ -811,6 +807,11 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                 if (new_fm->tab_bar())
                     new_fm->tab_bar()->set_tab_title(0, correct_title);
             }
+            finish_figure_move(src_wctx->ui_ctx.get(),
+                               new_wctx ? new_wctx->ui_ctx.get() : nullptr,
+                               pd.figure_id,
+                               moved_figure,
+                               std::move(moved));
 
             frame_state.active_figure_id = src_fm->active_index();
             frame_state.active_figure    = registry_.get(frame_state.active_figure_id);
@@ -865,6 +866,10 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             auto* dst_fm = dst_wctx->ui_ctx->fig_mgr;
 
             // Remove from source
+            Figure*     moved_figure = registry_.get(pm.figure_id);
+            MovedFigure moved        = begin_figure_move(*src_wctx->ui_ctx,
+                                                  pm.figure_id,
+                                                  moved_figure);
             FigureState moved_state = src_fm->remove_figure(pm.figure_id);
             auto&       src_dock    = src_wctx->ui_ctx->dock_system;
             if (src_dock.is_split())
@@ -884,17 +889,8 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             if (src_wctx->active_figure_id == pm.figure_id)
                 src_wctx->active_figure_id = spf.empty() ? INVALID_FIGURE_ID : spf.front();
 
-            // Hide (don't destroy) empty windows — full destroy during the
-            // main loop can crash when the primary ImGui context is torn down.
-            if (spf.empty() && src_wctx->glfw_window)
-            {
-    #ifdef SPECTRA_USE_GLFW
-                glfwHideWindow(static_cast<GLFWwindow*>(src_wctx->glfw_window));
-    #elif defined(SPECTRA_USE_SDL3)
-                SDL_HideWindow(static_cast<SDL_Window*>(src_wctx->glfw_window));
-    #endif
-                src_wctx->should_close = true;
-            }
+            if (spf.empty())
+                window_mgr->retire_window(*src_wctx);
 
             // Add figure to the dock system so it appears in split views.
             // IMPORTANT: save the dock active figure BEFORE add_figure(),
@@ -909,6 +905,11 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             dst_fm->queue_switch(pm.figure_id);
             dst_wctx->assigned_figures.push_back(pm.figure_id);
             dst_wctx->active_figure_id = pm.figure_id;
+            finish_figure_move(src_wctx->ui_ctx.get(),
+                               dst_wctx->ui_ctx.get(),
+                               pm.figure_id,
+                               moved_figure,
+                               std::move(moved));
 
             // drop_zone: 0=None/Center(add tab), 1=Left, 2=Right, 3=Top, 4=Bottom, 5=Center
             // Use the figure in the pane the cursor was actually over (target_figure_id)

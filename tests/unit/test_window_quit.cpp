@@ -285,4 +285,94 @@ TEST_F(WindowQuit, AnswersFromACancelledExitDoNotCarryOver)
     steps(1);
 }
 
+// Tearing a tab off (or moving it) starts a new window: the unsaved changes of
+// the figure go with it, so closing that window asks.
+TEST_F(WindowQuit, TornOffFigureKeepsItsUnsavedChanges)
+{
+    WindowManager*   wm       = app_->window_manager();
+    WindowContext*   main_win = wm->windows().front();
+    WindowUIContext& ui       = *main_win->ui_ctx;
+    const FigureId   first    = ui.fig_mgr->active_index();
+    ASSERT_TRUE(ui.cmd_registry.execute("figure.new"));
+    steps(3);
+    ASSERT_EQ(ui.fig_mgr->count(), 2u);
+
+    // An edit of the user.
+    ui.fig_mgr->get_figure(first)->axes_mut()[0]->title("edited");
+    steps(2);
+    ASSERT_TRUE(ui.document.is_figure_modified(first));
+
+    app_->session()->queue_detach({first, 640, 480, "torn", 50, 50});
+    steps(4);
+    ASSERT_EQ(wm->window_count(), 2u);
+    WindowContext* torn = wm->windows().back();
+    ASSERT_TRUE(torn != main_win && torn->ui_ctx);
+    ASSERT_TRUE(torn->ui_ctx->document.is_modified()) << "the edit was thrown away";
+
+    wm->request_close(torn->id);
+    steps(2);
+    ASSERT_EQ(wm->window_count(), 2u);
+    EXPECT_TRUE(torn->ui_ctx->document.prompt().is_open());
+    torn->ui_ctx->document.resolve_prompt(UnsavedChangesPrompt::Choice::Cancel);
+}
+
+// The last tab of a window dropped on another window: the empty window goes
+// away, asks nothing, and File > Exit still works.
+TEST_F(WindowQuit, WindowWhoseLastTabMovedAwayIsGone)
+{
+    WindowManager*   wm       = app_->window_manager();
+    WindowContext*   main_win = wm->windows().front();
+    WindowUIContext& ui       = *main_win->ui_ctx;
+    ASSERT_TRUE(ui.cmd_registry.execute("app.new_window"));
+    steps(3);
+    ASSERT_EQ(wm->window_count(), 2u);
+    WindowContext* second = wm->windows().back();
+    const FigureId moved  = second->ui_ctx->fig_mgr->figure_ids().front();
+    second->ui_ctx->document.mark_modified();
+
+    app_->session()->queue_move({moved, main_win->id, 0, 0.0f, 0.0f, INVALID_FIGURE_ID});
+    steps(4);
+    ASSERT_EQ(wm->window_count(), 1u) << "the hidden empty window is still there";
+    EXPECT_TRUE(ui.document.is_modified()) << "the moved figure lost its unsaved state";
+
+    ASSERT_TRUE(ui.cmd_registry.execute("app.quit"));
+    steps(2);
+    ASSERT_TRUE(ui.document.prompt().is_open());
+    ui.document.resolve_prompt(UnsavedChangesPrompt::Choice::DontSave);
+    app_->step();
+    EXPECT_EQ(wm->window_count(), 0u);
+}
+
+// The first window closes while the second stays: nothing keeps using the UI
+// of the closed one.
+TEST_F(WindowQuit, UiContextIsThatOfAnOpenWindow)
+{
+    WindowManager*   wm       = app_->window_manager();
+    WindowContext*   main_win = wm->windows().front();
+    WindowUIContext& ui       = *main_win->ui_ctx;
+    EXPECT_EQ(app_->ui_context(), &ui);
+    ASSERT_TRUE(ui.cmd_registry.execute("app.new_window"));
+    steps(3);
+    ASSERT_EQ(wm->window_count(), 2u);
+    WindowContext*   second = wm->windows().back();
+    WindowUIContext* ui2    = second->ui_ctx.get();
+
+    // On its way out already counts as closed.
+    main_win->should_close = true;
+    EXPECT_EQ(wm->first_ui_context(), ui2);
+    main_win->should_close = false;
+
+    ui.document.absorb_external_changes();
+    wm->request_close(main_win->id);
+    steps(2);
+    ASSERT_EQ(wm->window_count(), 1u);
+    EXPECT_EQ(app_->ui_context(), ui2);
+
+    ui2->document.absorb_external_changes();
+    wm->request_close(second->id);
+    app_->step();
+    EXPECT_EQ(wm->window_count(), 0u);
+    EXPECT_EQ(app_->ui_context(), nullptr);
+}
+
 #endif   // SPECTRA_USE_GLFW && SPECTRA_USE_IMGUI

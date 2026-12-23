@@ -117,6 +117,16 @@ WindowContext* WindowManager::find_window_for(const WindowUIContext* ui) const
     return nullptr;
 }
 
+WindowUIContext* WindowManager::first_ui_context() const
+{
+    for (const auto* wctx : active_ptrs_)
+    {
+        if (wctx && wctx->ui_ctx && !wctx->should_close && !wctx->is_preview && !wctx->is_panel)
+            return wctx->ui_ctx.get();
+    }
+    return nullptr;
+}
+
 bool WindowManager::close_window_with_last_figure(const WindowUIContext* ui)
 {
     WindowContext* wctx = find_window_for(ui);

@@ -282,6 +282,19 @@ void WindowManager::close_step(uint32_t window_id, uint64_t attempt)
     pending_close_ids_.push_back(window_id);
 }
 
+void WindowManager::retire_window(WindowContext& wctx)
+{
+#ifdef SPECTRA_USE_GLFW
+    if (wctx.glfw_window)
+        glfwHideWindow(static_cast<GLFWwindow*>(wctx.glfw_window));
+#elif defined(SPECTRA_USE_SDL3)
+    if (wctx.glfw_window)
+        SDL_HideWindow(static_cast<SDL_Window*>(wctx.glfw_window));
+#endif
+    wctx.should_close = true;
+    pending_close_ids_.push_back(wctx.id);
+}
+
 void WindowManager::request_quit()
 {
     quit_step(next_close_attempt_++);
@@ -295,7 +308,9 @@ void WindowManager::quit_step(uint64_t attempt)
     const std::vector<WindowContext*> windows = active_ptrs_;
     for (WindowContext* wctx : windows)
     {
-        if (wctx && !confirm_close(*wctx, [this, attempt]() { quit_step(attempt); }, attempt))
+        // A window on its way out is hidden: a prompt in it is never answered.
+        if (wctx && !wctx->should_close
+            && !confirm_close(*wctx, [this, attempt]() { quit_step(attempt); }, attempt))
         {
             // The prompt is in that window: bring it to the front.
 #ifdef SPECTRA_USE_GLFW
@@ -371,6 +386,9 @@ void WindowManager::destroy_window(uint32_t window_id)
 #endif
         for (FigureId fig_id : wctx.assigned_figures)
         {
+            // Another window may have shown this figure before: its undo steps
+            // and axis links must not outlive it.
+            clear_figure_caches(registry_->get(fig_id));
             if (figure_unregistering_handler_)
             {
                 if (Figure* fig = registry_->get(fig_id))

@@ -420,6 +420,7 @@ set(SPECTRA_UNIT_TESTS
     test_tab_title_fit
     test_embed_annotations_c
     test_embed_properties_c
+    test_figure_handover
 )
 
 # Mock transform plugin — shared library loaded by test_plugin_transforms

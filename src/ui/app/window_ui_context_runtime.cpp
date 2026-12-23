@@ -18,6 +18,37 @@
 namespace spectra
 {
 
+MovedFigure begin_figure_move(WindowUIContext& from, FigureId id, const Figure* figure)
+{
+    MovedFigure moved;
+    moved.document = from.document.hand_over_figure(id);
+    if (figure && from.data_interaction)
+        moved.overlays = from.data_interaction->capture_overlay_snapshot(*figure);
+    return moved;
+}
+
+void finish_figure_move(WindowUIContext* from,
+                        WindowUIContext* to,
+                        FigureId         id,
+                        Figure*          figure,
+                        MovedFigure      moved)
+{
+    if (from)
+    {
+        // The old window must not keep data tips or legend state of a figure
+        // it no longer shows (and that the new window may destroy).
+        if (figure && from->data_interaction)
+            from->data_interaction->clear_figure_cache(figure);
+        from->document.hand_over_done();
+    }
+    if (to)
+    {
+        if (figure && to->data_interaction)
+            to->data_interaction->append_overlay_snapshot(moved.overlays, *figure);
+        to->document.adopt_figure(id, std::move(moved.document));
+    }
+}
+
 namespace
 {
 

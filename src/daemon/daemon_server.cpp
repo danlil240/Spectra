@@ -409,6 +409,20 @@ void redistribute_orphaned_figures(DaemonContext& ctx, const std::vector<uint64_
     }
 }
 
+void end_apps_without_windows(DaemonContext& ctx)
+{
+    if (!ctx.graph.is_empty())   // also a window that is still starting is in it
+        return;
+    for (auto& c : ctx.clients)
+    {
+        if (!c.has_windows)
+            continue;
+        c.has_windows = false;
+        if (c.conn && c.conn->is_open())
+            send_close_window(*c.conn, c.window_id, ctx.graph.session_id(), "windows_closed");
+    }
+}
+
 void release_client_slot(DaemonContext& ctx, ClientSlot& slot, const std::string& reason)
 {
     if (slot.window_id != ipc::INVALID_WINDOW)

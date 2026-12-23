@@ -137,6 +137,7 @@ set(SPECTRA_UNIT_TESTS
     test_ui_bridge
     test_dual_mode
     test_publish_pacer
+    test_app_windows
     test_bugfix_data
     test_bugfix_embed
     test_bugfix_io_misc
@@ -661,7 +662,7 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
         continue()
     endif()
     # The backend's message handlers on socket pairs, built with spectra-backend.
-    if(_test MATCHES "^test_(daemon_refusals|publish_pacer|get_document)$" AND NOT TARGET spectra-backend)
+    if(_test MATCHES "^test_(daemon_refusals|publish_pacer|get_document|app_windows)$" AND NOT TARGET spectra-backend)
         continue()
     endif()
     # test_multi_window provides its own main() to avoid multi-VkInstance teardown
@@ -704,7 +705,7 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
             target_include_directories(unit_${_test} SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb)
         endif()
         # The backend's message handlers (spectra-backend without its main()).
-        if(_test MATCHES "^test_(daemon_refusals|publish_pacer|get_document)$")
+        if(_test MATCHES "^test_(daemon_refusals|publish_pacer|get_document|app_windows)$")
             # Single-threaded socket tests: a send that blocks fails, never hangs CI.
             set_tests_properties(unit_${_test} PROPERTIES TIMEOUT 120)
             target_sources(unit_${_test} PRIVATE

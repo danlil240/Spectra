@@ -394,6 +394,8 @@ HandleResult handle_state_snapshot(DaemonContext& ctx, ClientSlot& slot, const i
                                   fig.title.empty() ? default_figure_title(i + 1) : fig.title);
     }
 
+    slot.has_windows = true;
+
     // Group figures by window_group and spawn one agent per group.
     std::unordered_map<uint32_t, std::vector<size_t>> groups;
     std::vector<size_t>                               ungrouped;

@@ -489,6 +489,7 @@ int main(int argc, char* argv[])
 
         // --- Heartbeat monitor: stale agents + process reaping ---
         heartbeat.tick(ctx);
+        end_apps_without_windows(ctx);
 
         // --- Shutdown rule for auto-spawned daemons: exit when no window is
         // left and no Python client or publisher is connected, after at least

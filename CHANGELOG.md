@@ -112,6 +112,8 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- A C++ app that shows its figures through `spectra-backend` ends when its windows are closed. Since 0.5.1 it
+  kept running, and its backend with it.
 - A heatmap shows the value of every cell or of none. When the cells were about as wide as the numbers,
   only the narrower numbers were printed.
 - Windows: a program that uses Spectra as a library can save figures under any file name; letters

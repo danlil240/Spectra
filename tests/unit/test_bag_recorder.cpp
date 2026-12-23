@@ -1127,10 +1127,11 @@ TEST_F(BagRecorderTest, RequestStopWritesTheRestInTheBackground)
             while (hold)
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
         });
-    ASSERT_TRUE(rec.start(path, {"/rec_bg"})) << rec.last_error();
+    // No ASSERT while the callback holds: leaving the test here would wait for it forever.
+    EXPECT_TRUE(rec.start(path, {"/rec_bg"})) << rec.last_error();
     const uint8_t bytes[8] = {0};
     for (int i = 0; i < 5; ++i)
-        ASSERT_TRUE(rec.enqueue_message("/rec_bg", 1 + i, bytes, sizeof(bytes)));
+        EXPECT_TRUE(rec.enqueue_message("/rec_bg", 1 + i, bytes, sizeof(bytes)));
 
     rec.request_stop();
     EXPECT_EQ(rec.state(), RecordingState::Stopping);

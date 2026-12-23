@@ -218,6 +218,13 @@ class ULogRows
             std::memcpy(arena_.data() + at, data, len < stride_ ? len : stride_);
     }
 
+    // Room for `rows` records in all, so that a long topic is not copied as it grows.
+    void reserve(size_t rows, size_t stride)
+    {
+        timestamps_.reserve(rows);
+        arena_.reserve(rows * stride);
+    }
+
     void shrink_to_fit()
     {
         timestamps_.shrink_to_fit();
@@ -571,6 +578,9 @@ class ULogReader
 
     // msg_id → series (nullptr when unsubscribed); points into data_ nodes.
     std::vector<ULogTimeSeries*> by_msg_id_;
+    // While reading: how many records each message ID has, as far as the file is undamaged.
+    std::vector<size_t> rows_by_msg_id_;
+    void                count_rows(const uint8_t* data, size_t limit, size_t offset);
     size_t                       unknown_msg_id_count_{0};
 
     std::vector<ULogInfoMessage> info_messages_;

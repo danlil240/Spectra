@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <spectra/logger.hpp>
 #include <sstream>
 
@@ -478,6 +479,26 @@ static bool is_repeatable_command(const std::string& cmd_id)
 {
     return cmd_id.starts_with("view.pan_") || cmd_id == "view.zoom_in" || cmd_id == "view.zoom_out"
            || cmd_id == "anim.step_back" || cmd_id == "anim.step_forward";
+}
+
+int layout_shortcut_key(int key, const char* printed, const char* printed_by_a)
+{
+    // One ASCII character, or 0.
+    const auto single = [](const char* s) { return s && s[0] > 0 && s[1] == '\0' ? s[0] : '\0'; };
+    const auto letter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+
+    constexpr int first_printable = 39;   // GLFW_KEY_APOSTROPHE
+    constexpr int last_printable  = 96;   // GLFW_KEY_GRAVE_ACCENT
+    const bool    digit           = key >= '0' && key <= '9';
+    if (key < first_printable || key > last_printable || digit || !letter(single(printed_by_a)))
+        return key;
+    const char c = single(printed);
+    if (letter(c))
+        return c >= 'a' ? c - 'a' + 'A' : c;
+    // GLFW's codes for these are their ASCII values.
+    if (c != '\0' && std::strchr("`-=[]\\,;'./", c))
+        return c;
+    return key;
 }
 
 bool ShortcutManager::on_key(int key, int action, int mods)

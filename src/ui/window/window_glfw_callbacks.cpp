@@ -518,6 +518,14 @@ void WindowManager::glfw_key_callback(GLFWwindow* window,
             ImGui::SetCurrentContext(prev_ctx);
         return;
     }
+    // Shortcuts go by the printed letter, not by the position on a US keyboard.
+    int layout_key = key;
+        #ifndef __EMSCRIPTEN__
+    if (key != GLFW_KEY_UNKNOWN)
+        layout_key = layout_shortcut_key(key,
+                                         glfwGetKeyName(key, scancode),
+                                         glfwGetKeyName(GLFW_KEY_A, 0));
+        #endif
     bool is_app_shortcut = false;
     if (action == GLFW_PRESS_VAL_)
     {
@@ -527,7 +535,7 @@ void WindowManager::glfw_key_callback(GLFWwindow* window,
             is_app_shortcut =
                 ((mods & GLFW_MOD_CTRL_) != 0 || key == GLFW_KEY_DELETE_ || key == GLFW_KEY_ESC_);
     }
-    if (is_app_shortcut && shortcut_mgr.on_key(key, action, mods))
+    if (is_app_shortcut && shortcut_mgr.on_key(layout_key, action, mods))
     {
         if (prev_ctx)
             ImGui::SetCurrentContext(prev_ctx);
@@ -540,14 +548,14 @@ void WindowManager::glfw_key_callback(GLFWwindow* window,
             ImGui::SetCurrentContext(prev_ctx);
         return;
     }
-    if (shortcut_mgr.on_key(key, action, mods))
+    if (shortcut_mgr.on_key(layout_key, action, mods))
     {
         if (prev_ctx)
             ImGui::SetCurrentContext(prev_ctx);
         return;
     }
 
-    input_handler.on_key(key, action, mods);
+    input_handler.on_key(layout_key, action, mods);
 
     // Restore previous ImGui context
     if (prev_ctx)

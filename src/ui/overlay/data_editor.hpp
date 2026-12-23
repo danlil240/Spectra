@@ -19,6 +19,15 @@ class UndoManager;
 namespace spectra::ui
 {
 
+// Height of each of @p open tables that share @p avail, each with a line of
+// @p extra above it.  Never so low that only a few rows show: then the panel
+// scrolls.
+inline float data_table_height(float avail, float extra, int open)
+{
+    const float share = open > 0 ? avail / static_cast<float>(open) - extra : 0.0f;
+    return share < 200.0f ? 200.0f : share;
+}
+
 class DataEditor
 {
    public:
@@ -53,8 +62,8 @@ class DataEditor
    private:
     void draw_axes_selector(Figure& figure);
     void draw_series_selector(AxesBase& axes);
-    void draw_data_table_2d(Series& series, int series_idx, bool multi_series_mode);
-    void draw_data_table_3d(Series& series, int series_idx, bool multi_series_mode);
+    void draw_data_table_2d(Series& series, int series_idx, float table_h);
+    void draw_data_table_3d(Series& series, int series_idx, float table_h);
     // Runs @p change (a cell edit of point @p point of @p series) as one undo
     // step by node ID on the figure drawn (edit_structure(), a Points op), or
     // plainly without an undo manager.

@@ -123,17 +123,12 @@ fn shifted(values: &[f64], origin: f64) -> Vec<f64> {
     values.iter().map(|&v| v - origin).collect()
 }
 
-/// `values` as f32, for the 3D series (their samples are floats).
-fn floats(values: &[f64]) -> Vec<f32> {
-    values.iter().map(|&v| v as f32).collect()
-}
-
 /// `values` sorted ascending, with values within 1e-6 of the last kept one
 /// dropped (a meshgrid's repeated coordinate collapses to one).
-fn dedupe_sorted(values: &[f32]) -> Vec<f32> {
+fn dedupe_sorted(values: &[f64]) -> Vec<f64> {
     let mut sorted = values.to_vec();
-    sorted.sort_by(f32::total_cmp);
-    let mut out: Vec<f32> = Vec::with_capacity(sorted.len());
+    sorted.sort_by(f64::total_cmp);
+    let mut out: Vec<f64> = Vec::with_capacity(sorted.len());
     for &v in &sorted {
         if out.last().map_or(true, |&last| (v - last).abs() >= 1e-6) {
             out.push(v);
@@ -147,11 +142,11 @@ fn dedupe_sorted(values: &[f32]) -> Vec<f32> {
 /// (`cols`), the unique y values ascending (`rows`), and z row-major. A point
 /// within 1e-6 of an already kept coordinate lands in that coordinate's cell;
 /// cells no point lands in stay 0.
-fn surface_grid(x: &[f32], y: &[f32], z: &[f32]) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+fn surface_grid(x: &[f64], y: &[f64], z: &[f64]) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
     let ux = dedupe_sorted(x);
     let uy = dedupe_sorted(y);
     let (ncols, nrows) = (ux.len(), uy.len());
-    let mut zg = vec![0.0f32; nrows * ncols];
+    let mut zg = vec![0.0f64; nrows * ncols];
     for k in 0..z.len() {
         let ci = ux
             .partition_point(|&v| v < x[k] - 1e-6)
@@ -448,14 +443,13 @@ impl Series {
                 z.len()
             )));
         }
-        let (xs, ys, zs) = (floats(&x), floats(&y), floats(&z));
         let buf = match self.kind() {
-            SeriesKind::Scatter3d => samples::scatter3d(&xs, &ys, &zs, 0.0, 0.0),
+            SeriesKind::Scatter3d => samples::scatter3d(&x, &y, &z, 0.0, 0.0),
             SeriesKind::Surface => {
-                let (ux, uy, zg) = surface_grid(&xs, &ys, &zs);
+                let (ux, uy, zg) = surface_grid(&x, &y, &z);
                 samples::surface(&ux, &uy, &zg, 0.0, 0.0)
             }
-            _ => samples::line3d(&xs, &ys, &zs, 0.0, 0.0),
+            _ => samples::line3d(&x, &y, &z, 0.0, 0.0),
         };
         self.set_samples(&buf)?;
         self.state.has_data.store(!x.is_empty(), Ordering::SeqCst);
@@ -730,8 +724,8 @@ mod tests {
     #[test]
     fn surface_grid_from_a_meshgrid() {
         // 3 rows (y) x 4 cols (x), raveled row by row, points in any order.
-        let xg = [0.0f32, 1.0, 2.0, 3.0];
-        let yg = [10.0f32, 20.0, 30.0];
+        let xg = [0.0f64, 1.0, 2.0, 3.0];
+        let yg = [10.0f64, 20.0, 30.0];
         let mut x = Vec::new();
         let mut y = Vec::new();
         let mut z = Vec::new();
@@ -739,7 +733,7 @@ mod tests {
             for (c, &xc) in xg.iter().enumerate() {
                 x.push(xc);
                 y.push(yr);
-                z.push((r * 4 + c) as f32 + 1.0);
+                z.push((r * 4 + c) as f64 + 1.0);
             }
         }
         let order = [5, 0, 11, 2, 7, 1, 9, 3, 8, 4, 10, 6];
@@ -751,7 +745,7 @@ mod tests {
         let (ux, uy, zg) = surface_grid(&x, &y, &z);
         assert_eq!(ux, xg);
         assert_eq!(uy, yg);
-        assert_eq!(zg, (1..=12).map(|v| v as f32).collect::<Vec<_>>());
+        assert_eq!(zg, (1..=12).map(|v| v as f64).collect::<Vec<_>>());
     }
 
     #[test]

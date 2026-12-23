@@ -35,6 +35,7 @@ from spectra._codec import (
     decode_welcome,
 )
 from spectra import _protocol as P
+from spectra import _samples
 
 
 def write_payloads(out_dir: str) -> None:
@@ -83,7 +84,14 @@ def write_payloads(out_dir: str) -> None:
     with open(os.path.join(out_dir, "req_export_figure.bin"), "wb") as f:
         f.write(data)
 
-    print(f"Wrote 8 payload files to {out_dir}")
+    # samples_line3d.bin, samples_surface.bin — SeriesData with doubles
+    north = [5250000.01, 5250000.02]
+    with open(os.path.join(out_dir, "samples_line3d.bin"), "wb") as f:
+        f.write(_samples.line3d([0.1, 0.2], north, [1.0, 2.0]))
+    with open(os.path.join(out_dir, "samples_surface.bin"), "wb") as f:
+        f.write(_samples.surface([0.0, 1.0], north, [0.1, 0.2, 0.3, 0.4]))
+
+    print(f"Wrote 10 payload files to {out_dir}")
 
 
 def write_cpp_style_payloads(out_dir: str) -> None:

@@ -105,18 +105,32 @@ pub(crate) fn scatter(
     )
 }
 
+/// The vectors of a 3D axis: always the values as `f32`, and beside them as `f64`
+/// when that rounds one.
+fn axis_3d<'a>(
+    fbb: &mut FlatBufferBuilder<'a>,
+    values: &[f64],
+) -> (Vector<'a, f32>, Vector<'a, f64>) {
+    let floats: Vec<f32> = values.iter().map(|&v| v as f32).collect();
+    let doubles = (!crate::data::fits_f32(values)).then(|| fbb.create_vector(values));
+    (Some(fbb.create_vector(&floats)), doubles)
+}
+
 /// A 3D line: the samples' x, y and z values.
-pub(crate) fn line3d(x: &[f32], y: &[f32], z: &[f32], x_offset: f64, y_offset: f64) -> Vec<u8> {
-    let mut fbb = FlatBufferBuilder::with_capacity(128 + 4 * (x.len() + y.len() + z.len()));
-    let xv = fbb.create_vector(x);
-    let yv = fbb.create_vector(y);
-    let zv = fbb.create_vector(z);
+pub(crate) fn line3d(x: &[f64], y: &[f64], z: &[f64], x_offset: f64, y_offset: f64) -> Vec<u8> {
+    let mut fbb = FlatBufferBuilder::with_capacity(128 + 12 * (x.len() + y.len() + z.len()));
+    let (x, x64) = axis_3d(&mut fbb, x);
+    let (y, y64) = axis_3d(&mut fbb, y);
+    let (z, z64) = axis_3d(&mut fbb, z);
     let data = fb::Line3DData::create(
         &mut fbb,
         &fb::Line3DDataArgs {
-            x: Some(xv),
-            y: Some(yv),
-            z: Some(zv),
+            x,
+            y,
+            z,
+            x64,
+            y64,
+            z64,
         },
     );
     finish(
@@ -129,19 +143,22 @@ pub(crate) fn line3d(x: &[f32], y: &[f32], z: &[f32], x_offset: f64, y_offset: f
 }
 
 /// A 3D scatter: the samples' x, y and z values.
-pub(crate) fn scatter3d(x: &[f32], y: &[f32], z: &[f32], x_offset: f64, y_offset: f64) -> Vec<u8> {
-    let mut fbb = FlatBufferBuilder::with_capacity(128 + 4 * (x.len() + y.len() + z.len()));
-    let xv = fbb.create_vector(x);
-    let yv = fbb.create_vector(y);
-    let zv = fbb.create_vector(z);
+pub(crate) fn scatter3d(x: &[f64], y: &[f64], z: &[f64], x_offset: f64, y_offset: f64) -> Vec<u8> {
+    let mut fbb = FlatBufferBuilder::with_capacity(128 + 12 * (x.len() + y.len() + z.len()));
+    let (x, x64) = axis_3d(&mut fbb, x);
+    let (y, y64) = axis_3d(&mut fbb, y);
+    let (z, z64) = axis_3d(&mut fbb, z);
     let data = fb::Scatter3DData::create(
         &mut fbb,
         &fb::Scatter3DDataArgs {
-            x: Some(xv),
-            y: Some(yv),
-            z: Some(zv),
+            x,
+            y,
+            z,
             color_values: None,
             sizes: None,
+            x64,
+            y64,
+            z64,
         },
     );
     finish(
@@ -153,26 +170,29 @@ pub(crate) fn scatter3d(x: &[f32], y: &[f32], z: &[f32], x_offset: f64, y_offset
     )
 }
 
-/// A surface: the raveled meshgrid — all x, all y, and the row-major z
+/// A surface: the grid's x values, its y values, and the row-major z
 /// (`z[row * cols + col]`, cols = x_grid size).
 pub(crate) fn surface(
-    x_grid: &[f32],
-    y_grid: &[f32],
-    z: &[f32],
+    x_grid: &[f64],
+    y_grid: &[f64],
+    z: &[f64],
     x_offset: f64,
     y_offset: f64,
 ) -> Vec<u8> {
     let mut fbb =
-        FlatBufferBuilder::with_capacity(128 + 4 * (x_grid.len() + y_grid.len() + z.len()));
-    let xg = fbb.create_vector(x_grid);
-    let yg = fbb.create_vector(y_grid);
-    let zv = fbb.create_vector(z);
+        FlatBufferBuilder::with_capacity(128 + 12 * (x_grid.len() + y_grid.len() + z.len()));
+    let (x_grid, x_grid64) = axis_3d(&mut fbb, x_grid);
+    let (y_grid, y_grid64) = axis_3d(&mut fbb, y_grid);
+    let (z, z64) = axis_3d(&mut fbb, z);
     let data = fb::SurfaceData::create(
         &mut fbb,
         &fb::SurfaceDataArgs {
-            x_grid: Some(xg),
-            y_grid: Some(yg),
-            z: Some(zv),
+            x_grid,
+            y_grid,
+            z,
+            x_grid64,
+            y_grid64,
+            z64,
         },
     );
     finish(
@@ -626,6 +646,24 @@ mod tests {
             d.y_coords().unwrap().iter().collect::<Vec<_>>(),
             vec![-1.0, 1.0]
         );
+    }
+
+    #[test]
+    fn doubles_of_3d_series() {
+        let north = [5_250_000.01, 5_250_000.02];
+        let buf = line3d(&[0.5, 1.0], &north, &[0.1, 0.2], 0.0, 0.0);
+        let d = series(&buf).samples_as_line_3_ddata().unwrap();
+        // Floats for every backend, doubles beside those that floats round.
+        assert_eq!(d.x().unwrap().get(0), 0.5);
+        assert!(d.x64().is_none());
+        assert_eq!(d.y().unwrap().get(0), north[0] as f32);
+        assert_eq!(d.y64().unwrap().iter().collect::<Vec<_>>(), north);
+        assert_eq!(d.z64().unwrap().get(1), 0.2);
+
+        let buf = surface(&[0.0, 1.0], &north, &[0.1, 0.2, 0.3, 0.4], 0.0, 0.0);
+        let d = series(&buf).samples_as_surface_data().unwrap();
+        assert_eq!(d.y_grid64().unwrap().get(1), north[1]);
+        assert_eq!(d.z64().unwrap().get(3), 0.4);
     }
 
     #[test]

@@ -325,6 +325,8 @@ def sample_statements(target: str, field: dict, schema: dict) -> list[str]:
     t = field["type"]
     base = t["base_type"]
     lhs = f"{target}.{field['name']}" if not target.endswith("->") else target + field["name"]
+    if attrs(field).get("sample") == "none":   # hand code writes it only when needed
+        return []
     if base == "String":
         return [f'{lhs} = "{attrs(field).get("sample", field["name"])}";']
     if base == "Vector":

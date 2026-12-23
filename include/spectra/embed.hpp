@@ -57,7 +57,9 @@ struct EmbedConfig
 {
     uint32_t width  = 800;
     uint32_t height = 600;
-    uint32_t msaa   = 1;   // 1 = no MSAA, 4 = 4x MSAA
+    // Samples per pixel (1 = off, 4 = 4x), up to what the device has.  Smooths
+    // the edges of 3D surfaces and meshes; lines, markers and text always are.
+    uint32_t msaa = 1;
 
     // Reserved for zero-copy Vulkan interop via render_to_image(), which is
     // experimental and not implemented yet.  Leave false (default) and use

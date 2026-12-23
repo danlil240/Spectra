@@ -83,12 +83,15 @@ class PanelDriver
     PanelDriver(const PanelDriver&)            = delete;
     PanelDriver& operator=(const PanelDriver&) = delete;
 
-    void frame(ImVec2 mouse = ImVec2(-1.0f, -1.0f), bool down = false)
+    // @p text, if given, gets the text the frame draws.
+    void frame(ImVec2 mouse = ImVec2(-1.0f, -1.0f), bool down = false, std::string* text = nullptr)
     {
         ImGuiIO& io = ImGui::GetIO();
         io.AddMousePosEvent(mouse.x, mouse.y);
         io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
         ImGui::NewFrame();
+        if (text)
+            ImGui::LogToBuffer();
         // Dock the panel into a host dockspace, as spectra-px4's layout does:
         // a floating panel is treated as torn off and moved to an OS window.
         ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
@@ -102,6 +105,11 @@ class PanelDriver
         ImGui::End();
         ImGui::SetNextWindowDockID(dockspace, ImGuiCond_Always);
         panel_.draw();
+        if (text)
+        {
+            *text = GImGui->LogBuffer.c_str();
+            ImGui::LogFinish();
+        }
         ImGui::Render();
     }
 
@@ -384,4 +392,19 @@ TEST_F(Px4UlogSortingTest, ReopeningChangedLogResorts)
 
     std::error_code ec;
     fs::remove(tmp, ec);
+}
+
+// The Logs panel filters the tree with its own search box: the message for "no
+// match" names that text, not the panel's own (hidden, empty) filter box.
+TEST_F(Px4UlogSortingTest, NoMatchMessageNamesTheOuterSearchText)
+{
+    ULogFilePanel panel(reader_, fields_);
+    panel.set_external_filter("NoSuchTopic");
+    PanelDriver ui(panel);
+
+    std::string text;
+    ui.frame(ImVec2(-1.0f, -1.0f), false, &text);
+
+    EXPECT_NE(text.find("No topics or fields match \"NoSuchTopic\"."), std::string::npos) << text;
+    EXPECT_EQ(text.find("Every topic in this log is empty."), std::string::npos) << text;
 }

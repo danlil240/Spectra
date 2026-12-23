@@ -455,25 +455,23 @@ std::string AxisLinkManager::serialize(const AxesToIndex& mapper) const
     bool first = true;
     for (const auto& [id, group] : groups_)
     {
+        std::vector<int> members;
+        for (const auto& ref : group.members)
+        {
+            const Axes* ax  = ref.get();   // null: destroyed
+            const int   idx = ax ? mapper(ax) : -1;
+            if (idx >= 0)
+                members.push_back(idx);
+        }
+        if (members.size() < 2)
+            continue;   // links nothing (any more)
         if (!first)
             ss << ",";
         first = false;
         ss << "{\"id\":" << id << R"(,"name":")" << group.name << "\""
            << ",\"axis\":" << static_cast<int>(group.axis) << ",\"members\":[";
-        bool first_m = true;
-        for (const auto& ref : group.members)
-        {
-            const Axes* ax = ref.get();
-            if (ax == nullptr)
-                continue;   // Skip destroyed axes
-            int idx = mapper(ax);
-            if (idx < 0)
-                continue;   // Skip unmapped axes
-            if (!first_m)
-                ss << ",";
-            first_m = false;
-            ss << idx;
-        }
+        for (size_t i = 0; i < members.size(); ++i)
+            ss << (i ? "," : "") << members[i];
         ss << "]}";
     }
     ss << "]}";

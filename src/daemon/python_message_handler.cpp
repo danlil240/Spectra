@@ -502,6 +502,21 @@ HandleResult handle_req_remove_series(DaemonContext& ctx, ClientSlot& slot, cons
     return HandleResult::Continue;
 }
 
+// Closes window @p wid.  An agent process that was spawned but has not connected
+// yet closes when it says HELLO, or the window would open and stay.
+static void close_window(DaemonContext& ctx, ipc::WindowId wid, const std::string& reason)
+{
+    for (auto& c : ctx.clients)
+    {
+        if (c.window_id == wid && c.conn)
+        {
+            send_close_window(*c.conn, wid, ctx.graph.session_id(), reason);
+            return;
+        }
+    }
+    ctx.closing_windows.insert(wid);
+}
+
 HandleResult handle_req_close_figure(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg)
 {
     auto req = ipc::decode_req_close_figure(msg.payload);
@@ -535,26 +550,7 @@ HandleResult handle_req_close_figure(DaemonContext& ctx, ClientSlot& slot, const
         if (!has_fig)
             continue;
 
-        bool delivered = false;
-        for (auto& c : ctx.clients)
-        {
-            if (c.window_id == wid && c.conn)
-            {
-                ipc::Message close_msg;
-                close_msg.header.type        = ipc::MessageType::CMD_CLOSE_WINDOW;
-                close_msg.header.session_id  = ctx.graph.session_id();
-                close_msg.header.window_id   = wid;
-                close_msg.payload            = {};
-                close_msg.header.payload_len = 0;
-                c.conn->send(close_msg);
-                delivered = true;
-                break;
-            }
-        }
-        // The agent process was spawned but has not connected yet: close it
-        // when it says HELLO, or the window would open and stay.
-        if (!delivered)
-            ctx.closing_windows.insert(wid);
+        close_window(ctx, wid, "figure closed");
     }
 
     send_resp_ok(*slot.conn, ctx.graph.session_id(), msg.header.request_id);
@@ -810,8 +806,35 @@ HandleResult handle_req_destroy_figure(DaemonContext&      ctx,
 
     SPECTRA_LOG_DEBUG("daemon", "Python: REQ_DESTROY_FIGURE figure={}", req->figure_id);
 
+    std::vector<ipc::WindowId> windows;
+    for (auto wid : ctx.graph.all_window_ids())
+    {
+        const auto figs = ctx.graph.figures_for_window(wid);
+        if (std::find(figs.begin(), figs.end(), req->figure_id) != figs.end())
+            windows.push_back(wid);
+    }
+
     ctx.store.remove_figure(req->figure_id);
     ctx.graph.remove_figure(req->figure_id);
+
+    // A window that showed it goes on with its other figures, or closes.
+    for (auto wid : windows)
+    {
+        const auto left = ctx.graph.figures_for_window(wid);
+        if (left.empty())
+        {
+            close_window(ctx, wid, "figure destroyed");
+            continue;
+        }
+        for (auto& c : ctx.clients)
+        {
+            if (c.window_id != wid || !c.conn)
+                continue;
+            send_assign_figures(*c.conn, wid, ctx.graph.session_id(), left, left[0]);
+            send_figures(*c.conn, wid, ctx.graph.session_id(), ctx.store, ctx.feed, left);
+            break;
+        }
+    }
 
     send_resp_ok(*slot.conn, ctx.graph.session_id(), msg.header.request_id);
     return HandleResult::Continue;

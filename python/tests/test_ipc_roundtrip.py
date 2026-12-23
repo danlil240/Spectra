@@ -1112,6 +1112,20 @@ def test_line_axes_without_limits_fit_the_data(session):
     assert sorted(flags) == [(False, False)] * 2 + [(True, True)] * 2
 
 
+def test_reconnect_returns_the_sessions_figures(session):
+    ids = [session.figure(title=name).id for name in ("one", "two")]
+    assert sorted(session.reconnect()["figure_ids"]) == sorted(ids)
+
+
+def test_reconnect_after_a_lost_connection(backend_session):
+    """The backend still holds the figures when the connection is gone."""
+    s = backend_session
+    ids = [s.figure(title=name).id for name in ("one", "two")]
+    s._transport.close()
+    assert sorted(s.reconnect()["figure_ids"]) == sorted(ids)
+    assert sorted(s.list_figures()) == sorted(ids)
+
+
 # ─── What only the session in this process does ──────────────────────────────
 
 

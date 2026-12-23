@@ -287,6 +287,45 @@ void TopicListPanel::set_topics(const std::vector<TopicInfo>& topics)
     filter_dirty_ = true;
 }
 
+void TopicListPanel::update_live_topics(std::vector<TopicInfo> fresh)
+{
+    std::lock_guard<std::mutex> lk_t(topics_mutex_);
+    live_topics_ = std::move(fresh);
+    fresh        = merge_bag_topics(live_topics_, bag_topics_);
+
+    // The tree holds names only; counts and types may change without it.
+    const bool same_names =
+        std::equal(topics_.begin(),
+                   topics_.end(),
+                   fresh.begin(),
+                   fresh.end(),
+                   [](const TopicInfo& a, const TopicInfo& b) { return a.name == b.name; });
+    topics_ = std::move(fresh);
+    if (!same_names)
+        rebuild_tree();
+    filter_dirty_ = true;
+
+    // Drop rolling stats for topics that disappeared from discovery.
+    std::lock_guard<std::mutex> lk(stats_mutex_);
+    for (auto it = stats_map_.begin(); it != stats_map_.end();)
+    {
+        const bool still_live =
+            std::any_of(topics_.begin(),
+                        topics_.end(),
+                        [&](const TopicInfo& info) { return info.name == it->first; });
+        if (!still_live)
+            it = stats_map_.erase(it);
+        else
+            ++it;
+    }
+}
+
+std::vector<TopicInfo> TopicListPanel::topics() const
+{
+    std::lock_guard<std::mutex> lk(topics_mutex_);
+    return topics_;
+}
+
 void TopicListPanel::set_bag_topics(const std::vector<TopicInfo>& topics)
 {
     std::lock_guard<std::mutex> lk(topics_mutex_);
@@ -947,55 +986,10 @@ void TopicListPanel::draw(bool* p_open)
         st->prune_and_compute(cur_ns, win_ns);
     }
 
-    // Single topics_mutex_ lock: covers discovery update + rendering.
-    std::lock_guard<std::mutex> lk_t(topics_mutex_);
-
-    // Apply discovery update (still under topics_mutex_).
     if (have_fresh)
-    {
-        live_topics_ = std::move(fresh);
-        fresh        = merge_bag_topics(live_topics_, bag_topics_);
-        if (fresh.size() != topics_.size())
-        {
-            topics_ = std::move(fresh);
-            rebuild_tree();
-            filter_dirty_ = true;
-        }
-        else
-        {
-            bool changed = false;
-            for (size_t i = 0; i < topics_.size(); ++i)
-            {
-                if (topics_[i].name != fresh[i].name)
-                {
-                    changed = true;
-                    break;
-                }
-            }
-            if (changed)
-            {
-                topics_ = std::move(fresh);
-                rebuild_tree();
-                filter_dirty_ = true;
-            }
-        }
+        update_live_topics(std::move(fresh));
 
-        // Drop rolling stats for topics that disappeared from discovery.
-        {
-            std::lock_guard<std::mutex> lk(stats_mutex_);
-            for (auto it = stats_map_.begin(); it != stats_map_.end();)
-            {
-                const bool still_live =
-                    std::any_of(topics_.begin(),
-                                topics_.end(),
-                                [&](const TopicInfo& info) { return info.name == it->first; });
-                if (!still_live)
-                    it = stats_map_.erase(it);
-                else
-                    ++it;
-            }
-        }
-    }
+    std::lock_guard<std::mutex> lk_t(topics_mutex_);
 
     // --- Window ---
     if (!ImGui::GetCurrentContext())

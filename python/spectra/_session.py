@@ -446,20 +446,9 @@ class Session:
         # Response is RESP_SNAPSHOT — extract figure IDs
         figure_ids = []
         if resp["header"]["type"] == P.RESP_SNAPSHOT:
-            # Parse the snapshot to extract figure IDs
-            from ._codec import PayloadDecoder
-            dec = PayloadDecoder(resp["payload"])
-            while dec.next():
-                if dec.tag == 0x50:  # TAG_REVISION
-                    pass
-                elif dec.tag == 0x53:  # TAG_FIGURE_BLOB
-                    # Each figure blob is nested TLV; extract figure_id from it
-                    blob = dec.as_blob()
-                    inner = PayloadDecoder(blob)
-                    while inner.next():
-                        if inner.tag == P.TAG_FIGURE_ID:
-                            figure_ids.append(inner.as_u64())
-                            break
+            from . import _codec_fb
+
+            figure_ids = _codec_fb.decode_fb_snapshot_figure_ids(resp["payload"])
 
         self._closed = False
         return {"session_id": self._session_id, "figure_ids": figure_ids}

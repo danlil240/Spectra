@@ -55,6 +55,9 @@ class VulkanBackend : public Backend
 
     bool create_offscreen_framebuffer(uint32_t width, uint32_t height) override;
 
+    // The most samples the device has for color and depth, up to @p samples.
+    void set_msaa_samples(uint32_t samples) override;
+
     PipelineHandle create_pipeline(PipelineType type) override;
     PipelineHandle create_custom_pipeline(const CustomPipelineDesc& desc) override;
     void           destroy_pipeline(PipelineHandle handle) override;

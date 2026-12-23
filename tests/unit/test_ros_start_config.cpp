@@ -200,6 +200,16 @@ TEST(RosStartConfig, LaunchFilesUseKnownOptions)
     EXPECT_GE(files, 6);
 }
 
+TEST(RosStatusText, NamesTheBagThatIsBeingOpened)
+{
+    RosStatus s;
+    s.running   = true;
+    s.node      = "/n";
+    s.opening   = "run.mcap";
+    s.opening_s = 12.4;
+    EXPECT_EQ(ros_status_text(s), "ROS /n  |  opening run.mcap (12 s)");
+}
+
 TEST(RosStatusText, SaysWhatIsGoingOn)
 {
     RosStatus s;

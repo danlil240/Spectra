@@ -201,16 +201,45 @@ void TopicEchoPanel::clear()
 {
     std::lock_guard<std::mutex> lk(ring_mutex_);
     ring_.clear();
-    next_seq_           = 0;
-    selected_msg_idx_   = -1;
-    bag_manual_msg_idx_ = -1;
+    next_seq_ = 0;
+    selected_msg_.reset();
+}
+
+std::shared_ptr<const EchoMessage> TopicEchoPanel::message_to_show(const Messages& snap) const
+{
+    if (bag_echo_mode_ && bag_playhead_follow_)
+    {
+        const int nearest = find_nearest_bag_message_index(snap);
+        if (nearest >= 0)
+            return snap[static_cast<size_t>(nearest)];
+    }
+    if (selected_msg_ && (bag_echo_mode_ || !echo_live_))
+        return selected_msg_;
+    return snap.empty() ? nullptr : snap.back();
+}
+
+std::shared_ptr<const EchoMessage> TopicEchoPanel::shown_message() const
+{
+    std::lock_guard<std::mutex> lk(ring_mutex_);
+    return message_to_show(ring_);
+}
+
+void TopicEchoPanel::select_message(uint64_t seq)
+{
+    std::lock_guard<std::mutex> lk(ring_mutex_);
+    const auto it = std::ranges::find_if(ring_, [&](const auto& m) { return m && m->seq == seq; });
+    if (it == ring_.end())
+        return;
+    selected_msg_        = *it;
+    echo_live_           = false;
+    bag_playhead_follow_ = false;
 }
 
 void TopicEchoPanel::set_bag_echo_mode(bool enabled)
 {
     bag_echo_mode_       = enabled;
     bag_playhead_follow_ = true;
-    bag_manual_msg_idx_  = -1;
+    selected_msg_.reset();
     if (enabled)
         paused_.store(true, std::memory_order_release);
     else
@@ -313,9 +342,8 @@ void TopicEchoPanel::ingest_bag_message(const BagMessage&    msg,
         if (!ring_.empty() && bag_time_sec < ring_.back()->bag_time_sec)
         {
             ring_.clear();
-            next_seq_           = 0;
-            selected_msg_idx_   = -1;
-            bag_manual_msg_idx_ = -1;
+            next_seq_ = 0;
+            selected_msg_.reset();
             total_received_.store(0, std::memory_order_relaxed);
         }
         seq = next_seq_++;
@@ -497,10 +525,82 @@ double read_numeric(FieldType type, const uint8_t* ptr)
     }
 }
 
-std::string read_string(const uint8_t* ptr)
+void set_number(EchoFieldValue& out, FieldType type, const uint8_t* ptr)
 {
-    const auto& s = *reinterpret_cast<const std::string*>(ptr);
-    return s.size() > 128 ? s.substr(0, 128) + "..." : s;
+    out.numeric = read_numeric(type, ptr);
+    if (type != FieldType::Int64 && type != FieldType::Uint64)
+        return;
+    out.exact =
+        type == FieldType::Int64 ? EchoFieldValue::Exact::Signed : EchoFieldValue::Exact::Unsigned;
+    std::memcpy(&out.bits, ptr, sizeof(out.bits));
+}
+
+std::string to_utf8(const std::u16string& text)
+{
+    std::string out;
+    out.reserve(text.size());
+    for (size_t i = 0; i < text.size(); ++i)
+    {
+        uint32_t   c    = text[i];
+        const bool high = c >= 0xD800 && c < 0xDC00;
+        if (high && i + 1 < text.size() && text[i + 1] >= 0xDC00 && text[i + 1] < 0xE000)
+            c = 0x10000 + ((c - 0xD800) << 10) + (text[++i] - 0xDC00u);
+        else if (c >= 0xD800 && c < 0xE000)
+            c = 0xFFFD;   // half of a pair
+        const auto tail = [&](int shift)
+        { out += static_cast<char>(0x80 | ((c >> shift) & 0x3F)); };
+        if (c < 0x80)
+            out += static_cast<char>(c);
+        else if (c < 0x800)
+        {
+            out += static_cast<char>(0xC0 | (c >> 6));
+            tail(0);
+        }
+        else if (c < 0x10000)
+        {
+            out += static_cast<char>(0xE0 | (c >> 12));
+            tail(6);
+            tail(0);
+        }
+        else
+        {
+            out += static_cast<char>(0xF0 | (c >> 18));
+            tail(12);
+            tail(6);
+            tail(0);
+        }
+    }
+    return out;
+}
+
+bool is_text(FieldType type)
+{
+    return type == FieldType::String || type == FieldType::WString;
+}
+
+std::string read_string(FieldType type, const uint8_t* ptr)
+{
+    return type == FieldType::WString ? to_utf8(*reinterpret_cast<const std::u16string*>(ptr))
+                                      : *reinterpret_cast<const std::string*>(ptr);
+}
+
+// The start of `text`, not longer than `max` bytes, with "..." when it is cut; whole
+// UTF-8 characters.
+std::string cut_text(const std::string& text, size_t max)
+{
+    if (text.size() <= max)
+        return text;
+    while (max > 0 && (static_cast<unsigned char>(text[max]) & 0xC0) == 0x80)
+        --max;
+    return text.substr(0, max) + "...";
+}
+
+// "N more of M" after the elements of an array that has more than are kept; empty else.
+std::string array_rest_text(const EchoFieldValue& head)
+{
+    if (head.array_shown >= head.array_len)
+        return {};
+    return std::format("{} more of {}", head.array_len - head.array_shown, head.array_len);
 }
 
 // sizeof one element of an array field; 0 when unknown.
@@ -609,16 +709,17 @@ size_t array_element_size(const FieldDescriptor& fd)
     }
 
     EchoFieldValue head;
-    head.path         = path;
-    head.display_name = fd.name;
-    head.depth        = depth;
-    head.kind         = EchoFieldValue::Kind::ArrayHead;
-    head.array_len    = static_cast<int>(count);
+    head.path               = path;
+    head.display_name       = fd.name;
+    head.depth              = depth;
+    head.kind               = EchoFieldValue::Kind::ArrayHead;
+    head.array_len          = static_cast<int>(count);
+    const size_t head_index = out.size();
     out.push_back(std::move(head));
 
     const bool messages = fd.type == FieldType::Message;
     if (stride == 0 || (messages && fd.children.empty())
-        || (!messages && fd.type != FieldType::String && !is_numeric(fd.type)))
+        || (!messages && !is_text(fd.type) && !is_numeric(fd.type)))
         return;
 
     const size_t shown =
@@ -627,7 +728,8 @@ size_t array_element_size(const FieldDescriptor& fd)
     {
         if (messages && out.size() >= kMaxEchoFields)
             return;
-        const uint8_t* element = bits ? nullptr : data + i * stride;
+        out[head_index].array_shown = static_cast<int>(i + 1);
+        const uint8_t* element      = bits ? nullptr : data + i * stride;
 
         EchoFieldValue value;
         value.path         = array_element_path(path, i);
@@ -641,15 +743,18 @@ size_t array_element_size(const FieldDescriptor& fd)
             extract_fields(element, fd.children, out, depth + 2, element_path, fd.full_path.size());
             continue;
         }
-        if (fd.type == FieldType::String)
+        if (is_text(fd.type))
         {
             value.kind = EchoFieldValue::Kind::Text;
-            value.text = read_string(element);
+            value.text = read_string(fd.type, element);
         }
         else
         {
-            value.kind    = EchoFieldValue::Kind::ArrayElement;
-            value.numeric = bits ? ((*bits)[i] ? 1.0 : 0.0) : read_numeric(fd.type, element);
+            value.kind = EchoFieldValue::Kind::ArrayElement;
+            if (bits)
+                value.numeric = (*bits)[i] ? 1.0 : 0.0;
+            else
+                set_number(value, fd.type, element);
         }
         out.push_back(std::move(value));
     }
@@ -667,13 +772,13 @@ size_t array_element_size(const FieldDescriptor& fd)
     const uint8_t* ptr = static_cast<const uint8_t*>(msg_ptr) + fd.offset;
     if (is_numeric(fd.type))
     {
-        fv.kind    = EchoFieldValue::Kind::Numeric;
-        fv.numeric = read_numeric(fd.type, ptr);
+        fv.kind = EchoFieldValue::Kind::Numeric;
+        set_number(fv, fd.type, ptr);
     }
     else
     {
         fv.kind = EchoFieldValue::Kind::Text;
-        fv.text = fd.type == FieldType::String ? read_string(ptr) : "(unsupported)";
+        fv.text = is_text(fd.type) ? read_string(fd.type, ptr) : "(unsupported)";
     }
     return fv;
 }
@@ -702,32 +807,40 @@ size_t array_element_size(const FieldDescriptor& fd)
     return std::format("{}", v);
 }
 
-/*static*/ std::string TopicEchoPanel::field_value_text(const EchoFieldValue& fv)
+/*static*/ std::string TopicEchoPanel::field_value_text(const EchoFieldValue& fv, size_t max_text)
 {
     switch (fv.kind)
     {
         case EchoFieldValue::Kind::Numeric:
         case EchoFieldValue::Kind::ArrayElement:
+            if (fv.exact == EchoFieldValue::Exact::Signed)
+                return std::to_string(static_cast<int64_t>(fv.bits));
+            if (fv.exact == EchoFieldValue::Exact::Unsigned)
+                return std::to_string(fv.bits);
             return format_numeric(fv.numeric);
         case EchoFieldValue::Kind::Text:
-            return fv.text;
+            return cut_text(fv.text, max_text);
         default:
             return fv.display_name;
     }
 }
 
-/*static*/ std::string TopicEchoPanel::format_message_raw(const EchoMessage& msg)
+/*static*/ std::string TopicEchoPanel::format_message_raw(const EchoMessage& msg, size_t max_text)
 {
     std::string out;
     out += std::format("seq: {}\n", msg.seq);
     out += std::format("stamp: {}\n", format_timestamp(msg.timestamp_ns));
     for (const auto& fv : msg.fields)
     {
+        const std::string rest = array_rest_text(fv);
         if (fv.kind == EchoFieldValue::Kind::NestedHead
-            || fv.kind == EchoFieldValue::Kind::ArrayHead)
+            || (fv.kind == EchoFieldValue::Kind::ArrayHead && rest.empty()))
             continue;
         const std::string indent(static_cast<size_t>(fv.depth) * 2, ' ');
-        out += indent + fv.path + ": " + field_value_text(fv) + "\n";
+        if (fv.kind == EchoFieldValue::Kind::ArrayHead)
+            out += indent + fv.path + "[...]: " + rest + "\n";
+        else
+            out += indent + fv.path + ": " + field_value_text(fv, max_text) + "\n";
     }
     return out;
 }
@@ -778,7 +891,7 @@ std::string json_escape(std::string_view text)
 
 }   // namespace
 
-/*static*/ std::string TopicEchoPanel::format_message_json(const EchoMessage& msg)
+/*static*/ std::string TopicEchoPanel::format_message_json(const EchoMessage& msg, size_t max_text)
 {
     std::string out = "{\n";
     out += std::format("  \"seq\": {},\n", msg.seq);
@@ -787,17 +900,18 @@ std::string json_escape(std::string_view text)
     bool first = true;
     for (const auto& fv : msg.fields)
     {
-        if (fv.kind == EchoFieldValue::Kind::NestedHead
-            || fv.kind == EchoFieldValue::Kind::ArrayHead)
+        const bool        array = fv.kind == EchoFieldValue::Kind::ArrayHead;
+        const std::string rest  = array_rest_text(fv);
+        if (fv.kind == EchoFieldValue::Kind::NestedHead || (array && rest.empty()))
             continue;
         if (!first)
             out += ",\n";
         first                     = false;
-        const std::string value   = field_value_text(fv);
+        const std::string value   = array ? rest : field_value_text(fv, max_text);
         const bool        numeric = fv.kind == EchoFieldValue::Kind::Numeric
                              || fv.kind == EchoFieldValue::Kind::ArrayElement;
         const bool quoted = !numeric || !std::isfinite(fv.numeric);
-        out += std::format("    \"{}\": ", json_escape(fv.path));
+        out += std::format("    \"{}\": ", json_escape(array ? fv.path + "[...]" : fv.path));
         if (quoted)
             out += std::format("\"{}\"", json_escape(value));
         else
@@ -815,6 +929,10 @@ std::string json_escape(std::string_view text)
 
 namespace
 {
+
+// How much of a text the views show.
+constexpr size_t kTreeText = 128;
+constexpr size_t kViewText = 4096;
 
 static constexpr ImVec4 kColorPaused   = {0.90f, 0.60f, 0.10f, 1.0f};   // amber
 static constexpr ImVec4 kColorLive     = {0.20f, 0.80f, 0.30f, 1.0f};   // green
@@ -874,42 +992,31 @@ void TopicEchoPanel::draw(bool* p_open)
         return;
     }
 
-    int display_idx = selected_msg_idx_;
-    if (echo_live_ || display_idx < 0 || display_idx >= static_cast<int>(snap.size()))
-        display_idx = static_cast<int>(snap.size()) - 1;
+    const std::shared_ptr<const EchoMessage> shown   = message_to_show(snap);
+    const float                              avail_h = ImGui::GetContentRegionAvail().y;
 
-    if (bag_echo_mode_ && bag_playhead_follow_)
-    {
-        const int nearest = find_nearest_bag_message_index(snap);
-        if (nearest >= 0)
-            display_idx = nearest;
-    }
-    else if (bag_echo_mode_ && bag_manual_msg_idx_ >= 0)
-    {
-        display_idx = bag_manual_msg_idx_;
-    }
-
-    const float avail_h = ImGui::GetContentRegionAvail().y;
-
-    draw_message_list(snap, display_idx);
+    draw_message_list(snap, *shown);
 
     ImGui::SameLine();
     ImGui::BeginChild("##msg_detail", ImVec2(0, avail_h), ImGuiChildFlags_Borders);
 
-    const EchoMessage& display_msg = *snap[static_cast<size_t>(display_idx)];
+    const EchoMessage& display_msg = *shown;
 
     if (bag_echo_mode_)
     {
         ImGui::TextColored(kColorPaused, "Bag playhead  %.3f s", bag_playhead_sec_);
         ImGui::SameLine();
         if (ImGui::SmallButton(bag_playhead_follow_ ? "Follow##bag_echo" : "Pinned##bag_echo"))
+        {
             bag_playhead_follow_ = !bag_playhead_follow_;
+            selected_msg_        = bag_playhead_follow_ ? nullptr : shown;
+        }
     }
 
     ImGui::TextDisabled("msg #%llu  |  t = %s",
                         static_cast<unsigned long long>(display_msg.seq),
                         format_timestamp(display_msg.timestamp_ns).c_str());
-    if (display_idx == static_cast<int>(snap.size()) - 1 && echo_live_)
+    if (shown == snap.back() && echo_live_)
     {
         ImGui::SameLine();
         const auto& th = spectra::ui::theme();
@@ -951,36 +1058,16 @@ void TopicEchoPanel::draw_view_mode_bar()
     if (spectra::ui::widgets::icon_button_small(spectra::ui::icon_str(spectra::ui::Icon::Copy),
                                                 copy_tip))
     {
-        Messages snap;
+        if (const auto msg = shown_message())
         {
-            std::lock_guard<std::mutex> lk(ring_mutex_);
-            snap = ring_;
-        }
-        if (!snap.empty())
-        {
-            int idx = selected_msg_idx_;
-            if (echo_live_ || idx < 0 || idx >= static_cast<int>(snap.size()))
-                idx = static_cast<int>(snap.size()) - 1;
-            if (bag_echo_mode_ && bag_playhead_follow_)
-            {
-                const int nearest = find_nearest_bag_message_index(snap);
-                if (nearest >= 0)
-                    idx = nearest;
-            }
-            else if (bag_echo_mode_ && bag_manual_msg_idx_ >= 0
-                     && bag_manual_msg_idx_ < static_cast<int>(snap.size()))
-            {
-                idx = bag_manual_msg_idx_;
-            }
-            const EchoMessage& msg  = *snap[static_cast<size_t>(idx)];
-            const std::string  text = view_mode_ == EchoViewMode::Json ? format_message_json(msg)
-                                                                       : format_message_raw(msg);
+            const std::string text = view_mode_ == EchoViewMode::Json ? format_message_json(*msg)
+                                                                      : format_message_raw(*msg);
             ImGui::SetClipboardText(text.c_str());
         }
     }
 }
 
-void TopicEchoPanel::draw_message_list(const Messages& snap, int display_idx)
+void TopicEchoPanel::draw_message_list(const Messages& snap, const EchoMessage& shown)
 {
     const float avail_h = ImGui::GetContentRegionAvail().y;
     ImGui::BeginChild("##msg_list", ImVec2(210.0f, avail_h), ImGuiChildFlags_Borders);
@@ -1007,7 +1094,7 @@ void TopicEchoPanel::draw_message_list(const Messages& snap, int display_idx)
         }
 
         const bool is_latest = (i == static_cast<int>(snap.size()) - 1);
-        const bool is_sel    = (display_idx == i);
+        const bool is_sel    = (&shown == &msg);
 
         if (is_latest)
         {
@@ -1017,16 +1104,9 @@ void TopicEchoPanel::draw_message_list(const Messages& snap, int display_idx)
                                   ImVec4(th.accent.r, th.accent.g, th.accent.b, 0.28f));
         }
 
-        if (ImGui::Selectable(label.c_str(), is_sel, 0, ImVec2(0, row_h)))
-        {
-            selected_msg_idx_ = i;
-            echo_live_        = false;
-            if (bag_echo_mode_)
-            {
-                bag_manual_msg_idx_  = i;
-                bag_playhead_follow_ = false;
-            }
-        }
+        // On the press: until the release the row may have moved from under the mouse.
+        if (ImGui::Selectable(label.c_str(), is_sel, 0, ImVec2(0, row_h)) || ImGui::IsItemClicked())
+            select_message(msg.seq);
 
         if (is_latest)
             ImGui::PopStyleColor(2);
@@ -1048,14 +1128,14 @@ void TopicEchoPanel::draw_message_content(const EchoMessage& msg)
         case EchoViewMode::Raw:
         {
             ImGui::PushStyleColor(ImGuiCol_Text, kColorText);
-            ImGui::TextUnformatted(format_message_raw(msg).c_str());
+            ImGui::TextUnformatted(format_message_raw(msg, kViewText).c_str());
             ImGui::PopStyleColor();
             break;
         }
         case EchoViewMode::Json:
         {
             ImGui::PushStyleColor(ImGuiCol_Text, kColorNumeric);
-            ImGui::TextUnformatted(format_message_json(msg).c_str());
+            ImGui::TextUnformatted(format_message_json(msg, kViewText).c_str());
             ImGui::PopStyleColor();
             break;
         }
@@ -1193,6 +1273,8 @@ void TopicEchoPanel::draw_field_node(EchoFieldValue&                    fv,
                     auto& child = const_cast<EchoFieldValue&>(all_fields[idx]);
                     draw_field_node(child, idx, all_fields);
                 }
+                if (const std::string rest = array_rest_text(fv); !rest.empty())
+                    ImGui::TextDisabled("... %s", rest.c_str());
                 ImGui::TreePop();
             }
             else
@@ -1233,7 +1315,7 @@ void TopicEchoPanel::draw_field_node(EchoFieldValue&                    fv,
             ImGui::SameLine();
             ImGui::TextColored(kColorArray, "%-8s", fv.display_name.c_str());
             ImGui::SameLine();
-            ImGui::TextColored(kColorNumeric, "%s", format_numeric(fv.numeric).c_str());
+            ImGui::TextColored(kColorNumeric, "%s", field_value_text(fv).c_str());
             if (row_hovered)
             {
                 const float copy_x = std::max(ImGui::GetCursorPosX() + 8.0f,
@@ -1277,7 +1359,7 @@ void TopicEchoPanel::draw_field_node(EchoFieldValue&                    fv,
             ImGui::SameLine();
             ImGui::TextUnformatted(fv.display_name.c_str());
             ImGui::SameLine();
-            ImGui::TextColored(kColorNumeric, "%s", format_numeric(fv.numeric).c_str());
+            ImGui::TextColored(kColorNumeric, "%s", field_value_text(fv).c_str());
             if (row_hovered)
             {
                 const float copy_x = std::max(ImGui::GetCursorPosX() + 8.0f,
@@ -1297,7 +1379,13 @@ void TopicEchoPanel::draw_field_node(EchoFieldValue&                    fv,
         {
             ImGui::TextUnformatted(fv.display_name.c_str());
             ImGui::SameLine();
-            ImGui::TextColored(kColorText, "\"%s\"", fv.text.c_str());
+            ImGui::TextColored(kColorText, "\"%s\"", field_value_text(fv, kTreeText).c_str());
+            if (ImGui::BeginPopupContextItem(fv.path.c_str()))
+            {
+                if (ImGui::MenuItem("Copy text"))
+                    ImGui::SetClipboardText(fv.text.c_str());
+                ImGui::EndPopup();
+            }
             ++idx;
             break;
         }
@@ -1312,7 +1400,7 @@ void TopicEchoPanel::draw_field_node(EchoFieldValue&                    fv,
 void TopicEchoPanel::draw(bool* /*p_open*/) {}
 void TopicEchoPanel::draw_controls() {}
 void TopicEchoPanel::draw_view_mode_bar() {}
-void TopicEchoPanel::draw_message_list(const std::vector<EchoMessage>&, int) {}
+void TopicEchoPanel::draw_message_list(const Messages&, const EchoMessage&) {}
 void TopicEchoPanel::draw_message_content(const EchoMessage&) {}
 void TopicEchoPanel::draw_message_tree(EchoMessage& /*msg*/) {}
 void TopicEchoPanel::draw_field_node(EchoFieldValue& /*fv*/,

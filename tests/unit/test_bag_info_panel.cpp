@@ -459,13 +459,24 @@ TEST(BagInfoPanelCallbacks, NullCallbacksAreDefault)
 // Suite: BagInfoPanelRefreshSummary
 // ============================================================================
 
-TEST(BagInfoPanelRefreshSummary, RefreshWhenNotOpenGivesEmptySummary)
+TEST(BagInfoPanelRefreshSummary, ShowsABagItsOwnerHasOpened)
 {
+    BagMetadata metadata;
+    metadata.path          = "/bags/run";
+    metadata.message_count = 7;
+    metadata.topics.resize(2);
+    metadata.topics[0].name = "/b";
+    metadata.topics[1].name = "/a";
     BagInfoPanel panel;
-    panel.refresh_summary();
-    EXPECT_FALSE(panel.summary().is_open);
-    EXPECT_EQ(panel.summary().topic_count(), 0u);
-    EXPECT_EQ(panel.summary().message_count, 0u);
+    std::string  opened;
+    panel.set_bag_opened_callback([&](const std::string& path) { opened = path; });
+    panel.show_bag(metadata, "/bags/run", 1234);
+    EXPECT_TRUE(panel.is_open());
+    EXPECT_EQ(panel.summary().message_count, 7u);
+    EXPECT_EQ(panel.summary().compressed_size, 1234u);
+    ASSERT_EQ(panel.topics().size(), 2u);
+    EXPECT_EQ(panel.topics()[0].name, "/a");
+    EXPECT_EQ(opened, "/bags/run");
 }
 
 TEST(BagInfoPanelRefreshSummary, TopicsAccessorMatchesSummary)

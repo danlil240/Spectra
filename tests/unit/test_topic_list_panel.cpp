@@ -6,12 +6,15 @@
 
 #include <algorithm>
 #include <chrono>
+#include <future>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
 
+#include "ui/topic_echo_panel.hpp"
 #include "ui/topic_list_panel.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
@@ -640,6 +643,15 @@ TEST(TopicStats, PushAloneKeepsSamplesBounded)
 // Suite: Measured and not measured topics
 // ---------------------------------------------------------------------------
 
+TEST(TopicListPanel, EndpointCountsAreNotZeroWhileUnknown)
+{
+    TopicInfo info = make_topic("/a", "std_msgs/msg/Float64", 0, 0);
+    EXPECT_EQ(TopicListPanel::endpoint_text(info, 0, 0), "...");
+    info.details_known = true;
+    EXPECT_EQ(TopicListPanel::endpoint_text(info, 0, 0), "0");
+    EXPECT_EQ(TopicListPanel::endpoint_text(info, 3, 1), "2");
+}
+
 TEST(TopicListPanel, RateTextTellsSilentFromNotMeasured)
 {
     EXPECT_EQ(TopicListPanel::rate_text(TopicRateState::Measured, 0.0), "0");
@@ -677,6 +689,43 @@ TEST(TopicListPanel, DiscoveryUpdatesTopicsWhoseNamesStay)
     EXPECT_EQ(panel.filtered_topic_count(), 0u);
     panel.update_live_topics({make_topic("/a"), make_topic("/c")});
     EXPECT_EQ(panel.filtered_topic_count(), 1u);
+}
+
+// Each expanded topic has values of its own, not only the one in the echo panel.
+TEST(TopicListPanel, EveryExpandedTopicHasASourceOfValues)
+{
+    rclcpp::init(0, nullptr);
+    {
+        auto                node = std::make_shared<rclcpp::Node>("topic_list_echo_test");
+        MessageIntrospector intr;
+        TopicEchoPanel      echo(node, intr);
+        TopicListPanel      panel;
+        panel.set_echo_panel(&echo);
+        panel.set_echo_factory(
+            [&](const std::string& topic) -> std::unique_ptr<TopicEchoPanel> {
+                return topic == "/in_bag" ? nullptr : std::make_unique<TopicEchoPanel>(node, intr);
+            });
+
+        const std::string type = "std_msgs/msg/Float64";
+        echo.set_topic("/a", type);
+        EXPECT_EQ(panel.echo_for("/a", type), &echo);
+        TopicEchoPanel* b = panel.echo_for("/b", type);
+        ASSERT_NE(b, nullptr);
+        EXPECT_NE(b, &echo);
+        EXPECT_TRUE(b->is_subscribed());
+        EXPECT_EQ(panel.echo_for("/b", type), b);
+        EXPECT_EQ(panel.echo_for("/image", "sensor_msgs/msg/Image"), nullptr);
+        EXPECT_EQ(panel.echo_for("/in_bag", type), nullptr);
+
+        // Kept while it is used, dropped a few seconds after.
+        panel.release_unused_echoes(10.0);
+        b->note_shown();
+        panel.release_unused_echoes(20.0);
+        EXPECT_EQ(panel.inline_echo_count(), 1u);
+        panel.release_unused_echoes(24.0);
+        EXPECT_EQ(panel.inline_echo_count(), 0u);
+    }
+    rclcpp::shutdown();
 }
 
 #ifdef SPECTRA_USE_IMGUI
@@ -728,8 +777,18 @@ class TopicListPanelDrawTest : public ::testing::Test
         return shown;
     }
 
-    spectra::ui::ThemeManager theme_;
-    TopicListPanel            panel_;
+    void frame(float width)
+    {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(width, 500.0f), ImVec2(width, 500.0f));
+        panel_.draw();
+        ImGui::Render();
+    }
+
+    spectra::ui::ThemeManager      theme_;
+    TopicListPanel                 panel_;
+    std::vector<std::future<void>> waiting_;   // ends before the panel does
 };
 
 }   // namespace
@@ -754,6 +813,93 @@ TEST_F(TopicListPanelDrawTest, RateFilterAsksForTheTopicsItHides)
 {
     panel_.set_category_filter(TopicListPanel::TopicCategoryFilter::Active);
     EXPECT_EQ(draw(700.0f).size(), 300u);
+}
+
+// The rows are drawn from copies of the statistics: the thread that receives the messages
+// must not wait until the list is drawn.
+TEST_F(TopicListPanelDrawTest, MessagesAreCountedWhileTheListIsDrawn)
+{
+    bool waited = false;
+    panel_.set_rate_state_callback(
+        [&](const TopicInfo& info)
+        {
+            if (waited)
+                return TopicRateState::Measured;
+            auto counted = std::async(std::launch::async,
+                                      [this, name = info.name] { panel_.notify_message(name, 8); });
+            waited       = counted.wait_for(std::chrono::seconds(2)) != std::future_status::ready;
+            waiting_.push_back(std::move(counted));
+            return TopicRateState::Measured;
+        });
+    draw(700.0f);
+    EXPECT_FALSE(waited);
+}
+
+TEST_F(TopicListPanelDrawTest, ActiveFilterListsTheTopicsWithMessages)
+{
+    panel_.notify_message("/t1207", 8);
+    panel_.notify_message("/t1207", 8);
+    panel_.set_category_filter(TopicListPanel::TopicCategoryFilter::Active);
+    EXPECT_EQ(draw(700.0f).front().topic, "/t1207");
+}
+
+// Rows outside the window are skipped; the list must still scroll to its end, also past an
+// expanded topic, which is higher than the others.
+TEST_F(TopicListPanelDrawTest, ScrollsThroughAllRows)
+{
+    std::vector<TopicInfo> topics;
+    for (int ns = 10; ns < 50; ++ns)
+    {
+        for (int i = 0; i < 10; ++i)
+            topics.push_back(make_topic("/n" + std::to_string(ns) + "/t" + std::to_string(i),
+                                        "sensor_msgs/msg/Imu"));
+    }
+    panel_.set_group_by_namespace(true);
+    panel_.set_topics(topics);
+    panel_.set_topic_expanded("/n20/t5", true);
+    for (const float width : {700.0f, 320.0f})   // the table, and the cards
+    {
+        SCOPED_TRACE(width);
+        std::set<std::string> seen;
+        for (const auto& topic : draw(width))
+            seen.insert(topic.topic);
+        ImGui::GetIO().AddMousePosEvent(150.0f, 400.0f);
+        // The wheel stays with the window it scrolled last until it has rested for a while.
+        for (int i = 0; i < 120; ++i)
+            frame(width);
+        for (int i = 0; i < 3000 && !seen.contains("/n49/t9"); ++i)
+        {
+            ImGui::GetIO().AddMouseWheelEvent(0.0f, -1.0f);
+            frame(width);
+            for (const auto& topic : panel_.take_shown_topics())
+                seen.insert(topic.topic);
+        }
+        EXPECT_EQ(seen.size(), topics.size());
+    }
+}
+
+// The icons of a card lie on the button that is the card.
+TEST_F(TopicListPanelDrawTest, IconsOfACardTakeTheClick)
+{
+    std::string favorite;
+    panel_.set_favorite_callbacks([](const std::string&) { return false; },
+                                  [&](const std::string& topic) { favorite = topic; });
+    draw(320.0f);
+    ImGuiIO& io = ImGui::GetIO();
+    for (float y = 150.0f; y < 450.0f && favorite.empty(); y += 8.0f)
+    {
+        for (float x = 230.0f; x < 310.0f && favorite.empty(); x += 8.0f)
+        {
+            io.AddMousePosEvent(x, y);
+            frame(320.0f);
+            frame(320.0f);
+            io.AddMouseButtonEvent(0, true);
+            frame(320.0f);
+            io.AddMouseButtonEvent(0, false);
+            frame(320.0f);
+        }
+    }
+    EXPECT_TRUE(favorite.starts_with("/t10")) << favorite;
 }
 #endif
 

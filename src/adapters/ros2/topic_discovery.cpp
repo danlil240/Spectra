@@ -104,7 +104,8 @@ int count_local_endpoints(const std::vector<EndpointInfo>& infos, const std::str
 // True if the per-topic data filled in by enrichment is identical.
 bool same_enrichment(const TopicInfo& a, const TopicInfo& b)
 {
-    return a.publisher_count == b.publisher_count && a.subscriber_count == b.subscriber_count
+    return a.details_known == b.details_known && a.publisher_count == b.publisher_count
+           && a.subscriber_count == b.subscriber_count
            && a.local_publisher_count == b.local_publisher_count
            && a.local_subscriber_count == b.local_subscriber_count
            && a.qos.reliability == b.qos.reliability && a.qos.durability == b.qos.durability
@@ -524,136 +525,102 @@ void TopicDiscovery::do_refresh(bool full_enrich)
     if (refresh_done_cb)
         refresh_done_cb();
 
-    // If the topology changed AND we already had a populated cache,
-    // skip ALL DDS queries for several cycles.  This lets rmw_fastrtps's
-    // internal DDS discovery protocol finish updating the participant
-    // database before we hit it with graph reads.  Without this cooldown,
-    // rapid DDS graph reads contend with the FastDDS discovery thread's
-    // writer lock, especially when namespaced participants join.
+    // rmw_fastrtps needs its participant database for itself while nodes join: graph reads
+    // contend with the writer lock of its discovery thread, especially when namespaced
+    // participants join (ROS 2 Humble).  A single change is no reason to wait, the user is
+    // waiting for the topic of the node just started; when changes repeat, the pause
+    // between two reads grows with each.
     //
-    // We do NOT set cooldowns on the very first population (from empty
-    // cache) because that is normal startup, not a discovery burst.
-    const bool topology_changed =
+    // The very first population (from an empty cache) is normal startup and does not count.
+    constexpr int MAX_PAUSE_PASSES = 5;
+    const bool    topology_changed =
         !topic_events.empty() || !service_events.empty() || !node_events.empty();
     if (topology_changed && !prev_was_empty)
-    {
-        // Skip ALL DDS queries (core + enrichment) for several cycles.
-        query_cooldown_  = 5;   // skip core queries for 5 cycles (~10 s)
-        enrich_cooldown_ = 8;   // skip enrichment for 8 cycles (~16 s)
-    }
-
-    if (enrich_cooldown_ > 0 && !full_enrich)
-    {
-        --enrich_cooldown_;
-    }
+        query_cooldown_ = std::min(changes_in_a_row_++, MAX_PAUSE_PASSES);
     else
-    {
-        if (full_enrich)
-            enrich_all();
-        else
-            enrich_batch();
-    }
+        changes_in_a_row_ = 0;
+
+    // The details wait for a pass without a change, but not for ever.
+    constexpr int MAX_DETAILS_SKIPPED = 3;
+    if (full_enrich)
+        enrich_all();
+    else if (changes_in_a_row_ > 0 && details_skipped_ < MAX_DETAILS_SKIPPED)
+        ++details_skipped_;
+    else
+        enrich_batch();
 }
 
 // ---------------------------------------------------------------------------
 // Lazy per-topic enrichment
 // ---------------------------------------------------------------------------
 
-void TopicDiscovery::enrich_batch()
+void TopicDiscovery::set_shown_topics(std::vector<std::string> names)
 {
-    // Enrich at most BATCH_SIZE topics per refresh cycle.  This spreads the
-    // heavy per-topic DDS calls (count_publishers, count_subscribers,
-    // get_publishers_info_by_topic) over many 2-second cycles instead of
-    // issuing hundreds of concurrent DDS calls that contend with
-    // rmw_fastrtps's internal participant locks.
-    //
-    // Keep the batch small (2) to minimise sustained DDS read-lock
-    // acquisition that can starve the FastDDS discovery writer thread
-    // when new participants (especially namespaced ones) are joining.
-    constexpr size_t BATCH_SIZE = 2;
+    std::lock_guard<std::mutex> lock(mutex_);
+    shown_topics_ = std::move(names);
+}
 
-    // Snapshot topic names under the lock.
-    std::vector<std::string> names;
+std::vector<std::string> TopicDiscovery::next_to_enrich(size_t count)
+{
+    std::lock_guard<std::mutex>     lock(mutex_);
+    std::vector<std::string>        result;
+    std::unordered_set<std::string> taken;
+    const auto                      take = [&](const std::string& name)
     {
-        std::lock_guard<std::mutex> lock(mutex_);
-        names.reserve(topic_map_.size());
-        for (const auto& [name, _] : topic_map_)
-            names.push_back(name);
-    }
+        if (result.size() < count && topic_map_.contains(name) && taken.insert(name).second)
+            result.push_back(name);
+    };
 
-    if (names.empty())
-        return;
-
-    // Sort for stable iteration order across refresh cycles.
+    // Sorted for a stable order across passes.
+    std::vector<std::string> names;
+    names.reserve(topic_map_.size());
+    for (const auto& [name, _] : topic_map_)
+        names.push_back(name);
     std::sort(names.begin(), names.end());
 
-    const size_t      total      = names.size();
-    const size_t      batch      = std::min(BATCH_SIZE, total);
-    const size_t      start      = enrich_index_ % total;
-    const std::string local_node = node_ ? node_->get_fully_qualified_name() : std::string{};
-
-    for (size_t i = 0; i < batch; ++i)
+    // First what is not known yet, of that the topics on screen first.
+    const auto unknown = [&](const std::string& name)
     {
-        const size_t idx  = (start + i) % total;
-        const auto&  name = names[idx];
+        const auto it = topic_map_.find(name);
+        return it != topic_map_.end() && !it->second.details_known;
+    };
+    for (const auto& name : shown_topics_)
+        if (unknown(name))
+            take(name);
+    for (const auto& name : names)
+        if (unknown(name))
+            take(name);
 
-        const int pub_count = static_cast<int>(node_->count_publishers(name));
-        const int sub_count = static_cast<int>(node_->count_subscribers(name));
+    // Then in turn what may have changed: half of the rest for the topics on screen.
+    const size_t shown_end = result.size() + (count - result.size()) / 2;
+    for (size_t i = 0; i < shown_topics_.size() && result.size() < shown_end; ++i)
+        take(shown_topics_[shown_index_++ % shown_topics_.size()]);
+    for (size_t i = 0; i < names.size() && result.size() < count; ++i)
+        take(names[enrich_index_++ % names.size()]);
+    return result;
+}
 
-        QosInfo qos;
-        auto    pub_infos = node_->get_publishers_info_by_topic(name);
-        auto    sub_infos = node_->get_subscriptions_info_by_topic(name);
-        if (!pub_infos.empty())
-        {
-            const rmw_qos_profile_t& rmw_qos =
-                pub_infos.front().qos_profile().get_rmw_qos_profile();
-            qos.reliability = qos_reliability_str(rmw_qos.reliability);
-            qos.durability  = qos_durability_str(rmw_qos.durability);
-            qos.history     = qos_history_str(rmw_qos.history);
-            qos.depth       = static_cast<int>(rmw_qos.depth);
-        }
+void TopicDiscovery::enrich_batch()
+{
+    // The per-topic DDS calls (count_publishers, count_subscribers, get_*_info_by_topic)
+    // are spread over many passes, with a pause between topics: sustained read locks can
+    // starve the FastDDS discovery writer thread when new participants are joining.
+    constexpr size_t BATCH_SIZE = 20;
+    constexpr auto   PAUSE      = std::chrono::milliseconds(2);
 
-        // Write enriched data back under the lock.
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            auto                        it = topic_map_.find(name);
-            if (it != topic_map_.end())
-            {
-                TopicInfo updated = it->second;
-
-                updated.publisher_count        = pub_count;
-                updated.subscriber_count       = sub_count;
-                updated.local_publisher_count  = count_local_endpoints(pub_infos, local_node);
-                updated.local_subscriber_count = count_local_endpoints(sub_infos, local_node);
-                updated.qos                    = qos;
-
-                auto pub_nodes = collect_endpoint_nodes(pub_infos);
-                auto sub_nodes = collect_endpoint_nodes(sub_infos);
-                pub_nodes.erase(std::remove_if(pub_nodes.begin(),
-                                               pub_nodes.end(),
-                                               [this](const std::string& n) { return is_self(n); }),
-                                pub_nodes.end());
-                sub_nodes.erase(std::remove_if(sub_nodes.begin(),
-                                               sub_nodes.end(),
-                                               [this](const std::string& n) { return is_self(n); }),
-                                sub_nodes.end());
-                updated.publisher_nodes  = std::move(pub_nodes);
-                updated.subscriber_nodes = std::move(sub_nodes);
-
-                if (!same_enrichment(updated, it->second))
-                {
-                    it->second = std::move(updated);
-                    generation_.fetch_add(1, std::memory_order_acq_rel);
-                }
-            }
-        }
+    details_skipped_ = 0;
+    for (const auto& name : next_to_enrich(BATCH_SIZE))
+    {
+        enrich(name);
+        if (!running_.load(std::memory_order_acquire))
+            return;
+        std::this_thread::sleep_for(PAUSE);
     }
-
-    enrich_index_ = (start + batch) % total;
 }
 
 void TopicDiscovery::enrich_all()
 {
+    details_skipped_ = 0;
     std::vector<std::string> names;
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -661,60 +628,51 @@ void TopicDiscovery::enrich_all()
         for (const auto& [name, _] : topic_map_)
             names.push_back(name);
     }
-
-    const std::string local_node = node_ ? node_->get_fully_qualified_name() : std::string{};
-
     for (const auto& name : names)
+        enrich(name);
+}
+
+void TopicDiscovery::enrich(const std::string& name)
+{
+    const std::string local_node = node_ ? node_->get_fully_qualified_name() : std::string{};
+    const int         pub_count  = static_cast<int>(node_->count_publishers(name));
+    const int         sub_count  = static_cast<int>(node_->count_subscribers(name));
+
+    QosInfo qos;
+    auto    pub_infos = node_->get_publishers_info_by_topic(name);
+    auto    sub_infos = node_->get_subscriptions_info_by_topic(name);
+    if (!pub_infos.empty())
     {
-        const int pub_count = static_cast<int>(node_->count_publishers(name));
-        const int sub_count = static_cast<int>(node_->count_subscribers(name));
+        const rmw_qos_profile_t& rmw_qos = pub_infos.front().qos_profile().get_rmw_qos_profile();
+        qos.reliability                  = qos_reliability_str(rmw_qos.reliability);
+        qos.durability                   = qos_durability_str(rmw_qos.durability);
+        qos.history                      = qos_history_str(rmw_qos.history);
+        qos.depth                        = static_cast<int>(rmw_qos.depth);
+    }
+    auto pub_nodes = collect_endpoint_nodes(pub_infos);
+    auto sub_nodes = collect_endpoint_nodes(sub_infos);
 
-        QosInfo qos;
-        auto    pub_infos = node_->get_publishers_info_by_topic(name);
-        auto    sub_infos = node_->get_subscriptions_info_by_topic(name);
-        if (!pub_infos.empty())
-        {
-            const rmw_qos_profile_t& rmw_qos =
-                pub_infos.front().qos_profile().get_rmw_qos_profile();
-            qos.reliability = qos_reliability_str(rmw_qos.reliability);
-            qos.durability  = qos_durability_str(rmw_qos.durability);
-            qos.history     = qos_history_str(rmw_qos.history);
-            qos.depth       = static_cast<int>(rmw_qos.depth);
-        }
+    // Write the data back under the lock.
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto                        it = topic_map_.find(name);
+    if (it == topic_map_.end())
+        return;
+    std::erase_if(pub_nodes, [this](const std::string& n) { return is_self(n); });
+    std::erase_if(sub_nodes, [this](const std::string& n) { return is_self(n); });
 
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            auto                        it = topic_map_.find(name);
-            if (it != topic_map_.end())
-            {
-                TopicInfo updated = it->second;
-
-                updated.publisher_count        = pub_count;
-                updated.subscriber_count       = sub_count;
-                updated.local_publisher_count  = count_local_endpoints(pub_infos, local_node);
-                updated.local_subscriber_count = count_local_endpoints(sub_infos, local_node);
-                updated.qos                    = qos;
-
-                auto pub_nodes = collect_endpoint_nodes(pub_infos);
-                auto sub_nodes = collect_endpoint_nodes(sub_infos);
-                pub_nodes.erase(std::remove_if(pub_nodes.begin(),
-                                               pub_nodes.end(),
-                                               [this](const std::string& n) { return is_self(n); }),
-                                pub_nodes.end());
-                sub_nodes.erase(std::remove_if(sub_nodes.begin(),
-                                               sub_nodes.end(),
-                                               [this](const std::string& n) { return is_self(n); }),
-                                sub_nodes.end());
-                updated.publisher_nodes  = std::move(pub_nodes);
-                updated.subscriber_nodes = std::move(sub_nodes);
-
-                if (!same_enrichment(updated, it->second))
-                {
-                    it->second = std::move(updated);
-                    generation_.fetch_add(1, std::memory_order_acq_rel);
-                }
-            }
-        }
+    TopicInfo updated              = it->second;
+    updated.publisher_count        = pub_count;
+    updated.subscriber_count       = sub_count;
+    updated.local_publisher_count  = count_local_endpoints(pub_infos, local_node);
+    updated.local_subscriber_count = count_local_endpoints(sub_infos, local_node);
+    updated.qos                    = qos;
+    updated.publisher_nodes        = std::move(pub_nodes);
+    updated.subscriber_nodes       = std::move(sub_nodes);
+    updated.details_known          = true;
+    if (!same_enrichment(updated, it->second))
+    {
+        it->second = std::move(updated);
+        generation_.fetch_add(1, std::memory_order_acq_rel);
     }
 }
 

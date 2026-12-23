@@ -752,6 +752,9 @@ TEST_F(RosTopicProviderTest, RecordingBecomesABagOnePerProcess)
     EXPECT_TRUE(wait_for([&] { return recording.messages() >= 3; }));
     recording.stop();
     EXPECT_FALSE(recording.active());
+    EXPECT_TRUE(wait_for([&] { return !recording.saving(); }));
+    EXPECT_TRUE(recording.take_finished());
+    EXPECT_FALSE(recording.take_finished());   // once
     EXPECT_EQ(recording.path(), d.string());
     EXPECT_EQ(recording.take_error(), "");
 

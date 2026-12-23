@@ -9,7 +9,9 @@
 #include <cmath>
 #include <format>
 #include <cstring>
+#include <exception>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <thread>
 
@@ -368,30 +370,26 @@ ParamEditorPanel::ParamEditorPanel(rclcpp::Node::SharedPtr node) : node_(std::mo
     // background ROS-related worker threads.
     if (node_)
     {
-        set_worker_ = std::thread(&ParamEditorPanel::set_worker_func, this);
+        set_worker_     = std::thread(&ParamEditorPanel::set_worker_func, this);
+        refresh_thread_ = std::thread(&ParamEditorPanel::refresh_worker_func, this);
     }
 }
 
 ParamEditorPanel::~ParamEditorPanel()
 {
-    // A refresh in progress gives up at its next wait.
-    abort_refresh_.store(true, std::memory_order_release);
+    // Both workers give up at their next wait.  The flag is set under the mutex each
+    // of them waits with: otherwise the notify can fall between a worker's check and
+    // its wait, be lost, and leave join() waiting forever.
+    {
+        std::scoped_lock lk(mutex_, set_queue_mutex_);
+        stop_workers_.store(true, std::memory_order_release);
+    }
+    refresh_cv_.notify_one();
+    set_cv_.notify_one();
     if (refresh_thread_.joinable())
         refresh_thread_.join();
-
-    // Signal the set-worker thread to stop and join.  Set under the queue mutex:
-    // otherwise the notify can fall between the worker's check and its wait, be
-    // lost, and leave join() waiting forever.
-    {
-        std::lock_guard<std::mutex> lk(set_queue_mutex_);
-        stop_worker_.store(true, std::memory_order_release);
-    }
-    set_cv_.notify_one();
     if (set_worker_.joinable())
         set_worker_.join();
-
-    std::lock_guard<std::mutex> lk(mutex_);
-    destroy_clients();
 }
 
 // ---------------------------------------------------------------------------
@@ -408,11 +406,14 @@ void ParamEditorPanel::set_target_node(const std::string& node_name)
     param_map_.clear();
     last_error_.clear();
     undo_slot_ = UndoEntry{};
+    editing_.clear();
     loaded_.store(false);
-    destroy_clients();
+    // Whatever is being read belongs to the node left behind.
+    target_generation_.fetch_add(1, std::memory_order_acq_rel);
+    refresh_requested_ = false;
+    refreshing_.store(false);
     if (!node_name.empty())
     {
-        create_clients(node_name);
         node_name.copy(node_input_buf_, sizeof(node_input_buf_) - 1);
         node_input_buf_[std::min(node_name.size(), sizeof(node_input_buf_) - 1)] = '\0';
     }
@@ -449,35 +450,74 @@ bool ParamEditorPanel::live_edit() const
 }
 
 // ---------------------------------------------------------------------------
-// Service client management
+// Service calls (worker threads only)
 // ---------------------------------------------------------------------------
 
-void ParamEditorPanel::create_clients(const std::string& node_name)
+struct ParamEditorPanel::NodeClients
 {
-    // Already holding mutex_
-    if (!node_)
-        return;
-    list_client_ =
-        node_->create_client<rcl_interfaces::srv::ListParameters>(node_name + "/list_parameters");
-    desc_client_ = node_->create_client<rcl_interfaces::srv::DescribeParameters>(
-        node_name + "/describe_parameters");
-    get_client_ =
-        node_->create_client<rcl_interfaces::srv::GetParameters>(node_name + "/get_parameters");
-    set_client_ =
-        node_->create_client<rcl_interfaces::srv::SetParameters>(node_name + "/set_parameters");
+    std::string                                                        node;
+    rclcpp::Client<rcl_interfaces::srv::ListParameters>::SharedPtr     list;
+    rclcpp::Client<rcl_interfaces::srv::DescribeParameters>::SharedPtr describe;
+    rclcpp::Client<rcl_interfaces::srv::GetParameters>::SharedPtr      get;
+    rclcpp::Client<rcl_interfaces::srv::SetParameters>::SharedPtr      set;
+};
+
+std::shared_ptr<ParamEditorPanel::NodeClients> ParamEditorPanel::clients_for(
+    const std::string& node_name)
+{
+    using namespace rcl_interfaces::srv;
+    std::lock_guard<std::mutex> lk(clients_mutex_);
+    if (clients_ && clients_->node == node_name)
+        return clients_;
+    auto c      = std::make_shared<NodeClients>();
+    c->node     = node_name;
+    c->list     = node_->create_client<ListParameters>(node_name + "/list_parameters");
+    c->describe = node_->create_client<DescribeParameters>(node_name + "/describe_parameters");
+    c->get      = node_->create_client<GetParameters>(node_name + "/get_parameters");
+    c->set      = node_->create_client<SetParameters>(node_name + "/set_parameters");
+    clients_    = c;
+    return c;
 }
 
-void ParamEditorPanel::destroy_clients()
+namespace
 {
-    // Already holding mutex_
-    list_client_.reset();
-    desc_client_.reset();
-    get_client_.reset();
-    set_client_.reset();
+
+// Up to 2 s for the service.  Polls service_is_ready() with sleeps instead of
+// calling wait_for_service(), which polls the DDS graph from this thread, fights
+// FastDDS's discovery thread for the participant mutex and deadlocks when
+// namespaced nodes are present.
+bool wait_ready(rclcpp::ClientBase& client, const std::function<bool()>& cancelled)
+{
+    for (int i = 0; i < 20; ++i)
+    {
+        if (cancelled())
+            return false;
+        if (client.service_is_ready())
+            return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    return false;
 }
+
+// Send a request and wait up to 5 s for the reply; null when there is none.
+template <typename ServiceT>
+typename ServiceT::Response::SharedPtr call(rclcpp::Client<ServiceT>&             client,
+                                            typename ServiceT::Request::SharedPtr request,
+                                            const std::function<bool()>&          cancelled)
+{
+    auto future = client.async_send_request(std::move(request));
+    for (int i = 0; i < 100 && !cancelled(); ++i)
+    {
+        if (future.wait_for(std::chrono::milliseconds(50)) == std::future_status::ready)
+            return future.get();
+    }
+    return nullptr;
+}
+
+}   // namespace
 
 // ---------------------------------------------------------------------------
-// Refresh (async — spawns detached thread)
+// Refresh (async — answered by the refresh worker)
 // ---------------------------------------------------------------------------
 
 void ParamEditorPanel::refresh()
@@ -485,213 +525,205 @@ void ParamEditorPanel::refresh()
     RefreshDoneCallback cb;
     {
         std::lock_guard<std::mutex> lk(mutex_);
-        cb = refresh_done_cb_;
-        if (target_node_.empty() || !list_client_ || !get_client_)
+        if (node_ && !target_node_.empty())
         {
-            loaded_.store(false);
-            last_error_ = "no target node";
-            if (cb)
-                cb(false);
+            if (refreshing_.exchange(true))
+                return;
+            refresh_requested_ = true;
+            refresh_cv_.notify_one();
             return;
         }
+        loaded_.store(false);
+        last_error_ = "no target node";
+        cb          = refresh_done_cb_;
     }
-
-    bool expected = false;
-    if (!refreshing_.compare_exchange_strong(expected, true))
-        return;
-
-    // The previous refresh has finished; it may still be returning from its callback.
-    if (refresh_thread_.joinable())
-    {
-        if (refresh_thread_.get_id() == std::this_thread::get_id())
-            refresh_thread_.detach();   // refresh() from the refresh-done callback
-        else
-            refresh_thread_.join();
-    }
-    refresh_thread_ = std::thread([this]() { do_refresh(); });
+    if (cb)
+        cb(false);
 }
 
-void ParamEditorPanel::do_refresh()
+void ParamEditorPanel::refresh_worker_func()
 {
-    using namespace std::chrono_literals;
-
-    std::string                                                        node_name;
-    rclcpp::Client<rcl_interfaces::srv::ListParameters>::SharedPtr     lc;
-    rclcpp::Client<rcl_interfaces::srv::DescribeParameters>::SharedPtr dc;
-    rclcpp::Client<rcl_interfaces::srv::GetParameters>::SharedPtr      gc;
-
+    for (;;)
     {
-        std::lock_guard<std::mutex> lk(mutex_);
-        node_name = target_node_;
-        lc        = list_client_;
-        dc        = desc_client_;
-        gc        = get_client_;
-    }
+        std::string node_name;
+        uint64_t    generation = 0;
+        {
+            std::unique_lock<std::mutex> lk(mutex_);
+            refresh_cv_.wait(lk, [this] { return refresh_requested_ || stop_workers_.load(); });
+            if (stop_workers_.load())
+                return;
+            refresh_requested_ = false;
+            node_name          = target_node_;
+            generation         = target_generation_.load();
+        }
 
-    auto finish = [&](bool ok, const std::string& err = {})
-    {
-        if (abort_refresh_.load(std::memory_order_acquire))
+        // The panel is going, or another node was selected.
+        auto cancelled = [&]
+        { return stop_workers_.load() || target_generation_.load() != generation; };
+
+        std::vector<ParamEntry> entries;
+        std::string             error;
+        bool                    ok = false;
+        try
         {
-            refreshing_.store(false);   // the panel is going: no callback
-            return;
+            ok = fetch_params(node_name, cancelled, entries, error);
         }
+        catch (const std::exception& e)   // e.g. not a valid node name
         {
-            std::lock_guard<std::mutex> lk(mutex_);
-            if (!err.empty())
-                last_error_ = err;
+            error = e.what();
         }
-        refreshing_.store(false);
-        if (ok)
-            loaded_.store(true);
+
         RefreshDoneCallback cb;
         {
             std::lock_guard<std::mutex> lk(mutex_);
+            if (cancelled())
+                continue;
+            if (ok)
+            {
+                std::unordered_map<std::string, ParamEntry> map;
+                param_names_.clear();
+                for (ParamEntry& entry : entries)
+                {
+                    // A drag, and a write that is on its way, go on over a refresh.
+                    if (auto old = param_map_.find(entry.name);
+                        old != param_map_.end() && old->second.type == entry.type
+                        && (entry.name == editing_ || old->second.requested != old->second.current))
+                    {
+                        entry.staged       = old->second.staged;
+                        entry.requested    = old->second.requested;
+                        entry.staged_dirty = entry.staged != entry.current;
+                    }
+                    param_names_.push_back(entry.name);
+                    map[entry.name] = std::move(entry);
+                }
+                std::sort(param_names_.begin(), param_names_.end());
+                param_map_ = std::move(map);
+                last_error_.clear();
+                loaded_.store(true);
+            }
+            else
+            {
+                last_error_ = error;
+            }
+            refreshing_.store(false);
             cb = refresh_done_cb_;
         }
         if (cb)
             cb(ok);
-    };
-
-    if (node_name.empty() || !lc || !gc)
-    {
-        finish(false, "no target node");
-        return;
     }
+}
 
-    // Helper: poll service_is_ready() with sleeps instead of calling
-    // wait_for_service().  wait_for_service() internally polls the DDS
-    // graph from this detached thread, which fights FastDDS's discovery
-    // thread for the participant mutex and deadlocks when namespaced
-    // nodes are present.
-    auto poll_service_ready = [this](auto& client, int max_attempts, int sleep_ms) -> bool
-    {
-        for (int i = 0; i < max_attempts; ++i)
-        {
-            if (abort_refresh_.load(std::memory_order_acquire))
-                return false;
-            if (client->service_is_ready())
-                return true;
-            std::this_thread::sleep_for(std::chrono::milliseconds(sleep_ms));
-        }
-        return false;
-    };
-    // Up to 5 s for a reply, given up early when the panel goes.
-    auto reply_ready = [this](auto& future) -> bool
-    {
-        for (int i = 0; i < 100; ++i)
-        {
-            if (abort_refresh_.load(std::memory_order_acquire))
-                return false;
-            if (future.wait_for(50ms) == std::future_status::ready)
-                return true;
-        }
-        return false;
-    };
+bool ParamEditorPanel::fetch_params(const std::string&           node_name,
+                                    const std::function<bool()>& cancelled,
+                                    std::vector<ParamEntry>&     out,
+                                    std::string&                 error)
+{
+    using namespace rcl_interfaces::srv;
+    const std::shared_ptr<NodeClients> clients = clients_for(node_name);
 
     // 1) ListParameters
-    auto list_req   = std::make_shared<rcl_interfaces::srv::ListParameters::Request>();
-    list_req->depth = rcl_interfaces::srv::ListParameters::Request::DEPTH_RECURSIVE;
-    if (!poll_service_ready(lc, 20, 100))
+    if (!wait_ready(*clients->list, cancelled))
     {
-        finish(false, "ListParameters service unavailable for " + node_name);
-        return;
+        error = "ListParameters service unavailable for " + node_name;
+        return false;
     }
-    auto list_future = lc->async_send_request(list_req);
-    if (!reply_ready(list_future))
-    {
-        finish(false, "ListParameters timed out");
-        return;
-    }
-    auto list_resp = list_future.get();
+    auto list_req        = std::make_shared<ListParameters::Request>();
+    list_req->depth      = ListParameters::Request::DEPTH_RECURSIVE;
+    const auto list_resp = call<ListParameters>(*clients->list, list_req, cancelled);
     if (!list_resp)
     {
-        finish(false, "ListParameters returned null response");
-        return;
+        error = "ListParameters timed out";
+        return false;
     }
-    std::vector<std::string> names = list_resp->result.names;
-
+    const std::vector<std::string>& names = list_resp->result.names;
     if (names.empty())
-    {
-        std::lock_guard<std::mutex> lk(mutex_);
-        param_names_.clear();
-        param_map_.clear();
-        finish(true);
-        return;
-    }
+        return true;
 
-    // 2) DescribeParameters
-    std::unordered_map<std::string, ParamDescriptor> descs;
-    if (dc && poll_service_ready(dc, 20, 100))
+    // 2) DescribeParameters (a node without it still shows its values)
+    DescribeParameters::Response::SharedPtr desc_resp;
+    if (wait_ready(*clients->describe, cancelled))
     {
-        auto desc_req    = std::make_shared<rcl_interfaces::srv::DescribeParameters::Request>();
-        desc_req->names  = names;
-        auto desc_future = dc->async_send_request(desc_req);
-        if (reply_ready(desc_future))
-        {
-            auto desc_resp = desc_future.get();
-            if (desc_resp)
-            {
-                for (size_t i = 0; i < names.size() && i < desc_resp->descriptors.size(); ++i)
-                {
-                    descs[names[i]] = ParamDescriptor::from_msg(desc_resp->descriptors[i]);
-                }
-            }
-        }
+        auto desc_req   = std::make_shared<DescribeParameters::Request>();
+        desc_req->names = names;
+        desc_resp       = call<DescribeParameters>(*clients->describe, desc_req, cancelled);
     }
 
     // 3) GetParameters
-    if (!poll_service_ready(gc, 20, 100))
+    if (!wait_ready(*clients->get, cancelled))
     {
-        finish(false, "GetParameters service unavailable");
-        return;
+        error = "GetParameters service unavailable";
+        return false;
     }
-    auto get_req    = std::make_shared<rcl_interfaces::srv::GetParameters::Request>();
-    get_req->names  = names;
-    auto get_future = gc->async_send_request(get_req);
-    if (!reply_ready(get_future))
-    {
-        finish(false, "GetParameters timed out");
-        return;
-    }
-    auto get_resp = get_future.get();
+    auto get_req        = std::make_shared<GetParameters::Request>();
+    get_req->names      = names;
+    const auto get_resp = call<GetParameters>(*clients->get, get_req, cancelled);
     if (!get_resp)
     {
-        finish(false, "GetParameters returned null response");
-        return;
+        error = "GetParameters timed out";
+        return false;
     }
 
-    // Build model
-    std::vector<std::string>                    new_names;
-    std::unordered_map<std::string, ParamEntry> new_map;
     for (size_t i = 0; i < names.size() && i < get_resp->values.size(); ++i)
     {
         ParamEntry entry;
-        entry.name    = names[i];
-        entry.current = ParamValue::from_msg(get_resp->values[i]);
-        entry.type    = entry.current.type;
-        entry.staged  = entry.current;
-        if (descs.contains(names[i]))
-            entry.descriptor = descs.at(names[i]);
-        new_names.push_back(names[i]);
-        new_map[names[i]] = std::move(entry);
+        entry.name      = names[i];
+        entry.current   = ParamValue::from_msg(get_resp->values[i]);
+        entry.type      = entry.current.type;
+        entry.staged    = entry.current;
+        entry.requested = entry.current;
+        if (desc_resp && i < desc_resp->descriptors.size())
+            entry.descriptor = ParamDescriptor::from_msg(desc_resp->descriptors[i]);
+        out.push_back(std::move(entry));
     }
-
-    // Sort by name
-    std::sort(new_names.begin(), new_names.end());
-
-    {
-        std::lock_guard<std::mutex> lk(mutex_);
-        param_names_ = std::move(new_names);
-        param_map_   = std::move(new_map);
-        last_error_.clear();
-    }
-
-    finish(true);
+    return true;
 }
 
 // ---------------------------------------------------------------------------
 // Staged / apply / undo
 // ---------------------------------------------------------------------------
+
+void ParamEditorPanel::edit_param(const std::string& name, const ParamValue& value, bool finished)
+{
+    std::string node_name;
+    {
+        std::lock_guard<std::mutex> lk(mutex_);
+        auto                        it = param_map_.find(name);
+        if (it == param_map_.end())
+            return;
+        ParamEntry& entry = it->second;
+        if (entry.staged != value)
+        {
+            entry.staged    = value;
+            entry.set_error = false;
+            entry.set_error_reason.clear();
+        }
+        entry.staged_dirty = entry.staged != entry.current;
+        editing_           = finished ? std::string() : name;
+        // Compared with the last write, not with the known value: that write may
+        // still be on its way, and this edit may take it back.
+        if (!finished || !live_edit_ || value == entry.requested)
+            return;
+        node_name = target_node_;
+    }
+    request_set(node_name, name, value);
+}
+
+void ParamEditorPanel::request_set(const std::string& node_name,
+                                   const std::string& param_name,
+                                   const ParamValue&  value)
+{
+    {
+        std::lock_guard<std::mutex> lk(mutex_);
+        auto                        it = param_map_.find(param_name);
+        if (node_name == target_node_ && it != param_map_.end())
+        {
+            it->second.staged       = value;
+            it->second.requested    = value;
+            it->second.staged_dirty = value != it->second.current;
+        }
+    }
+    queue_set_param(node_name, param_name, value);
+}
 
 void ParamEditorPanel::discard_staged()
 {
@@ -707,8 +739,10 @@ void ParamEditorPanel::discard_staged()
 bool ParamEditorPanel::apply_staged()
 {
     std::vector<std::pair<std::string, ParamValue>> to_set;
+    std::string                                     node_name;
     {
         std::lock_guard<std::mutex> lk(mutex_);
+        node_name = target_node_;
         for (const auto& name : param_names_)
         {
             auto it = param_map_.find(name);
@@ -723,7 +757,7 @@ bool ParamEditorPanel::apply_staged()
 
     // Queue all dirty params for async set (non-blocking).
     for (const auto& [name, value] : to_set)
-        queue_set_param(name, value);
+        request_set(node_name, name, value);
 
     return true;   // result will be reflected asynchronously via set_error flags
 }
@@ -740,7 +774,7 @@ bool ParamEditorPanel::undo_last()
     }
 
     // Queue for async set (non-blocking).
-    queue_set_param(entry.param_name, entry.before);
+    request_set(entry.node_name, entry.param_name, entry.before);
     return true;   // result reflected asynchronously
 }
 
@@ -754,112 +788,123 @@ bool ParamEditorPanel::can_undo() const
 // Async set queue — never block the render thread on ROS2 service calls
 // ---------------------------------------------------------------------------
 
-void ParamEditorPanel::queue_set_param(const std::string& param_name, const ParamValue& value)
+void ParamEditorPanel::queue_set_param(const std::string& node_name,
+                                       const std::string& param_name,
+                                       const ParamValue&  value)
 {
     std::lock_guard<std::mutex> lk(set_queue_mutex_);
-    // Deduplicate: if there is already a pending set for this param, replace
-    // its value so we only send the latest (avoids queue build-up on rapid
-    // slider drags).
+    // A write of the same parameter that has not been sent yet is replaced.
     for (auto& op : set_queue_)
     {
-        if (op.name == param_name)
+        if (op.node == node_name && op.name == param_name)
         {
             op.value = value;
             return;   // already queued, cv already notified from prior push
         }
     }
-    set_queue_.push_back({param_name, value});
+    set_queue_.push_back({node_name, param_name, value});
     set_cv_.notify_one();
 }
 
 void ParamEditorPanel::set_worker_func()
 {
-    while (!stop_worker_.load(std::memory_order_acquire))
+    for (;;)
     {
         PendingSetOp op;
         {
             std::unique_lock<std::mutex> lk(set_queue_mutex_);
-            set_cv_.wait(
-                lk,
-                [this]
-                { return !set_queue_.empty() || stop_worker_.load(std::memory_order_acquire); });
-            if (stop_worker_.load(std::memory_order_acquire))
-                break;
+            set_cv_.wait(lk, [this] { return !set_queue_.empty() || stop_workers_.load(); });
+            if (stop_workers_.load())
+                return;
             op = std::move(set_queue_.front());
             set_queue_.pop_front();
         }
 
-        auto result = set_param_internal(op.name, op.value);
-
-        // On failure, mark the error on the entry so the UI shows it.
-        if (!result.ok)
+        ParamSetResult result;
+        bool           reached = false;
+        try
         {
-            std::lock_guard<std::mutex> lk(mutex_);
-            auto                        it = param_map_.find(op.name);
-            if (it != param_map_.end())
+            result = set_param_internal(op.node, op.name, op.value, reached);
+        }
+        catch (const std::exception& e)
+        {
+            result = {false, e.what()};
+        }
+        if (result.ok)
+            continue;
+        report_set_failure(op.node, op.name, op.value, result.reason);
+        if (reached)
+            continue;
+
+        // The node does not answer: what else waits for it fails now, instead of
+        // holding up the writes to other nodes for seconds each.
+        std::vector<PendingSetOp> given_up;
+        {
+            std::lock_guard<std::mutex> lk(set_queue_mutex_);
+            for (auto it = set_queue_.begin(); it != set_queue_.end();)
             {
-                it->second.set_error        = true;
-                it->second.set_error_reason = result.reason;
+                if (it->node == op.node)
+                {
+                    given_up.push_back(std::move(*it));
+                    it = set_queue_.erase(it);
+                }
+                else
+                {
+                    ++it;
+                }
             }
         }
+        for (const PendingSetOp& other : given_up)
+            report_set_failure(other.node, other.name, other.value, result.reason);
     }
 }
 
-void ParamEditorPanel::poll_set_results()
+void ParamEditorPanel::report_set_failure(const std::string& node_name,
+                                          const std::string& param_name,
+                                          const ParamValue&  value,
+                                          const std::string& reason)
 {
-    // Currently results are applied directly in set_worker_func via
-    // set_param_internal.  This method is a hook for future use (e.g.
-    // toasts / status bar notifications).  Called once per frame from draw().
+    std::lock_guard<std::mutex> lk(mutex_);
+    auto                        it = param_map_.find(param_name);
+    if (node_name == target_node_ && it != param_map_.end())
+    {
+        if (it->second.requested == value)
+            it->second.requested = it->second.current;
+        it->second.set_error        = true;
+        it->second.set_error_reason = reason;
+        return;
+    }
+    last_error_ = std::format("{} of {} was not set: {}", param_name, node_name, reason);
 }
 
 // ---------------------------------------------------------------------------
-// Internal set (called ONLY from background threads, never render thread)
+// Internal set (called ONLY from the set worker, never render thread)
 // ---------------------------------------------------------------------------
 
-ParamSetResult ParamEditorPanel::set_param_internal(const std::string& param_name,
-                                                    const ParamValue&  value)
+ParamSetResult ParamEditorPanel::set_param_internal(const std::string& node_name,
+                                                    const std::string& param_name,
+                                                    const ParamValue&  value,
+                                                    bool&              reached)
 {
-    using namespace std::chrono_literals;
+    using rcl_interfaces::srv::SetParameters;
+    const std::shared_ptr<NodeClients> clients   = clients_for(node_name);
+    const auto                         cancelled = [this] { return stop_workers_.load(); };
 
-    rclcpp::Client<rcl_interfaces::srv::SetParameters>::SharedPtr sc;
-    std::string                                                   node_name;
-    {
-        std::lock_guard<std::mutex> lk(mutex_);
-        sc        = set_client_;
-        node_name = target_node_;
-    }
-
-    if (!sc)
-        return {false, "no set_client"};
-
-    // Poll with sleeps instead of wait_for_service() to avoid DDS
-    // participant mutex deadlock with rmw_fastrtps discovery thread.
-    {
-        bool ready = false;
-        for (int i = 0; i < 20 && !ready; ++i)
-        {
-            ready = sc->service_is_ready();
-            if (!ready)
-                std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        }
-        if (!ready)
-            return {false, "SetParameters service unavailable"};
-    }
+    if (!wait_ready(*clients->set, cancelled))
+        return {false, "SetParameters service unavailable"};
 
     rcl_interfaces::msg::Parameter param_msg;
     param_msg.name  = param_name;
     param_msg.value = value.to_msg();
 
-    auto req = std::make_shared<rcl_interfaces::srv::SetParameters::Request>();
+    auto req = std::make_shared<SetParameters::Request>();
     req->parameters.push_back(param_msg);
 
-    auto future = sc->async_send_request(req);
-    if (future.wait_for(5s) != std::future_status::ready)
-    {
+    const auto resp = call<SetParameters>(*clients->set, req, cancelled);
+    if (!resp)
         return {false, "SetParameters timed out"};
-    }
-    auto resp = future.get();
-    if (!resp || resp->results.empty())
+    reached = true;
+    if (resp->results.empty())
         return {false, "null/empty response"};
 
     const auto& r = resp->results[0];
@@ -867,30 +912,23 @@ ParamSetResult ParamEditorPanel::set_param_internal(const std::string& param_nam
         return {false, r.reason};
 
     // Success — update model + undo slot
-    {
-        std::lock_guard<std::mutex> lk(mutex_);
-        if (param_map_.contains(param_name))
-        {
-            auto& entry = param_map_[param_name];
-
-            // Record undo before updating current
-            undo_slot_.valid      = true;
-            undo_slot_.node_name  = node_name;
-            undo_slot_.param_name = param_name;
-            undo_slot_.before     = entry.current;
-            undo_slot_.after      = value;
-
-            entry.current      = value;
-            entry.staged       = value;
-            entry.staged_dirty = false;
-            entry.set_error    = false;
-        }
-    }
-
-    // Fire callback
     ParamSetCallback cb;
     {
         std::lock_guard<std::mutex> lk(mutex_);
+        auto                        it = param_map_.find(param_name);
+        if (node_name == target_node_ && it != param_map_.end())
+        {
+            ParamEntry& entry = it->second;
+
+            // Record undo before updating current
+            undo_slot_ = {node_name, param_name, entry.current, value, true};
+
+            // An edit made since the value was sent stays staged.
+            entry.current      = value;
+            entry.type         = value.type;
+            entry.staged_dirty = entry.staged != value;
+            entry.set_error    = false;
+        }
         cb = param_set_cb_;
     }
     if (cb)
@@ -969,51 +1007,333 @@ void ParamEditorPanel::set_on_param_set(ParamSetCallback cb)
 // YAML helpers
 // ---------------------------------------------------------------------------
 
-std::string ParamEditorPanel::yaml_scalar(const ParamValue& v)
+namespace
 {
-    switch (v.type)
-    {
-        case ParamType::Bool:
-            return v.bool_val ? "true" : "false";
-        case ParamType::Integer:
-            return std::to_string(v.int_val);
-        case ParamType::Double:
-            return std::format("{:.17g}", v.double_val);
-        case ParamType::String:
-            return v.string_val;
-        default:
-            return "";
-    }
-}
 
-bool ParamEditorPanel::parse_yaml_scalar(const std::string& raw, ParamType type, ParamValue& out)
+// The number in `text`, all of it, as the node's own YAML reader would take it.
+bool parse_int(const std::string& text, int64_t& out)
 {
-    out.type = type;
     try
     {
-        switch (type)
-        {
-            case ParamType::Bool:
-                out.bool_val = (raw == "true" || raw == "True" || raw == "1");
-                return true;
-            case ParamType::Integer:
-                out.int_val = std::stoll(raw);
-                return true;
-            case ParamType::Double:
-                out.double_val = std::stod(raw);
-                return true;
-            case ParamType::String:
-                out.string_val = raw;
-                return true;
-            default:
-                return false;
-        }
+        size_t pos = 0;
+        out        = std::stoll(text, &pos);
+        return pos == text.size();
     }
-    catch (...)
+    catch (const std::exception&)
     {
         return false;
     }
 }
+
+bool parse_double(const std::string& text, double& out)
+{
+    const bool        sign = !text.empty() && (text[0] == '-' || text[0] == '+');
+    const std::string body = text.substr(sign ? 1 : 0);
+    if (body == ".inf" || body == ".Inf" || body == ".INF")
+    {
+        out = text[0] == '-' ? -HUGE_VAL : HUGE_VAL;
+        return true;
+    }
+    if (text == ".nan" || text == ".NaN" || text == ".NAN")
+    {
+        out = std::nan("");
+        return true;
+    }
+    // Words such as "nan" or "infinity" are text in YAML.
+    if (body.empty() || !(std::isdigit(static_cast<unsigned char>(body[0])) || body[0] == '.'))
+        return false;
+    try
+    {
+        size_t pos = 0;
+        out        = std::stod(text, &pos);
+        return pos == text.size();
+    }
+    catch (const std::exception&)
+    {
+        return false;
+    }
+}
+
+bool parse_bool(const std::string& text, bool& out)
+{
+    out = text == "true" || text == "True" || text == "TRUE";
+    return out || text == "false" || text == "False" || text == "FALSE";
+}
+
+bool is_null(const std::string& text)
+{
+    return text.empty() || text == "~" || text == "null" || text == "Null" || text == "NULL";
+}
+
+// A double always has a point: a node rejects an integer for a double parameter.
+std::string yaml_double(double v)
+{
+    if (std::isnan(v))
+        return ".nan";
+    if (std::isinf(v))
+        return v < 0.0 ? "-.inf" : ".inf";
+    std::string s = std::format("{}", v);
+    if (s.find('.') == std::string::npos)
+    {
+        const size_t exponent = s.find('e');
+        s.insert(exponent == std::string::npos ? s.size() : exponent, ".0");
+    }
+    return s;
+}
+
+// Plain when it is a simple word that nothing reads as another type, else quoted.
+std::string yaml_string(const std::string& v)
+{
+    static const char* const NOT_WORDS[] =
+        {"true", "false", "null", "yes", "no", "on", "off", "y", "n"};
+    std::string lower;
+    bool plain = !v.empty() && (std::isalpha(static_cast<unsigned char>(v[0])) || v[0] == '/');
+    for (const char c : v)
+    {
+        const auto u = static_cast<unsigned char>(c);
+        plain        = plain && (std::isalnum(u) || c == '_' || c == '/' || c == '.' || c == '-');
+        lower += static_cast<char>(std::tolower(u));
+    }
+    for (const char* word : NOT_WORDS)
+        plain = plain && lower != word;
+    if (plain)
+        return v;
+
+    std::string out = "\"";
+    for (const char c : v)
+    {
+        switch (c)
+        {
+            case '"':
+                out += "\\\"";
+                break;
+            case '\\':
+                out += "\\\\";
+                break;
+            case '\n':
+                out += "\\n";
+                break;
+            case '\r':
+                out += "\\r";
+                break;
+            case '\t':
+                out += "\\t";
+                break;
+            default:
+                if (static_cast<unsigned char>(c) < 0x20)
+                    out += std::format("\\x{:02x}", static_cast<unsigned>(c));
+                else
+                    out += c;
+        }
+    }
+    return out + "\"";
+}
+
+// One scalar of a file: its text without quotes and escapes.
+struct YamlScalar
+{
+    std::string text;
+    bool        quoted{false};
+};
+
+// Read a scalar at `pos`: quoted, or plain up to a character of `end` or the end of
+// the line.  Returns false when a quote is not closed or an escape is unknown.
+bool read_scalar(const std::string& s, size_t& pos, const char* end, YamlScalar& out)
+{
+    out = YamlScalar{};
+    if (pos < s.size() && (s[pos] == '"' || s[pos] == '\''))
+    {
+        const char quote = s[pos++];
+        out.quoted       = true;
+        for (; pos < s.size(); ++pos)
+        {
+            char c = s[pos];
+            if (c == quote)
+            {
+                if (quote == '\'' && pos + 1 < s.size() && s[pos + 1] == '\'')
+                {
+                    out.text += s[pos++];
+                    continue;
+                }
+                ++pos;
+                return true;
+            }
+            if (c != '\\' || quote == '\'')
+            {
+                out.text += c;
+                continue;
+            }
+            if (++pos >= s.size())
+                return false;
+            switch (s[pos])
+            {
+                case 'n':
+                    out.text += '\n';
+                    break;
+                case 'r':
+                    out.text += '\r';
+                    break;
+                case 't':
+                    out.text += '\t';
+                    break;
+                case '0':
+                    out.text += '\0';
+                    break;
+                case 'x':
+                {
+                    if (pos + 2 >= s.size())
+                        return false;
+                    const std::string hex = s.substr(pos + 1, 2);
+                    if (hex.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
+                        return false;
+                    const auto code = static_cast<unsigned char>(std::stoi(hex, nullptr, 16));
+                    if (code >= 0x80)   // a code point, not a byte
+                        return false;
+                    out.text += static_cast<char>(code);
+                    pos += 2;
+                    break;
+                }
+                case '"':
+                case '\\':
+                case '/':
+                case ' ':
+                    out.text += s[pos];
+                    break;
+                default:
+                    return false;
+            }
+        }
+        return false;
+    }
+    const size_t start = pos;
+    while (pos < s.size() && std::strchr(end, s[pos]) == nullptr)
+        ++pos;
+    out.text = s.substr(start, pos - start);
+    while (!out.text.empty() && out.text.back() == ' ')
+        out.text.pop_back();
+    return true;
+}
+
+void skip_spaces(const std::string& s, size_t& pos)
+{
+    while (pos < s.size() && s[pos] == ' ')
+        ++pos;
+}
+
+ParamValue scalar_value(const YamlScalar& s)
+{
+    ParamValue v;
+    v.string_val = s.text;
+    if (s.quoted)
+        v.type = ParamType::String;
+    else if (is_null(s.text))
+        v.type = ParamType::NotSet;
+    else if (parse_bool(s.text, v.bool_val))
+        v.type = ParamType::Bool;
+    else if (parse_int(s.text, v.int_val))
+        v.type = ParamType::Integer;
+    else if (parse_double(s.text, v.double_val))
+        v.type = ParamType::Double;
+    else
+        v.type = ParamType::String;
+    return v;
+}
+
+ParamValue list_value(const std::vector<YamlScalar>& elems)
+{
+    ParamValue v;
+    v.type        = ParamType::StringArray;
+    bool all_bool = !elems.empty(), all_int = all_bool, all_double = all_bool;
+    for (const YamlScalar& e : elems)
+    {
+        bool    b  = false;
+        int64_t i  = 0;
+        double  d  = 0.0;
+        all_bool   = all_bool && !e.quoted && parse_bool(e.text, b);
+        all_int    = all_int && !e.quoted && parse_int(e.text, i);
+        all_double = all_double && !e.quoted && parse_double(e.text, d);
+        v.string_array.push_back(e.text);
+        v.bool_array.push_back(b);
+        v.int_array.push_back(i);
+        v.double_array.push_back(d);
+    }
+    if (all_bool)
+        v.type = ParamType::BoolArray;
+    else if (all_int)
+        v.type = ParamType::IntegerArray;
+    else if (all_double)
+        v.type = ParamType::DoubleArray;
+    return v;
+}
+
+// The value behind "key:" or "- ", up to a comment.
+bool read_value(const std::string& s, size_t pos, ParamValue& out)
+{
+    if (pos < s.size() && s[pos] == '[')
+    {
+        std::vector<YamlScalar> elems;
+        ++pos;
+        for (;;)
+        {
+            skip_spaces(s, pos);
+            if (pos < s.size() && s[pos] == ']')
+                break;   // also after a trailing comma
+            YamlScalar e;
+            if (!read_scalar(s, pos, ",]", e) || (!e.quoted && e.text.find('[') == 0))
+                return false;
+            elems.push_back(e);
+            skip_spaces(s, pos);
+            if (pos >= s.size())
+                return false;   // goes on in the next line
+            if (s[pos] == ',')
+                ++pos;
+            else if (s[pos] != ']')
+                return false;
+        }
+        ++pos;
+        out = list_value(elems);
+    }
+    else
+    {
+        if (pos < s.size() && std::strchr("|>{&*!", s[pos]) != nullptr)
+            return false;
+        YamlScalar e;
+        if (!read_scalar(s, pos, "", e))
+            return false;
+        out = scalar_value(e);
+    }
+    skip_spaces(s, pos);
+    return pos >= s.size();
+}
+
+// Cut a comment: a '#' outside quotes, at the start or behind a space.
+std::string without_comment(const std::string& line)
+{
+    char quote = 0;
+    for (size_t i = 0; i < line.size(); ++i)
+    {
+        const char c      = line[i];
+        const char before = i == 0 ? ' ' : line[i - 1];
+        if (quote != 0)
+        {
+            if (c == '\\' && quote == '"')
+                ++i;
+            else if (c == quote)
+                quote = 0;
+        }
+        else if ((c == '"' || c == '\'') && std::strchr(" [,", before) != nullptr)
+        {
+            quote = c;
+        }
+        else if (c == '#' && before == ' ')
+        {
+            return line.substr(0, i);
+        }
+    }
+    return line;
+}
+
+}   // namespace
 
 std::string ParamEditorPanel::serialize_yaml(
     const std::string&                                 node_name,
@@ -1036,330 +1356,261 @@ std::string ParamEditorPanel::serialize_yaml(
         sorted_keys.push_back(kv.first);
     std::sort(sorted_keys.begin(), sorted_keys.end());
 
+    const auto list = [&ss](const auto& values, const auto& text)
+    {
+        ss << "[";
+        for (size_t i = 0; i < values.size(); ++i)
+            ss << (i ? ", " : "") << text(values[i]);
+        ss << "]\n";
+    };
     for (const auto& name : sorted_keys)
     {
         const auto& v = params.at(name);
+        if (v.type == ParamType::NotSet || v.type == ParamType::ByteArray)
+        {
+            ss << "    # " << name << ": " << param_type_name(v.type) << " cannot be stored\n";
+            continue;
+        }
         ss << "    " << name << ": ";
         switch (v.type)
         {
             case ParamType::Bool:
+                ss << (v.bool_val ? "true" : "false") << "\n";
+                break;
             case ParamType::Integer:
+                ss << v.int_val << "\n";
+                break;
             case ParamType::Double:
+                ss << yaml_double(v.double_val) << "\n";
+                break;
             case ParamType::String:
-                ss << yaml_scalar(v) << "\n";
+                ss << yaml_string(v.string_val) << "\n";
                 break;
             case ParamType::BoolArray:
-                ss << "[";
-                for (size_t i = 0; i < v.bool_array.size(); ++i)
-                {
-                    if (i)
-                        ss << ", ";
-                    ss << (v.bool_array[i] ? "true" : "false");
-                }
-                ss << "]\n";
+                list(v.bool_array, [](bool b) { return b ? "true" : "false"; });
                 break;
             case ParamType::IntegerArray:
-                ss << "[";
-                for (size_t i = 0; i < v.int_array.size(); ++i)
-                {
-                    if (i)
-                        ss << ", ";
-                    ss << v.int_array[i];
-                }
-                ss << "]\n";
+                list(v.int_array, [](int64_t i) { return i; });
                 break;
             case ParamType::DoubleArray:
-                ss << "[";
-                for (size_t i = 0; i < v.double_array.size(); ++i)
-                {
-                    if (i)
-                        ss << ", ";
-                    ss << std::format("{:.17g}", v.double_array[i]);
-                }
-                ss << "]\n";
+                list(v.double_array, yaml_double);
                 break;
             case ParamType::StringArray:
-                ss << "[";
-                for (size_t i = 0; i < v.string_array.size(); ++i)
-                {
-                    if (i)
-                        ss << ", ";
-                    ss << "\"" << v.string_array[i] << "\"";
-                }
-                ss << "]\n";
+                list(v.string_array, yaml_string);
                 break;
             default:
-                ss << "null\n";
                 break;
         }
     }
     return ss.str();
 }
 
-bool ParamEditorPanel::parse_yaml(const std::string& yaml_text,
-                                  const std::string& /*node_name*/,
+bool ParamEditorPanel::parse_yaml(const std::string&                           yaml_text,
+                                  const std::string&                           node_name,
                                   std::unordered_map<std::string, ParamValue>& out,
-                                  std::string&                                 error_out)
+                                  std::string&                                 error_out,
+                                  std::vector<std::string>*                    skipped,
+                                  std::string*                                 source_node)
 {
     // Minimal hand-rolled YAML parser for ROS2 param files.
-    // Expected format:
+    // Expected format (node names may be nested namespaces):
     //   <node_name_key>:
     //     ros__parameters:
     //       <param_name>: <scalar_value>
-    //
-    // Arrays in flow notation: [v1, v2, v3]
-    // Strings: bare or "quoted"
-    // Only handles scalar + flow-sequence values (no block sequences).
+    //       <group>:
+    //         <param_name>: [v1, v2, v3]
+    //       <param_name>:
+    //       - v1
+    // Text that spans lines, flow maps and anchors are reported as skipped.
 
-    out.clear();
-    enum class State
+    struct Level
     {
-        Root,
-        NodeKey,
-        RosParams,
-        Params
+        size_t      indent;
+        std::string key;
     };
-    State              state = State::Root;
+    struct Section
+    {
+        std::string                                    node;
+        std::unordered_map<std::string, ParamValue>    values;
+        std::map<std::string, std::vector<YamlScalar>> lists;   // "- x" lines, by name
+        std::vector<std::string>                       skipped;
+    };
+    std::vector<Section> sections;
+    std::vector<Level>   path;
+    std::string          last;   // the parameter of the line before
+    size_t               last_indent    = 0;
+    bool                 last_has_value = false;
+
+    // The parameter `path` + key names; empty outside ros__parameters.
+    const auto locate = [&](const std::string& key) -> std::string
+    {
+        std::string node, param;
+        bool        inside = false;
+        for (const Level& level : path)
+        {
+            if (inside)
+                param += level.key + ".";
+            else if (level.key == "ros__parameters")
+                inside = true;
+            else
+                node += (level.key.starts_with('/') ? "" : "/") + level.key;
+        }
+        if (!inside)
+            return {};
+        if (sections.empty() || sections.back().node != node)
+            sections.push_back({node, {}, {}, {}});
+        return param + key;
+    };
+    const auto skip = [&](const std::string& param, const char* why)
+    {
+        Section& sec = sections.back();
+        sec.values.erase(param);
+        sec.lists.erase(param);
+        const std::string what = param + ": " + why;
+        if (sec.skipped.empty() || sec.skipped.back() != what)
+            sec.skipped.push_back(what);
+    };
+
     std::istringstream ss(yaml_text);
     std::string        line;
-
     while (std::getline(ss, line))
     {
-        // Strip comment
-        auto comment_pos = line.find('#');
-        if (comment_pos != std::string::npos)
-            line = line.substr(0, comment_pos);
-        // Count leading spaces
+        line = without_comment(line);
+        while (!line.empty() && (line.back() == ' ' || line.back() == '\r'))
+            line.pop_back();
         size_t indent = 0;
-        while (indent < line.size() && line[indent] == ' ')
-            ++indent;
-        std::string trimmed = line.substr(indent);
-        if (trimmed.empty())
+        skip_spaces(line, indent);
+        if (indent == line.size() || line == "---")
             continue;
 
-        auto colon = trimmed.find(':');
-        if (colon == std::string::npos)
-            continue;
-
-        std::string key   = trimmed.substr(0, colon);
-        std::string value = (colon + 1 < trimmed.size()) ? trimmed.substr(colon + 1) : "";
-        // Trim value
-        while (!value.empty() && value[0] == ' ')
-            value = value.substr(1);
-        while (!value.empty() && (value.back() == ' ' || value.back() == '\r'))
-            value.pop_back();
-
-        if (state == State::Root && indent == 0 && !key.empty())
+        // Deeper than a "key: value" line: that value goes on here.
+        if (!last.empty() && last_has_value && indent > last_indent)
         {
-            state = State::NodeKey;
+            skip(last, "text over several lines is not supported");
             continue;
         }
-        if (state == State::NodeKey && indent == 2 && key == "ros__parameters")
-        {
-            state = State::RosParams;
-            continue;
-        }
-        if (state == State::RosParams && indent == 4 && !key.empty())
-        {
-            // Param entry
-            if (value.empty())
-                continue;   // skip nested (not supported)
 
-            ParamValue pv;
-            // Detect array (flow notation)
-            if (!value.empty() && value[0] == '[')
+        if (line[indent] == '-' && (indent + 1 == line.size() || line[indent + 1] == ' '))
+        {
+            // The items may be as far to the left as their key.
+            if (last.empty() || last_has_value || indent < last_indent)
+                continue;
+            size_t pos = indent + 1;
+            skip_spaces(line, pos);
+            YamlScalar item;
+            if (!read_scalar(line, pos, "", item) || pos != line.size()
+                || (!item.quoted && item.text.find(": ") != std::string::npos))
             {
-                // Parse flow sequence
-                std::string inner = value;
-                // Remove brackets
-                if (inner.size() >= 2 && inner.back() == ']')
-                {
-                    inner = inner.substr(1, inner.size() - 2);
-                }
-                // Split by comma
-                std::vector<std::string> elems;
-                std::string              elem;
-                bool                     in_quote = false;
-                char                     qc       = 0;
-                for (char c : inner)
-                {
-                    if (!in_quote && (c == '"' || c == '\''))
-                    {
-                        in_quote = true;
-                        qc       = c;
-                        continue;
-                    }
-                    if (in_quote && c == qc)
-                    {
-                        in_quote = false;
-                        continue;
-                    }
-                    if (!in_quote && c == ',')
-                    {
-                        // trim elem
-                        while (!elem.empty() && elem[0] == ' ')
-                            elem = elem.substr(1);
-                        while (!elem.empty() && elem.back() == ' ')
-                            elem.pop_back();
-                        elems.push_back(elem);
-                        elem.clear();
-                    }
-                    else
-                    {
-                        elem += c;
-                    }
-                }
-                while (!elem.empty() && elem[0] == ' ')
-                    elem = elem.substr(1);
-                while (!elem.empty() && elem.back() == ' ')
-                    elem.pop_back();
-                if (!elem.empty())
-                    elems.push_back(elem);
-
-                // Detect array type from first element
-                if (elems.empty())
-                {
-                    pv.type = ParamType::StringArray;
-                }
-                else
-                {
-                    const std::string& f = elems[0];
-                    bool               is_bool_like =
-                        (f == "true" || f == "false" || f == "True" || f == "False");
-                    bool is_int_like = false;
-                    bool is_dbl_like = false;
-                    if (!is_bool_like)
-                    {
-                        try
-                        {
-                            size_t pos = 0;
-                            std::stoll(f, &pos);
-                            is_int_like = (pos == f.size());
-                        }
-                        catch (...)
-                        {
-                        }
-                        if (!is_int_like)
-                        {
-                            try
-                            {
-                                size_t pos = 0;
-                                std::stod(f, &pos);
-                                is_dbl_like = (pos == f.size());
-                            }
-                            catch (...)
-                            {
-                            }
-                        }
-                    }
-                    if (is_bool_like)
-                    {
-                        pv.type = ParamType::BoolArray;
-                        for (const auto& e : elems)
-                            pv.bool_array.push_back(e == "true" || e == "True" || e == "1");
-                    }
-                    else if (is_int_like)
-                    {
-                        pv.type = ParamType::IntegerArray;
-                        for (const auto& e : elems)
-                            try
-                            {
-                                pv.int_array.push_back(std::stoll(e));
-                            }
-                            catch (...)
-                            {
-                            }
-                    }
-                    else if (is_dbl_like)
-                    {
-                        pv.type = ParamType::DoubleArray;
-                        for (const auto& e : elems)
-                            try
-                            {
-                                pv.double_array.push_back(std::stod(e));
-                            }
-                            catch (...)
-                            {
-                            }
-                    }
-                    else
-                    {
-                        pv.type         = ParamType::StringArray;
-                        pv.string_array = elems;
-                    }
-                }
+                skip(last, "only lists of plain values are supported");
+                last_has_value = true;
+                continue;
             }
+            sections.back().lists[last].push_back(item);
+            sections.back().values.erase(last);
+            continue;
+        }
+
+        while (!path.empty() && path.back().indent >= indent)
+            path.pop_back();
+        size_t     pos = indent;
+        YamlScalar key;
+        if (line[pos] == '"' || line[pos] == '\'')
+        {
+            if (!read_scalar(line, pos, "", key))
+                continue;
+        }
+        else
+        {
+            while (pos < line.size()
+                   && !(line[pos] == ':' && (pos + 1 == line.size() || line[pos + 1] == ' ')))
+                ++pos;
+            key.text = line.substr(indent, pos - indent);
+        }
+        if (pos >= line.size() || line[pos] != ':' || key.text.empty())
+            continue;
+        ++pos;
+        skip_spaces(line, pos);
+
+        last                    = locate(key.text);
+        last_indent             = indent;
+        last_has_value          = pos < line.size();
+        const std::string group = locate("");
+        if (!last.empty())
+        {
+            // The key above is a group, not a parameter without a value.
+            if (!group.empty())
+                sections.back().values.erase(group.substr(0, group.size() - 1));
+            ParamValue value;
+            if (read_value(line, pos, value))
+                sections.back().values[last] = value;
             else
-            {
-                // Scalar: detect type
-                // Remove surrounding quotes
-                std::string raw = value;
-                if (raw.size() >= 2 && (raw[0] == '"' || raw[0] == '\'') && raw.back() == raw[0])
-                {
-                    raw           = raw.substr(1, raw.size() - 2);
-                    pv.type       = ParamType::String;
-                    pv.string_val = raw;
-                }
-                else if (raw == "true" || raw == "True")
-                {
-                    pv.type     = ParamType::Bool;
-                    pv.bool_val = true;
-                }
-                else if (raw == "false" || raw == "False")
-                {
-                    pv.type     = ParamType::Bool;
-                    pv.bool_val = false;
-                }
-                else
-                {
-                    // Try int, then double, then string
-                    bool parsed = false;
-                    try
-                    {
-                        size_t  pos = 0;
-                        int64_t iv  = std::stoll(raw, &pos);
-                        if (pos == raw.size())
-                        {
-                            pv.type    = ParamType::Integer;
-                            pv.int_val = iv;
-                            parsed     = true;
-                        }
-                    }
-                    catch (...)
-                    {
-                    }
-                    if (!parsed)
-                    {
-                        try
-                        {
-                            size_t pos = 0;
-                            double dv  = std::stod(raw, &pos);
-                            if (pos == raw.size())
-                            {
-                                pv.type       = ParamType::Double;
-                                pv.double_val = dv;
-                                parsed        = true;
-                            }
-                        }
-                        catch (...)
-                        {
-                        }
-                    }
-                    if (!parsed)
-                    {
-                        pv.type       = ParamType::String;
-                        pv.string_val = raw;
-                    }
-                }
-            }
-            out[key] = pv;
+                skip(last, "this notation is not supported");
         }
+        if (!last_has_value)
+            path.push_back({indent, key.text});
+    }
+
+    const std::string wanted = node_name.starts_with('/') ? node_name : "/" + node_name;
+    Section*          chosen = nullptr;
+    for (Section& sec : sections)
+    {
+        for (const auto& [name, items] : sec.lists)
+            sec.values[name] = list_value(items);
+        if (!chosen || (sec.node == wanted && chosen->node != wanted))
+            chosen = &sec;
+    }
+    out.clear();
+    if (chosen)
+    {
+        out = chosen->values;
+        if (skipped)
+            *skipped = chosen->skipped;
+        if (source_node)
+            *source_node = chosen->node;
     }
     if (out.empty())
     {
         error_out = "no parameters found in YAML (check node name key and ros__parameters nesting)";
         return false;
     }
+    return true;
+}
+
+bool ParamEditorPanel::convert_value(ParamValue& value, ParamType type)
+{
+    if (value.type == type)
+        return type != ParamType::NotSet;
+    const bool scalar = value.type <= ParamType::String;
+    switch (type)
+    {
+        case ParamType::Double:
+            if (value.type != ParamType::Integer)
+                return false;
+            value.double_val = static_cast<double>(value.int_val);
+            break;
+        case ParamType::String:
+            if (!scalar)
+                return false;
+            break;   // string_val has the text as it was written
+        case ParamType::ByteArray:
+        case ParamType::BoolArray:
+        case ParamType::IntegerArray:
+        case ParamType::DoubleArray:
+        case ParamType::StringArray:
+        {
+            if (scalar)
+                return false;
+            const bool empty = value.string_array.empty();
+            const bool numbers =
+                type == ParamType::DoubleArray && value.type == ParamType::IntegerArray;
+            if (!empty && !numbers && type != ParamType::StringArray)
+                return false;
+            break;   // list_value() filled every array
+        }
+        default:
+            return false;
+    }
+    value.type = type;
     return true;
 }
 
@@ -1380,16 +1631,24 @@ bool ParamEditorPanel::save_preset(const std::string& display_name, const std::s
             if (it != param_map_.end())
                 snap[name] = it->second.current;
         }
+        if (snap.empty())
+        {
+            last_error_ = "There are no parameters to save";
+            return false;
+        }
     }
-    if (snap.empty())
-        return false;
 
-    std::string   yaml = serialize_yaml(node_name, snap);
+    errno = 0;
     std::ofstream ofs(file_path);
-    if (!ofs.is_open())
-        return false;
-    ofs << yaml;
+    ofs << serialize_yaml(node_name, snap);
     ofs.close();
+    if (!ofs)
+    {
+        const std::string           why = errno != 0 ? std::strerror(errno) : "write error";
+        std::lock_guard<std::mutex> lk(mutex_);
+        last_error_ = std::format("The preset was not saved to {}: {}", file_path, why);
+        return false;
+    }
 
     PresetEntry e;
     e.name      = display_name;
@@ -1399,30 +1658,68 @@ bool ParamEditorPanel::save_preset(const std::string& display_name, const std::s
     return true;
 }
 
-bool ParamEditorPanel::load_preset(const std::string& file_path)
+bool ParamEditorPanel::plan_preset(const std::string& file_path,
+                                   PresetPlan&        out,
+                                   std::string&       error) const
 {
+    out           = PresetPlan{};
+    out.file_path = file_path;
     std::ifstream ifs(file_path);
     if (!ifs.is_open())
+    {
+        error = "cannot read " + file_path;
         return false;
-    std::string yaml_text((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    }
+    const std::string text((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
 
-    std::string node_name;
+    std::unordered_map<std::string, ParamEntry> known;
     {
         std::lock_guard<std::mutex> lk(mutex_);
-        node_name = target_node_;
+        out.node_name = target_node_;
+        known         = param_map_;
+    }
+    if (known.empty())
+    {
+        error = "no parameters of a node are loaded";
+        return false;
     }
 
     std::unordered_map<std::string, ParamValue> parsed;
-    std::string                                 err;
-    if (!parse_yaml(yaml_text, node_name, parsed, err))
+    if (!parse_yaml(text, out.node_name, parsed, error, &out.skipped, &out.source_node))
         return false;
 
-    bool all_ok = true;
-    for (const auto& kv : parsed)
+    for (auto& [name, value] : parsed)
     {
-        queue_set_param(kv.first, kv.second);
+        const auto it = known.find(name);
+        if (it == known.end())
+        {
+            out.skipped.push_back(name + ": the node has no such parameter");
+            continue;
+        }
+        const ParamEntry& entry = it->second;
+        const bool converted = (entry.descriptor.dynamic_typing && value.type != ParamType::NotSet)
+                               || convert_value(value, entry.type);
+        if (converted && value == entry.current)
+            ++out.unchanged;
+        else if (entry.descriptor.read_only)
+            out.skipped.push_back(name + ": read-only");
+        else if (!converted)
+            out.skipped.push_back(
+                std::format("{}: the value is not a {}", name, param_type_name(entry.type)));
+        else
+            out.values.emplace_back(name, value);
     }
-    return all_ok;
+    std::sort(out.values.begin(),
+              out.values.end(),
+              [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::sort(out.skipped.begin(), out.skipped.end());
+    return true;
+}
+
+void ParamEditorPanel::apply_preset(const PresetPlan& plan)
+{
+    for (const auto& [name, value] : plan.values)
+        request_set(plan.node_name, name, value);
 }
 
 void ParamEditorPanel::add_preset(PresetEntry e)
@@ -1472,8 +1769,9 @@ void ParamEditorPanel::draw(bool* p_open)
     draw_toolbar();
     ImGui::Separator();
     draw_param_table();
+    drop_abandoned_edit();
     draw_preset_popup();
-    poll_set_results();
+    draw_preset_confirmation();
 
     ImGui::End();
 }
@@ -1525,7 +1823,7 @@ void ParamEditorPanel::draw_toolbar()
     if (ImGui::Checkbox("Live-edit", &live))
         set_live_edit(live);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("If checked, every widget change is sent immediately.\n"
+        ImGui::SetTooltip("If checked, a value is sent when you finish editing it.\n"
                           "If unchecked (Apply mode), click Apply to commit.");
 
     // Apply / Discard (apply mode only)
@@ -1664,17 +1962,11 @@ void ParamEditorPanel::draw_param_table()
 
     for (const auto& name : names)
     {
-        ParamEntry* ep = nullptr;
-        {
-            std::lock_guard<std::mutex> lk(mutex_);
-            auto                        it = param_map_.find(name);
-            if (it == param_map_.end())
-                continue;
-            ep = &it->second;
-        }
-        if (!show_read_only_ && ep->descriptor.read_only)
+        // A copy: the workers replace and change the entries at any time.
+        ParamEntry entry = param_entry(name);
+        if (entry.name.empty() || (!show_read_only_ && entry.descriptor.read_only))
             continue;
-        draw_param_row(*ep);
+        draw_param_row(entry);
     }
 
     ImGui::EndTable();
@@ -1730,54 +2022,58 @@ void ParamEditorPanel::draw_param_row(ParamEntry& entry)
     }
     else
     {
-        const ParamValue prev_staged = entry.staged;
+        Edit edit = Edit::None;
         switch (entry.type)
         {
             case ParamType::Bool:
-                draw_bool_widget(entry);
+                edit = draw_bool_widget(entry);
                 break;
             case ParamType::Integer:
-                draw_int_widget(entry);
+                edit = draw_int_widget(entry);
                 break;
             case ParamType::Double:
-                draw_double_widget(entry);
+                edit = draw_double_widget(entry);
                 break;
             case ParamType::String:
-                draw_string_widget(entry);
+                edit = draw_string_widget(entry);
                 break;
             default:
                 draw_array_widget(entry);
                 break;
         }
-        if (entry.set_error && entry.staged != prev_staged)
-        {
-            entry.set_error = false;
-            entry.set_error_reason.clear();
-        }
+        if (edit != Edit::None)
+            edit_param(entry.name, entry.staged, edit == Edit::Finished);
     }
 
     ImGui::PopID();
 }
 
-void ParamEditorPanel::draw_bool_widget(ParamEntry& entry)
+namespace
 {
-    bool v = entry.staged.bool_val;
-    ImGui::SetNextItemWidth(-1);
-    if (ImGui::Checkbox("##v", &v))
+
+// InputText callback: lets the text of any length grow in its std::string.
+int resize_string(ImGuiInputTextCallbackData* data)
+{
+    if (data->EventFlag == ImGuiInputTextFlags_CallbackResize)
     {
-        entry.staged.bool_val = v;
-        entry.staged.type     = ParamType::Bool;
-        entry.staged_dirty    = (entry.staged != entry.current);
-        if (live_edit_)
-        {
-            queue_set_param(entry.name, entry.staged);
-        }
+        auto* text = static_cast<std::string*>(data->UserData);
+        text->resize(static_cast<size_t>(data->BufTextLen));
+        data->Buf = text->data();
     }
+    return 0;
 }
 
-void ParamEditorPanel::draw_int_widget(ParamEntry& entry)
+}   // namespace
+
+ParamEditorPanel::Edit ParamEditorPanel::draw_bool_widget(ParamEntry& entry)
 {
-    int64_t       v         = entry.staged.int_val;
+    ImGui::SetNextItemWidth(-1);
+    return ImGui::Checkbox("##v", &entry.staged.bool_val) ? Edit::Finished : Edit::None;
+}
+
+ParamEditorPanel::Edit ParamEditorPanel::draw_int_widget(ParamEntry& entry)
+{
+    int64_t&      v         = entry.staged.int_val;
     const bool    has_range = entry.descriptor.has_integer_range();
     const int64_t lo        = entry.descriptor.integer_range_min;
     const int64_t hi        = entry.descriptor.integer_range_max;
@@ -1790,21 +2086,14 @@ void ParamEditorPanel::draw_int_widget(ParamEntry& entry)
                                            static_cast<float>(speed),
                                            has_range ? &lo : nullptr,
                                            has_range ? &hi : nullptr);
-    if (changed)
-    {
-        entry.staged.int_val = v;
-        entry.staged.type    = ParamType::Integer;
-        entry.staged_dirty   = (entry.staged != entry.current);
-        if (live_edit_)
-        {
-            queue_set_param(entry.name, entry.staged);
-        }
-    }
+    if (ImGui::IsItemDeactivatedAfterEdit())
+        return Edit::Finished;
+    return changed ? Edit::Changing : Edit::None;
 }
 
-void ParamEditorPanel::draw_double_widget(ParamEntry& entry)
+ParamEditorPanel::Edit ParamEditorPanel::draw_double_widget(ParamEntry& entry)
 {
-    double       v         = entry.staged.double_val;
+    double&      v         = entry.staged.double_val;
     const bool   has_range = entry.descriptor.has_float_range();
     const double lo        = entry.descriptor.float_range_min;
     const double hi        = entry.descriptor.float_range_max;
@@ -1819,45 +2108,58 @@ void ParamEditorPanel::draw_double_widget(ParamEntry& entry)
                                            has_range ? &hi : nullptr,
                                            "%.9g",
                                            ImGuiSliderFlags_NoRoundToFormat);
-    if (changed)
-    {
-        entry.staged.double_val = v;
-        entry.staged.type       = ParamType::Double;
-        entry.staged_dirty      = (entry.staged != entry.current);
-        if (live_edit_)
-        {
-            queue_set_param(entry.name, entry.staged);
-        }
-    }
+    if (ImGui::IsItemDeactivatedAfterEdit())
+        return Edit::Finished;
+    return changed ? Edit::Changing : Edit::None;
 }
 
-void ParamEditorPanel::draw_string_widget(ParamEntry& entry)
+ParamEditorPanel::Edit ParamEditorPanel::draw_string_widget(ParamEntry& entry)
 {
-    // Use a 256-char static buffer keyed by entry name
-    // (single param row rendered per frame — safe)
-    static char str_buf[256];
-    std::strncpy(str_buf, entry.staged.string_val.c_str(), sizeof(str_buf) - 1);
-    str_buf[sizeof(str_buf) - 1] = '\0';
-    ImGui::SetNextItemWidth(-1);
-    if (ImGui::InputText("##v", str_buf, sizeof(str_buf), ImGuiInputTextFlags_EnterReturnsTrue))
+    // A whole file (robot_description, say) is not something to edit in one line.
+    constexpr size_t MAX_EDITABLE = 4096;
+    if (entry.staged.string_val.size() > MAX_EDITABLE)
     {
-        entry.staged.string_val = str_buf;
-        entry.staged.type       = ParamType::String;
-        entry.staged_dirty      = (entry.staged != entry.current);
-        if (live_edit_)
-        {
-            queue_set_param(entry.name, entry.staged);
-        }
+        ImGui::TextDisabled("%s", entry.staged.to_display_string(56).c_str());
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%zu characters: too long to edit here",
+                              entry.staged.string_val.size());
+        return Edit::None;
     }
+    std::string text = entry.staged.string_val;
+    ImGui::SetNextItemWidth(-1);
+    if (!ImGui::InputText("##v",
+                          text.data(),
+                          text.capacity() + 1,
+                          ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackResize,
+                          resize_string,
+                          &text))
+        return Edit::None;
+    entry.staged.string_val = std::move(text);
+    return Edit::Finished;
 }
 
-void ParamEditorPanel::draw_array_widget(ParamEntry& entry)
+void ParamEditorPanel::draw_array_widget(const ParamEntry& entry)
 {
     // Arrays are display-only (editing large arrays inline is impractical)
     std::string disp = entry.current.to_display_string(56);
     ImGui::TextDisabled("%s", disp.c_str());
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", entry.current.to_display_string(512).c_str());
+}
+
+void ParamEditorPanel::drop_abandoned_edit()
+{
+    // A drag whose row disappeared (filter, closed panel) never reports its end.  In
+    // live-edit mode the value was not written, so do not go on showing it.
+    if (ImGui::IsAnyItemActive())
+        return;
+    std::lock_guard<std::mutex> lk(mutex_);
+    if (auto it = param_map_.find(editing_); live_edit_ && it != param_map_.end())
+    {
+        it->second.staged       = it->second.requested;
+        it->second.staged_dirty = it->second.staged != it->second.current;
+    }
+    editing_.clear();
 }
 
 void ParamEditorPanel::draw_preset_popup()
@@ -1892,7 +2194,16 @@ void ParamEditorPanel::draw_preset_popup()
             ImGui::PushID(static_cast<int>(i));
             if (ImGui::Selectable(plist[i].name.c_str()))
             {
-                load_preset(plist[i].yaml_path);
+                std::string error;
+                if (plan_preset(plist[i].yaml_path, preset_plan_, error))
+                {
+                    show_preset_confirmation_ = true;
+                }
+                else
+                {
+                    std::lock_guard<std::mutex> lk(mutex_);
+                    last_error_ = std::format("Preset {}: {}", plist[i].name, error);
+                }
                 ImGui::CloseCurrentPopup();
             }
             if (ImGui::IsItemHovered())
@@ -1923,28 +2234,75 @@ void ParamEditorPanel::draw_preset_popup()
     {
         if (preset_name_buf_[0] != '\0' && preset_path_buf_[0] != '\0')
         {
-            save_preset(std::string(preset_name_buf_), std::string(preset_path_buf_));
-            std::memset(preset_name_buf_, 0, sizeof(preset_name_buf_));
-            std::memset(preset_path_buf_, 0, sizeof(preset_path_buf_));
+            // On failure the banner says why, and what was typed stays.
+            if (save_preset(std::string(preset_name_buf_), std::string(preset_path_buf_)))
+            {
+                std::memset(preset_name_buf_, 0, sizeof(preset_name_buf_));
+                std::memset(preset_path_buf_, 0, sizeof(preset_path_buf_));
+            }
         }
     }
 
     ImGui::EndPopup();
 }
 
+void ParamEditorPanel::draw_preset_confirmation()
+{
+    if (show_preset_confirmation_)
+    {
+        ImGui::OpenPopup("Apply preset");
+        show_preset_confirmation_ = false;
+    }
+    if (!ImGui::BeginPopupModal("Apply preset", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+        return;
+
+    const PresetPlan& plan = preset_plan_;
+    if (plan.values.empty())
+        ImGui::Text("Nothing to change on %s.", plan.node_name.c_str());
+    else
+        ImGui::Text("Apply %zu value(s) to %s?", plan.values.size(), plan.node_name.c_str());
+    if (!plan.source_node.empty() && plan.source_node != plan.node_name)
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, spectra::ui::to_imvec4(spectra::ui::theme().warning));
+        ImGui::Text("This preset was made for %s.", plan.source_node.c_str());
+        ImGui::PopStyleColor();
+    }
+    if (plan.unchanged > 0)
+        ImGui::TextDisabled("%zu value(s) are the same already.", plan.unchanged);
+
+    if (!plan.values.empty() || !plan.skipped.empty())
+    {
+        const float  em   = ImGui::GetFontSize();
+        const size_t rows = std::min<size_t>(plan.values.size() + plan.skipped.size(), 12);
+        const float  height =
+            ImGui::GetTextLineHeightWithSpacing() * (static_cast<float>(rows) + 1.0f);
+        if (ImGui::BeginChild("##values", ImVec2(em * 36.0f, height), ImGuiChildFlags_Borders))
+        {
+            for (const auto& [name, value] : plan.values)
+                ImGui::Text("%s: %s", name.c_str(), value.to_display_string(64).c_str());
+            for (const std::string& what : plan.skipped)
+                ImGui::TextDisabled("Not applied: %s", what.c_str());
+        }
+        ImGui::EndChild();
+    }
+
+    if (!plan.values.empty())
+    {
+        if (ImGui::Button("Apply"))
+        {
+            apply_preset(plan);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+    }
+    if (ImGui::Button(plan.values.empty() ? "Close" : "Cancel"))
+        ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
+
 #else   // !SPECTRA_USE_IMGUI
 
 void ParamEditorPanel::draw(bool*) {}
-void ParamEditorPanel::draw_toolbar() {}
-void ParamEditorPanel::draw_error_banner() {}
-void ParamEditorPanel::draw_param_table() {}
-void ParamEditorPanel::draw_param_row(ParamEntry&) {}
-void ParamEditorPanel::draw_bool_widget(ParamEntry&) {}
-void ParamEditorPanel::draw_int_widget(ParamEntry&) {}
-void ParamEditorPanel::draw_double_widget(ParamEntry&) {}
-void ParamEditorPanel::draw_string_widget(ParamEntry&) {}
-void ParamEditorPanel::draw_array_widget(ParamEntry&) {}
-void ParamEditorPanel::draw_preset_popup() {}
 
 #endif   // SPECTRA_USE_IMGUI
 

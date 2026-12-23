@@ -5,6 +5,7 @@
 #include <spectra/series.hpp>
 
 #include <algorithm>
+#include <utility>
 
 #include "figure_lines.hpp"
 #include "message_introspector.hpp"
@@ -52,7 +53,7 @@ std::string RosBagPlots::topic_type(const std::string& topic) const
 
 bool RosBagPlots::busy() const
 {
-    return loader_ && loader_->busy();
+    return !unsent_.empty() || (loader_ && loader_->busy());
 }
 
 bool RosBagPlots::shows_bag(const Axes& ax) const
@@ -93,6 +94,7 @@ void RosBagPlots::forget_old_bag()
     if (loader_)
         loader_->cancel();
     pending_.clear();
+    unsent_.clear();
 }
 
 bool RosBagPlots::check(const std::string& topic, std::string& field, std::string& error)
@@ -196,7 +198,7 @@ void RosBagPlots::request(uint64_t instance, const RosPlotSpec& spec)
         p.requests.push_back({topic, field, spec.time});
     p.results.resize(p.requests.size());
     p.done.resize(p.requests.size(), false);
-    loader_->request(bag_.path(), p.requests);
+    unsent_.insert(unsent_.end(), p.requests.begin(), p.requests.end());
     pending_.push_back(std::move(p));
 }
 
@@ -297,6 +299,9 @@ bool RosBagPlots::tick(std::span<Figure* const> figures, std::string* error)
     take_unread(figures);
     if (!loader_ || pending_.empty())
         return false;
+    // The lines of a restored session in one pass over the bag.
+    if (!unsent_.empty())
+        loader_->request(bag_.path(), std::exchange(unsent_, {}));
 
     bool filled = false;
     for (const BagSeriesResult& result : loader_->take_results())

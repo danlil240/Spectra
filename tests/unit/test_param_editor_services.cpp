@@ -323,7 +323,8 @@ class ParamEditorWidgetTest : public ParamEditorServicesTest
     // Put the mouse on the value widget of the only row, below the tool bar.
     ImVec2 to_widget()
     {
-        frame(4);   // the window and the table find their sizes
+        mouse(500.0f, 750.0f);
+        frame(4);   // the window and the table find their sizes; nothing is hovered any more
         const float x = 500.0f;
         for (float y = 600.0f; y > 40.0f; y -= 4.0f)
         {
@@ -384,6 +385,66 @@ TEST_F(ParamEditorWidgetTest, ALongTextIsNotCut)
     key(ImGuiKey_Enter);
     ASSERT_TRUE(wait_for([&] { return !robot.writes().empty(); }));
     EXPECT_EQ(robot.writes()[0].second.string_val, text + "x");
+}
+
+// Enter is not needed: a click elsewhere ends the edit and writes it, once.
+TEST_F(ParamEditorWidgetTest, ATypedTextIsWrittenWhenTheFieldLosesTheFocus)
+{
+    FakeNode robot("pe_focus", {{"path", make_string("ab")}});
+    ASSERT_TRUE(load(robot));
+
+    to_widget();
+    button(true);
+    button(false);
+    key(ImGuiKey_End);
+    ImGui::GetIO().AddInputCharacter('x');
+    frame(2);
+    ImGui::GetIO().AddInputCharacter('y');
+    frame(2);
+    EXPECT_TRUE(robot.writes().empty());
+    mouse(500.0f, 650.0f);
+    button(true);
+    button(false);
+    ASSERT_TRUE(wait_for([&] { return !robot.writes().empty(); }));
+    std::this_thread::sleep_for(100ms);
+    ASSERT_EQ(robot.writes().size(), 1u);
+    EXPECT_EQ(robot.writes()[0].second.string_val, "abxy");
+}
+
+TEST_F(ParamEditorWidgetTest, AnArrayIsEditedAsText)
+{
+    ParamValue list;
+    list.type      = ParamType::IntegerArray;
+    list.int_array = {1, 2};
+    FakeNode robot("pe_array", {{"ids", list}});
+    ASSERT_TRUE(load(robot));
+
+    const auto type_at_end = [this](const char* text)
+    {
+        to_widget();
+        button(true);
+        button(false);
+        key(ImGuiKey_End);
+        key(ImGuiKey_Backspace);
+        ImGui::GetIO().AddInputCharactersUTF8(text);
+        frame(2);
+        key(ImGuiKey_Enter);
+    };
+    type_at_end(", x]");   // not a list of integers: nothing is written, the text stays
+    std::this_thread::sleep_for(200ms);
+    EXPECT_TRUE(robot.writes().empty());
+    key(ImGuiKey_Escape);
+    to_widget();
+    button(true);
+    button(false);
+    key(ImGuiKey_End);
+    key(ImGuiKey_Backspace);
+    key(ImGuiKey_Backspace);
+    ImGui::GetIO().AddInputCharactersUTF8("3]");
+    frame(2);
+    key(ImGuiKey_Enter);
+    ASSERT_TRUE(wait_for([&] { return !robot.writes().empty(); }));
+    EXPECT_EQ(robot.writes()[0].second.int_array, (std::vector<int64_t>{1, 2, 3}));
 }
 
 TEST_F(ParamEditorWidgetTest, AWriteGoesToTheNodeItWasMadeFor)

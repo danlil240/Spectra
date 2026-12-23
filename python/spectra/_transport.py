@@ -3,6 +3,7 @@
 import ctypes
 import select
 import socket
+import sys
 import threading
 import time
 from collections import deque
@@ -12,6 +13,46 @@ from . import _protocol as P
 from . import _codec as codec
 from ._errors import ConnectionError, ProtocolError, TimeoutError
 from ._log import log
+
+
+def connect_unix_socket(path: str, timeout: Optional[float]) -> socket.socket:
+    """A socket connected to the Unix domain socket at *path*.
+
+    Windows has these sockets (since 10 1803) but Python's ``socket`` module does
+    not offer their address family there: the connect goes through Winsock, and
+    everything after it through the usual socket object.
+    """
+    family = getattr(socket, "AF_UNIX", None)
+    if family is None and sys.platform != "win32":
+        raise OSError("AF_UNIX sockets are not supported on this platform")
+    sock = socket.socket(1 if family is None else family, socket.SOCK_STREAM)
+    try:
+        if family is None:
+            _winsock_connect(sock, path)   # answers at once: the peer is on this machine
+            sock.settimeout(timeout)
+        else:
+            sock.settimeout(timeout)
+            sock.connect(path)
+    except BaseException:
+        sock.close()
+        raise
+    return sock
+
+
+def _winsock_connect(sock: socket.socket, path: str) -> None:
+    name = path.encode("utf-8")
+    if len(name) > 107:
+        raise OSError(f"socket path is too long ({len(name)} bytes, limit 107): {path}")
+
+    class SockaddrUn(ctypes.Structure):
+        _fields_ = [("family", ctypes.c_ushort), ("path", ctypes.c_char * 108)]
+
+    winsock = ctypes.WinDLL("ws2_32")
+    winsock.connect.argtypes = [ctypes.c_size_t, ctypes.c_void_p, ctypes.c_int]
+    address = SockaddrUn(1, name)
+    if winsock.connect(sock.fileno(), ctypes.byref(address), ctypes.sizeof(address)) != 0:
+        code = winsock.WSAGetLastError()
+        raise OSError(None, ctypes.FormatError(code), path, code)
 
 
 class Transport:
@@ -26,17 +67,9 @@ class Transport:
     @staticmethod
     def connect(path: str, timeout: float = 5.0) -> "Transport":
         """Connect to a Unix domain socket at the given path."""
-        af_unix = getattr(socket, "AF_UNIX", None)
-        if af_unix is None:
-            raise ConnectionError(
-                "AF_UNIX sockets are not supported on this platform. "
-                "Requires Windows 10 1803+ with Python 3.9+ or a Unix system."
-            )
         try:
             log.debug("transport connect start path=%s timeout=%.1fs", path, timeout)
-            sock = socket.socket(af_unix, socket.SOCK_STREAM)
-            sock.settimeout(timeout)
-            sock.connect(path)
+            sock = connect_unix_socket(path, timeout)
             log.debug("transport connected path=%s", path)
             return Transport(sock)
         except OSError as e:

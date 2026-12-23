@@ -174,15 +174,10 @@ def _can_connect(path: str) -> bool:
     import socket as _socket
     import select as _select
 
-    af_unix = getattr(_socket, "AF_UNIX", None)
-    if af_unix is None:
-        log.debug("launcher _can_connect: AF_UNIX not available")
-        return False
+    from ._transport import connect_unix_socket
 
     try:
-        s = _socket.socket(af_unix, _socket.SOCK_STREAM)
-        s.settimeout(1.0)
-        s.connect(path)
+        s = connect_unix_socket(path, 1.0)
         # Peek for immediate close/reset — a healthy backend won't send
         # anything until it receives HELLO, so readable here means EOF/reset.
         ready, _, _ = _select.select([s], [], [], 0.05)

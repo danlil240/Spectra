@@ -8,8 +8,7 @@ that a capture happened.
 
 Needs a built backend: set SPECTRA_BACKEND_PATH (CI does) or build it at
 build/spectra-backend; and libspectra_embed (SPECTRA_EMBED_LIB).  No window is opened (no figure is shown), so no
-display or GPU is needed.  Skipped on Windows (UNIX socket path) and when no
-backend binary is found.
+display or GPU is needed.  Skipped when no backend binary is found.
 
 Run: python -m pytest python/tests/test_ipc_roundtrip.py -v
 """
@@ -38,7 +37,8 @@ def _backend_binary():
     env = os.environ.get("SPECTRA_BACKEND_PATH")
     if env and os.path.isfile(env):
         return env
-    local = os.path.join(_REPO, "build", "spectra-backend")
+    exe = ".exe" if sys.platform == "win32" else ""
+    local = os.path.join(_REPO, "build", "spectra-backend" + exe)
     return local if os.path.isfile(local) else None
 
 
@@ -54,8 +54,6 @@ def _embed_library():
 @pytest.fixture
 def backend_session():
     """A session with a spectra-backend process of its own."""
-    if sys.platform == "win32":
-        pytest.skip("UNIX socket backend")
     if _backend_binary() is None:
         pytest.skip("spectra-backend not built")
     # Short private socket path (sun_path limit), own backend process.
@@ -65,7 +63,7 @@ def backend_session():
     proc = subprocess.Popen([_backend_binary(), "--socket", sock], stdout=log, stderr=log)
     try:
         deadline = time.monotonic() + 10.0
-        while not os.path.exists(sock):
+        while not os.path.lexists(sock):   # exists() cannot follow it on Windows
             if proc.poll() is not None or time.monotonic() > deadline:
                 pytest.fail(f"backend did not start (exit={proc.poll()})")
             time.sleep(0.05)

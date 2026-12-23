@@ -212,11 +212,13 @@ class TestTransportConnect:
         try:
             if hasattr(_socket, "AF_UNIX"):
                 delattr(_socket, "AF_UNIX")
-            try:
-                Transport.connect("/nonexistent/path.sock")
-                assert False, "Should have raised ConnectionError"
-            except SpectraConnectionError as e:
-                assert "AF_UNIX" in str(e)
+            # (Windows connects through Winsock instead.)
+            with mock.patch("sys.platform", "cygwin"):
+                try:
+                    Transport.connect("/nonexistent/path.sock")
+                    assert False, "Should have raised ConnectionError"
+                except SpectraConnectionError as e:
+                    assert "AF_UNIX" in str(e)
         finally:
             if original is not None:
                 _socket.AF_UNIX = original

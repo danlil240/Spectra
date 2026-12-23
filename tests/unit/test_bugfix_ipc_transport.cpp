@@ -2,6 +2,10 @@
 
 #include <gtest/gtest.h>
 
+#ifndef _WIN32
+    #include <fcntl.h>
+#endif
+
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -548,3 +552,19 @@ TEST(PublisherLateAnswer, SamplesAreSentOnce)
     daemon.join();
     broker.close();
 }
+
+#ifndef _WIN32
+// The windows that a backend starts held its sockets too: after a crash of the
+// backend, clients connected to nobody, and nobody saw a connection end.
+TEST(BugfixIpcTransport, SocketsAreNotPassedToStartedPrograms)
+{
+    const std::string path = unique_sock("cloexec");
+    Server            server;
+    ASSERT_TRUE(server.listen(path));
+    const auto client   = Client::connect(path);
+    const auto accepted = server.accept();
+    ASSERT_TRUE(client && accepted);
+    for (const int fd : {server.listen_fd(), client->fd(), accepted->fd()})
+        EXPECT_TRUE(::fcntl(fd, F_GETFD) & FD_CLOEXEC);
+}
+#endif

@@ -89,8 +89,11 @@ def _broker_sockets() -> set:
     }
 
 
-def _discover_live_brokers(exclude: Optional[Iterable[str]] = None) -> list[str]:
-    """Return live `spectra-*.sock` entries in the runtime dir, newest first.
+def _discover_live_brokers(
+    exclude: Optional[Iterable[str]] = None, limit: Optional[int] = None
+) -> list[str]:
+    """Return live `spectra-*.sock` entries in the runtime dir, newest first,
+    at most *limit* of them (the probe of a live one takes a moment).
 
     Mirrors the C++ Publisher discovery (`src/ipc/publisher_client.cpp`) and
     the inproc daemon-attach logic (`src/app/main.cpp`): scan the flat runtime
@@ -108,6 +111,8 @@ def _discover_live_brokers(exclude: Optional[Iterable[str]] = None) -> list[str]
     candidates.sort(reverse=True)
     live = []
     for _, path in candidates:
+        if limit is not None and len(live) >= limit:
+            break
         if _can_connect(path):
             log.debug("launcher discovered live broker at %s", path)
             live.append(path)
@@ -116,11 +121,13 @@ def _discover_live_brokers(exclude: Optional[Iterable[str]] = None) -> list[str]
 
 def _discover_live_broker(exclude: Optional[Iterable[str]] = None) -> Optional[str]:
     """Return the newest live `spectra-*.sock` in the runtime dir, or None."""
-    brokers = _discover_live_brokers(exclude)
+    brokers = _discover_live_brokers(exclude, limit=1)
     return brokers[0] if brokers else None
 
 
-def resolve_socket_candidates(explicit: Optional[str] = None) -> list[str]:
+def resolve_socket_candidates(
+    explicit: Optional[str] = None, limit: Optional[int] = None
+) -> list[str]:
     """Resolve candidate broker socket paths, ordered by preference."""
     if explicit:
         return [explicit]
@@ -129,7 +136,7 @@ def resolve_socket_candidates(explicit: Optional[str] = None) -> list[str]:
     if env_sock:
         return [env_sock]
 
-    return _discover_live_brokers()
+    return _discover_live_brokers(limit=limit)
 
 
 def resolve_socket_path(explicit: Optional[str] = None) -> str:
@@ -144,7 +151,7 @@ def resolve_socket_path(explicit: Optional[str] = None) -> str:
     4. Empty string sentinel — meaning "no broker yet". ``ensure_backend()``
        will launch one and discover its socket path.
     """
-    candidates = resolve_socket_candidates(explicit)
+    candidates = resolve_socket_candidates(explicit, limit=1)
     if candidates:
         return candidates[0]
 
@@ -160,16 +167,14 @@ def _can_connect(path: str) -> bool:
     accept-then-immediately-close (shutting down).
     """
     import socket as _socket
-    import select as _select
 
-    from ._transport import connect_unix_socket
+    from ._transport import connect_unix_socket, readable
 
     try:
         s = connect_unix_socket(path, 1.0)
         # Peek for immediate close/reset — a healthy backend won't send
         # anything until it receives HELLO, so readable here means EOF/reset.
-        ready, _, _ = _select.select([s], [], [], 0.05)
-        if ready:
+        if readable(s, 0.05):
             data = s.recv(1, _socket.MSG_PEEK)
             if not data:
                 # Server accepted then immediately closed — dying backend

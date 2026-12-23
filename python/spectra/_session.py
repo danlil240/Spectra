@@ -7,7 +7,12 @@ from typing import List, Optional, Union, TYPE_CHECKING
 from . import _protocol as P
 from . import _codec as codec
 from ._transport import LocalTransport, Transport, sleep
-from ._launcher import default_transport, ensure_backend, resolve_socket_path
+from ._launcher import (
+    _broker_sockets,
+    default_transport,
+    ensure_backend,
+    resolve_socket_path,
+)
 from ._errors import (
     ConnectionError,
     ProtocolError,
@@ -131,18 +136,29 @@ class Session:
 
         # Sockets found by discovery that turned out to be an in-process app's
         # topic broker. Those only relay topics and never answer figure
-        # requests, so the session must not attach to them.
+        # requests, so the session must not attach to them.  And backends that
+        # refuse this client, such as one of another version that still runs.
         rejected: set = set()
         pinned = bool(socket) or bool(os.environ.get("SPECTRA_SOCKET"))
 
         for attempt in range(1, max_attempts + 1):
             try:
                 while True:
+                    running = _broker_sockets()
                     if auto_launch:
                         self._socket_path = ensure_backend(
                             self._socket_path, exclude=rejected
                         )
-                    self._connect()
+                    try:
+                        self._connect()
+                    except ProtocolError as exc:
+                        # One that was just started would refuse the next time too.
+                        if pinned or not auto_launch or self._socket_path not in running:
+                            raise
+                        log.warning("%s: %s; starting another backend", self._socket_path, exc)
+                        rejected.add(self._socket_path)
+                        self._socket_path = ""
+                        continue
                     if self._backend_mode != "inproc" or pinned:
                         return  # success
                     log.info(
@@ -285,7 +301,8 @@ class Session:
         # close() in another thread takes self._transport away.
         transport = self._transport
         if transport is None or not transport.is_open:
-            raise ConnectionError("Not connected to backend")
+            raise ConnectionError(
+                getattr(transport, "broken", None) or "Not connected to backend")
 
         with self._lock:
             req_id = self._next_req_id_unlocked()

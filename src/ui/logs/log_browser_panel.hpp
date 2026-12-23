@@ -23,6 +23,7 @@
 #include <optional>
 #include <memory>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "io/logs/log_reader.hpp"
@@ -72,6 +73,10 @@ class LogBrowserPanel
         spectra::logs::LogFieldNode               tree;
         std::unique_ptr<LogFileView>              view;               // a plugin's, or null
         uint64_t                                  view_factory = 0;   // its add_file_view() id
+        // Nodes with a field that matches the search text `matches_for`:
+        // worked out when the text changes, not on every frame.
+        std::string                                              matches_for;
+        std::unordered_set<const spectra::logs::LogFieldNode*> matches;
     };
 
     LogBrowserPanel();
@@ -88,6 +93,10 @@ class LogBrowserPanel
 
     void set_axes_provider(AxesProvider p) { axes_provider_ = std::move(p); }
     bool has_axes_provider() const { return static_cast<bool>(axes_provider_); }
+    // Runs around plotting a field from this panel, so that the host can make
+    // it one undo step.  Not around plot_field(): its callers record their own.
+    using PlotStepFn = std::function<void(const std::function<void()>& plot)>;
+    void set_plot_step(PlotStepFn fn) { plot_step_ = std::move(fn); }
     void set_open_dialog_callback(OpenDialogFn fn) { open_dialog_cb_ = std::move(fn); }
     void set_figure_factory(FigureFactory fn) { figure_factory_ = std::move(fn); }
     void set_save_path_callback(SavePathFn fn) { save_path_cb_ = std::move(fn); }
@@ -144,10 +153,7 @@ class LogBrowserPanel
     // AxesProvider's axes when null).  Returns the new series, or nullptr
     // (with status() set) on failure.
     LineSeries* plot_field(uint32_t file_id, size_t field_index, Axes* target = nullptr);
-    LineSeries* plot_payload(const LogFieldDragPayload& payload, Axes* target = nullptr)
-    {
-        return plot_field(payload.file_id, payload.field_index, target);
-    }
+    LineSeries* plot_payload(const LogFieldDragPayload& payload, Axes* target = nullptr);
 
     // ─── File views (plugins) ────────────────────────────────────────────
 
@@ -210,7 +216,8 @@ class LogBrowserPanel
     void draw_file(OpenFile& file, bool filtering);
     // Returns true if any leaf under `node` passes the filter.
     bool draw_node(const OpenFile& file, const spectra::logs::LogFieldNode& node, bool filtering);
-    bool subtree_matches(const OpenFile& file, const spectra::logs::LogFieldNode& node) const;
+    // Fills file.matches for the nodes under `node`; true if any matched.
+    bool collect_matches(OpenFile& file, const spectra::logs::LogFieldNode& node) const;
 
     const spectra::logs::LogReaderRegistry*                   registry_ = nullptr;
     mutable std::unique_ptr<spectra::logs::LogReaderRegistry> own_registry_;
@@ -222,6 +229,7 @@ class LogBrowserPanel
     uint64_t                             background_bytes_ = 8u * 1024u * 1024u;
 
     AxesProvider             axes_provider_;
+    PlotStepFn               plot_step_;
     OpenDialogFn             open_dialog_cb_;
     FigureFactory            figure_factory_;
     SavePathFn               save_path_cb_;

@@ -67,6 +67,8 @@ class FigureManager
     static constexpr size_t MAX_REOPENABLE = 10;
     FigureId                reopen_closed();
     size_t                  reopenable_count() const { return closed_.size(); }
+    // Whether figure @p id shows any series (closing it keeps it for reopening).
+    bool has_data(FigureId id) const;
 
     // Cross-window figure transfer (does NOT unregister from FigureRegistry)
     // remove_figure: removes from this manager's ordered list and tab bar,
@@ -103,6 +105,8 @@ class FigureManager
     // Title management
     std::string get_title(FigureId index) const;
     void        set_title(FigureId index, const std::string& title);
+    // Names a tab that is still called "Figure N" after the file it shows.
+    void        name_after_file(FigureId index, const std::string& path);
     void        mark_modified(FigureId index, bool modified = true);
     bool        is_modified(FigureId index) const;
 

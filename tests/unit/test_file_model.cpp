@@ -37,6 +37,7 @@
     #include "ui/app/window_ui_context.hpp"
     #include "ui/app/window_ui_context_builder.hpp"
     #include "ui/commands/command_registry.hpp"
+    #include "ui/commands/ops_undo.hpp"
     #include "ui/commands/shortcut_manager.hpp"
     #include "ui/data/clipboard_export.hpp"
     #include "ui/figures/figure_manager.hpp"
@@ -1521,6 +1522,14 @@ class FileModelFixture : public ::testing::Test
         return *ui_ctx_;
     }
 
+    // What WindowRuntime does after a frame: series and axes leave now.
+    static void end_frame(WindowUIContext& ui)
+    {
+        ui.imgui_ui->flush_deferred_series_removals();
+        if (ui.ops_undo)
+            ui.ops_undo->apply_deferred();
+    }
+
     NullBackend                      backend_;
     ui::ThemeManager                 theme_mgr_;
     FigureRegistry                   registry_;
@@ -2032,6 +2041,68 @@ TEST_F(FileModelFixture, SavingAfterClosingTheTabsKeepsTheFile)
     ASSERT_TRUE(ui.open_file_fn(path));
     EXPECT_EQ(ui.fig_mgr->count(), 1u);
     fs::remove_all(dir);
+}
+
+// Opened files all came up as "Figure 1", and a second one joined the first
+// one's file without a word.
+TEST_F(FileModelFixture, OpenedFilesNameTheirTabsAndSayWhereTheyGo)
+{
+    const fs::path dir = fresh_dir("two_files");
+    for (const char* name : {"alpha.spectra", "beta.spectra"})
+    {
+        auto& ui = build(registry_.register_figure(figure_with_line()));
+        ui.document.adopt_opened((dir / name).string());
+        ASSERT_TRUE(ui.cmd_registry.execute("file.save"));
+        ui_ctx_.reset();
+    }
+    auto& ui = build(INVALID_FIGURE_ID);
+    ASSERT_TRUE(ui.open_file_fn((dir / "alpha.spectra").string()));
+    EXPECT_EQ(ui.toasts.toasts().back().title, "Opened alpha.spectra");
+    ASSERT_TRUE(ui.open_file_fn((dir / "beta.spectra").string()));
+    EXPECT_EQ(ui.toasts.toasts().back().title, "Added beta.spectra to alpha.spectra");
+    ASSERT_EQ(ui.fig_mgr->count(), 2u);
+    EXPECT_EQ(ui.fig_mgr->get_title(ui.fig_mgr->figure_ids()[0]), "alpha");
+    EXPECT_EQ(ui.fig_mgr->get_title(ui.fig_mgr->figure_ids()[1]), "beta");
+    fs::remove_all(dir);
+}
+
+// A figure that was never saved closes without a question: the toast brings
+// it back.
+TEST_F(FileModelFixture, AClosedFigureCanBeReopenedFromItsToast)
+{
+    const FigureId id = registry_.register_figure(figure_with_line());
+    auto&          ui = build(id);
+    ui.document.detect_changes();
+    ui.fig_mgr->set_title(id, "Speed");
+    ui.document.absorb_external_changes();
+    ASSERT_TRUE(ui.cmd_registry.execute("figure.close"));
+    ui.fig_mgr->process_pending();
+    ASSERT_EQ(ui.fig_mgr->count(), 0u);
+    ASSERT_FALSE(ui.toasts.empty());
+    const ui::Toast toast = ui.toasts.toasts().back();
+    EXPECT_EQ(toast.title, "Closed Speed");
+    EXPECT_EQ(toast.action_label, "Reopen");
+    ui.toasts.activate(toast.id);
+    ASSERT_EQ(ui.fig_mgr->count(), 1u);
+    EXPECT_EQ(ui.fig_mgr->get_title(ui.fig_mgr->figure_ids()[0]), "Speed");
+}
+
+// A log field dropped onto a plot (or double-clicked in the Log Browser).
+TEST_F(FileModelFixture, PlottingALogFieldIsOneUndoStep)
+{
+    const FigureId id = registry_.register_figure(figure_with_line());
+    auto&          ui = build(id, true);
+    active_figure_    = registry_.get(id);
+    auto& panel       = ui.log_browser_panel;
+    ASSERT_TRUE(
+        panel.open_file(std::string(SPECTRA_SOURCE_DIR) + "/tests/data/ulog/px4_fixture.ulg"));
+    Axes* ax = active_figure_->axes()[0].get();
+    ASSERT_NE(panel.plot_payload({panel.files()[0].id, 0}, ax), nullptr);
+    ASSERT_EQ(ax->series().size(), 2u);
+    ASSERT_EQ(ui.undo_mgr.undo_count(), 1u);
+    ASSERT_TRUE(ui.undo_mgr.undo());
+    end_frame(ui);
+    EXPECT_EQ(ax->series().size(), 1u);
 }
 
 TEST_F(FileModelFixture, CloseLastFigureLeavesStartPageNotQuit)

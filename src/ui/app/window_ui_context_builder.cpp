@@ -569,6 +569,14 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                 });
             ui->imgui_ui->set_data_sidebar(&ui->data_sidebar);
             ui->data_sidebar.set_undo_manager(&ui->undo_mgr);
+            // So is one from the Log Browser, and one dropped onto a plot.
+            ui->log_browser_panel.set_plot_step(
+                [imgui = ui->imgui_ui.get()](const std::function<void()>& plot)
+                {
+                    const series_ops::AddedSeriesRecorder step(imgui->series_ops_host(),
+                                                               "Plot log field");
+                    plot();
+                });
             // Plotting a field (double-click, Enter, drop) is one undo step.
             ui->data_sidebar.model().set_plot_observer(
                 [imgui = ui->imgui_ui.get(), counts]()
@@ -668,8 +676,9 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             { return wm->close_window_with_last_figure(ui_raw); };
     #endif
         ui->imgui_ui->set_pane_tab_close_cb(
-            [fig_mgr_ptr, doc_ptr = &ui->document, close_window](FigureId index)
-            { request_close_figure(*fig_mgr_ptr, *doc_ptr, index, close_window); });
+            [fig_mgr_ptr, doc_ptr = &ui->document, toasts = &ui->toasts, close_window](
+                FigureId index)
+            { request_close_figure(*fig_mgr_ptr, *doc_ptr, *toasts, index, close_window); });
         ui->imgui_ui->set_pane_tab_close_others_cb([fig_mgr_ptr](FigureId keep_id)
                                                    { fig_mgr_ptr->close_all_except(keep_id); });
         ui->imgui_ui->set_pane_tab_close_right_cb([fig_mgr_ptr](FigureId from_id)

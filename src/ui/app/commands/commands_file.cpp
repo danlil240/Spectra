@@ -2,6 +2,7 @@
 
 #include "command_context.hpp"
 #include "command_descriptor.hpp"
+#include "command_groups.hpp"
 
 #include <optional>
 #include <spectra/figure.hpp>
@@ -1105,8 +1106,9 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     return false;
                 case SpectraFileKind::WorkspaceDocument:
                 {
-                    const bool fresh   = fig_mgr.count() == 0;
-                    size_t     damaged = 0;
+                    const size_t open_before = fig_mgr.count();
+                    const bool   fresh       = open_before == 0;
+                    size_t       damaged     = 0;
                     if (!open_workspace_document_counted(path, damaged))
                     {
                         toasts.error("Could not open " + name,
@@ -1114,6 +1116,9 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                         return false;
                     }
                     layout_session.recent().push(path);
+                    // Three files opened are three tabs "Figure 1" otherwise.
+                    if (const auto ids = fig_mgr.figure_ids(); ids.size() == open_before + 1)
+                        fig_mgr.name_after_file(ids.back(), path);
                     if (damaged > 0)
                     {
                         // Not the save target: saving would write the file
@@ -1126,6 +1131,13 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     }
                     if (fresh)
                         document.adopt_opened(path);
+                    // Its figures are part of the window's file from now on.
+                    else if (!document.path().empty())
+                    {
+                        toasts.success("Added " + name + " to " + file_name_of(document.path()),
+                                       "Save writes both into " + file_name_of(document.path()));
+                        return true;
+                    }
                     toasts.success("Opened " + name, ui::ToastQueue::folder_detail(path));
                     return true;
                 }
@@ -1390,7 +1402,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
          "",
          "File",
          static_cast<uint16_t>(ui::Icon::FolderOpen),
-         [&, data_folder, file_name_of]()
+         [&, data_folder, file_name_of, open_figure_file]()
          {
              if (!active_figure)
                  return;
@@ -1399,49 +1411,24 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                  {"*.spectra"},
                  "Spectra Figure",
                  layout_session.last_dir.empty() ? data_folder() : layout_session.last_dir,
-                 [&, file_name_of](const std::string& path)
+                 [&, file_name_of, open_figure_file](const std::string& path)
                  {
-                     if (!active_figure)
-                         return;
                      if (WorkspaceDocument::sniff_file(path) != SpectraFileKind::Figure)
                      {
                          toasts.error("Could not open " + file_name_of(path),
                                       "Not a single-figure .spectra file");
                          return;
                      }
-                     // A file that does not load leaves the figure as it
-                     // is: check it on a new figure before touching this one.
-                     const std::optional<std::string> bytes = FigureSerializer::read_checked(path);
-                     if (!bytes)
+                     // The file opens as a new figure and the old one closes,
+                     // so a wrong choice can be taken back (Reopen).
+                     const FigureId old = fig_mgr.active_index();
+                     if (!open_figure_file(path))
                      {
                          toasts.error("Could not open " + file_name_of(path),
                                       "The figure file is damaged");
                          return;
                      }
-                     // Loading replaces the figure's axes; drop UI pointers
-                     // to the old ones first.
-                     ui_ctx.clear_figure_caches(active_figure);
-                     std::istringstream in(*bytes, std::ios::binary);
-                     if (data_interaction)
-                     {
-                         OverlaySnapshot snap;
-                         FigureSerializer::load(in, *active_figure, &snap);
-                         data_interaction->restore_overlay_snapshot(snap, *active_figure);
-                     }
-                     else
-                     {
-                         FigureSerializer::load(in, *active_figure);
-                     }
-                     for (auto& ax : active_figure->all_axes_mut())
-                     {
-                         if (!ax)
-                             continue;
-                         for (auto& s : ax->series_mut())
-                         {
-                             if (s)
-                                 s->mark_dirty();
-                         }
-                     }
+                     close_figure_reopenable(fig_mgr, toasts, old, "Replaced");
                  });
          }});
 #else

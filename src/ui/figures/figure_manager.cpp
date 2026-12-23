@@ -1,11 +1,14 @@
 #include "figure_manager.hpp"
 
+#include <algorithm>
 #include <cassert>
+#include <filesystem>
 #include <spectra/axes3d.hpp>
 #include <spectra/logger.hpp>
 #include <spectra/series3d.hpp>
 #include <spectra/window_defaults.hpp>
 #include <sstream>
+#include <string_view>
 #include <utility>
 
 #include "tab_bar.hpp"
@@ -245,18 +248,19 @@ bool FigureManager::close_to_right(FigureId index)
     return true;
 }
 
+bool FigureManager::has_data(FigureId id) const
+{
+    const Figure* fig = registry_.get(id);
+    if (!fig)
+        return false;
+    auto shows = [](const auto& ax) { return ax && !ax->series().empty(); };
+    return std::any_of(fig->axes().begin(), fig->axes().end(), shows)
+           || std::any_of(fig->all_axes().begin(), fig->all_axes().end(), shows);
+}
+
 void FigureManager::discard_figure(FigureId id)
 {
-    Figure* fig      = registry_.get(id);
-    bool    has_data = false;
-    if (fig)
-    {
-        for (const auto& ax : fig->axes())
-            has_data = has_data || (ax && !ax->series().empty());
-        for (const auto& ax : fig->all_axes())
-            has_data = has_data || (ax && !ax->series().empty());
-    }
-    if (!has_data)
+    if (!has_data(id))
     {
         registry_.unregister_figure(id);
         return;
@@ -562,6 +566,18 @@ void FigureManager::set_title(FigureId index, const std::string& title)
                 tab_bar_->set_tab_title(pos, title);
         }
     }
+}
+
+void FigureManager::name_after_file(FigureId index, const std::string& path)
+{
+    const std::string          title  = get_title(index);
+    constexpr std::string_view prefix = "Figure ";
+    const bool                 is_default =
+        title.starts_with(prefix) && title.size() > prefix.size()
+        && title.find_first_not_of("0123456789", prefix.size()) == std::string::npos;
+    const std::string stem = std::filesystem::path(path).stem().string();
+    if (is_default && !stem.empty())
+        set_title(index, stem);
 }
 
 void FigureManager::mark_modified(FigureId index, bool modified)

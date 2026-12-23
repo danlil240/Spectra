@@ -1212,7 +1212,10 @@ void App::init_runtime()
                 Axes* target = nullptr;
                 if (!fresh && request.has_drop_point && request.layout == CsvPlotLayout::SameAxes)
                     target = csv_axes_at(*fig, request.drop_x, request.drop_y);
+                const bool was_empty = !fig_mgr.has_data(active_id);
                 plot_csv_selection(*fig, target, request);
+                if (was_empty)
+                    fig_mgr.name_after_file(active_id, request.path);
             });
 
         // Log browser: double-click / welcome-screen drops plot into the

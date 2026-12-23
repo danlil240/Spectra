@@ -120,10 +120,10 @@ bool WorkspaceAutosave::save_now()
 
     // Replaces the last good copy only once the new one is complete.
     std::string why;
-    if (!WorkspaceDocument::write_file(autosave_path_, json, &why))
+    if (!WorkspaceDocument::write_file(autosave_path_, json, &why, true))
         return fail(why);
 
-    dirty_          = false;
+    dirty_ = false;
     last_failure_.reset();
     last_error_.clear();
     ever_saved_     = true;

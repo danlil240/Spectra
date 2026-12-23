@@ -9,6 +9,17 @@
 
 #include "figure_serializer.hpp"
 
+#ifdef _WIN32
+    #ifndef NOMINMAX
+        #define NOMINMAX
+    #endif
+    #include <windows.h>
+#else
+    #include <cerrno>
+    #include <fcntl.h>
+    #include <unistd.h>
+#endif
+
 namespace spectra
 {
 
@@ -41,6 +52,34 @@ bool get_blob(std::string_view bytes, size_t& pos, std::string& out)
     out.assign(bytes.data() + pos, len);
     pos += len;
     return true;
+}
+
+// Waits until the closed file @p path is on the disk.  False on a write error;
+// a file system that cannot flush is not one.
+bool flush_to_disk(const std::filesystem::path& path)
+{
+#ifdef _WIN32
+    const HANDLE file = CreateFileW(path.c_str(),
+                                    GENERIC_WRITE,
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                    nullptr,
+                                    OPEN_EXISTING,
+                                    FILE_ATTRIBUTE_NORMAL,
+                                    nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return true;
+    const bool  ok    = FlushFileBuffers(file) != 0;
+    const DWORD error = ok ? ERROR_SUCCESS : GetLastError();
+    CloseHandle(file);
+    return ok || (error != ERROR_DISK_FULL && error != ERROR_HANDLE_DISK_FULL);
+#else
+    const int file = ::open(path.c_str(), O_WRONLY | O_CLOEXEC);
+    if (file < 0)
+        return true;
+    const int error = ::fsync(file) == 0 ? 0 : errno;
+    ::close(file);
+    return error != EIO && error != ENOSPC && error != EDQUOT;
+#endif
 }
 
 }   // namespace
@@ -96,7 +135,8 @@ bool WorkspaceDocument::decode(std::string_view bytes, WorkspaceDocumentContents
 
 bool WorkspaceDocument::write_file(const std::string& path,
                                    std::string_view   bytes,
-                                   std::string*       error)
+                                   std::string*       error,
+                                   bool               durable)
 {
     namespace fs = std::filesystem;
     auto fail    = [error](std::string why)
@@ -133,6 +173,11 @@ bool WorkspaceDocument::write_file(const std::string& path,
             fs::remove(tmp, ec);
             return fail("write error (disk full?)");
         }
+    }
+    if (durable && !flush_to_disk(tmp))
+    {
+        fs::remove(tmp, ec);
+        return fail("write error (disk full?)");
     }
     fs::rename(tmp, target, ec);
     if (ec)

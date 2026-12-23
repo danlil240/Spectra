@@ -5,8 +5,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
-#include <fstream>
 #include <filesystem>
+#include <fstream>
+#include <memory>
 #include <random>
 #include <sstream>
 #include <stdexcept>
@@ -59,6 +60,21 @@ std::string random_token()
 }
 
 constexpr const char* SPECTRA_EXT = ".spectra";
+
+// "size mtime" of @p document: tells whether it was written again.  Empty when
+// it cannot be read.
+std::string document_stamp(const std::string& document)
+{
+    std::error_code ec;
+    const auto      size = fs::file_size(document, ec);
+    if (ec)
+        return {};
+    const auto mtime = fs::last_write_time(document, ec);
+    if (ec)
+        return {};
+    return std::to_string(size) + " "
+           + std::to_string(static_cast<long long>(mtime.time_since_epoch().count()));
+}
 
 }   // namespace
 
@@ -150,6 +166,7 @@ void DocumentSession::set_encode_fn(EncodeFn fn)
             {
                 RecoveryInfo info;
                 info.original_path = path_;
+                info.disk_stamp    = disk_stamp_;
                 if (snapshot_fn_)
                     info.figures = snapshot_fn_().figures.size();
                 std::error_code ec;
@@ -215,10 +232,38 @@ bool DocumentSession::save(std::function<void(bool)> done)
         drop_path_of_closed_file(snapshot());
     if (path_.empty())
         return save_as(std::move(done));
+    // Another window, program or PC wrote the file: its changes would be lost.
+    const std::string on_disk = document_stamp(path_);
+    if (!disk_stamp_.empty() && !on_disk.empty() && on_disk != disk_stamp_)
+    {
+        overwrite_pending_ = true;
+        overwrite_done_    = std::move(done);
+        return false;
+    }
     const bool ok = save_to(path_);
     if (done)
         done(ok);
     return ok;
+}
+
+void DocumentSession::resolve_overwrite(Overwrite choice)
+{
+    if (!overwrite_pending_)
+        return;
+    overwrite_pending_ = false;
+    auto done          = std::exchange(overwrite_done_, nullptr);
+    switch (choice)
+    {
+        case Overwrite::Replace:
+            disk_stamp_.clear();
+            save(std::move(done));
+            break;
+        case Overwrite::SaveAs:
+            save_as(std::move(done));
+            break;
+        case Overwrite::Cancel:
+            break;
+    }
 }
 
 bool DocumentSession::save_as(std::function<void(bool)> done)
@@ -270,12 +315,13 @@ bool DocumentSession::save_to(const std::string& path)
         return false;
     }
     std::string error;
-    if (!WorkspaceDocument::write_file(path, *bytes, &error))
+    if (!WorkspaceDocument::write_file(path, *bytes, &error, true))
     {
         toast_error("Could not save " + name, error);
         return false;
     }
-    path_ = path;
+    path_       = path;
+    disk_stamp_ = document_stamp(path_);
     tracker_.mark_saved(snapshot());
     discard_autosave();
     // The file holds the current view: an older stored one is obsolete.
@@ -295,7 +341,8 @@ bool DocumentSession::save_to(const std::string& path)
 
 void DocumentSession::adopt_opened(const std::string& path)
 {
-    path_ = path;
+    path_       = path;
+    disk_stamp_ = document_stamp(path_);
     tracker_.mark_saved(snapshot());
     discard_autosave();
     view_state_saved();
@@ -355,6 +402,7 @@ DocumentSession::HandedFigure DocumentSession::hand_over_figure(FigureId id)
     {
         flush_view_state();
         out.path           = std::exchange(path_, {});
+        out.disk_stamp     = std::exchange(disk_stamp_, {});
         out.others_in_file = tracker_.saved_figure_count() > 1;
     }
     else
@@ -399,7 +447,8 @@ void DocumentSession::adopt_figure(FigureId id, HandedFigure figure)
     const bool took  = path_.empty() && !figure.path.empty();
     if (took)
     {
-        path_ = figure.path;
+        path_       = figure.path;
+        disk_stamp_ = figure.disk_stamp;
         tracker_.set_saved_figure(id);
         view_state_saved();
     }
@@ -456,24 +505,26 @@ bool DocumentSession::confirm_close_window(std::function<void()> close_again, ui
 
 bool DocumentSession::resolve_prompt(UnsavedChangesPrompt::Choice choice)
 {
-    if (choice == UnsavedChangesPrompt::Choice::Save && path_.empty() && ask_save_path_async_fn_
-        && prompt_.is_open())
+    if (choice == UnsavedChangesPrompt::Choice::Save && prompt_.is_open())
     {
-        // Save As through a non-blocking dialog: the pending action (close,
-        // quit, open) runs once the file is written; a cancelled dialog or a
-        // failed write keeps everything as it was.
-        auto proceed = prompt_.take_pending();
-        save_as(
-            [proceed = std::move(proceed)](bool saved)
+        // The pending action (close, quit, open) runs once the file is
+        // written, which may be after another question (Save As, a file that
+        // changed on disk).  A cancelled one or a failed write keeps
+        // everything as it was.
+        auto ran = std::make_shared<bool>(false);
+        save(
+            [ran, proceed = prompt_.take_pending()](bool saved)
             {
-                if (saved && proceed)
+                if (!saved)
+                    return;
+                *ran = true;
+                if (proceed)
                     proceed();
             });
-        return false;
+        return *ran;
     }
-    const bool discard = choice == UnsavedChangesPrompt::Choice::DontSave;
-    const bool ran     = prompt_.resolve(choice, [this]() { return save(); });
-    if (ran && discard)
+    const bool ran = prompt_.resolve(choice);
+    if (ran && choice == UnsavedChangesPrompt::Choice::DontSave)
         discard_autosave();
     return ran;
 }
@@ -540,6 +591,14 @@ void DocumentSession::tick_autosave()
     if (!autosave_enabled_ || !tracker_.is_modified() || viewer_document())
         return;
     autosave_.tick();
+    // Said once per reason: the next tries come every minute.
+    if (autosave_.last_error() != autosave_error_told_)
+    {
+        autosave_error_told_ = autosave_.last_error();
+        if (toasts_ && !autosave_error_told_.empty())
+            toasts_->warning("Autosave does not work",
+                             autosave_error_told_ + ". Save the workspace to keep your changes.");
+    }
     // The restored work is in this window's autosave now.
     if (!restored_files_.empty()
         && autosave_.time_since_last_save() <= WorkspaceAutosave::Clock::now() - restored_at_)
@@ -570,25 +629,6 @@ void DocumentSession::discard_autosave()
 }
 
 // ─── View state ──────────────────────────────────────────────────────────────
-
-namespace
-{
-
-// "size mtime" of @p document: a stored view belongs to exactly these bytes.
-std::string document_stamp(const std::string& document)
-{
-    std::error_code ec;
-    const auto      size = fs::file_size(document, ec);
-    if (ec)
-        return {};
-    const auto mtime = fs::last_write_time(document, ec);
-    if (ec)
-        return {};
-    return std::to_string(size) + " "
-           + std::to_string(static_cast<long long>(mtime.time_since_epoch().count()));
-}
-
-}   // namespace
 
 std::string DocumentSession::default_view_state_dir()
 {
@@ -700,6 +740,7 @@ bool DocumentSession::write_recovery_info(const std::string&  autosave_file,
         return false;
     // One "key=value" per line; the path is last and may hold anything but a newline.
     out << "figures=" << info.figures << "\n";
+    out << "stamp=" << info.disk_stamp << "\n";
     out << "path=" << info.original_path << "\n";
     return out.good();
 }
@@ -719,6 +760,10 @@ DocumentSession::RecoveryInfo DocumentSession::read_recovery_info(const std::str
             for (size_t i = 8; i < line.size() && line[i] >= '0' && line[i] <= '9' && i < 16; ++i)
                 n = n * 10 + static_cast<size_t>(line[i] - '0');
             info.figures = n;
+        }
+        else if (line.rfind("stamp=", 0) == 0)
+        {
+            info.disk_stamp = line.substr(6);
         }
         else if (line.rfind("path=", 0) == 0)
         {
@@ -864,12 +909,38 @@ std::vector<std::string> DocumentSession::find_orphan_autosaves(
     return out;
 }
 
+namespace
+{
+
+// What a process that ended while it wrote an autosave left behind.
+void remove_unfinished_autosaves(const std::string& dir)
+{
+    constexpr std::string_view TMP = ".tmp";
+    std::error_code            ec;
+    std::vector<fs::path>      stale;
+    for (const auto& entry : fs::directory_iterator(dir, ec))
+    {
+        const std::string name = entry.path().filename().string();
+        if (!name.ends_with(TMP))
+            continue;
+        const int64_t pid =
+            DocumentSession::autosave_pid(name.substr(0, name.size() - TMP.size()));
+        if (pid >= 0 && pid != current_pid() && !DocumentSession::process_alive(pid))
+            stale.push_back(entry.path());
+    }
+    for (const auto& file : stale)
+        fs::remove(file, ec);
+}
+
+}   // namespace
+
 bool DocumentSession::check_recovery()
 {
     if (recovery_checked_ || !autosave_enabled_)
         return recovery_pending();
     recovery_checked_ = true;
 
+    remove_unfinished_autosaves(autosave_dir_);
     const std::string token = random_token();
     size_t            n     = 0;
     for (const auto& file : find_orphan_autosaves(autosave_dir_))
@@ -894,6 +965,27 @@ size_t DocumentSession::restore_recovery()
 {
     size_t      restored = 0;
     std::string original;   // the file a single recovered workspace belongs to
+    std::string original_stamp;
+    // Not offered again, but kept: it may hold work that another version or a
+    // person can still read.
+    const auto put_aside = [this](const std::string& file) -> std::string
+    {
+        const fs::path  dir = fs::path(autosave_dir_) / "damaged";
+        const fs::path  to  = dir / fs::path(file).filename();
+        std::error_code ec;
+        fs::create_directories(dir, ec);
+        fs::rename(file, to, ec);
+        if (ec)
+            return file;   // stays where it is
+        fs::rename(recovery_info_path(file), recovery_info_path(to.string()), ec);
+        return to.string();
+    };
+    const auto name_of = [this](size_t i) -> std::string
+    {
+        const std::string path = i < recovery_infos_.size() ? recovery_infos_[i].original_path : "";
+        return path.empty() ? "an untitled workspace" : fs::path(path).filename().string();
+    };
+    bool in_part = false;
     // Only an empty, unsaved window becomes that file again; restored into a
     // window that already shows something it stays "unsaved work" (saving
     // must not overwrite the original with a mix).
@@ -901,21 +993,34 @@ size_t DocumentSession::restore_recovery()
     for (size_t i = 0; i < recovery_files_.size(); ++i)
     {
         const std::string& file = recovery_files_[i];
-        if (open_fn_ && open_fn_(file))
+        size_t             damaged = 0;
+        if (open_fn_ && open_fn_(file, damaged))
         {
             ++restored;
+            if (damaged > 0)
+            {
+                in_part                = true;
+                const std::string kept = put_aside(file);
+                if (toasts_)
+                    toasts_->warning("Restored " + name_of(i) + " in part",
+                                     std::to_string(damaged)
+                                         + " damaged figure(s) were left out. The autosave is "
+                                           "kept as "
+                                         + kept);
+                continue;
+            }
             if (into_empty && recovery_files_.size() == 1 && i < recovery_infos_.size())
-                original = recovery_infos_[i].original_path;
+            {
+                original       = recovery_infos_[i].original_path;
+                original_stamp = recovery_infos_[i].disk_stamp;
+            }
             // Kept until the autosave holds it: a crash before then must not
             // lose the work the user just restored.
             restored_files_.push_back(file);
             continue;
         }
-        toast_error("Could not restore autosave", file);
-        // Unreadable: it must not be offered again.
-        std::error_code ec;
-        fs::remove(file, ec);
-        fs::remove(recovery_info_path(file), ec);
+        toast_error("Could not restore the autosave of " + name_of(i),
+                    "It is damaged or from a newer Spectra. Kept as " + put_aside(file));
     }
     restored_at_ = WorkspaceAutosave::Clock::now();
     recovery_files_.clear();
@@ -926,11 +1031,12 @@ size_t DocumentSession::restore_recovery()
         // the title names that file and Save writes back to it.
         if (into_empty)
         {
-            path_ = original;
+            path_       = original;
+            disk_stamp_ = original_stamp;
             tracker_.mark_saved(snapshot());   // these are the figures of that file
         }
         mark_modified();
-        if (toasts_)
+        if (toasts_ && !in_part)
             toasts_->success(original.empty() ? std::string("Restored unsaved work")
                                               : "Restored unsaved changes to "
                                                     + fs::path(original).filename().string(),

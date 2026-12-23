@@ -1017,7 +1017,7 @@ TEST(DocumentSession, RecoveryOffersOrphansOfDeadProcessesOnly)
     doc.set_toasts(&toasts);
     std::vector<std::string> opened;
     doc.set_open_fn(
-        [&](const std::string& p)
+        [&](const std::string& p, size_t&)
         {
             opened.push_back(p);
             return true;
@@ -1060,7 +1060,7 @@ TEST(DocumentSession, RestoredWorkSurvivesACrashBeforeTheNextAutosave)
         doc.set_snapshot_fn([&]() { return snapshot_of({{1, fig.get()}}); });
         doc.set_encode_fn([]() { return WorkspaceDocument::encode({"{}", {}}); });
         doc.set_open_fn(
-            [&](const std::string& p)
+            [&](const std::string& p, size_t&)
             {
                 opened.push_back(p);
                 return true;
@@ -1089,7 +1089,7 @@ TEST(DocumentSession, RestoredWorkSurvivesACrashBeforeTheNextAutosave)
         doc.set_snapshot_fn([&]() { return snapshot_of({{1, fig.get()}}); });
         doc.set_encode_fn([]() { return WorkspaceDocument::encode({"{}", {}}); });
         doc.set_open_fn(
-            [&](const std::string& p)
+            [&](const std::string& p, size_t&)
             {
                 opened.push_back(p);
                 return true;
@@ -1107,6 +1107,171 @@ TEST(DocumentSession, RestoredWorkSurvivesACrashBeforeTheNextAutosave)
         EXPECT_FALSE(fs::exists(opened.front()));
         doc.discard_autosave();
     }
+    fs::remove_all(dir);
+}
+
+// An autosave that does not open, or only in part, may still hold work: it is
+// kept and named, and a part of a file is never saved over the whole one.
+TEST(DocumentSession, ADamagedAutosaveIsKeptAndNeverReplacesTheFile)
+{
+    if (DocumentSession::process_alive(999999))
+        GTEST_SKIP() << "test pid is in use";
+    for (const bool opens : {false, true})
+    {
+        const fs::path    dir      = fresh_dir("recovery_damaged");
+        const std::string original = (dir / "run.spectra").string();
+        const std::string orphan   = (dir / "autosave-999999-aaaa.spectra").string();
+        std::ofstream(orphan, std::ios::binary) << "half of a file";
+        DocumentSession::RecoveryInfo info;
+        info.original_path = original;
+        info.figures       = 2;
+        ASSERT_TRUE(DocumentSession::write_recovery_info(orphan, info));
+
+        ui::ToastQueue  toasts;
+        DocumentSession doc;
+        doc.set_toasts(&toasts);
+        doc.set_open_fn(
+            [&](const std::string&, size_t& damaged)
+            {
+                damaged = opens ? 1 : 0;
+                return opens;
+            });
+        doc.enable_autosave(dir.string());
+        ASSERT_TRUE(doc.check_recovery());
+        EXPECT_EQ(doc.restore_recovery(), opens ? 1u : 0u);
+        EXPECT_EQ(doc.path(), "") << "Save would drop the figure that did not load";
+        EXPECT_EQ(doc.is_modified(), opens);
+
+        std::vector<fs::path> kept;
+        for (const auto& e : fs::directory_iterator(dir / "damaged"))
+            if (e.path().extension() == ".spectra")
+                kept.push_back(e.path());
+        ASSERT_EQ(kept.size(), 1u);
+        std::ifstream in(kept[0], std::ios::binary);
+        EXPECT_EQ((std::string{std::istreambuf_iterator<char>(in), {}}), "half of a file");
+        EXPECT_EQ(DocumentSession::read_recovery_info(kept[0].string()).original_path, original);
+        ASSERT_FALSE(toasts.empty());
+        EXPECT_NE(toasts.toasts().back().detail.find(kept[0].string()), std::string::npos)
+            << toasts.toasts().back().detail;
+        EXPECT_NE(toasts.toasts().back().title.find("run.spectra"), std::string::npos);
+
+        // The next start does not offer it again.
+        EXPECT_TRUE(DocumentSession::find_orphan_autosaves(dir.string()).empty());
+        in.close();
+        fs::remove_all(dir);
+    }
+}
+
+// Save must not silently undo what another window or program wrote.
+TEST(DocumentSession, SaveAsksWhenTheFileChangedOnDisk)
+{
+    using Overwrite            = DocumentSession::Overwrite;
+    const fs::path    dir      = fresh_dir("changed_on_disk");
+    const std::string path     = (dir / "run.spectra").string();
+    auto              fig      = figure_with_line();
+    const auto        contents = [](const std::string& p)
+    {
+        std::ifstream in(p, std::ios::binary);
+        return std::string{std::istreambuf_iterator<char>(in), {}};
+    };
+    std::ofstream(path, std::ios::binary) << "as opened";
+
+    DocumentSession doc;
+    doc.set_snapshot_fn([&]() { return snapshot_of({{1, fig.get()}}); });
+    doc.set_encode_fn([]() -> std::string { return "mine"; });
+    std::string other = (dir / "other.spectra").string();
+    doc.set_ask_save_path_fn([&](const std::string&) { return std::optional<std::string>(other); });
+    doc.adopt_opened(path);
+    fig->axes()[0]->title("changed");
+    doc.detect_changes();
+
+    std::ofstream(path, std::ios::binary) << "someone else's work";
+    EXPECT_FALSE(doc.save());
+    ASSERT_TRUE(doc.overwrite_pending());
+    EXPECT_EQ(contents(path), "someone else's work");
+
+    doc.resolve_overwrite(Overwrite::Cancel);
+    EXPECT_FALSE(doc.overwrite_pending());
+    EXPECT_EQ(contents(path), "someone else's work");
+    EXPECT_TRUE(doc.is_modified());
+
+    // Closing with Save goes on only once the file is written.
+    int closed = 0;
+    EXPECT_FALSE(doc.confirm_close_window([&]() { ++closed; }));
+    EXPECT_FALSE(doc.resolve_prompt(UnsavedChangesPrompt::Choice::Save));
+    ASSERT_TRUE(doc.overwrite_pending());
+    EXPECT_EQ(closed, 0);
+    doc.resolve_overwrite(Overwrite::Replace);
+    EXPECT_EQ(closed, 1);
+    EXPECT_EQ(contents(path), "mine");
+    EXPECT_FALSE(doc.is_modified());
+
+    // Its own save is no change; the next one is, and goes to another file.
+    EXPECT_TRUE(doc.save());
+    std::ofstream(path, std::ios::binary) << "someone else again";
+    EXPECT_FALSE(doc.save());
+    doc.resolve_overwrite(Overwrite::SaveAs);
+    EXPECT_EQ(contents(path), "someone else again");
+    EXPECT_EQ(contents(other), "mine");
+    EXPECT_EQ(doc.path(), other);
+
+    // A deleted file is written again without a question.
+    fs::remove(other);
+    EXPECT_TRUE(doc.save());
+    EXPECT_EQ(contents(other), "mine");
+    fs::remove_all(dir);
+}
+
+// A user who relies on the autosave must hear that there is none.
+TEST(DocumentSession, AFailingAutosaveIsSaidOnce)
+{
+    const fs::path  dir = fresh_dir("autosave_failing");
+    auto            fig = figure_with_line();
+    ui::ToastQueue  toasts;
+    DocumentSession doc;
+    doc.set_toasts(&toasts);
+    doc.set_snapshot_fn([&]() { return snapshot_of({{1, fig.get()}}); });
+    bool fails = true;
+    doc.set_encode_fn(
+        [&]() -> std::optional<std::string>
+        { return fails ? std::nullopt : std::optional<std::string>("bytes"); });
+    doc.enable_autosave(dir.string());
+    doc.autosave().set_debounce(std::chrono::seconds(0));
+    doc.autosave().set_interval(std::chrono::seconds(0));
+    doc.mark_modified();
+    for (int i = 0; i < 5; ++i)
+        doc.tick_autosave();
+    ASSERT_EQ(toasts.toasts().size(), 1u);
+    EXPECT_EQ(toasts.toasts().back().kind, ui::ToastKind::Warning);
+
+    fails = false;
+    doc.tick_autosave();
+    fails = true;
+    doc.mark_modified();
+    doc.tick_autosave();
+    EXPECT_EQ(toasts.toasts().size(), 2u);
+    fs::remove_all(dir);
+}
+
+// The half-written file of a process that ended while it saved is removed;
+// that of a running one is left alone.
+TEST(DocumentSession, UnfinishedAutosavesOfDeadProcessesAreRemoved)
+{
+    if (DocumentSession::process_alive(999999))
+        GTEST_SKIP() << "test pid is in use";
+    const fs::path dir  = fresh_dir("autosave_tmp");
+    const fs::path dead = dir / "autosave-999999-aaaa.spectra.tmp";
+    const fs::path live =
+        dir / ("autosave-" + std::to_string(own_pid()) + "-aaaa.spectra.tmp");
+    const fs::path other = dir / "notes.tmp";
+    for (const auto& p : {dead, live, other})
+        std::ofstream(p, std::ios::binary) << "x";
+    DocumentSession doc;
+    doc.enable_autosave(dir.string());
+    EXPECT_FALSE(doc.check_recovery());
+    EXPECT_FALSE(fs::exists(dead));
+    EXPECT_TRUE(fs::exists(live));
+    EXPECT_TRUE(fs::exists(other));
     fs::remove_all(dir);
 }
 
@@ -1134,7 +1299,7 @@ TEST(DocumentSession, RecoveryRemembersTheFileAndNamesIt)
     ui::ToastQueue  toasts;
     DocumentSession doc;
     doc.set_toasts(&toasts);
-    doc.set_open_fn([](const std::string&) { return true; });
+    doc.set_open_fn([](const std::string&, size_t&) { return true; });
     doc.enable_autosave(dir.string());
     ASSERT_TRUE(doc.check_recovery());
     ASSERT_EQ(doc.recovery_infos().size(), 1u);

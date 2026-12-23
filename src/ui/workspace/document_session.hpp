@@ -90,8 +90,9 @@ class DocumentSession
     // AskSavePathFn, so the UI thread never waits on a dialog.
     using AskSavePathAsyncFn = std::function<void(const std::string&                      suggested,
                                                   std::function<void(const std::string&)> done)>;
-    // Opens a document file into the window (used by recovery).
-    using OpenFn = std::function<bool(const std::string& path)>;
+    // Opens a document file into the window (used by recovery).  @p damaged is
+    // the number of its figures that could not be read and were left out.
+    using OpenFn = std::function<bool(const std::string& path, size_t& damaged)>;
 
     DocumentSession();
     ~DocumentSession();
@@ -123,7 +124,8 @@ class DocumentSession
     // File > Save: writes to path() or asks for one (Save As).  Returns true
     // when the file was written before returning; with a non-blocking save
     // dialog it returns false and @p done (optional) reports the outcome
-    // later (only when a path was chosen).
+    // later (only when a path was chosen).  When something else wrote the file
+    // since it was opened or saved here, it asks first (overwrite_pending()).
     bool save(std::function<void(bool saved)> done = {});
     // File > Save As...: always asks.
     bool save_as(std::function<void(bool saved)> done = {});
@@ -131,6 +133,17 @@ class DocumentSession
     // document is clean.  Shows a toast either way.  A window without figures
     // is never written: the result could not be opened again.
     bool save_to(const std::string& path);
+
+    // Save found the file changed on disk: replace it, save under another
+    // name, or leave both as they are.
+    enum class Overwrite
+    {
+        Replace,
+        SaveAs,
+        Cancel,
+    };
+    bool overwrite_pending() const { return overwrite_pending_; }
+    void resolve_overwrite(Overwrite choice);
 
     // The window was just filled from @p path (File > Open into an empty
     // window): it becomes path() and the document is clean.
@@ -153,6 +166,7 @@ class DocumentSession
     {
         DocumentTracker::Entry   state;
         std::string              path;                     // the file, when it goes along
+        std::string              disk_stamp;               // that file as last read or written
         bool                     others_in_file = false;   // it held more than this figure
         bool                     left_file      = false;   // the file stays behind
         bool                     forced         = false;   // whole document was modified
@@ -238,7 +252,9 @@ class DocumentSession
     // document is modified, so Ctrl+S writes back to that file.  The files
     // stay on disk until this window's own autosave holds the restored work
     // (or it is saved or discarded), so a second crash right after Restore
-    // offers them again.
+    // offers them again.  A file that does not open, or only in part, is moved
+    // to "<dir>/damaged" and named: what was read of it is a new document, so
+    // Save never replaces the original with less than it had.
     size_t restore_recovery();
     void   discard_recovery();
 
@@ -248,6 +264,7 @@ class DocumentSession
         std::string original_path;    // "" = never saved (untitled)
         size_t      figures    = 0;   // 0 = unknown
         int64_t     saved_unix = 0;   // autosave time, seconds since the epoch (0 = unknown)
+        std::string disk_stamp;       // original_path as last read or written ("" = unknown)
     };
     const std::vector<RecoveryInfo>& recovery_infos() const { return recovery_infos_; }
     // The question the recovery prompt asks, e.g. "Restore unsaved changes to
@@ -273,7 +290,11 @@ class DocumentSession
     UnsavedChangesPrompt      prompt_;
     WorkspaceAutosave         autosave_;
     std::string               path_;
+    std::string               disk_stamp_;   // path_ as last read or written ("" = unknown)
+    bool                      overwrite_pending_ = false;
+    std::function<void(bool)> overwrite_done_;   // of the save that waits for the answer
     std::string               autosave_dir_;
+    std::string               autosave_error_told_;
     bool                      autosave_enabled_        = false;
     bool                      close_confirmed_         = false;
     uint64_t                  close_confirmed_attempt_ = 0;   // the attempt it was given for

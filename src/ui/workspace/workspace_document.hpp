@@ -48,10 +48,12 @@ class WorkspaceDocument
 
     // Atomic write (temp file + rename), used for the small per-user files too:
     // a write that fails leaves the old file as it was.  On failure @p error
-    // says why.
+    // says why.  @p durable waits until the bytes are on the disk before the
+    // rename, so not even a power loss leaves an empty file.
     static bool write_file(const std::string& path,
                            std::string_view   bytes,
-                           std::string*       error = nullptr);
+                           std::string*       error   = nullptr,
+                           bool               durable = false);
     static bool read_file(const std::string& path, std::string& bytes);
 
     static bool            has_magic(std::string_view head);

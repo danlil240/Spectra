@@ -970,7 +970,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
     // A workspace document (File > Save): its figures, with data, become new
     // tabs.  Into an empty window it also brings the window state back.
     // @p damaged counts the figures that could not be loaded (skipped).
-    auto open_workspace_document_counted = [&, restore_addon_settings, restore_axis_links](
+    auto open_workspace_document = [&, restore_addon_settings, restore_axis_links](
                                                const std::string& path,
                                                size_t&            damaged) -> bool
     {
@@ -1063,12 +1063,6 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         SPECTRA_LOG_INFO("document", "Opened {} ({} figure(s))", path, new_ids.size());
         return true;
     };
-    auto open_workspace_document = [open_workspace_document_counted](const std::string& path)
-    {
-        size_t damaged = 0;
-        return open_workspace_document_counted(path, damaged);
-    };
-
     // One figure saved by Save Figure (FigureSerializer): a new tab.
     auto open_figure_file = [&](const std::string& path) -> bool
     {
@@ -1088,7 +1082,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
     // Every .spectra open (File > Open, Open Recent, drag and drop, --layout)
     // lands here and is routed by the file's contents.
     layout_session.set_open_handler(
-        [&, open_json_layout, open_workspace_document_counted, open_figure_file, file_name_of](
+        [&, open_json_layout, open_workspace_document, open_figure_file, file_name_of](
             const std::string& path) -> bool
         {
             const std::string name = file_name_of(path);
@@ -1103,7 +1097,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     const size_t open_before = fig_mgr.count();
                     const bool   fresh       = open_before == 0;
                     size_t       damaged     = 0;
-                    if (!open_workspace_document_counted(path, damaged))
+                    if (!open_workspace_document(path, damaged))
                     {
                         toasts.error("Could not open " + name,
                                      "The workspace file is damaged or from a newer Spectra");

@@ -58,6 +58,7 @@
 #include "draw/axes_frame.hpp"
 #include "draw/axes_labels.hpp"
 #include "draw/data_map.hpp"
+#include "draw/draw_list.hpp"
 #include "draw/image_labels.hpp"
 #include "draw/legend.hpp"
 #include "draw/scatter_marker.hpp"
@@ -66,6 +67,7 @@
 #include <limits>
 
 #include "data/line_decimation.hpp"
+#include "io/raster_sink.hpp"
 #include "io/svg_label_metrics.hpp"
 #include "core/text_metrics.hpp"
 #include "core/legend_layout.hpp"
@@ -569,6 +571,119 @@ int SceneContext::marker_symbol(MarkerStyle ms, float size, float edge_mix)
     w.define_marker(id, marker_parts(ms, size, edge_mix));
     marker_ids.emplace(key, id);
     return id;
+}
+
+// ─── Series with very many shapes ───────────────────────────────────────────
+
+// Above this many shapes a series is embedded as a picture.
+constexpr size_t PICTURE_SHAPES = 100000;
+// Path data as long as one more shape.
+constexpr size_t PATH_BYTES_PER_SHAPE = 100;
+// Picture pixels for each pixel of the figure (288 dpi), and at most in all.
+constexpr double PICTURE_SCALE      = 3.0;
+constexpr double PICTURE_MAX_PIXELS = 16e6;
+
+// Counts what a file would get.
+class ShapeCounter final : public DrawSink
+{
+   public:
+    size_t shapes  = 0;
+    bool   picture = true;   // false: something a picture would lose
+
+    int define_clip_rect(double, double, double, double) override { return clips_++; }
+    int define_linear_gradient(double, double, double, double, const Color&, float, float) override
+    {
+        return gradients_++;
+    }
+    void define_marker(int, std::span<const MarkerPart>) override {}
+    void begin_group(const VectorGroup&) override {}
+    void end_group() override {}
+    void path(int, std::string_view d, const VectorStyle&) override
+    {
+        shapes += 1 + d.size() / PATH_BYTES_PER_SHAPE;
+    }
+    void line(int, double, double, double, double, const VectorStyle&) override { ++shapes; }
+    void polygon(int, std::span<const VectorPoint>, const VectorStyle&) override { ++shapes; }
+    void circle(int, double, double, double, const VectorStyle&) override { ++shapes; }
+    void rect(int, double, double, double, double, double, const VectorStyle&) override
+    {
+        ++shapes;
+    }
+    void use_marker(int, int, double, double, const VectorStyle&) override { ++shapes; }
+    void image(int,
+               double,
+               double,
+               double,
+               double,
+               std::span<const uint8_t>,
+               uint32_t,
+               uint32_t,
+               bool,
+               float,
+               std::string_view) override
+    {
+    }
+    void text(const VectorText&) override { picture = false; }
+    void note_skipped_series(std::string_view, std::string_view, std::string_view) override
+    {
+        picture = false;
+    }
+    [[nodiscard]] const char* format_name() const override { return "count"; }
+
+   private:
+    int clips_     = 0;
+    int gradients_ = 0;
+};
+
+// Writes what `draw` draws into the part `area` of the figure: as shapes, or as
+// one picture when they are too many for a viewer.
+template <typename Draw>
+void emit_shapes_or_picture(SceneContext& c, const Rect& area, Draw&& draw)
+{
+    if (c.style.vectors_only)
+    {
+        draw(c);
+        return;
+    }
+    DrawList         list;
+    DrawListRecorder recorder(list, c.w.format_name());
+    SceneContext     part(c.style, recorder);
+    const auto       known = c.marker_ids;
+    part.marker_ids        = std::move(c.marker_ids);
+    part.host              = c.host;
+    part.warned_types      = std::move(c.warned_types);
+    draw(part);
+    c.marker_ids   = std::move(part.marker_ids);
+    c.warned_types = std::move(part.warned_types);
+
+    ShapeCounter count;
+    list.replay(count);
+    if (count.shapes <= PICTURE_SHAPES || !count.picture)
+    {
+        list.replay(c.w);
+        return;
+    }
+    const double pixels = std::max(1.0, static_cast<double>(area.w) * area.h);
+    RasterSink   picture(area, std::min(PICTURE_SCALE, std::sqrt(PICTURE_MAX_PIXELS / pixels)));
+    for (const auto& [key, id] : known)
+        picture.define_marker(id,
+                              marker_parts(static_cast<MarkerStyle>(std::get<0>(key)),
+                                           static_cast<float>(std::get<1>(key)) / 100.0f,
+                                           static_cast<float>(std::get<2>(key)) / 1000.0f));
+    list.replay(picture);
+    // The symbols of this series are not in the file: the next one defines its own.
+    c.marker_ids = known;
+    c.w.image(6,
+              area.x,
+              area.y,
+              picture.width() / picture.scale(),
+              picture.height() / picture.scale(),
+              picture.pixels(),
+              picture.width(),
+              picture.height(),
+              false,
+              1.0f,
+              "series-picture");
 }
 
 // ─── 2D mapping ─────────────────────────────────────────────────────────────
@@ -2093,7 +2208,9 @@ void emit_axes_2d(SceneContext& c, const Axes& axes, const LegendConfig& legend)
     {
         // Match the renderer: hidden series are not drawn.
         if (sp && sp->visible())
-            emit_series_2d(c, *sp, m);
+            emit_shapes_or_picture(c,
+                                   vp,
+                                   [&](SceneContext& part) { emit_series_2d(part, *sp, m); });
     }
     c.w.end_group();
 
@@ -2891,71 +3008,80 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const Figure& figure)
                      prims.end(),
                      [](const Prim3D& a, const Prim3D& b) { return a.depth > b.depth; });
 
-    uint32_t current = UINT32_MAX;
-    for (const auto& p : prims)
-    {
-        const Group3D& g = groups[p.group];
-        if (p.group != current)
-        {
-            if (current != UINT32_MAX)
-                c.w.end_group();
-            VectorGroup vg;
-            vg.indent = 6;
-            vg.style  = g.style;
-            c.w.begin_group(vg);
-            current = p.group;
-        }
-        switch (p.kind)
-        {
-            case Prim3D::Triangle:
-            {
-                std::string d = "M";
-                put_num(d, p.p[0]);
-                d += ' ';
-                put_num(d, p.p[1]);
-                d += 'L';
-                put_num(d, p.p[2]);
-                d += ' ';
-                put_num(d, p.p[3]);
-                d += 'L';
-                put_num(d, p.p[4]);
-                d += ' ';
-                put_num(d, p.p[5]);
-                d += 'Z';
-                VectorStyle s;
-                if (p.has_color)
-                    s.fill = VectorPaint::rgb(p.color);
-                if (g.seam_stroke)
-                    s.stroke = VectorPaint::rgb(p.color);
-                if (p.opacity < 1.0f)
-                    s.fill_opacity = p.opacity;
-                c.w.path(8, d, s);
-                break;
-            }
-            case Prim3D::Segment:
-            {
-                VectorStyle s;
-                if (p.has_color)
-                    s.stroke = VectorPaint::rgb(p.color);
-                if (p.opacity < 1.0f)
-                    s.stroke_opacity = p.opacity;
-                c.w.line(8, p.p[0], p.p[1], p.p[2], p.p[3], s);
-                break;
-            }
-            case Prim3D::Marker:
-            {
-                VectorStyle own;
-                if (p.has_color)
-                    own.color = p.color;
-                if (p.opacity < 1.0f)
-                    own.fill_opacity = own.stroke_opacity = p.opacity;
-                c.w.use_marker(8, p.symbol >= 0 ? p.symbol : g.symbol, p.p[0], p.p[1], own);
-                break;
-            }
-        }
-    }
-    if (current != UINT32_MAX)
-        c.w.end_group();
+    emit_shapes_or_picture(c,
+                           cell,
+                           [&](SceneContext& part)
+                           {
+                               uint32_t current = UINT32_MAX;
+                               for (const auto& p : prims)
+                               {
+                                   const Group3D& g = groups[p.group];
+                                   if (p.group != current)
+                                   {
+                                       if (current != UINT32_MAX)
+                                           part.w.end_group();
+                                       VectorGroup vg;
+                                       vg.indent = 6;
+                                       vg.style  = g.style;
+                                       part.w.begin_group(vg);
+                                       current = p.group;
+                                   }
+                                   switch (p.kind)
+                                   {
+                                       case Prim3D::Triangle:
+                                       {
+                                           std::string d = "M";
+                                           put_num(d, p.p[0]);
+                                           d += ' ';
+                                           put_num(d, p.p[1]);
+                                           d += 'L';
+                                           put_num(d, p.p[2]);
+                                           d += ' ';
+                                           put_num(d, p.p[3]);
+                                           d += 'L';
+                                           put_num(d, p.p[4]);
+                                           d += ' ';
+                                           put_num(d, p.p[5]);
+                                           d += 'Z';
+                                           VectorStyle s;
+                                           if (p.has_color)
+                                               s.fill = VectorPaint::rgb(p.color);
+                                           if (g.seam_stroke)
+                                               s.stroke = VectorPaint::rgb(p.color);
+                                           if (p.opacity < 1.0f)
+                                               s.fill_opacity = p.opacity;
+                                           part.w.path(8, d, s);
+                                           break;
+                                       }
+                                       case Prim3D::Segment:
+                                       {
+                                           VectorStyle s;
+                                           if (p.has_color)
+                                               s.stroke = VectorPaint::rgb(p.color);
+                                           if (p.opacity < 1.0f)
+                                               s.stroke_opacity = p.opacity;
+                                           part.w.line(8, p.p[0], p.p[1], p.p[2], p.p[3], s);
+                                           break;
+                                       }
+                                       case Prim3D::Marker:
+                                       {
+                                           VectorStyle own;
+                                           if (p.has_color)
+                                               own.color = p.color;
+                                           if (p.opacity < 1.0f)
+                                               own.fill_opacity = own.stroke_opacity = p.opacity;
+                                           part.w.use_marker(8,
+                                                             p.symbol >= 0 ? p.symbol : g.symbol,
+                                                             p.p[0],
+                                                             p.p[1],
+                                                             own);
+                                           break;
+                                       }
+                                   }
+                               }
+                               if (current != UINT32_MAX)
+                                   part.w.end_group();
+                           });
     c.w.end_group();   // end clipped group
 
     // ── Labels, on top of everything ──

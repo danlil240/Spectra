@@ -1937,7 +1937,7 @@ size_t markers_in(const std::string& svg)
     return count;
 }
 
-std::string export_spiral(size_t n, bool scatter, float opacity = 1.0f)
+std::string export_spiral(size_t n, bool scatter, float opacity = 1.0f, SvgStyle style = {})
 {
     const auto [x, y] = spiral(n);
     Figure fig({.width = 800, .height = 600});
@@ -1951,10 +1951,50 @@ std::string export_spiral(size_t n, bool scatter, float opacity = 1.0f)
     ax.xlim(-1.1, 1.1);
     ax.ylim(-1.1, 1.1);
     fig.compute_layout();
-    return SvgExporter::to_string(fig);
+    return SvgExporter::to_string(fig, style);
 }
 
 }   // namespace
+
+TEST(SvgExport, ASeriesWithTooManyShapesIsAPicture)
+{
+    const std::string picture = export_spiral(120000, true, 0.2f);
+    EXPECT_EQ(markers_in(picture), 0u);
+    EXPECT_NE(picture.find("class=\"series-picture\""), std::string::npos);
+    EXPECT_LT(picture.size(), 3000000u);
+    // The rest of the plot stays text and lines.
+    EXPECT_NE(picture.find("<text"), std::string::npos);
+
+    SvgStyle vectors;
+    vectors.vectors_only     = true;
+    const std::string shapes = export_spiral(120000, true, 0.2f, vectors);
+    EXPECT_EQ(markers_in(shapes), 120000u);
+    EXPECT_EQ(shapes.find("series-picture"), std::string::npos);
+}
+
+TEST(SvgExport, SymbolsAfterAPictureAreDefined)
+{
+    const auto [x, y] = spiral(120000);
+    Figure fig({.width = 800, .height = 600});
+    auto&  ax  = fig.subplot(1, 1, 1);
+    auto   dot = [&](size_t n)
+    {
+        ax.scatter(std::span<const double>(x).first(n), std::span<const double>(y).first(n))
+            .marker_style(MarkerStyle::FilledCircle)
+            .opacity(0.2f);
+    };
+    dot(120000);
+    dot(10);
+    ax.xlim(-1.1, 1.1);
+    ax.ylim(-1.1, 1.1);
+    fig.compute_layout();
+    const std::string svg = SvgExporter::to_string(fig);
+    ASSERT_EQ(markers_in(svg), 10u);
+    const size_t      use = svg.find("<use ");
+    const size_t      ref = svg.find("href=\"#", use) + 7;
+    const std::string id  = svg.substr(ref, svg.find('"', ref) - ref);
+    EXPECT_NE(svg.find("id=\"" + id + "\""), std::string::npos);
+}
 
 TEST(SvgExport, HiddenMarkersOfALargeScatterAreLeftOut)
 {

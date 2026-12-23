@@ -1384,11 +1384,13 @@ void App::write_pending_exports_offscreen()
             if (!req.svg_path.empty())
             {
                 ExportOptions o{0, 0, theme(req.svg_theme), req.svg_transparent};
+                o.vectors_only = req.svg_vectors_only;
                 render_figure_copy(*fig, req.svg_path, "svg", o);
             }
             if (!req.pdf_path.empty())
             {
                 ExportOptions o{0, 0, theme(req.pdf_theme), req.pdf_transparent};
+                o.vectors_only = req.pdf_vectors_only;
                 render_figure_copy(*fig, req.pdf_path, "pdf", o);
             }
             if (!req.video_path.empty())

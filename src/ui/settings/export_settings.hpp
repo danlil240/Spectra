@@ -41,14 +41,15 @@ struct ExportDialogSettings
     /// Plot style for the exported figure only: "" keeps the figure's own,
     /// otherwise a built-in style name ("paper", ...).
     std::string    style;
-    ExportSizeUnit unit        = ExportSizeUnit::Pixels;
-    uint32_t       width_px    = 0;   ///< 0 = the figure's current size
-    uint32_t       height_px   = 0;
-    float          width_in    = 6.4f;
-    float          height_in   = 4.8f;
-    float          dpi         = 150.0f;
-    float          scale       = 1.0f;   ///< PNG pixel multiplier (HiDPI)
-    bool           transparent = false;
+    ExportSizeUnit unit         = ExportSizeUnit::Pixels;
+    uint32_t       width_px     = 0;   ///< 0 = the figure's current size
+    uint32_t       height_px    = 0;
+    float          width_in     = 6.4f;
+    float          height_in    = 4.8f;
+    float          dpi          = 150.0f;
+    float          scale        = 1.0f;   ///< PNG pixel multiplier (HiDPI)
+    bool           transparent  = false;
+    bool           vectors_only = false;   ///< SVG / PDF: never embed a series as a picture
 
     bool operator==(const ExportDialogSettings&) const = default;
 };

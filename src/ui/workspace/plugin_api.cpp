@@ -567,21 +567,24 @@ extern "C"
             if (!desc_.poll_fn)
                 return out;
 
-            // Use a small stack buffer; plugins write up to max_points.
-            constexpr size_t kBatch = 256;
+            // Use a small stack buffer; plugins write up to max_points.  A full buffer
+            // means that there may be more: ask again, but not for ever.
+            constexpr size_t kBatch      = 256;
+            constexpr int    kMaxBatches = 16;
             SpectraDataPoint buf[kBatch];
-            size_t           n = desc_.poll_fn(buf, kBatch, desc_.user_data);
-            if (n > kBatch)
-                n = kBatch;
-
-            out.reserve(n);
-            for (size_t i = 0; i < n; ++i)
+            for (int batch = 0; batch < kMaxBatches; ++batch)
             {
-                DataPoint dp;
-                dp.series_label = buf[i].series_label ? buf[i].series_label : "";
-                dp.timestamp    = buf[i].timestamp;
-                dp.value        = buf[i].value;
-                out.push_back(std::move(dp));
+                const size_t n = std::min(desc_.poll_fn(buf, kBatch, desc_.user_data), kBatch);
+                for (size_t i = 0; i < n; ++i)
+                {
+                    DataPoint dp;
+                    dp.series_label = buf[i].series_label ? buf[i].series_label : "";
+                    dp.timestamp    = buf[i].timestamp;
+                    dp.value        = buf[i].value;
+                    out.push_back(std::move(dp));
+                }
+                if (n < kBatch)
+                    break;
             }
             return out;
         }
@@ -1461,10 +1464,20 @@ bool PluginManager::deserialize_state(const std::string& json)
         auto q1 = json.find('"', from_colon);
         if (q1 == std::string::npos)
             return {"", std::string::npos};
-        auto q2 = json.find('"', q1 + 1);
-        if (q2 == std::string::npos)
-            return {"", std::string::npos};
-        return {json.substr(q1 + 1, q2 - q1 - 1), q2 + 1};
+        std::string text;
+        for (size_t i = q1 + 1; i < json.size(); ++i)
+        {
+            if (json[i] == '"')
+                return {text, i + 1};
+            if (json[i] == '\\' && i + 1 < json.size())
+            {
+                const char c = json[++i];
+                text += c == 'n' ? '\n' : c == 'r' ? '\r' : c == 't' ? '\t' : c;
+            }
+            else
+                text += json[i];
+        }
+        return {"", std::string::npos};
     };
 
     std::vector<StateEntry> entries;

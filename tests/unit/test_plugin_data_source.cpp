@@ -335,6 +335,23 @@ TEST(PluginDataSourceCAPI, PollReturnsDataPoints)
     EXPECT_FLOAT_EQ(pts[1].value, 3.0f);
 }
 
+// 1000 points a frame is 60 kHz; more than 4096 wait for the next frame.
+TEST(PluginDataSourceCAPI, OnePollTakesMoreThanOneBufferButNotAllForEver)
+{
+    DataSourceRegistry reg;
+    CAPISourceState    state;
+    state.points.assign(1000, {"ch1", 1.0f});
+    auto desc = make_desc("Fast", &state);
+    spectra_register_data_source(&reg, &desc);
+    DataSourceAdapter* adapter = reg.find("Fast");
+    ASSERT_NE(adapter, nullptr);
+    EXPECT_EQ(adapter->poll().size(), 1000u);
+
+    state.points.assign(5000, {"ch1", 1.0f});
+    EXPECT_EQ(adapter->poll().size(), 4096u);
+    EXPECT_EQ(adapter->poll().size(), 904u);
+}
+
 TEST(PluginDataSourceCAPI, BuildUI)
 {
     DataSourceRegistry reg;

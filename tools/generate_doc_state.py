@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate the document-state code from src/doc/schema/doc_state.fbs.
 
-flatc exports the schema in binary form (--schema --bfbs-builtins) and dumps
+flatc exports the schema in binary form (--binary --schema) and dumps
 it as JSON through flatbuffers' reflection.fbs, so this script needs only the
 standard library.  It writes:
 
@@ -19,6 +19,9 @@ standard library.  It writes:
         code in src/doc/*_state.cpp to call otherwise
   python/spectra/_doc_schema.py
         the schema as data, for the Python client's REQ_SET_PROPERTIES encoder
+        and its set() / properties()
+  docs/python_properties.md
+        every property the Python client can set: type, default, range, note
 
 The state types are flatc's object API (fb::AxesStateT), compiled at build
 time by cmake/CompileFlatBuffers.cmake; this script does not write them.
@@ -56,6 +59,20 @@ AFFECTS = {"none": "None", "style": "Style", "view": "View", "layout": "Layout"}
 MAP_ATTRS = {"get", "set", "member", "clear", "clamp", "map"}
 # Attributes that only fields of node tables take.
 NODE_ATTRS = {"save", "undo", "affects"} | MAP_ATTRS
+# The Python client's series types (Series.series_type) and the state table each
+# adds to SeriesState.
+PY_SERIES_TABLES = {
+    "line": "LineState", "scatter": "ScatterState", "bar": "BarState",
+    "histogram": "HistogramState", "band": "BandState", "stem": "StemState",
+    "image": "ImageState", "contour": "ContourState", "line3d": "Line3DState",
+    "scatter3d": "Scatter3DState", "surface": "SurfaceState",
+}
+# Node tables of series no Python method makes (sp.boxplot() draws with lines).
+# One that gets a method moves up, and its properties are then listed and tested.
+PY_NO_CLIENT = {
+    "BoxPlotState", "ViolinState", "MeshState", "ChunkedLineState", "ShapesState",
+    "Shapes3DState", "CustomState",
+}
 INTS = {"Byte", "UByte", "Short", "UShort", "Int", "UInt", "Long", "ULong"}
 REALS = {"Float", "Double"}
 CPP_SCALARS = {
@@ -112,7 +129,7 @@ def check_conform(flatc: Path) -> None:
 def load_schema(flatc: Path, reflection: Path) -> dict:
     with tempfile.TemporaryDirectory() as tmp:
         run = lambda *a: subprocess.run([str(flatc), *a], check=True, cwd=tmp)  # noqa: E731
-        run("--binary", "--schema", "--bfbs-builtins", "-o", tmp, str(SCHEMA))
+        run("--binary", "--schema", "--bfbs-builtins", "--bfbs-comments", "-o", tmp, str(SCHEMA))
         bfbs = Path(tmp) / (SCHEMA.stem + ".bfbs")
         run("--json", "--strict-json", "--raw-binary", "-o", tmp, str(reflection), "--", str(bfbs))
         return json.loads((Path(tmp) / (SCHEMA.stem + ".json")).read_text(encoding="utf-8"))
@@ -596,7 +613,10 @@ def gen_python(nodes: list[Node], schema: dict) -> str:
         "(name, slot, offset, base_type, element, ref), ref naming the enum or table",
         "of an enum, union, table or table vector.  A property's ID is its slot.",
         "ENUMS[name] = (is_union, {value name: value}, {value: member table}).",
-        'NODES: the tables REQ_SET_PROPERTIES takes, by the C++ class they describe."""',
+        "NODES: the tables REQ_SET_PROPERTIES takes, by the C++ class they describe.",
+        "SERIES_TABLES: the table each series type adds to SeriesState.",
+        "PROPERTIES[node table][name] = (what set() takes, default, (lowest, highest) or",
+        'None, note)."""',
         "",
         "OBJECTS = {",
     ]
@@ -643,7 +663,133 @@ def gen_python(nodes: list[Node], schema: dict) -> str:
     for n in nodes:
         o.append(f'    "{n.name}": "{n.cpp_class}",')
     o.append("}")
+    o += ["", "SERIES_TABLES = {"]
+    o += [f'    "{kind}": "{table}",' for kind, table in PY_SERIES_TABLES.items()]
+    o += ["}", "", "PROPERTIES = {"]
+    for n in nodes:
+        o.append(f'    "{n.name}": {{')
+        for f in n.fields:
+            o.append(f'        "{f["name"]}": {py_property(f, schema)!r},')
+        o.append("    },")
+    o.append("}")
     return "\n".join(o) + "\n"
+
+
+# ─── The Python client's properties ─────────────────────────────────────────
+
+
+def py_type(t: dict, schema: dict) -> str:
+    """What the Python client's set() takes for a value of schema type @p t."""
+    base = t["base_type"]
+    if base == "Vector":
+        el = t["element"]
+        if el == "Obj":
+            return "list of " + py_type({"base_type": "Obj", "index": t["index"]}, schema)
+        return "list of " + ("strings" if el == "String" else "numbers")
+    if base == "Union":
+        name = short(schema["enums"][t["index"]]["name"])
+        return {"ColorSource": "colour or None",
+                "ColormapSource": "colormap name, list of colours or None"}[name]
+    if base == "Obj":
+        obj = schema["objects"][t["index"]]
+        fields = [f["name"] for f in in_slot_order(obj["fields"])]
+        if short(obj["name"]) == "Color":
+            return "colour or None"
+        if not obj.get("is_struct"):
+            return "dict of " + ", ".join(fields) + " or None"
+        return ("number" if len(fields) == 1 else "(" + ", ".join(fields) + ")") + " or None"
+    if base == "Bool":
+        return "bool"
+    if base == "String":
+        return "string"
+    if t.get("index", -1) >= 0:
+        return " | ".join(v["name"] for v in schema["enums"][t["index"]]["values"])
+    return "int" if base in INTS else "number"
+
+
+def py_property(field: dict, schema: dict) -> tuple:
+    """(type, default, range, note) of a node field, for PROPERTIES."""
+    t = field["type"]
+    base = t["base_type"]
+    if base == "Bool":
+        default = bool(field.get("default_integer", 0))
+    elif base in INTS and t.get("index", -1) >= 0:
+        value = field.get("default_integer", 0)
+        values = schema["enums"][t["index"]]["values"]
+        default = next(v["name"] for v in values if v.get("value", 0) == value)
+    elif base in INTS:
+        default = field.get("default_integer", 0)
+    elif base in REALS:
+        # As written in the schema: a float's digits, not its double's.
+        default = float(f"{field.get('default_real', 0.0):.7g}")
+    else:
+        default = {"String": "", "Vector": []}.get(base)
+    bounds = None
+    if "range" in attrs(field):
+        bounds = value_range(field)
+        if base in INTS:
+            bounds = tuple(int(v) for v in bounds)
+    note = " ".join(line.strip() for line in field.get("documentation") or [])
+    return py_type(t, schema), default, bounds, note
+
+
+def check_python_tables(nodes: list[Node]) -> None:
+    known = set(PY_SERIES_TABLES.values()) | PY_NO_CLIENT
+    known |= {"FigureState", "AxesState", "Axes3DState", "AnnotationState", "SeriesState"}
+    names = {n.name for n in nodes}
+    if names != known:
+        raise SchemaError("PY_SERIES_TABLES / PY_NO_CLIENT do not match the node tables: "
+                          + ", ".join(sorted(names ^ known)))
+    # Series.set() takes the names of both tables.
+    common = {f["name"] for n in nodes if n.name == "SeriesState" for f in n.fields}
+    for n in nodes:
+        clash = common & {f["name"] for f in n.fields}
+        if n.name in PY_SERIES_TABLES.values() and clash:
+            raise SchemaError(f"{n.name} repeats a SeriesState property: {', '.join(sorted(clash))}")
+
+
+def gen_python_page(nodes: list[Node], schema: dict) -> str:
+    o = [
+        "<!-- Generated by tools/generate_doc_state.py from src/doc/schema/doc_state.fbs.",
+        "     Do not edit: change the schema and run the generator. -->",
+        "",
+        "# Python properties",
+        "",
+        "Every property `set()` takes, on figures, axes, series and text annotations:",
+        "",
+        "```python",
+        'fig.set(legend_position="TopLeft", margin_left=90)',
+        'ax.set(minor_grid=True, tick_length=8, x_limits=(0, 10), tick_color="gray")',
+        'series.set(line_style="--", width=3, color="C1")',
+        "ax.properties()    # {name: type}, for the object at hand",
+        "```",
+        "",
+        "- A wrong name or value raises `ValueError` before anything is sent.",
+        "- A colour is a name, a hex string, `\"C<n>\"` or an RGB(A) tuple of numbers in 0..1.",
+        "  `None` is what the table calls absent.",
+        "- An enum takes the names listed (case, spaces, `-` and `_` do not matter); line styles,",
+        "  markers and scales also take the usual short forms (`\"--\"`, `\"o\"`, `\"log\"`).",
+        "- A `dict` may leave keys out; they get their defaults.",
+        "",
+    ]
+    by_name = {n.name: n for n in nodes}
+    sections = [
+        ("Figure", "FigureState", ""), ("2D axes", "AxesState", ""), ("3D axes", "Axes3DState", ""),
+        ("Text annotation", "AnnotationState", ""),
+        ("Every series", "SeriesState", "These, and the ones of the series' type below."),
+    ] + [(f"`{kind}` series", table, "") for kind, table in PY_SERIES_TABLES.items()]
+    for title, table, text in sections:
+        o += [f"## {title}", ""] + ([text, ""] if text else [])
+        o += ["| Property | Type | Default | Notes |", "|---|---|---|---|"]
+        for f in by_name[table].fields:
+            kind, default, bounds, note = py_property(f, schema)
+            if bounds:
+                note = f"{bounds[0]:.8g} to {bounds[1]:.8g}. {note}".strip()
+            shown = f'"{default}"' if isinstance(default, str) else str(default)
+            kind = kind.replace("|", "\\|")
+            o.append(f"| `{f['name']}` | {kind} | `{shown}` | {note} |")
+        o.append("")
+    return "\n".join(o)
 
 
 def generate(schema: dict) -> dict[str, str]:
@@ -651,12 +797,14 @@ def generate(schema: dict) -> dict[str, str]:
     nodes = [Node(obj, schema) for obj in schema["objects"] if "node" in attrs(obj)]
     if not nodes:
         raise SchemaError("no table has the node attribute")
+    check_python_tables(nodes)
     return {
         "src/doc/generated/doc_state_props.hpp": gen_props(nodes, schema),
         "src/doc/generated/doc_state_tests.inc": gen_tests(nodes, schema),
         "src/doc/generated/doc_state_mapping.hpp": gen_mapping_header(nodes),
         "src/doc/generated/doc_state_mapping.cpp": gen_mapping_source(nodes),
         "python/spectra/_doc_schema.py": gen_python(nodes, schema),
+        "docs/python_properties.md": gen_python_page(nodes, schema),
     }
 
 

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, List, Optional, Sequence, Tuple, Union
 from . import _protocol as P
 from . import _codec as codec
 from . import _samples
+from ._doc_schema import ENUMS
 
 if TYPE_CHECKING:
     from ._session import Session
@@ -528,6 +529,53 @@ class Axes:
             raise ValueError("fog strength must be finite")
         self._set_3d_or_update({"fog": min(max(strength, 0.0), 1.0)})
 
+    def set(self, **properties) -> None:
+        """Set any properties of the axes in one message::
+
+            ax.set(minor_grid=True, tick_length=8, x_limits=(0, 10), ylabel="V")
+
+        The names are those of :meth:`properties`; docs/python_properties.md
+        has their defaults and notes.  ValueError for a wrong name or value,
+        before anything is sent.  A twin leaves ``title``, ``xlabel`` and
+        ``x_limits`` to its host.  ``bar_mode`` goes ahead in a message of its
+        own.
+        """
+        from . import _props
+
+        table = "Axes3DState" if self._is_3d else "AxesState"
+        values = _props.resolve(
+            (table,), properties, "a 3D axes" if self._is_3d else "a 2D axes").get(table, {})
+        if "bar_mode" in values:
+            # In a message of its own: it refits the limits to the bars, and
+            # the limits given here come after that.
+            mode = values.pop("bar_mode")
+            self.set_bar_mode(next(k for k, v in _BAR_MODES.items() if v == mode))
+        host = {}
+        if self._twin_host is not None:
+            host = {k: values.pop(k) for k in ("title", "xlabel", "x_limits") if k in values}
+        parts = [(ax, v) for ax, v in ((self._twin_host, host), (self, values)) if v]
+        self._session._set_properties_batch(
+            [(ax._figure_id, P.NODE_AXES, ax._index, table, v) for ax, v in parts])
+        for ax, v in parts:
+            ax._remember_limits(v)
+
+    def properties(self) -> dict:
+        """{name: type} of every property :meth:`set` takes on this axes."""
+        from . import _props
+
+        return _props.properties(("Axes3DState" if self._is_3d else "AxesState",))
+
+    def _remember_limits(self, values: dict) -> None:
+        """Keep get_xlim() / get_ylim() in step with the property @p values sent."""
+        # An automatic mode drops the limits the same change does not give.
+        dropped = values.get("autoscale_mode", _MANUAL) != _MANUAL
+        for name, attr in (("x_limits", "_xlim"), ("y_limits", "_ylim")):
+            if name in values:
+                lim = values[name]
+                setattr(self, attr, None if lim is None else (lim["lower"], lim["upper"]))
+            elif dropped:
+                setattr(self, attr, None)
+
     def _set_properties(self, values: dict) -> None:
         """REQ_SET_PROPERTIES on this axes' state table."""
         table = "Axes3DState" if self._is_3d else "AxesState"
@@ -1046,6 +1094,7 @@ def _category_names(x) -> Optional[List[str]]:
 
 
 _HALIGN = {"left": 0, "center": 1, "centre": 1, "right": 2}
+_MANUAL = ENUMS["AutoscaleMode"][1]["Manual"]
 # spectra::BarMode wire values.
 _BAR_MODES = {"grouped": 0, "stacked": 1, "overlay": 2}
 
@@ -1182,7 +1231,8 @@ class TextAnnotation:
 
     def _packed_style(self) -> List[float]:
         """Optional style tail of ipc::pack_annotation() (box, halo, rotation)."""
-        if self._bbox is None and not self._halo and self._rotation == 0.0:
+        if self._bbox is None and not self._halo and self._rotation == 0.0 \
+                and self._halo_color is None and self._halo_width == 2.0:
             return []
 
         def rgba(c):
@@ -1259,6 +1309,43 @@ class TextAnnotation:
         payload = codec.encode_req_add_annotation(ax._figure_id, ax._index, props, state)
         session._request(P.REQ_ADD_ANNOTATION, payload)
 
+    def set(self, **properties) -> "TextAnnotation":
+        """Set any properties of the annotation in one message::
+
+            note.set(text="peak", color="C1", box={"fill": "white"}, rotation=30)
+
+        The names are those of :meth:`properties`; docs/python_properties.md
+        has their defaults and notes.  ValueError for a wrong name or value,
+        before anything is sent.
+        """
+        from . import _props
+
+        if self._index < 0:
+            raise RuntimeError("annotation was removed by clear_annotations()")
+        values = _props.resolve(
+            ("AnnotationState",), properties, "a text annotation").get("AnnotationState")
+        if not values:
+            return self
+        ax = self._axes
+        ax._session._set_properties(ax._figure_id, P.NODE_ANNOTATION, ax._index,
+                                    "AnnotationState", values, annotation=self._index)
+        # The other setters send the whole annotation again.
+        for name, value in values.items():
+            if name == "box" and value is not None:
+                fill, edge = value.get("fill"), value.get("edge")
+                value = (value.get("pad", 4.0), fill and tuple(fill.values()),
+                         edge and tuple(edge.values()), value.get("edge_width", 1.0))
+            elif isinstance(value, dict):
+                value = tuple(value.values())
+            setattr(self, {"box": "_bbox", "arrow_to": "_arrow"}.get(name, "_" + name), value)
+        return self
+
+    def properties(self) -> dict:
+        """{name: type} of every property :meth:`set` takes."""
+        from . import _props
+
+        return _props.properties(("AnnotationState",))
+
     def set_text(self, text: str) -> "TextAnnotation":
         self._text = str(text)
         self._send()
@@ -1299,7 +1386,7 @@ class TextAnnotation:
     def set_bbox(self, bbox=True) -> "TextAnnotation":
         """Background box: True (theme default), False/None (none) or a dict
         with ``pad``, ``facecolor``, ``edgecolor``, ``linewidth``."""
-        self._set_style(bbox, self._halo_color or self._halo, self._rotation)
+        self._set_style(bbox, self._halo, self._rotation)
         self._send()
         return self
 

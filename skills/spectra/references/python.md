@@ -212,12 +212,19 @@ with ax.batch() as b:                 # one round trip for several changes
     b.set_xlabel("time")
     b.set_ylabel("value")
     b.set_xlim(0, 2)
+series.set(line_style=":", color="C1", show_in_legend=False)     # any property, one message
+ax.set(minor_grid=True, tick_length=8, tick_color="gray")
+fig.set(legend_position="TopLeft", margin_left=90)
+print(ax.properties())                # {name: type}; also on figures, series and annotations
 fig.apply_style("talk")
 png = fig.to_png()                    # PNG bytes, to show or send without a file
 series.set_visible(False)
 ax.clear()                            # or ax.remove_series(series.index)
 session.close()
 ```
+
+`set()` takes the names `properties()` lists (`x_limits`, not `xlim`) and raises `ValueError`, with the
+nearest name, before it sends anything. Defaults and notes: `docs/python_properties.md`.
 
 `sp.save_session(session, "s.json")` and `sp.restore_session(session, "s.json")` keep the figure
 structure but not the data.

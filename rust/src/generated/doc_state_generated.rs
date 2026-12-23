@@ -5947,6 +5947,7 @@ impl<'a> FigureState<'a> {
   }
 
 
+  /// Pixels, also the export size.
   #[inline]
   pub fn width(&self) -> u32 {
     // Safety:
@@ -5954,6 +5955,7 @@ impl<'a> FigureState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<u32>(FigureState::VT_WIDTH, Some(1500)).unwrap()}
   }
+  /// Pixels, also the export size.
   #[inline]
   pub fn height(&self) -> u32 {
     // Safety:
@@ -5961,6 +5963,7 @@ impl<'a> FigureState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<u32>(FigureState::VT_HEIGHT, Some(900)).unwrap()}
   }
+  /// The window tab's title.
   #[inline]
   pub fn tab_title(&self) -> Option<&'a str> {
     // Safety:
@@ -5968,6 +5971,7 @@ impl<'a> FigureState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<&str>>(FigureState::VT_TAB_TITLE, None)}
   }
+  /// Title above all subplots.
   #[inline]
   pub fn suptitle(&self) -> Option<&'a str> {
     // Safety:
@@ -5975,6 +5979,7 @@ impl<'a> FigureState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<&str>>(FigureState::VT_SUPTITLE, None)}
   }
+  /// Which subplots share their x limits.
   #[inline]
   pub fn share_x(&self) -> ShareAxes {
     // Safety:
@@ -5982,6 +5987,7 @@ impl<'a> FigureState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<ShareAxes>(FigureState::VT_SHARE_X, Some(ShareAxes::None)).unwrap()}
   }
+  /// Which subplots share their y limits.
   #[inline]
   pub fn share_y(&self) -> ShareAxes {
     // Safety:
@@ -5989,6 +5995,7 @@ impl<'a> FigureState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<ShareAxes>(FigureState::VT_SHARE_Y, Some(ShareAxes::None)).unwrap()}
   }
+  /// The style of axes added later; apply_style() also restyles the ones there are.
   #[inline]
   pub fn style_name(&self) -> Option<&'a str> {
     // Safety:
@@ -5996,6 +6003,7 @@ impl<'a> FigureState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<&str>>(FigureState::VT_STYLE_NAME, None)}
   }
+  /// Data palette name; empty = the app's.
   #[inline]
   pub fn palette(&self) -> Option<&'a str> {
     // Safety:
@@ -6003,6 +6011,7 @@ impl<'a> FigureState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<&str>>(FigureState::VT_PALETTE, None)}
   }
+  /// Absent = the theme's canvas.
   #[inline]
   pub fn background(&self) -> Option<&'a Color> {
     // Safety:
@@ -6080,6 +6089,7 @@ impl<'a> FigureState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<bool>(FigureState::VT_LEGEND_VISIBLE, Some(true)).unwrap()}
   }
+  /// 0 = the font's size.
   #[inline]
   pub fn legend_font_size(&self) -> f32 {
     // Safety:
@@ -6094,6 +6104,7 @@ impl<'a> FigureState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<f32>(FigureState::VT_LEGEND_PADDING, Some(8.0)).unwrap()}
   }
+  /// Absent = the theme's.
   #[inline]
   pub fn legend_fill(&self) -> Option<&'a Color> {
     // Safety:
@@ -6101,6 +6112,7 @@ impl<'a> FigureState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<Color>(FigureState::VT_LEGEND_FILL, None)}
   }
+  /// Absent = the theme's.
   #[inline]
   pub fn legend_border(&self) -> Option<&'a Color> {
     // Safety:
@@ -6108,6 +6120,7 @@ impl<'a> FigureState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<Color>(FigureState::VT_LEGEND_BORDER, None)}
   }
+  /// How a spectrum figure was made. Absent = not a spectrum figure.
   #[inline]
   pub fn spectrum(&self) -> Option<SpectrumState<'a>> {
     // Safety:
@@ -6486,6 +6499,7 @@ impl<'a> AxesState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<&str>>(AxesState::VT_YLABEL, None)}
   }
+  /// Absent = autoscaled.
   #[inline]
   pub fn x_limits(&self) -> Option<&'a Limits> {
     // Safety:
@@ -6493,6 +6507,7 @@ impl<'a> AxesState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<Limits>(AxesState::VT_X_LIMITS, None)}
   }
+  /// Absent = autoscaled.
   #[inline]
   pub fn y_limits(&self) -> Option<&'a Limits> {
     // Safety:
@@ -6500,6 +6515,7 @@ impl<'a> AxesState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<Limits>(AxesState::VT_Y_LIMITS, None)}
   }
+  /// An automatic mode drops the limits; Manual keeps the ones shown.
   #[inline]
   pub fn autoscale_mode(&self) -> AutoscaleMode {
     // Safety:
@@ -6521,6 +6537,7 @@ impl<'a> AxesState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<ScaleType>(AxesState::VT_YSCALE, Some(ScaleType::Linear)).unwrap()}
   }
+  /// Tick labels as dates; x values are Unix seconds, UTC.
   #[inline]
   pub fn x_datetime(&self) -> bool {
     // Safety:
@@ -6528,6 +6545,7 @@ impl<'a> AxesState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<bool>(AxesState::VT_X_DATETIME, Some(false)).unwrap()}
   }
+  /// Tick labels as dates; y values are Unix seconds, UTC.
   #[inline]
   pub fn y_datetime(&self) -> bool {
     // Safety:
@@ -6598,6 +6616,7 @@ impl<'a> AxesState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<bool>(AxesState::VT_Y_TICK_LABELS_VISIBLE, Some(true)).unwrap()}
   }
+  /// Absent = automatic; labels are empty or one per position.
   #[inline]
   pub fn xticks(&self) -> Option<Ticks<'a>> {
     // Safety:
@@ -6605,6 +6624,7 @@ impl<'a> AxesState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<Ticks>>(AxesState::VT_XTICKS, None)}
   }
+  /// Absent = automatic; labels are empty or one per position.
   #[inline]
   pub fn yticks(&self) -> Option<Ticks<'a>> {
     // Safety:
@@ -6626,6 +6646,7 @@ impl<'a> AxesState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<bool>(AxesState::VT_COLORBAR_VISIBLE, Some(false)).unwrap()}
   }
+  /// Text along the colorbar.
   #[inline]
   pub fn colorbar_label(&self) -> Option<&'a str> {
     // Safety:
@@ -6633,6 +6654,7 @@ impl<'a> AxesState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<&str>>(AxesState::VT_COLORBAR_LABEL, None)}
   }
+  /// Alpha 0 = the theme's.
   #[inline]
   pub fn tick_color(&self) -> Option<&'a Color> {
     // Safety:
@@ -6640,6 +6662,7 @@ impl<'a> AxesState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<Color>(AxesState::VT_TICK_COLOR, None)}
   }
+  /// Alpha 0 = the theme's.
   #[inline]
   pub fn label_color(&self) -> Option<&'a Color> {
     // Safety:
@@ -6647,6 +6670,7 @@ impl<'a> AxesState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<Color>(AxesState::VT_LABEL_COLOR, None)}
   }
+  /// Alpha 0 = the theme's.
   #[inline]
   pub fn grid_color(&self) -> Option<&'a Color> {
     // Safety:
@@ -6661,6 +6685,7 @@ impl<'a> AxesState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<f32>(AxesState::VT_TICK_LENGTH, Some(5.0)).unwrap()}
   }
+  /// 0 = the theme's.
   #[inline]
   pub fn label_size(&self) -> f32 {
     // Safety:
@@ -6668,6 +6693,7 @@ impl<'a> AxesState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<f32>(AxesState::VT_LABEL_SIZE, Some(15.0)).unwrap()}
   }
+  /// 0 = the theme's.
   #[inline]
   pub fn title_size(&self) -> f32 {
     // Safety:
@@ -6682,6 +6708,7 @@ impl<'a> AxesState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<f32>(AxesState::VT_GRID_WIDTH, Some(1.0)).unwrap()}
   }
+  /// 0 = the theme's.
   #[inline]
   pub fn tick_size(&self) -> f32 {
     // Safety:
@@ -6689,6 +6716,7 @@ impl<'a> AxesState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<f32>(AxesState::VT_TICK_SIZE, Some(0.0)).unwrap()}
   }
+  /// Of series added later.
   #[inline]
   pub fn default_line_width(&self) -> f32 {
     // Safety:
@@ -6696,6 +6724,7 @@ impl<'a> AxesState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<f32>(AxesState::VT_DEFAULT_LINE_WIDTH, Some(2.0)).unwrap()}
   }
+  /// Of series added later.
   #[inline]
   pub fn default_marker_size(&self) -> f32 {
     // Safety:
@@ -6724,6 +6753,7 @@ impl<'a> AxesState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<bool>(AxesState::VT_READOUT_SLOPE, Some(true)).unwrap()}
   }
+  /// Show the latest seconds of x data and follow new data; 0 = none.
   #[inline]
   pub fn live_window(&self) -> f32 {
     // Safety:
@@ -6731,6 +6761,7 @@ impl<'a> AxesState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<f32>(AxesState::VT_LIVE_WINDOW, Some(0.0)).unwrap()}
   }
+  /// The live window's pinned right edge. Absent = the latest sample.
   #[inline]
   pub fn live_window_edge(&self) -> Option<&'a Coordinate> {
     // Safety:
@@ -7228,6 +7259,7 @@ impl<'a> Axes3DState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<&str>>(Axes3DState::VT_ZLABEL, None)}
   }
+  /// Absent = autoscaled.
   #[inline]
   pub fn x_limits(&self) -> Option<&'a Limits> {
     // Safety:
@@ -7235,6 +7267,7 @@ impl<'a> Axes3DState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<Limits>(Axes3DState::VT_X_LIMITS, None)}
   }
+  /// Absent = autoscaled.
   #[inline]
   pub fn y_limits(&self) -> Option<&'a Limits> {
     // Safety:
@@ -7242,6 +7275,7 @@ impl<'a> Axes3DState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<Limits>(Axes3DState::VT_Y_LIMITS, None)}
   }
+  /// Absent = autoscaled.
   #[inline]
   pub fn z_limits(&self) -> Option<&'a Limits> {
     // Safety:
@@ -7263,6 +7297,7 @@ impl<'a> Axes3DState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<bool>(Axes3DState::VT_GRID, Some(true)).unwrap()}
   }
+  /// Bits: 1 = XY, 2 = XZ, 4 = YZ.
   #[inline]
   pub fn grid_planes(&self) -> u8 {
     // Safety:
@@ -7284,6 +7319,7 @@ impl<'a> Axes3DState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<bool>(Axes3DState::VT_COLORBAR_VISIBLE, Some(false)).unwrap()}
   }
+  /// Text along the colorbar.
   #[inline]
   pub fn colorbar_label(&self) -> Option<&'a str> {
     // Safety:
@@ -7305,6 +7341,7 @@ impl<'a> Axes3DState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<LightMode>(Axes3DState::VT_LIGHT_MODE, Some(LightMode::Fixed)).unwrap()}
   }
+  /// Absent = (1, 1, 1).
   #[inline]
   pub fn light_dir(&self) -> Option<&'a Vec3> {
     // Safety:
@@ -7312,6 +7349,7 @@ impl<'a> Axes3DState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<Vec3>(Axes3DState::VT_LIGHT_DIR, None)}
   }
+  /// 0 = off.
   #[inline]
   pub fn fog(&self) -> f32 {
     // Safety:
@@ -7340,6 +7378,7 @@ impl<'a> Axes3DState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<Vec3>(Axes3DState::VT_CAMERA_TARGET, None)}
   }
+  /// Degrees.
   #[inline]
   pub fn camera_azimuth(&self) -> f32 {
     // Safety:
@@ -7347,6 +7386,7 @@ impl<'a> Axes3DState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<f32>(Axes3DState::VT_CAMERA_AZIMUTH, Some(45.0)).unwrap()}
   }
+  /// Degrees.
   #[inline]
   pub fn camera_elevation(&self) -> f32 {
     // Safety:
@@ -7361,6 +7401,7 @@ impl<'a> Axes3DState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<f32>(Axes3DState::VT_CAMERA_DISTANCE, Some(13.2000008)).unwrap()}
   }
+  /// Degrees.
   #[inline]
   pub fn camera_fov(&self) -> f32 {
     // Safety:
@@ -7389,6 +7430,7 @@ impl<'a> Axes3DState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<f32>(Axes3DState::VT_CAMERA_ORTHO_SIZE, Some(10.0)).unwrap()}
   }
+  /// Alpha 0 = the theme's.
   #[inline]
   pub fn tick_color(&self) -> Option<&'a Color> {
     // Safety:
@@ -7396,6 +7438,7 @@ impl<'a> Axes3DState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<Color>(Axes3DState::VT_TICK_COLOR, None)}
   }
+  /// Alpha 0 = the theme's.
   #[inline]
   pub fn label_color(&self) -> Option<&'a Color> {
     // Safety:
@@ -7403,6 +7446,7 @@ impl<'a> Axes3DState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<Color>(Axes3DState::VT_LABEL_COLOR, None)}
   }
+  /// Alpha 0 = the theme's.
   #[inline]
   pub fn grid_color(&self) -> Option<&'a Color> {
     // Safety:
@@ -7410,6 +7454,7 @@ impl<'a> Axes3DState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<Color>(Axes3DState::VT_GRID_COLOR, None)}
   }
+  /// 0 = the theme's.
   #[inline]
   pub fn label_size(&self) -> f32 {
     // Safety:
@@ -7417,6 +7462,7 @@ impl<'a> Axes3DState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<f32>(Axes3DState::VT_LABEL_SIZE, Some(15.0)).unwrap()}
   }
+  /// 0 = the theme's.
   #[inline]
   pub fn title_size(&self) -> f32 {
     // Safety:
@@ -7424,6 +7470,7 @@ impl<'a> Axes3DState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<f32>(Axes3DState::VT_TITLE_SIZE, Some(18.0)).unwrap()}
   }
+  /// 0 = the theme's.
   #[inline]
   pub fn tick_size(&self) -> f32 {
     // Safety:
@@ -7431,6 +7478,7 @@ impl<'a> Axes3DState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<f32>(Axes3DState::VT_TICK_SIZE, Some(0.0)).unwrap()}
   }
+  /// Of series added later.
   #[inline]
   pub fn default_line_width(&self) -> f32 {
     // Safety:
@@ -7438,6 +7486,7 @@ impl<'a> Axes3DState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<f32>(Axes3DState::VT_DEFAULT_LINE_WIDTH, Some(2.0)).unwrap()}
   }
+  /// Of series added later.
   #[inline]
   pub fn default_marker_size(&self) -> f32 {
     // Safety:
@@ -7833,6 +7882,7 @@ impl<'a> AnnotationState<'a> {
   }
 
 
+  /// Data coordinate of the anchor.
   #[inline]
   pub fn x(&self) -> f32 {
     // Safety:
@@ -7840,6 +7890,7 @@ impl<'a> AnnotationState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<f32>(AnnotationState::VT_X, Some(0.0)).unwrap()}
   }
+  /// Data coordinate of the anchor.
   #[inline]
   pub fn y(&self) -> f32 {
     // Safety:
@@ -7854,6 +7905,7 @@ impl<'a> AnnotationState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<&str>>(AnnotationState::VT_TEXT, None)}
   }
+  /// Absent = the theme's text colour.
   #[inline]
   pub fn color(&self) -> Option<&'a Color> {
     // Safety:
@@ -7861,6 +7913,7 @@ impl<'a> AnnotationState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<Color>(AnnotationState::VT_COLOR, None)}
   }
+  /// Pixels; 0 = the axis-label size.
   #[inline]
   pub fn font_size(&self) -> f32 {
     // Safety:
@@ -7882,6 +7935,7 @@ impl<'a> AnnotationState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<VAlign>(AnnotationState::VT_VALIGN, Some(VAlign::Bottom)).unwrap()}
   }
+  /// Data coordinates the arrow points to. Absent = no arrow.
   #[inline]
   pub fn arrow_to(&self) -> Option<&'a Vec2> {
     // Safety:
@@ -7896,6 +7950,7 @@ impl<'a> AnnotationState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<bool>(AnnotationState::VT_VISIBLE, Some(true)).unwrap()}
   }
+  /// Box behind the text. Absent = no box.
   #[inline]
   pub fn box_(&self) -> Option<TextBox<'a>> {
     // Safety:
@@ -7910,6 +7965,7 @@ impl<'a> AnnotationState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<bool>(AnnotationState::VT_HALO, Some(false)).unwrap()}
   }
+  /// Absent = the theme's background.
   #[inline]
   pub fn halo_color(&self) -> Option<&'a Color> {
     // Safety:
@@ -7924,6 +7980,7 @@ impl<'a> AnnotationState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<f32>(AnnotationState::VT_HALO_WIDTH, Some(2.0)).unwrap()}
   }
+  /// Degrees, counter-clockwise.
   #[inline]
   pub fn rotation(&self) -> f32 {
     // Safety:
@@ -8161,6 +8218,7 @@ impl<'a> SeriesState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<ColorSource>(SeriesState::VT_COLOR_TYPE, Some(ColorSource::NONE)).unwrap()}
   }
+  /// A colour, a palette slot or a colour letter; slots and letters follow the theme.
   #[inline]
   pub fn color(&self) -> Option<flatbuffers::Table<'a>> {
     // Safety:
@@ -8217,6 +8275,7 @@ impl<'a> SeriesState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<bool>(SeriesState::VT_SHOW_IN_LEGEND, Some(true)).unwrap()}
   }
+  /// A line made by hline() / vline().
   #[inline]
   pub fn reference_line(&self) -> bool {
     // Safety:
@@ -8224,6 +8283,7 @@ impl<'a> SeriesState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<bool>(SeriesState::VT_REFERENCE_LINE, Some(false)).unwrap()}
   }
+  /// Where the data comes from: topic://, csv://, ...
   #[inline]
   pub fn data_binding(&self) -> Option<&'a str> {
     // Safety:
@@ -8653,6 +8713,7 @@ impl<'a> ScatterState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<bool>(ScatterState::VT_COLORMAP_REVERSED, Some(false)).unwrap()}
   }
+  /// Absent = the data range.
   #[inline]
   pub fn colormap_range(&self) -> Option<&'a Range> {
     // Safety:
@@ -8860,6 +8921,7 @@ impl<'a> ChunkedLineState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<bool>(ChunkedLineState::VT_LOD, Some(true)).unwrap()}
   }
+  /// Bytes; 0 = unlimited.
   #[inline]
   pub fn memory_budget(&self) -> u64 {
     // Safety:
@@ -9042,6 +9104,7 @@ impl<'a> ImageState<'a> {
   }
 
 
+  /// Outer cell edges in data space. Absent = follows the grid size.
   #[inline]
   pub fn extent(&self) -> Option<&'a Extent> {
     // Safety:
@@ -9070,6 +9133,7 @@ impl<'a> ImageState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<bool>(ImageState::VT_COLORMAP_REVERSED, Some(false)).unwrap()}
   }
+  /// Absent = the data range.
   #[inline]
   pub fn colormap_range(&self) -> Option<&'a Range> {
     // Safety:
@@ -9098,6 +9162,7 @@ impl<'a> ImageState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<bool>(ImageState::VT_NODE_ALIGNED, Some(false)).unwrap()}
   }
+  /// Bands of a filled contour, two or more; empty = continuous.
   #[inline]
   pub fn levels(&self) -> Option<flatbuffers::Vector<'a, f32>> {
     // Safety:
@@ -9112,6 +9177,7 @@ impl<'a> ImageState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<bool>(ImageState::VT_SHOW_VALUES, Some(false)).unwrap()}
   }
+  /// Of the values show_values prints.
   #[inline]
   pub fn value_decimals(&self) -> i32 {
     // Safety:
@@ -9387,6 +9453,7 @@ impl<'a> ContourState<'a> {
   }
 
 
+  /// Replaces explicit node coordinates.
   #[inline]
   pub fn extent(&self) -> Option<&'a Extent> {
     // Safety:
@@ -9394,6 +9461,7 @@ impl<'a> ContourState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<Extent>(ContourState::VT_EXTENT, None)}
   }
+  /// About how many levels; used while levels is empty.
   #[inline]
   pub fn level_count(&self) -> i32 {
     // Safety:
@@ -9401,6 +9469,7 @@ impl<'a> ContourState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<i32>(ContourState::VT_LEVEL_COUNT, Some(8)).unwrap()}
   }
+  /// Explicit level values.
   #[inline]
   pub fn levels(&self) -> Option<flatbuffers::Vector<'a, f32>> {
     // Safety:
@@ -9429,6 +9498,7 @@ impl<'a> ContourState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<bool>(ContourState::VT_COLORMAP_REVERSED, Some(false)).unwrap()}
   }
+  /// Absent = the data range.
   #[inline]
   pub fn colormap_range(&self) -> Option<&'a Range> {
     // Safety:
@@ -9828,6 +9898,7 @@ impl<'a> BoxPlotState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<f32>(BoxPlotState::VT_EDGE_WIDTH, Some(1.0)).unwrap()}
   }
+  /// Absent = a shade of the fill.
   #[inline]
   pub fn edge_color(&self) -> Option<&'a Color> {
     // Safety:
@@ -10027,6 +10098,7 @@ impl<'a> ViolinState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<f32>(ViolinState::VT_EDGE_WIDTH, Some(1.0)).unwrap()}
   }
+  /// Absent = a shade of the fill.
   #[inline]
   pub fn edge_color(&self) -> Option<&'a Color> {
     // Safety:
@@ -10226,6 +10298,7 @@ impl<'a> HistogramState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<f32>(HistogramState::VT_EDGE_WIDTH, Some(1.0)).unwrap()}
   }
+  /// Absent = a shade of the fill.
   #[inline]
   pub fn edge_color(&self) -> Option<&'a Color> {
     // Safety:
@@ -10427,6 +10500,7 @@ impl<'a> BarState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<f32>(BarState::VT_EDGE_WIDTH, Some(1.0)).unwrap()}
   }
+  /// Absent = a shade of the fill.
   #[inline]
   pub fn edge_color(&self) -> Option<&'a Color> {
     // Safety:
@@ -10434,6 +10508,7 @@ impl<'a> BarState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<Color>(BarState::VT_EDGE_COLOR, None)}
   }
+  /// One name per bar.
   #[inline]
   pub fn categories(&self) -> Option<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<&'a str>>> {
     // Safety:
@@ -11072,6 +11147,7 @@ impl<'a> Scatter3DState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<bool>(Scatter3DState::VT_COLORMAP_REVERSED, Some(false)).unwrap()}
   }
+  /// Absent = the data range.
   #[inline]
   pub fn colormap_range(&self) -> Option<&'a Range> {
     // Safety:
@@ -11331,6 +11407,7 @@ impl<'a> SurfaceState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<bool>(SurfaceState::VT_COLORMAP_REVERSED, Some(false)).unwrap()}
   }
+  /// Absent = the z range.
   #[inline]
   pub fn colormap_range(&self) -> Option<&'a Range> {
     // Safety:
@@ -11338,6 +11415,7 @@ impl<'a> SurfaceState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<Range>(SurfaceState::VT_COLORMAP_RANGE, None)}
   }
+  /// 0 = the shader's.
   #[inline]
   pub fn ambient(&self) -> f32 {
     // Safety:
@@ -11345,6 +11423,7 @@ impl<'a> SurfaceState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<f32>(SurfaceState::VT_AMBIENT, Some(0.0)).unwrap()}
   }
+  /// 0 = the shader's.
   #[inline]
   pub fn specular(&self) -> f32 {
     // Safety:
@@ -11352,6 +11431,7 @@ impl<'a> SurfaceState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<f32>(SurfaceState::VT_SPECULAR, Some(0.0)).unwrap()}
   }
+  /// 0 = the shader's.
   #[inline]
   pub fn shininess(&self) -> f32 {
     // Safety:
@@ -11408,6 +11488,7 @@ impl<'a> SurfaceState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<bool>(SurfaceState::VT_SHOW_EDGES, Some(false)).unwrap()}
   }
+  /// Absent = (0, 0, 0, 0.35).
   #[inline]
   pub fn edge_color(&self) -> Option<&'a Color> {
     // Safety:
@@ -11711,6 +11792,7 @@ impl<'a> MeshState<'a> {
   }
 
 
+  /// 0 = the shader's.
   #[inline]
   pub fn ambient(&self) -> f32 {
     // Safety:
@@ -11718,6 +11800,7 @@ impl<'a> MeshState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<f32>(MeshState::VT_AMBIENT, Some(0.0)).unwrap()}
   }
+  /// 0 = the shader's.
   #[inline]
   pub fn specular(&self) -> f32 {
     // Safety:
@@ -11725,6 +11808,7 @@ impl<'a> MeshState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<f32>(MeshState::VT_SPECULAR, Some(0.0)).unwrap()}
   }
+  /// 0 = the shader's.
   #[inline]
   pub fn shininess(&self) -> f32 {
     // Safety:

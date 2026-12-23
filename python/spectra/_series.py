@@ -10,6 +10,7 @@ from . import _protocol as P
 from . import _codec as codec
 from . import _codec_fb
 from . import _samples
+from ._doc_schema import SERIES_TABLES
 
 if TYPE_CHECKING:
     from ._session import Session
@@ -291,6 +292,44 @@ def parse_dense_mode(value) -> int:
     if key not in _DENSE_MODES:
         raise ValueError(f"invalid dense mode {value!r}; expected one of {sorted(_DENSE_MODES)}")
     return _DENSE_MODES[key]
+
+
+def colormap_source(cmap):
+    """A colormap argument (see :meth:`Series.set_colormap`) -> (ColormapSource
+    value of the document state, whether it is reversed)."""
+    data = None
+    if isinstance(cmap, str):
+        name = cmap
+    elif hasattr(cmap, "name") and isinstance(getattr(cmap, "name"), str):
+        name = cmap.name
+    else:
+        from ._colors import to_rgba
+
+        colors = list(cmap)
+        if not 1 <= len(colors) <= 256:
+            raise ValueError("a colour list colormap needs 1 to 256 colours")
+        data = []
+        for c in colors:
+            rgba = to_rgba(c)
+            if rgba is None:
+                raise ValueError("colormap colours cannot be None")
+            data.extend(float(v) for v in rgba)
+        name = "custom"
+    if data is not None:
+        if not all(math.isfinite(v) for v in data):
+            raise ValueError("colormap colours must be finite")
+        source = ("CustomColormap", {"colors": [tuple(data[i:i + 4]) for i in range(0, len(data), 4)]})
+        reversed_ = False
+    else:
+        # As Colormap::from_name: an "_r" suffix reverses, case is ignored.
+        base, reversed_ = name, False
+        if len(base) > 2 and base[-2:].lower() == "_r":
+            base, reversed_ = base[:-2], True
+        kind = _COLORMAP_TYPES.get(base.lower())
+        if kind is None:
+            raise ValueError(f"unknown colormap {name!r}")
+        source = ("BuiltinColormap", {"type": kind})
+    return source, reversed_
 
 
 class Series:
@@ -578,6 +617,41 @@ class Series:
             self._figure_id, P.NODE_SERIES_KIND, self._index, table, values
         )
 
+    def _tables(self) -> tuple:
+        """The state tables of this series: every series' and its type's."""
+        kind = SERIES_TABLES.get(self._type)
+        return ("SeriesState", kind) if kind else ("SeriesState",)
+
+    def set(self, **properties) -> None:
+        """Set any properties of the series in one message::
+
+            line.set(width=3, line_style="--", color="C1", show_in_legend=False)
+
+        The names are those of :meth:`properties`; docs/python_properties.md
+        has their defaults and notes.  ValueError for a wrong name or value,
+        before anything is sent.
+        """
+        from . import _props
+
+        changes = _props.resolve(self._tables(), properties, f"a {self._type} series")
+        self._session._set_properties_batch([
+            (self._figure_id, P.NODE_SERIES if table == "SeriesState" else P.NODE_SERIES_KIND,
+             self._index, table, values)
+            for table, values in changes.items()
+        ])
+        # What the other setters send again.
+        self._label = changes.get("SeriesState", {}).get("label", self._label)
+        if self._type == "line":
+            line = changes.get("LineState", {})
+            self._draw_style = line.get("draw_style", self._draw_style)
+            self._dense_mode = line.get("dense_mode", self._dense_mode)
+
+    def properties(self) -> dict:
+        """{name: type} of every property :meth:`set` takes on this series."""
+        from . import _props
+
+        return _props.properties(self._tables())
+
     def set_label(self, label: str) -> None:
         """Set the series label."""
         self._set_properties({"label": label})
@@ -723,38 +797,7 @@ class Series:
         sequence of 1 to 256 colours (names, hex strings or RGB(A) tuples)
         spread evenly over the value range, like matplotlib's
         ``LinearSegmentedColormap.from_list``."""
-        data = None
-        if isinstance(cmap, str):
-            name = cmap
-        elif hasattr(cmap, "name") and isinstance(getattr(cmap, "name"), str):
-            name = cmap.name
-        else:
-            from ._colors import to_rgba
-
-            colors = list(cmap)
-            if not 1 <= len(colors) <= 256:
-                raise ValueError("a colour list colormap needs 1 to 256 colours")
-            data = []
-            for c in colors:
-                rgba = to_rgba(c)
-                if rgba is None:
-                    raise ValueError("colormap colours cannot be None")
-                data.extend(float(v) for v in rgba)
-            name = "custom"
-        if data is not None:
-            if not all(math.isfinite(v) for v in data):
-                raise ValueError("colormap colours must be finite")
-            source = ("CustomColormap", {"colors": [tuple(data[i:i + 4]) for i in range(0, len(data), 4)]})
-            reversed_ = False
-        else:
-            # As Colormap::from_name: an "_r" suffix reverses, case is ignored.
-            base, reversed_ = name, False
-            if len(base) > 2 and base[-2:].lower() == "_r":
-                base, reversed_ = base[:-2], True
-            kind = _COLORMAP_TYPES.get(base.lower())
-            if kind is None:
-                raise ValueError(f"unknown colormap {name!r}")
-            source = ("BuiltinColormap", {"type": kind})
+        source, reversed_ = colormap_source(cmap)
         self._set_kind_or_update(
             _COLORMAP_TABLES,
             {"colormap": source, "colormap_reversed": reversed_},

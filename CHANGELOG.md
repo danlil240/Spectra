@@ -13,6 +13,9 @@ summarise the main changes rather than listing every commit.
 
 ### Added
 
+- Python: `set()` on figures, axes, series and text annotations sets any property in one message, also
+  those without a method: `ax.set(minor_grid=True, tick_length=8)`. `properties()` lists them, and
+  `docs/python_properties.md` has their defaults. A wrong name or value raises `ValueError`.
 - A `spectra-ros` package for ROS 2 Jazzy on Ubuntu 24.04 with every release (`.deb` asset and APT
   repository): the ROS menu in Spectra, `spectra-ros` with a menu entry, and `spectra-ros-analyze`.
   It installs the ROS packages it needs.

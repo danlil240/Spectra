@@ -460,6 +460,28 @@ with ax.batch() as b:
     b.grid(True)
 ```
 
+### Any Property
+
+`set()` on a figure, axes, series or text annotation takes every property Spectra saves, also the
+ones without a method of their own, in one message:
+
+```python
+import spectra as sp
+
+session = sp.Session()
+fig = session.figure("Styled")
+ax = fig.subplot(1, 1, 1)
+line = ax.line([0, 5, 10], [0, 4, 1], label="signal")
+
+fig.set(legend_position="TopLeft", margin_left=90)
+ax.set(minor_grid=True, tick_length=8, x_limits=(0, 10), tick_color="gray")
+line.set(width=3, line_style="--", color="C1", show_in_legend=False)
+print(ax.properties())     # {name: type}
+session.close()
+```
+
+[All properties, with their defaults](python_properties.md).
+
 ### Session Persistence
 
 ```python

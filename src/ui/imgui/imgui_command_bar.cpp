@@ -282,7 +282,16 @@ void ImGuiIntegration::draw_fallback_menus()
         fallback_recent_revision_ = now;
     }
     bar.draw_inline([this](const char* label, const MenuItemsFn& items)
-                    { draw_menubar_menu(label, items); });
+                    { draw_menubar_menu(label, items); },
+                    [this](const char* label) { return menubar_menu_width(label); });
+}
+
+float ImGuiIntegration::menubar_menu_width(const char* label) const
+{
+    ImGui::PushFont(font_menubar_);
+    const float text = ImGui::CalcTextSize(label).x;
+    ImGui::PopFont();
+    return text + 2.0f * ui::tokens::SPACE_3;
 }
 
 // ─── Legacy Methods (removed — use SpectraAppShell / draw_command_bar) ────────

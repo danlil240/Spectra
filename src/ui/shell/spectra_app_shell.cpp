@@ -794,7 +794,8 @@ void SpectraAppShell::draw_menus_inline()
 
     menu_bar_.draw_inline(
         [this](const char* label, const spectra::ImGuiIntegration::MenuItemsFn& items)
-        { imgui_->render_menubar_menu(label, items); });
+        { imgui_->render_menubar_menu(label, items); },
+        [this](const char* label) { return imgui_->menubar_menu_width(label); });
 }
 
 void SpectraAppShell::draw_registered_panels()

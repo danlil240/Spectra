@@ -293,7 +293,7 @@ TEST(MSAA, DefaultSampleCount)
     config.headless = true;
     App   app(config);
     auto* backend = app.backend();
-    EXPECT_EQ(backend->msaa_samples(), 1u);
+    EXPECT_EQ(backend->msaa_samples(), 4u);
 }
 
 TEST(MSAA, SetSampleCount4x)

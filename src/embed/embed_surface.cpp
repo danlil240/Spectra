@@ -72,13 +72,23 @@ struct EmbedSurface::Impl
     }
 
     // Tell the host that its picture is out of date.  Call it last: the host
-    // may render inside the callback.
-    void request_redraw() const
+    // may render inside the callback, and even call update(), which asks again
+    // while something moves; that request is dropped, or it would never return.
+    bool in_redraw_cb = false;
+    void request_redraw()
     {
-        if (!initialized)
+        if (!initialized || in_redraw_cb)
             return;
         if (const RedrawCallback cb = redraw_cb)
+        {
+            struct Scope
+            {
+                bool& flag;
+                ~Scope() { flag = false; }
+            } scope{in_redraw_cb};
+            in_redraw_cb = true;
             cb();
+        }
     }
 
     // Moving the pointer changes the picture: the UI follows it, or a drag does.

@@ -714,6 +714,7 @@ TEST(EmbedSurface, RedrawCallback)
         {
             ++calls;
             EXPECT_TRUE(surface.render_to_buffer(pixels.data()));
+            surface.update(0.016f);   // the frame callback asks again
         });
     surface.set_theme("dark");
     EXPECT_EQ(calls, 1);

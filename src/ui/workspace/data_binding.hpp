@@ -6,9 +6,10 @@
 // came from instead of the samples themselves.  The source is a URI:
 //
 //   topic://<topic name>                  live Spectra topic, e.g. topic://imu/accel_x
-//   csv://<file name>[?x=<column>]#<column>
+//   csv://<file name>[?x=<column>[&dates=dmy|mdy]]#<column>
 //                                         y column of a CSV file (x column optional;
-//                                         without it x is the row index)
+//                                         without it x is the row index; dates: the
+//                                         order of x dates that read both ways)
 //   ulog://<topic>[/<multi_id>].<field>   PX4 ULog field of the open log, e.g.
 //                                         ulog://vehicle_attitude.q[0] or
 //                                         ulog://sensor_gps/1.lat (instance 1)
@@ -41,6 +42,9 @@ struct DataBinding
     std::string field;
     // csv: x column ("" = row index).  Unused otherwise.
     std::string x_field;
+    // csv: "dmy" or "mdy" when the dates of the x column can be read either way
+    // (10/03/2024): how they were read.  "" otherwise.
+    std::string x_dates;
 
     bool operator==(const DataBinding&) const = default;
 };

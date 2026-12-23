@@ -309,6 +309,7 @@ extern "C"
     /* ── Rendering ─────────────────────────────────────────────────────────── */
 
     /* Render one frame to RGBA buffer. Buffer must be width*height*4 bytes.
+     * Colour is not premultiplied (matters for a background alpha below 1).
      * Returns 1 on success, 0 on failure. */
     int spectra_embed_render(SpectraEmbed* s, uint8_t* out_rgba);
 
@@ -387,7 +388,9 @@ extern "C"
     void spectra_embed_set_on_frame(SpectraEmbed* s, SpectraFrameCb cb, void* user_data);
     void spectra_embed_clear_on_frame(SpectraEmbed* s);
 
-    /* Redraw callback invoked when Spectra requests a repaint. */
+    /* Redraw callback invoked when Spectra requests a repaint: after input, a
+     * change to the surface, and from spectra_embed_update() while something
+     * animates.  Not called for data or axes that the host changes itself. */
     typedef void (*SpectraRedrawCb)(void* user_data);
     void spectra_embed_set_redraw_callback(SpectraEmbed* s, SpectraRedrawCb cb, void* user_data);
 

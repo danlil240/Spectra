@@ -55,21 +55,17 @@ namespace spectra
 
 // ─── Alignment helper ─────────────────────────────────────────────────────────
 
-static constexpr uint32_t WGPU_UBO_ALIGN      = 256;
-static constexpr uint32_t WGPU_UBO_RING_SLOTS = 64;
+static constexpr uint32_t WGPU_UBO_ALIGN            = 256;
+static constexpr uint32_t WGPU_FRAME_UBO_PAGE_SLOTS = 64;
 static constexpr uint32_t WGPU_FRAME_UBO_SLOT_SIZE =
     (sizeof(FrameUBO) + WGPU_UBO_ALIGN - 1) & ~(WGPU_UBO_ALIGN - 1);
-static constexpr uint64_t WGPU_FRAME_UBO_RING_SIZE =
-    static_cast<uint64_t>(WGPU_FRAME_UBO_SLOT_SIZE) * WGPU_UBO_RING_SLOTS;
 
 // Series push constants get one slot per draw.  Queue writes all land before
 // the frame's commands execute, so a single shared slot would leave every draw
 // seeing the last series' color/style.
-static constexpr uint32_t WGPU_SERIES_PC_RING_SLOTS = 4096;
+static constexpr uint32_t WGPU_SERIES_PC_PAGE_SLOTS = 4096;
 static constexpr uint32_t WGPU_SERIES_PC_SLOT_SIZE =
     (sizeof(SeriesPushConstants) + WGPU_UBO_ALIGN - 1) & ~(WGPU_UBO_ALIGN - 1);
-static constexpr uint64_t WGPU_SERIES_PC_RING_SIZE =
-    static_cast<uint64_t>(WGPU_SERIES_PC_SLOT_SIZE) * WGPU_SERIES_PC_RING_SLOTS;
 
 // push_constants() copies SeriesPushConstants bytes verbatim into the SeriesPC
 // uniform.  WGSL packs dash_pattern as array<vec4<f32>, 2> (uniform arrays need
@@ -209,20 +205,17 @@ void WebGPUBackend::shutdown()
     }
     pipelines_.clear();
 
-    if (frame_bind_group_)
+    for (const auto& [pages, group] : frame_bind_groups_)
+        wgpuBindGroupRelease(group);
+    frame_bind_groups_.clear();
+    for (UniformPages* uniforms : {&series_pcs_, &frame_ubos_})
     {
-        wgpuBindGroupRelease(frame_bind_group_);
-        frame_bind_group_ = nullptr;
-    }
-    if (series_pc_buf_)
-    {
-        wgpuBufferDestroy(series_pc_buf_);
-        series_pc_buf_ = nullptr;
-    }
-    if (frame_ubo_ring_)
-    {
-        wgpuBufferDestroy(frame_ubo_ring_);
-        frame_ubo_ring_ = nullptr;
+        for (WGPUBuffer page : uniforms->pages)
+        {
+            wgpuBufferDestroy(page);
+            wgpuBufferRelease(page);
+        }
+        uniforms->pages.clear();
     }
 
     if (pl_texture_)
@@ -481,7 +474,7 @@ void WebGPUBackend::create_bind_group_layouts()
         entries[0].buffer.hasDynamicOffset = true;
         entries[0].buffer.minBindingSize   = sizeof(FrameUBO);
 
-        // binding 1: SeriesPC with dynamic offset (one ring slot per draw)
+        // binding 1: SeriesPC with dynamic offset (one slot per draw)
         entries[1].binding                 = 1;
         entries[1].visibility              = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
         entries[1].buffer.type             = WGPUBufferBindingType_Uniform;
@@ -576,55 +569,63 @@ void WebGPUBackend::create_pipeline_layouts()
 
 bool WebGPUBackend::create_default_resources()
 {
-    // FrameUBO ring buffer
-    {
-        WGPUBufferDescriptor desc{};
-        desc.label            = WGPU_LABEL("FrameUBO_Ring");
-        desc.usage            = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
-        desc.size             = WGPU_FRAME_UBO_RING_SIZE;
-        desc.mappedAtCreation = false;
-        frame_ubo_ring_       = wgpuDeviceCreateBuffer(device_, &desc);
-        if (!frame_ubo_ring_)
-            return false;
-    }
+    frame_ubos_.label      = "FrameUBO";
+    frame_ubos_.slot_size  = WGPU_FRAME_UBO_SLOT_SIZE;
+    frame_ubos_.page_slots = WGPU_FRAME_UBO_PAGE_SLOTS;
+    series_pcs_.label      = "SeriesPC";
+    series_pcs_.slot_size  = WGPU_SERIES_PC_SLOT_SIZE;
+    series_pcs_.page_slots = WGPU_SERIES_PC_PAGE_SLOTS;
+    return add_uniform_page(frame_ubos_) && add_uniform_page(series_pcs_)
+           && frame_bind_group(0, 0) != nullptr;
+}
 
-    // SeriesPC ring buffer (one 256-byte-aligned slot per draw)
-    {
-        WGPUBufferDescriptor desc{};
-        desc.label            = WGPU_LABEL("SeriesPCRing");
-        desc.usage            = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
-        desc.size             = WGPU_SERIES_PC_RING_SIZE;
-        desc.mappedAtCreation = false;
-        series_pc_buf_        = wgpuDeviceCreateBuffer(device_, &desc);
-        if (!series_pc_buf_)
-            return false;
-    }
-
-    // Create the group-0 bind group (frame UBO + series PC).
-    {
-        WGPUBindGroupEntry entries[2]{};
-
-        entries[0].binding = 0;
-        entries[0].buffer  = frame_ubo_ring_;
-        entries[0].offset  = 0;
-        entries[0].size    = WGPU_FRAME_UBO_SLOT_SIZE;
-
-        entries[1].binding = 1;
-        entries[1].buffer  = series_pc_buf_;
-        entries[1].offset  = 0;
-        entries[1].size    = WGPU_SERIES_PC_SLOT_SIZE;
-
-        WGPUBindGroupDescriptor desc{};
-        desc.label        = WGPU_LABEL("BG_Group0");
-        desc.layout       = bgl_group0_;
-        desc.entryCount   = 2;
-        desc.entries      = entries;
-        frame_bind_group_ = wgpuDeviceCreateBindGroup(device_, &desc);
-        if (!frame_bind_group_)
-            return false;
-    }
-
+bool WebGPUBackend::add_uniform_page(UniformPages& uniforms)
+{
+    WGPUBufferDescriptor desc{};
+    desc.label      = WGPUStringView{uniforms.label, WGPU_STRLEN};
+    desc.usage      = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+    desc.size       = static_cast<uint64_t>(uniforms.slot_size) * uniforms.page_slots;
+    WGPUBuffer page = wgpuDeviceCreateBuffer(device_, &desc);
+    if (!page)
+        return false;
+    uniforms.pages.push_back(page);
     return true;
+}
+
+void WebGPUBackend::write_uniform(UniformPages& uniforms, const void* data, size_t size_bytes)
+{
+    const WebGPUUniformSlot slot =
+        webgpu_uniform_slot(uniforms.used, uniforms.page_slots, uniforms.slot_size);
+    if (slot.page >= uniforms.pages.size() && !add_uniform_page(uniforms))
+        return;   // what is drawn next looks like what was drawn last
+    ++uniforms.used;
+    uniforms.bound = slot;
+    wgpuQueueWriteBuffer(queue_, uniforms.pages[slot.page], slot.offset, data, size_bytes);
+}
+
+WGPUBindGroup WebGPUBackend::frame_bind_group(uint32_t ubo_page, uint32_t pc_page)
+{
+    const auto key = std::pair{ubo_page, pc_page};
+    if (const auto it = frame_bind_groups_.find(key); it != frame_bind_groups_.end())
+        return it->second;
+
+    WGPUBindGroupEntry entries[2]{};
+    entries[0].binding = 0;
+    entries[0].buffer  = frame_ubos_.pages[ubo_page];
+    entries[0].size    = WGPU_FRAME_UBO_SLOT_SIZE;
+    entries[1].binding = 1;
+    entries[1].buffer  = series_pcs_.pages[pc_page];
+    entries[1].size    = WGPU_SERIES_PC_SLOT_SIZE;
+
+    WGPUBindGroupDescriptor desc{};
+    desc.label          = WGPU_LABEL("BG_Group0");
+    desc.layout         = bgl_group0_;
+    desc.entryCount     = 2;
+    desc.entries        = entries;
+    WGPUBindGroup group = wgpuDeviceCreateBindGroup(device_, &desc);
+    if (group)
+        frame_bind_groups_.emplace(key, group);
+    return group;
 }
 
 // ─── Surface / swapchain ──────────────────────────────────────────────────────
@@ -1209,21 +1210,11 @@ void WebGPUBackend::upload_buffer(BufferHandle handle,
 
     auto& entry = it->second;
 
-    if (entry.usage == BufferUsage::Uniform && frame_ubo_ring_)
+    if (entry.usage == BufferUsage::Uniform)
     {
-        // Allocate the next 256-byte-aligned slot in the UBO ring buffer.
-        // Each upload gets its own slot so multiple UBOs within a single
-        // render pass (data-space ortho, screen-space grid/text ortho)
-        // do not overwrite each other before the GPU executes the commands.
-        uint32_t slot_offset = ubo_ring_write_head_;
-        ubo_ring_write_head_ =
-            (ubo_ring_write_head_ + WGPU_FRAME_UBO_SLOT_SIZE) % WGPU_FRAME_UBO_RING_SIZE;
-        ubo_bound_offset_ = slot_offset;
-        wgpuQueueWriteBuffer(queue_,
-                             frame_ubo_ring_,
-                             static_cast<uint64_t>(slot_offset),
-                             data,
-                             size_bytes);
+        // A slot of its own: a render pass uploads several (data-space ortho,
+        // screen-space grid/text ortho) before the GPU executes the commands.
+        write_uniform(frame_ubos_, data, size_bytes);
         return;
     }
 
@@ -1327,9 +1318,9 @@ bool WebGPUBackend::begin_frame(FrameProfiler* /*profiler*/)
     if (!device_)
         return false;
 
-    // Reset the UBO ring write cursor so each frame starts from slot 0.
-    ubo_ring_write_head_  = 0;
-    series_pc_write_head_ = 0;
+    // The last frame is submitted: its uniform slots can be written again.
+    frame_ubos_.used = 0;
+    series_pcs_.used = 0;
 
     // Create the command encoder for this frame.
     WGPUCommandEncoderDescriptor enc_desc{};
@@ -1545,8 +1536,8 @@ void WebGPUBackend::bind_buffer(BufferHandle handle, uint32_t binding)
 
     if (entry.usage == BufferUsage::Uniform)
     {
-        // FrameUBO: bind group 0 with dynamic offset = ubo_bound_offset_.
-        // (upload_buffer stored the offset into ubo_bound_offset_)
+        // FrameUBO: bind group 0 with the dynamic offset of the last upload.
+        // (upload_buffer stored where it is in frame_ubos_.bound)
         bind_frame_group();
     }
     else if (entry.usage == BufferUsage::Storage)
@@ -1610,14 +1601,10 @@ void WebGPUBackend::bind_texture(TextureHandle handle, uint32_t binding)
 
 void WebGPUBackend::push_constants(const SeriesPushConstants& pc)
 {
-    if (!pass_encoder_ || !series_pc_buf_)
+    if (!pass_encoder_)
         return;
 
-    // Write this draw's push constants into the next ring slot.
-    series_pc_bound_offset_ = series_pc_write_head_;
-    series_pc_write_head_ =
-        (series_pc_write_head_ + WGPU_SERIES_PC_SLOT_SIZE) % WGPU_SERIES_PC_RING_SIZE;
-    wgpuQueueWriteBuffer(queue_, series_pc_buf_, series_pc_bound_offset_, &pc, sizeof(pc));
+    write_uniform(series_pcs_, &pc, sizeof(pc));
 
     // Re-bind group 0 so the next draw reads the slot just written.
     bind_frame_group();
@@ -1626,8 +1613,10 @@ void WebGPUBackend::push_constants(const SeriesPushConstants& pc)
 void WebGPUBackend::bind_frame_group()
 {
     // Dynamic offsets are ordered by binding: FrameUBO (0), SeriesPC (1).
-    const uint32_t offsets[2] = {ubo_bound_offset_, series_pc_bound_offset_};
-    wgpuRenderPassEncoderSetBindGroup(pass_encoder_, 0, frame_bind_group_, 2, offsets);
+    const uint32_t      offsets[2] = {frame_ubos_.bound.offset, series_pcs_.bound.offset};
+    const WGPUBindGroup group = frame_bind_group(frame_ubos_.bound.page, series_pcs_.bound.page);
+    if (group)
+        wgpuRenderPassEncoderSetBindGroup(pass_encoder_, 0, group, 2, offsets);
 }
 
 void WebGPUBackend::set_viewport(float x, float y, float width, float height)

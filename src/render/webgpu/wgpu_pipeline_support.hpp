@@ -35,6 +35,21 @@ constexpr bool webgpu_supports_pipeline(PipelineType type)
     }
 }
 
+// Where the n-th uniform upload of a frame goes: into a slot of its own, in page
+// after page of `slots_per_page`.  All uploads land before the frame's commands
+// run, so no slot may be written twice in one frame.
+struct WebGPUUniformSlot
+{
+    uint32_t page   = 0;
+    uint32_t offset = 0;   // in bytes
+};
+constexpr WebGPUUniformSlot webgpu_uniform_slot(uint32_t n,
+                                                uint32_t slots_per_page,
+                                                uint32_t slot_size)
+{
+    return {n / slots_per_page, n % slots_per_page * slot_size};
+}
+
 // Pick the swapchain format from a surface's supported formats (as reported by
 // wgpuSurfaceGetCapabilities, preferred format first; in the browser that is
 // navigator.gpu.getPreferredCanvasFormat()).  The first 8-bit UNORM format

@@ -655,13 +655,18 @@ std::vector<ipc::DiffOp> FigureStore::fit_followed_axes(uint64_t figure_id, uint
         else if (auto* a2 = dynamic_cast<Axes*>(ax))
             pinned_xy = a2->explicit_xlim() && a2->explicit_ylim();
         // Only point series: bars, surfaces and the like are not fed by topics.
-        auto add2 = [&](const Series& s, const data::SampleView& xs, const data::SampleView& ys)
+        // A 2D one keeps its extent up to date, so its points are not read again.
+        auto add2 = [&](const Series& s, const detail::SeriesColumns& columns)
         {
-            const size_t n = std::min(xs.size(), ys.size());
-            for (size_t i = 0; i < n; ++i)
+            if (const auto b = columns.x_bounds(s.x_offset()); b.has)
             {
-                rx.add(s.x_offset() + xs[i]);
-                ry.add(s.y_offset() + ys[i]);
+                rx.add(s.x_offset() + b.min);
+                rx.add(s.x_offset() + b.max);
+            }
+            if (const auto b = columns.y_bounds(s.y_offset()); b.has)
+            {
+                ry.add(s.y_offset() + b.min);
+                ry.add(s.y_offset() + b.max);
             }
         };
         auto add3 =
@@ -678,9 +683,9 @@ std::vector<ipc::DiffOp> FigureStore::fit_followed_axes(uint64_t figure_id, uint
         for (const auto& p : ax->series())
         {
             if (auto* line = dynamic_cast<const LineSeries*>(p.get()))
-                add2(*line, x_samples(*line), y_samples(*line));
+                add2(*line, line->columns());
             else if (auto* sc = dynamic_cast<const ScatterSeries*>(p.get()))
-                add2(*sc, x_samples(*sc), y_samples(*sc));
+                add2(*sc, sc->columns());
             else if (auto* l3 = dynamic_cast<const LineSeries3D*>(p.get()))
                 add3(l3->x_data(), l3->y_data(), l3->z_data());
             else if (auto* s3 = dynamic_cast<const ScatterSeries3D*>(p.get()))

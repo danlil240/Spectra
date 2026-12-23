@@ -46,54 +46,6 @@ std::vector<uint64_t> series_ids(const Figure& fig)
     return ids;
 }
 
-// The newest @p points points of a line or scatter series (2D or 3D), as STATE_SAMPLES
-// blocks that append them; empty when the series has fewer (trimmed past
-// them) or is of another type.
-std::vector<ipc::FigureSamples> newest_points(const Series& s,
-                                              uint32_t      index,
-                                              size_t        points,
-                                              uint32_t      keep)
-{
-    const auto newest_3d = [&](size_t count) -> std::vector<ipc::FigureSamples>
-    {
-        if (points == 0 || points > count)
-            return {};
-        auto bytes = doc::encode_points(s, count - points, points);
-        if (bytes.empty() || bytes.size() + 1024 > ipc::MAX_PAYLOAD_SIZE)
-            return {};
-        std::vector<ipc::FigureSamples> out(1);
-        out[0].series_index = index;
-        out[0].append       = true;
-        out[0].data         = std::move(bytes);
-        out[0].keep_points  = keep;
-        return out;
-    };
-    if (auto* l3 = dynamic_cast<const LineSeries3D*>(&s))
-        return newest_3d(l3->point_count());
-    if (auto* s3 = dynamic_cast<const ScatterSeries3D*>(&s))
-        return newest_3d(s3->point_count());
-
-    data::SampleView xs, ys;
-    if (auto* line = dynamic_cast<const LineSeries*>(&s))
-    {
-        xs = x_samples(*line);
-        ys = y_samples(*line);
-    }
-    else if (auto* sc = dynamic_cast<const ScatterSeries*>(&s))
-    {
-        xs = x_samples(*sc);
-        ys = y_samples(*sc);
-    }
-    if (points == 0 || points > xs.size() || xs.size() != ys.size())
-        return {};
-    const size_t from = xs.size() - points;
-    return ipc::appended_samples(s,
-                                 index,
-                                 xs.subview(from, points),
-                                 ys.subview(from, points),
-                                 keep);
-}
-
 }   // namespace
 
 WindowFeed::WindowFeed(FigureStore& store) : store_(store)
@@ -253,7 +205,7 @@ std::optional<ipc::FigureDocument> WindowFeed::restructure(const FigureView&    
             from[i] = static_cast<int32_t>(was - sent.series.begin());
             if (appended == sent.appended.end())
                 continue;
-            auto tail = newest_points(*all[i], i, appended->points, appended->keep);
+            auto tail = ipc::newest_samples(*all[i], i, appended->points, appended->keep);
             if (!tail.empty())
             {
                 add(std::move(tail));
@@ -413,7 +365,7 @@ std::vector<WindowFeed::Update> WindowFeed::window_updates(
                         || std::find(sent.new_samples.begin(), sent.new_samples.end(), a.id)
                                != sent.new_samples.end())
                         continue;
-                    auto blocks = newest_points(*all[*index], *index, a.points, a.keep);
+                    auto blocks = ipc::newest_samples(*all[*index], *index, a.points, a.keep);
                     if (blocks.empty())   // trimmed past the new points: the series whole
                         blocks = ipc::series_samples(*all[*index], *index);
                     for (const auto& block : blocks)

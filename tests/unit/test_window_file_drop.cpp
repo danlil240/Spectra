@@ -53,7 +53,7 @@ TEST(WindowFileDrop, RequestsRedraw)
 {
     WindowManager            wm;
     std::vector<std::string> reasons;
-    wm.set_redraw_request_handler([&reasons](const char* r) { reasons.emplace_back(r); });
+    wm.set_redraw_request_handler([&reasons](const char* r, uint32_t) { reasons.emplace_back(r); });
     wm.set_file_drop_handler([](uint32_t, const std::string&) {});
 
     ASSERT_TRUE(wm.dispatch_file_drop(1, "/data/a.csv"));

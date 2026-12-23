@@ -19,8 +19,14 @@ void configure_window_manager(WindowManager& wm, const WindowManagerBootstrapOpt
 
     wm.init(options.backend, options.registry, options.renderer, options.theme_mgr);
 
-    wm.set_redraw_request_handler([session = options.session](const char* reason)
-                                  { session->redraw_tracker().mark_dirty(reason); });
+    wm.set_redraw_request_handler(
+        [session = options.session](const char* reason, uint32_t window)
+        {
+            if (window != 0)
+                session->redraw_tracker().mark_dirty(reason, window);
+            else
+                session->redraw_tracker().mark_dirty(reason);
+        });
 
     if (options.plugin_manager)
         wm.set_plugin_manager(options.plugin_manager);

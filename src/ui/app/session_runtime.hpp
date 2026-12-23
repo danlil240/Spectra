@@ -163,7 +163,7 @@ class SessionRuntime
 
     // A text field has the focus: its caret blinks (0.8 s on, 0.4 s off).
     static constexpr std::chrono::milliseconds CARET_FRAME{200};
-    bool                                       caret_shown_ = false;
+    bool                                       caret_window_ = false;
     std::chrono::steady_clock::time_point      next_caret_frame_{};
 
     // In VSync mode, animation-only redraws sleep until the next animation deadline

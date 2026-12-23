@@ -11,6 +11,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <functional>
+#include <utility>
 #include <filesystem>
 #include <iterator>
 #include <memory>
@@ -209,6 +211,70 @@ TEST_F(FrameLoop, ATextFieldWithTheFocusOnlyBlinks)
     const int frames = run(std::chrono::seconds(1));
     EXPECT_GE(frames, 3) << "the caret does not blink";
     EXPECT_LE(frames, 12) << "drawn all the time";
+}
+
+// Each window is drawn for what happens in it.
+TEST_F(FrameLoop, WhatHappensInOneWindowDoesNotDrawTheOther)
+{
+    auto  figure = std::make_unique<Figure>(FigureConfig{.width = 640, .height = 480});
+    auto& other  = figure->subplot(1, 1, 1);
+    auto& live   = other.line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{0.0f, 1.0f});
+    live.set_thread_safe(true);
+    WindowManager& wm = *app_->window_manager();
+    WindowContext* second =
+        wm.create_window_with_ui(640,
+                                 480,
+                                 "second",
+                                 app_->figure_registry().register_figure(std::move(figure)));
+    ASSERT_NE(second, nullptr);
+    settle();
+
+    struct Frames
+    {
+        int first  = 0;
+        int second = 0;
+    };
+    const auto count = [](const WindowContext& w)
+    {
+        ImGui::SetCurrentContext(static_cast<ImGuiContext*>(w.imgui_context));
+        return ImGui::GetFrameCount();
+    };
+    const auto drawn_by = [&](const std::function<void()>& change)
+    {
+        const Frames before{count(window()), count(*second)};
+        change();
+        settle();
+        return Frames{count(window()) - before.first, count(*second) - before.second};
+    };
+    drawn_by([] {});   // what is left of opening the window
+
+    Frames drawn = drawn_by(
+        [&]
+        {
+            auto*      glfw  = static_cast<GLFWwindow*>(window().glfw_window);
+            const auto moved = glfwSetCursorPosCallback(glfw, nullptr);
+            glfwSetCursorPosCallback(glfw, moved);
+            moved(glfw, 300.0, 200.0);
+        });
+    EXPECT_GT(drawn.first, 0) << "pointer over the first window";
+    EXPECT_EQ(drawn.second, 0) << "pointer over the first window";
+
+    drawn = drawn_by([&] { live.append(2.0f, 1.0f); });
+    EXPECT_EQ(drawn.first, 0) << "samples in the second window";
+    EXPECT_GT(drawn.second, 0) << "samples in the second window";
+
+    // What is done in one window and changes the other shows there too.
+    bool changed = false;
+    wm.overlay_registry().register_overlay("test",
+                                           [&](const OverlayDrawContext&)
+                                           {
+                                               if (!std::exchange(changed, true))
+                                                   other.xlim(0.0, 0.5);
+                                           });
+    drawn = drawn_by([&] { app_->session()->redraw_tracker().mark_dirty("test", window().id); });
+    wm.overlay_registry().unregister_overlay("test");
+    EXPECT_TRUE(changed);
+    EXPECT_GT(drawn.second, 0) << "changed by the first window";
 }
 
 // The pointer leaves the bar and the wheel turns before the next frame.

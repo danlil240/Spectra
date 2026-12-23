@@ -358,13 +358,14 @@ class WindowManager
     // windows so all windows get the same drag behavior.
     using TabDetachHandler = std::function<
         void(FigureId fid, uint32_t w, uint32_t h, const std::string& title, int sx, int sy)>;
-    using TabMoveHandler       = std::function<void(FigureId fid,
+    using TabMoveHandler = std::function<void(FigureId fid,
                                               uint32_t target_window_id,
                                               int      drop_zone,
                                               float    local_x,
                                               float    local_y,
                                               FigureId target_figure_id)>;
-    using RedrawRequestHandler = std::function<void(const char* reason)>;
+    // `window`: the id of the only window to draw, 0 for every window.
+    using RedrawRequestHandler = std::function<void(const char* reason, uint32_t window)>;
     using FileDropHandler      = std::function<void(uint32_t window_id, const std::string& path)>;
     using FigureUnregisteringHandler = std::function<void(FigureId, Figure*)>;
     using InteractiveFrameHandler    = std::function<void()>;
@@ -479,7 +480,10 @@ class WindowManager
     // Helper: find the WindowContext for an SDL3 window handle
     WindowContext* find_by_sdl3_window(SDL_Window* window) const;
 
+    // Every window, or only `of` for what stays inside it (the pointer over it,
+    // the wheel).
     void request_redraw(const char* reason);
+    void request_redraw(const char* reason, const WindowContext& of);
 
     // Initialize the full UI subsystem bundle (ImGui, FigureManager, etc.)
     bool init_window_ui(WindowContext& wctx, FigureId initial_figure_id);

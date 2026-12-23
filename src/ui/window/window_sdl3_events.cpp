@@ -172,7 +172,7 @@ void WindowManager::process_sdl3_events()
                             if (ui.cmd_palette.is_open())
                             {
                                 ui.pointer_move_pending = true;
-                                request_redraw("sdl_mouse_move");
+                                request_redraw("sdl_mouse_move", *wctx);
                                 break;
                             }
 
@@ -191,7 +191,7 @@ void WindowManager::process_sdl3_events()
                                 ui.pointer_move_pending = true;
                                 if (prev_ctx)
                                     ImGui::SetCurrentContext(prev_ctx);
-                                request_redraw("sdl_mouse_move");
+                                request_redraw("sdl_mouse_move", *wctx);
                                 break;
                             }
                             ui.pointer_move_pending = false;
@@ -223,7 +223,7 @@ void WindowManager::process_sdl3_events()
                             wctx->ui_ctx->input_handler.on_mouse_move(event.motion.x,
                                                                       event.motion.y);
     #endif
-                        request_redraw("sdl_mouse_move");
+                        request_redraw("sdl_mouse_move", *wctx);
                         break;
                     }
                 }
@@ -356,7 +356,7 @@ void WindowManager::process_sdl3_events()
                             {
                                 if (prev_ctx)
                                     ImGui::SetCurrentContext(prev_ctx);
-                                request_redraw("sdl_scroll");
+                                request_redraw("sdl_scroll", *wctx);
                                 break;
                             }
                             // Hit-tested where the pointer is now: it may have
@@ -367,7 +367,7 @@ void WindowManager::process_sdl3_events()
                             {
                                 if (prev_ctx)
                                     ImGui::SetCurrentContext(prev_ctx);
-                                request_redraw("sdl_scroll");
+                                request_redraw("sdl_scroll", *wctx);
                                 break;
                             }
 
@@ -410,7 +410,7 @@ void WindowManager::process_sdl3_events()
                                 sdl3_to_spectra_mods(SDL_GetModState()));
                         }
     #endif
-                        request_redraw("sdl_scroll");
+                        request_redraw("sdl_scroll", *wctx);
                         break;
                     }
                 }

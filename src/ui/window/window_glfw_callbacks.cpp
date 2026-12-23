@@ -33,7 +33,14 @@ namespace spectra
 void WindowManager::request_redraw(const char* reason)
 {
     if (redraw_request_handler_)
-        redraw_request_handler_(reason);
+        redraw_request_handler_(reason, 0);
+}
+
+void WindowManager::request_redraw(const char* reason, const WindowContext& of)
+{
+    // A tab carried out of its window: the window under it shows the drop zones.
+    if (redraw_request_handler_)
+        redraw_request_handler_(reason, has_preview_window() ? 0 : of.id);
 }
 
 // --- GLFW callback trampolines ---
@@ -203,7 +210,7 @@ void WindowManager::glfw_cursor_pos_callback(GLFWwindow* window, double x, doubl
     if (wctx->imgui_context)
         ImGui::SetCurrentContext(static_cast<ImGuiContext*>(wctx->imgui_context));
     ImGui_ImplGlfw_CursorPosCallback(window, x, y);
-    mgr->request_redraw("mouse_move");
+    mgr->request_redraw("mouse_move", *wctx);
     ui.event_cursor_x     = x;
     ui.event_cursor_y     = y;
     ui.event_cursor_valid = true;
@@ -390,7 +397,7 @@ void WindowManager::glfw_scroll_callback(GLFWwindow* window, double x_offset, do
     if (wctx->imgui_context)
         ImGui::SetCurrentContext(static_cast<ImGuiContext*>(wctx->imgui_context));
     ImGui_ImplGlfw_ScrollCallback(window, x_offset, y_offset);
-    mgr->request_redraw("scroll");
+    mgr->request_redraw("scroll", *wctx);
 
     auto& input_handler = ui.input_handler;
     auto& imgui_ui      = ui.imgui_ui;
@@ -611,7 +618,7 @@ void WindowManager::glfw_cursor_enter_callback(GLFWwindow* window, int entered)
     if (wctx->imgui_context)
         ImGui::SetCurrentContext(static_cast<ImGuiContext*>(wctx->imgui_context));
     ImGui_ImplGlfw_CursorEnterCallback(window, entered);
-    mgr->request_redraw("cursor_enter");
+    mgr->request_redraw("cursor_enter", *wctx);
     if (prev_ctx)
         ImGui::SetCurrentContext(prev_ctx);
     #else

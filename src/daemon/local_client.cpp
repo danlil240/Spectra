@@ -14,8 +14,7 @@ namespace
 
 constexpr uint64_t CLIENT_ID = 1;
 
-// An export runs a headless App, which takes over the process's signal
-// handlers while it runs: one at a time in a process, whatever the client.
+// An export runs a headless App: one at a time in a process, whatever the client.
 std::mutex& export_mutex()
 {
     static std::mutex m;

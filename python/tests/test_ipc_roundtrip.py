@@ -1123,6 +1123,32 @@ def test_an_export_leaves_ctrl_c_to_python(local, tmp_path):
         time.sleep(1.0)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no SIGTERM to handle")
+def test_sigterm_ends_a_process_that_is_saving_a_figure(local, tmp_path):
+    import signal
+    import subprocess
+
+    code = """
+import sys, spectra as sp
+s = sp.Session(transport="local")
+fig = s.figure(width=320, height=200)
+fig.subplot(1, 1, 1).line([0.0, 1.0], [0.0, 1.0])
+for k in range(5):
+    fig.savefig(sys.argv[1], width=4000, height=3000)   # most of the time in the export itself
+    print(k, flush=True)
+"""
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
+    child = subprocess.Popen(
+        [sys.executable, "-c", code, str(tmp_path / "a.png")], stdout=subprocess.PIPE, env=env
+    )
+    with child:
+        assert child.stdout.readline().strip() == b"0"
+        time.sleep(0.4)
+        child.terminate()
+        child.stdout.read()
+        assert child.wait(30) == -signal.SIGTERM
+
+
 def test_the_easy_api_draws_in_a_local_session(monkeypatch, tmp_path):
     if _embed_library() is None:
         pytest.skip("libspectra_embed not built")

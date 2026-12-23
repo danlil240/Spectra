@@ -147,7 +147,13 @@ FigureExportResult export_figure(const ipc::FigureDocument&         document,
         if (!queued)
             return fail(400, "export: cannot write to '" + req.path + "'");
         app.figure_registry().register_figure(std::move(fig));
-        app.run();
+        // Not run(): it takes SIGINT and SIGTERM over, which belong to the process
+        // that exports (a Python program with a local session).
+        app.init_runtime();
+        while (!app.step().should_exit)
+        {
+        }
+        app.shutdown_runtime();
     }
 
     std::error_code ec;

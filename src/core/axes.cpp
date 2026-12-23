@@ -2228,7 +2228,26 @@ static LinearTickOptions tick_options(const std::vector<std::unique_ptr<Series>>
 // Sqrt axes get nice data values placed at their square-root positions
 // (generate_sqrt_ticks), labelled in data units.
 // Fixed ticks inside the limits; labels as given or formatted at the tick spacing.
-static TickResult fixed_ticks(const TickResult& manual, AxisLimits lim)
+// Decimals that write every position exactly (1, 2.5, 3.14: two), or -1 when
+// that takes more than nine (thirds): then the spacing decides.
+static int decimals_for(const std::vector<double>& positions, double spacing)
+{
+    double scale = 1.0;
+    for (int d = 0; d <= 9; ++d, scale *= 10.0)
+    {
+        if (std::all_of(positions.begin(),
+                        positions.end(),
+                        [&](double v)
+                        {
+                            const double noise = std::max(spacing * 1e-9, std::abs(v) * 1e-15);
+                            return std::abs(v - std::round(v * scale) / scale) <= noise;
+                        }))
+            return d;
+    }
+    return -1;
+}
+
+static TickResult fixed_ticks(const TickResult& manual, AxisLimits lim, bool datetime)
 {
     TickResult   out;
     const auto&  pos     = manual.positions;
@@ -2245,7 +2264,21 @@ static TickResult fixed_ticks(const TickResult& manual, AxisLimits lim)
         if (!std::isfinite(pos[i]) || pos[i] < lo - eps || pos[i] > hi + eps)
             continue;
         out.positions.push_back(pos[i]);
-        out.labels.push_back(own ? manual.labels[i] : format_tick_value(pos[i], spacing));
+        if (own)
+            out.labels.push_back(manual.labels[i]);
+    }
+    if (own || out.positions.empty())
+        return out;
+    if (datetime)
+        return label_datetime_ticks(std::move(out.positions));
+
+    const int decimals = decimals_for(out.positions, spacing);
+    for (double v : out.positions)
+    {
+        if (decimals < 0 || v == 0.0 || std::abs(v) >= 1e12)
+            out.labels.push_back(format_tick_value(v, spacing));
+        else
+            out.labels.push_back(format_tick_label(v, TickFormat{0.0, 0, decimals}));
     }
     return out;
 }
@@ -2274,7 +2307,7 @@ TickResult Axes::compute_x_ticks() const
 {
     auto lim = x_limits();
     if (manual_xticks_)
-        return fixed_ticks(*manual_xticks_, lim);
+        return fixed_ticks(*manual_xticks_, lim, x_datetime_);
     const auto opt = tick_options(series_, true, viewport_.w);
     if (xscale_ == ScaleType::Linear)
     {
@@ -2296,7 +2329,7 @@ TickResult Axes::compute_y_ticks() const
 {
     auto lim = y_limits();
     if (manual_yticks_)
-        return fixed_ticks(*manual_yticks_, lim);
+        return fixed_ticks(*manual_yticks_, lim, y_datetime_);
     const auto opt = tick_options(series_, false, viewport_.h);
     if (yscale_ == ScaleType::Linear)
     {

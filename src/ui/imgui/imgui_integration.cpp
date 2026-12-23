@@ -1,6 +1,7 @@
 #ifdef SPECTRA_USE_IMGUI
 
     #include "imgui_integration_internal.hpp"
+    #include "core/bidi.hpp"
 
     #include <filesystem>
     #include <algorithm>
@@ -2523,7 +2524,7 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
                     body_size,
                     ImVec2(x, text_y),
                     ui::to_imu32(colors.text_primary),
-                    shown.c_str());
+                    visual_order(shown).c_str());
         if (!detail.empty() && shown == label)
         {
             const float label_w =
@@ -2535,7 +2536,7 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
                             body_size,
                             ImVec2(dx, text_y),
                             ui::to_imu32(colors.text_tertiary),
-                            d.c_str());
+                            visual_order(d).c_str());
         }
         return clicked;
     };
@@ -2591,7 +2592,7 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
             if (row("##recent", icon, false, item.name, item.folder, item.kind))
                 clicked_recent = static_cast<int>(i);
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-                ImGui::SetTooltip("%s", item.path.c_str());
+                ImGui::SetTooltip("%s", visual_order(item.path).c_str());
             ImGui::PopID();
         }
     }

@@ -9,6 +9,7 @@
     #include "../native_dialog_policy.hpp"
     #include "../logs/log_browser_panel.hpp"
     #include "../topics/topics_panel.hpp"
+    #include "core/bidi.hpp"
     #include "ui/commands/series_ops.hpp"
     #include "ui/commands/series_combine.hpp"
     #include "ui/commands/series_transform.hpp"
@@ -597,10 +598,7 @@ bool ImGuiIntegration::draw_menu_rows(const std::vector<MenuItem>& items, int de
                         icon_col_u32,
                         glyph);
         }
-        dl->AddText(ImVec2(rmin.x + label_x, text_y),
-                    text_col,
-                    row.label.data(),
-                    row.label.data() + row.label.size());
+        dl->AddText(ImVec2(rmin.x + label_x, text_y), text_col, visual_order(row.label).c_str());
         if (is_submenu && font_icon_)
         {
             const char* glyph = ui::icon_str(ui::Icon::ChevronRight);

@@ -2,6 +2,7 @@
 
 #include <spectra/logger.hpp>
 
+#include "core/bidi.hpp"
 #include "ui/theme/design_tokens.hpp"
 #include "ui/theme/theme.hpp"
 
@@ -359,7 +360,9 @@ void TabBar::draw_tabs(const Rect& bounds, bool menus_open)
         draw_list->PushClipRect(ImVec2(title_x - 2, tl.y),
                                 ImVec2(title_x + title_w + 2, br.y),
                                 true);
-        draw_list->AddText(text_pos, to_imcol(text_col, text_alpha), tab.title.c_str());
+        draw_list->AddText(text_pos,
+                           to_imcol(text_col, text_alpha),
+                           visual_order(tab.title).c_str());
         draw_list->PopClipRect();
 
         // Close button (always show for closeable tabs)

@@ -1,6 +1,7 @@
 // data_sidebar.cpp — docked Data sidebar (ImGui view over DataSidebarModel).
 
 #include "ui/data_sidebar/data_sidebar.hpp"
+#include "core/bidi.hpp"
 
 #include <algorithm>
 #include <cfloat>
@@ -702,14 +703,14 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
             right_w = ImGui::CalcTextSize(right.c_str()).x;
             dl->AddText(ImVec2(p.x + avail - ui::tokens::SPACE_2 - right_w, ty),
                         ui::to_imu32(th.text_tertiary),
-                        right.c_str());
+                        visual_order(right).c_str());
             right_w += ui::tokens::SPACE_3;
         }
         dl->PopClipRect();
 
         const float label_max = p.x + avail - ui::tokens::SPACE_2 - right_w;
         dl->PushClipRect(p, ImVec2(std::max(x, label_max), p.y + row_h), true);
-        dl->AddText(ImVec2(x, ty), label_col, r.label.c_str());
+        dl->AddText(ImVec2(x, ty), label_col, visual_order(r.label).c_str());
         dl->PopClipRect();
 
         ImGui::PopID();

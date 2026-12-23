@@ -15,6 +15,7 @@
     #include "axis_readout.hpp"
     #include "crosshair_mapping.hpp"
     #include "overlay_text_fit.hpp"
+    #include "core/bidi.hpp"
     #include "ui/data/axis_link.hpp"
     #include "ui/input/input.hpp"
     #include "ui/theme/design_tokens.hpp"
@@ -271,7 +272,7 @@ bool CompareReadout::draw_for_axes(const Axes& axes,
                     font_sz,
                     ImVec2(ox + SWATCH + SWATCH_GAP, oy + text_dy),
                     to_u32(colors.text_secondary, opacity),
-                    names[i].c_str());
+                    visual_order(names[i]).c_str());
         // Values right-aligned so the digits line up.
         const float vw = measure(values[i]);
         fg->AddText(font,

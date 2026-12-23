@@ -2,6 +2,7 @@
 
 #include "log_browser_panel.hpp"
 
+#include "core/bidi.hpp"
 #include "ui/app/launch_files.hpp"
 #include "ui/data/csv_plot.hpp"
 #include "ui/data/time_axis.hpp"
@@ -619,7 +620,7 @@ bool LogBrowserPanel::draw_node(const OpenFile& file, const sl::LogFieldNode& no
             payload.file_id     = file.id;
             payload.field_index = static_cast<uint32_t>(node.field_index);
             ImGui::SetDragDropPayload(LOG_FIELD_DRAG_TYPE, &payload, sizeof(payload));
-            ImGui::TextUnformatted(field.full_name().c_str());
+            ImGui::TextUnformatted(visual_order(field.full_name()).c_str());
             ImGui::EndDragDropSource();
         }
         ImGui::SameLine();

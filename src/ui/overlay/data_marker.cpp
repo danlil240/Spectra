@@ -12,6 +12,7 @@
     #include "axis_readout.hpp"
     #include "measure_math.hpp"
     #include "readout_format.hpp"
+    #include "core/bidi.hpp"
     #include "ui/theme/theme.hpp"
     #include "ui/theme/theme_imgui.hpp"
     #include "ui/overlay/overlay_scale.hpp"
@@ -621,7 +622,11 @@ void DataMarkerManager::draw(const AxisMapping& map,
         float       ty   = box_top + k.pad_y;
         if (!m.series_label.empty())
         {
-            fg->AddText(font, k.font_size, ImVec2(tx, ty), text_col, m.series_label.c_str());
+            fg->AddText(font,
+                        k.font_size,
+                        ImVec2(tx, ty),
+                        text_col,
+                        spectra::visual_order(m.series_label).c_str());
             ty += tip.name_h + k.line_gap;
         }
         fg->AddText(font, k.font_size, ImVec2(tx, ty), text_dim, tip.coord.c_str());
@@ -729,7 +734,11 @@ void DataMarkerManager::draw_3d(const Axes3D& axes3d, float opacity, ImDrawList*
         float       ty   = box_top + k.pad_y;
         if (!m.series_label.empty())
         {
-            fg->AddText(font, k.font_size, ImVec2(tx, ty), text_col, m.series_label.c_str());
+            fg->AddText(font,
+                        k.font_size,
+                        ImVec2(tx, ty),
+                        text_col,
+                        spectra::visual_order(m.series_label).c_str());
             ty += tip.name_h + k.line_gap;
         }
         fg->AddText(font, k.font_size, ImVec2(tx, ty), text_dim, tip.coord.c_str());

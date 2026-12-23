@@ -11,6 +11,7 @@
     #include <vector>
 
     #include "imgui_integration_internal.hpp"
+    #include "core/bidi.hpp"
     #include "render/vulkan/vk_backend.hpp"
     #include "ui/dialogs/file_dialog.hpp"
     #include "ui/overlay/toast_queue.hpp"
@@ -323,7 +324,7 @@ void ImGuiIntegration::draw_toasts()
                         0.0f,
                         ImVec2(text_x, ty),
                         ui::to_imu32(c.text_primary, alpha),
-                        t.title.c_str(),
+                        visual_order(t.title).c_str(),
                         nullptr,
                         title_w);
 
@@ -346,7 +347,7 @@ void ImGuiIntegration::draw_toasts()
                             0.0f,
                             ImVec2(text_x, ty),
                             ui::to_imu32(c.text_secondary, alpha),
-                            t.detail.c_str(),
+                            visual_order(t.detail).c_str(),
                             nullptr,
                             text_w);
                 ty += ImGui::CalcTextSize(t.detail.c_str(), nullptr, false, text_w).y;
@@ -416,12 +417,12 @@ ImGuiIntegration::DocumentAnswer ImGuiIntegration::draw_document_modal(const cha
         ImGui::SameLine();
     }
     ImGui::PushFont(font_title_ ? font_title_ : ImGui::GetFont());
-    ImGui::TextUnformatted(q.headline.c_str());
+    ImGui::TextUnformatted(visual_order(q.headline).c_str());
     ImGui::PopFont();
     ImGui::Dummy(ImVec2(0, 2));
     ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_secondary, 1.0f));
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 400.0f);
-    ImGui::TextUnformatted(q.body.c_str());
+    ImGui::TextUnformatted(visual_order(q.body).c_str());
     ImGui::PopTextWrapPos();
     ImGui::PopStyleColor();
     ImGui::Dummy(ImVec2(0, ui::tokens::SPACE_3));

@@ -21,6 +21,7 @@
     #include "ui/imgui/widgets.hpp"
     #include "ui/overlay/readout_format.hpp"
     #include "ui/theme/icons.hpp"
+    #include "core/bidi.hpp"
     #include "ui/theme/theme.hpp"
 
 namespace spectra::ui
@@ -242,7 +243,7 @@ void DataEditor::draw(Figure& figure)
         {
             const Series* s = series_vec[i].get();
             return std::format("{} ({}) [{} pts]##series_{}",
-                               s->label().empty() ? "Unnamed" : s->label(),
+                               s->label().empty() ? "Unnamed" : visual_order(s->label()),
                                series_type_label(s),
                                get_point_count(s),
                                i);
@@ -385,9 +386,9 @@ void DataEditor::draw_series_selector(AxesBase& axes)
     std::string preview;
     if (current >= 0 && current < static_cast<int>(series_vec.size()))
     {
-        Series*     s   = series_vec[current].get();
-        const char* lbl = (s && !s->label().empty()) ? s->label().c_str() : "Unnamed";
-        preview         = std::format("{} ({})", lbl, series_type_label(s));
+        Series*           s   = series_vec[current].get();
+        const std::string lbl = (s && !s->label().empty()) ? visual_order(s->label()) : "Unnamed";
+        preview               = std::format("{} ({})", lbl, series_type_label(s));
     }
     else
     {
@@ -414,7 +415,7 @@ void DataEditor::draw_series_selector(AxesBase& axes)
             Series* s = series_vec[i].get();
             if (!s)
                 continue;
-            const char* lbl = s->label().empty() ? "Unnamed" : s->label().c_str();
+            const std::string lbl = s->label().empty() ? "Unnamed" : visual_order(s->label());
 
             // Color swatch before label
             auto   c = s->color();

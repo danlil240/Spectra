@@ -5,6 +5,7 @@
 #include <cstring>
 #include <fstream>
 
+#include "core/bidi.hpp"
 #include "font_fallback.hpp"
 
 #define STB_TRUETYPE_IMPLEMENTATION
@@ -840,10 +841,12 @@ void TextRenderer::draw_text(const std::string& text,
     float cursor_x = x + offset_x;
     float cursor_y = y + offset_y + fd.ascent * scale;
 
-    for (size_t i = 0; i < text.size();)
+    std::string            buffer;
+    const std::string_view shown = visual_order(text, buffer);
+    for (size_t i = 0; i < shown.size();)
     {
         uint32_t cp = 0;
-        i += decode_utf8(text, i, cp);
+        i += decode_utf8(shown, i, cp);
         const GlyphInfo* gp = glyph_for(static_cast<size_t>(size), cp);
         if (!gp)
             continue;
@@ -933,13 +936,15 @@ void TextRenderer::queue_math_text(std::vector<TextVertex>& target,
     {
         if (run.kind != mathtext::Run::Kind::Text)
             continue;
-        const float s        = scale * run.scale;
-        float       cursor_x = origin_x + run.x;
-        const float cursor_y = baseline - run.shift * shift_px;
-        for (size_t i = 0; i < run.text.size();)
+        const float            s        = scale * run.scale;
+        float                  cursor_x = origin_x + run.x;
+        const float            cursor_y = baseline - run.shift * shift_px;
+        std::string            buffer;
+        const std::string_view shown = visual_order(run.text, buffer);
+        for (size_t i = 0; i < shown.size();)
         {
             uint32_t cp = 0;
-            i += decode_utf8(run.text, i, cp);
+            i += decode_utf8(shown, i, cp);
             const GlyphInfo* gp = glyph_for(si, cp);
             if (!gp)
                 continue;
@@ -1008,10 +1013,12 @@ void TextRenderer::draw_text_depth(const std::string& text,
     float cursor_x = x + offset_x;
     float cursor_y = y + offset_y + fd.ascent * scale;
 
-    for (size_t i = 0; i < text.size();)
+    std::string            buffer;
+    const std::string_view shown = visual_order(text, buffer);
+    for (size_t i = 0; i < shown.size();)
     {
         uint32_t cp = 0;
-        i += decode_utf8(text, i, cp);
+        i += decode_utf8(shown, i, cp);
         const GlyphInfo* gp = glyph_for(static_cast<size_t>(size), cp);
         if (!gp)
             continue;
@@ -1082,10 +1089,12 @@ void TextRenderer::draw_text_rotated(const std::string& text,
     float cursor_x = x + offset_x;
     float cursor_y = y + offset_y + fd.ascent * scale;
 
-    for (size_t i = 0; i < text.size();)
+    std::string            buffer;
+    const std::string_view shown = visual_order(text, buffer);
+    for (size_t i = 0; i < shown.size();)
     {
         uint32_t cp = 0;
-        i += decode_utf8(text, i, cp);
+        i += decode_utf8(shown, i, cp);
         const GlyphInfo* gp = glyph_for(static_cast<size_t>(size), cp);
         if (!gp)
             continue;

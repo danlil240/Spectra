@@ -1332,6 +1332,15 @@ void Renderer::render_axes(AxesBase&   axes,
                     const Series3DGeometry g = module->geometry(*series_ptr);
                     prepare_mesh_sorted_indices(gpu, g.triangles, g.vertices, model_mat, cam);
                 }
+                using Kind = Series3DPrimitive::Kind;
+                if (!blends && (main.kind == Kind::Polyline || main.kind == Kind::Markers))
+                {
+                    opaque_entries.push_back(
+                        {series_ptr.get(), dist, {.pass = Series3DPart::Pass::Core}});
+                    transparent_entries.push_back(
+                        {series_ptr.get(), dist, {.pass = Series3DPart::Pass::Edge}});
+                    continue;
+                }
                 (blends ? transparent_entries : opaque_entries)
                     .push_back({series_ptr.get(), dist, {}});
                 continue;

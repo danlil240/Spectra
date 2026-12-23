@@ -740,16 +740,28 @@ class Renderer
     // A 3D series, or part of one (render_3d.cpp).
     struct Series3DPart
     {
+        // Opaque lines and markers have soft edges, which blend with what is
+        // behind them: their cores draw with the opaque series, their edges
+        // after all of those.  The values are those of line3d.frag.
+        enum class Pass : uint8_t
+        {
+            All,
+            Core,
+            Edge,
+        };
+
         int      part        = -1;      // see SeriesView
         bool     opaque_only = false;   // leave out what blends
         uint32_t first       = 0;       // of the part's indices, when count > 0
         uint32_t count       = 0;
+        Pass     pass        = Pass::All;
     };
     void render_series3d(Series& series, SeriesGpuData& gpu, const Series3DPart& part);
     // `overlay`: an accent over the series, drawn like opaque ones.
-    void                           draw_series3d_primitives(SeriesGpuData&             gpu,
-                                                            const SeriesPushConstants& base,
-                                                            bool                       overlay);
+    void draw_series3d_primitives(SeriesGpuData&             gpu,
+                                  const SeriesPushConstants& base,
+                                  bool                       overlay,
+                                  Series3DPart::Pass         pass = Series3DPart::Pass::All);
     void                           upload_series3d(Series& series, SeriesGpuData& gpu);
     bool                           draw_series_primitives(const Series&                    series,
                                                           SeriesGpuData&                   gpu,

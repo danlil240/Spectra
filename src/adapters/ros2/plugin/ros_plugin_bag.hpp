@@ -9,9 +9,16 @@
 // data.
 //
 // Threading: app thread (the player's callbacks run on it, from advance()).
+// start_open() opens the bag on a thread of its own, as a large bag or one on a
+// network drive takes long; advance() takes it over.
 
+#include <chrono>
 #include <cstdint>
+#include <deque>
+#include <functional>
+#include <future>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -30,7 +37,7 @@ class RosPluginBag
    public:
     // `core` must be init()ed and outlive this.
     explicit RosPluginBag(RosCore& core);
-    ~RosPluginBag();   // close()
+    ~RosPluginBag();   // close(); waits for a bag that is being opened
 
     RosPluginBag(const RosPluginBag&)            = delete;
     RosPluginBag& operator=(const RosPluginBag&) = delete;
@@ -38,7 +45,23 @@ class RosPluginBag
     // Opens a bag file or folder in place of the open one.  False with
     // `error` set when it is not a bag (the open bag then stays) or the
     // player cannot open it.
-    bool               open(const std::string& path, std::string& error);
+    bool open(const std::string& path, std::string& error);
+
+    // The same in the background: `done` is called from advance() with what open()
+    // would have given.  Until then the open bag stays and plays on.  In place of one
+    // that is still being opened, whose `done` is never called.
+    using Opened = std::function<void(bool ok, const std::string& error)>;
+    void start_open(const std::string& path, Opened done);
+    // Drops the bag that is being opened (rosbag2 cannot be interrupted: its thread
+    // ends when it is through).
+    void cancel_open();
+    bool is_opening() const { return opening_.valid(); }
+    // Its path and for how long; empty and 0 when none is being opened.
+    const std::string& opening_path() const { return opening_path_; }
+    double             opening_seconds() const;
+    // Runs `fn` when no bag is being opened (any more): at once, or from advance().
+    void when_opened(std::function<void()> fn);
+
     void               close();
     bool               is_open() const;
     const std::string& path() const { return path_; }
@@ -66,12 +89,28 @@ class RosPluginBag
     void fill_scene_frame(RosSceneFrame& frame) const;
 
    private:
+    struct Loaded;
+    using Opening = std::future<std::unique_ptr<Loaded>>;
+
+    // Opens the readers; on any thread.
+    static std::unique_ptr<Loaded> load(const std::string& path);
+    // In place of the open bag, which stays when the new one could not be opened.
+    bool install(Loaded& loaded, std::string& error);
+    void finish_open();
     void show_in(RosPanels& panels);
 
     RosCore&                core_;
     std::vector<RosPanels*> windows_;
     std::string             path_;
+    uint64_t                bytes_      = 0;   // on disk
     uint64_t                generation_ = 0;
+
+    Opening                               opening_;
+    std::string                           opening_path_;
+    std::chrono::steady_clock::time_point opening_since_;
+    Opened                                opened_;
+    std::deque<std::function<void()>>     when_opened_;
+    std::vector<Opening>                  dropped_;   // cancelled, not through yet
 
     std::map<uint64_t, RosPlotSpec> lines_;
     std::set<uint64_t>              unread_;

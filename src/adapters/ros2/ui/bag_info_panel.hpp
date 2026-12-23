@@ -49,7 +49,7 @@ struct BagTopicRow
 
 // ---------------------------------------------------------------------------
 // BagSummary — flattened metadata snapshot (plain struct, no ImGui).
-// Populated by open_bag() / refresh_summary() from BagMetadata.
+// Populated by open_bag() / show_bag() from BagMetadata.
 // Always valid to read (empty/zero fields when no bag is open).
 // ---------------------------------------------------------------------------
 
@@ -131,6 +131,10 @@ class BagInfoPanel
     // On failure summary().last_error contains a human-readable message.
     bool open_bag(const std::string& path);
 
+    // Show a bag that its owner has opened.  `size` is its size on disk in bytes, for
+    // storages that do not tell it.
+    void show_bag(const BagMetadata& metadata, const std::string& path, uint64_t size);
+
     // Close the current bag and reset state.
     void close_bag();
 
@@ -195,10 +199,6 @@ class BagInfoPanel
     // ------------------------------------------------------------------
     // Internal helpers (public for unit-testing)
     // ------------------------------------------------------------------
-
-    // Build a BagSummary from the currently open BagReader.
-    // Called automatically by open_bag(); exposed for testing.
-    void refresh_summary();
 
     // Fire the select callback for the row at `index` (bounds-checked).
     void select_row(int index);

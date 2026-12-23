@@ -90,10 +90,7 @@ bool BagInfoPanel::open_bag(const std::string& path)
         return false;
     }
 
-    refresh_summary();
-
-    if (opened_cb_)
-        opened_cb_(path);
+    show_bag(reader_.metadata(), path, bag_size_on_disk(path));
 
     // Release storage — BagPlayer owns live playback; keeping two SQLite readers
     // on the same bag directory can deadlock on some platforms.
@@ -125,20 +122,14 @@ bool BagInfoPanel::is_bag_path(const std::string& path)
 }
 
 // ---------------------------------------------------------------------------
-// refresh_summary — build BagSummary from reader state
+// show_bag — build BagSummary from the metadata
 // ---------------------------------------------------------------------------
 
-void BagInfoPanel::refresh_summary()
+void BagInfoPanel::show_bag(const BagMetadata& m, const std::string& path, uint64_t size)
 {
-    summary_ = BagSummary{};
-
-    if (!reader_.is_open())
-    {
-        summary_.last_error = reader_.last_error();
-        return;
-    }
-
-    const BagMetadata& m = reader_.metadata();
+    summary_        = BagSummary{};
+    selected_index_ = -1;
+    open_path_      = path;
 
     summary_.is_open         = true;
     summary_.path            = m.path;
@@ -148,8 +139,8 @@ void BagInfoPanel::refresh_summary()
     summary_.end_time_sec    = m.end_time_sec();
     summary_.message_count   = m.message_count;
     summary_.compressed_size = m.compressed_size;
-    if (summary_.compressed_size == 0 && !open_path_.empty())
-        summary_.compressed_size = bag_size_on_disk(open_path_);
+    if (summary_.compressed_size == 0)
+        summary_.compressed_size = size;
 
     summary_.topics.reserve(m.topics.size());
     for (const auto& t : m.topics)
@@ -165,6 +156,9 @@ void BagInfoPanel::refresh_summary()
     std::sort(summary_.topics.begin(),
               summary_.topics.end(),
               [](const BagTopicRow& a, const BagTopicRow& b) { return a.name < b.name; });
+
+    if (opened_cb_)
+        opened_cb_(path);
 }
 
 // ---------------------------------------------------------------------------

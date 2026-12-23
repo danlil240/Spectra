@@ -43,43 +43,31 @@ BagPlayer::~BagPlayer()
 
 bool BagPlayer::open(const std::string& bag_path, const std::vector<std::string>& topics)
 {
-    std::lock_guard<std::mutex> lk(mutex_);
-
     // Close any existing bag first.
-    if (open_)
+    close();
+    BagReader reader;
+    if (!reader.open(bag_path))
     {
-        // (Internal close without locking again.)
-        reader_.close();
-        lookahead_msg_.reset();
-        open_                  = false;
-        state_                 = PlayerState::Stopped;
-        playhead_sec_          = 0.0;
-        bag_time_ns_           = 0;
-        total_injected_        = 0;
-        total_decode_failures_ = 0;
-        topic_fields_.clear();
-    }
-
-    if (!reader_.open(bag_path))
-    {
-        last_error_ = reader_.last_error();
+        std::lock_guard<std::mutex> lk(mutex_);
+        last_error_ = reader.last_error();
         return false;
     }
+    if (!topics.empty())
+        reader.set_topic_filter(topics);
+    open(std::move(reader), bag_path);
+    return true;
+}
 
+void BagPlayer::open(BagReader&& reader, const std::string& bag_path)
+{
+    close();
+    std::lock_guard<std::mutex> lk(mutex_);
+    std::swap(reader_, reader);
     bag_path_    = bag_path;
     metadata_    = reader_.metadata();
     bag_time_ns_ = metadata_.start_time_ns;
     open_        = true;
     last_error_.clear();
-    playhead_sec_          = 0.0;
-    total_injected_        = 0;
-    total_decode_failures_ = 0;
-
-    // Apply topic filter to reader.
-    if (!topics.empty())
-        reader_.set_topic_filter(topics);
-
-    return true;
 }
 
 void BagPlayer::close()

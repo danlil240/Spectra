@@ -25,7 +25,9 @@ class BagDisplaySync
 
     // Opens the bag and reads its metadata only; no message is read until the
     // first sync_to_playhead() that needs one.
-    bool        open(const std::string& bag_path);
+    bool open(const std::string& bag_path);
+    // The same with a reader that has `bag_path` open already.
+    void        open(BagReader&& reader, const std::string& bag_path);
     void        close();
     bool        is_open() const noexcept { return open_; }
     std::string bag_path() const { return bag_path_; }

@@ -111,6 +111,8 @@ std::vector<std::string> file_dialog_zenity_args(const FileDialogRequest& req)
         args.emplace_back("--save");
         args.emplace_back("--confirm-overwrite");
     }
+    else if (req.kind == FileDialogRequest::Kind::Folder)
+        args.emplace_back("--directory");
     args.emplace_back("--title=" + req.title);
     args.emplace_back("--filename=" + file_dialog_default_path(req));
     if (!req.patterns.empty())
@@ -128,8 +130,9 @@ std::vector<std::string> file_dialog_zenity_args(const FileDialogRequest& req)
 std::vector<std::string> file_dialog_kdialog_args(const FileDialogRequest& req)
 {
     std::vector<std::string> args = {"kdialog", "--title", req.title};
-    args.emplace_back(req.kind == FileDialogRequest::Kind::Save ? "--getsavefilename"
-                                                                : "--getopenfilename");
+    args.emplace_back(req.kind == FileDialogRequest::Kind::Save     ? "--getsavefilename"
+                      : req.kind == FileDialogRequest::Kind::Folder ? "--getexistingdirectory"
+                                                                    : "--getopenfilename");
     args.push_back(file_dialog_default_path(req));
     if (!req.patterns.empty())
     {
@@ -208,6 +211,15 @@ PromptValidation validate_prompt_path(const FileDialogRequest& req,
     std::error_code ec;
     p = p.lexically_normal();
 
+    if (req.kind == FileDialogRequest::Kind::Folder)
+    {
+        v.ok = fs::is_directory(p, ec);
+        if (v.ok)
+            v.path = p.has_filename() ? p.string() : p.parent_path().string();
+        else
+            v.message = "Folder not found: " + p.string();
+        return v;
+    }
     if (req.kind == FileDialogRequest::Kind::Open)
     {
         if (fs::is_directory(p, ec))
@@ -647,7 +659,9 @@ void FileDialogService::request(FileDialogRequest req, Callback on_accept)
         filters.push_back(p.c_str());
     const std::string start = file_dialog_default_path(request_);
     const char*       desc  = request_.description.empty() ? nullptr : request_.description.c_str();
-    const char*       result = request_.kind == FileDialogRequest::Kind::Save
+    const char*       result = request_.kind == FileDialogRequest::Kind::Folder
+                                   ? tinyfd_selectFolderDialog(request_.title.c_str(), start.c_str())
+                               : request_.kind == FileDialogRequest::Kind::Save
                                    ? tinyfd_saveFileDialog(request_.title.c_str(),
                                                      start.c_str(),
                                                      static_cast<int>(filters.size()),
@@ -746,7 +760,9 @@ std::optional<std::string> FileDialogService::run_blocking(const FileDialogReque
         filters.push_back(p.c_str());
     const std::string start  = file_dialog_default_path(req);
     const char*       desc   = req.description.empty() ? nullptr : req.description.c_str();
-    const char*       result = req.kind == FileDialogRequest::Kind::Save
+    const char*       result = req.kind == FileDialogRequest::Kind::Folder
+                                   ? tinyfd_selectFolderDialog(req.title.c_str(), start.c_str())
+                               : req.kind == FileDialogRequest::Kind::Save
                                    ? tinyfd_saveFileDialog(req.title.c_str(),
                                                      start.c_str(),
                                                      static_cast<int>(filters.size()),
@@ -1051,6 +1067,17 @@ void ask_open_path_async(const std::string&                      title,
     req.patterns    = std::move(patterns);
     req.description = description;
     req.start_dir   = start_dir;
+    FileDialogService::instance().request(std::move(req), std::move(on_path));
+}
+
+void ask_open_folder_async(const std::string&                      title,
+                           const std::string&                      start_dir,
+                           std::function<void(const std::string&)> on_path)
+{
+    FileDialogRequest req;
+    req.kind      = FileDialogRequest::Kind::Folder;
+    req.title     = title;
+    req.start_dir = start_dir;
     FileDialogService::instance().request(std::move(req), std::move(on_path));
 }
 

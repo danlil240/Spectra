@@ -69,6 +69,22 @@ bool RosBagPlots::shows_bag(const Axes& ax) const
                        });
 }
 
+std::string RosBagPlots::loading_text(const Axes& ax) const
+{
+    if (!loader_ || bag_.generation() != bag_generation_)
+        return {};
+    const auto waits = [&](const auto& s)
+    {
+        return s
+               && std::ranges::any_of(pending_,
+                                      [&](const Pending& p)
+                                      { return p.instance == s->instance_id(); });
+    };
+    if (std::ranges::any_of(ax.series(), waits))
+        return "Loading " + std::to_string(static_cast<int>(loader_->progress() * 100.0)) + " %";
+    return ax.twin() ? loading_text(*ax.twin()) : std::string();
+}
+
 void RosBagPlots::forget_old_bag()
 {
     if (bag_.generation() == bag_generation_)

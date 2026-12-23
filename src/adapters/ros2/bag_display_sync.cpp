@@ -106,6 +106,14 @@ bool BagDisplaySync::open(const std::string& bag_path)
     return true;
 }
 
+void BagDisplaySync::open(BagReader&& reader, const std::string& bag_path)
+{
+    close();
+    std::swap(reader_, reader);
+    bag_path_ = bag_path;
+    open_     = true;
+}
+
 void BagDisplaySync::close()
 {
     reader_.close();
@@ -485,6 +493,7 @@ bool BagDisplaySync::open(const std::string&)
 {
     return false;
 }
+void BagDisplaySync::open(BagReader&&, const std::string&) {}
 void BagDisplaySync::close() {}
 void BagDisplaySync::reset_playback_state(TfBuffer&, std::vector<DisplayPlugin*>&) {}
 void BagDisplaySync::load_static_transforms() {}

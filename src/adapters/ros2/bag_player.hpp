@@ -112,6 +112,9 @@ class BagPlayer
     // Optionally restrict playback to the given topics (empty = all).
     // Returns true on success; false sets last_error().
     bool open(const std::string& bag_path, const std::vector<std::string>& topics = {});
+    // The same with a reader that has `bag_path` open already (another thread may have
+    // opened it).
+    void open(BagReader&& reader, const std::string& bag_path);
 
     // Close the bag and reset to Stopped state.
     void close();

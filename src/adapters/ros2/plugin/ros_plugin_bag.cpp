@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <filesystem>
 #include <system_error>
+#include <utility>
 
+#include "bag_disk_size.hpp"
 #include "bag_player.hpp"
 #include "bag_reader.hpp"
 #include "ros_core.hpp"
@@ -32,6 +34,7 @@ RosPluginBag::RosPluginBag(RosCore& core) : core_(core)
 
 RosPluginBag::~RosPluginBag()
 {
+    cancel_open();
     close();
     if (BagPlayer* player = core_.bag_player())
         player->set_on_raw_message({});
@@ -43,7 +46,103 @@ bool RosPluginBag::is_open() const
     return player && player->is_open();
 }
 
+struct RosPluginBag::Loaded
+{
+    std::string path;
+    BagReader   player;
+    BagReader   scene;
+    uint64_t    bytes = 0;
+    std::string error;   // empty: both readers are open
+};
+
+std::unique_ptr<RosPluginBag::Loaded> RosPluginBag::load(const std::string& path)
+{
+    auto loaded  = std::make_unique<Loaded>();
+    loaded->path = path;
+    std::error_code ec;
+    if (path.empty() || !std::filesystem::exists(path, ec))
+    {
+        loaded->error = "No such file: " + path;
+        return loaded;
+    }
+    for (BagReader* reader : {&loaded->player, &loaded->scene})
+    {
+        if (reader->open(path))
+            continue;
+        loaded->error = reader->last_error();
+        if (loaded->error.empty())
+            loaded->error = "Not a ROS 2 bag: " + path;
+        return loaded;
+    }
+    loaded->bytes = bag_size_on_disk(path);
+    return loaded;
+}
+
 bool RosPluginBag::open(const std::string& path, std::string& error)
+{
+    cancel_open();
+    return install(*load(path), error);
+}
+
+void RosPluginBag::start_open(const std::string& path, Opened done)
+{
+    cancel_open();
+    opening_path_  = path;
+    opening_since_ = std::chrono::steady_clock::now();
+    opened_        = std::move(done);
+    opening_       = std::async(std::launch::async, &RosPluginBag::load, path);
+}
+
+void RosPluginBag::cancel_open()
+{
+    if (opening_.valid())
+        dropped_.push_back(std::move(opening_));
+    opening_ = {};
+    opening_path_.clear();
+    opened_ = {};
+}
+
+double RosPluginBag::opening_seconds() const
+{
+    if (!is_opening())
+        return 0.0;
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - opening_since_).count();
+}
+
+void RosPluginBag::when_opened(std::function<void()> fn)
+{
+    if (is_opening() || !when_opened_.empty())
+        when_opened_.push_back(std::move(fn));
+    else
+        fn();
+}
+
+void RosPluginBag::finish_open()
+{
+    const auto through = [](const Opening& o)
+    { return o.wait_for(std::chrono::seconds(0)) == std::future_status::ready; };
+    std::erase_if(dropped_, through);
+
+    if (is_opening() && through(opening_))
+    {
+        const std::unique_ptr<Loaded> loaded = opening_.get();
+        const Opened                  done   = std::exchange(opened_, {});
+        opening_path_.clear();
+        std::string error;
+        const bool  ok = install(*loaded, error);
+        if (done)
+            done(ok, error);
+    }
+    // One of them may open another bag, which the next ones wait for.
+    while (!is_opening() && !when_opened_.empty())
+    {
+        const std::function<void()> fn = std::move(when_opened_.front());
+        when_opened_.pop_front();
+        fn();
+    }
+}
+
+bool RosPluginBag::install(Loaded& loaded, std::string& error)
 {
     BagPlayer* player = core_.bag_player();
     if (!player)
@@ -51,30 +150,16 @@ bool RosPluginBag::open(const std::string& path, std::string& error)
         error = "ROS 2 bags are not available in this build";
         return false;
     }
-    std::error_code ec;
-    if (path.empty() || !std::filesystem::exists(path, ec))
+    // Not a bag (an MCAP file of another kind, say): the open bag stays.
+    if (!loaded.error.empty())
     {
-        error = "No such file: " + path;
+        error = loaded.error;
         return false;
-    }
-    {
-        // Not a bag (an MCAP file of another kind, say): the open bag stays.
-        BagReader probe;
-        if (!probe.open(path))
-        {
-            error = probe.last_error().empty() ? "Not a ROS 2 bag: " + path : probe.last_error();
-            return false;
-        }
     }
     close();
-    if (!player->open(path))
-    {
-        error = player->last_error();
-        if (error.empty())
-            error = "Not a ROS 2 bag: " + path;
-        return false;
-    }
-    path_ = path;
+    player->open(std::move(loaded.player), loaded.path);
+    path_  = loaded.path;
+    bytes_ = loaded.bytes;
     ++generation_;
     lines_.clear();
     unread_.clear();
@@ -83,7 +168,7 @@ bool RosPluginBag::open(const std::string& path, std::string& error)
     core_.tf().stop();
     core_.tf().buffer().clear();
     if (BagDisplaySync* sync = core_.bag_display_sync())
-        sync->open(path);
+        sync->open(std::move(loaded.scene), path_);
     for (RosPanels* panels : windows_)
         show_in(*panels);
     return true;
@@ -105,9 +190,11 @@ std::string RosPluginBag::topic_type(const std::string& topic) const
 void RosPluginBag::show_in(RosPanels& panels)
 {
     panels.set_bag_mode(true);
-    panels.bag_info().open_bag(path_);
     if (const BagPlayer* player = core_.bag_player())
+    {
+        panels.bag_info().show_bag(player->metadata(), path_, bytes_);
         panels.set_bag_playhead(player->playhead_sec());
+    }
 }
 
 void RosPluginBag::close()
@@ -143,6 +230,7 @@ void RosPluginBag::close()
 
 void RosPluginBag::advance(double dt)
 {
+    finish_open();
     BagPlayer* player = core_.bag_player();
     if (!player || !player->is_open())
         return;

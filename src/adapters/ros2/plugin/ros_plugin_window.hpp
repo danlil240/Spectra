@@ -59,6 +59,9 @@ class RosPluginWindow final : public RosPanelActions
 
     // A bag opened from this window: Bag Playback shows, the status says so.
     void bag_opened(const std::string& path);
+    // Runs `fn` once no bag is being opened, at once when none is: what it plots then
+    // shows the recording.  Not when the window is gone by then.
+    void when_bag_opened(std::function<void()> fn);
 
     // The panels and plots of a session file, in figures of their own.  False
     // when it cannot be read (a notification says why).
@@ -124,7 +127,10 @@ class RosPluginWindow final : public RosPanelActions
     void with_new_figure(std::function<void(Figure&)> fn);
 
     // What the command line asked for (the first window of the process).
+    // The progress over the plots that wait for their data from the bag.
+    void draw_bag_loading();
     void apply_start(const RosStartArgs& start);
+    void apply_start_config(const RosStartConfig& cfg);
 
     // What a file stores of ROS (ros_plugin_window_state.cpp).  Settings:
     // clocks, history, displays, the 3D view, the bag.  A session has the
@@ -132,6 +138,7 @@ class RosPluginWindow final : public RosPanelActions
     RosSavedState capture_settings() const;
     void          apply_settings(const RosSavedState& state);
     void          apply_session(const RosSavedState& state);
+    void          add_session_figures(const std::vector<RosSession>& figures);
     // The last session of the ROS application, in the user's config folder.
     bool restore_last_session();
     // For Spectra files; "" when nothing of ROS is in this window.

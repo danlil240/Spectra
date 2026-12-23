@@ -90,6 +90,8 @@ struct WindowContext
     // Created hidden; WindowManager::show_new_window() shows it.
     bool awaiting_first_frame = false;
     bool positioned           = false;   // at a place we chose, not the window system
+    // Minimised at the last look (SessionRuntime::tick): updated, not drawn.
+    bool minimized    = false;
     bool should_close = false;
 
     // Window state

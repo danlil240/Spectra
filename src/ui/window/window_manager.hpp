@@ -295,6 +295,14 @@ class WindowManager
     // Returns true if a preview window exists (or creation is pending).
     bool has_preview_window() const;
 
+    // True when nothing of @p wctx can be on screen: it is minimised, or its
+    // drawing area is empty (Windows does that to a minimised window).
+    bool        is_minimized(const WindowContext& wctx) const;
+    static bool nothing_visible(bool iconified, int width, int height)
+    {
+        return iconified || width <= 0 || height <= 0;
+    }
+
     // Get the current preview window (nullptr if none).
     WindowContext* preview_window() const;
 

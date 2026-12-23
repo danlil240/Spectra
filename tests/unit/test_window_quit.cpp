@@ -451,4 +451,12 @@ TEST_F(WindowQuit, NewWindowIsShownWithItsFirstFrame)
     EXPECT_EQ(glfwGetWindowAttrib(glfw_win, GLFW_VISIBLE), GLFW_TRUE);
 }
 
+TEST_F(WindowQuit, NothingOfAMinimisedWindowIsVisible)
+{
+    EXPECT_FALSE(WindowManager::nothing_visible(false, 640, 480));
+    EXPECT_TRUE(WindowManager::nothing_visible(true, 640, 480));
+    EXPECT_TRUE(WindowManager::nothing_visible(false, 0, 0)) << "minimised on Windows";
+    EXPECT_FALSE(app_->window_manager()->is_minimized(*app_->window_manager()->windows().front()));
+}
+
 #endif   // SPECTRA_USE_GLFW && SPECTRA_USE_IMGUI

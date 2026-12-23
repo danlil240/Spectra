@@ -279,8 +279,16 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                 continue;
             }
 
+            // A minimised window goes on (its on_frame may collect data) but is
+            // not drawn: Windows cannot present to it, and trying again and
+            // again kept a CPU core busy.  A capture still gets its frame.
             if (wctx->awaiting_first_frame)
                 redraw_tracker_.mark_dirty("first frame");
+            const bool minimized = window_mgr->is_minimized(*wctx);
+            if (wctx->minimized && !minimized)
+                redraw_tracker_.mark_dirty("restored");
+            wctx->minimized = minimized;
+
             // OS title follows the active figure ("<figure> — Spectra").
             window_mgr->sync_window_title(*wctx);
 
@@ -652,6 +660,14 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             window_mgr->show_new_window(*wctx);
 
             bool rendered = false;
+            if (wctx->minimized && !vk->has_pending_capture())
+            {
+                if (win_fs.imgui_frame_started)
+                    ImGui::EndFrame();
+                win_fs.imgui_frame_started = false;
+                rendered                   = true;
+            }
+            else
             {
                 SPECTRA_PROFILE_SCOPE(profiler_, "win_render");
                 rendered = win_rt_.render(*wctx->ui_ctx, win_fs, &profiler_);

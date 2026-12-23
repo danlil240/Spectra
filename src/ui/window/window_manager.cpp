@@ -196,6 +196,27 @@ void WindowManager::rebuild_active_list()
     }
 }
 
+bool WindowManager::is_minimized(const WindowContext& wctx) const
+{
+    if (!wctx.glfw_window)
+        return false;
+#ifdef SPECTRA_USE_GLFW
+    auto* win = static_cast<GLFWwindow*>(wctx.glfw_window);
+    int   w   = 0;
+    int   h   = 0;
+    glfwGetFramebufferSize(win, &w, &h);
+    return nothing_visible(glfwGetWindowAttrib(win, GLFW_ICONIFIED) == GLFW_TRUE, w, h);
+#elif defined(SPECTRA_USE_SDL3)
+    auto* win = static_cast<SDL_Window*>(wctx.glfw_window);
+    int   w   = 0;
+    int   h   = 0;
+    SDL_GetWindowSizeInPixels(win, &w, &h);
+    return nothing_visible((SDL_GetWindowFlags(win) & SDL_WINDOW_MINIMIZED) != 0, w, h);
+#else
+    return false;
+#endif
+}
+
 bool WindowManager::dispatch_file_drop(uint32_t window_id, const char* path)
 {
     if (!file_drop_handler_ || !path || path[0] == '\0')

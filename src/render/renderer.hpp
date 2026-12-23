@@ -73,8 +73,9 @@ LineDrawRange compute_line_draw_range(const data::SampleView& x,
 // line's data points the draw range may cover.  A plain line has its points
 // in the ssbo, so `n` is bounded by what was uploaded.  An M4-decimated line
 // holds only the kept vertices (far fewer than its points) while the range is
-// still found in data-point space, so `n` is the line's point count.
-size_t line_draw_point_limit(size_t point_count, size_t uploaded_count, bool decimated);
+// still found in data-point space, so `n` is the line's point count.  The same
+// goes for a line of which only a part is uploaded.
+size_t line_draw_point_limit(size_t point_count, size_t uploaded_count, bool partial);
 
 // Layout size and pixel scale for exporting a figure at export_width x export_height.
 // An export larger than the figure is a HiDPI export: the figure keeps (about) its own
@@ -380,6 +381,10 @@ class Renderer
     // True when `line` would be M4-decimated for `view` (Auto mode, sorted x,
     // no markers, far more visible points than pixel columns).
     static bool line_wants_m4(const LineSeries& line, const LineView& view);
+    // True when only the points near `view` are uploaded: a long line that is
+    // decimated in wider views.  All of its points would be one slow frame at the
+    // zoom where decimation ends.
+    static bool line_wants_window(const LineSeries& line, const LineView& view);
 
     void render_series(Series&             series,
                        const Rect&         viewport,
@@ -671,6 +676,9 @@ class Renderer
         // (steps with markers) the data points for the markers at marker_base.
         bool      line_transformed  = false;
         bool      line_decimated    = false;
+        // The line vertices are the data points from line_window_first on.
+        bool      line_window       = false;
+        uint32_t  line_window_first = 0;
         DrawStyle line_draw_style   = DrawStyle::Default;
         uint32_t  line_vertex_count = 0;
         uint32_t  marker_base       = 0;
@@ -728,6 +736,11 @@ class Renderer
                               ScaleType      xscale,
                               ScaleType      yscale);
     // Segment range of a line's ssbo to draw for the visible data points.
+    // The points of a line that `view` shows, with one more on each side.
+    static LineDrawRange line_points_in_view(const LineSeries& line, const LineView& view);
+    static bool          line_window_covers(const LineSeries&    line,
+                                            const SeriesGpuData& gpu,
+                                            const LineView&      view);
     static LineDrawRange line_segments_to_draw(const SeriesGpuData& gpu,
                                                const LineDrawRange& range);
 

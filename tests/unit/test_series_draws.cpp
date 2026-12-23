@@ -1034,6 +1034,62 @@ TEST(SeriesDraws, ZoomingIntoALongChunkedLineShowsItsSamples)
     EXPECT_EQ(backend.points.size() / 2, 103u) << "101 in view and one on each side";
 }
 
+// A plain line too: its other samples stay out of the frame that zooms in, and
+// panning shows the samples in view, with and without an upload.
+TEST(SeriesDraws, ZoomingIntoALongLineUploadsOnlyWhatIsNear)
+{
+    Figure             fig({.width = 1200, .height = 800});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x(400'000);
+    std::iota(x.begin(), x.end(), 0.0f);
+    auto& line           = ax.line(x, x);
+    fig.legend().visible = false;
+    ax.xlim(0.0, 400'000.0);
+    ax.ylim(0.0, 400'000.0);
+    fig.compute_layout();
+
+    PointsBackend    backend;
+    ui::ThemeManager theme;
+    Renderer         renderer{backend, theme};
+    ASSERT_TRUE(renderer.init());
+    renderer.render_figure_content(fig);
+
+    // Samples first and last of the line drawn for a view of [from, from + 500].
+    const auto expect_drawn = [&](double from)
+    {
+        SCOPED_TRACE(from);
+        ax.xlim(from, from + 500.0);
+        backend.draws.clear();
+        renderer.render_figure_content(fig);
+        const auto draws = backend.series_draws();
+        ASSERT_EQ(draws.size(), 1u);
+        const size_t first = draws[0].first / 6;
+        const size_t last  = first + draws[0].vertices / 6;
+        ASSERT_LT(2 * last, backend.points.size());
+        const double centre = from + 250.0 + draws[0].pc.data_offset_x;
+        const double end    = static_cast<double>(line.point_count()) - 1.0;
+        EXPECT_NEAR(backend.points[2 * first] + centre, std::max(from - 1.0, 0.0), 0.05);
+        EXPECT_NEAR(backend.points[2 * last] + centre, std::min(from + 501.0, end), 0.05);
+    };
+    expect_drawn(200'000.0);
+    EXPECT_LT(backend.points.size() / 2, 20'000u);
+    const size_t uploads = backend.point_uploads;
+    expect_drawn(200'300.0);
+    expect_drawn(199'500.0);
+    EXPECT_EQ(backend.point_uploads, uploads) << "still near";
+    expect_drawn(300'000.0);
+    EXPECT_EQ(backend.point_uploads, uploads + 1);
+    expect_drawn(0.0);
+    expect_drawn(399'700.0);
+
+    // New samples, and a style that needs every one of them.
+    line.append(400'000.0f, 0.0f);
+    expect_drawn(399'700.0);
+    line.marker_style(MarkerStyle::Circle);
+    renderer.render_figure_content(fig);
+    EXPECT_EQ(backend.points.size() / 2, line.point_count());
+}
+
 // The limits of a log axis are data values, not positions on the axis.
 TEST(SeriesDraws, ALongChunkedLineOnALogAxisDrawsTheSamplesInView)
 {

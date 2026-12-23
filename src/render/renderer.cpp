@@ -1545,6 +1545,10 @@ void Renderer::render_axes(AxesBase&   axes,
                             || gpu.decim_x_max != line_view_.x_max
                             || gpu.decim_columns != line_view_.columns)))
                     need_upload = true;
+                const bool window = line_wants_window(*line, line_view_);
+                if (window != gpu.line_window
+                    || (window && !line_window_covers(*line, gpu, line_view_)))
+                    need_upload = true;
             }
             if (axes2d && gpu.view_points
                 && (gpu.view_x_min != line_view_.x_min || gpu.view_x_max != line_view_.x_max))

@@ -110,6 +110,8 @@ summarise the main changes rather than listing every commit.
   It now starts without the ROS 2 add-on, and the Plugins panel says what is missing.
 - A figure shown in two embedded views at once was drawn in only one of them, or without its latest
   changes.
+- CMake stops with an explanation when `SPECTRA_USE_IMGUI` or every window backend is off. Such a build
+  never compiled.
 
 ## [0.7.0] - 2026-12-22
 

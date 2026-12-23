@@ -337,6 +337,8 @@ class EmbedSurface
 
     // CPU readback mode: render one frame and write RGBA pixels into the
     // caller's buffer.  Buffer must be at least width() * height() * 4 bytes.
+    // With a background alpha below 1 the pixels are translucent, colour not
+    // premultiplied.
     // Returns false on render or readback failure.
     bool render_to_buffer(uint8_t* out_rgba);
 
@@ -405,14 +407,19 @@ class EmbedSurface
 
     // ── Callbacks ───────────────────────────────────────────────────────
 
-    // Called when Spectra's internal state changes and a repaint is needed.
-    // Use this for on-demand rendering instead of constant polling.
+    // Called when a repaint is needed: after input, a change through this class,
+    // and from update() while something animates or a frame callback runs.
+    // Use this for on-demand rendering instead of constant polling: draw, and
+    // call update() with every drawing.  Not called for data, axes or figures
+    // that the host changes itself.
     void set_redraw_callback(RedrawCallback cb);
 
     // Called when the cursor shape should change (e.g. crosshair during hover).
     void set_cursor_change_callback(CursorChangeCallback cb);
 
-    // Called when a tooltip should be shown/hidden.
+    // Called when the hover tooltip appears, changes or goes (empty text).
+    // x / y: the hovered point in framebuffer pixels.  Hovering is part of the
+    // UI: it needs show_imgui_chrome.  2D axes only.
     void set_tooltip_callback(TooltipCallback cb);
 
     // Per-step frame callback.  Invoked inside update(dt) with the

@@ -22,6 +22,8 @@
     #include <spectra/figure_registry.hpp>
     #include <spectra/series.hpp>
     #include <spectra/series3d.hpp>
+    #include <spectra/series_shapes.hpp>
+    #include <spectra/series_shapes3d.hpp>
     #include <sstream>
     #include <string>
     #include <thread>
@@ -178,6 +180,20 @@ TEST(FigureFingerprint, AxisAndMaterialSettingsAreEdits)
     edits("fog");
     mesh.shininess(8.0f);
     edits("material");
+
+    // Shapes are properties too, but count through the series' generation.
+    auto& flat = ax.shapes();
+    flat.rect(0.0f, 0.0f, 1.0f, 1.0f);
+    edits("shape");
+    flat.fill_opacity(0.3f);
+    edits("shape opacity");
+    flat.clear_shapes();
+    edits("shapes removed");
+    auto& solid = a3.shapes3d();
+    solid.add_shape(ShapeDef3D{});
+    edits("3D shape");
+    solid.clear_shapes();
+    edits("3D shapes removed");
 
     a3.camera().azimuth += 10.0f;
     a3.camera().update_position_from_orbit();

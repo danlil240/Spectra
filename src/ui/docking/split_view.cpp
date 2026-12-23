@@ -294,10 +294,10 @@ void SplitPane::compute_layout(const Rect& bounds)
     if (split_direction_ == SplitDirection::Horizontal)
     {
         // Left | Right
-        const float split_x = split_position();
-        float first_w  = split_x - bounds_.x - half_splitter;
-        float second_x = split_x + half_splitter;
-        float second_w = bounds_.x + bounds_.w - second_x;
+        const float split_x  = split_position();
+        float       first_w  = split_x - bounds_.x - half_splitter;
+        float       second_x = split_x + half_splitter;
+        float       second_w = bounds_.x + bounds_.w - second_x;
 
         first_w  = std::max(first_w, 0.0f);
         second_w = std::max(second_w, 0.0f);
@@ -314,10 +314,10 @@ void SplitPane::compute_layout(const Rect& bounds)
     else
     {
         // Top / Bottom
-        const float split_y = split_position();
-        float first_h  = split_y - bounds_.y - half_splitter;
-        float second_y = split_y + half_splitter;
-        float second_h = bounds_.y + bounds_.h - second_y;
+        const float split_y  = split_position();
+        float       first_h  = split_y - bounds_.y - half_splitter;
+        float       second_y = split_y + half_splitter;
+        float       second_h = bounds_.y + bounds_.h - second_y;
 
         first_h  = std::max(first_h, 0.0f);
         second_h = std::max(second_h, 0.0f);

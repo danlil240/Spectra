@@ -338,7 +338,7 @@ struct TipBox
 {
     size_t      index = 0;              // into the marker list
     float       sx = 0.0f, sy = 0.0f;   // the point
-    std::string name;    // cut to fit when long; empty: no name line
+    std::string name;                   // cut to fit when long; empty: no name line
     std::string coord;
     std::string deriv;   // empty: no slope line
     float       name_h = 0.0f, coord_h = 0.0f;

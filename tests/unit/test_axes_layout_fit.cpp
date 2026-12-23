@@ -610,8 +610,8 @@ TEST(LegendNames, LongNamesWithTheSameStartKeepTheirEnds)
             ax.line(v, v).label(name);
         fig.legend().position = LegendPosition::TopLeft;
         fig.compute_layout();
-        const std::string svg  = SvgExporter::to_string(fig);
-        const std::regex  text(">([^<]*\xE2\x80\xA6[^<]*)</text>");
+        const std::string        svg = SvgExporter::to_string(fig);
+        const std::regex         text(">([^<]*\xE2\x80\xA6[^<]*)</text>");
         std::vector<std::string> cut;
         for (std::sregex_iterator it(svg.begin(), svg.end(), text), end; it != end; ++it)
             cut.push_back((*it)[1]);

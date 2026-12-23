@@ -634,11 +634,11 @@ TEST_F(FigureManagerTest, SwitchToPrevious)
 
 TEST_F(FigureManagerTest, ShortcutsFollowTheDrawnTabOrder)
 {
-    FigureManager mgr(registry_);
-    TabBar        bar;
-    int           changes = 0;
-    const FigureId b      = mgr.create_figure();
-    const FigureId c      = mgr.create_figure();
+    FigureManager  mgr(registry_);
+    TabBar         bar;
+    int            changes = 0;
+    const FigureId b       = mgr.create_figure();
+    const FigureId c       = mgr.create_figure();
     mgr.set_tab_bar(&bar);
     bar.set_tab_change_callback([&](size_t) { ++changes; });
 

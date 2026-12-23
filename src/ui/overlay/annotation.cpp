@@ -230,8 +230,7 @@ AnnotationBox annotation_box(const char* text,
 {
     AnnotationBox b;
     b.wrap             = std::max(font_size * 4.0f,
-                      std::min(MAX_ANNOTATION_TEXT_W * ui::overlay_scale(),
-                               plot.w - pad_x * 2.0f));
+                      std::min(MAX_ANNOTATION_TEXT_W * ui::overlay_scale(), plot.w - pad_x * 2.0f));
     const ImVec2 size  = font->CalcTextSizeA(font_size, FLT_MAX, b.wrap, text);
     b.width            = size.x + pad_x * 2.0f;
     b.height           = size.y + pad_y * 2.0f;
@@ -282,7 +281,7 @@ int AnnotationManager::hit_test(float              screen_x,
         float box_cy = sy + a.offset_y;
 
         // Compute box size from text
-        const char* display_text = a.text.empty() ? "Click to type..." : a.text.c_str();
+        const char*         display_text = a.text.empty() ? "Click to type..." : a.text.c_str();
         const AnnotationBox box =
             annotation_box(display_text, box_cx, box_cy, font, fs, pad_x, pad_y, viewport);
         const float box_left  = box.left;

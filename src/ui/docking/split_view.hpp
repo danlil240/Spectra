@@ -83,7 +83,7 @@ class SplitPane
     // Make the tabs exactly @p ids without losing the order the user gave
     // them: the ones not in @p ids go, new ones are added at the end.
     void sync_figures(std::span<const FigureId> ids);
-    void                  swap_contents(SplitPane& other);
+    void swap_contents(SplitPane& other);
     // Split node: the two sides change places (the ratio stays).
     void swap_children() { std::swap(first_, second_); }
 

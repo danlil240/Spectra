@@ -614,8 +614,7 @@ bool area_in_box(const Series& s, double x_lo, double x_hi, double y_lo, double 
     x_hi -= s.x_offset();
     y_lo -= s.y_offset();
     y_hi -= s.y_offset();
-    const auto reaches =
-        [](double from, double to, double lo, double hi)   // false when one is NaN
+    const auto reaches = [](double from, double to, double lo, double hi)   // false when one is NaN
     { return std::min(from, to) <= hi && std::max(from, to) >= lo; };
 
     if (const auto* st = dynamic_cast<const StemSeries*>(&s))

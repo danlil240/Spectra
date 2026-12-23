@@ -9,6 +9,8 @@
 #include <future>
 #include <thread>
 
+#include <nlohmann/json.hpp>
+
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp/version.h>
 
@@ -70,7 +72,7 @@ static std::pair<std::string, std::string> legacy_service_message_type_names(
 }
 
 // ---------------------------------------------------------------------------
-// Minimal JSON helpers (no third-party dependency)
+// JSON helpers
 // ---------------------------------------------------------------------------
 
 // Escape a string for JSON output.
@@ -105,94 +107,44 @@ static std::string json_escape(const std::string& s)
     return out;
 }
 
-// Extract the value for a top-level key in a flat JSON object.
-// Very simple: looks for "key": "value" or "key": value (no nesting support).
-static std::string json_get_string(const std::string& json, const std::string& key)
+using json = nlohmann::json;
+
+static json parse_json(const std::string& text)
 {
-    std::string needle = "\"" + key + "\"";
-    auto        pos    = json.find(needle);
-    if (pos == std::string::npos)
-        return {};
-    pos += needle.size();
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == ':'))
-        ++pos;
-    if (pos >= json.size())
-        return {};
-    if (json[pos] == '"')
-    {
-        ++pos;
-        std::string val;
-        while (pos < json.size() && json[pos] != '"')
-        {
-            if (json[pos] == '\\' && pos + 1 < json.size())
-            {
-                ++pos;
-            }
-            val += json[pos++];
-        }
-        return val;
-    }
-    // Numeric / bool / null value: read until , or } or ]
-    std::string val;
-    while (pos < json.size() && json[pos] != ',' && json[pos] != '}' && json[pos] != ']')
-        val += json[pos++];
-    // Trim trailing whitespace
-    while (!val.empty() && val.back() == ' ')
-        val.pop_back();
-    return val;
+    return json::parse(text, nullptr, /*allow_exceptions=*/false);
 }
 
-// Extract a nested JSON object value for a top-level key.
-// Returns the raw JSON substring (including braces/brackets).
-static std::string json_get_object(const std::string& json, const std::string& key)
+static std::string dump_json(const json& value)
 {
-    std::string needle = "\"" + key + "\"";
-    auto        pos    = json.find(needle);
-    if (pos == std::string::npos)
-        return "{}";
-    pos += needle.size();
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == ':'))
-        ++pos;
-    if (pos >= json.size() || (json[pos] != '{' && json[pos] != '['))
-        return "{}";
-    char        open_c  = json[pos];
-    char        close_c = (open_c == '{') ? '}' : ']';
-    int         depth   = 0;
-    std::string result;
-    while (pos < json.size())
-    {
-        char c = json[pos++];
-        result += c;
-        if (c == open_c)
-            ++depth;
-        if (c == close_c)
-        {
-            --depth;
-            if (depth == 0)
-                break;
-        }
-    }
-    return result;
+    return value.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
-// Build a simple flat JSON object from key-value string pairs.
-[[maybe_unused]] static std::string build_json_object(
-    const std::vector<std::pair<std::string, std::string>>& kv,
-    bool                                                    values_are_strings = true)
+// A string as it is, other values as JSON text; empty when there is none.
+static std::string json_text(const json* value)
 {
-    std::string out = "{";
-    for (std::size_t i = 0; i < kv.size(); ++i)
-    {
-        if (i > 0)
-            out += ", ";
-        out += "\"" + json_escape(kv[i].first) + "\": ";
-        if (values_are_strings)
-            out += "\"" + json_escape(kv[i].second) + "\"";
-        else
-            out += kv[i].second;
-    }
-    out += "}";
-    return out;
+    if (!value || value->is_null())
+        return {};
+    return value->is_string() ? value->get<std::string>() : dump_json(*value);
+}
+
+static const json* json_member(const json& object, const std::string& key)
+{
+    if (!object.is_object())
+        return nullptr;
+    const auto it = object.find(key);
+    return it != object.end() ? &*it : nullptr;
+}
+
+// The value of a field path: "a.b" is a key, or "b" in the object "a".
+static const json* json_at_path(const json& object, const std::string& path)
+{
+    if (const json* flat = json_member(object, path))
+        return flat;
+    const auto dot = path.find('.');
+    if (dot == std::string::npos)
+        return nullptr;
+    const json* nested = json_member(object, path.substr(0, dot));
+    return nested ? json_at_path(*nested, path.substr(dot + 1)) : nullptr;
 }
 
 // ---------------------------------------------------------------------------
@@ -776,34 +728,44 @@ std::string ServiceCaller::record_to_json(const CallRecord& rec)
     return oss.str();
 }
 
-bool ServiceCaller::record_from_json(const std::string& json, CallRecord& out)
+static bool record_from(const json& value, CallRecord& out)
 {
-    std::string service = json_get_string(json, "service");
-    if (service.empty())
+    const auto text = [&](const char* key) { return json_text(json_member(value, key)); };
+    const auto body = [&](const char* key)
+    {
+        const json* member = json_member(value, key);
+        return member && member->is_structured() ? dump_json(*member) : std::string("{}");
+    };
+    const auto number = [&](const char* key)
+    {
+        const json* member = json_member(value, key);
+        return member && member->is_number() ? member->get<double>() : 0.0;
+    };
+    if (text("service").empty())
         return false;
-    out.service_name  = service;
-    out.service_type  = json_get_string(json, "type");
-    out.request_json  = json_get_object(json, "request");
-    out.response_json = json_get_object(json, "response");
-    out.error_message = json_get_string(json, "error");
+    out.service_name  = text("service");
+    out.service_type  = text("type");
+    out.request_json  = body("request");
+    out.response_json = body("response");
+    out.error_message = text("error");
+    out.latency_ms    = number("latency_ms");
+    out.call_time_s   = number("call_time");
 
-    std::string state_str = json_get_string(json, "state");
-    if (state_str == "Done")
+    const std::string state = text("state");
+    if (state == "Done")
         out.state.store(CallState::Done);
-    else if (state_str == "TimedOut")
+    else if (state == "TimedOut")
         out.state.store(CallState::TimedOut);
-    else if (state_str == "Error")
+    else if (state == "Error")
         out.state.store(CallState::Error);
     else
         out.state.store(CallState::Pending);
-
-    std::string lat = json_get_string(json, "latency_ms");
-    if (!lat.empty())
-        out.latency_ms = std::stod(lat);
-    std::string ct = json_get_string(json, "call_time");
-    if (!ct.empty())
-        out.call_time_s = std::stod(ct);
     return true;
+}
+
+bool ServiceCaller::record_from_json(const std::string& json, CallRecord& out)
+{
+    return record_from(parse_json(json), out);
 }
 
 std::string ServiceCaller::history_to_json() const
@@ -826,43 +788,20 @@ std::string ServiceCaller::history_to_json() const
 
 std::size_t ServiceCaller::history_from_json(const std::string& json)
 {
-    // Parse a JSON array of record objects.
-    // Simple state machine: find '{' … '}' at depth 1.
     std::size_t imported = 0;
-    std::size_t pos      = 0;
-    while (pos < json.size())
+    auto        records  = parse_json(json);
+    if (records.is_object())   // one record
+        records = nlohmann::json::array({records});
+    for (const auto& value : records)
     {
-        auto start = json.find('{', pos);
-        if (start == std::string::npos)
-            break;
-        int         depth = 0;
-        std::size_t end   = start;
-        while (end < json.size())
-        {
-            if (json[end] == '{')
-                ++depth;
-            if (json[end] == '}')
-            {
-                --depth;
-                if (depth == 0)
-                    break;
-            }
-            ++end;
-        }
-        if (depth != 0)
-            break;
-        std::string obj = json.substr(start, end - start + 1);
-        pos             = end + 1;
-
         auto rec = std::make_shared<CallRecord>();
         rec->id  = next_id();
-        if (record_from_json(obj, *rec))
-        {
-            std::lock_guard<std::mutex> lk(history_mutex_);
-            history_.push_back(rec);
-            handle_map_[rec->id] = rec;
-            ++imported;
-        }
+        if (!record_from(value, *rec))
+            continue;
+        std::lock_guard<std::mutex> lk(history_mutex_);
+        history_.push_back(rec);
+        handle_map_[rec->id] = rec;
+        ++imported;
     }
     prune_history(max_history_);
     return imported;
@@ -897,16 +836,18 @@ std::string ServiceCaller::fields_to_json(const std::vector<ServiceFieldValue>& 
 
 bool ServiceCaller::json_to_fields(const std::string& json, std::vector<ServiceFieldValue>& fields)
 {
-    if (json.empty() || json == "{}")
+    if (json.empty())
         return true;
-    // For each field, look up its path in the JSON object.
+    const auto request = parse_json(json);
+    if (!request.is_object())
+        return false;
     for (auto& fv : fields)
     {
         if (fv.is_struct_head())
             continue;
-        std::string val = json_get_string(json, fv.path);
-        if (!val.empty())
-            fv.value_str = val;
+        const auto* value = json_at_path(request, fv.path);
+        if (value && !value->is_null())
+            fv.value_str = json_text(value);
     }
     return true;
 }

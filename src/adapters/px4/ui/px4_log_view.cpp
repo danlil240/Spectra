@@ -321,6 +321,24 @@ void Px4LogView::update(Figure& figure)
     for_each_axes(figure,
                   [this](Axes& ax)
                   {
+                      const auto it = derived_.find(ax.instance_id());
+                      if (it == derived_.end() || it->second.kind != SubplotKind::Trajectory
+                          || ax.series().empty())
+                          return;
+                      const Rect& area = ax.viewport();
+                      if (const auto to = next_track_limits(it->second,
+                                                            ax.x_limits(),
+                                                            ax.y_limits(),
+                                                            area.w,
+                                                            area.h))
+                      {
+                          ax.xlim(to->first.min, to->first.max);
+                          ax.ylim(to->second.min, to->second.max);
+                      }
+                  });
+    for_each_axes(figure,
+                  [this](Axes& ax)
+                  {
                       const auto it = decor_.find(ax.instance_id());
                       if (it == decor_.end())
                           return;

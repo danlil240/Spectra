@@ -3,7 +3,7 @@
 
 #include <gtest/gtest.h>
 
-#include "adapters/px4/logs/px4_plot_kinds.hpp"
+#include "adapters/px4/logs/px4_plot_groups.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -257,6 +257,30 @@ TEST(Px4PlotKinds, EqualScaleLimitsWidenTheAxisWithRoom)
     EXPECT_DOUBLE_EQ(y.min, -5.0);
     EXPECT_DOUBLE_EQ(y.max, 5.0);
     EXPECT_DOUBLE_EQ((x.max - x.min) / 400.0, (y.max - y.min) / 200.0);
+}
+
+TEST(Px4PlotKinds, ATrackStaysToScaleUntilTheUserZooms)
+{
+    SubplotGroup              g;
+    const spectra::AxisLimits bx{0.0, 10.0};
+    const spectra::AxisLimits by{-5.0, 5.0};
+    EXPECT_FALSE(next_track_limits(g, bx, by, 0.0f, 0.0f));   // no layout yet
+    const auto wide = next_track_limits(g, bx, by, 400.0f, 200.0f);
+    ASSERT_TRUE(wide);
+    EXPECT_DOUBLE_EQ(wide->first.max - wide->first.min, 20.0);
+    EXPECT_DOUBLE_EQ(wide->second.max - wide->second.min, 10.0);
+    EXPECT_FALSE(next_track_limits(g, wide->first, wide->second, 400.0f, 200.0f));
+
+    // Another window size: from the box of the track, not from the widened one.
+    const auto tall = next_track_limits(g, wide->first, wide->second, 200.0f, 400.0f);
+    ASSERT_TRUE(tall);
+    EXPECT_DOUBLE_EQ(tall->first.max - tall->first.min, 10.0);
+    EXPECT_DOUBLE_EQ(tall->second.max - tall->second.min, 20.0);
+
+    // Zoomed by hand: left alone, also when the size changes.  Fit brings it back.
+    EXPECT_FALSE(next_track_limits(g, {2.0, 3.0}, {0.0, 1.0}, 200.0f, 400.0f));
+    EXPECT_FALSE(next_track_limits(g, {2.0, 3.0}, {0.0, 1.0}, 300.0f, 400.0f));
+    EXPECT_TRUE(next_track_limits(g, bx, by, 300.0f, 400.0f));
 }
 
 TEST(Px4PlotKinds, EqualScaleLimitsOfAPointAreUsable)

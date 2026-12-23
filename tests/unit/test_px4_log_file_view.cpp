@@ -649,6 +649,19 @@ TEST(Px4LogFileView, TheTrajectoryIsPlottedOncePerFigure)
     EXPECT_NEAR(first_x(*fields_of(ax).front()), 10.0, 1e-6);
     EXPECT_EQ(ax.xlabel(), "East [m]");
 
+    // One metre is as long to the east as to the north.
+    ax.set_viewport({0.0f, 0.0f, 400.0f, 200.0f});
+    panel.update_figure(figure);
+    const auto metres_per_px = [&ax]
+    {
+        return std::pair{(ax.x_limits().max - ax.x_limits().min) / ax.viewport().w,
+                         (ax.y_limits().max - ax.y_limits().min) / ax.viewport().h};
+    };
+    EXPECT_NEAR(metres_per_px().first, metres_per_px().second, 1e-9);
+    ax.auto_fit();
+    panel.update_figure(figure);
+    EXPECT_NEAR(metres_per_px().first, metres_per_px().second, 1e-9);
+
     const auto layout = view->layout_of(figure);
     ASSERT_EQ(layout.size(), 1u);
     EXPECT_EQ(layout.front().kind, spectra::px4::SubplotKind::Trajectory);

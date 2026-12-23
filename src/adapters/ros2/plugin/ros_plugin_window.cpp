@@ -222,6 +222,7 @@ RosPluginWindow::RosPluginWindow(RosPlugin& plugin, WindowHost& host, const RosS
     plots_ = std::make_unique<RosLivePlots>(plugin_.core(), plugin_.origin_ns());
     plots_->set_lost_handler([&plugin](uint64_t instance, const RosPlotSpec& spec)
                              { plugin.add_lost_line(instance, spec); });
+    plots_->set_wake([&app = plugin_.host()] { app.request_redraw("ROS data"); });
     if (RosPluginBag* bag = plugin_.bag())
         bag_plots_ = std::make_unique<RosBagPlots>(plugin_.core(), *bag);
     plots_panel_ = std::make_unique<RosPlotsPanel>(
@@ -798,7 +799,10 @@ bool RosPluginWindow::background_tick()
         if (id != kDisplayWindowsId && panel_visible(id.c_str()))
             return true;
     }
-    return false;
+    return panel_visible(kDisplayWindowsId)
+           && std::ranges::any_of(plugin_.core().displays(),
+                                  [](const auto& display)
+                                  { return display && display->shows_window(); });
 }
 
 std::vector<Figure*> RosPluginWindow::all_figures()

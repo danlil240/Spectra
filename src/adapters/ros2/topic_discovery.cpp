@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "publisher_qos.hpp"
+
 namespace spectra::adapters::ros2
 {
 
@@ -110,7 +112,8 @@ bool same_enrichment(const TopicInfo& a, const TopicInfo& b)
            && a.local_subscriber_count == b.local_subscriber_count
            && a.qos.reliability == b.qos.reliability && a.qos.durability == b.qos.durability
            && a.qos.history == b.qos.history && a.qos.depth == b.qos.depth
-           && a.publisher_nodes == b.publisher_nodes && a.subscriber_nodes == b.subscriber_nodes;
+           && a.publisher_qos == b.publisher_qos && a.publisher_nodes == b.publisher_nodes
+           && a.subscriber_nodes == b.subscriber_nodes;
 }
 
 }   // namespace
@@ -560,9 +563,17 @@ void TopicDiscovery::set_shown_topics(std::vector<std::string> names)
     shown_topics_ = std::move(names);
 }
 
+void TopicDiscovery::set_display_topics(std::vector<std::string> names)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    display_topics_ = std::move(names);
+}
+
 std::vector<std::string> TopicDiscovery::next_to_enrich(size_t count)
 {
-    std::lock_guard<std::mutex>     lock(mutex_);
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<std::string>    wanted = display_topics_;
+    wanted.insert(wanted.end(), shown_topics_.begin(), shown_topics_.end());
     std::vector<std::string>        result;
     std::unordered_set<std::string> taken;
     const auto                      take = [&](const std::string& name)
@@ -584,7 +595,7 @@ std::vector<std::string> TopicDiscovery::next_to_enrich(size_t count)
         const auto it = topic_map_.find(name);
         return it != topic_map_.end() && !it->second.details_known;
     };
-    for (const auto& name : shown_topics_)
+    for (const auto& name : wanted)
         if (unknown(name))
             take(name);
     for (const auto& name : names)
@@ -593,8 +604,8 @@ std::vector<std::string> TopicDiscovery::next_to_enrich(size_t count)
 
     // Then in turn what may have changed: half of the rest for the topics on screen.
     const size_t shown_end = result.size() + (count - result.size()) / 2;
-    for (size_t i = 0; i < shown_topics_.size() && result.size() < shown_end; ++i)
-        take(shown_topics_[shown_index_++ % shown_topics_.size()]);
+    for (size_t i = 0; i < wanted.size() && result.size() < shown_end; ++i)
+        take(wanted[shown_index_++ % wanted.size()]);
     for (size_t i = 0; i < names.size() && result.size() < count; ++i)
         take(names[enrich_index_++ % names.size()]);
     return result;
@@ -666,6 +677,7 @@ void TopicDiscovery::enrich(const std::string& name)
     updated.local_publisher_count  = count_local_endpoints(pub_infos, local_node);
     updated.local_subscriber_count = count_local_endpoints(sub_infos, local_node);
     updated.qos                    = qos;
+    updated.publisher_qos          = offered_by(pub_infos);
     updated.publisher_nodes        = std::move(pub_nodes);
     updated.subscriber_nodes       = std::move(sub_nodes);
     updated.details_known          = true;

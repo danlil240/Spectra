@@ -1062,6 +1062,24 @@ TEST_F(RosPluginTest, DisplaysOfOneWindowDoNotModifyAnother)
     EXPECT_TRUE(ui_[0]->document.is_modified());
 }
 
+TEST_F(RosPluginTest, AnImageWindowAloneKeepsTheAppDrawing)
+{
+    load().attach_window(window(0));
+    const auto restore = [&](const std::string& blob)
+    {
+        ui_[0]->addon_settings.restore(
+            {{"ROS 2",
+              R"({"version": 3, "scene": {"displays": [{"type_id": "image", "topic": "/camera", )"
+              R"("enabled": true, "config_blob": ")"
+                  + blob + R"("}]}})"}});
+        pass(0);
+        return ui_[0]->run_background_ticks();
+    };
+    EXPECT_FALSE(restore("topic=/camera;panel_visible=0"));
+    EXPECT_TRUE(restore("topic=/camera;panel_visible=1"));
+    EXPECT_TRUE(shown_panels(0).empty());
+}
+
 TEST_F(RosPluginTest, FilesWithoutRosStoreNothingOfIt)
 {
     load().attach_window(window(0));

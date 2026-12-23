@@ -12,6 +12,7 @@
 #include <sstream>
 
 #include "core/axis_ticks.hpp"
+#include "platform/reduced_motion.hpp"
 #include "ui/commands/series_transform.hpp"
 #include "ui/theme/theme.hpp"
 
@@ -212,6 +213,7 @@ std::string serialize(const SettingsData& d)
     os << "    \"nav_rail_visible\": " << (d.nav_rail_visible ? "true" : "false") << ",\n";
     os << "    \"timeline_visible\": " << (d.timeline_visible ? "true" : "false") << ",\n";
     os << "    \"ui_scale\": " << d.ui_scale << ",\n";
+    os << "    \"motion\": \"" << motion_key(d.motion) << "\",\n";
     os << "    \"transform_output\": \"" << transform_output_key(d.transform_output) << "\"\n";
     os << "  },\n";
     os << "  \"plot_defaults\": {\n";
@@ -350,6 +352,7 @@ bool SettingsStore::load(const std::string& path)
     data_.timeline_visible = read_json_bool(json, "timeline_visible", data_.timeline_visible);
     data_.ui_scale         = ui::ThemeManager::clamp_ui_scale(
         static_cast<float>(read_json_number(json, "ui_scale", data_.ui_scale)));
+    data_.motion = motion_from_key(read_json_string(json, "motion"));
     if (const std::string output = read_json_string(json, "transform_output"); !output.empty())
         data_.transform_output = transform_output_from_key(output);
     else if (read_json_bool(json, "transform_overwrite", false))
@@ -494,6 +497,34 @@ bool SettingsStore::save(const std::string& path) const
 void SettingsStore::apply_to(ui::ThemeManager& tm) const
 {
     apply_startup_appearance(tm, &data_);
+}
+
+const char* motion_key(Motion m)
+{
+    switch (m)
+    {
+        case Motion::Full:
+            return "full";
+        case Motion::Reduced:
+            return "reduced";
+        case Motion::System:
+            break;
+    }
+    return "system";
+}
+
+Motion motion_from_key(const std::string& key)
+{
+    return key == "full" ? Motion::Full : (key == "reduced" ? Motion::Reduced : Motion::System);
+}
+
+bool SettingsStore::reduces_motion() const
+{
+    if (data_.motion != Motion::System)
+        return data_.motion == Motion::Reduced;
+    if (!system_reduces_motion_)
+        system_reduces_motion_ = platform::system_prefers_reduced_motion();
+    return *system_reduces_motion_;
 }
 
 bool SettingsStore::migrate_legacy_glass(const ui::ThemeManager& tm)

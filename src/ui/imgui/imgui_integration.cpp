@@ -1001,7 +1001,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
                                        ui::is_light_plot_background(surface),
                                        ui::effective_figure_background(figure.style(), surface));
     }
-    ui::widgets::update_section_animations(dt);
+    ui::widgets::update_section_animations(dt, reduced_motion_);
 
     update_dock_space();
 

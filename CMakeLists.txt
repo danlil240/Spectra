@@ -620,6 +620,8 @@ target_link_libraries(spectra PUBLIC spectra-core Vulkan::Vulkan)
 target_link_libraries(spectra PRIVATE ${CMAKE_DL_LIBS})
 if(WIN32)
     target_link_libraries(spectra PRIVATE ws2_32 winmm)   # sockets and their waits (src/ipc)
+elseif(APPLE)
+    target_link_libraries(spectra PRIVATE "-framework CoreFoundation")   # reduced_motion.cpp
 endif()
 
 target_compile_definitions(spectra PUBLIC

@@ -148,10 +148,16 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
     // The timeline is advanced further down, once the active figure is synced
     // with the figure manager (see "Timeline clock").
 
+    #ifdef SPECTRA_USE_IMGUI
+    const bool reduced_motion = ui_ctx.settings_store && ui_ctx.settings_store->reduces_motion();
+    #else
+    constexpr bool reduced_motion = false;
+    #endif
+
     // Update mode transition animation — only animate camera, never axis limits
     if (active_figure && mode_transition.is_active())
     {
-        mode_transition.update(scheduler.dt());
+        mode_transition.update(reduced_motion ? mode_transition.duration() : scheduler.dt());
 
         Axes3D* ax3d = nullptr;
         for (auto& ax_base : active_figure->all_axes())
@@ -184,6 +190,9 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
     // Update interaction animations (animated zoom, inertial pan, auto-fit)
     auto& input_handler = ui_ctx.input_handler;
+    #ifdef SPECTRA_USE_IMGUI
+    input_handler.set_reduced_motion(reduced_motion);
+    #endif
     input_handler.update(scheduler.dt());
 #endif
 
@@ -607,6 +616,7 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
     #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
             ui_ctx.undo_mgr.end_group();
     #endif
+            input_handler.ease_3d_views_from(before3d);
             imgui_ui->clear_reset_view();
         }
 
@@ -810,7 +820,11 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
         {
             ImGuiIO& io = ImGui::GetIO();
             imgui_ui->get_layout_manager().set_nav_rail_visible(imgui_ui->is_nav_rail_visible());
-            imgui_ui->update_layout(io.DisplaySize.x, io.DisplaySize.y, io.DeltaTime);
+            imgui_ui->set_reduced_motion(reduced_motion);
+            // No time step: panels go to their size at once.
+            imgui_ui->update_layout(io.DisplaySize.x,
+                                    io.DisplaySize.y,
+                                    reduced_motion ? 0.0f : io.DeltaTime);
 
             const Rect canvas = imgui_ui->get_layout_manager().canvas_rect();
 

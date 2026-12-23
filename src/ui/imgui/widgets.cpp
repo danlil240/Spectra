@@ -56,12 +56,12 @@ SectionAnimState& get_section_anim(const char* id)
     return section_anim_map()[id];
 }
 
-void update_section_animations(float dt)
+void update_section_animations(float dt, bool at_once)
 {
     for (auto& [key, state] : section_anim_map())
     {
         const float target = state.target_open ? 1.0f : 0.0f;
-        if (std::abs(state.anim_t - target) <= 0.001f)
+        if (at_once || std::abs(state.anim_t - target) <= 0.001f)
         {
             state.anim_t = target;
             if (state.target_open)

@@ -606,6 +606,10 @@ const SettingsPanel::Section* SettingsPanel::sections(size_t& count)
          "zoom size dpi font text bigger smaller",
          &SettingsPanel::draw_scale_section},
         {0,
+         "Motion",
+         "animation animations reduce reduced motion glide smooth accessibility",
+         &SettingsPanel::draw_motion_section},
+        {0,
          "Theme & Palette Files",
          "import export user custom theme palette file folder json load reload",
          &SettingsPanel::draw_files_section},
@@ -1107,6 +1111,25 @@ void SettingsPanel::draw_scale_section()
         }
         ImGui::EndCombo();
     }
+}
+
+void SettingsPanel::draw_motion_section()
+{
+    if (!store_)
+        return;
+    auto& d = store_->data_mut();
+    draw_section_heading("Motion");
+
+    static constexpr const char* k_labels[] = {"As the system asks", "Full", "Reduced"};
+    int                          current    = static_cast<int>(d.motion);
+    ImGui::SetNextItemWidth(200.0f * ImGui::GetFontSize() / 16.0f);
+    if (ImGui::Combo("##motion", &current, k_labels, IM_ARRAYSIZE(k_labels)))
+    {
+        d.motion = static_cast<Motion>(current);
+        store_->notify_change();
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Reduced: views and panels go to their end at once");
 }
 
 void SettingsPanel::draw_files_section()

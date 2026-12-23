@@ -9,6 +9,17 @@
 namespace spectra
 {
 
+void scale_new_window_to_display(SDL_Window* window, int& width, int& height)
+{
+    const float density = SDL_GetWindowPixelDensity(window);
+    const float scale   = density > 0.0f ? SDL_GetWindowDisplayScale(window) / density : 1.0f;
+    if (!(scale > 1.0f))
+        return;
+    width  = static_cast<int>(static_cast<float>(width) * scale);
+    height = static_cast<int>(static_cast<float>(height) * scale);
+    SDL_SetWindowSize(window, width, height);
+}
+
 Sdl3Adapter::~Sdl3Adapter()
 {
     shutdown();
@@ -24,7 +35,12 @@ bool Sdl3Adapter::init(uint32_t width, uint32_t height, const std::string& title
                                static_cast<int>(width),
                                static_cast<int>(height),
                                SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
-    return window_ != nullptr;
+    if (!window_)
+        return false;
+    int w = static_cast<int>(width);
+    int h = static_cast<int>(height);
+    scale_new_window_to_display(static_cast<SDL_Window*>(window_), w, h);
+    return true;
 }
 
 void Sdl3Adapter::shutdown()

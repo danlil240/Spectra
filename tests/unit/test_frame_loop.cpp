@@ -228,6 +228,49 @@ TEST_F(FrameLoop, ATextFieldWithTheFocusOnlyBlinks)
     EXPECT_LE(frames, 12) << "drawn all the time";
 }
 
+// Two displays of different scale: each window is drawn at its own.
+TEST_F(FrameLoop, EachWindowHasTheScaleOfItsDisplay)
+{
+    auto figure = std::make_unique<Figure>(FigureConfig{.width = 900, .height = 700});
+    figure->subplot(1, 1, 1);
+    const Figure&  shown = *figure;
+    WindowManager& wm    = *app_->window_manager();
+    WindowContext* second =
+        wm.create_window_with_ui(900,
+                                 700,
+                                 "second",
+                                 app_->figure_registry().register_figure(std::move(figure)));
+    ASSERT_NE(second, nullptr);
+    settle();
+    ui::ThemeManager& theme = *window().ui_ctx->theme_mgr;
+    const auto        look  = [&](const WindowContext& w)
+    {
+        ImGui::SetCurrentContext(static_cast<ImGuiContext*>(w.imgui_context));
+        return std::pair{ImGui::GetStyle().FontScaleMain, theme.ui_scale()};
+    };
+    const float margin = shown.axes()[0]->viewport().x;
+
+    second->ui_ctx->imgui_ui->set_display_scale(2.0f);
+    app_->session()->redraw_tracker().mark_dirty("test");
+    settle();
+    EXPECT_EQ(look(window()), std::pair(1.0f, 1.0f));
+    EXPECT_EQ(look(*second), std::pair(2.0f, 2.0f));
+    EXPECT_GT(shown.axes()[0]->viewport().x, margin * 1.5f) << "the plot's margins and text";
+    // A tab torn out of it gets a window that is not scaled twice.
+    EXPECT_EQ(wm.new_window_size(&shown, second), std::pair(450u, 350u));
+    EXPECT_EQ(wm.new_window_size(&shown, &window()), std::pair(900u, 700u));
+
+    // The setting goes on top of it, and is saved without it.
+    look(*second);
+    theme.set_ui_scale(1.25f);
+    app_->session()->redraw_tracker().mark_dirty("test");
+    settle();
+    EXPECT_EQ(look(window()), std::pair(1.25f, 1.25f));
+    EXPECT_EQ(look(*second), std::pair(2.5f, 2.5f));
+    EXPECT_FLOAT_EQ(theme.user_ui_scale(), 1.25f);
+    theme.set_ui_scale(1.0f);
+}
+
 // Each window is drawn for what happens in it.
 TEST_F(FrameLoop, WhatHappensInOneWindowDoesNotDrawTheOther)
 {

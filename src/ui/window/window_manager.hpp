@@ -15,6 +15,7 @@
 #include "ui/window/window_placement.hpp"
 #include <climits>
 #include <string>
+#include <utility>
 #include <vector>
 
 // Forward declarations
@@ -196,6 +197,12 @@ class WindowManager
 
     // Usable area of the primary monitor; false when unknown (e.g. headless).
     bool primary_work_area(ScreenWorkArea& out) const;
+
+    // Size for a new window with a figure out of the window @p from.  A figure
+    // shown there has that window's pixels as its size, and a new window is
+    // made larger by the scale of its display once more.
+    std::pair<uint32_t, uint32_t> new_window_size(const Figure*        figure,
+                                                  const WindowContext* from) const;
 
     // Cascade position for a new width x height figure window: offset
     // WINDOW_CASCADE_STEP px per open figure window from the first one,
@@ -461,6 +468,7 @@ class WindowManager
     static void glfw_window_close_callback(GLFWwindow* window);
     static void glfw_window_focus_callback(GLFWwindow* window, int focused);
     static void glfw_window_refresh_callback(GLFWwindow* window);
+    static void glfw_content_scale_callback(GLFWwindow* window, float x, float y);
 
     // Framebuffer/close/focus/refresh — shared by all GLFW windows.
     void install_glfw_lifecycle_callbacks(GLFWwindow* glfw_win);
@@ -484,6 +492,9 @@ class WindowManager
     // the wheel).
     void request_redraw(const char* reason);
     void request_redraw(const char* reason, const WindowContext& of);
+
+    // Asks the window system for the scale of the display the window is on.
+    void update_display_scale(WindowContext& wctx);
 
     // Initialize the full UI subsystem bundle (ImGui, FigureManager, etc.)
     bool init_window_ui(WindowContext& wctx, FigureId initial_figure_id);

@@ -10,6 +10,10 @@ struct SDL_Window;
 namespace spectra
 {
 
+// SDL makes a window as large in pixels as it is told; where the display has a
+// scale and the window system does not apply it, enlarges the new window by it.
+void scale_new_window_to_display(SDL_Window* window, int& width, int& height);
+
 class Sdl3Adapter
 {
    public:

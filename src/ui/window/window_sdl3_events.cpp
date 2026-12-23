@@ -118,6 +118,19 @@ void WindowManager::process_sdl3_events()
                 break;
             }
 
+            case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
+            {
+                for (auto* wctx : active_ptrs_)
+                    if (wctx
+                        && SDL_GetWindowID(static_cast<SDL_Window*>(wctx->glfw_window))
+                               == event.window.windowID)
+                    {
+                        update_display_scale(*wctx);
+                        request_redraw("display scale", *wctx);
+                    }
+                break;
+            }
+
             case SDL_EVENT_WINDOW_RESIZED:
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
             {

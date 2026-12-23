@@ -917,6 +917,8 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                 }
             }
 
+            const auto [width, height] = window_mgr->new_window_size(moved_figure, src_wctx);
+
             auto& pf = src_wctx->assigned_figures;
             pf.erase(std::remove(pf.begin(), pf.end(), pd.figure_id), pf.end());
             if (src_wctx->active_figure_id == pd.figure_id)
@@ -926,8 +928,8 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                 window_mgr->retire_window(*src_wctx);
 
             auto* new_wctx = window_mgr->detach_figure(pd.figure_id,
-                                                       pd.width,
-                                                       pd.height,
+                                                       width,
+                                                       height,
                                                        pd.title,
                                                        pd.screen_x,
                                                        pd.screen_y);

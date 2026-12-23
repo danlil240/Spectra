@@ -102,6 +102,16 @@ void WindowManager::glfw_window_close_callback(GLFWwindow* window)
     mgr->pending_close_ids_.push_back(wctx->id);
 }
 
+void WindowManager::glfw_content_scale_callback(GLFWwindow* window, float, float)
+{
+    auto* mgr = static_cast<WindowManager*>(glfwGetWindowUserPointer(window));
+    if (WindowContext* wctx = mgr ? mgr->find_by_glfw_window(window) : nullptr)
+    {
+        mgr->update_display_scale(*wctx);
+        mgr->request_redraw("display scale", *wctx);
+    }
+}
+
 void WindowManager::glfw_window_refresh_callback(GLFWwindow* window)
 {
     auto* mgr = static_cast<WindowManager*>(glfwGetWindowUserPointer(window));
@@ -168,6 +178,7 @@ void WindowManager::install_glfw_lifecycle_callbacks(GLFWwindow* glfw_win)
     glfwSetWindowCloseCallback(glfw_win, glfw_window_close_callback);
     glfwSetWindowFocusCallback(glfw_win, glfw_window_focus_callback);
     glfwSetWindowRefreshCallback(glfw_win, glfw_window_refresh_callback);
+    glfwSetWindowContentScaleCallback(glfw_win, glfw_content_scale_callback);
     install_win32_interactive_hook(glfw_win, this);
 }
 
@@ -655,6 +666,7 @@ void WindowManager::glfw_framebuffer_size_callback(GLFWwindow*, int, int) {}
 void WindowManager::glfw_window_close_callback(GLFWwindow*) {}
 void WindowManager::glfw_window_focus_callback(GLFWwindow*, int) {}
 void WindowManager::glfw_window_refresh_callback(GLFWwindow*) {}
+void WindowManager::glfw_content_scale_callback(GLFWwindow*, float, float) {}
 
 void WindowManager::install_glfw_lifecycle_callbacks(GLFWwindow*) {}
 void WindowManager::glfw_cursor_pos_callback(GLFWwindow*, double, double) {}

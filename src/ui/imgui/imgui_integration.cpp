@@ -481,6 +481,14 @@ void ImGuiIntegration::on_swapchain_recreated(VulkanBackend& backend)
     }
 }
 
+void ImGuiIntegration::set_display_scale(float scale)
+{
+    // Never smaller than at 96 dpi: the setting is there for that.
+    display_scale_ = std::isfinite(scale) ? std::clamp(scale, 1.0f, 4.0f) : 1.0f;
+    if (imgui_context_)
+        ui::ThemeManager::set_display_scale(*imgui_context_, &display_scale_);
+}
+
 void ImGuiIntegration::update_layout(float window_width, float window_height, float dt)
 {
     if (layout_manager_)

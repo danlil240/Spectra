@@ -62,10 +62,12 @@ void apply_window_size_limits(WindowUIContext& ui_ctx, ImGuiIntegration& imgui_u
     if (!ui_ctx.glfw_window)
         return;
 
-    const float min_w = LayoutManager::min_window_width(imgui_ui.is_nav_rail_visible());
+    const float scale = imgui_ui.display_scale();
+    const float min_w = LayoutManager::min_window_width(imgui_ui.is_nav_rail_visible()) * scale;
     const float min_h = LayoutManager::min_window_height(imgui_ui.is_nav_rail_visible(),
                                                          imgui_ui.is_command_bar_visible(),
-                                                         imgui_ui.is_status_bar_visible());
+                                                         imgui_ui.is_status_bar_visible())
+                        * scale;
 
     if (min_w == ui_ctx.applied_min_window_w_ && min_h == ui_ctx.applied_min_window_h_)
         return;

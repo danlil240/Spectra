@@ -117,6 +117,31 @@ inline std::vector<unsigned char> downscale_icon(const unsigned char* src,
     return dst;
 }
 
+// The work area in the units that glfwCreateWindow() takes with
+// GLFW_SCALE_TO_MONITOR: on Windows and X11 it makes the window larger by the
+// scale of the monitor.
+inline ScreenWorkArea work_area_in_window_units(ScreenWorkArea area, GLFWmonitor* monitor)
+{
+    #ifndef __APPLE__
+        #if GLFW_VERSION_MAJOR > 3 || (GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 4)
+    if (glfwGetPlatform() == GLFW_PLATFORM_WAYLAND)
+        return area;
+        #endif
+    float x = 1.0f;
+    float y = 1.0f;
+    if (monitor)
+        glfwGetMonitorContentScale(monitor, &x, &y);
+    if (x > 0.0f && y > 0.0f)
+    {
+        area.w = static_cast<int>(static_cast<float>(area.w) / x);
+        area.h = static_cast<int>(static_cast<float>(area.h) / y);
+    }
+    #else
+    (void)monitor;
+    #endif
+    return area;
+}
+
 // Set the Wayland app_id hint before window creation.
 // On GNOME/Wayland, the title bar icon comes from the .desktop file
 // matching this app_id, not from glfwSetWindowIcon().

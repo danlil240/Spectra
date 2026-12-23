@@ -29,6 +29,8 @@
 #ifdef SPECTRA_USE_SDL3
     #include <SDL3/SDL.h>
     #include <SDL3/SDL_vulkan.h>
+
+    #include "sdl3_adapter.hpp"
 #endif
 
 #ifdef SPECTRA_USE_IMGUI
@@ -174,6 +176,9 @@ WindowContext* WindowManager::create_window(uint32_t           width,
         ScreenWorkArea wa;
         if (primary_work_area(wa))
         {
+#ifdef SPECTRA_USE_GLFW
+            wa = work_area_in_window_units(wa, glfwGetPrimaryMonitor());
+#endif
             const auto fit =
                 fit_window_to_work_area(static_cast<int>(width), static_cast<int>(height), wa);
             width  = static_cast<uint32_t>(fit.first);
@@ -185,6 +190,7 @@ WindowContext* WindowManager::create_window(uint32_t           width,
     // Create GLFW window (shared context not needed — Vulkan doesn't use GL contexts)
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
+    glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
     set_wayland_app_id();
     glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
     GLFWwindow* glfw_win = glfwCreateWindow(static_cast<int>(width),
@@ -245,6 +251,11 @@ WindowContext* WindowManager::create_window(uint32_t           width,
                           std::string("create_window: SDL_CreateWindow failed: ") + SDL_GetError());
         return nullptr;
     }
+    int scaled_w = static_cast<int>(width);
+    int scaled_h = static_cast<int>(height);
+    scale_new_window_to_display(sdl_win, scaled_w, scaled_h);
+    width  = static_cast<uint32_t>(scaled_w);
+    height = static_cast<uint32_t>(scaled_h);
 
     auto wctx           = std::make_unique<WindowContext>();
     wctx->id            = next_window_id_++;
@@ -742,6 +753,7 @@ bool WindowManager::init_minimal_window_imgui(WindowContext& wctx)
         return false;
 
     wctx.ui_ctx = std::move(ui);
+    update_display_scale(wctx);
     return true;
 #else
     (void)wctx;
@@ -1096,6 +1108,7 @@ bool WindowManager::init_window_ui(WindowContext& wctx, FigureId initial_figure_
     SPECTRA_LOG_DEBUG("imgui", "Created ImGui context for window " + std::to_string(wctx.id));
 
     wctx.ui_ctx = std::move(ui);
+    update_display_scale(wctx);
     if (window_ui_created_handler_)
         window_ui_created_handler_(wctx);
 #else

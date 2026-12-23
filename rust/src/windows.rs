@@ -12,6 +12,8 @@ use std::time::Duration;
 type Handle = *mut c_void;
 type Sid = *mut c_void;
 
+const POLLIN: i16 = 0x300;
+
 #[repr(C)]
 struct PollFd {
     socket: usize,
@@ -64,11 +66,11 @@ extern "system" {
 
 /// Windows ends a wait at its next clock tick, 15.6 ms apart, unless the
 /// program asks for a finer clock; it has one while this value lives.
-pub(crate) struct FineClock(());
+struct FineClock(());
 
 impl FineClock {
     /// For a wait of `timeout`; idle loops, which wait longer, do not need one.
-    pub(crate) fn for_wait(timeout: Duration) -> Option<Self> {
+    fn for_wait(timeout: Duration) -> Option<Self> {
         (timeout < Duration::from_millis(50)).then(|| {
             unsafe { timeBeginPeriod(1) };
             FineClock(())
@@ -180,9 +182,24 @@ unsafe fn is_own_account(sid: Sid) -> bool {
         && EqualSid(sid, user[0]) != 0
 }
 
+/// Waits up to `timeout` until `stream` has bytes to read or is closed; `false`
+/// when neither happened. On Windows Server a read timeout ends 11 ms later.
+pub(crate) fn wait_readable(stream: &impl AsRawSocket, timeout: Duration) -> io::Result<bool> {
+    let mut fd = PollFd {
+        socket: stream.as_raw_socket() as usize,
+        events: POLLIN,
+        revents: 0,
+    };
+    let ms = timeout.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as i32;
+    let _clock = FineClock::for_wait(timeout);
+    match unsafe { WSAPoll(&mut fd, 1, ms) } {
+        n if n < 0 => Err(io::Error::last_os_error()),
+        n => Ok(n > 0),
+    }
+}
+
 /// Whether the peer of `stream` still looks connected. Does not wait.
 pub(crate) fn is_alive(stream: &impl AsRawSocket) -> bool {
-    const POLLIN: i16 = 0x300;
     const MSG_PEEK: i32 = 2;
     let socket = stream.as_raw_socket() as usize;
     let mut fd = PollFd {
@@ -216,11 +233,12 @@ mod tests {
         let client = UnixStream::connect(&path).unwrap();
         let (mut server, _) = listener.accept().unwrap();
         assert!(is_alive(&client));
+        assert!(!wait_readable(&client, Duration::from_millis(5)).unwrap());
         std::io::Write::write_all(&mut server, b"x").unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(wait_readable(&client, Duration::from_secs(5)).unwrap());
         assert!(is_alive(&client));
         drop(client);
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(wait_readable(&server, Duration::from_secs(5)).unwrap());
         assert!(!is_alive(&server));
         std::fs::remove_file(&path).unwrap();
     }

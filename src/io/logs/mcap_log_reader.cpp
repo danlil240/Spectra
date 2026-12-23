@@ -86,7 +86,7 @@ struct ChannelState
     {
         Column& c = column(path, type);
         c.data.time.push_back(t);
-        c.data.values.push_back(static_cast<float>(v));
+        c.data.values.push_back(v);
     }
 };
 

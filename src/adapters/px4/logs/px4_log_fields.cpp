@@ -77,7 +77,7 @@ std::vector<Px4TopicInstance> Px4LogFields::topic_instances(const std::string& t
             if (idx && index_->read(*idx, connected) && !connected.values.empty())
             {
                 size_t on = 0;
-                for (float v : connected.values)
+                for (double v : connected.values)
                     on += v != 0.0f ? 1 : 0;
                 in.connected_fraction =
                     static_cast<double>(on) / static_cast<double>(connected.values.size());
@@ -159,8 +159,8 @@ bool Px4LogFields::read(const std::string&   topic,
     logs::LogSeries series;
     if (!index_->read(*idx, series))
         return false;
-    times  = std::move(series.time);
-    values = std::move(series.values);
+    times = std::move(series.time);
+    values.assign(series.values.begin(), series.values.end());
     return true;
 }
 

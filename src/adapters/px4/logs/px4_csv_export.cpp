@@ -202,7 +202,7 @@ bool px4_read_csv_column(const logs::LogReader& reader,
             return false;
         }
         t = std::move(series.time);
-        v = std::move(series.values);
+        v.assign(series.values.begin(), series.values.end());
         error.clear();
         return true;
     }
@@ -226,7 +226,7 @@ bool px4_read_csv_column(const logs::LogReader& reader,
         if (!idx || !reader.read(*idx, series))
             return false;
         ts = std::move(series.time);
-        vs = std::move(series.values);
+        vs.assign(series.values.begin(), series.values.end());
         return true;
     };
     if (!compute_derived_signal(*def, split_instance(topic).second, read, t, v))

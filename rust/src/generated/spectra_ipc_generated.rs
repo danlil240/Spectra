@@ -3623,6 +3623,7 @@ impl<'a> SeriesOp<'a> {
   pub const VT_ANNOTATION: flatbuffers::VOffsetT = 18;
   pub const VT_PROPS: flatbuffers::VOffsetT = 20;
   pub const VT_STATE: flatbuffers::VOffsetT = 22;
+  pub const VT_WAS: flatbuffers::VOffsetT = 24;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -3636,6 +3637,7 @@ impl<'a> SeriesOp<'a> {
     let mut builder = SeriesOpBuilder::new(_fbb);
     builder.add_axes(args.axes);
     builder.add_series(args.series);
+    if let Some(x) = args.was { builder.add_was(x); }
     if let Some(x) = args.state { builder.add_state(x); }
     if let Some(x) = args.props { builder.add_props(x); }
     builder.add_annotation(args.annotation);
@@ -3718,6 +3720,13 @@ impl<'a> SeriesOp<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u8>>>(SeriesOp::VT_STATE, None)}
   }
+  #[inline]
+  pub fn was(&self) -> Option<flatbuffers::Vector<'a, u8>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u8>>>(SeriesOp::VT_WAS, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for SeriesOp<'_> {
@@ -3737,6 +3746,7 @@ impl flatbuffers::Verifiable for SeriesOp<'_> {
      .visit_field::<u32>("annotation", Self::VT_ANNOTATION, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u16>>>("props", Self::VT_PROPS, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("state", Self::VT_STATE, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("was", Self::VT_WAS, false)?
      .finish();
     Ok(())
   }
@@ -3752,6 +3762,7 @@ pub struct SeriesOpArgs<'a> {
     pub annotation: u32,
     pub props: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u16>>>,
     pub state: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
+    pub was: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
 }
 impl<'a> Default for SeriesOpArgs<'a> {
   #[inline]
@@ -3767,6 +3778,7 @@ impl<'a> Default for SeriesOpArgs<'a> {
       annotation: 0,
       props: None,
       state: None,
+      was: None,
     }
   }
 }
@@ -3817,6 +3829,10 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> SeriesOpBuilder<'a, 'b, A> {
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(SeriesOp::VT_STATE, state);
   }
   #[inline]
+  pub fn add_was(&mut self, was: flatbuffers::WIPOffset<flatbuffers::Vector<'b , u8>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(SeriesOp::VT_WAS, was);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> SeriesOpBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     SeriesOpBuilder {
@@ -3844,6 +3860,7 @@ impl core::fmt::Debug for SeriesOp<'_> {
       ds.field("annotation", &self.annotation());
       ds.field("props", &self.props());
       ds.field("state", &self.state());
+      ds.field("was", &self.was());
       ds.finish()
   }
 }

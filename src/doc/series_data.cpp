@@ -1070,6 +1070,51 @@ bool same_points(std::span<const uint8_t> a, std::span<const uint8_t> b)
     return true;
 }
 
+std::optional<size_t> find_points(const Series&            series,
+                                  std::span<const uint8_t> points,
+                                  size_t                   first)
+{
+    const auto p = point_arrays(points);
+    if (!p || size_of(p->x) == 0)
+        return std::nullopt;
+    const size_t count = size_of(p->x);
+    const auto search = [&](const auto& xs, const auto& ys, const auto& zs) -> std::optional<size_t>
+    {
+        const size_t n = xs.size();
+        if (count > n)
+            return std::nullopt;
+        const auto same = [&](size_t at, size_t i)
+        {
+            return same_value(xs[at + i], value_at(p->x, i))
+                   && same_value(ys[at + i], value_at(p->y, i))
+                   && (p->z.empty() || same_value(zs[at + i], p->z[i]));
+        };
+        for (size_t at = std::min(first, n - count) + 1; at-- > 0;)
+        {
+            size_t i = 0;
+            while (i < count && same(at, i))
+                ++i;
+            if (i == count)
+                return at;
+        }
+        return std::nullopt;
+    };
+    const std::span<const float> none;
+    if (const auto* l = dynamic_cast<const LineSeries*>(&series);
+        l && p->type == fb::SeriesSamples::LineData)
+        return search(x_samples(*l), y_samples(*l), none);
+    if (const auto* sc = dynamic_cast<const ScatterSeries*>(&series);
+        sc && p->type == fb::SeriesSamples::ScatterData)
+        return search(x_samples(*sc), y_samples(*sc), none);
+    if (const auto* l3 = dynamic_cast<const LineSeries3D*>(&series);
+        l3 && p->type == fb::SeriesSamples::Line3DData)
+        return search(l3->x_data(), l3->y_data(), l3->z_data());
+    if (const auto* s3 = dynamic_cast<const ScatterSeries3D*>(&series);
+        s3 && p->type == fb::SeriesSamples::Scatter3DData)
+        return search(s3->x_data(), s3->y_data(), s3->z_data());
+    return std::nullopt;
+}
+
 bool rewrite_points(std::span<uint8_t> bytes, size_t first, std::span<const uint8_t> points)
 {
     const auto to   = point_arrays(bytes);

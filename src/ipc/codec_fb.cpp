@@ -945,6 +945,7 @@ static std::vector<flatbuffers::Offset<fb::SeriesOp>> build_fb_series_ops(
         samples.reserve(op.samples.size());
         for (const auto& s : op.samples)
             samples.push_back(fb::CreateSamplesBuffer(fbb, fbb.CreateVector(s)));
+        const auto was = op.was.empty() ? 0 : fbb.CreateVector(op.was);
         out.push_back(
             fb::CreateSeriesOp(fbb,
                                static_cast<fb::SeriesOpKind>(static_cast<uint8_t>(op.kind)),
@@ -956,7 +957,8 @@ static std::vector<flatbuffers::Offset<fb::SeriesOp>> build_fb_series_ops(
                                op.node,
                                op.annotation,
                                fbb.CreateVector(op.props),
-                               fbb.CreateVector(op.state)));
+                               fbb.CreateVector(op.state),
+                               was));
     }
     return out;
 }
@@ -1000,6 +1002,8 @@ static std::optional<std::vector<SeriesOp>> read_fb_series_ops(
             op.props.assign(f->props()->begin(), f->props()->end());
         if (f->state())
             op.state.assign(f->state()->begin(), f->state()->end());
+        if (f->was())
+            op.was.assign(f->was()->begin(), f->was()->end());
         out.push_back(std::move(op));
     }
     return out;

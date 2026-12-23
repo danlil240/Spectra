@@ -1043,6 +1043,38 @@ class ServerMode : public Mode
         flush();
     }
 
+    // Points a topic adds to a line that keeps the newest @p keep.
+    void stream(uint32_t series, const std::vector<double>& points, size_t keep)
+    {
+        publish("stream", {model_.append_series_data(fid_, series, points, keep)});
+    }
+
+    // A user action in the first window whose requests reach the model only
+    // after @p meanwhile.
+    void ui_late(const std::function<void(Ui&)>& action, const std::function<void()>& meanwhile)
+    {
+        Replica& w = *windows_.at(0);
+        Ui       u{*w.figure, Replica::REG_ID, w.host, w.mgr, [](uint32_t) { return nullptr; }};
+        action(u);
+        std::vector<std::pair<ipc::RequestId, ipc::ReqApplyOpsPayload>> late;
+        for (const auto& req : w.pass())
+        {
+            late.emplace_back(next_request_++, req);
+            w.ops.sent(late.back().first, req);
+        }
+        w.after_send();
+        meanwhile();
+        for (const auto& [id, req] : late)
+        {
+            const auto got = ipc::decode_req_apply_ops(ipc::encode_req_apply_ops(req));
+            ASSERT_TRUE(got);
+            apply_ops(w, id, *got);
+        }
+        for (auto& each : windows_)
+            each->settle();
+        flush();
+    }
+
     std::vector<Copy> copies() override
     {
         std::vector<Copy> out;
@@ -1206,9 +1238,10 @@ class ServerMode : public Mode
         return sent;
     }
 
-    void apply_ops(Replica& from, ipc::RequestId id, const ipc::ReqApplyOpsPayload& req)
+    void apply_ops(Replica& from, ipc::RequestId id, ipc::ReqApplyOpsPayload req)
     {
         std::string why;
+        model_.follow_points(req.figure_id, req.ops);
         if (!model_.apply_ops(req.figure_id, req.ops, &why))
         {
             refusals.push_back(why + " (" + describe(req) + ")");
@@ -1216,6 +1249,8 @@ class ServerMode : public Mode
                 from.dirty = true;
             return;
         }
+        for (auto& op : req.ops)
+            op.was.clear();
         ipc::StateOpsPayload out;
         out.figure_id  = req.figure_id;
         out.revision   = model_.revision();

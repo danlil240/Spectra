@@ -678,6 +678,38 @@ TEST(OpsUndo, PointsEditUndoesInPlace)
     EXPECT_FLOAT_EQ(s->y_data()[1], 42.f);
 }
 
+// Points dropped at the front since the edit move the edited one: undo and
+// redo find it at its new index, and do nothing once it is dropped too.
+TEST(OpsUndo, PointsEditUndoesWhereThePointMoved)
+{
+    Installed   app;
+    LineSeries* s = static_cast<LineSeries*>(app.series(0));
+    ASSERT_TRUE(edit_structure(&app.mgr,
+                               app.fig(),
+                               "Edit Y[1]",
+                               [s](StructureChange& told)
+                               {
+                                   keep_points(*s, 1, 1);
+                                   EXPECT_TRUE(s->set_point_y(1, 42.f));
+                                   told.points.push_back({s, 1, 1});
+                               }));
+    s->append(XS.back() + 1.f, 9.f);
+    ASSERT_EQ(s->trim_to_max_points(3), 1u);
+
+    ASSERT_TRUE(app.mgr.undo());
+    EXPECT_EQ(std::vector<float>(s->y_data().begin(), s->y_data().end()),
+              (std::vector<float>{YS[1], YS[2], 9.f}));
+    ASSERT_TRUE(app.mgr.redo());
+    EXPECT_EQ(std::vector<float>(s->y_data().begin(), s->y_data().end()),
+              (std::vector<float>{42.f, YS[2], 9.f}));
+
+    s->append(XS.back() + 2.f, 8.f);
+    ASSERT_EQ(s->trim_to_max_points(3), 1u);
+    app.mgr.undo();
+    EXPECT_EQ(std::vector<float>(s->y_data().begin(), s->y_data().end()),
+              (std::vector<float>{YS[2], 9.f, 8.f}));
+}
+
 // One structure undo or redo per frame (M3): while a flip waits, undo() and
 // redo() do nothing; apply_deferred() applies the waiting flips at the frame
 // end, in order.

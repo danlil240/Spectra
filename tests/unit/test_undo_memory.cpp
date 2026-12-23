@@ -370,7 +370,7 @@ TEST(UndoMemory, ThreeDPointsRewriteInTheDocument)
 
 // ─── The points must still be there ─────────────────────────────────────────
 
-TEST(UndoMemory, UndoLeavesASampleThatMovedInAlone)
+TEST(UndoMemory, UndoFollowsASampleThatMoved)
 {
     LineApp app(100);
     ASSERT_TRUE(app.set_y(50, -1.0f));
@@ -378,10 +378,11 @@ TEST(UndoMemory, UndoLeavesASampleThatMovedInAlone)
     const auto y = app.line->y_at(50);
     ASSERT_NE(y, -1.0);
     EXPECT_TRUE(app.mgr.undo());
-    EXPECT_EQ(app.line->y_at(50), y);
-    EXPECT_EQ(app.line->y_at(10), -1.0);   // the edited sample keeps the edit
+    EXPECT_EQ(app.line->y_at(50), y);   // the sample that took its index
+    EXPECT_EQ(app.line->y_at(10), 50.0);
     EXPECT_TRUE(app.mgr.redo());
     EXPECT_EQ(app.line->y_at(50), y);
+    EXPECT_EQ(app.line->y_at(10), -1.0);
 }
 
 TEST(UndoMemory, UndoLeavesReplacedAndShorterDataAlone)

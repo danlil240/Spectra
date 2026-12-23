@@ -1304,6 +1304,51 @@ TEST(FigureOps, PointsOpRewritesInPlaceInBothForms)
     EXPECT_EQ(samples_by_series(after->samples), samples_by_series(doc_after.samples));
 }
 
+// A Points op that names the points it overwrites is refused on both forms
+// where the series has others; follow_points() gives it the index they have
+// now, and leaves an op whose points are gone as it is.
+TEST(FigureOps, PointsOpOnlyOverwritesThePointsItNames)
+{
+    Figure fig;
+    build(fig);
+    auto* line = dynamic_cast<LineSeries*>(axes_of(fig).series()[1].get());
+    ASSERT_NE(line, nullptr);
+    ASSERT_EQ(line->point_count(), 3u);
+    ASSERT_TRUE(ipc::capture_figure_document(fig, 1));   // gives the nodes their IDs
+    LineSeries now;
+    now.set_x(std::vector<float>{line->x_data()[2]}).set_y(std::vector<float>{42.f});
+    ipc::SeriesOp op;
+    op.kind    = ipc::SeriesOp::Kind::Points;
+    op.series  = id_of(fig, "b");
+    op.index   = 2;
+    op.samples = {doc::encode_points(now, 0, 1)};
+    op.was     = doc::encode_points(*line, 2, 1);
+
+    // The first point goes: the named one is at index 1.
+    line->append(9.f, 9.f);
+    ASSERT_EQ(line->trim_to_max_points(3), 1u);
+    const std::vector<float> before(line->y_data().begin(), line->y_data().end());
+    auto                     d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    std::string why;
+    EXPECT_FALSE(ipc::apply_ops(*d, std::span(&op, 1), &why));
+    EXPECT_FALSE(ipc::apply_ops(fig, std::span(&op, 1), ipc::OpsMode::Strict, &why));
+    EXPECT_NE(why.find("are others now"), std::string::npos) << why;
+    EXPECT_EQ(std::vector<float>(line->y_data().begin(), line->y_data().end()), before);
+
+    ipc::SeriesOp gone = op;
+    gone.was           = op.samples[0];
+    ipc::follow_points(fig, std::span(&gone, 1));
+    EXPECT_EQ(gone.index, 2u);
+
+    ipc::follow_points(fig, std::span(&op, 1));
+    EXPECT_EQ(op.index, 1u);
+    EXPECT_TRUE(ipc::apply_ops(*d, std::span(&op, 1), &why)) << why;
+    EXPECT_TRUE(ipc::apply_ops(fig, std::span(&op, 1), ipc::OpsMode::Strict, &why)) << why;
+    EXPECT_EQ(line->y_data()[1], 42.f);
+    EXPECT_EQ(line->y_data()[2], 9.f);
+}
+
 // A Points op that reaches past the last point is refused on both forms, and
 // the live series is unchanged.
 TEST(FigureOps, PointsOpPastTheEndIsRefused)

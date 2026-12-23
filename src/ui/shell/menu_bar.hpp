@@ -105,12 +105,12 @@ class MenuBar
                              PanelMenuHooks   hooks         = {});
 
     // Renders top-level menus in the current ImGui window (command bar style).
-    // Each menu's items are passed to draw_fn for custom rendering (e.g.
-    // hover-switch popups).
-    void draw_inline(
-        const std::function<void(const char*                                             label,
-                                 const std::vector<spectra::ImGuiIntegration::MenuItem>& items)>&
-            draw_fn) const;
+    // draw_fn renders a menu (e.g. hover-switch popups) and calls items() for
+    // its rows only while the menu is open: building them asks every item
+    // whether it can run, which is too much work for every frame.
+    void draw_inline(const std::function<void(const char*                                   label,
+                                              const spectra::ImGuiIntegration::MenuItemsFn& items)>&
+                         draw_fn) const;
 
     // A menu's items as drawn: its item source, or its actions with their shortcuts.
     std::vector<spectra::ImGuiIntegration::MenuItem> imgui_items(const Menu& menu) const;

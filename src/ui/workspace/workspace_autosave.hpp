@@ -62,7 +62,8 @@ class WorkspaceAutosave
 
     /// Call from the main loop. Saves if:
     ///   - dirty_ is set
-    ///   - At least debounce_ has passed since last mark_dirty()
+    ///   - At least debounce_ has passed since last mark_dirty(), or
+    ///     interval_ since the first one after a save
     ///   - At least interval_ has passed since last save
     void tick();
 
@@ -98,6 +99,7 @@ class WorkspaceAutosave
     Duration  debounce_{std::chrono::seconds(5)};
     TimePoint last_save_time_{};
     TimePoint last_dirty_time_{};
+    TimePoint first_dirty_time_{};   // since the last save
     bool      dirty_      = false;
     bool      ever_saved_ = false;
 

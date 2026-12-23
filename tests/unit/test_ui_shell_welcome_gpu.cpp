@@ -24,9 +24,11 @@
     #include "ui/commands/series_ops.hpp"
     #include "ui/commands/undo_manager.hpp"
     #include "ui/data_sidebar/data_sidebar.hpp"
+    #include "ui/dialogs/file_dialog.hpp"
     #include "ui/docking/dock_system.hpp"
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/input/input.hpp"
+    #include "ui/native_dialog_policy.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/workspace/document_session.hpp"
     #include "ui/workspace/workspace_document.hpp"
@@ -83,6 +85,105 @@ TEST(UiShellWelcomeGpu, CommandPaletteDrawsWithoutAFigure)
         EXPECT_EQ(names.front(), "File");
     }
 
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
+// The rows of a menu are worked out only while it is open: the Plot menu alone
+// asks about every series of the plot.
+TEST(UiShellWelcomeGpu, AClosedMenuBuildsNoItems)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+    {
+        Figure fig(FigureConfig{.width = 800, .height = 600});
+        fig.subplot(1, 1, 1);
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+        int   built = 0;
+        auto& bar   = ui.fallback_menu_bar();
+        bar.menu("Axes").set_item_source(
+            [&built]()
+            {
+                ++built;
+                return std::vector<ImGuiIntegration::MenuItem>{ImGuiIntegration::MenuItem("Row")};
+            });
+        int asked = 0;
+        bar.menu("Plot").add({.label   = "Counted",
+                              .enabled = [&asked]()
+                              {
+                                  ++asked;
+                                  return true;
+                              }});
+
+        ImGuiIntegration::HeadlessFrameInput fi{};
+        fi.display_w = 800.0f;
+        fi.display_h = 600.0f;
+        auto frame   = [&]()
+        {
+            ui.new_frame_headless(fi);
+            ui.build_ui(fig);
+            ImGui::EndFrame();
+        };
+        for (int i = 0; i < 5; ++i)
+            frame();
+        EXPECT_EQ(built, 0);
+        EXPECT_EQ(asked, 0);
+
+        // Opened with a click, the menu has its rows.
+        Rect button;
+        ASSERT_TRUE(ui.menu_button_rect("Axes", button));
+        fi.mouse_x = button.x + button.w * 0.5f;
+        fi.mouse_y = button.y + button.h * 0.5f;
+        frame();
+        fi.mouse_down[0] = true;
+        frame();
+        fi.mouse_down[0] = false;
+        frame();
+        frame();
+        EXPECT_GT(built, 0);
+        EXPECT_EQ(asked, 0);
+    }
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
+// A window that closes while its file dialog is open: the dialog's callback
+// points into the window, so the request goes with it.
+TEST(UiShellWelcomeGpu, ClosingAWindowCancelsItsFileDialog)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+    const bool native_was = native_dialogs_enabled();
+    set_native_dialogs_enabled(false);
+    auto& dialogs = FileDialogService::instance();
+    dialogs.cancel();
+    {
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+        ImGuiIntegration::HeadlessFrameInput fi{};
+        fi.display_w = 800.0f;
+        fi.display_h = 600.0f;
+        ui.new_frame_headless(fi);
+        dialogs.request(FileDialogRequest{}, [](const std::string&) {});
+        ImGui::EndFrame();
+        EXPECT_TRUE(dialogs.active());
+    }
+    EXPECT_FALSE(dialogs.active());
+    dialogs.cancel();
+    set_native_dialogs_enabled(native_was);
     ui::ThemeManager::set_current(nullptr);
     backend.shutdown();
 }

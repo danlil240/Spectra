@@ -107,8 +107,8 @@ class SpectraAppShell : public AppShell
                                     const PanelMenuHooks&      hooks);
     // Plugin export formats under File (rebuilt each frame; formats can change).
     static void sync_plugin_export_menu(MenuBar& bar, spectra::ImGuiIntegration* imgui);
-    // File > Open Recent submenu (rebuilt each frame from the window's
-    // LayoutSession: saved/opened .spectra workspaces, figures and layouts).
+    // File > Open Recent submenu, from ImGuiIntegration::recent(); rebuilt when
+    // that changes.
     static constexpr const char* RECENT_LAYOUTS_MENU = "Open Recent";
     // File > Export submenu (PNG, SVG, PDF, CSV, layout, plugin formats).
     static constexpr const char* EXPORT_MENU = "Export";
@@ -144,6 +144,7 @@ class SpectraAppShell : public AppShell
     bool                            menus_populated_ = false;
     // PanelRegistry::revision() the View > Panels menu was last built from.
     uint64_t                    bound_panels_revision_ = 0;
+    uint64_t                    recent_menu_revision_  = 0;
     unsigned int                main_dockspace_id_     = 0;
     std::array<unsigned int, 3> slot_nodes_{};   // Left, Right, Bottom
     // Panels with a dock_share() that were put in their place.

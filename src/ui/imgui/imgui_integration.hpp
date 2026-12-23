@@ -38,6 +38,7 @@
     #include "ui/input/selection_context.hpp"
     #include "ui/commands/series_ops.hpp"
     #include "ui/commands/plot_kind.hpp"
+    #include "ui/commands/welcome_actions.hpp"
     #include "ui/shell/fps_badge.hpp"
 
     #ifdef SPECTRA_USE_GLFW
@@ -135,6 +136,9 @@ class ImGuiIntegration
         {
         }
     };
+
+    // Builds the rows of a top-level menu; called only while the menu is open.
+    using MenuItemsFn = std::function<std::vector<MenuItem>()>;
 
     ImGuiIntegration();
     ~ImGuiIntegration();
@@ -577,8 +581,14 @@ class ImGuiIntegration
     // calls draw() on it during the UI pass.  May be nullptr when no
     // transport is wired (e.g. in-process mode for now).
     void                     set_topics_panel(ui::topics::TopicsPanel* p) { topics_panel_ = p; }
-    void                     set_layout_session(LayoutSession* s) { layout_session_ = s; }
+    void                     set_layout_session(LayoutSession* s)
+    {
+        layout_session_ = s;
+        recent_.recheck();
+    }
     LayoutSession*           layout_session() const { return layout_session_; }
+    // The recent files of the start page and File > Open Recent, up to date.
+    const WelcomeRecent&     recent();
     ui::topics::TopicsPanel* topics_panel() const { return topics_panel_; }
 
     // Log browser panel (ULog / MCAP files) — owned externally (WindowUIContext).
@@ -926,7 +936,7 @@ class ImGuiIntegration
 
     // Shared shell framework.
     void populate_status_bar(ui::shell::StatusBar& bar);
-    void render_menubar_menu(const char* label, const std::vector<MenuItem>& items);
+    void render_menubar_menu(const char* label, const MenuItemsFn& items);
 
     ui::shell::SpectraAppShell* app_shell() const { return app_shell_; }
     void set_app_shell(ui::shell::SpectraAppShell* shell) { app_shell_ = shell; }
@@ -1037,7 +1047,7 @@ class ImGuiIntegration
                              const char*                  tooltip,
                              bool                         is_active  = false,
                              float                        icon_scale = 1.0f);
-    void draw_menubar_menu(const char* label, const std::vector<MenuItem>& items);
+    void draw_menubar_menu(const char* label, const MenuItemsFn& items);
     void draw_fallback_menus();
 
     bool     initialized_        = false;
@@ -1476,6 +1486,9 @@ class ImGuiIntegration
     ExtraDrawCallback                   extra_draw_cb_;
     ui::shell::SpectraAppShell*         app_shell_ = nullptr;
     std::unique_ptr<ui::shell::MenuBar> fallback_menu_bar_;
+    uint64_t                            fallback_recent_revision_ = 0;
+    WelcomeRecent                       recent_;
+    int                                 welcome_frame_ = -1;   // last frame with the start page
 
     // Scene render callbacks (see add_scene_render_callback)
     std::vector<std::pair<uint64_t, SceneRenderCallback>> scene_render_cbs_;

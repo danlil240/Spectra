@@ -1,5 +1,6 @@
 #include "workspace_autosave.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 
@@ -53,8 +54,10 @@ void WorkspaceAutosave::set_serialize_fn(std::function<std::string()> fn)
 
 void WorkspaceAutosave::mark_dirty()
 {
-    dirty_           = true;
     last_dirty_time_ = Clock::now();
+    if (!dirty_)
+        first_dirty_time_ = last_dirty_time_;
+    dirty_ = true;
 }
 
 void WorkspaceAutosave::tick()
@@ -64,8 +67,10 @@ void WorkspaceAutosave::tick()
 
     auto now = Clock::now();
 
-    // Check debounce: enough time since last mark_dirty?
-    if (now - last_dirty_time_ < debounce_)
+    // Check debounce: enough time since last mark_dirty?  Changes that never
+    // pause do not hold the save back for longer than one interval.
+    if (now - last_dirty_time_ < debounce_
+        && now - first_dirty_time_ < std::max(debounce_, interval_))
         return;
 
     // Check interval: enough time since last save?

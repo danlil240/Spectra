@@ -19,11 +19,14 @@
 namespace spectra
 {
 
-// Hash of what a save would store and the user can edit: subplot layout,
-// legend, axes titles/labels/grid, and per series its identity, data
-// generation (Series::change_generation()), label, visibility and style.
-// View state (axis limits, camera) is not part of it.
+// Hash of what a save would store and the user can edit: every property of the
+// figure, its axes, annotations and series, and per series its identity and
+// data generation (Series::change_generation()), never the samples.  View
+// state (axis limits, camera) and the figure's size are not part of it.
 uint64_t figure_fingerprint(const Figure& figure);
+
+// The properties of one series, without its identity and data generation.
+uint64_t series_properties_fingerprint(const Series& series);
 
 class DocumentTracker
 {
@@ -49,6 +52,8 @@ class DocumentTracker
     bool is_modified() const;
     // True for every tracked figure after mark_modified().
     bool is_figure_modified(FigureId id) const;
+    // True for the figures the last mark_saved() covered: those in the file.
+    bool was_saved(FigureId id) const;
     // Number of modified figures (structure changes not counted).
     size_t modified_figure_count() const;
 
@@ -60,6 +65,7 @@ class DocumentTracker
         bool     modified = false;
     };
     std::unordered_map<FigureId, Entry> figures_;
+    std::vector<FigureId>               saved_ids_;
     Entry                               structure_;
     bool                                initialized_ = false;
     bool                                forced_      = false;

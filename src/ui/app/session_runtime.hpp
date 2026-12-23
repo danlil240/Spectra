@@ -120,8 +120,9 @@ class SessionRuntime
 #endif
 
    private:
-    // Commit pending thread-safe series data at frame boundary.
-    void commit_thread_safe_series();
+    // Commit pending thread-safe series data at frame boundary.  @p windows:
+    // their documents do not count it as an edit.
+    void commit_thread_safe_series(const std::vector<WindowUIContext*>& windows);
 
     Backend&        backend_;
     Renderer&       renderer_;

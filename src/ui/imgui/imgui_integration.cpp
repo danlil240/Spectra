@@ -393,6 +393,7 @@ void ImGuiIntegration::shutdown()
     if (this_ctx)
         ImGui::SetCurrentContext(this_ctx);
 
+    FileDialogService::instance().cancel_for_context(this_ctx);
     destroy_logo_textures();
     ImGui_ImplVulkan_Shutdown();
     if (!headless_)
@@ -2282,6 +2283,14 @@ bool ImGuiIntegration::csv_target_has_other_data() const
         slash == std::string::npos ? csv_file_path_ : csv_file_path_.substr(slash + 1));
 }
 
+const WelcomeRecent& ImGuiIntegration::recent()
+{
+    static const std::vector<std::string> none;
+    recent_.update(settings_store_ ? settings_store_->data().recent_files : none,
+                   layout_session_ ? layout_session_->recent().entries() : none);
+    return recent_;
+}
+
 void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float display_h, float dt)
 {
     (void)dt;
@@ -2328,12 +2337,11 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
 
     const std::vector<WelcomeAction> actions =
         build_welcome_actions(command_registry_, shortcut_manager_);
-    static const std::vector<std::string> no_entries;
-    const std::vector<std::string>&       recent_files =
-        settings_store_ ? settings_store_->data().recent_files : no_entries;
-    const std::vector<std::string>& recent_layouts =
-        layout_session_ ? layout_session_->recent().entries() : no_entries;
-    std::vector<WelcomeRecentItem> recent = build_welcome_recent(recent_files, recent_layouts);
+    // Coming back to the start page: a file may have been saved as something else.
+    if (welcome_frame_ != ImGui::GetFrameCount() - 1)
+        recent_.recheck();
+    welcome_frame_                        = ImGui::GetFrameCount();
+    std::vector<WelcomeRecentItem> recent = this->recent().items();
 
     // ── Geometry ──
     // Two columns side by side when they fit, otherwise stacked; the logo and

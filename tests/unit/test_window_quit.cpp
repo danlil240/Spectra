@@ -13,6 +13,7 @@
 #include <memory>
 #include <vector>
 
+#include "doc_fixture.hpp"
 #include "render/vulkan/window_context.hpp"
 #include "ui/app/session_runtime.hpp"
 #include "ui/app/window_ui_context.hpp"
@@ -124,6 +125,59 @@ TEST_F(WindowQuit, CancelledExitKeepsEveryWindowAndTheShownFigure)
     ui.document.resolve_prompt(UnsavedChangesPrompt::Choice::DontSave);
     app_->step();
     EXPECT_EQ(wm->window_count(), 0u);
+}
+
+// Alt+F4 on an idle window with unsaved changes: the question waited for the
+// next mouse move, because nothing asked for a frame.
+TEST_F(WindowQuit, CloseQuestionIsDrawnByAnIdleWindow)
+{
+    WindowManager*   wm    = app_->window_manager();
+    WindowContext*   win   = wm->windows().front();
+    DocumentSession& doc   = win->ui_ctx->document;
+    RedrawTracker&   frame = app_->session()->redraw_tracker();
+    doc.mark_modified();
+    frame.set_continuous(false);
+    for (int i = 0; i < 100 && !frame.is_idle(); ++i)
+        frame.end_frame();
+    ASSERT_TRUE(frame.is_idle());
+
+    wm->request_close(win->id);
+    EXPECT_TRUE(doc.prompt().is_open());
+    EXPECT_TRUE(frame.needs_redraw());
+    doc.resolve_prompt(UnsavedChangesPrompt::Choice::Cancel);
+}
+
+// Samples that another thread appends are not the user's edit; neither is
+// anything drawing a figure sets by itself.
+TEST_F(WindowQuit, LiveSamplesAndDrawingDoNotModifyTheDocument)
+{
+    WindowUIContext& ui  = *app_->window_manager()->windows().front()->ui_ctx;
+    Figure*          fig = ui.fig_mgr->get_figure(ui.fig_mgr->active_index());
+    ASSERT_NE(fig, nullptr);
+    test::build_fixture_figure(*fig);
+    auto* line = dynamic_cast<LineSeries*>(fig->axes()[0]->series()[0].get());
+    ASSERT_NE(line, nullptr);
+    line->set_thread_safe(true);
+    ui.document.absorb_external_changes();
+    ASSERT_FALSE(ui.document.is_modified());
+    steps(5);
+    EXPECT_FALSE(ui.document.is_modified()) << "drawing changed a saved property";
+
+    const size_t before = line->point_count();
+    for (int i = 0; i < 5; ++i)
+    {
+        line->append(100.0f + static_cast<float>(i), 1.0f);
+        steps(1);
+    }
+    EXPECT_EQ(line->point_count(), before + 5);
+    EXPECT_FALSE(ui.document.is_modified()) << "live samples count as an edit";
+
+    // An edit made between two frames still counts while samples come in.
+    fig->axes()[0]->yscale(ScaleType::Log10);
+    line->append(200.0f, 1.0f);
+    steps(2);
+    EXPECT_TRUE(ui.document.is_modified());
+    ui.document.absorb_external_changes();
 }
 
 // QA S2-24: New Window copied the active figure (all its series) into the

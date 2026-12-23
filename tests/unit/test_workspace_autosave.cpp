@@ -238,6 +238,28 @@ TEST_F(AutosaveTickTest, TickSavesAfterDebounce)
     EXPECT_FALSE(a.has_unsaved_changes());
 }
 
+// Changes that never pause (a slider held down, a script) must not hold the
+// autosave back for ever.
+TEST_F(AutosaveTickTest, ChangesWithoutAPauseAreSavedToo)
+{
+    WorkspaceAutosave a;
+    a.set_autosave_path(path_);
+    a.set_debounce(std::chrono::milliseconds(200));
+    a.set_interval(std::chrono::milliseconds(300));
+    a.set_serialize_fn([] { return "{}"; });
+
+    const auto start = std::chrono::steady_clock::now();
+    while (!std::filesystem::exists(path_)
+           && std::chrono::steady_clock::now() - start < std::chrono::seconds(2))
+    {
+        a.mark_dirty();
+        a.tick();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    EXPECT_TRUE(std::filesystem::exists(path_));
+    EXPECT_GE(std::chrono::steady_clock::now() - start, std::chrono::milliseconds(200));
+}
+
 // ─── default_autosave_path ────────────────────────────────────────────────────
 
 TEST(WorkspaceAutosave, DefaultAutosavePath)

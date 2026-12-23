@@ -1538,15 +1538,7 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
         {
             auto live = series_ops::live_selection(series_ops_host_, selection_ctx_);
             selection_ctx_.clear();
-            std::vector<series_ops::SeriesRef> restorable;
-            for (const auto& ref : live)
-            {
-                if (series_ops::can_snapshot(*ref.series))
-                    restorable.push_back(ref);
-                else
-                    delete_series(ref.owner.axes, ref.series);
-            }
-            series_ops::remove_series(series_ops_host_, restorable, std::string(verb) + " series");
+            series_ops::remove_series(series_ops_host_, live, std::string(verb) + " series");
         };
 
         auto copy_selected_series = [this](bool cut)
@@ -1835,14 +1827,11 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 if (selection_ctx_.type == ui::SelectionType::Series)
                     selection_ctx_.clear();
                 // Deferred like every other removal: on_frame callbacks may hold
-                // the series.  Undoable for line / scatter series.
-                if (series_ops::can_snapshot(*target))
-                    series_ops::remove_series(
-                        series_ops_host_,
-                        {{series_ops::find_axes(series_ops_host_, series_owner), target}},
-                        "Remove series");
-                else
-                    delete_series(series_owner, target);
+                // the series.
+                series_ops::remove_series(
+                    series_ops_host_,
+                    {{series_ops::find_axes(series_ops_host_, series_owner), target}},
+                    "Remove series");
                 context_menu_series_ = nullptr;
             }
             draw_separator();

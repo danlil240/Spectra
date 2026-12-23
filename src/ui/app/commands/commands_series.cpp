@@ -254,22 +254,11 @@ std::vector<CommandDescriptor> make_series_commands(CommandContext& ctx)
                         const auto& host = imgui_ui->series_ops_host();
                         const auto  live = series_ops::live_selection(host, sel);
                         sel.clear();
-                        // Line / scatter series: undoable.  Other types cannot be
-                        // restored from a snapshot and are removed as before.
-                        std::vector<series_ops::SeriesRef> restorable;
-                        for (const auto& ref : live)
-                        {
-                            if (series_ops::can_snapshot(*ref.series))
-                                restorable.push_back(ref);
-                            else
-                                imgui_ui->delete_series(ref.owner.axes, ref.series);
-                        }
                         series_ops::remove_series(
                             host,
-                            restorable,
-                            restorable.size() > 1
-                                ? "Delete " + std::to_string(restorable.size()) + " series"
-                                : "Delete series");
+                            live,
+                            live.size() > 1 ? "Delete " + std::to_string(live.size()) + " series"
+                                            : "Delete series");
                     }});
 
     // Palette entries for the property edits people search for ("line

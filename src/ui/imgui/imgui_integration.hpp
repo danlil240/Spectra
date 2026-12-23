@@ -490,8 +490,8 @@ class ImGuiIntegration
 
     // Told of every series the user's operations take out of an axes or put
     // into one, and their undo and redo: series_ops::Host::removed / added,
-    // the inspector's row buttons and paste, and delete_series() (a window
-    // attached to a backend sends them to it).
+    // the inspector's row buttons and paste (a window attached to a backend
+    // sends them to it).
     void set_series_structure_hooks(
         std::function<void(AxesBase&, Series&, bool moved)>               removed,
         std::function<void(AxesBase&, Series&, bool moved, size_t index)> added)
@@ -499,15 +499,6 @@ class ImGuiIntegration
         series_ops_host_.removed = removed;
         series_ops_host_.added   = added;
         inspector_.set_series_structure_hooks(std::move(removed), std::move(added));
-    }
-
-    // The user deletes a series that cannot be restored (no undo): told to
-    // the removed hook, then removed at the end of the frame.
-    void delete_series(AxesBase* owner, Series* series)
-    {
-        if (owner && series && series_ops_host_.removed)
-            series_ops_host_.removed(*owner, *series, false);
-        defer_series_removal(owner, series);
     }
 
     // The figure and axes under a screen point, among the figures on screen:

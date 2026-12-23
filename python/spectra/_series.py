@@ -32,14 +32,22 @@ def _numpy():
 
 
 def _to_float_list(data: Union[List[float], "object"]) -> List[float]:
-    """Convert data to a list of floats. Supports lists and numpy arrays."""
-    if isinstance(data, list):
-        return [float(v) for v in data]
-    np = _numpy()
-    if np is not None and isinstance(data, np.ndarray):
-        return data.astype(np.float32).tolist()
-    # Generic iterable fallback
-    return [float(v) for v in data]
+    """Convert data to a list of floats, as plot() does."""
+    from ._easy import _to_list
+
+    return _to_list(data)
+
+
+def _unmasked(np, arr):
+    """A masked array as a plain one, with NaN (NaT) for its masked values: those
+    are gaps in the data.  Any other array as it is."""
+    if not isinstance(arr, np.ma.MaskedArray):
+        return arr
+    if arr.dtype.kind in "Mm":
+        return arr.filled(np.array("NaT", dtype=arr.dtype))
+    if arr.dtype.kind in "biu":
+        arr = arr.astype(np.float64)
+    return arr.filled(np.nan)
 
 
 def _check_1d_ndarray(arr, name: str = "array"):
@@ -68,24 +76,27 @@ def _validate_1d_lengths(*named_arrays) -> None:
 
 
 def _as_float64(data):
-    """``data`` as a 1-D float64 NumPy array, or None (no numpy / not numeric)."""
+    """``data`` as a 1-D float64 NumPy array, or None (no numpy / not numeric).
+
+    Dates and durations become seconds, as in plot(): their own unit differs
+    from array to array."""
     np = _numpy()
     if np is None:
         return None
+    from ._easy import _numpy_to_array
+
     if isinstance(data, np.ndarray):
         _check_1d_ndarray(data)
-        if data.dtype == np.float64 and data.ndim == 1:
-            return data
-        return np.asarray(data, dtype=np.float64).reshape(-1)
+        return _numpy_to_array(np, data)
     try:
-        arr = np.asarray(data, dtype=np.float64)
-        _check_1d_ndarray(arr)
-        return arr.reshape(-1)
-    except ValueError as exc:
-        if "must be 1-D" in str(exc):
-            raise
+        to_numpy = getattr(data, "to_numpy", None)   # pandas, polars
+        arr = np.asarray(to_numpy() if callable(to_numpy) else data)
+    except (TypeError, ValueError):
         return None
-    except TypeError:
+    _check_1d_ndarray(arr)
+    try:
+        return _numpy_to_array(np, arr)
+    except (TypeError, ValueError):
         return None
 
 
@@ -95,7 +106,7 @@ def _as_samples(data):
     np = _numpy()
     if np is not None and isinstance(data, np.ndarray) and data.dtype == np.float32:
         _check_1d_ndarray(data)
-        return data.reshape(-1)
+        return _unmasked(np, data).reshape(-1)
     return _as_float64(data)
 
 
@@ -578,10 +589,12 @@ class Series:
         triangles, which points do not give: it is refused."""
         if self._type == "mesh":
             raise TypeError("set_data_xyz() cannot give a 'mesh' its triangles")
+        xa, ya, za = _as_float64(x), _as_float64(y), _as_float64(z)
         if self._type == "surface":
+            if xa is not None and ya is not None and za is not None:
+                x, y, z = xa, ya, za
             self._set_samples(_surface_samples(x, y, z))
             return
-        xa, ya, za = _as_float64(x), _as_float64(y), _as_float64(z)
         if xa is not None and ya is not None and za is not None:
             n = min(xa.size, ya.size, za.size)
             x, y, z = xa[:n], ya[:n], za[:n]

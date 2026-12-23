@@ -70,6 +70,7 @@ from typing import (
 
 from . import _colors
 from ._protocol import DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH
+from ._series import _unmasked
 
 # Type alias for data that can be list, tuple, or numpy array
 ArrayLike = Union[List[float], Tuple[float, ...], Sequence[float], Any]
@@ -82,7 +83,9 @@ def _is_dataframe(data: Any) -> bool:
 
 
 def _numpy_to_array(np: Any, arr: Any) -> Any:
-    """Flatten a NumPy array to float64; datetimes become Unix epoch seconds."""
+    """Flatten a NumPy array to float64; datetimes become Unix epoch seconds,
+    masked values NaN."""
+    arr = np.atleast_1d(_unmasked(np, arr))
     kind = arr.dtype.kind
     if kind == "M":  # datetime64 -> epoch seconds (NaT -> NaN)
         ns = arr.astype("datetime64[ns]")
@@ -114,12 +117,30 @@ def _scalar_to_float(v: Any) -> float:
             return float(ts())
         except (ValueError, OverflowError):  # NaT
             return float("nan")
+    dtype = getattr(v, "dtype", None)
+    if getattr(dtype, "kind", "") in ("M", "m"):   # a NumPy date or duration
+        import numpy as np
+
+        return float(_numpy_to_array(np, np.asarray(v))[0])
+    seconds = getattr(v, "total_seconds", None)
+    if callable(seconds):  # datetime.timedelta
+        return float(seconds())
     try:
         return float(v)
     except (TypeError, ValueError):
         if str(v) in ("<NA>", "NaT", "nan"):
             return float("nan")
         raise
+
+
+def _list_to_floats(values: list) -> List[float]:
+    # float() takes some NumPy dates, and gives them in their own unit.
+    if not any(getattr(getattr(v, "dtype", None), "kind", "") in ("M", "m") for v in values):
+        try:
+            return [float(v) for v in values]
+        except (TypeError, ValueError):
+            pass
+    return [_scalar_to_float(v) for v in values]
 
 
 def _to_list(data: ArrayLike) -> List[float]:
@@ -130,10 +151,7 @@ def _to_list(data: ArrayLike) -> List[float]:
     tensors).  Datetime values become Unix epoch seconds.
     """
     if isinstance(data, list):
-        try:
-            return [float(v) for v in data]
-        except (TypeError, ValueError):
-            return [_scalar_to_float(v) for v in data]
+        return _list_to_floats(data)
     if _is_dataframe(data):
         raise TypeError(
             "pass one column (df['name']) or call sp.plot(df) to plot every column"
@@ -153,11 +171,7 @@ def _to_list(data: ArrayLike) -> List[float]:
                 pass
         if hasattr(data, "__array__"):
             return _numpy_to_list(np, np.asarray(data))
-    values = list(data)
-    try:
-        return [float(v) for v in values]
-    except (TypeError, ValueError):
-        return [_scalar_to_float(v) for v in values]
+    return _list_to_floats(list(data))
 
 
 def _index_to_list(index: Any, n: int) -> List[float]:
@@ -198,7 +212,7 @@ def _to_values(data: ArrayLike) -> Any:
         return _numpy_to_array(np, np.asarray(data))
     if isinstance(data, (list, tuple)):
         try:
-            return np.asarray(data, dtype=np.float64).ravel()
+            return _numpy_to_array(np, np.asarray(data))
         except (TypeError, ValueError):
             pass  # None, datetimes, pd.NA ... handled value by value below
     return np.asarray(_to_list(data), dtype=np.float64)

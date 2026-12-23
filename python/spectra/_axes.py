@@ -10,6 +10,7 @@ from . import _protocol as P
 from . import _codec as codec
 from . import _samples
 from ._doc_schema import ENUMS
+from ._series import _unmasked
 
 if TYPE_CHECKING:
     from ._session import Session
@@ -987,11 +988,11 @@ def _grid(values, allow_rgb: bool):
     except ImportError:  # pragma: no cover - numpy is optional
         np = None
     if np is not None:
-        arr = np.asarray(values)
+        arr = np.asanyarray(values)
         if arr.dtype == object:
             raise ValueError("grid values must be numbers")
         is_int = np.issubdtype(arr.dtype, np.integer) or arr.dtype == np.bool_
-        arr = arr.astype(np.float32)
+        arr = np.asarray(_unmasked(np, arr)).astype(np.float32)
         if arr.ndim == 3 and allow_rgb and arr.shape[2] in (3, 4):
             if is_int:
                 arr = arr / 255.0

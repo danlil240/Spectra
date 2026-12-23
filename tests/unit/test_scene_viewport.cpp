@@ -18,6 +18,7 @@
     #include <imgui.h>
     #include <imgui_internal.h>
 
+    #include "adapters/ros2/display/config_blob.hpp"
     #include "adapters/ros2/display/image_display.hpp"
     #include "ui/theme/theme.hpp"
 #endif
@@ -520,6 +521,17 @@ TEST(ImageWindow, IsDockedWhereItWasAfterARestart)
     std::ranges::reverse(saved);
     DockedRun run(saved);
     check();
+}
+
+TEST(ImageWindow, ANewPlaceIsNoEdit)
+{
+    DockedRun         run({"topic=/front;mode=2"});
+    const std::string floating = run.save()[0];
+    run.drop("Image [/front]", "", ImGuiDir_Right, 0.4f);
+    const std::string docked = run.save()[0];
+    ASSERT_NE(floating, docked);
+    EXPECT_EQ(ros2::without_window_place(floating), ros2::without_window_place(docked));
+    EXPECT_TRUE(ros2::without_window_place(docked).starts_with("topic=/front;mode=2;"));
 }
 
 TEST(ImageWindow, AFloatingGroupComesBackTogether)

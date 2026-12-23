@@ -524,13 +524,13 @@ TEST(Px4UlogBindingTest, AUriReturnsTheSamplesOfTheDirectFieldAccessor)
     auto  res  = resolver.resolve("ulog://vehicle_local_position.vz", line, 0, 0);
     ASSERT_EQ(res.status, spectra::BindingStatus::Bound) << res.message;
     std::vector<double> times;
-    std::vector<float>  values;
+    std::vector<double> values;
     ASSERT_TRUE(log.read("vehicle_local_position", "vz", -1, 0, times, values));
     ASSERT_EQ(line.point_count(), values.size());
     ASSERT_EQ(values.size(), 4u);
     for (size_t i = 0; i < values.size(); ++i)
     {
-        EXPECT_FLOAT_EQ(line.y_data()[i], values[i]);
+        EXPECT_DOUBLE_EQ(line.y_offset() + line.y_at(i), values[i]);
         EXPECT_NEAR(line.x_offset() + line.x_data()[i], times[i], 1e-5);
     }
 
@@ -543,8 +543,8 @@ TEST(Px4UlogBindingTest, AUriReturnsTheSamplesOfTheDirectFieldAccessor)
               spectra::BindingStatus::Bound);
     ASSERT_EQ(bat0.point_count(), 4u);
     ASSERT_EQ(bat1.point_count(), 4u);
-    EXPECT_NEAR(bat0.y_data()[0], 11.9f, 1e-4);
-    EXPECT_NEAR(bat1.y_data()[0], 111.9f, 1e-3);
+    EXPECT_NEAR(bat0.y_offset() + bat0.y_at(0), 11.9f, 1e-4);
+    EXPECT_NEAR(bat1.y_offset() + bat1.y_at(0), 111.9f, 1e-3);
 }
 
 TEST(Px4UlogBindingTest, BadUrisFailCleanlyAndLeaveTheSeriesEmpty)

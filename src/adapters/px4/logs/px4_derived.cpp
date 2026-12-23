@@ -16,7 +16,7 @@ namespace
 {
 
 constexpr double kRadToDeg = 57.29577951308232;
-constexpr float  kNaN      = std::numeric_limits<float>::quiet_NaN();
+constexpr double kNaN      = std::numeric_limits<double>::quiet_NaN();
 
 bool is_digit(char c)
 {
@@ -35,18 +35,18 @@ bool is_ident_char(char c)
 
 // Euler angle `axis` (0 roll, 1 pitch, 2 yaw) of four quaternion components.
 void euler_axis_from_components(const std::vector<std::vector<double>>& times,
-                                const std::vector<std::vector<float>>&  values,
+                                const std::vector<std::vector<double>>& values,
                                 int                                     axis,
                                 std::vector<double>&                    out_t,
-                                std::vector<float>&                     out_v)
+                                std::vector<double>&                    out_v)
 {
     std::vector<SignalView> views;
     views.reserve(4);
     for (size_t k = 0; k < 4; ++k)
         views.push_back({times[k], values[k]});
-    std::vector<float> roll;
-    std::vector<float> pitch;
-    std::vector<float> yaw;
+    std::vector<double> roll;
+    std::vector<double> pitch;
+    std::vector<double> yaw;
     euler_from_quaternion_series(views, out_t, roll, pitch, yaw);
     out_v = axis == 0 ? std::move(roll) : (axis == 1 ? std::move(pitch) : std::move(yaw));
 }
@@ -168,9 +168,9 @@ size_t signal_size(SignalView s)
     return std::min(s.t.size(), s.v.size());
 }
 
-std::vector<float> resample_hold(SignalView src, std::span<const double> dst_t)
+std::vector<double> resample_hold(SignalView src, std::span<const double> dst_t)
 {
-    std::vector<float> out(dst_t.size(), kNaN);
+    std::vector<double> out(dst_t.size(), kNaN);
     const size_t       n = signal_size(src);
     if (n == 0)
         return out;
@@ -188,9 +188,9 @@ std::vector<float> resample_hold(SignalView src, std::span<const double> dst_t)
     return out;
 }
 
-std::vector<float> resample_linear(SignalView src, std::span<const double> dst_t)
+std::vector<double> resample_linear(SignalView src, std::span<const double> dst_t)
 {
-    std::vector<float> out(dst_t.size(), kNaN);
+    std::vector<double> out(dst_t.size(), kNaN);
     const size_t       n = signal_size(src);
     if (n == 0)
         return out;
@@ -213,17 +213,17 @@ std::vector<float> resample_linear(SignalView src, std::span<const double> dst_t
         }
         const double t0 = src.t[idx - 1];
         const double t1 = src.t[idx];
-        const double v0 = static_cast<double>(src.v[idx - 1]);
-        const double v1 = static_cast<double>(src.v[idx]);
+        const double v0 = src.v[idx - 1];
+        const double v1 = src.v[idx];
         const double a  = t1 > t0 ? (t - t0) / (t1 - t0) : 0.0;
-        out[i]          = static_cast<float>(v0 + (v1 - v0) * a);
+        out[i]          = v0 + (v1 - v0) * a;
     }
     return out;
 }
 
-std::vector<std::vector<float>> align_to_first(std::span<const SignalView> operands)
+std::vector<std::vector<double>> align_to_first(std::span<const SignalView> operands)
 {
-    std::vector<std::vector<float>> cols;
+    std::vector<std::vector<double>> cols;
     if (operands.empty())
         return cols;
     const size_t                  n0 = signal_size(operands[0]);
@@ -236,7 +236,7 @@ std::vector<std::vector<float>> align_to_first(std::span<const SignalView> opera
     return cols;
 }
 
-void drop_non_finite(std::vector<double>& t, std::vector<float>& v)
+void drop_non_finite(std::vector<double>& t, std::vector<double>& v)
 {
     const size_t n    = std::min(t.size(), v.size());
     size_t       kept = 0;
@@ -254,7 +254,7 @@ void drop_non_finite(std::vector<double>& t, std::vector<float>& v)
 
 void vector_norm(std::span<const SignalView> operands,
                  std::vector<double>&        out_t,
-                 std::vector<float>&         out_v)
+                 std::vector<double>&        out_v)
 {
     out_t.clear();
     out_v.clear();
@@ -268,8 +268,8 @@ void vector_norm(std::span<const SignalView> operands,
     {
         double sum = 0.0;
         for (const auto& c : cols)
-            sum += static_cast<double>(c[i]) * static_cast<double>(c[i]);
-        out_v[i] = static_cast<float>(std::sqrt(sum));   // NaN when an operand is missing
+            sum += c[i] * c[i];
+        out_v[i] = std::sqrt(sum);   // NaN when an operand is missing
     }
     drop_non_finite(out_t, out_v);
 }
@@ -278,7 +278,7 @@ void tracking_error(SignalView           estimate,
                     SignalView           setpoint,
                     bool                 wrap_angle,
                     std::vector<double>& out_t,
-                    std::vector<float>&  out_v)
+                    std::vector<double>& out_v)
 {
     out_t.clear();
     out_v.clear();
@@ -286,24 +286,24 @@ void tracking_error(SignalView           estimate,
     if (n == 0)
         return;
     const std::span<const double> est_t(estimate.t.data(), n);
-    const std::vector<float>      held = resample_hold(setpoint, est_t);
+    const std::vector<double>     held = resample_hold(setpoint, est_t);
     out_t.assign(est_t.begin(), est_t.end());
     out_v.resize(n);
     for (size_t i = 0; i < n; ++i)
     {
-        double e = static_cast<double>(held[i]) - static_cast<double>(estimate.v[i]);
+        double e = held[i] - estimate.v[i];
         if (wrap_angle)
             e = wrap_deg(e);
-        out_v[i] = static_cast<float>(e);
+        out_v[i] = e;
     }
     drop_non_finite(out_t, out_v);
 }
 
 void euler_from_quaternion_series(std::span<const SignalView> wxyz,
                                   std::vector<double>&        out_t,
-                                  std::vector<float>&         roll,
-                                  std::vector<float>&         pitch,
-                                  std::vector<float>&         yaw)
+                                  std::vector<double>&        roll,
+                                  std::vector<double>&        pitch,
+                                  std::vector<double>&        yaw)
 {
     out_t.clear();
     roll.clear();
@@ -319,13 +319,10 @@ void euler_from_quaternion_series(std::span<const SignalView> wxyz,
     yaw.resize(n);
     for (size_t i = 0; i < n; ++i)
     {
-        const EulerDeg e = quaternion_to_euler_deg(static_cast<double>(cols[0][i]),
-                                                   static_cast<double>(cols[1][i]),
-                                                   static_cast<double>(cols[2][i]),
-                                                   static_cast<double>(cols[3][i]));
-        roll[i]          = static_cast<float>(e.roll);
-        pitch[i]         = static_cast<float>(e.pitch);
-        yaw[i]           = static_cast<float>(e.yaw);
+        const EulerDeg e = quaternion_to_euler_deg(cols[0][i], cols[1][i], cols[2][i], cols[3][i]);
+        roll[i]          = e.roll;
+        pitch[i]         = e.pitch;
+        yaw[i]           = e.yaw;
     }
 }
 
@@ -397,13 +394,13 @@ bool compute_derived_signal(const DerivedSignalDef& def,
                             uint8_t                 multi_id,
                             const FieldReader&      read,
                             std::vector<double>&    t,
-                            std::vector<float>&     v)
+                            std::vector<double>&    v)
 {
     t.clear();
     v.clear();
     const auto                       inputs = derived_inputs(def, multi_id);
     std::vector<std::vector<double>> times(inputs.size());
-    std::vector<std::vector<float>>  values(inputs.size());
+    std::vector<std::vector<double>> values(inputs.size());
     for (size_t k = 0; k < inputs.size(); ++k)
     {
         if (!read(inputs[k].topic, inputs[k].multi_id, inputs[k].path, times[k], values[k])
@@ -420,13 +417,13 @@ bool compute_derived_signal(const DerivedSignalDef& def,
         case DerivedKind::EulerError:
         {
             const std::vector<std::vector<double>> est_t(times.begin(), times.begin() + 4);
-            const std::vector<std::vector<float>>  est_v(values.begin(), values.begin() + 4);
+            const std::vector<std::vector<double>> est_v(values.begin(), values.begin() + 4);
             const std::vector<std::vector<double>> sp_t(times.begin() + 4, times.end());
-            const std::vector<std::vector<float>>  sp_v(values.begin() + 4, values.end());
+            const std::vector<std::vector<double>> sp_v(values.begin() + 4, values.end());
             std::vector<double>                    et;
-            std::vector<float>                     ev;
+            std::vector<double>                    ev;
             std::vector<double>                    st;
-            std::vector<float>                     sv;
+            std::vector<double>                    sv;
             euler_axis_from_components(est_t, est_v, def.axis, et, ev);
             euler_axis_from_components(sp_t, sp_v, def.axis, st, sv);
             drop_non_finite(et, ev);
@@ -654,7 +651,7 @@ bool evaluate_formula(const ParsedFormula&                              formula,
                       const FieldReader&                                read,
                       const std::function<uint8_t(const std::string&)>& best_instance,
                       std::vector<double>&                              t,
-                      std::vector<float>&                               v,
+                      std::vector<double>&                              v,
                       std::string&                                      error)
 {
     t.clear();
@@ -668,7 +665,7 @@ bool evaluate_formula(const ParsedFormula&                              formula,
 
     const size_t                     count = formula.operands.size();
     std::vector<std::vector<double>> times(count);
-    std::vector<std::vector<float>>  values(count);
+    std::vector<std::vector<double>> values(count);
     for (size_t k = 0; k < count; ++k)
     {
         const FormulaOperand& op    = formula.operands[k];
@@ -757,7 +754,7 @@ bool evaluate_formula(const ParsedFormula&                              formula,
             }
         }
         // The time of the sample is what deriv / integ / lowpass use.
-        const float r = static_cast<float>(engine.evaluate_values(row, since_start));
+        const double r = engine.evaluate_values(row, since_start);
         if (!std::isfinite(r) || !std::isfinite(times[0][i]))
             continue;
         t.push_back(times[0][i]);

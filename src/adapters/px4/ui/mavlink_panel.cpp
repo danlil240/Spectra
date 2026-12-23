@@ -155,13 +155,14 @@ void MavlinkLive::draw()
         if (ImGui::Button(paused_ ? "Resume###pause" : "Pause###pause"))
             paused_ = !paused_;
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-            ImGui::SetTooltip("%s",
-                              std::format("Hold the live plots where they are.\n"
-                                          "Samples keep being recorded: the plots keep the last {:.0f} "
-                                          "minutes, and up to {:.0f} while paused.",
-                                          history_s_ / 60.0,
-                                          std::max(history_s_, paused_history_s_) / 60.0)
-                                  .c_str());
+            ImGui::SetTooltip(
+                "%s",
+                std::format("Hold the live plots where they are.\n"
+                            "Samples keep being recorded: the plots keep the last {:.0f} "
+                            "minutes, and up to {:.0f} while paused.",
+                            history_s_ / 60.0,
+                            std::max(history_s_, paused_history_s_) / 60.0)
+                    .c_str());
         for (const auto& w : kWindows)
         {
             px4::next_control(w.label);

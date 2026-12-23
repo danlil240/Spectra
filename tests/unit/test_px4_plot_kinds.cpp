@@ -174,14 +174,14 @@ TEST(Px4PlotKindsTest, TrajectoryPairsYOntoTheTimesOfX)
 {
     // X is sampled at 1 s, Y at half-second offsets; y(t) = 2 t.
     std::vector<double> tx;
-    std::vector<float>  x;
+    std::vector<double> x;
     for (int i = 0; i <= 9; ++i)
     {
         tx.push_back(static_cast<double>(i));
         x.push_back(static_cast<float>(10 * i));
     }
     std::vector<double> ty;
-    std::vector<float>  y;
+    std::vector<double> y;
     for (int i = 0; i <= 8; ++i)
     {
         const double t = 0.5 + static_cast<double>(i);
@@ -204,9 +204,9 @@ TEST(Px4PlotKindsTest, TrajectoryPairsYOntoTheTimesOfX)
 TEST(Px4PlotKindsTest, TrajectoryOfNonOverlappingRangesIsEmpty)
 {
     const std::vector<double> tx{0.0, 1.0, 2.0};
-    const std::vector<float>  x{1.0f, 2.0f, 3.0f};
+    const std::vector<double> x{1.0f, 2.0f, 3.0f};
     const std::vector<double> ty{10.0, 11.0, 12.0};
-    const std::vector<float>  y{1.0f, 2.0f, 3.0f};
+    const std::vector<double> y{1.0f, 2.0f, 3.0f};
     const TrajectorySeries    tr = trajectory_series(tx, x, ty, y);
     EXPECT_TRUE(tr.x.empty());
     EXPECT_TRUE(tr.y.empty());
@@ -215,9 +215,9 @@ TEST(Px4PlotKindsTest, TrajectoryOfNonOverlappingRangesIsEmpty)
 TEST(Px4PlotKindsTest, TrajectoryWithAnEmptyInputIsEmpty)
 {
     const std::vector<double> t{0.0, 1.0};
-    const std::vector<float>  v{1.0f, 2.0f};
+    const std::vector<double> v{1.0f, 2.0f};
     const std::vector<double> none_t;
-    const std::vector<float>  none_v;
+    const std::vector<double> none_v;
     EXPECT_TRUE(trajectory_series(none_t, none_v, t, v).x.empty());
     EXPECT_TRUE(trajectory_series(t, v, none_t, none_v).x.empty());
     EXPECT_TRUE(trajectory_series(none_t, none_v, none_t, none_v).x.empty());

@@ -58,14 +58,14 @@ spectra::BindingResult Px4UlogBindingProvider::bind_ulog(const std::string& topi
         return fail("no ULog is open");
 
     std::vector<double> times;
-    std::vector<float>  values;
+    std::vector<double> values;
     if (!log.read(topic, field, -1, multi_id, times, values))
     {
         const bool has_topic = !log.topic_fields(topic, multi_id).empty();
         return fail(has_topic ? "no field '" + field + "' in ULog topic " + topic_text
                               : "no topic " + topic_text + " in the open ULog");
     }
-    line->set_x(std::span<const double>(times)).set_y(std::span<const float>(values));
+    line->set_x(std::span<const double>(times)).set_y(std::span<const double>(values));
     return {spectra::BindingStatus::Bound,
             std::to_string(values.size()) + " samples from " + topic_text + "." + field};
 }

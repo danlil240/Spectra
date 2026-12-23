@@ -39,7 +39,7 @@ class Px4TopicLister
                                uint8_t /*multi_id*/,
                                const std::string& /*path*/,
                                std::vector<double>& /*times*/,
-                               std::vector<float>& /*values*/) const
+                               std::vector<double>& /*values*/) const
     {
         return false;
     }
@@ -87,7 +87,7 @@ class Px4LogFields : public Px4TopicLister
               int                  array_idx,
               uint8_t              multi_id,
               std::vector<double>& times,
-              std::vector<float>&  values) const;
+              std::vector<double>& values) const;
 
     // Does the log hold this field (logged, a derived signal whose inputs are
     // logged, or a formula all of whose fields are)?
@@ -97,7 +97,7 @@ class Px4LogFields : public Px4TopicLister
     // parse, a field is missing or no sample is valid.
     bool evaluate_formula_text(const std::string&   text,
                                std::vector<double>& times,
-                               std::vector<float>&  values,
+                               std::vector<double>& values,
                                std::string&         error) const;
 
    private:

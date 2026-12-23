@@ -134,21 +134,21 @@ LineSeries* plot_px4_field(Axes&               ax,
                            uint8_t             multi_id,
                            std::string&        error,
                            const std::string&  label,
-                           float               scale)
+                           double              scale)
 {
     std::vector<double> times;
-    std::vector<float>  values;
+    std::vector<double> values;
     if (!log.read(topic, path, -1, multi_id, times, values) || times.empty())
     {
         error = "No samples for " + px4_default_field_label(topic, path, multi_id);
         return nullptr;
     }
-    if (scale != 1.0f)
-        for (float& v : values)
+    if (scale != 1.0)
+        for (double& v : values)
             v *= scale;
     auto& line = ax.line();
     line.set_x(std::span<const double>(times));
-    line.set_y(std::span<const float>(values));
+    line.set_y(std::span<const double>(values));
     line.label(label.empty() ? px4_default_field_label(topic, path, multi_id) : label);
     return &line;
 }
@@ -176,7 +176,7 @@ struct FieldData
 {
     const AutoPlotField* field{nullptr};
     std::vector<double>  times;
-    std::vector<float>   values;
+    std::vector<double>  values;
 };
 
 void draw_time_group(Axes&                   ax,
@@ -190,7 +190,7 @@ void draw_time_group(Axes&                   ax,
         Axes&                target = f.right_axis ? ax.twinx() : ax;
         auto&                line   = target.line();
         line.set_x(std::span<const double>(d.times));
-        line.set_y(std::span<const float>(d.values));
+        line.set_y(std::span<const double>(d.values));
         line.label(f.label);
         out.fields.push_back({&line, f.topic, f.key().path(), f.multi_id, f.log_id, f.scale});
     }
@@ -218,8 +218,8 @@ void cut_to_range(const SubplotGroup& group, FieldData& d)
     const size_t from = static_cast<size_t>(lo - d.times.begin());
     const size_t to   = static_cast<size_t>(hi - d.times.begin());
     d.times           = std::vector<double>(lo, hi);
-    d.values          = std::vector<float>(d.values.begin() + static_cast<std::ptrdiff_t>(from),
-                                  d.values.begin() + static_cast<std::ptrdiff_t>(to));
+    d.values          = std::vector<double>(d.values.begin() + static_cast<std::ptrdiff_t>(from),
+                                   d.values.begin() + static_cast<std::ptrdiff_t>(to));
 }
 
 void draw_spectrum_group(Axes&                   ax,
@@ -230,7 +230,8 @@ void draw_spectrum_group(Axes&                   ax,
     for (FieldData& d : data)
     {
         cut_to_range(group, d);
-        SpectrumSeries sp = spectrum_series(d.times, d.values);
+        const std::vector<float> values(d.values.begin(), d.values.end());
+        SpectrumSeries           sp = spectrum_series(d.times, values);
         if (!sp.ok())
         {
             out.warnings.push_back("No spectrum for " + d.field->label + ": " + sp.error);
@@ -250,8 +251,9 @@ void draw_spectrogram_group(Axes& ax, std::vector<FieldData>& data, Px4PresetPlo
     // One image per subplot: the first field.
     if (data.empty())
         return;
-    const FieldData&       d   = data.front();
-    const SpectrogramImage img = spectrogram_image(d.times, d.values);
+    const FieldData&         d = data.front();
+    const std::vector<float> values(d.values.begin(), d.values.end());
+    const SpectrogramImage   img = spectrogram_image(d.times, values);
     if (!img.ok())
     {
         out.warnings.push_back("No spectrogram for " + d.field->label + ": " + img.error);
@@ -279,7 +281,7 @@ void draw_trajectory_group(Axes& ax, const SubplotGroup& group, std::vector<Fiel
             continue;
         auto& line = ax.line();
         line.set_x(std::span<const double>(tr.x));
-        line.set_y(std::span<const float>(tr.y));
+        line.set_y(std::span<const double>(tr.y));
         line.label(data[i + 1].field->label);
     }
     ax.xlabel(group.xlabel.empty() ? "East [m]" : group.xlabel);
@@ -354,8 +356,8 @@ std::vector<FieldData> read_group(const SubplotGroup& group, const Px4PlotSource
         if (!log->read(f.topic, f.field, f.array_idx, f.multi_id, d.times, d.values)
             || d.times.empty())
             continue;
-        if (f.scale != 1.0f)
-            for (float& v : d.values)
+        if (f.scale != 1.0)
+            for (double& v : d.values)
                 v *= f.scale;
         data.push_back(std::move(d));
     }

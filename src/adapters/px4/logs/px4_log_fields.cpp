@@ -125,7 +125,7 @@ bool Px4LogFields::read(const std::string&   topic,
                         int                  array_idx,
                         uint8_t              multi_id,
                         std::vector<double>& times,
-                        std::vector<float>&  values) const
+                        std::vector<double>& values) const
 {
     if (!valid())
         return false;
@@ -151,7 +151,7 @@ bool Px4LogFields::read(const std::string&   topic,
                    uint8_t              m,
                    const std::string&   p,
                    std::vector<double>& ts,
-                   std::vector<float>&  vs) { return read(t, p, -1, m, ts, vs); },
+                   std::vector<double>& vs) { return read(t, p, -1, m, ts, vs); },
             times,
             values);
     }
@@ -203,7 +203,7 @@ bool Px4LogFields::has_field(const std::string& topic,
 
 bool Px4LogFields::evaluate_formula_text(const std::string&   text,
                                          std::vector<double>& times,
-                                         std::vector<float>&  values,
+                                         std::vector<double>& values,
                                          std::string&         error) const
 {
     times.clear();
@@ -222,7 +222,7 @@ bool Px4LogFields::evaluate_formula_text(const std::string&   text,
                uint8_t              m,
                const std::string&   p,
                std::vector<double>& ts,
-               std::vector<float>&  vs) { return read(t, p, -1, m, ts, vs); },
+               std::vector<double>& vs) { return read(t, p, -1, m, ts, vs); },
         [this](const std::string& topic) { return best_instance(topic); },
         times,
         values,

@@ -68,7 +68,7 @@ bool px4_csv_column_known(const logs::LogReader& reader,
 bool px4_read_csv_column(const logs::LogReader& reader,
                          const std::string&     spec,
                          std::vector<double>&   t,
-                         std::vector<float>&    v,
+                         std::vector<double>&   v,
                          std::string&           error);
 
 // Writes the CSV for `opts` to `out`.  `time_origin_s` is subtracted from the

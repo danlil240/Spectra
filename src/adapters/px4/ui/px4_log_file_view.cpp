@@ -494,7 +494,7 @@ bool Px4LogFileView::add_formula(const std::string& label,
     const std::string text =
         expression.substr(first, expression.find_last_not_of(" \t") - first + 1);
     std::vector<double> times;
-    std::vector<float>  values;
+    std::vector<double> values;
     if (!view_.fields().evaluate_formula_text(text, times, values, error))
         return false;
     // Without a label the plot names the fields, not the whole expression.

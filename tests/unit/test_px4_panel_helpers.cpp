@@ -405,10 +405,10 @@ TEST(Px4PanelHelpers, BuildParameterRowsOuterJoinsComparisonOnlyParameters)
 TEST(Px4PanelHelpers, LogFieldSummaryGivesTypeCountRateAndRange)
 {
     const std::vector<double> t{0.0, 0.5, 1.0, 1.5, 2.0};
-    const std::vector<float>  v{1.0f, -2.5f, std::nanf(""), 4.0f, 0.25f};
+    const std::vector<double> v{1.0f, -2.5f, std::nanf(""), 4.0f, 0.25f};
     EXPECT_EQ(log_field_summary("float", t, v), "float, 5 samples, 2.0 Hz\nmin -2.5, max 4");
     EXPECT_EQ(log_field_summary("", {}, {}), "derived, 0 samples");
     const std::vector<double> slow{0.0, 25.0};
-    const std::vector<float>  sv{3.0f, 3.0f};
+    const std::vector<double> sv{3.0f, 3.0f};
     EXPECT_EQ(log_field_summary("uint8_t", slow, sv), "uint8_t, 2 samples, 0.04 Hz\nmin 3, max 3");
 }

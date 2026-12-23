@@ -58,7 +58,7 @@ struct FieldAlternative
     bool auto_instance{false};
     // Scale of this source when it differs from the field's (a field PX4 renamed
     // and changed units: roll_body in rad became the derived roll_deg).
-    std::optional<float> scale{};
+    std::optional<double> scale{};
 };
 
 struct AutoPlotField
@@ -73,7 +73,7 @@ struct AutoPlotField
     bool        auto_instance{false};
     uint8_t     log_id{0};   // 0 primary log, 1 comparison log (see SeriesKey)
     std::string label;
-    float       scale{1.0f};   // applied to the extracted values (unit conversion)
+    double      scale{1.0};    // applied to the extracted values (unit conversion)
     bool        live{false};   // samples come from the live MAVLink link
     // Drawn against the subplot's right (twin) Y axis.
     bool right_axis{false};
@@ -82,7 +82,7 @@ struct AutoPlotField
     std::vector<FieldAlternative> alternatives;
 
     std::vector<double> times;
-    std::vector<float>  values;
+    std::vector<double> values;
 
     SeriesKey key() const { return {topic, field, array_idx, multi_id, log_id}; }
 };
@@ -122,7 +122,7 @@ struct SubplotGroup
     {
         std::string         label;
         std::vector<double> x;
-        std::vector<float>  y;
+        std::vector<double> y;
     };
     std::vector<DerivedLine> derived;
     // Spectrogram: the image, and the time offset it was last drawn with.

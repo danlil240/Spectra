@@ -849,8 +849,8 @@ double Px4Bridge::map_time(const TelemetryMessage& msg, double now_rel)
         src = unwrap_near(raw, c.wrap_s, c.last_src);
         // A wrap goes on where the stamps were.  Without that a small stamp after
         // a large one is a reboot shortly before the wrap was due.
-        const bool wrapped = c.wrap_s > 0.0
-                             && std::floor(src / c.wrap_s) > std::floor(c.last_src / c.wrap_s);
+        const bool wrapped =
+            c.wrap_s > 0.0 && std::floor(src / c.wrap_s) > std::floor(c.last_src / c.wrap_s);
         const bool too_far =
             wrapped && src - c.last_src > 10.0 + 1.5 * std::max(0.0, now_rel - c.last_rx);
         if (too_far || src + kBackS < c.last_src)

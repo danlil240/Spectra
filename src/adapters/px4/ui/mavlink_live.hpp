@@ -128,13 +128,13 @@ class MavlinkLive
                                    const std::string& field,
                                    Axes&              ax,
                                    const std::string& label = {},
-                                   float              scale = 1.0f);
+                                   double             scale = 1.0);
 
     struct LiveField
     {
         std::string channel;
         std::string field;
-        float       scale{1.0f};
+        double      scale{1.0};
     };
     // What a series shows; nullopt when it is not a live one.
     std::optional<LiveField> live_field(const Series& s) const;
@@ -215,7 +215,7 @@ class MavlinkLive
         uint32_t        connection = 0;   // 0: the first that receives the channel
         std::string     channel;
         std::string     field;
-        float           scale  = 1.0f;
+        double          scale  = 1.0;
         uint64_t        cursor = 0;
         LiveGapDetector gap;
         double          last_t   = 0.0;

@@ -65,7 +65,7 @@ class Px4LogView
     struct FieldStyle
     {
         std::string label;   // default "topic.path"
-        float       scale{1.0f};
+        double      scale{1.0};
         // False: another log's flight modes are on the axes already.
         bool decorate{true};
     };
@@ -107,7 +107,7 @@ class Px4LogView
         std::string topic;
         std::string path;
         uint8_t     multi_id{0};
-        float       scale{1.0f};
+        double      scale{1.0};
         double      offset{0.0};   // the time offset it is drawn with
     };
     const PlottedField* plotted_field(const Series* s) const;

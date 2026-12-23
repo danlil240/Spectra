@@ -300,7 +300,7 @@ LineSeries& MavlinkLive::plot_when_received(const std::string& channel,
                                             const std::string& field,
                                             Axes&              ax,
                                             const std::string& label,
-                                            float              scale)
+                                            double             scale)
 {
     const bool first = ax.series().empty();
     auto&      line  = ax.line();

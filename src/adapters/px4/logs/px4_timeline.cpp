@@ -76,7 +76,7 @@ void add_mode_spans(const logs::LogSeries& nav, double log_end, Px4Timeline& tl)
 {
     for (size_t i = 0; i < nav.time.size(); ++i)
     {
-        const int state = static_cast<int>(std::lround(static_cast<double>(nav.values[i])));
+        const int state = static_cast<int>(std::lround(nav.values[i]));
         if (!tl.spans.empty() && tl.spans.back().nav_state == state)
             continue;   // same mode: the open span just goes on
         if (!tl.spans.empty())
@@ -93,7 +93,7 @@ void add_mode_spans(const logs::LogSeries& nav, double log_end, Px4Timeline& tl)
 }
 
 void add_edge_events(const logs::LogSeries& s,
-                     bool (*is_on)(float),
+                     bool (*is_on)(double),
                      Px4EventKind on_kind,
                      Px4EventKind off_kind,
                      const char*  on_text,
@@ -121,14 +121,14 @@ void add_edge_events(const logs::LogSeries& s,
     }
 }
 
-bool is_armed(float v)
+bool is_armed(double v)
 {
-    return std::lround(static_cast<double>(v)) == kArmingStateArmed;
+    return std::lround(v) == kArmingStateArmed;
 }
 
-bool is_set(float v)
+bool is_set(double v)
 {
-    return v != 0.0f;
+    return v != 0.0;
 }
 
 }   // namespace

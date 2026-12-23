@@ -11,6 +11,7 @@
 #include <spectra/series_stats.hpp>
 
 #include <cmath>
+#include <cstring>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -134,6 +135,46 @@ TEST_F(Px4LogPlotsTest, PlotFieldReadsTheLoggedValues)
     EXPECT_EQ(plot_px4_field(ax, log, "battery_status", "no_such_field", 0, error), nullptr);
     EXPECT_FALSE(error.empty());
     EXPECT_EQ(ax.series().size(), 1u);
+}
+
+// Rows of (double latitude, int64 clock): 1e-10 of a degree and one microsecond
+// apart, which a float cannot tell apart.
+TEST_F(Px4LogPlotsTest, DoublesAndLargeIntegersReachThePlotWithEveryDigit)
+{
+    ULogBuilder builder;
+    builder.add_format("fix:uint64_t timestamp;double lat;int64_t utc_us");
+    builder.add_subscription(0, 1, "fix");
+    const double  lat[2] = {12.3456789012, 12.3456789013};
+    const int64_t utc[2] = {1700000000123456, 1700000000123457};
+    for (int i = 0; i < 2; ++i)
+    {
+        uint8_t row[16];
+        std::memcpy(row, &lat[i], 8);
+        std::memcpy(row + 8, &utc[i], 8);
+        builder.add_data(1, 1000000 + static_cast<uint64_t>(i) * 100000, row, sizeof(row));
+    }
+    const std::string path = builder.write_to_file(
+        (std::filesystem::temp_directory_path() / "spectra_px4_log_plots_digits_fix.ulg").string());
+    logs::ULogLogReader reader;
+    ASSERT_TRUE(reader.open(path));
+    const Px4LogFields log(reader);
+    Figure             fig;
+    Axes&              ax = fig.subplot(1, 1, 1);
+    std::string        error;
+    const LineSeries*  a  = plot_px4_field(ax, log, "fix", "lat", 0, error);
+    const LineSeries*  b  = plot_px4_field(ax, log, "fix", "utc_us", 0, error);
+    const LineSeries*  c  = plot_px4_field(ax, log, "formula", "fix.lat * 2", 0, error);
+    const LineSeries*  e7 = plot_px4_field(ax, log, "fix", "lat", 0, error, "", 1e7);
+    ASSERT_TRUE(a && b && c && e7) << error;
+    for (size_t i = 0; i < 2; ++i)
+    {
+        EXPECT_DOUBLE_EQ(a->y_offset() + a->y_at(i), lat[i]);
+        EXPECT_DOUBLE_EQ(b->y_offset() + b->y_at(i), static_cast<double>(utc[i]));
+        EXPECT_DOUBLE_EQ(c->y_offset() + c->y_at(i), 2.0 * lat[i]);
+        EXPECT_DOUBLE_EQ(e7->y_offset() + e7->y_at(i), 1e7 * lat[i]);
+    }
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
 }
 
 TEST_F(Px4LogPlotsTest, TimelineAddsBandsAndEventLinesOutsideAutoscaleAndLegend)

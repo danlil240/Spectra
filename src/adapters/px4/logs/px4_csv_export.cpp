@@ -110,8 +110,18 @@ struct Column
 {
     std::string         name;
     std::vector<double> t;   // seconds in the export time base
-    std::vector<float>  v;
+    std::vector<double> v;
 };
+
+// The shortest text that gives the value back: "0.1" for a float field (it is
+// 0.10000000149 as a double), all digits of an integer or a double field.
+std::string value_text(double v)
+{
+    if (std::trunc(v) == v && std::abs(v) < 9007199254740992.0)
+        return std::format("{:.0f}", v);
+    const float f = static_cast<float>(v);
+    return static_cast<double>(f) == v ? std::format("{}", f) : std::format("{}", v);
+}
 
 // "name" -> ("name", 0); "name[2]" -> ("name", 2).
 std::pair<std::string, uint8_t> split_instance(const std::string& key)
@@ -190,7 +200,7 @@ bool px4_csv_column_known(const logs::LogReader& reader,
 bool px4_read_csv_column(const logs::LogReader& reader,
                          const std::string&     spec,
                          std::vector<double>&   t,
-                         std::vector<float>&    v,
+                         std::vector<double>&   v,
                          std::string&           error)
 {
     if (const auto idx = px4_resolve_csv_column(reader, spec, error))
@@ -219,7 +229,7 @@ bool px4_read_csv_column(const logs::LogReader& reader,
                                 uint8_t              multi_id,
                                 const std::string&   in_path,
                                 std::vector<double>& ts,
-                                std::vector<float>&  vs)
+                                std::vector<double>& vs)
     {
         const auto      idx = reader.find_field(instance_key(in_topic, multi_id), in_path);
         logs::LogSeries series;
@@ -371,7 +381,7 @@ bool px4_export_csv(const logs::LogReader&     reader,
                 while (p + 1 < c.t.size() && c.t[p + 1] <= t + kTimeTol)
                     ++p;
                 if (!c.t.empty() && c.t[p] <= t + kTimeTol)
-                    out << std::format("{}", c.v[p]);
+                    out << value_text(c.v[p]);
             }
             else
             {
@@ -382,7 +392,7 @@ bool px4_export_csv(const logs::LogReader&     reader,
                     // Several samples at one time: the last one wins.
                     while (p + 1 < c.t.size() && c.t[p + 1] == t)
                         ++p;
-                    out << std::format("{}", c.v[p]);
+                    out << value_text(c.v[p]);
                 }
             }
         }

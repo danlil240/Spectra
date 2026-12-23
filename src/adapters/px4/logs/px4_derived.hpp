@@ -20,8 +20,8 @@
 // topic `formula` whose field is the expression text, e.g.
 // `vehicle_local_position.vx * 2 + vehicle_local_position.vy`.
 //
-// Time stays in double (seconds) end to end; values are float like every other
-// plotted series.
+// Times (seconds) and values stay in double end to end: a latitude or a
+// microsecond counter does not fit a float.
 
 #include <cstdint>
 #include <functional>
@@ -61,7 +61,7 @@ double wrap_deg(double degrees);
 struct SignalView
 {
     std::span<const double> t;
-    std::span<const float>  v;
+    std::span<const double> v;
 };
 
 // `src` sampled at the times `dst_t`.
@@ -70,21 +70,21 @@ struct SignalView
 //    last sample.
 //  - resample_linear: linear interpolation; NaN outside [first, last] (no
 //    extrapolation).
-std::vector<float> resample_hold(SignalView src, std::span<const double> dst_t);
-std::vector<float> resample_linear(SignalView src, std::span<const double> dst_t);
+std::vector<double> resample_hold(SignalView src, std::span<const double> dst_t);
+std::vector<double> resample_linear(SignalView src, std::span<const double> dst_t);
 
 // Sample count of a view (the shorter of times and values).
 size_t signal_size(SignalView s);
 
 // Puts every operand on the first operand's time base (linear interpolation).
 // Returns one column per operand, all of the first operand's length.
-std::vector<std::vector<float>> align_to_first(std::span<const SignalView> operands);
+std::vector<std::vector<double>> align_to_first(std::span<const SignalView> operands);
 
 // Euclidean norm of the aligned operands, sample by sample, on the first
 // operand's times.
 void vector_norm(std::span<const SignalView> operands,
                  std::vector<double>&        out_t,
-                 std::vector<float>&         out_v);
+                 std::vector<double>&        out_v);
 
 // Tracking error = setpoint - estimate, on the estimate's timestamps.  The
 // setpoint is held (sample and hold: a setpoint is constant until the next
@@ -94,18 +94,18 @@ void tracking_error(SignalView           estimate,
                     SignalView           setpoint,
                     bool                 wrap_angle,
                     std::vector<double>& out_t,
-                    std::vector<float>&  out_v);
+                    std::vector<double>& out_v);
 
 // Roll, pitch and yaw (degrees) of four quaternion component series
 // (w, x, y, z), on the first component's times.
 void euler_from_quaternion_series(std::span<const SignalView> wxyz,
                                   std::vector<double>&        out_t,
-                                  std::vector<float>&         roll,
-                                  std::vector<float>&         pitch,
-                                  std::vector<float>&         yaw);
+                                  std::vector<double>&        roll,
+                                  std::vector<double>&        pitch,
+                                  std::vector<double>&        yaw);
 
 // Removes the samples whose value or time is not finite.
-void drop_non_finite(std::vector<double>& t, std::vector<float>& v);
+void drop_non_finite(std::vector<double>& t, std::vector<double>& v);
 
 // ---------------------------------------------------------------------------
 // Built-in derived signals
@@ -153,7 +153,7 @@ using FieldReader = std::function<bool(const std::string&   topic,
                                        uint8_t              multi_id,
                                        const std::string&   path,
                                        std::vector<double>& t,
-                                       std::vector<float>&  v)>;
+                                       std::vector<double>& v)>;
 // Does the log hold this field?
 using FieldPresence =
     std::function<bool(const std::string& topic, uint8_t multi_id, const std::string& path)>;
@@ -169,7 +169,7 @@ bool compute_derived_signal(const DerivedSignalDef& def,
                             uint8_t                 multi_id,
                             const FieldReader&      read,
                             std::vector<double>&    t,
-                            std::vector<float>&     v);
+                            std::vector<double>&    v);
 
 // ---------------------------------------------------------------------------
 // User formulas
@@ -216,7 +216,7 @@ bool evaluate_formula(const ParsedFormula&                              formula,
                       const FieldReader&                                read,
                       const std::function<uint8_t(const std::string&)>& best_instance,
                       std::vector<double>&                              t,
-                      std::vector<float>&                               v,
+                      std::vector<double>&                              v,
                       std::string&                                      error);
 
 }   // namespace spectra::px4

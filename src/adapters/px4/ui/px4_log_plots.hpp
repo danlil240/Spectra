@@ -86,7 +86,7 @@ LineSeries* plot_px4_field(Axes&               ax,
                            uint8_t             multi_id,
                            std::string&        error,
                            const std::string&  label = {},
-                           float               scale = 1.0f);
+                           double              scale = 1.0);
 
 // Rows and columns for `n` subplots: one column up to three, then two up to six,
 // then three.
@@ -105,7 +105,7 @@ struct Px4PresetPlot
         std::string path;
         uint8_t     multi_id{0};
         uint8_t     log_id{0};   // 1: read from the comparison log
-        float       scale{1.0f};
+        double      scale{1.0};
     };
     // A Spectrogram's image; its X extent is log time.
     struct Spectrogram

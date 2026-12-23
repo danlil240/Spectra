@@ -209,6 +209,12 @@ int AnnotationManager::hit_test(float              screen_x,
         // Annotation box position
         float box_cx = sx + a.offset_x;
         float box_cy = sy + a.offset_y;
+        // Not drawn while its anchor is outside the viewport.
+        const Rect& viewport = map.viewport();
+        if (sx < viewport.x || sx > viewport.x + viewport.w || sy < viewport.y
+            || sy > viewport.y + viewport.h)
+            continue;
+
 
         // Compute box size from text
         const char* display_text = a.text.empty() ? "Click to type..." : a.text.c_str();

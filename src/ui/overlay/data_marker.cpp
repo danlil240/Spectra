@@ -289,60 +289,231 @@ bool DataMarkerManager::move_to_point(size_t idx, size_t point_index)
     return true;
 }
 
+namespace
+{
+
+// Sizes of a tip, in pixels.
+struct TipMetrics
+{
+    float font_size;
+    float pad_x;   // padding inside the box
+    float pad_y;
+    float line_gap;   // between the text lines
+    float arrow_h;    // height of the arrow triangle
+    float ring_r;     // outer ring radius of the dot
+    float gap;        // between the dot and the arrow tip
+};
+
+TipMetrics tip_metrics_2d()
+{
+    // Body size: tips are read, not glanced at.
+    return {ImGui::GetFont()->LegacySize, 8.0f, 5.0f, 3.0f, 7.0f, 6.0f, 4.0f};
+}
+
+TipMetrics tip_metrics_3d()
+{
+    return {ImGui::GetFont()->LegacySize * 0.72f, 6.0f, 3.0f, 2.0f, 5.0f, 5.0f, 3.0f};
+}
+
+// Where one tip is on screen.  Drawing and hit-testing both use it, so a
+// click reaches exactly the tips that are visible, where they are visible.
+struct TipBox
+{
+    size_t      index = 0;              // into the marker list
+    float       sx = 0.0f, sy = 0.0f;   // the point
+    std::string coord;
+    std::string deriv;   // empty: no slope line
+    float       name_h = 0.0f, coord_h = 0.0f;
+    float       left = 0.0f, top = 0.0f, right = 0.0f, bottom = 0.0f;
+    float       arrow_tip_y = 0.0f;
+    bool        flip        = false;   // below the point
+
+    bool hit(float x, float y, float dot_radius) const
+    {
+        const float dx = x - sx;
+        const float dy = y - sy;
+        if (dx * dx + dy * dy <= dot_radius * dot_radius)
+            return true;
+        constexpr float margin = 2.0f;   // slightly larger for easier clicking
+        return x >= left - margin && x <= right + margin && y >= top - margin
+               && y <= bottom + margin;
+    }
+};
+
+bool in_viewport(float x, float y, const Rect& vp)
+{
+    return x >= vp.x && x <= vp.x + vp.w && y >= vp.y && y <= vp.y + vp.h;
+}
+
+// Measure the texts and position the box above the point; below it when it
+// would leave the plot at the top or cover a box in @p placed.
+void place_tip(TipBox&                    t,
+               const std::string&         name,
+               const TipMetrics&          k,
+               const Rect&                viewport,
+               const std::vector<TipBox>& placed)
+{
+    ImFont*    font = ImGui::GetFont();
+    const auto size = [&](const std::string& text)
+    {
+        return text.empty() ? ImVec2(0, 0)
+                            : font->CalcTextSizeA(k.font_size, 300.0f, 0.0f, text.c_str());
+    };
+    const ImVec2 name_sz  = size(name);
+    const ImVec2 coord_sz = size(t.coord);
+    const ImVec2 deriv_sz = size(t.deriv);
+    t.name_h              = name_sz.y;
+    t.coord_h             = coord_sz.y;
+
+    const float text_h = coord_sz.y + (name.empty() ? 0.0f : name_sz.y + k.line_gap)
+                         + (t.deriv.empty() ? 0.0f : deriv_sz.y + k.line_gap);
+    const float box_w = std::max({name_sz.x, coord_sz.x, deriv_sz.x}) + k.pad_x * 2.0f;
+    const float box_h = text_h + k.pad_y * 2.0f;
+
+    const float above_top = t.sy - k.ring_r - k.gap - k.arrow_h - box_h;
+    const float below_top = t.sy + k.ring_r + k.gap + k.arrow_h;
+    const auto  overlaps  = [&](float top)
+    {
+        const float l = t.sx - box_w * 0.5f;
+        const float r = t.sx + box_w * 0.5f;
+        for (const TipBox& p : placed)
+        {
+            if (l < p.right && r > p.left && top < p.bottom && top + box_h > p.top)
+                return true;
+        }
+        return false;
+    };
+    const bool above_fits = above_top >= viewport.y;
+    const bool below_fits = below_top + box_h <= viewport.y + viewport.h;
+    t.flip                = !above_fits;
+    if (above_fits && below_fits && overlaps(above_top) && !overlaps(below_top))
+        t.flip = true;
+    else if (!above_fits && below_fits && overlaps(below_top) && !overlaps(above_top)
+             && above_top >= viewport.y - box_h * 0.5f)
+        t.flip = false;
+
+    t.arrow_tip_y = t.flip ? t.sy + k.ring_r + k.gap : t.sy - k.ring_r - k.gap;
+    t.top         = t.flip ? t.arrow_tip_y + k.arrow_h : t.arrow_tip_y - k.arrow_h - box_h;
+    t.bottom      = t.top + box_h;
+
+    // Clamp horizontally within the viewport.
+    t.left  = t.sx - box_w * 0.5f;
+    t.right = t.sx + box_w * 0.5f;
+    if (t.left < viewport.x + 2.0f)
+    {
+        const float shift = (viewport.x + 2.0f) - t.left;
+        t.left += shift;
+        t.right += shift;
+    }
+    if (t.right > viewport.x + viewport.w - 2.0f)
+    {
+        const float shift = t.right - (viewport.x + viewport.w - 2.0f);
+        t.left -= shift;
+        t.right -= shift;
+    }
+}
+
+// The visible tips of a 2D plot, in drawing order.
+std::vector<TipBox> visible_tips(const std::vector<DataMarker>& markers,
+                                 const AxisMapping&             map,
+                                 const Axes*                    filter_axes)
+{
+    std::vector<TipBox> tips;
+    if (markers.empty())
+        return tips;
+    const TipMetrics k = tip_metrics_2d();
+    for (size_t i = 0; i < markers.size(); ++i)
+    {
+        const DataMarker& m = markers[i];
+        // A tip whose series or axes is gone is never drawn.
+        if (m.is_3d || !marker_targets_alive(m))
+            continue;
+        // Filter by axes when requested (multi-subplot support)
+        if (filter_axes && !m.axes.is(filter_axes))
+            continue;
+        // Points a log axis cannot draw (x or y <= 0) have no screen position.
+        if (!map.x_drawable(m.data_x) || !map.y_drawable(m.data_y))
+            continue;
+        TipBox t;
+        t.index = i;
+        t.sx    = static_cast<float>(map.to_screen_x(m.data_x));
+        t.sy    = static_cast<float>(map.to_screen_y(m.data_y));
+        if (!in_viewport(t.sx, t.sy, map.viewport()))
+            continue;
+        // Large values (epoch timestamps, big offsets) use fixed notation.
+        t.coord = marker_coord_text(m);
+        if (marker_shows_slope(m))
+            t.deriv = std::format("dy/dx: {:.4g}", m.dy_dx);
+        place_tip(t, m.series_label, k, map.viewport(), tips);
+        tips.push_back(std::move(t));
+    }
+    return tips;
+}
+
+// The visible tips of a 3D plot, in drawing order.
+std::vector<TipBox> visible_tips_3d(const std::vector<DataMarker>& markers, const Axes3D& axes3d)
+{
+    std::vector<TipBox> tips;
+    if (markers.empty())
+        return tips;
+    const TipMetrics k = tip_metrics_3d();
+    for (size_t i = 0; i < markers.size(); ++i)
+    {
+        const DataMarker& m = markers[i];
+        if (!m.is_3d || !m.axes3d.is(&axes3d) || !marker_targets_alive(m))
+            continue;
+        const Projected3DPoint proj =
+            project_axes3d_data_point(axes3d, {m.data_x, m.data_y, m.data_z});
+        if (!proj.visible || !in_viewport(proj.screen_x, proj.screen_y, axes3d.viewport()))
+            continue;
+        TipBox t;
+        t.index = i;
+        t.sx    = proj.screen_x;
+        t.sy    = proj.screen_y;
+        t.coord = std::format("{:.6g}, {:.6g}, {:.6g}", m.data_x, m.data_y, m.data_z);
+        place_tip(t, m.series_label, k, axes3d.viewport(), {});
+        tips.push_back(std::move(t));
+    }
+    return tips;
+}
+
+int hit_tip(const std::vector<TipBox>& tips, float x, float y, float radius_px)
+{
+    for (const TipBox& t : tips)
+    {
+        if (t.hit(x, y, radius_px))
+            return static_cast<int>(t.index);
+    }
+    return -1;
+}
+
+}   // namespace
+
 void DataMarkerManager::draw(const AxisMapping& map,
                              float              opacity,
                              const Axes*        filter_axes,
                              ImDrawList*        dl)
 {
-    const Rect& viewport = map.viewport();
     if (markers_.empty())
         return;
 
-    const auto& colors   = theme_mgr_->colors();
-    ImDrawList* fg       = dl ? dl : ImGui::GetForegroundDrawList();
-    ImFont*     font     = ImGui::GetFont();
-    const float fs       = font->LegacySize;
-    const float fs_sm    = fs;     // body size: tips are read, not glanced at
-    const float pad_x    = 8.0f;   // horizontal padding inside box
-    const float pad_y    = 5.0f;   // vertical padding inside box
-    const float arrow_h  = 7.0f;   // height of the arrow triangle
-    const float arrow_w  = 7.0f;   // half-width of the arrow base
-    const float corner_r = 8.0f;   // r8: consistent with tooltips
-    const float dot_r    = 4.5f;   // marker dot radius
-    const float ring_r   = 6.0f;   // outer ring radius
-    const float gap      = 4.0f;   // gap between dot and arrow tip
+    const TipMetrics k        = tip_metrics_2d();
+    const auto&      colors   = theme_mgr_->colors();
+    ImDrawList*      fg       = dl ? dl : ImGui::GetForegroundDrawList();
+    const float      arrow_w  = 7.0f;   // half-width of the arrow base
+    const float      corner_r = 8.0f;   // r8: consistent with tooltips
+    const float      dot_r    = 4.5f;   // marker dot radius
 
-    std::vector<Rect> placed;   // label boxes drawn so far (collision avoidance)
-    placed.reserve(markers_.size());
-
-    for (const auto& m : markers_)
+    for (const TipBox& tip : visible_tips(markers_, map, filter_axes))
     {
-        if (m.is_3d)
-            continue;
-
-        // A tip whose series or axes is gone is never drawn.
-        if (!marker_targets_alive(m))
-            continue;
-
-        // Filter by axes when requested (multi-subplot support)
-        if (filter_axes && !m.axes.is(filter_axes))
-            continue;
-
-        // Points a log axis cannot draw (x or y <= 0) have no screen position.
-        if (!map.x_drawable(m.data_x) || !map.y_drawable(m.data_y))
-            continue;
-        const auto sx = static_cast<float>(map.to_screen_x(m.data_x));
-        const auto sy = static_cast<float>(map.to_screen_y(m.data_y));
-
-        // Skip if outside viewport
-        if (sx < viewport.x || sx > viewport.x + viewport.w || sy < viewport.y
-            || sy > viewport.y + viewport.h)
-            continue;
+        const DataMarker& m  = markers_[tip.index];
+        const float       sx = tip.sx;
+        const float       sy = tip.sy;
 
         // ── Marker dot ──────────────────────────────────────────────────
         ImU32 ring_col = ImGui::ColorConvertFloat4ToU32(
             ImVec4(colors.bg_primary.r, colors.bg_primary.g, colors.bg_primary.b, opacity));
-        fg->AddCircleFilled(ImVec2(sx, sy), ring_r, ring_col);
+        fg->AddCircleFilled(ImVec2(sx, sy), k.ring_r, ring_col);
 
         ImU32 fill_col =
             ImGui::ColorConvertFloat4ToU32(ImVec4(m.color.r, m.color.g, m.color.b, opacity));
@@ -352,103 +523,19 @@ void DataMarkerManager::draw(const AxisMapping& map,
                                                                  colors.border_default.g,
                                                                  colors.border_default.b,
                                                                  opacity * 0.4f));
-        fg->AddCircle(ImVec2(sx, sy), ring_r, border_col, 0, 1.0f);
+        fg->AddCircle(ImVec2(sx, sy), k.ring_r, border_col, 0, 1.0f);
         if (m.selected)
         {
             // Selected (arrow keys step it, two selected show a delta).
             fg->AddCircle(ImVec2(sx, sy),
-                          ring_r + 3.0f,
+                          k.ring_r + 3.0f,
                           ui::to_imu32(colors.accent, opacity),
                           0,
                           2.0f);
         }
 
-        // ── Build label text ────────────────────────────────────────────
-        // Large values (epoch timestamps, big offsets) use fixed notation.
-        const std::string coord_buf = marker_coord_text(m);
-
-        std::string deriv_buf;
-        bool        has_deriv = marker_shows_slope(m);
-        if (has_deriv)
-            deriv_buf = std::format("dy/dx: {:.4g}", m.dy_dx);
-
-        bool has_name = !m.series_label.empty();
-
-        // Measure text sizes
-        ImVec2 name_sz = has_name ? font->CalcTextSizeA(fs_sm, 300.0f, 0.0f, m.series_label.c_str())
-                                  : ImVec2(0, 0);
-        ImVec2 coord_sz = font->CalcTextSizeA(fs_sm, 300.0f, 0.0f, coord_buf.c_str());
-        ImVec2 deriv_sz =
-            has_deriv ? font->CalcTextSizeA(fs_sm, 300.0f, 0.0f, deriv_buf.c_str()) : ImVec2(0, 0);
-
-        float text_w = std::max({name_sz.x, coord_sz.x, deriv_sz.x});
-        float text_h = coord_sz.y + (has_name ? (name_sz.y + 3.0f) : 0.0f)
-                       + (has_deriv ? (deriv_sz.y + 3.0f) : 0.0f);
-
-        float box_w = text_w + pad_x * 2.0f;
-        float box_h = text_h + pad_y * 2.0f;
-
-        // ── Position the box above the point; below when it would leave the
-        // plot at the top or cover a tip label already drawn this frame.
-        const float box_cx    = sx;   // centered horizontally on point
-        const float above_top = sy - ring_r - gap - arrow_h - box_h;
-        const float below_top = sy + ring_r + gap + arrow_h;
-        const auto  overlaps  = [&](float top)
-        {
-            const float l = box_cx - box_w * 0.5f;
-            const float r = box_cx + box_w * 0.5f;
-            for (const Rect& p : placed)
-            {
-                if (l < p.x + p.w && r > p.x && top < p.y + p.h && top + box_h > p.y)
-                    return true;
-            }
-            return false;
-        };
-        const bool above_fits = above_top >= viewport.y;
-        const bool below_fits = below_top + box_h <= viewport.y + viewport.h;
-        bool       flip       = !above_fits;
-        if (above_fits && below_fits && overlaps(above_top) && !overlaps(below_top))
-            flip = true;
-        else if (!above_fits && below_fits && overlaps(below_top) && !overlaps(above_top)
-                 && above_top >= viewport.y - box_h * 0.5f)
-            flip = false;
-        float box_top     = NAN;
-        float box_bot     = NAN;
-        float arrow_tip_y = NAN;
-
-        if (!flip)
-        {
-            // Box above point
-            arrow_tip_y = sy - ring_r - gap;
-            box_bot     = arrow_tip_y - arrow_h;
-            box_top     = box_bot - box_h;
-        }
-        else
-        {
-            // Box below point
-            arrow_tip_y = sy + ring_r + gap;
-            box_top     = arrow_tip_y + arrow_h;
-            box_bot     = box_top + box_h;
-        }
-
-        float box_left  = box_cx - box_w * 0.5f;
-        float box_right = box_cx + box_w * 0.5f;
-
-        // Clamp horizontally within viewport
-        if (box_left < viewport.x + 2.0f)
-        {
-            float shift = (viewport.x + 2.0f) - box_left;
-            box_left += shift;
-            box_right += shift;
-        }
-        if (box_right > viewport.x + viewport.w - 2.0f)
-        {
-            float shift = box_right - (viewport.x + viewport.w - 2.0f);
-            box_left -= shift;
-            box_right -= shift;
-        }
-
-        placed.push_back(Rect{box_left, box_top, box_right - box_left, box_bot - box_top});
+        const float box_left = tip.left, box_right = tip.right;
+        const float box_top = tip.top, box_bot = tip.bottom;
 
         // ── Draw shadow ─────────────────────────────────────────────
         ImU32 shadow_col = ImGui::ColorConvertFloat4ToU32(ImVec4(0, 0, 0, 0.12f * opacity));
@@ -466,18 +553,18 @@ void DataMarkerManager::draw(const AxisMapping& map,
 
         // ── Draw arrow triangle connecting box to point ─────────────────
         float acx = std::clamp(sx, box_left + corner_r, box_right - corner_r);
-        if (!flip)
+        if (!tip.flip)
         {
             fg->AddTriangleFilled(ImVec2(acx - arrow_w, box_bot),
                                   ImVec2(acx + arrow_w, box_bot),
-                                  ImVec2(acx, arrow_tip_y),
+                                  ImVec2(acx, tip.arrow_tip_y),
                                   bg_col);
         }
         else
         {
             fg->AddTriangleFilled(ImVec2(acx - arrow_w, box_top),
                                   ImVec2(acx + arrow_w, box_top),
-                                  ImVec2(acx, arrow_tip_y),
+                                  ImVec2(acx, tip.arrow_tip_y),
                                   bg_col);
         }
 
@@ -509,19 +596,19 @@ void DataMarkerManager::draw(const AxisMapping& map,
                                                                colors.text_secondary.b,
                                                                opacity));
 
-        float tx = box_left + pad_x;
-        float ty = box_top + pad_y;
-
-        if (has_name)
+        ImFont*     font = ImGui::GetFont();
+        const float tx   = box_left + k.pad_x;
+        float       ty   = box_top + k.pad_y;
+        if (!m.series_label.empty())
         {
-            fg->AddText(font, fs_sm, ImVec2(tx, ty), text_col, m.series_label.c_str());
-            ty += name_sz.y + 3.0f;
+            fg->AddText(font, k.font_size, ImVec2(tx, ty), text_col, m.series_label.c_str());
+            ty += tip.name_h + k.line_gap;
         }
-        fg->AddText(font, fs_sm, ImVec2(tx, ty), text_dim, coord_buf.c_str());
-        if (has_deriv)
+        fg->AddText(font, k.font_size, ImVec2(tx, ty), text_dim, tip.coord.c_str());
+        if (!tip.deriv.empty())
         {
-            ty += coord_sz.y + 3.0f;
-            fg->AddText(font, fs_sm, ImVec2(tx, ty), text_dim, deriv_buf.c_str());
+            ty += tip.coord_h + k.line_gap;
+            fg->AddText(font, k.font_size, ImVec2(tx, ty), text_dim, tip.deriv.c_str());
         }
     }
 }
@@ -532,110 +619,7 @@ int DataMarkerManager::hit_test(float              screen_x,
                                 float              radius_px,
                                 const Axes*        filter_axes) const
 {
-    const Rect& viewport = map.viewport();
-    // Constants matching draw() for label box geometry
-    ImFont*     font    = ImGui::GetFont();
-    const float fs      = font->LegacySize;
-    const float fs_sm   = fs;
-    const float pad_x   = 8.0f;
-    const float pad_y   = 5.0f;
-    const float arrow_h = 7.0f;
-    const float ring_r  = 6.0f;
-    const float gap     = 4.0f;
-
-    for (size_t i = 0; i < markers_.size(); ++i)
-    {
-        const auto& m = markers_[i];
-
-        if (m.is_3d)
-            continue;
-
-        // A tip whose series or axes is gone is never hit-tested.
-        if (!marker_targets_alive(m))
-            continue;
-
-        // Filter by axes when requested
-        if (filter_axes && !m.axes.is(filter_axes))
-            continue;
-
-        // Points a log axis cannot draw (x or y <= 0) have no screen position.
-        if (!map.x_drawable(m.data_x) || !map.y_drawable(m.data_y))
-            continue;
-        const auto sx = static_cast<float>(map.to_screen_x(m.data_x));
-        const auto sy = static_cast<float>(map.to_screen_y(m.data_y));
-
-        // 1) Check the dot itself
-        float dx = screen_x - sx;
-        float dy = screen_y - sy;
-        if (dx * dx + dy * dy <= radius_px * radius_px)
-        {
-            return static_cast<int>(i);
-        }
-
-        // 2) Check the label box (replicate geometry from draw)
-        const std::string coord_buf = marker_coord_text(m);
-
-        std::string deriv_buf;
-        bool        has_deriv = marker_shows_slope(m);
-        if (has_deriv)
-            deriv_buf = std::format("dy/dx: {:.4g}", m.dy_dx);
-
-        bool   has_name = !m.series_label.empty();
-        ImVec2 name_sz = has_name ? font->CalcTextSizeA(fs_sm, 300.0f, 0.0f, m.series_label.c_str())
-                                  : ImVec2(0, 0);
-        ImVec2 coord_sz = font->CalcTextSizeA(fs_sm, 300.0f, 0.0f, coord_buf.c_str());
-        ImVec2 deriv_sz =
-            has_deriv ? font->CalcTextSizeA(fs_sm, 300.0f, 0.0f, deriv_buf.c_str()) : ImVec2(0, 0);
-
-        float text_w = std::max({name_sz.x, coord_sz.x, deriv_sz.x});
-        float text_h = coord_sz.y + (has_name ? (name_sz.y + 3.0f) : 0.0f)
-                       + (has_deriv ? (deriv_sz.y + 3.0f) : 0.0f);
-        float box_w = text_w + pad_x * 2.0f;
-        float box_h = text_h + pad_y * 2.0f;
-
-        bool  flip    = (sy - ring_r - gap - arrow_h - box_h) < viewport.y;
-        float box_top = NAN;
-        float box_bot = NAN;
-        if (!flip)
-        {
-            float arrow_tip_y = sy - ring_r - gap;
-            box_bot           = arrow_tip_y - arrow_h;
-            box_top           = box_bot - box_h;
-        }
-        else
-        {
-            float arrow_tip_y = sy + ring_r + gap;
-            box_top           = arrow_tip_y + arrow_h;
-            box_bot           = box_top + box_h;
-        }
-
-        float box_left  = sx - box_w * 0.5f;
-        float box_right = sx + box_w * 0.5f;
-
-        // Apply same horizontal clamping as draw()
-        if (box_left < viewport.x + 2.0f)
-        {
-            float shift = (viewport.x + 2.0f) - box_left;
-            box_left += shift;
-            box_right += shift;
-        }
-        if (box_right > viewport.x + viewport.w - 2.0f)
-        {
-            float shift = box_right - (viewport.x + viewport.w - 2.0f);
-            box_left -= shift;
-            box_right -= shift;
-        }
-
-        // Expand hit area slightly for easier clicking
-        constexpr float hit_margin = 2.0f;
-        if (screen_x >= box_left - hit_margin && screen_x <= box_right + hit_margin
-            && screen_y >= std::min(box_top, box_bot) - hit_margin
-            && screen_y <= std::max(box_top, box_bot) + hit_margin)
-        {
-            return static_cast<int>(i);
-        }
-    }
-    return -1;
+    return hit_tip(visible_tips(markers_, map, filter_axes), screen_x, screen_y, radius_px);
 }
 
 void DataMarkerManager::draw_3d(const Axes3D& axes3d, float opacity, ImDrawList* dl)
@@ -643,90 +627,28 @@ void DataMarkerManager::draw_3d(const Axes3D& axes3d, float opacity, ImDrawList*
     if (markers_.empty())
         return;
 
-    const auto& colors   = theme_mgr_->colors();
-    ImDrawList* fg       = dl ? dl : ImGui::GetForegroundDrawList();
-    ImFont*     font     = ImGui::GetFont();
-    const float fs_sm    = font->LegacySize * 0.72f;
-    const float pad_x    = 6.0f;
-    const float pad_y    = 3.0f;
-    const float arrow_h  = 5.0f;
-    const float arrow_w  = 5.0f;
-    const float corner_r = 6.0f;
-    const float dot_r    = 3.5f;
-    const float ring_r   = 5.0f;
-    const float gap      = 3.0f;
+    const TipMetrics k        = tip_metrics_3d();
+    const auto&      colors   = theme_mgr_->colors();
+    ImDrawList*      fg       = dl ? dl : ImGui::GetForegroundDrawList();
+    const float      arrow_w  = 5.0f;
+    const float      corner_r = 6.0f;
+    const float      dot_r    = 3.5f;
 
-    const Rect& viewport = axes3d.viewport();
-
-    for (const auto& m : markers_)
+    for (const TipBox& tip : visible_tips_3d(markers_, axes3d))
     {
-        if (!m.is_3d || !m.axes3d.is(&axes3d))
-            continue;
-        if (!marker_targets_alive(m))
-            continue;
-
-        const Projected3DPoint proj =
-            project_axes3d_data_point(axes3d, {m.data_x, m.data_y, m.data_z});
-        if (!proj.visible)
-            continue;
-
-        const float sx = proj.screen_x;
-        const float sy = proj.screen_y;
-        if (sx < viewport.x || sx > viewport.x + viewport.w || sy < viewport.y
-            || sy > viewport.y + viewport.h)
-            continue;
+        const DataMarker& m  = markers_[tip.index];
+        const float       sx = tip.sx;
+        const float       sy = tip.sy;
 
         ImU32 ring_col = ImGui::ColorConvertFloat4ToU32(
             ImVec4(colors.bg_primary.r, colors.bg_primary.g, colors.bg_primary.b, opacity));
-        fg->AddCircleFilled(ImVec2(sx, sy), ring_r, ring_col);
+        fg->AddCircleFilled(ImVec2(sx, sy), k.ring_r, ring_col);
         ImU32 fill_col =
             ImGui::ColorConvertFloat4ToU32(ImVec4(m.color.r, m.color.g, m.color.b, opacity));
         fg->AddCircleFilled(ImVec2(sx, sy), dot_r, fill_col);
 
-        const std::string coord_buf =
-            std::format("{:.6g}, {:.6g}, {:.6g}", m.data_x, m.data_y, m.data_z);
-        bool has_name = !m.series_label.empty();
-
-        ImVec2 name_sz = has_name ? font->CalcTextSizeA(fs_sm, 300.0f, 0.0f, m.series_label.c_str())
-                                  : ImVec2(0, 0);
-        ImVec2 coord_sz = font->CalcTextSizeA(fs_sm, 300.0f, 0.0f, coord_buf.c_str());
-
-        float text_w = std::max(name_sz.x, coord_sz.x);
-        float text_h = coord_sz.y + (has_name ? (name_sz.y + 2.0f) : 0.0f);
-        float box_w  = text_w + pad_x * 2.0f;
-        float box_h  = text_h + pad_y * 2.0f;
-
-        bool  flip        = (sy - ring_r - gap - arrow_h - box_h) < viewport.y;
-        float box_top     = NAN;
-        float box_bot     = NAN;
-        float arrow_tip_y = NAN;
-        if (!flip)
-        {
-            arrow_tip_y = sy - ring_r - gap;
-            box_bot     = arrow_tip_y - arrow_h;
-            box_top     = box_bot - box_h;
-        }
-        else
-        {
-            arrow_tip_y = sy + ring_r + gap;
-            box_top     = arrow_tip_y + arrow_h;
-            box_bot     = box_top + box_h;
-        }
-
-        float box_left  = sx - box_w * 0.5f;
-        float box_right = sx + box_w * 0.5f;
-        if (box_left < viewport.x + 2.0f)
-        {
-            float shift = (viewport.x + 2.0f) - box_left;
-            box_left += shift;
-            box_right += shift;
-        }
-        if (box_right > viewport.x + viewport.w - 2.0f)
-        {
-            float shift = box_right - (viewport.x + viewport.w - 2.0f);
-            box_left -= shift;
-            box_right -= shift;
-        }
+        const float box_left = tip.left, box_right = tip.right;
+        const float box_top = tip.top, box_bot = tip.bottom;
 
         ImU32 shadow_col = ImGui::ColorConvertFloat4ToU32(ImVec4(0, 0, 0, 0.10f * opacity));
         fg->AddRectFilled(ImVec2(box_left + 1.0f, box_top + 1.0f),
@@ -741,18 +663,18 @@ void DataMarkerManager::draw_3d(const Axes3D& axes3d, float opacity, ImDrawList*
         fg->AddRectFilled(ImVec2(box_left, box_top), ImVec2(box_right, box_bot), bg_col, corner_r);
 
         float acx = std::clamp(sx, box_left + corner_r, box_right - corner_r);
-        if (!flip)
+        if (!tip.flip)
         {
             fg->AddTriangleFilled(ImVec2(acx - arrow_w, box_bot),
                                   ImVec2(acx + arrow_w, box_bot),
-                                  ImVec2(acx, arrow_tip_y),
+                                  ImVec2(acx, tip.arrow_tip_y),
                                   bg_col);
         }
         else
         {
             fg->AddTriangleFilled(ImVec2(acx - arrow_w, box_top),
                                   ImVec2(acx + arrow_w, box_top),
-                                  ImVec2(acx, arrow_tip_y),
+                                  ImVec2(acx, tip.arrow_tip_y),
                                   bg_col);
         }
 
@@ -781,14 +703,15 @@ void DataMarkerManager::draw_3d(const Axes3D& axes3d, float opacity, ImDrawList*
                                                                colors.text_secondary.b,
                                                                opacity));
 
-        float tx = box_left + pad_x;
-        float ty = box_top + pad_y;
-        if (has_name)
+        ImFont*     font = ImGui::GetFont();
+        const float tx   = box_left + k.pad_x;
+        float       ty   = box_top + k.pad_y;
+        if (!m.series_label.empty())
         {
-            fg->AddText(font, fs_sm, ImVec2(tx, ty), text_col, m.series_label.c_str());
-            ty += name_sz.y + 2.0f;
+            fg->AddText(font, k.font_size, ImVec2(tx, ty), text_col, m.series_label.c_str());
+            ty += tip.name_h + k.line_gap;
         }
-        fg->AddText(font, fs_sm, ImVec2(tx, ty), text_dim, coord_buf.c_str());
+        fg->AddText(font, k.font_size, ImVec2(tx, ty), text_dim, tip.coord.c_str());
     }
 }
 
@@ -797,75 +720,7 @@ int DataMarkerManager::hit_test_3d(float         screen_x,
                                    const Axes3D& axes3d,
                                    float         radius_px) const
 {
-    ImFont*     font     = ImGui::GetFont();
-    const float fs_sm    = font->LegacySize * 0.72f;
-    const float pad_x    = 6.0f;
-    const float pad_y    = 3.0f;
-    const float arrow_h  = 5.0f;
-    const float ring_r   = 5.0f;
-    const float gap      = 3.0f;
-    const Rect& viewport = axes3d.viewport();
-
-    for (size_t i = 0; i < markers_.size(); ++i)
-    {
-        const auto& m = markers_[i];
-        if (!m.is_3d || !m.axes3d.is(&axes3d))
-            continue;
-        if (!marker_targets_alive(m))
-            continue;
-
-        const Projected3DPoint proj =
-            project_axes3d_data_point(axes3d, {m.data_x, m.data_y, m.data_z});
-        if (!proj.visible)
-            continue;
-
-        const float sx = proj.screen_x;
-        const float sy = proj.screen_y;
-
-        float dx = screen_x - sx;
-        float dy = screen_y - sy;
-        if (dx * dx + dy * dy <= radius_px * radius_px)
-            return static_cast<int>(i);
-
-        const std::string coord_buf =
-            std::format("{:.6g}, {:.6g}, {:.6g}", m.data_x, m.data_y, m.data_z);
-        bool   has_name = !m.series_label.empty();
-        ImVec2 name_sz = has_name ? font->CalcTextSizeA(fs_sm, 300.0f, 0.0f, m.series_label.c_str())
-                                  : ImVec2(0, 0);
-        ImVec2 coord_sz = font->CalcTextSizeA(fs_sm, 300.0f, 0.0f, coord_buf.c_str());
-        float  text_w   = std::max(name_sz.x, coord_sz.x);
-        float  text_h   = coord_sz.y + (has_name ? (name_sz.y + 2.0f) : 0.0f);
-        float  box_w    = text_w + pad_x * 2.0f;
-        float  box_h    = text_h + pad_y * 2.0f;
-
-        bool  flip    = (sy - ring_r - gap - arrow_h - box_h) < viewport.y;
-        float box_top = NAN;
-        float box_bot = NAN;
-        if (!flip)
-        {
-            float arrow_tip_y = sy - ring_r - gap;
-            box_bot           = arrow_tip_y - arrow_h;
-            box_top           = box_bot - box_h;
-        }
-        else
-        {
-            float arrow_tip_y = sy + ring_r + gap;
-            box_top           = arrow_tip_y + arrow_h;
-            box_bot           = box_top + box_h;
-        }
-
-        float box_left  = sx - box_w * 0.5f;
-        float box_right = sx + box_w * 0.5f;
-
-        constexpr float hit_margin = 2.0f;
-        if (screen_x >= box_left - hit_margin && screen_x <= box_right + hit_margin
-            && screen_y >= std::min(box_top, box_bot) - hit_margin
-            && screen_y <= std::max(box_top, box_bot) + hit_margin)
-        {
-            return static_cast<int>(i);
-        }
-    }
-    return -1;
+    return hit_tip(visible_tips_3d(markers_, axes3d), screen_x, screen_y, radius_px);
 }
 
 }   // namespace spectra

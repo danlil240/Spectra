@@ -1754,4 +1754,32 @@ TEST(DataInteractionHover, DoubleClickOnACurveFitsAndLeavesNoTip)
     ImGui::DestroyContext();
 }
 
+// A tip or note panned out of the plot is not drawn, so the plot's edge does
+// not catch clicks for it.
+TEST(DataInteractionHover, TipsAndNotesOutOfViewDoNotCatchClicks)
+{
+    TwoFigures t;
+    t.ax_a.xlim(0.0, 3.0);
+    t.ax_a.ylim(0.0, 10.0);
+    DataMarkerManager tips;
+    tips.set_theme_manager(&t.theme);
+    tips.add(1.0, 5.0, &t.s_a, 1, &t.ax_a);
+    ASSERT_EQ(tips.count(), 1u);
+    AnnotationManager notes;
+    notes.set_theme_manager(&t.theme);
+    notes.add(1.0, 5.0, &t.ax_a);
+
+    // Where the label box is: just above the point, held inside the plot.
+    const auto tip_at = [&](float x)
+    { return tips.hit_test(x, 275.0f, AxisMapping(t.ax_a), 10.0f, &t.ax_a); };
+    const auto note_at = [&](float x)
+    { return notes.hit_test(x, 300.0f, AxisMapping(t.ax_a), 10.0f, &t.ax_a); };
+
+    EXPECT_EQ(tip_at(300.0f), 0);
+    EXPECT_EQ(note_at(300.0f), 0);
+    t.ax_a.xlim(1.01, 4.01);   // the point is 3 px left of the plot
+    EXPECT_EQ(tip_at(10.0f), -1);
+    EXPECT_EQ(note_at(3.0f), -1);
+}
+
 #endif

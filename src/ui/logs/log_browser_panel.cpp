@@ -378,7 +378,7 @@ LineSeries* LogBrowserPanel::plot_field(uint32_t file_id, size_t field_index, Ax
     const double time_shift = log_time_shift(*ax, data.time.front());
     auto&        line       = ax->line();
     line.set_x(std::span<const double>(data.time));
-    line.set_y(std::span<const float>(data.values));
+    line.set_y(std::span<const double>(data.values));
     line.x_offset(line.x_offset() - time_shift);
     line.label(field.full_name());
     if (first_series && ax->xlabel().empty())

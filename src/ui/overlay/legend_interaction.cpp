@@ -20,6 +20,7 @@
     #include <spectra/series_stats.hpp>
     #include <string>
 
+    #include "ui/overlay/canvas_overlay_layer.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/glass_draw.hpp"
     #include "ui/theme/icons.hpp"
@@ -637,6 +638,14 @@ bool LegendInteraction::draw(AxesBase&           axes,
     legend_w       = box.w;   // place() keeps the box inside the viewport
     legend_h       = box.h;
 
+    // A plot scrolled out of its pane has no legend, and one that is partly visible
+    // shows the part of the legend inside the pane.
+    const Rect area = ui::figure_area(reinterpret_cast<const void*>(figure_id));
+    const Rect seen = ui::intersect(box, area);
+    const Rect plot = ui::intersect(viewport, area);
+    if (!(plot.w > 0.0f && plot.h > 0.0f && seen.w > 0.0f && seen.h > 0.0f))
+        return false;
+
     // Draw legend window — one pooled window name per (figure, axes) so legends
     // of figures shown side by side never share ImGui state (scroll).
     bool              fresh_slot = false;
@@ -701,6 +710,13 @@ bool LegendInteraction::draw(AxesBase&           axes,
     {
         flags |= ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
     }
+
+    // The mouse over the hidden part belongs to what is there instead.
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    if (!dragging_
+        && !(mouse.x >= area.x && mouse.x < area.x + area.w && mouse.y >= area.y
+             && mouse.y < area.y + area.h))
+        flags |= ImGuiWindowFlags_NoInputs;
 
     // Allow moving if draggable
     if (!draggable_)
@@ -880,6 +896,7 @@ bool LegendInteraction::draw(AxesBase&           axes,
         ImGui::Dummy(ImVec2(std::max(1.0f, legend_w - 2.0f * pad_x),
                             static_cast<float>(grid.rows) * row_height));
     }
+    ui::clip_current_window(area);
     ImGui::End();
 
     ImGui::PopStyleColor(2);

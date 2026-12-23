@@ -80,6 +80,7 @@ uint32_t MavlinkLive::add(const std::string& link, std::string& error)
     }
     c->bridge->set_send_heartbeat(send_heartbeat_);
     c->bridge->set_rate_requests_allowed(rate_requests_);
+    c->bridge->set_on_new_data(wake_);
     connections_.push_back(std::move(c));
     return connections_.back()->id;
 }
@@ -216,6 +217,23 @@ std::string MavlinkLive::status_text(const Connection& c)
     return text;
 }
 
+std::string MavlinkLive::silence_hint(const Connection& c)
+{
+    const px4::Px4Bridge& b = *c.bridge;
+    if (link_state(c) != LinkState::Waiting || b.silent_s() < 5.0)
+        return {};
+    // A listening port answers only those it has heard, so a heartbeat of ours
+    // reaches nobody yet.
+    if (b.endpoint().type == px4::MavlinkLinkType::UdpListen)
+        return "Nothing received. Check that the vehicle sends to this computer and to port "
+               + std::to_string(b.port()) + ".";
+    if (b.send_heartbeat())
+        return "Nothing received. Check the port and the baud rate or address.";
+    return "Nothing received. Check the port, or turn on Send GCS heartbeat: some links wait for "
+           "a ground station. While it is on, the vehicle's data-link-loss failsafe does not "
+           "trigger.";
+}
+
 // ─── Channels ────────────────────────────────────────────────────────────────
 
 std::vector<std::string> MavlinkLive::channels(const Connection& c)
@@ -283,7 +301,7 @@ LineSeries& MavlinkLive::plot_when_received(const std::string& channel,
                                             const std::string& field,
                                             Axes&              ax,
                                             const std::string& label,
-                                            float              scale)
+                                            double             scale)
 {
     const bool first = ax.series().empty();
     auto&      line  = ax.line();
@@ -350,7 +368,15 @@ size_t MavlinkLive::pump(Series& s, Feed& feed)
         ++added;
     }
     if (added > 0 && history_s_ > 0.0)
-        s.erase_before(feed.last_t - history_s_);
+    {
+        const double keep   = paused_ ? std::max(history_s_, paused_history_s_) : history_s_;
+        const size_t erased = s.erase_before(feed.last_t - keep);
+        if (paused_ && erased > 0 && !pause_full_)
+        {
+            pause_full_ = true;
+            set_status("Paused for long: the live plots now lose their oldest samples", false);
+        }
+    }
     return added;
 }
 
@@ -388,6 +414,11 @@ bool MavlinkLive::apply_view(std::span<Figure* const> figures)
         return false;
     applied_paused_ = paused_;
     applied_view_s_ = view_s_;
+    if (pause_changed && pause_full_)
+    {
+        pause_full_ = false;
+        set_status({}, false);
+    }
 
     auto is_live = [&](const Axes& ax)
     {

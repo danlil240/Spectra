@@ -6,12 +6,19 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <spectra/camera.hpp>
 #include <spectra/export.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <string>
 #include <vector>
+
+#ifndef _WIN32
+    #include <unistd.h>
+#endif
 
 #include "io/ffmpeg_command.hpp"
 
@@ -129,6 +136,82 @@ TEST(BugfixFfmpegCommand, PlatformQuoteAndPipeMode)
     EXPECT_STREQ(detail::ffmpeg_pipe_mode(), "w");
 #endif
 }
+
+TEST(BugfixFfmpegCommand, OddSizesAreCroppedWhereTheFormatNeedsEvenOnes)
+{
+    detail::FfmpegCommandConfig cfg{.output_path = "o.mp4", .width = 801, .height = 601};
+    std::string                 cmd = detail::build_ffmpeg_command(cfg);
+    EXPECT_NE(cmd.find("-s 801x601"), std::string::npos);
+    EXPECT_NE(cmd.find("crop=800:600:0:0"), std::string::npos);
+    cfg.pix_fmt = "yuv444p";
+    EXPECT_EQ(detail::build_ffmpeg_command(cfg).find("crop"), std::string::npos);
+    cfg = {.output_path = "o.mp4", .width = 800, .height = 600};
+    EXPECT_EQ(detail::build_ffmpeg_command(cfg).find("crop"), std::string::npos);
+}
+
+#if defined(SPECTRA_USE_FFMPEG) && !defined(_WIN32)
+// A stand-in ffmpeg first on PATH.
+class VideoExportWithFakeFfmpeg : public ::testing::Test
+{
+   protected:
+    void SetUp() override
+    {
+        dir_ = std::filesystem::temp_directory_path()
+               / ("spectra_fake_ffmpeg_" + std::to_string(::getpid()));
+        std::filesystem::create_directories(dir_);
+        old_path_ = std::getenv("PATH") ? std::getenv("PATH") : "";
+        ::setenv("PATH", (dir_.string() + ":" + old_path_).c_str(), 1);
+    }
+    void TearDown() override
+    {
+        ::setenv("PATH", old_path_.c_str(), 1);
+        std::filesystem::remove_all(dir_);
+    }
+    void ffmpeg_does(const std::string& script)
+    {
+        const auto file = dir_ / "ffmpeg";
+        std::ofstream(file) << "#!/bin/sh\n" << script << "\n";
+        std::filesystem::permissions(file, std::filesystem::perms::owner_all);
+    }
+
+    std::filesystem::path dir_;
+    std::string           old_path_;
+};
+
+TEST_F(VideoExportWithFakeFfmpeg, AFailingFfmpegEndsTheRecordingNotTheProgram)
+{
+    ffmpeg_does("exit 1");
+    VideoExporter video({.output_path = (dir_ / "out.mp4").string(), .width = 640, .height = 480});
+    ASSERT_TRUE(video.is_open());
+    const std::vector<uint8_t> frame(640 * 480 * 4, 128);
+    int                        taken = 0;
+    while (taken < 100 && video.write_frame(frame.data()))
+        ++taken;
+    EXPECT_LT(taken, 100);
+    EXPECT_FALSE(video.is_open());
+    EXPECT_FALSE(video.finish());
+}
+
+TEST_F(VideoExportWithFakeFfmpeg, FinishTellsWhetherTheFileIsGood)
+{
+    const std::vector<uint8_t>  frame(64 * 48 * 4, 128);
+    const VideoExporter::Config cfg{.output_path = (dir_ / "out.mp4").string(),
+                                    .width       = 64,
+                                    .height      = 48};
+    ffmpeg_does("cat > /dev/null");
+    {
+        VideoExporter video(cfg);
+        EXPECT_TRUE(video.write_frame(frame.data()));
+        EXPECT_TRUE(video.finish());
+    }
+    ffmpeg_does("cat > /dev/null; exit 1");   // took every frame, could not encode
+    {
+        VideoExporter video(cfg);
+        EXPECT_TRUE(video.write_frame(frame.data()));
+        EXPECT_FALSE(video.finish());
+    }
+}
+#endif
 
 }   // namespace
 }   // namespace spectra

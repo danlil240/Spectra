@@ -52,7 +52,10 @@ void apply(const fb::AxesStateT& s, Axes& axes)
 {
     // The live window first: turning it on clears the x limits and leaves
     // Manual autoscale, which the saved mode and limits then set back.
-    axes.presented_buffer(0.0f);   // clears the window and its edge
+    // A twin's window is its host's, which is set already.  A state saved before
+    // the two were one has none for the twin: it must not end the host's.
+    if (s.live_window > 0.0f || !axes.is_twin())
+        axes.presented_buffer(0.0f);   // clears the window and its edge
     if (s.live_window > 0.0f)
         axes.presented_buffer(s.live_window);
     if (s.live_window_edge)

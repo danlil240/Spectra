@@ -10,6 +10,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <optional>
+#include <string>
+#include <utility>
 #include <vector>
 
 using namespace spectra;
@@ -590,6 +592,56 @@ TEST(EmbedSurface, BackgroundAlpha)
     EXPECT_FLOAT_EQ(surface.background_alpha(), 0.5f);
 }
 
+// The background is as transparent as asked for, with straight colour; the
+// plot itself stays opaque.
+TEST(EmbedSurface, BackgroundAlphaReachesThePixels)
+{
+    EmbedConfig cfg;
+    cfg.width  = 320;
+    cfg.height = 240;
+    EmbedSurface surface(cfg);
+    if (!surface.is_valid())
+        GTEST_SKIP() << "No Vulkan device";
+    auto&                    fig = surface.figure();
+    const std::vector<float> x   = {0.0f, 1.0f};
+    const std::vector<float> y   = {0.5f, 0.5f};
+    auto&                    ax  = fig.subplot(1, 1, 1);
+    ax.line(x, y).color(rgb(1.0f, 0.0f, 0.0f)).width(9.0f);
+    ax.xlim(0.0f, 1.0f);
+    ax.ylim(0.0f, 1.0f);
+
+    std::vector<uint8_t> pixels(320 * 240 * 4);
+    const auto           render = [&](float alpha)
+    {
+        surface.set_background_alpha(alpha);
+        EXPECT_TRUE(surface.render_to_buffer(pixels.data()));
+    };
+    const auto near = [](int a, int b) { return std::abs(a - b) <= 2; };
+    render(1.0f);
+    const uint8_t opaque[4] = {pixels[0], pixels[1], pixels[2], pixels[3]};
+    EXPECT_EQ(opaque[3], 255);
+
+    render(0.0f);
+    EXPECT_EQ(pixels[3], 0);
+    const auto   vp = ax.viewport();
+    const size_t mid =
+        (static_cast<size_t>(vp.y + vp.h * 0.5f) * 320 + static_cast<size_t>(vp.x + vp.w * 0.45f))
+        * 4;
+    EXPECT_GT(pixels[mid + 3], 250);
+    EXPECT_GT(pixels[mid], 250);
+    EXPECT_LT(pixels[mid + 1], 5);
+
+    render(0.5f);
+    EXPECT_NEAR(pixels[3], 128, 1);
+    for (int c = 0; c < 3; ++c)
+        EXPECT_TRUE(near(pixels[c], opaque[c])) << "channel " << c;
+    EXPECT_GT(pixels[mid + 3], 250);
+
+    render(1.0f);
+    EXPECT_EQ(pixels[3], 255);
+    EXPECT_EQ(pixels[0], opaque[0]);
+}
+
 // ─── Vulkan Interop ─────────────────────────────────────────────────────────
 
 TEST(EmbedSurface, RenderToImageNotEnabled)
@@ -606,11 +658,115 @@ TEST(EmbedSurface, RenderToImageNotEnabled)
 
 TEST(EmbedSurface, RedrawCallback)
 {
-    EmbedSurface surface;
-    bool         called = false;
-    surface.set_redraw_callback([&]() { called = true; });
-    // Callback is stored but not triggered in this test (it's host-driven)
-    EXPECT_FALSE(called);
+    EmbedConfig cfg;
+    cfg.width  = 400;
+    cfg.height = 300;
+    EmbedSurface surface(cfg);
+    if (!surface.is_valid())
+        GTEST_SKIP() << "No Vulkan device";
+    auto& ax = surface.figure().subplot(1, 1, 1);
+    ax.xlim(0.0f, 1.0f);
+    ax.ylim(0.0f, 1.0f);
+    std::vector<uint8_t> pixels(400 * 300 * 4);
+    ASSERT_TRUE(surface.render_to_buffer(pixels.data()));
+
+    int calls = 0;
+    surface.set_redraw_callback([&]() { ++calls; });
+    const auto asked = [&] { return std::exchange(calls, 0) > 0; };
+    EXPECT_FALSE(asked());
+
+    // Nothing in a plot without the UI follows the bare pointer.
+    surface.inject_mouse_move(200.0f, 150.0f);
+    surface.update(0.016f);
+    EXPECT_FALSE(asked());
+
+    surface.inject_scroll(0.0f, 1.0f, 200.0f, 150.0f);
+    EXPECT_TRUE(asked());
+    // The zoom ends, and the host is left alone.
+    for (int i = 0; i < 300; ++i)
+        surface.update(0.016f);
+    calls = 0;
+    surface.update(0.016f);
+    EXPECT_FALSE(asked());
+
+    surface.inject_mouse_button(embed::MOUSE_BUTTON_LEFT, embed::ACTION_PRESS, 0, 200.0f, 150.0f);
+    calls = 0;
+    surface.inject_mouse_move(230.0f, 160.0f);
+    EXPECT_TRUE(asked()) << "a drag moves the plot";
+    surface.inject_mouse_button(embed::MOUSE_BUTTON_LEFT, embed::ACTION_RELEASE, 0, 230.0f, 160.0f);
+    calls = 0;
+
+    surface.set_theme("light");
+    EXPECT_TRUE(asked());
+    surface.set_background_alpha(0.5f);
+    EXPECT_TRUE(asked());
+    surface.set_show_legend(false);
+    EXPECT_TRUE(asked());
+    ASSERT_TRUE(surface.resize(200, 150));
+    EXPECT_TRUE(asked());
+    surface.set_frame_callback([](float, float) {});
+    surface.update(0.016f);
+    EXPECT_TRUE(asked());
+
+    // A host that draws inside the callback.
+    surface.set_redraw_callback(
+        [&]()
+        {
+            ++calls;
+            EXPECT_TRUE(surface.render_to_buffer(pixels.data()));
+            surface.update(0.016f);   // the frame callback asks again
+        });
+    surface.set_theme("dark");
+    EXPECT_EQ(calls, 1);
+}
+
+TEST(EmbedSurface, TooltipCallback)
+{
+    EmbedConfig cfg;
+    cfg.width             = 400;
+    cfg.height            = 300;
+    cfg.show_imgui_chrome = true;
+    EmbedSurface surface(cfg);
+    if (!surface.is_valid())
+        GTEST_SKIP() << "No Vulkan device";
+    const std::vector<float> x  = {1.0f, 2.0f, 3.0f};
+    const std::vector<float> y  = {2.0f, 4.0f, 3.0f};
+    auto&                    ax = surface.figure().subplot(1, 1, 1);
+    ax.line(x, y).label("speed");
+    ax.xlim(0.0f, 4.0f);
+    ax.ylim(0.0f, 6.0f);
+    std::string text = "unset";
+    float       tx   = 0.0f;
+    surface.set_tooltip_callback(
+        [&](const std::string& t, float px, float)
+        {
+            text = t;
+            tx   = px;
+        });
+    std::vector<uint8_t> pixels(400 * 300 * 4);
+    // The panels slide to their places over the first frames: a host that draws
+    // when asked to draws them all.
+    bool asked = false;
+    surface.set_redraw_callback([&]() { asked = true; });
+    int frames = 0;
+    do
+    {
+        asked = false;
+        ASSERT_TRUE(surface.render_to_buffer(pixels.data()));
+        surface.update(0.016f);
+    } while (asked && ++frames < 1000);
+    EXPECT_GT(frames, 1);
+    EXPECT_LT(frames, 1000);
+    const ScreenPoint at = data_to_screen(ax, 2.0, 4.0);
+    surface.inject_mouse_move(at.x, at.y);
+    ASSERT_TRUE(surface.render_to_buffer(pixels.data()));
+    EXPECT_EQ(text.rfind("speed\n", 0), 0u) << text;
+    EXPECT_NE(text.find(": 4"), std::string::npos) << text;
+    EXPECT_NEAR(tx, at.x, 1.5f);
+    const ScreenPoint away = data_to_screen(ax, 2.0, 1.0);
+    surface.inject_mouse_move(away.x, away.y);
+    ASSERT_TRUE(surface.render_to_buffer(pixels.data()));
+    EXPECT_EQ(text, "");
 }
 
 TEST(EmbedSurface, CursorChangeCallback)

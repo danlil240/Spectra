@@ -9,6 +9,7 @@
 #include <sstream>
 
 #include "io/ffmpeg_command.hpp"
+#include "platform/sigpipe_guard.hpp"
 
 // Windows does not expose POSIX popen/pclose; use the MSVC equivalents.
 #if defined(_WIN32)
@@ -67,6 +68,7 @@ RecordingSession::~RecordingSession()
     // Only close if we actually opened an MP4 pipe
     if (config_.format == RecordingFormat::MP4 && ffmpeg_pipe_ != nullptr)
     {
+        const platform::SigpipeGuard guard;
         pclose(ffmpeg_pipe_);
         ffmpeg_pipe_ = nullptr;
     }
@@ -425,6 +427,7 @@ void RecordingSession::cancel()
 #ifdef SPECTRA_USE_FFMPEG
         if (ffmpeg_pipe_)
         {
+            const platform::SigpipeGuard guard;
             pclose(ffmpeg_pipe_);
             ffmpeg_pipe_ = nullptr;
         }
@@ -1234,7 +1237,8 @@ bool RecordingSession::write_mp4_frame()
     }
 
     size_t frame_bytes = static_cast<size_t>(config_.width) * config_.height * 4;
-    size_t written     = std::fwrite(frame_buffer_.data(), 1, frame_bytes, ffmpeg_pipe_);
+    const platform::SigpipeGuard guard;   // ffmpeg may have ended
+    size_t written = std::fwrite(frame_buffer_.data(), 1, frame_bytes, ffmpeg_pipe_);
     if (written != frame_bytes)
     {
         set_error("Failed to write frame to ffmpeg pipe");
@@ -1254,8 +1258,9 @@ bool RecordingSession::finalize_mp4()
 #ifdef SPECTRA_USE_FFMPEG
     if (ffmpeg_pipe_)
     {
-        int result   = pclose(ffmpeg_pipe_);
-        ffmpeg_pipe_ = nullptr;
+        const platform::SigpipeGuard guard;
+        int                          result = pclose(ffmpeg_pipe_);
+        ffmpeg_pipe_                        = nullptr;
         if (result != 0)
         {
             set_error("ffmpeg exited with non-zero status");

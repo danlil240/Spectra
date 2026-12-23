@@ -389,6 +389,49 @@ TEST(MavlinkLive, HistoryIsTrimmed)
     EXPECT_DOUBLE_EQ(p.back().second, 250.0);
 }
 
+// What was on the plot when Pause was pressed is still there long after the
+// usual history is over; the series is cut back when the plots go on.
+TEST(MavlinkLive, PauseKeepsWhatItHolds)
+{
+    Rig rig;
+    rig.live.set_history_seconds(1.0);
+    rig.live.set_paused_history_seconds(8.0);
+    rig.bridge->begin_listening();
+    rig.run(50);
+    Figure        fig;
+    Axes&         ax = fig.subplot(1, 1, 1);
+    std::string   error;
+    Figure* const shown[] = {&fig};
+    LineSeries*   s       = rig.live.plot(rig.id, "ATTITUDE", "roll", ax, error);
+    ASSERT_NE(s, nullptr) << error;
+    rig.live.tick(shown);
+    rig.live.set_paused(true);
+    rig.live.tick(shown);
+    const double start = points(*s).front().first;
+    const auto   run   = [&](int ticks)
+    {
+        for (int i = 0; i < ticks; ++i)
+        {
+            rig.run(25);
+            rig.live.tick(shown);
+        }
+    };
+
+    run(10);   // 5 s, five times the history
+    EXPECT_DOUBLE_EQ(points(*s).front().first, start);
+    EXPECT_EQ(s->point_count(), 300u);
+    EXPECT_TRUE(rig.live.status().empty()) << rig.live.status();
+
+    run(10);   // more than a pause keeps: the limit holds, and the panel says so
+    EXPECT_NEAR(points(*s).back().first - points(*s).front().first, 8.0, 0.021);
+    EXPECT_FALSE(rig.live.status().empty());
+
+    rig.live.set_paused(false);
+    run(1);
+    EXPECT_LE(points(*s).back().first - points(*s).front().first, 1.0 + 1e-6);
+    EXPECT_TRUE(rig.live.status().empty()) << rig.live.status();
+}
+
 TEST(MavlinkLive, PlotRefusesUnknownConnectionsAndFields)
 {
     Rig rig;

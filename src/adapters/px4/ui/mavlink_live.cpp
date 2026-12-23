@@ -367,7 +367,15 @@ size_t MavlinkLive::pump(Series& s, Feed& feed)
         ++added;
     }
     if (added > 0 && history_s_ > 0.0)
-        s.erase_before(feed.last_t - history_s_);
+    {
+        const double keep   = paused_ ? std::max(history_s_, paused_history_s_) : history_s_;
+        const size_t erased = s.erase_before(feed.last_t - keep);
+        if (paused_ && erased > 0 && !pause_full_)
+        {
+            pause_full_ = true;
+            set_status("Paused for long: the live plots now lose their oldest samples", false);
+        }
+    }
     return added;
 }
 
@@ -405,6 +413,11 @@ bool MavlinkLive::apply_view(std::span<Figure* const> figures)
         return false;
     applied_paused_ = paused_;
     applied_view_s_ = view_s_;
+    if (pause_changed && pause_full_)
+    {
+        pause_full_ = false;
+        set_status({}, false);
+    }
 
     auto is_live = [&](const Axes& ax)
     {

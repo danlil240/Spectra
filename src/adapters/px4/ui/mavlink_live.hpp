@@ -164,10 +164,14 @@ class MavlinkLive
     void   set_view_seconds(double s) { view_s_ = s; }
     // Holds the X window of every live axes where it is; the samples keep
     // coming.  Off again: they follow the newest data.  Taken over by tick().
+    // What was there when the pause began stays: a paused series keeps up to
+    // paused_history_seconds() (default an hour) and is cut back afterwards.
     bool   paused() const { return paused_; }
     void   set_paused(bool on) { paused_ = on; }
     double history_seconds() const { return history_s_; }
     void   set_history_seconds(double s) { history_s_ = s; }
+    double paused_history_seconds() const { return paused_history_s_; }
+    void   set_paused_history_seconds(double s) { paused_history_s_ = s; }
 
     // What connections made from now on may send (see Px4Bridge): a ground
     // station heartbeat (default no) and message rate requests (default yes).
@@ -229,10 +233,12 @@ class MavlinkLive
     std::vector<LinkState>                   last_states_;   // seen by tick()
     std::chrono::steady_clock::time_point    last_refresh_{};
     double                                   view_s_         = 30.0;
-    double                                   history_s_      = 600.0;
-    bool                                     paused_         = false;
-    bool                                     applied_paused_ = false;
-    double                                   applied_view_s_ = 30.0;
+    double                                   history_s_        = 600.0;
+    double                                   paused_history_s_ = 3600.0;
+    bool                                     paused_           = false;
+    bool                                     pause_full_       = false;   // said so in status_
+    bool                                     applied_paused_   = false;
+    double                                   applied_view_s_   = 30.0;
     PlotFn                                   plot_request_;
     char                                     channel_filter_[64] = {};
     char                                     message_filter_[64] = {};

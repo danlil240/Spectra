@@ -19,7 +19,8 @@ class GlfwAdapter
     GlfwAdapter(const GlfwAdapter&)            = delete;
     GlfwAdapter& operator=(const GlfwAdapter&) = delete;
 
-    // Initialize GLFW and create a window
+    // Initialize GLFW and create a window.  It is hidden until show_window(),
+    // or until WindowManager has its first frame.
     bool init(uint32_t width, uint32_t height, const std::string& title);
 
     // Shutdown and destroy window

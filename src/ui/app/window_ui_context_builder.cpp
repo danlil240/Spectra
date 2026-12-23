@@ -230,8 +230,12 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                     }
                     else
                     {
-                        // Multiple figures in this pane — just remove the tab
+                        // Multiple figures in this pane — just remove the tab.
+                        // The tab that takes its place becomes active: the
+                        // focus stays in this pane.
                         pane->remove_figure(id);
+                        if (ui_raw->fig_mgr && ui_raw->fig_mgr->active_index() == id)
+                            ui_raw->fig_mgr->switch_to(pane->figure_index());
                     }
                 }
             }

@@ -784,32 +784,8 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
         if (root && root->is_leaf())
         {
             // Ensure root has exactly the right figures
-            const auto& current         = root->figure_indices();
-            const auto& mgr_ids         = fig_mgr.figure_ids();
-            bool        needs_sync_dock = (current.size() != mgr_ids.size());
-            if (!needs_sync_dock)
-            {
-                for (auto id : mgr_ids)
-                {
-                    if (!root->has_figure(id))
-                    {
-                        needs_sync_dock = true;
-                        break;
-                    }
-                }
-            }
-            if (needs_sync_dock)
-            {
-                // Rebuild figure_indices_ to match actual figures
-                while (root->figure_count() > 0)
-                {
-                    root->remove_figure(root->figure_indices().back());
-                }
-                for (auto id : mgr_ids)
-                {
-                    root->add_figure(id);
-                }
-            }
+            const auto& mgr_ids = fig_mgr.figure_ids();
+            root->sync_figures(mgr_ids);
             // Sync active tab
             size_t active = fig_mgr.active_index();
 
@@ -869,6 +845,16 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
                 dock_system.set_active_figure_index(active);
             }
         }
+    }
+
+    // The strips own the tab order (the user drags tabs there).
+    {
+        std::vector<FigureId> tab_order;
+        for (const auto* pane : dock_system.split_view().all_panes())
+            tab_order.insert(tab_order.end(),
+                             pane->figure_indices().begin(),
+                             pane->figure_indices().end());
+        fig_mgr.set_tab_order(tab_order);
     }
 #endif
 

@@ -692,7 +692,7 @@ class ImGuiIntegration
 
     // Move a tab into another pane of this window (undoable); the tab stays
     // the shown one.  Used by the tab menu and by a drop on a pane's tabs.
-    void move_tab_to_pane(FigureId figure, uint32_t pane_id);
+    void move_tab_to_pane(FigureId figure, uint32_t pane_id, size_t insert_idx = SIZE_MAX);
 
     // CSV plot callback: called when the user confirms the column picker.
     // The request names the file, the shared parsed data, the X / Y / Z

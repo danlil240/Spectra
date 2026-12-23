@@ -138,8 +138,9 @@ void ImGuiIntegration::draw_pane_tab_headers()
                 continue;
             Rect b = pane->bounds();
             Rect hr{b.x, b.y, b.w, TAB_H};
-            if (mouse.x >= hr.x && mouse.x < hr.x + hr.w && mouse.y >= hr.y - 10
-                && mouse.y < hr.y + hr.h + 10)
+            if (mouse.x >= hr.x && mouse.x < hr.x + hr.w
+                && mouse.y >= hr.y - DockSystem::TAB_STRIP_MARGIN
+                && mouse.y < hr.y + hr.h + DockSystem::TAB_STRIP_MARGIN)
             {
                 // Mouse is over this pane's header — compute insertion index
                 if (pane->id() != pane_tab_drag_.source_pane_id || pane->figure_count() > 1)
@@ -748,14 +749,15 @@ void ImGuiIntegration::draw_pane_tab_headers()
             for (auto& ph : headers)
             {
                 const Rect hr = ph.header_rect;
-                if (mouse.x < hr.x || mouse.x >= hr.x + hr.w || mouse.y < hr.y - 10
-                    || mouse.y >= hr.y + hr.h + 10)
+                if (mouse.x < hr.x || mouse.x >= hr.x + hr.w
+                    || mouse.y < hr.y - DockSystem::TAB_STRIP_MARGIN
+                    || mouse.y >= hr.y + hr.h + DockSystem::TAB_STRIP_MARGIN)
                     continue;
                 if (dragged != INVALID_FIGURE_ID && !ph.pane->has_figure(dragged))
                 {
                     const auto target = ph.pane->id();
                     tab_drag_controller_->cancel();
-                    move_tab_to_pane(dragged, target);
+                    move_tab_to_pane(dragged, target, pane_tab_drag_.hover_insert_idx);
                     moved_to_pane = true;
                 }
                 break;
@@ -772,11 +774,11 @@ void ImGuiIntegration::draw_pane_tab_headers()
             pane_tab_drag_.dock_dragging = tab_drag_controller_->is_dock_dragging();
         }
 
-        // If controller returned to Idle, commit horizontal tab reorder / cross-pane
-        // header drop when not handled by dock_dragging_, then reset legacy state.
+        // If controller returned to Idle, commit a tab dropped on a strip (the
+        // dock system takes no drop there), then reset legacy state.
         if (!tab_drag_controller_->is_active())
         {
-            if (pane_tab_drag_.dragging && !pane_tab_drag_.dock_dragging
+            if (!moved_to_pane && pane_tab_drag_.dragging
                 && pane_tab_drag_.dragged_figure_index != INVALID_FIGURE_ID
                 && pane_tab_drag_.hover_pane_id != 0 && pane_tab_drag_.hover_insert_idx != SIZE_MAX)
             {
@@ -1355,13 +1357,13 @@ void ImGuiIntegration::draw_pane_tab_headers()
     }   // Phase 5 scope
 }
 
-void ImGuiIntegration::move_tab_to_pane(FigureId figure, uint32_t pane_id)
+void ImGuiIntegration::move_tab_to_pane(FigureId figure, uint32_t pane_id, size_t insert_idx)
 {
     if (!dock_system_)
         return;
-    auto move = [this, figure, pane_id]()
+    auto move = [this, figure, pane_id, insert_idx]()
     {
-        if (dock_system_->move_figure_to_pane(figure, pane_id))
+        if (dock_system_->move_figure_to_pane_at(figure, pane_id, insert_idx))
             dock_system_->set_active_figure_index(figure);
     };
     if (dock_step_)

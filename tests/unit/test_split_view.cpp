@@ -827,3 +827,30 @@ TEST(SplitViewManagerSplitter, NarrowViewportDragDoesNotInvertBounds)
     EXPECT_LE(splitter->split_ratio(), SplitPane::MAX_RATIO);
     mgr.end_splitter_drag();
 }
+
+TEST(SplitPaneLayout, SplitterSitsOnTheGapInANarrowWindow)
+{
+    SplitViewManager svm;
+    svm.update_layout(Rect{0, 0, 1000, 600});
+    ASSERT_NE(svm.split_pane(0, SplitDirection::Horizontal, 1, 0.15f), nullptr);
+    svm.update_layout(Rect{0, 0, 300, 600});   // 15 % is less than the smallest pane
+
+    const auto* root = svm.root();
+    const Rect  gap  = root->splitter_rect();
+    EXPECT_FLOAT_EQ(gap.x, root->first()->bounds().x + root->first()->bounds().w);
+    EXPECT_FLOAT_EQ(gap.x + gap.w, root->second()->bounds().x);
+}
+
+TEST(SplitPaneTabs, NewAndClosedFiguresKeepTheOrderOfTheUser)
+{
+    SplitPane pane(1);
+    pane.add_figure(2);
+    pane.add_figure(3);
+    pane.reorder_figure(3, 0);
+    ASSERT_EQ(pane.figure_indices(), (std::vector<FigureId>{3, 1, 2}));
+
+    pane.sync_figures(std::vector<FigureId>{1, 2, 3, 4});
+    EXPECT_EQ(pane.figure_indices(), (std::vector<FigureId>{3, 1, 2, 4}));
+    pane.sync_figures(std::vector<FigureId>{2, 3, 4});
+    EXPECT_EQ(pane.figure_indices(), (std::vector<FigureId>{3, 2, 4}));
+}

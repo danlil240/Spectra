@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <span>
 #include <spectra/figure.hpp>
 #include <spectra/fwd.hpp>
 #include <spectra/series.hpp>
@@ -83,6 +84,9 @@ class FigureManager
     void switch_to_next();
     void switch_to_previous();
     void move_tab(FigureId from_index, FigureId to_index);
+    // Take over the order of the drawn tabs, so that the tab shortcuts and
+    // the saved workspace follow it.  Figures not in @p order go last.
+    void set_tab_order(std::span<const FigureId> order);
 
     // State queries
     FigureId active_index() const { return active_index_; }

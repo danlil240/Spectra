@@ -47,6 +47,7 @@ namespace spectra::px4
 {
 
 class ULogFilePanel;
+class Px4LogLease;
 
 class Px4LogView
 {
@@ -94,6 +95,18 @@ class Px4LogView
                               std::vector<SubplotGroup> groups,
                               Px4LogView*               comparison = nullptr,
                               const LiveSink&           live       = {});
+    // The same in steps, when the samples are read on another thread (see Px4LayoutLoader).
+    // First the empty subplots of `groups`, showing the whole log with its flight modes; then
+    // add_group() for each.
+    void                         expect(Figure&                          figure,
+                                        const std::vector<Axes*>&        axes,
+                                        const std::vector<SubplotGroup>& groups);
+    Px4PresetPlot                add_group(Axes&               ax,
+                                           const SubplotGroup& group,
+                                           Px4GroupData        data,
+                                           Px4LogView*         comparison);
+    std::shared_ptr<Px4LogLease> lease() const { return lease_; }
+
     // One group of a preset into `ax`, an empty subplot.
     Px4PresetPlot plot_group(Axes& ax, SubplotGroup group);
 
@@ -222,6 +235,7 @@ class Px4LogView
     const logs::ULogLogReader&                      index_;
     Px4LogFields                                    fields_;
     Px4Timeline                                     timeline_;
+    std::shared_ptr<Px4LogLease>                    lease_;
     std::unordered_map<std::uint64_t, AxesDecor>    decor_;     // Axes::instance_id()
     std::unordered_map<std::uint64_t, PlottedField> plotted_;   // Series::instance_id()
     std::unordered_map<std::uint64_t, Spectrogram>  images_;    // Series::instance_id()

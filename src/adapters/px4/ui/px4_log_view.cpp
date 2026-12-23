@@ -17,6 +17,7 @@
 #include "adapters/px4/logs/px4_derived.hpp"
 #include "adapters/px4/logs/px4_instances.hpp"
 #include "io/logs/ulog_log_reader.hpp"
+#include "adapters/px4/ui/px4_layout_loader.hpp"
 #include "adapters/px4/ui/ulog_file_panel.hpp"
 #include "ui/workspace/data_binding.hpp"
 
@@ -105,11 +106,15 @@ void bind_to_log(Series&            line,
 }   // namespace
 
 Px4LogView::Px4LogView(const logs::ULogLogReader& index)
-    : index_(index), fields_(index), timeline_(build_px4_timeline(index.ulog()))
+    : index_(index), fields_(index), timeline_(build_px4_timeline(index.ulog())),
+      lease_(std::make_shared<Px4LogLease>())
 {
 }
 
-Px4LogView::~Px4LogView() = default;
+Px4LogView::~Px4LogView()
+{
+    lease_->close();
+}
 
 // ─── Plotting ────────────────────────────────────────────────────────────
 
@@ -179,6 +184,55 @@ Px4PresetPlot Px4LogView::plot_preset(Figure&                   figure,
         decorate(*ax);
     }
     label_time_axes(figure);
+    return out;
+}
+
+void Px4LogView::expect(Figure&                          figure,
+                        const std::vector<Axes*>&        axes,
+                        const std::vector<SubplotGroup>& groups)
+{
+    const auto span = px4_log_time_span(fields_.reader());
+    for (size_t i = 0; i < axes.size(); ++i)
+    {
+        const auto& fields = groups[i].fields;
+        if (groups[i].kind != SubplotKind::Time
+            || std::all_of(fields.begin(), fields.end(), [](const auto& f) { return f.live; }))
+            continue;
+        axes[i]->xlabel(time_label_);
+        if (span)
+            axes[i]->xlim(span->first_s - offset_, span->last_s - offset_);
+        decorate(*axes[i]);
+    }
+    label_time_axes(figure);
+}
+
+Px4PresetPlot Px4LogView::add_group(Axes&               ax,
+                                    const SubplotGroup& group,
+                                    Px4GroupData        data,
+                                    Px4LogView*         comparison)
+{
+    // The lines first, then the flight modes, as in plot_preset(): the colours of the lines
+    // follow their places on the axes.
+    const auto decor = decor_.find(ax.instance_id());
+    if (decor != decor_.end())
+    {
+        std::vector<Series*> old = series_with(ax, decor->second.series);
+        remove_series_from(ax, old);
+        decor->second.series.clear();
+    }
+    Px4PresetPlot out;
+    draw_px4_group(ax, group, std::move(data), out);
+    take(out, 0);
+    if (comparison)
+        comparison->take(out, 1);
+    for (const auto& d : out.derived)
+        derived_[d.axes->instance_id()] = d.group;
+    if (shift_series(ax) && derived_group(ax))
+        ax.xlabel(time_label_);
+    if (comparison)
+        comparison->shift_series(ax);
+    if (decor != decor_.end())
+        redecorate(ax, decor->second);
     return out;
 }
 

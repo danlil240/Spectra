@@ -305,6 +305,16 @@ Figure* LogBrowserPanel::new_figure(const std::string& title) const
     return figure_factory_ ? figure_factory_(title) : nullptr;
 }
 
+std::vector<Figure*> LogBrowserPanel::figures() const
+{
+    return figure_list_ ? figure_list_() : std::vector<Figure*>{};
+}
+
+bool LogBrowserPanel::show_figure(const Figure& figure) const
+{
+    return show_figure_ && show_figure_(figure);
+}
+
 std::string LogBrowserPanel::ask_save_path(const std::string& default_name) const
 {
     return save_path_cb_ ? save_path_cb_(default_name) : std::string();

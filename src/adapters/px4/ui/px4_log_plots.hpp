@@ -24,6 +24,7 @@
 #include "adapters/px4/logs/px4_log_fields.hpp"
 #include "adapters/px4/logs/px4_plot_groups.hpp"
 #include "adapters/px4/logs/px4_timeline.hpp"
+#include "math/spectrum_view.hpp"
 
 #include <spectra/axes.hpp>
 
@@ -172,6 +173,42 @@ Px4PresetPlot plot_px4_preset(Figure&                   figure,
 Px4PresetPlot plot_px4_layout(Figure&                   figure,
                               std::vector<SubplotGroup> groups,
                               const Px4PlotSources&     sources);
+
+// The steps of plot_px4_layout(), for a caller that reads the samples on another thread
+// (see Px4LayoutLoader).
+
+// The groups to draw: their fields settled to what the sources hold, those of the comparison
+// log added.  `missing` gets the names of the others.
+std::vector<SubplotGroup> px4_plan_layout(std::vector<SubplotGroup> groups,
+                                          const Px4PlotSources&     sources,
+                                          std::vector<std::string>& missing);
+// The subplots of `groups` with their titles and axis labels, without samples.  Those over time
+// share their X axis.  One per group, in the same order.
+std::vector<Axes*> make_px4_subplots(Figure& figure, const std::vector<SubplotGroup>& groups);
+
+// What a group shows, read and computed.
+struct Px4GroupData
+{
+    struct Line
+    {
+        size_t              field{0};   // index into the group's fields
+        std::vector<double> x, y;
+    };
+    std::vector<Line>        lines;
+    SpectrogramImage         image;
+    size_t                   image_field{0};
+    bool                     any{false};   // some field has samples
+    std::vector<std::string> missing;      // fields that could not be read
+    std::vector<std::string> warnings;
+};
+// Touches nothing but the logs: may run on any thread.  `stop` (optional) is asked before each
+// field; true ends the reading.
+Px4GroupData read_px4_group(const SubplotGroup&          group,
+                            const Px4PlotSources&        sources,
+                            const std::function<bool()>& stop = {});
+// Adds the samples to the group's subplot `ax`, and to `out` what was drawn.
+void draw_px4_group(Axes& ax, const SubplotGroup& group, Px4GroupData&& data, Px4PresetPlot& out);
+
 // One group into `ax`, an empty subplot.  `out.groups` is 0 when it has no data.
 Px4PresetPlot plot_px4_group(Axes& ax, SubplotGroup group, const Px4PlotSources& sources);
 

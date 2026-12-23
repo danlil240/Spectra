@@ -112,6 +112,7 @@ class Px4Window
         : host_(host), problem_(problem), start_(start)
     {
         live_.set_wake([&app] { app.request_redraw("MAVLink"); });
+        wake_ = [&app] { app.request_redraw("PX4 plots"); };
         try
         {
             attach();
@@ -212,6 +213,14 @@ class Px4Window
             {
                 bool redraw = false;
                 problem_.guard("live tick", [&] { redraw = background_tick(); });
+                if (const auto* logs = host_.log_browser())
+                    problem_.guard("plots",
+                                   [&]
+                                   {
+                                       for (const auto& f : logs->files())
+                                           if (auto* view = find_px4_file_view(*logs, f.id))
+                                               redraw |= view->poll_layouts();
+                                   });
                 if (start_)
                     problem_.guard("PX4 viewer", [&] { redraw |= app_tick(); });
                 else
@@ -340,6 +349,7 @@ class Px4Window
     Px4LogFileView::Live live_fields()
     {
         Px4LogFileView::Live out;
+        out.wake     = wake_;
         out.describe = [this](const Series& s, AutoPlotField& f)
         {
             const auto live = live_.live_field(s);
@@ -627,7 +637,10 @@ class Px4Window
         for (const Figure* figure : host_.shown_figures())
             for (const auto& f : logs->files())
                 if (const Px4LogFileView* view = find_px4_file_view(*logs, f.id); view && figure)
+                {
                     view->draw_mode_names(*figure);
+                    view->draw_loading_notes(*figure);
+                }
     }
 
     void draw_status()
@@ -766,6 +779,8 @@ class Px4Window
     WindowHost& host_;
     Problem&    problem_;
     AppStart*   start_;
+    // Any thread: another pass of the main loop.
+    std::function<void()> wake_;
     // Logs whose plots were drawn, by their id in the Log Browser.
     std::unordered_set<uint32_t>          seen_logs_;
     std::string                           compare_path_;       // log B while it is read

@@ -91,6 +91,14 @@ class LogBrowserPanel
     void set_open_dialog_callback(OpenDialogFn fn) { open_dialog_cb_ = std::move(fn); }
     void set_figure_factory(FigureFactory fn) { figure_factory_ = std::move(fn); }
     bool has_figure_factory() const { return static_cast<bool>(figure_factory_); }
+    // Every figure there is, and making one of this window current (false: it holds it not).
+    using FigureListFn = std::function<std::vector<Figure*>()>;
+    using ShowFigureFn = std::function<bool(const Figure&)>;
+    void set_figure_access(FigureListFn list, ShowFigureFn show)
+    {
+        figure_list_ = std::move(list);
+        show_figure_ = std::move(show);
+    }
     void set_save_path_callback(SavePathFn fn) { save_path_cb_ = std::move(fn); }
 
     // ─── Files ───────────────────────────────────────────────────────────
@@ -133,7 +141,8 @@ class LogBrowserPanel
     // Once per frame, on the UI thread: takes in a file that has been read.
     void poll_loading();
     // Files smaller than this are read at once.
-    void set_background_bytes(uint64_t bytes) { background_bytes_ = bytes; }
+    void     set_background_bytes(uint64_t bytes) { background_bytes_ = bytes; }
+    uint64_t background_bytes() const { return background_bytes_; }
 
     const std::vector<OpenFile>& files() const { return files_; }
     const OpenFile*              find_file(uint32_t file_id) const;
@@ -166,6 +175,12 @@ class LogBrowserPanel
     Axes* axes_for(Axes* target = nullptr) const;
     // A new figure from the FigureFactory, or null.
     Figure* new_figure(const std::string& title) const;
+    // For views that fill a figure later: whether figures() is wired, and every figure there
+    // is.  A figure that is not listed has been destroyed or closed.
+    bool                 can_list_figures() const { return static_cast<bool>(figure_list_); }
+    std::vector<Figure*> figures() const;
+    // Makes a listed figure current; false when this window does not hold it.
+    bool show_figure(const Figure& figure) const;
     // Asks where to save a file; empty when cancelled or no dialog is wired.
     bool        can_ask_save_path() const { return static_cast<bool>(save_path_cb_); }
     std::string ask_save_path(const std::string& default_name) const;
@@ -225,6 +240,8 @@ class LogBrowserPanel
     AxesProvider             axes_provider_;
     OpenDialogFn             open_dialog_cb_;
     FigureFactory            figure_factory_;
+    FigureListFn figure_list_;
+    ShowFigureFn show_figure_;
     SavePathFn               save_path_cb_;
     std::vector<ViewFactory> view_factories_;
     uint64_t                 next_view_factory_ = 1;

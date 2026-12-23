@@ -195,6 +195,24 @@ std::vector<std::string> Px4LogFileView::preset_names() const
     return names;
 }
 
+namespace
+{
+std::string layout_text(std::vector<SubplotGroup> groups)
+{
+    Px4Session s;
+    s.groups = std::move(groups);
+    return s.to_json_text();
+}
+
+Axes* axes_with_id(const Figure& figure, std::uint64_t id)
+{
+    for (const auto& ax : figure.axes())
+        if (ax && ax->instance_id() == id)
+            return ax.get();
+    return nullptr;
+}
+}   // namespace
+
 bool Px4LogFileView::apply_preset(const std::string& name)
 {
     // A preset saved under a built-in name (from spectra-px4) replaces it.
@@ -215,7 +233,30 @@ bool Px4LogFileView::apply_preset(const std::string& name)
         return false;
     }
 
+    if (show_drawn(name, layout_text(s.groups)))
+        return true;
     return draw_layout(name, std::move(s.groups));
+}
+
+bool Px4LogFileView::show_drawn(const std::string& name, const std::string& request)
+{
+    const auto it = drawn_.find(name);
+    if (it == drawn_.end() || it->second.request != request || it->second.compare_id != compare_id_)
+        return false;
+    for (const Figure* figure : browser_.figures())
+    {
+        if (figure != it->second.figure)
+            continue;
+        const LoadingLayout* loading = loading_in(*figure);
+        const bool           same    = loading ? loading->name == name
+                                               : !it->second.layout.empty()
+                                     && layout_text(layout_of(*figure)) == it->second.layout;
+        if (!same || !browser_.show_figure(*figure))
+            return false;
+        browser_.set_status(name + " is open already", false);
+        return true;
+    }
+    return false;
 }
 
 std::string Px4LogFileView::figure_title(const std::string& what) const
@@ -258,8 +299,23 @@ bool Px4LogFileView::draw_layout(const std::string& name, std::vector<SubplotGro
         browser_.set_status("No figure to draw preset " + name + " in", true);
         return false;
     }
-    const Px4PresetPlot out =
-        view_.plot_preset(*figure, std::move(groups), other ? &other->view_ : nullptr, live_.plot);
+    drawn_[name] = {figure, layout_text(groups), {}, compare_id_};
+    if (reads_in_background(other))
+    {
+        start_layout(name, *figure, std::move(groups), other);
+        return true;
+    }
+    report_layout(name,
+                  view_.plot_preset(*figure,
+                                    std::move(groups),
+                                    other ? &other->view_ : nullptr,
+                                    live_.plot));
+    drawn_[name].layout = layout_text(layout_of(*figure));
+    return true;
+}
+
+void Px4LogFileView::report_layout(const std::string& name, const Px4PresetPlot& out)
+{
     std::string msg = name + ": " + std::to_string(out.groups) + " plots";
     if (!out.missing.empty())
         msg += ", " + std::to_string(out.missing.size())
@@ -268,11 +324,210 @@ bool Px4LogFileView::draw_layout(const std::string& name, std::vector<SubplotGro
     if (!out.warnings.empty())
         msg += ". " + out.warnings.front();
     browser_.set_status(std::move(msg), false);
-    return true;
+}
+
+// ─── Layouts read in the background ──────────────────────────────────────
+
+bool Px4LogFileView::reads_in_background(const Px4LogFileView* other) const
+{
+    // Without the list of figures nobody can tell whether the figure is still there.
+    if (!browser_.can_list_figures())
+        return false;
+    const auto large = [this](uint32_t id)
+    {
+        const auto*     file = browser_.find_file(id);
+        std::error_code ec;
+        const auto      size = file ? std::filesystem::file_size(file->path, ec) : 0;
+        return file && !ec && size >= browser_.background_bytes();
+    };
+    return large(file_id_) || (other && large(other->file_id_));
+}
+
+void Px4LogFileView::start_layout(const std::string&        name,
+                                  Figure&                   figure,
+                                  std::vector<SubplotGroup> groups,
+                                  Px4LogFileView*           other)
+{
+    LoadingLayout l;
+    l.name   = name;
+    l.groups = px4_plan_layout(
+        std::move(groups),
+        Px4PlotSources{&view_.fields(), other ? &other->view_.fields() : nullptr, live_.plot},
+        l.out.missing);
+    l.compare_id = other ? other->file_id_ : 0;
+    if (const auto span = px4_log_time_span(view_.fields().reader()))
+        l.span = {span->first_s, span->last_s};
+    const std::vector<Axes*> axes = make_px4_subplots(figure, l.groups);
+    view_.expect(figure, axes, l.groups);
+    for (size_t i = 0; i < axes.size(); ++i)
+    {
+        l.axes.push_back(axes[i]->instance_id());
+        l.places.push_back(i);
+    }
+    l.drawn.resize(axes.size());
+    start_reading(l, other);
+    browser_.set_status("Loading " + name + "...", false);
+    loading_.push_back(std::move(l));
+}
+
+void Px4LogFileView::start_reading(LoadingLayout& l, Px4LogFileView* other)
+{
+    std::vector<SubplotGroup> wanted;
+    for (const size_t place : l.places)
+        wanted.push_back(l.groups[place]);
+    std::optional<Px4LayoutLoader::Log> second;
+    if (other)
+        second = Px4LayoutLoader::Log{other->view_.fields(), other->view_.lease()};
+    l.loader = std::make_unique<Px4LayoutLoader>(std::move(wanted),
+                                                 Px4LayoutLoader::Log{view_.fields(), view_.lease()},
+                                                 std::move(second),
+                                                 live_.wake);
+}
+
+Figure* Px4LogFileView::figure_of(const LoadingLayout& l) const
+{
+    for (Figure* figure : browser_.figures())
+        for (const std::uint64_t id : l.axes)
+            if (axes_with_id(*figure, id))
+                return figure;
+    return nullptr;
+}
+
+const Px4LogFileView::LoadingLayout* Px4LogFileView::loading_in(const Figure& figure) const
+{
+    for (const LoadingLayout& l : loading_)
+        for (const std::uint64_t id : l.axes)
+            if (axes_with_id(figure, id))
+                return &l;
+    return nullptr;
+}
+
+bool Px4LogFileView::draw_ready(LoadingLayout& l, Figure& figure, bool all)
+{
+    view_.update(figure);   // a new time origin, when the figure is not on screen
+    Px4LogFileView* const other = l.compare_id ? find_px4_file_view(browser_, l.compare_id) : nullptr;
+    bool                  drew  = false;
+    while (auto ready = l.loader->take())
+    {
+        const size_t        place = l.places[ready->group];
+        const SubplotGroup& group = l.groups[place];
+        Px4GroupData&       data  = ready->data;
+        l.drawn[place]            = true;
+        Axes* ax                  = axes_with_id(figure, l.axes[place]);
+        if (!ax)
+            continue;   // the subplot was removed
+        if (!other)
+            std::erase_if(data.lines,
+                          [&](const auto& line) { return group.fields[line.field].log_id != 0; });
+        const bool any = data.any;
+        const Px4PresetPlot out =
+            view_.add_group(*ax, group, std::move(data), other ? &other->view_ : nullptr);
+        l.out.groups += out.groups;
+        l.out.missing.insert(l.out.missing.end(), out.missing.begin(), out.missing.end());
+        l.out.warnings.insert(l.out.warnings.end(), out.warnings.begin(), out.warnings.end());
+        bool live = false;
+        if (live_.plot)
+            for (const AutoPlotField& f : group.fields)
+                if (f.live)
+                {
+                    live_.plot(*ax, f);
+                    live = true;
+                }
+        if (!any && !live)
+            ax->title(group.title + " - no valid samples");
+        drew = true;
+        if (!all)
+            break;   // one per frame: the window goes on
+    }
+    return drew;
+}
+
+void Px4LogFileView::finish_layout(LoadingLayout& l, Figure& figure)
+{
+    // From the whole log to the samples, unless the user has moved the view meanwhile.
+    const double tolerance = 1e-6 * std::max(1.0, l.span.max - l.span.min);
+    for (size_t i = 0; i < l.axes.size(); ++i)
+    {
+        Axes* ax = axes_with_id(figure, l.axes[i]);
+        if (!ax || !view_.decorates(*ax))
+            continue;
+        const auto xl = ax->explicit_xlim();
+        if (xl && std::abs(xl->min + view_.time_offset() - l.span.min) < tolerance
+            && std::abs(xl->max + view_.time_offset() - l.span.max) < tolerance)
+            ax->clear_xlim();
+    }
+    if (const auto it = drawn_.find(l.name); it != drawn_.end() && it->second.figure == &figure)
+        it->second.layout = layout_text(
+            capture_px4_layout(figure,
+                               &view_,
+                               comparison() ? &comparison()->view_ : nullptr,
+                               live_.describe));
+    report_layout(l.name, l.out);
+}
+
+bool Px4LogFileView::poll_layouts()
+{
+    std::erase_if(stopped_, [](const auto& loader) { return loader->finished(); });
+    bool drew = false;
+    for (size_t i = 0; i < loading_.size();)
+    {
+        LoadingLayout& l      = loading_[i];
+        Figure* const  figure = figure_of(l);
+        if (!figure)
+        {
+            // Closed by the user.
+            l.loader->cancel();
+            stopped_.push_back(std::move(l.loader));
+            loading_.erase(loading_.begin() + static_cast<std::ptrdiff_t>(i));
+            continue;
+        }
+        const bool finished = l.loader->finished();   // before the last look
+        drew |= draw_ready(l, *figure, /*all=*/false);
+        if (!finished)
+        {
+            ++i;
+            continue;
+        }
+        l.places.clear();
+        for (size_t g = 0; g < l.groups.size(); ++g)
+            if (!l.drawn[g])
+                l.places.push_back(g);
+        if (!l.places.empty() && l.compare_id != 0)
+        {
+            // The log compared with was closed: the rest is this log's alone.
+            l.compare_id = 0;
+            for (SubplotGroup& g : l.groups)
+                std::erase_if(g.fields, [](const AutoPlotField& f) { return f.log_id != 0; });
+            start_reading(l, nullptr);
+            ++i;
+            continue;
+        }
+        finish_layout(l, *figure);
+        loading_.erase(loading_.begin() + static_cast<std::ptrdiff_t>(i));
+        drew = true;
+    }
+    return drew;
+}
+
+void Px4LogFileView::finish_loading(const Figure& figure)
+{
+    while (const LoadingLayout* l = loading_in(figure))
+    {
+        l->loader->wait();
+        poll_layouts();   // takes a group, or ends it
+    }
 }
 
 std::vector<SubplotGroup> Px4LogFileView::layout_of(const Figure& figure) const
 {
+    // What it will show.
+    if (const LoadingLayout* l = loading_in(figure))
+    {
+        std::vector<SubplotGroup> keys;
+        for (const SubplotGroup& g : l->groups)
+            keys.push_back(px4_group_keys(g));
+        return keys;
+    }
     const Px4LogFileView* other = comparison();
     return capture_px4_layout(figure, &view_, other ? &other->view_ : nullptr, live_.describe);
 }
@@ -423,6 +678,8 @@ bool Px4LogFileView::set_comparison(uint32_t file_id, Figure* figure)
 {
     if (file_id == file_id_)
         return false;
+    if (figure)
+        finish_loading(*figure);
     // The fields of the log compared so far leave the plots of this log.
     if (Px4LogFileView* old = comparison(); old && figure)
         for (auto& ax : figure->axes_mut())
@@ -574,6 +831,7 @@ bool Px4LogFileView::add_trajectory(Figure* figure)
 
 bool Px4LogFileView::export_csv(const Figure& figure, const std::string& path)
 {
+    finish_loading(figure);
     std::string              error;
     Px4CsvExportStats        stats;
     std::vector<std::string> skipped;
@@ -624,6 +882,8 @@ void Px4LogFileView::field_plotted(Axes& ax, LineSeries& line, const spectra::lo
 
 void Px4LogFileView::draw(Figure*) {}
 
+void Px4LogFileView::draw_loading_notes(const Figure&) const {}
+
 #else
 
 void Px4LogFileView::draw_mode_names(const Figure& figure) const
@@ -669,6 +929,29 @@ void Px4LogFileView::draw_mode_names(const Figure& figure) const
                                                 span->name.c_str());
         if (size.x + 8.0f <= r - l)   // too narrow for its name: the colour still marks it
             dl->AddText(font, font_size, ImVec2(l + 4.0f, vp.y + 2.0f), text, span->name.c_str());
+    }
+    dl->PopClipRect();
+}
+
+void Px4LogFileView::draw_loading_notes(const Figure& figure) const
+{
+    const LoadingLayout* l  = loading_in(figure);
+    ImDrawList*          dl = l ? ui::canvas_overlay_draw_list() : nullptr;
+    if (!dl)
+        return;
+    const Rect   area = ui::figure_area(&figure);
+    const char*  text = "Loading...";
+    const ImVec2 size = ImGui::CalcTextSize(text);
+    dl->PushClipRect(ImVec2(area.x, area.y), ImVec2(area.x + area.w, area.y + area.h), true);
+    for (size_t i = 0; i < l->axes.size(); ++i)
+    {
+        const Axes* ax = l->drawn[i] ? nullptr : axes_with_id(figure, l->axes[i]);
+        if (!ax)
+            continue;
+        const Rect& vp = ax->viewport();
+        dl->AddText(ImVec2(vp.x + 0.5f * (vp.w - size.x), vp.y + 0.5f * (vp.h - size.y)),
+                    ImGui::ColorConvertFloat4ToU32(ui::to_imvec4(ui::theme().text_secondary)),
+                    text);
     }
     dl->PopClipRect();
 }

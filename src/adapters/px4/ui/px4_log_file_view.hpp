@@ -11,12 +11,15 @@
 // is the Log Browser's file id.
 
 #include <cstdint>
+#include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "adapters/px4/logs/px4_log_helpers.hpp"
+#include "adapters/px4/ui/px4_layout_loader.hpp"
 #include "adapters/px4/ui/px4_log_view.hpp"
 #include "ui/logs/log_file_view.hpp"
 
@@ -46,8 +49,9 @@ class Px4LogFileView final : public ui::logs::LogFileView
     // Live fields of the window, for layouts that hold some.
     struct Live
     {
-        DescribeLiveFn       describe;
-        Px4LogView::LiveSink plot;
+        DescribeLiveFn        describe;
+        Px4LogView::LiveSink  plot;
+        std::function<void()> wake;   // any thread: poll_layouts() has something to do
     };
 
     // `reader` and `panel` outlive the view.  `presets_dir`: the folder of
@@ -82,11 +86,19 @@ class Px4LogFileView final : public ui::logs::LogFileView
 
     // Preset names: the built-in ones, then those saved in the presets folder.
     std::vector<std::string> preset_names() const;
-    // Draws the preset `name` into a new figure (the panel's FigureFactory).
+    // Draws the preset `name` into a new figure (the panel's FigureFactory), or shows the
+    // figure it drew before when that still has the same plots.
     bool               apply_preset(const std::string& name);
     const std::string& presets_dir() const { return presets_dir_; }
-    // Draws `groups` into a new figure titled `name`.
+    // Draws `groups` into a new figure titled `name`.  The subplots appear at once; the samples
+    // of a log large enough to be read in the background are read in the background too, and
+    // poll_layouts() adds them.
     bool draw_layout(const std::string& name, std::vector<SubplotGroup> groups);
+    // Once per pass of the main loop: adds what has been read since.  True when it did.
+    bool poll_layouts();
+    bool loading_layouts() const { return !loading_.empty(); }
+    // Says so on the subplots of `figure` that wait for their samples.  Within an ImGui frame.
+    void draw_loading_notes(const Figure& figure) const;
     // The layout of `figure`, and saving it as a preset (replacing one of that
     // name).  Built-in presets cannot be renamed or deleted.
     std::vector<SubplotGroup> layout_of(const Figure& figure) const;
@@ -145,6 +157,43 @@ class Px4LogFileView final : public ui::logs::LogFileView
     void update_figure(Figure& figure) override { view_.update(figure); }
 
    private:
+    // A layout whose samples are being read.
+    struct LoadingLayout
+    {
+        std::string                      name;
+        std::unique_ptr<Px4LayoutLoader> loader;
+        std::vector<SubplotGroup>        groups;
+        std::vector<std::uint64_t>       axes;     // Axes::instance_id() per group
+        std::vector<bool>                drawn;    // per group
+        std::vector<size_t>              places;   // of the loader's groups, in `groups`
+        uint32_t                         compare_id = 0;
+        AxisLimits                       span{};   // the X range shown meanwhile, in log time
+        Px4PresetPlot                    out;
+    };
+    // The figure a preset was drawn into, to find it again.
+    struct DrawnPreset
+    {
+        const Figure* figure = nullptr;   // only compared with those that exist
+        std::string   request;            // the preset
+        std::string   layout;             // of the figure once drawn; empty: still loading
+        uint32_t      compare_id = 0;
+    };
+    bool reads_in_background(const Px4LogFileView* other) const;
+    void start_layout(const std::string&        name,
+                      Figure&                   figure,
+                      std::vector<SubplotGroup> groups,
+                      Px4LogFileView*           other);
+    void start_reading(LoadingLayout& l, Px4LogFileView* other);
+    // Adds the groups that are ready to `figure`, one of them only unless `all`.
+    bool    draw_ready(LoadingLayout& l, Figure& figure, bool all);
+    void    finish_layout(LoadingLayout& l, Figure& figure);
+    Figure* figure_of(const LoadingLayout& l) const;
+    const LoadingLayout* loading_in(const Figure& figure) const;
+    // Waits for the layout `figure` is waiting for, if any.
+    void finish_loading(const Figure& figure);
+    void report_layout(const std::string& name, const Px4PresetPlot& out);
+    bool show_drawn(const std::string& name, const std::string& request);
+
     // An empty subplot of `figure`, or of a new figure titled `title`.
     Axes*                 new_subplot(Figure* figure, const std::string& title);
     // `what`, with the log's name when several are open.
@@ -165,6 +214,10 @@ class Px4LogFileView final : public ui::logs::LogFileView
     std::string                         presets_dir_;
     std::pair<std::string, std::string> deleted_preset_;   // name and text of the last one
     Live                                live_;
+    std::vector<LoadingLayout>          loading_;
+    // Stopped, but still reading their last field: waiting for it would hold the window.
+    std::vector<std::unique_ptr<Px4LayoutLoader>> stopped_;
+    std::map<std::string, DrawnPreset>            drawn_;
     TimeOrigin                          origin_ = TimeOrigin::Boot;
     mutable std::map<TimeOrigin, std::optional<double>> origin_offsets_;
     double                                              manual_offset_ = 0.0;

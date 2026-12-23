@@ -159,6 +159,25 @@ void wire_file_plots(WindowUIContext& ui, FigureRegistry& registry)
             fig_mgr.switch_to(id);
             return registry.get(id);
         });
+    log_panel.set_figure_access(
+        [&registry]
+        {
+            std::vector<Figure*> all;
+            for (const FigureId id : registry.all_ids())
+                if (Figure* figure = registry.get(id))
+                    all.push_back(figure);
+            return all;
+        },
+        [&fig_mgr, &registry](const Figure& figure)
+        {
+            for (const FigureId id : fig_mgr.figure_ids())
+                if (registry.get(id) == &figure)
+                {
+                    fig_mgr.queue_switch(id);
+                    return true;
+                }
+            return false;
+        });
     log_panel.set_save_path_callback(
         [ui_ctx = &ui](const std::string& default_name) -> std::string
         {

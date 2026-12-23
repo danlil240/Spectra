@@ -12,15 +12,20 @@
 #include <spectra/series_stats.hpp>
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "adapters/px4/logs/px4_log_helpers.hpp"
 #include "adapters/px4/logs/px4_presets.hpp"
+#include "adapters/px4/logs/px4_session.hpp"
 #include "adapters/px4/ui/px4_log_file_view.hpp"
 #include "adapters/px4/ui/px4_ulog_binding.hpp"
 #include "ui/logs/log_browser_panel.hpp"
@@ -121,6 +126,14 @@ double first_x(const LineSeries& s)
     return s.x_offset() + s.x_data()[0];
 }
 
+std::vector<spectra::px4::SubplotGroup> spectra_groups(const char* preset)
+{
+    spectra::px4::Px4Session s;
+    std::string              error;
+    EXPECT_TRUE(s.from_json_text(spectra::px4::find_builtin_preset(preset)->json, error)) << error;
+    return s.groups;
+}
+
 class Px4LogFileViewTest : public ::testing::Test
 {
    protected:
@@ -148,6 +161,13 @@ class Px4LogFileViewTest : public ::testing::Test
         std::error_code ec;
         std::filesystem::remove(path_, ec);
         std::filesystem::remove_all(presets_dir_, ec);
+    }
+
+    std::string layout_json(const Figure& figure) const
+    {
+        spectra::px4::Px4Session s;
+        s.groups = view_->layout_of(figure);
+        return s.to_json_text();
     }
 
     LogBrowserPanel                      panel_;
@@ -466,6 +486,163 @@ TEST_F(Px4LogFileViewTest, OnlyULogsGetTheViewAndRemovingTheFactoryDropsIt)
     EXPECT_EQ(find_px4_file_view(panel_, id_), view_);   // the first factory keeps its view
     panel_.remove_file_view(second);
     EXPECT_EQ(find_px4_file_view(panel_, id_), view_);
+}
+
+// ─── Presets of long logs ────────────────────────────────────────────────
+
+namespace
+{
+// What the plots of `fig` show: titles, labels, lines with their colours and samples.
+std::string contents(const Figure& fig)
+{
+    std::ostringstream out;
+    for (const auto& ax : fig.axes())
+    {
+        out << ax->title() << '|' << ax->xlabel() << '|' << ax->ylabel() << '\n';
+        for (const Axes* holder : std::initializer_list<const Axes*>{ax.get(), ax->twin()})
+            for (const auto& s : holder ? holder->series() : ax->series())
+            {
+                out << "  " << s->label() << ' ' << s->auto_color_index();
+                if (const auto* line = dynamic_cast<const LineSeries*>(s.get()))
+                    for (const float y : line->y_data())
+                        out << ' ' << (std::isnan(y) ? -9999.0f : y);
+                out << '\n';
+            }
+    }
+    return out.str();
+}
+}   // namespace
+
+class Px4LogFileViewLoading : public Px4LogFileViewTest
+{
+   protected:
+    void SetUp() override
+    {
+        Px4LogFileViewTest::SetUp();
+        panel_.set_figure_access(
+            [this]
+            {
+                std::vector<Figure*> all;
+                for (const auto& f : figures_)
+                    all.push_back(f.get());
+                return all;
+            },
+            [this](const Figure& figure)
+            {
+                shown_ = &figure;
+                return true;
+            });
+    }
+    void finish(Px4LogFileView& view)
+    {
+        for (int i = 0; view.loading_layouts() && i < 5000; ++i)
+        {
+            view.poll_layouts();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        EXPECT_FALSE(view.loading_layouts());
+    }
+    const Figure* shown_ = nullptr;
+};
+
+// The subplots are there at once; the lines come later and look as if drawn directly.
+TEST_F(Px4LogFileViewLoading, TheLinesComeWhenTheyAreRead)
+{
+    const char* preset = "Flight Overview";
+    panel_.set_background_bytes(std::numeric_limits<uint64_t>::max());
+    ASSERT_TRUE(view_->draw_layout(preset, spectra_groups(preset)));
+    EXPECT_FALSE(view_->loading_layouts());
+    const std::string layout = layout_json(*figures_[0]);
+
+    panel_.set_background_bytes(0);
+    ASSERT_TRUE(view_->draw_layout(preset, spectra_groups(preset)));
+    ASSERT_TRUE(view_->loading_layouts());
+    EXPECT_FALSE(panel_.status_is_error());
+    ASSERT_EQ(figures_[1]->axes().size(), figures_[0]->axes().size());
+    for (size_t i = 0; i < figures_[1]->axes().size(); ++i)
+    {
+        EXPECT_EQ(figures_[1]->axes()[i]->title(), figures_[0]->axes()[i]->title());
+        EXPECT_EQ(field_count(*figures_[1]->axes()[i]), 0u);
+    }
+    // The first plot shows the flight modes over the whole log.
+    EXPECT_GT(band_count(*figures_[1]->axes()[0]), 0u);
+    EXPECT_FALSE(view_->layout_of(*figures_[1]).empty());
+
+    finish(*view_);
+    panel_.update_figure(*figures_[0]);
+    panel_.update_figure(*figures_[1]);
+    EXPECT_EQ(contents(*figures_[1]), contents(*figures_[0]));
+    EXPECT_EQ(layout_json(*figures_[1]), layout);
+    for (const auto& ax : figures_[1]->axes())
+        EXPECT_FALSE(ax->explicit_xlim());
+}
+
+TEST_F(Px4LogFileViewLoading, AViewChangedMeanwhileIsKept)
+{
+    panel_.set_background_bytes(0);
+    ASSERT_TRUE(view_->apply_preset("Power"));
+    figures_[0]->axes_mut()[0]->xlim(1.5, 2.5);
+    ASSERT_TRUE(view_->set_time_origin(spectra::px4::TimeOrigin::Arming));   // armed at 3 s
+    finish(*view_);
+    panel_.update_figure(*figures_[0]);
+    const auto xl = figures_[0]->axes()[0]->explicit_xlim();
+    ASSERT_TRUE(xl);
+    EXPECT_NEAR(xl->min, -1.5, 1e-9);
+    EXPECT_NEAR(xl->max, -0.5, 1e-9);
+}
+
+TEST_F(Px4LogFileViewLoading, ClosingTheFigureOrTheLogEndsIt)
+{
+    panel_.set_background_bytes(0);
+    ASSERT_TRUE(view_->apply_preset("Power"));
+    figures_.clear();
+    view_->poll_layouts();
+    EXPECT_FALSE(view_->loading_layouts());
+
+    ASSERT_TRUE(view_->apply_preset("Flight Overview"));
+    panel_.close_file(id_);
+    EXPECT_EQ(panel_.files().size(), 0u);
+}
+
+TEST_F(Px4LogFileViewLoading, TheComparedLogCanBeClosedMeanwhile)
+{
+    const std::string second = write_flight_ulog("compared");
+    ASSERT_TRUE(panel_.open_file(second));
+    const uint32_t other = panel_.files().back().id;
+    ASSERT_TRUE(view_->set_comparison(other, nullptr));
+    panel_.set_background_bytes(0);
+    ASSERT_TRUE(view_->apply_preset("Power"));
+    panel_.close_file(other);
+    finish(*view_);
+    size_t own = 0;
+    for (const auto& ax : figures_[0]->axes())
+        own += field_count(*ax);
+    EXPECT_GT(own, 0u);
+    std::filesystem::remove(second);
+}
+
+// The preset menu goes back to the tab that shows the preset, not to another copy of it.
+TEST_F(Px4LogFileViewLoading, AnOpenPresetIsShownAgain)
+{
+    for (const uint64_t limit : {std::numeric_limits<uint64_t>::max(), uint64_t{0}})
+    {
+        figures_.clear();
+        shown_ = nullptr;
+        panel_.set_background_bytes(limit);
+        ASSERT_TRUE(view_->apply_preset("Power"));
+        finish(*view_);
+        EXPECT_EQ(shown_, nullptr);
+        ASSERT_TRUE(view_->apply_preset("Power"));
+        EXPECT_EQ(figures_.size(), 1u);
+        EXPECT_EQ(shown_, figures_[0].get());
+
+        // Changed by hand: a new one.
+        ASSERT_NE(view_->plot_field("battery_status", "voltage_v", 0, figures_[0]->axes()[0].get()),
+                  nullptr);
+        ASSERT_TRUE(view_->apply_preset("Power"));
+        finish(*view_);
+        EXPECT_EQ(figures_.size(), 2u);
+    }
 }
 
 // ─── Time origin ─────────────────────────────────────────────────────────

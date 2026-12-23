@@ -5,6 +5,8 @@
     #include <imgui.h>
     #include <imgui_internal.h>
 
+    #include <algorithm>
+
 namespace spectra::ui
 {
 
@@ -61,6 +63,54 @@ ImDrawList* canvas_overlay_draw_list()
 
     place_layer(layer);
     return layer->DrawList;
+}
+
+void set_figure_area(const void* figure, const Rect& area)
+{
+    // Kept with the layer, so each ImGui context has its own.
+    canvas_overlay_draw_list();
+    ImGuiStorage& kept = ImGui::FindWindowByName(k_layer_window_name)->StateStorage;
+    const ImGuiID id   = ImHashData(&figure, sizeof(figure));
+    kept.SetFloat(id, area.x);
+    kept.SetFloat(id + 1, area.y);
+    kept.SetFloat(id + 2, area.w);
+    kept.SetFloat(id + 3, area.h);
+}
+
+Rect figure_area(const void* figure)
+{
+    const ImVec2 size = ImGui::GetIO().DisplaySize;
+    Rect         area{0.0f, 0.0f, size.x, size.y};
+    if (const ImGuiWindow* layer = ImGui::FindWindowByName(k_layer_window_name))
+    {
+        const ImGuiStorage& kept = layer->StateStorage;
+        const ImGuiID       id   = ImHashData(&figure, sizeof(figure));
+        area.x                   = kept.GetFloat(id, area.x);
+        area.y                   = kept.GetFloat(id + 1, area.y);
+        area.w                   = kept.GetFloat(id + 2, area.w);
+        area.h                   = kept.GetFloat(id + 3, area.h);
+    }
+    return area;
+}
+
+Rect intersect(const Rect& a, const Rect& b)
+{
+    const float x0 = std::max(a.x, b.x);
+    const float y0 = std::max(a.y, b.y);
+    const float x1 = std::min(a.x + a.w, b.x + b.w);
+    const float y1 = std::min(a.y + a.h, b.y + b.h);
+    return {x0, y0, std::max(0.0f, x1 - x0), std::max(0.0f, y1 - y0)};
+}
+
+void clip_current_window(const Rect& area)
+{
+    for (ImDrawCmd& cmd : ImGui::GetWindowDrawList()->CmdBuffer)
+    {
+        cmd.ClipRect.x = std::max(cmd.ClipRect.x, area.x);
+        cmd.ClipRect.y = std::max(cmd.ClipRect.y, area.y);
+        cmd.ClipRect.z = std::max(cmd.ClipRect.x, std::min(cmd.ClipRect.z, area.x + area.w));
+        cmd.ClipRect.w = std::max(cmd.ClipRect.y, std::min(cmd.ClipRect.w, area.y + area.h));
+    }
 }
 
 void raise_current_window_to_canvas_overlay()

@@ -110,9 +110,8 @@ LineSeries* Px4LogFileView::plot_field(const std::string& topic,
     const auto samples = std::count_if(line->y_data().begin(),
                                        line->y_data().end(),
                                        [](float y) { return !std::isnan(y); });
-    browser_.set_status(
-        "Plotted " + line->label() + " (" + std::to_string(samples) + " samples)",
-        false);
+    browser_.set_status("Plotted " + line->label() + " (" + std::to_string(samples) + " samples)",
+                        false);
     return line;
 }
 
@@ -611,7 +610,9 @@ void Px4LogFileView::draw_mode_names(const Figure& figure) const
         return;
     const ImU32 text =
         ImGui::ColorConvertFloat4ToU32(ui::to_imvec4(ui::theme().text_primary, 0.9f));
-    dl->PushClipRect(ImVec2(vp.x, vp.y), ImVec2(vp.x + vp.w, vp.y + vp.h), true);
+    // Not over the tab strip or a panel when the page of plots is scrolled.
+    const Rect seen = ui::intersect(vp, ui::figure_area(&figure));
+    dl->PushClipRect(ImVec2(seen.x, seen.y), ImVec2(seen.x + seen.w, seen.y + seen.h), true);
     for (const auto& [span, band] : strip.bands)
     {
         const double offset = view_.time_offset();

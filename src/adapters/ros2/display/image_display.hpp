@@ -10,6 +10,7 @@
 #include "display_subscription.hpp"
 #include "messages/image_adapter.hpp"
 #include "scene/scene_manager.hpp"
+#include "ui/window_dock_place.hpp"
 
 #include <sensor_msgs/msg/compressed_image.hpp>
 #include <sensor_msgs/msg/image.hpp>
@@ -79,6 +80,11 @@ class ImageDisplay : public DisplayPlugin
     // once, then it follows the user.
     std::optional<std::array<int, 4>> window_place_;
     bool                              window_placed_{false};
+#ifdef SPECTRA_USE_IMGUI
+    // Where it is docked, or shall be after a restart.
+    std::optional<WindowDockPlace> dock_place_;
+    std::optional<int>             dock_attempts_;   // set while it is being docked
+#endif
 
     mutable std::mutex                frame_mutex_;   // guards the members up to pose_
     EncodingOverride                  encoding_override_{EncodingOverride::Auto};

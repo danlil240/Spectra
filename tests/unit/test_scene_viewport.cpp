@@ -1,4 +1,7 @@
+#include <algorithm>
 #include <cmath>
+#include <deque>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -382,5 +385,175 @@ TEST(ImageWindow, StaysInPlaceWhenTheTopicChanges)
     ASSERT_EQ(image_windows().size(), 1u);
     EXPECT_FLOAT_EQ(image_windows()[0]->Pos.x, 700.0f);
     EXPECT_FLOAT_EQ(image_windows()[0]->Pos.y, 200.0f);
+}
+
+namespace
+{
+// A run of the app: a dock space with a panel on the left, and image windows.
+struct DockedRun : UiFixture
+{
+    explicit DockedRun(const std::vector<std::string>& saved, bool dock_space = true)
+        : dock_space(dock_space)
+    {
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+        for (const std::string& blob : saved)
+            images.emplace_back().deserialize_config_blob(blob);
+        draw(20);
+    }
+
+    void draw(int frames)
+    {
+        for (int i = 0; i < frames; ++i)
+        {
+            ImGui::NewFrame();
+            if (dock_space)
+            {
+                const ImGuiID space = ImGui::DockSpaceOverViewport();
+                if (panel_node == 0)
+                {
+                    panel_node =
+                        ImGui::DockBuilderSplitNode(ImGui::DockBuilderGetCentralNode(space)->ID,
+                                                    ImGuiDir_Left,
+                                                    0.2f,
+                                                    nullptr,
+                                                    nullptr);
+                }
+                ImGui::SetNextWindowDockID(panel_node, ImGuiCond_FirstUseEver);
+                ImGui::Begin("Topics");
+                ImGui::End();
+            }
+            for (ros2::ImageDisplay& image : images)
+                image.draw_auxiliary_ui();
+            ImGui::Render();
+        }
+    }
+
+    static ImGuiWindow* window(std::string_view name)
+    {
+        for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+        {
+            if (std::string_view(window->Name).starts_with(name))
+                return window;
+        }
+        return nullptr;
+    }
+
+    // As a user drops the window.
+    void drop(std::string_view name, std::string_view target, ImGuiDir side, float share)
+    {
+        ImGuiWindow*   onto = target.empty() ? nullptr : window(target);
+        ImGuiDockNode* node = onto ? onto->DockNode : nullptr;
+        if (!onto)
+        {
+            node = ImGui::DockBuilderGetCentralNode(
+                ImGui::DockNodeGetRootNode(window("Topics")->DockNode)->ID);
+            onto = node->HostWindow;
+        }
+        const bool first = side == ImGuiDir_Left || side == ImGuiDir_Up;
+        ImGui::DockContextQueueDock(ctx,
+                                    onto,
+                                    node,
+                                    window(name),
+                                    side,
+                                    first ? share : 1.0f - share,
+                                    false);
+        draw(3);
+    }
+
+    std::vector<std::string> save() const
+    {
+        std::vector<std::string> out;
+        for (const ros2::ImageDisplay& image : images)
+            out.push_back(image.serialize_config_blob());
+        return out;
+    }
+
+    bool                           dock_space;
+    ImGuiID                        panel_node{0};
+    std::deque<ros2::ImageDisplay> images;
+};
+
+void expect_same_place(const ImRect& before, const ImGuiWindow* window)
+{
+    ASSERT_NE(window, nullptr);
+    EXPECT_NE(window->DockNode, nullptr) << window->Name;
+    EXPECT_NEAR(window->Pos.x, before.Min.x, 5.0f) << window->Name;
+    EXPECT_NEAR(window->Pos.y, before.Min.y, 5.0f) << window->Name;
+    EXPECT_NEAR(window->Size.x, before.GetWidth(), 5.0f) << window->Name;
+    EXPECT_NEAR(window->Size.y, before.GetHeight(), 5.0f) << window->Name;
+}
+
+ImRect rect_of(std::string_view name)
+{
+    return DockedRun::window(name)->Rect();
+}
+}   // namespace
+
+TEST(ImageWindow, IsDockedWhereItWasAfterARestart)
+{
+    const std::vector<std::string> cameras{"topic=/front", "topic=/rear", "topic=/tabbed"};
+    std::vector<std::string>       saved;
+    ImRect                         front;
+    ImRect                         rear;
+    {
+        DockedRun run(cameras);
+        run.drop("Image [/front]", "", ImGuiDir_Right, 0.4f);
+        run.drop("Image [/rear]", "Image [/front]", ImGuiDir_Down, 0.3f);
+        run.drop("Image [/tabbed]", "Topics", ImGuiDir_None, 0.5f);
+        front = rect_of("Image [/front]");
+        rear  = rect_of("Image [/rear]");
+        ASSERT_GT(front.GetHeight(), rear.GetHeight());
+        saved = run.save();
+    }
+    const auto check = [&]
+    {
+        expect_same_place(front, DockedRun::window("Image [/front]"));
+        expect_same_place(rear, DockedRun::window("Image [/rear]"));
+        EXPECT_EQ(DockedRun::window("Image [/tabbed]")->DockNode,
+                  DockedRun::window("Topics")->DockNode);
+    };
+    {
+        DockedRun run(saved);
+        check();
+        EXPECT_EQ(run.save(), saved);
+    }
+    std::ranges::reverse(saved);
+    DockedRun run(saved);
+    check();
+}
+
+TEST(ImageWindow, AFloatingGroupComesBackTogether)
+{
+    std::vector<std::string> saved;
+    {
+        DockedRun run({"topic=/left", "topic=/right"}, false);
+        run.drop("Image [/right]", "Image [/left]", ImGuiDir_Right, 0.5f);
+        ASSERT_NE(DockedRun::window("Image [/right]")->DockNode, nullptr);
+        saved = run.save();
+    }
+    DockedRun          run(saved, false);
+    const ImGuiWindow* left  = DockedRun::window("Image [/left]");
+    const ImGuiWindow* right = DockedRun::window("Image [/right]");
+    ASSERT_NE(left->DockNode, nullptr);
+    ASSERT_NE(right->DockNode, nullptr);
+    EXPECT_EQ(left->DockNode->ParentNode, right->DockNode->ParentNode);
+    EXPECT_LT(left->Pos.x, right->Pos.x);
+}
+
+TEST(ImageWindow, FloatsWhenItsPlaceIsGoneOrWasNeverSaved)
+{
+    std::vector<std::string> saved;
+    {
+        DockedRun run({"topic=/front"});
+        run.drop("Image [/front]", "", ImGuiDir_Right, 0.4f);
+        saved = run.save();
+    }
+    {
+        DockedRun run(saved, false);
+        EXPECT_EQ(DockedRun::window("Image [/front]")->DockNode, nullptr);
+    }
+    DockedRun run({"topic=/front;window_x=700;window_y=200;window_width=400;window_height=300"});
+    EXPECT_EQ(DockedRun::window("Image [/front]")->DockNode, nullptr);
+    EXPECT_FLOAT_EQ(DockedRun::window("Image [/front]")->Pos.x, 700.0f);
 }
 #endif

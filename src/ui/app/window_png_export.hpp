@@ -134,9 +134,11 @@ bool write_pending_pdf(Figure&              fig,
 // One frame of windowed export servicing, shared by App::step() (inproc) and
 // the multiproc window agent, called after the frame has been rendered:
 //  - writes a finished PNG / clipboard capture,
-//  - writes every figure's pending PNG / clipboard request with the offscreen
-//    figure render; a request that asks for (or needs) a window screenshot is
-//    scheduled as a capture of the active figure's window,
+//  - renders every figure's pending PNG / clipboard request with the offscreen
+//    figure render: on another thread when there is a @p window_mgr (a later
+//    call delivers it), else before returning; a request that asks for (or
+//    needs) a window screenshot is scheduled as a capture of the active
+//    figure's window,
 //  - writes every figure's pending SVG / PDF request right away.
 // @p active_id may be INVALID / unknown (no PNG scheduled).  Returns true when
 // a PNG capture was scheduled: the caller must make the next frame render.

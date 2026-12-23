@@ -435,6 +435,26 @@ TEST_F(WindowQuit, FiniteAnimationLeavesTheWindowOpen)
     EXPECT_EQ(ui.timeline_editor.playback_state(), PlaybackState::Stopped);
 }
 
+// Whoever keeps a window's UI asks again after a close: the first window may be
+// the one that went.
+TEST_F(WindowQuit, FirstUiContextIsOneOfAWindowStillOpen)
+{
+    WindowManager*   wm    = app_->window_manager();
+    WindowContext*   first = wm->windows().front();
+    WindowUIContext* gone  = first->ui_ctx.get();
+    ASSERT_EQ(wm->first_ui_context(), gone);
+    const FigureId id     = app_->figure_registry().register_figure(std::make_unique<Figure>());
+    WindowContext* second = wm->create_window_with_ui(400, 300, "second", id);
+    ASSERT_NE(second, nullptr);
+    steps(1);
+    EXPECT_EQ(wm->first_ui_context(), gone);
+    wm->retire_window(*first);
+    EXPECT_EQ(wm->first_ui_context(), second->ui_ctx.get()) << "a closing window does not count";
+    steps(2);
+    ASSERT_EQ(wm->window_count(), 1u);
+    EXPECT_EQ(wm->first_ui_context(), second->ui_ctx.get());
+}
+
 // A new window is shown with its first frame, not empty before it, and at the
 // place it was given.
 TEST_F(WindowQuit, NewWindowIsShownWithItsFirstFrame)

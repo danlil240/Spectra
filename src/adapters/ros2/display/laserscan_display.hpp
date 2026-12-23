@@ -1,6 +1,6 @@
 #pragma once
 
-#include <array>
+#include <atomic>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -8,14 +8,9 @@
 #include <vector>
 
 #include "display_plugin.hpp"
-#include "subscribe_retry.hpp"
+#include "display_subscription.hpp"
 #include "messages/laserscan_adapter.hpp"
 #include "scene/scene_manager.hpp"
-
-#ifdef SPECTRA_USE_ROS2
-    #include <rclcpp/rclcpp.hpp>
-    #include <sensor_msgs/msg/laser_scan.hpp>
-#endif
 
 namespace spectra::adapters::ros2
 {
@@ -59,7 +54,7 @@ class LaserScanDisplay : public DisplayPlugin
     void        deserialize_config_blob(const std::string& blob) override;
 
     void   ingest_scan_frame(LaserScanFrame frame);
-    void   clear_scan_history();
+    void   clear_playback() override;
     size_t scan_count() const;
     float  min_range_filter() const { return min_range_filter_; }
     float  max_range_filter() const { return max_range_filter_; }
@@ -80,15 +75,12 @@ class LaserScanDisplay : public DisplayPlugin
     static const char* render_style_name(RenderStyle style);
     static const char* color_mode_name(ColorMode mode);
 
-    SubscribeRetry        subscribe_retry_;
-    std::string           subscribed_topic_;
-    bool                  use_message_stamp_{true};
-    RenderStyle           render_style_{RenderStyle::Points};
-    ColorMode             color_mode_{ColorMode::Flat};
-    int                   trail_size_{1};
-    float                 min_range_filter_{0.0f};
-    float                 max_range_filter_{100.0f};
-    std::array<char, 256> topic_input_{};
+    RenderStyle        render_style_{RenderStyle::Points};
+    ColorMode          color_mode_{ColorMode::Flat};
+    std::atomic<bool>  use_message_stamp_{true};
+    std::atomic<int>   trail_size_{1};
+    std::atomic<float> min_range_filter_{0.0f};
+    std::atomic<float> max_range_filter_{100.0f};
 
     mutable std::mutex scans_mutex_;   // scans_, spare_keys_
     std::deque<Scan>   scans_;         // oldest first
@@ -100,10 +92,7 @@ class LaserScanDisplay : public DisplayPlugin
     RenderStyle built_style_{RenderStyle::Points};
     ColorMode   built_color_mode_{ColorMode::Flat};
 
-#ifdef SPECTRA_USE_ROS2
-    rclcpp::Node::SharedPtr                                      node_;
-    rclcpp::Subscription<sensor_msgs::msg::LaserScan>::SharedPtr subscription_;
-#endif
+    DisplaySubscription subscription_{true};   // last: its callback uses the rest
 };
 
 }   // namespace spectra::adapters::ros2

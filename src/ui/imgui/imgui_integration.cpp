@@ -393,6 +393,7 @@ void ImGuiIntegration::shutdown()
     if (this_ctx)
         ImGui::SetCurrentContext(this_ctx);
 
+    FileDialogService::instance().cancel_for_context(this_ctx);
     destroy_logo_textures();
     ImGui_ImplVulkan_Shutdown();
     if (!headless_)
@@ -1204,10 +1205,11 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         const float cube_scale = theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f;
         draw_view_cubes(figure, overlay_dl, font_heading_, cube_scale);
 
-        // In split mode, draw_overlays only draws legends for the active figure.
-        // Draw the legend of every other pane's *visible* figure as well — not
-        // of figures behind another tab in a pane, whose stale axes viewports
-        // would put ghost legends over the visible plots.
+        // In split mode, draw_overlays only draws the active figure's legend,
+        // data tips and annotations.  Draw those of every other pane's
+        // *visible* figure as well — not of figures behind another tab in a
+        // pane, whose stale axes viewports would put ghosts over the visible
+        // plots.
         if (dock_system_ && dock_system_->is_split() && get_figure_ptr_)
         {
             auto panes = dock_system_->split_view().all_panes();
@@ -1219,6 +1221,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
                 if (fig && fig != &figure)
                 {
                     data_interaction_->draw_legend_for_figure(*fig);
+                    data_interaction_->draw_pinned_overlays(*fig, overlay_dl);
                     draw_view_cubes(*fig,
                                     overlay_dl,
                                     font_heading_,
@@ -1792,19 +1795,10 @@ void ImGuiIntegration::build_empty_ui()
 
     update_dock_space();
 
-    // Fill the rest with the background color
-    auto&       theme = theme_colors();
-    ImDrawList* bg    = ImGui::GetBackgroundDrawList();
-    ImGuiIO&    io    = ImGui::GetIO();
-    bg->AddRectFilled(ImVec2(0, 0),
-                      ImVec2(io.DisplaySize.x, io.DisplaySize.y),
-                      IM_COL32(static_cast<int>(theme.bg_primary.r * 255),
-                               static_cast<int>(theme.bg_primary.g * 255),
-                               static_cast<int>(theme.bg_primary.b * 255),
-                               255));
-
-    // Draw welcome screen with centered logo
-    spectra::Rect free_area{0.0f, 0.0f, io.DisplaySize.x, io.DisplaySize.y};
+    // Draw welcome screen with centered logo.  WindowRuntime clears the window
+    // to its background colour: a fill here would cover the scene of an add-on.
+    const ImGuiIO& io = ImGui::GetIO();
+    spectra::Rect  free_area{0.0f, 0.0f, io.DisplaySize.x, io.DisplaySize.y};
     if (dock_canvas_override_)
         free_area = layout_manager_->canvas_rect();
     draw_welcome_screen(free_area.x, free_area.w, io.DisplaySize.y, dt);
@@ -2295,6 +2289,14 @@ bool ImGuiIntegration::csv_target_has_other_data() const
         slash == std::string::npos ? csv_file_path_ : csv_file_path_.substr(slash + 1));
 }
 
+const WelcomeRecent& ImGuiIntegration::recent()
+{
+    static const std::vector<std::string> none;
+    recent_.update(settings_store_ ? settings_store_->data().recent_files : none,
+                   layout_session_ ? layout_session_->recent().entries() : none);
+    return recent_;
+}
+
 void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float display_h, float dt)
 {
     (void)dt;
@@ -2341,12 +2343,11 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
 
     const std::vector<WelcomeAction> actions =
         build_welcome_actions(command_registry_, shortcut_manager_);
-    static const std::vector<std::string> no_entries;
-    const std::vector<std::string>&       recent_files =
-        settings_store_ ? settings_store_->data().recent_files : no_entries;
-    const std::vector<std::string>& recent_layouts =
-        layout_session_ ? layout_session_->recent().entries() : no_entries;
-    std::vector<WelcomeRecentItem> recent = build_welcome_recent(recent_files, recent_layouts);
+    // Coming back to the start page: a file may have been saved as something else.
+    if (welcome_frame_ != ImGui::GetFrameCount() - 1)
+        recent_.recheck();
+    welcome_frame_                        = ImGui::GetFrameCount();
+    std::vector<WelcomeRecentItem> recent = this->recent().items();
 
     // ── Geometry ──
     // Two columns side by side when they fit, otherwise stacked; the logo and

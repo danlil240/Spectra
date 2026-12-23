@@ -37,6 +37,17 @@ constexpr SceneCanvasPaint scene_canvas_paint(bool gpu_scene_rendering)
     return {};
 }
 
+// A press in the 3D view that moves less than this selects or measures; one that moves
+// more turns the view.
+inline constexpr float kSceneClickMaxMovePx = 4.0f;
+constexpr bool         is_scene_click(float max_moved_sqr_px)
+{
+    return max_moved_sqr_px < kSceneClickMaxMovePx * kSceneClickMaxMovePx;
+}
+
+// What an empty 3D view tells the user to do.
+std::string empty_scene_hint(size_t display_count, const std::string& fixed_frame);
+
 class SceneViewport
 {
    public:
@@ -57,7 +68,7 @@ class SceneViewport
     void          invalidate_canvas_rect();
 
     // Set by the host when a GPU scene renderer draws this viewport's canvas
-    // rect (spectra-ros installs one).  The software preview is the fallback.
+    // rect (RosPanels has one).  The software preview is the fallback.
     void             set_gpu_scene_rendering(bool enabled) { gpu_scene_rendering_ = enabled; }
     bool             gpu_scene_rendering() const { return gpu_scene_rendering_; }
     SceneCanvasPaint canvas_paint() const { return scene_canvas_paint(gpu_scene_rendering_); }

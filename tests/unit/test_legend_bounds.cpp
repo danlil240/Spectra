@@ -545,6 +545,63 @@ TEST(LegendBoundsImGui, InteractiveLegendStaysInsideNarrowAxes)
     ImGui::DestroyContext();
 }
 
+// An entry dragged onto another plot moves the series, not the legend; the
+// same drag inside its own plot moves the legend.
+TEST(LegendBoundsImGui, EntryDraggedToAnotherPlotLeavesTheLegend)
+{
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.DisplaySize = ImVec2(800.0f, 600.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.IniFilename = nullptr;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            tw = 0, th = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+
+    ui::ThemeManager theme;
+    theme.ensure_initialized();
+    LegendInteraction legend;
+    legend.set_theme_manager(&theme);
+
+    Axes               ax;
+    std::vector<float> x = {0.0f, 1.0f};
+    ax.line(x, x).label("alpha");
+    const Rect   vp{20.0f, 30.0f, 300.0f, 400.0f};
+    LegendConfig cfg;
+    cfg.position = LegendPosition::TopLeft;
+
+    const auto frame = [&](ImVec2 mouse, bool down)
+    {
+        io.AddMousePosEvent(mouse.x, mouse.y);
+        io.AddMouseButtonEvent(0, down);
+        ImGui::NewFrame();
+        legend.draw(ax, vp, 0, cfg, 1);
+        ImGui::Render();
+    };
+    const auto drag_to = [&](ImVec2 to)
+    {
+        ImGuiWindow* win = ImGui::FindWindowByName(legend.window_name(1, 0).c_str());
+        const ImVec2 row(win->Pos.x + win->Size.x * 0.5f, win->Pos.y + win->Size.y * 0.5f);
+        frame(row, false);
+        frame(row, true);
+        frame(ImVec2(row.x + 20.0f, row.y + 10.0f), true);
+        frame(to, true);
+        EXPECT_NE(ImGui::GetDragDropPayload(), nullptr);
+        frame(to, false);
+        frame(to, false);
+    };
+    for (int i = 0; i < 3; ++i)
+        frame(ImVec2(700.0f, 500.0f), false);
+
+    float dx = 0.0f, dy = 0.0f;
+    drag_to(ImVec2(600.0f, 200.0f));
+    EXPECT_FALSE(legend.drag_offset(1, 0, dx, dy)) << dx << ", " << dy;
+    drag_to(ImVec2(200.0f, 200.0f));
+    EXPECT_TRUE(legend.drag_offset(1, 0, dx, dy));
+    ImGui::DestroyContext();
+}
+
 // QA S2-13: the row of the series selected on the canvas is highlighted (a
 // tinted row with an accent bar); other rows are not.
 TEST(LegendBoundsImGui, SelectedSeriesRowIsHighlighted)

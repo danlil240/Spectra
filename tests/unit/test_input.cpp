@@ -522,6 +522,52 @@ TEST_F(InputHandlerTest, CursorReadoutClearedWhenTheFigureChanges)
     EXPECT_LE(handler_.cursor_readout().data_x, 1.0);
 }
 
+// ─── What a click or a drag does to automatic limits ────────────────────────
+
+// A click (a press and release that hardly moves) changes no limits: the plot
+// keeps scaling to new data.
+TEST_F(InputHandlerTest, ClickKeepsAutomaticLimits)
+{
+    const std::vector<float> x = {0.0f, 1.0f, 2.0f};
+    const std::vector<float> y = {0.0f, 1.0f, 2.0f};
+    axes().line(x, y);
+    axes().auto_fit();
+    const auto   vp = axes().viewport();
+    const double cx = vp.x + vp.w * 0.5;
+    const double cy = vp.y + vp.h * 0.5;
+
+    handler_.set_tool_mode(ToolMode::Pan);
+    handler_.on_mouse_button(0, 1, 0, cx, cy);
+    handler_.on_mouse_move(cx + 2.0, cy + 1.0);
+    EXPECT_FALSE(axes().explicit_xlim().has_value());   // no jitter either
+    handler_.on_mouse_button(0, 0, 0, cx + 2.0, cy + 1.0);
+
+    EXPECT_FALSE(axes().explicit_xlim().has_value());
+    EXPECT_FALSE(axes().explicit_ylim().has_value());
+}
+
+// The button goes up while another tool is chosen: the pan ends there, and the
+// new tool works at once.
+TEST_F(InputHandlerTest, ToolChangeDuringADragEndsIt)
+{
+    const auto   vp = axes().viewport();
+    const double cx = vp.x + vp.w * 0.5;
+    const double cy = vp.y + vp.h * 0.5;
+
+    handler_.set_tool_mode(ToolMode::Pan);
+    handler_.on_mouse_button(0, 1, 0, cx, cy);
+    handler_.on_mouse_move(cx + 40.0, cy);
+    handler_.set_tool_mode(ToolMode::Select);
+    EXPECT_FALSE(handler_.is_any_drag_active());
+    handler_.on_mouse_button(0, 0, 0, cx + 40.0, cy);
+    handler_.set_tool_mode(ToolMode::Pan);
+
+    const auto before = axes().x_limits();
+    handler_.on_mouse_move(cx - 60.0, cy);
+    EXPECT_EQ(axes().x_limits().min, before.min);
+    EXPECT_EQ(axes().x_limits().max, before.max);
+}
+
 // ─── Multi-axes hit-testing ─────────────────────────────────────────────────
 
 class MultiAxesInputTest : public ::testing::Test
@@ -561,6 +607,21 @@ TEST_F(MultiAxesInputTest, ClickSelectsCorrectAxes)
     handler_.on_mouse_button(0, 1, 0, vp2.x + vp2.w / 2.0, vp2.y + vp2.h / 2.0);
     EXPECT_EQ(handler_.active_axes(), &ax2);
     handler_.on_mouse_button(0, 0, 0, vp2.x + vp2.w / 2.0, vp2.y + vp2.h / 2.0);
+}
+
+// The window sets the handler's viewport to the first subplot every frame and
+// refreshes the readout: over another subplot it must stay that subplot's.
+TEST_F(MultiAxesInputTest, CursorReadoutUsesTheHoveredSubplot)
+{
+    const auto& vp1 = fig_->axes()[0]->viewport();
+    const auto& vp2 = fig_->axes()[1]->viewport();
+    handler_.on_mouse_move(vp2.x + vp2.w * 0.25, vp2.y + vp2.h * 0.5);
+    handler_.set_viewport(vp1.x, vp1.y, vp1.w, vp1.h);
+    handler_.refresh_cursor_readout();
+
+    ASSERT_TRUE(handler_.cursor_readout().valid);
+    EXPECT_NEAR(handler_.cursor_readout().data_x, 125.0, 0.01);
+    EXPECT_NEAR(handler_.cursor_readout().data_y, 150.0, 0.01);
 }
 
 TEST_F(MultiAxesInputTest, ScrollZoomsCorrectAxes)

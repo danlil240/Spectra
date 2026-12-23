@@ -131,6 +131,25 @@ TEST_F(CanvasOverlayLayerTest, NeverUsesTheForegroundDrawList)
     ImGui::Render();
 }
 
+// Pane tabs and splitters test the raw mouse position: not through a panel or
+// a dialog above them.
+TEST_F(CanvasOverlayLayerTest, CanvasPointerIsBlockedByPanelsAndModals)
+{
+    const auto pointer_at = [&](float x, float y, bool with_modal)
+    {
+        ImGui::GetIO().AddMousePosEvent(x, y);
+        for (int i = 0; i < 3; ++i)
+            run_frame(with_modal);
+        ImGui::NewFrame();
+        const bool free = spectra::ui::canvas_has_pointer();
+        ImGui::Render();
+        return free;
+    };
+    EXPECT_TRUE(pointer_at(800.0f, 600.0f, false));
+    EXPECT_FALSE(pointer_at(400.0f, 300.0f, false));   // the floating panel
+    EXPECT_FALSE(pointer_at(800.0f, 600.0f, true));    // beside the modal
+}
+
 // QA S3-04: the ROI stats popup (a canvas-level window created after the
 // window the data tips draw into) is raised over the data tips, still below
 // floating panels.

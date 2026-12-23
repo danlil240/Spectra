@@ -170,6 +170,26 @@ TEST(FigureHandover, FileGoesAlongOnlyWithItsLastFigure)
     EXPECT_TRUE(w4.doc.is_modified());
 }
 
+// Save writes to the file only while a figure of it is in the window: a figure
+// that came with the file counts as one.
+TEST(FigureHandover, TheFileStaysWithItsFigureInTheNewWindow)
+{
+    auto   a = make_figure(), b = make_figure();
+    Window w1, w2;
+    w1.add(1, *a);
+    w1.doc.adopt_opened("one.spectra");
+    w1.frame();
+    move_figure(w1, w2, 1);
+    w2.add(2, *b);
+    for (int i = 0; i < 3; ++i)
+        w2.frame();
+    EXPECT_EQ(w2.doc.path(), "one.spectra");
+
+    w2.figures.erase(w2.figures.begin());   // the figure of the file is closed
+    w2.frame();
+    EXPECT_EQ(w2.doc.path(), "") << "saving would replace the file with another figure";
+}
+
 TEST(FigureHandover, EmptiedWindowHasNothingToAsk)
 {
     auto   a = make_figure(), b = make_figure();

@@ -3,7 +3,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
-#include <exception>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -15,10 +14,9 @@
 #include <rosidl_runtime_cpp/traits.hpp>
 
 #include "display/config_blob.hpp"
-#include "display/display_qos.hpp"
 #include "display/display_plugin.hpp"
+#include "display/display_subscription.hpp"
 #include "display/serialized_message.hpp"
-#include "display/subscribe_retry.hpp"
 #include "messages/geometry_adapters.hpp"
 #include "scene/scene_manager.hpp"
 
@@ -70,12 +68,11 @@ class MessageDisplayBase : public DisplayPlugin
     // `history`: messages that on_frame() wants to see between two frames.
     explicit MessageDisplayBase(size_t history);
 
-    virtual std::string                         message_type() const = 0;
-    virtual rclcpp::SubscriptionBase::SharedPtr create_subscription(
-        rclcpp::Node&          node,
-        const rclcpp::QoS&     qos,
-        std::shared_ptr<Inbox> inbox) const                            = 0;
-    virtual MessageFramePtr decode(std::span<const uint8_t> cdr) const = 0;
+    virtual std::string     message_type() const                          = 0;
+    virtual void            subscribe(DisplaySubscription&   subscription,
+                                      size_t                 depth,
+                                      std::shared_ptr<Inbox> inbox) const = 0;
+    virtual MessageFramePtr decode(std::span<const uint8_t> cdr) const    = 0;
 
     // Every message once, in order, before it is drawn.
     virtual void on_frame(const MessageFrame& /*frame*/) {}
@@ -98,20 +95,14 @@ class MessageDisplayBase : public DisplayPlugin
                             const std::string&  label_suffix = "") const;
 
    private:
-    void ensure_subscription();
     void clear();
 
     const size_t           history_;
     std::shared_ptr<Inbox> inbox_;
     MessageFramePtr        latest_;
     FramePose              pose_;
-    SubscribeRetry         subscribe_retry_;
-    std::string            subscription_status_;
     bool                   use_message_stamp_{true};
-
-    rclcpp::Node::SharedPtr             node_;
-    rclcpp::SubscriptionBase::SharedPtr subscription_;
-    DisplayQos                          subscription_qos_;
+    DisplaySubscription    subscription_;
 };
 
 // Adapt: MessageFramePtr(const MsgT&, const std::string& topic).
@@ -123,15 +114,14 @@ class MessageDisplay : public MessageDisplayBase
 
     std::string message_type() const final { return rosidl_generator_traits::name<MsgT>(); }
 
-    rclcpp::SubscriptionBase::SharedPtr create_subscription(
-        rclcpp::Node&          node,
-        const rclcpp::QoS&     qos,
-        std::shared_ptr<Inbox> inbox) const final
+    void subscribe(DisplaySubscription&   subscription,
+                   size_t                 depth,
+                   std::shared_ptr<Inbox> inbox) const final
     {
-        return node.create_subscription<MsgT>(
+        subscription.subscribe<MsgT>(
             topic_,
-            qos,
-            [inbox = std::move(inbox), topic = topic_](const typename MsgT::ConstSharedPtr msg)
+            depth,
+            [inbox = std::move(inbox), topic = topic_](const typename MsgT::ConstSharedPtr& msg)
             { inbox->push(Adapt(*msg, topic)); });
     }
 

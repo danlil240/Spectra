@@ -768,8 +768,16 @@ bool LegendInteraction::draw(AxesBase&           axes,
                     dragging_ = true;
                 if (dragging_)
                 {
-                    offset.dx = drag_start_ox_ + dmx;
-                    offset.dy = drag_start_oy_ + dmy;
+                    // An entry on its way to another plot leaves the card
+                    // where it was; inside its own plot the card follows.
+                    const ImGuiPayload* payload = ImGui::GetDragDropPayload();
+                    const ImVec2        mouse   = ImGui::GetIO().MousePos;
+                    const bool          entry_leaves =
+                        payload && payload->IsDataType(series_ops::SERIES_DRAG_TYPE)
+                        && (mouse.x < viewport.x || mouse.x > viewport.x + viewport.w
+                            || mouse.y < viewport.y || mouse.y > viewport.y + viewport.h);
+                    offset.dx = drag_start_ox_ + (entry_leaves ? 0.0f : dmx);
+                    offset.dy = drag_start_oy_ + (entry_leaves ? 0.0f : dmy);
                     consumed  = true;
                 }
             }

@@ -387,14 +387,20 @@ size_t record_new(const Host&                   host,
     return record_structure(host.undo, figs, std::move(befores), description) ? made.size() : 0;
 }
 
-std::shared_ptr<Transaction> removal_of(const Host& host, const std::vector<SeriesRef>& series)
+// The live series of @p series, to be taken out.  Out of the document any type
+// can go and come back (its samples are kept as they are); only one that is
+// created elsewhere again has to be one a snapshot can hold.
+std::shared_ptr<Transaction> removal_of(const Host&                   host,
+                                        const std::vector<SeriesRef>& series,
+                                        bool                          any_type = false)
 {
     auto t  = std::make_shared<Transaction>();
     t->host = host;
     for (const SeriesRef& ref : series)
     {
         AxesBase* axes = resolve(host, ref.owner);
-        if (!axes || !axes_owns_series(*axes, ref.series) || !can_snapshot(*ref.series))
+        if (!axes || !axes_owns_series(*axes, ref.series)
+            || (!any_type && !can_snapshot(*ref.series)))
             continue;
         Item it;
         it.owner = ref.owner;
@@ -456,7 +462,7 @@ size_t remove_series(const Host&                   host,
                      const std::vector<SeriesRef>& series,
                      const std::string&            description)
 {
-    auto t = removal_of(host, series);
+    auto t = removal_of(host, series, true);
     if (t->items.empty())
         return 0;
     const size_t               n    = t->items.size();

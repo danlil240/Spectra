@@ -9,6 +9,11 @@
 namespace spectra::adapters::ros2
 {
 
+// The topic a new display starts on, among those that exist with a type it can show: its
+// own default, else one that ends with the default's name (/front/scan for /scan), else
+// the first by name.  The default when there is none, so that it shows up once published.
+std::string initial_topic(const DisplayPlugin& display, const DisplayContext& context);
+
 class DisplaysPanel
 {
    public:

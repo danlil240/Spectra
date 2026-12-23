@@ -217,7 +217,16 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
 
     // Commit pending thread-safe series data from background threads.
     SPECTRA_PROFILE_BEGIN(profiler_, "series_commit");
-    commit_thread_safe_series(window_mgr);
+    std::vector<WindowUIContext*> open_windows;
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+    if (window_mgr)
+    {
+        for (const auto* wctx : window_mgr->windows())
+            if (wctx->ui_ctx)
+                open_windows.push_back(wctx->ui_ctx.get());
+    }
+#endif
+    commit_thread_safe_series(open_windows, window_mgr);
     SPECTRA_PROFILE_END(profiler_, "series_commit");
 
     // Evaluate the Animator (spectra/animator.hpp)
@@ -1145,11 +1154,35 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
     return frame_state;
 }
 
-void SessionRuntime::commit_thread_safe_series([[maybe_unused]] WindowManager* window_mgr)
+void SessionRuntime::commit_thread_safe_series(const std::vector<WindowUIContext*>& windows,
+                                               [[maybe_unused]] WindowManager* window_mgr)
 {
+    const std::vector<FigureId> ids        = registry_.all_ids();
+    bool                        any_shared = false;
+    for (auto id : ids)
+    {
+        if (Figure* fig = registry_.get(id))
+            fig->for_each_axes(
+                [&](const AxesBase* ab)
+                {
+                    for (const auto& s : ab->series())
+                        any_shared = any_shared || (s && s->is_thread_safe());
+                });
+    }
+    if (!any_shared)
+        return;
+
+#ifdef SPECTRA_USE_IMGUI
+    // Samples that arrive are not the user's edit; edits made before are.
+    for (WindowUIContext* w : windows)
+        w->document.detect_changes();
+#else
+    (void)windows;
+#endif
+
     bool any_committed = false;
 
-    for (auto id : registry_.all_ids())
+    for (auto id : ids)
     {
         Figure* fig = registry_.get(id);
         if (!fig)
@@ -1185,6 +1218,10 @@ void SessionRuntime::commit_thread_safe_series([[maybe_unused]] WindowManager* w
             });
     }
 
+#ifdef SPECTRA_USE_IMGUI
+    for (WindowUIContext* w : windows)
+        w->document.absorb_external_changes();
+#endif
     if (any_committed)
         redraw_tracker_.mark_dirty("series_commit");
 }

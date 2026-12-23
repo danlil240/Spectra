@@ -503,7 +503,6 @@ class Px4Window
     Px4Session capture_session()
     {
         Px4Session s;
-        s.panels_placed = true;
         // The next start may be in another folder.
         const auto whole_path = [](const std::string& path)
         {
@@ -548,7 +547,6 @@ class Px4Window
         if (restore_ && s.groups.empty())
         {
             Px4Session kept       = *restore_;
-            kept.panels_placed    = true;
             kept.history_window_s = s.history_window_s;
             kept.link             = s.link;
             kept.send_heartbeat   = s.send_heartbeat;
@@ -640,15 +638,12 @@ class Px4Window
         start_->keeper    = this;
         if (!start_->session_path.empty())
             load_session(cfg);
-        // Logs and the link beside the plots, as tabs of one column.  Once: then
-        // they stay where the user puts them.
-        if (!restore_ || !restore_->panels_placed)
-        {
-            if (ui::shell::Panel* logs = host_.panels().find("core.logs"))
-                logs->dock_at(ui::shell::DockSlot::Left, 0.32f);
-            if (panel_)
-                panel_->dock_at(ui::shell::DockSlot::Left, 0.32f);
-        }
+        // Logs and the link beside the plots, as tabs of one column.  At every
+        // start: where the user moved them is not saved.
+        if (ui::shell::Panel* logs = host_.panels().find("core.logs"))
+            logs->dock_at(ui::shell::DockSlot::Left, 0.32f);
+        if (panel_)
+            panel_->dock_at(ui::shell::DockSlot::Left, 0.32f);
         // The plots drawn now are on screen by then.
         next_save_ = std::chrono::steady_clock::now() + std::chrono::seconds(1);
 

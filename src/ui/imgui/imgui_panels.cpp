@@ -1519,7 +1519,10 @@ void ImGuiIntegration::draw_split_view_splitters()
     }
 
     // Handle splitter interaction
-    SplitPane* hovered_splitter = dock_system_->split_view().splitter_at_point(mouse.x, mouse.y);
+    // (not through a dialog or menu above it; a running drag goes on below)
+    SplitPane* hovered_splitter =
+        ui::canvas_has_pointer() ? dock_system_->split_view().splitter_at_point(mouse.x, mouse.y)
+                                 : nullptr;
     if (hovered_splitter)
     {
         auto dir = hovered_splitter->split_direction();

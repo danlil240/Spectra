@@ -1410,6 +1410,9 @@ App::StepResult App::step()
 
     auto step_start = std::chrono::steady_clock::now();
 
+    // The window it pointed into may have closed since the last step.
+    rt.ui_ctx_ptr = ui_context();
+
     // Poll automation server for pending remote commands
     if (rt.auto_server)
     {
@@ -1658,8 +1661,10 @@ void App::shutdown_runtime()
         rt.topic_server->stop();
 #ifdef SPECTRA_USE_IMGUI
         // Layout sessions must not keep the server as their topic provider.
-        if (rt.ui_ctx_ptr)
-            rt.ui_ctx_ptr->layout_session.set_topic_provider(nullptr);
+        // ui_context() and not rt.ui_ctx_ptr: the last window has usually closed
+        // by now, and its UI context went with it.
+        if (WindowUIContext* ui = ui_context())
+            ui->layout_session.set_topic_provider(nullptr);
     #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
         if (rt.window_mgr)
         {
@@ -1880,7 +1885,7 @@ WindowUIContext* App::ui_context()
     {
         for (auto* wctx : rt.window_mgr->windows())
         {
-            if (wctx && wctx->ui_ctx)
+            if (wctx && wctx->ui_ctx && !wctx->is_preview)
             {
                 rt.ui_ctx_ptr = wctx->ui_ctx.get();
                 return rt.ui_ctx_ptr;

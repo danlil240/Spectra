@@ -156,11 +156,14 @@ class RobotModelDisplay : public DisplayPlugin
     SubscribeRetry description_retry_;
     SubscribeRetry joint_retry_;
     std::string    source_status_;   // why there is no description yet
+    // Of the open bag: its description is used, not a live one.
+    std::vector<std::pair<std::string, std::string>> bag_topics_;
 
 #ifdef SPECTRA_USE_ROS2
     DisplayQos                                                           description_qos_;
     DisplayQos                                                           joint_qos_;
     rclcpp::Node::SharedPtr                                              node_;
+    rclcpp::Node::SharedPtr                                              joint_node_;
     rclcpp::Subscription<std_msgs::msg::String>::SharedPtr               description_sub_;
     rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr        joint_sub_;
     rclcpp::Subscription<rcl_interfaces::msg::ParameterEvent>::SharedPtr parameter_events_;

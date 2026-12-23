@@ -408,7 +408,7 @@ int WindowManager::compute_cross_window_drop_zone(uint32_t target_wid, float loc
     // Over the pane's tab strip the tab joins that tab group (Center), as in
     // any tabbed editor; only the plot area below it has split edges.
     const bool over_tabs =
-        target_pane->figure_count() > 0 && rel_y >= 0.0f && rel_y < SplitPane::PANE_TAB_HEIGHT;
+        target_pane->figure_count() > 0 && rel_y >= 0.0f && rel_y < target_pane->tab_height();
     if (!over_tabs)
     {
         try_edge(rel_x, edge_w, 1);         // Left

@@ -793,7 +793,7 @@ void SpectraAppShell::draw_menus_inline()
         return;
 
     menu_bar_.draw_inline(
-        [this](const char* label, const std::vector<spectra::ImGuiIntegration::MenuItem>& items)
+        [this](const char* label, const spectra::ImGuiIntegration::MenuItemsFn& items)
         { imgui_->render_menubar_menu(label, items); });
 }
 
@@ -860,10 +860,14 @@ std::optional<spectra::Rect> SpectraAppShell::submit_dock_space(const spectra::R
     if (ImGui::Begin("##SpectraDockHost", nullptr, host_flags))
     {
         main_dockspace_id_ = ImGui::GetID("##SpectraDockSpace");
+        // Panels paint their own background.  Dear ImGui would paint one behind
+        // all of them, over a scene that is drawn under the UI.
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
         ImGui::DockSpace(
             main_dockspace_id_,
             ImVec2(0.0f, 0.0f),
             ImGuiDockNodeFlags_PassthruCentralNode | ImGuiDockNodeFlags_NoDockingOverCentralNode);
+        ImGui::PopStyleColor();
         if (const ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode(main_dockspace_id_);
             central && central->Size.x > 0.0f && central->Size.y > 0.0f)
             central_rect =
@@ -1678,7 +1682,11 @@ void SpectraAppShell::sync_file_menu()
     if (!imgui_ || !menus_populated_)
         return;
     sync_plugin_export_menu(menu_bar_, imgui_);
-    sync_recent_layouts_menu(menu_bar_, imgui_);
+    if (const uint64_t now = imgui_->recent().revision(); now != recent_menu_revision_)
+    {
+        sync_recent_layouts_menu(menu_bar_, imgui_);
+        recent_menu_revision_ = now;
+    }
 }
 
 void SpectraAppShell::sync_recent_layouts_menu(MenuBar& bar, spectra::ImGuiIntegration* imgui)
@@ -1690,10 +1698,7 @@ void SpectraAppShell::sync_recent_layouts_menu(MenuBar& bar, spectra::ImGuiInteg
 
     // The start page's list: recent data files, then .spectra workspaces and
     // layouts (opened, saved or restored).
-    static const std::vector<std::string>         none;
-    const std::vector<spectra::WelcomeRecentItem> recent =
-        spectra::build_welcome_recent(store ? store->data().recent_files : none,
-                                      session ? session->recent().entries() : none);
+    const std::vector<spectra::WelcomeRecentItem> recent = imgui->recent().items();
 
     std::vector<MenuAction> items;
     if (recent.empty())
@@ -1740,13 +1745,9 @@ void SpectraAppShell::sync_recent_layouts_menu(MenuBar& bar, spectra::ImGuiInteg
 void SpectraAppShell::sync_recent_file_commands(spectra::CommandRegistry&  registry,
                                                 spectra::ImGuiIntegration* imgui)
 {
-    spectra::LayoutSession*               session = imgui ? imgui->layout_session() : nullptr;
-    spectra::ui::settings::SettingsStore* store   = imgui ? imgui->settings_store() : nullptr;
-    static const std::vector<std::string> none;
+    spectra::LayoutSession* session = imgui ? imgui->layout_session() : nullptr;
     const std::vector<spectra::WelcomeRecentItem> recent =
-        imgui ? spectra::build_welcome_recent(store ? store->data().recent_files : none,
-                                              session ? session->recent().entries() : none)
-              : std::vector<spectra::WelcomeRecentItem>{};
+        imgui ? imgui->recent().items() : std::vector<spectra::WelcomeRecentItem>{};
 
     size_t i = 0;
     for (; i < recent.size(); ++i)

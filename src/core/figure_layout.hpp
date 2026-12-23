@@ -89,7 +89,11 @@ struct SubplotRoom
 
 /// Same, with the room given per column / row (@p room).  Leaves the axes'
 /// text scale as it is.
-void apply_subplot_layout(Figure& fig, const std::vector<Rect>& rects, const SubplotRoom& room);
+// @p keep_legend_inside (one per slot): see legend_layout::keeps_side().
+void apply_subplot_layout(Figure&                  fig,
+                          const std::vector<Rect>& rects,
+                          const SubplotRoom&       room,
+                          const std::vector<bool>& keep_legend_inside);
 
 /// Room a 2D axes needs around its plot area for its decorations, in pixels:
 /// tick marks and labels, axis labels, offset labels and title, as the

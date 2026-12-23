@@ -384,7 +384,9 @@ TickFormat choose_tick_format(const std::vector<double>& positions,
     for (fmt.decimals = 0; fmt.decimals < 15; ++fmt.decimals)
     {
         const double x = s * pow10i(fmt.decimals);
-        if (std::abs(x - std::round(x)) <= 1e-6 * std::max(1.0, x))
+        // A step still below half a unit rounds to 0: it needs more decimals.
+        const double r = std::round(x);
+        if (r >= 1.0 && std::abs(x - r) <= 1e-6 * std::max(1.0, x))
             break;
     }
     return fmt;

@@ -2,15 +2,18 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <format>
+#include <limits>
 #include <utility>
 #include <vector>
 
+#include "display/config_blob.hpp"
 #include "display/display_colors.hpp"
+#include "display/setting_widgets.hpp"
 #include "scene/scene_manager.hpp"
 #include "tf/tf_buffer.hpp"
-#include "topic_discovery.hpp"
+
+#include <sensor_msgs/msg/point_cloud2.hpp>
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
@@ -98,21 +101,14 @@ PointCloudDisplay::PointCloudDisplay()
 void PointCloudDisplay::on_enable(const DisplayContext& context)
 {
     update_context(context);
-#ifdef SPECTRA_USE_ROS2
-    node_ = context.node;
-#endif
-    subscribe_retry_.request();
+    subscription_.enable(context.node);
     status_      = DisplayStatus::Warn;
     status_text_ = "Waiting for point cloud topic";
 }
 
 void PointCloudDisplay::on_disable()
 {
-#ifdef SPECTRA_USE_ROS2
-    subscription_.reset();
-    node_.reset();
-#endif
-    subscribed_topic_.clear();
+    subscription_.disable();
     status_      = DisplayStatus::Disabled;
     status_text_ = "Disabled";
 }
@@ -120,8 +116,7 @@ void PointCloudDisplay::on_disable()
 void PointCloudDisplay::on_destroy()
 {
     on_disable();
-    std::lock_guard<std::mutex> lock(frame_mutex_);
-    cloud_ = {};
+    clear_playback();
 }
 
 void PointCloudDisplay::on_update(float)
@@ -134,25 +129,22 @@ void PointCloudDisplay::on_update(float)
                             fixed_frame_,
                             cloud_.frame->frame_id,
                             use_message_stamp_ ? cloud_.frame->stamp_ns : 0);
-    if (status_ == DisplayStatus::Disabled)
-        return;
 
-    if (!cloud_.frame)
+    DisplayFacts facts;
+    subscription_.describe(facts);
+    facts.expected = "point cloud";
+    facts.has_data = cloud_.frame != nullptr;
+    if (cloud_.frame)
     {
-        status_      = DisplayStatus::Warn;
-        status_text_ = subscribed_topic_.empty() ? "Waiting for point cloud topic"
-                                                 : "Subscribed, no point cloud received";
-        return;
+        facts.summary = std::to_string(cloud_.frame->point_count) + " pts";
+        if (frames_decimated_ > 0)
+        {
+            facts.summary += " (dropped " + std::to_string(points_dropped_total_) + " pts in "
+                             + std::to_string(frames_decimated_) + " frames)";
+        }
+        facts.pose_problem = cloud_.pose.problem();
     }
-
-    status_      = DisplayStatus::Ok;
-    status_text_ = std::to_string(cloud_.frame->point_count) + " pts";
-    if (frames_decimated_ > 0)
-    {
-        status_text_ += " (dropped " + std::to_string(points_dropped_total_) + " pts in "
-                        + std::to_string(frames_decimated_) + " frames)";
-    }
-    apply_pose_problem(cloud_.pose.problem());
+    show_state(std::move(facts));
 }
 
 void PointCloudDisplay::submit_renderables(SceneManager& scene)
@@ -163,7 +155,7 @@ void PointCloudDisplay::submit_renderables(SceneManager& scene)
     Cloud cloud;
     {
         std::lock_guard<std::mutex> lock(frame_mutex_);
-        if (!cloud_.frame || !cloud_.pose.valid())
+        if (!cloud_.frame || cloud_.frame->points.empty() || !cloud_.pose.valid())
             return;
         if (!cloud_.points || cloud_.color_mode != color_mode_)
         {
@@ -246,8 +238,8 @@ void PointCloudDisplay::draw_inspector_ui()
     }
 
     ImGui::SliderFloat("Point Size", &point_size_, 1.0f, 10.0f, "%.1f");
-    ImGui::SliderInt("Max Points", &max_points_, 1'000, 500'000);
-    ImGui::Checkbox("Use Message Stamp", &use_message_stamp_);
+    slider("Max Points", max_points_, 1'000, 500'000);
+    checkbox("Use Message Stamp", use_message_stamp_);
 
     const auto frame = latest_frame();
     if (frame)
@@ -255,62 +247,57 @@ void PointCloudDisplay::draw_inspector_ui()
         ImGui::Text("Latest points: %zu / %zu", frame->point_count, frame->original_point_count);
         ImGui::Text("Frame: %s", frame->frame_id.empty() ? "(none)" : frame->frame_id.c_str());
     }
-    ImGui::Text("Dropped points (total): %llu",
-                static_cast<unsigned long long>(points_dropped_total_));
-    ImGui::Text("Decimated frames: %llu", static_cast<unsigned long long>(frames_decimated_));
+    uint64_t dropped   = 0;
+    uint64_t decimated = 0;
+    {
+        std::lock_guard<std::mutex> lock(frame_mutex_);
+        dropped   = points_dropped_total_;
+        decimated = frames_decimated_;
+    }
+    ImGui::Text("Dropped points (total): %llu", static_cast<unsigned long long>(dropped));
+    ImGui::Text("Decimated frames: %llu", static_cast<unsigned long long>(decimated));
     ImGui::TextWrapped("Status: %s", status_text_.c_str());
 #endif
 }
 
 void PointCloudDisplay::set_topic(const std::string& topic)
 {
+    if (topic == topic_)
+        return;
+    subscription_.restart();
     topic_ = topic;
-    topic_.copy(topic_input_.data(), topic_input_.size() - 1);
-    topic_input_[std::min(topic_.size(), topic_input_.size() - 1)] = '\0';
-    subscribe_retry_.request();
+    clear_playback();
 }
 
 std::string PointCloudDisplay::serialize_config_blob() const
 {
-    return std::format(
-        "topic={};color_mode={};point_size={:.2f};max_points={};use_message_stamp={}",
-        topic_,
-        static_cast<int>(color_mode_),
-        point_size_,
-        max_points_,
-        use_message_stamp_ ? 1 : 0);
+    ConfigWriter out;
+    out.set("topic", topic_);
+    out.set("color_mode", static_cast<int>(color_mode_));
+    out.set("point_size", point_size_);
+    out.set("max_points", max_points_.load());
+    out.set("use_message_stamp", use_message_stamp_.load());
+    return out.text();
 }
 
 void PointCloudDisplay::deserialize_config_blob(const std::string& blob)
 {
-    if (blob.empty())
-        return;
+    const ConfigReader in(blob);
+    std::string        topic             = topic_;
+    int                color_mode        = static_cast<int>(color_mode_);
+    int                max_points        = max_points_;
+    bool               use_message_stamp = use_message_stamp_;
+    in.get("topic", topic);
+    in.get("color_mode", color_mode, 0, 3);
+    in.get("point_size", point_size_, 0.1f, 100.0f);
+    in.get("max_points", max_points, 1, std::numeric_limits<int>::max());
+    in.get("use_message_stamp", use_message_stamp);
 
-    char  topic[256]        = {};
-    int   color_mode        = static_cast<int>(color_mode_);
-    float point_size        = point_size_;
-    int   max_points        = max_points_;
-    int   use_message_stamp = use_message_stamp_ ? 1 : 0;
-    if (std::sscanf(blob.c_str(),
-                    "topic=%255[^;];color_mode=%d;point_size=%f;max_points=%d;use_message_stamp=%d",
-                    topic,
-                    &color_mode,
-                    &point_size,
-                    &max_points,
-                    &use_message_stamp)
-        >= 1)
-    {
-        set_topic(topic);
-        {
-            std::lock_guard<std::mutex> lock(frame_mutex_);
-            color_mode_ = static_cast<ColorMode>(std::clamp(color_mode, 0, 3));
-        }
-        if (point_size > 0.0f)
-            point_size_ = point_size;
-        if (max_points > 0)
-            max_points_ = max_points;
-        use_message_stamp_ = use_message_stamp != 0;
-    }
+    set_topic(topic);
+    max_points_        = max_points;
+    use_message_stamp_ = use_message_stamp;
+    std::lock_guard<std::mutex> lock(frame_mutex_);
+    color_mode_ = static_cast<ColorMode>(color_mode);
 }
 
 void PointCloudDisplay::ingest_pointcloud_frame(PointCloudFrame frame)
@@ -340,7 +327,7 @@ void PointCloudDisplay::ingest_pointcloud_frame(PointCloudFrame frame)
     cloud_           = std::move(cloud);
 }
 
-void PointCloudDisplay::clear_playback_frame()
+void PointCloudDisplay::clear_playback()
 {
     std::lock_guard<std::mutex> lock(frame_mutex_);
     cloud_ = {};
@@ -354,47 +341,17 @@ std::shared_ptr<const PointCloudFrame> PointCloudDisplay::latest_frame() const
 
 void PointCloudDisplay::ensure_subscription()
 {
-#ifdef SPECTRA_USE_ROS2
-    if (!subscribe_retry_.due())
+    if (!subscription_.due(topic_discovery_, topic_, compatible_message_types()))
         return;
-
-    subscription_.reset();
-    subscribed_topic_.clear();
-
-    if (!node_ || !topic_discovery_ || topic_.empty())
-        return;
-
-    const TopicInfo info = topic_discovery_->topic(topic_);
-    if (info.name.empty() || info.types.empty())
-    {
-        status_      = DisplayStatus::Warn;
-        status_text_ = "Topic not discovered yet";
-        return;
-    }
-    if (info.types.front() != "sensor_msgs/msg/PointCloud2")
-    {
-        status_      = DisplayStatus::Error;
-        status_text_ = "Incompatible topic type: " + info.types.front();
-        return;
-    }
-
-    subscription_ = node_->create_subscription<sensor_msgs::msg::PointCloud2>(
+    subscription_.subscribe<sensor_msgs::msg::PointCloud2>(
         topic_,
-        rclcpp::QoS(rclcpp::KeepLast(4)).best_effort(),
-        [this](const sensor_msgs::msg::PointCloud2::ConstSharedPtr msg)
+        4,
+        [this, topic = topic_](const sensor_msgs::msg::PointCloud2::ConstSharedPtr& msg)
         {
-            auto frame = adapt_pointcloud_message(*msg,
-                                                  topic_,
-                                                  static_cast<size_t>(std::max(1, max_points_)));
-            if (frame.has_value())
+            const auto limit = static_cast<size_t>(std::max(1, max_points_.load()));
+            if (auto frame = adapt_pointcloud_message(*msg, topic, limit))
                 ingest_pointcloud_frame(std::move(*frame));
         });
-
-    subscribe_retry_.done();
-    subscribed_topic_ = topic_;
-    status_           = DisplayStatus::Ok;
-    status_text_      = "Subscribed to " + topic_;
-#endif
 }
 
 const char* PointCloudDisplay::color_mode_name(ColorMode mode)

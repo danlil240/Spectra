@@ -14,10 +14,16 @@
     #include <iterator>
     #include <memory>
     #include <optional>
+    #include <spectra/annotation.hpp>
     #include <spectra/axes.hpp>
+    #include <spectra/axes3d.hpp>
+    #include <spectra/camera.hpp>
     #include <spectra/figure.hpp>
     #include <spectra/figure_registry.hpp>
     #include <spectra/series.hpp>
+    #include <spectra/series3d.hpp>
+    #include <spectra/series_shapes.hpp>
+    #include <spectra/series_shapes3d.hpp>
     #include <sstream>
     #include <string>
     #include <thread>
@@ -141,6 +147,57 @@ TEST(FigureFingerprint, ChangesWithContentNotWithView)
     const uint64_t before_add = figure_fingerprint(*fig);
     fig->axes()[0]->line();   // series added
     EXPECT_NE(before_add, figure_fingerprint(*fig));
+}
+
+// A log scale, a hidden border or a surface's material was lost on close
+// without a question.  test_doc_state.cpp checks every saved property.
+TEST(FigureFingerprint, AxisAndMaterialSettingsAreEdits)
+{
+    Figure fig;
+    auto&  ax = fig.subplot(1, 2, 1);
+    auto&  a3 = fig.subplot3d(1, 2, 2);
+    ax.text(0.0f, 0.0f, "note");
+    auto& mesh = a3.mesh(std::vector<float>(18, 0.0f), std::vector<uint32_t>{0, 1, 2});
+
+    uint64_t   last  = figure_fingerprint(fig);
+    const auto edits = [&](const char* what)
+    {
+        const uint64_t now = figure_fingerprint(fig);
+        EXPECT_NE(last, now) << what;
+        last = now;
+    };
+    ax.yscale(ScaleType::Log10);
+    edits("log scale");
+    ax.show_border(false);
+    edits("border");
+    ax.axis_style().grid_width = 3.0f;
+    edits("grid width");
+    ax.annotations()[0]->rotation(45.0f);
+    edits("annotation");
+    fig.legend().font_size = 20.0f;
+    edits("legend font");
+    a3.fog(0.5f);
+    edits("fog");
+    mesh.shininess(8.0f);
+    edits("material");
+
+    // Shapes are properties too, but count through the series' generation.
+    auto& flat = ax.shapes();
+    flat.rect(0.0f, 0.0f, 1.0f, 1.0f);
+    edits("shape");
+    flat.fill_opacity(0.3f);
+    edits("shape opacity");
+    flat.clear_shapes();
+    edits("shapes removed");
+    auto& solid = a3.shapes3d();
+    solid.add_shape(ShapeDef3D{});
+    edits("3D shape");
+    solid.clear_shapes();
+    edits("3D shapes removed");
+
+    a3.camera().azimuth += 10.0f;
+    a3.camera().update_position_from_orbit();
+    EXPECT_EQ(last, figure_fingerprint(fig)) << "orbiting is not an edit";
 }
 
 TEST(FigureFingerprint, ThemeColourResolutionIsNotAnEdit)
@@ -465,6 +522,89 @@ TEST(DocumentSession, SaveWritesTheDocumentAndClearsModified)
     EXPECT_EQ(toasts.toasts().back().kind, ui::ToastKind::Error);
     EXPECT_EQ(doc.path(), target + ".spectra");
     fs::remove_all(dir);
+}
+
+// A window without figures has nothing to save: Save must not ask for a file
+// and must never replace one with a document that cannot be opened again.
+TEST(DocumentSession, AnEmptyWindowIsNeverSaved)
+{
+    const fs::path    dir  = fresh_dir("save_empty");
+    const std::string path = (dir / "run.spectra").string();
+    std::ofstream(path, std::ios::binary) << "the user's file";
+
+    ui::ToastQueue  toasts;
+    DocumentSession doc;
+    doc.set_toasts(&toasts);
+    doc.set_snapshot_fn([]() { return DocumentTracker::Snapshot{}; });
+    doc.set_encode_fn([]() { return WorkspaceDocument::encode(WorkspaceDocumentContents{}); });
+    int asked = 0;
+    doc.set_ask_save_path_fn(
+        [&](const std::string&)
+        {
+            ++asked;
+            return std::optional<std::string>(path);
+        });
+
+    EXPECT_FALSE(doc.save());
+    EXPECT_FALSE(doc.save_as());
+    EXPECT_FALSE(doc.save_to(path));
+    EXPECT_EQ(asked, 0);
+    ASSERT_FALSE(toasts.empty());
+    EXPECT_EQ(toasts.toasts().back().kind, ui::ToastKind::Info);
+
+    std::ifstream     in(path, std::ios::binary);
+    const std::string kept{std::istreambuf_iterator<char>(in), {}};
+    EXPECT_EQ(kept, "the user's file");
+    in.close();
+    fs::remove_all(dir);
+}
+
+// The file belongs to its figures: with all of them closed the window is
+// untitled again, whether it is empty or shows a figure made since.
+TEST(DocumentSession, ClosingTheFiguresOfAFileForgetsTheFile)
+{
+    auto                                      first  = figure_with_line();
+    auto                                      second = figure_with_line();
+    auto                                      other  = figure_with_line();
+    std::vector<std::pair<FigureId, Figure*>> shown{{1, first.get()}, {2, second.get()}};
+    DocumentSession                           doc;
+    doc.set_snapshot_fn([&]() { return snapshot_of(shown); });
+
+    doc.adopt_opened("a.spectra");
+    doc.detect_changes();
+    EXPECT_EQ(doc.path(), "a.spectra");
+
+    // One figure of the file is left: still that file, now with a change.
+    shown = {{2, second.get()}, {3, other.get()}};
+    doc.detect_changes();
+    EXPECT_EQ(doc.path(), "a.spectra");
+
+    // Only the new figure is left.
+    shown = {{3, other.get()}};
+    doc.detect_changes();
+    EXPECT_EQ(doc.path(), "");
+    EXPECT_TRUE(doc.is_modified());
+
+    // Closed without a change.
+    doc.adopt_opened("b.spectra");
+    shown.clear();
+    doc.detect_changes();
+    EXPECT_EQ(doc.path(), "");
+    EXPECT_FALSE(doc.is_modified());
+
+    // Closed and saved before the next frame.
+    shown = {{1, first.get()}};
+    doc.adopt_opened("c.spectra");
+    shown     = {{3, other.get()}};
+    int asked = 0;
+    doc.set_ask_save_path_fn(
+        [&](const std::string&)
+        {
+            ++asked;
+            return std::optional<std::string>{};
+        });
+    EXPECT_FALSE(doc.save());
+    EXPECT_EQ(asked, 1);
 }
 
 // Pan / zoom is not an edit: no modified flag, no prompt.  The view of a
@@ -1612,7 +1752,7 @@ TEST_F(FileModelFixture, SaveThenOpenRestoresFiguresWithData)
     ui.fig_mgr->set_title(id, "Run 7");
 
     const std::string path = (dir / "run.spectra").string();
-    ui.document.set_path(path);
+    ui.document.adopt_opened(path);
     ASSERT_TRUE(ui.cmd_registry.execute("file.save"));
     ASSERT_EQ(WorkspaceDocument::sniff_file(path), SpectraFileKind::WorkspaceDocument);
     EXPECT_FALSE(ui.document.is_modified());
@@ -1651,6 +1791,41 @@ TEST_F(FileModelFixture, SaveThenOpenRestoresFiguresWithData)
     fs::remove_all(dir);
 }
 
+// Live samples a plugin appends in its background tick are not the user's
+// edit: the title said modified and closing asked about changes nobody made.
+TEST_F(FileModelFixture, LiveSamplesOfAPluginAreNotAnEdit)
+{
+    const FigureId id   = registry_.register_figure(figure_with_line());
+    auto&          ui   = build(id);
+    auto&          ax   = *registry_.get(id)->axes()[0];
+    auto*          line = dynamic_cast<LineSeries*>(ax.series()[0].get());
+    ASSERT_NE(line, nullptr);
+    float t = 10.0f;
+    ui.add_background_tick(
+        [&]()
+        {
+            line->append(t, t);
+            t += 1.0f;
+            return true;
+        });
+    ui.document.detect_changes();   // baseline
+    for (int i = 0; i < 3; ++i)
+    {
+        WindowRuntime::background_tick(ui, nullptr);
+        ui.document.detect_changes();
+    }
+    EXPECT_EQ(line->point_count(), 6u);
+    EXPECT_FALSE(ui.document.is_modified());
+
+    // An edit made just before a tick still counts, and stays while data comes.
+    ax.title("Pressure");
+    WindowRuntime::background_tick(ui, nullptr);
+    EXPECT_TRUE(ui.document.is_modified());
+    WindowRuntime::background_tick(ui, nullptr);
+    ui.document.detect_changes();
+    EXPECT_TRUE(ui.document.is_modified());
+}
+
 // Linked axes are linked again after the file is opened, in the figure they
 // were linked in; linking is an edit that Save keeps.
 TEST_F(FileModelFixture, AxisLinksAreSavedWithTheFile)
@@ -1671,7 +1846,7 @@ TEST_F(FileModelFixture, AxisLinksAreSavedWithTheFile)
         ui.fig_mgr->add_figure(second, FigureState{});
     ASSERT_EQ(ui.fig_mgr->figure_ids(), (std::vector<FigureId>{first, second}));
     const std::string path = (dir / "links.spectra").string();
-    ui.document.set_path(path);
+    ui.document.adopt_opened(path);
     ASSERT_TRUE(ui.cmd_registry.execute("file.save"));
     ui.document.detect_changes();
     ASSERT_FALSE(ui.document.is_modified());
@@ -1827,6 +2002,35 @@ TEST_F(FileModelFixture, Ros2BagOpensInTheLogBrowserWhenAReaderIsThere)
     EXPECT_TRUE(ui.open_file_fn(bag));
     EXPECT_EQ(ui.toasts.toasts().size(), toasts);
     ui.log_browser_panel.set_registry(nullptr);
+    fs::remove_all(dir);
+}
+
+// Open a file, close its tabs, press Ctrl+S: the file keeps its figures.
+TEST_F(FileModelFixture, SavingAfterClosingTheTabsKeepsTheFile)
+{
+    const fs::path    dir  = fresh_dir("closed_tabs");
+    const std::string path = (dir / "run.spectra").string();
+    {
+        auto& ui = build(registry_.register_figure(figure_with_line()));
+        ui.document.adopt_opened(path);
+        ASSERT_TRUE(ui.cmd_registry.execute("file.save"));
+        ui_ctx_.reset();
+    }
+    const auto size = fs::file_size(path);
+
+    auto& ui = build(INVALID_FIGURE_ID);
+    ASSERT_TRUE(ui.open_file_fn(path));
+    ui.document.detect_changes();
+    EXPECT_EQ(ui.document.path(), path);
+    ui.fig_mgr->queue_close_keep_window(ui.fig_mgr->figure_ids()[0]);
+    ui.fig_mgr->process_pending();
+    ASSERT_EQ(ui.fig_mgr->count(), 0u);
+    ui.document.detect_changes();
+    ui.cmd_registry.execute("file.save");
+    EXPECT_EQ(fs::file_size(path), size);
+    EXPECT_EQ(ui.document.path(), "");
+    ASSERT_TRUE(ui.open_file_fn(path));
+    EXPECT_EQ(ui.fig_mgr->count(), 1u);
     fs::remove_all(dir);
 }
 

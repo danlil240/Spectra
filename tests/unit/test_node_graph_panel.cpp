@@ -22,7 +22,12 @@
 #include <thread>
 #include <vector>
 
+#include <rclcpp/rclcpp.hpp>
+
+#include "topic_discovery.hpp"
+#define private public
 #include "ui/node_graph_panel.hpp"
+#undef private
 
 using namespace spectra::adapters::ros2;
 
@@ -527,4 +532,49 @@ TEST(NodeGraphPanel, NodeCountAfterReset)
     p.reset_layout();
     EXPECT_EQ(p.node_count(), 3u);   // nodes still there after reset
     EXPECT_TRUE(p.is_animating());
+}
+
+TEST(NodeGraphPanel, ARebuildKeepsTheHighlight)
+{
+    NodeGraphPanel p;
+    p.selected_id_ = "/chatter";
+    for (int i = 0; i < 2; ++i)
+    {
+        p.build_graph({make_topic("/chatter")}, {make_node("/", "talker")});
+        for (const GraphNode& node : p.snapshot().nodes)
+            EXPECT_EQ(node.selected, node.id == "/chatter") << node.id;
+    }
+}
+
+TEST(NodeGraphPanel, AnUnchangedGraphIsNotRebuilt)
+{
+    if (!rclcpp::ok())
+        rclcpp::init(0, nullptr);
+    {
+        auto           node = std::make_shared<rclcpp::Node>("graph_rebuild_test");
+        TopicDiscovery discovery(node);
+        discovery.refresh();
+
+        NodeGraphPanel p;
+        p.set_topic_discovery(&discovery);
+        p.set_refresh_interval(std::chrono::milliseconds(0));
+        p.tick(0.016f);
+        ASSERT_TRUE(p.is_built());
+        // A rebuild would forget it.
+        p.nodes_.push_back({});
+        const size_t nodes = p.node_count();
+        p.tick(0.016f);
+        EXPECT_EQ(p.node_count(), nodes);
+    }
+    rclcpp::shutdown();
+}
+
+// A click selects the box under the mouse, not one that is 50 units away.
+TEST(NodeGraphPanel, AClickHitsTheBoxOnly)
+{
+    const GraphNodeBox topic = graph_node_box(GraphNodeKind::Topic, 60.0f);
+    EXPECT_TRUE(graph_node_hit(topic, 30.0f, 5.0f, 1.0f));
+    EXPECT_FALSE(graph_node_hit(topic, 0.0f, 30.0f, 1.0f));
+    // Zoomed out, a small box still takes a click a few pixels off.
+    EXPECT_TRUE(graph_node_hit(topic, 0.0f, 30.0f, 0.1f));
 }

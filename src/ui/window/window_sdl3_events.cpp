@@ -256,7 +256,11 @@ void WindowManager::process_sdl3_events()
                             auto& imgui_ui      = ui.imgui_ui;
                             auto& dock_system   = ui.dock_system;
 
-                            if (ui.cmd_palette.is_open())
+                            // A release still ends the drag that was running
+                            // when the palette opened.
+                            if (ui.cmd_palette.is_open()
+                                && !(event.type == SDL_EVENT_MOUSE_BUTTON_UP
+                                     && input_handler.is_any_drag_active()))
                             {
                                 request_redraw("sdl_mouse_button");
                                 break;

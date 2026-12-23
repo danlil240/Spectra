@@ -100,7 +100,8 @@ class RosCore
     void set_error_handler(RosErrorFn fn);
 
     // App thread, once per main-loop pass: hands the topics that appeared or
-    // left since the last call to every topic-events listener.
+    // left since the last call to every topic-events listener, and lets the TF
+    // subscriptions follow their publishers.
     void poll();
 
     // Shutdown in three steps, so that the owner can release its own
@@ -204,6 +205,7 @@ class RosCore
     DisplayRegistry                             display_registry_;
     std::vector<std::unique_ptr<DisplayPlugin>> displays_;
     std::unordered_map<DisplayPlugin*, bool>    display_activation_state_;
+    bool                                        displays_on_bag_{false};
     SceneManager                                scene_;
     MeshLibrary                                 meshes_;
     std::string                                 fixed_frame_;

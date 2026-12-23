@@ -2,9 +2,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <map>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace spectra
@@ -66,11 +69,53 @@ struct WelcomeRecentItem
 // be read.
 std::string spectra_file_kind_label(const std::string& path, const std::string& fallback);
 
+// Names the kind of a .spectra file (path, fallback); reads the file.
+using SpectraFileKindFn = std::function<std::string(const std::string&, const std::string&)>;
+
 // Recent data files first (newest first, at most @p max_files), then recent
 // layouts (at most @p max_layouts).  Paths listed in both keep their first entry.
-std::vector<WelcomeRecentItem> build_welcome_recent(std::span<const std::string> files,
-                                                    std::span<const std::string> layouts,
-                                                    size_t                       max_files   = 8,
-                                                    size_t                       max_layouts = 5);
+// Opens every .spectra file of the result: code that runs per frame uses
+// WelcomeRecent.
+std::vector<WelcomeRecentItem> build_welcome_recent(
+    std::span<const std::string> files,
+    std::span<const std::string> layouts,
+    size_t                       max_files   = 8,
+    size_t                       max_layouts = 5,
+    const SpectraFileKindFn&     kind_of     = spectra_file_kind_label);
+
+// The recent items of one window, for the start page and File > Open Recent.
+// Asked every frame, but touches the disk only when a list changed or after
+// recheck(), and reads a file again only when its time changed: a recent file
+// can be on a slow network drive.
+class WelcomeRecent
+{
+   public:
+    explicit WelcomeRecent(SpectraFileKindFn kind_of = spectra_file_kind_label)
+        : kind_of_(std::move(kind_of))
+    {
+    }
+
+    void update(const std::vector<std::string>& files, const std::vector<std::string>& layouts);
+    // The next update() looks at the files again (one may have been saved anew).
+    void recheck() { stale_ = true; }
+
+    const std::vector<WelcomeRecentItem>& items() const { return items_; }
+    // Changes whenever items() was built again.
+    uint64_t revision() const { return revision_; }
+
+   private:
+    struct Kind
+    {
+        int64_t     time = 0;
+        std::string label;
+    };
+    SpectraFileKindFn              kind_of_;
+    std::vector<std::string>       files_;
+    std::vector<std::string>       layouts_;
+    std::vector<WelcomeRecentItem> items_;
+    std::map<std::string, Kind>    kinds_;
+    bool                           stale_    = true;
+    uint64_t                       revision_ = 0;
+};
 
 }   // namespace spectra

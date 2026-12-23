@@ -276,12 +276,14 @@ void BagInfoPanel::draw_metadata_section()
             close_bag();
     }
 
-    ImGui::TextDisabled("%s  |  %s  |  %llu msgs  |  %s  |  %zu topics",
-                        summary_.storage_id.empty() ? "bag" : summary_.storage_id.c_str(),
-                        summary_.duration_string().c_str(),
-                        static_cast<unsigned long long>(summary_.message_count),
-                        BagSummary::format_size(summary_.compressed_size).c_str(),
-                        summary_.topic_count());
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("%s  |  %s  |  %llu msgs  |  %s  |  %zu topics",
+                       summary_.storage_id.empty() ? "bag" : summary_.storage_id.c_str(),
+                       summary_.duration_string().c_str(),
+                       static_cast<unsigned long long>(summary_.message_count),
+                       BagSummary::format_size(summary_.compressed_size).c_str(),
+                       summary_.topic_count());
+    ImGui::PopStyleColor();
 
     if (ImGui::TreeNode("Details##bag_meta_details"))
     {

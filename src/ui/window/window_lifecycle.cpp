@@ -344,7 +344,10 @@ bool WindowManager::confirm_close(WindowContext&        wctx,
 #ifdef SPECTRA_USE_IMGUI
     if (wctx.is_preview || wctx.is_panel || !wctx.ui_ctx || !wctx.ui_ctx->imgui_ui)
         return true;
-    return wctx.ui_ctx->document.confirm_close_window(std::move(again), attempt);
+    if (wctx.ui_ctx->document.confirm_close_window(std::move(again), attempt))
+        return true;
+    request_redraw("close");   // an idle window must show the question
+    return false;
 #else
     (void)wctx;
     (void)again;

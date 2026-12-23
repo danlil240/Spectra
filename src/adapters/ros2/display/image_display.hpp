@@ -1,19 +1,18 @@
 #pragma once
 
+#include <array>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 
 #include "display_plugin.hpp"
-#include "subscribe_retry.hpp"
+#include "display_subscription.hpp"
 #include "messages/image_adapter.hpp"
 #include "scene/scene_manager.hpp"
 
-#ifdef SPECTRA_USE_ROS2
-    #include <rclcpp/rclcpp.hpp>
-    #include <sensor_msgs/msg/compressed_image.hpp>
-    #include <sensor_msgs/msg/image.hpp>
-#endif
+#include <sensor_msgs/msg/compressed_image.hpp>
+#include <sensor_msgs/msg/image.hpp>
 
 namespace spectra::adapters::ros2
 {
@@ -72,11 +71,14 @@ class ImageDisplay : public DisplayPlugin
     static const char* mode_name(Mode mode);
     static const char* encoding_override_name(EncodingOverride mode);
 
-    SubscribeRetry subscribe_retry_;
-    std::string    subscribed_topic_;
-    Mode           mode_{Mode::Panel2D};
-    bool           panel_visible_{true};
-    unsigned       preview_max_dim_{48};   // no effect; kept for saved configurations
+    Mode mode_{Mode::Panel2D};
+    bool panel_visible_{true};
+    int  preview_max_dim_{48};   // no effect; kept for saved configurations
+
+    // Where the image window floats, in the main window: x, y, width, height.  Placed there
+    // once, then it follows the user.
+    std::optional<std::array<int, 4>> window_place_;
+    bool                              window_placed_{false};
 
     mutable std::mutex                frame_mutex_;   // guards the members up to pose_
     EncodingOverride                  encoding_override_{EncodingOverride::Auto};
@@ -90,16 +92,12 @@ class ImageDisplay : public DisplayPlugin
     std::string                       built_topic_;
     std::shared_ptr<SceneEntity>      entity_;
 
-#ifdef SPECTRA_USE_ROS2
-    rclcpp::Node::SharedPtr                                            node_;
-    rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr           image_subscription_;
-    rclcpp::Subscription<sensor_msgs::msg::CompressedImage>::SharedPtr compressed_subscription_;
-
     // The last message, for another encoding override; under frame_mutex_.
     sensor_msgs::msg::Image::ConstSharedPtr           raw_image_;
     sensor_msgs::msg::CompressedImage::ConstSharedPtr raw_compressed_;
     std::string                                       raw_topic_;
-#endif
+
+    DisplaySubscription subscription_{true};   // last: its callback uses the rest
 };
 
 }   // namespace spectra::adapters::ros2

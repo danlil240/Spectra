@@ -293,13 +293,14 @@ void TransitionEngine::update(float dt)
         }
 
         a.elapsed += dt;
-        float t     = std::clamp(a.elapsed / a.duration, 0.0f, 1.0f);
-        float eased = a.easing(t);
+        float t = std::clamp(a.elapsed / a.duration, 0.0f, 1.0f);
+        // In double: at epoch scale a float is only good to 128 s.
+        const double eased = a.easing(t);
 
-        float xmin = a.start_x.min + (a.target_x.min - a.start_x.min) * eased;
-        float xmax = a.start_x.max + (a.target_x.max - a.start_x.max) * eased;
-        float ymin = a.start_y.min + (a.target_y.min - a.start_y.min) * eased;
-        float ymax = a.start_y.max + (a.target_y.max - a.start_y.max) * eased;
+        const double xmin = a.start_x.min + (a.target_x.min - a.start_x.min) * eased;
+        const double xmax = a.start_x.max + (a.target_x.max - a.start_x.max) * eased;
+        const double ymin = a.start_y.min + (a.target_y.min - a.start_y.min) * eased;
+        const double ymax = a.start_y.max + (a.target_y.max - a.start_y.max) * eased;
 
         live->xlim(xmin, xmax);
         live->ylim(ymin, ymax);

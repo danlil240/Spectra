@@ -134,6 +134,36 @@ TEST(MarkerDisplay, MarkerLifetimeExpires)
     EXPECT_EQ(display.marker_count(), 0u);
 }
 
+// A paused or slowly played bag does not lose its markers, a fast one does.
+TEST(MarkerDisplay, LifetimeFollowsThePlayheadOfABag)
+{
+    constexpr uint64_t kSecond = 1'000'000'000;
+    MarkerDisplay      display;
+    DisplayContext     context;
+    context.fixed_frame        = "world";
+    context.bag_mode           = true;
+    context.bag_lookup_time_ns = 100 * kSecond;
+    display.on_enable(context);
+
+    MarkerData marker;
+    marker.id          = 1;
+    marker.action      = visualization_msgs::msg::Marker::ADD;
+    marker.primitive   = MarkerPrimitive::Sphere;
+    marker.frame_id    = "world";
+    marker.lifetime_ns = kSecond;
+    display.ingest_marker_data(marker, 100 * kSecond);
+
+    context.bag_lookup_time_ns = 100 * kSecond + kSecond / 2;
+    display.update_context(context);
+    display.on_update(0.016f);
+    EXPECT_EQ(display.marker_count(), 1u);
+
+    context.bag_lookup_time_ns = 102 * kSecond;
+    display.update_context(context);
+    display.on_update(0.016f);
+    EXPECT_EQ(display.marker_count(), 0u);
+}
+
 TEST(MarkerDisplay, DeleteActionRemovesMarker)
 {
     MarkerDisplay  display;

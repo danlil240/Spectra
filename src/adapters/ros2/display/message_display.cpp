@@ -4,7 +4,6 @@
 
 #include "scene/scene_manager.hpp"
 #include "tf/tf_buffer.hpp"
-#include "topic_discovery.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
@@ -31,17 +30,14 @@ MessageDisplayBase::MessageDisplayBase(size_t history)
 void MessageDisplayBase::on_enable(const DisplayContext& context)
 {
     update_context(context);
-    node_ = context.node;
-    subscribe_retry_.request();
-    subscription_status_.clear();
+    subscription_.enable(context.node);
     status_      = DisplayStatus::Warn;
     status_text_ = "Waiting for topic";
 }
 
 void MessageDisplayBase::on_disable()
 {
-    subscription_.reset();
-    node_.reset();
+    subscription_.disable();
     status_      = DisplayStatus::Disabled;
     status_text_ = "Disabled";
 }
@@ -70,7 +66,8 @@ void MessageDisplayBase::clear_playback()
 
 void MessageDisplayBase::on_update(float)
 {
-    ensure_subscription();
+    if (subscription_.due(topic_discovery_, topic_, {message_type()}))
+        subscribe(subscription_, history_, inbox_);
 
     std::deque<MessageFramePtr> frames;
     {
@@ -88,23 +85,20 @@ void MessageDisplayBase::on_update(float)
                       latest_->frame_id,
                       use_message_stamp_ ? latest_->stamp_ns : 0);
 
-    if (status_ == DisplayStatus::Disabled)
-        return;
-    status_ = DisplayStatus::Warn;
-    if (!latest_)
+    DisplayFacts facts;
+    subscription_.describe(facts);
+    facts.expected = "message";
+    facts.has_data = latest_ != nullptr;
+    if (latest_)
     {
-        status_text_ = subscription_status_;
+        facts.data_problem = latest_->problem;
+        if (latest_->problem.empty())
+        {
+            facts.summary      = describe(*latest_);
+            facts.pose_problem = pose_.problem();
+        }
     }
-    else if (!latest_->problem.empty())
-    {
-        status_text_ = latest_->problem;
-    }
-    else
-    {
-        status_      = DisplayStatus::Ok;
-        status_text_ = describe(*latest_);
-        apply_pose_problem(pose_.problem());
-    }
+    show_state(std::move(facts));
 }
 
 void MessageDisplayBase::submit_renderables(SceneManager& scene)
@@ -145,11 +139,9 @@ void MessageDisplayBase::set_topic(const std::string& topic)
 {
     if (topic == topic_)
         return;
+    subscription_.restart();
     topic_ = topic;
     clear();
-    // The old subscription keeps the old inbox.
-    inbox_ = std::make_shared<Inbox>(history_);
-    subscribe_retry_.request();
 }
 
 void MessageDisplayBase::ingest_playback_message(const std::string&       topic,
@@ -177,41 +169,6 @@ void MessageDisplayBase::deserialize_config_blob(const std::string& blob)
         set_topic(topic);
     in.get("use_message_stamp", use_message_stamp_);
     read_config(in);
-}
-
-void MessageDisplayBase::ensure_subscription()
-{
-    if (node_ && subscription_ && subscription_qos_.outdated(*node_, topic_))
-        subscribe_retry_.request();
-    if (!subscribe_retry_.due())
-        return;
-
-    subscription_.reset();
-    subscription_status_ = "Waiting for topic " + topic_;
-    if (topic_.empty())
-        subscription_status_ = "No topic chosen";
-    if (!node_ || !topic_discovery_ || topic_.empty())
-        return;
-
-    const TopicInfo info = topic_discovery_->topic(topic_);
-    if (info.name.empty() || info.types.empty())
-        return;
-    if (info.types.front() != message_type())
-    {
-        subscription_status_ = "Incompatible topic type: " + info.types.front();
-        return;
-    }
-    try
-    {
-        subscription_ =
-            create_subscription(*node_, subscription_qos_.choose(*node_, topic_, history_), inbox_);
-        subscription_status_ = "Subscribed, no message received";
-        subscribe_retry_.done();
-    }
-    catch (const std::exception& ex)
-    {
-        subscription_status_ = ex.what();
-    }
 }
 
 }   // namespace spectra::adapters::ros2

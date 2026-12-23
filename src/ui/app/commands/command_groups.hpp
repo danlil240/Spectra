@@ -26,6 +26,12 @@ void request_close_figure(FigureManager&               fig_mgr,
                           DocumentSession&             document,
                           FigureId                     id,
                           const std::function<bool()>& close_window = {});
+// The same for several tabs at once ("Close Others", "Close to the Right" of
+// the tab @p stays): one question for all, and they close after the frame.
+void request_close_figures(FigureManager&        fig_mgr,
+                           DocumentSession&      document,
+                           std::vector<FigureId> ids,
+                           FigureId              stays);
 
 // Each function returns a list of descriptors for its category.
 std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx);

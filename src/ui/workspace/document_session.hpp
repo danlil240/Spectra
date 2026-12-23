@@ -115,7 +115,6 @@ class DocumentSession
 
     // ─── File ────────────────────────────────────────────────────────────
     const std::string& path() const { return path_; }
-    void               set_path(std::string path) { path_ = std::move(path); }
     // File name of path(), or "Untitled".
     std::string display_name() const;
     // Suggested file name for Save As.
@@ -129,7 +128,8 @@ class DocumentSession
     // File > Save As...: always asks.
     bool save_as(std::function<void(bool saved)> done = {});
     // Writes the document to @p path; on success it becomes path() and the
-    // document is clean.  Shows a toast either way.
+    // document is clean.  Shows a toast either way.  A window without figures
+    // is never written: the result could not be opened again.
     bool save_to(const std::string& path);
 
     // The window was just filled from @p path (File > Open into an empty
@@ -261,6 +261,11 @@ class DocumentSession
    private:
     DocumentTracker::Snapshot snapshot() const;
     void                      toast_error(const std::string& title, const std::string& detail);
+    // True (and says so) when the window has no figure to save.
+    bool refuse_empty_save();
+    // Forgets path() once every figure of that file is closed: what is left
+    // in the window is another document and must not be saved over it.
+    void drop_path_of_closed_file(const DocumentTracker::Snapshot& now);
     // A viewer's window without a file: nothing of the user's to lose.
     bool viewer_document() const { return !ask_untitled_ && path_.empty(); }
 

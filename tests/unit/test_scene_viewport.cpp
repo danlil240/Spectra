@@ -1,4 +1,6 @@
 #include <cmath>
+#include <string_view>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -11,7 +13,9 @@
 #if defined(SPECTRA_USE_IMGUI) && __has_include(<imgui.h>)
     #define SPECTRA_SCENE_VIEWPORT_IMGUI_TESTS 1
     #include <imgui.h>
+    #include <imgui_internal.h>
 
+    #include "adapters/ros2/display/image_display.hpp"
     #include "ui/theme/theme.hpp"
 #endif
 
@@ -214,5 +218,169 @@ TEST(SceneViewportTest, GpuSceneRenderingLeavesCanvasCenterUncovered)
     EXPECT_FALSE(probe.covered);
     // The window background is still painted around the canvas.
     EXPECT_TRUE(probe.margin_covered);
+}
+
+namespace
+{
+
+// An ImGui context of its own with the theme, for tests that need several frames.
+struct UiFixture
+{
+    UiFixture()
+    {
+        spectra::ui::ThemeManager::set_current(&theme);
+        theme.ensure_initialized();
+        ctx            = ImGui::CreateContext();
+        ImGuiIO& io    = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.DisplaySize = ImVec2(1600.0f, 900.0f);
+        io.DeltaTime   = 1.0f / 60.0f;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    }
+    ~UiFixture()
+    {
+        ImGui::DestroyContext(ctx);
+        spectra::ui::ThemeManager::set_current(nullptr);
+    }
+
+    spectra::ui::ThemeManager theme;
+    ImGuiContext*             ctx{nullptr};
+};
+
+struct ViewportUi : UiFixture
+{
+    ViewportUi()
+    {
+        ros2::SceneEntity marker;
+        marker.type  = "marker";
+        marker.label = "cube";
+        scene.add_entity(marker);
+        draw();
+        draw();
+    }
+    void draw(float width = 1600.0f)
+    {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+        ImGui::SetNextWindowSize(ImVec2(width, 900.0f));
+        viewport.draw(nullptr, "map", 1, scene);
+        ImGui::Render();
+    }
+    void move(float dx, float dy)
+    {
+        const spectra::Rect rect = viewport.canvas_rect();
+        ImGui::GetIO().AddMousePosEvent(rect.x + 40.0f + dx, rect.y + 40.0f + dy);
+        draw();
+    }
+    void button(bool down)
+    {
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+        draw();
+    }
+
+    ros2::SceneManager  scene;
+    ros2::SceneViewport viewport;
+};
+
+}   // namespace
+
+TEST(SceneViewportTest, TurningTheViewKeepsTheSelection)
+{
+    ViewportUi ui;
+    ui.scene.set_selected_index(0);
+    ui.move(0.0f, 0.0f);
+    const float azimuth = ui.viewport.camera().azimuth;
+    ui.button(true);
+    ui.move(30.0f, 0.0f);
+    // Beyond the edge of the canvas the drag goes on.
+    ui.move(-60.0f, 0.0f);
+    const float at_edge = ui.viewport.camera().azimuth;
+    ui.move(-80.0f, 0.0f);
+    EXPECT_NE(ui.viewport.camera().azimuth, at_edge);
+    ui.move(30.0f, 0.0f);
+    ui.button(false);
+
+    EXPECT_NE(ui.viewport.camera().azimuth, azimuth);
+    EXPECT_TRUE(ui.scene.selected_index().has_value());
+}
+
+TEST(SceneViewportTest, AClickBesideEverythingClearsTheSelection)
+{
+    ViewportUi ui;
+    ui.scene.set_selected_index(0);
+    ui.move(0.0f, 0.0f);
+    ui.button(true);
+    ui.button(false);
+    EXPECT_FALSE(ui.scene.selected_index().has_value());
+}
+
+TEST(SceneViewportTest, TheToolbarWrapsInANarrowPanel)
+{
+    // Wide enough for the longest control, far too narrow for all of them on two lines.
+    ViewportUi  ui;
+    const float one_line = ui.viewport.canvas_rect().y;
+    ui.draw(500.0f);
+    ui.draw(500.0f);
+    EXPECT_GT(ui.viewport.canvas_rect().y, one_line + 2.0f * ImGui::GetTextLineHeight());
+}
+
+namespace
+{
+std::vector<const ImGuiWindow*> image_windows()
+{
+    std::vector<const ImGuiWindow*> windows;
+    for (const ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+    {
+        if (window->Active && std::string_view(window->Name).starts_with("Image ["))
+            windows.push_back(window);
+    }
+    return windows;
+}
+}   // namespace
+
+TEST(ImageWindow, TwoDisplaysOfOneTopicHaveAWindowEach)
+{
+    UiFixture          ui;
+    ros2::ImageDisplay a;
+    ros2::ImageDisplay b;
+    a.set_topic("/camera");
+    b.set_topic("/camera");
+    ImGui::NewFrame();
+    a.draw_auxiliary_ui();
+    b.draw_auxiliary_ui();
+    ImGui::Render();
+    EXPECT_EQ(image_windows().size(), 2u);
+}
+
+TEST(ImageWindow, StaysInPlaceWhenTheTopicChanges)
+{
+    UiFixture          ui;
+    ros2::ImageDisplay display;
+    display.set_topic("/camera");
+    const auto draw = [&]
+    {
+        ImGui::NewFrame();
+        display.draw_auxiliary_ui();
+        ImGui::Render();
+    };
+    draw();
+    ASSERT_EQ(image_windows().size(), 1u);
+    ImGui::SetWindowPos(image_windows()[0]->Name, ImVec2(700.0f, 200.0f));
+    draw();
+    display.set_topic("/other_camera");
+    draw();
+    ASSERT_EQ(image_windows().size(), 1u);
+    EXPECT_FLOAT_EQ(image_windows()[0]->Pos.x, 700.0f);
+    EXPECT_FLOAT_EQ(image_windows()[0]->Pos.y, 200.0f);
+
+    // ... and after a restart.
+    ros2::ImageDisplay restored;
+    restored.deserialize_config_blob(display.serialize_config_blob());
+    ImGui::NewFrame();
+    restored.draw_auxiliary_ui();
+    ImGui::Render();
+    ASSERT_EQ(image_windows().size(), 1u);
+    EXPECT_FLOAT_EQ(image_windows()[0]->Pos.x, 700.0f);
+    EXPECT_FLOAT_EQ(image_windows()[0]->Pos.y, 200.0f);
 }
 #endif

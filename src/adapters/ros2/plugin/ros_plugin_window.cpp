@@ -447,6 +447,9 @@ void RosPluginWindow::register_panels()
                                      docked_only.DockNodeFlagsOverrideSet =
                                          ImGuiDockNodeFlags_NoUndocking;
                                      ImGui::SetNextWindowClass(&docked_only);
+                                     // In front of the panels that share its side.
+                                     if (raise_scene_frames_ > 0 && --raise_scene_frames_ == 0)
+                                         ImGui::SetNextWindowFocus();
                                  }
                                  (panels_.get()->*draw)(p_open);
                              });
@@ -846,6 +849,8 @@ void RosPluginWindow::show_layout(const std::string& name)
 {
 #ifdef SPECTRA_USE_IMGUI
     const std::vector<std::string> shown = ros_layout_panels(name);
+    // Once the panels of the layout have been docked.
+    raise_scene_frames_ = std::find(shown.begin(), shown.end(), kSceneId) != shown.end() ? 3 : 0;
     for (const std::string& id : panel_ids_)
     {
         if (id != kDisplayWindowsId)

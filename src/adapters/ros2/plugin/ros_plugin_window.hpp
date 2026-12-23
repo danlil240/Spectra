@@ -204,6 +204,7 @@ class RosPluginWindow final : public RosPanelActions
     std::vector<std::string>           panel_ids_;
     std::vector<std::string>           command_ids_;
 
+    int      raise_scene_frames_{0};   // until the 3D scene comes to the front of its side
     uint64_t scene_callback_{0};
     uint64_t tick_{0};
     uint64_t drop_target_{0};

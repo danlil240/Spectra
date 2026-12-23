@@ -183,20 +183,6 @@ void FigureViewModel::restore_home_camera(Axes3D& ax) const
     cam.update_position_from_orbit();
 }
 
-void FigureViewModel::set_zoom_cache(float data_min, float data_max, size_t series_count)
-{
-    cached_data_min_          = data_min;
-    cached_data_max_          = data_max;
-    cached_zoom_series_count_ = series_count;
-    zoom_cache_valid_         = true;
-    notify_changed(ChangeField::ZoomCache);
-}
-
-void FigureViewModel::invalidate_zoom_cache()
-{
-    zoom_cache_valid_ = false;
-}
-
 void FigureViewModel::notify_changed(ChangeField field)
 {
     if (on_changed_)

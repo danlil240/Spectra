@@ -8,7 +8,6 @@
 #include "anim/frame_scheduler.hpp"
 #include "core/figure_layout.hpp"
 #include "core/layout.hpp"
-#include "core/series_columns.hpp"
 #include "render/renderer.hpp"
 #include "series_removal_wiring.hpp"
 #include "render/vulkan/vk_backend.hpp"
@@ -20,7 +19,6 @@
 #include "ui/commands/ops_undo.hpp"
 #include "ui/input/view_history.hpp"
 
-#include <limits>
 #include <vector>
 
 #ifdef SPECTRA_USE_GLFW
@@ -667,82 +665,25 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
             }
         }
 
-        // Feed zoom level (approximate: based on data bounds vs view)
-        // Cache data_range to avoid O(n) minmax_element scan every frame.
-        // Zoom cache is per-figure (stored in ViewModel) so switching tabs
-        // doesn't share stale cache between different figures.
+        // Zoom level of the first plot against the view it opened with, or its
+        // fitted view when it opened automatic.  An automatic axis is not zoomed.
         if (active_figure && !active_figure->axes().empty() && active_figure->axes()[0])
         {
-            auto& ax           = active_figure->axes()[0];
-            auto  xlim         = ax->x_limits();
-            auto  ylim         = ax->y_limits();
-            float view_range   = xlim.max - xlim.min;
-            float view_range_y = ylim.max - ylim.min;
-
-            auto& zoom_vm = fig_mgr.active_state();
-
-            // Invalidate cache when series count changes or any series is dirty
-            size_t series_count = ax->series().size();
-            bool   needs_recompute =
-                !zoom_vm.zoom_cache_valid() || series_count != zoom_vm.cached_zoom_series_count();
-            if (!needs_recompute)
-            {
-                for (auto& s : ax->series())
-                {
-                    if (s && s->is_dirty())
-                    {
-                        needs_recompute = true;
-                        break;
-                    }
-                }
-            }
-
-            if (needs_recompute)
-            {
-                float data_min   = std::numeric_limits<float>::infinity();
-                float data_max   = -std::numeric_limits<float>::infinity();
-                float data_y_min = std::numeric_limits<float>::infinity();
-                float data_y_max = -std::numeric_limits<float>::infinity();
-                for (auto& s : ax->series())
-                {
-                    // Reference lines (axhline/axvline) span +-1e12: not data.
-                    if (!s || s->is_reference_line())
-                        continue;
-                    // Also drops sentinel endpoints of reference lines that
-                    // arrived as plain series (Python hline over IPC).
-                    const auto accumulate = [&](const auto& points)
-                    {
-                        const detail::SeriesColumns& c = points.columns();
-                        accumulate_zoom_extent(c.x(),
-                                               c.x_bounds(points.x_offset()),
-                                               data_min,
-                                               data_max);
-                        accumulate_zoom_extent(c.y(),
-                                               c.y_bounds(points.y_offset()),
-                                               data_y_min,
-                                               data_y_max);
-                    };
-                    if (auto* ls = dynamic_cast<LineSeries*>(s.get()))
-                        accumulate(*ls);
-                    else if (auto* sc = dynamic_cast<ScatterSeries*>(s.get()))
-                        accumulate(*sc);
-                }
-                zoom_vm.set_zoom_cache(data_min, data_max, series_count);
-                zoom_vm.set_zoom_cache_y(data_y_min, data_y_max);
-            }
-
-            float data_range   = zoom_vm.cached_data_max() - zoom_vm.cached_data_min();
-            float data_range_y = zoom_vm.cached_data_y_max() - zoom_vm.cached_data_y_min();
-            // 100% = the autoscaled view (which includes padding), not the raw
-            // extent.  No finite data extent (e.g. only reference lines):
-            // nothing to compare the view with, so the level is 1.  Y counts
-            // too: a Y-only zoom showed no chip at all (S3-17).
-            const double pad =
-                ax->autoscale_mode() == AutoscaleMode::Tight ? 0.0 : AUTOSCALE_PAD_FRACTION;
-            imgui_ui->set_zoom_level(
-                static_cast<float>(zoom_level_for_ranges(data_range, view_range, pad)));
-            imgui_ui->set_zoom_level_y(
-                static_cast<float>(zoom_level_for_ranges(data_range_y, view_range_y, pad)));
+            const Axes&     ax   = *active_figure->axes()[0];
+            const HomeView* home = fig_mgr.active_state().home_limits_for(&ax);
+            AxisLimits      fit_x;
+            AxisLimits      fit_y;
+            ax.fitted_limits(fit_x, fit_y);
+            if (home && !home->auto_x)
+                fit_x = home->x;
+            if (home && !home->auto_y)
+                fit_y = home->y;
+            const double zoom_x =
+                ax.explicit_xlim() ? view_zoom_level(ax.xscale(), ax.x_limits(), fit_x) : 1.0;
+            const double zoom_y =
+                ax.explicit_ylim() ? view_zoom_level(ax.yscale(), ax.y_limits(), fit_y) : 1.0;
+            imgui_ui->set_zoom_level(static_cast<float>(zoom_x));
+            imgui_ui->set_zoom_level_y(static_cast<float>(zoom_y));
         }
 
         // Always hide old tab bar — unified pane tab headers handle all tabs

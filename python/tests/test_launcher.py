@@ -163,7 +163,7 @@ def test_a_stale_socket_is_replaced_but_a_file_is_not(tmp_path, isolated_runtime
         _launcher.ensure_backend(str(stale), timeout=5.0)
     assert not os.path.lexists(stale)
 
-    plain = tmp_path / "notes.txt"
+    plain = isolated_runtime / "notes.txt"
     plain.write_text("keep me")
     with pytest.raises(RuntimeError, match="non-socket"):
         _launcher.ensure_backend(str(plain), timeout=5.0)

@@ -1,0 +1,26 @@
+name: Install lavapipe (Windows)
+description: >
+  Install Mesa's software Vulkan driver and register it for every program.
+  The Vulkan loader ignores VK_ICD_FILENAMES in an elevated process, which
+  every step on a hosted runner is, so the driver goes into the registry.
+
+runs:
+  using: composite
+  steps:
+    - name: Install lavapipe
+      shell: pwsh
+      run: |
+        $ver = "26.3.2"
+        $sha = "c84f03ab5732298821e9d72c9d459f5301a1f1a98ce9a195f0e5fabfc8056d08"
+        $url = "https://github.com/pal1000/mesa-dist-win/releases/download/$ver/mesa3d-$ver-release-msvc.7z"
+        $archive = "$env:RUNNER_TEMP\mesa.7z"
+        Invoke-WebRequest -Uri $url -OutFile $archive
+        if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $sha) { throw "mesa.7z: wrong checksum" }
+        7z x $archive "-o$env:RUNNER_TEMP\mesa" -y | Select-Object -Last 3
+        $icd = Get-ChildItem "$env:RUNNER_TEMP\mesa\x64" -Recurse -Filter "lvp_icd*.json" | Select-Object -First 1
+        if (-not $icd) { throw "no lavapipe driver in the archive" }
+        $key = "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers"
+        New-Item -Path $key -Force | Out-Null
+        New-ItemProperty -Path $key -Name $icd.FullName -Value 0 -PropertyType DWord -Force | Out-Null
+        Get-Content $icd.FullName
+        if (-not (Test-Path "$env:SystemRoot\System32\vulkan-1.dll")) { throw "no Vulkan loader on this runner" }

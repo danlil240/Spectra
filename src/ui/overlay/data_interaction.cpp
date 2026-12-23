@@ -1782,6 +1782,39 @@ void DataInteraction::dismiss_region_select()
     region_axes_ = nullptr;
 }
 
+namespace
+{
+// Whether the segment (x0, y0)-(x1, y1) has a point inside the rectangle.
+bool segment_in_rect(double x0,
+                     double y0,
+                     double x1,
+                     double y1,
+                     double left,
+                     double top,
+                     double right,
+                     double bottom)
+{
+    // The part of the segment inside all four edges (Liang-Barsky).
+    double       from = 0.0;
+    double       to   = 1.0;
+    const double dx   = x1 - x0;
+    const double dy   = y1 - y0;
+    const auto   clip = [&](double p, double q)
+    {
+        if (p == 0.0)
+            return q >= 0.0;
+        const double t = q / p;
+        if (p < 0.0)
+            from = std::max(from, t);
+        else
+            to = std::min(to, t);
+        return from <= to;
+    };
+    return clip(-dx, x0 - left) && clip(dx, right - x0) && clip(-dy, y0 - top)
+           && clip(dy, bottom - y0);
+}
+}   // namespace
+
 void DataInteraction::select_series_in_rect(const BoxZoomRect& rect, Figure& figure)
 {
     std::vector<RectSelectedEntry> hits;
@@ -1802,6 +1835,10 @@ void DataInteraction::select_series_in_rect(const BoxZoomRect& rect, Figure& fig
                 ax_idx = static_cast<int>(i);
         // Map through the axis scale (log axes are linear in log(v)).
         const AxisMapping map(*axes_ptr);
+        const double      box_x_lo = std::min(map.to_data_x(rx0), map.to_data_x(rx1));
+        const double      box_x_hi = std::max(map.to_data_x(rx0), map.to_data_x(rx1));
+        const double      box_y_lo = std::min(map.to_data_y(ry0), map.to_data_y(ry1));
+        const double      box_y_hi = std::max(map.to_data_y(ry0), map.to_data_y(ry1));
 
         int s_idx = 0;
         for (auto& series_ptr : axes_ptr->series())
@@ -1812,129 +1849,36 @@ void DataInteraction::select_series_in_rect(const BoxZoomRect& rect, Figure& fig
                 continue;
             }
 
-            data::SampleView x_data;
-            data::SampleView y_data;
-            size_t           count = 0;
-
-            if (auto* ls = dynamic_cast<LineSeries*>(series_ptr.get()))
+            // Stems, bars and bins are hit on their area, samples and the
+            // lines between them where they are drawn.
+            const Series& series = *series_ptr;
+            bool          hit =
+                probe::area_in_box(series, box_x_lo, box_x_hi, box_y_lo, box_y_hi);
+            const auto* line       = dynamic_cast<const LineSeries*>(&series);
+            const auto* chunked    = dynamic_cast<const ChunkedLineSeries*>(&series);
+            const bool  joined     = (line && line->line_style() != LineStyle::None)
+                                || (chunked && chunked->line_style() != LineStyle::None);
+            const bool  has_points = line || chunked || dynamic_cast<const ScatterSeries*>(&series);
+            double      prev_x     = std::numeric_limits<double>::quiet_NaN();
+            double      prev_y     = prev_x;
+            const auto  touches    = [&](size_t, double x, double y)
             {
-                x_data = x_samples(*ls);
-                y_data = y_samples(*ls);
-                count  = ls->point_count();
-            }
-            else if (auto* sc = dynamic_cast<ScatterSeries*>(series_ptr.get()))
-            {
-                x_data = x_samples(*sc);
-                y_data = y_samples(*sc);
-                count  = sc->point_count();
-            }
-
-            if (!x_data || !y_data || count == 0)
-            {
-                s_idx++;
-                continue;
-            }
-
-            // x/y data are relative to the series offsets; limits are absolute.
-            const double xoff     = series_ptr->x_offset();
-            const double yoff     = series_ptr->y_offset();
-            auto         drawable = [&](size_t i)
-            { return map.x_drawable(x_data[i] + xoff) && map.y_drawable(y_data[i] + yoff); };
-            auto scr_x = [&](size_t i) { return map.to_screen_x(x_data[i] + xoff); };
-            auto scr_y = [&](size_t i) { return map.to_screen_y(y_data[i] + yoff); };
-
-            // Check if any data point maps to a screen position inside the rectangle
-            bool hit = false;
-            for (size_t i = 0; i < count && !hit; ++i)
-            {
-                if (!drawable(i))
-                    continue;   // not drawn on a log axis
-                const double px = scr_x(i);
-                const double py = scr_y(i);
-                if (px >= rx0 && px <= rx1 && py >= ry0 && py <= ry1)
-                    hit = true;
-            }
-
-            // Also check line segment intersections with the rectangle edges
-            if (!hit && count >= 2)
-            {
-                for (size_t i = 0; i + 1 < count && !hit; ++i)
+                if (!map.x_drawable(x) || !map.y_drawable(y))
                 {
-                    if (!drawable(i) || !drawable(i + 1))
-                        continue;
-                    double sx0 = scr_x(i);
-                    double sy0 = scr_y(i);
-                    double sx1 = scr_x(i + 1);
-                    double sy1 = scr_y(i + 1);
-
-                    // Cohen-Sutherland: if the segment can be clipped to the rectangle, it
-                    // intersects
-                    double cx0     = sx0;
-                    double cy0     = sy0;
-                    double cx1     = sx1;
-                    double cy1     = sy1;
-                    auto   outcode = [&](double px, double py) -> int
-                    {
-                        int code = 0;
-                        if (px < rx0)
-                            code |= 1;
-                        else if (px > rx1)
-                            code |= 2;
-                        if (py < ry0)
-                            code |= 4;
-                        else if (py > ry1)
-                            code |= 8;
-                        return code;
-                    };
-                    int oc0 = outcode(cx0, cy0);
-                    int oc1 = outcode(cx1, cy1);
-                    for (int iter = 0; iter < 20; ++iter)
-                    {
-                        if ((oc0 | oc1) == 0)
-                        {
-                            hit = true;
-                            break;
-                        }
-                        if ((oc0 & oc1) != 0)
-                            break;
-                        int    oc_out = oc0 ? oc0 : oc1;
-                        double px     = 0;
-                        double py     = 0;
-                        if (oc_out & 8)
-                        {
-                            px = cx0 + (cx1 - cx0) * (ry1 - cy0) / (cy1 - cy0);
-                            py = ry1;
-                        }
-                        else if (oc_out & 4)
-                        {
-                            px = cx0 + (cx1 - cx0) * (ry0 - cy0) / (cy1 - cy0);
-                            py = ry0;
-                        }
-                        else if (oc_out & 2)
-                        {
-                            py = cy0 + (cy1 - cy0) * (rx1 - cx0) / (cx1 - cx0);
-                            px = rx1;
-                        }
-                        else if (oc_out & 1)
-                        {
-                            py = cy0 + (cy1 - cy0) * (rx0 - cx0) / (cx1 - cx0);
-                            px = rx0;
-                        }
-                        if (oc_out == oc0)
-                        {
-                            cx0 = px;
-                            cy0 = py;
-                            oc0 = outcode(cx0, cy0);
-                        }
-                        else
-                        {
-                            cx1 = px;
-                            cy1 = py;
-                            oc1 = outcode(cx1, cy1);
-                        }
-                    }
+                    prev_x = std::numeric_limits<double>::quiet_NaN();   // a gap
+                    return true;
                 }
-            }
+                const double sx = map.to_screen_x(x);
+                const double sy = map.to_screen_y(y);
+                hit             = (sx >= rx0 && sx <= rx1 && sy >= ry0 && sy <= ry1)
+                      || (joined && std::isfinite(prev_x)
+                          && segment_in_rect(prev_x, prev_y, sx, sy, rx0, ry0, rx1, ry1));
+                prev_x = sx;
+                prev_y = sy;
+                return !hit;
+            };
+            if (!hit && has_points)
+                probe::visit_samples(series, box_x_lo, box_x_hi, touches);
 
             if (hit)
             {

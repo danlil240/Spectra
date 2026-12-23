@@ -57,16 +57,6 @@ struct RegionStatistics
     std::vector<PerSeries> per_series;
 };
 
-// A point captured inside a region selection (absolute data coordinates).
-// The series is a weak handle: get() is nullptr once the series is removed.
-struct SelectedPoint
-{
-    SeriesRef<const Series> series;
-    size_t                  index  = 0;
-    double                  data_x = 0.0;
-    double                  data_y = 0.0;
-};
-
 // Format a statistic for the region toolbar: 4 significant digits of the
 // spread, plus enough leading digits that a value such as 1e7 + 0.5 or an
 // epoch timestamp is not rounded to "1e+07".
@@ -144,20 +134,6 @@ class RegionSelect
 
     const RegionStatistics& statistics() const { return stats_; }
 
-    // The selected points whose series is still live: a removed series'
-    // points are dropped, never reported through a dangling pointer.
-    std::vector<SelectedPoint> selected_points() const
-    {
-        std::vector<SelectedPoint> live;
-        live.reserve(selected_points_.size());
-        for (const auto& pt : selected_points_)
-        {
-            if (pt.series.get() != nullptr)
-                live.push_back(pt);
-        }
-        return live;
-    }
-
     // ─── Drawing ────────────────────────────────────────────────────────
 
     // Draw the selection rectangle and floating mini-toolbar.
@@ -192,13 +168,9 @@ class RegionSelect
                            float       window_height,
                            Axes*       target);
 
-    // Collect all data points inside the selection rectangle
-    void collect_points(const Axes* axes);
-    // The points of @p axes' series inside the data box.
-    void collect_points(const Axes& axes, double xmin, double xmax, double ymin, double ymax);
-
-    // Compute statistics from selected_points_
-    void compute_statistics();
+    // The statistics of the samples inside the selection rectangle, of both Y
+    // axes, in one pass over the data around it.
+    void compute_statistics(const Axes& axes);
 
     std::function<void(Action)> on_action_;
 
@@ -212,14 +184,10 @@ class RegionSelect
     // Cached screen coordinates of drag start (for drawing during drag)
     double screen_start_x_ = 0.0;
     double screen_start_y_ = 0.0;
-    // Series of the selection plotted on a right Y axis (twinx), as weak
-    // handles: resolved at use, a removed series is skipped.
-    std::vector<SeriesRef<const Series>> right_axis_series_;
-    double                               screen_end_x_ = 0.0;
-    double                               screen_end_y_ = 0.0;
+    double screen_end_x_   = 0.0;
+    double screen_end_y_   = 0.0;
 
-    RegionStatistics           stats_;
-    std::vector<SelectedPoint> selected_points_;
+    RegionStatistics stats_;
 
     // Animation
     float             opacity_           = 0.0f;

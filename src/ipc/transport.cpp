@@ -33,6 +33,7 @@
     #include <windows.h>
 // clang-format on
     #include <process.h>
+    #include <timeapi.h>
     #define getpid _getpid
 #else
     #include <csignal>
@@ -57,6 +58,32 @@ struct FileId
     bool     foreign   = false;   // Windows: made by another account
     uint64_t dev       = 0;
     uint64_t ino       = 0;
+};
+
+// Windows ends a wait at its next clock tick, 15.6 ms apart, unless the program
+// asks for a finer clock.  Idle loops, which wait longer, do not need one.
+class FineClock
+{
+   public:
+#ifdef _WIN32
+    explicit FineClock(int wait_ms) : fine_(wait_ms > 0 && wait_ms < 50)
+    {
+        if (fine_)
+            timeBeginPeriod(1);
+    }
+    ~FineClock()
+    {
+        if (fine_)
+            timeEndPeriod(1);
+    }
+    FineClock(const FineClock&)            = delete;
+    FineClock& operator=(const FineClock&) = delete;
+
+   private:
+    bool fine_;
+#else
+    explicit FineClock(int /*wait_ms*/) {}
+#endif
 };
 
 #ifdef _WIN32
@@ -770,8 +797,11 @@ int poll_sockets(std::span<PollSocket> sockets, int timeout_ms)
         return timeout_ms < 0 ? -1 : 0;
     }
 
-    if (fd_poll(entries.data(), entries.size(), timeout_ms) < 0)
-        return interrupted() ? 0 : -1;
+    {
+        [[maybe_unused]] const FineClock clock(timeout_ms);
+        if (fd_poll(entries.data(), entries.size(), timeout_ms) < 0)
+            return interrupted() ? 0 : -1;
+    }
 
     int ready = 0;
     for (size_t i = 0; i < sockets.size(); ++i)

@@ -824,6 +824,16 @@ def test_anim_stop_turns_live_redraw_off(session):
     assert _doc(session, fig.id)["live_fps"] == 0.0
 
 
+def test_a_frame_pacer_keeps_its_rate(session):
+    """Windows rounds a wait up to its next clock tick, 15.6 ms apart, unless it is
+    asked for a finer clock: 30 fps ran at 21."""
+    from spectra import FramePacer
+
+    pacer = FramePacer(fps=100)
+    frames = sorted(pacer.pace(session) for _ in range(31))
+    assert frames[15] < 0.0135
+
+
 def test_topic_subscription_follows_data(backend_session):
     from spectra import _codec as codec
     from spectra.topic import Publisher

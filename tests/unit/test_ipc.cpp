@@ -705,6 +705,25 @@ TEST(IpcTransport, PollWithoutSocketsWaits)
     EXPECT_GE(std::chrono::steady_clock::now() - start, std::chrono::milliseconds(25));
 }
 
+// Windows rounds a wait up to its next clock tick, 15.6 ms apart, unless it is
+// asked for a finer clock.
+TEST(IpcTransport, AShortPollIsShort)
+{
+    const std::string path = socket_path("test-short");
+    Server            server;
+    ASSERT_TRUE(server.listen(path));
+    std::vector<std::chrono::steady_clock::duration> waits;
+    for (int i = 0; i < 21; ++i)
+    {
+        PollSocket listening{.fd = server.listen_fd()};
+        const auto start = std::chrono::steady_clock::now();
+        EXPECT_EQ(poll_sockets({&listening, 1}, 5), 0);
+        waits.push_back(std::chrono::steady_clock::now() - start);
+    }
+    std::sort(waits.begin(), waits.end());
+    EXPECT_LT(waits[10], std::chrono::milliseconds(12));
+}
+
 TEST(IpcTransport, TryAcceptedConnectionWaitsForItsMessage)
 {
     const std::string path = socket_path("test-late");

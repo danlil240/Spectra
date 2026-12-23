@@ -4,6 +4,7 @@ Windows has them since 10 1803.  The connect goes through Winsock; everything
 after it works with the usual socket object.
 """
 
+import contextlib
 import ctypes
 import os
 import socket
@@ -13,6 +14,23 @@ from ctypes import wintypes
 # administrators, who own what an elevated process makes.
 _TRUSTED_OWNERS = ("S-1-5-18", "S-1-5-32-544")
 _MAX_SOCKET_PATH = 107
+
+
+_winmm = None
+
+
+@contextlib.contextmanager
+def fine_clock():
+    """Let waits inside end within a millisecond: Windows ends them at its next
+    clock tick, 15.6 ms apart, unless the program asks for a finer clock."""
+    global _winmm
+    if _winmm is None:
+        _winmm = ctypes.WinDLL("winmm")
+    _winmm.timeBeginPeriod(1)
+    try:
+        yield
+    finally:
+        _winmm.timeEndPeriod(1)
 
 
 def connect(sock: socket.socket, path: str) -> None:

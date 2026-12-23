@@ -102,6 +102,8 @@ impl Transport {
         self.stream
             .set_read_timeout(Some(timeout))
             .map_err(Error::Io)?;
+        #[cfg(windows)]
+        let fine_clock = crate::windows::FineClock::for_wait(timeout);
         let first = loop {
             match self.stream.read(&mut header[..1]) {
                 Ok(n) => break n,
@@ -110,6 +112,8 @@ impl Transport {
                 Err(e) => return Err(Error::connection(format!("receive failed: {e}"))),
             }
         };
+        #[cfg(windows)]
+        drop(fine_clock);
         if first == 0 {
             return Ok(Polled::Closed);
         }

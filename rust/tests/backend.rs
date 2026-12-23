@@ -454,6 +454,19 @@ fn backend_animation_ticks() {
     short.stop().unwrap();
 }
 
+/// Windows rounds a wait up to its next clock tick, 15.6 ms apart, unless it is
+/// asked for a finer clock.
+#[test]
+fn a_frame_pacer_keeps_its_rate() {
+    let Some((s, _guard)) = session() else {
+        return;
+    };
+    let mut pacer = FramePacer::new(100.0);
+    let mut frames: Vec<f64> = (0..31).map(|_| pacer.pace(&s).unwrap()).collect();
+    frames.sort_by(f64::total_cmp);
+    assert!(frames[15] < 0.0135, "{:.1} ms", frames[15] * 1e3);
+}
+
 #[test]
 fn an_animation_ends_with_its_window() {
     let Some((s, _g)) = session() else { return };

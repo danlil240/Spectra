@@ -375,13 +375,13 @@ class Session:
         import time
 
         for anim in list(self._animators):
-            anim._tick_if_due(time.monotonic())
+            anim._tick_if_due(time.perf_counter())
 
     def _animator_wait(self, limit: float) -> float:
         """Seconds until the next animator frame is due, at most ``limit``."""
         import time
 
-        now = time.monotonic()
+        now = time.perf_counter()
         wait = limit
         for anim in self._animators:
             wait = min(wait, max(anim._seconds_until_due(now), 0.0))

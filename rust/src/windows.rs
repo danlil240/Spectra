@@ -7,6 +7,7 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, AsRawSocket, FromRawHandle, OwnedHandle};
 use std::path::Path;
 use std::ptr;
+use std::time::Duration;
 
 type Handle = *mut c_void;
 type Sid = *mut c_void;
@@ -49,10 +50,36 @@ extern "system" {
     fn GetFileInformationByHandleEx(file: Handle, class: i32, info: *mut c_void, size: u32) -> i32;
 }
 
+#[link(name = "winmm")]
+extern "system" {
+    fn timeBeginPeriod(period_ms: u32) -> u32;
+    fn timeEndPeriod(period_ms: u32) -> u32;
+}
+
 #[link(name = "ws2_32")]
 extern "system" {
     fn WSAPoll(sockets: *mut PollFd, count: u32, timeout_ms: i32) -> i32;
     fn recv(socket: usize, buffer: *mut u8, len: i32, flags: i32) -> i32;
+}
+
+/// Windows ends a wait at its next clock tick, 15.6 ms apart, unless the
+/// program asks for a finer clock; it has one while this value lives.
+pub(crate) struct FineClock(());
+
+impl FineClock {
+    /// For a wait of `timeout`; idle loops, which wait longer, do not need one.
+    pub(crate) fn for_wait(timeout: Duration) -> Option<Self> {
+        (timeout < Duration::from_millis(50)).then(|| {
+            unsafe { timeBeginPeriod(1) };
+            FineClock(())
+        })
+    }
+}
+
+impl Drop for FineClock {
+    fn drop(&mut self) {
+        unsafe { timeEndPeriod(1) };
+    }
 }
 
 /// Opens the file itself, also when it is a socket or a link, to look at it.

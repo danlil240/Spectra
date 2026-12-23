@@ -1,5 +1,6 @@
 """Message framing for the Spectra IPC protocol: over a socket, or in this process."""
 
+import contextlib
 import ctypes
 import select
 import socket
@@ -34,6 +35,24 @@ def connect_unix_socket(path: str, timeout: Optional[float]) -> socket.socket:
         sock.close()
         raise
     return sock
+
+
+def clock_for(seconds: float):
+    """A context in which a wait of *seconds* ends on time, also on Windows.
+
+    Idle loops wait 0.1 s and need no more than the clock Windows has anyway.
+    """
+    if sys.platform == "win32" and 0 < seconds < 0.1:
+        from . import _windows
+
+        return _windows.fine_clock()
+    return contextlib.nullcontext()
+
+
+def sleep(seconds: float) -> None:
+    """time.sleep(), which Python before 3.11 ends late on Windows."""
+    with clock_for(seconds):
+        time.sleep(seconds)
 
 
 class Transport:
@@ -105,7 +124,8 @@ class Transport:
 
         Raises ValueError or OSError when the connection is closed.
         """
-        return bool(select.select([self.fileno()], [], [], timeout)[0])
+        with clock_for(timeout):
+            return bool(select.select([self.fileno()], [], [], timeout)[0])
 
     def send(
         self,
@@ -296,7 +316,7 @@ class LocalTransport:
         if not self.is_open:
             raise ValueError("The session is closed")
         if not self._replies:
-            time.sleep(timeout)
+            sleep(timeout)
         return bool(self._replies)
 
     def send(

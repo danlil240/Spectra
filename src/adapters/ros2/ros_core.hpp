@@ -100,7 +100,8 @@ class RosCore
     void set_error_handler(RosErrorFn fn);
 
     // App thread, once per main-loop pass: hands the topics that appeared or
-    // left since the last call to every topic-events listener.
+    // left since the last call to every topic-events listener, and lets the TF
+    // subscriptions follow their publishers.
     void poll();
 
     // Shutdown in three steps, so that the owner can release its own

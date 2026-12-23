@@ -68,13 +68,20 @@ bool RosCore::init(int argc, char** argv)
     if (!init_node(argc, argv))
         return false;
 
+    tf_.set_node(bridge_->node());
+
     discovery_ = std::make_unique<TopicDiscovery>(bridge_->node());
     discovery_->set_self_node_name(bridge_->node()->get_fully_qualified_name());
     discovery_->set_error_handler(error_fn_);
     discovery_->set_topic_callback([this](const TopicInfo& info, bool added)
                                    { queue_topic_event(RosTopicEvent{info, added}); });
     // A publisher that appears later, or restarts, may offer another QoS.
-    discovery_->set_refresh_done_callback([hub = bridge_->hub()]() { hub->update_qos(); });
+    discovery_->set_refresh_done_callback(
+        [this, hub = bridge_->hub()]()
+        {
+            hub->update_qos();
+            tf_.check_publishers();
+        });
 
     service_caller_ =
         std::make_unique<ServiceCaller>(bridge_->node(), intr_.get(), discovery_.get());
@@ -82,7 +89,6 @@ bool RosCore::init(int argc, char** argv)
     log_viewer_ = std::make_unique<RosLogViewer>(bridge_->node());
     log_viewer_->subscribe();
 
-    tf_.set_node(bridge_->node());
     tf_.start();
 
     bag_player_       = std::make_unique<BagPlayer>(*intr_);
@@ -148,6 +154,8 @@ void RosCore::install_arrival_observer()
 
 void RosCore::poll()
 {
+    tf_.update();
+
     std::vector<RosTopicEvent> events;
     {
         std::lock_guard<std::mutex> lk(topic_events_mutex_);

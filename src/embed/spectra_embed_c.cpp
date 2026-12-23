@@ -327,9 +327,8 @@ static void set_last_error(std::string msg) noexcept
 
 static void report_bad_argument() noexcept
 {
-    set_last_error(
-        "invalid argument: NULL, an empty or wrong size, or a handle of another kind "
-        "(such as 3D axes in a 2D call)");
+    set_last_error("invalid argument: NULL, an empty or wrong size, or a handle of another kind "
+                   "(such as 3D axes in a 2D call)");
 }
 
 template <typename R, typename F>
@@ -483,7 +482,11 @@ static spectra::TextAnnotation* c_annotation_at(SpectraAxes* ax, int index)
 // ── Series bodies, for float and double samples ──────────────────────────────
 
 template <typename T>
-static SpectraSeries* add_line(SpectraAxes* ax, const T* x, const T* y, uint32_t n, const char* label)
+static SpectraSeries* add_line(SpectraAxes* ax,
+                               const T*     x,
+                               const T*     y,
+                               uint32_t     n,
+                               const char*  label)
 {
     if (!ax || !ax->axes_2d || (n > 0 && (!x || !y)))
         return nullptr;
@@ -509,7 +512,72 @@ static SpectraSeries* add_scatter(SpectraAxes* ax,
 }
 
 template <typename T>
-static void set_samples(SpectraSeries* s, const T* x, bool set_x, const T* y, bool set_y, uint32_t n)
+static SpectraSeries* named(SpectraAxes* ax, T& series, const char* label)
+{
+    if (label && label[0] != '\0')
+        series.label(label);
+    return series_handle(ax->owner, &series);
+}
+
+template <typename T>
+static SpectraSeries* add_line_3d(SpectraAxes* ax,
+                                  const T*     x,
+                                  const T*     y,
+                                  const T*     z,
+                                  uint32_t     n,
+                                  const char*  label)
+{
+    if (!ax || !ax->axes_3d || !x || !y || !z || n == 0)
+        return nullptr;
+    return named(ax, ax->axes_3d->line3d(samples(x, n), samples(y, n), samples(z, n)), label);
+}
+
+template <typename T>
+static SpectraSeries* add_scatter_3d(SpectraAxes* ax,
+                                     const T*     x,
+                                     const T*     y,
+                                     const T*     z,
+                                     uint32_t     n,
+                                     const char*  label)
+{
+    if (!ax || !ax->axes_3d || !x || !y || !z || n == 0)
+        return nullptr;
+    return named(ax, ax->axes_3d->scatter3d(samples(x, n), samples(y, n), samples(z, n)), label);
+}
+
+template <typename T>
+static SpectraSeries* add_surface(SpectraAxes* ax,
+                                  const T*     x_grid,
+                                  uint32_t     nx,
+                                  const T*     y_grid,
+                                  uint32_t     ny,
+                                  const T*     z_values,
+                                  const char*  label)
+{
+    if (!ax || !ax->axes_3d || !x_grid || !y_grid || !z_values || nx == 0 || ny == 0)
+        return nullptr;
+    const std::span<const T> z(z_values, static_cast<size_t>(nx) * ny);
+    return named(ax, ax->axes_3d->surface(samples(x_grid, nx), samples(y_grid, ny), z), label);
+}
+
+template <typename T>
+static void replace_z(SpectraSeries* s, const T* z, uint32_t n)
+{
+    if (!s || !s->ptr || !z || n == 0)
+        return report_bad_argument();
+    if (auto* l3 = dynamic_cast<spectra::LineSeries3D*>(s->ptr))
+        l3->set_z(samples(z, n));
+    else if (auto* s3 = dynamic_cast<spectra::ScatterSeries3D*>(s->ptr))
+        s3->set_z(samples(z, n));
+}
+
+template <typename T>
+static void set_samples(SpectraSeries* s,
+                        const T*       x,
+                        bool           set_x,
+                        const T*       y,
+                        bool           set_y,
+                        uint32_t       n)
 {
     if (!s || !s->ptr || (n > 0 && (!x || !y)))
         return report_bad_argument();
@@ -718,18 +786,18 @@ extern "C"
     SpectraSeries* spectra_axes_line(SpectraAxes* ax,
                                      const float* x,
                                      const float* y,
-                                     uint32_t count,
-                                     const char* label)
+                                     uint32_t     count,
+                                     const char*  label)
     {
         auto body = [&]() { return add_line(ax, x, y, count, label); };
         return c_guard<SpectraSeries*>(nullptr, body);
     }
 
-    SpectraSeries* spectra_axes_line_f64(SpectraAxes* ax,
+    SpectraSeries* spectra_axes_line_f64(SpectraAxes*  ax,
                                          const double* x,
                                          const double* y,
-                                         uint32_t count,
-                                         const char* label)
+                                         uint32_t      count,
+                                         const char*   label)
     {
         auto body = [&]() { return add_line(ax, x, y, count, label); };
         return c_guard<SpectraSeries*>(nullptr, body);
@@ -738,18 +806,18 @@ extern "C"
     SpectraSeries* spectra_axes_scatter(SpectraAxes* ax,
                                         const float* x,
                                         const float* y,
-                                        uint32_t count,
-                                        const char* label)
+                                        uint32_t     count,
+                                        const char*  label)
     {
         auto body = [&]() { return add_scatter(ax, x, y, count, label); };
         return c_guard<SpectraSeries*>(nullptr, body);
     }
 
-    SpectraSeries* spectra_axes_scatter_f64(SpectraAxes* ax,
+    SpectraSeries* spectra_axes_scatter_f64(SpectraAxes*  ax,
                                             const double* x,
                                             const double* y,
-                                            uint32_t count,
-                                            const char* label)
+                                            uint32_t      count,
+                                            const char*   label)
     {
         auto body = [&]() { return add_scatter(ax, x, y, count, label); };
         return c_guard<SpectraSeries*>(nullptr, body);
@@ -782,7 +850,10 @@ extern "C"
         c_guard_void([&]() { set_samples(s, y, false, y, true, count); });
     }
 
-    void spectra_series_set_data_f64(SpectraSeries* s, const double* x, const double* y, uint32_t count)
+    void spectra_series_set_data_f64(SpectraSeries* s,
+                                     const double*  x,
+                                     const double*  y,
+                                     uint32_t       count)
     {
         c_guard_void([&]() { set_samples(s, x, true, y, true, count); });
     }
@@ -873,7 +944,10 @@ extern "C"
         c_guard_void([&]() { append_samples(s, &x, &y, 1); });
     }
 
-    void spectra_series_append_data(SpectraSeries* s, const float* x, const float* y, uint32_t count)
+    void spectra_series_append_data(SpectraSeries* s,
+                                    const float*   x,
+                                    const float*   y,
+                                    uint32_t       count)
     {
         c_guard_void([&]() { append_samples(s, x, y, count); });
     }
@@ -883,7 +957,10 @@ extern "C"
         c_guard_void([&]() { append_samples(s, &x, &y, 1); });
     }
 
-    void spectra_series_append_data_f64(SpectraSeries* s, const double* x, const double* y, uint32_t count)
+    void spectra_series_append_data_f64(SpectraSeries* s,
+                                        const double*  x,
+                                        const double*  y,
+                                        uint32_t       count)
     {
         c_guard_void([&]() { append_samples(s, x, y, count); });
     }
@@ -1026,15 +1103,7 @@ extern "C"
                                        uint32_t     count,
                                        const char*  label)
     {
-        auto body = [&]() -> SpectraSeries*
-        {
-            if (!ax || !ax->axes_3d || !x || !y || !z || count == 0)
-                return nullptr;
-            auto& series = ax->axes_3d->line3d({x, count}, {y, count}, {z, count});
-            if (label && label[0] != '\0')
-                series.label(label);
-            return series_handle(ax->owner, &series);
-        };
+        auto body = [&]() { return add_line_3d(ax, x, y, z, count, label); };
         return c_guard<SpectraSeries*>(nullptr, body);
     }
 
@@ -1045,15 +1114,7 @@ extern "C"
                                           uint32_t     count,
                                           const char*  label)
     {
-        auto body = [&]() -> SpectraSeries*
-        {
-            if (!ax || !ax->axes_3d || !x || !y || !z || count == 0)
-                return nullptr;
-            auto& series = ax->axes_3d->scatter3d({x, count}, {y, count}, {z, count});
-            if (label && label[0] != '\0')
-                series.label(label);
-            return series_handle(ax->owner, &series);
-        };
+        auto body = [&]() { return add_scatter_3d(ax, x, y, z, count, label); };
         return c_guard<SpectraSeries*>(nullptr, body);
     }
 
@@ -1065,32 +1126,52 @@ extern "C"
                                        const float* z_values,
                                        const char*  label)
     {
-        auto body = [&]() -> SpectraSeries*
-        {
-            if (!ax || !ax->axes_3d || !x_grid || !y_grid || !z_values || nx == 0 || ny == 0)
-                return nullptr;
-            auto& series = ax->axes_3d->surface({x_grid, nx},
-                                                {y_grid, ny},
-                                                {z_values, static_cast<size_t>(nx) * ny});
-            if (label && label[0] != '\0')
-                series.label(label);
-            return series_handle(ax->owner, &series);
-        };
+        auto body = [&]() { return add_surface(ax, x_grid, nx, y_grid, ny, z_values, label); };
         return c_guard<SpectraSeries*>(nullptr, body);
     }
 
     void spectra_series_set_z(SpectraSeries* s, const float* z, uint32_t count)
     {
-        auto body = [&]()
-        {
-            if (!s || !s->ptr || !z || count == 0)
-                return report_bad_argument();
-            if (auto* l3 = dynamic_cast<spectra::LineSeries3D*>(s->ptr))
-                l3->set_z({z, count});
-            else if (auto* s3 = dynamic_cast<spectra::ScatterSeries3D*>(s->ptr))
-                s3->set_z({z, count});
-        };
-        c_guard_void(body);
+        c_guard_void([&]() { replace_z(s, z, count); });
+    }
+
+    SpectraSeries* spectra_axes3d_line_f64(SpectraAxes*  ax,
+                                           const double* x,
+                                           const double* y,
+                                           const double* z,
+                                           uint32_t      count,
+                                           const char*   label)
+    {
+        auto body = [&]() { return add_line_3d(ax, x, y, z, count, label); };
+        return c_guard<SpectraSeries*>(nullptr, body);
+    }
+
+    SpectraSeries* spectra_axes3d_scatter_f64(SpectraAxes*  ax,
+                                              const double* x,
+                                              const double* y,
+                                              const double* z,
+                                              uint32_t      count,
+                                              const char*   label)
+    {
+        auto body = [&]() { return add_scatter_3d(ax, x, y, z, count, label); };
+        return c_guard<SpectraSeries*>(nullptr, body);
+    }
+
+    SpectraSeries* spectra_axes3d_surf_f64(SpectraAxes*  ax,
+                                           const double* x_grid,
+                                           uint32_t      nx,
+                                           const double* y_grid,
+                                           uint32_t      ny,
+                                           const double* z_values,
+                                           const char*   label)
+    {
+        auto body = [&]() { return add_surface(ax, x_grid, nx, y_grid, ny, z_values, label); };
+        return c_guard<SpectraSeries*>(nullptr, body);
+    }
+
+    void spectra_series_set_z_f64(SpectraSeries* s, const double* z, uint32_t count)
+    {
+        c_guard_void([&]() { replace_z(s, z, count); });
     }
 
     void spectra_series_set_colormap(SpectraSeries* s, int colormap)

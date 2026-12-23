@@ -429,6 +429,7 @@ set(SPECTRA_UNIT_TESTS
     test_tab_drag_start
     test_qt_resize_throttle
     test_raster_sink
+    test_exact_samples_3d
 )
 
 # Mock transform plugin — shared library loaded by test_plugin_transforms

@@ -1277,6 +1277,45 @@ TEST(EmbedCApi, WrongArgumentsLeaveAMessage)
     EXPECT_STRNE(spectra_last_error(), "");
 }
 
+// 1 cm steps at a northing of 5250 km are lost in floats.
+TEST(EmbedCApi, ThreeDimensionalDoublesAreDrawnAsTheyAre)
+{
+    const std::vector<double> x       = {0.0, 0.01, 0.02, 0.03};
+    const std::vector<double> n       = {5250000.00, 5250000.01, 5250000.02, 5250000.03};
+    const auto                picture = [&](auto&& add) -> std::vector<uint8_t>
+    {
+        SpectraEmbed*        e = spectra_embed_create(400, 300);
+        std::vector<uint8_t> pixels(400 * 300 * 4);
+        if (spectra_embed_is_valid(e) == 0
+            || !add(spectra_figure_subplot3d(spectra_embed_figure(e), 1, 1, 1))
+            || spectra_embed_render(e, pixels.data()) == 0)
+            pixels.clear();
+        spectra_embed_destroy(e);
+        return pixels;
+    };
+    const std::vector<float> xf(x.begin(), x.end()), nf(n.begin(), n.end());
+    const auto               exact = picture(
+        [&](SpectraAxes* ax)
+        { return spectra_axes3d_line_f64(ax, x.data(), n.data(), x.data(), 4, "a") != nullptr; });
+    if (exact.empty())
+        GTEST_SKIP() << "No Vulkan device";
+    const auto rounded = picture(
+        [&](SpectraAxes* ax)
+        { return spectra_axes3d_line(ax, xf.data(), nf.data(), xf.data(), 4, "a") != nullptr; });
+    EXPECT_TRUE(exact != rounded);
+
+    CSurface     s;
+    SpectraAxes* ax = spectra_figure_subplot3d(s.figure, 1, 1, 1);
+    EXPECT_EQ(spectra_axes3d_scatter_f64(ax, x.data(), nullptr, x.data(), 4, "a"), nullptr);
+    SpectraSeries* dots = spectra_axes3d_scatter_f64(ax, x.data(), n.data(), x.data(), 4, "a");
+    ASSERT_NE(dots, nullptr);
+    const auto before = s.picture();
+    spectra_series_set_z_f64(dots, n.data(), 4);
+    EXPECT_TRUE(s.picture() != before);
+    const std::vector<double> z(16, 0.5);
+    EXPECT_NE(spectra_axes3d_surf_f64(ax, x.data(), 4, n.data(), 4, z.data(), "s"), nullptr);
+}
+
 TEST(EmbedCApi, TheFigureTitleIsShownOnce)
 {
     CSurface titled_after;

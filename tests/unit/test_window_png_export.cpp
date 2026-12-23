@@ -237,7 +237,7 @@ TEST_F(ServiceWindowExports, WindowScreenshotRequestWaitsForItsWindow)
 TEST_F(ServiceWindowExports, FilesThatCannotBeWrittenAreReported)
 {
     spectra::FigureRegistry registry;
-    const auto              a = add_figure(registry, "a");
+    const auto              a   = add_figure(registry, "a");
     const std::string       svg = (dir_ / "gone" / "a.svg").string();
     const std::string       pdf = (dir_ / "gone" / "a.pdf").string();
     fs::create_directories(dir_ / "gone");

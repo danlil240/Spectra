@@ -516,13 +516,13 @@ TEST(Axes3DDraws, EveryTypeIsFoundAndListsWhatItDraws)
                 module->build(
                     SeriesView{.series = *s, .color = s->color(), .background = colors::white},
                     draws);
-                const Series3DGeometry g = module->geometry(*s);
+                const Series3DGeometry g = module->geometry(*s, {});
                 for (const Series3DPrimitive& p : draws)
                 {
                     using Kind = Series3DPrimitive::Kind;
                     if (p.kind == Kind::FloorLines)
                     {
-                        EXPECT_FALSE(module->floor_lines(*s).empty()) << module->name;
+                        EXPECT_FALSE(module->floor_lines(*s, {}).empty()) << module->name;
                         continue;
                     }
                     const size_t size = p.kind == Kind::Triangles ? g.triangles.size()

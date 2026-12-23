@@ -2864,12 +2864,8 @@ void DataInteraction::append_overlay_snapshot(const OverlaySnapshot& snapshot, F
                     }
                 }
             }
-            markers_.add_3d(static_cast<float>(me.data_x),
-                            static_cast<float>(me.data_y),
-                            me.data_z,
-                            series_ptr,
-                            me.point_index,
-                            axes3d_ptr);
+            markers_
+                .add_3d(me.data_x, me.data_y, me.data_z, series_ptr, me.point_index, axes3d_ptr);
             continue;
         }
 

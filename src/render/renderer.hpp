@@ -633,6 +633,10 @@ class Renderer
         // Series::change_generation() it was computed from (0: never).
         vec3     centroid{0.0f, 0.0f, 0.0f};
         uint64_t centroid_generation = 0;
+        // ... of each of a ShapeSeries3D's shape_ranges().
+        std::vector<vec3> shape_centroids;
+        // Positions of a 3D series were uploaded relative to this.
+        vec3 origin3d;
         // ImageSeries: value (or RGBA) texture and colormap lookup table.
         // Replaced via destroy_texture (deferred by the backend) and freed by
         // destroy_series_buffers on the render thread.
@@ -674,8 +678,8 @@ class Renderer
         // Line2D drawn from derived geometry (step corners and/or M4
         // decimation): the ssbo holds line_vertex_count line vertices, then
         // (steps with markers) the data points for the markers at marker_base.
-        bool      line_transformed  = false;
-        bool      line_decimated    = false;
+        bool line_transformed = false;
+        bool line_decimated   = false;
         // The line vertices are the data points from line_window_first on.
         bool      line_window       = false;
         uint32_t  line_window_first = 0;
@@ -800,8 +804,10 @@ class Renderer
     // Incremented by begin_render_pass(); tags per-pass state such as
     // SeriesGpuData::sorted_ready_serial.
     uint64_t render_pass_serial_ = 0;
-    // Data z of the 3D box floor (back z pane) the current axes' surface
-    // contour projections are drawn on; set per 3D axes before its series.
+    // Axes3DView::origin of the 3D axes being drawn.
+    vec3 origin3d_;
+    // Data z (from that origin) of the 3D box floor (back z pane) the current axes'
+    // surface contour projections are drawn on; set per 3D axes before its series.
     float contour_floor_z_ = 0.0f;
 
     // Sorts the triangles of @p series' translucent ranges back to front for

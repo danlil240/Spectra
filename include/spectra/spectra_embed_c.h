@@ -319,6 +319,29 @@ extern "C"
     /* Update Z data for a 3D line/scatter series. */
     void spectra_series_set_z(SpectraSeries* s, const float* z, uint32_t count);
 
+    /* The same with double values, for positions far from zero such as map
+     * coordinates in metres. */
+    SpectraSeries* spectra_axes3d_line_f64(SpectraAxes*  ax,
+                                           const double* x,
+                                           const double* y,
+                                           const double* z,
+                                           uint32_t      count,
+                                           const char*   label);
+    SpectraSeries* spectra_axes3d_scatter_f64(SpectraAxes*  ax,
+                                              const double* x,
+                                              const double* y,
+                                              const double* z,
+                                              uint32_t      count,
+                                              const char*   label);
+    SpectraSeries* spectra_axes3d_surf_f64(SpectraAxes*  ax,
+                                           const double* x_grid,
+                                           uint32_t      nx,
+                                           const double* y_grid,
+                                           uint32_t      ny,
+                                           const double* z_values,
+                                           const char*   label);
+    void           spectra_series_set_z_f64(SpectraSeries* s, const double* z, uint32_t count);
+
     /* Set colormap (SPECTRA_CMAP_*) — applies to surface series. */
     void spectra_series_set_colormap(SpectraSeries* s, int colormap);
 

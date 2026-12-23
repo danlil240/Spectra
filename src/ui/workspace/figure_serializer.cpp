@@ -484,7 +484,7 @@ static bool read_shape3d(BinaryReader& r, ShapeDef3D& d, std::streampos end)
     const std::streampos rec_end = r.tell() + static_cast<std::streamoff>(len);
     const uint8_t        type    = r.read_u8();
     d.shape_color                = r.read_color();
-    for (float& p : d.params)
+    for (double& p : d.params)
         p = r.read_f32();
     d.segments               = std::clamp(r.read_i32(), SHAPE_MIN_SEGMENTS, SHAPE_MAX_SEGMENTS);
     d.arrow_head_length_frac = r.read_f32();
@@ -688,7 +688,7 @@ bool FigureSerializer::save(std::ostream& f, const Figure& figure, const Overlay
             auto mpos = w.begin_chunk(TAG_MARKER_EXT);
             w.write_f64(m.data_x);
             w.write_f64(m.data_y);
-            w.write_f32(m.data_z);
+            w.write_f32(static_cast<float>(m.data_z));
             w.write_u8(m.is_3d ? 1 : 0);
             w.write_string(m.series_label);
             w.write_u32(static_cast<uint32_t>(m.point_index));

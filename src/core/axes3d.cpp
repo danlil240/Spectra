@@ -188,7 +188,7 @@ bool Axes3D::compute_auto_limits(vec3& lo, vec3& hi) const
     for (int i = 0; i < 3; ++i)
     {
         const double mag = std::max(std::abs(global_min[i]), std::abs(global_max[i]));
-        if (!(extent[i] > 0.0) || extent[i] <= mag * 1e-6)
+        if (!(extent[i] > 0.0) || extent[i] <= mag * 1e-12)
         {
             // Flat along this axis: pad by 5% of the magnitude, or 0.5 at zero.
             pad[i] = mag > 0.0 ? mag * 0.05 : 0.5;
@@ -425,7 +425,26 @@ mat4 Axes3D::projection_matrix(const Rect& vp) const
     return proj;
 }
 
-mat4 Axes3D::data_to_normalized_matrix() const
+vec3 Axes3D::draw_origin() const
+{
+    vec3             origin;
+    const AxisLimits limits[3] = {x_limits(), y_limits(), z_limits()};
+    for (int a = 0; a < 3; ++a)
+    {
+        const double range  = std::abs(limits[a].max - limits[a].min);
+        const double centre = 0.5 * (limits[a].min + limits[a].max);
+        // Within this many ranges of zero a float is off by less than a tenth of
+        // a pixel.
+        if (!(range > 0.0) || !std::isfinite(centre) || std::abs(centre) <= 1024.0 * range)
+            continue;
+        // On a grid of 1 to 256 ranges, so that it seldom changes.
+        const double step = std::exp2(8.0 * std::ceil(std::log2(range) / 8.0));
+        origin[a]         = std::round(centre / step) * step;
+    }
+    return origin;
+}
+
+mat4 Axes3D::data_to_normalized_matrix(const vec3& origin) const
 {
     auto xl = x_limits();
     auto yl = y_limits();
@@ -442,9 +461,9 @@ mat4 Axes3D::data_to_normalized_matrix() const
     float  sz = zr > 1e-30 ? static_cast<float>((2.0 * hs) / zr) : 1.0f;
 
     // Center of data range
-    auto cx = static_cast<float>((xl.min + xl.max) * 0.5);
-    auto cy = static_cast<float>((yl.min + yl.max) * 0.5);
-    auto cz = static_cast<float>((zl.min + zl.max) * 0.5);
+    auto cx = static_cast<float>((xl.min + xl.max) * 0.5 - origin.x);
+    auto cy = static_cast<float>((yl.min + yl.max) * 0.5 - origin.y);
+    auto cz = static_cast<float>((zl.min + zl.max) * 0.5 - origin.z);
 
     // Model = Scale * Translate(-center)
     // result = S * (p - c) = S*p - S*c

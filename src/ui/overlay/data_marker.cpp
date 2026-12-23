@@ -87,9 +87,9 @@ bool DataMarkerManager::toggle_or_add(double        data_x,
     return true;
 }
 
-void DataMarkerManager::add_3d(float         data_x,
-                               float         data_y,
-                               float         data_z,
+void DataMarkerManager::add_3d(double        data_x,
+                               double        data_y,
+                               double        data_z,
                                const Series* series,
                                size_t        index,
                                const Axes3D* axes3d)
@@ -107,9 +107,9 @@ void DataMarkerManager::add_3d(float         data_x,
     markers_.push_back(m);
 }
 
-bool DataMarkerManager::toggle_or_add_3d(float         data_x,
-                                         float         data_y,
-                                         float         data_z,
+bool DataMarkerManager::toggle_or_add_3d(double        data_x,
+                                         double        data_y,
+                                         double        data_z,
                                          const Series* series,
                                          size_t        index,
                                          const Axes3D* axes3d)
@@ -199,18 +199,18 @@ void DataMarkerManager::refresh_from_series()
         {
             if (m.point_index < ls3->point_count())
             {
-                m.data_x = ls3->x_data()[m.point_index];
-                m.data_y = ls3->y_data()[m.point_index];
-                m.data_z = ls3->z_data()[m.point_index];
+                m.data_x = ls3->x_samples()[m.point_index];
+                m.data_y = ls3->y_samples()[m.point_index];
+                m.data_z = ls3->z_samples()[m.point_index];
             }
         }
         else if (const auto* ss3 = dynamic_cast<const ScatterSeries3D*>(s))
         {
             if (m.point_index < ss3->point_count())
             {
-                m.data_x = ss3->x_data()[m.point_index];
-                m.data_y = ss3->y_data()[m.point_index];
-                m.data_z = ss3->z_data()[m.point_index];
+                m.data_x = ss3->x_samples()[m.point_index];
+                m.data_y = ss3->y_samples()[m.point_index];
+                m.data_z = ss3->z_samples()[m.point_index];
             }
         }
     }
@@ -488,7 +488,15 @@ std::vector<TipBox> visible_tips_3d(const std::vector<DataMarker>& markers, cons
         t.index = i;
         t.sx    = proj.screen_x;
         t.sy    = proj.screen_y;
-        t.coord = std::format("{:.6g}, {:.6g}, {:.6g}", m.data_x, m.data_y, m.data_z);
+        // Digits enough to tell two points of the axes apart.
+        const auto text = [](double v, AxisLimits l)
+        {
+            const double span   = std::max(std::abs(l.max - l.min), 1e-300);
+            const int    digits = static_cast<int>(std::ceil(std::log10(std::abs(v) / span))) + 4;
+            return std::format("{:.{}g}", v, v != 0.0 ? std::clamp(digits, 6, 15) : 6);
+        };
+        t.coord = text(m.data_x, axes3d.x_limits()) + ", " + text(m.data_y, axes3d.y_limits())
+                  + ", " + text(m.data_z, axes3d.z_limits());
         place_tip(t, m.series_label, k, axes3d.viewport(), {});
         tips.push_back(std::move(t));
     }

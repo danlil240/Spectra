@@ -618,6 +618,53 @@ TEST(SvgExport, ThreeDAxesAreProjectedNotBlank)
     EXPECT_NE(svg.find("class=\"axis-arrow\""), std::string::npos);
 }
 
+// Doubles far from zero are drawn where the same data around zero is.
+TEST(SvgExport, ThreeDDataFarFromZeroIsNotRounded)
+{
+    // The numbers in the paths of the box, the line and the surface.
+    const auto numbers = [](double at)
+    {
+        Figure     fig({.width = 800, .height = 600});
+        auto&      ax    = fig.subplot3d(1, 1, 1);
+        const auto moved = [at](std::vector<double> v)
+        {
+            for (double& d : v)
+                d += at;
+            return v;
+        };
+        const auto x = moved({-1.0, 0.0, 1.0});
+        ax.line3d(x, moved({-1.0, 0.5, 1.0}), moved({0.0, 1.0, 0.5}));
+        ax.surface(x, x, moved({0.0, 0.25, 0.0, 0.25, 1.0, 0.25, 0.0, 0.25, 0.0}));
+        ax.xlim(at - 1.0, at + 1.0);
+        ax.ylim(at - 1.0, at + 1.0);
+        ax.zlim(at - 1.0, at + 1.0);
+        fig.compute_layout();
+        const std::string   svg = SvgExporter::to_string(fig);
+        std::vector<double> out;
+        for (size_t d = svg.find(" d=\"", svg.find("<g class=\"box\"")); d != std::string::npos;
+             d        = svg.find(" d=\"", d + 1))
+            for (size_t i = d + 4; svg[i] != '"';)
+            {
+                char*        end = nullptr;
+                const double v   = std::strtod(&svg[i], &end);
+                if (end == &svg[i])
+                    ++i;
+                else
+                {
+                    out.push_back(v);
+                    i = static_cast<size_t>(end - svg.data());
+                }
+            }
+        return out;
+    };
+    const auto near_zero = numbers(0.0);
+    const auto far_away  = numbers(5250000.0);
+    EXPECT_GT(near_zero.size(), 20u);
+    ASSERT_EQ(near_zero.size(), far_away.size());
+    for (size_t i = 0; i < near_zero.size(); ++i)
+        EXPECT_NEAR(near_zero[i], far_away[i], 0.1);
+}
+
 // Issue #105: lighting_enabled(false) exports flat base colours, like the raster path.
 TEST(SvgExport, ThreeDLightingDisabledIsFlat)
 {

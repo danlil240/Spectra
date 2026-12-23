@@ -577,40 +577,40 @@ def _load_lib() -> ctypes.CDLL:
     _lib.spectra_series_set_histogram_gradient.restype = None
 
     # ── 3D series ─────────────────────────────────────────────────────────
-    _lib.spectra_axes3d_line.argtypes = [
+    _lib.spectra_axes3d_line_f64.argtypes = [
         ctypes.c_void_p,
-        ctypes.POINTER(ctypes.c_float),
-        ctypes.POINTER(ctypes.c_float),
-        ctypes.POINTER(ctypes.c_float),
+        ctypes.POINTER(ctypes.c_double),
+        ctypes.POINTER(ctypes.c_double),
+        ctypes.POINTER(ctypes.c_double),
         ctypes.c_uint32,
         ctypes.c_char_p,
     ]
-    _lib.spectra_axes3d_line.restype = ctypes.c_void_p
-    _lib.spectra_axes3d_scatter.argtypes = [
+    _lib.spectra_axes3d_line_f64.restype = ctypes.c_void_p
+    _lib.spectra_axes3d_scatter_f64.argtypes = [
         ctypes.c_void_p,
-        ctypes.POINTER(ctypes.c_float),
-        ctypes.POINTER(ctypes.c_float),
-        ctypes.POINTER(ctypes.c_float),
+        ctypes.POINTER(ctypes.c_double),
+        ctypes.POINTER(ctypes.c_double),
+        ctypes.POINTER(ctypes.c_double),
         ctypes.c_uint32,
         ctypes.c_char_p,
     ]
-    _lib.spectra_axes3d_scatter.restype = ctypes.c_void_p
-    _lib.spectra_axes3d_surf.argtypes = [
+    _lib.spectra_axes3d_scatter_f64.restype = ctypes.c_void_p
+    _lib.spectra_axes3d_surf_f64.argtypes = [
         ctypes.c_void_p,
-        ctypes.POINTER(ctypes.c_float),
+        ctypes.POINTER(ctypes.c_double),
         ctypes.c_uint32,
-        ctypes.POINTER(ctypes.c_float),
+        ctypes.POINTER(ctypes.c_double),
         ctypes.c_uint32,
-        ctypes.POINTER(ctypes.c_float),
+        ctypes.POINTER(ctypes.c_double),
         ctypes.c_char_p,
     ]
-    _lib.spectra_axes3d_surf.restype = ctypes.c_void_p
-    _lib.spectra_series_set_z.argtypes = [
+    _lib.spectra_axes3d_surf_f64.restype = ctypes.c_void_p
+    _lib.spectra_series_set_z_f64.argtypes = [
         ctypes.c_void_p,
-        ctypes.POINTER(ctypes.c_float),
+        ctypes.POINTER(ctypes.c_double),
         ctypes.c_uint32,
     ]
-    _lib.spectra_series_set_z.restype = None
+    _lib.spectra_series_set_z_f64.restype = None
     _lib.spectra_series_set_colormap.argtypes = [ctypes.c_void_p, ctypes.c_int]
     _lib.spectra_series_set_colormap.restype = None
     _lib.spectra_series_set_colormap_range.argtypes = [
@@ -1118,8 +1118,8 @@ class EmbedSeries:
 
     def set_z(self, z) -> None:
         """Update the Z data for a 3D line/scatter series."""
-        zp, zn = _to_float_ptr(z)
-        self._lib.spectra_series_set_z(self._handle, zp, zn)
+        zp, zn = _to_double_ptr(z)
+        self._lib.spectra_series_set_z_f64(self._handle, zp, zn)
 
     def _set_colormap_name(self, name: str) -> None:
         if not self._lib.spectra_series_set_colormap_name(
@@ -1422,24 +1422,24 @@ class EmbedAxes:
 
     def line3d(self, x, y, z, label: Optional[str] = None) -> EmbedSeries:
         """Add a 3D line series (requires a 3D subplot)."""
-        xp, n = _to_float_ptr(x)
-        yp, yn = _to_float_ptr(y)
-        zp, zn = _to_float_ptr(z)
+        xp, n = _to_double_ptr(x)
+        yp, yn = _to_double_ptr(y)
+        zp, zn = _to_double_ptr(z)
         assert n == yn == zn, f"x, y, z must have same length ({n}, {yn}, {zn})"
         lbl = label.encode("utf-8") if label else None
-        h = self._lib.spectra_axes3d_line(self._handle, xp, yp, zp, n, lbl)
+        h = self._lib.spectra_axes3d_line_f64(self._handle, xp, yp, zp, n, lbl)
         if not h:
             raise RuntimeError("Failed to create 3D line series")
         return EmbedSeries(h, self._surface)
 
     def scatter3d(self, x, y, z, label: Optional[str] = None) -> EmbedSeries:
         """Add a 3D scatter series (requires a 3D subplot)."""
-        xp, n = _to_float_ptr(x)
-        yp, yn = _to_float_ptr(y)
-        zp, zn = _to_float_ptr(z)
+        xp, n = _to_double_ptr(x)
+        yp, yn = _to_double_ptr(y)
+        zp, zn = _to_double_ptr(z)
         assert n == yn == zn, f"x, y, z must have same length ({n}, {yn}, {zn})"
         lbl = label.encode("utf-8") if label else None
-        h = self._lib.spectra_axes3d_scatter(self._handle, xp, yp, zp, n, lbl)
+        h = self._lib.spectra_axes3d_scatter_f64(self._handle, xp, yp, zp, n, lbl)
         if not h:
             raise RuntimeError("Failed to create 3D scatter series")
         return EmbedSeries(h, self._surface)
@@ -1451,12 +1451,12 @@ class EmbedAxes:
 
         ``z_values`` is row-major with ``len(x_grid) * len(y_grid)`` entries.
         """
-        xp, nx = _to_float_ptr(x_grid)
-        yp, ny = _to_float_ptr(y_grid)
-        zp, nz = _to_float_ptr(z_values)
+        xp, nx = _to_double_ptr(x_grid)
+        yp, ny = _to_double_ptr(y_grid)
+        zp, nz = _to_double_ptr(z_values)
         assert nz == nx * ny, f"z_values must have nx*ny entries ({nz} vs {nx*ny})"
         lbl = label.encode("utf-8") if label else None
-        h = self._lib.spectra_axes3d_surf(self._handle, xp, nx, yp, ny, zp, lbl)
+        h = self._lib.spectra_axes3d_surf_f64(self._handle, xp, nx, yp, ny, zp, lbl)
         if not h:
             raise RuntimeError("Failed to create 3D surface series")
         return EmbedSeries(h, self._surface)

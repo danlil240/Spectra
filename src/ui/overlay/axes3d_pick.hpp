@@ -28,17 +28,20 @@ class Axes3DProjector
     {
         if (vp_.w <= 0.0f || vp_.h <= 0.0f)
             return;
-        mvp_   = mat4_mul(axes.projection_matrix(vp_),
-                        mat4_mul(axes.camera().view_matrix(), axes.data_to_normalized_matrix()));
+        origin_ = axes.draw_origin();
+        mvp_    = mat4_mul(
+            axes.projection_matrix(vp_),
+            mat4_mul(axes.camera().view_matrix(), axes.data_to_normalized_matrix(origin_)));
         valid_ = true;
     }
 
-    Projected3DPoint operator()(const vec3& data_pos) const
+    Projected3DPoint operator()(const vec3& point) const
     {
         Projected3DPoint out;
         if (!valid_)
             return out;
 
+        const vec3  data_pos = point - origin_;
         const float clip_x =
             mvp_.m[0] * data_pos.x + mvp_.m[4] * data_pos.y + mvp_.m[8] * data_pos.z + mvp_.m[12];
         const float clip_y =
@@ -62,6 +65,7 @@ class Axes3DProjector
 
    private:
     Rect vp_;
+    vec3 origin_;
     mat4 mvp_   = mat4_identity();
     bool valid_ = false;
 };
@@ -77,9 +81,9 @@ struct Nearest3DPickCandidate
     bool          found       = false;
     const Series* series      = nullptr;
     size_t        point_index = 0;
-    float         data_x      = 0.0f;
-    float         data_y      = 0.0f;
-    float         data_z      = 0.0f;
+    double        data_x      = 0.0;
+    double        data_y      = 0.0;
+    double        data_z      = 0.0;
     float         screen_x    = 0.0f;
     float         screen_y    = 0.0f;
     float         distance_px = 0.0f;
@@ -243,9 +247,9 @@ inline Nearest3DPickCandidate pick_surface_3d_in_axes(const Axes3D& axes,
         best.found                = true;
         best.series               = series;
         best.point_index          = idx[k];
-        best.data_x               = static_cast<float>(sv.x);
-        best.data_y               = static_cast<float>(sv.y);
-        best.data_z               = static_cast<float>(sv.z);
+        best.data_x               = sv.x;
+        best.data_y               = sv.y;
+        best.data_z               = sv.z;
         best.distance_px          = 0.0f;
         best.ndc_depth            = hd;
         const Projected3DPoint sp = to_screen(sv);
@@ -257,12 +261,14 @@ inline Nearest3DPickCandidate pick_surface_3d_in_axes(const Axes3D& axes,
 
     // Data space -> screen, with the MVP computed once (wireframe picking
     // projects many grid vertices).
-    const auto& vp = axes.viewport();
+    const auto& vp   = axes.viewport();
+    const vec3  from = axes.draw_origin();
     const mat4  mvp =
         mat4_mul(axes.projection_matrix(vp),
-                 mat4_mul(axes.camera().view_matrix(), axes.data_to_normalized_matrix()));
-    auto project = [&](const vec3& p)
+                 mat4_mul(axes.camera().view_matrix(), axes.data_to_normalized_matrix(from)));
+    auto project = [&](const vec3& point)
     {
+        const vec3       p = point - from;
         Projected3DPoint out;
         const double     cx = mvp.m[0] * p.x + mvp.m[4] * p.y + mvp.m[8] * p.z + mvp.m[12];
         const double     cy = mvp.m[1] * p.x + mvp.m[5] * p.y + mvp.m[9] * p.z + mvp.m[13];
@@ -311,9 +317,9 @@ inline Nearest3DPickCandidate pick_surface_3d_in_axes(const Axes3D& axes,
         best.found                  = true;
         best.series                 = series;
         best.point_index            = nq ? iq : ip;
-        best.data_x                 = static_cast<float>(sv.x);
-        best.data_y                 = static_cast<float>(sv.y);
-        best.data_z                 = static_cast<float>(sv.z);
+        best.data_x                 = sv.x;
+        best.data_y                 = sv.y;
+        best.data_z                 = sv.z;
         best.distance_px            = dist;
         best.ndc_depth              = depth;
         best.screen_x               = svp.screen_x;
@@ -349,9 +355,9 @@ inline Nearest3DPickCandidate pick_surface_3d_in_axes(const Axes3D& axes,
         {
             const auto uc = static_cast<size_t>(std::max(surf->cols(), 0));
             const auto ur = static_cast<size_t>(std::max(surf->rows(), 0));
-            const auto xg = surf->x_grid();
-            const auto yg = surf->y_grid();
-            const auto zv = surf->z_values();
+            const auto xg = surf->x_grid_samples();
+            const auto yg = surf->y_grid_samples();
+            const auto zv = surf->z_samples();
             if (uc < 2 || ur < 2 || xg.size() < uc || yg.size() < ur || zv.size() < uc * ur)
                 continue;
             vec3 bmin, bmax;
@@ -471,7 +477,7 @@ inline Nearest3DPickCandidate pick_surface_3d_in_axes(const Axes3D& axes,
         }
         else if (auto* mesh = dynamic_cast<const MeshSeries*>(series_ptr.get()))
         {
-            const auto   v  = mesh->vertices();
+            const auto   v  = mesh->vertex_samples();
             const auto   ix = mesh->indices();
             const size_t nv = v.size() / 6;
             if (nv == 0 || ix.size() < 3)
@@ -529,15 +535,17 @@ inline Nearest3DPickCandidate pick_surface_3d_in_axes(const Axes3D& axes,
         }
         else if (auto* sh = dynamic_cast<const ShapeSeries3D*>(series_ptr.get()))
         {
-            const auto   v  = sh->vertices();
             const auto   ix = sh->indices();
-            const size_t nv = v.size() / 6;
+            const size_t nv = sh->vertex_count();
             if (nv == 0 || ix.size() < 3)
                 continue;
             vec3 bmin, bmax;
             sh->get_bounds(bmin, bmax);
             if (!ray_hits_aabb(bmin, bmax))
                 continue;
+            const std::vector<float> moved =
+                from == vec3{} ? std::vector<float>{} : sh->vertices_relative_to(from);
+            const auto v = from == vec3{} ? sh->vertices() : std::span<const float>(moved);
             for (size_t t = 0; t + 2 < ix.size(); t += 3)
             {
                 const size_t id[3] = {ix[t], ix[t + 1], ix[t + 2]};
@@ -545,7 +553,7 @@ inline Nearest3DPickCandidate pick_surface_3d_in_axes(const Axes3D& axes,
                     continue;
                 vec3 p[3];
                 for (int k = 0; k < 3; ++k)
-                    p[k] = {v[id[k] * 6], v[id[k] * 6 + 1], v[id[k] * 6 + 2]};
+                    p[k] = from + vec3{v[id[k] * 6], v[id[k] * 6 + 1], v[id[k] * 6 + 2]};
                 if (finite3(p[0]) && finite3(p[1]) && finite3(p[2]))
                     try_tri(series_ptr.get(), p[0], p[1], p[2], id);
             }
@@ -593,7 +601,7 @@ inline Nearest3DPickCandidate find_nearest_3d_in_axes(const Axes3D& axes,
     };
 
     const Axes3DProjector project(axes);
-    auto consider_point = [&](const Series* series, size_t index, float x, float y, float z)
+    auto consider_point = [&](const Series* series, size_t index, double x, double y, double z)
     {
         if (!in_box(x, y, z))
             return;
@@ -640,22 +648,22 @@ inline Nearest3DPickCandidate find_nearest_3d_in_axes(const Axes3D& axes,
 
         if (auto* sc = dynamic_cast<const ScatterSeries3D*>(series_ptr.get()))
         {
-            const auto xd = sc->x_data();
-            const auto yd = sc->y_data();
-            const auto zd = sc->z_data();
+            const auto xd = sc->x_samples();
+            const auto yd = sc->y_samples();
+            const auto zd = sc->z_samples();
             const auto n  = sc->point_count();
-            if (xd.empty() || yd.empty() || zd.empty())
+            if (n == 0)
                 continue;
             for (size_t i = 0; i < n; ++i)
                 consider_point(series_ptr.get(), i, xd[i], yd[i], zd[i]);
         }
         else if (auto* ls = dynamic_cast<const LineSeries3D*>(series_ptr.get()))
         {
-            const auto xd = ls->x_data();
-            const auto yd = ls->y_data();
-            const auto zd = ls->z_data();
+            const auto xd = ls->x_samples();
+            const auto yd = ls->y_samples();
+            const auto zd = ls->z_samples();
             const auto n  = ls->point_count();
-            if (xd.empty() || yd.empty() || zd.empty())
+            if (n == 0)
                 continue;
             Projected3DPoint prev_proj;
             bool             prev_valid = false;
@@ -699,9 +707,9 @@ inline Nearest3DPickCandidate find_nearest_3d_in_axes(const Axes3D& axes,
                             best_seg.found       = true;
                             best_seg.series      = series_ptr.get();
                             best_seg.point_index = (f >= 0.5f) ? i : (i - 1);
-                            best_seg.data_x      = static_cast<float>(ix);
-                            best_seg.data_y      = static_cast<float>(iy);
-                            best_seg.data_z      = static_cast<float>(iz);
+                            best_seg.data_x      = ix;
+                            best_seg.data_y      = iy;
+                            best_seg.data_z      = iz;
                             best_seg.screen_x    = px;
                             best_seg.screen_y    = py;
                             best_seg.ndc_depth   = depth;

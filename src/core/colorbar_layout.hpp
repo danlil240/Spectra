@@ -90,7 +90,11 @@ inline std::optional<Source> find_source(const AxesBase& axes)
                 continue;
             // surface3d.frag maps the data z over the series' effective
             // colormap range (explicit colormap_range, else the data z range).
-            return Source{sf->cmap(), Mapping::Surface, sf->colormap_min(), sf->colormap_max(), {}};
+            return Source{sf->cmap(),
+                          Mapping::Surface,
+                          sf->color_value_min(),
+                          sf->color_value_max(),
+                          {}};
         }
         if (const auto* img = dynamic_cast<const ImageSeries*>(sp.get()))
         {

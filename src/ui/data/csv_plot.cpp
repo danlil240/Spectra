@@ -36,55 +36,6 @@ std::vector<double> row_index(size_t n)
     return index;
 }
 
-// 3D series hold floats and have no origin of their own.  Coordinates that
-// floats would round to a coarse grid (GPS positions, UTM northings, epoch
-// times) are plotted from a round origin, which the axis label names.
-constexpr std::string_view ORIGIN_MARK = " \xE2\x88\x92 ";   // " - " with a minus sign
-
-// The origin an axis of an existing 3D plot has, from its label.
-double origin_in_label(const std::string& label)
-{
-    const size_t mark = label.rfind(ORIGIN_MARK);
-    if (mark == std::string::npos)
-        return 0.0;
-    const char*  text  = label.c_str() + mark + ORIGIN_MARK.size();
-    char*        end   = nullptr;
-    const double value = std::strtod(text, &end);
-    return end != text && *end == '\0' ? value : 0.0;
-}
-
-// The origin for these columns on one axis; 0 when floats hold them well.
-double plot3d_origin(const CsvData& data, const std::vector<int>& columns)
-{
-    double lo       = std::numeric_limits<double>::infinity();
-    double hi       = -lo;
-    bool   too_wide = false;
-    for (int c : columns)
-    {
-        double cl = 0.0;
-        double ch = 0.0;
-        if (!valid_column(data, c) || !csv_column_range(data, static_cast<size_t>(c), cl, ch))
-            continue;
-        const double ends[] = {cl, ch};
-        too_wide            = too_wide || detail::choose_data_origin(ends) != 0.0;
-        lo                  = std::min(lo, cl);
-        hi                  = std::max(hi, ch);
-    }
-    if (!too_wide || !(hi > lo))
-        return 0.0;
-    // Round at the decade above the range: 47.3977..47.3981 -> 47.39.
-    const double step = std::pow(10.0, std::floor(std::log10(hi - lo)) + 1.0);
-    return std::floor(lo / step + 1e-6) * step;
-}
-
-// "lat (deg) - 47.39": what the axis of a plot with that origin shows.
-std::string label_from_origin(const std::string& label, double origin)
-{
-    if (origin == 0.0)
-        return label;
-    return label + std::string(ORIGIN_MARK) + std::format("{:.12g}", origin);
-}
-
 // The y label for `columns` on one axes: the header of a single column, the
 // common unit of several, "" when they do not share one.
 std::string shared_y_label(const CsvData& data, const std::vector<int>& columns)
@@ -445,32 +396,22 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
                         [](const std::unique_ptr<Axes>& a) { return !a || a->series().empty(); });
         if (no_2d_data)
             fig.axes_mut().clear();
-        Axes3D& ax    = fig.subplot3d(1, 1, 1);
-        size_t  added = 0;
-        // New data goes where the plot already has its origin.
-        const bool   empty = ax.series().empty();
-        const double x0    = !empty  ? origin_in_label(ax.xlabel())
-                             : has_x ? plot3d_origin(data, {request.x_col})
-                                     : 0.0;
-        const double y0    = empty ? plot3d_origin(data, y_cols) : origin_in_label(ax.ylabel());
-        const double z0 =
-            empty ? plot3d_origin(data, {request.z_col}) : origin_in_label(ax.zlabel());
-        const std::vector<float> x = detail::to_float_offsets(
-            has_x ? data.columns[static_cast<size_t>(request.x_col)] : row_index(data.num_rows),
-            x0);
-        const std::vector<float> z = detail::to_float_offsets(data.columns[z_idx], z0);
+        Axes3D&                   ax    = fig.subplot3d(1, 1, 1);
+        size_t                    added = 0;
+        const std::vector<double> x =
+            has_x ? data.columns[static_cast<size_t>(request.x_col)] : row_index(data.num_rows);
         for (int c : y_cols)
         {
-            const size_t             yc = static_cast<size_t>(c);
-            const std::vector<float> y  = detail::to_float_offsets(data.columns[yc], y0);
-            ax.line3d(x, y, z).label(data.header(yc));
+            const size_t yc = static_cast<size_t>(c);
+            ax.line3d(std::span<const double>(x),
+                      std::span<const double>(data.columns[yc]),
+                      std::span<const double>(data.columns[z_idx]))
+                .label(data.header(yc));
             ++added;
         }
-        ax.xlabel(label_from_origin(
-            has_x ? data.header(static_cast<size_t>(request.x_col)) : std::string("row"),
-            x0));
-        ax.ylabel(label_from_origin(shared_y_label(data, y_cols), y0));
-        ax.zlabel(label_from_origin(data.header(z_idx), z0));
+        ax.xlabel(has_x ? data.header(static_cast<size_t>(request.x_col)) : std::string("row"));
+        ax.ylabel(shared_y_label(data, y_cols));
+        ax.zlabel(data.header(z_idx));
         ax.auto_fit();
         return added;
     }

@@ -2642,9 +2642,9 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const Figure& figure)
     }
 
     // Lighting (a zero light_dir selects the shader default), in normalized box space.
-    const Camera& cam = view.camera;
-    auto to_world  = [&](const vec3& p) { return mat4_mul_vec4(view.model, vec4{p, 1.0}).xyz(); };
-    auto model_dir = [&](const vec3& d)
+    const Camera& cam       = view.camera;
+    auto          to_world  = [&](const vec3& p) { return view.to_box(p); };
+    auto          model_dir = [&](const vec3& d)
     { return vec3_normalize(mat4_mul_vec4(view.model, vec4{d, 0.0}).xyz()); };
     vec3 ld = axes.lighting_enabled() ? axes.light_dir() : vec3{0, 0, 0};
     if (vec3_dot(ld, ld) < 0.001)
@@ -2798,12 +2798,12 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const Figure& figure)
                                  .background = st.background,
                                  .opacity    = s.opacity()},
                       draws);
-        const Series3DGeometry geo = module->geometry(s);
+        const Series3DGeometry geo = module->geometry(s, view.origin);
         const size_t           nv  = geo.vertices.size() / 6;
 
-        auto point  = [&](size_t i) { return vec3{geo.x[i], geo.y[i], geo.z[i]}; };
+        auto point  = [&](size_t i) { return view.origin + vec3{geo.x[i], geo.y[i], geo.z[i]}; };
         auto vertex = [&](std::span<const float> v, size_t i)
-        { return vec3{v[i * 6], v[i * 6 + 1], v[i * 6 + 2]}; };
+        { return view.origin + vec3{v[i * 6], v[i * 6 + 1], v[i * 6 + 2]}; };
         auto normal = [&](size_t i)
         { return vec3{geo.vertices[i * 6 + 3], geo.vertices[i * 6 + 4], geo.vertices[i * 6 + 5]}; };
 
@@ -2948,7 +2948,7 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const Figure& figure)
                          -1,
                          false});
                     const std::vector<float> floor =
-                        on_floor ? module->floor_lines(s) : std::vector<float>{};
+                        on_floor ? module->floor_lines(s, view.origin) : std::vector<float>{};
                     const std::span<const float> verts =
                         on_floor ? std::span<const float>(floor) : geo.vertices;
                     const double floor_z = axes3d_box::back_plane(view.faces, 2, view.lo, view.hi);

@@ -8,14 +8,10 @@ namespace
 
 using Kind = Series3DPrimitive::Kind;
 
-Series3DGeometry geometry(const Series& s)
+Series3DGeometry geometry(const Series& s, const vec3& origin)
 {
-    const auto&      line = static_cast<const LineSeries3D&>(s);
-    const size_t     n    = line.point_count();
     Series3DGeometry g;
-    g.x = line.x_data().first(n);
-    g.y = line.y_data().first(n);
-    g.z = line.z_data().first(n);
+    series_module::set_points(g, static_cast<const LineSeries3D&>(s), origin);
     return g;
 }
 

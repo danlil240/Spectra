@@ -435,6 +435,9 @@ void ImGuiIntegration::on_swapchain_recreated(VulkanBackend& backend)
     if (!initialized_)
         return;
 
+    // A host with several canvases calls this between their frames.
+    if (imgui_context_)
+        ImGui::SetCurrentContext(imgui_context_);
     ImGui_ImplVulkan_SetMinImageCount(backend.min_image_count());
 
     // Section 3F constraint 5: If the render pass handle changed (e.g. format

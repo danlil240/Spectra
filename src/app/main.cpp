@@ -314,8 +314,17 @@ int main(int argc, char* argv[])
 #endif
         if (!found)
         {
-            std::cerr << "spectra: the add-on " << args.addon
-                      << " is not installed, or was built for another Spectra version\n";
+            const auto rejection = [](const spectra::NativePluginManifest& m)
+            {
+                const auto env = [](const char* name) -> const char* { return std::getenv(name); };
+                return spectra::native_plugin_rejection(m, spectra_host_build_id(), env);
+            };
+            std::cerr << "spectra: "
+                      << spectra::addon_unavailable_text(
+                             args.addon,
+                             spectra::discover_native_plugins(spectra::native_plugin_search_dirs()),
+                             rejection)
+                      << "\n";
             return 1;
         }
     }

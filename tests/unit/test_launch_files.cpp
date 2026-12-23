@@ -330,6 +330,16 @@ TEST(LaunchFiles, Ros2SqliteBagsGetAHint)
     EXPECT_EQ(r.warnings[1].find("spectra-ros"), std::string::npos) << r.warnings[1];
 }
 
+TEST(LaunchAddon, SaysWhyItCannotStart)
+{
+    NativePluginManifest ros;
+    ros.name             = "ROS 2";
+    const auto rejection = [](const NativePluginManifest&) { return std::string("needs jazzy"); };
+    EXPECT_EQ(addon_unavailable_text("ros 2", {ros}, rejection),
+              "the add-on ROS 2 cannot start: needs jazzy");
+    EXPECT_EQ(addon_unavailable_text("PX4", {ros}, rejection), "the add-on PX4 is not installed");
+}
+
 TEST(EmptyAxesHint, ShownOnlyForLargeAxesWithoutSeries)
 {
     Figure fig(FigureConfig{800, 600});

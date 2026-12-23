@@ -130,6 +130,14 @@ TEST(RosStartConfig, SaysWhatIsWrong)
     EXPECT_NE(parse({"/imu"}).error.find("--topics"), std::string::npos);
 }
 
+// An option of spectra itself, which spectra-ros passes on.
+TEST(RosStartConfig, NoNativeDialogsIsKnown)
+{
+    const RosStartArgs args = parse({"--no-native-dialogs", "--rows", "2"});
+    EXPECT_EQ(args.error, "");
+    EXPECT_EQ(args.config.rows, 2);
+}
+
 TEST(RosStartConfig, WindowIsClamped)
 {
     EXPECT_EQ(parse({"--window-s", "0.1"}).config.window_s, kMinViewSeconds);
@@ -152,6 +160,7 @@ TEST(RosStartConfig, HelpListsTheOptions)
                                "--node-name",
                                "--rows",
                                "--cols",
+                               "--no-native-dialogs",
                                "--ros-args"})
         EXPECT_NE(usage.find(option), std::string::npos) << option;
 }

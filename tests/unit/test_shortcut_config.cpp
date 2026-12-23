@@ -410,8 +410,10 @@ TEST(ShortcutConfigFile, AChangeKeepsWhatAnotherWindowSaved)
     a.set_shortcut_manager(&keys_a);
     b.set_shortcut_manager(&keys_b);
 
-    ASSERT_TRUE(a.edit_file(path, [](ShortcutConfig& c) { c.set_override("view.reset", "Ctrl+1"); }));
-    ASSERT_TRUE(b.edit_file(path, [](ShortcutConfig& c) { c.set_override("view.grid", "Ctrl+2"); }));
+    ASSERT_TRUE(
+        a.edit_file(path, [](ShortcutConfig& c) { c.set_override("view.reset", "Ctrl+1"); }));
+    ASSERT_TRUE(
+        b.edit_file(path, [](ShortcutConfig& c) { c.set_override("view.grid", "Ctrl+2"); }));
 
     ShortcutConfig disk;
     ASSERT_TRUE(disk.load(path));

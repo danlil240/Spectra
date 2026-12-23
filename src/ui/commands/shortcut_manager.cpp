@@ -478,8 +478,8 @@ void ShortcutManager::set_key_gate(KeyGate gate)
 static bool is_repeatable_command(const std::string& cmd_id)
 {
     return cmd_id.starts_with("view.pan_") || cmd_id == "view.zoom_in" || cmd_id == "view.zoom_out"
-           || cmd_id == "anim.step_back" || cmd_id == "anim.step_forward"
-           || cmd_id == "edit.undo" || cmd_id == "edit.redo";
+           || cmd_id == "anim.step_back" || cmd_id == "anim.step_forward" || cmd_id == "edit.undo"
+           || cmd_id == "edit.redo";
 }
 
 int layout_shortcut_key(int key, const char* printed, const char* printed_by_a)

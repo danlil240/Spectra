@@ -146,8 +146,7 @@ std::vector<CommandDescriptor> make_figure_commands(CommandContext& ctx)
              // Ctrl+W / Q close the figure, never the app: the last
              // one leaves the start page (in a second window it
              // closes that window).  Unsaved changes ask first.
-             request_close_figure(
-                 fig_mgr, document, toasts, fig_mgr.active_index(), close_window);
+             request_close_figure(fig_mgr, document, toasts, fig_mgr.active_index(), close_window);
          }});
 
     // Brings back the figure closed last (tab menu; Ctrl+Shift+T is Topics).

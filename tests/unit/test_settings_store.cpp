@@ -370,14 +370,13 @@ TEST(SettingsFile, AChangeKeepsWhatAnotherProcessSaved)
     EXPECT_EQ(disk.data().default_theme, "light");
     EXPECT_FLOAT_EQ(disk.data().plot.line_width, 4.0f);
     EXPECT_TRUE(disk.data().timeline_visible);
-    EXPECT_EQ(disk.data().recent_files,
-              (std::vector<std::string>{"/b.csv", "/old.csv", "/a.csv"}));
+    EXPECT_EQ(disk.data().recent_files, (std::vector<std::string>{"/b.csv", "/old.csv", "/a.csv"}));
     std::filesystem::remove(path);
 }
 
 TEST(SettingsFile, AFileRemovedHereDoesNotComeBack)
 {
-    const auto path = std::filesystem::temp_directory_path() / "spectra_settings_forget.json";
+    const auto    path = std::filesystem::temp_directory_path() / "spectra_settings_forget.json";
     SettingsStore first;
     first.data_mut().recent_files = {"/a.csv", "/b.csv"};
     ASSERT_TRUE(first.save(path.string()));

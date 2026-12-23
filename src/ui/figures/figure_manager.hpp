@@ -106,9 +106,9 @@ class FigureManager
     std::string get_title(FigureId index) const;
     void        set_title(FigureId index, const std::string& title);
     // Names a tab that is still called "Figure N" after the file it shows.
-    void        name_after_file(FigureId index, const std::string& path);
-    void        mark_modified(FigureId index, bool modified = true);
-    bool        is_modified(FigureId index) const;
+    void name_after_file(FigureId index, const std::string& path);
+    void mark_modified(FigureId index, bool modified = true);
+    bool is_modified(FigureId index) const;
 
     // Callbacks
     void set_on_figure_changed(FigureChangeCallback cb) { on_figure_changed_ = std::move(cb); }

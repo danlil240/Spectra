@@ -16,13 +16,11 @@ uint64_t ToastQueue::push(ToastKind kind, std::string title, std::string detail)
     // The same error again: one card that starts anew, not a pile of them.
     if (kind == ToastKind::Error)
     {
-        auto same = std::find_if(toasts_.begin(),
-                                 toasts_.end(),
-                                 [&](const Toast& x)
-                                 {
-                                     return x.kind == kind && x.title == title && x.detail == detail
-                                            && !x.action;
-                                 });
+        auto same = std::find_if(
+            toasts_.begin(),
+            toasts_.end(),
+            [&](const Toast& x)
+            { return x.kind == kind && x.title == title && x.detail == detail && !x.action; });
         if (same != toasts_.end())
         {
             same->age      = std::min(same->age, FADE_IN);

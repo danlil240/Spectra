@@ -144,12 +144,11 @@ std::vector<CommandDescriptor> make_series_commands(CommandContext& ctx)
              SPECTRA_LOG_INFO("clipboard",
                               "series.copy: copying " + std::to_string(list.size()) + " series");
              imgui_ui->series_clipboard()->copy_multi(list);
-             ui_ctx.toasts.info_replacing("series.copy",
-                                          list.size() > 1
-                                              ? "Copied " + std::to_string(list.size()) + " series"
-                                          : list.front()->label().empty()
-                                              ? std::string("Copied series")
-                                              : "Copied " + list.front()->label());
+             ui_ctx.toasts.info_replacing(
+                 "series.copy",
+                 list.size() > 1 ? "Copied " + std::to_string(list.size()) + " series"
+                 : list.front()->label().empty() ? std::string("Copied series")
+                                                 : "Copied " + list.front()->label());
          }});
 
     cmds.push_back(

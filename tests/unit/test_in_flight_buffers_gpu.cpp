@@ -297,7 +297,7 @@ TEST_F(InFlightBuffers, DrawsWithoutTheirBufferAreLeftOut)
     const BufferHandle vb    = backend_->create_buffer(BufferUsage::Vertex, sizeof(verts));
     backend_->upload_buffer(vb, verts.data(), sizeof(verts));
     const std::array<uint32_t, 6> indices{0, 1, 2, 3, 4, 5};
-    const BufferHandle ib = backend_->create_buffer(BufferUsage::Index, sizeof(indices));
+    const BufferHandle            ib = backend_->create_buffer(BufferUsage::Index, sizeof(indices));
     backend_->upload_buffer(ib, indices.data(), sizeof(indices));
 
     ASSERT_TRUE(begin());

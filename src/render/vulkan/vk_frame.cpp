@@ -400,7 +400,7 @@ void VulkanBackend::bind_pipeline(PipelineHandle handle)
         auto layout_it = pipeline_layouts_.find(handle.id);
         current_pipeline_layout_ =
             (layout_it != pipeline_layouts_.end()) ? layout_it->second : pipeline_layout_;
-        const auto type_it     = pipeline_types_.find(handle.id);
+        const auto type_it = pipeline_types_.find(handle.id);
         pipeline_reads_buffer_ =
             type_it == pipeline_types_.end() || type_it->second != PipelineType::Image2D;
     }

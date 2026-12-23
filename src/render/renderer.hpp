@@ -775,6 +775,7 @@ class Renderer
                                   const SeriesPushConstants& base,
                                   bool                       overlay,
                                   Series3DPart::Pass         pass = Series3DPart::Pass::All);
+
     void                           upload_series3d(Series& series, SeriesGpuData& gpu);
     bool                           draw_series_primitives(const Series&                    series,
                                                           SeriesGpuData&                   gpu,

@@ -41,10 +41,10 @@ vec3 at_same_pixel(const Axes3D& ax, float depth)
     const auto            x = project({1e-2, 0.0, 0.0});
     const auto            y = project({0.0, 1e-2, 0.0});
     const auto            z = project({0.0, 0.0, 1e-2});
-    const vec3            gx{x.screen_x - o.screen_x, y.screen_x - o.screen_x, z.screen_x - o.screen_x};
-    const vec3            gy{x.screen_y - o.screen_y, y.screen_y - o.screen_y, z.screen_y - o.screen_y};
-    const vec3            along = vec3_normalize(vec3_cross(gx, gy));
-    const bool            away  = project(along * 0.1).ndc_depth > o.ndc_depth;
+    const vec3 gx{x.screen_x - o.screen_x, y.screen_x - o.screen_x, z.screen_x - o.screen_x};
+    const vec3 gy{x.screen_y - o.screen_y, y.screen_y - o.screen_y, z.screen_y - o.screen_y};
+    const vec3 along = vec3_normalize(vec3_cross(gx, gy));
+    const bool away  = project(along * 0.1).ndc_depth > o.ndc_depth;
     return along * (away ? depth : -depth);
 }
 
@@ -128,8 +128,7 @@ TEST(Overlap3DGpu, PointsOfOneSeriesHaveNoBackgroundOutline)
         {
             const vec3 a = s.near_point;
             const vec3 b = s.far_point;
-            s.ax
-                .scatter3d(Points{static_cast<float>(a.x), static_cast<float>(b.x)},
+            s.ax.scatter3d(Points{static_cast<float>(a.x), static_cast<float>(b.x)},
                            Points{static_cast<float>(a.y), static_cast<float>(b.y)},
                            Points{static_cast<float>(a.z), static_cast<float>(b.z)})
                 .marker_style(MarkerStyle::FilledCircle)
@@ -150,8 +149,7 @@ TEST(Overlap3DGpu, ALineOverAMarkerHasNoBackgroundOutline)
         {
             const vec3 a = s.near_point - s.across * 0.8;
             const vec3 b = s.near_point + s.across * 0.8;
-            s.ax
-                .line3d(Points{static_cast<float>(a.x), static_cast<float>(b.x)},
+            s.ax.line3d(Points{static_cast<float>(a.x), static_cast<float>(b.x)},
                         Points{static_cast<float>(a.y), static_cast<float>(b.y)},
                         Points{static_cast<float>(a.z), static_cast<float>(b.z)})
                 .width(6.0f)
@@ -174,8 +172,7 @@ TEST(Overlap3DGpu, AThinStrokeHidesTheOneBehindIt)
         {
             const vec3 a = s.near_point;
             const vec3 b = s.far_point;
-            s.ax
-                .scatter3d(Points{static_cast<float>(a.x), static_cast<float>(b.x)},
+            s.ax.scatter3d(Points{static_cast<float>(a.x), static_cast<float>(b.x)},
                            Points{static_cast<float>(a.y), static_cast<float>(b.y)},
                            Points{static_cast<float>(a.z), static_cast<float>(b.z)})
                 .marker_style(MarkerStyle::Circle)

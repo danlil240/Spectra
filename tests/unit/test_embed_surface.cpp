@@ -723,44 +723,41 @@ TEST(EmbedSurface, RedrawCallback)
 TEST(EmbedSurface, AnAnimationEndsInAHostThatPaintsInsideTheCallback)
 {
     EmbedConfig cfg;
-    cfg.width  = 400;
-    cfg.height = 300;
+    cfg.width             = 900;
+    cfg.height            = 600;
+    cfg.show_imgui_chrome = true;
+    cfg.show_inspector    = false;
     EmbedSurface surface(cfg);
     if (!surface.is_valid())
         GTEST_SKIP() << "No Vulkan device";
-    auto& ax = surface.figure().subplot(1, 1, 1);
-    ax.xlim(0.0f, 1.0f);
-    ax.ylim(0.0f, 1.0f);
-    std::vector<uint8_t> pixels(400 * 300 * 4);
-    ASSERT_TRUE(surface.render_to_buffer(pixels.data()));
+    surface.figure().subplot(1, 1, 1);
+    std::vector<uint8_t> pixels(900 * 600 * 4);
+    for (int i = 0; i < 60; ++i)
+        ASSERT_TRUE(surface.render_to_buffer(pixels.data()));
 
-    int        calls = 0;
-    int        depth = 0;
-    AxisLimits painted{};
+    int calls = 0;
+    int depth = 0;
     surface.set_redraw_callback(
         [&]()
         {
             EXPECT_EQ(++depth, 1);
             ++calls;
             EXPECT_TRUE(surface.render_to_buffer(pixels.data()));
-            painted = ax.x_limits();
             surface.update(0.016f);
             --depth;
         });
-    surface.inject_scroll(0.0f, 1.0f, 200.0f, 150.0f);   // an animated zoom
+    surface.set_show_inspector(true);   // the panel slides in
     EXPECT_GT(calls, 2);
     EXPECT_LT(calls, 1000);
 
     // It is over, and the last picture shows its end.
-    const AxisLimits end = ax.x_limits();
-    EXPECT_LT(end.max - end.min, 1.0);
-    EXPECT_EQ(painted.min, end.min);
-    EXPECT_EQ(painted.max, end.max);
     calls = 0;
     for (int i = 0; i < 10; ++i)
         surface.update(0.016f);
     EXPECT_EQ(calls, 0);
-    EXPECT_EQ(ax.x_limits().min, end.min);
+    std::vector<uint8_t> after(pixels.size());
+    ASSERT_TRUE(surface.render_to_buffer(after.data()));
+    EXPECT_TRUE(after == pixels);
 }
 
 // The panels slide to their places over the first pictures.
@@ -1289,8 +1286,9 @@ TEST(EmbedCApi, TheFigureTitleIsShownOnce)
     ASSERT_NE(e, nullptr);
     if (spectra_embed_is_valid(e) == 0)
         GTEST_SKIP() << "No Vulkan device";
-    spectra_figure_set_title(spectra_embed_figure(e), "Title");
-    spectra_figure_subplot(spectra_embed_figure(e), 1, 1, 1);
+    SpectraFigure* figure = spectra_embed_figure(e);
+    spectra_figure_set_title(figure, "Title");
+    spectra_figure_subplot(figure, 1, 1, 1);
     std::vector<uint8_t> titled_before(400 * 300 * 4);
     ASSERT_EQ(spectra_embed_render(e, titled_before.data()), 1);
     spectra_embed_destroy(e);

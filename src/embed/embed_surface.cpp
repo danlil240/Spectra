@@ -4,8 +4,7 @@
 
 #include <algorithm>
 #include <cfloat>
-#include <chrono>
-#include <optional>
+#include <utility>
 
 #include "render/backend.hpp"
 #include "render/pixel_scale.hpp"
@@ -134,19 +133,12 @@ struct EmbedSurface::Impl
     float                frame_time = 0.0f;
 
     // Time the UI moves on with the next picture: what the host passed to
-    // update() since the last one or, when it does not call that, the time gone by.
+    // update() since the last one, or one frame when it did not call that.
     float updated_time = 0.0f;
-    std::optional<std::chrono::steady_clock::time_point> last_render;
-    float                                                ui_step()
+    float ui_step()
     {
-        const auto now  = std::chrono::steady_clock::now();
-        float      step = updated_time;
-        if (step <= 0.0f)
-            step = last_render ? std::chrono::duration<float>(now - *last_render).count()
-                               : 1.0f / 60.0f;
-        updated_time = 0.0f;
-        last_render  = now;
-        return std::clamp(step, 1.0f / 240.0f, 0.1f);
+        const float step = std::exchange(updated_time, 0.0f);
+        return step > 0.0f ? std::clamp(step, 1.0f / 240.0f, 0.1f) : 1.0f / 60.0f;
     }
 
     // Interactive event callbacks

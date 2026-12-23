@@ -23,6 +23,13 @@ Px4LogFields::Px4LogFields(const logs::ULogLogReader& index) : ulog_(&index.ulog
 {
 }
 
+Px4LogFields Px4LogFields::with_euler_cache() const
+{
+    Px4LogFields out = *this;
+    out.euler_cache_ = std::make_shared<EulerCache>();
+    return out;
+}
+
 bool Px4LogFields::valid() const
 {
     return ulog_ && ulog_->is_open() && index_;
@@ -77,7 +84,7 @@ std::vector<Px4TopicInstance> Px4LogFields::topic_instances(const std::string& t
             if (idx && index_->read(*idx, connected) && !connected.values.empty())
             {
                 size_t on = 0;
-                for (float v : connected.values)
+                for (double v : connected.values)
                     on += v != 0.0f ? 1 : 0;
                 in.connected_fraction =
                     static_cast<double>(on) / static_cast<double>(connected.values.size());
@@ -125,7 +132,7 @@ bool Px4LogFields::read(const std::string&   topic,
                         int                  array_idx,
                         uint8_t              multi_id,
                         std::vector<double>& times,
-                        std::vector<float>&  values) const
+                        std::vector<double>& values) const
 {
     if (!valid())
         return false;
@@ -151,16 +158,17 @@ bool Px4LogFields::read(const std::string&   topic,
                    uint8_t              m,
                    const std::string&   p,
                    std::vector<double>& ts,
-                   std::vector<float>&  vs) { return read(t, p, -1, m, ts, vs); },
+                   std::vector<double>& vs) { return read(t, p, -1, m, ts, vs); },
             times,
-            values);
+            values,
+            euler_cache_.get());
     }
 
     logs::LogSeries series;
     if (!index_->read(*idx, series))
         return false;
-    times  = std::move(series.time);
-    values = std::move(series.values);
+    times = std::move(series.time);
+    values.assign(series.values.begin(), series.values.end());
     return true;
 }
 
@@ -203,7 +211,7 @@ bool Px4LogFields::has_field(const std::string& topic,
 
 bool Px4LogFields::evaluate_formula_text(const std::string&   text,
                                          std::vector<double>& times,
-                                         std::vector<float>&  values,
+                                         std::vector<double>& values,
                                          std::string&         error) const
 {
     times.clear();
@@ -222,7 +230,7 @@ bool Px4LogFields::evaluate_formula_text(const std::string&   text,
                uint8_t              m,
                const std::string&   p,
                std::vector<double>& ts,
-               std::vector<float>&  vs) { return read(t, p, -1, m, ts, vs); },
+               std::vector<double>& vs) { return read(t, p, -1, m, ts, vs); },
         [this](const std::string& topic) { return best_instance(topic); },
         times,
         values,

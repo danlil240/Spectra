@@ -31,6 +31,12 @@ void request_close_figure(FigureManager&               fig_mgr,
                           ui::ToastQueue&              toasts,
                           FigureId                     id,
                           const std::function<bool()>& close_window = {});
+// The same for several tabs at once ("Close Others", "Close to the Right" of
+// the tab @p stays): one question for all, and they close after the frame.
+void request_close_figures(FigureManager&        fig_mgr,
+                           DocumentSession&      document,
+                           std::vector<FigureId> ids,
+                           FigureId              stays);
 
 // Closes figure @p id.  One that shows data can be brought back: the toast
 // "<verb> <title>" offers it.

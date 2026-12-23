@@ -7,6 +7,7 @@
     #include <unordered_set>
 
     #include "ui/figures/tab_title_fit.hpp"
+    #include "ui/overlay/canvas_overlay_layer.hpp"
     #include "ui/overlay/live_status.hpp"
     #include "ui/theme/theme_imgui.hpp"
     #include <spectra/window_defaults.hpp>
@@ -33,13 +34,17 @@ void ImGuiIntegration::draw_pane_tab_headers()
     auto&  theme = ui::theme();
     float  dt    = ImGui::GetIO().DeltaTime;
     ImVec2 mouse = ImGui::GetMousePos();
+    // Where the strip is hovered and clicked: nowhere while a menu, popup or
+    // dialog covers it.
+    const ImVec2 hit = ui::canvas_has_pointer() ? mouse : ImVec2(-FLT_MAX, -FLT_MAX);
 
-    constexpr float TAB_H          = SplitPane::PANE_TAB_HEIGHT;
-    constexpr float TAB_PAD        = 8.0f;
-    constexpr float TAB_MIN_W      = 60.0f;
-    constexpr float TAB_MAX_W      = 150.0f;
-    constexpr float CLOSE_SZ       = 12.0f;
-    constexpr float ADD_BTN_W      = 22.0f;
+    const float     scale          = theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f;
+    const float     TAB_H          = SplitPane::PANE_TAB_HEIGHT * scale;
+    const float     TAB_PAD        = 8.0f * scale;
+    const float     TAB_MIN_W      = 60.0f * scale;
+    const float     TAB_MAX_W      = 150.0f * scale;
+    const float     CLOSE_SZ       = 12.0f * scale;
+    const float     ADD_BTN_W      = 22.0f * scale;
     constexpr float ANIM_SPEED     = 14.0f;
     constexpr float DRAG_THRESHOLD = 5.0f;
 
@@ -62,9 +67,9 @@ void ImGuiIntegration::draw_pane_tab_headers()
     // and when they would get narrower than TAB_FIT_MIN_W only a run of tabs
     // around the active one is shown (width 0 = hidden, reachable from the
     // list).
-    constexpr float TAB_FIT_MIN_W  = 80.0f;
-    constexpr float OVERFLOW_BTN_W = 22.0f;
-    auto            tab_widths     = [&](const auto& figs, float header_w, size_t active_li)
+    const float TAB_FIT_MIN_W  = 80.0f * scale;
+    const float OVERFLOW_BTN_W = 22.0f * scale;
+    auto        tab_widths     = [&](const auto& figs, float header_w, size_t active_li)
     {
         std::vector<float> natural(figs.size());
         for (size_t i = 0; i < figs.size(); ++i)
@@ -256,9 +261,9 @@ void ImGuiIntegration::draw_pane_tab_headers()
             float draw_x = anim.current_x;
 
             bool is_active_local = (li == pane->active_local_index());
-            bool hovered         = (mouse.x >= draw_x && mouse.x < draw_x + tw && mouse.y >= hr.y
-                            && mouse.y < hr.y + TAB_H);
-            anim.target_opacity  = hovered ? 1.0f : (is_active_local ? 0.72f : 0.0f);
+            bool hovered =
+                (hit.x >= draw_x && hit.x < draw_x + tw && hit.y >= hr.y && hit.y < hr.y + TAB_H);
+            anim.target_opacity = hovered ? 1.0f : (is_active_local ? 0.72f : 0.0f);
             anim.opacity += (anim.target_opacity - anim.opacity) * lerp_t;
 
             TabRect tr{};
@@ -495,7 +500,7 @@ void ImGuiIntegration::draw_pane_tab_headers()
             }
 
             // Hide close X on narrow inactive tabs (<72 px) to prevent accidental closes
-            const bool allow_close_btn = tr.is_active || tr.w >= 72.0f;
+            const bool allow_close_btn = tr.is_active || tr.w >= 72.0f * scale;
             float      close_vis =
                 allow_close_btn
                          ? (tr.is_hovered ? 1.0f : (tr.is_active && !tab_modified ? 0.24f : 0.0f))
@@ -504,10 +509,10 @@ void ImGuiIntegration::draw_pane_tab_headers()
             {
                 float cx = tr.x + tr.w - CLOSE_SZ * 0.5f - 4.0f;
                 float cy = tr.y + tr.h * 0.5f - lift * 0.2f;
-                float sz = 3.5f;
+                float sz = 3.5f * scale;
 
-                bool close_hovered = (std::abs(mouse.x - cx) < CLOSE_SZ * 0.5f
-                                      && std::abs(mouse.y - cy) < CLOSE_SZ * 0.5f);
+                bool close_hovered = (std::abs(hit.x - cx) < CLOSE_SZ * 0.5f
+                                      && std::abs(hit.y - cy) < CLOSE_SZ * 0.5f);
                 if (close_hovered)
                 {
                     draw_list->AddCircleFilled(ImVec2(cx, cy),
@@ -609,8 +614,8 @@ void ImGuiIntegration::draw_pane_tab_headers()
         if (ph.show_add_button)
         {
             const Rect& add_rect    = ph.add_button_rect;
-            bool        add_hovered = (mouse.x >= add_rect.x && mouse.x < add_rect.x + add_rect.w
-                                && mouse.y >= add_rect.y && mouse.y < add_rect.y + add_rect.h);
+            bool        add_hovered = (hit.x >= add_rect.x && hit.x < add_rect.x + add_rect.w
+                                && hit.y >= add_rect.y && hit.y < add_rect.y + add_rect.h);
 
             if (add_hovered)
                 pane_tab_hovered_ = true;
@@ -656,7 +661,7 @@ void ImGuiIntegration::draw_pane_tab_headers()
         {
             const Rect& r = ph.overflow_rect;
             const bool  hovered =
-                mouse.x >= r.x && mouse.x < r.x + r.w && mouse.y >= r.y && mouse.y < r.y + r.h;
+                hit.x >= r.x && hit.x < r.x + r.w && hit.y >= r.y && hit.y < r.y + r.h;
             if (hovered)
                 pane_tab_hovered_ = true;
             draw_list->AddRectFilled(
@@ -1191,14 +1196,17 @@ void ImGuiIntegration::draw_pane_tab_headers()
                     if (pane_tab_close_cb_)
                         pane_tab_close_cb_(pane_ctx_menu_fig_);
                 }
-                if (total_window_tabs > 1 && pane_tab_close_others_cb_ && menu_item("Close Others"))
+                // The tabs of this pane, in the order they are drawn.
+                const SplitPane* menu_pane =
+                    dock_system_->split_view().pane_for_figure(pane_ctx_menu_fig_);
+                if (menu_pane && pane_tab_close_several_cb_)
                 {
-                    pane_tab_close_others_cb_(pane_ctx_menu_fig_);
-                }
-                if (total_window_tabs > 1 && pane_tab_close_right_cb_
-                    && menu_item("Close to the Right"))
-                {
-                    pane_tab_close_right_cb_(pane_ctx_menu_fig_);
+                    auto others = menu_pane->tabs_besides(pane_ctx_menu_fig_);
+                    if (!others.empty() && menu_item("Close Others"))
+                        pane_tab_close_several_cb_(std::move(others), pane_ctx_menu_fig_);
+                    auto right = menu_pane->tabs_right_of(pane_ctx_menu_fig_);
+                    if (!right.empty() && menu_item("Close to the Right"))
+                        pane_tab_close_several_cb_(std::move(right), pane_ctx_menu_fig_);
                 }
                 if (command_registry_ && command_registry_->find("figure.reopen_closed")
                     && menu_item("Reopen Closed Figure"))

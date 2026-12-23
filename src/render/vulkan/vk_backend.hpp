@@ -256,6 +256,9 @@ class VulkanBackend : public Backend
     // Destroy every swapchain-owned resource of a window except the render
     // pass (shared with pipelines), leaving the context empty but reusable.
     void release_swapchain_keep_render_pass(WindowContext& wctx);
+    // Free the replaced swapchains the GPU is done with, or all of them when it
+    // is known to be idle.
+    void free_retired_swapchains(WindowContext& wctx, bool idle = false);
     // Replace `wctx`'s fence for `slot` with a new, signalled one.
     // Used when a submit that should have signalled it failed.
     void replace_fence_signaled(WindowContext& wctx, uint32_t slot);
@@ -406,6 +409,12 @@ class VulkanBackend : public Backend
                                       const TextureEntry& tex,
                                       VkBuffer            staging,
                                       bool                in_use);
+    // Submits that copy, ahead of the frame being recorded, without waiting for
+    // it: from then on the image must not be destroyed at once.
+    bool upload_texture(const TextureEntry& tex,
+                        const void*         texels,
+                        VkDeviceSize        size_bytes,
+                        bool                in_use);
 
     // One-shot texture uploads submitted without waiting; the command buffer
     // and staging buffer are freed by the pending_buffer_frees_ rules.
@@ -436,6 +445,9 @@ class VulkanBackend : public Backend
     std::vector<uint64_t> ubo_slot_submit_;
     bool                  ubo_overflow_logged_ = false;
 
+    void report_no_buffer_memory(VkDeviceSize size_bytes, const char* reason);
+    bool no_buffer_memory_logged_ = false;
+
     // Pending framebuffer capture (filled by end_frame between submit and present)
     struct PendingCapture
     {
@@ -456,6 +468,12 @@ class VulkanBackend : public Backend
 
     // Current frame state
     VkPipelineLayout current_pipeline_layout_ = VK_NULL_HANDLE;
+    // The buffer bound last does not exist, for example because there was no
+    // memory for it: what would be drawn now is left out, as it would read the
+    // buffer bound before.
+    bool             geometry_missing_        = false;
+    bool             indices_missing_         = false;
+    bool             pipeline_reads_buffer_   = true;   // image quads do not
     VkInstance       external_instance_       = VK_NULL_HANDLE;
     bool             owns_instance_           = true;
 };

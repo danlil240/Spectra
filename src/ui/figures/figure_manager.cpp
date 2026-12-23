@@ -620,13 +620,11 @@ bool FigureManager::process_pending()
         changed = true;
     }
 
-    if (pending_close_ != INVALID_FIGURE_ID)
+    // Closing a figure may queue again (the tab bar's callback): run a
+    // moved-out copy.
+    for (const auto& [id, keep_window] : std::exchange(pending_closes_, {}))
     {
-        FigureId   idx             = pending_close_;
-        const bool keep_window     = pending_close_keep_window_;
-        pending_close_             = INVALID_FIGURE_ID;
-        pending_close_keep_window_ = false;
-        close_figure(idx, keep_window);
+        close_figure(id, keep_window);
         changed = true;
     }
 
@@ -654,14 +652,12 @@ void FigureManager::queue_create(std::function<void(FigureId)> on_created)
 
 void FigureManager::queue_close(FigureId index)
 {
-    pending_close_             = index;
-    pending_close_keep_window_ = false;
+    pending_closes_.emplace_back(index, false);
 }
 
 void FigureManager::queue_close_keep_window(FigureId index)
 {
-    pending_close_             = index;
-    pending_close_keep_window_ = true;
+    pending_closes_.emplace_back(index, true);
 }
 
 void FigureManager::queue_switch(FigureId index)

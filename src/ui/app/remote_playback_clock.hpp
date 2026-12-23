@@ -14,6 +14,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <optional>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace spectra
@@ -40,7 +42,7 @@ class RemotePlaybackClock
         synced_   = true;
     }
 
-    // False until the first update: the app keeps its own clock until then.
+    // False until the first update.
     bool                synced() const { return synced_; }
     RemotePlaybackState state() const { return state_; }
     bool                playing() const { return state_ == RemotePlaybackState::Playing; }
@@ -58,6 +60,62 @@ class RemotePlaybackClock
     double              base_     = 0.0;
     double              base_now_ = 0.0;
     bool                synced_   = false;
+};
+
+// App side: the time each figure's callback gets.
+//
+// A window's timeline starts near 0 when the window opens, some time after the
+// app.  A callback that ran on the app's own clock until then would see its
+// time jump back, and a streaming one would draw the first part twice.  So it
+// runs from the first report of its window on.  A figure that is not in front
+// has no report of its own: it takes the time of another one in its window.
+class PlaybackClocks
+{
+   public:
+    // How long a callback waits for its window (one without a timeline never
+    // reports); it runs on the app's clock then, from 0.
+    static constexpr double LONGEST_WAIT_S = 10.0;
+
+    struct Time
+    {
+        double seconds = 0.0;
+        bool   playing = true;
+    };
+
+    explicit PlaybackClocks(double start_s) : start_(start_s) {}
+
+    // Figure @p id is in the window of the figures of @p group (0: its own).
+    void add(uint64_t id, uint32_t group) { figures_[id].group = group; }
+
+    void apply(uint64_t id, RemotePlaybackState state, double playhead, double now_s)
+    {
+        figures_[id].clock.apply(state, playhead, now_s);
+    }
+
+    // None: the callback of figure @p id does not run yet.
+    std::optional<Time> at(uint64_t id, double now_s)
+    {
+        Entry&                     figure = figures_[id];
+        const RemotePlaybackClock* clock  = figure.clock.synced() ? &figure.clock : nullptr;
+        if (!clock && figure.group != 0)
+            for (const auto& [other, e] : figures_)
+                if (e.group == figure.group && e.clock.synced())
+                    clock = &e.clock;
+        if (clock)
+            return Time{clock->time(now_s), clock->playing()};
+        if (now_s - start_ < LONGEST_WAIT_S)
+            return std::nullopt;
+        return Time{now_s - start_ - LONGEST_WAIT_S, true};
+    }
+
+   private:
+    struct Entry
+    {
+        RemotePlaybackClock clock;
+        uint32_t            group = 0;
+    };
+    std::unordered_map<uint64_t, Entry> figures_;
+    double                              start_;
 };
 
 // Agent side: decides which frames send a SET_ANIM_PLAYBACK.  Sends on the

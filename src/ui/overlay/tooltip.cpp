@@ -19,6 +19,7 @@
     #include "readout_format.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/theme.hpp"
+    #include "ui/overlay/overlay_scale.hpp"
 
 namespace spectra
 {
@@ -229,14 +230,15 @@ void Tooltip::draw(const NearestPointResult& nearest,
         series_color = nearest.series->color();
 
     // Tooltip layout constants
-    constexpr float padding   = 10.0f;
-    constexpr float swatch_r  = 5.0f;    // circle radius for color dot
-    constexpr float col_gap   = 10.0f;   // gap between label and value columns
-    constexpr float min_width = 140.0f;
+    const float scale     = ui::overlay_scale();
+    const float padding   = 10.0f * scale;
+    const float swatch_r  = 5.0f * scale;    // circle radius for color dot
+    const float col_gap   = 10.0f * scale;   // gap between label and value columns
+    const float min_width = 140.0f * scale;
 
     ImFont* body_font = font_body_ ? font_body_ : ImGui::GetFont();
-    float   font_sz   = body_font->LegacySize;
-    float   row_h     = font_sz + 4.0f;
+    float   font_sz   = ui::overlay_font_size(body_font);
+    float   row_h     = font_sz + 4.0f * scale;
 
     // Fit the content to the window: values keep their full width, labels and
     // the series name (wrapped) share what is left.
@@ -568,15 +570,16 @@ void Tooltip::draw_3d(const NearestPointResult& nearest,
             lbl_z = nearest.axes3d->zlabel().c_str();
     }
 
-    constexpr float padding   = 12.0f;
-    constexpr float accent_w  = 4.0f;
-    constexpr float swatch_r  = 5.0f;
-    constexpr float col_gap   = 12.0f;
-    constexpr float min_width = 168.0f;
+    const float scale     = ui::overlay_scale();
+    const float padding   = 12.0f * scale;
+    const float accent_w  = 4.0f * scale;
+    const float swatch_r  = 5.0f * scale;
+    const float col_gap   = 12.0f * scale;
+    const float min_width = 168.0f * scale;
 
     ImFont* body_font = font_body_ ? font_body_ : ImGui::GetFont();
-    float   font_sz   = ui::tokens::FONT_MONO;
-    float   row_h     = font_sz + 6.0f;
+    float   font_sz   = ui::tokens::FONT_MONO * scale;
+    float   row_h     = font_sz + 6.0f * scale;
 
     // Fit the content to the window (see the 2D path).  The name is drawn one
     // pixel larger than the rows, so it is measured at that size.

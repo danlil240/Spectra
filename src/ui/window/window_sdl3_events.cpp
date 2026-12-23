@@ -238,12 +238,8 @@ void WindowManager::process_sdl3_events()
                 int mods   = sdl3_to_spectra_mods(SDL_GetModState());
 
                 // Callback-based mouse release tracking (tab drag)
-                if (mouse_release_tracking_ && button == 0 && action == 0)
-                {
-                    auto now = std::chrono::steady_clock::now();
-                    if (now >= suppress_release_until_)
-                        mouse_release_seen_ = true;
-                }
+                if (button == 0 && action == 0)
+                    on_drag_button_released();
 
                 for (auto* wctx : active_ptrs_)
                 {
@@ -260,7 +256,11 @@ void WindowManager::process_sdl3_events()
                             auto& imgui_ui      = ui.imgui_ui;
                             auto& dock_system   = ui.dock_system;
 
-                            if (ui.cmd_palette.is_open())
+                            // A release still ends the drag that was running
+                            // when the palette opened.
+                            if (ui.cmd_palette.is_open()
+                                && !(event.type == SDL_EVENT_MOUSE_BUTTON_UP
+                                     && input_handler.is_any_drag_active()))
                             {
                                 request_redraw("sdl_mouse_button");
                                 break;

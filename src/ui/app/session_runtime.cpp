@@ -15,6 +15,7 @@
 #include <spectra/figure_registry.hpp>
 #include "ui/input/input.hpp"
 #include "window_ui_context.hpp"
+#include "window_ui_context_runtime.hpp"
 
 #ifdef SPECTRA_USE_GLFW
     #define GLFW_INCLUDE_NONE
@@ -225,7 +226,7 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                 open_windows.push_back(wctx->ui_ctx.get());
     }
 #endif
-    commit_thread_safe_series(open_windows);
+    commit_thread_safe_series(open_windows, window_mgr);
     SPECTRA_PROFILE_END(profiler_, "series_commit");
 
     // Evaluate the Animator (spectra/animator.hpp)
@@ -281,10 +282,22 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
 
             if (!wctx->ui_ctx)
             {
+                window_mgr->show_new_window(*wctx);
                 // Legacy window (no ImGui, figure-only) — skip for now,
                 // caller handles via render_secondary_window.
                 continue;
             }
+
+            if (wctx->awaiting_first_frame)
+                redraw_tracker_.mark_dirty("first frame");
+
+            // A minimised window goes on (its on_frame may collect data) but is
+            // not drawn: Windows cannot present to it, and trying again and
+            // again kept a CPU core busy.  A capture still gets its frame.
+            const bool minimized = window_mgr->is_minimized(*wctx);
+            if (wctx->minimized && !minimized)
+                redraw_tracker_.mark_dirty("restored");
+            wctx->minimized = minimized;
 
             // OS title follows the active figure ("<figure> — Spectra").
             window_mgr->sync_window_title(*wctx);
@@ -654,7 +667,17 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                 wctx->assigned_figures = wctx->ui_ctx->fig_mgr->figure_ids();
             }
 
+            window_mgr->show_new_window(*wctx);
+
             bool rendered = false;
+            if (wctx->minimized && !vk->has_pending_capture())
+            {
+                if (win_fs.imgui_frame_started)
+                    ImGui::EndFrame();
+                win_fs.imgui_frame_started = false;
+                rendered                   = true;
+            }
+            else
             {
                 SPECTRA_PROFILE_SCOPE(profiler_, "win_render");
                 rendered = win_rt_.render(*wctx->ui_ctx, win_fs, &profiler_);
@@ -772,6 +795,8 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                 continue;
             auto* src_fm = src_wctx->ui_ctx->fig_mgr;
 
+            Figure*     moved_figure = registry_.get(pd.figure_id);
+            MovedFigure moved = begin_figure_move(*src_wctx->ui_ctx, pd.figure_id, moved_figure);
             FigureState detached_state = src_fm->remove_figure(pd.figure_id);
 
             // Remove figure from dock system split panes
@@ -793,17 +818,8 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             if (src_wctx->active_figure_id == pd.figure_id)
                 src_wctx->active_figure_id = pf.empty() ? INVALID_FIGURE_ID : pf.front();
 
-            // Hide (don't destroy) empty windows — full destroy during the
-            // main loop can crash when the primary ImGui context is torn down.
-            if (pf.empty() && src_wctx->glfw_window)
-            {
-    #ifdef SPECTRA_USE_GLFW
-                glfwHideWindow(static_cast<GLFWwindow*>(src_wctx->glfw_window));
-    #elif defined(SPECTRA_USE_SDL3)
-                SDL_HideWindow(static_cast<SDL_Window*>(src_wctx->glfw_window));
-    #endif
-                src_wctx->should_close = true;
-            }
+            if (pf.empty())
+                window_mgr->retire_window(*src_wctx);
 
             auto* new_wctx = window_mgr->detach_figure(pd.figure_id,
                                                        pd.width,
@@ -820,6 +836,11 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                 if (new_fm->tab_bar())
                     new_fm->tab_bar()->set_tab_title(0, correct_title);
             }
+            finish_figure_move(src_wctx->ui_ctx.get(),
+                               new_wctx ? new_wctx->ui_ctx.get() : nullptr,
+                               pd.figure_id,
+                               moved_figure,
+                               std::move(moved));
 
             frame_state.active_figure_id = src_fm->active_index();
             frame_state.active_figure    = registry_.get(frame_state.active_figure_id);
@@ -874,6 +895,8 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             auto* dst_fm = dst_wctx->ui_ctx->fig_mgr;
 
             // Remove from source
+            Figure*     moved_figure = registry_.get(pm.figure_id);
+            MovedFigure moved = begin_figure_move(*src_wctx->ui_ctx, pm.figure_id, moved_figure);
             FigureState moved_state = src_fm->remove_figure(pm.figure_id);
             auto&       src_dock    = src_wctx->ui_ctx->dock_system;
             if (src_dock.is_split())
@@ -893,17 +916,8 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             if (src_wctx->active_figure_id == pm.figure_id)
                 src_wctx->active_figure_id = spf.empty() ? INVALID_FIGURE_ID : spf.front();
 
-            // Hide (don't destroy) empty windows — full destroy during the
-            // main loop can crash when the primary ImGui context is torn down.
-            if (spf.empty() && src_wctx->glfw_window)
-            {
-    #ifdef SPECTRA_USE_GLFW
-                glfwHideWindow(static_cast<GLFWwindow*>(src_wctx->glfw_window));
-    #elif defined(SPECTRA_USE_SDL3)
-                SDL_HideWindow(static_cast<SDL_Window*>(src_wctx->glfw_window));
-    #endif
-                src_wctx->should_close = true;
-            }
+            if (spf.empty())
+                window_mgr->retire_window(*src_wctx);
 
             // Add figure to the dock system so it appears in split views.
             // IMPORTANT: save the dock active figure BEFORE add_figure(),
@@ -918,6 +932,11 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             dst_fm->queue_switch(pm.figure_id);
             dst_wctx->assigned_figures.push_back(pm.figure_id);
             dst_wctx->active_figure_id = pm.figure_id;
+            finish_figure_move(src_wctx->ui_ctx.get(),
+                               dst_wctx->ui_ctx.get(),
+                               pm.figure_id,
+                               moved_figure,
+                               std::move(moved));
 
             // drop_zone: 0=None/Center(add tab), 1=Left, 2=Right, 3=Top, 4=Bottom, 5=Center
             // Use the figure in the pane the cursor was actually over (target_figure_id)
@@ -996,6 +1015,11 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
     }
 #endif
 
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+    if (window_mgr)
+        window_mgr->warmup_preview_when_shown();
+#endif
+
     // Only run the scheduler's sleep/spin-wait pacing when actively rendering.
     // When idle, glfwWaitEventsTimeout() handles pacing instead — the scheduler's
     // spin-wait would otherwise burn CPU to hit target FPS on frames that don't
@@ -1037,10 +1061,16 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
         // Aggregate across ALL open windows so an active text input or drag in
         // window 1 isn't masked when window 2 happens to be last in the loop.
         ImGuiContext* prev_ctx = ImGui::GetCurrentContext();
+        uint64_t      shown    = 1469598103934665603ull;   // FNV-1a
+        const auto    add      = [&shown](uint64_t v) { shown = (shown ^ v) * 1099511628211ull; };
         for (auto* wctx : window_mgr->windows())
         {
             if (!wctx || wctx->should_close || !wctx->imgui_context)
                 continue;
+            add(wctx->id);
+            add(wctx->active_figure_id);
+            for (const FigureId id : wctx->assigned_figures)
+                add(id);
             ImGui::SetCurrentContext(static_cast<ImGuiContext*>(wctx->imgui_context));
             ImGuiIO& io = ImGui::GetIO();
 
@@ -1060,6 +1090,7 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
         }
         if (prev_ctx)
             ImGui::SetCurrentContext(prev_ctx);
+        redraw_tracker_.note_shown(shown);
 
         SPECTRA_PROFILE_BEGIN(profiler_, "poll_events");
         const bool keep_animating = has_any_animation || has_ui_chrome_animation;
@@ -1130,7 +1161,8 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
     return frame_state;
 }
 
-void SessionRuntime::commit_thread_safe_series(const std::vector<WindowUIContext*>& windows)
+void SessionRuntime::commit_thread_safe_series(const std::vector<WindowUIContext*>& windows,
+                                               [[maybe_unused]] WindowManager*      window_mgr)
 {
     const std::vector<FigureId> ids        = registry_.all_ids();
     bool                        any_shared = false;
@@ -1169,7 +1201,14 @@ void SessionRuntime::commit_thread_safe_series(const std::vector<WindowUIContext
                 bool axes_committed = false;
                 for (auto& series_ptr : ab->series())
                 {
-                    if (series_ptr->is_thread_safe() && series_ptr->commit_pending())
+                    if (!series_ptr->is_thread_safe())
+                        continue;
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+                    // Data appended while the window rests shows at once.
+                    if (window_mgr && !series_ptr->has_wake_fn())
+                        series_ptr->set_wake_fn(window_mgr->waker());
+#endif
+                    if (series_ptr->commit_pending())
                     {
                         any_committed  = true;
                         axes_committed = true;

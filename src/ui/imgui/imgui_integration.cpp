@@ -34,6 +34,7 @@
     // Embedded Spectra logo icon
     #include "spectra_icon_embedded.hpp"
 
+    #include "ui/overlay/canvas_overlay_layer.hpp"
     #include "ui/overlay/measure_math.hpp"
     #include "ui/overlay/submenu_placement.hpp"
     #include "ui/theme/glass_draw.hpp"
@@ -435,6 +436,9 @@ void ImGuiIntegration::on_swapchain_recreated(VulkanBackend& backend)
     if (!initialized_)
         return;
 
+    // A host with several canvases calls this between their frames.
+    if (imgui_context_)
+        ImGui::SetCurrentContext(imgui_context_);
     ImGui_ImplVulkan_SetMinImageCount(backend.min_image_count());
 
     // Section 3F constraint 5: If the render pass handle changed (e.g. format
@@ -569,6 +573,8 @@ void ImGuiIntegration::new_frame()
     restyle_if_theme_changed();
     enable_docking_for_panels();
     ImGui::NewFrame();
+    if (export_dialog_)
+        export_dialog_->poll_exports();
 
     // Update layout with current window size and delta time
     ImGuiIO& io = ImGui::GetIO();
@@ -736,6 +742,8 @@ void ImGuiIntegration::new_frame_headless(const HeadlessFrameInput& input)
     restyle_if_theme_changed();
     enable_docking_for_panels();
     ImGui::NewFrame();
+    if (export_dialog_)
+        export_dialog_->poll_exports();
 
     // Update layout with current display size and delta time
     update_layout(input.display_w, input.display_h, io.DeltaTime);
@@ -1181,6 +1189,18 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         ImGui::End();
         ImGui::PopStyleVar(2);
     }
+    // Where each figure is visible, as in the layout of the plots.
+    if (layout_manager_)
+    {
+        const SplitPane* root = dock_system_ ? dock_system_->split_view().root() : nullptr;
+        ui::set_figure_area(
+            &figure,
+            root && root->is_leaf() ? root->content_bounds() : layout_manager_->canvas_rect());
+        if (dock_system_ && dock_system_->is_split() && get_figure_ptr_)
+            for (const auto& pane : dock_system_->get_pane_infos())
+                if (const Figure* shown = get_figure_ptr_(pane.figure_index))
+                    ui::set_figure_area(shown, pane.bounds);
+    }
     if (data_interaction_)
     {
         ImGuiIO& io = ImGui::GetIO();
@@ -1201,10 +1221,11 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         const float cube_scale = theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f;
         draw_view_cubes(figure, overlay_dl, font_heading_, cube_scale);
 
-        // In split mode, draw_overlays only draws legends for the active figure.
-        // Draw the legend of every other pane's *visible* figure as well — not
-        // of figures behind another tab in a pane, whose stale axes viewports
-        // would put ghost legends over the visible plots.
+        // In split mode, draw_overlays only draws the active figure's legend,
+        // data tips and annotations.  Draw those of every other pane's
+        // *visible* figure as well — not of figures behind another tab in a
+        // pane, whose stale axes viewports would put ghosts over the visible
+        // plots.
         if (dock_system_ && dock_system_->is_split() && get_figure_ptr_)
         {
             auto panes = dock_system_->split_view().all_panes();
@@ -1216,6 +1237,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
                 if (fig && fig != &figure)
                 {
                     data_interaction_->draw_legend_for_figure(*fig);
+                    data_interaction_->draw_pinned_overlays(*fig, overlay_dl);
                     draw_view_cubes(*fig,
                                     overlay_dl,
                                     font_heading_,

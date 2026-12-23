@@ -261,6 +261,32 @@ void DataTransform::apply_y(std::span<const float> x_in,
     }
 }
 
+std::optional<double> DataTransform::result_origin(double y_origin) const
+{
+    switch (type_)
+    {
+        case TransformType::Derivative:
+        case TransformType::Diff:
+        case TransformType::Normalize:
+        case TransformType::Standardize:
+            return 0.0;   // only differences count
+        case TransformType::Identity:
+        case TransformType::Offset:
+            return y_origin;
+        case TransformType::Negate:
+            return -y_origin;
+        case TransformType::Scale:
+            return y_origin * static_cast<double>(params_.scale_factor);
+        case TransformType::FFT:
+            if (params_.fft_remove_dc)
+                return 0.0;
+            break;
+        default:
+            break;
+    }
+    return std::nullopt;
+}
+
 float DataTransform::apply_scalar(float value) const
 {
     if (!is_elementwise())

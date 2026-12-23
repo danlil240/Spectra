@@ -7,6 +7,8 @@
 #include <string>
 #include <string_view>
 
+#include "core/utf8_path.hpp"
+
 namespace spectra::detail
 {
 
@@ -99,7 +101,7 @@ inline bool ensure_ffmpeg_output_parent(const std::string& output_path, std::str
 {
     namespace fs = std::filesystem;
 
-    const fs::path parent = fs::path(output_path).parent_path();
+    const fs::path parent = path_from_utf8(output_path).parent_path();
     if (parent.empty())
     {
         return true;
@@ -114,9 +116,17 @@ inline bool ensure_ffmpeg_output_parent(const std::string& output_path, std::str
 
     if (error != nullptr)
     {
-        *error = "Failed to create output directory: " + parent.string();
+        *error = "Failed to create output directory: " + path_to_utf8(parent);
     }
     return false;
+}
+
+// Pixel formats that store colour at half the width (and height) need even
+// sizes: ffmpeg refuses an odd one.
+inline bool needs_even_size(std::string_view pix_fmt)
+{
+    return pix_fmt.find("420") != std::string_view::npos
+           || pix_fmt.find("422") != std::string_view::npos || pix_fmt.starts_with("nv");
 }
 
 inline std::string build_ffmpeg_command(const FfmpegCommandConfig& config)
@@ -126,6 +136,12 @@ inline std::string build_ffmpeg_command(const FfmpegCommandConfig& config)
         << " -vcodec rawvideo" << " -pix_fmt rgba" << " -s " << config.width << "x" << config.height
         << " -r " << std::fixed << std::setprecision(6) << config.fps << " -i -" << " -c:v "
         << platform_quote(config.codec) << " -pix_fmt " << platform_quote(config.pix_fmt);
+
+    // The frames go in at their size; an odd last row or column is cut off.
+    if ((config.width % 2 != 0 || config.height % 2 != 0) && needs_even_size(config.pix_fmt))
+    {
+        cmd << " -vf crop=" << (config.width & ~1u) << ":" << (config.height & ~1u) << ":0:0";
+    }
 
     if (config.crf >= 0)
     {

@@ -304,6 +304,19 @@ TEST(DocImport, Version8KeepsTheLiveWindow)
     EXPECT_EQ(c.explicit_xlim()->max, 2.0);
 }
 
+// A twin shows its host's live window.  Files written before that saved a twin
+// without one: loading it must not end the host's.
+TEST(DocImport, ATwinWithoutALiveWindowKeepsTheHostsOne)
+{
+    Axes host;
+    host.presented_buffer(2.0f);
+    const auto saved_twin = capture(Axes{});
+    Axes&      twin       = host.twinx();
+    apply(saved_twin, twin);
+    EXPECT_FLOAT_EQ(host.presented_buffer_seconds(), 2.0f);
+    EXPECT_TRUE(twin.is_presented_buffer_following());
+}
+
 // Version 7 wrote scatter, 3D scatter and surface colormaps as one byte, so a
 // user colormap (Colormap::from_colors) came back as Viridis.
 TEST(DocImport, Version8KeepsUserColormaps)

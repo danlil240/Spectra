@@ -631,6 +631,14 @@ void Renderer::build_colorbar(AxesBase& axes)
                                      TextAlign::Left,
                                      TextVAlign::Middle);
     }
+    if (!colorbar->shared_label.empty() && text_renderer_.is_initialized())
+        text_renderer_.draw_text(colorbar->shared_label,
+                                 bar.x,
+                                 bar.y - colorbar_layout::LABEL_GAP,
+                                 FontSize::Tick,
+                                 tick_col,
+                                 TextAlign::Left,
+                                 TextVAlign::Bottom);
     if (!axes.colorbar_label().empty() && text_renderer_.is_initialized())
     {
         float cx = 0.0f;

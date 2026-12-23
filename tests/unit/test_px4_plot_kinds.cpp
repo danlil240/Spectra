@@ -3,7 +3,7 @@
 
 #include <gtest/gtest.h>
 
-#include "adapters/px4/logs/px4_plot_kinds.hpp"
+#include "adapters/px4/logs/px4_plot_groups.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -174,14 +174,14 @@ TEST(Px4PlotKindsTest, TrajectoryPairsYOntoTheTimesOfX)
 {
     // X is sampled at 1 s, Y at half-second offsets; y(t) = 2 t.
     std::vector<double> tx;
-    std::vector<float>  x;
+    std::vector<double> x;
     for (int i = 0; i <= 9; ++i)
     {
         tx.push_back(static_cast<double>(i));
         x.push_back(static_cast<float>(10 * i));
     }
     std::vector<double> ty;
-    std::vector<float>  y;
+    std::vector<double> y;
     for (int i = 0; i <= 8; ++i)
     {
         const double t = 0.5 + static_cast<double>(i);
@@ -204,9 +204,9 @@ TEST(Px4PlotKindsTest, TrajectoryPairsYOntoTheTimesOfX)
 TEST(Px4PlotKindsTest, TrajectoryOfNonOverlappingRangesIsEmpty)
 {
     const std::vector<double> tx{0.0, 1.0, 2.0};
-    const std::vector<float>  x{1.0f, 2.0f, 3.0f};
+    const std::vector<double> x{1.0f, 2.0f, 3.0f};
     const std::vector<double> ty{10.0, 11.0, 12.0};
-    const std::vector<float>  y{1.0f, 2.0f, 3.0f};
+    const std::vector<double> y{1.0f, 2.0f, 3.0f};
     const TrajectorySeries    tr = trajectory_series(tx, x, ty, y);
     EXPECT_TRUE(tr.x.empty());
     EXPECT_TRUE(tr.y.empty());
@@ -215,9 +215,9 @@ TEST(Px4PlotKindsTest, TrajectoryOfNonOverlappingRangesIsEmpty)
 TEST(Px4PlotKindsTest, TrajectoryWithAnEmptyInputIsEmpty)
 {
     const std::vector<double> t{0.0, 1.0};
-    const std::vector<float>  v{1.0f, 2.0f};
+    const std::vector<double> v{1.0f, 2.0f};
     const std::vector<double> none_t;
-    const std::vector<float>  none_v;
+    const std::vector<double> none_v;
     EXPECT_TRUE(trajectory_series(none_t, none_v, t, v).x.empty());
     EXPECT_TRUE(trajectory_series(t, v, none_t, none_v).x.empty());
     EXPECT_TRUE(trajectory_series(none_t, none_v, none_t, none_v).x.empty());
@@ -257,6 +257,30 @@ TEST(Px4PlotKinds, EqualScaleLimitsWidenTheAxisWithRoom)
     EXPECT_DOUBLE_EQ(y.min, -5.0);
     EXPECT_DOUBLE_EQ(y.max, 5.0);
     EXPECT_DOUBLE_EQ((x.max - x.min) / 400.0, (y.max - y.min) / 200.0);
+}
+
+TEST(Px4PlotKinds, ATrackStaysToScaleUntilTheUserZooms)
+{
+    SubplotGroup              g;
+    const spectra::AxisLimits bx{0.0, 10.0};
+    const spectra::AxisLimits by{-5.0, 5.0};
+    EXPECT_FALSE(next_track_limits(g, bx, by, 0.0f, 0.0f));   // no layout yet
+    const auto wide = next_track_limits(g, bx, by, 400.0f, 200.0f);
+    ASSERT_TRUE(wide);
+    EXPECT_DOUBLE_EQ(wide->first.max - wide->first.min, 20.0);
+    EXPECT_DOUBLE_EQ(wide->second.max - wide->second.min, 10.0);
+    EXPECT_FALSE(next_track_limits(g, wide->first, wide->second, 400.0f, 200.0f));
+
+    // Another window size: from the box of the track, not from the widened one.
+    const auto tall = next_track_limits(g, wide->first, wide->second, 200.0f, 400.0f);
+    ASSERT_TRUE(tall);
+    EXPECT_DOUBLE_EQ(tall->first.max - tall->first.min, 10.0);
+    EXPECT_DOUBLE_EQ(tall->second.max - tall->second.min, 20.0);
+
+    // Zoomed by hand: left alone, also when the size changes.  Fit brings it back.
+    EXPECT_FALSE(next_track_limits(g, {2.0, 3.0}, {0.0, 1.0}, 200.0f, 400.0f));
+    EXPECT_FALSE(next_track_limits(g, {2.0, 3.0}, {0.0, 1.0}, 300.0f, 400.0f));
+    EXPECT_TRUE(next_track_limits(g, bx, by, 300.0f, 400.0f));
 }
 
 TEST(Px4PlotKinds, EqualScaleLimitsOfAPointAreUsable)

@@ -343,6 +343,7 @@ void VulkanBackend::destroy_window_context(WindowContext& wctx)
     wctx.current_cmd = VK_NULL_HANDLE;
 
     // Destroy swapchain
+    free_retired_swapchains(wctx, /*idle=*/true);
     vk::destroy_swapchain(ctx_.device, wctx.swapchain);
 
     // Destroy surface

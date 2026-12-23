@@ -134,8 +134,8 @@ void record_added(const Host&                 host,
                   const std::string&          description);
 
 // Remove series as one undo step (undo restores them with their data and
-// style).  A source view that was auto-fitted re-fits to what remains.
-// Returns the number removed; stale refs and unsupported types are skipped.
+// style), whatever their type.  A source view that was auto-fitted re-fits to
+// what remains.  Returns the number removed; stale refs are skipped.
 size_t remove_series(const Host&                   host,
                      const std::vector<SeriesRef>& series,
                      const std::string&            description);

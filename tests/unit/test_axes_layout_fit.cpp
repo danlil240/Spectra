@@ -67,6 +67,44 @@ TEST(DateTimeTicks, CivilConversionRoundTrips)
 
 // ─── Date-time ticks ────────────────────────────────────────────────────────
 
+// The tolerance for "a hair below a whole second" grew with the time of day:
+// after noon every sample within 40 ms of a second was shown at that second.
+TEST(DateTimeTicks, MillisecondsStayExactInTheAfternoon)
+{
+    const double noon = days_from_civil(2024, 3, 10) * 86400.0 + 13 * 3600.0;
+    EXPECT_NEAR(civil_from_epoch(noon + 0.040).second, 0.040, 1e-6);
+    EXPECT_NEAR(civil_from_epoch(noon + 59.980).second, 59.980, 1e-6);
+    EXPECT_EQ(format_datetime_readout(noon + 0.040, 1e-3), "2024-03-10 13:00:00.040");
+    // Rounding errors of the time itself still give the whole second.
+    const CivilTime c = civil_from_epoch(std::nextafter(noon, 0.0));
+    EXPECT_EQ(c.hour, 13);
+    EXPECT_EQ(c.second, 0.0);
+
+    const TickResult r = generate_datetime_ticks(noon, noon + 0.1);
+    ASSERT_GE(r.labels.size(), 3u);
+    for (size_t i = 1; i < r.labels.size(); ++i)
+        EXPECT_NE(r.labels[i], r.labels[i - 1]);
+}
+
+TEST(DateTimeTicks, FixedTicksReadAsTimes)
+{
+    const double day = days_from_civil(2024, 3, 10) * 86400.0;
+    Axes         ax;
+    ax.xaxis_datetime(true);
+    ax.xlim(day, day + 3 * 86400.0);
+    const auto labels = [&](std::vector<double> t)
+    {
+        ax.xticks(std::move(t));
+        return ax.compute_x_ticks().labels;
+    };
+    using Labels = std::vector<std::string>;
+    EXPECT_EQ(labels({day, day + 86400.0}), (Labels{"Mar 10", "Mar 11"}));
+    EXPECT_EQ(labels({day + 3600.0, day + 5400.0}), (Labels{"01:00", "01:30"}));
+    EXPECT_EQ(ax.compute_x_ticks().offset_label, "2024-03-10");
+    EXPECT_EQ(labels({day + 3600.0, day + 90000.0}), (Labels{"Mar 10 01:00", "Mar 11 01:00"}));
+    EXPECT_EQ(labels({day + 1.0, day + 61.5}), (Labels{"00:00:01.0", "00:01:01.5"}));
+}
+
 TEST(DateTimeTicks, HoursAreClockTimesWithDateInCorner)
 {
     const TickResult t = generate_datetime_ticks(T0, T0 + 6 * 3600.0, x_opts());

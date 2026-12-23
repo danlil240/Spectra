@@ -69,9 +69,9 @@ LineDrawRange compute_line_draw_range(const data::SampleView& x,
     return r;
 }
 
-size_t line_draw_point_limit(size_t point_count, size_t uploaded_count, bool decimated)
+size_t line_draw_point_limit(size_t point_count, size_t uploaded_count, bool partial)
 {
-    return decimated ? point_count : std::min(point_count, uploaded_count);
+    return partial ? point_count : std::min(point_count, uploaded_count);
 }
 
 namespace
@@ -91,7 +91,8 @@ void set_line_dash(SeriesPushConstants& pc, LineStyle style, float width)
 }   // namespace
 
 // Segment range of a line's ssbo to draw for the visible point range:
-// the plain points, the step vertices between the visible data points, or
+// the plain points (or the window of them that is uploaded), the step vertices
+// between the visible data points, or
 // every vertex of an M4-decimated line (built for the visible range only).
 LineDrawRange Renderer::line_segments_to_draw(const SeriesGpuData& gpu, const LineDrawRange& range)
 {
@@ -109,6 +110,16 @@ LineDrawRange Renderer::line_segments_to_draw(const SeriesGpuData& gpu, const Li
     {
         r.first_seg = 0;
         r.seg_count = gpu.line_vertex_count > 1 ? gpu.line_vertex_count - 1 : 0;
+        return r;
+    }
+    if (gpu.line_window)
+    {
+        const uint32_t begin = gpu.line_window_first;
+        const uint32_t end   = begin + gpu.line_vertex_count;
+        const uint32_t from  = std::max(range.first_pt, begin);
+        const uint32_t to    = std::min(range.first_pt + range.pt_count, end);
+        r.first_seg          = from - begin;
+        r.seg_count          = to > from ? to - from - 1 : 0;
         return r;
     }
     const auto first =
@@ -157,7 +168,8 @@ bool Renderer::draw_series_primitives(const Series&                    series,
         range.pt_count = std::min(p.count, (available + p.stride - 1) / p.stride);
         if (p.samples)
         {
-            const size_t n    = line_draw_point_limit(p.count, uploaded, gpu.line_decimated);
+            const size_t n =
+                line_draw_point_limit(p.count, uploaded, gpu.line_decimated || gpu.line_window);
             const double xoff = series.x_offset();
             range.pt_count    = static_cast<uint32_t>(n);
             if (!p.sorted_x.empty())
@@ -222,7 +234,18 @@ bool Renderer::draw_series_primitives(const Series&                    series,
             case Kind::Markers:
             {
                 uint32_t first = range.first_pt;
-                if (p.samples && gpu.line_transformed)
+                if (p.samples && gpu.line_window)
+                {
+                    const uint32_t begin = gpu.line_window_first;
+                    const uint32_t end =
+                        std::min(first + range.pt_count, begin + gpu.line_vertex_count);
+                    first = std::max(first, begin);
+                    if (first >= end)
+                        break;
+                    range.pt_count = end - first;
+                    first -= begin;
+                }
+                else if (p.samples && gpu.line_transformed)
                 {
                     // Step corners replaced the points; those for markers follow
                     // the line's vertices.

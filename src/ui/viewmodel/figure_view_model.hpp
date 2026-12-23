@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "draw/series_look.hpp"
+#include "ui/input/view_history.hpp"
 #include "ui/viewmodel/alive_token.hpp"
 #include "ui/viewmodel/axes_view_model.hpp"
 #include "ui/viewmodel/series_view_model.hpp"
@@ -108,10 +109,7 @@ class FigureViewModel : public SeriesLooks
     void               set_custom_title(const std::string& title);
 
     // Initial axes limits for Home button
-    struct InitialLimits
-    {
-        AxisLimits x, y;
-    };
+    using InitialLimits = HomeView;
     // The limits @p ax started with, or nullptr.  Keyed by instance ID, so
     // an entry of a destroyed axes can never be picked up by a new object.
     const InitialLimits* home_limits_for(const Axes* ax) const;

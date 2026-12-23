@@ -57,6 +57,7 @@ import atexit
 import math
 import numbers
 import threading
+import time
 import traceback
 from typing import (
     Any,
@@ -70,6 +71,7 @@ from typing import (
 
 from . import _colors
 from ._protocol import DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH
+from ._series import _unmasked, _validate_1d_lengths
 
 # Type alias for data that can be list, tuple, or numpy array
 ArrayLike = Union[List[float], Tuple[float, ...], Sequence[float], Any]
@@ -82,7 +84,9 @@ def _is_dataframe(data: Any) -> bool:
 
 
 def _numpy_to_array(np: Any, arr: Any) -> Any:
-    """Flatten a NumPy array to float64; datetimes become Unix epoch seconds."""
+    """Flatten a NumPy array to float64; datetimes become Unix epoch seconds,
+    masked values NaN."""
+    arr = np.atleast_1d(_unmasked(np, arr))
     kind = arr.dtype.kind
     if kind == "M":  # datetime64 -> epoch seconds (NaT -> NaN)
         ns = arr.astype("datetime64[ns]")
@@ -114,12 +118,30 @@ def _scalar_to_float(v: Any) -> float:
             return float(ts())
         except (ValueError, OverflowError):  # NaT
             return float("nan")
+    dtype = getattr(v, "dtype", None)
+    if getattr(dtype, "kind", "") in ("M", "m"):   # a NumPy date or duration
+        import numpy as np
+
+        return float(_numpy_to_array(np, np.asarray(v))[0])
+    seconds = getattr(v, "total_seconds", None)
+    if callable(seconds):  # datetime.timedelta
+        return float(seconds())
     try:
         return float(v)
     except (TypeError, ValueError):
         if str(v) in ("<NA>", "NaT", "nan"):
             return float("nan")
         raise
+
+
+def _list_to_floats(values: list) -> List[float]:
+    # float() takes some NumPy dates, and gives them in their own unit.
+    if not any(getattr(getattr(v, "dtype", None), "kind", "") in ("M", "m") for v in values):
+        try:
+            return [float(v) for v in values]
+        except (TypeError, ValueError):
+            pass
+    return [_scalar_to_float(v) for v in values]
 
 
 def _to_list(data: ArrayLike) -> List[float]:
@@ -130,10 +152,7 @@ def _to_list(data: ArrayLike) -> List[float]:
     tensors).  Datetime values become Unix epoch seconds.
     """
     if isinstance(data, list):
-        try:
-            return [float(v) for v in data]
-        except (TypeError, ValueError):
-            return [_scalar_to_float(v) for v in data]
+        return _list_to_floats(data)
     if _is_dataframe(data):
         raise TypeError(
             "pass one column (df['name']) or call sp.plot(df) to plot every column"
@@ -153,11 +172,7 @@ def _to_list(data: ArrayLike) -> List[float]:
                 pass
         if hasattr(data, "__array__"):
             return _numpy_to_list(np, np.asarray(data))
-    values = list(data)
-    try:
-        return [float(v) for v in values]
-    except (TypeError, ValueError):
-        return [_scalar_to_float(v) for v in values]
+    return _list_to_floats(list(data))
 
 
 def _index_to_list(index: Any, n: int) -> List[float]:
@@ -198,7 +213,7 @@ def _to_values(data: ArrayLike) -> Any:
         return _numpy_to_array(np, np.asarray(data))
     if isinstance(data, (list, tuple)):
         try:
-            return np.asarray(data, dtype=np.float64).ravel()
+            return _numpy_to_array(np, np.asarray(data))
         except (TypeError, ValueError):
             pass  # None, datetimes, pd.NA ... handled value by value below
     return np.asarray(_to_list(data), dtype=np.float64)
@@ -372,6 +387,8 @@ class _EasyState:
         # (fig, axes) -> [sx_lo, sx_hi, sy_lo, sy_hi]: sticky edges (bar baselines)
         self._axes_sticky: dict = {}
         self._errorbar_counts: dict = {}  # (figure_id, axes_index) -> errorbar calls
+        # (figure_id, axes_index, "x" | "y") -> the limits _apply_fit() sent last.
+        self._fitted_limits: dict = {}
         self._axes_scales: dict = {}  # (figure_id, axes_index) -> [xscale, yscale]
         self._axes_bars: dict = {}  # (figure_id, axes_index) -> [(x, h, bottom, horiz, width)]
         self._datetime_axes: set = set()  # (figure_id, axes_index) with date-time x ticks
@@ -512,6 +529,7 @@ class _EasyState:
         self._deferred.clear()
         self._manual_limits.clear()
         self._axes_bounds.clear()
+        self._fitted_limits.clear()
         self._axes_sticky.clear()
         self._errorbar_counts.clear()
         self._axes_scales.clear()
@@ -749,6 +767,26 @@ def _link_twin_x(host, twin) -> None:
 
 # ─── 2D Plotting ─────────────────────────────────────────────────────────────
 
+def _split_plot_args(args) -> List[Tuple[Any, Any, str]]:
+    """plot() positional args -> [(x or None, y, fmt), ...]."""
+    groups = []
+    args = list(args)
+    while args:
+        if len(args) >= 3 and isinstance(args[2], str):
+            groups.append((args[0], args[1], args[2]))
+            args = args[3:]
+        elif len(args) >= 2 and isinstance(args[1], str):
+            groups.append((None, args[0], args[1]))
+            args = args[2:]
+        elif len(args) >= 2:
+            groups.append((args[0], args[1], ""))
+            args = args[2:]
+        else:
+            groups.append((None, args[0], ""))
+            args = args[1:]
+    return groups
+
+
 def _split_fmt(args: tuple) -> Tuple[tuple, Optional[str]]:
     """Split a trailing MATLAB/matplotlib format string off plot()'s positional args."""
     if len(args) in (2, 3) and isinstance(args[-1], str):
@@ -776,7 +814,9 @@ def plot(
         sp.plot(x, y, color="red")        # with color
         sp.plot(x, y, linestyle=":", marker="s")
         sp.plot(x, y, label="sin(x)")     # with legend label
-        sp.plot(x, y, width=2)            # line width
+        sp.plot(x, y, width=2)            # line width (also linewidth=, lw=)
+        sp.plot(x, y, alpha=0.5)          # half transparent
+        a, b = sp.plot(x, y1, "r", x, y2, "b")   # several lines
 
     Format strings follow MATLAB/matplotlib: ``[colour][marker][line]`` with
     colours ``b g r c m y k w``, markers ``. o + x * s d D ^ v < > p h`` and
@@ -784,7 +824,8 @@ def plot(
     ``marker=`` override the format string.  NumPy arrays are sent as one
     float32 block, so millions of points take well under a second.
 
-    Returns the Series object for further customization.
+    Returns the Series object for further customization (a list of them for
+    several lines).
     """
     from ._style import resolve_style
 
@@ -796,6 +837,15 @@ def plot(
         extra = {k: v for k, v in (("color", color), ("label", label)) if v}
         return _pandas_plot(args[0], **extra, **kwargs)
 
+    _check_style_kwargs("plot", kwargs)
+    groups = _split_plot_args(args)
+    if len(groups) > 1:
+        for x, y, _ in groups:   # before anything is drawn
+            if x is not None:
+                _validate_1d_lengths(("x", x), ("y", y))
+        return [plot(*(g for g in group if g is not None and not (isinstance(g, str) and g == "")),
+                     color=color, width=width, label=label, linestyle=linestyle, marker=marker,
+                     **kwargs) for group in groups]
     args, fmt = _split_fmt(args)
     if linestyle is None and "ls" in kwargs:
         linestyle = kwargs.pop("ls")
@@ -811,6 +861,7 @@ def plot(
         label = _series_name(args[0])
     ax = _state._ensure_axes()
     series = ax.line(x, y, label=label)
+    series._fitted_axes = ax
     _apply_series_style(series, color=color, width=width, linestyle=line_token,
                         marker=marker_token, **kwargs)
     _mark_datetime_x(ax, _xy_args_datetime(args))
@@ -903,6 +954,7 @@ def _plot_dataframe(df: Any, color=None, width=None, label: str = "", **kwargs):
         y = _to_values(df[c])
         lbl = f"{label}{c}" if label else str(c)
         s = ax.line(x, y, label=lbl)
+        s._fitted_axes = ax
         _apply_series_style(s, color=color, width=width, **kwargs)
         _auto_fit_axes(ax, x, y)
         series_list.append(s)
@@ -945,6 +997,7 @@ def scatter(
         args = args[:-1]
         color = fcolor if color is None else color
         marker = fmarker if marker is None else marker
+    _check_style_kwargs("scatter", kwargs)
     _check_color(color)
     if (vmin is None) != (vmax is None):
         raise ValueError("give both vmin and vmax, or neither")
@@ -956,6 +1009,7 @@ def scatter(
             raise ValueError(f"c has {len(values)} values but there are {len(x)} points")
     ax = _state._ensure_axes()
     series = ax.scatter(x, y, label=label)
+    series._fitted_axes = ax
     _apply_series_style(series, color=color, size=size, marker=marker, **kwargs)
     if values is not None:
         series.set_color_values(values)
@@ -1641,6 +1695,7 @@ def fplot(
   Set ``interactive=True`` with *params* ``[(name, value, min, max), ...]`` to
   expose sliders for each coefficient (or use ``ifplot``).
     """
+    _check_style_kwargs("fplot", kwargs)
     _check_color(color)
     if interactive:
         return ifplot(func, xmin, xmax, n=n, color=color, width=width, label=label,
@@ -1784,6 +1839,12 @@ def _bind_knobs(binding) -> None:
         _ensure_interactive_loop()   # the window was open already
 
 
+def _knob_poll_interval(since_moved: float) -> float:
+    """Seconds until the sliders are read again: at the display's rate while one
+    moves, seldom when none has for a second."""
+    return 1.0 / 60.0 if since_moved < 1.0 else 0.05
+
+
 def _ensure_interactive_loop() -> None:
     if _state._interactive_started or not _state._interactive_bindings:
         return
@@ -1798,9 +1859,10 @@ def _ensure_interactive_loop() -> None:
         session = _state._ensure_session()
         session._live_thread_count += 1
         applied: dict = {}   # binding -> the slider values its series shows
+        moved = float("-inf")
         try:
             while not stop_event.is_set():
-                ipc_sleep(session, 0.05)
+                ipc_sleep(session, _knob_poll_interval(time.monotonic() - moved))
                 if session._transport is None or not session._transport.is_open:
                     break
                 try:
@@ -1814,6 +1876,7 @@ def _ensure_interactive_loop() -> None:
                     if values is None or values == applied.get(binding):
                         continue
                     applied[binding] = values
+                    moved = time.monotonic()
                     try:
                         binding.apply(values)
                     except Exception as e:
@@ -1876,6 +1939,7 @@ def ifplot(
         sp.ifplot(lambda x, a, b: a * x * x + b, -3, 3,
                   params=[("a", 0.2, -1, 1), ("b", 0, -2, 2)])
     """
+    _check_style_kwargs("ifplot", kwargs)
     _check_color(color)
     param_specs = params or []
     ax = _state._ensure_axes()
@@ -2019,12 +2083,32 @@ def _apply_fit(ax) -> None:
             for t in x_targets:
                 if (t._figure_id, t._index, "x") not in manual:
                     t.set_xlim(*xr)
+                    t = getattr(t, "_twin_host", None) or t   # whose x axis it is
+                    _state._fitted_limits[(t._figure_id, t._index, "x")] = tuple(xr)
         if yr is not None:
             for t in y_targets:
                 if (t._figure_id, t._index, "y") not in manual:
                     t.set_ylim(*yr)
+                    _state._fitted_limits[(t._figure_id, t._index, "y")] = tuple(yr)
     except Exception:
         pass
+
+
+def _follow_data(ax) -> None:
+    """Hand the limits plot() fitted to the window, which fits them to the data
+    from now on: for a series whose data changes (``Series._fitted_axes``).
+
+    Limits the user set stay, and so does a view the user zoomed in the window.
+    """
+    key = (ax._figure_id, ax._index)
+    for axis, attr in (("x", "_xlim"), ("y", "_ylim")):
+        _, members = _shared_bounds(key, axis)
+        for t in members or (ax,):
+            if axis == "x":
+                t = t._twin_host or t
+            fitted = _state._fitted_limits.pop((t._figure_id, t._index, axis), None)
+            if fitted is not None and fitted == getattr(t, attr):
+                t.set(**{axis + "_limits": None})
 
 
 def _share_axes(fig, axes_list, cols: int, sharex=False, sharey=False) -> None:
@@ -2982,6 +3066,8 @@ def _forget_axes_extent(ax) -> None:
     for d in (_state._axes_bounds, _state._axes_sticky, _state._errorbar_counts,
               _state._axes_bars):
         d.pop(ax_key, None)
+    for axis in ("x", "y"):
+        _state._fitted_limits.pop(ax_key + (axis,), None)
     _auto_limits(ax)
 
 
@@ -3051,9 +3137,31 @@ def _parse_xy_args(args, as_array: bool = False) -> Tuple[Any, Any]:
             x = _arange(len(y)) if as_array else [float(i) for i in range(len(y))]
         return x, y
     else:
+        if len(args) > 2:
+            raise TypeError(f"expected y or x, y but got {len(args)} positional arguments")
         x = conv(args[0])
         y = conv(args[1])
         return x, y
+
+
+# Other names of the _apply_series_style() keywords.
+_STYLE_ALIASES = {
+    "lw": "width", "linewidth": "width", "ms": "size", "markersize": "size",
+    "alpha": "opacity", "ls": "linestyle", "ds": "drawstyle",
+}
+_STYLE_KWARGS = ("width", "size", "opacity", "linestyle", "marker", "drawstyle", "where", "dense")
+
+
+def _check_style_kwargs(func: str, kwargs: dict) -> None:
+    """TypeError for a keyword that no style takes, before anything is drawn."""
+    known = _STYLE_KWARGS + tuple(_STYLE_ALIASES)
+    for name in kwargs:
+        if name not in known:
+            import difflib
+
+            close = difflib.get_close_matches(name, known + ("color", "label"), n=1)
+            hint = f"; did you mean {close[0]!r}?" if close else ""
+            raise TypeError(f"{func}() got an unexpected keyword argument {name!r}{hint}")
 
 
 def _apply_series_style(
@@ -3073,11 +3181,15 @@ def _apply_series_style(
     (``"pre"``/``"mid"``/``"post"``, as in matplotlib's ``step``) and
     ``dense`` (``"auto"``, ``"exact"`` or ``"density"``).
 
-    ``linestyle`` / ``marker`` are backend tokens or names (see _style.py);
-    ``ls`` is accepted as an alias of ``linestyle``.
+    ``linestyle`` / ``marker`` are backend tokens or names (see _style.py).
+    ``_STYLE_ALIASES`` has the other names of the keywords; the callers refuse
+    unknown ones first (``_check_style_kwargs``).
     """
-    if linestyle is None and "ls" in kwargs:
-        linestyle = kwargs.pop("ls")
+    given = {_STYLE_ALIASES[k]: v for k, v in kwargs.items() if k in _STYLE_ALIASES}
+    width = given.get("width") if width is None else width
+    size = given.get("size") if size is None else size
+    opacity = given.get("opacity") if opacity is None else opacity
+    linestyle = given.get("linestyle") if linestyle is None else linestyle
     _apply_color(series, color)
     if linestyle is not None:
         series.set_line_style(linestyle)
@@ -3089,7 +3201,7 @@ def _apply_series_style(
         series.set_marker_size(float(size))
     if opacity is not None:
         series.set_opacity(float(opacity))
-    drawstyle = kwargs.pop("drawstyle", None) or kwargs.pop("ds", None)
+    drawstyle = kwargs.pop("drawstyle", None) or given.get("drawstyle")
     where = kwargs.pop("where", None)
     if drawstyle is None and where is not None:
         drawstyle = f"steps-{where}"

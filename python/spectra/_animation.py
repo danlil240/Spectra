@@ -49,27 +49,8 @@ def ipc_sleep(session: "Session", duration: float) -> None:
         except (ValueError, OSError):
             break
 
-        if ready:
-            # Try to acquire the lock without blocking — if another thread
-            # is doing a _request() send+recv, just skip this read.
-            acquired = session._lock.acquire(blocking=False)
-            if not acquired:
-                sleep(min(remaining, 0.01))
-                continue
-            try:
-                # Another thread's request may have read what select() saw:
-                # look again, or recv() would wait for the next message with
-                # the lock held.
-                if not session._transport.wait_readable(0):
-                    continue
-                msg = session._transport.recv()
-            except ValueError:   # closed meanwhile
-                break
-            finally:
-                session._lock.release()
-            if msg is None:
-                break
-            session._handle_event(msg)
+        if ready and not session._read_event(min(remaining, 0.01)):
+            break
 
 
 class FramePacer:

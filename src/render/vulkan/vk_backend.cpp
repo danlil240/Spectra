@@ -36,6 +36,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <stdexcept>
+#include <utility>
 
 #define VMA_IMPLEMENTATION
 #include <vk_mem_alloc.h>
@@ -355,6 +356,7 @@ void VulkanBackend::shutdown()
 
     if (active_window_)
     {
+        free_retired_swapchains(*active_window_, /*idle=*/true);
         vk::destroy_swapchain(ctx_.device, active_window_->swapchain);
         destroy_surface_for(*active_window_);
     }
@@ -530,8 +532,32 @@ bool VulkanBackend::recreate_swapchain(uint32_t width, uint32_t height)
     if (device_lost_ || !active_window_)
         return false;
 
+    // A resize replaces the swapchain once per frame, so it must not wait for the
+    // frames in flight: the old one is retired and freed when they are done.
+    // Repeated resizes without a frame in between, a lost surface and presents on
+    // another queue (whose progress no fence tells) take the way that waits.
+    free_retired_swapchains(*active_window_);
+    constexpr size_t MAX_RETIRED = 3;
+    const bool       can_retire  = !active_window_->surface_lost
+                            && ctx_.graphics_queue == ctx_.present_queue
+                            && active_window_->swapchain.swapchain != VK_NULL_HANDLE
+                            && active_window_->retired_swapchains.size() < MAX_RETIRED;
+
+    auto drain = [&]() -> bool
+    {
+        if (vkQueueWaitIdle(ctx_.present_queue) == VK_ERROR_DEVICE_LOST
+            || (ctx_.graphics_queue != ctx_.present_queue
+                && vkQueueWaitIdle(ctx_.graphics_queue) == VK_ERROR_DEVICE_LOST))
+        {
+            device_lost_ = true;
+            SPECTRA_LOG_ERROR("vulkan", "recreate_swapchain: device lost while draining queues");
+            return false;
+        }
+        return true;
+    };
+
     // Wait only on in-flight fences instead of vkDeviceWaitIdle (much faster)
-    if (!active_window_->in_flight_fences.empty())
+    if (!can_retire && !active_window_->in_flight_fences.empty())
     {
         SPECTRA_LOG_DEBUG("vulkan",
                           "Waiting for " + std::to_string(active_window_->in_flight_fences.size())
@@ -578,6 +604,10 @@ bool VulkanBackend::recreate_swapchain(uint32_t width, uint32_t height)
     {
         SPECTRA_LOG_WARN("vulkan", "Surface lost — recreating surface before swapchain");
 
+        if (!drain())
+            return false;
+        free_retired_swapchains(*active_window_, /*idle=*/true);
+
         // Destroy the old swapchain first (it belongs to the dead surface).
         // Operate on the live context so no destroyed handle stays behind if
         // surface recreation fails below.
@@ -618,6 +648,8 @@ bool VulkanBackend::recreate_swapchain(uint32_t width, uint32_t height)
         // vkCreateSwapchainKHR retires oldSwapchain even when it fails, so the
         // old swapchain must not be used (or passed as oldSwapchain) again.
         // Drop it now; the window stays invalidated until a retry succeeds.
+        if (!drain())
+            return false;
         release_swapchain_keep_render_pass(*active_window_);
         active_window_->swapchain_invalidated = true;
         active_window_->swapchain_dirty       = true;
@@ -632,19 +664,48 @@ bool VulkanBackend::recreate_swapchain(uint32_t width, uint32_t height)
     // No-op if it was already released in the surface-lost path above.
     // The in-flight fences cover submitted command buffers but not queued
     // presents, which still use the old swapchain's images: drain the queues
-    // first (VUID-vkDestroySwapchainKHR-swapchain-01282).  Resizes are rare,
-    // so the wait costs nothing noticeable.
-    if (active_window_->swapchain.swapchain != VK_NULL_HANDLE)
+    // first (VUID-vkDestroySwapchainKHR-swapchain-01282).
+    const bool retire =
+        can_retire
+        && active_window_->render_finished_semaphores.size() == new_swapchain.images.size()
+        && !active_window_->in_flight_fences.empty() && !active_window_->command_buffers.empty();
+    std::vector<VkSemaphore> new_semaphores;
+    if (retire)
     {
-        if (vkQueueWaitIdle(ctx_.present_queue) == VK_ERROR_DEVICE_LOST
-            || (ctx_.graphics_queue != ctx_.present_queue
-                && vkQueueWaitIdle(ctx_.graphics_queue) == VK_ERROR_DEVICE_LOST))
+        // The new images need semaphores that no queued present still waits on.
+        VkSemaphoreCreateInfo sem_info{};
+        sem_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+        for (size_t i = 0; i < new_swapchain.images.size(); ++i)
         {
-            device_lost_ = true;
-            SPECTRA_LOG_ERROR("vulkan", "recreate_swapchain: device lost while draining queues");
+            VkSemaphore sem = VK_NULL_HANDLE;
+            if (vkCreateSemaphore(ctx_.device, &sem_info, nullptr, &sem) != VK_SUCCESS)
+                break;
+            new_semaphores.push_back(sem);
+        }
+    }
+    if (retire && new_semaphores.size() == new_swapchain.images.size())
+    {
+        active_window_->swapchain.render_pass = VK_NULL_HANDLE;   // lives on in the new one
+        active_window_->retired_swapchains.push_back(
+            {std::move(active_window_->swapchain),
+             std::move(active_window_->render_finished_semaphores),
+             frame_counter_});
+        active_window_->render_finished_semaphores = std::move(new_semaphores);
+        active_window_->swapchain                  = std::move(new_swapchain);
+        active_window_->swapchain_invalidated      = false;
+        return true;
+    }
+    for (auto sem : new_semaphores)
+        vkDestroySemaphore(ctx_.device, sem, nullptr);
+    if (active_window_->swapchain.swapchain != VK_NULL_HANDLE
+        || !active_window_->retired_swapchains.empty())
+    {
+        if (!drain())
+        {
             vk::destroy_swapchain(ctx_.device, new_swapchain, /*skip_render_pass=*/true);
             return false;
         }
+        free_retired_swapchains(*active_window_, /*idle=*/true);
     }
     SPECTRA_LOG_DEBUG("vulkan", "Destroying old swapchain...");
     vk::destroy_swapchain(ctx_.device, active_window_->swapchain, /*skip_render_pass=*/true);
@@ -1317,8 +1378,16 @@ void VulkanBackend::free_buffer_memory(BufferMemory& mem)
 BufferHandle VulkanBackend::create_buffer(BufferUsage usage, size_t size_bytes)
 {
     BufferEntry entry;
-    static_cast<BufferMemory&>(entry) = create_buffer_memory(usage, size_bytes);
-    entry.usage                       = usage;
+    try
+    {
+        static_cast<BufferMemory&>(entry) = create_buffer_memory(usage, size_bytes);
+    }
+    catch (const std::exception& e)
+    {
+        report_no_buffer_memory(size_bytes, e.what());
+        return {};
+    }
+    entry.usage = usage;
 
     BufferHandle h;
     h.id = next_buffer_id_++;
@@ -1333,6 +1402,18 @@ BufferHandle VulkanBackend::create_buffer(BufferUsage usage, size_t size_bytes)
 
     buffers_.emplace(h.id, std::move(entry));
     return h;
+}
+
+void VulkanBackend::report_no_buffer_memory(VkDeviceSize size_bytes, const char* reason)
+{
+    // What failed is usually tried again for every frame.
+    if (std::exchange(no_buffer_memory_logged_, true))
+        return;
+    SPECTRA_LOG_ERROR("vulkan",
+                      "No GPU memory for a buffer of {} bytes ({}). What needs it is not drawn or "
+                      "not updated. Further failures are not reported",
+                      size_bytes,
+                      reason);
 }
 
 void VulkanBackend::destroy_buffer(BufferHandle handle)
@@ -1453,9 +1534,7 @@ void VulkanBackend::prepare_buffer_write(BufferEntry& entry, VkDeviceSize offset
             }
             catch (const std::exception& e)
             {
-                SPECTRA_LOG_ERROR(
-                    "vulkan",
-                    "upload_buffer: no memory for a second copy: " + std::string(e.what()));
+                report_no_buffer_memory(entry.gpu_buffer.size(), e.what());
             }
         }
         if (spare != entry.spares.end())
@@ -1722,6 +1801,20 @@ void VulkanBackend::release_swapchain_keep_render_pass(WindowContext& wctx)
     vk::destroy_swapchain(ctx_.device, wctx.swapchain, /*skip_render_pass=*/true);
     wctx.swapchain.images.clear();
     wctx.swapchain.render_pass = rp;
+}
+
+void VulkanBackend::free_retired_swapchains(WindowContext& wctx, bool idle)
+{
+    std::erase_if(wctx.retired_swapchains,
+                  [&](WindowContext::RetiredSwapchain& old)
+                  {
+                      if (!idle && !vk::deferred_free_is_safe(old.retired_at, completed_submit_))
+                          return false;
+                      vk::destroy_swapchain(ctx_.device, old.swapchain, /*skip_render_pass=*/true);
+                      for (auto sem : old.render_finished_semaphores)
+                          vkDestroySemaphore(ctx_.device, sem, nullptr);
+                      return true;
+                  });
 }
 
 void VulkanBackend::replace_fence_signaled(WindowContext& wctx, uint32_t slot)

@@ -18,6 +18,37 @@
 namespace spectra
 {
 
+MovedFigure begin_figure_move(WindowUIContext& from, FigureId id, const Figure* figure)
+{
+    MovedFigure moved;
+    moved.document = from.document.hand_over_figure(id);
+    if (figure && from.data_interaction)
+        moved.overlays = from.data_interaction->capture_overlay_snapshot(*figure);
+    return moved;
+}
+
+void finish_figure_move(WindowUIContext* from,
+                        WindowUIContext* to,
+                        FigureId         id,
+                        Figure*          figure,
+                        MovedFigure      moved)
+{
+    if (from)
+    {
+        // The old window must not keep data tips or legend state of a figure
+        // it no longer shows (and that the new window may destroy).
+        if (figure && from->data_interaction)
+            from->data_interaction->clear_figure_cache(figure);
+        from->document.hand_over_done();
+    }
+    if (to)
+    {
+        if (figure && to->data_interaction)
+            to->data_interaction->append_overlay_snapshot(moved.overlays, *figure);
+        to->document.adopt_figure(id, std::move(moved.document));
+    }
+}
+
 namespace
 {
 
@@ -253,7 +284,12 @@ void capture_figure_home_limits(FigureRegistry& registry, FigureManager& fig_mgr
         for (auto& ax : fig_ptr->axes_mut())
         {
             if (ax)
-                vm.set_home_limit(ax.get(), {ax->x_limits(), ax->y_limits()});
+                vm.set_home_limit(ax.get(),
+                                  {ax->x_limits(),
+                                   ax->y_limits(),
+                                   !ax->explicit_xlim().has_value(),
+                                   !ax->explicit_ylim().has_value(),
+                                   ax->is_presented_buffer_following()});
         }
         for (auto& ax_base : fig_ptr->all_axes_mut())
         {

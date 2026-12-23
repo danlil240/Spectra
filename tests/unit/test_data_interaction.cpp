@@ -22,6 +22,8 @@
     #include "doc/doc_state.hpp"
     #include "ui/overlay/data_interaction.hpp"
     #include "ui/commands/undo_manager.hpp"
+    #include "ui/input/gesture_recognizer.hpp"
+    #include "ui/input/input.hpp"
     #include "ui/theme/theme.hpp"
 #endif
 
@@ -1689,6 +1691,166 @@ TEST(DataInteractionUndo, TipUndoAfterATabSwitchReachesItsFigure)
     ASSERT_EQ(t.di.markers().size(), 1u);
     EXPECT_EQ(t.di.markers()[0].series.get(), &t.s_a);
     EXPECT_EQ(t.di.markers()[0].axes.get(), &t.ax_a);
+}
+
+// The first click of a double-click pins a tip under the pointer: the second
+// one takes it back and fits, instead of grabbing the tip.  Two clicks on a
+// tip that was there before still select and remove it.
+TEST(DataInteractionHover, DoubleClickOnACurveFitsAndLeavesNoTip)
+{
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.DisplaySize = ImVec2(900.0f, 600.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            fw = 0, fh = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &fw, &fh);
+    ImGui::NewFrame();   // hit_test reads ImGui::GetFont()
+    {
+        Figure fig({.width = 900, .height = 600});
+        Axes&  ax = fig.subplot(1, 1, 1);
+        ax.line(std::vector<float>{0.0f, 5.0f, 10.0f, 100.0f},
+                std::vector<float>{0.0f, 5.0f, 10.0f, 100.0f});
+        ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+        ax.xlim(0.0, 10.0);
+        ax.ylim(0.0, 10.0);
+
+        UndoManager       undo;
+        DataInteraction   di;
+        GestureRecognizer gesture;
+        InputHandler      in;
+        di.set_undo_manager(&undo);
+        in.set_figure(&fig);
+        in.set_undo_manager(&undo);
+        in.set_data_interaction(&di);
+        in.set_gesture_recognizer(&gesture);
+        const auto click = [&](double x, double y)
+        {
+            in.on_mouse_move(x, y);
+            di.update(in.cursor_readout(), fig);
+            in.on_mouse_button(0, 1, 0, x, y);
+            in.on_mouse_button(0, 0, 0, x, y);
+        };
+
+        click(450.0, 300.0);
+        ASSERT_EQ(di.markers().size(), 1u);
+        EXPECT_DOUBLE_EQ(ax.x_limits().max, 10.0);
+        click(450.0, 300.0);
+        EXPECT_TRUE(di.markers().empty());
+        EXPECT_GE(ax.x_limits().max, 100.0);
+
+        ax.xlim(0.0, 10.0);
+        ax.ylim(0.0, 10.0);
+        gesture.cancel_click();
+        click(450.0, 300.0);
+        ASSERT_EQ(di.markers().size(), 1u);
+        gesture.cancel_click();
+        click(450.0, 300.0);
+        EXPECT_TRUE(di.markers().empty());
+        EXPECT_DOUBLE_EQ(ax.x_limits().max, 10.0);
+    }
+    ImGui::EndFrame();
+    ImGui::DestroyContext();
+}
+
+// With two panes side by side, the inactive one shows its tips and notes, and
+// hovering or clicking it works before it becomes the active one.
+TEST(DataInteractionHover, InactivePaneShowsItsOverlaysAndTakesThePointer)
+{
+    TwoFigures t;
+    t.ax_a.set_viewport(Rect{0.0f, 0.0f, 440.0f, 600.0f});
+    t.ax_b.set_viewport(Rect{460.0f, 0.0f, 440.0f, 600.0f});
+    t.di.set_theme_manager(&t.theme);
+    const Series* in_b = t.ax_b.series()[0].get();
+    // The second sample of b: x = 1 of 0..3, y = 1 of 0..10.
+    t.cur.screen_x = 460.0 + 440.0 / 3.0;
+    t.cur.screen_y = 540.0;
+    t.di.update(t.cur, t.a, &t.b);
+    ASSERT_TRUE(t.di.nearest_point().found);
+    EXPECT_EQ(t.di.nearest_point().series, in_b);
+
+    t.di.on_mouse_click(0, t.cur.screen_x, t.cur.screen_y);
+    ASSERT_EQ(t.di.markers().size(), 1u);
+    EXPECT_EQ(t.di.markers()[0].series.get(), in_b);
+
+    ImDrawList dl(ImGui::GetDrawListSharedData());
+    dl._ResetForNewFrame();
+    dl.PushClipRectFullScreen();
+    dl.PushTexture(ImGui::GetIO().Fonts->TexRef);
+    t.di.draw_pinned_overlays(t.a, &dl);
+    EXPECT_EQ(dl.VtxBuffer.Size, 0);
+    t.di.draw_pinned_overlays(t.b, &dl);
+    EXPECT_GT(dl.VtxBuffer.Size, 0);
+
+    t.di.clear_figure_cache(&t.b);
+    EXPECT_FALSE(t.di.nearest_point().found);
+}
+
+// The boxes of data tips and notes grow with the UI scale, and so does the
+// area that takes a click.
+TEST(DataInteractionHover, TipsAndNotesFollowTheUiScale)
+{
+    TwoFigures        t;
+    DataMarkerManager tips;
+    tips.set_theme_manager(&t.theme);
+    tips.add(1.0, 5.0, &t.s_a, 1, &t.ax_a);
+    AnnotationManager notes;
+    notes.set_theme_manager(&t.theme);
+    notes.annotations_mut()[notes.add(1.0, 5.0, &t.ax_a)].text = "a note";
+    const AxisMapping map(t.ax_a);
+    const auto        drawn_height = [&](auto& manager)
+    {
+        ImDrawList dl(ImGui::GetDrawListSharedData());
+        dl._ResetForNewFrame();
+        dl.PushClipRectFullScreen();
+        dl.PushTexture(ImGui::GetIO().Fonts->TexRef);
+        manager.draw(map, 1.0f, &t.ax_a, &dl);
+        float lo = 1e9f, hi = -1e9f;
+        for (const ImDrawVert& v : dl.VtxBuffer)
+        {
+            lo = std::min(lo, v.pos.y);
+            hi = std::max(hi, v.pos.y);
+        }
+        return hi - lo;
+    };
+    const float tip_h = drawn_height(tips);
+    EXPECT_EQ(tips.hit_test(300.0f, 240.0f, map, 10.0f), -1);
+    ImGui::GetStyle().FontScaleMain = 2.0f;
+    EXPECT_GT(drawn_height(tips), 1.8f * tip_h);
+    EXPECT_EQ(tips.hit_test(300.0f, 240.0f, map, 10.0f), 0);
+    // The note's box stays centred on its offset: twice as tall there.
+    EXPECT_EQ(notes.hit_test(300.0f, 243.0f, map, 10.0f), 0);
+    ImGui::GetStyle().FontScaleMain = 1.0f;
+    EXPECT_EQ(notes.hit_test(300.0f, 243.0f, map, 10.0f), -1);
+}
+
+// A tip or note panned out of the plot is not drawn, so the plot's edge does
+// not catch clicks for it.
+TEST(DataInteractionHover, TipsAndNotesOutOfViewDoNotCatchClicks)
+{
+    TwoFigures t;
+    t.ax_a.xlim(0.0, 3.0);
+    t.ax_a.ylim(0.0, 10.0);
+    DataMarkerManager tips;
+    tips.set_theme_manager(&t.theme);
+    tips.add(1.0, 5.0, &t.s_a, 1, &t.ax_a);
+    ASSERT_EQ(tips.count(), 1u);
+    AnnotationManager notes;
+    notes.set_theme_manager(&t.theme);
+    notes.add(1.0, 5.0, &t.ax_a);
+
+    // Where the label box is: just above the point, held inside the plot.
+    const auto tip_at = [&](float x)
+    { return tips.hit_test(x, 275.0f, AxisMapping(t.ax_a), 10.0f, &t.ax_a); };
+    const auto note_at = [&](float x)
+    { return notes.hit_test(x, 300.0f, AxisMapping(t.ax_a), 10.0f, &t.ax_a); };
+
+    EXPECT_EQ(tip_at(300.0f), 0);
+    EXPECT_EQ(note_at(300.0f), 0);
+    t.ax_a.xlim(1.01, 4.01);   // the point is 3 px left of the plot
+    EXPECT_EQ(tip_at(10.0f), -1);
+    EXPECT_EQ(note_at(3.0f), -1);
 }
 
 #endif

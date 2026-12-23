@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <spectra/fwd.hpp>
 #include <string>
@@ -77,6 +78,10 @@ struct SeriesTransformSpec
                                   std::vector<float>&    x_out,
                                   std::vector<float>&    y_out)>;
     Fn fn;
+    // Set when `fn` can work on y relative to an origin (DataTransform::
+    // result_origin()): it then gets the stored y, without the source's y
+    // offset, and its output is relative to the origin returned here.
+    std::function<std::optional<double>(double y_origin)> result_origin;
     // When set, called instead of `fn` with the source's x offset as
     // `x_origin`: the absolute time of stored x == 0.  For transforms that
     // match other series by time (formula presets reading s<k>_y).  Gets the

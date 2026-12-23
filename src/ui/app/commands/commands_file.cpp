@@ -168,13 +168,20 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
     // Last export target per figure (this session), for Export Again.
     auto last_targets = std::make_shared<std::unordered_map<FigureId, std::string>>();
     ui_ctx.export_dialog.set_default_name_fn(default_export_stem);
+    ui_ctx.export_dialog.set_figure_id_fn([&](const Figure& figure)
+                                          { return registry.find_id(&figure); });
     ui_ctx.export_dialog.set_on_exported(
-        [&, last_targets, remember_export_dir, file_name_of](const std::string& path)
+        [&, last_targets, remember_export_dir, file_name_of](const std::string& path, FigureId id)
         {
             remember_export_dir(path);
-            if (active_figure)
-                (*last_targets)[registry.find_id(active_figure)] = path;
+            (*last_targets)[id] = path;
             toasts.success("Exported " + file_name_of(path), ui::ToastQueue::folder_detail(path));
+        });
+    ui_ctx.export_dialog.set_on_copied(
+        [&toasts](uint32_t w, uint32_t h)
+        {
+            toasts.success("Copied figure image",
+                           std::to_string(w) + " \xc3\x97 " + std::to_string(h) + " px");
         });
     ui_ctx.export_dialog.set_on_error([&toasts](const std::string& title, const std::string& detail)
                                       { toasts.error(title, detail); });
@@ -225,7 +232,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                         const std::string ext      = logs::lowercase_extension(it->second);
                         settings.format            = ui::settings::export_format_from_string(ext);
                         const std::string target   = it->second;   // on_exported rewrites the map
-                        ui_ctx.export_dialog.export_with(*active_figure, settings, target);
+                        ui_ctx.export_dialog.start_export(*active_figure, settings, target);
                     }});
 
     // The window as it is on screen (panels, legends where they are drawn).
@@ -317,19 +324,8 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                             return;
                         }
                         // The figure alone, with the Export dialog's remembered choices.
-                        uint32_t    w = 0;
-                        uint32_t    h = 0;
-                        std::string error;
-                        if (ui_ctx.export_dialog.copy_image(*active_figure,
-                                                            ui_ctx.export_dialog.stored_settings(),
-                                                            &w,
-                                                            &h,
-                                                            &error))
-                            toasts.success(
-                                "Copied figure image",
-                                std::to_string(w) + " \xc3\x97 " + std::to_string(h) + " px");
-                        else
-                            toasts.error("Could not copy the figure", error);
+                        ui_ctx.export_dialog.start_copy(*active_figure,
+                                                        ui_ctx.export_dialog.stored_settings());
                     }});
 
     // File > Open... (Ctrl+O): .spectra workspaces / figures / layouts and

@@ -1,5 +1,6 @@
 #include "clipboard_image.hpp"
 
+#include "sigpipe_guard.hpp"
 #include "x11_clipboard.hpp"
 
 #include <spectra/logger.hpp>
@@ -18,7 +19,6 @@
 #endif
 
 #ifndef _WIN32
-    #include <csignal>
     #include <sys/wait.h>
     #include <unistd.h>
 #endif
@@ -28,17 +28,6 @@ namespace spectra::platform
 
 namespace
 {
-
-#ifndef _WIN32
-// Ignore SIGPIPE while writing to a clipboard helper pipe.  When xclip/wl-copy is
-// missing the shell child exits immediately, the pipe breaks, and fwrite() would
-// otherwise terminate the process (fuzz repro: file.copy_to_clipboard SIGSEGV).
-struct SigpipeGuard
-{
-    void (*prev_)(int) = ::signal(SIGPIPE, SIG_IGN);
-    ~SigpipeGuard() { ::signal(SIGPIPE, prev_); }
-};
-#endif
 
 [[maybe_unused]] bool fail(std::string* error, const std::string& why)
 {

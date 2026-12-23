@@ -315,6 +315,30 @@ TEST_F(Px4LogFileViewTest, CsvExportWritesThePlottedFields)
     EXPECT_NE(text.find("\n1.000000,"), std::string::npos);   // boot time, as plotted
     EXPECT_NE(text.find("11.9"), std::string::npos);
 
+    // Another time origin and a converted field: the file is what the plot shows,
+    // and a line that is not of this log is named.
+    std::string                          error;
+    spectra::px4::Px4LogView::FieldStyle style;
+    style.scale = 180.0 / 3.14159265358979323846;
+    Figure turned;
+    Axes&  tax = turned.subplot(1, 1, 1);
+    ASSERT_NE(view_->log().plot_field(tax, "battery_status", "current_a", 0, error, style), nullptr)
+        << error;
+    tax.line().label("roll (live)");
+    ASSERT_TRUE(view_->set_time_origin(spectra::px4::TimeOrigin::LogStart));
+    ASSERT_TRUE(view_->export_csv(turned, csv)) << panel_.status();
+    EXPECT_NE(panel_.status().find("left out: roll (live)"), std::string::npos) << panel_.status();
+    std::ifstream in2(csv);
+    std::string   header;
+    std::string   row;
+    std::getline(in2, header);
+    std::getline(in2, row);
+    in2.close();
+    std::filesystem::remove(csv);
+    EXPECT_EQ(header, "time_s,battery_status.current_a [deg]");
+    EXPECT_EQ(row.substr(0, 9), "0.000000,");
+    EXPECT_NEAR(std::stod(row.substr(9)), 5.0 * style.scale, 1e-3);
+
     // Nothing of this log in the figure: an error, and no file.
     Figure empty;
     empty.subplot(1, 1, 1);
@@ -558,6 +582,16 @@ TEST_F(Px4LogFileViewTest, AFigureIsSavedAsAPresetAndDrawnAgain)
                                    &figure,
                                    error))
         << error;
+    const std::string csv = temp_path("px4_formula.csv");
+    ASSERT_TRUE(view_->export_csv(figure, csv)) << panel_.status();
+    std::ifstream in(csv);
+    std::string   header, row;
+    std::getline(in, header);
+    std::getline(in, row);
+    in.close();
+    std::filesystem::remove(csv);
+    EXPECT_EQ(std::count(header.begin(), header.end(), ','), 2) << header;
+    EXPECT_NEAR(std::stod(row.substr(row.rfind(',') + 1)), 11.9 * 5.0, 1e-3) << row;
     ASSERT_FALSE(view_->save_preset("  ", figure));
     ASSERT_TRUE(view_->save_preset("my power", figure)) << panel_.status();
 
@@ -648,6 +682,19 @@ TEST(Px4LogFileView, TheTrajectoryIsPlottedOncePerFigure)
     panel.update_figure(figure);
     EXPECT_NEAR(first_x(*fields_of(ax).front()), 10.0, 1e-6);
     EXPECT_EQ(ax.xlabel(), "East [m]");
+
+    // One metre is as long to the east as to the north.
+    ax.set_viewport({0.0f, 0.0f, 400.0f, 200.0f});
+    panel.update_figure(figure);
+    const auto metres_per_px = [&ax]
+    {
+        return std::pair{(ax.x_limits().max - ax.x_limits().min) / ax.viewport().w,
+                         (ax.y_limits().max - ax.y_limits().min) / ax.viewport().h};
+    };
+    EXPECT_NEAR(metres_per_px().first, metres_per_px().second, 1e-9);
+    ax.auto_fit();
+    panel.update_figure(figure);
+    EXPECT_NEAR(metres_per_px().first, metres_per_px().second, 1e-9);
 
     const auto layout = view->layout_of(figure);
     ASSERT_EQ(layout.size(), 1u);

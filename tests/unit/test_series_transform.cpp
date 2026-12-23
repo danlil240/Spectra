@@ -279,6 +279,46 @@ TEST(SeriesTransformApply, UsesLogicalYWithOffset)
     EXPECT_NEAR(s.y_data()[1], 2.0f, 1e-5);
 }
 
+// Steps of 0.01 Pa on 101325 Pa: as floats they came out as stairs of 0.0078.
+TEST(SeriesTransformApply, SmallChangesOfALargeValueKeepTheirShape)
+{
+    std::vector<double> t;
+    std::vector<double> p;
+    for (int i = 0; i < 100; ++i)
+    {
+        t.push_back(i);
+        p.push_back(101325.0 + 0.001 * i);
+    }
+    const auto run = [&](const char* name)
+    {
+        Figure      fig;
+        auto&       ax = fig.subplot(1, 1, 1);
+        LineSeries& s  = ax.line(std::span<const double>(t), std::span<const double>(p));
+        apply_series_transform({{&ax, &s}},
+                               registry_spec(name),
+                               SeriesTransformMode::Copy,
+                               nullptr);
+        std::vector<double> out;
+        const auto*         made = dynamic_cast<const LineSeries*>(ax.series().back().get());
+        for (size_t i = 0; made && i < made->point_count(); ++i)
+            out.push_back(made->y_offset() + made->y_at(i));
+        return out;
+    };
+    const auto slope = run("Derivative");
+    ASSERT_GE(slope.size(), 99u);
+    for (double v : slope)
+        EXPECT_NEAR(v, 0.001, 1e-6);
+    const auto unit = run("Normalize");
+    ASSERT_EQ(unit.size(), 100u);
+    const auto negated = run("Negate");
+    ASSERT_EQ(negated.size(), 100u);
+    for (size_t i = 0; i < 100; ++i)
+    {
+        EXPECT_NEAR(unit[i], static_cast<double>(i) / 99.0, 1e-5);
+        EXPECT_NEAR(negated[i], -p[i], 1e-7);
+    }
+}
+
 // S5-22: Log10 of values <= 0 leaves gaps at their own x and says how many.
 TEST(SeriesTransformApply, Log10CountsTheGapsItLeaves)
 {

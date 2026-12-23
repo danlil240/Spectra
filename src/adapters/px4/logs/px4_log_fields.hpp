@@ -9,6 +9,7 @@
 // A non-owning view: the reader and the index must outlive it.
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -23,6 +24,8 @@ class ULogLogReader;
 
 namespace spectra::px4
 {
+
+struct EulerCache;
 
 // What a topic tree lists: the topic keys ("name", "name[N]") and the field
 // paths of one instance.  Implemented over a log (Px4LogFields).
@@ -39,7 +42,7 @@ class Px4TopicLister
                                uint8_t /*multi_id*/,
                                const std::string& /*path*/,
                                std::vector<double>& /*times*/,
-                               std::vector<float>& /*values*/) const
+                               std::vector<double>& /*values*/) const
     {
         return false;
     }
@@ -55,6 +58,10 @@ class Px4LogFields : public Px4TopicLister
     }
     // Over the parser the index reads (index.ulog()).
     explicit Px4LogFields(const logs::ULogLogReader& index);
+
+    // A view that computes the Euler angles of each quaternion once, for reading
+    // many derived signals in a row.  It holds them until it is destroyed.
+    Px4LogFields with_euler_cache() const;
 
     bool valid() const;
     // The parsed log; only when valid().
@@ -87,7 +94,7 @@ class Px4LogFields : public Px4TopicLister
               int                  array_idx,
               uint8_t              multi_id,
               std::vector<double>& times,
-              std::vector<float>&  values) const;
+              std::vector<double>& values) const;
 
     // Does the log hold this field (logged, a derived signal whose inputs are
     // logged, or a formula all of whose fields are)?
@@ -97,12 +104,14 @@ class Px4LogFields : public Px4TopicLister
     // parse, a field is missing or no sample is valid.
     bool evaluate_formula_text(const std::string&   text,
                                std::vector<double>& times,
-                               std::vector<float>&  values,
+                               std::vector<double>& values,
                                std::string&         error) const;
 
    private:
     const ULogReader*          ulog_{nullptr};
     const logs::ULogLogReader* index_{nullptr};
+
+    std::shared_ptr<EulerCache> euler_cache_;
 };
 
 }   // namespace spectra::px4

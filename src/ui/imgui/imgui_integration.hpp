@@ -494,8 +494,8 @@ class ImGuiIntegration
 
     // Told of every series the user's operations take out of an axes or put
     // into one, and their undo and redo: series_ops::Host::removed / added,
-    // the inspector's row buttons and paste, and delete_series() (a window
-    // attached to a backend sends them to it).
+    // the inspector's row buttons and paste (a window attached to a backend
+    // sends them to it).
     void set_series_structure_hooks(
         std::function<void(AxesBase&, Series&, bool moved)>               removed,
         std::function<void(AxesBase&, Series&, bool moved, size_t index)> added)
@@ -503,15 +503,6 @@ class ImGuiIntegration
         series_ops_host_.removed = removed;
         series_ops_host_.added   = added;
         inspector_.set_series_structure_hooks(std::move(removed), std::move(added));
-    }
-
-    // The user deletes a series that cannot be restored (no undo): told to
-    // the removed hook, then removed at the end of the frame.
-    void delete_series(AxesBase* owner, Series* series)
-    {
-        if (owner && series && series_ops_host_.removed)
-            series_ops_host_.removed(*owner, *series, false);
-        defer_series_removal(owner, series);
     }
 
     // The figure and axes under a screen point, among the figures on screen:
@@ -679,13 +670,12 @@ class ImGuiIntegration
 
     void set_pane_tab_duplicate_cb(PaneTabCallback cb) { pane_tab_duplicate_cb_ = std::move(cb); }
     void set_pane_tab_close_cb(PaneTabCallback cb) { pane_tab_close_cb_ = std::move(cb); }
-    void set_pane_tab_close_others_cb(PaneTabCallback cb)
+    // Closes several tabs of the pane in which the tab @p stays was clicked.
+    using PaneTabCloseSeveralCallback =
+        std::function<void(std::vector<FigureId> ids, FigureId stays)>;
+    void set_pane_tab_close_several_cb(PaneTabCloseSeveralCallback cb)
     {
-        pane_tab_close_others_cb_ = std::move(cb);
-    }
-    void set_pane_tab_close_right_cb(PaneTabCallback cb)
-    {
-        pane_tab_close_right_cb_ = std::move(cb);
+        pane_tab_close_several_cb_ = std::move(cb);
     }
     const PaneTabCallback& pane_tab_close_cb() const { return pane_tab_close_cb_; }
     void                   set_pane_tab_split_right_cb(PaneTabCallback cb)
@@ -710,6 +700,7 @@ class ImGuiIntegration
     // plots it with plot_csv_selection() (ui/data/csv_plot.hpp).
     using CsvPlotCallback = std::function<void(const CsvPlotRequest& request)>;
     void set_csv_plot_callback(CsvPlotCallback cb) { csv_plot_cb_ = std::move(cb); }
+    const CsvPlotCallback& csv_plot_callback() const { return csv_plot_cb_; }
 
     // Queue a CSV file for loading (e.g. from OS drag-and-drop).
     // The file is parsed and the column picker dialog is opened on the next build_ui() call.
@@ -1270,14 +1261,13 @@ class ImGuiIntegration
     void* glfw_window_ = nullptr;
 
     // Pane tab context menu callbacks
-    PaneTabCallback       pane_tab_duplicate_cb_;
-    PaneTabCallback       pane_tab_close_cb_;
-    PaneTabCallback       pane_tab_close_others_cb_;
-    PaneTabCallback       pane_tab_close_right_cb_;
-    PaneTabCallback       pane_tab_split_right_cb_;
-    PaneTabCallback       pane_tab_split_down_cb_;
-    PaneTabDetachCallback pane_tab_detach_cb_;
-    PaneTabRenameCallback pane_tab_rename_cb_;
+    PaneTabCallback             pane_tab_duplicate_cb_;
+    PaneTabCallback             pane_tab_close_cb_;
+    PaneTabCloseSeveralCallback pane_tab_close_several_cb_;
+    PaneTabCallback             pane_tab_split_right_cb_;
+    PaneTabCallback             pane_tab_split_down_cb_;
+    PaneTabDetachCallback       pane_tab_detach_cb_;
+    PaneTabRenameCallback       pane_tab_rename_cb_;
 
     // Pane tab context menu state
     FigureId pane_ctx_menu_fig_             = INVALID_FIGURE_ID;   // Figure id of right-clicked tab

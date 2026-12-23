@@ -79,7 +79,7 @@ TEST(Sdl3FileDrop, DroppedCsvOpensAsData)
         ASSERT_TRUE(imgui.csv_dialog_open()) << "SDL drop did not open the column picker";
         EXPECT_EQ(imgui.csv_file_path(), path);
         ASSERT_EQ(imgui.csv_data().num_rows, 3u);
-        EXPECT_EQ(imgui.csv_data().columns[1], (std::vector<float>{1.5f, 2.5f, 4.0f}));
+        EXPECT_EQ(imgui.csv_data().columns[1], (std::vector<double>{1.5, 2.5, 4.0}));
         app.shutdown_runtime();
     }
     std::error_code ec;

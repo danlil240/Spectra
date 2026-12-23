@@ -84,6 +84,13 @@ vec3 apply_depth_cue(vec3 rgb, vec3 world_pos, float strength) {
     return mix(rgb, depth_cue_color, s * t);
 }
 
+// Opaque ones draw in two passes: the core writes depth, then the soft edge,
+// which blends with what is behind and so writes none, once every core is there.
+// 0: everything, 1: core, 2: edge.
+bool other_pass(bool core, int pass) {
+    return pass != 0 && core != (pass == 1);
+}
+
 void main() {
     // Discard fragments outside the bounding box
     const float BOX_HS = 3.0; // must match Axes3D::box_half_size()
@@ -119,7 +126,9 @@ void main() {
     }
 
     float alpha = edge_alpha * dash_alpha;
-    if (alpha < 0.002) discard;
+    // _pad2[1] = pass.  The core of a line thinner than a pixel is one wide.
+    bool core = dist <= max(half_w, 0.5) && dash_alpha >= 0.99;
+    if (alpha < 0.002 || other_pass(core, int(_pad2[1]))) discard;
 
     // _pad2[0] = depth shade strength (LineSeries3D::depth_shade).
     out_color = vec4(apply_depth_cue(color.rgb, v_model_pos, _pad2[0]), color.a * opacity * alpha);

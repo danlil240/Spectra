@@ -274,6 +274,8 @@ void InputHandler::handle_mouse_button_3d(Axes3D* axes3d,
             }
 
             SPECTRA_LOG_DEBUG("input", "Double-click on 3D axes — auto-fit");
+            if (data_interaction_)
+                data_interaction_->take_back_click_tip();
             ViewState before = capture_view_3d(axes3d);
             axes3d->auto_fit();
             if (axis_link_mgr_)
@@ -494,6 +496,7 @@ void InputHandler::handle_mouse_button_middle_pan(int action, double x, double y
             anim_ctrl_->cancel_for_axes(active_axes_);
 
         middle_pan_dragging_ = true;
+        middle_pan_moved_    = false;
         middle_pan_start_x_  = x;
         middle_pan_start_y_  = y;
         auto xlim            = active_axes_->x_limits();
@@ -612,6 +615,12 @@ void InputHandler::handle_mouse_button_pan(int action, int mods, double x, doubl
             return;
         }
 
+        // The first click of a double-click may have pinned a data tip right
+        // here: take that back, so the second one fits instead of grabbing it.
+        const bool is_double = gesture_ && gesture_->on_click(x, y);
+        if (is_double && data_interaction_)
+            data_interaction_->take_back_click_tip();
+
         // Press on a 2D data tip: drag it along its series instead of panning.
         if (data_interaction_ && data_interaction_->begin_marker_drag(x, y))
         {
@@ -623,68 +632,43 @@ void InputHandler::handle_mouse_button_pan(int action, int mods, double x, doubl
         }
 
         // Double-click detection: auto-fit with animated transition
-        if (gesture_)
+        if (is_double)
         {
-            bool is_double = gesture_->on_click(x, y);
-            if (is_double)
+            SPECTRA_LOG_DEBUG("input", "Double-click detected — animated auto-fit");
+            if (auto* axes3d = dynamic_cast<Axes3D*>(active_axes_base_.get()))
             {
-                SPECTRA_LOG_DEBUG("input", "Double-click detected — animated auto-fit");
-                if (auto* axes3d = dynamic_cast<Axes3D*>(active_axes_base_.get()))
+                // 3D: auto_fit resets limits + camera in one call
+                axes3d->auto_fit();
+                return;   // Don't start a pan drag on double-click
+            }
+            if (active_axes_)
+            {
+                const ViewState before = capture_view_with_twin(active_axes_);
+                ViewState       fitted;
+                fit_axes(active_axes_, fitted);
+                // Propagate auto-fit to linked axes
+                if (axis_link_mgr_)
                 {
-                    // 3D: auto_fit resets limits + camera in one call
-                    axes3d->auto_fit();
-                    return;   // Don't start a pan drag on double-click
+                    const AxesView& f = fitted.front();
+                    axis_link_mgr_->propagate_limits(f.axes, f.x, f.y);
                 }
-                if (active_axes_ && (transition_engine_ || anim_ctrl_))
-                {
-                    const ViewState before = capture_view(active_axes_);
-                    // Compute auto-fit target limits
-                    auto old_xlim = active_axes_->x_limits();
-                    auto old_ylim = active_axes_->y_limits();
-                    active_axes_->auto_fit();
-                    AxisLimits target_x = active_axes_->x_limits();
-                    AxisLimits target_y = active_axes_->y_limits();
-                    // Restore current limits so animation can interpolate
-                    active_axes_->xlim(old_xlim.min, old_xlim.max);
-                    active_axes_->ylim(old_ylim.min, old_ylim.max);
-                    if (transition_engine_)
-                    {
-                        transition_engine_->animate_limits(*active_axes_,
-                                                           target_x,
-                                                           target_y,
-                                                           AUTOFIT_ANIM_DURATION,
-                                                           ease::ease_out);
-                    }
-                    else
-                    {
-                        anim_ctrl_->animate_axis_limits(*active_axes_,
-                                                        target_x,
-                                                        target_y,
-                                                        AUTOFIT_ANIM_DURATION,
-                                                        ease::ease_out);
-                    }
-                    // Propagate auto-fit to linked axes
-                    if (axis_link_mgr_)
-                    {
-                        axis_link_mgr_->propagate_limits(active_axes_, target_x, target_y);
-                    }
-                    ViewState after = capture_view(active_axes_);
-                    set_axes_view(after, active_axes_, target_x, target_y);
-                    record_view_change(figure_, "Auto-fit", before, std::move(after));
-                    return;   // Don't start a pan drag on double-click
-                }
+                ViewState after = capture_view_with_twin(active_axes_);
+                for (const AxesView& v : fitted)
+                    set_axes_view(after, v);
+                record_view_change(figure_, "Auto-fit", before, std::move(after));
+                return;   // Don't start a pan drag on double-click
             }
         }
 
         // Begin pan drag
-        mode_                 = InteractionMode::Dragging;
-        drag_start_following_ = active_axes_->is_presented_buffer_following();
-        drag_start_x_         = x;
-        drag_start_y_         = y;
-        last_move_x_          = x;
-        last_move_y_          = y;
-        last_move_time_       = Clock::now();
-        drag_start_time_      = last_move_time_;
+        mode_            = InteractionMode::Dragging;
+        drag_moved_      = false;
+        drag_start_x_    = x;
+        drag_start_y_    = y;
+        last_move_x_     = x;
+        last_move_y_     = y;
+        last_move_time_  = Clock::now();
+        drag_start_time_ = last_move_time_;
 
         auto xlim            = active_axes_->x_limits();
         auto ylim            = active_axes_->y_limits();
@@ -706,6 +690,9 @@ void InputHandler::handle_mouse_button_pan(int action, int mods, double x, doubl
             mode_                 = InteractionMode::Idle;
             if (data_interaction_)
                 data_interaction_->end_marker_drag(x, y, moved, mods);
+            // A dragged tip is not the first click of a double-click.
+            if (moved && gesture_)
+                gesture_->cancel_click();
             return;
         }
 
@@ -721,26 +708,11 @@ void InputHandler::handle_mouse_button_pan(int action, int mods, double x, doubl
 
         mode_ = InteractionMode::Idle;
 
-        // Detect click-without-drag: if the mouse barely moved, revert tiny
-        // pan jitter and keep Pan mode non-selecting.
+        // Click without a drag: nothing panned (pan_threshold_passed()), so
+        // the limits stay as they are, automatic or live ones too.
         {
-            auto            dx_px              = static_cast<float>(x - drag_start_x_);
-            auto            dy_px              = static_cast<float>(y - drag_start_y_);
-            float           move_dist          = std::sqrt(dx_px * dx_px + dy_px * dy_px);
-            constexpr float CLICK_THRESHOLD_PX = 5.0f;
-            if (move_dist < CLICK_THRESHOLD_PX)
+            if (!pan_threshold_passed(x, y))
             {
-                // Undo the tiny pan that occurred during the drag; a click on a
-                // live plot keeps it following (the pan paused it).
-                if (active_axes_)
-                {
-                    active_axes_->xlim(drag_start_xlim_min_, drag_start_xlim_max_);
-                    active_axes_->ylim(drag_start_ylim_min_, drag_start_ylim_max_);
-                    if (drag_start_following_)
-                        active_axes_->resume_follow();
-                }
-                if (view_gesture_open_ && view_gesture_figure_)
-                    apply_view(view_gesture_figure_, view_gesture_before_);   // linked axes too
                 view_gesture_open_ = false;
                 view_gesture_before_.clear();
 
@@ -1066,6 +1038,14 @@ void InputHandler::handle_mouse_move_rclick_zoom(double x, double y)
 
 // ─── Pan/BoxZoom drag on mouse move ─────────────────────────────────────────
 
+bool InputHandler::pan_threshold_passed(double x, double y)
+{
+    // Once past it the drag stays one, also when it comes back to its start.
+    if (std::hypot(x - drag_start_x_, y - drag_start_y_) >= CLICK_THRESHOLD_PX)
+        drag_moved_ = true;
+    return drag_moved_;
+}
+
 void InputHandler::handle_mouse_move_pan_drag(double x, double y)
 {
     // Ctrl+drag box zoom in Pan mode: update box rect
@@ -1082,6 +1062,8 @@ void InputHandler::handle_mouse_move_pan_drag(double x, double y)
         last_move_x_    = x;
         last_move_y_    = y;
         last_move_time_ = Clock::now();
+        if (!pan_threshold_passed(x, y))
+            return;
 
         // Pan logic
         const auto& vp = viewport_for_axes(active_axes_);
@@ -1315,12 +1297,12 @@ ViewState InputHandler::capture_view(Axes* ax) const
     ViewState state;
     if (!ax)
         return state;
-    state.push_back({ax, ax->x_limits(), ax->y_limits()});
+    state.push_back(axes_view_of(*ax));
     if (axis_link_mgr_)
     {
         for (Axes* peer : axis_link_mgr_->linked_peers(ax))
             if (peer && !find_axes_view(state, peer))
-                state.push_back({peer, peer->x_limits(), peer->y_limits()});
+                state.push_back(axes_view_of(*peer));
     }
     return state;
 }
@@ -1332,9 +1314,9 @@ ViewState InputHandler::capture_figure_view(const Figure& fig)
     {
         if (!ax)
             continue;
-        state.push_back({ax.get(), ax->x_limits(), ax->y_limits()});
-        if (const Axes* tw = ax->twin())   // the right Y axis (twinx)
-            state.push_back({ax->twin(), tw->x_limits(), tw->y_limits()});
+        state.push_back(axes_view_of(*ax));
+        if (ax->twin())   // the right Y axis (twinx)
+            state.push_back(axes_view_of(*ax->twin()));
     }
     return state;
 }
@@ -1344,7 +1326,7 @@ ViewState InputHandler::capture_view_with_twin(Axes* ax) const
     Axes*     host  = ax && ax->is_twin() ? ax->twin_host() : ax;
     ViewState state = capture_view(host);
     if (host && host->twin() && !find_axes_view(state, host->twin()))
-        state.push_back({host->twin(), host->twin()->x_limits(), host->twin()->y_limits()});
+        state.push_back(axes_view_of(*host->twin()));
     return state;
 }
 
@@ -1393,6 +1375,70 @@ void InputHandler::cancel_view_animations(Axes* ax)
         anim_ctrl_->cancel_for_axes(ax);
 }
 
+void InputHandler::fit_axes(Axes* ax, ViewState& after, const HomeView* home)
+{
+    if (ax && ax->is_twin())
+        ax = ax->twin_host();
+    if (!ax)
+        return;
+    cancel_view_animations(ax);
+    const AxisLimits old_x  = ax->x_limits();
+    const AxisLimits old_y  = ax->y_limits();
+    const AxesView   target = fit_view(*ax, home);
+    set_axes_view(after, target);
+    if (ax->twin())
+        set_axes_view(after, axes_view_of(*ax->twin()));
+
+    // Not animated: a right Y axis (the left one's motion would drag it off
+    // its data, Axes::sync_twin_y), and a plot that follows live data (fixed
+    // limits on the way there would stop it).
+    if (ax->twin() || target.following || (!transition_engine_ && !anim_ctrl_))
+        return;
+    ax->xlim(old_x.min, old_x.max);
+    ax->ylim(old_y.min, old_y.max);
+    if (transition_engine_)
+        transition_engine_->animate_limits(*ax,
+                                           target.x,
+                                           target.y,
+                                           AUTOFIT_ANIM_DURATION,
+                                           ease::ease_out);
+    else
+        anim_ctrl_->animate_axis_limits(*ax,
+                                        target.x,
+                                        target.y,
+                                        AUTOFIT_ANIM_DURATION,
+                                        ease::ease_out);
+    std::erase_if(running_fits_, [ax](const AxesView& f) { return f.axes == ax; });
+    running_fits_.push_back(target);
+}
+
+void InputHandler::settle_fits()
+{
+    const auto same = [](const AxisLimits& a, const AxisLimits& b)
+    { return a.min == b.min && a.max == b.max; };
+    const auto settled = [&](const AxesView& f)
+    {
+        Axes* ax = f.axes;
+        if (!ax)
+            return true;
+        AxisLimits x;
+        AxisLimits y;
+        if ((transition_engine_ && transition_engine_->get_pending_target(ax, x, y))
+            || (anim_ctrl_ && anim_ctrl_->get_pending_target(ax, x, y)))
+            return !(same(x, f.x) && same(y, f.y));   // false: still on its way
+        // Arrived.  Anything else interrupted it, and what it set stays.
+        if (same(ax->x_limits(), f.x) && same(ax->y_limits(), f.y))
+        {
+            if (f.auto_x)
+                ax->clear_xlim();
+            if (f.auto_y)
+                ax->clear_ylim();
+        }
+        return true;
+    };
+    std::erase_if(running_fits_, settled);
+}
+
 void InputHandler::apply_view(Figure* fig, const ViewState& state)
 {
     if (!fig)
@@ -1420,14 +1466,20 @@ void InputHandler::apply_view(Figure* fig, const ViewState& state)
     }
     apply_view_state(*fig, state);
     // Axes linked since the state was recorded (a subplot added meanwhile)
-    // take the restored range too, so linked axes stay in step.
+    // take the restored range too, so linked axes stay in step.  Peers the
+    // state holds are left alone: they may be automatic or live again.
     if (!axis_link_mgr_)
         return;
     for (const auto& v : state)
     {
         Axes*      ax   = v.axes;
         const bool live = figure_has_2d_axes(*fig, ax);
-        if (live && axis_link_mgr_->is_linked(ax))
+        if (!live)
+            continue;
+        const auto peers = axis_link_mgr_->linked_peers(ax);
+        if (std::any_of(peers.begin(),
+                        peers.end(),
+                        [&](Axes* peer) { return !find_axes_view(state, peer); }))
             axis_link_mgr_->propagate_limits(ax, ax->x_limits(), ax->y_limits());
     }
 }
@@ -1447,19 +1499,9 @@ void InputHandler::record_view_change(Figure*                             fig,
         // No figure to keep a history for (bare embedding): undo only.
         if (undo_mgr_ && !same_view(before, after))
         {
-            auto restore = [](const ViewState& st)
-            {
-                for (const auto& v : st)
-                {
-                    if (!v.axes)
-                        continue;
-                    v.axes->xlim(v.x.min, v.x.max);
-                    v.axes->ylim(v.y.min, v.y.max);
-                }
-            };
             undo_mgr_->push(UndoAction{label,
-                                       [restore, before]() { restore(before); },
-                                       [restore, after]() { restore(after); }});
+                                       [before]() { restore_2d_views(before); },
+                                       [after]() { restore_2d_views(after); }});
         }
         return;
     }
@@ -1572,13 +1614,11 @@ void InputHandler::finalize_pending_view(const ViewState* end_state)
         Axes* ax = v.axes;
         if (const AxesView* known = end_state ? find_axes_view(*end_state, ax) : nullptr)
         {
-            v.x = known->x;
-            v.y = known->y;
+            v = *known;
         }
         else if (figure_has_2d_axes(*fig, ax))
         {
-            v.x = ax->x_limits();
-            v.y = ax->y_limits();
+            v = axes_view_of(*ax);
         }
     }
 }
@@ -1714,6 +1754,7 @@ void InputHandler::handle_gutter_press(AxisGutter gutter,
     gutter_drag_button_ = button;
     gutter_drag_x_      = x;
     gutter_drag_y_      = y;
+    gutter_drag_moved_  = false;
     gutter_drag_lim_    = gutter == AxisGutter::X ? axes->x_limits() : axes->y_limits();
 }
 
@@ -1721,7 +1762,11 @@ void InputHandler::handle_gutter_move(double x, double y)
 {
     if (!active_axes_)
         return;
-    const auto& vp = active_axes_->viewport();
+    if (!gutter_drag_moved_
+        && std::hypot(x - gutter_drag_x_, y - gutter_drag_y_) < CLICK_THRESHOLD_PX)
+        return;   // still a click: the axis keeps its automatic limits
+    gutter_drag_moved_ = true;
+    const auto& vp     = active_axes_->viewport();
     if (gutter_drag_ == AxisGutter::X && vp.w > 0.0f)
     {
         const AxisLimits l =

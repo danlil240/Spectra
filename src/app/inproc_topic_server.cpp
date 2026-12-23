@@ -310,17 +310,27 @@ void InprocTopicServer::queue_pending(const std::string&                        
         xy.push_back(samples[k * stride + 1]);
     }
 
-    std::lock_guard lock(pending_mu_);
-    for (const auto& sub : subs)
+    bool first = false;
     {
-        if (pending_points_ + n > MAX_PENDING_POINTS)
+        std::lock_guard lock(pending_mu_);
+        const bool      was_empty = pending_.empty();
+        for (const auto& sub : subs)
         {
-            SPECTRA_LOG_WARN("topics", "Dropping {} samples for '{}': drain queue full", n, name);
-            break;
+            if (pending_points_ + n > MAX_PENDING_POINTS)
+            {
+                SPECTRA_LOG_WARN("topics",
+                                 "Dropping {} samples for '{}': drain queue full",
+                                 n,
+                                 name);
+                break;
+            }
+            pending_points_ += n;
+            pending_.push_back({sub, xy});
         }
-        pending_points_ += n;
-        pending_.push_back({sub, xy});
+        first = was_empty && !pending_.empty();
     }
+    if (first && wake_fn_)
+        wake_fn_();
 }
 
 bool InprocTopicServer::push(daemon::TopicIngestBatch&& batch)

@@ -19,7 +19,10 @@
     #include "ui/theme/icons.hpp"
 #endif
 
+#include <algorithm>
+#include <iterator>
 #include <string>
+#include <vector>
 
 namespace spectra
 {
@@ -60,6 +63,36 @@ void request_close_figure(FigureManager&               fig_mgr,
         document.is_figure_modified(id),
         [&fig_mgr, &toasts, id]() { close_figure_reopenable(fig_mgr, toasts, id); },
         "\"" + fig_mgr.get_title(id) + "\"");
+}
+
+void request_close_figures(FigureManager&        fig_mgr,
+                           DocumentSession&      document,
+                           std::vector<FigureId> ids,
+                           FigureId              stays)
+{
+    std::erase_if(ids, [&](FigureId id) { return id == stays || !fig_mgr.get_figure(id); });
+    if (ids.empty())
+        return;
+    std::vector<FigureId> unsaved;
+    std::copy_if(ids.begin(),
+                 ids.end(),
+                 std::back_inserter(unsaved),
+                 [&](FigureId id) { return document.is_figure_modified(id); });
+    const std::string subject = unsaved.size() == 1
+                                    ? "\"" + fig_mgr.get_title(unsaved.front()) + "\""
+                                    : std::to_string(unsaved.size()) + " figures";
+    document.prompt().request(
+        UnsavedChangesPrompt::Reason::CloseFigure,
+        !unsaved.empty(),
+        [&fig_mgr, ids, stays]()
+        {
+            for (FigureId id : ids)
+                fig_mgr.queue_close_keep_window(id);
+            // The shown tab closes: show the one that stays.
+            if (std::find(ids.begin(), ids.end(), fig_mgr.active_index()) != ids.end())
+                fig_mgr.queue_switch(stays);
+        },
+        subject);
 }
 
 #endif

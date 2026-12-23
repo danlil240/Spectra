@@ -118,7 +118,8 @@ class AnimationBuilder
 
     /// @brief Target frame rate in frames per second (default 60).
     AnimationBuilder& fps(float target_fps);
-    /// @brief Animation length in seconds; 0 runs until the window closes.
+    /// @brief Animation length in seconds; 0 is endless.  At its end a window
+    /// stays open and shows the last frame; a headless app ends.
     AnimationBuilder& duration(float seconds);
     /// @brief Callback invoked once per frame before rendering.
     AnimationBuilder& on_frame(std::function<void(Frame&)> callback);

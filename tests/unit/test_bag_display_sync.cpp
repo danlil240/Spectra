@@ -283,6 +283,38 @@ TEST_F(BagDisplaySyncTest, BackwardSeekMatchesFreshSync)
     EXPECT_EQ(tf_.frame_count(), fresh_buffer.frame_count());
 }
 
+TEST_F(BagDisplaySyncTest, ALongWayIsReadInParts)
+{
+    ASSERT_TRUE(sync_.open(bag_dir_));
+    sync_.set_frame_budget(std::chrono::nanoseconds(0));   // one message per call
+
+    sync_to(sync_, tf_, 8.0, true);
+    EXPECT_EQ(sync_.sync_messages_read(), 1u);
+    EXPECT_TRUE(sync_.behind());
+
+    // A drag back to where the feed has not been yet: it does not start again.
+    sync_to(sync_, tf_, 5.0, true);
+    EXPECT_EQ(sync_.resync_count(), 1u);
+
+    int calls = 0;
+    while (sync_.behind() && ++calls < 1000)
+        sync_to(sync_, tf_, 5.0, true);   // the playhead rests
+    EXPECT_LT(calls, 60);
+    EXPECT_EQ(sync_.resync_count(), 1u);
+
+    BagDisplaySync fresh;
+    TfBuffer       fresh_buffer;
+    ASSERT_TRUE(fresh.open(bag_dir_));
+    sync_to(fresh, fresh_buffer, 5.0, true);
+    EXPECT_FALSE(fresh.behind());
+    ASSERT_TRUE(lookup(tf_, 5.0).ok);
+    EXPECT_DOUBLE_EQ(lookup(tf_, 5.0).tx, lookup(fresh_buffer, 5.0).tx);
+
+    // Behind the feed: from the start again.
+    sync_to(sync_, tf_, 2.0, true);
+    EXPECT_EQ(sync_.resync_count(), 2u);
+}
+
 TEST_F(BagDisplaySyncTest, ForwardAfterBackwardKeepsReading)
 {
     ASSERT_TRUE(sync_.open(bag_dir_));

@@ -241,11 +241,11 @@ class BagPlayer
     // ------------------------------------------------------------------
 
     // Read and inject messages from bag_time_ns_cursor_ up to end_ns.
-    // Returns the number of messages injected.
-    uint32_t inject_until(int64_t end_ns);
+    // Returns false when more are left than one frame takes.
+    bool inject_until(int64_t end_ns);
 
     // Hand a single BagMessage to the raw-message and decoded-field callbacks.
-    void inject_message(const BagMessage& msg);
+    void inject_message(BagMessage&& msg);
 
     struct TopicFields;
     // Count a skipped message; the first one per topic is logged.

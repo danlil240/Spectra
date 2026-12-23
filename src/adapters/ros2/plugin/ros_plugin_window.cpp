@@ -788,6 +788,7 @@ bool RosPluginWindow::background_tick()
 
     const BagPlayer* player = plugin_.core().bag_player();
     if (fed || (player && player->is_open() && player->is_playing())
+        || plugin_.core().bag_feed_behind()
         || (recording && (recording->active() || recording->saving())) || video_->active())
         return true;
     for (const std::string& id : panel_ids_)

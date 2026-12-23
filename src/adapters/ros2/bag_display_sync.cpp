@@ -116,6 +116,7 @@ void BagDisplaySync::close()
     synced_        = false;
     key_           = SyncKey{};
     lookahead_.reset();
+    behind_            = false;
     last_playhead_sec_ = 0.0;
 }
 
@@ -152,6 +153,7 @@ void BagDisplaySync::reset_playback_state(TfBuffer&                    tf_buffer
     for (const auto& stamp : static_tf_cache_)
         tf_buffer.inject_transform(stamp);
     synced_ = false;
+    behind_ = false;
     lookahead_.reset();
 }
 
@@ -222,12 +224,13 @@ void BagDisplaySync::sync_to_playhead(double                      playhead_sec,
     {
         restart_from_beginning(tf_buffer, displays);
     }
-    else if (playhead_clamped - last_playhead_sec_ < 1e-6)
+    else if (!behind_ && playhead_clamped - last_playhead_sec_ < 1e-6)
     {
         return;
     }
 
     last_playhead_sec_ = playhead_clamped;
+    behind_            = false;
 
     if (key_.topics.empty())
         return;
@@ -242,6 +245,7 @@ void BagDisplaySync::sync_to_playhead(double                      playhead_sec,
         lookahead_.reset();
     }
 
+    const auto start = std::chrono::steady_clock::now();
     BagMessage msg;
     while (reader_.has_next())
     {
@@ -254,6 +258,13 @@ void BagDisplaySync::sync_to_playhead(double                      playhead_sec,
             break;
         }
         process_message(msg, tf_buffer, active);
+        if (std::chrono::steady_clock::now() - start >= frame_budget_)
+        {
+            behind_ = true;
+            last_playhead_sec_ =
+                std::max(0.0, static_cast<double>(msg.timestamp_ns - bag_start_time_ns) * 1e-9);
+            break;
+        }
     }
 }
 

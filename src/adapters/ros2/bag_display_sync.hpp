@@ -4,6 +4,7 @@
 //
 // Used in bag mode so LaserScan, Path, Pose, and TF views match plot scrub time.
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -38,6 +39,8 @@ class BagDisplaySync
     //   - Playhead unchanged: nothing happens.
     //   - No enabled display and tf_consumer == false: nothing happens and the
     //     sync state is left as it was.
+    //   - With a frame budget a call ends when it is used up; the next calls go
+    //     on from there, also with the same playhead, until behind() is false.
     // The reader only reads /tf and the topics of enabled displays. /tf_static
     // is read once per open() and re-applied after every reset.
     void sync_to_playhead(double                      playhead_sec,
@@ -45,6 +48,12 @@ class BagDisplaySync
                           TfBuffer&                   tf_buffer,
                           std::vector<DisplayPlugin*> displays,
                           bool                        tf_consumer = true);
+
+    // How long one sync_to_playhead() may read (at least one message); unlimited
+    // by default.
+    void set_frame_budget(std::chrono::nanoseconds budget) { frame_budget_ = budget; }
+    // The displays do not show the playhead of the last sync yet.
+    bool behind() const noexcept { return behind_; }
 
     // Clear the TF buffer and the displays and make the next sync start from
     // the beginning of the bag. Does not touch the reader.
@@ -88,8 +97,11 @@ class BagDisplaySync
     bool                        static_loaded_{false};
 
     // Where the feed stands. synced_ is false until the first read after open()
-    // or reset; last_playhead_sec_ is the playhead the displays reflect.
+    // or reset; last_playhead_sec_ is the time the displays reflect, which is
+    // before the playhead while behind_.
     bool                      synced_{false};
+    bool                      behind_{false};
+    std::chrono::nanoseconds  frame_budget_{std::chrono::nanoseconds::max()};
     SyncKey                   key_;
     double                    last_playhead_sec_{0.0};
     std::optional<BagMessage> lookahead_;

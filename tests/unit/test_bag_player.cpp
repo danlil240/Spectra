@@ -886,6 +886,34 @@ TEST_F(BagPlayerBagTest, AdvanceLoopsWhenEnabled)
 // Step forward / backward
 // ---------------------------------------------------------------------------
 
+// More messages than one frame takes: the rest comes in the next frames, also at the end
+// of the bag and before a loop starts over.
+TEST_F(BagPlayerBagTest, NoMessageIsLostAtTheEnd)
+{
+    bag_dir_ = write_float64_bag("all_of_it", 20);
+    ASSERT_FALSE(bag_dir_.empty());
+    for (const bool loop : {false, true})
+    {
+        BagPlayer player(*intr_);
+        ASSERT_TRUE(player.open(bag_dir_));
+        const uint64_t total = player.metadata().message_count;
+        ASSERT_GT(total, 5u);
+        std::vector<int64_t> times;
+        player.set_on_raw_message([&](const BagMessage& m) { times.push_back(m.timestamp_ns); });
+        player.set_max_inject_per_frame(3);
+        player.set_loop(loop);
+        player.play();
+        player.advance(player.duration_sec() + 1.0);
+        EXPECT_TRUE(player.is_playing());   // not before the rest is out
+        for (int i = 0; i < 100 && times.size() < total; ++i)
+            player.advance(1e-6);
+        ASSERT_EQ(times.size(), total) << (loop ? "looping" : "to the end");
+        EXPECT_TRUE(std::is_sorted(times.begin(), times.end()));
+        player.advance(1e-6);
+        EXPECT_EQ(player.is_playing(), loop);
+    }
+}
+
 TEST_F(BagPlayerBagTest, StepForwardAdvancesPlayhead)
 {
     bag_dir_ = write_float64_bag("step_fwd", 20, 1000.0, 0.05);

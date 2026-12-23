@@ -229,7 +229,9 @@ class ImGuiIntegration
 
    public:
     // A popup modal (Settings, export dialog, confirm prompt) is open.
-    bool               modal_open() const;
+    bool modal_open() const;
+    // A list or menu is open on top; the keys are for it.
+    bool               popup_open() const;
     bool               is_tab_interacting() const;
     bool               is_menu_open() const { return !open_menu_label_.empty(); }
     const std::string& open_menu_label() const { return open_menu_label_; }
@@ -1430,7 +1432,7 @@ class ImGuiIntegration
     void draw_file_model_overlays();
 
    private:
-    void             draw_toasts();
+    void draw_toasts();
     // A question about the window's document: lose something, keep it (Enter)
     // or cancel (Esc).
     struct DocumentQuestion
@@ -1448,11 +1450,11 @@ class ImGuiIntegration
         Cancel,
     };
     // Shown while @p open; the popup is closed when it returns an answer.
-    DocumentAnswer draw_document_modal(const char*             popup_id,
-                                       bool                    open,
-                                       const DocumentQuestion& question);
-    void           draw_unsaved_changes_prompt();
-    void           draw_overwrite_prompt();
+    DocumentAnswer   draw_document_modal(const char*             popup_id,
+                                         bool                    open,
+                                         const DocumentQuestion& question);
+    void             draw_unsaved_changes_prompt();
+    void             draw_overwrite_prompt();
     void             draw_recovery_prompt();
     DocumentSession* document_ = nullptr;
     // Recovery is offered once per window; quietly (a notification, no modal)

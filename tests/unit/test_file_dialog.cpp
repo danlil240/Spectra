@@ -155,6 +155,25 @@ TEST_F(FileDialogTest, PromptValidationForOpen)
     EXPECT_FALSE(validate_prompt_path(req, "data", false).ok);
 }
 
+TEST_F(FileDialogTest, FolderDialog)
+{
+    FileDialogRequest req = save_request();
+    req.kind              = FileDialogRequest::Kind::Folder;
+    req.patterns.clear();
+    EXPECT_TRUE(has_arg(file_dialog_zenity_args(req), "--directory"));
+    EXPECT_FALSE(has_arg(file_dialog_zenity_args(req), "--save"));
+    EXPECT_TRUE(has_arg(file_dialog_kdialog_args(req), "--getexistingdirectory"));
+
+    for (const char* typed : {"data", "data/"})
+    {
+        const auto v = validate_prompt_path(req, typed, false);
+        EXPECT_TRUE(v.ok) << typed;
+        EXPECT_EQ(v.path, (dir_ / "data").string());
+    }
+    EXPECT_FALSE(validate_prompt_path(req, "data/sensors.csv", false).ok);
+    EXPECT_FALSE(validate_prompt_path(req, "none", false).ok);
+}
+
 // With native dialogs off (automation) a request opens the in-app prompt, so
 // saving still works; Enter on an existing file needs a second Enter.
 TEST_F(FileDialogTest, AutomationUsesTheInAppPrompt)

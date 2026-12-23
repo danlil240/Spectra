@@ -1576,16 +1576,16 @@ void ImGuiIntegration::draw_plugins_panel()
     ImGui::SameLine();
     const bool add_dir = std::exchange(plugin_scan_dir_chosen_, false);
     if (ImGui::Button("Browse...") && native_dialogs_enabled())
-        ask_folder_async("Plugin folder to scan",
-                         PluginManager::default_plugin_dir(),
-                         [this](const std::string& path)
-                         {
-                             std::snprintf(plugin_scan_dir_buf_,
-                                           sizeof(plugin_scan_dir_buf_),
-                                           "%s",
-                                           path.c_str());
-                             plugin_scan_dir_chosen_ = true;
-                         });
+        ask_open_folder_async("Plugin folder to scan",
+                              PluginManager::default_plugin_dir(),
+                              [this](const std::string& path)
+                              {
+                                  std::snprintf(plugin_scan_dir_buf_,
+                                                sizeof(plugin_scan_dir_buf_),
+                                                "%s",
+                                                path.c_str());
+                                  plugin_scan_dir_chosen_ = true;
+                              });
     ImGui::SameLine();
     if (ImGui::Button("Add Dir") || add_dir)
     {

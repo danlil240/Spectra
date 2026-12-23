@@ -14,7 +14,8 @@
 //   int_array / double_array / string_array / bool_array → compact lists
 //
 // Modes:
-//   Live-edit   — sends SetParameters on every widget change (default)
+//   Live-edit   — sends SetParameters once, when an edit ends (drag released,
+//                 Enter pressed, box ticked)
 //   Apply-mode  — stages changes locally; "Apply" button sends all at once
 //
 // Undo:
@@ -23,8 +24,8 @@
 //   previous value.
 //
 // YAML presets:
-//   Save current node's parameters to a YAML file; load a YAML file to
-//   apply a stored set of values to the current node.
+//   Save current node's parameters to a YAML file; plan_preset() compares a
+//   file with the current node, apply_preset() writes the values that differ.
 //   Format is ROS2-compatible param YAML:
 //     <node_name>:
 //       ros__parameters:
@@ -33,7 +34,10 @@
 // Thread-safety:
 //   set_node() / refresh() may be called from any thread.
 //   draw() must be called from the ImGui render thread only.
-//   Internal state is protected by mutex_.
+//   Internal state is protected by mutex_; draw() works on copies of the entries.
+//   Service calls run on two worker threads (reads and writes) and never hold
+//   mutex_.  Each request carries its node: a write goes to the node it was made
+//   for, and an answer is used only while that node is still the target.
 //
 // Non-ImGui build:
 //   All draw*() methods compile to no-ops when SPECTRA_USE_IMGUI is not
@@ -52,10 +56,12 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <rclcpp/rclcpp.hpp>
@@ -165,8 +171,9 @@ struct ParamEntry
 {
     std::string     name;
     ParamType       type{ParamType::NotSet};
-    ParamValue      current;   // last fetched value from node
-    ParamValue      staged;    // edited-but-not-yet-applied value (apply mode)
+    ParamValue      current;     // last fetched value from node
+    ParamValue      staged;      // edited-but-not-yet-applied value (apply mode)
+    ParamValue      requested;   // what the node has once the queued writes are done
     ParamDescriptor descriptor;
 
     bool        staged_dirty{false};   // staged != current
@@ -210,6 +217,17 @@ struct PresetEntry
     bool valid() const { return !name.empty() && !yaml_path.empty(); }
 };
 
+// What applying a preset file to a node would do.
+struct PresetPlan
+{
+    std::string                                     file_path;
+    std::string                                     node_name;     // the node to write to
+    std::string                                     source_node;   // the node the file was made for
+    std::vector<std::pair<std::string, ParamValue>> values;        // values that differ, by name
+    size_t                                          unchanged{0};
+    std::vector<std::string>                        skipped;   // "name: why it is not applied"
+};
+
 // ---------------------------------------------------------------------------
 // ParamEditorPanel
 // ---------------------------------------------------------------------------
@@ -247,8 +265,13 @@ class ParamEditorPanel
     // ---------- lifecycle ------------------------------------------------
 
     // Fetch parameters from the current target node (async — fires
-    // on_refresh_done when complete).  May be called from any thread.
+    // on_refresh_done when complete).  May be called from any thread.  Does
+    // nothing while this node is being read already.
     void refresh();
+
+    // A widget changed `name` to `value`.  The value is staged; when the edit has
+    // ended (`finished`) live-edit mode writes it to the node, once.
+    void edit_param(const std::string& name, const ParamValue& value, bool finished);
 
     // Discard all staged edits (apply mode only).
     void discard_staged();
@@ -287,12 +310,17 @@ class ParamEditorPanel
     // ---------- YAML preset API ------------------------------------------
 
     // Save the current parameter values to a YAML file.
-    // Returns true on success.
+    // Returns true on success; on failure last_error() says why.
     bool save_preset(const std::string& display_name, const std::string& file_path);
 
-    // Load parameters from a YAML file and apply them to the target node.
-    // Returns true if all parameters were set successfully.
-    bool load_preset(const std::string& file_path);
+    // Read a YAML file and compare it with the parameters of the target node:
+    // values are converted to the types the node uses; what does not fit is
+    // listed in `out.skipped`.  Writes nothing.  Returns false when the file cannot
+    // be used at all (see `error`).
+    bool plan_preset(const std::string& file_path, PresetPlan& out, std::string& error) const;
+
+    // Queue the values of a plan for the node it was made for.
+    void apply_preset(const PresetPlan& plan);
 
     // In-memory preset list (not persisted — session only).
     void                            add_preset(PresetEntry e);
@@ -317,12 +345,24 @@ class ParamEditorPanel
 
     // ---------- helpers (public for testing) -----------------------------
 
-    // Parse a ROS2-compatible YAML string into a name→value map.
-    // Returns false if parsing fails; populates error_out on failure.
+    // Parse a ROS2-compatible YAML string into a name→value map: the section of
+    // `node_name`, else the first one.  Nested maps become dotted names, block and
+    // flow lists of scalars are read.  Returns false if there is no parameter;
+    // populates error_out on failure.  `skipped` gets what was not understood
+    // ("name: why") and `source_node` the name of the section used.
+    //
+    // Unquoted scalars keep their text in string_val (lists: string_array) beside
+    // the guessed type, so that convert_value() can still make them a string.
     static bool parse_yaml(const std::string&                           yaml_text,
                            const std::string&                           node_name,
                            std::unordered_map<std::string, ParamValue>& out,
-                           std::string&                                 error_out);
+                           std::string&                                 error_out,
+                           std::vector<std::string>*                    skipped     = nullptr,
+                           std::string*                                 source_node = nullptr);
+
+    // Convert a value read by parse_yaml() to the type a node uses.  Returns false
+    // when that would change its meaning.
+    static bool convert_value(ParamValue& value, ParamType type);
 
     // Serialise a name→value map to ROS2-compatible YAML text.
     static std::string serialize_yaml(const std::string&                                 node_name,
@@ -332,43 +372,68 @@ class ParamEditorPanel
     static ParamType from_rcl_type(uint8_t rcl_type);
 
    private:
-    // Service client management (must be called with mutex_ held or from
-    // refresh() which handles locking).
-    void create_clients(const std::string& node_name);
-    void destroy_clients();
+    struct NodeClients;   // the service clients of one node
 
-    // Internal refresh (called from refresh() on a detached thread).
-    void do_refresh();
+    // The clients of `node_name`, made on first use (worker threads only).
+    std::shared_ptr<NodeClients> clients_for(const std::string& node_name);
 
-    // Internal set one parameter (live-edit path + apply_staged path).
-    // WARNING: blocks for up to 7 s — never call from the render thread.
-    ParamSetResult set_param_internal(const std::string& param_name, const ParamValue& value);
+    // Reads parameters when refresh() asks for it.
+    void refresh_worker_func();
 
-    // Queue a set operation for the background worker thread (non-blocking).
-    // Safe to call from the render thread.
-    void queue_set_param(const std::string& param_name, const ParamValue& value);
+    // Read all parameters of `node_name`.  Gives up when `cancelled` says so.
+    bool fetch_params(const std::string&           node_name,
+                      const std::function<bool()>& cancelled,
+                      std::vector<ParamEntry>&     out,
+                      std::string&                 error);
 
-    // Background worker that drains set_queue_ and calls set_param_internal.
+    // Queue a write for the worker thread (non-blocking).
+    void queue_set_param(const std::string& node_name,
+                         const std::string& param_name,
+                         const ParamValue&  value);
+
+    // Background worker that drains set_queue_.
     void set_worker_func();
 
-    // Poll completed async set results (called from draw() each frame).
-    void poll_set_results();
+    // Write one parameter and update the model (worker thread; up to 7 s).
+    // `reached` is false when the node did not answer at all.
+    ParamSetResult set_param_internal(const std::string& node_name,
+                                      const std::string& param_name,
+                                      const ParamValue&  value,
+                                      bool&              reached);
+
+    // Show `value` as staged and queue its write to `node_name`.
+    void request_set(const std::string& node_name,
+                     const std::string& param_name,
+                     const ParamValue&  value);
+
+    // Show a failed write at its parameter, or in the banner when that node is no
+    // longer the target.
+    void report_set_failure(const std::string& node_name,
+                            const std::string& param_name,
+                            const ParamValue&  value,
+                            const std::string& reason);
 
     // ImGui helpers (compiled only with SPECTRA_USE_IMGUI)
     void draw_toolbar();
     void draw_param_table();
+    // The rows get a copy of the entry; the widgets return whether its staged
+    // value changed and whether the edit has ended.
+    enum class Edit
+    {
+        None,
+        Changing,
+        Finished,
+    };
     void draw_param_row(ParamEntry& entry);
-    void draw_bool_widget(ParamEntry& entry);
-    void draw_int_widget(ParamEntry& entry);
-    void draw_double_widget(ParamEntry& entry);
-    void draw_string_widget(ParamEntry& entry);
-    void draw_array_widget(ParamEntry& entry);
+    Edit draw_bool_widget(ParamEntry& entry);
+    Edit draw_int_widget(ParamEntry& entry);
+    Edit draw_double_widget(ParamEntry& entry);
+    Edit draw_string_widget(ParamEntry& entry);
+    void draw_array_widget(const ParamEntry& entry);
+    void drop_abandoned_edit();
     void draw_preset_popup();
+    void draw_preset_confirmation();
     void draw_error_banner();
-
-    // YAML helpers
-    static std::string yaml_scalar(const ParamValue& v);
-    static bool        parse_yaml_scalar(const std::string& raw, ParamType type, ParamValue& out);
 
     // ---------- data (all protected by mutex_ unless noted) ---------------
 
@@ -380,15 +445,10 @@ class ParamEditorPanel
     std::string title_{"Parameter Editor"};
     bool        live_edit_{false};
 
-    // Service clients (recreated on set_target_node)
-    rclcpp::Client<rcl_interfaces::srv::ListParameters>::SharedPtr     list_client_;
-    rclcpp::Client<rcl_interfaces::srv::DescribeParameters>::SharedPtr desc_client_;
-    rclcpp::Client<rcl_interfaces::srv::GetParameters>::SharedPtr      get_client_;
-    rclcpp::Client<rcl_interfaces::srv::SetParameters>::SharedPtr      set_client_;
-
     // Parameter model
     std::vector<std::string>                    param_names_;   // ordered
     std::unordered_map<std::string, ParamEntry> param_map_;
+    std::string editing_;   // the parameter whose widget is being dragged
 
     // State flags
     std::atomic<bool> loaded_{false};
@@ -406,40 +466,42 @@ class ParamEditorPanel
     RefreshDoneCallback refresh_done_cb_;
     ParamSetCallback    param_set_cb_;
 
-    // ---------- async set worker (separate lock domain) -------------------
+    // ---------- workers ---------------------------------------------------
 
+    std::atomic<bool> stop_workers_{false};
+
+    std::mutex                   clients_mutex_;
+    std::shared_ptr<NodeClients> clients_;   // of the node used last
+
+    // Reads.  A new target makes the answer for the old one unwanted.
+    std::atomic<uint64_t>   target_generation_{0};
+    bool                    refresh_requested_{false};   // guarded by mutex_
+    std::condition_variable refresh_cv_;
+    std::thread             refresh_thread_;
+
+    // Writes (separate lock domain).
     struct PendingSetOp
     {
+        std::string node;
         std::string name;
         ParamValue  value;
     };
 
-    struct SetResultEntry
-    {
-        std::string    name;
-        ParamValue     value;
-        ParamSetResult result;
-    };
-
-    std::mutex                 set_queue_mutex_;
-    std::condition_variable    set_cv_;
-    std::deque<PendingSetOp>   set_queue_;     // pending operations
-    std::deque<SetResultEntry> set_results_;   // completed results
-    std::thread                set_worker_;
-    std::atomic<bool>          stop_worker_{false};
-
-    // The parameter refresh; the destructor stops it and waits.
-    std::thread       refresh_thread_;
-    std::atomic<bool> abort_refresh_{false};
+    std::mutex               set_queue_mutex_;
+    std::condition_variable  set_cv_;
+    std::deque<PendingSetOp> set_queue_;   // pending operations
+    std::thread              set_worker_;
 
     // ImGui transient state (render thread only — no lock needed)
-    char node_input_buf_[256]{};    // node name text box
-    char search_buf_[128]{};        // search/filter text
-    char preset_name_buf_[128]{};   // save-preset name box
-    char preset_path_buf_[512]{};   // save-preset path box
-    bool show_preset_popup_{false};
-    bool show_read_only_{true};
-    int  sort_mode_{0};   // 0=name, 1=type, 2=none
+    char       node_input_buf_[256]{};    // node name text box
+    char       search_buf_[128]{};        // search/filter text
+    char       preset_name_buf_[128]{};   // save-preset name box
+    char       preset_path_buf_[512]{};   // save-preset path box
+    bool       show_preset_popup_{false};
+    bool       show_preset_confirmation_{false};
+    PresetPlan preset_plan_;   // waits for the user's confirmation
+    bool       show_read_only_{true};
+    int        sort_mode_{0};   // 0=name, 1=type, 2=none
 };
 
 }   // namespace spectra::adapters::ros2

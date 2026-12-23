@@ -36,7 +36,7 @@ struct FileDialogRequest
     {
         Open,
         Save,
-        Folder,
+        Folder,   ///< an existing folder
     };
     Kind                     kind = Kind::Save;
     std::string              title;
@@ -216,10 +216,10 @@ void ask_open_path_async(const std::string&                      title,
                          const std::string&                      start_dir,
                          std::function<void(const std::string&)> on_path);
 
-/// Non-blocking folder dialog starting in `start_dir`.
-void ask_folder_async(const std::string&                      title,
-                      const std::string&                      start_dir,
-                      std::function<void(const std::string&)> on_path);
+/// Non-blocking dialog for an existing folder.
+void ask_open_folder_async(const std::string&                      title,
+                           const std::string&                      start_dir,
+                           std::function<void(const std::string&)> on_path);
 
 /// Blocking Open dialog (legacy call sites): nullopt when cancelled or when
 /// native dialogs are off.

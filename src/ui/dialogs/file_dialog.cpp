@@ -249,16 +249,13 @@ PromptValidation validate_prompt_path(const FileDialogRequest& req,
 
     if (req.kind == FileDialogRequest::Kind::Folder)
     {
-        if (!fs::is_directory(p, ec))
-        {
+        v.ok = fs::is_directory(p, ec);
+        if (v.ok)
+            v.path = p.has_filename() ? p.string() : p.parent_path().string();
+        else
             v.message = "Folder not found: " + p.string();
-            return v;
-        }
-        v.ok   = true;
-        v.path = p.string();
         return v;
     }
-
     if (req.kind == FileDialogRequest::Kind::Open)
     {
         if (fs::is_directory(p, ec))
@@ -1178,9 +1175,9 @@ void ask_open_path_async(const std::string&                      title,
     FileDialogService::instance().request(std::move(req), std::move(on_path));
 }
 
-void ask_folder_async(const std::string&                      title,
-                      const std::string&                      start_dir,
-                      std::function<void(const std::string&)> on_path)
+void ask_open_folder_async(const std::string&                      title,
+                           const std::string&                      start_dir,
+                           std::function<void(const std::string&)> on_path)
 {
     FileDialogRequest req;
     req.kind      = FileDialogRequest::Kind::Folder;

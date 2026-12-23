@@ -291,8 +291,7 @@ void FigureManager::discard_figure(FigureId id)
     size_t total = 0;
     for (const ClosedFigure& c : closed_)
         total += c.bytes;
-    while (closed_.size() > MAX_REOPENABLE
-           || (closed_.size() > 1 && total > reopen_memory_limit_))
+    while (closed_.size() > MAX_REOPENABLE || (closed_.size() > 1 && total > reopen_memory_limit_))
     {
         total -= closed_.front().bytes;
         closed_.erase(closed_.begin());

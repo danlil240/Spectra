@@ -524,10 +524,10 @@ std::string px4_release_text(uint32_t v)
 std::string utc_text(int64_t utc_us)
 {
     using namespace std::chrono;
-    const sys_seconds         t   = floor<seconds>(sys_time<microseconds>(microseconds(utc_us)));
-    const sys_days            day = floor<days>(t);
-    const year_month_day      d(day);
-    const hh_mm_ss<seconds>   h(t - day);
+    const sys_seconds       t   = floor<seconds>(sys_time<microseconds>(microseconds(utc_us)));
+    const sys_days          day = floor<days>(t);
+    const year_month_day    d(day);
+    const hh_mm_ss<seconds> h(t - day);
     return std::format("{:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC",
                        static_cast<int>(d.year()),
                        static_cast<unsigned>(d.month()),

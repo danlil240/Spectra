@@ -140,10 +140,10 @@ struct Px4PresetPlot
     std::vector<Field>       fields;
     std::vector<Spectrogram> spectrograms;
     std::vector<Derived>     derived;
-    std::vector<Axes*>       time_axes;    // the subplots on the log's time axis
-    size_t                   groups{0};    // subplots drawn
-    std::vector<std::string> missing;      // preset fields this log does not hold
-    std::vector<std::string> warnings;     // e.g. a field too short for a spectrum
+    std::vector<Axes*>       time_axes;   // the subplots on the log's time axis
+    size_t                   groups{0};   // subplots drawn
+    std::vector<std::string> missing;     // preset fields this log does not hold
+    std::vector<std::string> warnings;    // e.g. a field too short for a spectrum
 };
 
 // Where the fields of a layout come from.  Any may be missing.

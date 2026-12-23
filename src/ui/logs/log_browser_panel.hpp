@@ -254,8 +254,8 @@ class LogBrowserPanel
     EditFn                   edit_;
     OpenDialogFn             open_dialog_cb_;
     FigureFactory            figure_factory_;
-    FigureListFn figure_list_;
-    ShowFigureFn show_figure_;
+    FigureListFn             figure_list_;
+    ShowFigureFn             show_figure_;
     SavePathFn               save_path_cb_;
     std::vector<ViewFactory> view_factories_;
     uint64_t                 next_view_factory_ = 1;

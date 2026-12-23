@@ -897,16 +897,16 @@ class PluginManager
     bool deserialize_state(const std::string& json);
 
    private:
-    CommandRegistry*         registry_          = nullptr;
-    ShortcutManager*         shortcut_mgr_      = nullptr;
-    UndoManager*             undo_mgr_          = nullptr;
-    TransformRegistry*       transform_reg_     = nullptr;
-    OverlayRegistry*         overlay_reg_       = nullptr;
-    ExportFormatRegistry*    export_format_reg_ = nullptr;
-    DataSourceRegistry*      data_source_reg_   = nullptr;
-    PluginUiRegistry*        ui_reg_            = nullptr;
-    SeriesTypeRegistry*      series_type_reg_   = nullptr;
-    Backend*                 backend_           = nullptr;
+    CommandRegistry*      registry_          = nullptr;
+    ShortcutManager*      shortcut_mgr_      = nullptr;
+    UndoManager*          undo_mgr_          = nullptr;
+    TransformRegistry*    transform_reg_     = nullptr;
+    OverlayRegistry*      overlay_reg_       = nullptr;
+    ExportFormatRegistry* export_format_reg_ = nullptr;
+    DataSourceRegistry*   data_source_reg_   = nullptr;
+    PluginUiRegistry*     ui_reg_            = nullptr;
+    SeriesTypeRegistry*   series_type_reg_   = nullptr;
+    Backend*              backend_           = nullptr;
     // What plugins hold: stand-ins that forward to the first three services above.
     struct HostHandles;
     std::unique_ptr<HostHandles> handles_;

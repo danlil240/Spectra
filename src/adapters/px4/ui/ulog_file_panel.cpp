@@ -774,11 +774,11 @@ void ULogFilePanel::draw_params_table()
     {
         ImGui::TableSetupScrollFreeze(0, 1);
         // Wide enough for any name (16 characters at most).
-        ImGui::TableSetupColumn("Name",
-                                ImGuiTableColumnFlags_DefaultSort
-                                    | ImGuiTableColumnFlags_WidthFixed,
-                                ImGui::CalcTextSize("MPC_MANTHR_MIN_X").x,
-                                static_cast<ImGuiID>(ParamSortColumn::Name));
+        ImGui::TableSetupColumn(
+            "Name",
+            ImGuiTableColumnFlags_DefaultSort | ImGuiTableColumnFlags_WidthFixed,
+            ImGui::CalcTextSize("MPC_MANTHR_MIN_X").x,
+            static_cast<ImGuiID>(ParamSortColumn::Name));
         ImGui::TableSetupColumn("Type", 0, 0.0f, static_cast<ImGuiID>(ParamSortColumn::Type));
         ImGui::TableSetupColumn("Value", 0, 0.0f, static_cast<ImGuiID>(ParamSortColumn::Value));
         ImGui::TableSetupColumn("Default", ImGuiTableColumnFlags_NoSort);
@@ -860,7 +860,10 @@ void ULogFilePanel::draw_params_table()
                 ImGui::TextColored(muted, "-");
             ImGui::TableNextColumn();
             if (row.changed)
-                ImGui::TextColored(warn, "%s", parameter_change_text(row, time_offset_s_, time_of_day_).c_str());
+                ImGui::TextColored(
+                    warn,
+                    "%s",
+                    parameter_change_text(row, time_offset_s_, time_of_day_).c_str());
             if (has_other)
             {
                 ImGui::TableNextColumn();

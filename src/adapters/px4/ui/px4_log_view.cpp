@@ -295,12 +295,11 @@ void Px4LogView::track_lines(Figure& figure)
             }
             if (sp->is_reference_line() || sp->node_id() == 0 || foreign_.contains(id))
                 continue;
-            const auto old = std::find_if(plotted_.begin(),
-                                          plotted_.end(),
-                                          [&](const auto& p) {
-                                              return p.second.node == sp->node_id()
-                                                     && p.second.figure == &figure;
-                                          });
+            const auto old = std::find_if(
+                plotted_.begin(),
+                plotted_.end(),
+                [&](const auto& p)
+                { return p.second.node == sp->node_id() && p.second.figure == &figure; });
             if (old == plotted_.end())
             {
                 foreign_.insert(id);

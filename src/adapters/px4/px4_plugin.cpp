@@ -231,7 +231,8 @@ class Px4Window
             });
 
         // Switched on (again): the plots of these logs were drawn before, or not asked for.
-        if (ui::logs::LogBrowserPanel* logs = host_.log_browser(); logs && (!start_ || start_->done))
+        if (ui::logs::LogBrowserPanel* logs = host_.log_browser();
+            logs && (!start_ || start_->done))
             for (const auto& f : logs->files())
                 seen_logs_.insert(f.id);
         if (start_)

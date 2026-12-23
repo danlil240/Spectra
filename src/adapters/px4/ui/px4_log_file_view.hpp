@@ -193,9 +193,9 @@ class Px4LogFileView final : public ui::logs::LogFileView
                       Px4LogFileView*           other);
     void start_reading(LoadingLayout& l, Px4LogFileView* other);
     // Adds the groups that are ready to `figure`, one of them only unless `all`.
-    bool    draw_ready(LoadingLayout& l, Figure& figure, bool all);
-    void    finish_layout(LoadingLayout& l, Figure& figure);
-    Figure* figure_of(const LoadingLayout& l) const;
+    bool                 draw_ready(LoadingLayout& l, Figure& figure, bool all);
+    void                 finish_layout(LoadingLayout& l, Figure& figure);
+    Figure*              figure_of(const LoadingLayout& l) const;
     const LoadingLayout* loading_in(const Figure& figure) const;
     // Waits for the layout `figure` is waiting for, if any.
     void finish_loading(const Figure& figure);
@@ -203,7 +203,7 @@ class Px4LogFileView final : public ui::logs::LogFileView
     bool show_drawn(const std::string& name, const std::string& request);
 
     // An empty subplot of `figure`, or of a new figure titled `title`.
-    Axes*                 new_subplot(Figure* figure, const std::string& title);
+    Axes* new_subplot(Figure* figure, const std::string& title);
     // `what`, with the log's name when several are open.
     std::string           figure_title(const std::string& what) const;
     void                  apply_time_offset();
@@ -224,9 +224,9 @@ class Px4LogFileView final : public ui::logs::LogFileView
     Live                                live_;
     std::vector<LoadingLayout>          loading_;
     // Stopped, but still reading their last field: waiting for it would hold the window.
-    std::vector<std::unique_ptr<Px4LayoutLoader>> stopped_;
-    std::map<std::string, DrawnPreset>            drawn_;
-    TimeOrigin                          origin_ = TimeOrigin::Boot;
+    std::vector<std::unique_ptr<Px4LayoutLoader>>       stopped_;
+    std::map<std::string, DrawnPreset>                  drawn_;
+    TimeOrigin                                          origin_ = TimeOrigin::Boot;
     mutable std::map<TimeOrigin, std::optional<double>> origin_offsets_;
     double                                              manual_offset_ = 0.0;
     uint32_t                                            compare_id_    = 0;   // Log Browser file id

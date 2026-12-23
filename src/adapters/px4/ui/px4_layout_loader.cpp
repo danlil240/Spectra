@@ -35,7 +35,7 @@ void Px4LayoutLoader::run()
         std::shared_lock<std::shared_mutex> other;
         const auto                          stop = [&]
         {
-            own = {};
+            own   = {};
             other = {};
             if (cancel_)
                 return true;

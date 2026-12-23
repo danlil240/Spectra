@@ -198,10 +198,7 @@ bool Px4LogFields::read(const std::string&   topic,
     times = std::move(series.time);
     values.assign(series.values.begin(), series.values.end());
     if (const auto none = px4_no_value(topic, field_path(field, array_idx)))
-        std::replace(values.begin(),
-                     values.end(),
-                     *none,
-                     std::numeric_limits<double>::quiet_NaN());
+        std::replace(values.begin(), values.end(), *none, std::numeric_limits<double>::quiet_NaN());
     return true;
 }
 

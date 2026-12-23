@@ -269,7 +269,7 @@ bool Px4LogFileView::show_drawn(const std::string& name, const std::string& requ
         const LoadingLayout* loading = loading_in(*figure);
         const bool           same    = loading ? loading->name == name
                                                : !it->second.layout.empty()
-                                     && layout_text(layout_of(*figure)) == it->second.layout;
+                                        && layout_text(layout_of(*figure)) == it->second.layout;
         if (!same || !browser_.show_figure(*figure))
             return false;
         browser_.set_status(name + " is open already", false);
@@ -324,11 +324,9 @@ bool Px4LogFileView::draw_layout(const std::string& name, std::vector<SubplotGro
         start_layout(name, *figure, std::move(groups), other);
         return true;
     }
-    report_layout(name,
-                  view_.plot_preset(*figure,
-                                    std::move(groups),
-                                    other ? &other->view_ : nullptr,
-                                    live_.plot));
+    report_layout(
+        name,
+        view_.plot_preset(*figure, std::move(groups), other ? &other->view_ : nullptr, live_.plot));
     drawn_[name].layout = layout_text(layout_of(*figure));
     return true;
 }
@@ -397,10 +395,11 @@ void Px4LogFileView::start_reading(LoadingLayout& l, Px4LogFileView* other)
     std::optional<Px4LayoutLoader::Log> second;
     if (other)
         second = Px4LayoutLoader::Log{other->view_.fields(), other->view_.lease()};
-    l.loader = std::make_unique<Px4LayoutLoader>(std::move(wanted),
-                                                 Px4LayoutLoader::Log{view_.fields(), view_.lease()},
-                                                 std::move(second),
-                                                 live_.wake);
+    l.loader =
+        std::make_unique<Px4LayoutLoader>(std::move(wanted),
+                                          Px4LayoutLoader::Log{view_.fields(), view_.lease()},
+                                          std::move(second),
+                                          live_.wake);
 }
 
 Figure* Px4LogFileView::figure_of(const LoadingLayout& l) const
@@ -424,8 +423,9 @@ const Px4LogFileView::LoadingLayout* Px4LogFileView::loading_in(const Figure& fi
 bool Px4LogFileView::draw_ready(LoadingLayout& l, Figure& figure, bool all)
 {
     view_.update(figure);   // a new time origin, when the figure is not on screen
-    Px4LogFileView* const other = l.compare_id ? find_px4_file_view(browser_, l.compare_id) : nullptr;
-    bool                  drew  = false;
+    Px4LogFileView* const other =
+        l.compare_id ? find_px4_file_view(browser_, l.compare_id) : nullptr;
+    bool drew = false;
     while (auto ready = l.loader->take())
     {
         const size_t        place = l.places[ready->group];
@@ -438,7 +438,7 @@ bool Px4LogFileView::draw_ready(LoadingLayout& l, Figure& figure, bool all)
         if (!other)
             std::erase_if(data.lines,
                           [&](const auto& line) { return group.fields[line.field].log_id != 0; });
-        const bool any = data.any;
+        const bool          any = data.any;
         const Px4PresetPlot out =
             view_.add_group(*ax, group, std::move(data), other ? &other->view_ : nullptr);
         l.out.groups += out.groups;
@@ -476,11 +476,11 @@ void Px4LogFileView::finish_layout(LoadingLayout& l, Figure& figure)
             ax->clear_xlim();
     }
     if (const auto it = drawn_.find(l.name); it != drawn_.end() && it->second.figure == &figure)
-        it->second.layout = layout_text(
-            capture_px4_layout(figure,
-                               &view_,
-                               comparison() ? &comparison()->view_ : nullptr,
-                               live_.describe));
+        it->second.layout =
+            layout_text(capture_px4_layout(figure,
+                                           &view_,
+                                           comparison() ? &comparison()->view_ : nullptr,
+                                           live_.describe));
     report_layout(l.name, l.out);
 }
 
@@ -981,8 +981,8 @@ void Px4LogFileView::draw_playhead(Figure& figure, double t) const
     for (const Axes* ax : view_.time_axes(figure))
     {
         const Rect seen = ui::intersect(ax->viewport(), area);
-        const auto x    = static_cast<float>(
-            crosshair_mapping::data_to_screen_x(*ax, t - view_.time_offset()));
+        const auto x =
+            static_cast<float>(crosshair_mapping::data_to_screen_x(*ax, t - view_.time_offset()));
         if (x >= seen.x && x <= seen.x + seen.w && seen.h > 0.0f)
             dl->AddLine(ImVec2(x, seen.y), ImVec2(x, seen.y + seen.h), color, 1.5f);
     }

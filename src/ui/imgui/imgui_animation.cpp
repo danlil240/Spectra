@@ -328,15 +328,14 @@ void ImGuiIntegration::draw_timeline_panel()
 
         // Time + frame readout — right-aligned
         {
-            const std::string time_buf = std::format("{} / {}  (F {}/{})",
-                                                     timeline_editor_->time_text(
-                                                         timeline_editor_->playhead()),
-                                                     timeline_editor_->time_text(
-                                                         timeline_editor_->duration()),
-                                                     timeline_editor_->current_frame(),
-                                                     timeline_editor_->frame_count());
-            float             time_w   = ImGui::CalcTextSize(time_buf.c_str()).x;
-            float             avail_x  = ImGui::GetContentRegionAvail().x;
+            const std::string time_buf =
+                std::format("{} / {}  (F {}/{})",
+                            timeline_editor_->time_text(timeline_editor_->playhead()),
+                            timeline_editor_->time_text(timeline_editor_->duration()),
+                            timeline_editor_->current_frame(),
+                            timeline_editor_->frame_count());
+            float time_w  = ImGui::CalcTextSize(time_buf.c_str()).x;
+            float avail_x = ImGui::GetContentRegionAvail().x;
             if (avail_x > time_w + 12.0f)
                 ImGui::SameLine(0.0f, avail_x - time_w - 8.0f);
             else

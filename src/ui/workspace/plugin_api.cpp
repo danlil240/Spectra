@@ -1058,14 +1058,15 @@ void PluginManager::detach_host()
 SpectraPluginContext PluginManager::make_context(uint32_t minor_version) const
 {
     SpectraPluginContext ctx{};
-    ctx.api_version_major      = SPECTRA_PLUGIN_API_VERSION_MAJOR;
-    ctx.api_version_minor      = minor_version;
-    ctx.command_registry       = registry_ ? static_cast<SpectraCommandRegistry>(&handles_->commands) : nullptr;
-    ctx.shortcut_manager       = 
+    ctx.api_version_major = SPECTRA_PLUGIN_API_VERSION_MAJOR;
+    ctx.api_version_minor = minor_version;
+    ctx.command_registry =
+        registry_ ? static_cast<SpectraCommandRegistry>(&handles_->commands) : nullptr;
+    ctx.shortcut_manager =
         shortcut_mgr_ ? static_cast<SpectraShortcutManager>(&handles_->shortcuts) : nullptr;
-    ctx.undo_manager           = undo_mgr_ ? static_cast<SpectraUndoManager>(&handles_->undo) : nullptr;
-    ctx.transform_registry     = static_cast<SpectraTransformRegistry>(transform_reg_);
-    ctx.overlay_registry       = static_cast<SpectraOverlayRegistry>(overlay_reg_);
+    ctx.undo_manager       = undo_mgr_ ? static_cast<SpectraUndoManager>(&handles_->undo) : nullptr;
+    ctx.transform_registry = static_cast<SpectraTransformRegistry>(transform_reg_);
+    ctx.overlay_registry   = static_cast<SpectraOverlayRegistry>(overlay_reg_);
     ctx.export_format_registry = static_cast<SpectraExportFormatRegistry>(export_format_reg_);
     ctx.data_source_registry   = static_cast<SpectraDataSourceRegistry>(data_source_reg_);
     ctx.series_type_registry   = static_cast<SpectraSeriesTypeRegistry>(series_type_reg_);

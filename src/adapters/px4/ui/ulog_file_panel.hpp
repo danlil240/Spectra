@@ -257,10 +257,10 @@ class ULogFilePanel
     std::string             release_text_;
     std::string             airframe_text_;
     std::string             utc_start_text_;
-    char                  param_text_buf_[96]{};
-    char                  param_export_path_[512]{};
-    std::string           param_export_status_;
-    std::string           param_export_dir_;
+    char                    param_text_buf_[96]{};
+    char                    param_export_path_[512]{};
+    std::string             param_export_status_;
+    std::string             param_export_dir_;
 
     FieldCallback field_cb_;
     bool          new_subplot_supported_{false};

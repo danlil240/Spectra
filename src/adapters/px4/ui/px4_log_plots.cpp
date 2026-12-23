@@ -246,7 +246,9 @@ void label_group(Axes& ax, const SubplotGroup& group)
 }
 
 // The samples of a Spectrum group's range (the whole log when it has none).
-void cut_to_range(const SubplotGroup& group, std::vector<double>& times, std::vector<double>& values)
+void cut_to_range(const SubplotGroup&  group,
+                  std::vector<double>& times,
+                  std::vector<double>& values)
 {
     if (!group.has_range())
         return;
@@ -482,7 +484,8 @@ void draw_px4_group(Axes& ax, const SubplotGroup& group, Px4GroupData&& data, Px
         if (time)
             out.fields.push_back({&line, f.topic, f.key().path(), f.multi_id, f.log_id, f.scale});
     }
-    if (const SpectrogramImage& img = data.image; group.kind == SubplotKind::Spectrogram && img.ok())
+    if (const SpectrogramImage& img = data.image;
+        group.kind == SubplotKind::Spectrogram && img.ok())
     {
         const AutoPlotField& f     = group.fields[data.image_field];
         auto&                image = ax.imshow(img.db, img.cols, img.rows);

@@ -239,7 +239,7 @@ class MavlinkLive
     std::vector<px4::TelemetryMessage>       scratch_;
     std::vector<LinkState>                   last_states_;   // seen by tick()
     std::chrono::steady_clock::time_point    last_refresh_{};
-    double                                   view_s_         = 30.0;
+    double                                   view_s_           = 30.0;
     double                                   history_s_        = 600.0;
     double                                   paused_history_s_ = 3600.0;
     bool                                     paused_           = false;

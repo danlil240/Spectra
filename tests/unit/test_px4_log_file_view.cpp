@@ -300,7 +300,10 @@ TEST_F(Px4LogFileViewTest, AddingToAPlotCanBeUndone)
     Axes&                ax = fig.subplot(1, 1, 1);
     spectra::UndoManager undo;
     panel_.set_edit_recorder(
-        [&](const Figure*, const Axes*, const std::string& label, const std::function<void()>& change)
+        [&](const Figure*,
+            const Axes*,
+            const std::string&           label,
+            const std::function<void()>& change)
         { spectra::ui::logs::edit_plots(undo, panel_, fig, [&] { return &fig; }, label, change); });
 
     auto payload      = spectra::px4::make_field_drag_payload("battery_status", "voltage_v");
@@ -341,9 +344,9 @@ TEST_F(Px4LogFileViewTest, AddingToAPlotCanBeUndone)
 // The Timeline runs over the time of the log, not from 0 to 10 s, and is given back after it.
 TEST(Px4LogPlayhead, TheTimelineRunsOverTheLog)
 {
-    spectra::TimelineEditor      timeline;
-    spectra::px4::Px4LogPlayhead playhead;
-    const auto                   text = [](double t) { return std::to_string(std::lround(t)); };
+    spectra::TimelineEditor         timeline;
+    spectra::px4::Px4LogPlayhead    playhead;
+    const auto                      text = [](double t) { return std::to_string(std::lround(t)); };
     const spectra::px4::Px4TimeSpan span{100.0, 246.0};
 
     auto shown = playhead.update(timeline, 1, span, text);

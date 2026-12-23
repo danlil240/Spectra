@@ -226,7 +226,7 @@ class Px4LogView
    private:
     struct AxesDecor
     {
-        std::vector<std::uint64_t> series;   // Series::instance_id(), those not shown too
+        std::vector<std::uint64_t> series;         // Series::instance_id(), those not shown too
         std::vector<std::uint64_t> event_series;   // of these, the dropouts and events
         std::uint64_t              mark_series{0};
         bool                       modes{false};
@@ -235,7 +235,7 @@ class Px4LogView
         bool                       has_events{false};
         double                     offset{0.0};
         std::optional<double>      mark;
-        std::optional<std::string> xlabel;   // the time label as last set by the view
+        std::optional<std::string> xlabel;               // the time label as last set by the view
         bool                       time_of_day{false};   // the same
         bool                       had_lines{false};     // other series than these
     };
@@ -274,16 +274,16 @@ class Px4LogView
     std::unordered_map<std::uint64_t, SubplotGroup> derived_;   // Axes::instance_id()
     // The figure and the AxesBase::node_id() those were last seen with.
     std::unordered_map<std::uint64_t, std::pair<const Figure*, std::uint64_t>> derived_seen_;
-    std::unordered_set<std::uint64_t>               foreign_;   // seen, and not of this log
-    std::unordered_set<std::uint64_t>               unmarked_;  // to decorate: Axes::instance_id()
-    bool                                            hold_marks_{false};
-    std::optional<double>                           mark_;      // the time asked for last
-    double                                          offset_{0.0};
-    std::string                                     time_label_{"Time (s)"};
-    bool                                            time_of_day_{false};
-    bool                                            show_modes_{true};
-    bool                                            show_events_{true};
-    std::unique_ptr<ULogFilePanel>                  panel_;
+    std::unordered_set<std::uint64_t> foreign_;    // seen, and not of this log
+    std::unordered_set<std::uint64_t> unmarked_;   // to decorate: Axes::instance_id()
+    bool                              hold_marks_{false};
+    std::optional<double>             mark_;   // the time asked for last
+    double                            offset_{0.0};
+    std::string                       time_label_{"Time (s)"};
+    bool                              time_of_day_{false};
+    bool                              show_modes_{true};
+    bool                              show_events_{true};
+    std::unique_ptr<ULogFilePanel>    panel_;
 };
 
 // Fills `out` for a series fed from the vehicle; false for any other series.

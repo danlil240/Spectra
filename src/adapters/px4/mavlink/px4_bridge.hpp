@@ -440,8 +440,8 @@ class Px4Bridge
     // start()/set_clock() before the receive thread exists.
     ClockFn               clock_;
     std::function<void()> on_new_data_;
-    double  origin_s_{0.0};
-    bool    session_started_{false};
+    double                origin_s_{0.0};
+    bool                  session_started_{false};
 
     // Written by the receive thread (process_datagram / tick) only.
     std::atomic<double> last_frame_s_{0.0};

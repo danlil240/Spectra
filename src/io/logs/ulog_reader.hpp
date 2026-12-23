@@ -581,7 +581,7 @@ class ULogReader
     // While reading: how many records each message ID has, as far as the file is undamaged.
     std::vector<size_t> rows_by_msg_id_;
     void                count_rows(const uint8_t* data, size_t limit, size_t offset);
-    size_t                       unknown_msg_id_count_{0};
+    size_t              unknown_msg_id_count_{0};
 
     std::vector<ULogInfoMessage> info_messages_;
     std::vector<ULogParameter>   initial_params_;

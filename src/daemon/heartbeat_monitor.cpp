@@ -7,8 +7,7 @@ namespace spectra::daemon
 
 HeartbeatMonitor::HeartbeatMonitor(std::chrono::milliseconds agent_timeout,
                                    std::chrono::milliseconds check_interval)
-    : agent_timeout_(agent_timeout),
-      check_interval_(check_interval),
+    : agent_timeout_(agent_timeout), check_interval_(check_interval),
       last_check_(std::chrono::steady_clock::now())
 {
 }
@@ -30,10 +29,7 @@ void HeartbeatMonitor::tick(DaemonContext& ctx)
             SPECTRA_LOG_WARN("daemon", "Window {} ended early: {}", ended.window_id, ended.how);
             ctx.closing_windows.erase(ended.window_id);
             for (auto fid : ctx.graph.remove_agent(ended.window_id))
-                notify_python_window_closed(ctx,
-                                            fid,
-                                            ended.window_id,
-                                            failed_to_start(ended.how));
+                notify_python_window_closed(ctx, fid, ended.window_id, failed_to_start(ended.how));
         }
     }
 

@@ -86,7 +86,7 @@ static const char* const QUICK_PROGRAM = "/bin/true";
 static std::vector<ProcessManager::Ended> reap(ProcessManager& pm, size_t count)
 {
     std::vector<ProcessManager::Ended> all;
-    const auto                         deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     while (all.size() < count && std::chrono::steady_clock::now() < deadline)
     {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));

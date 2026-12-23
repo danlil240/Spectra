@@ -317,7 +317,7 @@ int main(int argc, char* argv[])
             {
                 std::cerr << "[spectra-backend] New connection (fd=" << new_conn->fd() << ")\n";
                 ClientSlot slot;
-                slot.conn      = std::move(new_conn);
+                slot.conn = std::move(new_conn);
                 slot.conn->set_buffered_send({});
                 slot.client_id = next_client_id++;
                 clients.push_back(std::move(slot));

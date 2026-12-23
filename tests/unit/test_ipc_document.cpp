@@ -552,7 +552,7 @@ TEST(IpcDocument, AStructureChangeKeepsTheReceiversSamples)
 TEST(IpcDocument, PointsOfAnotherThreadAreNewData)
 {
     Figure             fig;
-    std::vector<float> v = {0.f, 1.f};
+    std::vector<float> v    = {0.f, 1.f};
     auto&              line = fig.subplot(1, 1, 1).line(v, v);
     line.set_thread_safe(true);
     line.clear_dirty();

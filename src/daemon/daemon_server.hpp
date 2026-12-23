@@ -160,7 +160,7 @@ void send_state_ops(DaemonContext& ctx, const ipc::StateOpsPayload& p);
 // Call before a client's request changes the part @p what of figure @p id (any
 // number that names the part): sends the frame that waits when it changed the same
 // part before, so that windows get whole frames (PublishPacer).
-void begin_change(DaemonContext& ctx, uint64_t id, uint64_t what);
+void     begin_change(DaemonContext& ctx, uint64_t id, uint64_t what);
 uint64_t part_id(ipc::MessageType type, std::initializer_list<uint64_t> numbers);
 
 // Whether every window that shows figure @p id took all it was sent.

@@ -73,8 +73,7 @@ bool values_fit(const fb::AxesStateT& s)
 }
 bool values_fit(const fb::Axes3DStateT& s)
 {
-    return finite(s.x_limits.get()) && finite(s.y_limits.get())
-           && finite(s.z_limits.get());
+    return finite(s.x_limits.get()) && finite(s.y_limits.get()) && finite(s.z_limits.get());
 }
 
 template <class S, class Node>

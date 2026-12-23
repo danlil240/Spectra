@@ -54,7 +54,7 @@ struct FakeBackend
         int fds[2] = {-1, -1};
         EXPECT_TRUE(test::roomy_socketpair(fds));
         daemon::ClientSlot slot;
-        slot.conn             = std::make_unique<ipc::Connection>(fds[0]);
+        slot.conn = std::make_unique<ipc::Connection>(fds[0]);
         slot.conn->set_buffered_send({});
         slot.handshake_done   = true;
         slot.client_type      = type;
@@ -204,8 +204,8 @@ TEST(AppWindows, AnAppEndsWhenItsWindowCrashesBesideAnotherWindow)
 
 TEST(AppWindows, ABusyWindowIsNotClosed)
 {
-    FakeBackend              b;
-    FakeWindow               window = python_window(b);
+    FakeBackend b;
+    FakeWindow  window = python_window(b);
     b.graph.claim_pending_agent(b.clients[0].conn->fd());
     daemon::HeartbeatMonitor monitor(std::chrono::milliseconds(1), std::chrono::milliseconds(0));
     std::this_thread::sleep_for(std::chrono::milliseconds(20));   // and no heartbeat

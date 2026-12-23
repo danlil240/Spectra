@@ -112,8 +112,7 @@ std::vector<ProcessManager::Ended> ProcessManager::reap_finished()
 #ifdef _WIN32
         const bool finished = platform::has_ended(it->second.process);
         if (finished)
-            ended.how =
-                "exit code " + std::to_string(platform::wait_for_exit(it->second.process));
+            ended.how = "exit code " + std::to_string(platform::wait_for_exit(it->second.process));
 #else
         int        status   = 0;
         const bool finished = ::waitpid(it->first, &status, WNOHANG) > 0;

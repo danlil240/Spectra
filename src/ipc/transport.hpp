@@ -90,7 +90,7 @@ class Connection
 
     bool                                  buffered_ = false;
     UnsentLimit                           limit_;
-    std::chrono::steady_clock::time_point taken_;   // when the peer last took something
+    std::chrono::steady_clock::time_point taken_;        // when the peer last took something
     std::deque<std::vector<uint8_t>>      out_;          // whole messages, oldest first
     size_t                                out_at_ = 0;   // bytes of out_.front() already sent
     size_t                                unsent_ = 0;

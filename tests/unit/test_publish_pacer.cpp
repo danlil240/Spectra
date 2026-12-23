@@ -146,7 +146,7 @@ struct PacedBackend
         int fds[2] = {-1, -1};
         EXPECT_TRUE(roomy_socketpair(fds));
         daemon::ClientSlot slot;
-        slot.conn           = std::make_unique<ipc::Connection>(fds[0]);
+        slot.conn = std::make_unique<ipc::Connection>(fds[0]);
         slot.conn->set_buffered_send({});
         slot.handshake_done = true;
         slot.client_type    = type;
@@ -363,7 +363,8 @@ TEST(PublishPacer, AWindowGetsWholeFramesOfAClientThatDoesNotPause)
         if (b.read_window() == 0)
             continue;
         ++updates;
-        const auto* line = dynamic_cast<const LineSeries*>(ipc::figure_series(*b.copy.figure).at(0));
+        const auto* line =
+            dynamic_cast<const LineSeries*>(ipc::figure_series(*b.copy.figure).at(0));
         ASSERT_EQ(b.copy.figure->axes().at(0)->x_limits().min, double(line->x_data()[0])) << frame;
     }
     EXPECT_GE(updates, 9);   // 200 ms

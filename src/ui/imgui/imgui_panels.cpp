@@ -1741,6 +1741,8 @@ void ImGuiIntegration::draw_log_field_drop_target(Figure& figure)
                                      return;
                                  const auto& dp =
                                      *static_cast<const ui::logs::LogFieldDragPayload*>(p->Data);
+                                 const series_ops::AddedSeriesRecorder undo_step(series_ops_host_,
+                                                                                 "Plot log field");
                                  log_browser_panel_->plot_payload(dp, drop_axes(spot));
                              });
 }
@@ -2061,6 +2063,8 @@ void ImGuiIntegration::draw_log_field_drop_target_welcome()
                               {
                                   if (p->DataSize != sizeof(ui::logs::LogFieldDragPayload))
                                       return;
+                                  const series_ops::AddedSeriesRecorder undo_step(series_ops_host_,
+                                                                                  "Plot log field");
                                   log_browser_panel_->plot_payload(
                                       *static_cast<const ui::logs::LogFieldDragPayload*>(p->Data));
                               });

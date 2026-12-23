@@ -334,6 +334,7 @@ struct WindowUIContext
     {
         return std::erase_if(background_ticks_, [id](const auto& e) { return e.first == id; }) > 0;
     }
+    bool has_background_ticks() const { return !background_ticks_.empty(); }
     // Runs every tick; true when any asked for a redraw.
     bool run_background_ticks()
     {

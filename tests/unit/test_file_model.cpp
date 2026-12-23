@@ -1775,6 +1775,41 @@ TEST_F(FileModelFixture, SaveThenOpenRestoresFiguresWithData)
     fs::remove_all(dir);
 }
 
+// Live samples a plugin appends in its background tick are not the user's
+// edit: the title said modified and closing asked about changes nobody made.
+TEST_F(FileModelFixture, LiveSamplesOfAPluginAreNotAnEdit)
+{
+    const FigureId id   = registry_.register_figure(figure_with_line());
+    auto&          ui   = build(id);
+    auto&          ax   = *registry_.get(id)->axes()[0];
+    auto*          line = dynamic_cast<LineSeries*>(ax.series()[0].get());
+    ASSERT_NE(line, nullptr);
+    float t = 10.0f;
+    ui.add_background_tick(
+        [&]()
+        {
+            line->append(t, t);
+            t += 1.0f;
+            return true;
+        });
+    ui.document.detect_changes();   // baseline
+    for (int i = 0; i < 3; ++i)
+    {
+        WindowRuntime::background_tick(ui, nullptr);
+        ui.document.detect_changes();
+    }
+    EXPECT_EQ(line->point_count(), 6u);
+    EXPECT_FALSE(ui.document.is_modified());
+
+    // An edit made just before a tick still counts, and stays while data comes.
+    ax.title("Pressure");
+    WindowRuntime::background_tick(ui, nullptr);
+    EXPECT_TRUE(ui.document.is_modified());
+    WindowRuntime::background_tick(ui, nullptr);
+    ui.document.detect_changes();
+    EXPECT_TRUE(ui.document.is_modified());
+}
+
 // Linked axes are linked again after the file is opened, in the figure they
 // were linked in; linking is an edit that Save keeps.
 TEST_F(FileModelFixture, AxisLinksAreSavedWithTheFile)

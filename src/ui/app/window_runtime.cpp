@@ -1065,8 +1065,18 @@ bool WindowRuntime::background_tick(WindowUIContext& ui_ctx, Figure* active_figu
 #else
     (void)active_figure;
 #endif
+    if (!ui_ctx.has_background_ticks())
+        return redraw;
+#ifdef SPECTRA_USE_IMGUI
+    // What a plugin's tick changes (live samples) is not the user's edit;
+    // edits made before it are.
+    ui_ctx.document.detect_changes();
+#endif
     if (ui_ctx.run_background_ticks())
         redraw = true;
+#ifdef SPECTRA_USE_IMGUI
+    ui_ctx.document.absorb_external_changes();
+#endif
     return redraw;
 }
 

@@ -93,6 +93,22 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- Linked X or Y axes of 2D plots stay linked when a workspace or layout is opened again. The links
+  were never saved. Linking and unlinking now also marks the file as modified.
+- A figure that a Python or Rust program destroys (`Figure.close()` in Python) leaves the screen: its
+  window closes, or goes on with its other figures. It stayed open with the old picture.
+- `Session.reconnect()` in Python returns the figures of the session. The list was always empty.
+- The `msaa` option of the embedded view works, for smoother edges of 3D surfaces and meshes. It did
+  nothing. A sample count the device does not have falls back to the next lower one it has.
+- The ROS 2 echo panel shows the elements of arrays of messages and strings, for example
+  `status[0].name` of a diagnostics message. Such arrays were shown as "0 items". The first 16 messages
+  and the first 64 strings of an array are listed.
+- The ROS 2 topic list follows changes of a topic's type and of its publisher and subscriber counts.
+  They stayed as they were until a topic came or went.
+- PX4 add-on: a search in the topic list that finds nothing says so. It said that every topic in the
+  log was empty.
+- A picture larger than the graphics device can hold is left out, with a warning in the log. Its
+  texture counted as made.
 - Unsaved edits of a figure that keeps receiving live data are autosaved. Each new sample put the
   autosave off again, so a crash lost the edits.
 - A backend that a Rust program started ended only when it was stopped by hand. Now it ends with the

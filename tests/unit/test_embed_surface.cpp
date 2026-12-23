@@ -203,6 +203,82 @@ TEST(EmbedSurface, MultipleRenders)
     }
 }
 
+// The msaa option smooths what the shaders do not: the outline of a 3D mesh.
+// Also with the ImGui chrome, which draws in the same render pass, and after a
+// resize.
+TEST(EmbedSurface, MsaaSmoothsMeshEdges)
+{
+    constexpr uint32_t W = 240, H = 180;
+    const auto         render = [](uint32_t msaa, bool chrome)
+    {
+        EmbedConfig cfg;
+        cfg.width             = 100;
+        cfg.height            = 100;
+        cfg.msaa              = msaa;
+        cfg.show_imgui_chrome = chrome;
+        EmbedSurface surface(cfg);
+        EXPECT_TRUE(surface.is_valid());
+        // One triangle: x, y, z, nx, ny, nz per vertex.
+        const std::vector<float>
+            vertices{0, 0, 0, 0, 0, 1, 1, 0.3f, 0, 0, 0, 1, 0.4f, 1, 0, 0, 0, 1};
+        const std::vector<uint32_t> indices{0, 1, 2};
+        surface.figure().subplot3d(1, 1, 1).mesh(vertices, indices);
+        std::vector<uint8_t> first(100 * 100 * 4, 0);
+        EXPECT_TRUE(surface.render_to_buffer(first.data()));
+        EXPECT_TRUE(surface.resize(W, H));
+        std::vector<uint8_t> pixels(size_t{W} * H * 4, 0);
+        EXPECT_TRUE(surface.render_to_buffer(pixels.data()));
+        return pixels;
+    };
+    for (const bool chrome : {false, true})
+    {
+        const auto plain  = render(1, chrome);
+        const auto smooth = render(4, chrome);
+        size_t     differ = 0;
+        for (size_t i = 0; i < plain.size(); i += 4)
+            differ += std::memcmp(&plain[i], &smooth[i], 4) != 0 ? 1 : 0;
+        EXPECT_GT(differ, 50u) << "chrome " << chrome;
+        EXPECT_LT(differ, size_t{W} * H / 5) << "only edges change; chrome " << chrome;
+        // A count no device has falls back to one it has.
+        EXPECT_EQ(render(5, chrome), smooth) << "chrome " << chrome;
+    }
+}
+
+// A 2D figure with text, a legend and markers, scaled for HiDPI, draws with msaa
+// as it does without: its shaders smooth their own edges.
+TEST(EmbedSurface, MsaaKeepsAScaled2DFigure)
+{
+    const auto render = [](uint32_t msaa)
+    {
+        EmbedConfig cfg;
+        cfg.width     = 640;
+        cfg.height    = 480;
+        cfg.dpi_scale = 2.0f;
+        cfg.msaa      = msaa;
+        EmbedSurface             surface(cfg);
+        auto&                    ax = surface.figure().subplot(1, 1, 1);
+        const std::vector<float> x{0, 1, 2, 3, 4, 5};
+        const std::vector<float> y{0, 1, 4, 9, 16, 25};
+        ax.line(x, y).label("line");
+        ax.scatter(x, y).label("points");
+        ax.title("Title");
+        std::vector<uint8_t> pixels(640 * 480 * 4, 0);
+        EXPECT_TRUE(surface.render_to_buffer(pixels.data()));
+        return pixels;
+    };
+    const auto plain  = render(1);
+    const auto smooth = render(4);
+    size_t     far    = 0;
+    size_t     drawn  = 0;
+    for (size_t i = 0; i < plain.size(); i += 4)
+    {
+        far += std::abs(int{plain[i]} - int{smooth[i]}) > 64 ? 1 : 0;
+        drawn += std::memcmp(&smooth[i], &smooth[0], 4) != 0 ? 1 : 0;
+    }
+    EXPECT_GT(drawn, 1000u);
+    EXPECT_LT(far, plain.size() / 4 / 100) << "pixels that differ clearly";
+}
+
 // Unchanged data must not be re-uploaded every frame (render_figure_content
 // uploads only dirty series), and data changes must still reach the GPU.
 TEST(EmbedSurface, StaticRerenderIsStable)

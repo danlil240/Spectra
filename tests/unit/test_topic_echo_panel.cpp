@@ -8,6 +8,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <thread>
@@ -15,6 +16,7 @@
 
 // We need rclcpp initialised for node creation.
 #include <rclcpp/rclcpp.hpp>
+#include <std_msgs/msg/float64_multi_array.hpp>
 
 #include "ui/topic_echo_panel.hpp"
 #include "message_introspector.hpp"
@@ -459,6 +461,124 @@ TEST_F(TopicEchoPanelTest, BuildEchoMessageFixedArrayHead)
     EXPECT_DOUBLE_EQ(msg.fields[2].numeric, 2.0);
     EXPECT_EQ(msg.fields[3].kind, ros2::EchoFieldValue::Kind::ArrayElement);
     EXPECT_DOUBLE_EQ(msg.fields[3].numeric, 3.0);
+}
+
+// The elements of message and string arrays are listed like those of numeric
+// ones: std_msgs/Float64MultiArray holds MultiArrayDimension[] {label, size, stride}.
+TEST_F(TopicEchoPanelTest, BuildEchoMessageListsMessageArrayElements)
+{
+    const auto schema = intr_.introspect("std_msgs/msg/Float64MultiArray");
+    ASSERT_NE(schema, nullptr);
+
+    std_msgs::msg::Float64MultiArray data;
+    data.layout.dim.resize(2);
+    data.layout.dim[0].label = "rows";
+    data.layout.dim[0].size  = 3;
+    data.layout.dim[1].label = "columns";
+    data.layout.dim[1].size  = 4;
+    data.data                = {1.5, 2.5};
+    const auto msg           = ros2::TopicEchoPanel::build_echo_message(&data, *schema, 7, 0, 0.0);
+
+    const auto find = [&](const std::string& path) -> const ros2::EchoFieldValue*
+    {
+        for (const auto& fv : msg.fields)
+            if (fv.path == path)
+                return &fv;
+        return nullptr;
+    };
+    const auto* head = find("layout.dim");
+    ASSERT_NE(head, nullptr);
+    EXPECT_EQ(head->kind, ros2::EchoFieldValue::Kind::ArrayHead);
+    EXPECT_EQ(head->array_len, 2);
+
+    const auto* element = find("layout.dim[1]");
+    ASSERT_NE(element, nullptr);
+    EXPECT_EQ(element->kind, ros2::EchoFieldValue::Kind::NestedHead);
+    EXPECT_EQ(element->display_name, "[1]");
+    EXPECT_EQ(element->depth, head->depth + 1);
+
+    const auto* label = find("layout.dim[1].label");
+    ASSERT_NE(label, nullptr);
+    EXPECT_EQ(label->text, "columns");
+    EXPECT_EQ(label->depth, head->depth + 2);
+    const auto* size = find("layout.dim[0].size");
+    ASSERT_NE(size, nullptr);
+    EXPECT_DOUBLE_EQ(size->numeric, 3.0);
+
+    // What follows the array is still read from the right place.
+    const auto* value = find("data[1]");
+    ASSERT_NE(value, nullptr);
+    EXPECT_DOUBLE_EQ(value->numeric, 2.5);
+}
+
+// A long array keeps its length; only its first messages are listed.
+TEST_F(TopicEchoPanelTest, BuildEchoMessageListsTheFirstMessagesOfALongArray)
+{
+    const auto schema = intr_.introspect("std_msgs/msg/Float64MultiArray");
+    ASSERT_NE(schema, nullptr);
+    std_msgs::msg::Float64MultiArray data;
+    data.layout.dim.resize(1000);
+    const auto msg = ros2::TopicEchoPanel::build_echo_message(&data, *schema, 9, 0, 0.0);
+
+    int  length   = -1;
+    int  elements = 0;
+    bool offset   = false;
+    for (const auto& fv : msg.fields)
+    {
+        if (fv.path == "layout.dim")
+            length = fv.array_len;
+        elements += fv.kind == ros2::EchoFieldValue::Kind::NestedHead && fv.display_name[0] == '[';
+        offset = offset || fv.path == "layout.data_offset";
+    }
+    EXPECT_EQ(length, 1000);
+    EXPECT_EQ(elements, 16);
+    EXPECT_TRUE(offset) << "the fields after the array are still listed";
+}
+
+TEST_F(TopicEchoPanelTest, BuildEchoMessageListsStringAndBoolArrays)
+{
+    struct Data
+    {
+        std::vector<std::string> names{"left", "right"};
+        std::vector<bool>        flags{true, false, true};
+        std::string              fixed[2]{"a", "b"};
+    };
+    const auto field = [](const char* name, ros2::FieldType type, size_t offset, uint32_t fixed)
+    {
+        ros2::FieldDescriptor fd;
+        fd.name             = name;
+        fd.full_path        = name;
+        fd.type             = type;
+        fd.offset           = offset;
+        fd.is_array         = true;
+        fd.is_dynamic_array = fixed == 0;
+        fd.array_size       = fixed;
+        return fd;
+    };
+    ros2::MessageSchema schema;
+    schema.fields = {field("names", ros2::FieldType::String, offsetof(Data, names), 0),
+                     field("flags", ros2::FieldType::Bool, offsetof(Data, flags), 0),
+                     field("fixed", ros2::FieldType::String, offsetof(Data, fixed), 2)};
+    const Data data;
+    const auto msg = ros2::TopicEchoPanel::build_echo_message(&data, schema, 8, 0, 0.0);
+
+    std::vector<std::string> shown;
+    for (const auto& fv : msg.fields)
+        shown.push_back(fv.path + "="
+                        + (fv.kind == ros2::EchoFieldValue::Kind::ArrayHead
+                               ? std::to_string(fv.array_len)
+                               : ros2::TopicEchoPanel::field_value_text(fv)));
+    EXPECT_EQ(shown,
+              (std::vector<std::string>{"names=2",
+                                        "names[0]=left",
+                                        "names[1]=right",
+                                        "flags=3",
+                                        "flags[0]=1",
+                                        "flags[1]=0",
+                                        "flags[2]=1",
+                                        "fixed=2",
+                                        "fixed[0]=a",
+                                        "fixed[1]=b"}));
 }
 
 // ===========================================================================

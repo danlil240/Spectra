@@ -178,9 +178,27 @@ TextureHandle VulkanBackend::create_texture(uint32_t       width,
                                             uint32_t       height,
                                             const uint8_t* rgba_data)
 {
-    TextureHandle h;
-    h.id = next_texture_id_++;
+    if (width == 0 || height == 0 || ctx_.device == VK_NULL_HANDLE)
+        return TextureHandle{};
+
+    VkPhysicalDeviceProperties props{};
+    vkGetPhysicalDeviceProperties(ctx_.physical_device, &props);
+    if (width > props.limits.maxImageDimension2D || height > props.limits.maxImageDimension2D)
+    {
+        SPECTRA_LOG_WARN("vulkan",
+                         "Texture {}x{} exceeds the device limit {}; not drawn",
+                         width,
+                         height,
+                         props.limits.maxImageDimension2D);
+        return TextureHandle{};
+    }
+
     TextureEntry tex{};
+    auto         fail = [&]()
+    {
+        destroy_texture_entry_now(tex);
+        return TextureHandle{};
+    };
 
     VkDeviceSize image_size = static_cast<VkDeviceSize>(width) * height * 4;
 
@@ -209,10 +227,7 @@ TextureHandle VulkanBackend::create_texture(uint32_t       width,
     image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
     if (vkCreateImage(ctx_.device, &image_info, nullptr, &tex.image) != VK_SUCCESS)
-    {
-        textures_[h.id] = {};
-        return h;
-    }
+        return fail();
 
     // Allocate device memory for the image
     VkMemoryRequirements mem_reqs;
@@ -230,11 +245,7 @@ TextureHandle VulkanBackend::create_texture(uint32_t       width,
         }
     }
     if (mem_type_idx == UINT32_MAX)
-    {
-        vkDestroyImage(ctx_.device, tex.image, nullptr);
-        textures_[h.id] = {};
-        return h;
-    }
+        return fail();
 
     VkMemoryAllocateInfo alloc_info{};
     alloc_info.sType           = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
@@ -242,23 +253,29 @@ TextureHandle VulkanBackend::create_texture(uint32_t       width,
     alloc_info.memoryTypeIndex = mem_type_idx;
 
     if (vkAllocateMemory(ctx_.device, &alloc_info, nullptr, &tex.memory) != VK_SUCCESS)
-    {
-        vkDestroyImage(ctx_.device, tex.image, nullptr);
-        textures_[h.id] = {};
-        return h;
-    }
+        return fail();
     vkBindImageMemory(ctx_.device, tex.image, tex.memory, 0);
 
     // Upload pixel data via staging buffer
     if (rgba_data)
     {
-        auto staging = vk::GpuBuffer::create(
-            ctx_.device,
-            ctx_.physical_device,
-            image_size,
-            VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-        staging.upload(rgba_data, image_size);
+        vk::GpuBuffer staging;
+        try
+        {
+            staging = vk::GpuBuffer::create(
+                ctx_.device,
+                ctx_.physical_device,
+                image_size,
+                VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+            staging.upload(rgba_data, image_size);
+        }
+        catch (const std::exception& e)
+        {
+            SPECTRA_LOG_ERROR("vulkan", "Texture staging buffer failed: {}", e.what());
+            staging.destroy();
+            return fail();
+        }
 
         // One-shot command buffer for layout transition + copy
         VkCommandBufferAllocateInfo cmd_alloc{};
@@ -268,7 +285,11 @@ TextureHandle VulkanBackend::create_texture(uint32_t       width,
         cmd_alloc.commandBufferCount = 1;
 
         VkCommandBuffer cmd = VK_NULL_HANDLE;
-        vkAllocateCommandBuffers(ctx_.device, &cmd_alloc, &cmd);
+        if (vkAllocateCommandBuffers(ctx_.device, &cmd_alloc, &cmd) != VK_SUCCESS)
+        {
+            staging.destroy();
+            return fail();
+        }
 
         VkCommandBufferBeginInfo begin{};
         begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
@@ -303,12 +324,7 @@ TextureHandle VulkanBackend::create_texture(uint32_t       width,
     view_info.subresourceRange.layerCount     = 1;
 
     if (vkCreateImageView(ctx_.device, &view_info, nullptr, &tex.view) != VK_SUCCESS)
-    {
-        vkFreeMemory(ctx_.device, tex.memory, nullptr);
-        vkDestroyImage(ctx_.device, tex.image, nullptr);
-        textures_[h.id] = {};
-        return h;
-    }
+        return fail();
 
     // Create sampler
     VkSamplerCreateInfo sampler_info{};
@@ -322,34 +338,30 @@ TextureHandle VulkanBackend::create_texture(uint32_t       width,
     sampler_info.maxLod       = static_cast<float>(mip_levels);
 
     if (vkCreateSampler(ctx_.device, &sampler_info, nullptr, &tex.sampler) != VK_SUCCESS)
-    {
-        vkDestroyImageView(ctx_.device, tex.view, nullptr);
-        vkFreeMemory(ctx_.device, tex.memory, nullptr);
-        vkDestroyImage(ctx_.device, tex.image, nullptr);
-        textures_[h.id] = {};
-        return h;
-    }
+        return fail();
 
     // Allocate and update descriptor set for this texture
     tex.descriptor_set = allocate_descriptor_set(texture_desc_layout_, &tex.descriptor_pool);
-    if (tex.descriptor_set != VK_NULL_HANDLE)
-    {
-        VkDescriptorImageInfo img_info{};
-        img_info.sampler     = tex.sampler;
-        img_info.imageView   = tex.view;
-        img_info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    if (tex.descriptor_set == VK_NULL_HANDLE)
+        return fail();
 
-        VkWriteDescriptorSet write{};
-        write.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        write.dstSet          = tex.descriptor_set;
-        write.dstBinding      = 0;
-        write.descriptorCount = 1;
-        write.descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        write.pImageInfo      = &img_info;
+    VkDescriptorImageInfo img_info{};
+    img_info.sampler     = tex.sampler;
+    img_info.imageView   = tex.view;
+    img_info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
-        vkUpdateDescriptorSets(ctx_.device, 1, &write, 0, nullptr);
-    }
+    VkWriteDescriptorSet write{};
+    write.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    write.dstSet          = tex.descriptor_set;
+    write.dstBinding      = 0;
+    write.descriptorCount = 1;
+    write.descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    write.pImageInfo      = &img_info;
 
+    vkUpdateDescriptorSets(ctx_.device, 1, &write, 0, nullptr);
+
+    TextureHandle h;
+    h.id            = next_texture_id_++;
     textures_[h.id] = tex;
     return h;
 }

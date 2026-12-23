@@ -217,6 +217,7 @@ struct EmbedSurface::Impl
             return false;
         }
 
+        backend->set_msaa_samples(config.msaa);
         if (!backend->create_offscreen_framebuffer(config.width, config.height))
         {
             SPECTRA_LOG_ERROR("embed", "Failed to create offscreen framebuffer");

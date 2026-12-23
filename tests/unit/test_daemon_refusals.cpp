@@ -451,6 +451,102 @@ TEST(DaemonRefusals, PropertyChangesStopAtTheFirstOneRefused)
 
 // A knob added while a window is open reaches it: windows read the knobs only
 // from their first snapshot, so one plotted later had no slider.
+namespace
+{
+
+// Connects a window agent to @p b that shows @p figures; returns its end.
+std::unique_ptr<ipc::Connection> open_window(FakeBackend&                 b,
+                                             ipc::WindowId&               wid,
+                                             const std::vector<uint64_t>& figures)
+{
+    int fds[2] = {-1, -1};
+    EXPECT_TRUE(roomy_socketpair(fds));
+    auto               window = std::make_unique<ipc::Connection>(fds[1]);
+    daemon::ClientSlot slot;
+    slot.conn           = std::make_unique<ipc::Connection>(fds[0]);
+    slot.handshake_done = true;
+    slot.client_type    = daemon::ClientType::AGENT;
+    wid                 = b.graph.add_agent(0, fds[0]);
+    slot.window_id      = wid;
+    b.clients.push_back(std::move(slot));
+    for (uint64_t id : figures)
+        EXPECT_TRUE(b.graph.assign_figure(id, wid));
+    return window;
+}
+
+void destroy_figure(FakeBackend& b, uint64_t id)
+{
+    ipc::ReqDestroyFigurePayload p;
+    p.figure_id = id;
+    daemon::handle_req_destroy_figure(
+        b.ctx,
+        b.clients[0],
+        b.request(ipc::MessageType::REQ_DESTROY_FIGURE, ipc::encode_req_destroy_figure(p)));
+    EXPECT_EQ(b.answer(), 0u);
+}
+
+}   // namespace
+
+// A destroyed figure leaves the screen: its window closes when it showed
+// nothing else.
+TEST(DaemonDestroyFigure, ItsWindowCloses)
+{
+    FakeBackend   b;
+    ipc::WindowId wid    = ipc::INVALID_WINDOW;
+    auto          window = open_window(b, wid, {b.backend_figure});
+    destroy_figure(b, b.backend_figure);
+    EXPECT_FALSE(b.model.has_figure(b.backend_figure));
+
+    b.clients[1].conn.reset();   // end of what the window gets
+    auto m = window->recv();
+    ASSERT_TRUE(m) << "the window was told nothing";
+    EXPECT_EQ(m->header.type, ipc::MessageType::CMD_CLOSE_WINDOW);
+}
+
+// The other figures of the window stay.
+TEST(DaemonDestroyFigure, AWindowWithOtherFiguresKeepsThem)
+{
+    FakeBackend   b;
+    ipc::WindowId wid    = ipc::INVALID_WINDOW;
+    auto          window = open_window(b, wid, {b.backend_figure, b.app_figure});
+    destroy_figure(b, b.backend_figure);
+
+    b.clients[1].conn.reset();
+    bool assigned = false, snapshot = false;
+    while (auto m = window->recv())
+    {
+        EXPECT_NE(m->header.type, ipc::MessageType::CMD_CLOSE_WINDOW);
+        if (m->header.type == ipc::MessageType::CMD_ASSIGN_FIGURES)
+        {
+            const auto p = ipc::decode_cmd_assign_figures(m->payload);
+            ASSERT_TRUE(p);
+            EXPECT_EQ(p->figure_ids, std::vector<uint64_t>{b.app_figure});
+            EXPECT_EQ(p->active_figure_id, b.app_figure);
+            assigned = true;
+        }
+        if (m->header.type == ipc::MessageType::STATE_SNAPSHOT)
+        {
+            const auto p = ipc::decode_state_snapshot(m->payload);
+            ASSERT_TRUE(p);
+            ASSERT_EQ(p->figures.size(), 1u);
+            EXPECT_EQ(p->figures[0].figure_id, b.app_figure);
+            snapshot = true;
+        }
+    }
+    EXPECT_TRUE(assigned);
+    EXPECT_TRUE(snapshot);
+}
+
+// A window whose process has not connected yet closes when it says HELLO.
+TEST(DaemonDestroyFigure, AWindowThatIsStillStartingClosesToo)
+{
+    FakeBackend         b;
+    const ipc::WindowId wid = b.graph.add_agent(0, -1);
+    ASSERT_TRUE(b.graph.assign_figure(b.backend_figure, wid));
+    destroy_figure(b, b.backend_figure);
+    EXPECT_EQ(b.ctx.closing_windows.count(wid), 1u);
+}
+
 TEST(DaemonKnobs, AnOpenWindowIsToldAboutANewKnob)
 {
     FakeBackend b;

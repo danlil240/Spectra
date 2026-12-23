@@ -30,6 +30,8 @@
     #include <imgui_impl_vulkan.h>
 #endif
 
+#include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -685,6 +687,24 @@ bool VulkanBackend::recreate_swapchain(uint32_t width, uint32_t height)
 
     SPECTRA_LOG_DEBUG("vulkan", "Swapchain recreation completed successfully");
     return true;
+}
+
+void VulkanBackend::set_msaa_samples(uint32_t samples)
+{
+    VkSampleCountFlags supported = VK_SAMPLE_COUNT_1_BIT;
+    if (ctx_.physical_device != VK_NULL_HANDLE)
+    {
+        VkPhysicalDeviceProperties props{};
+        vkGetPhysicalDeviceProperties(ctx_.physical_device, &props);
+        supported =
+            props.limits.framebufferColorSampleCounts & props.limits.framebufferDepthSampleCounts;
+    }
+    uint32_t count = std::bit_floor(std::clamp(samples, 1u, 64u));
+    while (count > 1 && !(supported & count))   // a count is its own flag bit
+        count /= 2;
+    if (count != samples)
+        SPECTRA_LOG_WARN("vulkan", "MSAA {}x is not available; using {}x", samples, count);
+    msaa_samples_ = count;
 }
 
 bool VulkanBackend::create_offscreen_framebuffer(uint32_t width, uint32_t height)

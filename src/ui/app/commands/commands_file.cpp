@@ -420,8 +420,69 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
     auto& layout_session = ui_ctx.layout_session;
     layout_session.set_figure_registry(&registry);
 
+    // Axis links are saved by position: axes are counted over the figures in
+    // saved order.
+    auto axes_of = [&](const std::vector<FigureId>& ids)
+    {
+        std::vector<Axes*> out;
+        for (FigureId id : ids)
+            if (Figure* fig = registry.get(id))
+                for (auto& ax : fig->axes_mut())
+                    out.push_back(ax.get());   // null where a subplot is 3D
+        return out;
+    };
+    auto capture_axis_links = [&, axes_of]() -> std::string
+    {
+        const std::vector<Axes*> axes = axes_of(fig_mgr.figure_ids());
+        return ui_ctx.axis_link_mgr.serialize(
+            [&axes](const Axes* ax)
+            {
+                const auto it = std::find(axes.begin(), axes.end(), ax);
+                return it == axes.end() ? -1 : static_cast<int>(it - axes.begin());
+            });
+    };
+    // For a file opened into an empty window, all of whose figures loaded.
+    auto restore_axis_links =
+        [&, axes_of](const WorkspaceData& data, const std::vector<FigureId>& ids)
+    {
+        const std::vector<Axes*> axes = axes_of(ids);
+        ui_ctx.axis_link_mgr.deserialize(data.axis_link_state,
+                                         [&axes](int index) -> Axes*
+                                         {
+                                             const auto i = static_cast<size_t>(index);
+                                             return i < axes.size() ? axes[i] : nullptr;
+                                         });
+    };
+    // Which axes are linked on what, whatever the groups are called.
+    auto axis_links_fingerprint = [&]() -> uint64_t
+    {
+        uint64_t sum = 0;   // groups have no order
+        for (const auto& [group_id, group] : ui_ctx.axis_link_mgr.groups())
+        {
+            uint64_t h       = 1469598103934665603ULL ^ static_cast<uint64_t>(group.axis);
+            size_t   members = 0;
+            for (FigureId id : fig_mgr.figure_ids())
+            {
+                Figure* fig = registry.get(id);
+                if (!fig)
+                    continue;
+                for (size_t i = 0; i < fig->axes().size(); ++i)
+                {
+                    if (!fig->axes()[i] || !group.contains(fig->axes()[i].get()))
+                        continue;
+                    h = (h ^ static_cast<uint64_t>(id)) * 1099511628211ULL;
+                    h = (h ^ i) * 1099511628211ULL;
+                    ++members;
+                }
+            }
+            if (members >= 2)
+                sum += h;
+        }
+        return sum;
+    };
+
     // This window's workspace state (Save Workspace and Save Layout).
-    auto capture_workspace = [&]() -> WorkspaceData
+    auto capture_workspace = [&, capture_axis_links]() -> WorkspaceData
     {
         WorkspaceData::PanelState panels;
         if (imgui_ui)
@@ -517,6 +578,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         data.undo_count      = undo_mgr.undo_count();
         data.redo_count      = undo_mgr.redo_count();
         data.dock_state      = dock_system.serialize();
+        data.axis_link_state = capture_axis_links();
         data.last_export_dir = ui_ctx.last_export_dir;
         if (ui_ctx.plugin_manager)
             data.plugin_state = ui_ctx.plugin_manager->serialize_state();
@@ -599,7 +661,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
     document.set_toasts(&toasts);
     document.set_encode_fn(encode_document);
     document.set_snapshot_fn(
-        [&]()
+        [&, axis_links_fingerprint]()
         {
             DocumentTracker::Snapshot snap;
             uint64_t                  h = 1469598103934665603ULL;
@@ -618,7 +680,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     snap.figures.emplace_back(id, fp);
                 }
             }
-            snap.structure = h;
+            snap.structure = h ^ axis_links_fingerprint();
             return snap;
         });
     // Pan / zoom / camera: kept for a saved document without marking it
@@ -805,7 +867,8 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
     };
 
     // Open a layout: new figures (tabs) whose series re-resolve their bindings.
-    auto open_json_layout = [&, restore_addon_settings](const std::string& path) -> bool
+    auto open_json_layout =
+        [&, restore_addon_settings, restore_axis_links](const std::string& path) -> bool
     {
         WorkspaceData data;
         if (!Workspace::load(path, data))
@@ -853,6 +916,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         // opened next to existing figures it just adds tabs.
         if (fresh)
         {
+            restore_axis_links(data, result.figure_ids);
             // The theme is the user's choice (Settings), not the file's: the saved
             // theme_name is not applied, so opening or restoring a file never
             // switches e.g. Light back to Night.
@@ -905,8 +969,9 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
     // A workspace document (File > Save): its figures, with data, become new
     // tabs.  Into an empty window it also brings the window state back.
     // @p damaged counts the figures that could not be loaded (skipped).
-    auto open_workspace_document_counted = [&, restore_addon_settings](const std::string& path,
-                                                                       size_t& damaged) -> bool
+    auto open_workspace_document_counted = [&, restore_addon_settings, restore_axis_links](
+                                               const std::string& path,
+                                               size_t&            damaged) -> bool
     {
         damaged = 0;
         std::string               bytes;
@@ -980,6 +1045,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
             // the last save), when every figure loaded.
             if (new_ids.size() == contents.figure_blobs.size())
             {
+                restore_axis_links(data, new_ids);
                 const std::string view = document.load_view_state(path);
                 if (!view.empty())
                 {
@@ -1109,7 +1175,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
          "",
          "File",
          static_cast<uint16_t>(ui::Icon::FolderOpen),
-         [&]()
+         [&, restore_axis_links]()
          {
              WorkspaceData     data;
              const std::string state_path = Workspace::default_path();
@@ -1154,7 +1220,10 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                           "Load workspace",
                           [&]() { Workspace::apply(data, figs); });
                  else
+                 {
                      Workspace::apply(data, figs);
+                     restore_axis_links(data, fig_mgr.figure_ids());
+                 }
                  if (data_interaction)
                  {
                      data_interaction->set_crosshair(data.interaction.crosshair_enabled);

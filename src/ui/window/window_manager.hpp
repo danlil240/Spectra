@@ -82,7 +82,16 @@ class WindowManager
 
     // Create a new OS window with its own swapchain and Vulkan resources.
     // Returns nullptr on failure.
-    WindowContext* create_window(uint32_t width, uint32_t height, const std::string& title);
+    // With @p show false it stays hidden until show_new_window().
+    WindowContext* create_window(uint32_t           width,
+                                 uint32_t           height,
+                                 const std::string& title,
+                                 bool               show = true);
+
+    // Puts a window created hidden on the screen; the session calls it when the
+    // first frame is about to be drawn, so nobody looks at an empty window
+    // while its swapchain, fonts and panels are made.  Does nothing later on.
+    void show_new_window(WindowContext& wctx);
 
     // Mark a window for destruction.  Actual cleanup happens in
     // process_pending_closes() to avoid mutating the window list during
@@ -259,6 +268,10 @@ class WindowManager
     // Call once after the first window is fully initialized.
     // Safe to call multiple times (no-op if already warmed up).
     void warmup_preview_window(uint32_t width = 280, uint32_t height = 200);
+    // The same once the new windows are on the screen, so they do not wait for
+    // it.  warmup_preview_when_shown() is called every tick.
+    void request_preview_warmup() { preview_warmup_wanted_ = true; }
+    void warmup_preview_when_shown();
 
     // Request creation of a preview window (deferred to avoid mutating
     // windows_ while iterating).  Safe to call from TabDragController.
@@ -474,6 +487,8 @@ class WindowManager
     std::vector<std::unique_ptr<WindowContext>> windows_;
     std::vector<WindowContext*> active_ptrs_;   // cache of raw pointers for fast iteration
     uint32_t                    next_window_id_ = 1;
+
+    bool preview_warmup_wanted_ = false;
 
     // Shared with the functions waker() returned; closed by shutdown().
     struct WakeGate

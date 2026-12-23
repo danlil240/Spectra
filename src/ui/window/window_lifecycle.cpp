@@ -118,7 +118,8 @@ WindowContext* WindowManager::create_initial_window(void* glfw_window)
 
 WindowContext* WindowManager::create_window(uint32_t           width,
                                             uint32_t           height,
-                                            const std::string& title)
+                                            const std::string& title,
+                                            bool               show)
 {
     if (!backend_)
     {
@@ -150,11 +151,13 @@ WindowContext* WindowManager::create_window(uint32_t           width,
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
     set_wayland_app_id();
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
     GLFWwindow* glfw_win = glfwCreateWindow(static_cast<int>(width),
                                             static_cast<int>(height),
                                             title.c_str(),
                                             nullptr,
                                             nullptr);
+    glfwWindowHint(GLFW_VISIBLE, GLFW_TRUE);
     if (!glfw_win)
     {
         SPECTRA_LOG_ERROR("window_manager", "create_window: glfwCreateWindow failed");
@@ -179,38 +182,16 @@ WindowContext* WindowManager::create_window(uint32_t           width,
 
     set_window_icon(glfw_win);
 
-    // The OS picks the first position; on Windows it can leave the bottom of
-    // the window under the taskbar.  Pull it fully into the work area of the
-    // monitor it is on (not the primary one: that would move it off a
-    // secondary display).
-    {
-        ScreenWorkArea wa;
-        if (work_area_for_window(glfw_win, wa))
-        {
-            int x = 0, y = 0, fl = 0, ft = 0, fr = 0, fb = 0;
-            glfwGetWindowPos(glfw_win, &x, &y);
-            glfwGetWindowFrameSize(glfw_win, &fl, &ft, &fr, &fb);
-            const auto pos = keep_window_in_work_area(x,
-                                                      y,
-                                                      static_cast<int>(width),
-                                                      static_cast<int>(height),
-                                                      fl,
-                                                      ft,
-                                                      fr,
-                                                      fb,
-                                                      wa);
-            if (pos.first != x || pos.second != y)
-                glfwSetWindowPos(glfw_win, pos.first, pos.second);
-        }
-    }
-
     glfwSetWindowUserPointer(glfw_win, this);
     install_glfw_lifecycle_callbacks(glfw_win);
     glfwSetDropCallback(glfw_win, glfw_drop_callback);
 
-    WindowContext* ptr = wctx.get();
+    WindowContext* ptr        = wctx.get();
+    ptr->awaiting_first_frame = true;
     windows_.push_back(std::move(wctx));
     rebuild_active_list();
+    if (show)
+        show_new_window(*ptr);
 
     SPECTRA_LOG_DEBUG("window_manager",
                       "Created window " + std::to_string(ptr->id) + ": " + std::to_string(width)
@@ -279,6 +260,29 @@ void WindowManager::close_step(uint32_t window_id, uint64_t attempt)
             attempt))
         return;
     pending_close_ids_.push_back(window_id);
+}
+
+void WindowManager::show_new_window(WindowContext& wctx)
+{
+    if (!wctx.awaiting_first_frame)
+        return;
+    wctx.awaiting_first_frame = false;
+#ifdef SPECTRA_USE_GLFW
+    if (wctx.glfw_window)
+        show_window_on_screen(static_cast<GLFWwindow*>(wctx.glfw_window), wctx.positioned);
+#endif
+}
+
+void WindowManager::warmup_preview_when_shown()
+{
+    const bool shown =
+        std::none_of(active_ptrs_.begin(),
+                     active_ptrs_.end(),
+                     [](const WindowContext* w) { return w && w->awaiting_first_frame; });
+    if (!preview_warmup_wanted_ || !shown || active_ptrs_.empty())
+        return;
+    preview_warmup_wanted_ = false;
+    warmup_preview_window();
 }
 
 void WindowManager::retire_window(WindowContext& wctx)
@@ -814,6 +818,7 @@ WindowContext* WindowManager::create_first_window_with_ui(void*                 
     if (glfw_win)
     {
         glfwSetWindowUserPointer(glfw_win, this);
+        wctx_ptr->awaiting_first_frame = glfwGetWindowAttrib(glfw_win, GLFW_VISIBLE) == GLFW_FALSE;
     }
 #endif
 
@@ -891,9 +896,10 @@ WindowContext* WindowManager::create_window_with_ui(uint32_t           width,
         explicit_pos = next_cascade_position(width, height, screen_x, screen_y);
 
     // Create the base window (GLFW + Vulkan resources)
-    auto* wctx = create_window(width, height, title);
+    auto* wctx = create_window(width, height, title, /*show=*/false);
     if (!wctx)
         return nullptr;
+    wctx->positioned = explicit_pos;
 
     // Set window position (clamped inside the target monitor's work area so
     // tear-offs near screen edges never spawn mostly off-screen).

@@ -443,6 +443,8 @@ bool WindowManager::next_cascade_position(uint32_t width, uint32_t height, int& 
     {
         if (!w || w->is_preview || w->is_panel || w->should_close || !w->glfw_window)
             continue;
+        if (w->awaiting_first_frame)
+            continue;   // not placed yet
         if (!anchor || w->is_focused)
             anchor = w;
         ++count;

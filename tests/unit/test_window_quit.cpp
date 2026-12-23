@@ -435,4 +435,20 @@ TEST_F(WindowQuit, FiniteAnimationLeavesTheWindowOpen)
     EXPECT_EQ(ui.timeline_editor.playback_state(), PlaybackState::Stopped);
 }
 
+// A new window is shown with its first frame, not empty before it, and at the
+// place it was given.
+TEST_F(WindowQuit, NewWindowIsShownWithItsFirstFrame)
+{
+    WindowManager* wm = app_->window_manager();
+    EXPECT_FALSE(wm->windows().front()->awaiting_first_frame);
+    const FigureId id  = app_->figure_registry().register_figure(std::make_unique<Figure>());
+    WindowContext* win = wm->create_window_with_ui(400, 300, "second", id, 120, 130);
+    ASSERT_NE(win, nullptr);
+    auto* glfw_win = static_cast<GLFWwindow*>(win->glfw_window);
+    EXPECT_EQ(glfwGetWindowAttrib(glfw_win, GLFW_VISIBLE), GLFW_FALSE);
+    steps(1);
+    EXPECT_FALSE(win->awaiting_first_frame);
+    EXPECT_EQ(glfwGetWindowAttrib(glfw_win, GLFW_VISIBLE), GLFW_TRUE);
+}
+
 #endif   // SPECTRA_USE_GLFW && SPECTRA_USE_IMGUI

@@ -237,6 +237,45 @@ inline bool work_area_for_window(GLFWwindow* win, ScreenWorkArea& out)
     return out.w > 0 && out.h > 0;
 }
 
+// Moves @p win fully into the work area of the monitor it is on (not the
+// primary one: that would move it off a secondary display).  Windows only keeps
+// a new window on its monitor, so a tall one in a late cascade slot ended under
+// the taskbar.
+inline void pull_window_into_work_area(GLFWwindow* win)
+{
+    ScreenWorkArea wa;
+    if (!work_area_for_window(win, wa))
+        return;
+    int x = 0, y = 0, w = 0, h = 0, fl = 0, ft = 0, fr = 0, fb = 0;
+    glfwGetWindowPos(win, &x, &y);
+    glfwGetWindowSize(win, &w, &h);
+    glfwGetWindowFrameSize(win, &fl, &ft, &fr, &fb);
+    const auto pos = keep_window_in_work_area(x, y, w, h, fl, ft, fr, fb, wa);
+    if (pos.first != x || pos.second != y)
+        glfwSetWindowPos(win, pos.first, pos.second);
+}
+
+// Shows a window created hidden.  Unless it is @p positioned already, the
+// window system picks its place, which is then corrected.
+inline void show_window_on_screen(GLFWwindow* win, bool positioned)
+{
+    #if defined(_WIN32) || defined(__APPLE__)
+    // The place is known while the window is hidden.
+    if (!positioned)
+        pull_window_into_work_area(win);
+    glfwShowWindow(win);
+    #elif defined(__EMSCRIPTEN__)
+    (void)positioned;
+    glfwShowWindow(win);
+    #else
+    // An X11 window manager picks it when the window appears; a position set
+    // before that would count as ours.
+    glfwShowWindow(win);
+    if (!positioned)
+        pull_window_into_work_area(win);
+    #endif
+}
+
 }   // namespace spectra
 
 #endif   // SPECTRA_USE_GLFW

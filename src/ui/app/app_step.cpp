@@ -898,7 +898,7 @@ void App::init_runtime()
                 }
 
                 // Pre-create a hidden preview window so tab tearoff is instant.
-                rt.window_mgr->warmup_preview_window();
+                rt.window_mgr->request_preview_warmup();
 
                 for (size_t gi = 1; gi < window_groups.size(); ++gi)
                 {
@@ -926,6 +926,7 @@ void App::init_runtime()
             else
             {
                 install_simple_input(rt);
+                rt.glfw->show_window();
             }
         }
     }

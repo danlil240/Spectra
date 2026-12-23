@@ -87,6 +87,9 @@ struct WindowContext
         false;   // present returned OUT_OF_DATE — must recreate before next acquire
     bool surface_lost =
         false;   // acquire/present returned SURFACE_LOST — surface itself must be recreated
+    // Created hidden; WindowManager::show_new_window() shows it.
+    bool awaiting_first_frame = false;
+    bool positioned           = false;   // at a place we chose, not the window system
     bool should_close = false;
 
     // Window state

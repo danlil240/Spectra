@@ -273,11 +273,14 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
 
             if (!wctx->ui_ctx)
             {
+                window_mgr->show_new_window(*wctx);
                 // Legacy window (no ImGui, figure-only) — skip for now,
                 // caller handles via render_secondary_window.
                 continue;
             }
 
+            if (wctx->awaiting_first_frame)
+                redraw_tracker_.mark_dirty("first frame");
             // OS title follows the active figure ("<figure> — Spectra").
             window_mgr->sync_window_title(*wctx);
 
@@ -646,6 +649,8 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                 wctx->assigned_figures = wctx->ui_ctx->fig_mgr->figure_ids();
             }
 
+            window_mgr->show_new_window(*wctx);
+
             bool rendered = false;
             {
                 SPECTRA_PROFILE_SCOPE(profiler_, "win_render");
@@ -986,6 +991,11 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
         }
         pending_moves_.clear();
     }
+#endif
+
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+    if (window_mgr)
+        window_mgr->warmup_preview_when_shown();
 #endif
 
     // Only run the scheduler's sleep/spin-wait pacing when actively rendering.

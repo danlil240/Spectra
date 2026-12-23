@@ -776,7 +776,7 @@ int main(int argc, char* argv[])
         fill_knobs(ui_ctx_ptr->knob_manager);
 
         // Pre-create a hidden preview window so tab tearoff is instant.
-        window_mgr->warmup_preview_window();
+        window_mgr->request_preview_warmup();
     }
 
 #endif

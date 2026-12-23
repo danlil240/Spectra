@@ -9,14 +9,10 @@
 #include <atomic>
 #include <chrono>
 #include <memory>
-#include <poll.h>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <string>
-#include <sys/socket.h>
-#include <sys/time.h>
-#include <unistd.h>
 #include <vector>
 
 #include "daemon/daemon_server.hpp"
@@ -32,8 +28,10 @@
 #include "ipc/figure_document.hpp"
 #include "ipc/transport.hpp"
 #include "support/series_samples.hpp"
+#include "sockets.hpp"
 
 using namespace spectra;
+using spectra::test::roomy_socketpair;
 using namespace std::chrono_literals;
 using daemon::PublishPacer;
 using spectra::test::samples_of;
@@ -42,24 +40,6 @@ namespace
 {
 
 using Clock = PublishPacer::Clock;
-
-// A socket pair for a backend end (fds[0]) and a peer this one thread reads
-// later: buffers large enough for the documents a test sends before it reads
-// (macOS starts at 8 KB), and a send timeout, so a send that would block
-// fails the test instead of hanging it.
-bool roomy_socketpair(int fds[2])
-{
-    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0)
-        return false;
-    const int big = 1 << 20;
-    for (int i = 0; i < 2; ++i)
-    {
-        ::setsockopt(fds[i], SOL_SOCKET, SO_SNDBUF, &big, sizeof(big));
-        ::setsockopt(fds[i], SOL_SOCKET, SO_RCVBUF, &big, sizeof(big));
-    }
-    timeval limit{10, 0};
-    return ::setsockopt(fds[0], SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof(limit)) == 0;
-}
 
 // What a window does with the documents and samples it gets.
 struct WindowCopy
@@ -111,8 +91,8 @@ struct WindowCopy
 
 bool readable(int fd)
 {
-    pollfd p{fd, POLLIN, 0};
-    return ::poll(&p, 1, 0) == 1 && (p.revents & POLLIN) != 0;
+    ipc::PollSocket socket{.fd = fd};
+    return ipc::poll_sockets({&socket, 1}, 0) == 1 && socket.readable;
 }
 
 struct PacedBackend
@@ -402,7 +382,7 @@ TEST(PublishPacer, AWindowThatDoesNotReadHoldsNoClientUp)
 #ifndef __linux__
     GTEST_SKIP() << "fills the window's socket by its send buffer, as Linux counts it "
                     "(macOS counts the peer's receive buffer)";
-#endif
+#else
     PacedBackend b;
     int          small = 4096;
     ASSERT_EQ(::setsockopt(b.window_fd, SOL_SOCKET, SO_SNDBUF, &small, sizeof(small)), 0);
@@ -438,6 +418,7 @@ TEST(PublishPacer, AWindowThatDoesNotReadHoldsNoClientUp)
     EXPECT_EQ(b.read_window(), 1);
     EXPECT_EQ(b.window_title(), "t199");
     b.expect_level();
+#endif
 }
 
 // Any message other than a client's change sends what waits first, so a

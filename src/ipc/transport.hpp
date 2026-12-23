@@ -160,9 +160,13 @@ std::string runtime_dir();
 //   <runtime_dir()>/spectra-<pid>.sock
 std::string default_socket_path();
 
+// The "spectra-*.sock" files in runtime_dir(), newest first, whether or not
+// anybody still answers on them.  Without the ones of the automation server
+// ("spectra-auto-<pid>.sock"), which speaks another protocol.
+std::vector<std::string> broker_sockets();
+
 // Deletes "spectra-<pid>.sock" files in @p dir whose process is gone and that
 // nobody answers on (left by a crash or SIGKILL).  Returns how many it removed.
-// No-op on Windows.
 size_t remove_stale_sockets(const std::string& dir);
 
 // Maximum length (in bytes, excluding the terminator) of a Unix socket path

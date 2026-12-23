@@ -1,6 +1,5 @@
 #pragma once
 
-#include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -18,6 +17,7 @@ using pid_t = int;
 #endif
 
 #include "../ipc/message.hpp"
+#include "../platform/win32_process.hpp"
 
 namespace spectra::daemon
 {
@@ -30,9 +30,7 @@ struct ProcessEntry
     std::string   socket_path;
     bool          alive = true;
 #ifdef _WIN32
-    // Its process handle, closed with the last copy of the entry.  Windows does
-    // not give the pid to another process while it is open.
-    std::shared_ptr<void> process;
+    platform::ChildProcess process;
 #endif
 };
 

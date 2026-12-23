@@ -8,63 +8,31 @@
 //  - A wired TopicsPanel unwires itself on destruction, so later topic
 //    changes never call into a freed panel.
 
-#ifndef _WIN32
+#include <gtest/gtest.h>
 
-    #include <gtest/gtest.h>
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <memory>
+#include <spectra/axes.hpp>
+#include <spectra/figure.hpp>
+#include <spectra/figure_registry.hpp>
+#include <spectra/series.hpp>
+#include <string>
+#include <thread>
 
-    #include <atomic>
-    #include <chrono>
-    #include <cstdlib>
-    #include <memory>
-    #include <spectra/axes.hpp>
-    #include <spectra/figure.hpp>
-    #include <spectra/figure_registry.hpp>
-    #include <spectra/series.hpp>
-    #include <string>
-    #include <thread>
-    #include <unistd.h>
-
-    #include "app/inproc_topic_server.hpp"
-    #include "ipc/codec.hpp"
-    #include "ipc/message.hpp"
-    #include "ipc/transport.hpp"
-    #include "ui/topics/topics_panel.hpp"
+#include "app/inproc_topic_server.hpp"
+#include "ipc/codec.hpp"
+#include "ipc/message.hpp"
+#include "ipc/transport.hpp"
+#include "ui/topics/topics_panel.hpp"
+#include "sockets.hpp"
 
 using namespace spectra;
+using spectra::test::ScopedRuntimeDir;
 
 namespace
 {
-
-class ScopedRuntimeDir
-{
-   public:
-    ScopedRuntimeDir()
-    {
-        if (const char* old = std::getenv("XDG_RUNTIME_DIR"))
-        {
-            had_old_ = true;
-            old_     = old;
-        }
-        char tmpl[] = "/tmp/spx-topic-XXXXXX";
-        if (char* d = ::mkdtemp(tmpl))
-            dir_ = d;
-        ::setenv("XDG_RUNTIME_DIR", dir_.c_str(), 1);
-    }
-    ~ScopedRuntimeDir()
-    {
-        if (had_old_)
-            ::setenv("XDG_RUNTIME_DIR", old_.c_str(), 1);
-        else
-            ::unsetenv("XDG_RUNTIME_DIR");
-        if (!dir_.empty())
-            ::rmdir(dir_.c_str());
-    }
-
-   private:
-    bool        had_old_ = false;
-    std::string old_;
-    std::string dir_;
-};
 
 // Minimal raw publisher speaking the publisher subset of the protocol.
 class RawPublisher
@@ -321,5 +289,3 @@ TEST_F(InprocTopicServerTest, LayoutBindingToDeclaredTopicGetsRetainedSamples)
               TopicBindingProvider::Result::Unavailable);
     EXPECT_EQ(server_.bind_topic("now", 9999, 0, ls), TopicBindingProvider::Result::Unavailable);
 }
-
-#endif   // !_WIN32

@@ -17,13 +17,19 @@
 #include "daemon/bridges/udp_json_bridge.hpp"
 #include "daemon/topic_registry.hpp"
 
-#ifndef _WIN32
+#include "app/inproc_topic_server.hpp"
+
+#ifdef _WIN32
+    #ifndef NOMINMAX
+        #define NOMINMAX
+    #endif
+    #include <winsock2.h>
+    #include <ws2tcpip.h>
+#else
     #include <arpa/inet.h>
     #include <netinet/in.h>
     #include <sys/socket.h>
     #include <unistd.h>
-
-    #include "app/inproc_topic_server.hpp"
 #endif
 
 using namespace spectra::daemon;
@@ -433,28 +439,36 @@ TEST(UdpBridgeSpec, ParsesHostAndPort)
     }
 }
 
-#ifndef _WIN32
-
 namespace
 {
 
+// The bridge under test already started Winsock.
 bool send_udp(uint16_t port, const std::string& payload)
 {
-    int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+    const auto fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+#ifdef _WIN32
+    if (fd == INVALID_SOCKET)
+        return false;
+#else
     if (fd < 0)
         return false;
+#endif
     sockaddr_in sa{};
     sa.sin_family      = AF_INET;
     sa.sin_port        = htons(port);
     sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     auto n             = ::sendto(fd,
                       payload.data(),
-                      payload.size(),
+                      static_cast<int>(payload.size()),
                       0,
                       reinterpret_cast<const sockaddr*>(&sa),
                       sizeof(sa));
+#ifdef _WIN32
+    ::closesocket(fd);
+#else
     ::close(fd);
-    return n == static_cast<ssize_t>(payload.size());
+#endif
+    return n == static_cast<decltype(n)>(payload.size());
 }
 
 // Wait until the bridge has handled `count` datagrams (bounded).
@@ -664,5 +678,3 @@ TEST(UdpJsonBridge, ShortSoak)
     for (size_t i = 0; i + 1 < a.size(); i += 2)
         EXPECT_DOUBLE_EQ(a[i], a[i + 1]);
 }
-
-#endif   // !_WIN32

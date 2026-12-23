@@ -253,6 +253,28 @@ bool remove_file(const std::string& path)
     return ::DeleteFileW(spectra::path_from_utf8(path).c_str()) != 0;
 }
 
+// A number that grows with the time of the last change, for sorting.
+std::optional<int64_t> modified_at(const std::filesystem::path& path)
+{
+    // Not std::filesystem::last_write_time(): it fails for a socket.
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    if (!::GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data))
+        return std::nullopt;
+    return (static_cast<int64_t>(data.ftLastWriteTime.dwHighDateTime) << 32)
+           | data.ftLastWriteTime.dwLowDateTime;
+}
+
+bool process_exists(int pid)
+{
+    HANDLE h = ::OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(pid));
+    if (h == nullptr)
+        return ::GetLastError() != ERROR_INVALID_PARAMETER;
+    // An ended process stays until the last handle to it is closed.
+    const bool running = ::WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
+    ::CloseHandle(h);
+    return running;
+}
+
 // Creates the socket file owner-only.  Nobody can connect before listen(), so
 // it may get its access list after bind().
 bool bind_private(int fd, const sockaddr_un& addr)
@@ -353,6 +375,21 @@ std::optional<FileId> file_at(const std::string& path)
 bool remove_file(const std::string& path)
 {
     return ::unlink(path.c_str()) == 0;
+}
+
+// A number that grows with the time of the last change, for sorting.
+std::optional<int64_t> modified_at(const std::filesystem::path& path)
+{
+    std::error_code ec;
+    const auto      time = std::filesystem::last_write_time(path, ec);
+    if (ec)
+        return std::nullopt;
+    return static_cast<int64_t>(time.time_since_epoch().count());
+}
+
+bool process_exists(int pid)
+{
+    return ::kill(static_cast<pid_t>(pid), 0) == 0 || errno != ESRCH;
 }
 
 // Creates the socket file owner-only from the start (no window between bind()
@@ -797,48 +834,64 @@ std::string default_socket_path()
     return runtime_dir() + "/spectra-" + std::to_string(::getpid()) + ".sock";
 }
 
+std::vector<std::string> broker_sockets()
+{
+    namespace fs = std::filesystem;
+    std::vector<std::pair<int64_t, std::string>> found;
+    std::error_code                              ec;
+    for (auto it = fs::directory_iterator(path_from_utf8(runtime_dir()), ec);
+         !ec && it != fs::directory_iterator{};
+         it.increment(ec))
+    {
+        const std::string name = path_to_utf8(it->path().filename());
+        if (!name.starts_with("spectra-") || !name.ends_with(".sock")
+            || name.starts_with("spectra-auto-"))
+            continue;
+        if (const auto time = modified_at(it->path()))
+            found.emplace_back(*time, path_to_utf8(it->path()));
+    }
+    std::stable_sort(found.begin(),
+                     found.end(),
+                     [](const auto& a, const auto& b) { return a.first > b.first; });
+    std::vector<std::string> paths;
+    paths.reserve(found.size());
+    for (auto& entry : found)
+        paths.push_back(std::move(entry.second));
+    return paths;
+}
+
 size_t remove_stale_sockets(const std::string& dir)
 {
-#ifndef _WIN32
-    namespace fs = std::filesystem;
+    namespace fs            = std::filesystem;
+    size_t          removed = 0;
     std::error_code ec;
-    if (dir.empty() || !fs::is_directory(dir, ec))
-        return 0;
-    size_t removed = 0;
-    for (const auto& entry : fs::directory_iterator(dir, ec))
+    for (auto it = fs::directory_iterator(path_from_utf8(dir), ec);
+         !ec && it != fs::directory_iterator{};
+         it.increment(ec))
     {
-        const std::string name = entry.path().filename().string();
+        const std::string name = path_to_utf8(it->path().filename());
         // Exactly "spectra-<pid>.sock".
         constexpr std::string_view prefix = "spectra-";
         constexpr std::string_view suffix = ".sock";
-        if (name.size() <= prefix.size() + suffix.size() || name.rfind(prefix, 0) != 0
-            || name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0)
+        if (name.size() <= prefix.size() + suffix.size() || !name.starts_with(prefix)
+            || !name.ends_with(suffix))
             continue;
         const std::string digits =
             name.substr(prefix.size(), name.size() - prefix.size() - suffix.size());
         if (digits.size() > 9 || digits.find_first_not_of("0123456789") != std::string::npos)
             continue;
-        const pid_t pid = static_cast<pid_t>(std::stol(digits));
-        if (pid <= 0 || pid == ::getpid())
+        const int pid = std::stoi(digits);
+        if (pid <= 0 || pid == static_cast<int>(::getpid()) || process_exists(pid))
             continue;
         // Only a socket whose owner is gone and that nobody answers on.
-        if (::kill(pid, 0) == 0 || errno != ESRCH)
+        const std::string path = path_to_utf8(it->path());
+        const auto        file = file_at(path);
+        if (!file || !file->is_socket || Client::connect(path))
             continue;
-        struct stat st
-        {
-        };
-        if (::lstat(entry.path().c_str(), &st) != 0 || !S_ISSOCK(st.st_mode))
-            continue;
-        if (Client::connect(entry.path().string()))
-            continue;
-        if (::unlink(entry.path().c_str()) == 0)
+        if (remove_file(path))
             ++removed;
     }
     return removed;
-#else
-    (void)dir;
-    return 0;
-#endif
 }
 
 size_t max_socket_path_length()

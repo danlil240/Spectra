@@ -10,7 +10,10 @@
 #include <spectra/app.hpp>
 #include <spectra/logger.hpp>
 
+#include "ipc/codec.hpp"
+#include "ipc/message.hpp"
 #include "ipc/transport.hpp"
+#include "platform/win32_process.hpp"
 #include "ui/app/launch_files.hpp"
 #include "ui/native_dialog_policy.hpp"
 #include "ui/workspace/host_build_id.hpp"
@@ -18,12 +21,6 @@
 
 #ifdef SPECTRA_WITH_PX4_PLUGIN
     #include "adapters/px4/px4_plugin.hpp"
-#endif
-
-#ifndef _WIN32
-    #include "ipc/codec.hpp"
-    #include "ipc/message.hpp"
-    #include "ipc/transport.hpp"
 #endif
 
 #if __has_include(<spectra/version.hpp>)
@@ -40,12 +37,6 @@
 #include <vector>
 
 #ifndef _WIN32
-    #include <fcntl.h>
-    #include <sys/socket.h>
-    #include <sys/types.h>
-    #include <sys/un.h>
-    #include <sys/wait.h>
-    #include <ctime>
     #include <unistd.h>
     #ifdef __APPLE__
         #include <mach-o/dyld.h>
@@ -54,13 +45,6 @@
 
 namespace
 {
-
-#ifndef _WIN32
-
-std::string socket_dir()
-{
-    return spectra::ipc::runtime_dir();
-}
 
 // Upper bound on how long the daemon probe waits for a WELCOME reply, so a
 // wedged or foreign peer cannot hang startup.
@@ -108,40 +92,15 @@ bool socket_is_live_daemon(const std::string& path)
 // Find a live daemon `spectra-*.sock` in the runtime dir, newest first.
 std::string discover_live_daemon_socket()
 {
-    namespace fs = std::filesystem;
-    std::vector<std::pair<std::string, fs::file_time_type>> hits;
-    std::error_code                                         ec;
-    for (auto& e : fs::directory_iterator(socket_dir(), ec))
+    for (const std::string& path : spectra::ipc::broker_sockets())
     {
-        if (ec)
-            break;
-        const auto& p    = e.path();
-        const auto  name = p.filename().string();
-        if (name.rfind("spectra-", 0) != 0 || p.extension() != ".sock")
-            continue;
-        // The automation server's spectra-auto-<pid>.sock (JSON lines) lands
-        // here too when XDG_RUNTIME_DIR is unset; it is never a daemon.
-        if (name.rfind("spectra-auto-", 0) == 0)
-            continue;
-        auto mtime = fs::last_write_time(p, ec);
-        if (ec)
-        {
-            ec.clear();
-            continue;
-        }
-        hits.emplace_back(p.string(), mtime);
-    }
-    std::sort(hits.begin(),
-              hits.end(),
-              [](const auto& a, const auto& b) { return a.second > b.second; });
-    for (const auto& h : hits)
-    {
-        if (socket_is_live_daemon(h.first))
-            return h.first;
+        if (socket_is_live_daemon(path))
+            return path;
     }
     return {};
 }
 
+#ifndef _WIN32
 // Absolute path of the running executable, or "" if unknown.
 std::string self_exe_path()
 {
@@ -176,71 +135,64 @@ std::string locate_spectra_window()
     return "spectra-window";   // fall back to PATH
 }
 
-// Returns true if we replaced this process with spectra-window.
-// On any failure, returns false and the caller proceeds with the normal
-// in-process app.
-//
+#endif
+
+// Becomes a spectra-window attached to the daemon at @p socket_path.  Returns
+// only when that failed; the caller then goes on with the in-process app.
+void become_window(const std::string& socket_path)
+{
+#ifdef _WIN32
+    // There is no exec(): start it, wait for it and pass on its exit code.
+    const std::string args[] = {"--socket", socket_path};
+    if (const auto window = spectra::platform::start_program(
+            spectra::platform::program_directory() / "spectra-window.exe",
+            args))
+        std::exit(spectra::platform::wait_for_exit(window));
+    const std::string window_bin = "spectra-window.exe";
+#else
+    const std::string window_bin = locate_spectra_window();
+    ::execlp(window_bin.c_str(),
+             window_bin.c_str(),
+             "--socket",
+             socket_path.c_str(),
+             static_cast<const char*>(nullptr));
+    // execlp only returns on failure.
+#endif
+    SPECTRA_LOG_WARN("app",
+                     "Failed to start {} for {} — continuing in-process",
+                     window_bin,
+                     socket_path);
+}
+
 // Policy:
-//   - If the user already pointed us at a socket via $SPECTRA_SOCKET → leave
-//     it to App::run() (it will connect as a window agent).
+//   - If the user already pointed us at a socket via $SPECTRA_SOCKET → attach
+//     to it as a window agent.
 //   - If a daemon is already running and listening on the standard runtime
-//     dir → attach to it (re-exec spectra-window).
+//     dir → attach to it.
 //   - Otherwise → stay in-process.  The in-process `InprocTopicServer` will
-//     listen on $XDG_RUNTIME_DIR/spectra-<pid>.sock so publishers can still
+//     listen on <runtime dir>/spectra-<pid>.sock so publishers can still
 //     find us, and the user sees the welcome screen.
-bool maybe_attach_to_running_daemon()
+void maybe_attach_to_running_daemon()
 {
     if (const char* sock_env = std::getenv("SPECTRA_SOCKET"); sock_env && *sock_env)
     {
         // Explicit SPECTRA_SOCKET on an empty `spectra` launch: attach as a window
         // agent directly instead of letting App::run() exit immediately with 0 figures.
-        auto window_bin = locate_spectra_window();
         SPECTRA_LOG_INFO("app", "Attaching to explicit SPECTRA_SOCKET={}", sock_env);
-        ::execlp(window_bin.c_str(),
-                 window_bin.c_str(),
-                 "--socket",
-                 sock_env,
-                 static_cast<const char*>(nullptr));
-        SPECTRA_LOG_WARN("app",
-                         "Failed to exec {} for SPECTRA_SOCKET={} — continuing in-process",
-                         window_bin,
-                         sock_env);
-        return false;
+        become_window(sock_env);
+        return;
     }
 
     const char* off = std::getenv("SPECTRA_NO_DAEMON_DISCOVERY");
     if (off && off[0] != '\0' && off[0] != '0')
-        return false;
+        return;
 
-    std::string sock = discover_live_daemon_socket();
+    const std::string sock = discover_live_daemon_socket();
     if (sock.empty())
-    {
-        // No existing daemon — stay in-process.  The InprocTopicServer
-        // started by App::run() will accept publishers directly, and the
-        // welcome screen renders normally.
-        return false;
-    }
+        return;
     SPECTRA_LOG_INFO("app", "Found running daemon at {}", sock);
-
-    auto window_bin = locate_spectra_window();
-    ::execlp(window_bin.c_str(),
-             window_bin.c_str(),
-             "--socket",
-             sock.c_str(),
-             static_cast<const char*>(nullptr));
-    // execlp only returns on failure.
-    SPECTRA_LOG_WARN("app", "Failed to exec {} — continuing in-process", window_bin);
-    return false;
+    become_window(sock);
 }
-
-#else   // _WIN32
-
-bool maybe_attach_to_running_daemon()
-{
-    return false;
-}
-
-#endif
 
 // Native plugins that would load into this process, from their manifests
 // alone (the app loads them later, in App::run()).  Linux only.

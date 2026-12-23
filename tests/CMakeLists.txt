@@ -660,8 +660,8 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
     if(_test STREQUAL "test_eigen_support" AND NOT SPECTRA_USE_EIGEN)
         continue()
     endif()
-    # The backend's message handlers on socket pairs (POSIX), built with spectra-backend.
-    if(_test MATCHES "^test_(daemon_refusals|publish_pacer|get_document)$" AND (WIN32 OR NOT TARGET spectra-backend))
+    # The backend's message handlers on socket pairs, built with spectra-backend.
+    if(_test MATCHES "^test_(daemon_refusals|publish_pacer|get_document)$" AND NOT TARGET spectra-backend)
         continue()
     endif()
     # test_multi_window provides its own main() to avoid multi-VkInstance teardown

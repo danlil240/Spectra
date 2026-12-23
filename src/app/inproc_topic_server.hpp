@@ -25,24 +25,22 @@
 
 #pragma once
 
-#ifndef _WIN32
+#include <atomic>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <vector>
 
-    #include <atomic>
-    #include <functional>
-    #include <memory>
-    #include <mutex>
-    #include <string>
-    #include <thread>
-    #include <unordered_map>
-    #include <vector>
-
-    #include "../daemon/bridges/topic_bridge.hpp"
-    #include "../daemon/bridges/topic_ingest.hpp"
-    #include "../daemon/topic_registry.hpp"
-    #include "../ipc/message.hpp"
-    #include "../ipc/transport.hpp"
-    #include "../ui/topics/topics_panel.hpp"
-    #include "../ui/workspace/binding_resolver.hpp"
+#include "../daemon/bridges/topic_bridge.hpp"
+#include "../daemon/bridges/topic_ingest.hpp"
+#include "../daemon/topic_registry.hpp"
+#include "../ipc/message.hpp"
+#include "../ipc/transport.hpp"
+#include "../ui/topics/topics_panel.hpp"
+#include "../ui/workspace/binding_resolver.hpp"
 
 namespace spectra
 {
@@ -174,5 +172,3 @@ class InprocTopicServer final : public daemon::TopicSink, public TopicBindingPro
 };
 
 }   // namespace spectra
-
-#endif   // !_WIN32

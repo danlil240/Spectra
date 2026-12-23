@@ -5,14 +5,6 @@
 #include <string>
 
 #ifdef _WIN32
-    #ifndef NOMINMAX
-        #define NOMINMAX
-    #endif
-    #ifndef WIN32_LEAN_AND_MEAN
-        #define WIN32_LEAN_AND_MEAN
-    #endif
-    #include <windows.h>
-
     #include "../core/utf8_path.hpp"
 #else
     #include <csignal>
@@ -30,29 +22,6 @@ extern char** environ;
 namespace spectra::daemon
 {
 
-#ifdef _WIN32
-namespace
-{
-
-// The child writes to the same stdout and stderr as this process.
-HANDLE inheritable_std_handle(DWORD which)
-{
-    HANDLE h = ::GetStdHandle(which);
-    if (h == nullptr || h == INVALID_HANDLE_VALUE)
-        return nullptr;
-    ::SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
-    return h;
-}
-
-// Paths and numbers: no quotes and no backslash at the end to escape.
-std::wstring quoted(const std::filesystem::path& arg)
-{
-    return L'"' + arg.wstring() + L'"';
-}
-
-}   // namespace
-#endif
-
 pid_t ProcessManager::spawn_agent()
 {
     std::lock_guard lock(mu_);
@@ -67,36 +36,12 @@ pid_t ProcessManager::spawn_agent()
     const std::string cascade = std::to_string(processes_.size());
 
 #ifdef _WIN32
-    const auto   program = path_from_utf8(agent_path_);
-    std::wstring command = quoted(program) + L" --socket " + quoted(path_from_utf8(socket_path_))
-                           + L" --cascade-index " + std::wstring(cascade.begin(), cascade.end());
-
-    STARTUPINFOW si{};
-    si.cb         = sizeof(si);
-    si.dwFlags    = STARTF_USESTDHANDLES;
-    si.hStdInput  = nullptr;
-    si.hStdOutput = inheritable_std_handle(STD_OUTPUT_HANDLE);
-    si.hStdError  = inheritable_std_handle(STD_ERROR_HANDLE);
-    PROCESS_INFORMATION pi{};
-    // CREATE_NO_WINDOW: a console program started from one without a console
-    // would open a console window.
-    if (!::CreateProcessW(program.c_str(),
-                          command.data(),
-                          nullptr,
-                          nullptr,
-                          TRUE,
-                          CREATE_NO_WINDOW,
-                          nullptr,
-                          nullptr,
-                          &si,
-                          &pi))
-    {
-        SPECTRA_LOG_ERROR("daemon", "CreateProcess({}) failed: {}", agent_path_, ::GetLastError());
+    const std::string args[] = {"--socket", socket_path_, "--cascade-index", cascade};
+    const auto        child  = platform::start_program(path_from_utf8(agent_path_), args);
+    if (!child)
         return -1;
-    }
-    ::CloseHandle(pi.hThread);
-    pid           = static_cast<pid_t>(pi.dwProcessId);
-    entry.process = std::shared_ptr<void>(pi.hProcess, [](void* h) { ::CloseHandle(h); });
+    pid           = child.pid;
+    entry.process = child;
 #else
     const char* argv[] = {agent_path_.c_str(),
                           "--socket",
@@ -160,8 +105,7 @@ bool ProcessManager::is_alive(pid_t pid) const
 #else
     std::lock_guard lock(mu_);
     const auto      it = processes_.find(pid);
-    return it != processes_.end()
-           && ::WaitForSingleObject(it->second.process.get(), 0) == WAIT_TIMEOUT;
+    return it != processes_.end() && !platform::has_ended(it->second.process);
 #endif
 }
 
@@ -174,11 +118,9 @@ std::vector<pid_t> ProcessManager::reap_finished()
     {
         std::string reap_msg = "Reaped pid=" + std::to_string(it->first);
 #ifdef _WIN32
-        HANDLE     process  = it->second.process.get();
-        const bool finished = ::WaitForSingleObject(process, 0) == WAIT_OBJECT_0;
-        DWORD      code     = 0;
-        if (finished && ::GetExitCodeProcess(process, &code))
-            reap_msg += " exit_code=" + std::to_string(code);
+        const bool finished = platform::has_ended(it->second.process);
+        if (finished)
+            reap_msg += " exit_code=" + std::to_string(platform::wait_for_exit(it->second.process));
 #else
         int        status   = 0;
         const bool finished = ::waitpid(it->first, &status, WNOHANG) > 0;

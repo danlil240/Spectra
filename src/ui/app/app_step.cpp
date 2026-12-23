@@ -87,10 +87,8 @@
 #include "ui/automation/mcp_server.hpp"
 #include "ui/native_dialog_policy.hpp"
 
-#ifndef _WIN32
-    #include "../../app/inproc_topic_server.hpp"
-    #include "daemon/bridges/udp_json_bridge.hpp"
-#endif
+#include "../../app/inproc_topic_server.hpp"
+#include "daemon/bridges/udp_json_bridge.hpp"
 
 #include "perf_metrics.hpp"
 
@@ -326,7 +324,6 @@ struct App::AppRuntime
     std::unique_ptr<AutomationServer> auto_server;
     std::unique_ptr<McpServer>        mcp_server;
 
-#ifndef _WIN32
     std::unique_ptr<InprocTopicServer> topic_server;
     // Optional UDP JSON/CSV bridge publishing into topic_server
     // (SPECTRA_UDP_BRIDGE).  Stopped before topic_server.
@@ -335,7 +332,6 @@ struct App::AppRuntime
     // When that window closes, the panel is rewired to a surviving window.
     bool     topics_panel_wired     = false;
     uint32_t topics_panel_window_id = 0;
-#endif
 
     // Pending windowed PNG / clipboard capture (pre-present readback whose
     // size is resolved from the frame that is actually captured).
@@ -619,7 +615,6 @@ static void release_plugin_ui_host(PluginManager&    plugin_manager,
 }
 #endif
 
-#ifndef _WIN32
 // Let the Topics panel list plugin data sources and start / stop them.  The
 // registry lives on AppRuntime, which outlives every window's panel.
 static void wire_data_source_controls(ui::topics::TopicsPanel& panel,
@@ -663,9 +658,8 @@ static std::unique_ptr<daemon::UdpJsonBridge> start_udp_bridge_from_env(InprocTo
     SPECTRA_LOG_INFO("topics", "UDP bridge listening: {}", bridge->describe());
     return bridge;
 }
-#endif
 
-#if !defined(_WIN32) && (defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3))
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
 // Keep exactly one open window's TopicsPanel wired to the topic server.  The
 // panel unwires itself when its window is destroyed; this wires the panel of
 // the first surviving regular window instead.  Main thread only.
@@ -1411,13 +1405,12 @@ void App::init_runtime()
     // Start a publisher-facing socket server so external publishers can push
     // topics into this inproc app without a separate spectra-backend daemon.
     // Only in windowed (non-headless) mode to avoid socket leaks in test runs.
-#ifndef _WIN32
     if (!config_.headless)
     {
         rt.topic_server = std::make_unique<InprocTopicServer>();
         rt.topic_server->start(&registry_);
         bool wired_via_window_mgr = false;
-    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
         if (rt.window_mgr)
         {
             rewire_topics_panel_if_needed(*rt.topic_server,
@@ -1428,18 +1421,17 @@ void App::init_runtime()
                                           rt.topics_panel_window_id);
             wired_via_window_mgr = true;
         }
-    #endif
+#endif
         if (!wired_via_window_mgr && rt.ui_ctx_ptr)
         {
             rt.topic_server->wire_topics_panel(rt.ui_ctx_ptr->topics_panel, &registry_);
-    #ifdef SPECTRA_USE_IMGUI
+#ifdef SPECTRA_USE_IMGUI
             rt.ui_ctx_ptr->layout_session.set_topic_provider(rt.topic_server.get());
-    #endif
+#endif
             wire_data_source_controls(rt.ui_ctx_ptr->topics_panel, rt.data_source_registry);
         }
         rt.udp_bridge = start_udp_bridge_from_env(*rt.topic_server);
     }
-#endif
 
     PerfMetrics::instance().mark_startup_end();
     SPECTRA_LOG_INFO("app",
@@ -1514,7 +1506,6 @@ App::StepResult App::step()
         // the tick() will mark dirty when it processes them.
     }
 
-#ifndef _WIN32
     // Deliver topic samples queued by the topic server's worker thread.  Must
     // run on this (main) thread before tick() commits pending series data so
     // the samples show up in this frame.
@@ -1525,7 +1516,6 @@ App::StepResult App::step()
         pump_data_sources_to_topics(rt.data_source_registry, *rt.topic_server);
         rt.topic_server->drain_pending();
     }
-#endif
 
     // A PNG capture with its own theme: the frame it reads back is drawn with
     // that theme (only the plot follows it; ImGui keeps its applied style),
@@ -1582,7 +1572,7 @@ App::StepResult App::step()
         rt.session.redraw_tracker().mark_dirty("themed export done");
     }
 
-#if !defined(_WIN32) && (defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3))
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
     // tick() may have closed the window whose TopicsPanel was wired.
     if (rt.topic_server && rt.window_mgr)
         rewire_topics_panel_if_needed(*rt.topic_server,
@@ -1717,7 +1707,6 @@ void App::shutdown_runtime()
 
     SPECTRA_LOG_INFO("main_loop", "Exited main render loop");
 
-#ifndef _WIN32
     // Stop before MCP/automation: the topic worker may call UI callbacks that
     // reference TopicsPanel, which is destroyed when the user closes the window.
     if (rt.udp_bridge)
@@ -1728,11 +1717,11 @@ void App::shutdown_runtime()
     if (rt.topic_server)
     {
         rt.topic_server->stop();
-    #ifdef SPECTRA_USE_IMGUI
+#ifdef SPECTRA_USE_IMGUI
         // Layout sessions must not keep the server as their topic provider.
         if (rt.ui_ctx_ptr)
             rt.ui_ctx_ptr->layout_session.set_topic_provider(nullptr);
-        #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
         if (rt.window_mgr)
         {
             for (auto* wctx : rt.window_mgr->windows())
@@ -1741,11 +1730,10 @@ void App::shutdown_runtime()
                     wctx->ui_ctx->layout_session.set_topic_provider(nullptr);
             }
         }
-        #endif
     #endif
+#endif
         rt.topic_server.reset();
     }
-#endif
 
     if (rt.mcp_server)
     {

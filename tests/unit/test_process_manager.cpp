@@ -1,9 +1,12 @@
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <gtest/gtest.h>
 #include <thread>
 #include <vector>
 
 #include "daemon/process_manager.hpp"
+#include "platform/win32_process.hpp"
 
 using namespace spectra::daemon;
 using namespace spectra::ipc;
@@ -142,3 +145,34 @@ TEST(ProcessManager, AllProcesses)
 }
 
 #endif   // __linux__ || _WIN32
+
+#ifdef _WIN32
+TEST(Win32Process, QuotesArgumentsForTheCRuntime)
+{
+    // (No raw strings: MSVC fails on their quotes in a macro's arguments.)
+    using spectra::platform::quoted_argument;
+    EXPECT_EQ(quoted_argument(L"plain"), L"\"plain\"");
+    EXPECT_EQ(quoted_argument(L"C:\\with space\\a.sock"), L"\"C:\\with space\\a.sock\"");
+    EXPECT_EQ(quoted_argument(L"ends with \\"), L"\"ends with \\\\\"");
+    EXPECT_EQ(quoted_argument(L"say \"hi\""), L"\"say \\\"hi\\\"\"");
+    EXPECT_EQ(quoted_argument(L"a\\\"b"), L"\"a\\\\\\\"b\"");
+}
+
+TEST(Win32Process, AChildKeepsNoFileOfTheParentOpen)
+{
+    const auto path = std::filesystem::temp_directory_path()
+                      / ("spectra-inherit-" + std::to_string(::_getpid()) + ".txt");
+    std::ofstream     file(path);
+    const std::string args[] = {"-n", "30", "127.0.0.1"};
+    const auto child = spectra::platform::start_program("C:/Windows/System32/ping.exe", args);
+    ASSERT_TRUE(child);
+    EXPECT_FALSE(spectra::platform::has_ended(child));
+    file.close();
+    std::error_code ec;
+    EXPECT_TRUE(std::filesystem::remove(path, ec)) << ec.message();
+
+    spectra::platform::end_program(child);
+    EXPECT_EQ(spectra::platform::wait_for_exit(child), 1);
+    EXPECT_TRUE(spectra::platform::has_ended(child));
+}
+#endif

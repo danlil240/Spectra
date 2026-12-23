@@ -139,3 +139,52 @@ def test_a_window_ends_with_its_backend_and_the_next_session_works(programs, tmp
     with Session() as after:
         _figure(after).savefig(str(tmp_path / "after.png"))
     assert (tmp_path / "after.png").read_bytes().startswith(b"\x89PNG")
+
+
+def _program(name):
+    """A program of the build that SPECTRA_BACKEND_PATH is in."""
+    path = os.path.join(os.path.dirname(os.environ["SPECTRA_BACKEND_PATH"]), name)
+    if not os.path.isfile(path):
+        pytest.skip(f"{name} is not built")
+    return path
+
+
+@pytest.fixture
+def start():
+    started = []
+
+    def run(*args, **env):
+        environ = {**os.environ, "SPECTRA_NO_NATIVE_DIALOGS": "1", **env}
+        started.append(subprocess.Popen(args, env=environ))
+        return started[-1]
+
+    yield run
+    for process in started:
+        process.kill()
+        process.wait()
+
+
+def test_a_cpp_app_starts_a_backend_and_ends_with_its_window(programs, start):
+    app = _program(os.path.join("examples", "basic_line.exe"))
+    process = start(app, SPECTRA_SOCKET=os.path.join(tempfile.gettempdir(), "app.sock"))
+    assert _wait(programs.windows), "no window opened"
+    assert len(programs.backends()) == 1
+    assert process.poll() is None
+
+    programs.close_windows()
+    assert process.wait(20) == 0
+    assert _wait(lambda: not programs.backends()), "the backend did not end"
+
+
+def test_the_app_attaches_to_a_running_backend(programs, start):
+    from spectra._session import Session
+
+    app = _program("spectra.exe")
+    with Session() as session:
+        _figure(session)   # not shown, so the only window is the one of the app
+        assert not programs.agents()
+        process = start(app)
+        assert _wait(programs.windows), "no window of the backend opened"
+        assert process.poll() is None
+        programs.close_windows()
+        assert process.wait(20) == 0

@@ -27,15 +27,8 @@
 #include "topic_registry.hpp"
 
 #ifdef _WIN32
-    #ifndef NOMINMAX
-        #define NOMINMAX
-    #endif
-    #ifndef WIN32_LEAN_AND_MEAN
-        #define WIN32_LEAN_AND_MEAN
-    #endif
-    #include <windows.h>
-
     #include "../core/utf8_path.hpp"
+    #include "../platform/win32_process.hpp"
 #else
     #include <unistd.h>
     #ifdef __APPLE__
@@ -58,9 +51,7 @@ void signal_handler(int /*sig*/)
 // would look in the current directory first.
 std::string resolve_agent_path(const char* /*argv0*/)
 {
-    std::wstring self(32768, L'\0');
-    self.resize(::GetModuleFileNameW(nullptr, self.data(), static_cast<DWORD>(self.size())));
-    return spectra::path_to_utf8(std::filesystem::path(self).parent_path() / "spectra-window.exe");
+    return spectra::path_to_utf8(spectra::platform::program_directory() / "spectra-window.exe");
 }
 #else
 std::string self_executable_path()

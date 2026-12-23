@@ -229,6 +229,18 @@ std::vector<FigureSamples> appended_samples(const Series&           like,
 }
 
 // The one way both a live figure and one built from a document take samples.
+bool take_new_data(Figure& figure)
+{
+    bool any = false;
+    for (const Series* s : figure_series(figure))
+    {
+        if (s->is_thread_safe())
+            const_cast<Series*>(s)->commit_pending();
+        any = any || s->is_dirty();
+    }
+    return any;
+}
+
 bool apply_series_samples(Series& series, const FigureSamples& s)
 {
     // Points appended to a line or scatter series (a chunked line appends

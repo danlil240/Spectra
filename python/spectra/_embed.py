@@ -25,6 +25,8 @@ import sys
 from pathlib import Path
 from typing import Optional, Tuple
 
+from ._series import _unmasked
+
 # ─── Library loading ─────────────────────────────────────────────────────────
 
 _lib: Optional[ctypes.CDLL] = None
@@ -723,7 +725,11 @@ def _to_cfloat(data) -> Tuple[ctypes.POINTER(ctypes.c_float), int, object]:
         import numpy as np
 
         if isinstance(data, np.ndarray):
-            arr = np.ascontiguousarray(data, dtype=np.float32)
+            if data.dtype.kind in "Mm":
+                from ._easy import _numpy_to_array
+
+                data = _numpy_to_array(np, data)
+            arr = np.ascontiguousarray(_unmasked(np, data), dtype=np.float32)
             ptr = arr.ctypes.data_as(ctypes.POINTER(ctypes.c_float))
             return ptr, arr.size, arr
     except ImportError:

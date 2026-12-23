@@ -269,9 +269,8 @@ How it behaves:
   text does not scale with the DPI yet, so labels look small on 2x screens.
 - Saved outputs also carry a PNG, so the plot still shows on GitHub and in nbconvert
   exports. Without anywidget, surfaces fall back to that PNG.
-- On Linux, the embedding API uses the wheel's bundled `spectra/_lib/libspectra_wheel.so`.
-  On macOS, build the separate embed library with `-DSPECTRA_BUILD_EMBED_SHARED=ON`
-  and set `SPECTRA_EMBED_LIB` to its path.
+- The embedding API uses the library in the wheel (`spectra/_lib/`). `SPECTRA_EMBED_LIB` names
+  another one, for example from a build with `-DSPECTRA_BUILD_EMBED_SHARED=ON`.
 
 See [`python/examples/notebook_widget.ipynb`](../python/examples/notebook_widget.ipynb).
 

@@ -15,11 +15,26 @@ _IS_WINDOWS = _platform.system() == "Windows"
 
 # The spectra-backend daemon is Linux/macOS only (src/daemon/main.cpp).
 _WINDOWS_UNSUPPORTED = (
-    "The Spectra Python package does not run natively on Windows yet: its "
-    "spectra-backend daemon is Linux/macOS only. Use it from WSL2 (windows "
-    "open through WSLg), or use the C++ library / spectra app, which run "
-    "natively on Windows."
+    "Spectra cannot open plot windows from Python on Windows yet: they need the "
+    "spectra-backend process, which runs on Linux and macOS only. Save the figure "
+    "with savefig() or show it in a notebook, or run Python in WSL2, where windows "
+    "open through WSLg."
 )
+_LOCAL_HAS_NO_WINDOWS = (
+    "This session draws in the Python process (transport='local') and has no windows. "
+    "Save the figure with savefig() or show it in a notebook, or use a session with "
+    "the Spectra backend."
+)
+
+
+def default_transport() -> str:
+    """How Session() draws when it is not told: "socket" (a backend process) or "local"."""
+    return os.environ.get("SPECTRA_TRANSPORT") or ("local" if _IS_WINDOWS else "socket")
+
+
+def no_windows_reason() -> str:
+    """Why a session in this process opens no windows."""
+    return _WINDOWS_UNSUPPORTED if _IS_WINDOWS else _LOCAL_HAS_NO_WINDOWS
 
 
 def _runtime_socket_dir() -> str:

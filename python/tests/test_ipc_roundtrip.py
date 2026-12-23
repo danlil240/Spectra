@@ -260,6 +260,15 @@ def test_axes_and_series_properties_round_trip(session):
     assert s["series"]["visible"] is False
 
 
+def _rounded(value):
+    """@p value with its numbers to 12 digits: the last ones differ between maths libraries."""
+    if isinstance(value, dict):
+        return {k: _rounded(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_rounded(v) for v in value]
+    return float(f"{value:.12g}") if isinstance(value, float) else value
+
+
 def _check_golden(name, value):
     """@p value (as JSON) equals tests/data/@p name.  The goldens hold what the
     old REQ_UPDATE_PROPERTY / REQ_UPDATE_BATCH requests left in the backend,
@@ -273,7 +282,7 @@ def _check_golden(name, value):
             f.write("\n")
         return
     with open(path, encoding="utf-8") as f:
-        assert value == json.load(f), "differs from tests/data/" + name
+        assert _rounded(value) == _rounded(json.load(f)), "differs from tests/data/" + name
 
 
 def test_set_properties_gives_the_recorded_figure(session):
@@ -1081,11 +1090,57 @@ def test_a_local_session_says_what_it_cannot_do(local):
     from spectra._errors import BackendError
 
     fig = local.figure()
-    with pytest.raises(BackendError, match="no windows"):
+    with pytest.raises(BackendError, match="no windows|on Windows yet"):
         fig.show()
     with pytest.raises(BackendError, match="Spectra backend"):
         local._request(P.REQ_LIST_TOPICS)
     assert fig.id in local.list_figures()   # and goes on
+
+
+@pytest.mark.parametrize("ext, start", [("png", b"\x89PNG"), ("svg", b"<"), ("pdf", b"%PDF")])
+def test_a_local_session_saves_under_any_name(local, tmp_path, ext, start):
+    """python.exe's code page has no Hebrew letters; file names are UTF-8 all the same."""
+    fig = local.figure(width=320, height=200)
+    fig.subplot(1, 1, 1).line([0.0, 1.0], [0.0, 1.0])
+    folder = tmp_path / "\u05ea\u05d9\u05e7\u05d9\u05d9\u05d4"
+    folder.mkdir()
+    path = folder / f"\u05d2\u05e8\u05e3 \u00e9.{ext}"
+    for _ in range(2):   # the second one replaces the first
+        fig.savefig(str(path))
+        assert path.read_bytes().startswith(start)
+    assert [p.name for p in folder.iterdir()] == [path.name]
+
+
+def test_an_export_leaves_ctrl_c_to_python(local, tmp_path):
+    import signal
+
+    fig = local.figure(width=320, height=200)
+    fig.subplot(1, 1, 1).line([0.0, 1.0], [0.0, 1.0])
+    fig.savefig(str(tmp_path / "a.png"))
+    with pytest.raises(KeyboardInterrupt):
+        signal.raise_signal(signal.SIGINT)
+        time.sleep(1.0)
+
+
+def test_the_easy_api_draws_in_a_local_session(monkeypatch, tmp_path):
+    if _embed_library() is None:
+        pytest.skip("libspectra_embed not built")
+    import spectra as sp
+    from spectra import _easy
+
+    monkeypatch.setenv("SPECTRA_TRANSPORT", "local")
+    monkeypatch.delenv("SPECTRA_DISPLAY", raising=False)
+    _easy._state.shutdown()
+    monkeypatch.setattr(_easy._state, "_warned_no_display", False)
+    try:
+        with pytest.warns(RuntimeWarning, match="has no windows|on Windows yet"):
+            sp.plot([0.0, 1.0, 2.0], [1.0, 3.0, 2.0])
+        sp.savefig(str(tmp_path / "easy.png"))
+        assert (tmp_path / "easy.png").read_bytes().startswith(b"\x89PNG")
+        with pytest.raises(RuntimeError, match="savefig"):
+            sp.show()
+    finally:
+        _easy._state.shutdown()
 
 
 def test_local_sessions_have_their_own_figures(local):

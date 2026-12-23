@@ -7,7 +7,7 @@ from typing import List, Optional, Union, TYPE_CHECKING
 from . import _protocol as P
 from . import _codec as codec
 from ._transport import LocalTransport, Transport
-from ._launcher import resolve_socket_path, ensure_backend
+from ._launcher import default_transport, ensure_backend, resolve_socket_path
 from ._errors import (
     ConnectionError,
     ProtocolError,
@@ -82,7 +82,8 @@ class Session:
 
     A ``transport="local"`` session draws in this process: figures can be saved
     and shown inline, but not in windows, and there are no topics.  It needs
-    libspectra_embed (part of the Linux wheels).  ``SPECTRA_TRANSPORT=local``
+    libspectra_embed (part of the wheels).  It is what ``Session()`` makes on
+    Windows, where the backend does not run; elsewhere ``SPECTRA_TRANSPORT=local``
     chooses it for sessions that name neither a transport nor a socket.
     """
 
@@ -93,7 +94,7 @@ class Session:
         transport: Optional[str] = None,
     ) -> None:
         if transport is None:
-            transport = (not socket and os.environ.get("SPECTRA_TRANSPORT")) or "socket"
+            transport = "socket" if socket else default_transport()
         if transport not in ("socket", "local"):
             raise ValueError(f"transport must be 'socket' or 'local', not {transport!r}")
         self._local = transport == "local"

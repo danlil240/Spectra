@@ -218,14 +218,16 @@ endif()
 option(SPECTRA_INSTALL        "Generate install rules and the spectra CMake package" ${_spectra_install_default})
 option(SPECTRA_PYTHON_WHEEL  "Install the Python wheel runtime and programs" OFF)
 
-# The Python package drives the spectra-backend daemon, which is Linux/macOS
-# only.  Fail `pip install spectra-plot` on Windows with a clear reason instead
-# of producing a package that can never open a window.
+# The Windows wheel holds only the embed library: the spectra-backend daemon,
+# which opens Python's windows, is Linux/macOS only.
 if(SPECTRA_PYTHON_WHEEL AND WIN32)
-    message(FATAL_ERROR
-        "spectra-plot (the Python package) does not support native Windows yet: "
-        "its spectra-backend daemon is Linux/macOS only. Install it inside WSL2 "
-        "instead, or use the C++ library / spectra app, which run natively on Windows.")
+    if(SPECTRA_BUILD_APPS OR NOT SPECTRA_BUILD_EMBED_SHARED)
+        message(FATAL_ERROR
+            "A Windows wheel needs -DSPECTRA_BUILD_EMBED_SHARED=ON -DSPECTRA_BUILD_APPS=OFF "
+            "(pyproject.toml sets both).")
+    endif()
+    # python.exe does not ship msvcp140.dll, and a PC may not have it.
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
 # SPECTRA_USE_SYSTEM_<DEP> switches (system package vs. pinned FetchContent copy)
@@ -1194,6 +1196,13 @@ elseif(SPECTRA_BUILD_EMBED_SHARED)
     # spectra_embed_c.h carries no __declspec(dllexport); without this the
     # Windows DLL exports nothing and ctypes cannot find spectra_embed_create.
     set_target_properties(spectra_embed PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+    if(SPECTRA_PYTHON_WHEEL AND MSVC)
+        # The C++ runtime is linked in, but the C runtime stays the one Windows
+        # ships and Python uses: they share the environment and the signal
+        # handlers (Ctrl+C).
+        target_link_options(spectra_embed PRIVATE
+            "$<$<NOT:$<CONFIG:Debug>>:/NODEFAULTLIB:libucrt.lib;/DEFAULTLIB:ucrt.lib>")
+    endif()
     # Consumers of the C FFI only need include/spectra/spectra_embed_c.h.
     target_include_directories(spectra_embed INTERFACE
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

@@ -21,6 +21,7 @@ from __future__ import annotations
 import ctypes
 import ctypes.util
 import os
+import sys
 from pathlib import Path
 from typing import Optional, Tuple
 
@@ -78,8 +79,11 @@ def _in_jupyter_kernel() -> bool:
     return ip is not None and getattr(ip, "kernel", None) is not None
 
 
+_LIBRARY_NAMES = ("libspectra_embed.so", "spectra_embed.dll", "libspectra_embed.dylib")
+
+
 def _find_library() -> str:
-    """Locate libspectra_embed.so, searching common paths."""
+    """Locate the embed library, searching common paths."""
     # 1. Explicit env var
     env_path = os.environ.get("SPECTRA_EMBED_LIB")
     if env_path and os.path.isfile(env_path):
@@ -91,7 +95,7 @@ def _find_library() -> str:
     if runtime.is_file():
         return str(runtime)
     for directory in (pkg_dir / "_lib", pkg_dir):
-        for name in ("libspectra_embed.so", "spectra_embed.dll", "libspectra_embed.dylib"):
+        for name in _LIBRARY_NAMES:
             candidate = directory / name
             if candidate.is_file():
                 return str(candidate)
@@ -100,9 +104,10 @@ def _find_library() -> str:
     # Walk up from python/spectra/ to project root, then check build/
     project_root = pkg_dir.parent.parent
     for build_dir in ["build", "cmake-build-debug", "cmake-build-release"]:
-        candidate = project_root / build_dir / "libspectra_embed.so"
-        if candidate.is_file():
-            return str(candidate)
+        for name in _LIBRARY_NAMES:
+            candidate = project_root / build_dir / name
+            if candidate.is_file():
+                return str(candidate)
 
     # 4. System search (only accept resolvable absolute paths)
     found = ctypes.util.find_library("spectra_embed")
@@ -110,10 +115,10 @@ def _find_library() -> str:
         return found
 
     raise FileNotFoundError(
-        "Cannot find libspectra_embed.so. Build with:\n"
-        "  cmake -DSPECTRA_BUILD_EMBED_SHARED=ON ..\n"
-        "  make spectra_embed\n"
-        "Or set SPECTRA_EMBED_LIB=/path/to/libspectra_embed.so"
+        "Cannot find libspectra_embed (the spectra-plot wheels contain it). Build with:\n"
+        "  cmake -B build -DSPECTRA_BUILD_EMBED_SHARED=ON\n"
+        "  cmake --build build --target spectra_embed\n"
+        "Or set SPECTRA_EMBED_LIB to the library's path"
     )
 
 
@@ -143,7 +148,15 @@ def _load_lib() -> ctypes.CDLL:
         return _lib
 
     path = _find_library()
-    _lib = ctypes.CDLL(path)
+    try:
+        _lib = ctypes.CDLL(path)
+    except OSError as e:
+        if sys.platform == "win32" and not ctypes.util.find_library("vulkan-1"):
+            raise OSError(
+                f"Cannot load {path}: this PC has no Vulkan (vulkan-1.dll). It comes with "
+                "the graphics driver; install or update that."
+            ) from e
+        raise
 
     # ── Declare function signatures ──────────────────────────────────────
 

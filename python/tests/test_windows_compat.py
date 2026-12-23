@@ -220,3 +220,65 @@ class TestTransportConnect:
         finally:
             if original is not None:
                 _socket.AF_UNIX = original
+
+
+@mock.patch("spectra._launcher._IS_WINDOWS", True)
+class TestSessionsOnWindows:
+    """The backend does not run there: a session draws in the Python process."""
+
+    def _env(self, **values):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("SPECTRA_")}
+        return mock.patch.dict(os.environ, {**env, **values}, clear=True)
+
+    def test_a_session_draws_in_this_process(self):
+        from spectra import _session
+
+        with self._env(), mock.patch.object(_session.Session, "_connect") as connect:
+            s = _session.Session()
+            assert s._local and connect.call_count == 1
+
+    def test_a_backend_is_refused_with_the_reason(self):
+        import pytest
+
+        from spectra._session import Session
+
+        with self._env(), pytest.raises(RuntimeError, match="on Windows yet.*WSL2"):
+            Session(socket=r"C:\spectra.sock")
+        with self._env(SPECTRA_TRANSPORT="socket"), pytest.raises(RuntimeError, match="WSL2"):
+            Session()
+
+    def test_use_window_raises_before_a_session_exists(self):
+        import pytest
+
+        import spectra as sp
+        from spectra import _easy
+
+        with self._env(), mock.patch.object(_easy._state, "_session", None):
+            with pytest.raises(RuntimeError, match="savefig"):
+                sp.use_window()
+
+    def test_the_commands_say_what_the_wheel_lacks(self):
+        import pytest
+
+        from spectra import _cli
+
+        with mock.patch.object(_cli._platform, "system", return_value="Windows"):
+            with pytest.raises(SystemExit, match="installer"):
+                _cli.app_main()
+            with pytest.raises(SystemExit, match="WSL2"):
+                _cli.backend_main()
+
+
+class TestLoadLibrary:
+    def test_a_pc_without_vulkan_gets_the_reason(self):
+        import pytest
+
+        from spectra import _embed
+
+        with mock.patch.object(_embed, "_lib", None), \
+                mock.patch.object(_embed, "_find_library", return_value="spectra_embed.dll"), \
+                mock.patch.object(_embed.ctypes, "CDLL", side_effect=OSError("not found")), \
+                mock.patch.object(_embed.ctypes.util, "find_library", return_value=None), \
+                mock.patch.object(_embed.sys, "platform", "win32"):
+            with pytest.raises(OSError, match="graphics driver"):
+                _embed._load_lib()

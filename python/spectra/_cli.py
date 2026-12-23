@@ -7,6 +7,11 @@ import sys
 
 def app_main():
     """Run the desktop program from this installation, never a same-named PATH entry."""
+    if _platform.system() == "Windows":
+        sys.exit(
+            "The Spectra app is not part of the Python package on Windows. Its installer is at "
+            "https://github.com/danlil240/Spectra/releases"
+        )
     binary = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_bin", "spectra")
     if not os.path.isfile(binary) or not os.access(binary, os.X_OK):
         sys.exit(f"Spectra desktop executable unavailable at {binary}. Install a platform wheel.")
@@ -21,6 +26,11 @@ def backend_main():
     version from GitHub Releases (SHA-256 verified against the release's
     SHA256SUMS) and exits without running them.
     """
+    if _platform.system() == "Windows":
+        from ._launcher import _WINDOWS_UNSUPPORTED
+
+        sys.exit(_WINDOWS_UNSUPPORTED)
+
     if len(sys.argv) > 1 and sys.argv[1] == "--download":
         from ._download import download_backend
 
@@ -70,10 +80,4 @@ def backend_main():
         )
         sys.exit(1)
 
-    if _platform.system() == "Windows":
-        # os.execv on Windows spawns a new process and exits the current one
-        # which can cause issues with console handling. Use subprocess instead.
-        import subprocess
-        sys.exit(subprocess.call([binary] + sys.argv[1:]))
-    else:
-        os.execv(binary, [binary] + sys.argv[1:])
+    os.execv(binary, [binary] + sys.argv[1:])

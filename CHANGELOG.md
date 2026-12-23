@@ -32,9 +32,14 @@ summarise the main changes rather than listing every commit.
   the plots while it keeps recording, sets the history window, and asks the vehicle for message rates.
 - Large ULog and MCAP files are read in the background, with a progress bar and a Cancel button.
 - An add-on can keep its settings in the window's `.spectra` file.
+- **Python on Windows:** `pip install spectra-plot` works there and draws in the Python process:
+  `savefig` writes PNG, SVG and PDF, and notebooks show figures. There are no windows yet, so `show()`
+  and `use_window()` raise an error with the reason, and the wheel does not contain the app.
+- The macOS wheels contain the library for `EmbedSurface`, the notebook canvas and
+  `Session(transport="local")`.
 - **Python without a backend process:** `Session(transport="local")`, or `SPECTRA_TRANSPORT=local` for
   the whole program, draws in the Python process. Saving figures and inline notebook images work as
-  before; windows and topics need the backend. It uses `libspectra_embed`, which the Linux wheels
+  before; windows and topics need the backend. It uses `libspectra_embed`, which the wheels
   contain. C programs get the same with `spectra_client_create()` and `spectra_client_request()`.
 - Spectra also loads add-ons from `~/.config/spectra/addons`, so an AppImage or an unpacked archive can
   use them (the plugin library and its `.plugin.json` from a package of the same version).
@@ -100,6 +105,8 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- Windows: a program that uses Spectra as a library can save figures under any file name; letters
+  outside the system code page (Hebrew on an English Windows, for example) failed.
 - A backend that a Rust program started ended only when it was stopped by hand. Now it ends with the
   last window and client, as with Python.
 - GIF and PNG recording no longer encodes a picture again that did not change. Recording a window in real

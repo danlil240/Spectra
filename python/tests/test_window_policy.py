@@ -183,6 +183,7 @@ def test_no_display_show_raises_and_easy_plot_warns_once(session, monkeypatch):
 def test_display_check_only_applies_to_x11_platforms(monkeypatch):
     monkeypatch.delenv("DISPLAY", raising=False)
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.setenv("SPECTRA_TRANSPORT", "socket")
     for platform in ("win32", "darwin"):
         monkeypatch.setattr(sys, "platform", platform)
         assert easy._display_problem() == ""
@@ -190,6 +191,25 @@ def test_display_check_only_applies_to_x11_platforms(monkeypatch):
     assert "no display" in easy._display_problem()
     monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
     assert easy._display_problem() == ""
+
+
+def test_a_session_without_windows_says_so_once_and_show_raises(session, monkeypatch):
+    session._local = True
+    monkeypatch.setattr(easy._state, "_warned_no_display", False)
+    with pytest.warns(RuntimeWarning, match="has no windows|on Windows yet"):
+        sp.plot([1, 2, 3])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        sp.plot([3, 2, 1])
+        sp.tab("second")
+        sp.plot([1, 2])
+        sp.savefig("out.png")
+        plt.plot([1, 2])
+    assert session.figures[1].saved
+    assert [f.shown for f in session.figures] == [0] * len(session.figures)
+    for opens_a_window in (sp.show, plt.show, sp.use_window):
+        with pytest.raises(RuntimeError, match="savefig"):
+            opens_a_window()
 
 
 @pytest.mark.parametrize("value", ["inline", "headless", "agg"])

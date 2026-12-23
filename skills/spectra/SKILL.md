@@ -33,14 +33,15 @@ Every route needs a working Vulkan 1.2 driver (Mesa, NVIDIA, AMD, Intel, or Molt
 A machine with no GPU can use Mesa's software driver (`mesa-vulkan-drivers` on Ubuntu,
 lavapipe/llvmpipe). It works but is slow, and Spectra logs a warning that says so.
 
-**Python (Linux x86_64, macOS):**
+**Python (Linux x86_64, macOS, Windows x64):**
 
 ```bash
 pip install spectra-plot      # Python API, the spectra app, spectra-backend
 spectra --version
 ```
 
-No compiler or Vulkan SDK is needed. Native Windows Python is not supported: use WSL2, where
+No compiler or Vulkan SDK is needed. On Windows the package only saves figures (`savefig`) and
+shows them in notebooks: no windows, no `sp.live`, no `spectra` command. Use WSL2 for those, where
 WSLg shows the windows.
 
 **C++ on Ubuntu 22.04 / 24.04 / 26.04:** add the APT repository and install the `spectra`
@@ -298,7 +299,8 @@ the command list, a client without MCP support, and how to get through file dial
 | No Vulkan device at all | Install a Vulkan driver (`mesa-vulkan-drivers` on Ubuntu). Check with `vulkaninfo --summary`. |
 | "cannot open a window: no display found" | Headless machine: use `SPECTRA_DISPLAY=inline` and `savefig`. |
 | `spectra-backend native binary not found` | Install the `spectra-plot` wheel or the apt package, or set `SPECTRA_BACKEND_PATH`. |
-| Python on native Windows fails | Not supported; use WSL2. |
+| "cannot open plot windows from Python on Windows yet" | Use `savefig` or a notebook, or run in WSL2. `SPECTRA_DISPLAY=inline` turns the warning of `sp.plot` off. |
+| "this PC has no Vulkan (vulkan-1.dll)" | Install or update the graphics driver. |
 | `find_package(spectra)` cannot find Vulkan | `sudo apt install libvulkan-dev`. |
 | A topic plot stays empty | The topic name must match exactly; list topics in the app's Topics panel. Python's `subscribe_topic` needs the publisher to have declared the topic first. |
 | `import spectra` works but `sp.plot` is missing | Broken install: Python found an empty `spectra` folder. Check `spectra.__file__` (it must not be `None`), then `pip install --force-reinstall spectra-plot`. |

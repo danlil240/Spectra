@@ -74,7 +74,8 @@ Two settings are involved, and they are easy to confuse:
   compiled (see `App::run()` in `src/ui/app/app.cpp`). The Python client uses the multiproc path
   and auto-launches the backend, except with `Session(transport="local")` or `SPECTRA_TRANSPORT=local`:
   then `daemon::LocalClient` (in `libspectra_embed`) answers the same requests, with the same handlers,
-  in the Python process. It has no windows and no topics.
+  in the Python process. It has no windows and no topics. On Windows, where the backend does not run,
+  that is what `Session()` makes.
 
 ![Python IPC sequence](images/diagrams/python-ipc-sequence.png)
 

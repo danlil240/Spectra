@@ -377,8 +377,9 @@ cd python && pytest tests/ -v
 ```
 
 Platform wheel (compiles the C++ tree and bundles `spectra-backend` +
-`spectra-window` in `spectra/_bin/`; only the `python_wheel` CMake install
-component goes into the wheel):
+`spectra-window` in `spectra/_bin/`, and the embed library in `spectra/_lib/`; on
+Windows only the library. Only the `python_wheel` CMake install component goes into
+the wheel):
 
 ```bash
 CMAKE_BUILD_PARALLEL_LEVEL=$(nproc) pip wheel . -w dist --no-deps
@@ -414,9 +415,9 @@ binaries.
 | `SPECTRA_BUILD_TESTS` | ON | — | 110+ unit test binaries |
 | `SPECTRA_BUILD_BENCHMARKS` | OFF | — | Google Benchmark suite |
 | `SPECTRA_BUILD_GOLDEN_TESTS` | ON | `python3-pillow` | Visual regression tests |
-| `SPECTRA_BUILD_EMBED_SHARED` | OFF | — | `libspectra_embed.so` for C FFI |
+| `SPECTRA_BUILD_EMBED_SHARED` | OFF | — | `libspectra_embed` for C FFI (in the wheels too) |
 | `SPECTRA_BUILD_QA_AGENT` | OFF | — | QA stress-testing automation agent |
-| `SPECTRA_PYTHON_WHEEL` | OFF | — | Bundle backend into Python package |
+| `SPECTRA_PYTHON_WHEEL` | OFF | — | Install the programs and the library into the Python package |
 | `SPECTRA_BUILD_APPS` | ON | — | Build `spectra`, `spectra-backend`, `spectra-window`, `spectra-px4` |
 | `SPECTRA_INSTALL` | ON | — | Generate install rules + the `find_package(spectra)` package |
 | `SPECTRA_LINK_COMPILE_COMMANDS` | OFF | — | Symlink `build/compile_commands.json` into the source tree (clangd/ccls) |

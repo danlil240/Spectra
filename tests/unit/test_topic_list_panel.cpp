@@ -653,6 +653,32 @@ TEST(TopicListPanel, RateTextTellsSilentFromNotMeasured)
     EXPECT_STREQ(TopicListPanel::rate_state_reason(TopicRateState::Measured), "");
 }
 
+// Discovery reports the same names again when a node joins or leaves a topic, or
+// a topic changes its type: the counts and the type in the list must follow.
+TEST(TopicListPanel, DiscoveryUpdatesTopicsWhoseNamesStay)
+{
+    TopicListPanel panel;
+    panel.set_bag_topics({make_topic("/bag", "std_msgs/msg/String")});
+    panel.update_live_topics({make_topic("/a", "std_msgs/msg/Float64", 1, 0), make_topic("/b")});
+    ASSERT_EQ(panel.topic_count(), 3u);
+
+    panel.update_live_topics({make_topic("/a", "std_msgs/msg/Int32", 2, 3), make_topic("/b")});
+    const auto topics = panel.topics();
+    ASSERT_EQ(topics.size(), 3u);
+    EXPECT_EQ(topics[0].name, "/a");
+    EXPECT_EQ(topics[0].publisher_count, 2);
+    EXPECT_EQ(topics[0].subscriber_count, 3);
+    ASSERT_EQ(topics[0].types.size(), 1u);
+    EXPECT_EQ(topics[0].types[0], "std_msgs/msg/Int32");
+    EXPECT_EQ(topics[2].name, "/bag");
+
+    // A new name lists the topic, and the filter sees it.
+    panel.set_filter("/c");
+    EXPECT_EQ(panel.filtered_topic_count(), 0u);
+    panel.update_live_topics({make_topic("/a"), make_topic("/c")});
+    EXPECT_EQ(panel.filtered_topic_count(), 1u);
+}
+
 #ifdef SPECTRA_USE_IMGUI
 namespace
 {

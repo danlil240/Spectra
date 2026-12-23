@@ -268,6 +268,13 @@ class TopicListPanel
     // Primarily used in unit tests.
     void set_topics(const std::vector<TopicInfo>& topics);
 
+    // Takes the live topics of a discovery refresh; draw() calls it.  Statistics
+    // of topics that are gone are dropped.
+    void update_live_topics(std::vector<TopicInfo> fresh);
+
+    // The listed topics: the live ones, then those of the open bag.
+    std::vector<TopicInfo> topics() const;
+
     // Topics of the open bag, listed after the live ones (a name in both is
     // listed once).  Empty when no bag is open.
     void set_bag_topics(const std::vector<TopicInfo>& topics);

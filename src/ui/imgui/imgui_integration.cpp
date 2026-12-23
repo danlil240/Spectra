@@ -349,7 +349,7 @@ bool ImGuiIntegration::init_headless(VulkanBackend& backend, uint32_t width, uin
     ii.MinImageCount                = std::max(backend.min_image_count(), 2u);
     ii.ImageCount                   = std::max(backend.image_count(), 2u);
     ii.PipelineInfoMain.RenderPass  = backend.render_pass();
-    ii.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
+    ii.PipelineInfoMain.MSAASamples = static_cast<VkSampleCountFlagBits>(backend.msaa_samples());
 
     ImGui_ImplVulkan_Init(&ii);
 

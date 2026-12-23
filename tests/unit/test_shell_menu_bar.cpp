@@ -65,6 +65,34 @@ TEST(ShellMenuBar, MenuGetOrCreateAndOrder)
     EXPECT_EQ(names[2], "View");
 }
 
+TEST(ShellMenuBar, ANarrowWindowKeepsTheMenusThatFit)
+{
+    const std::vector<float> widths(5, 50.0f);
+    // 5 menus and 4 gaps are 290 wide.
+    EXPECT_EQ(MenuBar::menus_that_fit(widths, 10.0f, 40.0f, 290.0f), 5u);
+    EXPECT_EQ(MenuBar::menus_that_fit(widths, 10.0f, 40.0f, 289.0f), 4u);
+    EXPECT_EQ(MenuBar::menus_that_fit(widths, 10.0f, 40.0f, 279.0f), 3u);
+    EXPECT_EQ(MenuBar::menus_that_fit(widths, 10.0f, 40.0f, 20.0f), 0u);
+    EXPECT_EQ(MenuBar::menus_that_fit({}, 10.0f, 40.0f, 20.0f), 0u);
+}
+
+TEST(ShellMenuBar, MenusWithoutRoomAreGroupsOfOneMenu)
+{
+    MenuBar bar;
+    bar.menu("File").add({.label = "Open"});
+    bar.menu("Tools").add({.label = "Measure"});
+    bar.menu("Help").add({.label = "About"});
+    const auto items = bar.imgui_items_from(1);
+    ASSERT_EQ(items.size(), 5u);
+    EXPECT_TRUE(items[0].heading);
+    EXPECT_EQ(items[0].label, "Tools");
+    EXPECT_EQ(items[1].label, "Measure");
+    EXPECT_TRUE(items[2].label.empty());
+    EXPECT_TRUE(items[3].heading);
+    EXPECT_EQ(items[3].label, "Help");
+    EXPECT_EQ(items[4].label, "About");
+}
+
 TEST(ShellMenuBar, MenuReferencesStayValidAcrossGrowth)
 {
     MenuBar bar;

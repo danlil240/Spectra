@@ -849,6 +849,10 @@ class ScatterSeries : public Series
     float colormap_max() const { return colormap_max_; }
     bool  colormap_range_set() const { return colormap_set_; }
 
+    /// Drop the oldest points (with their colour values) until at most
+    /// max_points remain.
+    size_t trim_to_max_points(size_t max_points) override;
+
     /// Thread-safe commit override.
     bool commit_pending() override;
 

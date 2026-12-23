@@ -2,6 +2,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <initializer_list>
 #include <limits>
 #include <spectra/series3d.hpp>
 
@@ -17,6 +18,13 @@ namespace
 bool float_exact(double v)
 {
     return static_cast<double>(static_cast<float>(v)) == v || std::isnan(v);
+}
+
+// Removes the first @p n values of each.
+void erase_first(size_t n, std::initializer_list<std::vector<float>*> values)
+{
+    for (std::vector<float>* v : values)
+        v->erase(v->begin(), v->begin() + static_cast<std::ptrdiff_t>(std::min(n, v->size())));
 }
 
 // Mean of the finite values of one coordinate, so that a gap in the data does not
@@ -151,6 +159,16 @@ void LineSeries3D::append(double x, double y, double z)
     dirty_ = true;
 }
 
+size_t LineSeries3D::trim_to_max_points(size_t max_points)
+{
+    const size_t n = point_count();
+    if (n <= max_points)
+        return 0;
+    erase_first(n - max_points, {&x_, &y_, &z_});
+    dirty_ = true;
+    return n - max_points;
+}
+
 vec3 LineSeries3D::compute_centroid() const
 {
     return points_centroid(*this);
@@ -178,6 +196,24 @@ void ScatterSeries3D::append(double x, double y, double z)
     y_.append(y);
     z_.append(z);
     dirty_ = true;
+}
+
+size_t ScatterSeries3D::trim_to_max_points(size_t max_points)
+{
+    const size_t n = point_count();
+    if (n <= max_points)
+        return 0;
+    if (color_values_.size() == n)
+    {
+        erase_first(n - max_points, {&color_values_});
+        if (!colormap_set_)
+            recompute_colormap_range();
+    }
+    if (sizes_.size() == n)
+        erase_first(n - max_points, {&sizes_});
+    erase_first(n - max_points, {&x_, &y_, &z_});
+    dirty_ = true;
+    return n - max_points;
 }
 
 ScatterSeries3D& ScatterSeries3D::color_values(std::span<const float> values)

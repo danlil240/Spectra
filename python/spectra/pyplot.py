@@ -460,11 +460,14 @@ def tight_layout(*args, **kwargs) -> None:
 def savefig(fname, dpi=None, format=None, **kwargs):
     """Save the current figure.  ``dpi`` scales a ``figsize`` figure like matplotlib.
 
-    ``width`` / ``height`` (pixels) and ``theme`` are Spectra extensions.
+    ``width`` / ``height`` (pixels), ``theme`` and ``vectors_only`` are Spectra
+    extensions.
     """
     width = int(kwargs.pop("width", 0))
     height = int(kwargs.pop("height", 0))
     theme = kwargs.pop("theme", None)   # None: light, like a matplotlib file
+    transparent = bool(kwargs.pop("transparent", False))
+    vectors_only = bool(kwargs.pop("vectors_only", False))
     kwargs.pop("bbox_inches", None)  # layout is always tight
     _ignore("savefig", kwargs)
     if dpi is not None and dpi != "figure" and not (width or height):
@@ -472,7 +475,8 @@ def savefig(fname, dpi=None, format=None, **kwargs):
         if w is not None and w.figsize is not None:
             width = int(round(w.figsize[0] * float(dpi)))
             height = int(round(w.figsize[1] * float(dpi)))
-    return _sp.savefig(fname, width=width, height=height, format=format, theme=theme)
+    return _sp.savefig(fname, width=width, height=height, format=format, theme=theme,
+                       transparent=transparent, vectors_only=vectors_only)
 
 
 # ─── Labels and limits ───────────────────────────────────────────────────────

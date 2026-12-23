@@ -466,6 +466,15 @@ void App::run_multiproc()
     // lists the figures (title, window group, live rate) and the knobs.
     // sent_docs keeps the document the windows have, without the samples.
     std::unordered_map<FigureId, ipc::FigureDocument> sent_docs;
+    std::unordered_map<uint64_t, ipc::SentSamples>    sent_samples;   // by Series::instance_id()
+    const auto                                        all_sent = [&](const Figure& fig)
+    {
+        for (const Series* s : doc::document_series(fig))
+        {
+            sent_samples[s->instance_id()] = ipc::SentSamples(*s);
+            const_cast<Series*>(s)->clear_dirty();
+        }
+    };
     auto send_document = [&](const ipc::FigureDocument& d)
     {
         for (const auto& m : ipc::document_messages(d, session_id, window_id, 1))
@@ -496,6 +505,7 @@ void App::run_multiproc()
             d->window_group = entry.window_group;
             d->live_fps     = entry.live_fps;
             send_document(*d);
+            all_sent(*fig);
             d->samples.clear();
             sent_docs[id] = std::move(*d);
         }
@@ -561,7 +571,16 @@ void App::run_multiproc()
     };
     PlaybackClocks playback_clocks(mono_seconds());
     for (auto id : registry_.all_ids())
-        playback_clocks.add(id, group_of[id]);
+    {
+        const Figure* fig   = registry_.get(id);
+        const auto    group = group_of[id];
+        // A window opens with the first figure of its group in front.
+        const Figure* front = group ? registry_.get(window_groups[group - 1].front()) : fig;
+        playback_clocks.add(id,
+                            group,
+                            front && !front->has_animation(),
+                            !fig || fig->anim_duration() <= 0.0f);
+    }
     auto apply_app_diff = [&](const ipc::StateDiffPayload& diff)
     {
         for (const auto& op : diff.ops)
@@ -605,8 +624,7 @@ void App::run_multiproc()
                     full->window_group = sent.window_group;
                     full->live_fps     = sent.live_fps;
                     send_document(*full);
-                    for (const Series* s : doc::document_series(fig))
-                        const_cast<Series*>(s)->clear_dirty();
+                    all_sent(fig);
                     sent.doc = std::move(full->doc);
                     return;
                 }
@@ -619,7 +637,7 @@ void App::run_multiproc()
         {
             if (s->is_dirty())
             {
-                for (auto& block : ipc::series_samples(*s, index))
+                for (auto& block : ipc::changed_samples(*s, index, sent_samples[s->instance_id()]))
                     conn->send(ipc::samples_message(sent.figure_id,
                                                     std::move(block),
                                                     session_id,

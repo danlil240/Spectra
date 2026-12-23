@@ -14,6 +14,18 @@
 namespace spectra::adapters::ros2
 {
 
+void GridDisplay::on_enable(const DisplayContext&)
+{
+    status_      = DisplayStatus::Ok;
+    status_text_ = "Ready";
+}
+
+void GridDisplay::on_disable()
+{
+    status_      = DisplayStatus::Disabled;
+    status_text_ = "Disabled";
+}
+
 std::string GridDisplay::serialize_config_blob() const
 {
     return std::format(

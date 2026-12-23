@@ -424,7 +424,7 @@ void Axes::xlim(double min, double max)
     if (!std::isfinite(min) || !std::isfinite(max))
         return;   // nothing can be drawn between them
     presented_buffer_following_ = false;
-    xlim_                       = AxisLimits{min, max};
+    xlim_                       = widened(min, max);
     if (event_system_)
     {
         auto xl = x_limits();
@@ -455,7 +455,7 @@ void Axes::ylim(double min, double max)
     // streaming time window while locking or zooming the Y axis manually.
     if (!std::isfinite(min) || !std::isfinite(max))
         return;
-    ylim_ = AxisLimits{min, max};
+    ylim_ = widened(min, max);
     if (event_system_)
     {
         auto xl = x_limits();

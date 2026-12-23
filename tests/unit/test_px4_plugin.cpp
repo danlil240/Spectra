@@ -16,6 +16,7 @@
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <random>
 #include <string>
 #include <thread>
 #include <vector>
@@ -114,9 +115,11 @@ class Px4PluginTest : public ::testing::Test
    protected:
     void SetUp() override
     {
+        // Its own folder: another run of this test may be at work on the same machine.
         dir_ = std::filesystem::temp_directory_path()
                / (std::string("spectra_px4_plugin_")
-                  + ::testing::UnitTest::GetInstance()->current_test_info()->name());
+                  + ::testing::UnitTest::GetInstance()->current_test_info()->name() + "_"
+                  + std::to_string(std::random_device{}()));
         std::filesystem::remove_all(dir_);
         std::filesystem::create_directories(dir_);
         host_.config_dir_ = dir_.string();

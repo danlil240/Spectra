@@ -1902,3 +1902,72 @@ TEST(SvgExport, HugeSortedLineIsSimplified)
     const std::string curve_svg = SvgExporter::to_string(curve);
     EXPECT_GT(curve_svg.size(), 39000u * 6u);   // every point is still there
 }
+
+// ─── Large series ───────────────────────────────────────────────────────────
+
+namespace spectra
+{
+namespace
+{
+
+// A spiral of n points on which most markers sit on top of others; x is not sorted.
+std::pair<std::vector<double>, std::vector<double>> spiral(size_t n)
+{
+    std::vector<double> x(n);
+    std::vector<double> y(n);
+    for (size_t i = 0; i < n; ++i)
+    {
+        const double u = static_cast<double>(i) / static_cast<double>(n - 1);
+        x[i]           = u * std::cos(40.0 * u);
+        y[i]           = u * std::sin(40.0 * u);
+    }
+    return {x, y};
+}
+
+size_t markers_in(const std::string& svg)
+{
+    size_t count = 0;
+    for (size_t pos = 0; (pos = svg.find("<use ", pos)) != std::string::npos; ++pos)
+        ++count;
+    return count;
+}
+
+std::string export_spiral(size_t n, bool scatter, float opacity = 1.0f)
+{
+    const auto [x, y] = spiral(n);
+    Figure fig({.width = 800, .height = 600});
+    auto&  ax = fig.subplot(1, 1, 1);
+    if (scatter)
+        ax.scatter(std::span<const double>(x), std::span<const double>(y))
+            .marker_style(MarkerStyle::FilledCircle)
+            .opacity(opacity);
+    else
+        ax.line(std::span<const double>(x), std::span<const double>(y));
+    ax.xlim(-1.1, 1.1);
+    ax.ylim(-1.1, 1.1);
+    fig.compute_layout();
+    return SvgExporter::to_string(fig);
+}
+
+}   // namespace
+
+TEST(SvgExport, HiddenMarkersOfALargeScatterAreLeftOut)
+{
+    const size_t large = markers_in(export_spiral(300000, true));
+    EXPECT_LT(large, 30000u);
+    // The curve is about 5000 px long: it has no holes.
+    EXPECT_GT(large, 2500u);
+    // Small plots are written point by point, and so are translucent markers,
+    // which add up.
+    EXPECT_EQ(markers_in(export_spiral(5000, true)), 5000u);
+    EXPECT_EQ(markers_in(export_spiral(30000, true, 0.2f)), 30000u);
+}
+
+TEST(SvgExport, ALongPathIsAsShortAsItLooks)
+{
+    const std::string small = export_spiral(20000, false);
+    const std::string large = export_spiral(300000, false);
+    EXPECT_LT(large.size(), small.size() * 3 / 2);
+}
+
+}   // namespace spectra

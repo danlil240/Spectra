@@ -709,6 +709,81 @@ void emit_stroke_path(SceneContext&      c,
     c.w.path(6, d, s);
 }
 
+// Above this many points an export leaves out what cannot be seen.
+constexpr size_t THIN_POINTS = 20000;
+
+// The opaque markers that can be seen: of those within about a pixel of each
+// other (a quarter of a larger marker) only the one on top.  A million points
+// gave a file that no viewer opens.
+std::vector<uint32_t> visible_markers(std::span<const float> x,
+                                      std::span<const float> y,
+                                      const DataToSvg&       m,
+                                      double                 x_offset,
+                                      double                 y_offset,
+                                      float                  size,
+                                      float                  margin)
+{
+    const double          cell = std::max(1.0, 0.25 * static_cast<double>(size));
+    const double          left = m.vp_x - margin;
+    const double          top  = m.vp_y - margin;
+    const auto            cols = static_cast<size_t>((m.vp_w + 2.0 * margin) / cell) + 1;
+    const auto            rows = static_cast<size_t>((m.vp_h + 2.0 * margin) / cell) + 1;
+    std::vector<bool>     taken(cols * rows, false);
+    std::vector<uint32_t> keep;
+    for (size_t i = x.size(); i-- > 0;)   // the last one drawn is on top
+    {
+        if (!std::isfinite(x[i]) || !std::isfinite(y[i]))
+            continue;
+        const double col = (m.map_x(x_offset + x[i]) - left) / cell;
+        const double row = (m.map_y(y_offset + y[i]) - top) / cell;
+        if (!(col >= 0.0 && row >= 0.0 && col < static_cast<double>(cols)
+              && row < static_cast<double>(rows)))
+            continue;
+        const size_t at = static_cast<size_t>(row) * cols + static_cast<size_t>(col);
+        if (taken[at])
+            continue;
+        taken[at] = true;
+        keep.push_back(static_cast<uint32_t>(i));
+    }
+    std::reverse(keep.begin(), keep.end());
+    return keep;
+}
+
+// The vertices of a line in any order of x (a path, a loop) without those less
+// than a quarter pixel from the one before.  Ends and gaps (NaN) stay.
+std::vector<uint32_t> distinct_vertices(std::span<const float> x,
+                                        std::span<const float> y,
+                                        const DataToSvg&       m,
+                                        double                 x_offset,
+                                        double                 y_offset)
+{
+    constexpr double      MIN_STEP = 0.25;
+    std::vector<uint32_t> keep;
+    const size_t          n    = std::min(x.size(), y.size());
+    bool                  have = false;
+    double                px   = 0.0;
+    double                py   = 0.0;
+    const auto            gap  = [&](size_t i) { return !std::isfinite(x[i]) || !std::isfinite(y[i]); };
+    for (size_t i = 0; i < n; ++i)
+    {
+        if (gap(i))
+        {
+            keep.push_back(static_cast<uint32_t>(i));
+            have = false;
+            continue;
+        }
+        const double cx = m.map_x(x_offset + x[i]);
+        const double cy = m.map_y(y_offset + y[i]);
+        if (have && i + 1 < n && !gap(i + 1) && std::hypot(cx - px, cy - py) < MIN_STEP)
+            continue;
+        keep.push_back(static_cast<uint32_t>(i));
+        px   = cx;
+        py   = cy;
+        have = true;
+    }
+    return keep;
+}
+
 // Instanced markers.  `colors`, when non-empty, gives a per-point colour.
 // `borrow` false: x/y point at storage that dies before the list is replayed
 // (rebuilt geometry, derived head tips), so the points are copied through
@@ -738,7 +813,26 @@ void emit_markers(SceneContext&             c,
     g.style.stroke_opacity = alpha;
     c.w.begin_group(g);
     VectorStyle plain;
-    if (colors.empty() && borrow)
+    // Translucent markers add up: every one of them counts.
+    const bool opaque = alpha >= 1.0f
+                        && std::all_of(colors.begin(),
+                                       colors.end(),
+                                       [](const Color& p) { return p.a >= 1.0f; });
+    if (n > THIN_POINTS && opaque)
+    {
+        for (const uint32_t i :
+             visible_markers(x.first(n), y.first(n), m, x_offset, y_offset, size, margin))
+        {
+            VectorStyle own;
+            if (i < colors.size())
+            {
+                own.color   = colors[i];
+                own.opacity = 1.0f;
+            }
+            c.w.use_marker(8, id, m.map_x(x_offset + x[i]), m.map_y(y_offset + y[i]), own);
+        }
+    }
+    else if (colors.empty() && borrow)
     {
         // One series call: the sink maps the points itself (draw_sink.cpp).
         c.w.marker_series(8,
@@ -1023,6 +1117,16 @@ void emit_line_path(SceneContext&          c,
             kx.reserve(keep.size());
             ky.reserve(keep.size());
             for (const uint32_t i : keep)
+            {
+                kx.push_back(lx[i]);
+                ky.push_back(ly[i]);
+            }
+            lx = kx;
+            ly = ky;
+        }
+        else if (lx.size() > THIN_POINTS)
+        {
+            for (const uint32_t i : distinct_vertices(lx, ly, m, xoff, yoff))
             {
                 kx.push_back(lx[i]);
                 ky.push_back(ly[i]);

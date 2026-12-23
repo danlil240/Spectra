@@ -70,12 +70,16 @@ using BestInstanceFn = std::function<uint8_t(const std::string& topic)>;
 // the first source.  Groups left empty are removed.  Live fields are not
 // touched.  A field of the comparison log (log_id 1) is looked up with
 // `has_field_comparison` (empty: with `has_field`).  Returns how many log
-// fields were settled.
+// fields were settled; `not_found` gets the names of the others.
 size_t resolve_preset_fields(std::vector<SubplotGroup>& groups,
                              const HasFieldFn&          has_field,
                              bool                       drop_missing,
                              const HasFieldFn&          has_field_comparison     = {},
                              const BestInstanceFn&      best_instance            = {},
-                             const BestInstanceFn&      best_instance_comparison = {});
+                             const BestInstanceFn&      best_instance_comparison = {},
+                             std::vector<std::string>*  not_found                = nullptr);
+
+// " (a, b, c and 4 more)", or nothing.
+std::string px4_name_list(const std::vector<std::string>& names, size_t most = 3);
 
 }   // namespace spectra::px4

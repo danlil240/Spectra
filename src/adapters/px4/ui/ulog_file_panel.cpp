@@ -265,8 +265,29 @@ void ULogFilePanel::draw_metadata()
         ImGui::Text("System: %s", sys_name.c_str());
     if (!ver_hw.empty())
         ImGui::Text("Hardware: %s", ver_hw.c_str());
+    if (metadata_of_ != reader_.generation())
+    {
+        metadata_of_ = reader_.generation();
+        release_text_.clear();
+        if (const auto release = reader_.info("ver_sw_release"))
+            if (const auto* v = std::get_if<uint32_t>(&release->value))
+                release_text_ = px4_release_text(*v);
+        airframe_text_.clear();
+        for (const ULogParameter& p : reader_.parameters())
+            if (p.key == "SYS_AUTOSTART" && !p.is_float)
+                airframe_text_ = std::to_string(p.value_int);
+        utc_start_text_.clear();
+        if (const auto utc = utc_at_us(reader_, span ? span->first_s : meta.start_time_sec()))
+            utc_start_text_ = utc_text(*utc);
+    }
+    if (!release_text_.empty())
+        ImGui::Text("PX4 release: %s", release_text_.c_str());
     if (!ver_sw.empty())
         ImGui::Text("Software: %s", ver_sw.c_str());
+    if (!airframe_text_.empty())
+        ImGui::Text("Airframe (SYS_AUTOSTART): %s", airframe_text_.c_str());
+    if (!utc_start_text_.empty())
+        ImGui::Text("Log start: %s", utc_start_text_.c_str());
 #endif
 }
 
@@ -752,9 +773,11 @@ void ULogFilePanel::draw_params_table()
                               | ImGuiTableFlags_ScrollY))
     {
         ImGui::TableSetupScrollFreeze(0, 1);
+        // Wide enough for any name (16 characters at most).
         ImGui::TableSetupColumn("Name",
-                                ImGuiTableColumnFlags_DefaultSort,
-                                0.0f,
+                                ImGuiTableColumnFlags_DefaultSort
+                                    | ImGuiTableColumnFlags_WidthFixed,
+                                ImGui::CalcTextSize("MPC_MANTHR_MIN_X").x,
                                 static_cast<ImGuiID>(ParamSortColumn::Name));
         ImGui::TableSetupColumn("Type", 0, 0.0f, static_cast<ImGuiID>(ParamSortColumn::Type));
         ImGui::TableSetupColumn("Value", 0, 0.0f, static_cast<ImGuiID>(ParamSortColumn::Value));

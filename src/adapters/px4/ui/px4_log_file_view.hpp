@@ -85,7 +85,7 @@ class Px4LogFileView final : public ui::logs::LogFileView
     // Draws the preset `name` into a new figure (the panel's FigureFactory).
     bool               apply_preset(const std::string& name);
     const std::string& presets_dir() const { return presets_dir_; }
-    // Draws `groups` into a new figure titled "`name` - <log>".
+    // Draws `groups` into a new figure titled `name`.
     bool draw_layout(const std::string& name, std::vector<SubplotGroup> groups);
     // The layout of `figure`, and saving it as a preset (replacing one of that
     // name).  Built-in presets cannot be renamed or deleted.
@@ -147,6 +147,8 @@ class Px4LogFileView final : public ui::logs::LogFileView
    private:
     // An empty subplot of `figure`, or of a new figure titled `title`.
     Axes*                 new_subplot(Figure* figure, const std::string& title);
+    // `what`, with the log's name when several are open.
+    std::string           figure_title(const std::string& what) const;
     void                  apply_time_offset();
     std::optional<double> origin_offset(TimeOrigin origin) const;
     // Tells the ULog panel which log is compared, if any.

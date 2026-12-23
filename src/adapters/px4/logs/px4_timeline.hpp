@@ -228,6 +228,9 @@ std::optional<double> origin_offset_s(const ULogReader&  reader,
                                       const Px4Timeline& timeline,
                                       TimeOrigin         origin);
 
+// UTC in microseconds since 1970 at `boot_s`, from the same GPS sample; nothing without one.
+std::optional<int64_t> utc_at_us(const ULogReader& reader, double boot_s);
+
 // "Boot", "Log start", "Arming", "UTC" (menu text) and the X axis label
 // ("Time since arming (s)").
 const char* time_origin_name(TimeOrigin origin);

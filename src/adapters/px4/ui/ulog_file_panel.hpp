@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -246,6 +247,11 @@ class ULogFilePanel
     uint64_t              param_rows_other_generation_{static_cast<uint64_t>(-1)};
     ParamFilter           param_filter_;
     ParamFilter           param_filter_applied_;
+    // Texts of the Metadata tab, for the log of this generation.
+    std::optional<uint64_t> metadata_of_;
+    std::string             release_text_;
+    std::string             airframe_text_;
+    std::string             utc_start_text_;
     char                  param_text_buf_[96]{};
     char                  param_export_path_[512]{};
     std::string           param_export_status_;

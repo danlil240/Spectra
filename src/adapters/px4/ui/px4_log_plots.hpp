@@ -141,7 +141,7 @@ struct Px4PresetPlot
     std::vector<Derived>     derived;
     std::vector<Axes*>       time_axes;    // the subplots on the log's time axis
     size_t                   groups{0};    // subplots drawn
-    size_t                   missing{0};   // preset fields this log does not hold
+    std::vector<std::string> missing;      // preset fields this log does not hold
     std::vector<std::string> warnings;     // e.g. a field too short for a spectrum
 };
 
@@ -161,7 +161,7 @@ struct Px4PlotSources
 inline constexpr const char* kComparisonPrefix = "B: ";
 
 // Draws `groups` (a preset, see px4_presets.hpp) into the empty `figure`: the
-// fields are resolved against `log` (missing ones are dropped and counted, an
+// fields are resolved against `log` (missing ones are dropped and named, an
 // unnamed instance reads the best one), then one subplot per group that kept a
 // field.  Time subplots show the fields (right_axis ones on the twin axis);
 // Spectrum, Spectrogram and Trajectory subplots show what is derived from them.
@@ -181,6 +181,10 @@ SubplotGroup  px4_group_keys(const SubplotGroup& g);
 
 // North over East of the local position, with its setpoint when it is logged.
 SubplotGroup px4_trajectory_group(const Px4LogFields& log);
+
+// A subplot of `figure` without data: one that is there, or a new one below the others.  Null
+// when the figure takes no more.
+Axes* empty_subplot(Figure& figure);
 
 // ─── Navigation ──────────────────────────────────────────────────────────
 

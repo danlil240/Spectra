@@ -319,7 +319,7 @@ TEST_F(Px4LogPlotsTest, PresetFigureHasOneSubplotPerGroupThatTheLogHolds)
 
     // Voltage and current are logged; the charge group's fields are not.
     EXPECT_EQ(out.groups, 1u);
-    EXPECT_GE(out.missing, 1u);
+    EXPECT_GE(out.missing.size(), 1u);
     ASSERT_EQ(fig.axes().size(), 1u);
     Axes& ax = *fig.axes().front();
     EXPECT_EQ(ax.title(), "Battery voltage and current");
@@ -346,7 +346,7 @@ TEST_F(Px4LogPlotsTest, PresetFigureDrawsSpectrumAndSpectrogramGroups)
     Px4PresetPlot      out = plot_px4_preset(fig, s.groups, log);
 
     EXPECT_EQ(out.groups, 3u);
-    EXPECT_EQ(out.missing, 1u);
+    EXPECT_EQ(out.missing, std::vector<std::string>{"nothing.x"});
     ASSERT_EQ(fig.axes().size(), 3u);
     EXPECT_EQ(out.time_axes.size(), 1u);   // decorations go on the time subplot only
 

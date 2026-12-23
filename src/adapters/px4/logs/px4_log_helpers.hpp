@@ -54,7 +54,11 @@ std::string stable_label(std::string_view display, std::string_view id);
 std::string live_channel_label(std::string_view channel, size_t field_count, double rate_hz = -1.0);
 
 // Selectable label for a live telemetry field, e.g. "roll = 0.1234 rad".
-std::string live_field_label(std::string_view field, double value, std::string_view unit = {});
+// `whole`: the field only holds whole numbers, shown without decimals.
+std::string live_field_label(std::string_view field,
+                             double           value,
+                             std::string_view unit  = {},
+                             bool             whole = false);
 
 // ---------------------------------------------------------------------------
 // Status bar line
@@ -249,6 +253,12 @@ std::vector<size_t> filter_parameter_order(std::span<const ParamRow> rows,
 
 // "0.150000" for a float, "3" for an integer parameter.
 std::string parameter_value_text(double value, bool is_float);
+
+// "1.15.2", "1.16.0 beta 3" from a ver_sw_release record (0xMMmmpptt); empty for 0.
+std::string px4_release_text(uint32_t ver_sw_release);
+
+// "2026-03-01 12:00:15 UTC" from microseconds since 1970.
+std::string utc_text(int64_t utc_us);
 
 // The value of an information record; its size when it is binary data.
 std::string info_value_text(const ULogInfoMessage& info);

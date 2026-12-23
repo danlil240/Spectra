@@ -201,6 +201,7 @@ class Px4LogView
         bool                       events{false};
         double                     offset{0.0};
         std::optional<double>      mark;
+        std::optional<std::string> xlabel;   // the time label as last set by the view
     };
     struct Spectrogram
     {
@@ -214,6 +215,7 @@ class Px4LogView
     // Moves the series of this log on `ax` to the time offset.
     bool shift_series(Axes& ax);
     void apply_time_offset(Figure& figure);
+    void label_time_axes(Figure& figure);
     // The time offset the spectrogram on `ax` is drawn with.
     double image_offset(const Axes& ax) const;
 

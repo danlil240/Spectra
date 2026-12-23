@@ -314,7 +314,7 @@ TEST_F(Px4PluginTest, StartedForPx4ItOpensTheCommandLine)
     ui::logs::LogBrowserPanel* logs = w.log_browser();
     ASSERT_EQ(logs->files().size(), 1u);
     EXPECT_EQ(ui_[0]->title_document(), "px4_fixture.ulg");
-    EXPECT_EQ(figure_titles_, std::vector<std::string>{"Flight Overview - px4_fixture.ulg"});
+    EXPECT_EQ(figure_titles_, std::vector<std::string>{"Flight Overview"});
     ASSERT_TRUE(ui_[0]->app_shell->panels().find("px4.mavlink")->visible());
     // The logs are beside the plots, not over them.
     EXPECT_GT(ui_[0]->app_shell->panels().find("core.logs")->dock_share(), 0.0f);
@@ -332,18 +332,24 @@ TEST_F(Px4PluginTest, StartedForPx4ItOpensTheCommandLine)
     EXPECT_EQ(ui_[0]->title_app_name, "Spectra");
 }
 
-// In a Spectra started for itself, opening a log draws nothing by itself.
-TEST_F(Px4PluginTest, InSpectraALogIsOnlyListed)
+// In a Spectra started for itself, a log opened in an empty window shows its usual plots; the
+// figures of a window in use are left alone.
+TEST_F(Px4PluginTest, InSpectraALogIsDrawnInAnEmptyWindow)
 {
     NativePluginLoader& loader = load();
     WindowHost&         w      = window(0);
     wire_files(0);
     loader.attach_window(w);
-    ASSERT_TRUE(w.open_path(SPECTRA_SOURCE_DIR "/tests/data/ulog/px4_fixture.ulg"));
+    ASSERT_TRUE(w.open_path(kLog));
     ui_[0]->run_background_ticks();
-    EXPECT_TRUE(figure_titles_.empty());
+    EXPECT_EQ(figure_titles_, std::vector<std::string>{"Flight Overview"});
     EXPECT_EQ(ui_[0]->title_app_name, "Spectra");
     EXPECT_EQ(ui_[0]->app_shell->panels().find("core.logs")->dock_share(), 0.0f);
+
+    ASSERT_FALSE(w.shown_figures().empty());
+    ASSERT_TRUE(w.open_path(second_log()));
+    ui_[0]->run_background_ticks();
+    EXPECT_EQ(figure_titles_.size(), 1u);
 }
 
 TEST_F(Px4PluginTest, ACommandLineItCannotReadIsReported)
@@ -467,7 +473,7 @@ TEST_F(Px4PluginTest, ALastLogThatIsAwayIsNotForgotten)
 
     ASSERT_TRUE(w.open_path(kLog));
     ui_[0]->run_background_ticks();
-    EXPECT_EQ(figure_titles_, std::vector<std::string>{"Last session - px4_fixture.ulg"});
+    EXPECT_EQ(figure_titles_, std::vector<std::string>{"Last session"});
     EXPECT_EQ(saved_session().find("/no/such.ulg"), std::string::npos);
 }
 
@@ -491,7 +497,7 @@ TEST_F(Px4PluginTest, ALogAfterALiveSessionGetsItsUsualPlots)
         "groups": [{"title": "Roll", "fields": [
             {"topic": "ATTITUDE", "field": "roll", "live": true}]}]})";
     restart({kLog});
-    EXPECT_EQ(figure_titles_, std::vector<std::string>{"Flight Overview - px4_fixture.ulg"});
+    EXPECT_EQ(figure_titles_, std::vector<std::string>{"Flight Overview"});
 }
 
 // The alignment of the last two logs says nothing about two others.
@@ -569,7 +575,7 @@ TEST_F(Px4PluginTest, ASecondLogThatCannotBeReadSaysWhy)
     ASSERT_EQ(ui_[0]->toasts.size(), 1u);
     EXPECT_EQ(ui_[0]->toasts.toasts()[0].detail.find("Opened"), std::string::npos)
         << ui_[0]->toasts.toasts()[0].detail;
-    EXPECT_EQ(figure_titles_, std::vector<std::string>{"Flight Overview - px4_fixture.ulg"});
+    EXPECT_EQ(figure_titles_, std::vector<std::string>{"Flight Overview"});
 }
 
 // The next log has none of the fields of the last plots: it gets its usual ones.
@@ -582,7 +588,7 @@ TEST_F(Px4PluginTest, ASessionWithoutItsLogStartsEmpty)
     EXPECT_TRUE(figure_titles_.empty());
     ASSERT_TRUE(w.open_path(kLog));
     ui_[0]->run_background_ticks();
-    EXPECT_EQ(figure_titles_, std::vector<std::string>{"Flight Overview - px4_fixture.ulg"});
+    EXPECT_EQ(figure_titles_, std::vector<std::string>{"Flight Overview"});
 }
 
 // The link, its switches and the window of the last run are used again, unless
@@ -627,7 +633,7 @@ TEST_F(Px4PluginTest, ALastSessionWithoutItsSecondLogShowsTheFirst)
             {"topic": "battery_status", "field": "voltage_v", "log": 1}]}]})";
     WindowHost& w = restart({});
     ASSERT_EQ(w.log_browser()->files().size(), 1u);
-    EXPECT_EQ(figure_titles_, std::vector<std::string>{"Last session - px4_fixture.ulg"});
+    EXPECT_EQ(figure_titles_, std::vector<std::string>{"Last session"});
     const auto figures = registry_.all_ids();
     ASSERT_FALSE(figures.empty());
     const auto& axes = registry_.get(figures.back())->axes();
@@ -658,7 +664,7 @@ TEST_F(Px4PluginTest, ADamagedSessionIsReportedAndLeftAside)
 {
     std::ofstream(dir_ / "px4_session.json") << "{ not json";
     restart({kLog});
-    EXPECT_EQ(figure_titles_, std::vector<std::string>{"Flight Overview - px4_fixture.ulg"});
+    EXPECT_EQ(figure_titles_, std::vector<std::string>{"Flight Overview"});
     ASSERT_EQ(ui_[0]->toasts.size(), 1u);
     EXPECT_EQ(ui_[0]->toasts.toasts()[0].title, "Session not restored");
 }

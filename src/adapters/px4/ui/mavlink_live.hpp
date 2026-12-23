@@ -198,9 +198,12 @@ class MavlinkLive
     void draw();
 
     // Plots a field the user double-clicked in the panel (an empty field: the
-    // whole channel).  Without it the panel only shows the values.
-    using PlotFn = std::function<
-        void(uint32_t connection, const std::string& channel, const std::string& field)>;
+    // whole channel); with Shift into a new subplot.  Without it the panel only shows the
+    // values.
+    using PlotFn = std::function<void(uint32_t           connection,
+                                      const std::string& channel,
+                                      const std::string& field,
+                                      bool               new_subplot)>;
     void set_plot_request(PlotFn fn) { plot_request_ = std::move(fn); }
 
    private:

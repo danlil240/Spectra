@@ -23,7 +23,6 @@
 #include "adapters/px4/logs/px4_session.hpp"
 #include "adapters/px4/ui/ulog_file_panel.hpp"
 #include "io/logs/ulog_log_reader.hpp"
-#include "ui/figures/subplot_ops.hpp"
 #include "ui/logs/log_browser_panel.hpp"
 #include "ui/overlay/canvas_overlay_layer.hpp"
 #include "ui/overlay/crosshair_mapping.hpp"
@@ -122,7 +121,7 @@ LineSeries* Px4LogFileView::plot_field_in_new_subplot(const std::string& topic,
                                                       uint8_t            multi_id,
                                                       Figure*            figure)
 {
-    Axes* ax = new_subplot(figure, topic + " - " + name_);
+    Axes* ax = new_subplot(figure, figure_title(topic));
     return ax ? plot_field(topic, path, multi_id, ax) : nullptr;
 }
 
@@ -135,12 +134,7 @@ Axes* Px4LogFileView::new_subplot(Figure* figure, const std::string& title)
         browser_.set_status("No figure to plot in", true);
         return nullptr;
     }
-    if (figure->axes().empty())
-        return &figure->subplot(1, 1, 1);
-    for (auto& ax : figure->axes_mut())
-        if (ax && ax->series().empty())
-            return ax.get();
-    Axes* ax = add_subplot(*figure, figure->axes().back().get(), /*right=*/false);
+    Axes* ax = empty_subplot(*figure);
     if (!ax)
         browser_.set_status("This figure takes no further plots", true);
     return ax;
@@ -224,6 +218,11 @@ bool Px4LogFileView::apply_preset(const std::string& name)
     return draw_layout(name, std::move(s.groups));
 }
 
+std::string Px4LogFileView::figure_title(const std::string& what) const
+{
+    return browser_.files().size() > 1 ? what + " - " + name_ : what;
+}
+
 bool Px4LogFileView::draw_layout(const std::string& name, std::vector<SubplotGroup> groups)
 {
     Px4LogFileView* const other = comparison();
@@ -253,7 +252,7 @@ bool Px4LogFileView::draw_layout(const std::string& name, std::vector<SubplotGro
         }
     }
 
-    Figure* figure = browser_.new_figure(name + " - " + name_);
+    Figure* figure = browser_.new_figure(figure_title(name));
     if (!figure)
     {
         browser_.set_status("No figure to draw preset " + name + " in", true);
@@ -262,8 +261,10 @@ bool Px4LogFileView::draw_layout(const std::string& name, std::vector<SubplotGro
     const Px4PresetPlot out =
         view_.plot_preset(*figure, std::move(groups), other ? &other->view_ : nullptr, live_.plot);
     std::string msg = name + ": " + std::to_string(out.groups) + " plots";
-    if (out.missing > 0)
-        msg += ", " + std::to_string(out.missing) + " fields not in this log";
+    if (!out.missing.empty())
+        msg += ", " + std::to_string(out.missing.size())
+               + (out.missing.size() == 1 ? " field" : " fields") + " not in this log"
+               + px4_name_list(out.missing);
     if (!out.warnings.empty())
         msg += ". " + out.warnings.front();
     browser_.set_status(std::move(msg), false);
@@ -531,7 +532,7 @@ bool Px4LogFileView::add_formula(const std::string& label,
         return false;
     // Without a label the plot names the fields, not the whole expression.
     const std::string name = label.empty() ? formula_short_label(text) : label;
-    Axes*             ax   = new_subplot(figure, name + " - " + name_);
+    Axes*             ax   = new_subplot(figure, figure_title(name));
     if (!ax)
     {
         error = browser_.status();
@@ -563,7 +564,7 @@ bool Px4LogFileView::add_trajectory(Figure* figure)
                 browser_.set_status("The trajectory is shown already", false);
                 return true;
             }
-    Axes* ax = new_subplot(figure, "Trajectory - " + name_);
+    Axes* ax = new_subplot(figure, figure_title("Trajectory"));
     if (!ax)
         return false;
     view_.plot_group(*ax, px4_trajectory_group(view_.fields()));
@@ -839,7 +840,7 @@ void Px4LogFileView::draw(Figure* figure)
         saved_menu_  = list_preset_files(presets_dir_);
         name_buf_[0] = '\0';
         rename_from_.clear();
-        ImGui::OpenPopup("##px4_presets");
+        open_menu_below("##px4_presets");
     }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Draw a plot preset of this log in a new figure, or save these plots");
@@ -882,7 +883,7 @@ void Px4LogFileView::draw(Figure* figure)
     const std::string time = std::string("Time: ") + time_origin_name(origin_);
     next_control(time.c_str());
     if (ImGui::Button((time + "###time").c_str()))
-        ImGui::OpenPopup("##px4_time");
+        open_menu_below("##px4_time");
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("What time 0 is on the plots of this log");
     if (ImGui::BeginPopup("##px4_time"))
@@ -892,7 +893,7 @@ void Px4LogFileView::draw(Figure* figure)
     }
     next_control("Compare...");
     if (ImGui::Button("Compare..."))
-        ImGui::OpenPopup("##px4_compare");
+        open_menu_below("##px4_compare");
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Draw another open ULog against this one");
     if (ImGui::BeginPopup("##px4_compare"))
@@ -904,7 +905,7 @@ void Px4LogFileView::draw(Figure* figure)
     if (ImGui::Button("Add..."))
     {
         popup_error_.clear();
-        ImGui::OpenPopup("##px4_add");
+        open_menu_below("##px4_add");
     }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Plot a formula over logged fields, or the trajectory");

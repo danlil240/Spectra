@@ -15,6 +15,7 @@
 #include "adapters/px4/logs/px4_plot_kinds.hpp"
 #include "adapters/px4/logs/px4_presets.hpp"
 #include "math/spectrum_view.hpp"
+#include "ui/figures/subplot_ops.hpp"
 
 namespace spectra::px4
 {
@@ -330,7 +331,9 @@ void draw_trajectory_group(Axes& ax, const SubplotGroup& group, std::vector<Fiel
 }
 
 // Fields of `groups` the sources hold, settled to the topic and instance to read.
-void resolve_groups(std::vector<SubplotGroup>& groups, const Px4PlotSources& src)
+void resolve_groups(std::vector<SubplotGroup>& groups,
+                    const Px4PlotSources&      src,
+                    std::vector<std::string>&  missing)
 {
     const auto holds = [](const Px4LogFields* log) -> HasFieldFn
     {
@@ -347,17 +350,17 @@ void resolve_groups(std::vector<SubplotGroup>& groups, const Px4PlotSources& src
                           /*drop_missing=*/true,
                           holds(src.comparison),
                           best(src.log),
-                          best(src.comparison));
+                          best(src.comparison),
+                          &missing);
 }
 
-// Each time field once more, from the comparison log.  Returns how many.
-size_t add_comparison_fields(std::vector<SubplotGroup>& groups, const Px4LogFields& comparison)
+// Each time field once more, from the comparison log.
+void add_comparison_fields(std::vector<SubplotGroup>& groups, const Px4LogFields& comparison)
 {
     for (const auto& g : groups)
         for (const auto& f : g.fields)
             if (!f.live && f.log_id == 1)
-                return 0;   // the layout says where the comparison log goes
-    size_t added = 0;
+                return;   // the layout says where the comparison log goes
     for (auto& g : groups)
     {
         if (g.kind != SubplotKind::Time)
@@ -375,19 +378,17 @@ size_t add_comparison_fields(std::vector<SubplotGroup>& groups, const Px4LogFiel
             b.label = kComparisonPrefix + f.label;
             copies.push_back(std::move(b));
         }
-        added += copies.size();
         g.fields.insert(g.fields.end(),
                         std::make_move_iterator(copies.begin()),
                         std::make_move_iterator(copies.end()));
     }
-    return added;
 }
 
-// The samples of the group's fields.  A field that never has a value (a motor the
-// vehicle does not have is NaN) is left out and counted in `blank`.
-std::vector<FieldData> read_group(const SubplotGroup&   group,
-                                  const Px4PlotSources& src,
-                                  size_t&               blank)
+// The samples of the group's fields.  A field that cannot be read is named in `missing`; one
+// that never has a value (a motor the vehicle does not have is NaN) is left out.
+std::vector<FieldData> read_group(const SubplotGroup&       group,
+                                  const Px4PlotSources&     src,
+                                  std::vector<std::string>& missing)
 {
     std::vector<FieldData> data;
     for (const AutoPlotField& f : group.fields)
@@ -400,15 +401,15 @@ std::vector<FieldData> read_group(const SubplotGroup&   group,
         d.log   = log;
         if (!log->read(f.topic, f.field, f.array_idx, f.multi_id, d.times, d.values)
             || d.times.empty())
+        {
+            missing.push_back(px4_default_field_label(f.topic, f.key().path(), f.multi_id));
             continue;
+        }
         if (group.kind == SubplotKind::Time
             && std::all_of(d.values.begin(),
                            d.values.end(),
                            [](double v) { return std::isnan(v); }))
-        {
-            ++blank;
             continue;
-        }
         if (f.scale != 1.0)
             for (double& v : d.values)
                 v *= f.scale;
@@ -517,18 +518,11 @@ Px4PresetPlot plot_px4_group(Axes& ax, SubplotGroup group, const Px4PlotSources&
 {
     Px4PresetPlot             out;
     std::vector<SubplotGroup> one;
-    const size_t              wanted = group.fields.size();
     one.push_back(std::move(group));
-    resolve_groups(one, sources);
+    resolve_groups(one, sources, out.missing);
     if (one.empty())
-    {
-        out.missing = wanted;
         return out;
-    }
-    size_t                 blank = 0;
-    std::vector<FieldData> data  = read_group(one.front(), sources, blank);
-    const size_t           found = data.size() + blank;
-    out.missing                  = wanted > found ? wanted - found : 0;
+    std::vector<FieldData> data = read_group(one.front(), sources, out.missing);
     if (!data.empty() || has_live(one.front(), sources))
         draw_group(ax, one.front(), data, sources, out);
     return out;
@@ -546,15 +540,9 @@ Px4PresetPlot plot_px4_layout(Figure&                   figure,
                               const Px4PlotSources&     sources)
 {
     Px4PresetPlot out;
-
-    size_t wanted = 0;
-    for (const auto& g : groups)
-        for (const auto& f : g.fields)
-            if (!f.live || !sources.live)
-                ++wanted;
-    resolve_groups(groups, sources);
+    resolve_groups(groups, sources, out.missing);
     if (sources.comparison)
-        wanted += add_comparison_fields(groups, *sources.comparison);
+        add_comparison_fields(groups, *sources.comparison);
 
     Px4PlotSources reading = sources;
     Px4LogFields   log;
@@ -572,16 +560,12 @@ Px4PresetPlot plot_px4_layout(Figure&                   figure,
 
     // Read every field first: a group whose fields all fail to read is not drawn.
     std::vector<std::pair<const SubplotGroup*, std::vector<FieldData>>> drawn;
-    size_t                                                              kept = 0;
     for (const SubplotGroup& g : groups)
     {
-        size_t                 blank = 0;
-        std::vector<FieldData> data  = read_group(g, reading, blank);
-        kept += data.size() + blank;
+        std::vector<FieldData> data = read_group(g, reading, out.missing);
         if (!data.empty() || has_live(g, sources))
             drawn.emplace_back(&g, std::move(data));
     }
-    out.missing = wanted > kept ? wanted - kept : 0;
     if (drawn.empty())
         return out;
 
@@ -596,6 +580,16 @@ Px4PresetPlot plot_px4_layout(Figure&                   figure,
     for (size_t i = 1; i < out.time_axes.size(); ++i)
         out.time_axes[i]->sharex(*out.time_axes.front());
     return out;
+}
+
+Axes* empty_subplot(Figure& figure)
+{
+    if (figure.axes().empty())
+        return &figure.subplot(1, 1, 1);
+    for (auto& ax : figure.axes_mut())
+        if (ax && ax->series().empty())
+            return ax.get();
+    return add_subplot(figure, figure.axes().back().get(), /*right=*/false);
 }
 
 // ─── Navigation ──────────────────────────────────────────────────────────

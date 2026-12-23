@@ -3,6 +3,7 @@
 #include "core/label_layout.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cctype>
 #include <charconv>
 #include <cmath>
@@ -91,10 +92,14 @@ std::string live_channel_label(std::string_view channel, size_t field_count, dou
                         channel);
 }
 
-std::string live_field_label(std::string_view field, double value, std::string_view unit)
+std::string live_field_label(std::string_view field,
+                             double           value,
+                             std::string_view unit,
+                             bool             whole)
 {
-    return stable_label(std::format("{} = {:.4f}{}{}", field, value, unit.empty() ? "" : " ", unit),
-                        field);
+    return stable_label(
+        std::format("{} = {:.{}f}{}{}", field, value, whole ? 0 : 4, unit.empty() ? "" : " ", unit),
+        field);
 }
 
 namespace
@@ -495,6 +500,40 @@ std::string parameter_value_text(double value, bool is_float)
 {
     return is_float ? std::format("{:.7g}", value)
                     : std::format("{}", static_cast<long long>(std::llround(value)));
+}
+
+std::string px4_release_text(uint32_t v)
+{
+    if (v == 0)
+        return {};
+    std::string text = std::format("{}.{}.{}", v >> 24, (v >> 16) & 0xFF, (v >> 8) & 0xFF);
+    // FIRMWARE_VERSION_TYPE of MAVLink: the release candidates end at 254, a release is 255.
+    const uint32_t type = v & 0xFF;
+    if (type < 64)
+        text += " dev";
+    else if (type < 128)
+        text += std::format(" alpha {}", type - 64);
+    else if (type < 192)
+        text += std::format(" beta {}", type - 128);
+    else if (type < 255)
+        text += std::format(" rc {}", type - 192);
+    return text;
+}
+
+std::string utc_text(int64_t utc_us)
+{
+    using namespace std::chrono;
+    const sys_seconds         t   = floor<seconds>(sys_time<microseconds>(microseconds(utc_us)));
+    const sys_days            day = floor<days>(t);
+    const year_month_day      d(day);
+    const hh_mm_ss<seconds>   h(t - day);
+    return std::format("{:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC",
+                       static_cast<int>(d.year()),
+                       static_cast<unsigned>(d.month()),
+                       static_cast<unsigned>(d.day()),
+                       h.hours().count(),
+                       h.minutes().count(),
+                       h.seconds().count());
 }
 
 std::string info_value_text(const ULogInfoMessage& info)

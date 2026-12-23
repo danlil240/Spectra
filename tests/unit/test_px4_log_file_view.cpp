@@ -266,7 +266,7 @@ TEST_F(Px4LogFileViewTest, PresetDrawsIntoANewFigure)
 
     ASSERT_TRUE(view_->apply_preset("Power")) << panel_.status();
     ASSERT_EQ(figures_.size(), 1u);
-    EXPECT_EQ(titles_.front(), "Power - " + panel_.files().front().name);
+    EXPECT_EQ(titles_.front(), "Power");
     Figure& fig = *figures_.front();
     ASSERT_EQ(fig.axes().size(), 1u);
     Axes& ax = *fig.axes().front();
@@ -487,9 +487,11 @@ TEST_F(Px4LogFileViewTest, TheTimeOriginMovesThePlotsAndKeepsThePartInView)
         EXPECT_NEAR(first_x(*fields_of(*ax).front()), -2.0, 1e-6);
         EXPECT_NEAR(ax->x_limits().min, -1.0, 1e-9);
         EXPECT_NEAR(ax->x_limits().max, 1.0, 1e-9);
-        EXPECT_EQ(ax->xlabel(), "Time since arming (s)");
         EXPECT_GT(band_count(*ax), 0u);
     }
+    // Only the lowest plot of a shared time axis has numbers, and so a label.
+    EXPECT_EQ(a.xlabel(), "");
+    EXPECT_EQ(b.xlabel(), "Time since arming (s)");
     // Another frame moves nothing further.
     panel_.update_figure(figure);
     EXPECT_NEAR(first_x(*fields_of(a).front()), -2.0, 1e-6);

@@ -178,6 +178,7 @@ Px4PresetPlot Px4LogView::plot_preset(Figure&                   figure,
         ax->xlabel(time_label_);
         decorate(*ax);
     }
+    label_time_axes(figure);
     return out;
 }
 
@@ -293,7 +294,8 @@ void Px4LogView::apply_time_offset(Figure& figure)
                           return;
                       if (before == offset_)
                           return;
-                      ax.xlabel(time_label_);
+                      if (!mine)
+                          ax.xlabel(time_label_);
                       if (const auto xl = ax.explicit_xlim(); xl && !ax.has_presented_buffer())
                           views.push_back(
                               {&ax, {xl->min + (before - offset_), xl->max + (before - offset_)}});
@@ -327,6 +329,8 @@ void Px4LogView::redecorate(Axes& ax, AxesDecor& d)
 void Px4LogView::decorate(Axes& ax)
 {
     AxesDecor& d = decor_[ax.instance_id()];
+    if (!d.xlabel && ax.xlabel() == time_label_)
+        d.xlabel = time_label_;
     // Already there (a second field on the same axes): leave it.
     if (!d.series.empty() && holds_any(ax, d.series) && d.modes == show_modes_
         && d.events == show_events_ && d.offset == offset_)
@@ -361,9 +365,39 @@ bool Px4LogView::decorates(const Axes& ax) const
     return decor_.count(ax.instance_id()) != 0;
 }
 
+// The time label stands below the lowest plot of a column whose plots share their time axis: the
+// others show no numbers either.
+void Px4LogView::label_time_axes(Figure& figure)
+{
+    const auto&  axes = figure.axes();
+    const size_t cols = static_cast<size_t>(std::max(1, figure.grid_cols()));
+    for (size_t i = 0; i < axes.size(); ++i)
+    {
+        const auto it = axes[i] ? decor_.find(axes[i]->instance_id()) : decor_.end();
+        if (it == decor_.end())
+            continue;
+        AxesDecor&         d       = it->second;
+        const std::string& current = axes[i]->xlabel();
+        if (!d.xlabel || current != *d.xlabel)
+            continue;   // named by hand
+        bool below = false;
+        for (size_t j = i + cols; j < axes.size() && !below; j += cols)
+        {
+            const auto& peers = axes[i]->shared_x_axes();
+            below             = axes[j] && decorates(*axes[j])
+                    && std::find(peers.begin(), peers.end(), axes[j].get()) != peers.end();
+        }
+        const std::string want = below ? std::string() : time_label_;
+        if (current != want)
+            axes[i]->xlabel(want);
+        d.xlabel = want;
+    }
+}
+
 void Px4LogView::update(Figure& figure)
 {
     apply_time_offset(figure);
+    label_time_axes(figure);
     for_each_axes(
         figure,
         [this](Axes& ax)

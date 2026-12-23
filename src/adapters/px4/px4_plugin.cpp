@@ -24,6 +24,7 @@
     #include "adapters/px4/ui/mavlink_live.hpp"
     #include "adapters/px4/ui/mavlink_provider.hpp"
     #include "adapters/px4/ui/px4_log_file_view.hpp"
+    #include "adapters/px4/ui/px4_log_plots.hpp"
     #include "adapters/px4/ui/px4_ulog_binding.hpp"
     #include <spectra/figure.hpp>
 
@@ -153,9 +154,20 @@ class Px4Window
             std::make_unique<ui::data_sidebar::MavlinkProvider>(&live_));
 
         live_.set_plot_request(
-            [this](uint32_t connection, const std::string& channel, const std::string& field) {
+            [this](uint32_t           connection,
+                   const std::string& channel,
+                   const std::string& field,
+                   bool               new_subplot)
+            {
                 problem_.guard("live plot",
-                               [&] { plot_live(connection, channel, field, nullptr); });
+                               [&]
+                               {
+                                   const auto shown = host_.shown_figures();
+                                   Axes*      ax    = nullptr;
+                                   if (new_subplot && !shown.empty() && shown.front())
+                                       ax = empty_subplot(*shown.front());
+                                   plot_live(connection, channel, field, ax);
+                               });
             });
 
         PanelInfo info;
@@ -202,16 +214,18 @@ class Px4Window
                 problem_.guard("live tick", [&] { redraw = background_tick(); });
                 if (start_)
                     problem_.guard("PX4 viewer", [&] { redraw |= app_tick(); });
+                else
+                    problem_.guard("new logs", [&] { redraw |= open_new_logs(); });
                 return redraw;
             });
 
+        // Switched on (again): the plots of these logs were drawn before, or not asked for.
+        if (ui::logs::LogBrowserPanel* logs = host_.log_browser(); logs && (!start_ || start_->done))
+            for (const auto& f : logs->files())
+                seen_logs_.insert(f.id);
         if (start_)
         {
             host_.set_app_identity("Spectra PX4", [this] { return document_name(); });
-            // Switched on again: the plots of these logs were drawn before.
-            if (ui::logs::LogBrowserPanel* logs = host_.log_browser(); logs && start_->done)
-                for (const auto& f : logs->files())
-                    seen_logs_.insert(f.id);
             status_segment_ = host_.add_status_segment(
                 [this] { problem_.guard("status", [&] { draw_status(); }); });
         }
@@ -373,21 +387,35 @@ class Px4Window
                 return redraw;
             take_compare_log(*logs);
         }
-        std::vector<uint32_t> fresh;
-        for (const auto& f : logs->files())
-            if (seen_logs_.insert(f.id).second)
-                fresh.push_back(f.id);
-        for (const uint32_t id : fresh)
-            if (Px4LogFileView* view = find_px4_file_view(*logs, id))
-            {
-                open_log(*view);
-                redraw = true;
-            }
+        redraw |= open_new_logs();
         if (!start_->keeper && current_log())
             start_->keeper = this;
         if (start_->keeper == this && !start_->session_path.empty())
             save_session();
         return redraw;
+    }
+
+    // Draws the usual plots of the logs the user opened since the last look.  In a Spectra
+    // that was not started for PX4 only when the window shows no figure yet.
+    bool open_new_logs()
+    {
+        ui::logs::LogBrowserPanel* logs = host_.log_browser();
+        if (!logs)
+            return false;
+        std::vector<uint32_t> fresh;
+        for (const auto& f : logs->files())
+            if (seen_logs_.insert(f.id).second)
+                fresh.push_back(f.id);
+        bool drawn = false;
+        for (const uint32_t id : fresh)
+        {
+            Px4LogFileView* view = find_px4_file_view(*logs, id);
+            if (!view || (!start_ && !host_.shown_figures().empty()))
+                continue;
+            open_log(*view);
+            drawn = true;
+        }
+        return drawn;
     }
 
     // The plots of a log the user opened: those of the last run for the first

@@ -35,11 +35,6 @@ static int64_t wall_clock_ns()
     return duration_cast<nanoseconds>(system_clock::now().time_since_epoch()).count();
 }
 
-static int displayed_endpoint_count(int total_count, int local_count)
-{
-    return std::max(0, total_count - local_count);
-}
-
 static std::string lowercase_copy(std::string text)
 {
     std::transform(text.begin(),
@@ -321,7 +316,9 @@ void TopicListPanel::set_bag_topics(const std::vector<TopicInfo>& topics)
 {
     std::lock_guard<std::mutex> lk(topics_mutex_);
     bag_topics_ = topics;
-    topics_     = merge_bag_topics(live_topics_, bag_topics_);
+    for (TopicInfo& info : bag_topics_)
+        info.details_known = true;   // nobody publishes them
+    topics_ = merge_bag_topics(live_topics_, bag_topics_);
     index_topics();
     rebuild_tree();
 }
@@ -636,6 +633,11 @@ void TopicListPanel::append_visible_entries(const std::string&        ns,
     return hz > 0.0 ? format_hz(hz) : "0";
 }
 
+/*static*/ std::string TopicListPanel::endpoint_text(const TopicInfo& info, int total, int local)
+{
+    return info.details_known ? std::to_string(std::max(0, total - local)) : "...";
+}
+
 /*static*/ const char* TopicListPanel::rate_state_reason(TopicRateState state)
 {
     switch (state)
@@ -833,6 +835,19 @@ void TopicListPanel::draw_measure_menu_item(const TopicInfo& info, TopicRateStat
     }
 }
 
+void TopicListPanel::report_shown_topics()
+{
+    if (!disc_ || last_report_ns_ == last_rates_ns_)   // as often as the rates change
+        return;
+    last_report_ns_ = last_rates_ns_;
+    std::vector<std::string> names;
+    if (!selected_topic_.empty())
+        names.push_back(selected_topic_);
+    for (const MonitoredTopic& topic : shown_topics_)
+        names.push_back(topic.topic);
+    disc_->set_shown_topics(std::move(names));
+}
+
 void TopicListPanel::draw_footer()
 {
     ImGui::TextDisabled("Active: %zu / %zu measured, %zu topics",
@@ -992,6 +1007,12 @@ void TopicListPanel::draw(bool* p_open)
         ImGui::Checkbox("Age", &col_show_age_);
         ImGui::EndPopup();
     }
+    if (disc_)
+    {
+        ImGui::SameLine();
+        if (spectra::ui::widgets::toolbar_button(ui::Icon::Refresh, "Look for topics now"))
+            disc_->refresh();
+    }
     ImGui::SameLine();
     spectra::ui::widgets::status_pill(
         std::format("{} topic{}", topics_.size(), topics_.size() == 1 ? "" : "s").c_str(),
@@ -1038,6 +1059,7 @@ void TopicListPanel::draw(bool* p_open)
     if (compact_list)
     {
         draw_compact_topic_list(table_sz.y);
+        report_shown_topics();
         note_rate_filter_candidates();
         draw_footer();
         spectra::ui::shell::end_panel();
@@ -1119,6 +1141,7 @@ void TopicListPanel::draw(bool* p_open)
     spectra::ui::shell::pop_data_table_style();
 
     // --- Status bar ---
+    report_shown_topics();
     note_rate_filter_candidates();
     draw_footer();
 
@@ -1628,16 +1651,16 @@ void TopicListPanel::draw_topic_row(size_t index)
     if (col_plan_.pubs)
     {
         ImGui::TableSetColumnIndex(next_col++);
-        ImGui::Text("%d",
-                    displayed_endpoint_count(info.publisher_count, info.local_publisher_count));
+        ImGui::TextUnformatted(
+            endpoint_text(info, info.publisher_count, info.local_publisher_count).c_str());
     }
 
     // Column: Subs.
     if (col_plan_.subs)
     {
         ImGui::TableSetColumnIndex(next_col++);
-        ImGui::Text("%d",
-                    displayed_endpoint_count(info.subscriber_count, info.local_subscriber_count));
+        ImGui::TextUnformatted(
+            endpoint_text(info, info.subscriber_count, info.local_subscriber_count).c_str());
     }
 
     // Column: BW.

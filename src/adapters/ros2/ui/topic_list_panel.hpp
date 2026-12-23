@@ -175,6 +175,9 @@ class TopicListPanel
     // Text of a rate cell: "-" while not measured, "0" when measured and silent.
     static std::string rate_text(TopicRateState state, double hz);
 
+    // Text of a Pubs or Subs cell: without the app's own endpoints, "..." while not known.
+    static std::string endpoint_text(const TopicInfo& info, int total, int local);
+
     // Why a topic is not measured ("" when it is).
     static const char* rate_state_reason(TopicRateState state);
 
@@ -403,6 +406,9 @@ class TopicListPanel
     // Entry of a row's context menu that measures a large topic or stops doing so.
     void draw_measure_menu_item(const TopicInfo& info, TopicRateState state);
 
+    // Tell the discovery whose counts to read first.
+    void report_shown_topics();
+
     // "Active: 3 / 12" under the list, with the number of topics that are measured.
     void draw_footer();
 
@@ -460,6 +466,7 @@ class TopicListPanel
     std::unordered_map<std::string, size_t> topic_index_;   // name → index
     std::vector<size_t>                     by_name_;       // indices sorted by name
     int64_t                                 last_rates_ns_{0};
+    int64_t                                 last_report_ns_{0};
     size_t                                  measured_count_{0};
     size_t                                  active_count_{0};
 

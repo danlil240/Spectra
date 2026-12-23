@@ -576,6 +576,52 @@ TEST_F(TopicDiscoveryTest, RefreshReturnsImmediatelyAndRunsOnDiscoveryThread)
     disc_->stop();
 }
 
+// The user starts a node and waits for its topic, then starts another one.
+TEST_F(TopicDiscoveryTest, NewTopicsAreFoundSoonOneAfterTheOther)
+{
+    disc_->set_refresh_interval(300ms);
+    disc_->start();
+    ASSERT_TRUE(wait_for([&]() { return disc_->first_refresh_done(); }, 10000ms));
+    spin_for(1500ms);
+
+    std::vector<rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr> pubs;
+    for (int i = 0; i < 3; ++i)
+    {
+        const std::string topic = topic_prefix_ + "_soon" + std::to_string(i);
+        pubs.push_back(node_->create_publisher<std_msgs::msg::Float64>(topic, 10));
+        // Four passes; a pause of five after each change would take longer.
+        EXPECT_TRUE(wait_for([&]() { return disc_->has_topic(topic); }, 1200ms)) << topic;
+    }
+    disc_->stop();
+}
+
+TEST_F(TopicDiscoveryTest, CountsOfTheShownTopicsAreReadFirst)
+{
+    std::vector<rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr> pubs;
+    for (int i = 100; i < 180; ++i)
+        pubs.push_back(node_->create_publisher<std_msgs::msg::Float64>(
+            topic_prefix_ + "_many" + std::to_string(i),
+            10));
+    const std::string last = topic_prefix_ + "_many179";
+    spin_for(300ms);
+
+    disc_->set_refresh_interval(200ms);
+    disc_->set_shown_topics({last});
+    disc_->start();
+    ASSERT_TRUE(wait_for([&]() { return disc_->topic(last).details_known; }, 3000ms));
+    EXPECT_EQ(disc_->topic(last).publisher_count, 1);
+    const auto known = [&]()
+    {
+        const auto topics = disc_->topics();
+        return std::ranges::count_if(topics, &TopicInfo::details_known);
+    };
+    EXPECT_LT(known(), 80);
+
+    // The others follow, not two in a pass.
+    EXPECT_TRUE(wait_for([&]() { return known() >= 80; }, 4000ms));
+    disc_->stop();
+}
+
 TEST_F(TopicDiscoveryTest, GenerationTracksGraphChanges)
 {
     const std::string topic = topic_prefix_ + "_generation";

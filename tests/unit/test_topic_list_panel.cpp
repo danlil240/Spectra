@@ -642,6 +642,15 @@ TEST(TopicStats, PushAloneKeepsSamplesBounded)
 // Suite: Measured and not measured topics
 // ---------------------------------------------------------------------------
 
+TEST(TopicListPanel, EndpointCountsAreNotZeroWhileUnknown)
+{
+    TopicInfo info = make_topic("/a", "std_msgs/msg/Float64", 0, 0);
+    EXPECT_EQ(TopicListPanel::endpoint_text(info, 0, 0), "...");
+    info.details_known = true;
+    EXPECT_EQ(TopicListPanel::endpoint_text(info, 0, 0), "0");
+    EXPECT_EQ(TopicListPanel::endpoint_text(info, 3, 1), "2");
+}
+
 TEST(TopicListPanel, RateTextTellsSilentFromNotMeasured)
 {
     EXPECT_EQ(TopicListPanel::rate_text(TopicRateState::Measured, 0.0), "0");

@@ -25,20 +25,17 @@ std::vector<CommandDescriptor> make_animation_commands(CommandContext& ctx)
     auto& timeline_editor = ui_ctx.timeline_editor;
     auto& active_figure   = *ctx.active_figure;
 
-    // Nothing to play: no keyframe or camera track, no on_frame callback, and
-    // the Timeline closed.  The animation commands then say so instead of
-    // doing nothing.
-    auto nothing_to_play = [&timeline_editor, &ui_ctx, &active_figure]()
+    // Nothing to play: no on_frame callback, and the Timeline closed.  The
+    // animation commands then say so instead of doing nothing.
+    auto nothing_to_play = [&ui_ctx, &active_figure]()
     {
-        const bool panel_open = ui_ctx.imgui_ui && ui_ctx.imgui_ui->is_timeline_visible();
-        const bool has_tracks =
-            timeline_editor.track_count() > 0 || !ui_ctx.camera_animator.empty();
+        const bool panel_open   = ui_ctx.imgui_ui && ui_ctx.imgui_ui->is_timeline_visible();
         const bool has_fig_anim = active_figure && static_cast<bool>(active_figure->anim_.on_frame);
-        if (panel_open || has_tracks || has_fig_anim)
+        if (panel_open || has_fig_anim)
             return false;
         ui_ctx.toasts.info_replacing("anim.nothing_to_play",
                                      "No animation in this figure",
-                                     "Open the Timeline (T) and add keyframes to animate it");
+                                     "Figures are animated from code, with a frame callback");
         return true;
     };
 
@@ -47,18 +44,17 @@ std::vector<CommandDescriptor> make_animation_commands(CommandContext& ctx)
                     "Space",
                     "Animation",
                     static_cast<uint16_t>(ui::Icon::Play),
-                    [&timeline_editor, &ui_ctx, &active_figure, nothing_to_play]()
+                    [&timeline_editor, &active_figure, nothing_to_play]()
                     {
-                        // A figure with live data and no keyframe or camera
-                        // animation: Space pauses / resumes following the newest
-                        // samples (same as the live pill; End also resumes).  This
-                        // comes first: the clock of a figure fed by on_update()
-                        // keeps the timeline playing, and pausing that clock froze
-                        // the data with the pill still saying "Following" (and the
-                        // next Space only toggled the follow, never the clock).
+                        // A figure with live data: Space pauses / resumes
+                        // following the newest samples (same as the live pill;
+                        // End also resumes).  This comes first: the clock of a
+                        // figure fed by on_update() keeps the timeline playing,
+                        // and pausing that clock froze the data with the pill
+                        // still saying "Following" (and the next Space only
+                        // toggled the follow, never the clock).
                         Figure* fig = active_figure;
-                        if (fig && timeline_editor.track_count() == 0
-                            && ui_ctx.camera_animator.empty())
+                        if (fig)
                         {
                             bool any_live   = false;
                             bool all_follow = true;

@@ -57,8 +57,8 @@ Color get_animated_color(float t)
     return Color{r, g, b, 1.0f};
 }
 
-// This example shows how the CameraAnimator would be used if exposed publicly
-// For now, we demonstrate the same functionality using the camera API directly
+// Animates the camera between three poses, and the plot with it, from one
+// frame callback.
 
 int main()
 {
@@ -94,10 +94,10 @@ int main()
     std::cout << "\n=== Dual Animation Demo ===\n";
     std::cout << "Both the spiral plot AND camera are animated!\n";
     std::cout << "This demonstrates the animation capabilities of Spectra.\n\n";
-    std::cout << "Camera Animation (simulating CameraAnimator::Orbit mode):\n";
-    std::cout << "  - Keyframe 1 (0s): azimuth=0°, elevation=30°, distance=15\n";
-    std::cout << "  - Keyframe 2 (3s): azimuth=180°, elevation=60°, distance=10\n";
-    std::cout << "  - Keyframe 3 (6s): azimuth=360°, elevation=30°, distance=15\n";
+    std::cout << "Camera Animation:\n";
+    std::cout << "  - Pose 1 (0s): azimuth=0°, elevation=30°, distance=15\n";
+    std::cout << "  - Pose 2 (3s): azimuth=180°, elevation=60°, distance=10\n";
+    std::cout << "  - Pose 3 (6s): azimuth=360°, elevation=30°, distance=15\n";
     std::cout << "  - Interpolation: Linear for azimuth, EaseInOut for elevation/distance\n";
     std::cout << "\nPlot Animation:\n";
     std::cout << "  - Spiral amplitude: 0.3 → 0.5 → 0.3 over 4 seconds\n";
@@ -145,12 +145,12 @@ int main()
                 series.set_x(x).set_y(y).set_z(z).color(get_animated_color(t));
 
                 // === Animate Camera ===
-                // Simulate CameraAnimator with 3 keyframes
+                // Three poses, blended
                 Camera result;
 
                 if (time <= 3.0f)
                 {
-                    // Interpolate between keyframe 1 and 2
+                    // Blend pose 1 into pose 2
                     float cam_t = time / 3.0f;   // [0, 1]
 
                     // Azimuth: linear interpolation 0° → 180°
@@ -165,7 +165,7 @@ int main()
                 }
                 else
                 {
-                    // Interpolate between keyframe 2 and 3
+                    // Blend pose 2 into pose 3
                     float cam_t = (time - 3.0f) / 3.0f;   // [0, 1]
 
                     // Azimuth: linear interpolation 180° → 360°

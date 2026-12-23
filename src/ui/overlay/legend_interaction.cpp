@@ -598,10 +598,9 @@ bool LegendInteraction::draw(AxesBase&           axes,
         legend_w += 8.0f;   // room for scrollbar
 
     // Resolve LegendPosition::Best to the corner with the least data overlap.
-    auto                 it   = best_corner_.find(key);
-    const LegendPosition prev = (it != best_corner_.end()) ? it->second : LegendPosition::None;
-    LegendPosition       position =
-        legend_layout::resolve_position(axes, viewport, legend_w, legend_h, requested, prev);
+    auto                 it       = best_corner_.find(key);
+    const LegendPosition prev     = (it != best_corner_.end()) ? it->second : LegendPosition::None;
+    LegendPosition       position = requested;
     if (requested == LegendPosition::Best)
     {
         // The corner stays put while the view follows live data or a mouse
@@ -614,7 +613,14 @@ bool LegendInteraction::draw(AxesBase&           axes,
                                 || ImGui::IsMouseDown(ImGuiMouseButton_Middle);
         position = legend_layout::hold_best_corner(
             prev,
-            position,
+            [&] {
+                return legend_layout::resolve_position(axes,
+                                                       viewport,
+                                                       legend_w,
+                                                       legend_h,
+                                                       requested,
+                                                       prev);
+            },
             following || mouse_held,
             ImGui::GetTime(),
             best_corner_moved_at_[key],

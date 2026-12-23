@@ -20,6 +20,7 @@
     #include <spectra/series.hpp>
     #include <sstream>
     #include <string>
+    #include <thread>
     #include <vector>
 
     #include "io/logs/log_reader_registry.hpp"
@@ -203,6 +204,34 @@ TEST(DocumentTracker, DetectFlagsUserChangesAbsorbKeepsProgramChanges)
     EXPECT_TRUE(t.is_modified());
     EXPECT_TRUE(t.is_figure_modified(1));   // document-wide mark covers each figure
     EXPECT_FALSE(t.is_figure_modified(99));
+}
+
+// Live data that arrives in a figure with an unsaved edit is still a program
+// change: detect() must report only what the user did.  It reported every new
+// sample, and each report restarted the autosave's debounce.
+TEST(DocumentTracker, ProgramChangesOfAModifiedFigureAreNotUserChanges)
+{
+    auto            fig  = figure_with_line();
+    auto&           ax   = *fig->axes()[0];
+    auto&           live = ax.line(std::vector<float>{0.0f}, std::vector<float>{0.0f});
+    DocumentTracker t;
+    const auto      now = [&]() { return snapshot_of({{1, fig.get()}}); };
+    t.detect(now());
+    ax.title("edited");
+    ASSERT_TRUE(t.detect(now()));
+
+    for (int i = 1; i <= 3; ++i)
+    {
+        live.append(static_cast<float>(i), 1.0f);
+        t.absorb(now());
+        EXPECT_FALSE(t.detect(now())) << "sample " << i;
+        EXPECT_TRUE(t.is_figure_modified(1));
+    }
+
+    // The next edit counts again.
+    ax.title("edited again");
+    EXPECT_TRUE(t.detect(now()));
+    EXPECT_TRUE(t.is_figure_modified(1));
 }
 
 // QA S2-32: Ctrl+V into a new figure, then Ctrl+Z back to the empty figure,
@@ -714,6 +743,39 @@ TEST(DocumentSession, AutosaveWritesWhileModifiedAndCleansUp)
         files += e.is_regular_file() ? 1 : 0;
     EXPECT_EQ(files, 2u);
     EXPECT_TRUE(fs::exists(DocumentSession::recovery_info_path(autosave_path)));
+    fs::remove_all(dir);
+}
+
+// An edited figure that keeps receiving live data was never autosaved: each
+// sample restarted the debounce, so a crash lost the edit.
+TEST(DocumentSession, AutosaveRunsWhileAnEditedFigureStreams)
+{
+    const fs::path  dir  = fresh_dir("autosave_live");
+    auto            fig  = figure_with_line();
+    auto&           ax   = *fig->axes()[0];
+    auto&           live = ax.line(std::vector<float>{0.0f}, std::vector<float>{0.0f});
+    DocumentSession doc;
+    doc.set_snapshot_fn([&]() { return snapshot_of({{1, fig.get()}}); });
+    doc.set_encode_fn([]() { return WorkspaceDocument::encode({"{}", {}}); });
+    doc.enable_autosave(dir.string());
+    doc.autosave().set_debounce(std::chrono::milliseconds(50));
+    doc.autosave().set_interval(std::chrono::milliseconds(0));
+    const std::string path = doc.autosave().autosave_path();
+    doc.detect_changes();
+    ax.title("edited");
+    doc.detect_changes();
+
+    // A sample every 5 ms for ten times the debounce, as WindowRuntime does it.
+    for (int i = 1; i <= 100 && !fs::exists(path); ++i)
+    {
+        doc.detect_changes();
+        live.append(static_cast<float>(i), 1.0f);
+        doc.absorb_external_changes();
+        doc.tick_autosave();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    EXPECT_TRUE(fs::exists(path));
+    doc.discard_autosave();
     fs::remove_all(dir);
 }
 

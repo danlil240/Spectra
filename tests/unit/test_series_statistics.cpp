@@ -139,6 +139,46 @@ TEST(SeriesStatisticsTable, TsvHasAHeaderAndOneLinePerRow)
               "empty\tleft\t0\t\t\t\t\t\t\t\t\t0\t1\t2\n");
 }
 
+// The Inspector asks on every frame; the samples are read only after a change.
+TEST(AxesExtent, IsComputedAgainOnlyWhenTheDataChanged)
+{
+    Figure             fig;
+    auto&              ax = fig.subplot(1, 1, 1);
+    AxesExtentCache    cache;
+    std::vector<float> y = ramp(10);
+    y[3]                 = NaN;
+    auto& s              = ax.line(ramp(10), y);
+    EXPECT_EQ(cache.get(ax).points, 10u);
+    EXPECT_DOUBLE_EQ(cache.get(ax).x.hi, 9.0);
+    EXPECT_DOUBLE_EQ(cache.get(ax).y.lo, 0.0);
+    s.visible(false);   // hidden series count too
+    cache.get(ax);
+    EXPECT_LE(cache.computed(), 2u);
+
+    auto expect_new = [&, last = cache.computed()](double x_hi, double y_hi) mutable
+    {
+        const AxesExtent e = cache.get(ax);
+        EXPECT_DOUBLE_EQ(e.x.hi, x_hi);
+        EXPECT_DOUBLE_EQ(e.y.hi, y_hi);
+        EXPECT_EQ(cache.computed(), last + 1);
+        cache.get(ax);
+        EXPECT_EQ(cache.computed(), ++last);
+    };
+    s.append(10.0f, 50.0f);
+    expect_new(10.0, 50.0);
+    s.x_offset(100.0);
+    expect_new(110.0, 50.0);
+    ax.line(ramp(200), ramp(200));
+    expect_new(199.0, 199.0);
+    ax.remove_series(1);
+    expect_new(110.0, 50.0);
+
+    Figure      other;
+    const auto& empty = other.subplot(1, 1, 1);
+    EXPECT_EQ(cache.get(empty).points, 0u);
+    EXPECT_GT(cache.get(empty).x.lo, cache.get(empty).x.hi);
+}
+
 #ifdef SPECTRA_USE_IMGUI
 TEST(StatisticsPanelRefresh, RecomputesWhenDataViewOrSelectionChange)
 {

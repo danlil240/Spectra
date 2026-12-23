@@ -1,7 +1,7 @@
 // test_windowed_ui_state.cpp — UI state the QA design review asserts on.
 //
 // * Timeline playback must move the playhead even when the active figure has
-//   no animation callback (keyframe tracks over static data).  It used to be
+//   no animation callback.  It used to be
 //   advanced only by an animated figure, so Play froze at 0 (the design
 //   review's 30_timeline_playing capture showed a stopped playhead).
 // * WindowManager::detach_figure() must move the figure out of the window
@@ -84,9 +84,6 @@ TEST(TimelinePlayback, AdvancesWithoutAnimatedFigure)
 
     auto& te = ui->timeline_editor;
     te.set_duration(5.0f);
-    const uint32_t track = te.add_track("X", colors::red);
-    te.add_keyframe(track, 0.0f);
-    te.add_keyframe(track, 4.0f);
     te.play();
     ASSERT_TRUE(te.is_playing());
     ASSERT_FLOAT_EQ(te.playhead(), 0.0f);

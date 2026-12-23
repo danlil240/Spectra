@@ -252,6 +252,54 @@ std::vector<StatisticsRow> statistics_rows(const Figure&                  fig,
     return rows;
 }
 
+AxesExtent compute_axes_extent(const Axes& ax)
+{
+    constexpr double MAX = std::numeric_limits<double>::max();
+    AxesExtent       out{0, {MAX, -MAX}, {MAX, -MAX}};
+    const auto       extend = [](const data::SampleView& v, double offset, XRange& range)
+    {
+        v.for_each_run(0,
+                       v.size(),
+                       [&](auto run, size_t)
+                       {
+                           for (const double sample : run)
+                           {
+                               range.lo = std::min(range.lo, offset + sample);
+                               range.hi = std::max(range.hi, offset + sample);
+                           }
+                       });
+    };
+    for (const auto& s : ax.series())
+    {
+        if (!s)
+            continue;
+        data::SampleView x_data;
+        data::SampleView y_data;
+        size_t           count = 0;
+        series_xy_data(*s, x_data, y_data, count);
+        out.points += count;
+        extend(x_data, s->x_offset(), out.x);
+        extend(y_data, s->y_offset(), out.y);
+    }
+    return out;
+}
+
+const AxesExtent& AxesExtentCache::get(const Axes& ax)
+{
+    std::vector<Key> key;
+    key.reserve(ax.series().size());
+    for (const auto& s : ax.series())
+        if (s)
+            key.push_back({s->instance_id(), s->change_generation(), s->x_offset(), s->y_offset()});
+    if (computed_ == 0 || key != key_)
+    {
+        key_    = std::move(key);
+        extent_ = compute_axes_extent(ax);
+        ++computed_;
+    }
+    return extent_;
+}
+
 std::string statistics_tsv(const std::vector<StatisticsRow>& rows)
 {
     std::string out =

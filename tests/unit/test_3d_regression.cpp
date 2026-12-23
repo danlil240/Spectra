@@ -9,7 +9,6 @@
 #include <vector>
 
 #include "render/backend.hpp"
-#include "ui/animation/camera_animator.hpp"
 #include "ui/overlay/axes3d_axis_pick.hpp"
 #include "ui/overlay/axes3d_pick.hpp"
 
@@ -739,98 +738,6 @@ TEST_F(Regression3DTest, CameraViewMatrixNonZero)
         }
     }
     EXPECT_TRUE(has_nonzero);
-}
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// 12. Camera Animator Regression
-// ═══════════════════════════════════════════════════════════════════════════════
-
-TEST_F(Regression3DTest, CameraAnimatorOrbitInterpolation)
-{
-    CameraAnimator animator;
-    animator.set_path_mode(CameraPathMode::Orbit);
-
-    Camera cam1;
-    cam1.azimuth   = 0.0f;
-    cam1.elevation = 30.0f;
-    cam1.distance  = 5.0f;
-
-    Camera cam2;
-    cam2.azimuth   = 180.0f;
-    cam2.elevation = 30.0f;
-    cam2.distance  = 5.0f;
-
-    animator.add_keyframe(0.0f, cam1);
-    animator.add_keyframe(2.0f, cam2);
-
-    Camera mid = animator.evaluate(1.0f);
-    EXPECT_NEAR(mid.azimuth, 90.0f, 1.0f);
-    EXPECT_NEAR(mid.elevation, 30.0f, 1.0f);
-}
-
-TEST_F(Regression3DTest, CameraAnimatorTargetBinding)
-{
-    auto& ax = app_->figure().subplot3d(1, 1, 1);
-
-    CameraAnimator animator;
-    animator.set_path_mode(CameraPathMode::Orbit);
-
-    Camera cam1;
-    cam1.azimuth   = 0.0f;
-    cam1.elevation = 30.0f;
-    cam1.distance  = 5.0f;
-
-    Camera cam2;
-    cam2.azimuth   = 360.0f;
-    cam2.elevation = 30.0f;
-    cam2.distance  = 5.0f;
-
-    animator.add_keyframe(0.0f, cam1);
-    animator.add_keyframe(4.0f, cam2);
-
-    animator.set_target_camera(&ax.camera());
-    EXPECT_EQ(animator.target_camera(), &ax.camera());
-
-    animator.evaluate_at(2.0f);
-    EXPECT_NEAR(ax.camera().azimuth, 180.0f, 1.0f);
-}
-
-TEST_F(Regression3DTest, CameraAnimatorTurntable)
-{
-    CameraAnimator animator;
-
-    Camera base;
-    base.azimuth   = 0.0f;
-    base.elevation = 30.0f;
-    base.distance  = 5.0f;
-
-    animator.create_turntable(base, 4.0f);
-    EXPECT_EQ(animator.keyframe_count(), 2u);
-
-    Camera mid = animator.evaluate(2.0f);
-    EXPECT_NEAR(mid.azimuth, 180.0f, 1.0f);
-}
-
-TEST_F(Regression3DTest, CameraAnimatorSerializationRoundTrip)
-{
-    CameraAnimator animator;
-    animator.set_path_mode(CameraPathMode::Orbit);
-
-    Camera cam;
-    cam.azimuth   = 45.0f;
-    cam.elevation = 30.0f;
-    cam.distance  = 7.0f;
-    animator.add_keyframe(0.0f, cam);
-
-    cam.azimuth = 135.0f;
-    animator.add_keyframe(1.0f, cam);
-
-    std::string json = animator.serialize();
-    EXPECT_FALSE(json.empty());
-
-    CameraAnimator restored;
-    EXPECT_TRUE(restored.deserialize(json));
-    EXPECT_EQ(restored.keyframe_count(), 2u);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════

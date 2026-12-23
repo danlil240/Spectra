@@ -369,3 +369,29 @@ TEST(ShortcutConfigApply, ResetAndRemoveRestoreDefaultsInSession)
     config.apply_overrides();
     EXPECT_EQ(mgr.command_for_shortcut(Shortcut::from_string("G")), "view.toggle_grid");
 }
+
+// A key map saved while a command existed (here the removed curve editor)
+// loads, and changes nothing for the other commands.
+TEST(ShortcutConfigApply, OverrideOfARemovedCommandLeavesTheOthersAlone)
+{
+    CommandRegistry registry;
+    int             timeline_toggles = 0;
+    registry.register_command("panel.toggle_timeline",
+                              "Toggle Timeline",
+                              [&]() { ++timeline_toggles; });
+    ShortcutManager mgr;
+    mgr.set_command_registry(&registry);
+    mgr.register_defaults();
+
+    ShortcutConfig config;
+    config.set_shortcut_manager(&mgr);
+    config.set_override("panel.toggle_curve_editor", "Ctrl+Alt+C");
+    ShortcutConfig loaded;
+    loaded.set_shortcut_manager(&mgr);
+    ASSERT_TRUE(loaded.deserialize(config.serialize()));
+    loaded.apply_overrides();
+
+    EXPECT_FALSE(mgr.on_key('C', 1, 0x0002 | 0x0004));
+    EXPECT_TRUE(mgr.on_key('T', 1, 0));
+    EXPECT_EQ(timeline_toggles, 1);
+}

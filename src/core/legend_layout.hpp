@@ -749,22 +749,25 @@ inline std::uint64_t best_corner_inputs(const AxesBase& axes, const Rect& vp, fl
 // once the rate limit has run out, a click in the Inspector, a selection or
 // a hover does not move the legend: it moves only right after a change of
 // view, plot size, legend size or data.  A frozen decision is not recorded,
-// so the corner is looked at again when the drag ends.
-inline LegendPosition hold_best_corner(LegendPosition previous,
-                                       LegendPosition candidate,
-                                       bool           frozen,
-                                       double         now_s,
-                                       double&        last_move_s,
-                                       std::uint64_t  inputs,
-                                       std::uint64_t& last_inputs)
+// so the corner is looked at again when the drag ends.  `candidate()` scores
+// the corners against the data, so it is called only when the legend may move.
+template <typename Candidate>
+LegendPosition hold_best_corner(LegendPosition previous,
+                                Candidate&&    candidate,
+                                bool           frozen,
+                                double         now_s,
+                                double&        last_move_s,
+                                std::uint64_t  inputs,
+                                std::uint64_t& last_inputs)
 {
     const bool placed = previous != LegendPosition::None && previous != LegendPosition::Best;
     if (placed && inputs == last_inputs)
         return previous;
-    const LegendPosition out = hold_best_corner(previous, candidate, frozen, now_s, last_move_s);
     if (!frozen)
         last_inputs = inputs;
-    return out;
+    if (placed && (frozen || now_s - last_move_s < BEST_CORNER_MIN_INTERVAL_S))
+        return previous;
+    return hold_best_corner(previous, candidate(), frozen, now_s, last_move_s);
 }
 
 // Resolve a configured position to a concrete corner.  Best picks the corner

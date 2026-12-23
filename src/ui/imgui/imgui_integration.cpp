@@ -1061,15 +1061,9 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     draw_pane_tab_headers();   // Must run before splitters so pane_tab_hovered_ is set
     draw_split_view_splitters();
 
-    // Draw timeline / curve editor via shell panel registry when available.
-    if (!app_shell_)
-    {
-        if (show_timeline_ && timeline_editor_)
-            draw_timeline_panel();
-
-        if (show_curve_editor_ && curve_editor_)
-            draw_curve_editor_panel();
-    }
+    // Draw the timeline via shell panel registry when available.
+    if (!app_shell_ && show_timeline_ && timeline_editor_)
+        draw_timeline_panel();
 
     draw_plot_label_edit(figure);
 

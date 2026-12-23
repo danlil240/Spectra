@@ -77,7 +77,7 @@ class RosPanelActions
     virtual void request_plot_field(const std::string& topic,
                                     const std::string& field,
                                     const std::string& type) = 0;
-    // A field dragged out of a panel and dropped.
+    // A field dragged out of a panel and dropped, or plotted from its context menu.
     virtual void request_plot_drop(const FieldDragPayload& payload, PlotTarget target) = 0;
     virtual void request_show_panel(const char* id)                                    = 0;
     // Show the time of a log message (seconds of the plots, bag playhead).

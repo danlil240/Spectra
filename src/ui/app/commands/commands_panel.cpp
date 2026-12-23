@@ -46,20 +46,6 @@ std::vector<CommandDescriptor> make_panel_commands(CommandContext& ctx)
                             imgui_ui->set_timeline_visible(!imgui_ui->is_timeline_visible());
                     }});
 
-    cmds.push_back({"panel.toggle_curve_editor",
-                    "Toggle Curve Editor",
-                    "Shift+T",
-                    "Panel",
-                    0,
-                    [&, toggle_shell_panel]()
-                    {
-                        if (app_shell)
-                            toggle_shell_panel("core.curve_editor");
-                        else if (imgui_ui)
-                            imgui_ui->set_curve_editor_visible(
-                                !imgui_ui->is_curve_editor_visible());
-                    }});
-
     cmds.push_back({"panel.toggle_plugins",
                     "Toggle Plugins Panel",
                     "",

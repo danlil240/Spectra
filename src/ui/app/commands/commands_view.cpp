@@ -535,7 +535,6 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                             static constexpr const char* k_panel_ids[] = {"core.inspector",
                                                                           "core.data",
                                                                           "core.timeline",
-                                                                          "core.curve_editor",
                                                                           "core.topics",
                                                                           "core.logs",
                                                                           "core.plugins"};

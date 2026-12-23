@@ -61,7 +61,6 @@ SKIP_COMMANDS = py_fuzz.SKIP | {
 PANEL_TOGGLE_COMMANDS = (
     "panel.toggle_inspector",
     "panel.toggle_timeline",
-    "panel.toggle_curve_editor",
     "panel.toggle_topics",
     "panel.toggle_plugins",
     "panel.toggle_nav_rail",

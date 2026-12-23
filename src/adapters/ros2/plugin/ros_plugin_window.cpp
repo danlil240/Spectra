@@ -1202,10 +1202,25 @@ void RosPluginWindow::request_plot_field(const std::string& topic,
     plot_topic(topic, field, type, nullptr);
 }
 
-void RosPluginWindow::request_plot_drop(const FieldDragPayload& payload, PlotTarget)
+void RosPluginWindow::request_plot_drop(const FieldDragPayload& payload, PlotTarget target)
 {
-    // Every target lands in the Data sidebar's: the main app has no "new
-    // window" or "new subplot" for one live series.
+    ui::data_sidebar::DataSidebarModel& sidebar = host_.data_sidebar();
+    if (target == PlotTarget::NewSubplot && provider_ && sidebar.has_placer()
+        && host_.figures().count() > 0)
+    {
+        const ui::data_sidebar::PlotResult res =
+            sidebar.plot_in(ui::data_sidebar::DataSidebarModel::PlotPlace::NewSubplot,
+                            [&](const ui::data_sidebar::PlotTarget& place)
+                            {
+                                return provider_->plot_topic(payload.topic_name,
+                                                             payload.field_path,
+                                                             payload.type_name,
+                                                             place);
+                            });
+        set_status(res.message, !res.ok);
+        return;
+    }
+    // Anything else lands in the Data sidebar's target.
     plot_topic(payload.topic_name, payload.field_path, payload.type_name, nullptr);
 }
 

@@ -17,13 +17,11 @@
 #include "ui/commands/command_registry.hpp"
 #include "ui/data/data_transform.hpp"
 #include "ui/docking/dock_system.hpp"
-#include "ui/animation/keyframe_interpolator.hpp"
 #include "ui/workspace/plugin_api.hpp"
 #include "ui/animation/recording_export.hpp"
 #include "ui/commands/shortcut_config.hpp"
 #include "ui/commands/shortcut_manager.hpp"
 #include "ui/docking/split_view.hpp"
-#include "ui/animation/timeline_editor.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/workspace/workspace.hpp"
 
@@ -203,107 +201,6 @@ TEST_F(TransformLinkIntegration, TransformRegistryCustomRegistration)
     // Apply to data
     float result = custom_dt.apply_scalar(5.0f);
     EXPECT_FLOAT_EQ(result, 25.0f);
-}
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// Integration: KeyframeInterpolator + TimelineEditor
-// ═══════════════════════════════════════════════════════════════════════════════
-
-class KeyframeTimelineIntegration : public ::testing::Test
-{
-   protected:
-    TimelineEditor       timeline;
-    KeyframeInterpolator interp;
-
-    void SetUp() override
-    {
-        timeline.set_duration(5.0f);
-        timeline.set_fps(30.0f);
-        timeline.set_interpolator(&interp);
-    }
-};
-
-TEST_F(KeyframeTimelineIntegration, AnimatedTrackEvaluatesAtPlayhead)
-{
-    // Add animated track + keyframes
-    auto track_id = timeline.add_animated_track("X Position", 0.0f);
-    timeline.add_animated_keyframe(track_id, 0.0f, 0.0f, static_cast<int>(InterpMode::Linear));
-    timeline.add_animated_keyframe(track_id, 2.0f, 10.0f, static_cast<int>(InterpMode::Linear));
-
-    // Evaluate at midpoint via interpolator channel
-    float val = interp.evaluate_channel(track_id, 0.0f);
-    // playhead is at 0.0 initially
-    EXPECT_NEAR(val, 0.0f, 0.01f);
-
-    // Evaluate at t=1.0
-    val = interp.evaluate_channel(track_id, 1.0f);
-    EXPECT_NEAR(val, 5.0f, 0.1f);
-
-    // Evaluate at t=2.0
-    val = interp.evaluate_channel(track_id, 2.0f);
-    EXPECT_NEAR(val, 10.0f, 0.1f);
-}
-
-TEST_F(KeyframeTimelineIntegration, PlaybackAdvancesInterpolator)
-{
-    float target = 0.0f;
-    auto  ch_id  = interp.add_channel("opacity", 0.0f);
-    interp.bind(ch_id, "opacity", &target);
-    interp.add_keyframe(ch_id, TypedKeyframe(0.0f, 0.0f, InterpMode::Linear));
-    interp.add_keyframe(ch_id, TypedKeyframe(1.0f, 1.0f, InterpMode::Linear));
-
-    timeline.play();
-    // Advance 0.5 seconds
-    timeline.advance(0.5f);
-
-    // Target should have been updated via interpolator
-    EXPECT_NEAR(target, 0.5f, 0.05f);
-}
-
-TEST_F(KeyframeTimelineIntegration, LoopModeRestartsInterpolation)
-{
-    timeline.set_duration(1.0f);
-    timeline.set_loop_mode(LoopMode::Loop);
-    timeline.set_loop_region(0.0f, 1.0f);
-
-    float target = 0.0f;
-    auto  ch_id  = interp.add_channel("val", 0.0f);
-    interp.bind(ch_id, "val", &target);
-    interp.add_keyframe(ch_id, TypedKeyframe(0.0f, 0.0f, InterpMode::Linear));
-    interp.add_keyframe(ch_id, TypedKeyframe(1.0f, 10.0f, InterpMode::Linear));
-
-    timeline.play();
-
-    // Advance past the end → should loop
-    for (int i = 0; i < 120; ++i)
-    {
-        timeline.advance(1.0f / 60.0f);
-    }
-
-    // After 2 seconds with 1s loop, should have looped back
-    float playhead = timeline.playhead();
-    EXPECT_GE(playhead, 0.0f);
-    EXPECT_LE(playhead, 1.0f);
-}
-
-TEST_F(KeyframeTimelineIntegration, SerializationRoundTrip)
-{
-    auto track_id = timeline.add_animated_track("scale", 1.0f);
-    timeline.add_animated_keyframe(track_id, 0.0f, 1.0f, static_cast<int>(InterpMode::Linear));
-    timeline.add_animated_keyframe(track_id, 3.0f, 5.0f, static_cast<int>(InterpMode::EaseOut));
-
-    std::string json = timeline.serialize();
-    EXPECT_FALSE(json.empty());
-
-    TimelineEditor       loaded;
-    KeyframeInterpolator loaded_interp;
-    loaded.set_interpolator(&loaded_interp);
-    EXPECT_TRUE(loaded.deserialize(json));
-
-    // Timeline deserialize restores interpolator channels (not track list)
-    EXPECT_EQ(loaded_interp.channel_count(), interp.channel_count());
-    EXPECT_FLOAT_EQ(loaded.duration(), timeline.duration());
-    EXPECT_FLOAT_EQ(loaded.fps(), timeline.fps());
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -646,7 +543,7 @@ TEST(TransformWorkspaceIntegration, MultipleAxesTransforms)
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// Integration: TimelineEditor + Workspace v3
+// Integration: timeline state + Workspace v3
 // ═══════════════════════════════════════════════════════════════════════════════
 
 TEST(TimelineWorkspaceIntegration, TimelineStateSavedInWorkspace)
@@ -743,7 +640,7 @@ TEST(PluginCommandIntegration, CABIPushUndo)
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// Integration: RecordingExport + TimelineEditor
+// Integration: RecordingExport
 // ═══════════════════════════════════════════════════════════════════════════════
 
 TEST(RecordingTimelineIntegration, ConfigValidation)
@@ -962,38 +859,6 @@ TEST(DockSystemStressIntegration, SerializationWithMaxPanes)
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// Integration: KeyframeInterpolator + DataTransform
-// ═══════════════════════════════════════════════════════════════════════════════
-
-TEST(KeyframeTransformIntegration, AnimatedTransformParam)
-{
-    KeyframeInterpolator interp;
-    float                scale_factor = 1.0f;
-
-    auto ch = interp.add_channel("scale", 1.0f);
-    interp.bind(ch, "scale_factor", &scale_factor);
-    interp.add_keyframe(ch, TypedKeyframe(0.0f, 1.0f, InterpMode::Linear));
-    interp.add_keyframe(ch, TypedKeyframe(2.0f, 5.0f, InterpMode::Linear));
-
-    // Evaluate at t=1.0 → scale should be 3.0
-    interp.evaluate(1.0f);
-    EXPECT_NEAR(scale_factor, 3.0f, 0.1f);
-
-    // Use the animated scale factor in a transform
-    TransformParams params;
-    params.scale_factor = scale_factor;
-    DataTransform scale_tf(TransformType::Scale, params);
-
-    std::vector<float> x = {0, 1, 2};
-    std::vector<float> y = {1, 2, 3};
-    std::vector<float> x_out, y_out;
-    scale_tf.apply_y(x, y, x_out, y_out);
-
-    EXPECT_NEAR(y_out[0], 3.0f, 0.3f);
-    EXPECT_NEAR(y_out[1], 6.0f, 0.6f);
-}
-
-// ═══════════════════════════════════════════════════════════════════════════════
 // Edge cases: cross-component null safety
 // ═══════════════════════════════════════════════════════════════════════════════
 
@@ -1034,19 +899,6 @@ TEST(Phase3EdgeCases, EmptyDockSystemSerialization)
     restored.update_layout(Rect{0, 0, 800, 600});
     EXPECT_TRUE(restored.deserialize(json));
     EXPECT_EQ(restored.pane_count(), 1u);
-}
-
-TEST(Phase3EdgeCases, KeyframeInterpolatorEmptyChannels)
-{
-    KeyframeInterpolator interp;
-    EXPECT_EQ(interp.channel_count(), 0u);
-    EXPECT_FLOAT_EQ(interp.duration(), 0.0f);
-
-    // Evaluate with no channels should not crash
-    interp.evaluate(1.0f);
-
-    std::string json = interp.serialize();
-    EXPECT_FALSE(json.empty());
 }
 
 TEST(Phase3EdgeCases, SharedCursorWithNoGroups)

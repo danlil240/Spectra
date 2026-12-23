@@ -12,6 +12,7 @@
     #include "core/live_objects.hpp"
     #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/plot_kind.hpp"
+    #include "ui/data/series_statistics.hpp"
     #include "ui/input/selection_context.hpp"
     #include "ui/overlay/inspector_undo.hpp"
     #include "ui/viewmodel/figure_view_model.hpp"
@@ -313,6 +314,7 @@ class Inspector
         double   p95         = 0.0;
     };
     CachedSeriesStats cached_series_stats_;
+    AxesExtentCache   axes_extent_;
 
     // Fonts
     ImFont* font_body_    = nullptr;

@@ -121,6 +121,50 @@ TEST(LegendBounds, BestCornerIsHeldWhileFrozenAndMovesAtMostEveryFewSeconds)
               LP::TopLeft);
 }
 
+// Scoring the corners reads the visible data, so it runs only when its answer
+// can move the legend: not on every frame.
+TEST(LegendBounds, CornersAreScoredOnlyWhenTheLegendMayMove)
+{
+    using LP                  = LegendPosition;
+    double        last_moved  = 0.0;
+    std::uint64_t last_inputs = 0;
+    int           scored      = 0;
+    LP            corner      = LP::None;
+    const auto    frame       = [&](LP best, bool frozen, double now, std::uint64_t inputs)
+    {
+        const auto score = [&]
+        {
+            ++scored;
+            return best;
+        };
+        corner = legend_layout::hold_best_corner(corner,
+                                                 score,
+                                                 frozen,
+                                                 now,
+                                                 last_moved,
+                                                 inputs,
+                                                 last_inputs);
+        return corner;
+    };
+
+    // Placed at once, even while the view follows live data.
+    EXPECT_EQ(frame(LP::TopRight, true, 10.0, 1), LP::TopRight);
+    EXPECT_EQ(scored, 1);
+    // Following: new data every frame, never scored.
+    for (int i = 0; i < 50; ++i)
+        EXPECT_EQ(frame(LP::TopLeft, true, 20.0 + i, 2 + i), LP::TopRight);
+    EXPECT_EQ(scored, 1);
+    // The drag or live follow ended: looked at once, then only on a change.
+    EXPECT_EQ(frame(LP::TopLeft, false, 80.0, 60), LP::TopLeft);
+    EXPECT_EQ(frame(LP::BottomLeft, false, 90.0, 60), LP::TopLeft);
+    EXPECT_EQ(scored, 2);
+    // Changed, but it moved less than BEST_CORNER_MIN_INTERVAL_S ago.
+    EXPECT_EQ(frame(LP::BottomLeft, false, 82.0, 61), LP::TopLeft);
+    EXPECT_EQ(scored, 2);
+    EXPECT_EQ(frame(LP::BottomLeft, false, 90.0, 62), LP::BottomLeft);
+    EXPECT_EQ(scored, 3);
+}
+
 TEST(LegendBounds, TinyCellDoesNotFitOneRow)
 {
     // A 60 x 30 subplot: compute_grid keeps one row, but it does not fit.

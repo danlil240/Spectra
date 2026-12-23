@@ -67,8 +67,7 @@ display (X11 or Wayland). Offscreen examples (`offscreen_export`, `easy_embed_de
 | [`easy_realtime_demo.cpp`](easy_realtime_demo.cpp) | Real-time multi-signal sensor simulation with the Easy API. |
 | [`animated_scatter.cpp`](animated_scatter.cpp) | Scatter points animated with a frame callback. |
 | [`advanced_animation_demo.cpp`](advanced_animation_demo.cpp) | Keyframe interpolator bound to series properties. |
-| [`timeline_animation_demo.cpp`](timeline_animation_demo.cpp) | Timeline editor + keyframes + curve editor (`T`, `Shift+T`, `Space`). |
-| [`timeline_curve_demo.cpp`](timeline_curve_demo.cpp) | Timeline and animation curve editor integration. |
+| [`timeline_animation_demo.cpp`](timeline_animation_demo.cpp) | Animated series with the timeline as their clock (`T`, `Space`). |
 | [`topic_publisher.cpp`](topic_publisher.cpp) | Publish a named topic to `spectra-backend`, with or without a UI open. |
 
 ## 3D
@@ -86,7 +85,7 @@ See also [`README_3D.md`](README_3D.md).
 | [`shapes3d_demo.cpp`](shapes3d_demo.cpp) | 3D shape primitives (box, sphere, ...). |
 | [`demo_3d.cpp`](demo_3d.cpp) | Animated 3D scatter, line and surface subplots. |
 | [`camera_animation_3d.cpp`](camera_animation_3d.cpp) | Animated orbit camera around a 3D scene. |
-| [`camera_animator_demo.cpp`](camera_animator_demo.cpp) | Camera animator keyframes. |
+| [`camera_animator_demo.cpp`](camera_animator_demo.cpp) | Camera moving between three poses while the plot changes. |
 | [`mode_transition_demo.cpp`](mode_transition_demo.cpp) | Animated 2D <-> 3D view switching. |
 | [`realtime_3d_stream.cpp`](realtime_3d_stream.cpp) | Real-time 3D data stream. |
 | [`mind_blowing_3d.cpp`](mind_blowing_3d.cpp) | Animated 3D showcase with chaotic particle motion. |

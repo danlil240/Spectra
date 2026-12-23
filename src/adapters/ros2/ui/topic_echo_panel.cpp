@@ -221,13 +221,13 @@ void TopicEchoPanel::set_bag_playhead(double bag_time_sec)
     bag_playhead_sec_ = bag_time_sec;
 }
 
-int TopicEchoPanel::find_nearest_bag_message_index(const std::vector<EchoMessage>& snap) const
+int TopicEchoPanel::find_nearest_bag_message_index(const Messages& snap) const
 {
     int    best_idx  = -1;
     double best_dist = 1e300;
     for (int i = 0; i < static_cast<int>(snap.size()); ++i)
     {
-        const double bag_t = snap[static_cast<size_t>(i)].bag_time_sec;
+        const double bag_t = snap[static_cast<size_t>(i)]->bag_time_sec;
         if (bag_t < 0.0)
             continue;
         const double dist = std::abs(bag_t - bag_playhead_sec_);
@@ -309,7 +309,7 @@ void TopicEchoPanel::ingest_bag_message(const BagMessage&    msg,
         std::lock_guard<std::mutex> lk(ring_mutex_);
         // A message older than the newest one means the bag was rewound or
         // replayed: start the list again instead of adding a second copy.
-        if (!ring_.empty() && bag_time_sec < ring_.back().bag_time_sec)
+        if (!ring_.empty() && bag_time_sec < ring_.back()->bag_time_sec)
         {
             ring_.clear();
             next_seq_           = 0;
@@ -328,7 +328,7 @@ void TopicEchoPanel::ingest_bag_message(const BagMessage&    msg,
         std::lock_guard<std::mutex> lk(ring_mutex_);
         if (ring_.size() >= max_messages_)
             ring_.erase(ring_.begin());
-        ring_.push_back(std::move(echo));
+        ring_.push_back(std::make_shared<const EchoMessage>(std::move(echo)));
     }
 
     total_received_.fetch_add(1, std::memory_order_relaxed);
@@ -358,7 +358,11 @@ size_t TopicEchoPanel::message_count() const
 std::vector<EchoMessage> TopicEchoPanel::messages_snapshot() const
 {
     std::lock_guard<std::mutex> lk(ring_mutex_);
-    return ring_;
+    std::vector<EchoMessage>    out;
+    out.reserve(ring_.size());
+    for (const auto& msg : ring_)
+        out.push_back(*msg);
+    return out;
 }
 
 std::unique_ptr<EchoMessage> TopicEchoPanel::latest_message() const
@@ -366,7 +370,7 @@ std::unique_ptr<EchoMessage> TopicEchoPanel::latest_message() const
     std::lock_guard<std::mutex> lk(ring_mutex_);
     if (ring_.empty())
         return nullptr;
-    return std::make_unique<EchoMessage>(ring_.back());
+    return std::make_unique<EchoMessage>(*ring_.back());
 }
 
 void TopicEchoPanel::inject_message(EchoMessage msg)
@@ -379,7 +383,7 @@ void TopicEchoPanel::inject_message(EchoMessage msg)
     {
         ring_.erase(ring_.begin());
     }
-    ring_.push_back(std::move(msg));
+    ring_.push_back(std::make_shared<const EchoMessage>(std::move(msg)));
     total_received_.fetch_add(1, std::memory_order_relaxed);
 }
 
@@ -416,7 +420,7 @@ void TopicEchoPanel::on_message(const EchoSource& source, const HubMessage& msg)
         {
             ring_.erase(ring_.begin());
         }
-        ring_.push_back(std::move(echo));
+        ring_.push_back(std::make_shared<const EchoMessage>(std::move(echo)));
     }
 
     total_received_.fetch_add(1, std::memory_order_relaxed);
@@ -950,11 +954,6 @@ void TopicEchoPanel::draw(bool* p_open)
     if (!ImGui::GetCurrentContext())
         return;
 
-    // Rate throttle: only rebuild/display at display_hz.
-    const double now = wall_time_s_now();
-    const bool   should_refresh =
-        (display_interval_s_ <= 0.0) || (now - last_draw_time_s_ >= display_interval_s_);
-
     ImGui::SetNextWindowSize(ImVec2(600, 520), ImGuiCond_FirstUseEver);
     if (!spectra::ui::shell::begin_panel(title_.c_str(), p_open))
     {
@@ -975,10 +974,7 @@ void TopicEchoPanel::draw(bool* p_open)
         return;
     }
 
-    if (should_refresh)
-        last_draw_time_s_ = now;
-
-    std::vector<EchoMessage> snap;
+    Messages snap;
     {
         std::lock_guard<std::mutex> lk(ring_mutex_);
         snap = ring_;
@@ -1023,7 +1019,7 @@ void TopicEchoPanel::draw(bool* p_open)
     ImGui::SameLine();
     ImGui::BeginChild("##msg_detail", ImVec2(0, avail_h), ImGuiChildFlags_Borders);
 
-    EchoMessage display_msg = snap[static_cast<size_t>(display_idx)];
+    const EchoMessage& display_msg = *snap[static_cast<size_t>(display_idx)];
 
     if (bag_echo_mode_)
     {
@@ -1078,7 +1074,7 @@ void TopicEchoPanel::draw_view_mode_bar()
     if (spectra::ui::widgets::icon_button_small(spectra::ui::icon_str(spectra::ui::Icon::Copy),
                                                 copy_tip))
     {
-        std::vector<EchoMessage> snap;
+        Messages snap;
         {
             std::lock_guard<std::mutex> lk(ring_mutex_);
             snap = ring_;
@@ -1099,7 +1095,7 @@ void TopicEchoPanel::draw_view_mode_bar()
             {
                 idx = bag_manual_msg_idx_;
             }
-            const EchoMessage& msg  = snap[static_cast<size_t>(idx)];
+            const EchoMessage& msg  = *snap[static_cast<size_t>(idx)];
             const std::string  text = view_mode_ == EchoViewMode::Json ? format_message_json(msg)
                                                                        : format_message_raw(msg);
             ImGui::SetClipboardText(text.c_str());
@@ -1107,7 +1103,7 @@ void TopicEchoPanel::draw_view_mode_bar()
     }
 }
 
-void TopicEchoPanel::draw_message_list(const std::vector<EchoMessage>& snap, int display_idx)
+void TopicEchoPanel::draw_message_list(const Messages& snap, int display_idx)
 {
     const float avail_h = ImGui::GetContentRegionAvail().y;
     ImGui::BeginChild("##msg_list", ImVec2(210.0f, avail_h), ImGuiChildFlags_Borders);
@@ -1122,7 +1118,7 @@ void TopicEchoPanel::draw_message_list(const std::vector<EchoMessage>& snap, int
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f, 6.0f));
     for (int i = static_cast<int>(snap.size()) - 1; i >= 0; --i)
     {
-        const auto& msg   = snap[static_cast<size_t>(i)];
+        const auto& msg   = *snap[static_cast<size_t>(i)];
         const auto  label = std::format("#{}  {}", msg.seq, format_timestamp(msg.timestamp_ns));
 
         if (!filter.empty())

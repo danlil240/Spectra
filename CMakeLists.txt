@@ -399,9 +399,6 @@ foreach(_ui_src
     src/ui/shell/spectra_app_shell.cpp
     src/ui/shell/shell_style.cpp
     src/ui/data/axis_link.cpp
-    src/ui/animation/keyframe_interpolator.cpp
-    src/ui/animation/camera_animator.cpp
-    src/ui/animation/animation_curve_editor.cpp
     src/ui/animation/mode_transition.cpp
     src/ui/window/window_manager.cpp
     src/ui/window/window_glfw_callbacks.cpp

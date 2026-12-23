@@ -1031,8 +1031,8 @@ std::optional<ReqApplyOpsPayload> decode_fb_req_apply_ops(std::span<const uint8_
         return std::nullopt;
     const auto*        root = flatbuffers::GetRoot<fb::ReqApplyOpsPayload>(data.data());
     ReqApplyOpsPayload p;
-    p.figure_id    = root->figure_id();
-    const auto ops = read_fb_series_ops(root->ops());
+    p.figure_id = root->figure_id();
+    auto ops    = read_fb_series_ops(root->ops());
     if (!ops)
         return std::nullopt;
     p.ops = std::move(*ops);
@@ -1066,11 +1066,11 @@ std::optional<StateOpsPayload> decode_fb_state_ops(std::span<const uint8_t> data
         return std::nullopt;
     const auto*     root = flatbuffers::GetRoot<fb::StateOpsPayload>(data.data());
     StateOpsPayload p;
-    p.figure_id    = root->figure_id();
-    p.revision     = root->revision();
-    p.window_id    = root->window_id();
-    p.request_id   = root->request_id();
-    const auto ops = read_fb_series_ops(root->ops());
+    p.figure_id  = root->figure_id();
+    p.revision   = root->revision();
+    p.window_id  = root->window_id();
+    p.request_id = root->request_id();
+    auto ops     = read_fb_series_ops(root->ops());
     if (!ops)
         return std::nullopt;
     p.ops = std::move(*ops);

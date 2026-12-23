@@ -297,7 +297,7 @@ target_link_libraries(my_app PRIVATE spectra::spectra)
 | **Files and layouts** | CSV, PX4 ULog and MCAP (JSON and ROS 2 CDR, no ROS install needed) by drag and drop; layout files that save a dashboard without its data |
 | **UI** | Command palette, undo/redo, docking and split views, inspector, data sidebar, configurable shortcuts, style presets, colour-blind palettes |
 | **Data interaction** | Tooltips, crosshair, markers, linked axes, shared cursor, compare at x, data transforms |
-| **Animation** | Timeline editor, keyframe interpolation, camera animator |
+| **Animation** | Frame callbacks, timeline with scrubbing and loop modes |
 | **Export** | Headless PNG/SVG/PDF/GIF/MP4 with an export dialog (size, DPI, theme), plugin API, CMake `find_package` |
 | **Add-ons and integrations** (preview) | Spectra ROS (topic monitor, bag player, TF tree) and Spectra PX4 (ULog, live MAVLink) as separate add-ons, Qt6 widgets and PyQt/PySide, WebGPU (2D) |
 

@@ -256,8 +256,6 @@ ui::shell::MenuBar& ImGuiIntegration::fallback_menu_bar()
             return layout_manager_ && layout_manager_->is_inspector_visible();
         if (id == "core.timeline")
             return show_timeline_;
-        if (id == "core.curve_editor")
-            return show_curve_editor_;
         if (id == "core.plugins")
             return show_plugins_panel_;
         if (id == "core.topics")

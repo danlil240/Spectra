@@ -35,7 +35,6 @@ NAV_RAIL_GROUPS: tuple[tuple[tuple[str, str | None], ...], ...] = (
     (
         ("Inspector", "panel:core.inspector"),
         ("Timeline", "panel:core.timeline"),
-        ("Curve Editor", "panel:core.curve_editor"),
         ("Plugins", "panel:core.plugins"),
         ("Topics", "panel:core.topics"),
         ("Settings", "panel:core.settings"),

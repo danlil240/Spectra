@@ -41,9 +41,6 @@ void queue_figure_detach(SessionRuntime& session,
 
 void wire_timeline_from_figure(WindowUIContext& ui_ctx, Figure* figure, bool has_animation)
 {
-    ui_ctx.timeline_editor.set_interpolator(&ui_ctx.keyframe_interpolator);
-    ui_ctx.curve_editor.set_interpolator(&ui_ctx.keyframe_interpolator);
-
     if (!figure)
         return;
 

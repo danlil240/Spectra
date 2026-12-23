@@ -354,7 +354,7 @@ A: Reduce point count, use decimation, or lower surface resolution. Check GPU dr
 
 ## Next Steps
 
-- Explore camera animation with `KeyframeInterpolator`
+- Move the camera from a frame callback, as in [`camera_animation_3d.cpp`](camera_animation_3d.cpp)
 - Try custom colormaps for surfaces (coming later)
 - Add lighting for realistic surface rendering
 - Combine with 2D plots for multi-view analysis

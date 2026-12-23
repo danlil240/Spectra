@@ -119,7 +119,13 @@ std::string sanitize_preset_name(const std::string& name)
         return {};
     out = std::string(b, e);
     if (out.size() > 64)
-        out.resize(64);
+    {
+        // Not in the middle of a character: the file could not be named so.
+        size_t end = 64;
+        while (end > 0 && (static_cast<unsigned char>(out[end]) & 0xC0) == 0x80)
+            --end;
+        out.resize(end);
+    }
     return out;
 }
 

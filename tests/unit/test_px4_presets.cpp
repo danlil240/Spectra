@@ -808,3 +808,14 @@ TEST(Px4PresetsTest, ATrajectoryTrackLosesBothFieldsWhenOneIsMissing)
     EXPECT_EQ(groups[0].fields[0].topic, "pos");
     EXPECT_EQ(groups[0].fields[1].topic, "pos");
 }
+
+// 40 Hebrew letters are 80 bytes; the name ends after a whole one.
+TEST(Px4PresetsTest, ALongNameIsCutBetweenCharacters)
+{
+    std::string name = "x";
+    for (int i = 0; i < 40; ++i)
+        name += "\xd7\x90";
+    const std::string cut = sanitize_preset_name(name);
+    EXPECT_EQ(cut.size(), 63u);
+    EXPECT_EQ(cut, name.substr(0, 63));
+}

@@ -73,7 +73,7 @@ class DisplaySubscription
             options.callback_group = feed_->thread.group();
             subscription_          = node_->create_subscription<MsgT>(
                 topic,
-                qos_.choose(*node_, topic, depth),
+                qos_.choose(offered_, depth),
                 [feed = feed_.get(), on_message = std::move(on_message)](
                     typename MsgT::ConstSharedPtr msg) { feed->take([&] { on_message(msg); }); },
                 options);
@@ -117,6 +117,7 @@ class DisplaySubscription
     rclcpp::SubscriptionBase::SharedPtr subscription_;
     std::unique_ptr<Feed>               feed_;
     DisplayQos                          qos_;
+    std::vector<TopicQos>               offered_;   // by the publishers, at the last due()
     SubscribeRetry                      retry_;
     std::string                         problem_;
     bool                                wrong_type_{false};

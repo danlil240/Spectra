@@ -209,6 +209,7 @@ class RosCore
     std::vector<std::unique_ptr<DisplayPlugin>> displays_;
     std::unordered_map<DisplayPlugin*, bool>    display_activation_state_;
     bool                                        displays_on_bag_{false};
+    std::vector<std::string>                    display_topics_;   // as told to discovery_
     SceneManager                                scene_;
     MeshLibrary                                 meshes_;
     std::string                                 fixed_frame_;

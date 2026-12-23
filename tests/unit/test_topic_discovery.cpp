@@ -602,13 +602,16 @@ TEST_F(TopicDiscoveryTest, CountsOfTheShownTopicsAreReadFirst)
         pubs.push_back(node_->create_publisher<std_msgs::msg::Float64>(
             topic_prefix_ + "_many" + std::to_string(i),
             10));
-    const std::string last = topic_prefix_ + "_many179";
+    const std::string last      = topic_prefix_ + "_many179";
+    const std::string displayed = topic_prefix_ + "_many178";
     spin_for(300ms);
 
     disc_->set_refresh_interval(200ms);
     disc_->set_shown_topics({last});
+    disc_->set_display_topics({displayed});
     disc_->start();
     ASSERT_TRUE(wait_for([&]() { return disc_->topic(last).details_known; }, 3000ms));
+    EXPECT_TRUE(disc_->topic(displayed).details_known);
     EXPECT_EQ(disc_->topic(last).publisher_count, 1);
     const auto known = [&]()
     {
@@ -663,6 +666,35 @@ TEST_F(TopicDiscoveryTest, GenerationTracksGraphChanges)
 // ---------------------------------------------------------------------------
 // Suite: QoS info
 // ---------------------------------------------------------------------------
+
+TEST_F(TopicDiscoveryTest, TheOfferOfEveryPublisherIsKnown)
+{
+    const std::string topic  = topic_prefix_ + "_qos_offers";
+    const auto        offers = [&](const TopicQos& qos)
+    { return std::ranges::count(disc_->topic(topic).publisher_qos, qos); };
+    const auto latched = node_->create_publisher<std_msgs::msg::Float64>(
+        topic,
+        rclcpp::QoS(1).reliable().transient_local());
+    EXPECT_TRUE(wait_for(
+        [&]()
+        {
+            disc_->refresh();
+            return offers({true, true}) == 1;
+        },
+        10000ms));
+
+    const auto before = disc_->generation();
+    const auto plain =
+        node_->create_publisher<std_msgs::msg::Float64>(topic, rclcpp::QoS(1).best_effort());
+    EXPECT_TRUE(wait_for(
+        [&]()
+        {
+            disc_->refresh();
+            return offers({true, true}) == 1 && offers({false, false}) == 1;
+        },
+        10000ms));
+    EXPECT_GT(disc_->generation(), before);
+}
 
 TEST_F(TopicDiscoveryTest, QosReliabilityPopulated)
 {

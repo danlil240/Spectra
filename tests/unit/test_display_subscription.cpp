@@ -299,6 +299,45 @@ TEST_F(DisplayTopics, ALatchedCloudReachesALaterDisplay)
     display.on_destroy();
 }
 
+// A new topic is known before the QoS of its publishers is.
+TEST(DisplayQos, IsChosenAgainWhenThePublishersBecomeKnown)
+{
+    DisplayQos qos;
+    EXPECT_EQ(qos.choose({}, 1).durability(), rclcpp::DurabilityPolicy::Volatile);
+    const std::vector<TopicQos> latched{{true, true}};
+    EXPECT_EQ(qos.choose(latched, 1).durability(), rclcpp::DurabilityPolicy::TransientLocal);
+    EXPECT_TRUE(qos.latched());
+}
+
+TEST_F(DisplayTopics, FollowsThePublishersAsDiscoverySeesThem)
+{
+    auto reliable = publisher_->create_publisher<String>("/changes", rclcpp::QoS(5).reliable());
+    std::atomic<int>    messages{0};
+    DisplaySubscription subscription;
+    ASSERT_TRUE(until([&] { return !discovery_->topic("/changes").publisher_qos.empty(); },
+                      [&] { discovery_->refresh(); }));
+    ASSERT_TRUE(
+        subscribe(subscription, "/changes", [&](const String::ConstSharedPtr&) { ++messages; }));
+
+    // A reliable subscription gets nothing from this one.
+    reliable.reset();
+    auto best_effort =
+        publisher_->create_publisher<String>("/changes", rclcpp::QoS(5).best_effort());
+    messages = 0;
+    EXPECT_TRUE(until(
+        [&] { return messages > 0; },
+        [&]
+        {
+            discovery_->refresh();
+            if (subscription.due(discovery_.get(), "/changes", {"std_msgs/msg/String"}))
+                subscription.subscribe<String>("/changes",
+                                               10,
+                                               [&](const String::ConstSharedPtr&) { ++messages; });
+            best_effort->publish(String{});
+        }));
+    subscription.close();
+}
+
 TEST_F(DisplayTopics, AWrongTypeIsNamedInTheStatus)
 {
     auto              pub = publisher_->create_publisher<String>("/not_a_cloud", 1);

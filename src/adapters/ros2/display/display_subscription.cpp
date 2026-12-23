@@ -70,7 +70,7 @@ std::optional<std::string> DisplaySubscription::due(const TopicDiscovery*       
                                                     const std::string&              topic,
                                                     const std::vector<std::string>& types)
 {
-    if (node_ && subscription_ && qos_.outdated(*node_, topic))
+    if (node_ && subscription_ && qos_.outdated(discovery, topic))
         retry_.request();
     if (!retry_.due())
         return std::nullopt;
@@ -85,9 +85,10 @@ std::optional<std::string> DisplaySubscription::due(const TopicDiscovery*       
     if (!node_ || discovery == nullptr)
         return std::nullopt;
 
-    const TopicInfo info = discovery->topic(topic);
+    TopicInfo info = discovery->topic(topic);
     if (info.name.empty() || info.types.empty())
         return std::nullopt;
+    offered_                = std::move(info.publisher_qos);
     const std::string& type = info.types.front();
     if (std::find(types.begin(), types.end(), type) == types.end())
     {

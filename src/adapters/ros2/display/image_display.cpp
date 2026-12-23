@@ -217,9 +217,7 @@ void ImageDisplay::draw_inspector_ui()
 void ImageDisplay::draw_auxiliary_ui()
 {
 #ifdef SPECTRA_USE_IMGUI
-    if (!ImGui::GetCurrentContext() || !enabled_ || !panel_visible_)
-        return;
-    if (mode_ != Mode::Panel2D && mode_ != Mode::PanelAndBillboard)
+    if (!ImGui::GetCurrentContext() || !shows_window())
         return;
 
     // The identity of the window is the display's: neither another topic nor a second

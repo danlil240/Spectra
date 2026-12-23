@@ -51,6 +51,10 @@ class ImageDisplay : public DisplayPlugin
     void submit_renderables(SceneManager& scene) override;
     void draw_inspector_ui() override;
     void draw_auxiliary_ui() override;
+    bool shows_window() const override
+    {
+        return enabled_ && panel_visible_ && mode_ != Mode::Billboard3D;
+    }
 
     void                     set_topic(const std::string& topic) override;
     std::vector<std::string> compatible_message_types() const override

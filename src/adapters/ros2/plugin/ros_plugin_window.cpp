@@ -799,7 +799,10 @@ bool RosPluginWindow::background_tick()
         if (id != kDisplayWindowsId && panel_visible(id.c_str()))
             return true;
     }
-    return false;
+    return panel_visible(kDisplayWindowsId)
+           && std::ranges::any_of(plugin_.core().displays(),
+                                  [](const auto& display)
+                                  { return display && display->shows_window(); });
 }
 
 std::vector<Figure*> RosPluginWindow::all_figures()

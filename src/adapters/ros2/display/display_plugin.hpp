@@ -91,6 +91,8 @@ class DisplayPlugin
     virtual void submit_renderables(SceneManager&) {}
     virtual void draw_inspector_ui() = 0;
     virtual void draw_auxiliary_ui() {}
+    // draw_auxiliary_ui() shows a window: it needs frames while the app is at rest.
+    virtual bool shows_window() const { return false; }
 
     virtual void                     set_topic(const std::string& topic) { topic_ = topic; }
     virtual std::string              topic() const { return topic_; }

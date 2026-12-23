@@ -167,6 +167,7 @@ void NodeGraphPanel::tick(float dt)
             for (int i = 0; i < MAX_STEPS_PER_FRAME; ++i)
             {
                 layout_step_unlocked();
+                ++layout_steps_;
                 if (layout_converged_)
                     break;
             }
@@ -499,6 +500,28 @@ void NodeGraphPanel::rebuild_from_discovery()
 // ---------------------------------------------------------------------------
 // Internal: scatter new nodes (those still at 0,0)
 // ---------------------------------------------------------------------------
+
+void GraphBounds::add(float x, float y, const GraphNodeBox& box)
+{
+    min_x = std::min(min_x, x - box.half_w);
+    max_x = std::max(max_x, x + box.half_w);
+    min_y = std::min(min_y, y - box.half_h);
+    max_y = std::max(max_y, y + box.half_h);
+}
+
+GraphView fit_graph_view(const GraphBounds& bounds, float width, float height)
+{
+    GraphView view;
+    if (bounds.max_x < bounds.min_x)   // no node
+        return view;
+    constexpr float kMarginPx = 24.0f;
+    const float     fit_x     = (width - 2.0f * kMarginPx) / (bounds.max_x - bounds.min_x);
+    const float     fit_y     = (height - 2.0f * kMarginPx) / (bounds.max_y - bounds.min_y);
+    view.scale                = std::clamp(std::min(fit_x, fit_y), GRAPH_MIN_SCALE, 1.0f);
+    view.ox                   = 0.5f * (width - (bounds.min_x + bounds.max_x) * view.scale);
+    view.oy                   = 0.5f * (height - (bounds.min_y + bounds.max_y) * view.scale);
+    return view;
+}
 
 void NodeGraphPanel::reset_layout_unlocked()
 {
@@ -1307,6 +1330,7 @@ void NodeGraphPanel::draw_graph_canvas()
         ImVec2 delta = ImGui::GetIO().MouseDelta;
         view_ox_ += delta.x;
         view_oy_ += delta.y;
+        view_moved_ = true;
     }
 
     // Zoom via scroll wheel
@@ -1320,9 +1344,10 @@ void NodeGraphPanel::draw_graph_canvas()
             ImVec2 mouse = ImGui::GetIO().MousePos;
             float  mx    = (mouse.x - canvas_pos.x - view_ox_) / view_scale_;
             float  my    = (mouse.y - canvas_pos.y - view_oy_) / view_scale_;
-            view_scale_  = std::clamp(view_scale_ * factor, MIN_SCALE, MAX_SCALE);
+            view_scale_  = std::clamp(view_scale_ * factor, GRAPH_MIN_SCALE, MAX_SCALE);
             view_ox_     = mouse.x - canvas_pos.x - mx * view_scale_;
             view_oy_     = mouse.y - canvas_pos.y - my * view_scale_;
+            view_moved_  = true;
         }
     }
 
@@ -1335,48 +1360,23 @@ void NodeGraphPanel::draw_graph_canvas()
         std::lock_guard<std::mutex> lock(mutex_);
 
         if (recenter_view_pending_.exchange(false, std::memory_order_acq_rel))
+            view_moved_ = false;
+        if (!view_moved_)
         {
-            float min_x       = 0.0f;
-            float max_x       = 0.0f;
-            float min_y       = 0.0f;
-            float max_y       = 0.0f;
-            bool  have_bounds = false;
+            // Everything stays in view, also when nodes come, until the user moves the view.
+            GraphBounds bounds;
             for (const auto& n : nodes_)
             {
-                if (!passes_filter(n))
-                    continue;
-                if (!have_bounds)
-                {
-                    min_x = max_x = n.px;
-                    min_y = max_y = n.py;
-                    have_bounds   = true;
-                    continue;
-                }
-                min_x = std::min(min_x, n.px);
-                max_x = std::max(max_x, n.px);
-                min_y = std::min(min_y, n.py);
-                max_y = std::max(max_y, n.py);
+                if (passes_filter(n))
+                    bounds.add(
+                        n.px,
+                        n.py,
+                        graph_node_box(n.kind, ImGui::CalcTextSize(n.display_name.c_str()).x));
             }
-
-            if (!have_bounds)
-            {
-                view_ox_    = 0.0f;
-                view_oy_    = 0.0f;
-                view_scale_ = 1.0f;
-            }
-            else
-            {
-                const float span_x = std::max(max_x - min_x, 1.0f);
-                const float span_y = std::max(max_y - min_y, 1.0f);
-                const float fit_x  = (canvas_size.x * 0.8f) / span_x;
-                const float fit_y  = (canvas_size.y * 0.8f) / span_y;
-                view_scale_        = std::clamp(std::min(fit_x, fit_y), MIN_SCALE, MAX_SCALE);
-
-                const float center_x = 0.5f * (min_x + max_x);
-                const float center_y = 0.5f * (min_y + max_y);
-                view_ox_             = 0.5f * canvas_size.x - center_x * view_scale_;
-                view_oy_             = 0.5f * canvas_size.y - center_y * view_scale_;
-            }
+            const GraphView view = fit_graph_view(bounds, canvas_size.x, canvas_size.y);
+            view_ox_             = view.ox;
+            view_oy_             = view.oy;
+            view_scale_          = view.scale;
         }
 
         // ---- Namespace group boxes (drawn behind everything) ----

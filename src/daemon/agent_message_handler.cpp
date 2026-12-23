@@ -147,42 +147,9 @@ HandleResult handle_req_close_window(DaemonContext& ctx, ClientSlot& slot, const
     std::cerr << "[spectra-backend] REQ_CLOSE_WINDOW window=" << target_wid
               << " reason=" << (close_req ? close_req->reason : "unknown") << "\n";
 
-    // Remove agent from graph, get orphaned figures
-    auto orphaned = ctx.graph.remove_agent(target_wid);
-
-    // Redistribute orphaned figures to first remaining agent
-    if (!orphaned.empty())
-    {
-        auto remaining = ctx.graph.all_window_ids();
-        if (!remaining.empty())
-        {
-            auto target = remaining[0];
-            for (auto fid : orphaned)
-                ctx.graph.assign_figure(fid, target);
-
-            std::cerr << "[spectra-backend] Redistributed " << orphaned.size()
-                      << " figures to window=" << target << "\n";
-
-            auto figs = ctx.graph.figures_for_window(target);
-            for (auto& c : ctx.clients)
-            {
-                if (c.window_id == target && c.conn)
-                {
-                    send_assign_figures(*c.conn,
-                                        target,
-                                        ctx.graph.session_id(),
-                                        figs,
-                                        figs.empty() ? 0 : figs[0]);
-                    break;
-                }
-            }
-        }
-        else
-        {
-            std::cerr << "[spectra-backend] No remaining agents for " << orphaned.size()
-                      << " orphaned figures\n";
-        }
-    }
+    // Its figures close with it.
+    for (auto fid : ctx.graph.remove_agent(target_wid))
+        notify_python_window_closed(ctx, fid, target_wid, "user_close");
 
     // Send CMD_CLOSE_WINDOW to the target agent
     if (target_wid == slot.window_id)
@@ -277,9 +244,6 @@ HandleResult handle_evt_window(DaemonContext& ctx, ClientSlot& slot, const ipc::
         // Notify Python clients about closed figures
         for (auto fid : orphaned)
             notify_python_window_closed(ctx, fid, slot.window_id, "user_close");
-
-        // Redistribute orphaned figures
-        redistribute_orphaned_figures(ctx, orphaned);
     }
     slot.conn->close();
     return HandleResult::EraseAndContinue;

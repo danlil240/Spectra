@@ -171,17 +171,21 @@ TEST(AppWindows, AnAppIsToldToEndWhenItsLastWindowCloses)
     EXPECT_FALSE(app.is_told_to_end()) << "told twice";
 }
 
-TEST(AppWindows, AnAppLivesOnWhileAnotherWindowShowsItsFigure)
+// Its figure was given to the other window, which did not show it: closing the
+// figure from the program then closed that window.
+TEST(AppWindows, TheFigureOfAClosedWindowGoesToNoOtherWindow)
 {
     FakeBackend b;
     FakeApp     app(b);
     app.sends_its_figure();
-    FakeWindow window(b, FakeApp::FIGURE);
-    FakeWindow python = python_window(b);
+    FakeWindow          window(b, FakeApp::FIGURE);
+    FakeWindow          python = python_window(b);
+    const ipc::WindowId other  = b.clients[python.slot].window_id;
 
-    window.user_closes();   // its figure moves to the other window
-    EXPECT_FALSE(app.is_told_to_end());
-    python.user_closes();
+    window.user_closes();
+    EXPECT_FALSE(b.graph.any_in_window({FakeApp::FIGURE}));
+    EXPECT_EQ(b.graph.figures_for_window(other).size(), 1u);
+    EXPECT_FALSE(has_message(*python.conn));
     EXPECT_TRUE(app.is_told_to_end());
 }
 

@@ -497,34 +497,6 @@ void notify_python_window_closed(DaemonContext&     ctx,
     }
 }
 
-void redistribute_orphaned_figures(DaemonContext& ctx, const std::vector<uint64_t>& orphaned)
-{
-    if (orphaned.empty())
-        return;
-
-    auto remaining = ctx.graph.all_window_ids();
-    if (remaining.empty())
-        return;
-
-    auto target = remaining[0];
-    for (auto fid : orphaned)
-        ctx.graph.assign_figure(fid, target);
-
-    auto figs = ctx.graph.figures_for_window(target);
-    for (auto& c : ctx.clients)
-    {
-        if (c.window_id == target && c.conn)
-        {
-            send_assign_figures(*c.conn,
-                                target,
-                                ctx.graph.session_id(),
-                                figs,
-                                figs.empty() ? 0 : figs[0]);
-            break;
-        }
-    }
-}
-
 void end_apps_without_windows(DaemonContext& ctx)
 {
     for (auto& c : ctx.clients)

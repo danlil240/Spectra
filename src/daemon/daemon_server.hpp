@@ -204,11 +204,8 @@ void notify_python_window_closed(DaemonContext&     ctx,
                                  ipc::WindowId      window_id,
                                  const std::string& reason);
 
-// Redistribute orphaned figures to the first remaining agent.
-void redistribute_orphaned_figures(DaemonContext& ctx, const std::vector<uint64_t>& orphaned);
-
 // Tell each app that sent figures to end when none of them is in a window any
-// more.  The figures of a window the user closes move to another open one.
+// more.
 void end_apps_without_windows(DaemonContext& ctx);
 
 // Removes the figures of apps that are gone from the model once no window shows

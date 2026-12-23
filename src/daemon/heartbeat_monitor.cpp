@@ -30,9 +30,6 @@ void HeartbeatMonitor::tick(DaemonContext& ctx)
         // Notify Python clients about closed figures
         for (auto fid : orphaned)
             notify_python_window_closed(ctx, fid, wid, "heartbeat_timeout");
-
-        // Redistribute orphaned figures
-        redistribute_orphaned_figures(ctx, orphaned);
     }
 
     // Remove closed connections. Release what each closed slot owns first

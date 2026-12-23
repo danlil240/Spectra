@@ -192,6 +192,9 @@ class DataInteraction
     bool begin_marker_drag(double screen_x, double screen_y);
     void update_marker_drag(double screen_x, double screen_y);
     void end_marker_drag(double screen_x, double screen_y, bool moved, int mods);
+    // That click was the first of a double-click: undo the data tip it pinned
+    // or removed.  False when it did neither.
+    bool take_back_click_tip();
     void cancel_marker_drag();   // put the tip back where the drag started
     bool is_marker_dragging() const { return drag_marker_ >= 0; }
 
@@ -434,6 +437,10 @@ class DataInteraction
 
     // Screen <-> data mapping of the hovered 2D axes (through its axis scales).
     AxisMapping active_mapping() const
+    // The last plain click pinned or removed a tip, as this undo revision.
+    bool          click_changed_tip_ = false;
+    std::uint64_t click_revision_    = 0;
+
     {
         if (active_axes_)
             return AxisMapping(*active_axes_);

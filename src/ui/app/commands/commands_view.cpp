@@ -73,7 +73,6 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
     auto&  undo_mgr         = ui_ctx.undo_mgr;
     auto&  fig_mgr          = *ui_ctx.fig_mgr;
     auto&  input_handler    = ui_ctx.input_handler;
-    auto&  anim_controller  = ui_ctx.anim_controller;
     auto&  axis_link_mgr    = ui_ctx.axis_link_mgr;
     // By value in the lambdas: ctx is the caller's local.
     FigureRegistry* registry = &ctx.registry;
@@ -94,36 +93,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
              const ViewState before2d = InputHandler::capture_figure_view(*active_figure);
              ViewState       after2d  = before2d;
              for (auto& ax : active_figure->axes_mut())
-             {
-                 if (!ax)
-                     continue;
-                 if (ax->twin())
-                 {
-                     // Both y axes fit at once, without the
-                     // animation (it would drag the right one
-                     // along, Axes::sync_twin_y).
-                     ax->auto_fit();
-                     set_axes_view(after2d, ax.get(), ax->x_limits(), ax->y_limits());
-                     set_axes_view(after2d,
-                                   ax->twin(),
-                                   ax->twin()->x_limits(),
-                                   ax->twin()->y_limits());
-                     continue;
-                 }
-                 auto old_xlim = ax->x_limits();
-                 auto old_ylim = ax->y_limits();
-                 ax->auto_fit();
-                 AxisLimits target_x = ax->x_limits();
-                 AxisLimits target_y = ax->y_limits();
-                 ax->xlim(old_xlim.min, old_xlim.max);
-                 ax->ylim(old_ylim.min, old_ylim.max);
-                 anim_controller.animate_axis_limits(*ax,
-                                                     target_x,
-                                                     target_y,
-                                                     0.25f,
-                                                     ease::ease_out);
-                 set_axes_view(after2d, ax.get(), target_x, target_y);
-             }
+                 input_handler.fit_axes(ax.get(), after2d);
              Figure* fig = active_figure;
              undo_mgr.begin_group("Reset view");
              input_handler.record_view_change(fig, "Reset view", before2d, std::move(after2d));
@@ -623,23 +593,8 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                         auto& active_vm = fig_mgr.active_state();
                         for (auto& ax : active_figure->axes_mut())
                         {
-                            if (!ax)
-                                continue;
-                            if (const auto* home = active_vm.home_limits_for(ax.get()))
-                            {
-                                ax->xlim(home->x.min, home->x.max);
-                                ax->ylim(home->y.min, home->y.max);
-                                // The right Y axis (twinx) fits its data.
-                                if (ax->twin())
-                                {
-                                    ax->twin()->clear_ylim();
-                                    ax->mark_twin_y_synced();
-                                }
-                            }
-                            else
-                            {
-                                ax->auto_fit();
-                            }
+                            if (ax)
+                                fit_view(*ax, active_vm.home_limits_for(ax.get()));
                         }
                         Figure* fig = active_figure;
                         undo_mgr.begin_group("Restore original view");

@@ -22,6 +22,8 @@
     #include "doc/doc_state.hpp"
     #include "ui/overlay/data_interaction.hpp"
     #include "ui/commands/undo_manager.hpp"
+    #include "ui/input/gesture_recognizer.hpp"
+    #include "ui/input/input.hpp"
     #include "ui/theme/theme.hpp"
 #endif
 
@@ -1689,6 +1691,67 @@ TEST(DataInteractionUndo, TipUndoAfterATabSwitchReachesItsFigure)
     ASSERT_EQ(t.di.markers().size(), 1u);
     EXPECT_EQ(t.di.markers()[0].series.get(), &t.s_a);
     EXPECT_EQ(t.di.markers()[0].axes.get(), &t.ax_a);
+}
+
+// The first click of a double-click pins a tip under the pointer: the second
+// one takes it back and fits, instead of grabbing the tip.  Two clicks on a
+// tip that was there before still select and remove it.
+TEST(DataInteractionHover, DoubleClickOnACurveFitsAndLeavesNoTip)
+{
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.DisplaySize = ImVec2(900.0f, 600.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            fw = 0, fh = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &fw, &fh);
+    ImGui::NewFrame();   // hit_test reads ImGui::GetFont()
+    {
+        Figure fig({.width = 900, .height = 600});
+        Axes&  ax = fig.subplot(1, 1, 1);
+        ax.line(std::vector<float>{0.0f, 5.0f, 10.0f, 100.0f},
+                std::vector<float>{0.0f, 5.0f, 10.0f, 100.0f});
+        ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+        ax.xlim(0.0, 10.0);
+        ax.ylim(0.0, 10.0);
+
+        UndoManager       undo;
+        DataInteraction   di;
+        GestureRecognizer gesture;
+        InputHandler      in;
+        di.set_undo_manager(&undo);
+        in.set_figure(&fig);
+        in.set_undo_manager(&undo);
+        in.set_data_interaction(&di);
+        in.set_gesture_recognizer(&gesture);
+        const auto click = [&](double x, double y)
+        {
+            in.on_mouse_move(x, y);
+            di.update(in.cursor_readout(), fig);
+            in.on_mouse_button(0, 1, 0, x, y);
+            in.on_mouse_button(0, 0, 0, x, y);
+        };
+
+        click(450.0, 300.0);
+        ASSERT_EQ(di.markers().size(), 1u);
+        EXPECT_DOUBLE_EQ(ax.x_limits().max, 10.0);
+        click(450.0, 300.0);
+        EXPECT_TRUE(di.markers().empty());
+        EXPECT_GE(ax.x_limits().max, 100.0);
+
+        ax.xlim(0.0, 10.0);
+        ax.ylim(0.0, 10.0);
+        gesture.cancel_click();
+        click(450.0, 300.0);
+        ASSERT_EQ(di.markers().size(), 1u);
+        gesture.cancel_click();
+        click(450.0, 300.0);
+        EXPECT_TRUE(di.markers().empty());
+        EXPECT_DOUBLE_EQ(ax.x_limits().max, 10.0);
+    }
+    ImGui::EndFrame();
+    ImGui::DestroyContext();
 }
 
 #endif

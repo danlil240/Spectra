@@ -41,6 +41,17 @@ void InputHandler::set_tool_mode(ToolMode new_tool)
     if (new_tool == tool_mode_)
         return;
 
+    // The release would go to the new tool and leave the old one's left-button
+    // drag running: it ends here.  A pan keeps what it moved.  (Middle, right
+    // and 3D camera drags do not depend on the tool.)
+    if (mode_ == InteractionMode::Dragging && !is_3d_orbit_drag_ && !is_3d_pan_drag_
+        && !rclick_zoom_dragging_)
+    {
+        cancel_active_gesture();
+        end_view_gesture("Pan");
+        mode_ = InteractionMode::Idle;
+    }
+
     // Leaving BoxZoom mode: cancel any active box-zoom rectangle
     if (tool_mode_ == ToolMode::BoxZoom)
     {
@@ -900,7 +911,10 @@ void InputHandler::on_mouse_move(double x, double y)
         return;
 
     // Middle-mouse pan (works in all tool modes)
-    if (middle_pan_dragging_ && active_axes_)
+    if (middle_pan_dragging_ && !middle_pan_moved_)
+        middle_pan_moved_ =
+            std::hypot(x - middle_pan_start_x_, y - middle_pan_start_y_) >= CLICK_THRESHOLD_PX;
+    if (middle_pan_dragging_ && middle_pan_moved_ && active_axes_)
     {
         // Same as the left-drag pan: shift by a fraction of the axis-space
         // span so a log axis pans by ratios (never below zero).
@@ -1124,45 +1138,7 @@ void InputHandler::on_key(int key, int action, int mods)
             const ViewState before = capture_figure_view(*figure_);
             ViewState       after  = before;
             for (auto& axes_ptr : figure_->axes())
-            {
-                if (!axes_ptr)
-                    continue;
-                if (transition_engine_ || anim_ctrl_)
-                {
-                    auto old_xlim = axes_ptr->x_limits();
-                    auto old_ylim = axes_ptr->y_limits();
-                    axes_ptr->auto_fit();
-                    AxisLimits target_x = axes_ptr->x_limits();
-                    AxisLimits target_y = axes_ptr->y_limits();
-                    set_axes_xlim(axes_ptr.get(), old_xlim.min, old_xlim.max);
-                    set_axes_ylim(axes_ptr.get(), old_ylim.min, old_ylim.max);
-                    set_axes_view(after, axes_ptr.get(), target_x, target_y);
-                    if (transition_engine_)
-                    {
-                        transition_engine_->animate_limits(*axes_ptr,
-                                                           target_x,
-                                                           target_y,
-                                                           AUTOFIT_ANIM_DURATION,
-                                                           ease::ease_out);
-                    }
-                    else
-                    {
-                        anim_ctrl_->animate_axis_limits(*axes_ptr,
-                                                        target_x,
-                                                        target_y,
-                                                        AUTOFIT_ANIM_DURATION,
-                                                        ease::ease_out);
-                    }
-                }
-                else
-                {
-                    axes_ptr->auto_fit();
-                    set_axes_view(after,
-                                  axes_ptr.get(),
-                                  axes_ptr->x_limits(),
-                                  axes_ptr->y_limits());
-                }
-            }
+                fit_axes(axes_ptr.get(), after);
             record_view_change(figure_, "Reset view", before, std::move(after));
             for (auto& axes_base_ptr : figure_->all_axes())
             {
@@ -1178,40 +1154,8 @@ void InputHandler::on_key(int key, int action, int mods)
         }
         else if (active_axes_)
         {
-            if (transition_engine_)
-            {
-                auto old_xlim = active_axes_->x_limits();
-                auto old_ylim = active_axes_->y_limits();
-                active_axes_->auto_fit();
-                AxisLimits target_x = active_axes_->x_limits();
-                AxisLimits target_y = active_axes_->y_limits();
-                set_axes_xlim(active_axes_, old_xlim.min, old_xlim.max);
-                set_axes_ylim(active_axes_, old_ylim.min, old_ylim.max);
-                transition_engine_->animate_limits(*active_axes_,
-                                                   target_x,
-                                                   target_y,
-                                                   AUTOFIT_ANIM_DURATION,
-                                                   ease::ease_out);
-            }
-            else if (anim_ctrl_)
-            {
-                auto old_xlim = active_axes_->x_limits();
-                auto old_ylim = active_axes_->y_limits();
-                active_axes_->auto_fit();
-                AxisLimits target_x = active_axes_->x_limits();
-                AxisLimits target_y = active_axes_->y_limits();
-                set_axes_xlim(active_axes_, old_xlim.min, old_xlim.max);
-                set_axes_ylim(active_axes_, old_ylim.min, old_ylim.max);
-                anim_ctrl_->animate_axis_limits(*active_axes_,
-                                                target_x,
-                                                target_y,
-                                                AUTOFIT_ANIM_DURATION,
-                                                ease::ease_out);
-            }
-            else
-            {
-                active_axes_->auto_fit();
-            }
+            ViewState fitted;
+            fit_axes(active_axes_, fitted);
         }
         return;
     }
@@ -1256,39 +1200,9 @@ void InputHandler::on_key(int key, int action, int mods)
         if (active_axes_)
         {
             finalize_pending_view();
-            const ViewState before = capture_view(active_axes_);
+            const ViewState before = capture_view_with_twin(active_axes_);
             ViewState       after  = before;
-            if (transition_engine_ || anim_ctrl_)
-            {
-                auto old_xlim = active_axes_->x_limits();
-                auto old_ylim = active_axes_->y_limits();
-                active_axes_->auto_fit();
-                AxisLimits target_x = active_axes_->x_limits();
-                AxisLimits target_y = active_axes_->y_limits();
-                set_axes_xlim(active_axes_, old_xlim.min, old_xlim.max);
-                set_axes_ylim(active_axes_, old_ylim.min, old_ylim.max);
-                if (transition_engine_)
-                    transition_engine_->animate_limits(*active_axes_,
-                                                       target_x,
-                                                       target_y,
-                                                       AUTOFIT_ANIM_DURATION,
-                                                       ease::ease_out);
-                else
-                    anim_ctrl_->animate_axis_limits(*active_axes_,
-                                                    target_x,
-                                                    target_y,
-                                                    AUTOFIT_ANIM_DURATION,
-                                                    ease::ease_out);
-                set_axes_view(after, active_axes_, target_x, target_y);
-            }
-            else
-            {
-                active_axes_->auto_fit();
-                set_axes_view(after,
-                              active_axes_,
-                              active_axes_->x_limits(),
-                              active_axes_->y_limits());
-            }
+            fit_axes(active_axes_, after);
             record_view_change(figure_, "Auto-fit", before, std::move(after));
         }
         return;
@@ -1430,8 +1344,13 @@ void InputHandler::screen_to_data(double  screen_x,
 
     // Normalize screen position within viewport [0, 1] (double precision:
     // limits can sit at epoch scale where float quantizes to ~128 s)
-    double norm_x = (screen_x - static_cast<double>(vp_x_)) / static_cast<double>(vp_w_);
-    double norm_y = (screen_y - static_cast<double>(vp_y_)) / static_cast<double>(vp_h_);
+    // The plot area of the active axes itself: the stored rect is only the
+    // fallback for axes without a layout, and can be another subplot's.
+    Rect vp = active_axes_->viewport();
+    if (!(vp.w > 0.0f && vp.h > 0.0f))
+        vp = {vp_x_, vp_y_, vp_w_, vp_h_};
+    double norm_x = (screen_x - static_cast<double>(vp.x)) / static_cast<double>(vp.w);
+    double norm_y = (screen_y - static_cast<double>(vp.y)) / static_cast<double>(vp.h);
 
     // Invert Y (screen Y goes down, data Y goes up)
     norm_y = 1.0 - norm_y;
@@ -1451,14 +1370,20 @@ void InputHandler::update(float dt)
 {
     drop_dead_targets();
 
+    // The first frame of an animation draws its start: dt then covers the
+    // idle wait before the key or click that started it, and would skip most
+    // of the motion.
+    const float step = animating_ ? dt : 0.0f;
     if (transition_engine_)
     {
-        transition_engine_->update(dt);
+        transition_engine_->update(step);
     }
     if (anim_ctrl_)
     {
-        anim_ctrl_->update(dt);
+        anim_ctrl_->update(step);
     }
+    animating_ = has_active_animations();
+    settle_fits();
     // An animated view change (inertia, box zoom, auto-fit) has settled:
     // its history entry gets the final limits.
     if (pending_view_entry_ && !has_active_animations())

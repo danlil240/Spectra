@@ -142,7 +142,6 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
     auto& timeline_editor  = ui_ctx.timeline_editor;
     auto& mode_transition  = ui_ctx.mode_transition;
     auto& fig_mgr          = *ui_ctx.fig_mgr;
-    auto& anim_controller  = ui_ctx.anim_controller;
 
     // Unsaved-changes tracking: edits made since the last frame (input
     // callbacks, the previous build_ui) count as the user's...
@@ -568,43 +567,15 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
         // Handle interaction state from UI — Home restores original view
         if (active_figure && imgui_ui->should_reset_view())
         {
-            auto&     active_vm = fig_mgr.active_state();
-            ViewState home_before;
-            ViewState home_after;
+            auto&     active_vm   = fig_mgr.active_state();
+            ViewState home_before = InputHandler::capture_figure_view(*active_figure);
+            ViewState home_after  = home_before;
             for (auto& ax : active_figure->axes_mut())
             {
                 if (ax)
-                {
-                    home_before.push_back({ax.get(), ax->x_limits(), ax->y_limits()});
-                    if (const auto* home = active_vm.home_limits_for(ax.get()))
-                    {
-                        // Animate back to the user's original limits
-                        anim_controller.animate_axis_limits(*ax,
-                                                            home->x,
-                                                            home->y,
-                                                            0.25f,
-                                                            ease::ease_out);
-                        home_after.push_back({ax.get(), home->x, home->y});
-                    }
-                    else
-                    {
-                        // Fallback: auto-fit if we don't have saved limits
-                        auto old_xlim = ax->x_limits();
-                        auto old_ylim = ax->y_limits();
-                        ax->auto_fit();
-                        AxisLimits target_x = ax->x_limits();
-                        AxisLimits target_y = ax->y_limits();
-                        ax->xlim(old_xlim.min, old_xlim.max);
-                        ax->ylim(old_ylim.min, old_ylim.max);
-                        anim_controller.animate_axis_limits(*ax,
-                                                            target_x,
-                                                            target_y,
-                                                            0.25f,
-                                                            ease::ease_out);
-                        home_after.push_back({ax.get(), target_x, target_y});
-                    }
-                }
-            }
+                    ui_ctx.input_handler.fit_axes(ax.get(),
+                                                  home_after,
+                                                  active_vm.home_limits_for(ax.get()));
     #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
             // One Back / Forward entry and undo step, one group with the 3D
             // reset below.

@@ -1043,6 +1043,7 @@ bool DataInteraction::on_mouse_click_datatip_only(int    button,
     {
         if (active_axes3d_)
         {
+    click_changed_tip_ = false;
             int marker_hit = markers_.hit_test_3d(static_cast<float>(screen_x),
                                                   static_cast<float>(screen_y),
                                                   *active_axes3d_,
@@ -1078,6 +1079,8 @@ bool DataInteraction::on_mouse_click_datatip_only(int    button,
                 else
                     markers_.select_only(markers_.count() - 1);
             }
+            click_changed_tip_ = undo_mgr_ != nullptr;
+            click_revision_    = undo_mgr_ ? undo_mgr_->revision() : 0;
             return true;
         }
         // Click on empty canvas: drop the tip selection (arrow keys pan again).
@@ -1232,8 +1235,18 @@ void DataInteraction::click_marker(size_t idx, int mods)
     if (mods & SHIFT_MOD)
     {
         markers_.toggle_selected(idx);
+bool DataInteraction::take_back_click_tip()
+{
+    // Only while that click's undo step is still the newest one.
+    if (!std::exchange(click_changed_tip_, false) || !undo_mgr_
+        || undo_mgr_->revision() != click_revision_)
+        return false;
+    return undo_mgr_->undo();
+}
+
         return;
     }
+    click_changed_tip_  = false;
     // Clicking the only selected tip removes it (the old click-to-toggle).
     if (m->selected && markers_.selected_count() == 1)
     {

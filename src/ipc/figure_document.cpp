@@ -292,10 +292,10 @@ SentSamples::SentSamples(const Series& s) : x_offset(s.x_offset()), y_offset(s.y
 
 std::vector<FigureSamples> changed_samples(const Series& s, uint32_t index, SentSamples& sent)
 {
-    const SentSamples was = std::exchange(sent, SentSamples(s));
-    const bool        stream =
-        was.edition != 0 && was.edition == sent.edition && was.x_offset == sent.x_offset
-        && was.y_offset == sent.y_offset && was.first <= sent.first && sent.first <= was.end;
+    const SentSamples was    = std::exchange(sent, SentSamples(s));
+    const bool        stream = was.edition != 0 && was.edition == sent.edition
+                        && was.x_offset == sent.x_offset && was.y_offset == sent.y_offset
+                        && was.first <= sent.first && sent.first <= was.end;
     const size_t points = sent.end - sent.first;
     if (stream && was.first == sent.first && was.end == sent.end)
         return {};

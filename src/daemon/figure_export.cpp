@@ -135,11 +135,11 @@ FigureExportResult export_figure(const ipc::FigureDocument&         document,
         // headless runtime spinning.
         fig->anim_ = FigureAnimState{};
         ExportOptions opts;
-        opts.width  = req.width;
-        opts.height = req.height;
-        opts.theme  = req.theme;
+        opts.width       = req.width;
+        opts.height      = req.height;
+        opts.theme       = req.theme;
         opts.transparent = req.transparent;
-        bool queued = false;
+        bool queued      = false;
         if (format == "svg")
             queued = fig->save_svg(path_to_utf8(tmp), opts);
         else if (format == "pdf")

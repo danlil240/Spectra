@@ -481,9 +481,9 @@ TEST(PublisherLateAnswer, SamplesAreSentOnce)
     std::thread       daemon(
         [&]
         {
-            std::vector<std::unique_ptr<Connection>> conns;
+            std::vector<std::unique_ptr<Connection>>      conns;
             std::vector<std::pair<Connection*, uint64_t>> late;
-            const auto ok = [](Connection& c, uint64_t id)
+            const auto                                    ok = [](Connection& c, uint64_t id)
             {
                 Message m;
                 m.header.type       = MessageType::RESP_OK;
@@ -507,7 +507,7 @@ TEST(PublisherLateAnswer, SamplesAreSentOnce)
                     {
                         Message welcome;
                         welcome.header.type = MessageType::WELCOME;
-                        welcome.payload     = encode_welcome({42, INVALID_WINDOW, 1, 5000, ""});
+                        welcome.payload = encode_welcome({42, INVALID_WINDOW, 1, 5000, ""});
                         c->send(welcome);
                     }
                     else if (m->header.type == MessageType::REQ_DECLARE_TOPIC)

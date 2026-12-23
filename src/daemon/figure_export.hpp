@@ -87,7 +87,7 @@ class ExportQueue
     std::vector<Done>       done_;
     bool                    running_ = false;   // a job is being exported
     bool                    stop_    = false;
-    std::thread             worker_;            // started by the first job
+    std::thread             worker_;   // started by the first job
 };
 
 }   // namespace spectra::daemon

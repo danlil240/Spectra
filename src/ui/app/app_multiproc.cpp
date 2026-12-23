@@ -636,8 +636,7 @@ void App::run_multiproc()
         {
             if (s->is_dirty())
             {
-                for (auto& block :
-                     ipc::changed_samples(*s, index, sent_samples[s->instance_id()]))
+                for (auto& block : ipc::changed_samples(*s, index, sent_samples[s->instance_id()]))
                     conn->send(ipc::samples_message(sent.figure_id,
                                                     std::move(block),
                                                     session_id,

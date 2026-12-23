@@ -633,9 +633,10 @@ TEST(PublishPacer, OnlyTheNewPointsAreSent)
 {
     PacedBackend   b;
     const uint32_t box  = b.model.add_axes(b.figure, 0.0, 1.0, 0.0, 1.0, true);
-    const auto     last = [](const Figure& f) { return doc::encode_samples(*ipc::figure_series(f).back()); };
-    uint32_t       index = 0;
-    const auto     append = [&](size_t dims, size_t points, uint32_t max_points)
+    const auto     last = [](const Figure& f)
+    { return doc::encode_samples(*ipc::figure_series(f).back()); };
+    uint32_t   index  = 0;
+    const auto append = [&](size_t dims, size_t points, uint32_t max_points)
     {
         ipc::ReqAppendDataPayload p;
         p.figure_id    = b.figure;

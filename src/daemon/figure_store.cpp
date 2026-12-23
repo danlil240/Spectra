@@ -456,7 +456,7 @@ uint32_t FigureStore::add_axes(uint64_t figure_id,
                                double   y_max,
                                bool     is_3d)
 {
-    const double limits[4] = {x_min, x_max, y_min, y_max};
+    const double    limits[4] = {x_min, x_max, y_min, y_max};
     std::lock_guard lock(mu_);
     FigureData*     fd = owned(figure_id);
     return fd ? new_axes(*fd, is_3d, limits) : 0;
@@ -1168,12 +1168,12 @@ ipc::DiffOp FigureStore::append_series_data(uint64_t                   figure_id
         bump_revision();
         return op;
     }
-    op.axes_index   = fd->series[series_index].axes_index;
-    const auto keep = static_cast<uint32_t>(max_points);
-    auto*      line = dynamic_cast<LineSeries*>(s);
-    auto*      sc   = dynamic_cast<ScatterSeries*>(s);
-    auto*      l3   = dynamic_cast<LineSeries3D*>(s);
-    auto*      s3   = dynamic_cast<ScatterSeries3D*>(s);
+    op.axes_index    = fd->series[series_index].axes_index;
+    const auto keep  = static_cast<uint32_t>(max_points);
+    auto*      line  = dynamic_cast<LineSeries*>(s);
+    auto*      sc    = dynamic_cast<ScatterSeries*>(s);
+    auto*      l3    = dynamic_cast<LineSeries3D*>(s);
+    auto*      s3    = dynamic_cast<ScatterSeries3D*>(s);
     size_t     added = 0;
     if ((line || sc) && data.size() % 2 == 0)
     {

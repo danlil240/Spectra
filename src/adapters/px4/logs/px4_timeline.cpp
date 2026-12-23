@@ -174,6 +174,15 @@ std::string px4_nav_state_name(int nav_state)
             return "Orbit";
         case 22:
             return "VTOL Takeoff";
+        case 23:
+        case 24:
+        case 25:
+        case 26:
+        case 27:
+        case 28:
+        case 29:
+        case 30:   // modes of an external component, numbered from 1
+            return "External " + std::to_string(nav_state - 22);
         default:
             return "mode " + std::to_string(nav_state);
     }
@@ -570,9 +579,9 @@ const ULogField* find_scalar_field(const ULogMessageFormat& fmt, const char* nam
 
 // Offset (boot seconds minus UTC seconds of day) from the first sample of
 // `topic` that carries a UTC time.
-std::optional<double> utc_offset_from(const ULogReader& reader, const char* topic)
+std::optional<double> utc_offset_from(const ULogReader& reader, const char* topic, uint8_t instance)
 {
-    const ULogTimeSeries* ts = reader.data_for(topic);
+    const ULogTimeSeries* ts = reader.data_for(topic, instance);
     if (!ts || !ts->format)
         return std::nullopt;
     const ULogField* utc = find_scalar_field(*ts->format, "time_utc_usec");
@@ -592,6 +601,20 @@ std::optional<double> utc_offset_from(const ULogReader& reader, const char* topi
         const int64_t tod_us  = static_cast<int64_t>(utc_us % kUsPerDay);
         return static_cast<double>(boot_us - tod_us) * 1e-6;
     }
+    return std::nullopt;
+}
+
+// The same from the first instance that has one: the fix can come from the second receiver.
+std::optional<double> utc_offset_from(const ULogReader& reader, const char* topic)
+{
+    std::vector<uint8_t> instances;
+    for (const auto& [key, series] : reader.all_data())
+        if (series.message_name == topic)
+            instances.push_back(series.multi_id);
+    std::sort(instances.begin(), instances.end());
+    for (const uint8_t instance : instances)
+        if (const auto offset = utc_offset_from(reader, topic, instance))
+            return offset;
     return std::nullopt;
 }
 
@@ -645,15 +668,15 @@ const char* time_origin_axis_label(TimeOrigin origin)
     switch (origin)
     {
         case TimeOrigin::Boot:
-            return "Time since boot [s]";
+            return "Time since boot (s)";
         case TimeOrigin::LogStart:
-            return "Time since log start [s]";
+            return "Time since log start (s)";
         case TimeOrigin::Arming:
-            return "Time since arming [s]";
+            return "Time since arming (s)";
         case TimeOrigin::Utc:
-            return "UTC time of day [s]";
+            return "UTC time of day (s)";
     }
-    return "Time since boot [s]";
+    return "Time since boot (s)";
 }
 
 const char* time_origin_key(TimeOrigin origin)

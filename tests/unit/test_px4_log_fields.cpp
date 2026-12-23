@@ -262,6 +262,35 @@ TEST(Px4LogFieldsTest, ChooseInstancePrefersAConnectedBattery)
     EXPECT_EQ(px4_choose_instance("battery_status", nofield), 1);
 }
 
+// EKF 1 flew for most of this log, though EKF 0 has as many samples.
+TEST(Px4LogFieldsTest, BestInstanceOfAnEstimatorIsTheOnePx4Used)
+{
+    ULogBuilder builder;
+    builder.add_format("estimator_attitude:uint64_t timestamp;float x");
+    builder.add_format("estimator_selector_status:uint64_t timestamp;uint8_t primary_instance");
+    builder.add_format("sensor_x:uint64_t timestamp;float x");
+    builder.add_subscription(0, 1, "estimator_attitude");
+    builder.add_subscription(1, 2, "estimator_attitude");
+    builder.add_subscription(0, 3, "estimator_selector_status");
+    builder.add_subscription(0, 4, "sensor_x");
+    builder.add_subscription(1, 5, "sensor_x");
+    const float v = 1.0f;
+    for (uint64_t t = 1; t <= 5; ++t)
+    {
+        for (const uint16_t id : {1, 2, 4, 5})
+            builder.add_data(id, t * 1000000, reinterpret_cast<const uint8_t*>(&v), sizeof(v));
+        const uint8_t used = t < 2 ? 0 : 1;
+        builder.add_data(3, t * 1000000, &used, 1);
+    }
+    const std::string            path = builder.write_to_file(temp_path("estimators"));
+    spectra::logs::ULogLogReader reader;
+    ASSERT_TRUE(reader.open(path));
+    const Px4LogFields log(reader);
+    EXPECT_EQ(log.best_instance("estimator_attitude"), 1);
+    EXPECT_EQ(log.best_instance("sensor_x"), 0);
+    std::remove(path.c_str());
+}
+
 TEST(Px4LogFieldsTest, BestInstanceCountsMessagesOfTheLoadedLog)
 {
     ULogBuilder builder;

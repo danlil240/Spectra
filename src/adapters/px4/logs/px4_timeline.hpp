@@ -229,7 +229,7 @@ std::optional<double> origin_offset_s(const ULogReader&  reader,
                                       TimeOrigin         origin);
 
 // "Boot", "Log start", "Arming", "UTC" (menu text) and the X axis label
-// ("Time since arming [s]").
+// ("Time since arming (s)").
 const char* time_origin_name(TimeOrigin origin);
 const char* time_origin_axis_label(TimeOrigin origin);
 // Stable identifier for the saved session ("boot", "log_start", "arming",

@@ -92,6 +92,14 @@ std::vector<Px4TopicInstance> Px4LogFields::topic_instances(const std::string& t
         }
         result.push_back(in);
     }
+    // With several EKF2 instances the instance number of an estimator topic is that of its EKF.
+    logs::LogSeries used;
+    if (result.size() > 1 && topic.starts_with("estimator_"))
+        if (const auto idx = index_->find_field("estimator_selector_status", "primary_instance");
+            idx && index_->read(*idx, used))
+            for (Px4TopicInstance& in : result)
+                in.selected = static_cast<size_t>(
+                    std::count(used.values.begin(), used.values.end(), in.multi_id));
     std::sort(result.begin(),
               result.end(),
               [](const Px4TopicInstance& a, const Px4TopicInstance& b)

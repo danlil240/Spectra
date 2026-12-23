@@ -32,6 +32,7 @@
 #include "ipc/figure_ops.hpp"
 #include "model_edits.hpp"
 #include "support/series_samples.hpp"
+#include "ui/figures/figure_registry.hpp"
 
 using namespace spectra;
 
@@ -2435,6 +2436,52 @@ TEST(DaemonFigures, ASubplotIsInTheCellThatWasAskedFor)
     for (const auto [rows, cols, index] : {std::array{2, 2, 5}, {2, 2, 0}, {0, 2, 1}, {2, -1, 1}})
         EXPECT_EQ(model.add_subplot(id, rows, cols, index, false, &created), -1) << index;
     EXPECT_EQ(ipc::encode_figure_doc(*model.live_figure(id)), bytes);
+}
+
+// A new tab, or one that a program closes: the other figures of the window
+// stay the objects they are, wherever the user put them.
+TEST(FigureDocuments, FiguresOfTheWindowStayWhenTheListChanges)
+{
+    FigureRegistry registry;
+    const FigureId own    = registry.register_figure(std::make_unique<Figure>(FigureConfig{}));
+    const auto     listed = [](uint64_t id)
+    {
+        ipc::SnapshotFigureState s;
+        s.figure_id = id;
+        return s;
+    };
+    const auto build = [](const ipc::SnapshotFigureState& s)
+    { return s.figure_id == 9 ? nullptr : std::make_unique<Figure>(FigureConfig{}); };
+    std::vector<FigureId> ids;
+    std::vector<uint64_t> built;
+
+    std::vector<ipc::SnapshotFigureState> list{listed(1), listed(2)};
+    auto change = agent::follow_list(registry, list, {}, build, ids, built);
+    EXPECT_EQ(change.added, ids);
+    EXPECT_TRUE(change.gone.empty());
+    const Figure* const one = registry.get(ids[0]);
+    const Figure* const two = registry.get(ids[1]);
+
+    list.push_back(listed(3));
+    change = agent::follow_list(registry, list, {}, build, ids, built);
+    EXPECT_EQ(change.added.size(), 1u);
+    EXPECT_TRUE(change.gone.empty());
+    EXPECT_EQ(registry.get(ids[0]), one);
+    EXPECT_EQ(registry.get(ids[1]), two);
+
+    // 1 goes, 2 must be built again, 9 does not build: it is asked for again
+    // the next time.
+    const std::vector<FigureId> before = ids;
+    list                               = {listed(2), listed(3), listed(9)};
+    const uint64_t broken              = 2;
+    change = agent::follow_list(registry, list, {&broken, 1}, build, ids, built);
+    EXPECT_EQ(change.gone, (std::vector<FigureId>{before[0], before[1]}));
+    EXPECT_EQ(ids[1], before[2]);
+    EXPECT_EQ(built, (std::vector<uint64_t>{2, 3, 0}));
+    const std::vector<FigureId> last = ids;
+    change                           = agent::follow_list(registry, list, {}, build, ids, built);
+    EXPECT_EQ(change.gone, std::vector<FigureId>{last[2]});
+    EXPECT_NE(registry.get(own), nullptr);
 }
 
 // An animated program sent each series whole for every frame, also when it had

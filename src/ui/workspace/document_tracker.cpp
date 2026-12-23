@@ -153,6 +153,14 @@ void DocumentTracker::absorb(const Snapshot& now)
         mark_saved(now);
         return;
     }
+    // A modified part keeps its saved state, so it stays modified, but the
+    // program's change is not reported by the next detect().
+    auto fold = [](Entry& e, uint64_t fp)
+    {
+        e.baseline = fp;
+        if (!e.modified)
+            e.saved = fp;
+    };
     std::unordered_map<FigureId, Entry> next;
     next.reserve(now.figures.size());
     for (const auto& [id, fp] : now.figures)
@@ -163,14 +171,11 @@ void DocumentTracker::absorb(const Snapshot& now)
             next[id] = Entry{fp, fp, false};
             continue;
         }
-        Entry e = it->second;
-        if (!e.modified)
-            e.baseline = e.saved = fp;
-        next[id] = e;
+        next[id] = it->second;
+        fold(next[id], fp);
     }
     figures_ = std::move(next);
-    if (!structure_.modified)
-        structure_.baseline = structure_.saved = now.structure;
+    fold(structure_, now.structure);
 }
 
 void DocumentTracker::mark_saved(const Snapshot& now)

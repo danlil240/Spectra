@@ -88,6 +88,8 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- Unsaved edits of a figure that keeps receiving live data are autosaved. Each new sample put the
+  autosave off again, so a crash lost the edits.
 - A backend that a Rust program started ended only when it was stopped by hand. Now it ends with the
   last window and client, as with Python.
 - GIF and PNG recording no longer encodes a picture again that did not change. Recording a window in real

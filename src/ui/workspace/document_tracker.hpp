@@ -38,7 +38,8 @@ class DocumentTracker
     // state are modified (until mark_saved(), or until they match the saved
     // state again, e.g. after undo).  Returns true if anything changed.
     bool detect(const Snapshot& now);
-    // Moves the baseline of every part that is not modified to @p now.
+    // Moves the baseline to @p now, so that detect() does not report what the
+    // program changed.  Parts that are modified stay modified.
     void absorb(const Snapshot& now);
     // Everything in @p now is saved.
     void mark_saved(const Snapshot& now);

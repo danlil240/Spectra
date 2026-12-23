@@ -7,6 +7,7 @@
 #ifdef SPECTRA_USE_IMGUI
 
     #include <algorithm>
+    #include <atomic>
     #include <chrono>
     #include <cstdlib>
     #include <filesystem>
@@ -14,6 +15,7 @@
     #include <iterator>
     #include <memory>
     #include <optional>
+    #include <semaphore>
     #include <spectra/annotation.hpp>
     #include <spectra/axes.hpp>
     #include <spectra/axes3d.hpp>
@@ -1233,6 +1235,289 @@ TEST(DocumentSession, SaveAsksWhenTheFileChangedOnDisk)
     fs::remove_all(dir);
 }
 
+// ─── Saving on another thread ────────────────────────────────────────────────
+
+namespace
+{
+
+// A session that writes in the background.  The file gets the title of the axes
+// at the time the save took the state; the writer waits until it is let go.
+struct BackgroundSaves
+{
+    explicit BackgroundSaves(const std::string& name) : dir(fresh_dir(name))
+    {
+        doc.set_toasts(&toasts);
+        doc.set_snapshot_fn(
+            [this]()
+            {
+                auto now      = snapshot_of({{id, fig.get()}});
+                now.structure = id;   // which figures there are, as in the app
+                return now;
+            });
+        doc.set_capture_fn(
+            [this]() -> std::optional<WorkspaceDocument::Writer>
+            {
+                ++captures;
+                return [this, title = title()](std::ostream& out, std::string& error)
+                {
+                    go.acquire();
+                    out << title;
+                    if (fails)
+                        error = "no space left";
+                    return !fails;
+                };
+            });
+        doc.set_background_saves([this]() { ++wakes; });
+        doc.detect_changes();
+    }
+    // The writers must not wait for a test that gave up.
+    ~BackgroundSaves()
+    {
+        go.release(100);
+        fs::remove_all(dir);
+    }
+
+    std::string title() const { return fig->axes()[0]->get_title(); }
+    void        edit(const std::string& to)
+    {
+        fig->axes()[0]->title(to);
+        doc.detect_changes();
+    }
+    // Lets one writer go and runs the frames until it is taken in.
+    void write_one()
+    {
+        const int before = wakes;
+        go.release();
+        while (wakes == before)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        doc.tick_autosave();
+    }
+    std::string file(const std::string& name) const
+    {
+        std::ifstream in(dir / name, std::ios::binary);
+        return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    }
+    std::string path(const std::string& name) const { return (dir / name).string(); }
+
+    fs::path                  dir;
+    std::unique_ptr<Figure>   fig = figure_with_line();
+    FigureId                  id  = 1;
+    ui::ToastQueue            toasts;
+    std::counting_semaphore<> go{0};
+    std::atomic<int>          wakes    = 0;
+    std::atomic<bool>         fails    = false;
+    int                       captures = 0;
+    DocumentSession           doc;   // last: its thread uses the others
+};
+
+}   // namespace
+
+TEST(DocumentSession, ABackgroundSaveCountsOnceTheFileIsWritten)
+{
+    BackgroundSaves  s("background_save");
+    std::vector<int> outcomes;
+    s.edit("one");
+    EXPECT_FALSE(s.doc.save_to(s.path("a.spectra"), [&](bool ok) { outcomes.push_back(ok); }));
+    EXPECT_TRUE(s.doc.saving());
+    s.doc.tick_autosave();   // not done yet
+    s.doc.detect_changes();
+    EXPECT_TRUE(s.doc.is_modified());
+    EXPECT_TRUE(s.doc.path().empty());
+    EXPECT_FALSE(fs::exists(s.dir / "a.spectra"));
+    EXPECT_TRUE(outcomes.empty());
+    EXPECT_TRUE(s.toasts.empty());
+
+    s.write_one();
+    EXPECT_FALSE(s.doc.saving());
+    EXPECT_FALSE(s.doc.is_modified());
+    EXPECT_EQ(s.doc.path(), s.path("a.spectra"));
+    EXPECT_EQ(s.file("a.spectra"), "one");
+    EXPECT_EQ(outcomes, std::vector<int>{1});
+    ASSERT_EQ(s.toasts.toasts().size(), 1u);
+    EXPECT_EQ(s.toasts.toasts().back().kind, ui::ToastKind::Success);
+    s.doc.detect_changes();
+    EXPECT_FALSE(s.doc.is_modified());
+}
+
+TEST(DocumentSession, EditsDuringABackgroundSaveStayUnsaved)
+{
+    BackgroundSaves s("background_edit");
+    s.doc.save_to(s.path("a.spectra"));
+    s.edit("later");
+    s.write_one();
+    EXPECT_EQ(s.file("a.spectra"), "");   // the title it had when the save began
+    EXPECT_EQ(s.doc.path(), s.path("a.spectra"));
+    EXPECT_TRUE(s.doc.is_modified());
+
+    // Data that arrives by itself is no edit, then as always.
+    s.doc.save();
+    dynamic_cast<LineSeries&>(*s.fig->axes()[0]->series()[0]).append(3.0f, 3.0f);
+    s.doc.absorb_external_changes();
+    s.write_one();
+    EXPECT_EQ(s.file("a.spectra"), "later");
+    EXPECT_FALSE(s.doc.is_modified());
+}
+
+TEST(DocumentSession, AFailedBackgroundSaveStaysUnsaved)
+{
+    BackgroundSaves s("background_fail");
+    s.edit("one");
+    s.fails = true;
+    std::optional<bool> outcome;
+    s.doc.save_to(s.path("a.spectra"), [&](bool ok) { outcome = ok; });
+    s.write_one();
+    EXPECT_EQ(outcome, false);
+    EXPECT_TRUE(s.doc.is_modified());
+    EXPECT_TRUE(s.doc.path().empty());
+    EXPECT_TRUE(fs::is_empty(s.dir));
+    ASSERT_EQ(s.toasts.toasts().size(), 1u);
+    EXPECT_EQ(s.toasts.toasts().back().kind, ui::ToastKind::Error);
+    EXPECT_NE(s.toasts.toasts().back().detail.find("no space left"), std::string::npos);
+}
+
+TEST(DocumentSession, ASaveDuringASaveTakesTheNewestState)
+{
+    BackgroundSaves s("background_twice");
+    int             done = 0;
+    s.edit("one");
+    s.doc.save_to(s.path("a.spectra"), [&](bool ok) { done += ok; });
+    s.edit("two");
+    // Neither asks for a name nor about a file that changed on the disk.
+    s.doc.save([&](bool ok) { done += ok; });
+    s.doc.save([&](bool ok) { done += ok; });
+    s.edit("three");
+    s.write_one();
+    EXPECT_EQ(s.file("a.spectra"), "one");
+    EXPECT_EQ(done, 1);
+    EXPECT_TRUE(s.doc.saving());
+    s.write_one();
+    EXPECT_FALSE(s.doc.saving());
+    EXPECT_EQ(s.file("a.spectra"), "three");
+    EXPECT_EQ(done, 3);
+    EXPECT_EQ(s.captures, 2);
+    EXPECT_FALSE(s.doc.is_modified());
+    EXPECT_FALSE(s.doc.overwrite_pending());
+}
+
+// The figures of a file closed while it was written: what the window shows now
+// is another document.
+TEST(DocumentSession, ASaveDuringASaveDoesNotReplaceTheFileWithOtherFigures)
+{
+    BackgroundSaves s("background_other");
+    int             asked = 0;
+    s.doc.set_ask_save_path_fn(
+        [&](const std::string&) -> std::optional<std::string>
+        {
+            ++asked;
+            return std::nullopt;
+        });
+    s.edit("one");
+    s.doc.save_to(s.path("a.spectra"));
+    s.fig = figure_with_line();
+    s.id  = 2;
+    s.edit("other");
+    s.go.release();
+    EXPECT_FALSE(s.doc.save());
+    EXPECT_EQ(asked, 1);
+    EXPECT_EQ(s.file("a.spectra"), "one");
+    EXPECT_TRUE(s.doc.is_modified());
+
+    // The same for one that waits already.
+    s.doc.save_to(s.path("b.spectra"));
+    s.write_one();
+    ASSERT_EQ(s.doc.path(), s.path("b.spectra"));
+    s.edit("other edited");
+    s.doc.save();
+    s.doc.save();
+    s.fig = figure_with_line();
+    s.id  = 3;
+    s.edit("third");
+    s.write_one();
+    EXPECT_FALSE(s.doc.saving());
+    EXPECT_EQ(s.file("b.spectra"), "other edited");
+}
+
+TEST(DocumentSession, ClosingWaitsForABackgroundSave)
+{
+    BackgroundSaves s("background_close");
+    s.edit("one");
+    s.doc.save_to(s.path("a.spectra"));
+    s.go.release();
+    EXPECT_TRUE(s.doc.confirm_close_window({}));
+    EXPECT_EQ(s.file("a.spectra"), "one");
+
+    // One that fails is asked about.
+    s.edit("two");
+    s.fails = true;
+    s.doc.save();
+    s.go.release();
+    EXPECT_FALSE(s.doc.confirm_close_window({}));
+    EXPECT_TRUE(s.doc.prompt().is_open());
+    EXPECT_EQ(s.file("a.spectra"), "one");
+
+    // Save in that question: it closes once the file is written.  An edit made
+    // meanwhile is not in the file, so it asks again.
+    s.fails    = false;
+    int closes = 0;
+    s.doc.resolve_prompt(UnsavedChangesPrompt::Choice::Cancel);
+    EXPECT_FALSE(s.doc.confirm_close_window([&] { ++closes; }));
+    EXPECT_FALSE(s.doc.resolve_prompt(UnsavedChangesPrompt::Choice::Save));
+    s.edit("three");
+    s.write_one();
+    EXPECT_EQ(closes, 0);
+    EXPECT_TRUE(s.doc.prompt().is_open());
+    s.doc.resolve_prompt(UnsavedChangesPrompt::Choice::Save);
+    s.write_one();
+    EXPECT_EQ(closes, 1);
+    EXPECT_EQ(s.file("a.spectra"), "three");
+}
+
+TEST(DocumentSession, AutosavesInTheBackground)
+{
+    BackgroundSaves s("background_autosave");
+    s.doc.enable_autosave(s.path("auto"));
+    s.doc.autosave().set_debounce(std::chrono::seconds(0));
+    s.doc.autosave().set_interval(std::chrono::seconds(0));
+    const std::string file = s.doc.autosave().autosave_path();
+    s.edit("one");
+    s.doc.tick_autosave();
+    EXPECT_EQ(s.captures, 1);
+    EXPECT_FALSE(s.doc.saving());   // nothing the user waits for
+    s.write_one();
+    EXPECT_TRUE(fs::exists(file));
+    EXPECT_TRUE(fs::exists(DocumentSession::recovery_info_path(file)));
+    s.doc.tick_autosave();
+    EXPECT_EQ(s.captures, 1);
+
+    // A save waits for the autosave.  Both done: no autosave stays behind.
+    s.edit("two");
+    s.doc.tick_autosave();
+    EXPECT_EQ(s.captures, 2);
+    s.doc.save_to(s.path("a.spectra"));
+    EXPECT_TRUE(s.doc.saving());
+    s.write_one();
+    s.write_one();
+    EXPECT_EQ(s.file("a.spectra"), "two");
+    EXPECT_FALSE(fs::exists(file));
+
+    // Discarded while it is written: gone once it is, but an edit made since
+    // is autosaved.
+    s.edit("three");
+    s.doc.tick_autosave();
+    EXPECT_EQ(s.captures, 4);
+    s.doc.discard_autosave();
+    s.edit("four");
+    s.go.release();
+    s.doc.autosave().set_debounce(std::chrono::hours(1));
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (s.wakes < 4 && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    s.doc.tick_autosave();
+    EXPECT_FALSE(fs::exists(file));
+    s.doc.autosave().set_debounce(std::chrono::seconds(0));
+    EXPECT_TRUE(s.doc.autosave().due());
+}
+
 // A user who relies on the autosave must hear that there is none.
 TEST(DocumentSession, AFailingAutosaveIsSaidOnce)
 {
@@ -1243,9 +1528,8 @@ TEST(DocumentSession, AFailingAutosaveIsSaidOnce)
     doc.set_toasts(&toasts);
     doc.set_snapshot_fn([&]() { return snapshot_of({{1, fig.get()}}); });
     bool fails = true;
-    doc.set_encode_fn(
-        [&]() -> std::optional<std::string>
-        { return fails ? std::nullopt : std::optional<std::string>("bytes"); });
+    doc.set_encode_fn([&]() -> std::optional<std::string>
+                      { return fails ? std::nullopt : std::optional<std::string>("bytes"); });
     doc.enable_autosave(dir.string());
     doc.autosave().set_debounce(std::chrono::seconds(0));
     doc.autosave().set_interval(std::chrono::seconds(0));
@@ -1270,10 +1554,9 @@ TEST(DocumentSession, UnfinishedAutosavesOfDeadProcessesAreRemoved)
 {
     if (DocumentSession::process_alive(999999))
         GTEST_SKIP() << "test pid is in use";
-    const fs::path dir  = fresh_dir("autosave_tmp");
-    const fs::path dead = dir / "autosave-999999-aaaa.spectra.tmp";
-    const fs::path live =
-        dir / ("autosave-" + std::to_string(own_pid()) + "-aaaa.spectra.tmp");
+    const fs::path dir   = fresh_dir("autosave_tmp");
+    const fs::path dead  = dir / "autosave-999999-aaaa.spectra.tmp";
+    const fs::path live  = dir / ("autosave-" + std::to_string(own_pid()) + "-aaaa.spectra.tmp");
     const fs::path other = dir / "notes.tmp";
     for (const auto& p : {dead, live, other})
         std::ofstream(p, std::ios::binary) << "x";
@@ -2015,6 +2298,42 @@ TEST_F(FileModelFixture, LiveSamplesOfAPluginAreNotAnEdit)
     WindowRuntime::background_tick(ui, nullptr);
     ui.document.detect_changes();
     EXPECT_TRUE(ui.document.is_modified());
+}
+
+// The window goes on while its file is written: the file has the samples and
+// settings of the moment of the save.
+TEST_F(FileModelFixture, ASaveInTheBackgroundIsOfOneMoment)
+{
+    const fs::path    dir   = fresh_dir("one_moment");
+    const std::string path  = (dir / "a.spectra").string();
+    const FigureId    id    = registry_.register_figure(figure_with_line());
+    auto&             ui    = build(id);
+    std::atomic<int>  wakes = 0;
+    ui.document.set_background_saves([&wakes]() { ++wakes; });
+    EXPECT_FALSE(ui.document.save_to(path));
+
+    Axes&       ax   = *registry_.get(id)->axes_mut()[0];
+    LineSeries& line = dynamic_cast<LineSeries&>(*ax.series_mut()[0]);
+    line.append(3.0f, 16.0f);
+    ax.title("later");
+    ax.clear_series();
+    ui.document.detect_changes();
+    ui.document.finish_saves();
+    EXPECT_EQ(wakes, 1);
+    EXPECT_EQ(ui.document.path(), path);
+    EXPECT_TRUE(ui.document.is_modified());
+
+    ui.document.set_background_saves({});
+    ui_ctx_.reset();
+    auto& ui2 = build(INVALID_FIGURE_ID);
+    ASSERT_TRUE(ui2.open_file_fn(path));
+    const Figure* loaded = registry_.get(ui2.fig_mgr->figure_ids().back());
+    ASSERT_TRUE(loaded && loaded->axes().size() == 1u);
+    EXPECT_EQ(loaded->axes()[0]->get_title(), "");
+    ASSERT_EQ(loaded->axes()[0]->series().size(), 1u);
+    const auto& saved = dynamic_cast<const LineSeries&>(*loaded->axes()[0]->series()[0]);
+    EXPECT_EQ(saved.point_count(), 3u);
+    fs::remove_all(dir);
 }
 
 // Linked axes are linked again after the file is opened, in the figure they

@@ -21,6 +21,7 @@
     #include "ui/theme/theme.hpp"
     #include "ui/workspace/plugin_api.hpp"
     #include "ui/workspace/workspace.hpp"
+    #include "ui/workspace/figure_copy.hpp"
     #include "ui/workspace/figure_serializer.hpp"
     #include "ui/workspace/layout.hpp"
     #include "ui/workspace/layout_session.hpp"
@@ -615,7 +616,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     }});
 
     // ─── File > Save / Save As: the whole window, data included ──────────
-    auto encode_document = [&, capture_workspace]() -> std::optional<std::string>
+    auto capture_document = [&, capture_workspace]() -> std::optional<WorkspaceDocument::Writer>
     {
         WorkspaceData data      = capture_workspace();
         data.data_palette_name  = tm.current_data_palette_name();
@@ -630,40 +631,31 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         data.active_figure_index = position_of(fig_mgr.active_index()).value_or(0);
         data.dock_state          = remap_dock_figures(data.dock_state, position_of);
 
-        WorkspaceDocumentContents contents;
-        contents.workspace_json = Workspace::serialize_json(data);
+        // Encoded and written later, maybe on another thread: the figures may
+        // change by then, these copies do not.
+        auto figures = std::make_shared<std::vector<FigureCopy>>();
         for (FigureId id : ids)
         {
-            Figure* fig = registry.get(id);
+            const Figure* fig = registry.get(id);
             if (!fig)
                 continue;
-            std::ostringstream out(std::ios::binary);
-            bool               saved = false;
             if (data_interaction)
             {
                 const OverlaySnapshot snap = data_interaction->capture_overlay_snapshot(*fig);
-                saved                      = FigureSerializer::save(out, *fig, &snap);
+                figures->emplace_back(*fig, &snap);
             }
             else
             {
-                saved = FigureSerializer::save(out, *fig);
+                figures->emplace_back(*fig);
             }
-            // A figure that cannot be saved fails the whole save.
-            if (!saved)
-                return std::nullopt;
-            std::string blob = out.str();
-            if (!WorkspaceDocument::fits(blob.size()))
-            {
-                SPECTRA_LOG_ERROR("document", "A figure of 4 GiB or more cannot be saved");
-                return std::nullopt;
-            }
-            contents.figure_blobs.push_back(std::move(blob));
         }
-        return WorkspaceDocument::encode(contents);
+        return
+            [json = Workspace::serialize_json(data), figures](std::ostream& out, std::string& error)
+        { return WorkspaceDocument::write(out, json, *figures, &error); };
     };
 
     document.set_toasts(&toasts);
-    document.set_encode_fn(encode_document);
+    document.set_capture_fn(capture_document);
     document.set_snapshot_fn(
         [&, axis_links_fingerprint]()
         {

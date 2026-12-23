@@ -62,26 +62,54 @@ void WorkspaceAutosave::mark_dirty()
 
 void WorkspaceAutosave::tick()
 {
-    if (!dirty_ || !serialize_fn_)
+    if (!serialize_fn_ || !due())
         return;
+    if (!save_now())
+        last_failure_ = Clock::now();
+}
 
-    auto now = Clock::now();
+bool WorkspaceAutosave::due() const
+{
+    if (!dirty_)
+        return false;
+    const auto now = Clock::now();
 
     // Check debounce: enough time since last mark_dirty?  Changes that never
     // pause do not hold the save back for longer than one interval.
     if (now - last_dirty_time_ < debounce_
         && now - first_dirty_time_ < std::max(debounce_, interval_))
-        return;
+        return false;
 
     // Check interval: enough time since the last save, or the last try that
     // failed?  A full disk must not cost an encode on every frame.
     if (ever_saved_ && now - last_save_time_ < interval_)
-        return;
-    if (last_failure_ && now - *last_failure_ < interval_)
-        return;
+        return false;
+    return !last_failure_ || now - *last_failure_ >= interval_;
+}
 
-    if (!save_now())
+void WorkspaceAutosave::begin()
+{
+    dirty_ = false;
+    begun_ = Clock::now();
+}
+
+void WorkspaceAutosave::finish(bool ok, const std::string& why)
+{
+    if (!ok)
+    {
+        SPECTRA_LOG_WARN("workspace", "Autosave failed: {}", why);
+        last_error_   = why;
         last_failure_ = Clock::now();
+        if (!dirty_)
+            first_dirty_time_ = begun_;
+        dirty_ = true;
+        return;
+    }
+    last_failure_.reset();
+    last_error_.clear();
+    ever_saved_     = true;
+    last_save_time_ = begun_;
+    SPECTRA_LOG_DEBUG("workspace", "Autosaved workspace to {}", autosave_path_);
 }
 
 bool WorkspaceAutosave::save_now()

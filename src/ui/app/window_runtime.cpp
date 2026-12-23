@@ -1032,7 +1032,10 @@ bool WindowRuntime::background_tick(WindowUIContext& ui_ctx, Figure* active_figu
 #ifdef SPECTRA_USE_IMGUI
     // The idle loop skips update() but still wakes at least every 100 ms, so
     // the autosave debounce fires after the last edit.
+    const bool was_saving = ui_ctx.document.saving();
     ui_ctx.document.tick_autosave();
+    // The title and the toast say that the file is written.
+    redraw = was_saving && !ui_ctx.document.saving();
     (void)active_figure;
 #else
     (void)active_figure;

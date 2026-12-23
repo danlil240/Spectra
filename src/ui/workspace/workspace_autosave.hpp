@@ -69,6 +69,15 @@ class WorkspaceAutosave
     ///     failed
     void tick();
 
+    /// True when tick() would save now.
+    [[nodiscard]] bool due() const;
+
+    /// For a caller that writes the file itself when it is due(), possibly on
+    /// another thread: around taking the state, and once the file is written.
+    /// Changes in between are saved the next time.
+    void begin();
+    void finish(bool ok, const std::string& why = {});
+
     /// Force an immediate save regardless of timers.
     bool save_now();
 
@@ -105,6 +114,7 @@ class WorkspaceAutosave
     TimePoint last_save_time_{};
     TimePoint last_dirty_time_{};
     TimePoint first_dirty_time_{};   // since the last save
+    TimePoint begun_{};              // of the save between begin() and finish()
     bool      dirty_      = false;
     bool      ever_saved_ = false;
 

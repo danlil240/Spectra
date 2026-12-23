@@ -351,6 +351,11 @@ void detail::StoredSamples::append(ChunkedLineSeries& s, const Values& x, const 
     s.data_appended();
 }
 
+detail::StoredSamples::Columns detail::StoredSamples::columns(const ChunkedLineSeries& s)
+{
+    return {s.impl_->x, s.impl_->y};
+}
+
 data::SampleView detail::StoredSamples::x(const ChunkedLineSeries& s)
 {
     return s.impl_->x;

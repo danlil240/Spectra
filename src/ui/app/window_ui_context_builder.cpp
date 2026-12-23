@@ -944,6 +944,10 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     {
         ui->document.enable_autosave(DocumentSession::default_autosave_dir());
         ui->document.enable_view_state(DocumentSession::default_view_state_dir());
+    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+        if (options.window_manager)
+            ui->document.set_background_saves(options.window_manager->waker());
+    #endif
     }
 
     if (options.export_format_registry)

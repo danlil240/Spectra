@@ -390,7 +390,13 @@ TEST_F(WindowQuit, AnAddedFileMovesToAWindowOfItsOwn)
     WindowContext*   main_win = wm->windows().front();
     WindowUIContext& ui       = *main_win->ui_ctx;
     const FigureId   first    = ui.fig_mgr->active_index();
-    ASSERT_TRUE(ui.document.save_to((dir / "a.spectra").string()));
+    // Written on another thread: a later frame takes it in.
+    bool saved = false;
+    ui.document.save_to((dir / "a.spectra").string(), [&saved](bool ok) { saved = ok; });
+    EXPECT_TRUE(ui.document.saving());
+    for (int i = 0; i < 500 && !saved; ++i)
+        steps(1);
+    ASSERT_TRUE(saved);
     fs::copy_file(dir / "a.spectra", dir / "b.spectra");
     ui.open_file_fn((dir / "b.spectra").string());
     steps(3);

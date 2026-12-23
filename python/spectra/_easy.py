@@ -57,6 +57,7 @@ import atexit
 import math
 import numbers
 import threading
+import time
 import traceback
 from typing import (
     Any,
@@ -1838,6 +1839,12 @@ def _bind_knobs(binding) -> None:
         _ensure_interactive_loop()   # the window was open already
 
 
+def _knob_poll_interval(since_moved: float) -> float:
+    """Seconds until the sliders are read again: at the display's rate while one
+    moves, seldom when none has for a second."""
+    return 1.0 / 60.0 if since_moved < 1.0 else 0.05
+
+
 def _ensure_interactive_loop() -> None:
     if _state._interactive_started or not _state._interactive_bindings:
         return
@@ -1852,9 +1859,10 @@ def _ensure_interactive_loop() -> None:
         session = _state._ensure_session()
         session._live_thread_count += 1
         applied: dict = {}   # binding -> the slider values its series shows
+        moved = float("-inf")
         try:
             while not stop_event.is_set():
-                ipc_sleep(session, 0.05)
+                ipc_sleep(session, _knob_poll_interval(time.monotonic() - moved))
                 if session._transport is None or not session._transport.is_open:
                     break
                 try:
@@ -1868,6 +1876,7 @@ def _ensure_interactive_loop() -> None:
                     if values is None or values == applied.get(binding):
                         continue
                     applied[binding] = values
+                    moved = time.monotonic()
                     try:
                         binding.apply(values)
                     except Exception as e:

@@ -6,7 +6,7 @@ from typing import List, Optional, Union, TYPE_CHECKING
 
 from . import _protocol as P
 from . import _codec as codec
-from ._transport import LocalTransport, Transport
+from ._transport import LocalTransport, Transport, sleep
 from ._launcher import default_transport, ensure_backend, resolve_socket_path
 from ._errors import (
     ConnectionError,
@@ -509,14 +509,38 @@ class Session:
             except (ValueError, OSError):
                 break
 
-            if ready:
-                with self._lock:
-                    msg = self._transport.recv()
-                if msg is None:
-                    break
-                self._handle_event(msg)
+            if ready and not self._read_event():
+                break
 
         log.debug("show() returning")
+
+    def _read_event(self, wait: float = 0.01) -> bool:
+        """Handle the message that ``wait_readable()`` reported.  False when the
+        connection is closed.
+
+        Another thread's request may be reading it, or have read it: then
+        nothing is left here, and ``recv()`` would wait for the next message
+        with the lock held.  ``wait``: how long to leave the socket to a request
+        that is under way.
+        """
+        transport = self._transport
+        if transport is None:
+            return False
+        if not self._lock.acquire(blocking=False):
+            sleep(wait)
+            return True
+        try:
+            if not transport.wait_readable(0):
+                return True
+            msg = transport.recv()
+        except ValueError:   # closed meanwhile
+            return False
+        finally:
+            self._lock.release()
+        if msg is None:
+            return False
+        self._handle_event(msg)
+        return True
 
     @property
     def blob_store(self) -> BlobStore:

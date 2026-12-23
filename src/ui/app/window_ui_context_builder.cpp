@@ -25,7 +25,7 @@
     #include "ui/commands/series_ops.hpp"
     #include "ui/data/csv_plot.hpp"
     #include "ui/data_sidebar/builtin_providers.hpp"
-    #include "ui/export_dialog.hpp"
+    #include "ui/dialogs/file_dialog.hpp"
     #include "ui/figures/figure_manager.hpp"
     #include "ui/figures/subplot_ops.hpp"
     #include "ui/figures/tab_bar.hpp"
@@ -163,20 +163,20 @@ void wire_file_plots(WindowUIContext& ui, FigureRegistry& registry)
             return registry.get(id);
         });
     log_panel.set_save_path_callback(
-        [ui_ctx = &ui](const std::string& default_name) -> std::string
+        [ui_ctx = &ui](const std::string&                      default_name,
+                       std::function<void(const std::string&)> on_path)
         {
-            const char* patterns[] = {"*.csv"};
-            std::string start_dir  = ui_ctx->export_start_dir();
-            auto        path       = spectra::ask_export_path("Export Log Fields as CSV",
-                                                 default_name.c_str(),
-                                                 1,
-                                                 patterns,
-                                                 "CSV file",
-                                                 start_dir);
-            if (!path)
-                return {};
-            ui_ctx->last_export_dir = start_dir;
-            return *path;
+            ask_save_path_async("Export Log Fields as CSV",
+                                default_name,
+                                {"*.csv"},
+                                "CSV file",
+                                ui_ctx->export_start_dir(),
+                                [ui_ctx, on_path = std::move(on_path)](const std::string& path)
+                                {
+                                    ui_ctx->last_export_dir =
+                                        std::filesystem::path(path).parent_path().string();
+                                    on_path(path);
+                                });
         });
 }
 #endif

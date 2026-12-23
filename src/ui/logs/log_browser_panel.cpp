@@ -306,9 +306,11 @@ Figure* LogBrowserPanel::new_figure(const std::string& title) const
     return figure_factory_ ? figure_factory_(title) : nullptr;
 }
 
-std::string LogBrowserPanel::ask_save_path(const std::string& default_name) const
+void LogBrowserPanel::ask_save_path(const std::string&                      default_name,
+                                    std::function<void(const std::string&)> on_path) const
 {
-    return save_path_cb_ ? save_path_cb_(default_name) : std::string();
+    if (save_path_cb_)
+        save_path_cb_(default_name, std::move(on_path));
 }
 
 void LogBrowserPanel::close_file(uint32_t file_id)

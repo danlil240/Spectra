@@ -60,9 +60,10 @@ class LogBrowserPanel
     using OpenDialogFn = std::function<void()>;
     // A new, empty figure titled `title`, made current; nullptr if none.
     using FigureFactory = std::function<Figure*(const std::string& title)>;
-    // Asks the user where to save a file (`default_name` suggested); empty when
-    // cancelled or when dialogs are off.
-    using SavePathFn = std::function<std::string(const std::string& default_name)>;
+    // Asks the user where to save a file (`default_name` suggested) and returns
+    // at once; `on_path` runs on a later frame, and not when cancelled.
+    using SavePathFn = std::function<void(const std::string&                      default_name,
+                                          std::function<void(const std::string&)> on_path)>;
 
     struct OpenFile
     {
@@ -75,7 +76,7 @@ class LogBrowserPanel
         uint64_t                                  view_factory = 0;   // its add_file_view() id
         // Nodes with a field that matches the search text `matches_for`:
         // worked out when the text changes, not on every frame.
-        std::string                                              matches_for;
+        std::string                                            matches_for;
         std::unordered_set<const spectra::logs::LogFieldNode*> matches;
     };
 
@@ -172,9 +173,10 @@ class LogBrowserPanel
     Axes* axes_for(Axes* target = nullptr) const;
     // A new figure from the FigureFactory, or null.
     Figure* new_figure(const std::string& title) const;
-    // Asks where to save a file; empty when cancelled or no dialog is wired.
-    bool        can_ask_save_path() const { return static_cast<bool>(save_path_cb_); }
-    std::string ask_save_path(const std::string& default_name) const;
+    // Asks where to save a file (see SavePathFn).
+    bool can_ask_save_path() const { return static_cast<bool>(save_path_cb_); }
+    void ask_save_path(const std::string&                      default_name,
+                       std::function<void(const std::string&)> on_path) const;
 
     // Once per frame with the figure on screen: lets the file views keep their
     // overlays on it current.

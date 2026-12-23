@@ -164,7 +164,7 @@ std::vector<ipc::SeriesOp> WindowOps::unmarked(uint64_t figure_id) const
 void WindowOps::queue(uint64_t figure_id, std::span<const ipc::SeriesOp> ops, bool marks)
 {
     for (const auto& op : ops)
-        queued_.emplace_back(figure_id, op).second.undoes.clear();   // the step's own
+        queued_.emplace_back(figure_id, op);
     if (marks)
         mark();
 }
@@ -382,19 +382,20 @@ size_t WindowOps::bridge(uint64_t figure_id, Figure& figure, const ipc::FigureDo
 std::vector<ipc::ReqApplyOpsPayload> WindowOps::take()
 {
     std::vector<ipc::ReqApplyOpsPayload> out;
+    // The backend may refuse an op that names the points it overwrites.
+    const auto alone = [](const ipc::SeriesOp& op) { return !op.was.empty(); };
     for (const auto& [fig, op] : queued_)
     {
-        // One payload per figure, in the order the figures were first named.
-        auto it =
-            std::find_if(out.begin(),
-                         out.end(),
+        // One payload per figure, in the order the figures were first named;
+        // an op that goes alone splits its figure's.
+        const auto last =
+            std::find_if(out.rbegin(),
+                         out.rend(),
                          [fig](const ipc::ReqApplyOpsPayload& p) { return p.figure_id == fig; });
-        if (it == out.end())
-        {
-            out.push_back(ipc::ReqApplyOpsPayload{fig, {}});
-            it = std::prev(out.end());
-        }
-        it->ops.push_back(op);
+        if (last != out.rend() && !alone(op) && !alone(last->ops.back()))
+            last->ops.push_back(op);
+        else
+            out.push_back(ipc::ReqApplyOpsPayload{fig, {op}});
     }
     queued_.clear();
     marked_ = 0;

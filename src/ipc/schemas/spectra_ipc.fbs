@@ -252,6 +252,10 @@ table SeriesOp {
     annotation: uint32 = 0;
     props: [ushort];
     state: [ubyte];
+    // POINTS in a request: the points the window overwrote, as `samples`.  The
+    // backend writes where the series holds them (a stream may have dropped
+    // points at its front since) and refuses the op when it does not.
+    was: [ubyte];
 }
 
 // Window to backend (REQ_APPLY_OPS): operations on one figure, applied all

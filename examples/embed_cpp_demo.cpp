@@ -68,7 +68,7 @@ int main()
     ax.grid(true);
 
     // ── Render to buffer ────────────────────────────────────────────────
-    std::vector<uint8_t> pixels(config.width * config.height * 4);
+    std::vector<uint8_t> pixels(size_t{config.width} * config.height * 4);
     if (!surface.render_to_buffer(pixels.data()))
     {
         std::fprintf(stderr, "render_to_buffer failed\n");

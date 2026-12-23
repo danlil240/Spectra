@@ -43,7 +43,8 @@ class RosVideoRecording;
 class RosPluginWindow final : public RosPanelActions
 {
    public:
-    RosPluginWindow(RosPlugin& plugin, WindowHost& host);
+    // `before`: the panels and settings it had when the add-on was switched off.
+    RosPluginWindow(RosPlugin& plugin, WindowHost& host, const RosSavedState* before = nullptr);
     // Removes everything it registered and frees the scene's GPU objects (the
     // GPU is idle when a window is detached).
     ~RosPluginWindow() override;

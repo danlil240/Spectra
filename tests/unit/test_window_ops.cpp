@@ -207,6 +207,27 @@ TEST(WindowOps, AddedAfterRemovedQueuesCreateWithTheSameId)
     EXPECT_TRUE(ops2.take().empty());
 }
 
+// A Points op that names the points it overwrites is a request of its own,
+// between those of the ops queued before and after it.
+TEST(WindowOps, PointsThatMayBeRefusedGoAlone)
+{
+    ipc::SeriesOp set;
+    set.kind = ipc::SeriesOp::Kind::Set;
+    ipc::SeriesOp points;
+    points.kind = ipc::SeriesOp::Kind::Points;
+    points.was  = {1};
+    agent::WindowOps ops;
+    ops.queue(FIG, std::vector<ipc::SeriesOp>{set, set, points, set});
+    ops.queue(FIG + 1, std::vector<ipc::SeriesOp>{set});
+    ops.queue(FIG, std::vector<ipc::SeriesOp>{set});
+    const auto reqs = ops.take();
+    ASSERT_EQ(reqs.size(), 4u);
+    EXPECT_EQ(reqs[0].ops, (std::vector<ipc::SeriesOp>{set, set}));
+    EXPECT_EQ(reqs[1].ops, (std::vector<ipc::SeriesOp>{points}));
+    EXPECT_EQ(reqs[2].ops, (std::vector<ipc::SeriesOp>{set, set}));
+    EXPECT_EQ(reqs[3].figure_id, FIG + 1);
+}
+
 // receive() of an own STATE_OPS for a sent request answers it (no rebuild)
 // and applies the ops to the cache; after rebuilt() an own answer rebuilds;
 // another window's STATE_OPS rebuilds.

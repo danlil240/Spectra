@@ -47,6 +47,7 @@ file(CONFIGURE OUTPUT ${_ros_plugin_manifest}
   \"build_id\": \"@SPECTRA_BUILD_ID@\",
   \"requires_env\": {\"ROS_DISTRO\": \"@_ros_distro@\"},
   \"requires_hint\": \"ROS 2 @_ros_distro@: source /opt/ros/@_ros_distro@/setup.bash\",
+  \"env_libraries\": {\"RMW_IMPLEMENTATION\": \"lib*.so\"},
   \"file_extensions\": [\"db3\", \"mcap\", \"spectra-ros-session\"],
   \"opens_directories\": true,
   \"description\": \"ROS 2 topics, TF, 3D scene, bags, parameters and services\"

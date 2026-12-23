@@ -1443,6 +1443,57 @@ TEST(SeriesDraws, StreamedLinesAndMarkersFollowTheirStyle)
     scatter.run();
 }
 
+// Two renderers show one figure (two windows, or a window and an export): each
+// uploads the series and every later change, although the first one to do so
+// clears the series' dirty flag.
+TEST(SeriesDraws, EveryRendererUploadsWhatChanged)
+{
+    for (const bool three_d : {false, true})
+    {
+        SCOPED_TRACE(three_d);
+        Figure      fig({.width = 400, .height = 300});
+        LineSeries* line = nullptr;
+        if (three_d)
+            fig.subplot3d(1, 1, 1).scatter3d(kX, kY, kUp);
+        else
+            line = &fig.subplot(1, 1, 1).line(kX, kY);
+        fig.legend().visible = false;
+        fig.compute_layout();
+
+        ui::ThemeManager theme;
+        DrawLogBackend   backends[2];
+        Renderer         first{backends[0], theme};
+        Renderer         second{backends[1], theme};
+        ASSERT_TRUE(first.init());
+        ASSERT_TRUE(second.init());
+        first.render_figure_content(fig);
+        second.render_figure_content(fig);
+        EXPECT_EQ(backends[0].draws.size(), backends[1].draws.size());
+        if (!line)
+            continue;
+        ASSERT_EQ(backends[1].series_draws().size(), backends[0].series_draws().size());
+        ASSERT_FALSE(backends[1].series_draws().empty());
+
+        line->append(6.0f, 3.0f);
+        for (DrawLogBackend& backend : backends)
+            backend.draws.clear();
+        first.render_figure_content(fig);
+        second.render_figure_content(fig);
+        ASSERT_FALSE(backends[0].series_draws().empty());
+        ASSERT_FALSE(backends[1].series_draws().empty());
+        EXPECT_EQ(backends[1].series_draws()[0].vertices, backends[0].series_draws()[0].vertices);
+
+        // Nothing changed: nothing is uploaded again.
+        const std::string before[] = {backends[0].uploads, backends[1].uploads};
+        first.render_figure_content(fig);
+        second.render_figure_content(fig);
+        const auto uploads = [](const std::string& log)
+        { return std::count(log.begin(), log.end(), '\n'); };
+        EXPECT_EQ(uploads(backends[0].uploads) - uploads(before[0]),
+                  uploads(backends[1].uploads) - uploads(before[1]));
+    }
+}
+
 // The coverage image of a dense line is made from the samples, not from what the
 // buffer holds.
 TEST(SeriesDraws, ADenseStreamedLineKeepsItsImage)

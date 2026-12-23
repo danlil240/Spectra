@@ -571,6 +571,7 @@ HandleResult handle_req_apply_ops(DaemonContext& ctx, ClientSlot& slot, const ip
                       why);
         return HandleResult::Continue;
     }
+    ctx.store.follow_points(req->figure_id, req->ops);
     if (!ctx.store.apply_ops(req->figure_id, req->ops, &why))
     {
         SPECTRA_LOG_WARN("daemon",
@@ -581,6 +582,8 @@ HandleResult handle_req_apply_ops(DaemonContext& ctx, ClientSlot& slot, const ip
         send_resp_err(*slot.conn, sid, msg.header.request_id, 409, why);
         return HandleResult::Continue;
     }
+    for (ipc::SeriesOp& op : req->ops)
+        op.was.clear();   // checked: the windows apply it as it is
     ipc::StateOpsPayload out;
     out.figure_id  = req->figure_id;
     out.revision   = ctx.store.revision();

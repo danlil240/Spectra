@@ -256,6 +256,7 @@ class ChunkedLineSeries : public Series
     void        drop_picked_origin();
     void        push_absolute(double x, double y);
     std::size_t erase_first(std::size_t count);
+    double      shown_width(std::size_t first, std::size_t end) const;
 
     struct Impl;
     mutable std::unique_ptr<Impl> impl_;

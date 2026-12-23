@@ -46,7 +46,8 @@ class RosBagPlots
    public:
     // Both must outlive this.
     RosBagPlots(RosCore& core, RosPluginBag& bag);
-    ~RosBagPlots();   // stops and joins the loader
+    // Stops and joins the loader; another window may read what is pending.
+    ~RosBagPlots();
 
     RosBagPlots(const RosBagPlots&)            = delete;
     RosBagPlots& operator=(const RosBagPlots&) = delete;
@@ -95,6 +96,8 @@ class RosBagPlots
         std::vector<bool>             done;
     };
 
+    // Reads the lines of `figures` that another window had asked for.
+    void take_unread(std::span<Figure* const> figures);
     // Drops what was asked of a bag that is no longer the open one.
     void forget_old_bag();
     // The bag has numeric `field` (empty: becomes the default one) of `topic`.

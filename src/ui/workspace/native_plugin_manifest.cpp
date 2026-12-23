@@ -36,6 +36,38 @@ std::string string_field(const nlohmann::json& j, const char* key)
     const auto it = j.find(key);
     return it != j.end() && it->is_string() ? it->get<std::string>() : std::string{};
 }
+
+std::vector<std::pair<std::string, std::string>> string_map_field(const nlohmann::json& j,
+                                                                  const char*           key)
+{
+    std::vector<std::pair<std::string, std::string>> out;
+    if (const auto it = j.find(key); it != j.end() && it->is_object())
+    {
+        for (const auto& [name, value] : it->items())
+        {
+            if (value.is_string())
+                out.emplace_back(name, value.get<std::string>());
+        }
+    }
+    return out;
+}
+
+// The parts of a colon-separated list that are not empty.
+std::vector<std::string> split_path_list(const char* list)
+{
+    std::vector<std::string> parts;
+    std::string_view         rest(list ? list : "");
+    while (!rest.empty())
+    {
+        const auto colon = rest.find(':');
+        if (const auto part = rest.substr(0, colon); !part.empty())
+            parts.emplace_back(part);
+        if (colon == std::string_view::npos)
+            break;
+        rest.remove_prefix(colon + 1);
+    }
+    return parts;
+}
 }   // namespace
 
 std::string NativePluginManifest::library_path() const
@@ -63,14 +95,8 @@ std::optional<NativePluginManifest> load_native_plugin_manifest(const std::strin
     if (m.name.empty() || m.library.empty() || m.build_id.empty())
         return std::nullopt;
 
-    if (const auto env = j.find("requires_env"); env != j.end() && env->is_object())
-    {
-        for (const auto& [key, value] : env->items())
-        {
-            if (value.is_string())
-                m.requires_env.emplace_back(key, value.get<std::string>());
-        }
-    }
+    m.requires_env  = string_map_field(j, "requires_env");
+    m.env_libraries = string_map_field(j, "env_libraries");
     if (const auto exts = j.find("file_extensions"); exts != j.end() && exts->is_array())
     {
         for (const auto& e : *exts)
@@ -90,22 +116,8 @@ std::vector<std::string> native_plugin_search_dirs(std::string_view exe_dir,
                                                    const char*      env_plugin_path,
                                                    std::string_view config_dir)
 {
-    std::vector<std::string> dirs;
-    if (env_plugin_path)
-    {
-        std::string_view rest(env_plugin_path);
-        while (!rest.empty())
-        {
-            const auto       colon = rest.find(':');
-            std::string_view part  = rest.substr(0, colon);
-            if (!part.empty())
-                dirs.emplace_back(part);
-            if (colon == std::string_view::npos)
-                break;
-            rest.remove_prefix(colon + 1);
-        }
-    }
-    const fs::path exe(exe_dir);
+    std::vector<std::string> dirs = split_path_list(env_plugin_path);
+    const fs::path           exe(exe_dir);
     dirs.push_back((exe.parent_path() / "lib" / "spectra" / "plugins").lexically_normal().string());
     dirs.push_back((exe / "plugins").lexically_normal().string());
     if (!config_dir.empty())
@@ -177,6 +189,21 @@ std::string native_plugin_rejection(const NativePluginManifest& m,
         return "needs " + (m.requires_hint.empty() ? var + "=" + value : m.requires_hint);
     }
     std::error_code ec;
+    for (const auto& [var, pattern] : m.env_libraries)
+    {
+        const char* value = env ? env(var.c_str()) : nullptr;
+        if (!value || !*value)
+            continue;
+        std::string file = pattern;
+        if (const auto star = file.find('*'); star != std::string::npos)
+            file.replace(star, 1, value);
+        const auto dirs = split_path_list(env("LD_LIBRARY_PATH"));
+        if (std::none_of(dirs.begin(),
+                         dirs.end(),
+                         [&](const std::string& dir)
+                         { return fs::is_regular_file(fs::path(dir) / file, ec); }))
+            return var + "=" + value + ", but " + file + " is not installed";
+    }
     if (!fs::is_regular_file(m.library_path(), ec))
         return "could not load: " + m.library_path() + " not found";
     return {};

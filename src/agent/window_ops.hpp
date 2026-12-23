@@ -144,6 +144,9 @@ class WindowOps
 
     // The queued operations as requests, one per figure in the order the
     // figures were first named, each with its ops in order; the queue empties.
+    // A Points op that names the points it overwrites goes in a request of
+    // its own: a stream may have dropped them, and the refusal must not take
+    // the user's other changes along.
     // Send each, then call sent() with its request id.
     std::vector<ipc::ReqApplyOpsPayload> take();
     void sent(ipc::RequestId request, const ipc::ReqApplyOpsPayload& payload);

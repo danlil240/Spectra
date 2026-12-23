@@ -240,6 +240,10 @@ class FigureStore
     // to the Figure or to what the windows were sent (ipc::apply_ops()).
     bool apply_ops(uint64_t figure_id, std::span<const ipc::SeriesOp> ops, std::string* why);
 
+    // ipc::follow_points() on the Figure of @p figure_id, before apply_ops():
+    // the points a window's request names may have moved since it was made.
+    void follow_points(uint64_t figure_id, std::span<ipc::SeriesOp> ops);
+
     // Whether series @p series_index of @p figure_id was removed by a window
     // (apply_ops()): requests that name it are refused.
     bool series_removed(uint64_t figure_id, uint32_t series_index) const;

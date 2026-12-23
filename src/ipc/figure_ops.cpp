@@ -365,7 +365,7 @@ bool apply_kept_points(std::vector<FigurePoints>& points, const SeriesOp& op, st
         }
         if (doc::samples_type_of(it->data) != doc::samples_type_of(op.samples[0]))
             return points_refused(op, why);
-        if (!op.undoes.empty() && !doc::same_points(it->data, op.undoes))
+        if (!op.was.empty() && !doc::same_points(it->data, op.was))
             return points_changed(op, why);
         it->data = op.samples[0];
         ++it;
@@ -414,9 +414,8 @@ bool doc_resample(const doc::fb::SeriesEntryT& entry,
         {
             if (doc::samples_type_of(at->block->data) != doc::samples_type_of(op.samples[0]))
                 return points_refused(op, error);
-            if (!op.undoes.empty()
-                && !doc::same_points(doc::points_slice(at->block->data, at->first, count),
-                                     op.undoes))
+            if (!op.was.empty()
+                && !doc::same_points(doc::points_slice(at->block->data, at->first, count), op.was))
                 return points_changed(op, error);
             // Only this buffer changes; it is copied when another document
             // has it too.
@@ -427,8 +426,7 @@ bool doc_resample(const doc::fb::SeriesEntryT& entry,
         const auto s = scratch_series(entry, was);
         if (!s)
             return fail(error, "the series' samples do not apply to it");
-        if (!op.undoes.empty()
-            && !doc::same_points(doc::encode_points(*s, op.index, count), op.undoes))
+        if (!op.was.empty() && !doc::same_points(doc::encode_points(*s, op.index, count), op.was))
             return points_changed(op, error);
         if (!doc::apply_points(op.samples[0], op.index, *s))
             return points_refused(op, error);
@@ -1318,7 +1316,7 @@ bool doc_invert(const doc::fb::FigureDocT&     value,
                         out.series  = op.series;
                         out.index   = op.index;
                         out.samples = {p.data};
-                        out.undoes  = op.samples[0];
+                        out.was     = op.samples[0];
                         return true;
                     }
             if (was.empty())
@@ -1341,8 +1339,8 @@ bool doc_invert(const doc::fb::FigureDocT&     value,
                 old = doc::encode_points(*s, op.index, count);
             if (old.empty() || doc::samples_type_of(old) != doc::samples_type_of(op.samples[0]))
                 return points_refused(op, error);
-            out.index  = op.index;
-            out.undoes = op.samples[0];
+            out.index = op.index;
+            out.was   = op.samples[0];
             out.samples.push_back(std::move(old));
             return true;
         }
@@ -1631,7 +1629,7 @@ size_t ops_bytes(std::span<const SeriesOp> ops)
     size_t n = 0;
     for (const SeriesOp& op : ops)
     {
-        n += op.entry.size() + op.state.size() + op.undoes.size();
+        n += op.entry.size() + op.state.size() + op.was.size();
         for (const auto& b : op.samples)
             n += b.size();
     }
@@ -1778,6 +1776,18 @@ bool apply_ops(Figure&                             figure,
                             why = "the points are not of series " + std::to_string(op.series)
                                   + "'s type or reach past its last point";
                             ok = false;
+                            break;
+                        }
+                        // Of several ops the document checked this above, each
+                        // on the points the ops before it left.
+                        else if (where && ops.size() == 1 && !op.was.empty()
+                                 && !doc::same_points(
+                                     doc::encode_points(*where->axes->series()[where->index],
+                                                        op.index,
+                                                        *doc::points_in(op.samples[0])),
+                                     op.was))
+                        {
+                            ok = points_changed(op, &why);
                             break;
                         }
                     }
@@ -1950,6 +1960,21 @@ bool apply_ops(Figure&                             figure,
     if (failed)
         return fail(error, std::move(why));
     return true;
+}
+
+void follow_points(const Figure& figure, std::span<SeriesOp> ops)
+{
+    const auto listed = figure_series(figure);
+    for (SeriesOp& op : ops)
+    {
+        if (op.kind != SeriesOp::Kind::Points || op.was.empty())
+            continue;
+        const auto s = std::ranges::find(listed, op.series, &Series::node_id);
+        if (s == listed.end())
+            continue;
+        if (const auto at = doc::find_points(**s, op.was, op.index))
+            op.index = static_cast<uint32_t>(*at);
+    }
 }
 
 bool create_op_for(const Figure& figure, const Series& series, SeriesOp& out)

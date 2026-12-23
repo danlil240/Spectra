@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <string>
 #include <utility>
@@ -794,6 +795,146 @@ TEST(DualMode, CellEditAndResampleUndoInPlace)
 
     d.ui([](Ui& u) { u.undo.redo(); });
     d.expect_same("redo resample");
+}
+
+// A line fed by a topic that keeps four points, x = 10..13, y = 1..4 unless
+// told others, in the model and one window.
+struct Streamed
+{
+    static constexpr double NO_VALUE = -999.0;   // what expect() calls NaN
+
+    ServerMode server;
+    uint32_t   line = 0;
+
+    explicit Streamed(const std::vector<double>& points = {10, 1, 11, 2, 12, 3, 13, 4},
+                      double                     origin = 0.0)
+    {
+        SeriesSpec spec = line_spec("a");
+        spec.make       = [make = spec.make, origin](AxesBase& a) -> Series&
+        { return dynamic_cast<LineSeries&>(make(a)).x_offset(origin); };
+        line = server.plot(server.subplot(1, 1, 1, false), spec);
+        server.stream(line, points, 4);
+    }
+
+    // The window's user gives the point at @p x the value @p y.
+    static std::function<void(Ui&)> edit(double x, float y)
+    {
+        return [x, y](Ui& u)
+        {
+            LineSeries& s = dynamic_cast<LineSeries&>(*u.series("a"));
+            size_t      i = 0;
+            while (i < s.point_count() && s.x_offset() + s.x_at(i) != x)
+                ++i;
+            ASSERT_LT(i, s.point_count());
+            ASSERT_TRUE(edit_structure(&u.undo,
+                                       u.figure,
+                                       "Edit Y",
+                                       [&](StructureChange& told)
+                                       {
+                                           keep_points(s, i, 1);
+                                           EXPECT_TRUE(s.set_point_y(i, y));
+                                           told.points.push_back({&s, i, 1});
+                                       }));
+        };
+    }
+
+    // The model and the window (its figure and its cache) hold @p points.
+    void expect(const std::vector<std::pair<double, double>>& points)
+    {
+        for (const auto& c : server.copies())
+        {
+            SCOPED_TRACE(c.who);
+            const LineSeries* s = nullptr;
+            ASSERT_NE(c.figure, nullptr);
+            for (const Series* each : ipc::figure_series(*c.figure))
+                if (each->label() == "a")
+                    s = dynamic_cast<const LineSeries*>(each);
+            ASSERT_NE(s, nullptr);
+            std::vector<std::pair<double, double>> got;
+            for (size_t i = 0; i < s->point_count(); ++i)
+            {
+                const double y = s->y_offset() + s->y_at(i);
+                got.emplace_back(s->x_offset() + s->x_at(i), std::isnan(y) ? NO_VALUE : y);
+            }
+            EXPECT_EQ(got, points);
+        }
+    }
+};
+
+// A topic drops the line's first point before the backend has a window's cell
+// edit, then before it has its undo and redo: each changes the sample the
+// user meant, not the one that took its index.
+TEST(DualMode, PointEditsFollowTheirSampleInAStream)
+{
+    Streamed t;
+    t.expect({{10, 1}, {11, 2}, {12, 3}, {13, 4}});
+    t.server.ui_late(Streamed::edit(13, 42), [&] { t.server.stream(t.line, {14, 5}, 4); });
+    t.expect({{11, 2}, {12, 3}, {13, 42}, {14, 5}});
+
+    t.server.ui_late([](Ui& u) { u.undo.undo(); }, [&] { t.server.stream(t.line, {15, 6}, 4); });
+    t.expect({{12, 3}, {13, 4}, {14, 5}, {15, 6}});
+
+    t.server.ui_late([](Ui& u) { u.undo.redo(); }, [&] { t.server.stream(t.line, {16, 7}, 4); });
+    t.expect({{13, 42}, {14, 5}, {15, 6}, {16, 7}});
+    EXPECT_TRUE(t.server.refusals.empty());
+}
+
+// The same with what topics really send: times since 1970, values that floats
+// round, and a gap.  Edits of points that did not move are taken too.
+TEST(DualMode, PointEditsInAStreamOfTimesAndGaps)
+{
+    constexpr double T   = 1'700'000'000.0;
+    constexpr double NaN = std::numeric_limits<double>::quiet_NaN();
+    constexpr double NO  = Streamed::NO_VALUE;
+    const double     to  = 0.7f;
+    Streamed         t({10.1, 0.1, 11.2, 0.2, 12.3, NaN, 13.4, 0.4}, T);
+    t.expect({{T + 10.1, 0.1}, {T + 11.2, 0.2}, {T + 12.3, NO}, {T + 13.4, 0.4}});
+    t.server.ui(Streamed::edit(T + 13.4, 0.7f), 0);
+    t.expect({{T + 10.1, 0.1}, {T + 11.2, 0.2}, {T + 12.3, NO}, {T + 13.4, to}});
+    t.server.ui([](Ui& u) { u.undo.undo(); }, 0);
+    t.expect({{T + 10.1, 0.1}, {T + 11.2, 0.2}, {T + 12.3, NO}, {T + 13.4, 0.4}});
+
+    t.server.ui_late(Streamed::edit(T + 12.3, 0.7f),
+                     [&] { t.server.stream(t.line, {14.5, 0.5}, 4); });
+    t.expect({{T + 11.2, 0.2}, {T + 12.3, to}, {T + 13.4, 0.4}, {T + 14.5, 0.5}});
+    t.server.ui_late([](Ui& u) { u.undo.undo(); },
+                     [&] { t.server.stream(t.line, {15.6, 0.6}, 4); });
+    t.expect({{T + 12.3, NO}, {T + 13.4, 0.4}, {T + 14.5, 0.5}, {T + 15.6, 0.6}});
+    EXPECT_TRUE(t.server.refusals.empty());
+}
+
+// The window has the new points already when the user undoes: the undo still
+// finds the sample.
+TEST(DualMode, PointUndoFindsASampleThatMoved)
+{
+    Streamed t;
+    t.server.ui(Streamed::edit(12, 42), 0);
+    t.server.stream(t.line, {14, 5, 15, 6}, 4);
+    t.expect({{12, 42}, {13, 4}, {14, 5}, {15, 6}});
+    t.server.ui([](Ui& u) { u.undo.undo(); }, 0);
+    t.expect({{12, 3}, {13, 4}, {14, 5}, {15, 6}});
+}
+
+// The sample is gone when the edit arrives: the backend refuses it, no other
+// sample changes, the window shows the backend's, and the user's other change
+// of that frame stays.
+TEST(DualMode, PointEditOfADroppedSampleIsRefusedAlone)
+{
+    Streamed t;
+    t.server.ui_late(
+        [](Ui& u)
+        {
+            u.series("a")->set_color(colors::blue);
+            Streamed::edit(11, 42)(u);
+        },
+        [&] { t.server.stream(t.line, {14, 5, 15, 6}, 4); });
+    t.expect({{12, 3}, {13, 4}, {14, 5}, {15, 6}});
+    EXPECT_EQ(t.server.refusals.size(), 1u);
+    for (const auto& c : t.server.copies())
+        EXPECT_EQ(ipc::figure_series(*c.figure).front()->color().b, colors::blue.b) << c.who;
+
+    t.server.ui([](Ui& u) { u.undo.undo(); }, 0);
+    t.expect({{12, 3}, {13, 4}, {14, 5}, {15, 6}});
 }
 
 }   // namespace

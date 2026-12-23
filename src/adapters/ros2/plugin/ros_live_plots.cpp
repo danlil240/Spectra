@@ -34,6 +34,10 @@ constexpr double kSilenceFactor = LiveGapDetector::kGapFactor;
 
 // The node clock going back further than this is a restart, not jitter.
 constexpr int64_t kClockRestartNs = kNsPerS;
+// Header stamps (of a looping bag, say) can go back while the clock does not.
+// One late message may too, so it takes this many in a row.
+constexpr double kStampRestartS       = 1.0;
+constexpr int    kStampRestartSamples = 3;
 
 template <class Fn>
 void for_each_axes(Figure& figure, Fn&& fn)
@@ -184,6 +188,7 @@ void RosLivePlots::Feed::restart()
 {
     gap.reset();
     has_last = false;
+    behind   = 0;
     x_queue.clear();
     y_queue.clear();
     point_times.clear();
@@ -562,6 +567,28 @@ double RosLivePlots::sample_time(const FieldSample& sample, TimeSource source) c
     return static_cast<double>(ns - origin_ns_) / static_cast<double>(kNsPerS);
 }
 
+bool RosLivePlots::in_order(LineSeries& s, Feed& feed, double x)
+{
+    if (!feed.has_last || x >= feed.last_t)
+    {
+        feed.behind = 0;
+        return true;
+    }
+    if (x + kStampRestartS >= feed.last_t)
+        feed.behind = 0;
+    else if (++feed.behind >= kStampRestartSamples)
+    {
+        // Not Feed::restart(): an expression keeps the values it holds.
+        feed.gap.reset();
+        feed.has_last = false;
+        feed.behind   = 0;
+        s.set_x(std::span<const double>{});
+        s.set_y(std::span<const double>{});
+        return true;
+    }
+    return false;
+}
+
 void RosLivePlots::append(LineSeries& s, Feed& feed, double x, double y)
 {
     constexpr double nan = std::numeric_limits<double>::quiet_NaN();
@@ -593,8 +620,8 @@ size_t RosLivePlots::pump_time(LineSeries& s, Feed& feed)
             }
             feed.last_ns   = batch[i].receive_ns;
             const double x = sample_time(batch[i], feed.spec.time);
-            if (feed.has_last && x < feed.last_t)
-                continue;   // out of order: the series keeps its X sorted
+            if (!in_order(s, feed, x))
+                continue;   // the series keeps its X sorted
             append(s, feed, x, batch[i].value);
             ++added;
         }
@@ -658,7 +685,7 @@ size_t RosLivePlots::pump_expression(LineSeries& s, Feed& feed)
     size_t added = 0;
     for (const ExpressionPoint& p : points)
     {
-        if (feed.has_last && p.t < feed.last_t)
+        if (!in_order(s, feed, p.t))
             continue;
         append(s, feed, p.t, p.value);
         ++added;

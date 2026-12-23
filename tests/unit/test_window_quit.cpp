@@ -8,7 +8,9 @@
 #include <spectra/app.hpp>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/frame.hpp>
 
+#include <chrono>
 #include <cstdlib>
 #include <memory>
 #include <vector>
@@ -391,6 +393,23 @@ TEST_F(WindowQuit, ThreadSafeSeriesWakesTheWindow)
     wake();
     wm->shutdown();
     wake();
+}
+
+// An animation with an end stops there; the window and its work stay.
+TEST_F(WindowQuit, FiniteAnimationLeavesTheWindowOpen)
+{
+    WindowUIContext& ui  = *app_->window_manager()->windows().front()->ui_ctx;
+    Figure&          fig = *ui.fig_mgr->active_figure();
+    float            last = -1.0f;
+    fig.animate().duration(0.1f).on_frame([&](Frame& f) { last = f.elapsed_sec; }).play();
+    ui.timeline_editor.play();
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+    while (std::chrono::steady_clock::now() < end)
+        steps(1);
+    EXPECT_FALSE(app_->session()->should_exit()) << "the app closed itself";
+    EXPECT_EQ(app_->window_manager()->window_count(), 1u);
+    EXPECT_FLOAT_EQ(last, 0.1f);
+    EXPECT_EQ(ui.timeline_editor.playback_state(), PlaybackState::Stopped);
 }
 
 #endif   // SPECTRA_USE_GLFW && SPECTRA_USE_IMGUI

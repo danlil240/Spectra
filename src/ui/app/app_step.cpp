@@ -21,6 +21,7 @@
 #include "math/data_transform.hpp"
 #include "render/renderer.hpp"
 #include "ui/app/render_to_file.hpp"
+#include "ui/app/figure_clock.hpp"
 #include "ui/app/run_mode.hpp"
 #include "io/svg_export_internal.hpp"
 #include "render/series_type_registry.hpp"
@@ -1542,9 +1543,8 @@ App::StepResult App::step()
             rt.session.redraw_tracker().mark_dirty("png export");
     }
 
-    // Check animation duration termination
-    if (rt.active_figure && rt.active_figure->anim_.duration > 0.0f
-        && !rt.active_figure->anim_.loop)
+    // The active figure's animation is over
+    if (rt.active_figure && animation_ends(rt.active_figure->anim_))
     {
 #ifdef SPECTRA_USE_FFMPEG
         if (rt.is_recording && rt.video_exporter)
@@ -1558,7 +1558,9 @@ App::StepResult App::step()
         }
         else
 #endif
-            if (rt.scheduler.elapsed_seconds() >= rt.active_figure->anim_.duration)
+            if (animation_end_ends_app(rt.active_figure->anim_,
+                                       config_.headless,
+                                       rt.scheduler.elapsed_seconds()))
         {
             rt.session.request_exit();
         }

@@ -422,6 +422,7 @@ set(SPECTRA_UNIT_TESTS
     test_embed_properties_c
     test_figure_handover
     test_socket_watcher
+    test_figure_clock
 )
 
 # Mock transform plugin — shared library loaded by test_plugin_transforms

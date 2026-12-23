@@ -24,6 +24,11 @@
 #include "ui/window/window_manager.hpp"
 #include "ui/workspace/document_session.hpp"
 
+#ifdef SPECTRA_USE_GLFW
+    #define GLFW_INCLUDE_NONE
+    #include <GLFW/glfw3.h>
+#endif
+
 using namespace spectra;
 
 #if defined(SPECTRA_USE_GLFW) && defined(SPECTRA_USE_IMGUI)
@@ -393,6 +398,24 @@ TEST_F(WindowQuit, ThreadSafeSeriesWakesTheWindow)
     wake();
     wm->shutdown();
     wake();
+}
+
+// A tab flicked out of the window: the button is up by the time the release
+// arrives, so it counts even right after the preview was shown.
+TEST_F(WindowQuit, QuickReleaseAfterTearOffIsNotLost)
+{
+    WindowManager* wm  = app_->window_manager();
+    auto*          win = static_cast<GLFWwindow*>(wm->windows().front()->glfw_window);
+    wm->begin_mouse_release_tracking();
+    wm->ignore_false_release();
+    EXPECT_TRUE(wm->is_mouse_button_held(GLFW_MOUSE_BUTTON_LEFT));
+    GLFWmousebuttonfun callback = glfwSetMouseButtonCallback(win, nullptr);
+    glfwSetMouseButtonCallback(win, callback);
+    ASSERT_NE(callback, nullptr);
+    callback(win, GLFW_MOUSE_BUTTON_LEFT, GLFW_RELEASE, 0);
+    EXPECT_FALSE(wm->is_mouse_button_held(GLFW_MOUSE_BUTTON_LEFT))
+        << "the preview stays on the cursor";
+    wm->end_mouse_release_tracking();
 }
 
 // An animation with an end stops there; the window and its work stay.

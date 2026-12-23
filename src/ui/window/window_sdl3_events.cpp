@@ -238,12 +238,8 @@ void WindowManager::process_sdl3_events()
                 int mods   = sdl3_to_spectra_mods(SDL_GetModState());
 
                 // Callback-based mouse release tracking (tab drag)
-                if (mouse_release_tracking_ && button == 0 && action == 0)
-                {
-                    auto now = std::chrono::steady_clock::now();
-                    if (now >= suppress_release_until_)
-                        mouse_release_seen_ = true;
-                }
+                if (button == 0 && action == 0)
+                    on_drag_button_released();
 
                 for (auto* wctx : active_ptrs_)
                 {

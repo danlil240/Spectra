@@ -6,6 +6,7 @@
 #include <spectra/logger.hpp>
 
 #include "event_wait.hpp"
+#include "platform/x11_pointer.hpp"
 #include "render/vulkan/window_context.hpp"
 #include "ui/app/window_ui_context.hpp"
 
@@ -345,6 +346,27 @@ void WindowManager::end_mouse_release_tracking()
 {
     mouse_release_tracking_ = false;
     mouse_release_seen_     = false;
+    suppress_release_until_ = {};
+}
+
+void WindowManager::ignore_false_release()
+{
+    if (mouse_release_tracking_)
+        suppress_release_until_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
+}
+
+void WindowManager::on_drag_button_released()
+{
+    if (!mouse_release_tracking_)
+        return;
+    if (std::chrono::steady_clock::now() < suppress_release_until_)
+    {
+        // The false release or a quick real one: the server knows.  Where
+        // there is none to ask, no window system sends false ones.
+        if (platform::x11_left_button_down().value_or(false))
+            return;
+    }
+    mouse_release_seen_ = true;
 }
 
 // ── Window title / cascade placement ────────────────────────────────────────

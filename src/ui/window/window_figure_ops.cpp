@@ -607,11 +607,7 @@ WindowContext* WindowManager::create_preview_window_impl(uint32_t           widt
                          screen_y - static_cast<int>(height) / 3);
 
         // Suppress spurious mouse release from glfwShowWindow on X11
-        if (mouse_release_tracking_)
-        {
-            suppress_release_until_ =
-                std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
-        }
+        ignore_false_release();
 
         glfwShowWindow(glfw_win);
 
@@ -696,11 +692,8 @@ WindowContext* WindowManager::create_preview_window_impl(uint32_t           widt
 
     // Suppress spurious mouse release from glfwShowWindow on X11.
     // The WM grabs the pointer when the window is mapped, sending a real
-    // ButtonRelease to the source window.  Suppress for 200ms after show.
-    if (mouse_release_tracking_)
-    {
-        suppress_release_until_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
-    }
+    // ButtonRelease to the source window.
+    ignore_false_release();
 
     glfwShowWindow(glfw_win);
 

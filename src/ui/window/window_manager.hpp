@@ -297,6 +297,10 @@ class WindowManager
     void begin_mouse_release_tracking();
     void end_mouse_release_tracking();
 
+    // A new window was just shown during a tab drag.  On X11 the source window
+    // then gets a release the user did not make.
+    void ignore_false_release();
+
     // Get the global screen-space cursor position by querying GLFW. Pass a
     // window id to keep the reference frame stable while another window (such
     // as a tearoff preview) is being shown/moved. Returns true on success.
@@ -541,6 +545,7 @@ class WindowManager
     bool                                  mouse_release_tracking_ = false;
     bool                                  mouse_release_seen_     = false;
     std::chrono::steady_clock::time_point suppress_release_until_{};
+    void                                  on_drag_button_released();
 
     EventSystem* event_system_ = nullptr;
 

@@ -21,6 +21,7 @@
         #include <SDL3/SDL.h>
     #endif
 
+    #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/ops_undo.hpp"
     #include "ui/commands/series_ops.hpp"
     #include "ui/data/csv_plot.hpp"
@@ -177,6 +178,27 @@ void wire_file_plots(WindowUIContext& ui, FigureRegistry& registry)
                     return true;
                 }
             return false;
+        });
+    log_panel.set_edit_recorder(
+        [&fig_mgr, &registry, undo = &ui.undo_mgr, panel = &log_panel](
+            const Figure*                figure,
+            const Axes*                  target,
+            const std::string&           label,
+            const std::function<void()>& change)
+        {
+            FigureId edited = INVALID_FIGURE_ID;
+            if (figure || target)
+                for (const FigureId id : registry.all_ids())
+                    if (Figure* f = registry.get(id))
+                        if (f == figure || (!figure && series_ops::figure_owns_axes(*f, target)))
+                            edited = id;
+            if (edited == INVALID_FIGURE_ID)
+                edited = fig_mgr.active_index();
+            const auto find = [&registry, edited] { return registry.get(edited); };
+            if (Figure* f = find())
+                ui::logs::edit_plots(*undo, *panel, *f, find, label, change);
+            else
+                change();
         });
     log_panel.set_save_path_callback(
         [ui_ctx = &ui](const std::string& default_name) -> std::string
@@ -540,7 +562,10 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             // goes below the last one of the active figure and is taken away
             // again by the plot's undo step.
             ui->data_sidebar.model().set_placer(
-                [fm = ui->fig_mgr, imgui = ui->imgui_ui.get(), undo = &ui->undo_mgr](
+                [fm    = ui->fig_mgr,
+                 imgui = ui->imgui_ui.get(),
+                 undo  = &ui->undo_mgr,
+                 logs  = &ui->log_browser_panel](
                     ui::data_sidebar::DataSidebarModel::PlotPlace     place,
                     const ui::data_sidebar::DataSidebarModel::PlotFn& plot)
                 {
@@ -571,6 +596,7 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                     ui::data_sidebar::PlotResult result{
                         false,
                         "A 3D figure has no subplot grid to add to"};
+                    undo->begin_group("Plot in New Subplot");
                     series_ops::fill_new_subplot(imgui->series_ops_host(),
                                                  cur.figure_id,
                                                  last,
@@ -584,6 +610,12 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                                                      // Only when the series is in it.
                                                      return result.ok && !made.series().empty();
                                                  });
+                    if (result.ok)
+                        ui::logs::push_before_undo(*undo,
+                                                   *logs,
+                                                   [reg = &fm->registry(), id = cur.figure_id]
+                                                   { return reg->get(id); });
+                    undo->end_group();
                     return result;
                 });
             // Plotted fields carry their series colour; activating one again

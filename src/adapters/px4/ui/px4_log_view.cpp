@@ -130,7 +130,7 @@ LineSeries* Px4LogView::plot_field(Axes&              ax,
         plot_px4_field(ax, fields_, topic, path, multi_id, error, style.label, style.scale);
     if (!line)
         return nullptr;
-    plotted_[line->instance_id()] = {topic, path, multi_id, style.scale};
+    remember(*line, {topic, path, multi_id, style.scale, 0.0, style.decorate});
     if (style.decorate)   // not the second log of a comparison
         bind_to_log(*line, topic, path, multi_id, style.scale);
     shift_series(ax);
@@ -147,7 +147,7 @@ void Px4LogView::take(const Px4PresetPlot& out, uint8_t log_id)
     for (const auto& f : out.fields)
         if (f.log_id == log_id)
         {
-            plotted_[f.series->instance_id()] = {f.topic, f.path, f.multi_id, f.scale};
+            remember(*f.series, {f.topic, f.path, f.multi_id, f.scale, 0.0, log_id == 0});
             if (log_id == 0)
                 bind_to_log(*f.series, f.topic, f.path, f.multi_id, f.scale);
         }
@@ -257,11 +257,100 @@ void Px4LogView::adopt(Axes&         ax,
                        std::string   path,
                        uint8_t       multi_id)
 {
-    plotted_[s.instance_id()] = {std::move(topic), std::move(path), multi_id};
+    remember(s, {std::move(topic), std::move(path), multi_id, 1.0, 0.0, true});
     shift_series(ax);
     if (offset_ != 0.0)
         ax.xlabel(time_label_);
-    decorate(ax);
+    unmarked_.insert(ax.instance_id());   // see hold_marks()
+}
+
+namespace
+{
+double first_x_of(const Series& s)
+{
+    const auto* line = dynamic_cast<const LineSeries*>(&s);
+    return line && !line->x_data().empty() ? line->x_offset() + line->x_data().front() : 0.0;
+}
+}   // namespace
+
+// `field.offset` is that of the line as it is.
+void Px4LogView::remember(const Series& line, PlottedField field)
+{
+    field.first_t                = first_x_of(line) + field.offset;
+    plotted_[line.instance_id()] = std::move(field);
+}
+
+void Px4LogView::track_lines(Figure& figure)
+{
+    const auto visit = [&](Axes& ax, Axes& holder)
+    {
+        for (const auto& sp : holder.series())
+        {
+            const std::uint64_t id = sp->instance_id();
+            if (const auto f = plotted_.find(id); f != plotted_.end())
+            {
+                f->second.node   = sp->node_id();
+                f->second.figure = &figure;
+                continue;
+            }
+            if (sp->is_reference_line() || sp->node_id() == 0 || foreign_.contains(id))
+                continue;
+            const auto old = std::find_if(plotted_.begin(),
+                                          plotted_.end(),
+                                          [&](const auto& p) {
+                                              return p.second.node == sp->node_id()
+                                                     && p.second.figure == &figure;
+                                          });
+            if (old == plotted_.end())
+            {
+                foreign_.insert(id);
+                continue;
+            }
+            PlottedField field = std::move(old->second);
+            plotted_.erase(old);
+            field.offset = field.first_t - first_x_of(*sp);
+            if (field.decorates)
+                unmarked_.insert(ax.instance_id());
+            remember(*sp, std::move(field));
+        }
+    };
+    const auto find_group = [&](const Axes& ax)
+    {
+        if (derived_.contains(ax.instance_id()))
+        {
+            derived_seen_[ax.instance_id()] = {&figure, ax.node_id()};
+            return;
+        }
+        for (auto it = derived_seen_.begin(); it != derived_seen_.end(); ++it)
+            if (ax.node_id() != 0 && it->second == std::pair{&std::as_const(figure), ax.node_id()})
+            {
+                if (auto group = derived_.extract(it->first))
+                {
+                    group.key() = ax.instance_id();
+                    derived_.insert(std::move(group));
+                }
+                derived_seen_.erase(it);
+                return;
+            }
+    };
+    for_each_axes(figure,
+                  [&](Axes& ax)
+                  {
+                      find_group(ax);
+                      visit(ax, ax);
+                      if (Axes* twin = ax.twin())
+                          visit(ax, *twin);
+                      if (unmarked_.contains(ax.instance_id()))
+                      {
+                          if (ax.series().empty() && (!ax.twin() || ax.twin()->series().empty()))
+                          {
+                              unmarked_.erase(ax.instance_id());
+                              decor_.erase(ax.instance_id());
+                          }
+                          else
+                              decorate(ax);
+                      }
+                  });
 }
 
 const Px4LogView::PlottedField* Px4LogView::plotted_field(const Series* s) const
@@ -388,8 +477,29 @@ void Px4LogView::redecorate(Axes& ax, AxesDecor& d)
     d.offset = offset_;
 }
 
+void Px4LogView::take_marks_off(Figure& figure)
+{
+    for_each_axes(figure,
+                  [this](Axes& ax)
+                  {
+                      const auto it = decor_.find(ax.instance_id());
+                      if (it == decor_.end())
+                          return;
+                      std::vector<Series*> marks = series_with(ax, it->second.series);
+                      remove_series_from(ax, marks);
+                      it->second.series.clear();
+                      unmarked_.insert(ax.instance_id());
+                  });
+}
+
 void Px4LogView::decorate(Axes& ax)
 {
+    if (hold_marks_)
+    {
+        unmarked_.insert(ax.instance_id());
+        return;
+    }
+    unmarked_.erase(ax.instance_id());
     AxesDecor& d = decor_[ax.instance_id()];
     if (!d.xlabel && ax.xlabel() == time_label_)
         d.xlabel = time_label_;
@@ -424,7 +534,7 @@ Px4LogView::ModeStrip Px4LogView::mode_strip(const Figure& figure) const
 
 bool Px4LogView::decorates(const Axes& ax) const
 {
-    return decor_.count(ax.instance_id()) != 0;
+    return decor_.contains(ax.instance_id()) || unmarked_.contains(ax.instance_id());
 }
 
 // The time label stands below the lowest plot of a column whose plots share their time axis: the
@@ -463,6 +573,7 @@ void Px4LogView::label_time_axes(Figure& figure)
 
 void Px4LogView::update(Figure& figure)
 {
+    track_lines(figure);
     apply_time_offset(figure);
     label_time_axes(figure);
     for_each_axes(
@@ -492,6 +603,17 @@ void Px4LogView::update(Figure& figure)
                       // Its decorations were removed with the rest of the plot.
                       if (!d.series.empty() && held.empty())
                       {
+                          decor_.erase(it);
+                          return;
+                      }
+                      // They go with the last line, and come back with it.
+                      const size_t all =
+                          ax.series().size() + (ax.twin() ? ax.twin()->series().size() : 0);
+                      if (all > held.size())
+                          d.had_lines = true;
+                      else if (d.had_lines)
+                      {
+                          remove_series_from(ax, held);
                           decor_.erase(it);
                           return;
                       }
@@ -536,6 +658,19 @@ bool Px4LogView::center_on(Figure& figure, double t)
     show_time_on(axes, data, t - offset_);
     mark_ = t;
     return true;
+}
+
+void Px4LogView::follow(Figure& figure, double t)
+{
+    const double x = t - offset_;
+    for (Axes* ax : time_axes(figure))
+    {
+        const AxisLimits xl = ax->x_limits();
+        if (x >= xl.min && x <= xl.max)
+            continue;
+        const double half = 0.5 * (xl.max - xl.min);
+        ax->xlim(x - half, x + half);
+    }
 }
 
 // ─── CSV ─────────────────────────────────────────────────────────────────

@@ -83,6 +83,11 @@ class Px4LogFileView final : public ui::logs::LogFileView
     // A field, or every field of a topic (empty `field`), dragged from the
     // ULog panel.  Returns how many series were added.
     size_t plot_payload(const Px4FieldDragPayload& payload, Axes* target = nullptr);
+    // Runs `plot`, which adds lines or subplots, as one undo step (LogBrowserPanel::edit()).
+    void edit(const Figure*                figure,
+              const Axes*                  target,
+              const std::string&           label,
+              const std::function<void()>& plot);
 
     // Preset names: the built-in ones, then those saved in the presets folder.
     std::vector<std::string> preset_names() const;
@@ -132,6 +137,8 @@ class Px4LogFileView final : public ui::logs::LogFileView
     // Writes the flight modes' names along the top of the first time plot of a
     // figure on screen.  Within an ImGui frame.
     void draw_mode_names(const Figure& figure) const;
+    // The Timeline's playhead, a line at log time `t` over every time axis of `figure`.
+    void draw_playhead(Figure& figure, double t) const;
 
     // ─── Derived plots ───────────────────────────────────────────────────
 
@@ -155,6 +162,7 @@ class Px4LogFileView final : public ui::logs::LogFileView
     void draw(Figure* figure) override;
     void field_plotted(Axes& ax, LineSeries& line, const spectra::logs::LogField& field) override;
     void update_figure(Figure& figure) override { view_.update(figure); }
+    void before_undo(Figure& figure) override { view_.take_marks_off(figure); }
 
    private:
     // A layout whose samples are being read.

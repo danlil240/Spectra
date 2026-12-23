@@ -22,6 +22,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "adapters/px4/logs/px4_csv_export.hpp"
@@ -122,6 +123,12 @@ class Px4LogView
         uint8_t     multi_id{0};
         double      scale{1.0};
         double      offset{0.0};   // the time offset it is drawn with
+        bool        decorates{false};
+        // To know the line again when undo or redo made it anew: its first log time, and its
+        // Series::node_id() in the figure it was last seen in (compared, never followed).
+        double        first_t{0.0};
+        std::uint64_t node{0};
+        const Figure* figure{nullptr};
     };
     const PlottedField* plotted_field(const Series* s) const;
     // The Spectrum, Spectrogram or Trajectory group `ax` shows, or null.
@@ -148,6 +155,11 @@ class Px4LogView
     // Puts this log's bands and event lines on `ax` (as the toggles say) and
     // keeps them there: update() refits and re-toggles them.
     void decorate(Axes& ax);
+    // While on, decorate() is left to the next update(): an undo step made meanwhile holds
+    // the plotted lines, not the marks, which come and go with the lines.
+    void hold_marks(bool on) { hold_marks_ = on; }
+    // Takes them off `figure`; update() puts them back on the plots that have lines then.
+    void take_marks_off(Figure& figure);
     // True when `ax` carries this log's decorations.
     bool decorates(const Axes& ax) const;
 
@@ -176,6 +188,10 @@ class Px4LogView
     // with a line (one of the events, so Events off hides it).  False when `figure` has
     // none.
     bool center_on(Figure& figure, double t);
+
+    // Moves the time axes of `figure` just enough to show `t`: half a view on when it is not in
+    // view.
+    void follow(Figure& figure, double t);
 
     // ─── CSV ─────────────────────────────────────────────────────────────
 
@@ -217,6 +233,7 @@ class Px4LogView
         std::optional<double>      mark;
         std::optional<std::string> xlabel;   // the time label as last set by the view
         bool                       time_of_day{false};   // the same
+        bool                       had_lines{false};     // other series than these
     };
     struct Spectrogram
     {
@@ -225,6 +242,9 @@ class Px4LogView
     };
 
     void redecorate(Axes& ax, AxesDecor& d);
+    // Notes the lines of this log in `figure`, and finds those that undo or redo made anew.
+    void track_lines(Figure& figure);
+    void remember(const Series& line, PlottedField field);
     // Records what a preset drew from the log `log_id` as plots of this view.
     void take(const Px4PresetPlot& out, uint8_t log_id);
     // Moves the series of this log on `ax` to the time offset.
@@ -243,6 +263,11 @@ class Px4LogView
     std::unordered_map<std::uint64_t, PlottedField> plotted_;   // Series::instance_id()
     std::unordered_map<std::uint64_t, Spectrogram>  images_;    // Series::instance_id()
     std::unordered_map<std::uint64_t, SubplotGroup> derived_;   // Axes::instance_id()
+    // The figure and the AxesBase::node_id() those were last seen with.
+    std::unordered_map<std::uint64_t, std::pair<const Figure*, std::uint64_t>> derived_seen_;
+    std::unordered_set<std::uint64_t>               foreign_;   // seen, and not of this log
+    std::unordered_set<std::uint64_t>               unmarked_;  // to decorate: Axes::instance_id()
+    bool                                            hold_marks_{false};
     std::optional<double>                           mark_;      // the time asked for last
     double                                          offset_{0.0};
     std::string                                     time_label_{"Time (s)"};

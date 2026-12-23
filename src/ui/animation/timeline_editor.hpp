@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <functional>
 #include <mutex>
+#include <string>
 
 namespace spectra
 {
@@ -148,6 +149,13 @@ class TimelineEditor
     void set_on_playback_change(PlaybackCallback cb);
     void set_on_scrub(ScrubCallback cb);
 
+    // How the ruler and the playhead name a time (empty: "12.0s").
+    void        set_time_text(std::function<std::string(float time)> text);
+    std::string time_text(float time) const;
+
+    // The step between the ruler's ticks for a scale; every fifth tick has a label.
+    static float tick_spacing(float pixels_per_second);
+
     // ─── ImGui Drawing ───────────────────────────────────────────────────
 #ifdef SPECTRA_USE_IMGUI
     // Draw the ruler and the playhead. Call once per frame.
@@ -188,6 +196,8 @@ class TimelineEditor
     // Callbacks
     PlaybackCallback on_playback_change_;
     ScrubCallback    on_scrub_;
+
+    std::function<std::string(float)> time_text_;
 
     // Internal helpers
     float effective_loop_out() const;

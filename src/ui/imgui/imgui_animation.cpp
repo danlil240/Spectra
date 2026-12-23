@@ -328,9 +328,11 @@ void ImGuiIntegration::draw_timeline_panel()
 
         // Time + frame readout — right-aligned
         {
-            const std::string time_buf = std::format("{:.2f} / {:.2f}s  (F {}/{})",
-                                                     timeline_editor_->playhead(),
-                                                     timeline_editor_->duration(),
+            const std::string time_buf = std::format("{} / {}  (F {}/{})",
+                                                     timeline_editor_->time_text(
+                                                         timeline_editor_->playhead()),
+                                                     timeline_editor_->time_text(
+                                                         timeline_editor_->duration()),
                                                      timeline_editor_->current_frame(),
                                                      timeline_editor_->frame_count());
             float             time_w   = ImGui::CalcTextSize(time_buf.c_str()).x;

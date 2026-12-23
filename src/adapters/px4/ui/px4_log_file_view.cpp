@@ -63,10 +63,16 @@ Px4LogFileView::Px4LogFileView(ui::logs::LogBrowserPanel& panel,
             Px4LogFileView* from = log_id != 0 ? comparison() : this;
             if (!from)
                 return;
-            if (new_subplot)
-                from->plot_field_in_new_subplot(topic, path, multi_id, draw_figure_);
-            else
-                from->plot_field(topic, path, multi_id);
+            from->edit(new_subplot ? draw_figure_ : nullptr,
+                       nullptr,
+                       "Plot field",
+                       [&]
+                       {
+                           if (new_subplot)
+                               from->plot_field_in_new_subplot(topic, path, multi_id, draw_figure_);
+                           else
+                               from->plot_field(topic, path, multi_id);
+                       });
         });
     ulog.set_new_subplot_supported(true);
     ulog.set_seek_callback(
@@ -78,6 +84,16 @@ Px4LogFileView::Px4LogFileView(ui::logs::LogBrowserPanel& panel,
 }
 
 Px4LogFileView::~Px4LogFileView() = default;
+
+void Px4LogFileView::edit(const Figure*                figure,
+                          const Axes*                  target,
+                          const std::string&           label,
+                          const std::function<void()>& plot)
+{
+    view_.hold_marks(true);
+    browser_.edit(figure, target, label, plot);
+    view_.hold_marks(false);
+}
 
 LineSeries* Px4LogFileView::plot_field(const std::string& topic,
                                        const std::string& path,
@@ -168,17 +184,20 @@ size_t Px4LogFileView::plot_payload(const Px4FieldDragPayload& payload, Axes* ta
         return 0;
     }
 
-    // One axes for all of them: a drop on the welcome screen creates one figure.
-    Axes* ax = browser_.axes_for(target);
-    if (!ax)
-    {
-        browser_.set_status("No plot to add " + topic + " to", true);
-        return 0;
-    }
     size_t added = 0;
-    for (const auto& p : paths)
-        if (plot_field(topic, p, payload.multi_id, ax))
-            ++added;
+    edit(nullptr,
+         target,
+         paths.size() > 1 ? "Plot topic" : "Plot field",
+         [&]
+         {
+             // One axes for all of them: a drop on the welcome screen creates one figure.
+             Axes* ax = browser_.axes_for(target);
+             if (!ax)
+                 browser_.set_status("No plot to add " + topic + " to", true);
+             for (const auto& p : paths)
+                 if (ax && plot_field(topic, p, payload.multi_id, ax))
+                     ++added;
+         });
     if (added > 1)
         browser_.set_status("Plotted " + std::to_string(added) + " fields of " + topic, false);
     return added;
@@ -790,19 +809,28 @@ bool Px4LogFileView::add_formula(const std::string& label,
         return false;
     // Without a label the plot names the fields, not the whole expression.
     const std::string name = label.empty() ? formula_short_label(text) : label;
-    Axes*             ax   = new_subplot(figure, figure_title(name));
-    if (!ax)
-    {
-        error = browser_.status();
-        return false;
-    }
-    if (!view_.plot_field(*ax, kFormulaTopic, text, 0, error, {name}))
-        return false;
-    ax->title(name);
-    ax->ylabel(name);
-    ax->grid(true);
-    browser_.set_status("Plotted " + name, false);
-    return true;
+    bool              done = false;
+    edit(figure,
+         nullptr,
+         "Plot formula",
+         [&]
+         {
+             Axes* ax = new_subplot(figure, figure_title(name));
+             if (!ax)
+             {
+                 error = browser_.status();
+                 return;
+             }
+             if (!view_.plot_field(*ax, kFormulaTopic, text, 0, error, {name}))
+                 return;
+             ax->title(name);
+             ax->ylabel(name);
+             ax->grid(true);
+             done = true;
+         });
+    if (done)
+        browser_.set_status("Plotted " + name, false);
+    return done;
 }
 
 bool Px4LogFileView::add_trajectory(Figure* figure)
@@ -822,12 +850,19 @@ bool Px4LogFileView::add_trajectory(Figure* figure)
                 browser_.set_status("The trajectory is shown already", false);
                 return true;
             }
-    Axes* ax = new_subplot(figure, figure_title("Trajectory"));
-    if (!ax)
-        return false;
-    view_.plot_group(*ax, px4_trajectory_group(view_.fields()));
-    browser_.set_status("Plotted the trajectory of " + name_, false);
-    return true;
+    Axes* ax = nullptr;
+    edit(figure,
+         nullptr,
+         "Plot trajectory",
+         [&]
+         {
+             ax = new_subplot(figure, figure_title("Trajectory"));
+             if (ax)
+                 view_.plot_group(*ax, px4_trajectory_group(view_.fields()));
+         });
+    if (ax)
+        browser_.set_status("Plotted the trajectory of " + name_, false);
+    return ax != nullptr;
 }
 
 bool Px4LogFileView::export_csv(const Figure& figure, const std::string& path)
@@ -885,6 +920,8 @@ void Px4LogFileView::draw(Figure*) {}
 
 void Px4LogFileView::draw_loading_notes(const Figure&) const {}
 
+void Px4LogFileView::draw_playhead(Figure&, double) const {}
+
 #else
 
 void Px4LogFileView::draw_mode_names(const Figure& figure) const
@@ -932,6 +969,23 @@ void Px4LogFileView::draw_mode_names(const Figure& figure) const
             dl->AddText(font, font_size, ImVec2(l + 4.0f, vp.y + 2.0f), text, span->name.c_str());
     }
     dl->PopClipRect();
+}
+
+void Px4LogFileView::draw_playhead(Figure& figure, double t) const
+{
+    ImDrawList* dl = ui::canvas_overlay_draw_list();
+    if (!dl)
+        return;
+    const Rect  area  = ui::figure_area(&figure);
+    const ImU32 color = ImGui::ColorConvertFloat4ToU32(ui::to_imvec4(ui::theme().accent, 0.9f));
+    for (const Axes* ax : view_.time_axes(figure))
+    {
+        const Rect seen = ui::intersect(ax->viewport(), area);
+        const auto x    = static_cast<float>(
+            crosshair_mapping::data_to_screen_x(*ax, t - view_.time_offset()));
+        if (x >= seen.x && x <= seen.x + seen.w && seen.h > 0.0f)
+            dl->AddLine(ImVec2(x, seen.y), ImVec2(x, seen.y + seen.h), color, 1.5f);
+    }
 }
 
 void Px4LogFileView::draw_loading_notes(const Figure& figure) const

@@ -24,6 +24,7 @@
     #include "adapters/px4/ui/mavlink_live.hpp"
     #include "adapters/px4/ui/mavlink_provider.hpp"
     #include "adapters/px4/ui/px4_log_file_view.hpp"
+    #include "adapters/px4/ui/px4_log_playhead.hpp"
     #include "adapters/px4/ui/px4_log_plots.hpp"
     #include "adapters/px4/ui/px4_ulog_binding.hpp"
     #include <spectra/figure.hpp>
@@ -203,6 +204,7 @@ class Px4Window
             [this](Figure& figure)
             {
                 problem_.guard("live update", [&] { live_.update(figure); });
+                problem_.guard("timeline", [&] { move_through_log(figure); });
                 problem_.guard("flight mode names", [&] { draw_mode_names(); });
             });
         // Every pass of the main loop, also while the window is idle: every
@@ -268,6 +270,8 @@ class Px4Window
         if (drop_target_)
             host_.remove_canvas_drop_target(drop_target_);
         host_.set_ulog_provider(nullptr);
+        if (TimelineEditor* timeline = host_.timeline())
+            playhead_.release(*timeline);
         if (view_factory_)
             if (ui::logs::LogBrowserPanel* logs = host_.log_browser())
                 logs->remove_file_view(view_factory_);
@@ -629,6 +633,41 @@ class Px4Window
 
     // ─── Overlays ────────────────────────────────────────────────────────
 
+    // The Timeline panel, while open, runs over the log of `figure` (the active one).
+    void move_through_log(Figure& figure)
+    {
+        TimelineEditor* timeline = host_.timeline();
+        const auto*     logs     = host_.log_browser();
+        const auto*     panel    = host_.panels().find("core.timeline");
+        if (!timeline || !logs)
+            return;
+        Px4LogFileView* view = nullptr;
+        if (panel && panel->visible() && !figure.has_animation())
+            for (const auto& f : logs->files())
+                if (Px4LogFileView* v = find_px4_file_view(*logs, f.id);
+                    v && !view && !v->log().time_axes(figure).empty())
+                    view = v;
+        if (!view)
+        {
+            playhead_.release(*timeline);
+            return;
+        }
+        const double offset      = view->log().time_offset();
+        const bool   time_of_day = view->time_origin() == TimeOrigin::Utc;
+        const auto   shown =
+            playhead_.update(*timeline,
+                             view->file_id(),
+                             px4_log_time_span(view->log().fields().reader()),
+                             [=](double t) { return plot_time_text(t - offset, time_of_day); });
+        if (!shown)
+            return;
+        if (shown->moved)
+            view->log().follow(figure, shown->t);
+        for (Figure* f : host_.shown_figures())
+            if (f)
+                view->draw_playhead(*f, shown->t);
+    }
+
     void draw_mode_names()
     {
         const auto* logs = host_.log_browser();
@@ -805,6 +844,7 @@ class Px4Window
     uint64_t                        frame_update_        = 0;
     uint64_t                        tick_                = 0;
     uint64_t                        status_segment_      = 0;
+    Px4LogPlayhead                  playhead_;
 };
 
 class Px4Plugin final : public NativePlugin

@@ -33,6 +33,7 @@ namespace spectra
 {
 class Axes;
 class Figure;
+class UndoManager;
 class LineSeries;
 }   // namespace spectra
 
@@ -100,6 +101,13 @@ class LogBrowserPanel
         show_figure_ = std::move(show);
     }
     void set_save_path_callback(SavePathFn fn) { save_path_cb_ = std::move(fn); }
+    // Runs `change` as one undo step named `label`, on the figure `figure`, else that of
+    // `target`, else the current one.
+    using EditFn = std::function<void(const Figure*                figure,
+                                      const Axes*                  target,
+                                      const std::string&           label,
+                                      const std::function<void()>& change)>;
+    void set_edit_recorder(EditFn fn) { edit_ = std::move(fn); }
 
     // ─── Files ───────────────────────────────────────────────────────────
 
@@ -154,10 +162,8 @@ class LogBrowserPanel
     // AxesProvider's axes when null).  Returns the new series, or nullptr
     // (with status() set) on failure.
     LineSeries* plot_field(uint32_t file_id, size_t field_index, Axes* target = nullptr);
-    LineSeries* plot_payload(const LogFieldDragPayload& payload, Axes* target = nullptr)
-    {
-        return plot_field(payload.file_id, payload.field_index, target);
-    }
+    // The same for a dropped field, as an undo step.
+    LineSeries* plot_payload(const LogFieldDragPayload& payload, Axes* target = nullptr);
 
     // ─── File views (plugins) ────────────────────────────────────────────
 
@@ -175,6 +181,13 @@ class LogBrowserPanel
     Axes* axes_for(Axes* target = nullptr) const;
     // A new figure from the FigureFactory, or null.
     Figure* new_figure(const std::string& title) const;
+    // What the user adds to a plot, as an undo step (see set_edit_recorder()).
+    void edit(const Figure*                figure,
+              const Axes*                  target,
+              const std::string&           label,
+              const std::function<void()>& change) const;
+    // An undo step of a plotted field is about to change `figure`.
+    void before_undo(Figure& figure);
     // For views that fill a figure later: whether figures() is wired, and every figure there
     // is.  A figure that is not listed has been destroyed or closed.
     bool                 can_list_figures() const { return static_cast<bool>(figure_list_); }
@@ -238,6 +251,7 @@ class LogBrowserPanel
     uint64_t                             background_bytes_ = 8u * 1024u * 1024u;
 
     AxesProvider             axes_provider_;
+    EditFn                   edit_;
     OpenDialogFn             open_dialog_cb_;
     FigureFactory            figure_factory_;
     FigureListFn figure_list_;
@@ -254,5 +268,17 @@ class LogBrowserPanel
     char        filter_buf_[128] = {};
     uint32_t    pending_close_   = 0;   // file closed after the frame's draw
 };
+
+// Runs `change`, which plots fields into `figure`, as one undo step named `label`.  `find`
+// gives the figure when the step is undone, null when it is gone.
+void edit_plots(UndoManager&                 undo,
+                LogBrowserPanel&             panel,
+                Figure&                      figure,
+                std::function<Figure*()>     find,
+                const std::string&           label,
+                const std::function<void()>& change);
+// The part of that step that calls LogBrowserPanel::before_undo(): pushed last into a group,
+// so that it is undone first.
+void push_before_undo(UndoManager& undo, LogBrowserPanel& panel, std::function<Figure*()> find);
 
 }   // namespace spectra::ui::logs

@@ -27,7 +27,10 @@
 #include "adapters/px4/logs/px4_presets.hpp"
 #include "adapters/px4/logs/px4_session.hpp"
 #include "adapters/px4/ui/px4_log_file_view.hpp"
+#include "adapters/px4/ui/px4_log_playhead.hpp"
 #include "adapters/px4/ui/px4_ulog_binding.hpp"
+#include "ui/commands/doc_edit.hpp"
+#include "ui/commands/undo_manager.hpp"
 #include "ui/logs/log_browser_panel.hpp"
 #include "ui/theme/theme.hpp"
 #include "ui/workspace/data_binding.hpp"
@@ -276,6 +279,98 @@ TEST_F(Px4LogFileViewTest, DroppedFieldOrTopicPlots)
     auto live      = spectra::px4::make_field_drag_payload("HEARTBEAT", "type", -1, true);
     live.source_id = id_;
     EXPECT_EQ(view_->plot_payload(live, &ax), 0u);
+}
+
+// A dropped field goes away with undo, its flight modes with it, and comes back with redo as a
+// line the log still knows.
+TEST_F(Px4LogFileViewTest, AddingToAPlotCanBeUndone)
+{
+    Figure               fig;
+    Axes&                ax = fig.subplot(1, 1, 1);
+    spectra::UndoManager undo;
+    panel_.set_edit_recorder(
+        [&](const Figure*, const Axes*, const std::string& label, const std::function<void()>& change)
+        { spectra::ui::logs::edit_plots(undo, panel_, fig, [&] { return &fig; }, label, change); });
+
+    auto payload      = spectra::px4::make_field_drag_payload("battery_status", "voltage_v");
+    payload.source_id = id_;
+    ASSERT_EQ(view_->plot_payload(payload, &ax), 1u);
+    panel_.update_figure(fig);
+    EXPECT_EQ(band_count(ax), 3u);
+    ASSERT_EQ(undo.undo_count(), 1u);
+    EXPECT_EQ(undo.undo_description(), "Plot field");
+
+    ASSERT_TRUE(undo.undo());
+    panel_.update_figure(fig);
+    EXPECT_TRUE(ax.series().empty());
+
+    // The time origin changed meanwhile.
+    ASSERT_TRUE(view_->set_time_origin(spectra::px4::TimeOrigin::Arming));
+    ASSERT_TRUE(undo.redo());
+    panel_.update_figure(fig);
+    ASSERT_EQ(field_count(ax), 1u);
+    EXPECT_EQ(band_count(ax), 3u);
+    LineSeries* line = fields_of(ax).front();
+    ASSERT_NE(view_->log().plotted_field(line), nullptr);
+    EXPECT_NEAR(first_x(*line), -2.0, 1e-6);   // logged at 1 s, armed at 3 s
+    EXPECT_EQ(line->y_data().size(), 4u);
+    EXPECT_FLOAT_EQ(line->y_data()[0] + static_cast<float>(line->y_offset()), 11.9f);
+
+    // A subplot made for it goes too.
+    std::string error;
+    ASSERT_TRUE(view_->add_formula("", "battery_status.voltage_v * 2", &fig, error)) << error;
+    panel_.update_figure(fig);
+    ASSERT_EQ(fig.axes().size(), 2u);
+    ASSERT_TRUE(undo.undo());
+    panel_.update_figure(fig);
+    EXPECT_EQ(fig.axes().size(), 1u);
+    EXPECT_EQ(field_count(*fig.axes().front()), 1u);
+}
+
+// The Timeline runs over the time of the log, not from 0 to 10 s, and is given back after it.
+TEST(Px4LogPlayhead, TheTimelineRunsOverTheLog)
+{
+    spectra::TimelineEditor      timeline;
+    spectra::px4::Px4LogPlayhead playhead;
+    const auto                   text = [](double t) { return std::to_string(std::lround(t)); };
+    const spectra::px4::Px4TimeSpan span{100.0, 246.0};
+
+    auto shown = playhead.update(timeline, 1, span, text);
+    ASSERT_TRUE(shown);
+    EXPECT_FLOAT_EQ(timeline.duration(), 146.0f);
+    EXPECT_FLOAT_EQ(timeline.view_end(), 146.0f);
+    EXPECT_DOUBLE_EQ(shown->t, 100.0);
+    EXPECT_FALSE(shown->moved);
+    EXPECT_EQ(timeline.time_text(46.0f), "146");
+
+    timeline.scrub_to(50.0f);
+    shown = playhead.update(timeline, 1, span, text);
+    ASSERT_TRUE(shown);
+    EXPECT_NEAR(shown->t, 150.0, 0.02);
+    EXPECT_TRUE(shown->moved);
+    shown = playhead.update(timeline, 1, span, text);
+    EXPECT_FALSE(shown->moved);
+
+    // Another log starts at its own beginning; without one the timeline is as before.
+    shown = playhead.update(timeline, 2, spectra::px4::Px4TimeSpan{5.0, 25.0}, text);
+    ASSERT_TRUE(shown);
+    EXPECT_DOUBLE_EQ(shown->t, 5.0);
+    EXPECT_FALSE(playhead.update(timeline, 2, std::nullopt, text));
+    EXPECT_FLOAT_EQ(timeline.duration(), 10.0f);
+    EXPECT_EQ(timeline.time_text(1.0f), "1.00s");
+}
+
+TEST_F(Px4LogFileViewTest, ThePlotsFollowThePlayheadOutOfView)
+{
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    ASSERT_NE(view_->plot_field("battery_status", "voltage_v", 0, &ax), nullptr);
+    ax.xlim(1.0, 2.0);
+    view_->log().follow(fig, 1.5);
+    EXPECT_NEAR(ax.x_limits().min, 1.0, 1e-9);
+    view_->log().follow(fig, 3.5);
+    EXPECT_NEAR(ax.x_limits().min, 3.0, 1e-9);
+    EXPECT_NEAR(ax.x_limits().max, 4.0, 1e-9);
 }
 
 TEST_F(Px4LogFileViewTest, PresetDrawsIntoANewFigure)

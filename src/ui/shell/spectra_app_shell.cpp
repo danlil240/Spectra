@@ -971,8 +971,6 @@ void SpectraAppShell::sync_panel_state_from_imgui()
         p->set_visible(lm.is_inspector_visible());
     if (auto* p = panels_.find("core.timeline"))
         p->set_visible(imgui_->show_timeline_);
-    if (auto* p = panels_.find("core.curve_editor"))
-        p->set_visible(imgui_->show_curve_editor_);
     if (auto* p = panels_.find("core.plugins"))
         p->set_visible(imgui_->show_plugins_panel_);
     if (auto* p = panels_.find("core.topics"))
@@ -1000,8 +998,6 @@ void SpectraAppShell::sync_panel_state_to_imgui()
     }
     if (const Panel* p = panels_.find("core.timeline"))
         imgui_->show_timeline_ = p->visible();
-    if (const Panel* p = panels_.find("core.curve_editor"))
-        imgui_->show_curve_editor_ = p->visible();
     if (const Panel* p = panels_.find("core.plugins"))
         imgui_->show_plugins_panel_ = p->visible();
     if (const Panel* p = panels_.find("core.topics"))
@@ -1092,20 +1088,6 @@ void SpectraAppShell::on_register_panels()
                 imgui_->show_timeline_ = false;
             if (imgui_->show_timeline_ && imgui_->timeline_editor_)
                 imgui_->draw_timeline_panel();
-        });
-
-    add("core.curve_editor",
-        "Curve Editor",
-        "Panels",
-        Icon::ChartLine,
-        DockSlot::Floating,
-        false,
-        [this](bool* p_open)
-        {
-            if (p_open && !*p_open)
-                imgui_->show_curve_editor_ = false;
-            if (imgui_->show_curve_editor_ && imgui_->curve_editor_)
-                imgui_->draw_curve_editor_panel();
         });
 
     add("core.plugins",
@@ -1524,7 +1506,7 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     }
     view.add_separator();
     // One checkable item per panel. The registry panels (Inspector, Timeline,
-    // Curve Editor, Plugins, Topics, Settings) are appended after these by
+    // Plugins, Topics, Settings) are appended after these by
     // MenuBar::bind_panel_registry (or add_core_panel_menu on the fallback path)
     // with their nav-rail icons; the items below are views that are not panels.
     view.add(make_toggle_action(
@@ -1644,7 +1626,6 @@ const std::vector<SpectraAppShell::CorePanelEntry>& SpectraAppShell::core_panels
         {"core.data", "Data", Icon::Database},
         {"core.inspector", "Inspector", Icon::Axes},
         {"core.timeline", "Timeline", Icon::Timeline},
-        {"core.curve_editor", "Curve Editor", Icon::ChartLine},
         {"core.plugins", "Plugins", Icon::Wrench},
         {"core.topics", "Topics", Icon::Broadcast},
         {"core.logs", "Log Browser", Icon::FolderOpen},

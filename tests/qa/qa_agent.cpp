@@ -13,7 +13,7 @@
 //     --no-fuzz           Skip fuzzing phase
 //     --no-scenarios      Skip scenarios phase
 //     --list-scenarios    List scenarios and exit
-//     --design-review     Capture 65 named UI states, each proved by semantic
+//     --design-review     Capture 64 named UI states, each proved by semantic
 //                         assertions (failed assertion = ERROR, exit 1)
 //     --repeat <N>        Run each scenario N times in one process (soak); RSS
 //                         is sampled after each iteration and its least-squares
@@ -40,6 +40,7 @@
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
+    #include "ui/theme/design_tokens.hpp"
     #include <imgui_internal.h>   // ImGuiWindow / popup stack for design assertions
     #include "ui/app/session_runtime.hpp"
     #include "ui/app/window_ui_context.hpp"
@@ -82,6 +83,7 @@
 #include <typeindex>
 #include <typeinfo>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #ifdef __linux__
@@ -530,6 +532,18 @@ static bool imgui_window_drawn(ImGuiContext* ctx, std::string_view needle)
             && std::string_view(w->Name).find(needle) != std::string_view::npos)
             return true;
     }
+    return false;
+}
+
+// The Timeline's ruler is on screen, not cut off below its controls.
+static bool timeline_ruler_drawn(ImGuiContext* ctx)
+{
+    if (!ctx)
+        return false;
+    for (ImGuiWindow* w : ctx->Windows)
+        if (w && w->Active && !w->Hidden && w->Name
+            && std::string_view(w->Name).find("##timeline_editor") != std::string_view::npos)
+            return w->OuterRectClipped.GetHeight() >= ui::tokens::TIMELINE_RULER_HEIGHT;
     return false;
 }
 
@@ -1863,7 +1877,7 @@ class QAAgent
 
     // Timeline transport drives the active figure's animation clock: Play,
     // Pause, Stop, scrubbing (both directions, while playing or not), loop
-    // mode, open-ended growth and keyframe tracks.  Also checks that Play on
+    // mode and open-ended growth.  Also checks that Play on
     // a static figure leaves its series untouched.
     bool scenario_timeline_playback()
     {
@@ -1944,8 +1958,6 @@ class QAAgent
                                      b.s->width(),
                                      b.opacity,
                                      b.s->opacity()));
-            for (const auto& track : tl.tracks())
-                fail("timeline holds a track the user never created: " + track.name);
             tl.stop();
         }
 
@@ -2079,30 +2091,6 @@ class QAAgent
                              static_cast<int>(tl.playback_state()),
                              last_elapsed,
                              tl.duration()));
-
-        // Keyframe track is applied when scrubbing while paused
-        {
-            float          value = -1.0f;
-            const uint32_t track = tl.add_animated_track("qa_track", 0.0f);
-            tl.add_animated_keyframe(track, 0.0f, 0.0f, 1);
-            tl.add_animated_keyframe(track, 10.0f, 10.0f, 1);
-            uint32_t channel = 0;
-            for (const auto& [id, ch] : ui->keyframe_interpolator.channels())
-                if (ch.name() == "qa_track")
-                    channel = id;
-            ui->keyframe_interpolator.bind_callback(channel,
-                                                    "qa_track",
-                                                    [&value](float v) { value = v; });
-            tl.set_duration(60.0f);
-            tl.pause();
-            tl.set_playhead(5.0f);
-            pump_ticks(2);
-            if (std::abs(value - 5.0f) > 1e-2f)
-                fail(std::format("Keyframe track at scrubbed 5.0 = {}", value));
-            ui->keyframe_interpolator.unbind(channel);
-            ui->keyframe_interpolator.remove_channel(channel);
-            tl.remove_track(track);
-        }
 
         tl.stop();
         tl.set_loop_mode(LoopMode::None);
@@ -4077,6 +4065,18 @@ class QAAgent
         wait_until_settled(what + ": layout + theme animations", [&] { return ui_settled(); });
     }
 
+    // The Timeline slides open over a few tenths of a second.
+    void wait_timeline_open(const std::string& shot)
+    {
+        wait_until_settled(shot + " timeline open",
+                           [&, last = -1.0f]() mutable
+                           {
+                               auto*       lm = design_layout();
+                               const float h  = lm ? lm->bottom_panel_height() : 0.0f;
+                               return h > 0.0f && std::exchange(last, h) == h;
+                           });
+    }
+
     void expect_no_transient_ui(DesignCheck& c)
     {
         auto* ui = app_->ui_context();
@@ -4790,6 +4790,7 @@ class QAAgent
             {
                 ui->cmd_registry.execute("panel.toggle_timeline");
                 pump_frames(10);
+                wait_timeline_open("18");
                 named_screenshot(
                     "18_timeline_panel",
                     [&](DesignCheck& c)
@@ -4797,6 +4798,7 @@ class QAAgent
                         c.expect(ui->imgui_ui->is_timeline_visible(), "timeline visible");
                         c.expect(imgui_window_drawn(design_imgui(), "##timeline_panel"),
                                  "timeline window drawn");
+                        c.expect(timeline_ruler_drawn(design_imgui()), "ruler on screen");
                         expect_text_contrast(c, "##timeline_panel", 4.5f, 3);
                     });
                 ui->cmd_registry.execute("panel.toggle_timeline");
@@ -5112,43 +5114,28 @@ class QAAgent
             }
         }
 
-        // ── 29. Timeline with keyframes and tracks ────────────────────
+        // ── 29. Timeline ──────────────────────────────────────────────
         {
             auto* ui = app_->ui_context();
             if (ui)
             {
-                // Add tracks with keyframes to the timeline
                 auto& te = ui->timeline_editor;
                 te.set_duration(5.0f);
                 te.set_fps(30.0f);
-                uint32_t t1 = te.add_track("X Position", colors::red);
-                uint32_t t2 = te.add_track("Y Position", colors::green);
-                uint32_t t3 = te.add_track("Opacity", colors::blue);
-                // Add keyframes
-                te.add_keyframe(t1, 0.0f);
-                te.add_keyframe(t1, 1.5f);
-                te.add_keyframe(t1, 3.0f);
-                te.add_keyframe(t1, 5.0f);
-                te.add_keyframe(t2, 0.0f);
-                te.add_keyframe(t2, 2.0f);
-                te.add_keyframe(t2, 4.0f);
-                te.add_keyframe(t3, 0.0f);
-                te.add_keyframe(t3, 2.5f);
-                te.add_keyframe(t3, 5.0f);
                 // Set playhead mid-timeline
                 te.set_playhead(1.8f);
 
                 ui->cmd_registry.execute("panel.toggle_timeline");
                 pump_frames(15);
+                wait_timeline_open("29");
                 named_screenshot(
-                    "29_timeline_with_keyframes",
+                    "29_timeline",
                     [&](DesignCheck& c)
                     {
                         c.expect(ui->imgui_ui->is_timeline_visible()
                                      && imgui_window_drawn(design_imgui(), "##timeline_panel"),
                                  "timeline drawn");
-                        c.expect(te.track_count() >= 3, "timeline has 3+ tracks");
-                        c.expect(te.total_keyframe_count() >= 10, "timeline has 10+ keyframes");
+                        c.expect(timeline_ruler_drawn(design_imgui()), "ruler on screen");
                         c.near(te.playhead(), 1.8, 0.01, "playhead");
                     });
                 ui->cmd_registry.execute("panel.toggle_timeline");
@@ -5164,6 +5151,7 @@ class QAAgent
                 auto& te = ui->timeline_editor;
                 ui->cmd_registry.execute("panel.toggle_timeline");
                 pump_frames(5);
+                wait_timeline_open("30");
                 // Start playback and capture mid-play
                 te.play();   // from Stopped: rewinds the playhead to 0
                 const float playhead_before = te.playhead();
@@ -5175,6 +5163,7 @@ class QAAgent
                         c.expect(ui->imgui_ui->is_timeline_visible()
                                      && imgui_window_drawn(design_imgui(), "##timeline_panel"),
                                  "timeline drawn");
+                        c.expect(timeline_ruler_drawn(design_imgui()), "ruler on screen");
                         c.expect(te.is_playing(), "timeline playing");
                         c.expect(te.playhead() > playhead_before,
                                  "playhead advanced during playback");
@@ -5197,6 +5186,7 @@ class QAAgent
 
                 ui->cmd_registry.execute("panel.toggle_timeline");
                 pump_frames(15);
+                wait_timeline_open("31");
                 named_screenshot(
                     "31_timeline_loop_region",
                     [&](DesignCheck& c)
@@ -5204,6 +5194,7 @@ class QAAgent
                         c.expect(ui->imgui_ui->is_timeline_visible()
                                      && imgui_window_drawn(design_imgui(), "##timeline_panel"),
                                  "timeline drawn");
+                        c.expect(timeline_ruler_drawn(design_imgui()), "ruler on screen");
                         c.expect(te.loop_mode() == LoopMode::Loop, "loop mode on");
                         c.near(te.loop_in(), 1.0, 0.001, "loop in");
                         c.near(te.loop_out(), 3.5, 0.001, "loop out");
@@ -5212,26 +5203,6 @@ class QAAgent
                 te.set_loop_mode(LoopMode::None);
                 te.clear_loop_region();
                 ui->cmd_registry.execute("panel.toggle_timeline");
-                pump_frames(5);
-            }
-        }
-
-        // ── 32. Curve editor ──────────────────────────────────────────
-        {
-            auto* ui = app_->ui_context();
-            if (ui)
-            {
-                ui->cmd_registry.execute("panel.toggle_curve_editor");
-                pump_frames(15);
-                named_screenshot("32_curve_editor",
-                                 [&](DesignCheck& c)
-                                 {
-                                     c.expect(ui->imgui_ui->is_curve_editor_visible(),
-                                              "curve editor visible");
-                                     c.expect(imgui_window_drawn(design_imgui(), "Curve Editor"),
-                                              "curve editor window drawn");
-                                 });
-                ui->cmd_registry.execute("panel.toggle_curve_editor");
                 pump_frames(5);
             }
         }
@@ -5974,29 +5945,27 @@ class QAAgent
                 lm.set_inspector_visible(false);
                 lm.set_nav_rail_expanded(false);
                 ui->imgui_ui->set_timeline_visible(false);
-                ui->imgui_ui->set_curve_editor_visible(false);
 
                 // LayoutManager::smooth_toward is dt-based: wait for the
                 // settled geometry, not a frame count.
                 pump_frames(2);
                 wait_ui_settled("50 all panels closed");
-                named_screenshot(
-                    "50_minimal_chrome_all_panels_closed",
-                    [&](DesignCheck& c)
-                    {
-                        auto& lm = ui->imgui_ui->get_layout_manager();
-                        expect_inspector_open(c, false);
-                        c.expect(!lm.is_nav_rail_expanded(), "nav rail collapsed");
-                        c.near(lm.nav_rail_animated_width(),
-                               lm.nav_rail_width(),
-                               0.5,
-                               "nav rail at collapsed width");
-                        c.expect(lm.bottom_panel_height() == 0.0f, "no bottom panel");
-                        c.expect(!ui->imgui_ui->is_timeline_visible(), "timeline hidden");
-                        c.expect(!ui->imgui_ui->is_curve_editor_visible(), "curve editor hidden");
-                        expect_split_panes(c, 1);
-                        expect_no_transient_ui(c);
-                    });
+                named_screenshot("50_minimal_chrome_all_panels_closed",
+                                 [&](DesignCheck& c)
+                                 {
+                                     auto& lm = ui->imgui_ui->get_layout_manager();
+                                     expect_inspector_open(c, false);
+                                     c.expect(!lm.is_nav_rail_expanded(), "nav rail collapsed");
+                                     c.near(lm.nav_rail_animated_width(),
+                                            lm.nav_rail_width(),
+                                            0.5,
+                                            "nav rail at collapsed width");
+                                     c.expect(lm.bottom_panel_height() == 0.0f, "no bottom panel");
+                                     c.expect(!ui->imgui_ui->is_timeline_visible(),
+                                              "timeline hidden");
+                                     expect_split_panes(c, 1);
+                                     expect_no_transient_ui(c);
+                                 });
             }
         }
 
@@ -6440,7 +6409,7 @@ class QAAgent
                 design_screenshots_.size(),
                 opts_.output_dir.c_str());
 
-        static constexpr size_t EXPECTED_DESIGN_SHOTS = 65;
+        static constexpr size_t EXPECTED_DESIGN_SHOTS = 64;
         if (design_screenshots_.size() != EXPECTED_DESIGN_SHOTS)
         {
             add_issue(IssueSeverity::Error,

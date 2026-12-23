@@ -15,8 +15,6 @@
 #ifdef SPECTRA_USE_IMGUI
     #include <spectra/camera.hpp>
 
-    #include "ui/animation/animation_curve_editor.hpp"
-    #include "ui/animation/camera_animator.hpp"
     #include "ui/app/commands/export_paths.hpp"
     #include "ui/app/commands/plugin_export_commands.hpp"
     #include "ui/data/axis_link.hpp"
@@ -27,7 +25,6 @@
     #include "ui/docking/dock_system.hpp"
     #include "ui/figures/figure_manager.hpp"
     #include "ui/imgui/imgui_integration.hpp"
-    #include "ui/animation/keyframe_interpolator.hpp"
     #include "ui/overlay/knob_manager.hpp"
     #include "ui/animation/mode_transition.hpp"
     #include "ui/overlay/overlay_registry.hpp"
@@ -103,16 +100,10 @@ struct WindowUIContext
 
     AxisLinkManager axis_link_mgr;
 
-    TimelineEditor       timeline_editor;
-    KeyframeInterpolator keyframe_interpolator;
-    CameraAnimator       camera_animator;
-    AnimationCurveEditor curve_editor;
+    TimelineEditor timeline_editor;
     // Animated figure whose clock the timeline currently drives (the active
     // one); on a switch the playhead adopts the new figure's own time.
     FigureId timeline_figure_id = INVALID_FIGURE_ID;
-    // Playhead at which keyframe tracks were last evaluated, so scrubbing or
-    // stepping while paused/stopped applies the tracks once per change.
-    float timeline_evaluated_playhead = -1.0f;
 
     ModeTransition mode_transition;
     // NOTE: per-figure home_limits live on FigureViewModel

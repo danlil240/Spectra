@@ -135,8 +135,6 @@ std::vector<AutomationHandlerEntry> make_figure_handlers()
                         << tool_mode_name(imgui.get_interaction_mode())
                         << R"(","timeline_visible":)"
                         << (imgui.is_timeline_visible() ? "true" : "false")
-                        << R"(,"curve_editor_visible":)"
-                        << (imgui.is_curve_editor_visible() ? "true" : "false")
                         << R"(,"plugins_panel_visible":)"
                         << (imgui.is_plugins_panel_visible() ? "true" : "false")
                         << R"(,"inspector_visible":)"

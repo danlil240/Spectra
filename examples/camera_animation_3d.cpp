@@ -36,7 +36,7 @@ int main()
     ax.camera().set_azimuth(0.0f).set_elevation(30.0f).set_distance(15.0f);
 
     std::cout << "\n=== 3D Camera Animation Demo ===\n";
-    std::cout << "Using built-in CameraAnimator for smooth camera animation!\n";
+    std::cout << "Moves the camera from a frame callback.\n";
     std::cout << "Close the window to exit.\n\n";
     std::cout << "Camera Animation:\n";
     std::cout << "  - Smooth orbit: 0° → 360° azimuth over 8 seconds\n";

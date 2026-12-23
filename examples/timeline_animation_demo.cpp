@@ -1,6 +1,6 @@
 // Timeline Animation Demo
-// Demonstrates TimelineEditor + KeyframeInterpolator + AnimationCurveEditor integration
-// Press T to toggle timeline, Shift+T for curve editor, Space to play/pause
+// Four series animated by a frame callback, with the timeline as their clock.
+// Press T for the timeline (drag to scrub), Space to play/pause
 
 #include <cmath>
 #include <spectra/spectra.hpp>

@@ -72,6 +72,11 @@ summarise the main changes rather than listing every commit.
 
 ### Removed
 
+- The animation curve editor (`Shift+T`) and the keyframe tracks of the Timeline: nothing in the app could
+  add a keyframe, so they were always empty. The Timeline (`T`) stays the playback clock of animated
+  figures and is now one ruler: drag to scrub, Shift+drag to pan, Ctrl+wheel to zoom. The C++ classes
+  `KeyframeInterpolator`, `AnimationCurveEditor` and `CameraAnimator`, which `spectra/fwd.hpp` only
+  named, and the example `timeline_curve_demo` are gone. `Animator` (`spectra/animator.hpp`) is unchanged.
 - What only the old `spectra-ros` window had: a time window per plot, the plot templates (Compare
   Fields, Multi-Axis, Diagnostics View, Rate Monitor), saving `.spectra-ros-session` files, the
   `ros.export.*` commands with `SPECTRA_ROS_EXPORT_DIR`, the "behind by" note on slow plots, the

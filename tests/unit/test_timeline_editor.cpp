@@ -1,9 +1,12 @@
 #include <gtest/gtest.h>
 
-#include "ui/animation/animation_curve_editor.hpp"
-#include "ui/animation/camera_animator.hpp"
-#include "ui/animation/keyframe_interpolator.hpp"
 #include "ui/animation/timeline_editor.hpp"
+
+#ifdef SPECTRA_USE_IMGUI
+    #include <imgui.h>
+
+    #include "ui/theme/theme.hpp"
+#endif
 
 using namespace spectra;
 
@@ -18,9 +21,6 @@ TEST(TimelineEditorConstruction, DefaultState)
     EXPECT_FLOAT_EQ(te.fps(), 60.0f);
     EXPECT_EQ(te.loop_mode(), LoopMode::None);
     EXPECT_EQ(te.snap_mode(), SnapMode::Frame);
-    EXPECT_EQ(te.track_count(), 0u);
-    EXPECT_EQ(te.total_keyframe_count(), 0u);
-    EXPECT_EQ(te.selected_count(), 0u);
 }
 
 TEST(TimelineEditorConstruction, DefaultViewRange)
@@ -341,371 +341,6 @@ TEST(TimelineEditorSnap, NoSnap)
     EXPECT_FLOAT_EQ(te.snap_time(0.37f), 0.37f);
 }
 
-// ─── Tracks ──────────────────────────────────────────────────────────────────
-
-TEST(TimelineEditorTracks, AddRemove)
-{
-    TimelineEditor te;
-    uint32_t       id1 = te.add_track("Position X");
-    uint32_t       id2 = te.add_track("Opacity", colors::red);
-
-    EXPECT_EQ(te.track_count(), 2u);
-    EXPECT_NE(id1, id2);
-
-    auto* t1 = te.get_track(id1);
-    ASSERT_NE(t1, nullptr);
-    EXPECT_EQ(t1->name, "Position X");
-
-    te.remove_track(id1);
-    EXPECT_EQ(te.track_count(), 1u);
-    EXPECT_EQ(te.get_track(id1), nullptr);
-}
-
-TEST(TimelineEditorTracks, Rename)
-{
-    TimelineEditor te;
-    uint32_t       id = te.add_track("Old Name");
-    te.rename_track(id, "New Name");
-
-    auto* t = te.get_track(id);
-    ASSERT_NE(t, nullptr);
-    EXPECT_EQ(t->name, "New Name");
-}
-
-TEST(TimelineEditorTracks, VisibleAndLocked)
-{
-    TimelineEditor te;
-    uint32_t       id = te.add_track("Track");
-
-    te.set_track_visible(id, false);
-    EXPECT_FALSE(te.get_track(id)->visible);
-
-    te.set_track_locked(id, true);
-    EXPECT_TRUE(te.get_track(id)->locked);
-}
-
-TEST(TimelineEditorTracks, RemoveNonexistent)
-{
-    TimelineEditor te;
-    te.add_track("Track");
-    te.remove_track(999);   // Should not crash
-    EXPECT_EQ(te.track_count(), 1u);
-}
-
-TEST(TimelineEditorTracks, GetTrackConst)
-{
-    TimelineEditor te;
-    uint32_t       id = te.add_track("Track");
-
-    const auto& cte = te;
-    const auto* t   = cte.get_track(id);
-    ASSERT_NE(t, nullptr);
-    EXPECT_EQ(t->name, "Track");
-
-    EXPECT_EQ(cte.get_track(999), nullptr);
-}
-
-// ─── Keyframes ───────────────────────────────────────────────────────────────
-
-TEST(TimelineEditorKeyframes, AddAndCount)
-{
-    TimelineEditor te;
-    uint32_t       id = te.add_track("Track");
-
-    te.add_keyframe(id, 0.0f);
-    te.add_keyframe(id, 1.0f);
-    te.add_keyframe(id, 2.0f);
-
-    EXPECT_EQ(te.total_keyframe_count(), 3u);
-}
-
-TEST(TimelineEditorKeyframes, AddSorted)
-{
-    TimelineEditor te;
-    uint32_t       id = te.add_track("Track");
-
-    te.add_keyframe(id, 2.0f);
-    te.add_keyframe(id, 0.5f);
-    te.add_keyframe(id, 1.0f);
-
-    auto* t = te.get_track(id);
-    ASSERT_EQ(t->keyframes.size(), 3u);
-    EXPECT_FLOAT_EQ(t->keyframes[0].time, 0.5f);
-    EXPECT_FLOAT_EQ(t->keyframes[1].time, 1.0f);
-    EXPECT_FLOAT_EQ(t->keyframes[2].time, 2.0f);
-}
-
-TEST(TimelineEditorKeyframes, NoDuplicates)
-{
-    TimelineEditor te;
-    uint32_t       id = te.add_track("Track");
-
-    te.add_keyframe(id, 1.0f);
-    te.add_keyframe(id, 1.0f);   // Duplicate
-
-    EXPECT_EQ(te.total_keyframe_count(), 1u);
-}
-
-TEST(TimelineEditorKeyframes, Remove)
-{
-    TimelineEditor te;
-    uint32_t       id = te.add_track("Track");
-
-    te.add_keyframe(id, 1.0f);
-    te.add_keyframe(id, 2.0f);
-    te.remove_keyframe(id, 1.0f);
-
-    EXPECT_EQ(te.total_keyframe_count(), 1u);
-    auto* t = te.get_track(id);
-    EXPECT_FLOAT_EQ(t->keyframes[0].time, 2.0f);
-}
-
-TEST(TimelineEditorKeyframes, MoveKeyframe)
-{
-    TimelineEditor te;
-    uint32_t       id = te.add_track("Track");
-
-    te.add_keyframe(id, 1.0f);
-    te.move_keyframe(id, 1.0f, 3.0f);
-
-    auto* t = te.get_track(id);
-    ASSERT_EQ(t->keyframes.size(), 1u);
-    EXPECT_FLOAT_EQ(t->keyframes[0].time, 3.0f);
-}
-
-TEST(TimelineEditorKeyframes, MoveClampsToDuration)
-{
-    TimelineEditor te;
-    te.set_duration(5.0f);
-    uint32_t id = te.add_track("Track");
-
-    te.add_keyframe(id, 1.0f);
-    te.move_keyframe(id, 1.0f, 100.0f);
-
-    auto* t = te.get_track(id);
-    EXPECT_FLOAT_EQ(t->keyframes[0].time, 5.0f);
-}
-
-TEST(TimelineEditorKeyframes, ClearKeyframes)
-{
-    TimelineEditor te;
-    uint32_t       id = te.add_track("Track");
-
-    te.add_keyframe(id, 0.0f);
-    te.add_keyframe(id, 1.0f);
-    te.add_keyframe(id, 2.0f);
-    te.clear_keyframes(id);
-
-    EXPECT_EQ(te.total_keyframe_count(), 0u);
-}
-
-TEST(TimelineEditorKeyframes, LockedTrackRejectsAdd)
-{
-    TimelineEditor te;
-    uint32_t       id = te.add_track("Track");
-    te.set_track_locked(id, true);
-
-    te.add_keyframe(id, 1.0f);
-    EXPECT_EQ(te.total_keyframe_count(), 0u);
-}
-
-TEST(TimelineEditorKeyframes, LockedTrackRejectsRemove)
-{
-    TimelineEditor te;
-    uint32_t       id = te.add_track("Track");
-    te.add_keyframe(id, 1.0f);
-    te.set_track_locked(id, true);
-
-    te.remove_keyframe(id, 1.0f);
-    EXPECT_EQ(te.total_keyframe_count(), 1u);
-}
-
-TEST(TimelineEditorKeyframes, LockedTrackRejectsMove)
-{
-    TimelineEditor te;
-    uint32_t       id = te.add_track("Track");
-    te.add_keyframe(id, 1.0f);
-    te.set_track_locked(id, true);
-
-    te.move_keyframe(id, 1.0f, 3.0f);
-    auto* t = te.get_track(id);
-    EXPECT_FLOAT_EQ(t->keyframes[0].time, 1.0f);
-}
-
-TEST(TimelineEditorKeyframes, AddCallback)
-{
-    TimelineEditor te;
-    uint32_t       id = te.add_track("Track");
-
-    uint32_t cb_track = 0;
-    float    cb_time  = -1.0f;
-    te.set_on_keyframe_added(
-        [&](uint32_t tid, float t)
-        {
-            cb_track = tid;
-            cb_time  = t;
-        });
-
-    te.add_keyframe(id, 2.5f);
-    EXPECT_EQ(cb_track, id);
-    EXPECT_FLOAT_EQ(cb_time, 2.5f);
-}
-
-TEST(TimelineEditorKeyframes, RemoveCallback)
-{
-    TimelineEditor te;
-    uint32_t       id = te.add_track("Track");
-    te.add_keyframe(id, 1.0f);
-
-    uint32_t cb_track = 0;
-    float    cb_time  = -1.0f;
-    te.set_on_keyframe_removed(
-        [&](uint32_t tid, float t)
-        {
-            cb_track = tid;
-            cb_time  = t;
-        });
-
-    te.remove_keyframe(id, 1.0f);
-    EXPECT_EQ(cb_track, id);
-    EXPECT_FLOAT_EQ(cb_time, 1.0f);
-}
-
-TEST(TimelineEditorKeyframes, AddToNonexistentTrack)
-{
-    TimelineEditor te;
-    te.add_keyframe(999, 1.0f);   // Should not crash
-    EXPECT_EQ(te.total_keyframe_count(), 0u);
-}
-
-TEST(TimelineEditorKeyframes, MultipleTracksIndependent)
-{
-    TimelineEditor te;
-    uint32_t       id1 = te.add_track("Track 1");
-    uint32_t       id2 = te.add_track("Track 2");
-
-    te.add_keyframe(id1, 1.0f);
-    te.add_keyframe(id1, 2.0f);
-    te.add_keyframe(id2, 3.0f);
-
-    EXPECT_EQ(te.total_keyframe_count(), 3u);
-    EXPECT_EQ(te.get_track(id1)->keyframes.size(), 2u);
-    EXPECT_EQ(te.get_track(id2)->keyframes.size(), 1u);
-}
-
-// ─── Selection ───────────────────────────────────────────────────────────────
-
-TEST(TimelineEditorSelection, SelectDeselect)
-{
-    TimelineEditor te;
-    uint32_t       id = te.add_track("Track");
-    te.add_keyframe(id, 1.0f);
-    te.add_keyframe(id, 2.0f);
-
-    te.select_keyframe(id, 1.0f);
-    EXPECT_EQ(te.selected_count(), 1u);
-
-    te.select_keyframe(id, 2.0f);
-    EXPECT_EQ(te.selected_count(), 2u);
-
-    te.deselect_keyframe(id, 1.0f);
-    EXPECT_EQ(te.selected_count(), 1u);
-}
-
-TEST(TimelineEditorSelection, SelectAll)
-{
-    TimelineEditor te;
-    uint32_t       id1 = te.add_track("Track 1");
-    uint32_t       id2 = te.add_track("Track 2");
-    te.add_keyframe(id1, 1.0f);
-    te.add_keyframe(id2, 2.0f);
-
-    te.select_all_keyframes();
-    EXPECT_EQ(te.selected_count(), 2u);
-}
-
-TEST(TimelineEditorSelection, DeselectAll)
-{
-    TimelineEditor te;
-    uint32_t       id = te.add_track("Track");
-    te.add_keyframe(id, 1.0f);
-    te.select_keyframe(id, 1.0f);
-
-    te.deselect_all();
-    EXPECT_EQ(te.selected_count(), 0u);
-}
-
-TEST(TimelineEditorSelection, SelectRange)
-{
-    TimelineEditor te;
-    uint32_t       id = te.add_track("Track");
-    te.add_keyframe(id, 0.5f);
-    te.add_keyframe(id, 1.5f);
-    te.add_keyframe(id, 2.5f);
-    te.add_keyframe(id, 3.5f);
-
-    te.select_keyframes_in_range(1.0f, 3.0f);
-    EXPECT_EQ(te.selected_count(), 2u);   // 1.5 and 2.5
-}
-
-TEST(TimelineEditorSelection, DeleteSelected)
-{
-    TimelineEditor te;
-    uint32_t       id = te.add_track("Track");
-    te.add_keyframe(id, 1.0f);
-    te.add_keyframe(id, 2.0f);
-    te.add_keyframe(id, 3.0f);
-
-    te.select_keyframe(id, 1.0f);
-    te.select_keyframe(id, 3.0f);
-    te.delete_selected();
-
-    EXPECT_EQ(te.total_keyframe_count(), 1u);
-    auto* t = te.get_track(id);
-    EXPECT_FLOAT_EQ(t->keyframes[0].time, 2.0f);
-}
-
-TEST(TimelineEditorSelection, DeleteSelectedRespectsLock)
-{
-    TimelineEditor te;
-    uint32_t       id = te.add_track("Track");
-    te.add_keyframe(id, 1.0f);
-    te.select_keyframe(id, 1.0f);
-    te.set_track_locked(id, true);
-
-    te.delete_selected();
-    EXPECT_EQ(te.total_keyframe_count(), 1u);
-}
-
-TEST(TimelineEditorSelection, SelectionCallback)
-{
-    TimelineEditor te;
-    uint32_t       id = te.add_track("Track");
-    te.add_keyframe(id, 1.0f);
-
-    int call_count = 0;
-    te.set_on_selection_change([&](const std::vector<KeyframeMarker*>& /*sel*/) { call_count++; });
-
-    te.select_keyframe(id, 1.0f);
-    EXPECT_EQ(call_count, 1);
-
-    te.deselect_all();
-    EXPECT_EQ(call_count, 2);
-}
-
-TEST(TimelineEditorSelection, SelectedKeyframesPointers)
-{
-    TimelineEditor te;
-    uint32_t       id = te.add_track("Track");
-    te.add_keyframe(id, 1.0f);
-    te.add_keyframe(id, 2.0f);
-    te.select_keyframe(id, 2.0f);
-
-    auto sel = te.selected_keyframes();
-    ASSERT_EQ(sel.size(), 1u);
-    EXPECT_FLOAT_EQ(sel[0]->time, 2.0f);
-}
-
 // ─── Zoom & Scroll ───────────────────────────────────────────────────────────
 
 TEST(TimelineEditorView, SetViewRange)
@@ -776,17 +411,6 @@ TEST(TimelineEditorEdgeCases, ZeroDuration)
     EXPECT_FLOAT_EQ(te.playhead(), 0.0f);
 }
 
-TEST(TimelineEditorEdgeCases, EmptyTracksOperations)
-{
-    TimelineEditor te;
-    // These should all be no-ops, not crash
-    te.select_all_keyframes();
-    te.deselect_all();
-    te.delete_selected();
-    te.select_keyframes_in_range(0.0f, 10.0f);
-    EXPECT_EQ(te.selected_count(), 0u);
-}
-
 TEST(TimelineEditorEdgeCases, RapidPlayPause)
 {
     TimelineEditor te;
@@ -796,18 +420,6 @@ TEST(TimelineEditorEdgeCases, RapidPlayPause)
     }
     // Should not crash; even number of toggles = paused
     EXPECT_EQ(te.playback_state(), PlaybackState::Paused);
-}
-
-TEST(TimelineEditorEdgeCases, ManyTracks)
-{
-    TimelineEditor te;
-    for (int i = 0; i < 50; ++i)
-    {
-        uint32_t id = te.add_track("Track " + std::to_string(i));
-        te.add_keyframe(id, static_cast<float>(i) * 0.1f);
-    }
-    EXPECT_EQ(te.track_count(), 50u);
-    EXPECT_EQ(te.total_keyframe_count(), 50u);
 }
 
 TEST(TimelineEditorEdgeCases, PingPongBounceAtStart)
@@ -828,102 +440,120 @@ TEST(TimelineEditorEdgeCases, PingPongBounceAtStart)
     EXPECT_TRUE(te.is_playing());
 }
 
-TEST(TimelineEditorQA, SerializeDeserializePreservesTracksAndChannelId)
+#ifdef SPECTRA_USE_IMGUI
+// ─── Mouse on the drawn ruler ────────────────────────────────────────────────
+
+// The ruler is drawn 1000 px wide at x = 0 and shows 0..10 s: 100 px per second.
+class TimelineRuler : public ::testing::Test
 {
-    KeyframeInterpolator interp;
-    interp.add_channel("PreExisting", 0.0f);   // Channel 1 — forces track_id != channel_id
+   protected:
+    void SetUp() override
+    {
+        ctx_           = ImGui::CreateContext();
+        ImGuiIO& io    = ImGui::GetIO();
+        io.DeltaTime   = 1.0f / 60.0f;
+        io.IniFilename = nullptr;
+        io.DisplaySize = ImVec2(1000.0f, 200.0f);
+        io.Fonts->AddFontDefault();
+        unsigned char* px = nullptr;
+        int            tw = 0, th = 0;
+        io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+        themes_.ensure_initialized();
+        ui::ThemeManager::set_current(&themes_);
+        te_.set_view_range(0.0f, 10.0f);
+        te_.set_on_scrub([this](float) { ++scrubs_; });
+        frame(300.0f);
+        frame(300.0f);
+    }
 
-    TimelineEditor te;
-    te.set_interpolator(&interp);
-    te.set_duration(12.0f);
-    te.set_playback_speed(2.0f);
+    void TearDown() override
+    {
+        ui::ThemeManager::set_current(nullptr);
+        ImGui::DestroyContext(ctx_);
+    }
 
-    const uint32_t tid = te.add_animated_track("Opacity", 1.0f, Color{0.2f, 0.8f, 0.4f, 1.0f});
-    ASSERT_NE(te.get_track(tid), nullptr);
-    EXPECT_NE(te.get_track(tid)->channel_id, 0u);
-    EXPECT_NE(te.get_track(tid)->channel_id, tid);
+    // One frame with the mouse at `x`.
+    void frame(float x)
+    {
+        ImGui::GetIO().AddMousePosEvent(x, 40.0f);
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(1000, 200));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+        ImGui::Begin("timeline_test", nullptr, ImGuiWindowFlags_NoDecoration);
+        te_.draw(1000.0f, 100.0f);
+        ImGui::End();
+        ImGui::PopStyleVar(2);
+        ImGui::Render();
+    }
 
-    te.add_animated_keyframe(tid, 0.0f, 0.0f);
-    te.add_animated_keyframe(tid, 4.0f, 1.0f);
-    // Keyframes must land on the track's true channel_id, not channel 1
-    EXPECT_NEAR(interp.evaluate_channel(te.get_track(tid)->channel_id, 2.0f), 0.5f, 1e-3f);
+    void drag(int button, float from, float to)
+    {
+        frame(from);
+        ImGui::GetIO().AddMouseButtonEvent(button, true);
+        frame(from);
+        frame(to);
+        ImGui::GetIO().AddMouseButtonEvent(button, false);
+        frame(to);
+        frame(to);
+    }
 
-    const std::string json = te.serialize();
-    TimelineEditor    restored;
-    ASSERT_TRUE(restored.deserialize(json));
-    EXPECT_FLOAT_EQ(restored.duration(), 12.0f);
-    EXPECT_FLOAT_EQ(restored.playback_speed(), 2.0f);
-    ASSERT_EQ(restored.track_count(), 1u);
-    EXPECT_EQ(restored.tracks()[0].name, "Opacity");
-    EXPECT_EQ(restored.tracks()[0].channel_id, te.get_track(tid)->channel_id);
-    ASSERT_EQ(restored.tracks()[0].keyframes.size(), 2u);
-    EXPECT_FLOAT_EQ(restored.tracks()[0].keyframes[1].time, 4.0f);
+    ImGuiContext*    ctx_ = nullptr;
+    ui::ThemeManager themes_;
+    TimelineEditor   te_;
+    int              scrubs_ = 0;
+};
+
+TEST_F(TimelineRuler, DragScrubsAndSnapsUnlessAltIsHeld)
+{
+    te_.set_fps(10.0f);
+    te_.set_snap_mode(SnapMode::Frame);
+    drag(ImGuiMouseButton_Left, 300.0f, 524.0f);
+    EXPECT_NEAR(te_.playhead(), 5.2f, 1e-3f);
+    EXPECT_GT(scrubs_, 0);
+    EXPECT_FLOAT_EQ(te_.view_start(), 0.0f);
+
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Alt, true);
+    drag(ImGuiMouseButton_Left, 300.0f, 524.0f);
+    EXPECT_NEAR(te_.playhead(), 5.24f, 0.015f);
+    EXPECT_GT(te_.playhead(), 5.21f);
+
+    // The mouse alone moves nothing.
+    const float at = te_.playhead();
+    frame(800.0f);
+    EXPECT_FLOAT_EQ(te_.playhead(), at);
 }
 
-TEST(TimelineEditorQA, AdvanceEvaluatesCameraAnimator)
+TEST_F(TimelineRuler, ShiftOrMiddleDragPansWithoutScrubbing)
 {
-    Camera         cam;
-    CameraAnimator cam_anim;
-    cam_anim.set_target_camera(&cam);
-    Camera c0;
-    c0.azimuth = 0.0f;
-    c0.update_position_from_orbit();
-    Camera c1;
-    c1.azimuth = 90.0f;
-    c1.update_position_from_orbit();
-    cam_anim.add_keyframe(0.0f, c0);
-    cam_anim.add_keyframe(2.0f, c1);
+    te_.set_duration(60.0f);
+    te_.set_view_range(0.0f, 10.0f);
+    te_.set_playhead(1.0f);
+    drag(ImGuiMouseButton_Middle, 800.0f, 500.0f);
+    EXPECT_NEAR(te_.view_start(), 3.0f, 0.02f);
+    EXPECT_NEAR(te_.view_end() - te_.view_start(), 10.0f, 1e-3f);
 
-    TimelineEditor te;
-    te.set_duration(2.0f);
-    te.set_camera_animator(&cam_anim);
-    te.play();
-    te.advance(1.0f);
-    EXPECT_NEAR(cam.azimuth, 45.0f, 1.0f);
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, true);
+    drag(ImGuiMouseButton_Left, 500.0f, 700.0f);
+    EXPECT_NEAR(te_.view_start(), 1.0f, 0.02f);
+    drag(ImGuiMouseButton_Left, 100.0f, 900.0f);
+    EXPECT_FLOAT_EQ(te_.view_start(), 0.0f) << "the view starts at 0 at the earliest";
+    EXPECT_FLOAT_EQ(te_.playhead(), 1.0f);
+    EXPECT_EQ(scrubs_, 0);
 }
 
-TEST(CurveEditorQA, CancelDragRestoresValuesAndFlatKeepsHandles)
+TEST_F(TimelineRuler, CtrlWheelZoomsAroundTheCursor)
 {
-    KeyframeInterpolator interp;
-    const uint32_t       cid = interp.add_channel("X", 0.0f);
-    interp.add_keyframe(cid, TypedKeyframe(0.0f, 0.0f, InterpMode::CubicBezier));
-    interp.add_keyframe(cid, TypedKeyframe(3.0f, 1.0f, InterpMode::CubicBezier));
-    interp.add_keyframe(cid, TypedKeyframe(6.0f, 0.0f, InterpMode::Linear));
-
-    AnimationCurveEditor ce;
-    ce.set_interpolator(&interp);
-    ce.view().time_min  = 0.0f;
-    ce.view().time_max  = 10.0f;
-    ce.view().value_min = -1.0f;
-    ce.view().value_max = 2.0f;
-    ce.view().width     = 500.0f;
-    ce.view().height    = 300.0f;
-
-    // Flat tangent mode must keep handles extended (non-zero dt, zero dv)
-    ce.select_keyframe(cid, 1);
-    ce.set_selected_tangent_mode(TangentMode::Flat);
-    const auto& kf1 = interp.channel(cid)->keyframes()[1];
-    EXPECT_LT(kf1.in_tangent.dt, -0.1f);
-    EXPECT_FLOAT_EQ(kf1.in_tangent.dv, 0.0f);
-    EXPECT_GT(kf1.out_tangent.dt, 0.1f);
-    EXPECT_FLOAT_EQ(kf1.out_tangent.dv, 0.0f);
-
-    // Dragging and cancelling with Esc restores original keyframe time & value
-    const float sx = ce.view().time_to_x(3.0f);
-    const float sy = ce.view().value_to_y(1.0f);
-    ce.begin_drag(sx, sy);
-    ASSERT_TRUE(ce.is_dragging());
-    ce.update_drag(sx + 50.0f, sy - 40.0f);
-    ce.cancel_drag();
-    EXPECT_FALSE(ce.is_dragging());
-    EXPECT_NEAR(interp.channel(cid)->keyframes()[1].time, 3.0f, 1e-4f);
-    EXPECT_NEAR(interp.channel(cid)->keyframes()[1].value, 1.0f, 1e-4f);
-
-    // Linear keyframe tangents must NOT be hit-testable even if non-zero
-    auto& lin_kf        = const_cast<TypedKeyframe&>(interp.channel(cid)->keyframes()[2]);
-    lin_kf.in_tangent   = TangentHandle{-1.0f, 0.5f};
-    const float tan_x   = ce.view().time_to_x(lin_kf.time + lin_kf.in_tangent.dt);
-    const float tan_y   = ce.view().value_to_y(lin_kf.value + lin_kf.in_tangent.dv);
-    const auto  lin_hit = ce.hit_test(tan_x, tan_y);
-    EXPECT_NE(lin_hit.type, CurveHitType::InTangent);
+    te_.set_duration(60.0f);
+    te_.set_view_range(10.0f, 20.0f);
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true);
+    frame(300.0f);
+    ImGui::GetIO().AddMouseWheelEvent(0.0f, 1.0f);
+    frame(300.0f);
+    frame(300.0f);
+    const float span = te_.view_end() - te_.view_start();
+    EXPECT_LT(span, 9.5f);
+    EXPECT_NEAR(te_.view_start() + 0.3f * span, 13.0f, 0.02f);
 }
+#endif

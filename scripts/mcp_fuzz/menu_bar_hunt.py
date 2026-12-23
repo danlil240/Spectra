@@ -40,8 +40,6 @@ MENU_EFFECTS: dict[str, str] = {
     "Toggle Navigation Rail": "nav_rail_visible",
     "Toggle Timeline": "panel:core.timeline",
     "Timeline": "panel:core.timeline",
-    "Toggle Curve Editor": "panel:core.curve_editor",
-    "Curve Editor": "panel:core.curve_editor",
     "Toggle Topics": "panel:core.topics",
     "Topics": "panel:core.topics",
     "Plugins...": "panel:core.plugins",

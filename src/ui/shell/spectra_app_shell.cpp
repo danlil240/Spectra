@@ -2,6 +2,7 @@
     #include "ui/shell/spectra_app_shell.hpp"
 
     #include <algorithm>
+    #include <cmath>
     #include <spectra/axes3d.hpp>
     #include <spectra/figure.hpp>
 
@@ -917,6 +918,24 @@ void SpectraAppShell::prepare_dock(const Panel& panel)
                                            &rest);
         ImGui::DockBuilderFinish(main_dockspace_id_);
         slot_nodes_[slot] = node;
+    }
+    else if (panel.default_share() > 0.0f)
+    {
+        // The side is there already, for a panel that asked for less.
+        ImGuiDockNode*       side   = ImGui::DockBuilderGetNode(node);
+        const ImGuiDockNode* parent = side->ParentNode;
+        if (parent && parent->SplitAxis != ImGuiAxis_None)
+        {
+            const ImGuiAxis axis  = static_cast<ImGuiAxis>(parent->SplitAxis);
+            ImGuiDockNode*  other = parent->ChildNodes[parent->ChildNodes[0] == side ? 1 : 0];
+            const float     total = side->SizeRef[axis] + other->SizeRef[axis];
+            const float     want  = std::floor(total * panel.default_share());
+            if (side->SizeRef[axis] < want)
+            {
+                side->SizeRef[axis]  = want;
+                other->SizeRef[axis] = total - want;
+            }
+        }
     }
     // Only the first time the window appears: afterwards the user's own
     // docking (saved with the other UI settings) wins.

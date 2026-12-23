@@ -25,8 +25,8 @@ struct PanelInfo
     DockSlot    slot            = DockSlot::Floating;
     bool        closable        = true;
     bool        default_visible = false;
-    // Share of the workspace the panel's side gets when this panel is the first
-    // docked there; 0 is the usual share of the slot.
+    // Least share of the workspace for the panel's side when the panel first
+    // appears there; 0 is the usual share of the slot.
     float share = 0.0f;
 };
 

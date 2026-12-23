@@ -3,13 +3,14 @@ do, and how the view follows data that changes."""
 
 import os
 import sys
+import time
 
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import spectra as sp  # noqa: E402
-from spectra import _easy, pyplot as plt  # noqa: E402
+from spectra import _codec as codec, _easy, _protocol as P, pyplot as plt  # noqa: E402
 from tests.test_ipc_roundtrip import _doc, backend_session, session  # noqa: E402,F401
 
 
@@ -140,3 +141,78 @@ def test_pandas_options_without_effect_are_reported(easy, recwarn):
     _pandas_backend.plot(data, logy=True, legend=False)   # reported once
     assert [str(w.message) for w in recwarn if "pandas" in str(w.message)] == [
         "the spectra pandas backend ignores the option 'logy'"]
+
+
+def _run_live(easy, callback, seconds, **kwargs):
+    stop = sp.live(callback, **kwargs)
+    time.sleep(seconds)
+    stop.set()
+    for thread in easy._live_threads:
+        thread.join(5)
+        assert not thread.is_alive()
+
+
+def test_live_time_is_the_clocks_also_for_a_slow_callback(easy):
+    sp.plot([0.0], [0.0])
+    easy._current_fig._visible = True   # it has no window here
+    calls = []
+
+    def slow(t, dt):
+        calls.append((time.perf_counter(), t, dt))
+        time.sleep(0.05)
+
+    _run_live(easy, slow, 0.6, fps=100)
+    clock = calls[-1][0] - calls[0][0]
+    assert calls[0][1] == 0.0
+    assert calls[-1][1] == pytest.approx(clock, abs=0.03)
+    assert sum(dt for _, _, dt in calls[1:]) == pytest.approx(calls[-1][1])
+
+
+@pytest.mark.parametrize("fps", [0, -5, float("nan")])
+def test_live_needs_a_frame_rate(easy, fps):
+    with pytest.raises(ValueError, match="fps"):
+        sp.live(lambda t: t, fps=fps)
+    assert easy._session._live_thread_count == 0
+
+
+def test_a_subplot_that_does_not_exist_is_an_error(easy):
+    for position in ((2, 2, 5), (2, 2, 0), (0, 1, 1)):
+        with pytest.raises(ValueError, match="subplot"):
+            sp.subplot(*position)
+    with pytest.raises(sp.BackendError, match="No subplot 5 in a grid of 2 x 2") as info:
+        easy._session._request(
+            P.REQ_CREATE_AXES,
+            codec.encode_req_create_axes(easy._current_fig.id, rows=2, cols=2, index=5))
+    assert info.value.code == 400
+    assert not _doc(easy._session, easy._current_fig.id)["axes"]
+
+
+def test_subplots_are_where_they_were_asked_for(easy):
+    bottom = sp.subplot(2, 2, 3)
+    top = sp.subplot(222)
+    cells = [a.get("cell") for a in _doc(easy._session, easy._current_fig.id)["axes"]]
+    assert cells == [2, 1]
+    # The same position again is the same axes.
+    fig = easy._current_fig
+    assert fig.subplot(2, 2, 3) is bottom and fig.subplot(2, 2, 2) is top
+    assert len(fig.axes) == 2
+    # A wide one below two others.
+    fig = sp.figure()
+    for position in ((2, 2, 1), (2, 2, 2), (2, 1, 2)):
+        sp.subplot(*position)
+    assert [a.get("cell") for a in _doc(easy._session, fig.id)["axes"]] == [0, 1, 2]
+
+
+def test_a_restored_session_has_its_subplots(easy, tmp_path):
+    fig = sp.figure(title="saved")
+    sp.subplot(2, 1, 2)
+    sp.plot([0, 1], [1, 2], label="low")
+    sp.twinx()
+    sp.subplot3d(2, 1, 1)
+    path = str(tmp_path / "session.json")
+    sp.save_session(easy._session, path)
+    restored = sp.restore_session(easy._session, path)[-1]
+    old, new = (_doc(easy._session, f)["axes"] for f in (fig.id, restored))
+    assert [(a.get("cell"), a.get("twin_of"), a["axes"][0]) for a in new] == [
+        (a.get("cell"), a.get("twin_of"), a["axes"][0]) for a in old]
+    assert len(new) == 3 and new[0]["cell"] == 1 and new[1]["twin_of"] == 0

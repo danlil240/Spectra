@@ -54,6 +54,7 @@ When windows open
 from __future__ import annotations
 
 import atexit
+import bisect
 import math
 import numbers
 import threading
@@ -2727,6 +2728,8 @@ def live(
 
     from . import _inline
 
+    if not (fps > 0 and math.isfinite(fps)):
+        raise ValueError(f"live(): fps must be greater than 0, got {fps!r}")
     if _inline.is_inline():
         import warnings
 
@@ -2776,9 +2779,9 @@ def live(
         from ._log import log
 
         pacer = FramePacer(fps=fps)
+        start = time.perf_counter()
         t = 0.0
         dt = 1.0 / fps
-        session = _state._ensure_session()
 
         log.info("live thread running (count=%d, fps=%.0f)",
                  session._live_thread_count, fps)
@@ -2826,9 +2829,8 @@ def live(
                         auto_t_data.append(t)
                         auto_y_data.append(float(result))
                         # Sliding window
-                        if len(auto_t_data) > window_size:
-                            auto_t_data = auto_t_data[-window_size:]
-                            auto_y_data = auto_y_data[-window_size:]
+                        old = bisect.bisect_left(auto_t_data, t - 10.0)
+                        del auto_t_data[:old], auto_y_data[:old]
                         auto_series.set_data(auto_t_data, auto_y_data)
                         if len(auto_t_data) > 1:
                             try:
@@ -2879,8 +2881,9 @@ def live(
                     stop_event.set()
                     break
 
-                t += dt
                 pacer.pace(session)
+                now = time.perf_counter() - start
+                t, dt = now, now - t
         finally:
             # Else the figure's window goes on redrawing at the frame rate, also
             # one that shows it again later.

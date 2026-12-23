@@ -74,6 +74,9 @@ class Publisher
     // True if connected to the daemon.
     bool is_connected() const noexcept;
 
+    // Samples that were lost: the daemon could not be reached, or did not answer.
+    uint64_t dropped() const noexcept;
+
     // Topic name as declared.
     std::string_view name() const noexcept;
 

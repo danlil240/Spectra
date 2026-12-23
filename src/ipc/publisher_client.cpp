@@ -50,9 +50,6 @@ std::vector<std::string> resolve_socket_candidates(const std::string& explicit_p
 // Upper bound on how long the publisher waits for any broker reply
 // (WELCOME, RESP_OK/RESP_ERR) so a wrong or wedged peer cannot hang the caller.
 constexpr int PUBLISHER_REPLY_TIMEOUT_MS = 2000;
-// Ack timeout for steady-state requests (publish) once the broker is known.
-// Kept above ipc::SERVER_STALL_TIMEOUT_MS, which can stall the broker's loop.
-constexpr int PUBLISHER_REQUEST_TIMEOUT_MS = 2 * ipc::SERVER_STALL_TIMEOUT_MS;
 
 }   // namespace
 
@@ -73,6 +70,8 @@ struct Publisher::Impl
     std::string                                socket_path;
     std::string                                unit;
     uint32_t                                   ring_capacity = 4096;
+    uint64_t                                   dropped       = 0;
+    uint64_t                                   unanswered    = 0;   // id of a late request
     std::chrono::steady_clock::time_point      next_reconnect_attempt;
     static constexpr std::chrono::milliseconds reconnect_backoff{500};
 
@@ -128,6 +127,7 @@ struct Publisher::Impl
 
         conn       = std::move(c);
         session_id = welcome->session_id;
+        unanswered = 0;
 
         ipc::ReqDeclareTopicPayload decl;
         decl.name          = name;
@@ -140,11 +140,6 @@ struct Publisher::Impl
             conn.reset();
             return false;
         }
-        // The peer is a confirmed broker now: allow it longer than its own
-        // per-peer stall timeout before treating a publish ack as lost, so a
-        // briefly busy broker does not trigger a needless reconnect.
-        conn->set_recv_timeout_ms(PUBLISHER_REQUEST_TIMEOUT_MS);
-        conn->set_stall_timeout_ms(PUBLISHER_REQUEST_TIMEOUT_MS);
         return true;
     }
 
@@ -162,10 +157,45 @@ struct Publisher::Impl
         return connect_and_declare();
     }
 
+    enum class Answer
+    {
+        Ok,
+        Failed,   // refused, or the connection ended
+        Late,     // the daemon has the request; its answer is still to come
+    };
+
     bool send_request_and_wait_ok(ipc::MessageType type, std::vector<uint8_t> payload)
     {
+        return request(type, std::move(payload)) == Answer::Ok;
+    }
+
+    // Samples that the daemon only does not confirm in time are not sent again:
+    // they would be on the topic twice.
+    bool send_samples(std::vector<uint8_t> payload)
+    {
+        return request(ipc::MessageType::REQ_PUBLISH_TOPIC_SAMPLES, std::move(payload))
+               != Answer::Failed;
+    }
+
+    // False while the daemon has not answered a late request: it is busy, and a
+    // publish loop does not wait for it again.
+    bool caught_up()
+    {
+        while (unanswered != 0 && conn && conn->is_open())
+        {
+            ipc::PollSocket socket{.fd = conn->fd()};
+            if (ipc::poll_sockets({&socket, 1}, 0) <= 0)
+                return false;
+            if (auto reply = conn->recv(); reply && reply->header.request_id == unanswered)
+                unanswered = 0;
+        }
+        return true;
+    }
+
+    Answer request(ipc::MessageType type, std::vector<uint8_t> payload)
+    {
         if (!conn || !conn->is_open())
-            return false;
+            return Answer::Failed;
         ipc::Message msg;
         msg.header.type        = type;
         msg.header.request_id  = next_request_id++;
@@ -173,18 +203,32 @@ struct Publisher::Impl
         msg.payload            = std::move(payload);
         msg.header.payload_len = static_cast<uint32_t>(msg.payload.size());
         if (!conn->send(msg))
-            return false;
+            return Answer::Failed;
         // Wait for ack — RESP_OK or RESP_ERR, ignore stray events.
-        for (int i = 0; i < 32; ++i)
+        const auto deadline = std::chrono::steady_clock::now()
+                              + std::chrono::milliseconds(PUBLISHER_REPLY_TIMEOUT_MS);
+        for (;;)
         {
+            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
+                deadline - std::chrono::steady_clock::now());
+            ipc::PollSocket socket{.fd = conn->fd()};
+            if (left.count() <= 0)
+            {
+                unanswered = msg.header.request_id;
+                return Answer::Late;
+            }
+            const int ready = ipc::poll_sockets({&socket, 1}, static_cast<int>(left.count()));
+            if (ready < 0)
+                return Answer::Failed;
+            if (ready == 0)
+                continue;
             auto reply = conn->recv();
             if (!reply)
-                return false;
-            if (reply->header.request_id != msg.header.request_id)
-                continue;   // unrelated event, keep reading
-            return reply->header.type == ipc::MessageType::RESP_OK;
+                return Answer::Failed;
+            if (reply->header.request_id == msg.header.request_id)
+                return reply->header.type == ipc::MessageType::RESP_OK ? Answer::Ok
+                                                                       : Answer::Failed;
         }
-        return false;
     }
 };
 
@@ -256,6 +300,12 @@ bool Publisher::publish(std::span<const double> interleaved)
     if (interleaved.size() % stride != 0)
         return false;
 
+    if (!impl_->caught_up())
+    {
+        impl_->dropped += interleaved.size() / stride;
+        return true;
+    }
+
     ipc::ReqPublishTopicSamplesPayload p;
     p.name = impl_->name;
     p.samples.assign(interleaved.begin(), interleaved.end());
@@ -263,8 +313,7 @@ bool Publisher::publish(std::span<const double> interleaved)
     // First attempt — on the existing connection if any.
     if (impl_->conn && impl_->conn->is_open())
     {
-        if (impl_->send_request_and_wait_ok(ipc::MessageType::REQ_PUBLISH_TOPIC_SAMPLES,
-                                            ipc::encode_req_publish_topic_samples(p)))
+        if (impl_->send_samples(ipc::encode_req_publish_topic_samples(p)))
             return true;
         // Send/recv failed — broker likely went away.  Drop the connection
         // and fall through to reconnect.
@@ -272,13 +321,18 @@ bool Publisher::publish(std::span<const double> interleaved)
     }
 
     // Try to reconnect (rate-limited).  If the broker isn't back yet, drop
-    // this sample silently and report success so the caller's loop keeps
-    // running — the publisher will reattach as soon as the broker returns.
-    if (!impl_->maybe_reconnect())
+    // this sample and report success so the caller's loop keeps running — the
+    // publisher will reattach as soon as the broker returns.
+    const bool back = impl_->maybe_reconnect();
+    if (back && impl_->send_samples(ipc::encode_req_publish_topic_samples(p)))
         return true;
+    impl_->dropped += interleaved.size() / stride;
+    return !back;
+}
 
-    return impl_->send_request_and_wait_ok(ipc::MessageType::REQ_PUBLISH_TOPIC_SAMPLES,
-                                           ipc::encode_req_publish_topic_samples(p));
+uint64_t Publisher::dropped() const noexcept
+{
+    return impl_ ? impl_->dropped : 0;
 }
 
 bool Publisher::is_connected() const noexcept

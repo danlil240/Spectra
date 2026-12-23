@@ -61,6 +61,23 @@ void SplitPane::insert_figure_at(FigureId fig_id, size_t insert_idx)
     set_active_local_index(pos);
 }
 
+std::vector<FigureId> SplitPane::tabs_besides(FigureId fig_id) const
+{
+    if (!has_figure(fig_id))
+        return {};
+    std::vector<FigureId> out = figure_indices_;
+    std::erase(out, fig_id);
+    return out;
+}
+
+std::vector<FigureId> SplitPane::tabs_right_of(FigureId fig_id) const
+{
+    const auto it = std::find(figure_indices_.begin(), figure_indices_.end(), fig_id);
+    if (it == figure_indices_.end())
+        return {};
+    return {it + 1, figure_indices_.end()};
+}
+
 bool SplitPane::reorder_figure(FigureId fig_id, size_t target_idx)
 {
     if (!is_leaf() || figure_indices_.size() < 2)

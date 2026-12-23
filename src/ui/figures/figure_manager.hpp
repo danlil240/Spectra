@@ -148,10 +148,9 @@ class FigureManager
     FigureId pos_to_id(size_t pos) const;
 
     // Pending operations (processed in process_pending())
-    FigureId                                   pending_switch_            = INVALID_FIGURE_ID;
-    FigureId                                   pending_close_             = INVALID_FIGURE_ID;
-    bool                                       pending_close_keep_window_ = false;
-    bool                                       pending_create_            = false;
+    FigureId                                   pending_switch_ = INVALID_FIGURE_ID;
+    std::vector<std::pair<FigureId, bool>>     pending_closes_;   // figure, keep the window
+    bool                                       pending_create_ = false;
     std::vector<std::function<void(FigureId)>> pending_create_callbacks_;
 
     // Callbacks

@@ -75,7 +75,11 @@ class SplitPane
     void                         remove_figure(FigureId fig_id);
     bool                         has_figure(FigureId fig_id) const;
     size_t                       figure_count() const { return figure_indices_.size(); }
-    void                         swap_contents(SplitPane& other);
+    // The other tabs of this pane, and those right of @p fig_id, in tab order
+    // (nothing when it has no such tab).
+    std::vector<FigureId> tabs_besides(FigureId fig_id) const;
+    std::vector<FigureId> tabs_right_of(FigureId fig_id) const;
+    void                  swap_contents(SplitPane& other);
     // Split node: the two sides change places (the ratio stays).
     void swap_children() { std::swap(first_, second_); }
 

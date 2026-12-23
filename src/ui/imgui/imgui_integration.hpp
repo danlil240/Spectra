@@ -669,13 +669,12 @@ class ImGuiIntegration
 
     void set_pane_tab_duplicate_cb(PaneTabCallback cb) { pane_tab_duplicate_cb_ = std::move(cb); }
     void set_pane_tab_close_cb(PaneTabCallback cb) { pane_tab_close_cb_ = std::move(cb); }
-    void set_pane_tab_close_others_cb(PaneTabCallback cb)
+    // Closes several tabs of the pane in which the tab @p stays was clicked.
+    using PaneTabCloseSeveralCallback =
+        std::function<void(std::vector<FigureId> ids, FigureId stays)>;
+    void set_pane_tab_close_several_cb(PaneTabCloseSeveralCallback cb)
     {
-        pane_tab_close_others_cb_ = std::move(cb);
-    }
-    void set_pane_tab_close_right_cb(PaneTabCallback cb)
-    {
-        pane_tab_close_right_cb_ = std::move(cb);
+        pane_tab_close_several_cb_ = std::move(cb);
     }
     const PaneTabCallback& pane_tab_close_cb() const { return pane_tab_close_cb_; }
     void                   set_pane_tab_split_right_cb(PaneTabCallback cb)
@@ -1259,14 +1258,13 @@ class ImGuiIntegration
     void* glfw_window_ = nullptr;
 
     // Pane tab context menu callbacks
-    PaneTabCallback       pane_tab_duplicate_cb_;
-    PaneTabCallback       pane_tab_close_cb_;
-    PaneTabCallback       pane_tab_close_others_cb_;
-    PaneTabCallback       pane_tab_close_right_cb_;
-    PaneTabCallback       pane_tab_split_right_cb_;
-    PaneTabCallback       pane_tab_split_down_cb_;
-    PaneTabDetachCallback pane_tab_detach_cb_;
-    PaneTabRenameCallback pane_tab_rename_cb_;
+    PaneTabCallback             pane_tab_duplicate_cb_;
+    PaneTabCallback             pane_tab_close_cb_;
+    PaneTabCloseSeveralCallback pane_tab_close_several_cb_;
+    PaneTabCallback             pane_tab_split_right_cb_;
+    PaneTabCallback             pane_tab_split_down_cb_;
+    PaneTabDetachCallback       pane_tab_detach_cb_;
+    PaneTabRenameCallback       pane_tab_rename_cb_;
 
     // Pane tab context menu state
     FigureId pane_ctx_menu_fig_             = INVALID_FIGURE_ID;   // Figure id of right-clicked tab

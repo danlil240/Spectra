@@ -688,6 +688,18 @@ TEST(SplitViewEdgeCases, ConstFindByFigure)
     EXPECT_NE(found, nullptr);
 }
 
+TEST(SplitPaneTabs, NeighboursFollowTheDrawnOrder)
+{
+    SplitPane pane(10);
+    pane.add_figure(20);
+    pane.add_figure(30);
+    pane.reorder_figure(30, 0);   // drawn: 30 10 20
+    EXPECT_EQ(pane.tabs_besides(10), (std::vector<FigureId>{30, 20}));
+    EXPECT_EQ(pane.tabs_right_of(10), (std::vector<FigureId>{20}));
+    EXPECT_TRUE(pane.tabs_right_of(20).empty());
+    EXPECT_TRUE(pane.tabs_besides(99).empty());
+}
+
 TEST(SplitPaneTabs, ReorderAndInsertAt)
 {
     SplitPane pane(10);

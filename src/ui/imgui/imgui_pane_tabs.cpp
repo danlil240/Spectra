@@ -1191,14 +1191,17 @@ void ImGuiIntegration::draw_pane_tab_headers()
                     if (pane_tab_close_cb_)
                         pane_tab_close_cb_(pane_ctx_menu_fig_);
                 }
-                if (total_window_tabs > 1 && pane_tab_close_others_cb_ && menu_item("Close Others"))
+                // The tabs of this pane, in the order they are drawn.
+                const SplitPane* menu_pane =
+                    dock_system_->split_view().pane_for_figure(pane_ctx_menu_fig_);
+                if (menu_pane && pane_tab_close_several_cb_)
                 {
-                    pane_tab_close_others_cb_(pane_ctx_menu_fig_);
-                }
-                if (total_window_tabs > 1 && pane_tab_close_right_cb_
-                    && menu_item("Close to the Right"))
-                {
-                    pane_tab_close_right_cb_(pane_ctx_menu_fig_);
+                    auto others = menu_pane->tabs_besides(pane_ctx_menu_fig_);
+                    if (!others.empty() && menu_item("Close Others"))
+                        pane_tab_close_several_cb_(std::move(others), pane_ctx_menu_fig_);
+                    auto right = menu_pane->tabs_right_of(pane_ctx_menu_fig_);
+                    if (!right.empty() && menu_item("Close to the Right"))
+                        pane_tab_close_several_cb_(std::move(right), pane_ctx_menu_fig_);
                 }
                 if (command_registry_ && command_registry_->find("figure.reopen_closed")
                     && menu_item("Reopen Closed Figure"))

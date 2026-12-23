@@ -164,7 +164,8 @@ size_t LineSeries3D::trim_to_max_points(size_t max_points)
     const size_t n = point_count();
     if (n <= max_points)
         return 0;
-    erase_first(n - max_points, {&x_, &y_, &z_});
+    for (detail::Coordinates* values : {&x_, &y_, &z_})
+        values->erase_front(n - max_points);
     dirty_ = true;
     return n - max_points;
 }
@@ -211,7 +212,8 @@ size_t ScatterSeries3D::trim_to_max_points(size_t max_points)
     }
     if (sizes_.size() == n)
         erase_first(n - max_points, {&sizes_});
-    erase_first(n - max_points, {&x_, &y_, &z_});
+    for (detail::Coordinates* values : {&x_, &y_, &z_})
+        values->erase_front(n - max_points);
     dirty_ = true;
     return n - max_points;
 }

@@ -705,9 +705,6 @@ class ScatterSeries : public Series
     using Series::append;
     void append(float x, float y) override;
 
-    /// @brief Keep only the newest @p max_points points (and their colour values).
-    size_t trim_to_max_points(size_t max_points) override;
-
     /// @brief Set the marker size in pixels.
     ScatterSeries& size(float s)
     {

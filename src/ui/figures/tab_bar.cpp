@@ -825,7 +825,7 @@ void TabBar::draw_context_menu()
                 rename_buffer_[sizeof(rename_buffer_) - 1] = '\0';
             }
 
-            if (menu_item("New Tab"))
+            if (menu_item("New Figure"))
             {
                 if (on_tab_add_)
                     on_tab_add_();

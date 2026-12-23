@@ -1087,6 +1087,8 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::axes_menu_items()
     if (command_registry_ && command_registry_->find("axes.toggle_x_datetime"))
     {
         axes_items.emplace_back("X Axis as Date/Time", run("axes.toggle_x_datetime"));
+        axes_items.emplace_back("Toggle Log Scale (X Axis)", run("axes.toggle_x_log"));
+        axes_items.emplace_back("Toggle Log Scale (Y Axis)", run("axes.toggle_y_log"));
         axes_items.emplace_back("Add Subplot Below", run("figure.add_subplot_below"));
         axes_items.emplace_back("Add Subplot Right", run("figure.add_subplot_right"));
         axes_items.emplace_back("", nullptr);

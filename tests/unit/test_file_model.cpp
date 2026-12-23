@@ -1166,20 +1166,26 @@ TEST(DocumentSession, RecoveryRemembersTheFileAndNamesIt)
 
 // ─── Toasts ──────────────────────────────────────────────────────────────────
 
-TEST(ToastQueue, AutoDismissErrorsPersistAndCap)
+TEST(ToastQueue, AutoDismissErrorsStayLongerAndCap)
 {
     ui::ToastQueue q;
     const uint64_t ok  = q.success("Saved");
-    const uint64_t err = q.error("Could not export", "permission denied");
+    uint64_t       err = q.error("Could not export", "permission denied");
     EXPECT_EQ(q.size(), 2u);
     EXPECT_NE(ok, err);
 
     q.update(ui::ToastQueue::DEFAULT_LIFETIME + 0.1f);
     ASSERT_EQ(q.size(), 1u);   // the error stays
     EXPECT_EQ(q.toasts().front().id, err);
-    q.update(1000.0f);
+    // The same error again is one card, which starts anew.
+    q.update(ui::ToastQueue::ERROR_LIFETIME - 5.0f);
+    EXPECT_EQ(q.error("Could not export", "permission denied"), err);
+    q.update(ui::ToastQueue::ERROR_LIFETIME - 1.0f);
     EXPECT_EQ(q.size(), 1u);
+    q.update(2.0f);
+    EXPECT_TRUE(q.empty());
 
+    err = q.error("Could not export", "permission denied");
     EXPECT_TRUE(q.dismiss(err));   // click
     EXPECT_TRUE(q.empty());
     EXPECT_FALSE(q.dismiss(err));
@@ -1247,8 +1253,8 @@ TEST(ToastQueue, NeedsFramesOnlyWhileSomethingMoves)
 
     q.error("Could not save");
     EXPECT_TRUE(q.needs_frames());   // fading in
-    q.update(1.0f);
-    EXPECT_FALSE(q.needs_frames());   // a settled error can idle until clicked
+    q.update(ui::ToastQueue::ERROR_LIFETIME + 0.1f);
+    EXPECT_FALSE(q.needs_frames());
 
     q.watch_file_write("/nonexistent/spectra_toast.png", "ok", "fail");
     EXPECT_TRUE(q.needs_frames());
@@ -2103,6 +2109,39 @@ TEST_F(FileModelFixture, PlottingALogFieldIsOneUndoStep)
     ASSERT_TRUE(ui.undo_mgr.undo());
     end_frame(ui);
     EXPECT_EQ(ax->series().size(), 1u);
+}
+
+// The palette and the shortcuts offered commands that then did nothing,
+// without a word.
+TEST_F(FileModelFixture, ACommandThatCannotWorkSaysWhy)
+{
+    auto&      ui     = build(INVALID_FIGURE_ID, true);
+    const auto reason = [&ui](const char* id)
+    {
+        ui.toasts.clear();
+        EXPECT_TRUE(ui.cmd_registry.execute(id)) << id;
+        return ui.toasts.empty() ? std::string() : ui.toasts.toasts().back().title;
+    };
+    EXPECT_EQ(reason("file.export_png"), "No figure is open");
+    EXPECT_EQ(reason("file.save"), "No figure is open");
+    EXPECT_EQ(reason("view.toggle_grid"), "No figure is open");
+    EXPECT_EQ(ui.cmd_registry.find("view.toggle_grid")->unavailable_reason(), "No figure is open");
+
+    const FigureId id = registry_.register_figure(figure_with_line());
+    ui.fig_mgr->add_figure(id, FigureState{});
+    ui.fig_mgr->process_pending();
+    active_figure_ = registry_.get(id);
+    EXPECT_EQ(reason("view.toggle_grid"), "");
+    EXPECT_EQ(reason("series.copy"), "No series is selected");
+    EXPECT_EQ(reason("series.paste"), "No series was copied");
+    EXPECT_EQ(reason("view.3d_top"), "The figure has no 3D plot");
+    EXPECT_EQ(reason("view.equalize_splits"), "The canvas is not split");
+    EXPECT_EQ(reason("view.tip_next_extremum"), "No data tip is selected");
+    EXPECT_EQ(reason("edit.redo"), "Nothing to redo");
+
+    Axes& ax = *active_figure_->axes()[0];
+    ui.imgui_ui->select_series(active_figure_, &ax, 0, ax.series()[0].get(), 0);
+    EXPECT_EQ(reason("series.copy"), "");
 }
 
 TEST_F(FileModelFixture, CloseLastFigureLeavesStartPageNotQuit)

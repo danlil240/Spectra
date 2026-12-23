@@ -131,19 +131,8 @@ void CommandPalette::update_search()
     }
     else
     {
+        // Best match first; each row names its category.
         results_ = registry_->search(query, 50);
-        // One header per category: categories in the order of their best
-        // result, results inside a category by score.
-        std::vector<std::string_view> order;
-        for (const auto& r : results_)
-            if (std::find(order.begin(), order.end(), group_label(r)) == order.end())
-                order.push_back(group_label(r));
-        auto rank = [&order](const CommandSearchResult& r)
-        { return std::find(order.begin(), order.end(), group_label(r)) - order.begin(); };
-        std::stable_sort(results_.begin(),
-                         results_.end(),
-                         [&rank](const CommandSearchResult& a, const CommandSearchResult& b)
-                         { return rank(a) < rank(b); });
     }
 
     // Clamp selected index
@@ -268,6 +257,8 @@ bool CommandPalette::draw(float window_width, float window_height)
             }
             total_content_h += RESULT_ITEM_HEIGHT + sp;
         }
+        if (results_.empty())
+            total_content_h = RESULT_ITEM_HEIGHT + ui::tokens::SPACE_4;   // "No matching commands"
     }
     content_height_ = total_content_h;
 
@@ -669,15 +660,17 @@ bool CommandPalette::draw(float window_width, float window_height)
                 if (font_body_)
                     ImGui::PushFont(font_body_);
 
-                std::string label_text = result.command->label;
-                if (!result.command->enabled)
-                    label_text += " (unavailable)";
+                std::string       label_text = result.command->label;
+                const std::string reason     = result.command->unavailable_reason();
+                const bool        usable     = result.command->enabled && reason.empty();
+                if (!usable)
+                    label_text += reason.empty() ? " (unavailable)" : " (" + reason + ")";
                 ImGui::GetWindowDrawList()->AddText(
                     text_pos,
                     IM_COL32(static_cast<int>(colors.text_primary.r * 255),
                              static_cast<int>(colors.text_primary.g * 255),
                              static_cast<int>(colors.text_primary.b * 255),
-                             result.command->enabled ? 255 : 140),
+                             usable ? 255 : 140),
                     label_text.c_str());
 
                 const std::string live_shortcut = shortcut_text(result.command->id);

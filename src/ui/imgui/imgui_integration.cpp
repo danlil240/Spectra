@@ -2412,7 +2412,7 @@ void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float di
                       subtitle_size,
                       y,
                       ui::to_imu32(colors.text_secondary, 0.86f),
-                      "GPU-accelerated scientific visualization");
+                      "GPU-accelerated plotting of data files, logs and live streams");
         y += subtitle_size + hero_gap;
     }
 

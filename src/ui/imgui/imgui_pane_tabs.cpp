@@ -1087,7 +1087,7 @@ void ImGuiIntegration::draw_pane_tab_headers()
                     pane_tab_rename_buf_[sizeof(pane_tab_rename_buf_) - 1] = '\0';
                 }
 
-                if (command_registry_ && menu_item("New Tab"))
+                if (command_registry_ && menu_item("New Figure"))
                 {
                     command_registry_->execute("figure.new");
                 }

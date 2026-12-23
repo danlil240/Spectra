@@ -239,7 +239,7 @@ void DataSidebar::draw(ImFont* heading_font, ImFont* /*icon_font*/)
                       btn,
                       ui::to_imu32(hovered ? th.text_primary : th.text_tertiary));
             if (hovered)
-                ImGui::SetTooltip("Close the Data sidebar");
+                ImGui::SetTooltip("Close the Data Sidebar");
             if (clicked)
                 layout_->set_left_panel_visible(false);
             ImGui::Dummy(ImVec2(0.0f, ui::tokens::SPACE_1));

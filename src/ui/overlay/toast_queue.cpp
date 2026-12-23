@@ -8,11 +8,29 @@ namespace spectra::ui
 
 float ToastQueue::lifetime_for(ToastKind kind)
 {
-    return kind == ToastKind::Error ? 0.0f : DEFAULT_LIFETIME;
+    return kind == ToastKind::Error ? ERROR_LIFETIME : DEFAULT_LIFETIME;
 }
 
 uint64_t ToastQueue::push(ToastKind kind, std::string title, std::string detail)
 {
+    // The same error again: one card that starts anew, not a pile of them.
+    if (kind == ToastKind::Error)
+    {
+        auto same = std::find_if(toasts_.begin(),
+                                 toasts_.end(),
+                                 [&](const Toast& x)
+                                 {
+                                     return x.kind == kind && x.title == title && x.detail == detail
+                                            && !x.action;
+                                 });
+        if (same != toasts_.end())
+        {
+            same->age      = std::min(same->age, FADE_IN);
+            same->lifetime = lifetime_for(kind);
+            return same->id;
+        }
+    }
+
     Toast t;
     t.id       = next_id_++;
     t.kind     = kind;
@@ -25,7 +43,7 @@ uint64_t ToastQueue::push(ToastKind kind, std::string title, std::string detail)
     {
         auto victim = std::find_if(toasts_.begin(),
                                    toasts_.end(),
-                                   [](const Toast& x) { return x.lifetime > 0.0f; });
+                                   [](const Toast& x) { return x.kind != ToastKind::Error; });
         if (victim == toasts_.end())
             victim = toasts_.begin();
         toasts_.erase(victim);

@@ -409,6 +409,9 @@ void Renderer::upload_series_data(Series&   series,
             gpu.custom_type_name = custom->type_name();
     }
 
+    // Before the data is read: a change made meanwhile is uploaded next time.
+    gpu.uploaded_generation = series.change_generation();
+
     // Handle 2D line/scatter and statistical/shape series (vec2 interleaved)
     if (image)
     {

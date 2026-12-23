@@ -71,6 +71,7 @@ TEST_F(NativeManifestTest, ParsesFullManifest)
         "build_id": "0.5.0|abc|GNU-13.3.0|imgui-19261|101|Release",
         "requires_env": { "ROS_DISTRO": "jazzy" },
         "requires_hint": "ROS 2 jazzy: source it",
+        "env_libraries": { "RMW_IMPLEMENTATION": "lib*.so", "OTHER": 3 },
         "file_extensions": ["db3", ".MCAP"],
         "opens_directories": true,
         "window_agent": true,
@@ -85,6 +86,9 @@ TEST_F(NativeManifestTest, ParsesFullManifest)
     ASSERT_EQ(m->requires_env.size(), 1u);
     EXPECT_EQ(m->requires_env[0].first, "ROS_DISTRO");
     EXPECT_EQ(m->requires_hint, "ROS 2 jazzy: source it");
+    const std::vector<std::pair<std::string, std::string>> libraries{
+        {"RMW_IMPLEMENTATION", "lib*.so"}};
+    EXPECT_EQ(m->env_libraries, libraries);
     EXPECT_EQ(m->requires_env[0].second, "jazzy");
     EXPECT_EQ(m->file_extensions, (std::vector<std::string>{"db3", "mcap"}));
     EXPECT_TRUE(m->opens_directories);
@@ -198,6 +202,26 @@ TEST_F(NativeManifestTest, OtherVariableReason)
     m.requires_env = {{"MY_SDK", "2"}};
     m.requires_hint.clear();
     EXPECT_EQ(native_plugin_rejection(m, "B1", env_of({})), "needs MY_SDK=2");
+}
+
+// rcl ends the process while it is loaded when RMW_IMPLEMENTATION names a
+// library that is not there, so this has to be known before.
+TEST_F(NativeManifestTest, LibraryNamedByAVariableMustBeThere)
+{
+    auto m          = loadable(root_);
+    m.requires_env  = {};
+    m.env_libraries = {{"RMW_IMPLEMENTATION", "lib*.so"}};
+    const auto why  = [&](std::map<std::string, std::string> env)
+    { return native_plugin_rejection(m, "B1", env_of(std::move(env))); };
+    const std::string path = "/not/here::" + root_.string();
+    EXPECT_EQ(why({}), "");
+    EXPECT_EQ(why({{"RMW_IMPLEMENTATION", ""}}), "");
+    EXPECT_EQ(why({{"RMW_IMPLEMENTATION", "rmw_a"}, {"LD_LIBRARY_PATH", path}}),
+              "RMW_IMPLEMENTATION=rmw_a, but librmw_a.so is not installed");
+    EXPECT_EQ(why({{"RMW_IMPLEMENTATION", "rmw_a"}}),
+              "RMW_IMPLEMENTATION=rmw_a, but librmw_a.so is not installed");
+    std::ofstream(root_ / "librmw_a.so") << "x";
+    EXPECT_EQ(why({{"RMW_IMPLEMENTATION", "rmw_a"}, {"LD_LIBRARY_PATH", path}}), "");
 }
 
 TEST_F(NativeManifestTest, MissingLibraryIsAReasonNotACrash)

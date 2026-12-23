@@ -600,15 +600,22 @@ TEST(SetProperties, ApplyOpsPayloadRoundTrips)
     create.index   = 2;
     create.entry   = {1, 2, 3};
     create.samples = {{4, 5}, {6}};
+    ipc::SeriesOp points;
+    points.kind    = ipc::SeriesOp::Kind::Points;
+    points.series  = 6;
+    points.index   = 3;
+    points.samples = {{7, 8}};
+    points.was     = {9, 10};
     ipc::ReqApplyOpsPayload req;
     req.figure_id  = 9;
-    req.ops        = {remove, create};
+    req.ops        = {remove, create, points};
     const auto got = ipc::decode_req_apply_ops(ipc::encode_req_apply_ops(req));
     ASSERT_TRUE(got);
     EXPECT_EQ(got->figure_id, 9u);
-    ASSERT_EQ(got->ops.size(), 2u);
+    ASSERT_EQ(got->ops.size(), 3u);
     EXPECT_EQ(got->ops[0], remove);
     EXPECT_EQ(got->ops[1], create);
+    EXPECT_EQ(got->ops[2], points);
     EXPECT_FALSE(ipc::decode_req_apply_ops(std::vector<uint8_t>{1, 2, 3}));
 }
 

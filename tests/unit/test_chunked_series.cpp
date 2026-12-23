@@ -583,6 +583,80 @@ TEST(ChunkedLineSeries, VisiblePointsReachTheEdgesAndKeepPeaks)
     EXPECT_TRUE(std::binary_search(p.begin(), p.end(), 40'124u));
 }
 
+// A NaN before a time jump keeps the line from crossing the jump, however far
+// it is zoomed out and although its bucket holds samples too.
+TEST(ChunkedLineSeries, ALineBreakAtATimeJumpSurvivesZoomingOut)
+{
+    constexpr double NaN = std::numeric_limits<double>::quiet_NaN();
+    for (const bool lod : {true, false})
+    {
+        SCOPED_TRACE(lod);
+        ChunkedLineSeries s;
+        s.enable_lod(lod);
+        double t = 0.0;
+        // Three stretches of 1 kHz with 100 s between them.
+        for (const int count : {50'003, 70'001, 60'005})
+        {
+            if (t > 0.0)
+            {
+                s.append(t, NaN);
+                t += 100.0;
+            }
+            for (int i = 0; i < count; ++i, t += 1e-3)
+                s.append(t, std::sin(t));
+        }
+        const auto breaks = [&](std::size_t budget)
+        {
+            const auto points = s.visible_points(-1.0, t + 1.0, budget);
+            EXPECT_LE(points.size(), budget);
+            int    found = 0;
+            double last  = NaN;   // time of the sample before, NaN after a break
+            for (const std::size_t i : points)
+            {
+                if (std::isnan(s.y_at(i)))
+                {
+                    ++found;
+                    last = NaN;
+                    continue;
+                }
+                EXPECT_FALSE(s.x_at(i) - last > 50.0) << "the line crosses a jump at " << last;
+                last = s.x_at(i);
+            }
+            return found;
+        };
+        EXPECT_EQ(breaks(1000), 2);
+        EXPECT_EQ(breaks(100), 2);
+
+        // Also with the first jump gone and one more at the end.
+        s.erase_before(120.0);
+        s.append(t, NaN);
+        t += 100.0;
+        for (int i = 0; i < 1000; ++i, t += 1e-3)
+            s.append(t, 0.0);
+        EXPECT_EQ(breaks(1000), 2);
+    }
+}
+
+// Samples that are missing here and there are narrower than what is shown: they
+// do not tear a dense line apart, and never cost more points than asked for.
+TEST(ChunkedLineSeries, ShortDropoutsDoNotTearAZoomedOutLine)
+{
+    constexpr float NaN = std::numeric_limits<float>::quiet_NaN();
+    for (const int every : {2, 7, 50})
+    {
+        SCOPED_TRACE(every);
+        ChunkedLineSeries s;
+        for (int i = 0; i < 200'000; ++i)
+            s.append(static_cast<float>(i),
+                     i > 0 && i % every == 0 ? NaN : std::sin(0.1f * static_cast<float>(i)));
+        const auto points = s.visible_points(0.0, 200'000.0, 1000);
+        EXPECT_LE(points.size(), 1000u);
+        EXPECT_GT(points.size(), 500u);
+        for (const std::size_t i : points)
+            EXPECT_FALSE(std::isnan(s.y_at(i))) << i;
+    }
+}
+
 TEST(ChunkedLineSeries, UnsortedXIsShownWhole)
 {
     ChunkedLineSeries  s;

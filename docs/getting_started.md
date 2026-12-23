@@ -43,9 +43,9 @@ cmake --build build -j$(nproc)
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `SPECTRA_USE_GLFW` | `ON` | Enable GLFW windowing adapter |
-| `SPECTRA_USE_FFMPEG` | `OFF` | Enable video export via ffmpeg pipe |
-| `SPECTRA_USE_EIGEN` | `OFF` | Enable Eigen vector adapters |
+| `SPECTRA_USE_GLFW` | `ON` | GLFW windowing (turn off only for `SPECTRA_USE_SDL3=ON`) |
+| `SPECTRA_USE_FFMPEG` | `ON` | Enable video export via ffmpeg pipe |
+| `SPECTRA_USE_EIGEN` | `ON` | Enable Eigen vector adapters |
 | `SPECTRA_BUILD_EXAMPLES` | `ON` | Build example programs |
 | `SPECTRA_BUILD_TESTS` | `ON` | Build unit tests and benchmarks |
 | `SPECTRA_BUILD_BENCHMARKS` | `OFF` | Build performance benchmarks |

@@ -203,6 +203,14 @@ std::vector<uint8_t> points_slice(std::span<const uint8_t> bytes, size_t first, 
 // points (NaN equals NaN).
 bool same_points(std::span<const uint8_t> a, std::span<const uint8_t> b);
 
+// Where line or scatter @p series holds the points of encode_points() buffer
+// @p points: from @p first on, else the nearest place before it (a stream
+// drops points at the front, so a point only moves down).  Nothing when it
+// does not hold them, or the buffer is of another type.
+std::optional<size_t> find_points(const Series&            series,
+                                  std::span<const uint8_t> points,
+                                  size_t                   first);
+
 // Writes encode_points() buffer @p points over the points from @p first on of
 // samples buffer @p bytes, in place.  False, the bytes unchanged, when the
 // types differ, the range reaches past the last point, or an axis would need

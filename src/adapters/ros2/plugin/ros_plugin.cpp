@@ -224,9 +224,11 @@ void RosPlugin::attach_window(WindowHost& window)
             "ROS attach window",
             [&]
             {
-                auto& added = windows_[id] = std::make_unique<RosPluginWindow>(*this, window);
-                if (switched_off_)
-                    added->apply_panels(*std::exchange(switched_off_, std::nullopt));
+                const auto before = switched_off_.extract(id);
+                windows_[id] =
+                    std::make_unique<RosPluginWindow>(*this,
+                                                      window,
+                                                      before.empty() ? nullptr : &before.mapped());
             });
 }
 
@@ -235,16 +237,19 @@ void RosPlugin::detach_window(WindowHost& window)
     auto it = windows_.find(window.window_id());
     if (it == windows_.end())
         return;
-    if (keeps_last_session_)
-        guarded(errors_,
-                "ROS last session",
-                [&]
+    guarded(errors_,
+            "ROS last session",
+            [&]
+            {
+                RosPluginWindow& w    = *it->second;
+                LeftWindow       left = {.session = w.capture_session()};
+                if (keeps_last_session_)
                 {
-                    RosPluginWindow& w       = *it->second;
-                    left_windows_[it->first] = {w.capture_session(),
-                                                w.capture_figures(),
-                                                w.has_figures()};
-                });
+                    left.figures     = w.capture_figures();
+                    left.has_figures = w.has_figures();
+                }
+                left_windows_[it->first] = std::move(left);
+            });
     std::unique_ptr<RosPluginWindow> gone = std::move(it->second);
     windows_.erase(it);
     if (scene_owner_ == gone.get())
@@ -259,16 +264,19 @@ void RosPlugin::detach_window(WindowHost& window)
         return;
 
     const auto left = std::exchange(left_windows_, {});
-    switched_off_   = left.begin()->second.session;
+    switched_off_.clear();
+    for (const auto& [id, w] : left)
+        switched_off_[id] = w.session;
     // Not when the app closed the figures first: the last write has them.
-    if (std::ranges::none_of(left, [](const auto& w) { return w.second.has_figures; }))
+    if (!keeps_last_session_
+        || std::ranges::none_of(left, [](const auto& w) { return w.second.has_figures; }))
         return;
     std::vector<RosSession> figures;
     for (const auto& [id, w] : left)
         figures.insert(figures.end(), w.figures.begin(), w.figures.end());
     guarded(errors_,
             "ROS last session",
-            [&] { save_last_session(*switched_off_, std::move(figures)); });
+            [&] { save_last_session(left.begin()->second.session, std::move(figures)); });
 }
 
 void RosPlugin::keep_last_session()

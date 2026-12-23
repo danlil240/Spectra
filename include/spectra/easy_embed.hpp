@@ -167,7 +167,7 @@ inline RenderedImage render_to_image(EmbedSurface& surface)
     RenderedImage img;
     img.width  = w;
     img.height = h;
-    img.data.resize(w * h * 4);
+    img.data.resize(size_t{w} * h * 4);
 
     if (!surface.render_to_buffer(img.data.data()))
     {

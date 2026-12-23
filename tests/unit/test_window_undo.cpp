@@ -1070,7 +1070,7 @@ TEST(WindowUndo, PointsUndoLeavesOtherSamplesAlone)
                                }));
     const auto req = answer(w.ops, w.b, 7);
     ASSERT_EQ(req.ops.size(), 1u);
-    EXPECT_TRUE(req.ops[0].undoes.empty());
+    EXPECT_FALSE(req.ops[0].was.empty());   // what the backend checks
     EXPECT_GT(w.mgr.memory_bytes(), 0u);
 
     const std::vector<float> other(line->point_count(), 5.f);

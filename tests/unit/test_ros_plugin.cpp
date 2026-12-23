@@ -833,6 +833,78 @@ TEST_F(RosPluginTest, LiveLinesGoOnInAnotherWindow)
     EXPECT_EQ(loader.status()[0].problem, "");
 }
 
+// Every window keeps its own clock, history and panels while the add-on is
+// switched off, in the main app and as an application of its own.
+TEST_F(RosPluginTest, SwitchKeepsTheSettingsOfEveryWindow)
+{
+    const auto settings = [this](int i)
+    { return ui_[i]->addon_settings.capture(AddonSettings::Target::File)["ROS 2"]; };
+    for (const bool as_app : {false, true})
+    {
+        SCOPED_TRACE(as_app ? "application" : "main app");
+        host_.args.reset();
+        if (as_app)
+            host_.args = std::vector<std::string>{"--no-restore"};
+        NativePluginLoader& loader = load();
+        loader.attach_window(window(0));
+        loader.attach_window(window(1));
+        for (const int i : {0, 1})
+        {
+            pass(i);
+            ui_[i]->addon_settings.restore(
+                {{"ROS 2",
+                  std::string(R"({"version": 3, "time_source": "header-stamp", "history_s": )")
+                      + (i == 0 ? "120.0" : "60.0") + "}"}});
+            ui_[i]->app_shell->panels().set_visible(i == 0 ? "ros.node_graph" : "ros.log_viewer",
+                                                    true);
+        }
+        const std::string              set[]    = {settings(0), settings(1)};
+        const std::vector<std::string> panels[] = {shown_panels(0), shown_panels(1)};
+        ASSERT_NE(set[0], set[1]);
+        ASSERT_NE(set[1].find("header-stamp"), std::string::npos) << set[1];
+        ASSERT_TRUE(loader.set_enabled("ROS 2", false));
+        pass(0);
+        pass(1);
+        ASSERT_TRUE(loader.set_enabled("ROS 2", true));
+        for (const int i : {0, 1})
+        {
+            SCOPED_TRACE(i);
+            pass(i);
+            EXPECT_EQ(settings(i), set[i]);
+            EXPECT_EQ(shown_panels(i), panels[i]);
+        }
+        EXPECT_EQ(loader.status()[0].problem, "");
+        loader.shutdown();
+    }
+}
+
+// A tab dragged to another window while its bag is still read: the plot is
+// filled there.
+TEST_F(RosPluginTest, BagLineMovedWhileLoadingIsFilledInTheOtherWindow)
+{
+    const auto bag = float64_test_bag::write("plugin_moved", "/b/moved", {1, 2, 3});
+    ASSERT_FALSE(bag.storage.empty());
+    host_.args                 = std::vector<std::string>{bag.folder, "--topics", "/b/moved"};
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    loader.attach_window(window(1));
+    pass(0);
+    LineSeries* line = first_line(0);
+    ASSERT_NE(line, nullptr);
+    ASSERT_EQ(line->point_count(), 0u);   // asked for in this pass
+    const FigureId id = ui_[0]->fig_mgr->active_index();
+    ui_[1]->fig_mgr->add_figure(id, ui_[0]->fig_mgr->remove_figure(id));
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (line->point_count() < 3 && std::chrono::steady_clock::now() < until)
+    {
+        pass(0);
+        pass(1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    EXPECT_EQ(line->point_count(), 3u);
+    EXPECT_EQ(loader.status()[0].problem, "");
+}
+
 // A plugin of the main app restores nothing and writes no session.
 TEST_F(RosPluginTest, MainAppKeepsNoLastSession)
 {

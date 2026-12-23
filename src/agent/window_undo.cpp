@@ -279,6 +279,12 @@ bool WindowUndo::structure_edited(uint64_t                   id,
                          why);
         return refuse();
     }
+    // The backend writes points only over those the edit overwrote: a stream
+    // may move or drop them before the op arrives.  They are what the op's
+    // inverse (the step lists them last to first) puts back.
+    for (size_t i = 0; i < fresh.size() && i < step->ops.size(); ++i)
+        if (ipc::SeriesOp& op = fresh[fresh.size() - 1 - i]; op.kind == ipc::SeriesOp::Kind::Points)
+            op.was = step->ops[i].samples.front();
     // Unmarked: pushed() marks them with the other figures' of this step.
     ops_.queue(id, fresh, false);
     if (waiting != deferred_.end())
@@ -320,6 +326,7 @@ void WindowUndo::flip(Step& step)
     ops_.mark();
 
     std::vector<ipc::SeriesOp> fresh = touches_.fresh(step.figure, step.stamp, step.ops);
+    ipc::follow_points(*fig, fresh);
     // Points come from the figure, which shows the shadow unless flips wait:
     // no copy of whole series.
     const bool          alone = waiting == deferred_.end() && points_alone(fresh);

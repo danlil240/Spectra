@@ -618,6 +618,10 @@ class Renderer
         // scale forces a re-upload.
         ScaleType upload_xscale = ScaleType::Linear;
         ScaleType upload_yscale = ScaleType::Linear;
+        // Series::change_generation() of the last upload (0: never).  The
+        // series' dirty flag is cleared by the first renderer that uploads it;
+        // the others see by this that they have not.
+        uint64_t uploaded_generation = 0;
         // Upload skip optimisation (WS-5.2)
         uint64_t data_generation = 0;   // Monotonic counter; incremented when data changes
         // 3D series: centroid (data space) for the back-to-front order, and the

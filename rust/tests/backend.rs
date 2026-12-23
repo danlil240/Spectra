@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use spectra_plot::*;
 
@@ -428,7 +428,8 @@ fn backend_animation_ticks() {
             let _ = line.set_data(&[0.0, 1.0], &[0.0, frame.t as f64]);
         })
         .unwrap();
-    fig.show().unwrap();
+    // Without a window: where none can open (no display), the animation would
+    // end with it.
     s.sleep(Duration::from_millis(800)).unwrap();
     anim.stop().unwrap();
     assert!(!anim.is_running());
@@ -448,7 +449,35 @@ fn backend_animation_ticks() {
     let t = *last_t.lock().unwrap();
     assert!((0.3..0.6).contains(&t), "last frame at t={t}");
     short.stop().unwrap();
-    fig.close_window().unwrap();
+}
+
+#[test]
+fn an_animation_ends_with_its_window() {
+    let Some((s, _g)) = session() else { return };
+    let fig = s.figure("anim window").unwrap();
+    let line = fig
+        .subplot(1, 1, 1)
+        .unwrap()
+        .line(&[0.0, 1.0], &[0.0, 1.0])
+        .unwrap();
+    let anim = fig
+        .animate(60.0, 0.0, move |frame| {
+            let _ = line.set_data(&[0.0, 1.0], &[0.0, frame.t as f64]);
+        })
+        .unwrap();
+    fig.show().unwrap();
+    s.sleep(Duration::from_millis(500)).unwrap();
+    if fig.is_visible() {
+        assert!(anim.is_running());
+        fig.close_window().unwrap();
+    }
+    // Closed here, or by itself where no window can open (no display).
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while anim.is_running() && Instant::now() < deadline {
+        s.sleep(Duration::from_millis(20)).unwrap();
+    }
+    assert!(!anim.is_running());
+    assert!(!fig.is_visible());
 }
 
 #[test]

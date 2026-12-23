@@ -53,7 +53,7 @@ namespace spectra::ipc
 //    (Samples: none; Points: not one doc::encode_points() buffer).  A Points
 //    op rewrites the series' samples when @p samples keeps them (refused
 //    when the points are not of its type or reach past its last point), and
-//    changes nothing else; Samples replaces them.  A Points op with `undoes`
+//    changes nothing else; Samples replaces them.  A Points op with `was`
 //    is refused when the points there are others.
 bool apply_ops(std::vector<uint8_t>&       doc,
                std::vector<FigureSamples>* samples,
@@ -76,7 +76,7 @@ bool apply_ops(FigureDocument& d, std::span<const SeriesOp> ops, std::string* er
 //  - Layout: a Layout of the structure before; an axes it removed comes
 //    back with its state and annotations.
 //  - Samples: a Samples with the series' samples before; Points: a Points
-//    with the points it overwrote (and `undoes`, the op's own).  Both refused
+//    with the points it overwrote (and `was`, the op's own).  Both refused
 //    when @p before does not keep the series' samples (or those points).
 bool invert_ops(const FigureDocument&     before,
                 std::span<const SeriesOp> ops,
@@ -118,6 +118,12 @@ bool apply_ops(Figure&                             figure,
                OpsMode                             mode,
                std::string*                        error   = nullptr,
                std::vector<std::unique_ptr<Axes>>* dropped = nullptr);
+
+// Gives each Points op of @p ops with `was` the index where its series in
+// @p figure holds those points now: a stream that drops points at the front
+// moves the others down.  An op whose points are not there keeps its index
+// (apply_ops() refuses it).
+void follow_points(const Figure& figure, std::span<SeriesOp> ops);
 
 // The op that creates @p series again where it is in @p figure, with its
 // node ID, properties and samples (the undo of a Remove).  False when the

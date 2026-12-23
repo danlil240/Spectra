@@ -619,6 +619,7 @@ unpacked archive, searched last):
   "build_id": "<SPECTRA_BUILD_ID>",
   "requires_env": {"ROS_DISTRO": "jazzy"},
   "requires_hint": "ROS 2 jazzy: source /opt/ros/jazzy/setup.bash",
+  "env_libraries": {"RMW_IMPLEMENTATION": "lib*.so"},
   "file_extensions": ["db3", "mcap"],
   "opens_directories": true,
   "description": "ROS 2 topics, TF, 3D scene, bags, parameters and services"
@@ -627,7 +628,10 @@ unpacked archive, searched last):
 
 The library is opened only when `build_id` matches and every `requires_env`
 variable has its value; otherwise the Plugins panel shows why it was not
-loaded (`requires_hint` says how to set the variables). `file_extensions` and `opens_directories` let the command line accept
+loaded (`requires_hint` says how to set the variables). `env_libraries` lists
+variables that name a library which the plugin's own libraries load (`*` is the
+value): when one is set and that library is not on `LD_LIBRARY_PATH`, the plugin
+is not opened either. `file_extensions` and `opens_directories` let the command line accept
 those files and folders.
 
 ### Entry point and lifetime

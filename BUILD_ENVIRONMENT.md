@@ -398,7 +398,7 @@ binaries.
 |------|---------|----------|-------------|
 | `SPECTRA_USE_GLFW` | ON | `libwayland-dev`, X11 headers | GLFW windowing (fetched automatically) |
 | `SPECTRA_USE_SDL3` | OFF | — | SDL3 windowing (mutually exclusive with GLFW) |
-| `SPECTRA_USE_IMGUI` | ON | GLFW or SDL3 | Dear ImGui UI (fetched automatically) |
+| `SPECTRA_USE_IMGUI` | ON | GLFW or SDL3 | Dear ImGui UI (fetched automatically). Required, with one of GLFW and SDL3; only the wasm build goes without |
 | `SPECTRA_USE_FFMPEG` | ON | `ffmpeg` in PATH at runtime | Video export via ffmpeg pipe |
 | `SPECTRA_USE_EIGEN` | ON | `libeigen3-dev` | Eigen3 vector adapters |
 | `SPECTRA_USE_QT` | OFF | `qt6-base-dev` | Qt6 adapter for embedding |

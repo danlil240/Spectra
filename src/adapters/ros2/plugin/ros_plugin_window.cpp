@@ -216,7 +216,8 @@ void draw_guarded(PluginErrors& errors, const char* where, Fn&& fn)
 
 }   // namespace
 
-RosPluginWindow::RosPluginWindow(RosPlugin& plugin, WindowHost& host) : plugin_(plugin), host_(host)
+RosPluginWindow::RosPluginWindow(RosPlugin& plugin, WindowHost& host, const RosSavedState* before)
+    : plugin_(plugin), host_(host)
 {
     plots_ = std::make_unique<RosLivePlots>(plugin_.core(), plugin_.origin_ns());
     plots_->set_lost_handler([&plugin](uint64_t instance, const RosPlotSpec& spec)
@@ -335,6 +336,9 @@ RosPluginWindow::RosPluginWindow(RosPlugin& plugin, WindowHost& host) : plugin_(
                                      BindingResult{},
                                      [&] { return resolve_binding(uri, series, figure); });
             });
+        // Before those of the window's file: it may be another file by now.
+        if (before)
+            apply_panels(*before);
         host_.add_file_settings(
             RosPlugin::kName,
             [this, &errors](AddonSettings::Target target)

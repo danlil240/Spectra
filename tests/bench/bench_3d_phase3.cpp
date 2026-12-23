@@ -22,7 +22,7 @@ static SurfaceGrid make_surface(int nx, int ny, float x0, float x1, float y0, fl
     g.ny = ny;
     g.x.resize(nx);
     g.y.resize(ny);
-    g.z.resize(nx * ny);
+    g.z.resize(static_cast<size_t>(nx) * ny);
     for (int i = 0; i < nx; ++i)
         g.x[i] = x0 + (x1 - x0) * static_cast<float>(i) / (nx - 1);
     for (int j = 0; j < ny; ++j)

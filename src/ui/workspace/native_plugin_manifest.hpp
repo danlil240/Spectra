@@ -19,6 +19,7 @@ namespace spectra
 //   "name": "ROS 2", "kind": "native", "library": "libspectra_ros.so",
 //   "version": "0.5.0", "build_id": "<SPECTRA_BUILD_ID>",
 //   "requires_env": { "ROS_DISTRO": "jazzy" },
+//   "env_libraries": { "RMW_IMPLEMENTATION": "lib*.so" },
 //   "file_extensions": ["db3"], "opens_directories": true,
 //   "description": "..."
 // }
@@ -31,7 +32,11 @@ struct NativePluginManifest
     std::string                                      description;
     std::string                                      manifest_path;
     std::vector<std::pair<std::string, std::string>> requires_env;
-    std::string                                      requires_hint;     // how to set requires_env
+    std::string                                      requires_hint;   // how to set requires_env
+    // Variables that name a library the plugin's own libraries load (* is the
+    // value).  It must be on LD_LIBRARY_PATH when the variable is set: a missing
+    // one may end the process while the plugin is opened.
+    std::vector<std::pair<std::string, std::string>> env_libraries;
     std::vector<std::string>                         file_extensions;   // lower case, no dot
     bool                                             opens_directories = false;
     // spectra-window (the windows of Python and Rust programs) loads it too;

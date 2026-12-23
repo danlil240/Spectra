@@ -122,6 +122,20 @@ summarise the main changes rather than listing every commit.
 - The example launch files in `examples/ros2_launch` passed `--window`, which `spectra-ros` does not
   have, and several topics as one argument it could not read. They now plot what they say; their
   `window` argument is gone.
+- A line broken by NaN at a jump in time was drawn across the jump when it was zoomed out (lines of
+  chunked series, such as live streams and flight logs).
+- A ROS bag plot stayed empty when its tab was moved to another window while the bag was still being read.
+- Switching the ROS 2 add-on off and on again closed its panels in every window; in `spectra-ros`, in
+  every window but the first.
+- Spectra ended at the start when `RMW_IMPLEMENTATION` named a ROS middleware that is not installed.
+  It now starts without the ROS 2 add-on, and the Plugins panel says what is missing.
+- A figure shown in two embedded views at once was drawn in only one of them, or without its latest
+  changes.
+- A value edited in the data editor, or its undo and redo, could change another sample when a live
+  stream dropped old samples at the same moment. It now changes the sample that was meant, or nothing
+  when that one is gone.
+- CMake stops with an explanation when `SPECTRA_USE_IMGUI` or every window backend is off. Such a build
+  never compiled.
 
 ## [0.7.0] - 2026-12-22
 

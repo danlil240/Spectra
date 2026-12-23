@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -50,6 +51,9 @@ class RosPluginBag
     // for all windows: a line stays the bag's when its tab goes to another.
     std::map<uint64_t, RosPlotSpec>&       lines() { return lines_; }
     const std::map<uint64_t, RosPlotSpec>& lines() const { return lines_; }
+    // Those of them that are still empty, as the window that read their data no
+    // longer had them: the window that has one reads it again.
+    std::set<uint64_t>& unread() { return unread_; }
 
     // Once per process tick: the player's step, and the playhead to the panels.
     void advance(double dt);
@@ -70,6 +74,7 @@ class RosPluginBag
     uint64_t                generation_ = 0;
 
     std::map<uint64_t, RosPlotSpec> lines_;
+    std::set<uint64_t>              unread_;
 };
 
 // The storage file of a bag folder (its first .db3 or .mcap); empty when none.

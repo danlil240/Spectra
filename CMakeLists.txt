@@ -161,6 +161,12 @@ endif()
 option(SPECTRA_USE_GLFW    "Enable GLFW windowing adapter"       ON)
 option(SPECTRA_USE_SDL3    "Enable SDL3 windowing adapter"        OFF)
 option(SPECTRA_USE_IMGUI   "Enable Dear ImGui menu bar/settings" ON)
+if(NOT EMSCRIPTEN AND NOT (SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3)))
+    message(FATAL_ERROR "Spectra needs SPECTRA_USE_IMGUI=ON and a windowing backend "
+                        "(SPECTRA_USE_GLFW=ON or SPECTRA_USE_SDL3=ON); it does not compile without "
+                        "them. To run without a window, set SPECTRA_HEADLESS=1. For the data model "
+                        "alone, build only the target spectra-core.")
+endif()
 option(SPECTRA_USE_QT      "Enable Qt adapter scaffolding"        OFF)
 option(SPECTRA_USE_FFMPEG  "Enable video export via ffmpeg pipe"  ON)
 option(SPECTRA_USE_EIGEN   "Enable Eigen vector adapters"         ON)

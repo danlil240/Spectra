@@ -385,6 +385,7 @@ set(SPECTRA_UNIT_TESTS
     test_series_columns
     test_double_samples
     test_mapped_file
+    test_line_breaks
     test_minmax_levels
     test_chunked_series
     test_chunked_autoscale

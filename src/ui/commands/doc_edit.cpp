@@ -591,6 +591,7 @@ bool flip_ops(Figure&                             fig,
     // The ops that still apply, one by one, to the figure as it is now; with
     // the samples of the series whose inverse needs them: one a Remove takes
     // out (the Create that undoes it), a Samples' or a Points'.
+    ipc::follow_points(fig, ops);
     ipc::FigureDocument before;
     before.doc        = ipc::encode_figure_doc(fig);
     const auto listed = ipc::figure_series(fig);

@@ -1545,6 +1545,13 @@ const Figure* FigureStore::live_figure(uint64_t figure_id)
 
 // --- A window's ops ---
 
+void FigureStore::follow_points(uint64_t figure_id, std::span<ipc::SeriesOp> ops)
+{
+    std::lock_guard lock(mu_);
+    if (const FigureData* fd = owned(figure_id))
+        ipc::follow_points(*fd->live, ops);
+}
+
 bool FigureStore::apply_ops(uint64_t                       figure_id,
                             std::span<const ipc::SeriesOp> ops,
                             std::string*                   why)

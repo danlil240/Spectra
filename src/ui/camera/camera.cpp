@@ -373,26 +373,25 @@ void Camera::reset()
 
 void Camera::update_position_from_orbit()
 {
-    float az_rad = deg_to_rad(azimuth);
-    float el_rad = deg_to_rad(elevation);
+    const float az_rad = deg_to_rad(azimuth);
+    const float el_rad = deg_to_rad(elevation);
 
-    float cos_el = std::cos(el_rad);
+    // Floats, as the angles are; vec3 stores them as doubles.
+    const float along  = distance * std::cos(el_rad) * std::cos(az_rad);
+    const float across = distance * std::cos(el_rad) * std::sin(az_rad);
+    const float height = distance * std::sin(el_rad);
 
     vec3 offset;
     if (up_axis == UpAxis::Z)
     {
         // Z-up (default): azimuth rotates in XY plane, elevation lifts toward +Z
-        offset = {distance * cos_el * std::cos(az_rad),
-                  distance * cos_el * std::sin(az_rad),
-                  distance * std::sin(el_rad)};
+        offset = {along, across, height};
         up     = {0.0f, 0.0f, 1.0f};
     }
     else
     {
         // Y-up: azimuth rotates in XZ plane, elevation lifts toward +Y
-        offset = {distance * cos_el * std::cos(az_rad),
-                  distance * std::sin(el_rad),
-                  distance * cos_el * std::sin(az_rad)};
+        offset = {along, height, across};
         up     = {0.0f, 1.0f, 0.0f};
     }
 

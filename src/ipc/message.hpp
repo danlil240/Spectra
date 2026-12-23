@@ -555,10 +555,11 @@ struct SeriesOp
     std::vector<uint16_t> props;
     std::vector<uint8_t>  state;
 
-    // Points of an undo step: the points its edit left there, as `samples`.  A
-    // document whose points are others now (samples dropped at the front or
-    // replaced since) refuses the op.  Not sent.
-    std::vector<uint8_t> undoes;
+    // Points: the points it overwrites, as `samples` (empty: any).  Where the
+    // points are others now (samples dropped at the front or replaced since)
+    // the op is refused; ipc::follow_points() finds where they went.  Sent
+    // with a request, not with STATE_OPS.
+    std::vector<uint8_t> was;
 
     bool operator==(const SeriesOp&) const = default;
 };

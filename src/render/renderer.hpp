@@ -16,6 +16,7 @@
 #include "gpu_command_list.hpp"
 #include "line_geometry.hpp"
 #include "series_type_registry.hpp"
+#include "shape3d_sort.hpp"
 #include "text_fit.hpp"
 #include "text_renderer.hpp"
 
@@ -662,8 +663,12 @@ class Renderer
         // prepare_mesh_sorted_indices).  Uploaded per frame slot so the
         // in-flight frame's copy is never overwritten.
         uint64_t              geometry_serial = 0;
+        TriangleSorter        sorter;
+        uint64_t              sorter_geometry = 0;   // geometry_serial it was given
         std::vector<uint32_t> sorted_indices;
         std::vector<double>   sort_key;
+        std::vector<double>   sort_view;      // key of the last frame, sorted or not
+        vec3                  sort_forward;   // where the camera looked for sort_key
         uint64_t              sorted_version = 0;
         BufferHandle          sorted_index_buffer[FRAME_BUFFER_SLOTS];
         size_t                sorted_index_capacity[FRAME_BUFFER_SLOTS] = {};
@@ -817,9 +822,10 @@ class Renderer
     // transparency changed) and uploads them into this frame slot's sorted
     // index buffer; sets gpu.sorted_ready_slot.  Render thread only.
     // Same for a translucent solid SurfaceSeries / MeshSeries: all of its
-    // triangles (6-float position+normal vertices) as one sorted block.
-    // Skipped above kMaxSortedMeshTriangles (drawn in generation order).
-    static constexpr size_t kMaxSortedMeshTriangles = 262144;
+    // triangles (6-float position+normal vertices) as one sorted block.  With
+    // more triangles than this a sort takes a good part of a frame: while the
+    // camera moves in a window, it is then only done again after a turn.
+    static constexpr size_t kMeshTrianglesSortedEveryFrame = 262144;
     void                    prepare_mesh_sorted_indices(SeriesGpuData&            gpu,
                                                         std::span<const uint32_t> indices,
                                                         std::span<const float>    vertices,
@@ -830,6 +836,11 @@ class Renderer
                                                  const mat4&          model,
                                                  const Camera&        cam,
                                                  size_t               index_count);
+    static TriangleSortView    triangle_sort_view(const mat4& model, const Camera& cam);
+    // Gives gpu.sorter the geometry that was uploaded, unless it has it.
+    static void set_sorter_geometry(SeriesGpuData&            gpu,
+                                    std::span<const uint32_t> indices,
+                                    std::span<const float>    vertices);
     // This pass's back-to-front sorted index buffer when @p transparent and one
     // was prepared, otherwise the series' generation-order index buffer.
     BufferHandle sorted_index_buffer_or(const SeriesGpuData& gpu, bool transparent) const

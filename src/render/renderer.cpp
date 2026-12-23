@@ -29,7 +29,6 @@
 #include "draw/plot_theme.hpp"
 #include "draw/series_look.hpp"
 #include "core/plugin_guard.hpp"
-#include "render/shape3d_sort.hpp"
 
 namespace spectra
 {
@@ -100,6 +99,24 @@ std::vector<double> Renderer::triangle_sort_key(const SeriesGpuData& gpu,
     return key;
 }
 
+TriangleSortView Renderer::triangle_sort_view(const mat4& model, const Camera& cam)
+{
+    return {.model        = model,
+            .eye          = cam.position,
+            .forward      = vec3_normalize(cam.target - cam.position),
+            .orthographic = cam.projection_mode == Camera::ProjectionMode::Orthographic};
+}
+
+void Renderer::set_sorter_geometry(SeriesGpuData&            gpu,
+                                   std::span<const uint32_t> indices,
+                                   std::span<const float>    vertices)
+{
+    if (gpu.sorter_geometry == gpu.geometry_serial)
+        return;
+    gpu.sorter.set_geometry(indices, vertices);
+    gpu.sorter_geometry = gpu.geometry_serial;
+}
+
 void Renderer::upload_sorted_indices(SeriesGpuData& gpu)
 {
     const uint32_t slot = backend_.current_flight_frame() % FRAME_BUFFER_SLOTS;
@@ -138,11 +155,10 @@ void Renderer::prepare_shape3d_sorted_indices(SeriesGpuData&                    
         key.push_back(r.translucent() ? 1.0 : 0.0);
     if (key != gpu.sort_key)
     {
-        const bool ortho   = cam.projection_mode == Camera::ProjectionMode::Orthographic;
-        const vec3 forward = vec3_normalize(cam.target - cam.position);
         gpu.sorted_indices.assign(indices.begin(), indices.end());
-        const auto vertices = series.vertices();
-        const auto shapes   = series.shape_ranges();
+        set_sorter_geometry(gpu, indices, series.vertices());
+        const TriangleSortView view   = triangle_sort_view(model, cam);
+        const auto             shapes = series.shape_ranges();
         // Sort each translucent shape on its own: the 3D pass orders (and may
         // draw) translucent shapes individually, so a shape's index block must
         // stay intact, exactly as if it were its own series.
@@ -155,14 +171,11 @@ void Renderer::prepare_shape3d_sorted_indices(SeriesGpuData&                    
             const size_t shape_end =
                 std::min<size_t>(shapes.size(), static_cast<size_t>(r.first_shape) + r.shape_count);
             for (size_t si = r.first_shape; si < shape_end; ++si)
-                sort_triangles_back_to_front(gpu.sorted_indices,
-                                             shapes[si].first_index,
-                                             shapes[si].index_count,
-                                             vertices,
-                                             model,
-                                             cam.position,
-                                             forward,
-                                             ortho);
+                gpu.sorter.sort(indices,
+                                shapes[si].first_index / 3,
+                                shapes[si].index_count / 3,
+                                view,
+                                gpu.sorted_indices);
         }
         gpu.sort_key = std::move(key);
         ++gpu.sorted_version;
@@ -178,25 +191,27 @@ void Renderer::prepare_mesh_sorted_indices(SeriesGpuData&            gpu,
 {
     if (indices.empty() || indices.size() != gpu.index_count)
         return;   // not uploaded yet (or stale): draw unsorted this frame
-    if (indices.size() / 3 > kMaxSortedMeshTriangles)
-        return;   // too large to re-sort per camera move: draw in generation order
 
-    auto key = triangle_sort_key(gpu, model, cam, indices.size());
+    auto       key    = triangle_sort_key(gpu, model, cam, indices.size());
+    const bool moving = key != gpu.sort_view;
+    gpu.sort_view     = key;
     if (key != gpu.sort_key)
     {
-        const bool ortho   = cam.projection_mode == Camera::ProjectionMode::Orthographic;
-        const vec3 forward = vec3_normalize(cam.target - cam.position);
-        gpu.sorted_indices.assign(indices.begin(), indices.end());
-        sort_triangles_back_to_front(gpu.sorted_indices,
-                                     0,
-                                     gpu.sorted_indices.size(),
-                                     vertices,
-                                     model,
-                                     cam.position,
-                                     forward,
-                                     ortho);
-        gpu.sort_key = std::move(key);
-        ++gpu.sorted_version;
+        const TriangleSortView view = triangle_sort_view(model, cam);
+        // An order from nearly the same direction does until the camera rests: a
+        // few frames always follow the last one that moved it.
+        const bool usable = gpu.sorted_indices.size() == indices.size()
+                            && gpu.sorter_geometry == gpu.geometry_serial
+                            && vec3_dot(view.forward, gpu.sort_forward) > 0.985;   // 10 degrees
+        if (!moving || !usable || indices.size() / 3 <= kMeshTrianglesSortedEveryFrame)
+        {
+            gpu.sorted_indices.resize(indices.size());
+            set_sorter_geometry(gpu, indices, vertices);
+            gpu.sorter.sort(indices, 0, indices.size() / 3, view, gpu.sorted_indices);
+            gpu.sort_key     = std::move(key);
+            gpu.sort_forward = view.forward;
+            ++gpu.sorted_version;
+        }
     }
     upload_sorted_indices(gpu);
 }

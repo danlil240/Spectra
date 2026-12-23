@@ -77,7 +77,7 @@ struct BagSummary
     // Human-readable size string, e.g. "1.24 GB" / "512 KB"
     static std::string format_size(uint64_t bytes);
 
-    // Human-readable absolute time (seconds since epoch → "HH:MM:SS.sss")
+    // Human-readable absolute time (seconds since epoch → "2026-12-24 14:03:59.250 CET")
     static std::string format_time(double seconds_epoch);
 };
 

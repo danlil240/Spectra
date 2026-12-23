@@ -32,8 +32,9 @@ size_t next_power_of_two(size_t n)
     return p;
 }
 
-// In-place iterative Cooley-Tukey radix-2 DIT FFT
-void fft_radix2(std::vector<std::complex<float>>& buf)
+// In-place iterative Cooley-Tukey radix-2 DIT FFT.  Double precision: float
+// rounding would limit the dynamic range of a spectrum in dB.
+void fft_radix2(std::vector<std::complex<double>>& buf)
 {
     const size_t N = buf.size();
     if (N <= 1)
@@ -53,25 +54,60 @@ void fft_radix2(std::vector<std::complex<float>>& buf)
             std::swap(buf[i], buf[j]);
     }
 
+    // Rotation factors, each computed directly so that no error accumulates.
+    std::vector<std::complex<double>> rotation(N / 2);
+    for (size_t j = 0; j < N / 2; ++j)
+    {
+        const double angle = -2.0 * M_PI * static_cast<double>(j) / static_cast<double>(N);
+        rotation[j]        = {std::cos(angle), std::sin(angle)};
+    }
+
     // Butterfly stages
     for (size_t len = 2; len <= N; len <<= 1)
     {
-        const float angle = -2.0f * static_cast<float>(M_PI) / static_cast<float>(len);
-        const std::complex<float> wn(std::cos(angle), std::sin(angle));
-
+        const size_t stride = N / len;
         for (size_t i = 0; i < N; i += len)
         {
-            std::complex<float> w(1.0f, 0.0f);
             for (size_t j = 0; j < len / 2; ++j)
             {
-                std::complex<float> u = buf[i + j];
-                std::complex<float> v = buf[i + j + len / 2] * w;
-                buf[i + j]            = u + v;
-                buf[i + j + len / 2]  = u - v;
-                w *= wn;
+                const std::complex<double> u = buf[i + j];
+                const std::complex<double> v = buf[i + j + len / 2] * rotation[j * stride];
+                buf[i + j]                   = u + v;
+                buf[i + j + len / 2]         = u - v;
             }
         }
     }
+}
+
+// The usual step of increasing times, or 0 when there is none.  Pauses do not
+// count, and the mean of the steps near the median evens out times that were
+// rounded to float.
+double typical_step(std::span<const float> x)
+{
+    std::vector<double> steps;
+    steps.reserve(x.size());
+    for (size_t i = 1; i < x.size(); ++i)
+    {
+        const double d = static_cast<double>(x[i]) - static_cast<double>(x[i - 1]);
+        if (std::isfinite(d) && d > 0.0)
+            steps.push_back(d);
+    }
+    if (steps.empty())
+        return 0.0;
+    const auto mid = steps.begin() + static_cast<std::ptrdiff_t>(steps.size() / 2);
+    std::nth_element(steps.begin(), mid, steps.end());
+    const double median = *mid;
+    double       sum    = 0.0;
+    size_t       count  = 0;
+    for (double d : steps)
+    {
+        if (d >= 0.5 * median && d <= 1.5 * median)
+        {
+            sum += d;
+            ++count;
+        }
+    }
+    return sum / static_cast<double>(count);
 }
 
 template <class LogFn>
@@ -719,9 +755,9 @@ void DataTransform::apply_fft(std::span<const float> x_in,
     const size_t N = next_power_of_two(n);
 
     // Fill complex buffer (real signal, zero imaginary)
-    std::vector<std::complex<float>> buf(N, {0.0f, 0.0f});
-    double                           window_sum = 0.0;
-    const double                     denom_w    = (n > 1) ? static_cast<double>(n - 1) : 1.0;
+    std::vector<std::complex<double>> buf(N, {0.0, 0.0});
+    double                            window_sum = 0.0;
+    const double                      denom_w    = (n > 1) ? static_cast<double>(n - 1) : 1.0;
     for (size_t i = 0; i < n; ++i)
     {
         double sample = std::isfinite(y_in[i]) ? static_cast<double>(y_in[i]) : mean_y;
@@ -731,7 +767,7 @@ void DataTransform::apply_fft(std::span<const float> x_in,
         if (params_.fft_hann_window && n > 1)
             w = 0.5 * (1.0 - std::cos(2.0 * M_PI * static_cast<double>(i) / denom_w));
         window_sum += w;
-        buf[i] = {static_cast<float>(sample * w), 0.0f};
+        buf[i] = {sample * w, 0.0};
     }
 
     // In-place FFT
@@ -741,8 +777,7 @@ void DataTransform::apply_fft(std::span<const float> x_in,
     const size_t out_n = N / 2 + 1;
     // Normalize by the coherent window sum (equals n for rectangular window;
     // compensates for Hann window's 0.5 coherent gain).
-    const float inv_n =
-        (window_sum > 0.0) ? static_cast<float>(1.0 / window_sum) : (1.0f / static_cast<float>(n));
+    const double inv_n = 1.0 / (window_sum > 0.0 ? window_sum : static_cast<double>(n));
 
     // Calculate sampling rate: use explicit parameter if provided, otherwise infer in double
     double sample_rate = 1.0;   // default fallback
@@ -750,25 +785,9 @@ void DataTransform::apply_fft(std::span<const float> x_in,
     {
         sample_rate = static_cast<double>(params_.fft_sample_rate);
     }
-    else if (x_in.size() >= 2)
+    else if (const double dt = typical_step(x_in); dt > 0.0)
     {
-        double dt_sum   = 0.0;
-        size_t dt_count = 0;
-        for (size_t i = 1; i < x_in.size(); ++i)
-        {
-            const double d = static_cast<double>(x_in[i]) - static_cast<double>(x_in[i - 1]);
-            if (std::isfinite(d) && d > 0.0)
-            {
-                dt_sum += d;
-                ++dt_count;
-            }
-        }
-        if (dt_count > 0)
-        {
-            const double dt = dt_sum / static_cast<double>(dt_count);
-            if (dt > 0.0)
-                sample_rate = 1.0 / dt;
-        }
+        sample_rate = 1.0 / dt;
     }
 
     const double freq_step = sample_rate / static_cast<double>(N);
@@ -780,21 +799,22 @@ void DataTransform::apply_fft(std::span<const float> x_in,
     {
         x_out[i] = static_cast<float>(static_cast<double>(i) * freq_step);
 
-        float mag = std::abs(buf[i]) * inv_n;
+        double mag = std::abs(buf[i]) * inv_n;
         // Double the magnitude for non-DC, non-Nyquist bins (energy from negative freqs)
         if (i > 0 && i < N / 2)
         {
-            mag *= 2.0f;
+            mag *= 2.0;
         }
 
         if (params_.fft_db)
         {
             // Convert to dB: 20*log10(mag), floor at -200 dB
-            y_out[i] = (mag > 0.0f) ? 20.0f * std::log10(mag) : -200.0f;
+            y_out[i] =
+                mag > 0.0 ? static_cast<float>(std::max(20.0 * std::log10(mag), -200.0)) : -200.0f;
         }
         else
         {
-            y_out[i] = mag;
+            y_out[i] = static_cast<float>(mag);
         }
     }
 }
@@ -1320,46 +1340,6 @@ const char* transform_type_name(TransformType type)
 namespace
 {
 
-// Double-precision radix-2 DIT FFT (the float one above would limit the dynamic
-// range of a spectrogram in dB).
-void fft_radix2_d(std::vector<std::complex<double>>& buf)
-{
-    const size_t N = buf.size();
-    if (N <= 1)
-        return;
-
-    for (size_t i = 1, j = 0; i < N; ++i)
-    {
-        size_t bit = N >> 1;
-        while (j & bit)
-        {
-            j ^= bit;
-            bit >>= 1;
-        }
-        j ^= bit;
-        if (i < j)
-            std::swap(buf[i], buf[j]);
-    }
-
-    for (size_t len = 2; len <= N; len <<= 1)
-    {
-        const double angle = -2.0 * M_PI / static_cast<double>(len);
-        for (size_t i = 0; i < N; i += len)
-        {
-            for (size_t j = 0; j < len / 2; ++j)
-            {
-                // Direct sin/cos per butterfly: no accumulated twiddle error.
-                const std::complex<double> w(std::cos(angle * static_cast<double>(j)),
-                                             std::sin(angle * static_cast<double>(j)));
-                const std::complex<double> u = buf[i + j];
-                const std::complex<double> v = buf[i + j + len / 2] * w;
-                buf[i + j]                   = u + v;
-                buf[i + j + len / 2]         = u - v;
-            }
-        }
-    }
-}
-
 struct SpectralPlan
 {
     double              fs{0.0};
@@ -1477,7 +1457,7 @@ bool segment_periodogram(const SpectralPlan&                plan,
     for (size_t i = 0; i < plan.seg; ++i)
         buf[i] =
             std::complex<double>((static_cast<double>(y[first + i]) - mean) * plan.window[i], 0.0);
-    fft_radix2_d(buf);
+    fft_radix2(buf);
 
     const size_t half  = plan.nfft / 2;
     const double scale = 1.0 / (plan.fs * plan.window_power);

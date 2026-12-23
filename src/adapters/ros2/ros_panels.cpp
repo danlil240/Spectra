@@ -119,6 +119,7 @@ void RosPanels::stop()
     topic_monitors_.clear();
     diagnostics_->stop();
     topic_list_->set_echo_panel(nullptr);
+    topic_list_->set_echo_factory({});
     topic_echo_.reset();
 }
 
@@ -154,6 +155,17 @@ void RosPanels::wire_callbacks()
 
     // The monitor shows the echo inline.
     topic_list_->set_echo_panel(topic_echo_.get());
+    topic_list_->set_echo_factory(
+        [this](const std::string& topic) -> std::unique_ptr<TopicEchoPanel>
+        {
+            Ros2Bridge* bridge = core_.bridge();
+            // Nobody publishes the topics of a bag.
+            if (!bridge || bag_topic_names_.contains(topic))
+                return nullptr;
+            return std::make_unique<TopicEchoPanel>(bridge->node(),
+                                                    *core_.introspector(),
+                                                    bridge->hub());
+        });
 
     topic_stats_->set_plot_callback(
         [this](const std::string& topic)
@@ -235,6 +247,7 @@ void RosPanels::poll(double now_s, float dt)
         actions_.request_plot_drop(payload, target);
     update_topic_monitors(now_s);
     update_echo_subscription(now_s);
+    topic_list_->release_unused_echoes(now_s);
     node_graph_->tick(dt);
     diagnostics_->poll();
 }

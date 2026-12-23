@@ -228,11 +228,25 @@ class TopicListPanel
 
     // ---------- field tree (rqt-style expand) --------------------------------
 
-    // Wire to an echo panel.  An expanded topic shows its field tree, and the
-    // echo panel supplies the last value of each field once a message arrived.
+    // Wire to an echo panel.  An expanded topic shows its field tree; for the echoed topic
+    // the echo panel supplies the last value of each field once a message arrived.
     // The pointer must outlive this panel.  Pass nullptr to show types only.
     void            set_echo_panel(TopicEchoPanel* ep) { echo_panel_ = ep; }
     TopicEchoPanel* echo_panel() const { return echo_panel_; }
+
+    // Makes the source of the values of an expanded topic that the echo panel does not
+    // show; null when there is none (its last values are greyed then).  A new factory drops
+    // the sources made before.
+    using EchoFactory = std::function<std::unique_ptr<TopicEchoPanel>(const std::string& topic)>;
+    void set_echo_factory(EchoFactory factory);
+
+    // Drops the sources of topics that are no longer on screen.  Call it every frame, also
+    // when the panel is hidden; `now_s` is monotonic.
+    void   release_unused_echoes(double now_s);
+    size_t inline_echo_count() const { return inline_echoes_.size(); }
+
+    // The echo that has the values of a topic now, made on first use; may be null.
+    TopicEchoPanel* echo_for(const std::string& topic_name, const std::string& type_name);
 
     // Expanded field-tree state for render-thread use and tests.
     bool   is_topic_expanded(const std::string& topic_name) const;
@@ -534,6 +548,15 @@ class TopicListPanel
     TopicEchoPanel*                                               echo_panel_{nullptr};
     std::unordered_set<std::string>                               expanded_echo_topics_;
     std::unordered_map<std::string, std::unique_ptr<EchoMessage>> cached_echo_msgs_;
+    bool                                                          values_are_old_{false};
+
+    struct InlineEcho
+    {
+        std::unique_ptr<TopicEchoPanel> panel;
+        double                          last_shown_s{-1.0};
+    };
+    EchoFactory                                 echo_factory_;
+    std::unordered_map<std::string, InlineEcho> inline_echoes_;
 };
 
 }   // namespace spectra::adapters::ros2

@@ -754,6 +754,54 @@ std::string TopicListPanel::field_tree_error(const std::string& topic_name)
     return schema_error_text(type_name);
 }
 
+// ---------------------------------------------------------------------------
+// Values of expanded topics
+// ---------------------------------------------------------------------------
+
+void TopicListPanel::set_echo_factory(EchoFactory factory)
+{
+    inline_echoes_.clear();
+    echo_factory_ = std::move(factory);
+}
+
+TopicEchoPanel* TopicListPanel::echo_for(const std::string& topic_name,
+                                         const std::string& type_name)
+{
+    if (echo_panel_ && echo_panel_->topic_name() == topic_name)
+    {
+        inline_echoes_.erase(topic_name);
+        return echo_panel_;
+    }
+    const auto it = inline_echoes_.find(topic_name);
+    if (it != inline_echoes_.end())
+    {
+        it->second.panel->set_topic(topic_name, type_name);
+        return it->second.panel.get();
+    }
+    // Not for images and the like, which would only be asked for permission.
+    if (!echo_factory_ || type_name.empty() || is_large_message_type(type_name))
+        return nullptr;
+    std::unique_ptr<TopicEchoPanel> panel = echo_factory_(topic_name);
+    if (!panel)
+        return nullptr;
+    panel->set_max_messages(1);
+    panel->set_topic(topic_name, type_name);
+    return (inline_echoes_[topic_name].panel = std::move(panel)).get();
+}
+
+void TopicListPanel::release_unused_echoes(double now_s)
+{
+    constexpr double GRACE_S = 3.0;   // scrolling back and forth keeps the subscription
+    std::erase_if(inline_echoes_,
+                  [&](auto& entry)
+                  {
+                      InlineEcho& echo = entry.second;
+                      if (echo.panel->take_shown() || echo.last_shown_s < 0.0)
+                          echo.last_shown_s = now_s;
+                      return now_s - echo.last_shown_s > GRACE_S;
+                  });
+}
+
 #ifdef SPECTRA_USE_IMGUI
 
 // Color constants.
@@ -1714,6 +1762,7 @@ void TopicListPanel::set_topic_expanded(const std::string& topic_name, bool expa
     {
         expanded_echo_topics_.erase(topic_name);
         cached_echo_msgs_.erase(topic_name);
+        inline_echoes_.erase(topic_name);
     }
 }
 
@@ -1730,14 +1779,18 @@ void TopicListPanel::draw_field_tree(const std::string& topic_name, const std::s
         return;
     }
 
-    // Refresh the cached message from the echo panel.
-    if (echo_panel_ && echo_panel_->topic_name() == topic_name)
+    // Refresh the cached message.  An echo subscribes for as long as its messages are used
+    // here.  Listing the fields of an image is no reason to receive the images.
+    values_are_old_ = true;
+    if (TopicEchoPanel* echo = echo_for(topic_name, type_name))
     {
-        // The echo panel subscribes for as long as its messages are used here.  Listing the
-        // fields of an image is no reason to receive the images.
         if (!is_large_message_type(type_name))
-            echo_panel_->note_shown();
-        cached_echo_msgs_[topic_name] = echo_panel_->latest_message();
+            echo->note_shown();
+        if (auto latest = echo->latest_message())
+        {
+            cached_echo_msgs_[topic_name] = std::move(latest);
+            values_are_old_               = false;
+        }
     }
 
     std::unordered_map<std::string, const EchoFieldValue*> values;
@@ -1746,6 +1799,12 @@ void TopicListPanel::draw_field_tree(const std::string& topic_name, const std::s
     {
         for (const auto& fv : it->second->fields)
             values.emplace(fv.path, &fv);
+        if (values_are_old_)
+        {
+            const auto received_ns = static_cast<int64_t>(it->second->wall_time_s * 1e9);
+            ImGui::TextDisabled("Not updated: values from %s ago. Select the topic to follow it.",
+                                format_age(std::max<int64_t>(0, now_ns() - received_ns)).c_str());
+        }
     }
 
     ImGui::PushID(topic_name.c_str());
@@ -1934,14 +1993,14 @@ void TopicListPanel::draw_schema_field(
                 || value->kind == EchoFieldValue::Kind::ArrayElement))
         {
             ImGui::SameLine();
-            ImGui::TextColored(kEchoNumeric,
+            ImGui::TextColored(values_are_old_ ? kColorStale : kEchoNumeric,
                                "%s",
                                TopicEchoPanel::field_value_text(*value).c_str());
         }
         else if (value && value->kind == EchoFieldValue::Kind::Text)
         {
             ImGui::SameLine();
-            ImGui::TextColored(kEchoText,
+            ImGui::TextColored(values_are_old_ ? kColorStale : kEchoText,
                                "\"%s\"",
                                TopicEchoPanel::field_value_text(*value, 128).c_str());
         }

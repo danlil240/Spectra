@@ -14,6 +14,7 @@
 
 #include <gtest/gtest.h>
 
+#include "ui/topic_echo_panel.hpp"
 #include "ui/topic_list_panel.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
@@ -688,6 +689,43 @@ TEST(TopicListPanel, DiscoveryUpdatesTopicsWhoseNamesStay)
     EXPECT_EQ(panel.filtered_topic_count(), 0u);
     panel.update_live_topics({make_topic("/a"), make_topic("/c")});
     EXPECT_EQ(panel.filtered_topic_count(), 1u);
+}
+
+// Each expanded topic has values of its own, not only the one in the echo panel.
+TEST(TopicListPanel, EveryExpandedTopicHasASourceOfValues)
+{
+    rclcpp::init(0, nullptr);
+    {
+        auto                node = std::make_shared<rclcpp::Node>("topic_list_echo_test");
+        MessageIntrospector intr;
+        TopicEchoPanel      echo(node, intr);
+        TopicListPanel      panel;
+        panel.set_echo_panel(&echo);
+        panel.set_echo_factory(
+            [&](const std::string& topic) -> std::unique_ptr<TopicEchoPanel> {
+                return topic == "/in_bag" ? nullptr : std::make_unique<TopicEchoPanel>(node, intr);
+            });
+
+        const std::string type = "std_msgs/msg/Float64";
+        echo.set_topic("/a", type);
+        EXPECT_EQ(panel.echo_for("/a", type), &echo);
+        TopicEchoPanel* b = panel.echo_for("/b", type);
+        ASSERT_NE(b, nullptr);
+        EXPECT_NE(b, &echo);
+        EXPECT_TRUE(b->is_subscribed());
+        EXPECT_EQ(panel.echo_for("/b", type), b);
+        EXPECT_EQ(panel.echo_for("/image", "sensor_msgs/msg/Image"), nullptr);
+        EXPECT_EQ(panel.echo_for("/in_bag", type), nullptr);
+
+        // Kept while it is used, dropped a few seconds after.
+        panel.release_unused_echoes(10.0);
+        b->note_shown();
+        panel.release_unused_echoes(20.0);
+        EXPECT_EQ(panel.inline_echo_count(), 1u);
+        panel.release_unused_echoes(24.0);
+        EXPECT_EQ(panel.inline_echo_count(), 0u);
+    }
+    rclcpp::shutdown();
 }
 
 #ifdef SPECTRA_USE_IMGUI

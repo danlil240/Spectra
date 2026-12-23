@@ -16,6 +16,7 @@
 #include <utility>
 
 #include "bag_player.hpp"
+#include "display/config_blob.hpp"
 #include "figure_lines.hpp"
 #include "plugin_guard.hpp"
 #include "ros_bag_plots.hpp"
@@ -473,8 +474,8 @@ BindingResult RosPluginWindow::resolve_binding(const std::string& uri,
 
 std::string RosPluginWindow::watched_settings() const
 {
-    // The camera, the bag and the frame picked by itself are saved too, but
-    // are no edit of the file.
+    // The camera, the bag, the frame picked by itself and the places of windows are saved
+    // too, but are no edit of the file.
     RosSavedState state = capture_settings();
     RosSession&   s     = state.session;
     s.camera_pose       = {};
@@ -482,6 +483,8 @@ std::string RosPluginWindow::watched_settings() const
     s.fixed_frame.clear();
     if (!watches_displays_ || (s.displays.size() == 1 && s.displays[0].type_id == "grid"))
         s.displays.clear();
+    for (DisplaySessionEntry& display : s.displays)
+        display.config_blob = without_window_place(display.config_blob);
     return to_text(state);
 }
 

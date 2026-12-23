@@ -129,16 +129,31 @@ TEST(PoseDisplay, ComposesPoseWithFixedFrameTransform)
 
 // --- Phase 6 expanded coverage ---
 
-TEST(PathAdapter, EmptyPathReturnsNullopt)
+TEST(PathDisplay, AnEmptyPathRemovesTheOldOne)
 {
     nav_msgs::msg::Path msg;
     msg.header.frame_id      = "map";
     msg.header.stamp.sec     = 0;
     msg.header.stamp.nanosec = 100;
-    msg.poses.clear();
 
-    const auto frame = adapt_path_message(msg, "/plan");
-    EXPECT_FALSE(frame.has_value());
+    PathDisplay    display;
+    DisplayContext context;
+    context.fixed_frame = "map";
+    display.on_enable(context);
+    const auto drawn = [&](const nav_msgs::msg::Path& path)
+    {
+        if (auto frame = adapt_path_message(path, "/plan"))
+            display.ingest_path_frame(std::move(*frame));
+        display.on_update(0.016f);
+        SceneManager scene;
+        display.submit_renderables(scene);
+        return scene.entity_count();
+    };
+    nav_msgs::msg::Path plan = msg;
+    plan.poses.resize(2);
+    plan.poses[1].pose.position.x = 1.0;
+    EXPECT_EQ(drawn(plan), 1u);
+    EXPECT_EQ(drawn(msg), 0u);
 }
 
 TEST(PathAdapter, SinglePosePathHasZeroLength)

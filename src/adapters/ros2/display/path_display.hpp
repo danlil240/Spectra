@@ -46,11 +46,11 @@ class PathDisplay : public DisplayPlugin
     void ensure_subscription();
     void rebuild_entity(const PathFrame& frame);
 
-    std::atomic<bool>     use_message_stamp_{true};
-    float                 line_width_{2.0f};
-    float                 alpha_{1.0f};
-    spectra::Color        color_{0.31f, 0.78f, 1.0f, 1.0f};   // with alpha_
-    bool                  show_pose_arrows_{false};
+    std::atomic<bool> use_message_stamp_{true};
+    float             line_width_{2.0f};
+    float             alpha_{1.0f};
+    spectra::Color    color_{0.31f, 0.78f, 1.0f, 1.0f};   // with alpha_
+    bool              show_pose_arrows_{false};
 
     mutable std::mutex               frame_mutex_;   // latest_frame_, pose_
     std::shared_ptr<const PathFrame> latest_frame_;

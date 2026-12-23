@@ -79,7 +79,7 @@ void PathDisplay::submit_renderables(SceneManager& scene)
     spectra::Transform               transform;
     {
         std::lock_guard<std::mutex> lock(frame_mutex_);
-        if (!latest_frame_ || !pose_.valid())
+        if (!latest_frame_ || latest_frame_->points.empty() || !pose_.valid())
             return;
         frame     = latest_frame_;
         transform = pose_.transform();

@@ -30,6 +30,7 @@
 #include <rclcpp/rclcpp.hpp>
 
 #include "ros_error.hpp"
+#include "subscription_qos.hpp"
 
 namespace spectra::adapters::ros2
 {
@@ -56,6 +57,7 @@ struct TopicInfo
     int                      local_subscriber_count{0};
     bool                     details_known{false};   // the counts above and all below were read
     QosInfo                  qos;                    // QoS of first publisher (if any)
+    std::vector<TopicQos>    publisher_qos;          // what each publisher offers
     std::vector<std::string> publisher_nodes;        // fully-qualified publisher node names
     std::vector<std::string> subscriber_nodes;       // fully-qualified subscriber node names
 };
@@ -107,6 +109,9 @@ class TopicDiscovery
 
     // The topics on screen: their counts and QoS are read before those of the others.
     void set_shown_topics(std::vector<std::string> names);
+    // The same for the topics of the 3D displays, which subscribe with what the publishers
+    // offer.
+    void set_display_topics(std::vector<std::string> names);
 
     // True once the first graph query has been published to the accessors.
     bool first_refresh_done() const { return first_refresh_done_.load(std::memory_order_acquire); }
@@ -239,7 +244,8 @@ class TopicDiscovery
     // Rolling index for lazy per-topic enrichment (pub/sub counts, QoS).
     size_t                   enrich_index_{0};
     size_t                   shown_index_{0};
-    std::vector<std::string> shown_topics_;   // guarded by mutex_
+    std::vector<std::string> shown_topics_;     // guarded by mutex_
+    std::vector<std::string> display_topics_;   // guarded by mutex_
 
     // Passes to skip before the graph is read again, and how many passes that read it have
     // found a change one after the other: the more, the longer the pause.  Gives

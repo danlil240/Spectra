@@ -28,7 +28,7 @@ namespace spectra::adapters::ros2
 // the status and the settings they share; a display converts the message (in
 // messages/geometry_adapters) and draws it.  Derive from MessageDisplay below.
 //
-// Messages are converted on the executor thread and handed over through an
+// Messages are converted on the thread of the subscription and handed over through an
 // inbox that the callback co-owns; everything else runs on the UI thread.
 class MessageDisplayBase : public DisplayPlugin
 {

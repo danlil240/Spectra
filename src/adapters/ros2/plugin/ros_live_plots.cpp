@@ -110,8 +110,10 @@ RosLivePlots::Topic* RosLivePlots::subscribe(const std::string& topic, std::stri
     t.clock = std::make_shared<ArrivalClock>();
     // When messages arrive, for the topic's state.  Hub thread; one writer.
     t.sub->set_message_callback(
-        [arrival = t.clock, clock = clock_](const SubscriberStats&)
+        [arrival = t.clock, clock = clock_, wake = wake_](const SubscriberStats&)
         {
+            if (wake && arrival->wake_wanted.exchange(false, std::memory_order_acq_rel))
+                wake();
             if (!clock)
                 return;
             const int64_t now  = clock->now().nanoseconds();
@@ -746,6 +748,26 @@ size_t RosLivePlots::update(Figure& figure)
     return added;
 }
 
+void RosLivePlots::want_wake(Figure& figure)
+{
+    for_each_axes(figure,
+                  [&](Axes& ax)
+                  {
+                      for (const auto& sp : ax.series())
+                      {
+                          const auto it = feeds_.find(sp.get());
+                          if (it == feeds_.end())
+                              continue;
+                          for (const Input& in : it->second.inputs)
+                          {
+                              if (const auto t = topics_.find(in.topic); t != topics_.end())
+                                  t->second.clock->wake_wanted.store(true,
+                                                                     std::memory_order_release);
+                          }
+                      }
+                  });
+}
+
 bool RosLivePlots::tick(std::span<Figure* const> shown, std::span<Figure* const> all)
 {
     if (feeds_.empty() && topics_.empty())
@@ -790,6 +812,12 @@ bool RosLivePlots::tick(std::span<Figure* const> shown, std::span<Figure* const>
     auto is_shown = [&](const Figure* fig)
     { return std::find(shown.begin(), shown.end(), fig) != shown.end(); };
     bool redraw = false;
+    // Before the samples are taken, so that one that comes meanwhile is not left waiting.
+    for (Figure* fig : shown)
+    {
+        if (fig)
+            want_wake(*fig);
+    }
     for (Figure* fig : all.empty() ? shown : all)
     {
         if (fig && update(*fig) > 0 && is_shown(fig))

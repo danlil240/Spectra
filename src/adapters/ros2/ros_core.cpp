@@ -75,6 +75,7 @@ bool RosCore::init(int argc, char** argv)
     tf_.set_node(bridge_->node());
 
     discovery_ = std::make_unique<TopicDiscovery>(bridge_->node());
+    display_topics_.clear();
     discovery_->set_self_node_name(bridge_->node()->get_fully_qualified_name());
     discovery_->set_error_handler(error_fn_);
     discovery_->set_topic_callback([this](const TopicInfo& info, bool added)
@@ -465,6 +466,18 @@ void RosCore::refresh_scene(float dt, const RosSceneFrame& frame)
     }
 
     display_activation_state_.swap(next_activation_state);
+
+    std::vector<std::string> topics;
+    for (const auto& display : displays_)
+    {
+        if (display && display->enabled() && !display->topic().empty())
+            topics.push_back(display->topic());
+    }
+    if (discovery_ && topics != display_topics_)
+    {
+        discovery_->set_display_topics(topics);
+        display_topics_ = std::move(topics);
+    }
 }
 
 void RosCore::reset_bag_display_state()

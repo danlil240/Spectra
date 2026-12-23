@@ -1931,6 +1931,7 @@ int main(int argc, char* argv[])
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
     backend_watcher.reset();
 #endif
+    png_export.finish_offscreen(registry);
 
     // Notify backend
     send_ipc(*conn, spectra::ipc::MessageType::EVT_WINDOW, session_id, ipc_window_id);

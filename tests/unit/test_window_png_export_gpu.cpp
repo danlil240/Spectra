@@ -72,6 +72,31 @@ bool written_offscreen(const spectra::Figure& fig, const fs::path& path)
 }
 }   // namespace
 
+// The way a window does it: the image shows the figure as it was at the
+// request, whatever happens to the figure while it is rendered.
+TEST_F(ServiceWindowExportsGpu, AnImageIsRenderedInTheBackground)
+{
+    spectra::FigureRegistry registry;
+    const auto              id = add_figure(registry, "figure");
+    ASSERT_TRUE(registry.get(id)->save_png((dir_ / "background.png").string()));
+
+    spectra::WindowPngExport png;
+    bool                     woken = false;
+    png.render_offscreen(*registry.get(id), id, nullptr, [&]() { woken = true; });
+    EXPECT_TRUE(registry.get(id)->export_req_.png_path.empty());
+    if (png.finish_offscreen(registry) == 1)
+    {
+        EXPECT_TRUE(written_offscreen(*registry.get(id), dir_ / "background.png"));
+    }
+    else
+    {
+        // No render device: the figure waits for a window screenshot.
+        EXPECT_FALSE(registry.get(id)->export_req_.png_path.empty());
+        EXPECT_TRUE(registry.get(id)->export_req_.png_window_capture);
+    }
+    EXPECT_TRUE(woken);
+}
+
 TEST_F(ServiceWindowExportsGpu, PngRequestsOfEveryFigureAreWrittenOffscreen)
 {
     spectra::FigureRegistry registry;

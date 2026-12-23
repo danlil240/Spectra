@@ -423,6 +423,7 @@ set(SPECTRA_UNIT_TESTS
     test_figure_handover
     test_socket_watcher
     test_figure_clock
+    test_offscreen_png_queue
 )
 
 # Mock transform plugin — shared library loaded by test_plugin_transforms

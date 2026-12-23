@@ -568,6 +568,8 @@ void ImGuiIntegration::new_frame()
     restyle_if_theme_changed();
     enable_docking_for_panels();
     ImGui::NewFrame();
+    if (export_dialog_)
+        export_dialog_->poll_exports();
 
     // Update layout with current window size and delta time
     ImGuiIO& io = ImGui::GetIO();
@@ -735,6 +737,8 @@ void ImGuiIntegration::new_frame_headless(const HeadlessFrameInput& input)
     restyle_if_theme_changed();
     enable_docking_for_panels();
     ImGui::NewFrame();
+    if (export_dialog_)
+        export_dialog_->poll_exports();
 
     // Update layout with current display size and delta time
     update_layout(input.display_w, input.display_h, io.DeltaTime);

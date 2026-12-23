@@ -20,8 +20,11 @@
 // (aspect preserved) instead of being cropped or padded.
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
+
+#include "ui/app/offscreen_png_queue.hpp"
 
 namespace spectra
 {
@@ -71,8 +74,27 @@ class WindowPngExport
     // figure's request is consumed either way once it is examined.
     bool schedule(Figure& fig, VulkanBackend* vk, WindowContext* target_window);
 
+    // Renders the pending PNG / clipboard request of @p fig, if any, from a copy
+    // of the figure on another thread; collect_offscreen() ends it.  Leaves a
+    // request that needs a window capture.  @p wake: the image is ready.
+    void render_offscreen(Figure&               fig,
+                          uint64_t              figure_id,
+                          ui::ThemeManager*     theme_mgr,
+                          std::function<void()> wake);
+    // Puts finished images on the clipboard; asks for a window capture where
+    // the offscreen render failed.  Returns how many images were delivered.
+    size_t collect_offscreen(FigureRegistry& registry);
+    // Waits for the images that are still being rendered, then collects them.
+    size_t finish_offscreen(FigureRegistry& registry)
+    {
+        offscreen_.finish();
+        return collect_offscreen(registry);
+    }
+
    private:
     void reset();
+
+    OffscreenPngQueue offscreen_;
 
     std::string path_;
     std::string theme_;
@@ -86,23 +108,10 @@ class WindowPngExport
 // True if any axes of @p fig holds a plugin (custom) series.
 bool figure_has_plugin_series(const Figure& fig);
 
-// Render @p fig alone with a headless copy and write it to @p path as a PNG
-// of @p width x @p height pixels (0 = the figure's size), or put it on the
-// clipboard when @p path is empty.  @p theme "" = the app theme.  Blocks for
-// the duration of the render.  Returns false (with @p error) when the copy or
-// the offscreen render is not available; nothing is written then.
-bool export_figure_png_offscreen(const Figure&      fig,
-                                 ui::ThemeManager*  theme_mgr,
-                                 const std::string& path,
-                                 uint32_t           width,
-                                 uint32_t           height,
-                                 const std::string& theme,
-                                 bool               transparent,
-                                 std::string*       error = nullptr);
-
 // Serve the pending PNG / clipboard request of @p fig with the offscreen
 // render.  Returns true when the request was consumed (written or failed for
-// good); false leaves it for a window capture.
+// good); false leaves it for a window capture.  Blocks for the duration of the
+// render.
 bool service_offscreen_png_request(Figure& fig, ui::ThemeManager* theme_mgr);
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)

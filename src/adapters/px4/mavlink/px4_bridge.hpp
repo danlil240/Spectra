@@ -452,6 +452,7 @@ class Px4Bridge
     {
         bool    seen{false};
         uint8_t last{0};
+        double  last_s{0.0};   // when it came
     };
     std::unordered_map<uint16_t, SourceSeq> sources_;
 

@@ -458,9 +458,11 @@ void Renderer::draw_series3d_primitives(SeriesGpuData&             gpu,
             case Kind::Polyline:
                 if (count < 2 || !require_pipeline(line3d_pipeline_, "3D line"))
                     break;
-                pc.line_width = p.size;
-                pc._pad2[0]   = p.depth_shade;   // line3d.frag
-                pc._pad2[1]   = static_cast<float>(pass);
+                pc.line_width  = p.size;
+                pc._pad2[0]    = p.depth_shade;   // line3d.frag
+                pc._pad2[1]    = static_cast<float>(pass);
+                pc.line_style  = p.first;   // line3d.vert: the points it joins
+                pc.marker_type = p.first + count - 1;
                 cmd().bind_pipeline(blend ? line3d_transparent_pipeline_ : line3d_pipeline_);
                 cmd().push_constants(pc);
                 cmd().bind_buffer(gpu.ssbo, 0);

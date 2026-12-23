@@ -5,7 +5,8 @@
 //     first to the last vertex (the dash phase is precomputed per vertex);
 //   * a translucent thick polyline is blended exactly once at its vertices
 //     (no darker overlap where segment quads meet);
-//   * an opaque thick polyline has a round join (no V-notch) at a sharp turn.
+//   * an opaque thick polyline has a round join (no V-notch) at a sharp turn;
+//   * a segment whose ends are far outside the view stays on its line.
 
 #include <gtest/gtest.h>
 
@@ -223,4 +224,80 @@ TEST(LineRenderingGpu, SharpTurnHasRoundJoin)
     EXPECT_GT(img.diff(px, py, bx, by), 100);
     at(16.0, px, py);
     EXPECT_LT(img.diff(px, py, bx, by), 10);
+}
+
+// Two samples 1000 apart in a view 2 wide: the ends of the segment are 10^5 px
+// away, but what is in view must still go through the data's straight line.
+TEST(LineRenderingGpu, FarZoomedSegmentStaysOnItsLine)
+{
+    struct View
+    {
+        const char* name;
+        double      x0, x1, y0, y1;
+    };
+    for (const View& v : {View{"zoom_both.png", 199.0, 201.0, 99.5, 100.5},
+                          View{"zoom_near_end.png", 989.0, 991.0, 494.5, 495.5},
+                          View{"zoom_x.png", 199.0, 201.0, 0.0, 200.0}})
+    {
+        SCOPED_TRACE(v.name);
+        Image         img;
+        spectra::Rect vp{};
+        ASSERT_TRUE(render(
+            v.name,
+            [&](spectra::Axes& ax)
+            {
+                const std::vector<float> x = {0.0f, 1000.0f};
+                const std::vector<float> y = {0.0f, 500.0f};
+                ax.line(x, y).width(4.0f).color(spectra::rgb(0.1f, 0.2f, 0.8f));
+                ax.xlim(v.x0, v.x1);
+                ax.ylim(v.y0, v.y1);
+            },
+            img,
+            vp));
+        for (const double at : {0.1, 0.3, 0.5, 0.7, 0.9})
+        {
+            const double x  = v.x0 + at * (v.x1 - v.x0);
+            const int    px = to_px_x(vp, at);
+            const int    py = to_px_y(vp, (0.5 * x - v.y0) / (v.y1 - v.y0));
+            const int    bg = py > vp.y + vp.h / 2 ? py - 60 : py + 60;
+            EXPECT_GT(img.diff(px, py, px, bg), 100) << "no line at x=" << x;
+            EXPECT_LT(img.diff(px, py - 12, px, bg), 10) << "line too high at x=" << x;
+            EXPECT_LT(img.diff(px, py + 12, px, bg), 10) << "line too low at x=" << x;
+        }
+    }
+}
+
+// The dashes count from the first point, however far outside the view it is.
+TEST(LineRenderingGpu, FarZoomedDashesCountFromTheFirstPoint)
+{
+    constexpr float kWidth = 2.0f;
+    Image           img;
+    spectra::Rect   vp{};
+    ASSERT_TRUE(render(
+        "zoom_dash.png",
+        [&](spectra::Axes& ax)
+        {
+            const std::vector<float> x = {0.0f, 1000.0f};
+            const std::vector<float> y = {0.5f, 0.5f};
+            ax.plot(x, y, "--").width(kWidth);
+            ax.xlim(199.0, 201.0);
+        },
+        img,
+        vp));
+    const int    row    = to_px_y(vp, 0.5);
+    const int    bgy    = to_px_y(vp, 0.8);
+    const double period = 12.0 * kWidth;
+    const double start  = vp.x - 199.0 * vp.w / 2.0;   // px of the first point
+    int          inked = 0, gaps = 0;
+    for (int x = to_px_x(vp, 0.05); x < to_px_x(vp, 0.95); ++x)
+    {
+        const double phase = std::fmod(x + 0.5 - start, period);
+        const bool   ink   = img.diff(x, row, x, bgy) > 60;
+        if (phase > 3.0 && phase < 0.5 * period)
+            inked += ink ? 1 : -1000;
+        else if (phase > period - 4.0 && phase < period - 3.0)
+            gaps += ink ? -1000 : 1;
+    }
+    EXPECT_GT(inked, 100);
+    EXPECT_GT(gaps, 10);
 }

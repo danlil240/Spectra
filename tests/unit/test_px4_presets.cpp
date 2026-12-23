@@ -270,6 +270,62 @@ TEST(Px4PresetsTest, FlightOverviewShowsAttitudeAndSetpointOfACurrentLog)
             }
 }
 
+// Any function can sit on any output, so an output is not "motor N"; and a vehicle
+// has the motors that have a command, not always four.
+TEST(Px4PresetsTest, FlightOverviewNamesMotorsAndOutputsForWhatTheyAre)
+{
+    TempDir    dir("motors");
+    LogBuilder b;
+    b.format("actuator_motors:uint64_t timestamp;float[12] control");
+    b.format("actuator_outputs:uint64_t timestamp;float[16] output");
+    b.subscribe(0, 1, "actuator_motors");
+    b.subscribe(0, 2, "actuator_outputs");
+    LogBuilder old;
+    old.format("actuator_outputs:uint64_t timestamp;float[16] output");
+    old.subscribe(0, 2, "actuator_outputs");
+    float motors[12];
+    float outputs[16];
+    for (int i = 0; i < 12; ++i)
+        motors[i] = i < 6 ? 0.1f * static_cast<float>(i) : std::nanf("");   // a hexacopter
+    for (int i = 0; i < 16; ++i)
+        outputs[i] = 1000.0f + static_cast<float>(i);
+    for (uint64_t t = 1; t <= 3; ++t)
+    {
+        b.data(1, t * 1000000, motors, 12);
+        b.data(2, t * 1000000, outputs, 16);
+        old.data(2, t * 1000000, outputs, 16);
+    }
+    const auto labels = [&](const LogBuilder& log, const char* file)
+    {
+        spectra::logs::ULogLogReader reader;
+        EXPECT_TRUE(reader.open(log.write_to(dir.path(file)))) << reader.last_error();
+        spectra::Figure fig({.width = 800, .height = 800});
+        draw(fig, "Flight Overview", Px4LogFields(reader));
+        std::vector<std::string> out;
+        for (const auto& ax : fig.axes())
+            for (const auto& s : ax->series())
+                out.push_back(s->label());
+        return out;
+    };
+    EXPECT_EQ(labels(b, "new.ulg"),
+              (std::vector<std::string>{
+                  "motor 1", "motor 2", "motor 3", "motor 4", "motor 5", "motor 6"}));
+    EXPECT_EQ(labels(old, "old.ulg"),
+              (std::vector<std::string>{"output 1", "output 2", "output 3", "output 4"}));
+
+    // The label of the alternative survives a save.
+    const Px4Session s = parse_preset(*find_builtin_preset("Flight Overview"));
+    Px4Session       again;
+    std::string      err;
+    ASSERT_TRUE(again.from_json_text(s.to_json_text(), err)) << err;
+    bool found = false;
+    for (const auto& g : again.groups)
+        for (const auto& f : g.fields)
+            for (const auto& a : f.alternatives)
+                found = found || a.label == "output 1";
+    EXPECT_TRUE(found);
+}
+
 // An alternative may convert units: the old roll_body (rad) stands in for roll_deg.
 TEST(Px4PresetsTest, AnAlternativeCarriesItsOwnScale)
 {

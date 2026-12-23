@@ -61,6 +61,8 @@ struct FieldAlternative
     // Scale of this source when it differs from the field's (a field PX4 renamed
     // and changed units: roll_body in rad became the derived roll_deg).
     std::optional<double> scale{};
+    // Label when this source is used; empty: the field's own.
+    std::string label{};
 };
 
 struct AutoPlotField

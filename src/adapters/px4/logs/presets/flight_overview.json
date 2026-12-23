@@ -183,24 +183,72 @@
    "ylabel": "output",
    "fields": [
     {
-     "topic": "actuator_outputs",
-     "field": "output[0]",
+     "topic": "actuator_motors",
+     "field": "control[0]",
+     "any_of": [
+      {
+       "topic": "actuator_outputs",
+       "field": "output[0]",
+       "label": "output 1"
+      }
+     ],
      "label": "motor 1"
     },
     {
-     "topic": "actuator_outputs",
-     "field": "output[1]",
+     "topic": "actuator_motors",
+     "field": "control[1]",
+     "any_of": [
+      {
+       "topic": "actuator_outputs",
+       "field": "output[1]",
+       "label": "output 2"
+      }
+     ],
      "label": "motor 2"
     },
     {
-     "topic": "actuator_outputs",
-     "field": "output[2]",
+     "topic": "actuator_motors",
+     "field": "control[2]",
+     "any_of": [
+      {
+       "topic": "actuator_outputs",
+       "field": "output[2]",
+       "label": "output 3"
+      }
+     ],
      "label": "motor 3"
     },
     {
-     "topic": "actuator_outputs",
-     "field": "output[3]",
+     "topic": "actuator_motors",
+     "field": "control[3]",
+     "any_of": [
+      {
+       "topic": "actuator_outputs",
+       "field": "output[3]",
+       "label": "output 4"
+      }
+     ],
      "label": "motor 4"
+    },
+    {
+     "topic": "actuator_motors",
+     "field": "control[4]",
+     "label": "motor 5"
+    },
+    {
+     "topic": "actuator_motors",
+     "field": "control[5]",
+     "label": "motor 6"
+    },
+    {
+     "topic": "actuator_motors",
+     "field": "control[6]",
+     "label": "motor 7"
+    },
+    {
+     "topic": "actuator_motors",
+     "field": "control[7]",
+     "label": "motor 8"
     }
    ]
   },

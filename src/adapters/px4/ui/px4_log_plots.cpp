@@ -362,7 +362,11 @@ size_t add_comparison_fields(std::vector<SubplotGroup>& groups, const Px4LogFiel
     return added;
 }
 
-std::vector<FieldData> read_group(const SubplotGroup& group, const Px4PlotSources& src)
+// The samples of the group's fields.  A field that never has a value (a motor the
+// vehicle does not have is NaN) is left out and counted in `blank`.
+std::vector<FieldData> read_group(const SubplotGroup&   group,
+                                  const Px4PlotSources& src,
+                                  size_t&               blank)
 {
     std::vector<FieldData> data;
     for (const AutoPlotField& f : group.fields)
@@ -376,6 +380,12 @@ std::vector<FieldData> read_group(const SubplotGroup& group, const Px4PlotSource
         if (!log->read(f.topic, f.field, f.array_idx, f.multi_id, d.times, d.values)
             || d.times.empty())
             continue;
+        if (group.kind == SubplotKind::Time
+            && std::all_of(d.values.begin(), d.values.end(), [](double v) { return std::isnan(v); }))
+        {
+            ++blank;
+            continue;
+        }
         if (f.scale != 1.0)
             for (double& v : d.values)
                 v *= f.scale;
@@ -492,8 +502,10 @@ Px4PresetPlot plot_px4_group(Axes& ax, SubplotGroup group, const Px4PlotSources&
         out.missing = wanted;
         return out;
     }
-    std::vector<FieldData> data = read_group(one.front(), sources);
-    out.missing                 = wanted > data.size() ? wanted - data.size() : 0;
+    size_t                 blank = 0;
+    std::vector<FieldData> data  = read_group(one.front(), sources, blank);
+    const size_t           found = data.size() + blank;
+    out.missing                  = wanted > found ? wanted - found : 0;
     if (!data.empty() || has_live(one.front(), sources))
         draw_group(ax, one.front(), data, sources, out);
     return out;
@@ -540,8 +552,9 @@ Px4PresetPlot plot_px4_layout(Figure&                   figure,
     size_t                                                              kept = 0;
     for (const SubplotGroup& g : groups)
     {
-        std::vector<FieldData> data = read_group(g, reading);
-        kept += data.size();
+        size_t                 blank = 0;
+        std::vector<FieldData> data  = read_group(g, reading, blank);
+        kept += data.size() + blank;
         if (!data.empty() || has_live(g, sources))
             drawn.emplace_back(&g, std::move(data));
     }

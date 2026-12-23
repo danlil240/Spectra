@@ -571,7 +571,6 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
             ViewState home_before = InputHandler::capture_figure_view(*active_figure);
             ViewState home_after  = home_before;
             for (auto& ax : active_figure->axes_mut())
-            {
                 if (ax)
                     ui_ctx.input_handler.fit_axes(ax.get(),
                                                   home_after,
@@ -888,6 +887,8 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
             const Rect canvas = imgui_ui->get_layout_manager().canvas_rect();
 
             // Update dock system layout with current canvas bounds
+            dock_system.split_view().set_ui_scale(
+                imgui_ui->theme_mgr() ? imgui_ui->theme_mgr()->ui_scale() : 1.0f);
             dock_system.update_layout(canvas);
 
             // The UI scale setting also scales the plot text, tick marks and

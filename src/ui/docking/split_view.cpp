@@ -134,6 +134,15 @@ void SplitPane::swap_contents(SplitPane& other)
     std::swap(active_local_, other.active_local_);
 }
 
+void SplitPane::set_ui_scale(float scale)
+{
+    ui_scale_ = scale;
+    if (first_)
+        first_->set_ui_scale(scale);
+    if (second_)
+        second_->set_ui_scale(scale);
+}
+
 Rect SplitPane::content_bounds() const
 {
     if (!is_leaf())
@@ -142,9 +151,9 @@ Rect SplitPane::content_bounds() const
     if (!figure_indices_.empty())
     {
         return Rect{bounds_.x,
-                    bounds_.y + PANE_TAB_HEIGHT,
+                    bounds_.y + tab_height(),
                     bounds_.w,
-                    std::max(0.0f, bounds_.h - PANE_TAB_HEIGHT)};
+                    std::max(0.0f, bounds_.h - tab_height())};
     }
     return bounds_;
 }
@@ -843,6 +852,7 @@ void SplitViewManager::update_layout(const Rect& canvas_bounds)
     canvas_bounds_ = canvas_bounds;
     if (root_)
     {
+        root_->set_ui_scale(ui_scale_);
         root_->compute_layout(canvas_bounds);
     }
 }
@@ -1059,6 +1069,7 @@ void SplitViewManager::recompute_layout()
 {
     if (root_ && canvas_bounds_.w > 0.0f && canvas_bounds_.h > 0.0f)
     {
+        root_->set_ui_scale(ui_scale_);
         root_->compute_layout(canvas_bounds_);
     }
 }

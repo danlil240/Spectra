@@ -1053,9 +1053,11 @@ void ImGuiIntegration::draw_cvd_preview_badge()
     const auto& c = ui::theme();
     // Top-left of the canvas, clear of the centred figure title and the legend.
     // (Below the figure tab strip of the pane, above the plot area's top edge.)
-    ImGui::SetNextWindowPos(ImVec2(canvas.x + ui::tokens::SPACE_3,
-                                   canvas.y + SplitPane::PANE_TAB_HEIGHT + ui::tokens::SPACE_1),
-                            ImGuiCond_Always);
+    ImGui::SetNextWindowPos(
+        ImVec2(canvas.x + ui::tokens::SPACE_3,
+               canvas.y + SplitPane::PANE_TAB_HEIGHT * (theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f)
+                   + ui::tokens::SPACE_1),
+        ImGuiCond_Always);
     // Size to content (also overrides any size request left over this frame).
     ImGui::SetNextWindowSize(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1.0f, 1.0f));

@@ -67,9 +67,9 @@ void ImGuiIntegration::draw_pane_tab_headers()
     // and when they would get narrower than TAB_FIT_MIN_W only a run of tabs
     // around the active one is shown (width 0 = hidden, reachable from the
     // list).
-    constexpr float TAB_FIT_MIN_W  = 80.0f;
-    constexpr float OVERFLOW_BTN_W = 22.0f;
-    auto            tab_widths     = [&](const auto& figs, float header_w, size_t active_li)
+    const float TAB_FIT_MIN_W  = 80.0f * scale;
+    const float OVERFLOW_BTN_W = 22.0f * scale;
+    auto        tab_widths     = [&](const auto& figs, float header_w, size_t active_li)
     {
         std::vector<float> natural(figs.size());
         for (size_t i = 0; i < figs.size(); ++i)
@@ -500,7 +500,7 @@ void ImGuiIntegration::draw_pane_tab_headers()
             }
 
             // Hide close X on narrow inactive tabs (<72 px) to prevent accidental closes
-            const bool allow_close_btn = tr.is_active || tr.w >= 72.0f;
+            const bool allow_close_btn = tr.is_active || tr.w >= 72.0f * scale;
             float      close_vis =
                 allow_close_btn
                          ? (tr.is_hovered ? 1.0f : (tr.is_active && !tab_modified ? 0.24f : 0.0f))
@@ -509,7 +509,7 @@ void ImGuiIntegration::draw_pane_tab_headers()
             {
                 float cx = tr.x + tr.w - CLOSE_SZ * 0.5f - 4.0f;
                 float cy = tr.y + tr.h * 0.5f - lift * 0.2f;
-                float sz = 3.5f;
+                float sz = 3.5f * scale;
 
                 bool close_hovered = (std::abs(hit.x - cx) < CLOSE_SZ * 0.5f
                                       && std::abs(hit.y - cy) < CLOSE_SZ * 0.5f);

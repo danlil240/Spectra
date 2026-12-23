@@ -17,6 +17,7 @@
     #include "ui/data/axis_link.hpp"
     #include "ui/input/input.hpp"
     #include "ui/theme/theme.hpp"
+    #include "ui/overlay/overlay_scale.hpp"
 
 namespace spectra
 {
@@ -58,14 +59,14 @@ static void draw_right_y_label(ImDrawList* fg,
     if (!tw)
         return;
     const Rect&                 vp        = host.viewport();
-    constexpr float             label_pad = 3.0f;
+    const float                 label_pad = 3.0f * ui::overlay_scale();
     const double                data_y    = crosshair_mapping::screen_to_data_y(*tw, sy);
     const std::string           text      = ui::format_axis_cursor(tw,
                                                     ui::ReadoutAxis::Y,
                                                     data_y,
                                                     crosshair_mapping::pixel_resolution_y(*tw, sy));
     const CrosshairReadoutLabel fl =
-        fit_label(font, font->LegacySize * 0.85f, text, vp.w * 0.5f - label_pad * 2.0f);
+        fit_label(font, ui::overlay_font_size(font, 0.85f), text, vp.w * 0.5f - label_pad * 2.0f);
     const float lx = vp.x + vp.w - 4.0f - fl.size.x;
     const float ly = ui::overlay_fit::clamp_span(sy - fl.size.y * 0.5f - label_pad,
                                                  fl.size.y + label_pad * 2.0f,
@@ -76,7 +77,11 @@ static void draw_right_y_label(ImDrawList* fg,
                       ImVec2(lx + fl.size.x + label_pad, ly + fl.size.y + label_pad),
                       label_bg,
                       3.0f);
-    fg->AddText(font, font->LegacySize * 0.85f, ImVec2(lx, ly), label_text, fl.text.c_str());
+    fg->AddText(font,
+                ui::overlay_font_size(font, 0.85f),
+                ImVec2(lx, ly),
+                label_text,
+                fl.text.c_str());
 }
 
 // Axis label text: the sample's value as the tooltip prints it while the
@@ -243,14 +248,16 @@ void Crosshair::draw(const CursorReadout& cursor,
     const std::string y_label =
         crosshair_axis_label(cursor, axes, ui::ReadoutAxis::Y, cursor.data_y, y_res);
 
-    ImFont*         font      = ImGui::GetFont();
-    constexpr float label_pad = 3.0f;
+    ImFont*     font      = ImGui::GetFont();
+    const float label_pad = 3.0f * ui::overlay_scale();
 
     // X label at bottom of viewport
     {
-        const CrosshairReadoutLabel fl =
-            fit_label(font, font->LegacySize * 0.85f, x_label, (vx1 - vx0) - label_pad * 2.0f);
-        const ImVec2 sz = fl.size;
+        const CrosshairReadoutLabel fl = fit_label(font,
+                                                   ui::overlay_font_size(font, 0.85f),
+                                                   x_label,
+                                                   (vx1 - vx0) - label_pad * 2.0f);
+        const ImVec2                sz = fl.size;
         // Keep the whole label box inside the viewport horizontally.
         float lx = ui::overlay_fit::clamp_span(sx - sz.x * 0.5f - label_pad,
                                                sz.x + label_pad * 2.0f,
@@ -264,7 +271,7 @@ void Crosshair::draw(const CursorReadout& cursor,
                           label_bg,
                           3.0f);
         fg->AddText(font,
-                    font->LegacySize * 0.85f,
+                    ui::overlay_font_size(font, 0.85f),
                     ImVec2(lx, ly + label_pad),
                     label_text,
                     fl.text.c_str());
@@ -274,7 +281,7 @@ void Crosshair::draw(const CursorReadout& cursor,
     {
         const float                 lx = vx0 + 4.0f;
         const CrosshairReadoutLabel fl =
-            fit_label(font, font->LegacySize * 0.85f, y_label, vx1 - lx - label_pad);
+            fit_label(font, ui::overlay_font_size(font, 0.85f), y_label, vx1 - lx - label_pad);
         const ImVec2 sz = fl.size;
         // Keep the whole label box inside the viewport vertically.
         float ly = ui::overlay_fit::clamp_span(sy - sz.y * 0.5f - label_pad,
@@ -287,7 +294,11 @@ void Crosshair::draw(const CursorReadout& cursor,
                           ImVec2(lx + sz.x + label_pad, ly + sz.y + label_pad),
                           label_bg,
                           3.0f);
-        fg->AddText(font, font->LegacySize * 0.85f, ImVec2(lx, ly), label_text, fl.text.c_str());
+        fg->AddText(font,
+                    ui::overlay_font_size(font, 0.85f),
+                    ImVec2(lx, ly),
+                    label_text,
+                    fl.text.c_str());
     }
 
     // Right Y axis (twinx): the same height in its units, at the right edge.
@@ -325,8 +336,8 @@ void Crosshair::draw_all_axes(const CursorReadout& cursor,
     ImU32 label_text = ImGui::ColorConvertFloat4ToU32(
         ImVec4(colors.text_primary.r, colors.text_primary.g, colors.text_primary.b, opacity_));
 
-    ImFont*         font      = ImGui::GetFont();
-    constexpr float label_pad = 3.0f;
+    ImFont*     font      = ImGui::GetFont();
+    const float label_pad = 3.0f * ui::overlay_scale();
 
     // Find which axes the cursor is over
     Axes* hovered_axes = nullptr;
@@ -385,10 +396,12 @@ void Crosshair::draw_all_axes(const CursorReadout& cursor,
                                      ui::ReadoutAxis::X,
                                      data_x,
                                      crosshair_mapping::pixel_resolution_x(*axes_ptr, sx));
-            const CrosshairReadoutLabel fl =
-                fit_label(font, font->LegacySize * 0.85f, x_label, (vx1 - vx0) - label_pad * 2.0f);
-            const ImVec2 sz = fl.size;
-            float        lx = ui::overlay_fit::clamp_span(sx - sz.x * 0.5f - label_pad,
+            const CrosshairReadoutLabel fl = fit_label(font,
+                                                       ui::overlay_font_size(font, 0.85f),
+                                                       x_label,
+                                                       (vx1 - vx0) - label_pad * 2.0f);
+            const ImVec2                sz = fl.size;
+            float lx = ui::overlay_fit::clamp_span(sx - sz.x * 0.5f - label_pad,
                                                    sz.x + label_pad * 2.0f,
                                                    vx0,
                                                    vx1)
@@ -400,7 +413,7 @@ void Crosshair::draw_all_axes(const CursorReadout& cursor,
                               label_bg,
                               3.0f);
             fg->AddText(font,
-                        font->LegacySize * 0.85f,
+                        ui::overlay_font_size(font, 0.85f),
                         ImVec2(lx, ly + label_pad),
                         label_text,
                         fl.text.c_str());
@@ -427,10 +440,12 @@ void Crosshair::draw_all_axes(const CursorReadout& cursor,
                                          data_y,
                                          crosshair_mapping::pixel_resolution_y(*axes_ptr, cy));
                 const float                 lx2 = vx0 + 4.0f;
-                const CrosshairReadoutLabel fl =
-                    fit_label(font, font->LegacySize * 0.85f, y_label, vx1 - lx2 - label_pad);
-                const ImVec2 sz  = fl.size;
-                float        ly2 = ui::overlay_fit::clamp_span(cy - sz.y * 0.5f - label_pad,
+                const CrosshairReadoutLabel fl  = fit_label(font,
+                                                           ui::overlay_font_size(font, 0.85f),
+                                                           y_label,
+                                                           vx1 - lx2 - label_pad);
+                const ImVec2                sz  = fl.size;
+                float ly2 = ui::overlay_fit::clamp_span(cy - sz.y * 0.5f - label_pad,
                                                         sz.y + label_pad * 2.0f,
                                                         vy0,
                                                         vy1)
@@ -441,7 +456,7 @@ void Crosshair::draw_all_axes(const CursorReadout& cursor,
                                   label_bg,
                                   3.0f);
                 fg->AddText(font,
-                            font->LegacySize * 0.85f,
+                            ui::overlay_font_size(font, 0.85f),
                             ImVec2(lx2, ly2),
                             label_text,
                             fl.text.c_str());
@@ -500,10 +515,12 @@ void Crosshair::draw_all_axes(const CursorReadout& cursor,
                                            data_y,
                                            crosshair_mapping::pixel_resolution_y(*axes_ptr, sy));
                 const float                 lx2 = vx0 + 4.0f;
-                const CrosshairReadoutLabel fl =
-                    fit_label(font, font->LegacySize * 0.85f, y_label, vx1 - lx2 - label_pad);
-                const ImVec2 sz  = fl.size;
-                float        ly2 = ui::overlay_fit::clamp_span(sy - sz.y * 0.5f - label_pad,
+                const CrosshairReadoutLabel fl  = fit_label(font,
+                                                           ui::overlay_font_size(font, 0.85f),
+                                                           y_label,
+                                                           vx1 - lx2 - label_pad);
+                const ImVec2                sz  = fl.size;
+                float ly2 = ui::overlay_fit::clamp_span(sy - sz.y * 0.5f - label_pad,
                                                         sz.y + label_pad * 2.0f,
                                                         vy0,
                                                         vy1)
@@ -519,7 +536,7 @@ void Crosshair::draw_all_axes(const CursorReadout& cursor,
                                   label_bg,
                                   3.0f);
                 fg->AddText(font,
-                            font->LegacySize * 0.85f,
+                            ui::overlay_font_size(font, 0.85f),
                             ImVec2(lx2, ly2),
                             dim_label_text,
                             fl.text.c_str());

@@ -19,6 +19,7 @@
     #include "ui/input/input.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/theme.hpp"
+    #include "ui/overlay/overlay_scale.hpp"
 
 namespace spectra
 {
@@ -161,7 +162,7 @@ bool CompareReadout::draw_for_axes(const Axes& axes,
 
     // ── Text content ────────────────────────────────────────────────────
     ImFont*     font    = font_body_ ? font_body_ : ImGui::GetFont();
-    const float font_sz = font->LegacySize * 0.92f;
+    const float font_sz = ui::overlay_font_size(font, 0.92f);
     auto        measure = [&](std::string_view s)
     { return font->CalcTextSizeA(font_sz, FLT_MAX, 0.0f, s.data(), s.data() + s.size()).x; };
 
@@ -177,12 +178,13 @@ bool CompareReadout::draw_for_axes(const Axes& axes,
                                  crosshair_mapping::pixel_resolution_x(axes, anchor_x),
                                  24);
 
-    constexpr float PAD        = 8.0f;
-    constexpr float SWATCH     = 8.0f;
-    constexpr float SWATCH_GAP = 6.0f;
-    constexpr float COL_GAP    = 14.0f;
-    constexpr float MAX_NAME_W = 180.0f;
-    const float     row_h      = font_sz + 5.0f;
+    const float scale      = ui::overlay_scale();
+    const float PAD        = 8.0f * scale;
+    const float SWATCH     = 8.0f * scale;
+    const float SWATCH_GAP = 6.0f * scale;
+    const float COL_GAP    = 14.0f * scale;
+    const float MAX_NAME_W = 180.0f * scale;
+    const float row_h      = font_sz + 5.0f * scale;
 
     std::vector<std::string> names(shown);
     std::vector<std::string> values(shown);

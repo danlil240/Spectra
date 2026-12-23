@@ -14,6 +14,7 @@
     #include "readout_format.hpp"
     #include "ui/theme/theme.hpp"
     #include "ui/theme/theme_imgui.hpp"
+    #include "ui/overlay/overlay_scale.hpp"
 
 namespace spectra
 {
@@ -307,12 +308,26 @@ struct TipMetrics
 TipMetrics tip_metrics_2d()
 {
     // Body size: tips are read, not glanced at.
-    return {ImGui::GetFont()->LegacySize, 8.0f, 5.0f, 3.0f, 7.0f, 6.0f, 4.0f};
+    const float s = ui::overlay_scale();
+    return {ui::overlay_font_size(ImGui::GetFont()),
+            8.0f * s,
+            5.0f * s,
+            3.0f * s,
+            7.0f * s,
+            6.0f * s,
+            4.0f * s};
 }
 
 TipMetrics tip_metrics_3d()
 {
-    return {ImGui::GetFont()->LegacySize * 0.72f, 6.0f, 3.0f, 2.0f, 5.0f, 5.0f, 3.0f};
+    const float s = ui::overlay_scale();
+    return {ui::overlay_font_size(ImGui::GetFont(), 0.72f),
+            6.0f * s,
+            3.0f * s,
+            2.0f * s,
+            5.0f * s,
+            5.0f * s,
+            3.0f * s};
 }
 
 // Where one tip is on screen.  Drawing and hit-testing both use it, so a
@@ -357,7 +372,10 @@ void place_tip(TipBox&                    t,
     const auto size = [&](const std::string& text)
     {
         return text.empty() ? ImVec2(0, 0)
-                            : font->CalcTextSizeA(k.font_size, 300.0f, 0.0f, text.c_str());
+                            : font->CalcTextSizeA(k.font_size,
+                                                  300.0f * ui::overlay_scale(),
+                                                  0.0f,
+                                                  text.c_str());
     };
     const ImVec2 name_sz  = size(name);
     const ImVec2 coord_sz = size(t.coord);
@@ -479,9 +497,10 @@ std::vector<TipBox> visible_tips_3d(const std::vector<DataMarker>& markers, cons
 
 int hit_tip(const std::vector<TipBox>& tips, float x, float y, float radius_px)
 {
+    const float radius = radius_px * ui::overlay_scale();
     for (const TipBox& t : tips)
     {
-        if (t.hit(x, y, radius_px))
+        if (t.hit(x, y, radius))
             return static_cast<int>(t.index);
     }
     return -1;
@@ -498,11 +517,12 @@ void DataMarkerManager::draw(const AxisMapping& map,
         return;
 
     const TipMetrics k        = tip_metrics_2d();
+    const float      scale    = ui::overlay_scale();
     const auto&      colors   = theme_mgr_->colors();
     ImDrawList*      fg       = dl ? dl : ImGui::GetForegroundDrawList();
-    const float      arrow_w  = 7.0f;   // half-width of the arrow base
-    const float      corner_r = 8.0f;   // r8: consistent with tooltips
-    const float      dot_r    = 4.5f;   // marker dot radius
+    const float      arrow_w  = 7.0f * scale;   // half-width of the arrow base
+    const float      corner_r = 8.0f * scale;   // r8: consistent with tooltips
+    const float      dot_r    = 4.5f * scale;   // marker dot radius
 
     for (const TipBox& tip : visible_tips(markers_, map, filter_axes))
     {
@@ -628,11 +648,12 @@ void DataMarkerManager::draw_3d(const Axes3D& axes3d, float opacity, ImDrawList*
         return;
 
     const TipMetrics k        = tip_metrics_3d();
+    const float      scale    = ui::overlay_scale();
     const auto&      colors   = theme_mgr_->colors();
     ImDrawList*      fg       = dl ? dl : ImGui::GetForegroundDrawList();
-    const float      arrow_w  = 5.0f;
-    const float      corner_r = 6.0f;
-    const float      dot_r    = 3.5f;
+    const float      arrow_w  = 5.0f * scale;
+    const float      corner_r = 6.0f * scale;
+    const float      dot_r    = 3.5f * scale;
 
     for (const TipBox& tip : visible_tips_3d(markers_, axes3d))
     {

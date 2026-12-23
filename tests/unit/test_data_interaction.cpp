@@ -1787,6 +1787,42 @@ TEST(DataInteractionHover, InactivePaneShowsItsOverlaysAndTakesThePointer)
     EXPECT_FALSE(t.di.nearest_point().found);
 }
 
+// The boxes of data tips and notes grow with the UI scale, and so does the
+// area that takes a click.
+TEST(DataInteractionHover, TipsAndNotesFollowTheUiScale)
+{
+    TwoFigures        t;
+    DataMarkerManager tips;
+    tips.set_theme_manager(&t.theme);
+    tips.add(1.0, 5.0, &t.s_a, 1, &t.ax_a);
+    AnnotationManager notes;
+    notes.set_theme_manager(&t.theme);
+    notes.annotations_mut()[notes.add(1.0, 5.0, &t.ax_a)].text = "a note";
+    const AxisMapping map(t.ax_a);
+    const auto        drawn_height = [&](auto& manager)
+    {
+        ImDrawList dl(ImGui::GetDrawListSharedData());
+        dl._ResetForNewFrame();
+        dl.PushClipRectFullScreen();
+        dl.PushTexture(ImGui::GetIO().Fonts->TexRef);
+        manager.draw(map, 1.0f, &t.ax_a, &dl);
+        float lo = 1e9f, hi = -1e9f;
+        for (const ImDrawVert& v : dl.VtxBuffer)
+        {
+            lo = std::min(lo, v.pos.y);
+            hi = std::max(hi, v.pos.y);
+        }
+        return hi - lo;
+    };
+    const float tip_h = drawn_height(tips);
+    EXPECT_EQ(tips.hit_test(300.0f, 240.0f, map, 10.0f), -1);
+    ImGui::GetStyle().FontScaleMain = 2.0f;
+    EXPECT_GT(drawn_height(tips), 1.8f * tip_h);
+    EXPECT_EQ(tips.hit_test(300.0f, 240.0f, map, 10.0f), 0);
+    // The note's box stays centred on its offset: twice as tall there.
+    EXPECT_EQ(notes.hit_test(300.0f, 243.0f, map, 10.0f), 0);
+    ImGui::GetStyle().FontScaleMain = 1.0f;
+    EXPECT_EQ(notes.hit_test(300.0f, 243.0f, map, 10.0f), -1);
 }
 
 // A tip or note panned out of the plot is not drawn, so the plot's edge does

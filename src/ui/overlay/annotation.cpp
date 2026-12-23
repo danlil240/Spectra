@@ -10,6 +10,7 @@
     #include <spectra/axes.hpp>
 
     #include "ui/theme/theme.hpp"
+    #include "ui/overlay/overlay_scale.hpp"
 
 namespace spectra
 {
@@ -187,9 +188,11 @@ int AnnotationManager::hit_test(float              screen_x,
                                 const Axes*        filter_axes) const
 {
     ImFont*     font  = font_body_ ? font_body_ : ImGui::GetFont();
-    const float fs    = font->LegacySize;
-    const float pad_x = 10.0f;
-    const float pad_y = 6.0f;
+    const float scale = ui::overlay_scale();
+    const float fs    = ui::overlay_font_size(font);
+    const float pad_x = 10.0f * scale;
+    const float pad_y = 6.0f * scale;
+    radius_px *= scale;
 
     for (size_t i = 0; i < annotations_.size(); ++i)
     {
@@ -206,19 +209,19 @@ int AnnotationManager::hit_test(float              screen_x,
         const auto sx = static_cast<float>(map.to_screen_x(a.data_x));
         const auto sy = static_cast<float>(map.to_screen_y(a.data_y));
 
-        // Annotation box position
-        float box_cx = sx + a.offset_x;
-        float box_cy = sy + a.offset_y;
         // Not drawn while its anchor is outside the viewport.
         const Rect& viewport = map.viewport();
         if (sx < viewport.x || sx > viewport.x + viewport.w || sy < viewport.y
             || sy > viewport.y + viewport.h)
             continue;
 
+        // Annotation box position
+        float box_cx = sx + a.offset_x;
+        float box_cy = sy + a.offset_y;
 
         // Compute box size from text
         const char* display_text = a.text.empty() ? "Click to type..." : a.text.c_str();
-        ImVec2      text_sz      = font->CalcTextSizeA(fs, 400.0f, 0.0f, display_text);
+        ImVec2      text_sz      = font->CalcTextSizeA(fs, 400.0f * scale, 0.0f, display_text);
         float       box_w        = text_sz.x + pad_x * 2.0f;
         float       box_h        = text_sz.y + pad_y * 2.0f;
 
@@ -258,11 +261,12 @@ void AnnotationManager::draw(const AxisMapping& map,
     const auto& colors   = theme_mgr_->colors();
     ImDrawList* fg       = dl ? dl : ImGui::GetForegroundDrawList();
     ImFont*     font     = font_body_ ? font_body_ : ImGui::GetFont();
-    const float fs       = font->LegacySize;
-    const float pad_x    = 10.0f;
-    const float pad_y    = 6.0f;
-    const float corner_r = 8.0f;
-    const float dot_r    = 3.5f;
+    const float scale    = ui::overlay_scale();
+    const float fs       = ui::overlay_font_size(font);
+    const float pad_x    = 10.0f * scale;
+    const float pad_y    = 6.0f * scale;
+    const float corner_r = 8.0f * scale;
+    const float dot_r    = 3.5f * scale;
 
     for (size_t i = 0; i < annotations_.size(); ++i)
     {
@@ -309,8 +313,9 @@ void AnnotationManager::draw(const AxisMapping& map,
             fg->AddLine(ImVec2(sx, sy), ImVec2(box_cx, box_cy), line_col, 1.0f);
 
             // Draw ImGui input at the box position
-            ImGui::SetNextWindowPos(ImVec2(box_cx - 100.0f, box_cy - 14.0f), ImGuiCond_Always);
-            ImGui::SetNextWindowSize(ImVec2(220.0f, 0.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowPos(ImVec2(box_cx - 100.0f * scale, box_cy - 14.0f * scale),
+                                    ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(220.0f * scale, 0.0f), ImGuiCond_Always);
 
             const std::string win_id = std::format("##ann_edit_{}", i);
 
@@ -331,7 +336,7 @@ void AnnotationManager::draw(const AxisMapping& map,
             if (ImGui::Begin(win_id.c_str(), nullptr, win_flags))
             {
                 ImGui::PushFont(font);
-                ImGui::PushItemWidth(200.0f);
+                ImGui::PushItemWidth(200.0f * scale);
 
                 const std::string input_id = std::format("##ann_input_{}", i);
 
@@ -390,7 +395,7 @@ void AnnotationManager::draw(const AxisMapping& map,
         if (a.text.empty())
             continue;   // Don't render empty annotations
 
-        ImVec2 text_sz  = font->CalcTextSizeA(fs, 400.0f, 0.0f, display_text);
+        ImVec2 text_sz  = font->CalcTextSizeA(fs, 400.0f * scale, 0.0f, display_text);
         float  box_w    = text_sz.x + pad_x * 2.0f;
         float  box_h    = text_sz.y + pad_y * 2.0f;
         float  box_left = box_cx - box_w * 0.5f;

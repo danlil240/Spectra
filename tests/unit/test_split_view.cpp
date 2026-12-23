@@ -688,6 +688,25 @@ TEST(SplitViewEdgeCases, ConstFindByFigure)
     EXPECT_NE(found, nullptr);
 }
 
+// "Close Others" / "Close to the Right" act on the tabs as they are drawn.
+TEST(SplitPaneTabs, HeaderHeightFollowsTheUiScale)
+{
+    SplitViewManager split;
+    const Rect       canvas{0.0f, 0.0f, 800.0f, 600.0f};
+    split.update_layout(canvas);
+    EXPECT_FLOAT_EQ(split.all_panes()[0]->content_bounds().y, SplitPane::PANE_TAB_HEIGHT);
+    split.set_ui_scale(2.0f);
+    split.update_layout(canvas);
+    ASSERT_NE(split.split_active(SplitDirection::Vertical, 7), nullptr);
+    for (const SplitPane* pane : split.all_panes())
+    {
+        const Rect b = pane->bounds();
+        const Rect c = pane->content_bounds();
+        EXPECT_FLOAT_EQ(c.y - b.y, 2.0f * SplitPane::PANE_TAB_HEIGHT);
+        EXPECT_FLOAT_EQ(c.y + c.h, b.y + b.h);
+    }
+}
+
 TEST(SplitPaneTabs, NeighboursFollowTheDrawnOrder)
 {
     SplitPane pane(10);

@@ -2,8 +2,7 @@
 
 // BagPlayer — rosbag2 playback engine for Spectra ROS2 adapter.
 //
-// Plays back a bag with full transport control and TimelineEditor integration
-// for scrubbing.
+// Plays back a bag with full transport control.
 //
 // Architecture overview:
 //   - BagReader handles raw bag I/O (sequential + seek)
@@ -12,8 +11,6 @@
 //     bag up front (BagSeriesLoader) and the playhead only moves over them.
 //     Playback still reads the messages in the window it advances through and
 //     hands them to the raw-message and message callbacks (topic echo, logs).
-//   - TimelineEditor (optional) is used as the scrub bar; BagPlayer drives the
-//     playhead and registers topic-activity track bands
 //
 // State machine:
 //   Stopped ──play()──► Playing ──pause()──► Paused ──play()──► Playing
@@ -34,31 +31,22 @@
 // Thread-safety:
 //   All public API is thread-safe (internal mutex).
 //   advance() must be called from the render thread.
-//   topic_activity_bands() may be called from any thread.
 //
 // Gated behind SPECTRA_ROS2_BAG for the full implementation; stubs are
 // provided for the no-bag build so callers can include unconditionally.
 
-#include <atomic>
-#include <condition_variable>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
-#include <thread>
 #include <unordered_map>
 #include <vector>
 
 #include "bag_reader.hpp"
 #include "cdr_field_decoder.hpp"
 #include "message_introspector.hpp"
-
-namespace spectra
-{
-class TimelineEditor;
-}
 
 namespace spectra::adapters::ros2
 {
@@ -74,26 +62,6 @@ enum class PlayerState
 };
 
 // ---------------------------------------------------------------------------
-// TopicActivityBand — time intervals where a topic has messages in the bag.
-// Used to draw coloured bands on the TimelineEditor track.
-// ---------------------------------------------------------------------------
-struct TopicActivityBand
-{
-    std::string topic;
-    // List of [start_sec, end_sec] intervals (merged, sorted).
-    // Filled by the activity scan worker some time after the bag is opened.
-    struct Interval
-    {
-        double start_sec;
-        double end_sec;
-    };
-    std::vector<Interval> intervals;
-
-    // Track id assigned in the TimelineEditor (0 = not registered).
-    uint32_t timeline_track_id{0};
-};
-
-// ---------------------------------------------------------------------------
 // BagPlayerConfig — construction-time options.
 // ---------------------------------------------------------------------------
 struct BagPlayerConfig
@@ -103,10 +71,6 @@ struct BagPlayerConfig
 
     // Loop mode: restart at bag start when end is reached.
     bool loop{false};
-
-    // Number of activity-scan buckets per topic for band generation.
-    // Higher = more precise bands; 0 = disable activity scan.
-    uint32_t activity_buckets{500};
 
     // Max messages to inject per advance() call.
     // Prevents single-frame bursts from blocking the render thread.
@@ -221,48 +185,11 @@ class BagPlayer
     double playhead_sec() const noexcept;
     double progress() const noexcept;   // [0.0, 1.0]
 
-    // ------------------------------------------------------------------
-    // Topic activity bands
-    // ------------------------------------------------------------------
-
-    // Returns activity bands for all topics in the bag (populated after open()).
-    // Thread-safe snapshot.
-    std::vector<TopicActivityBand> topic_activity_bands() const;
-
-    // Returns the activity band for a specific topic, or nullptr if not found.
-    const TopicActivityBand* activity_band(const std::string& topic) const;
-
-    // The bands are built by a worker thread started by open(): they are empty
-    // until it finishes. close(), a new open() and the destructor cancel and
-    // join it.
-    bool activity_scan_running() const;
-
-    // Block until the activity scan has finished (or was cancelled).
-    void wait_for_activity_scan();
-
     // Counters (tests and diagnostics).
-    // Times the bag file was opened since construction: the playback reader
-    // plus the scan worker's reader.
+    // Times the bag file was opened since construction.
     uint64_t bag_open_count() const;
     // Messages read by the playback reader (the one used by advance()).
     uint64_t reader_messages_read() const;
-    // Messages read by the activity scan worker.
-    uint64_t scan_messages_read() const noexcept { return scan_messages_read_.load(); }
-
-    // ------------------------------------------------------------------
-    // TimelineEditor integration
-    // ------------------------------------------------------------------
-
-    // Attach a TimelineEditor for scrub bar display.
-    // BagPlayer will:
-    //   - Set duration to bag duration
-    //   - Register one track per topic (topic activity band)
-    //   - Keep the playhead in sync during advance()
-    //   - React to scrub callbacks from the editor
-    // Pass nullptr to detach.
-    void                     set_timeline_editor(spectra::TimelineEditor* editor);
-    spectra::TimelineEditor* timeline_editor() const;
-
     // ------------------------------------------------------------------
     // Frame update (render thread)
     // ------------------------------------------------------------------
@@ -324,24 +251,6 @@ class BagPlayer
     // Count a skipped message; the first one per topic is logged.
     void note_decode_failure(TopicFields& tf, const std::string& topic, const std::string& reason);
 
-    // Start the activity scan worker (mutex_ held, no worker running).
-    void start_activity_scan();
-
-    // Cancel and join the activity scan worker. Must be called WITHOUT mutex_.
-    void stop_activity_scan();
-
-    // Worker body: reads the bag with its own reader (topic + timestamp only)
-    // and publishes the bands under mutex_ unless it was cancelled.
-    void run_activity_scan(std::string              bag_path,
-                           std::vector<std::string> topic_filter,
-                           BagMetadata              metadata);
-
-    // Register topic bands as tracks in the attached TimelineEditor.
-    void register_timeline_tracks();
-
-    // Update TimelineEditor playhead from current bag position.
-    void sync_timeline_playhead();
-
     // State transition helper: sets state_ and queues the state callback.
     // Called with mutex_ held; the callback fires later via dispatch_events().
     void set_state(PlayerState s);
@@ -388,23 +297,6 @@ class BagPlayer
     // Bag clock: absolute ns of current read position.
     int64_t bag_time_ns_{0};   // == metadata_.start_time_ns + playhead in ns
 
-    // Activity bands (populated in scan_activity()).
-    std::vector<TopicActivityBand> activity_bands_;
-    // Fast lookup: topic → index in activity_bands_
-    std::unordered_map<std::string, size_t> band_index_;
-
-    // Activity scan worker. scan_thread_ and scan_running_ are guarded by
-    // mutex_; the worker never holds mutex_ while reading the bag.
-    std::thread             scan_thread_;
-    bool                    scan_running_{false};
-    std::condition_variable scan_cv_;
-    std::atomic<bool>       scan_cancel_{false};
-    std::atomic<uint64_t>   scan_open_count_{0};
-    std::atomic<uint64_t>   scan_messages_read_{0};
-
-    // TimelineEditor (optional, not owned).
-    spectra::TimelineEditor* timeline_editor_{nullptr};
-
     // Statistics.
     uint64_t total_injected_{0};
     uint64_t total_decode_failures_{0};
@@ -418,9 +310,6 @@ class BagPlayer
     PlayheadCallback   on_playhead_;
     MessageCallback    on_message_;
     RawMessageCallback on_raw_message_;
-
-    // Topic filter applied to the reader.
-    std::vector<std::string> topic_filter_;
 
     // Per-topic decode state, built on the first message of each topic.  The
     // decoder owns one message object that is reused for every message.

@@ -365,34 +365,14 @@ TEST_F(BagDisplaySyncTest, ReopenReadsStaticAgain)
     EXPECT_EQ(sync_.reader_open_count(), 2u);
 }
 
-TEST_F(BagDisplaySyncTest, PlayerOpenReadsNoMessagesOnCallingThread)
+TEST_F(BagDisplaySyncTest, PlayerOpenReadsNoMessages)
 {
     auto intr   = std::make_unique<MessageIntrospector>();
     auto player = std::make_unique<BagPlayer>(*intr);
 
     ASSERT_TRUE(player->open(bag_dir_));
     EXPECT_EQ(player->reader_messages_read(), 0u);
-
-    // The activity scan is a worker's job: it has its own reader and the bands
-    // are there once it is done.
-    player->wait_for_activity_scan();
-    EXPECT_EQ(player->reader_messages_read(), 0u);
-    EXPECT_EQ(player->bag_open_count(), 2u);
-    EXPECT_GE(player->scan_messages_read(), static_cast<uint64_t>(kTfCount));
-    EXPECT_FALSE(player->topic_activity_bands().empty());
-    EXPECT_FALSE(player->activity_scan_running());
-}
-
-TEST_F(BagDisplaySyncTest, PlayerCloseCancelsScan)
-{
-    auto intr   = std::make_unique<MessageIntrospector>();
-    auto player = std::make_unique<BagPlayer>(*intr);
-
-    ASSERT_TRUE(player->open(bag_dir_));
-    player->close();
-    EXPECT_FALSE(player->activity_scan_running());
-    EXPECT_TRUE(player->topic_activity_bands().empty());
-    player.reset();   // destructor joins nothing left behind
+    EXPECT_EQ(player->bag_open_count(), 1u);
 }
 
 int main(int argc, char** argv)

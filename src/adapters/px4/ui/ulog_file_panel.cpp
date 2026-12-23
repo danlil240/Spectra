@@ -455,7 +455,8 @@ void ULogFilePanel::draw_topic_tree()
                                  topic_filter_buf_,
                                  sizeof(topic_filter_buf_));
 
-    std::string filter(external_filter_ ? external_filter_ : topic_filter_buf_);
+    const char* filter_text = external_filter_ ? external_filter_ : topic_filter_buf_;
+    std::string filter(filter_text);
     std::transform(filter.begin(), filter.end(), filter.begin(), ::tolower);
 
     // Shown only when the log has such topics (known after the first frame).
@@ -512,12 +513,12 @@ void ULogFilePanel::draw_topic_tree()
         const ImVec4 muted = spectra::ui::to_imvec4(spectra::ui::theme().text_secondary);
         if (topics_->available_topics().empty())
             ImGui::TextColored(muted, "This log contains no topics.");
-        else if (topic_filter_buf_[0] == '\0')
+        else if (filter_text[0] == '\0')
             ImGui::TextColored(muted, "Every topic in this log is empty.");
         else
         {
             ImGui::PushStyleColor(ImGuiCol_Text, muted);
-            ImGui::TextWrapped("No topics or fields match \"%s\".", topic_filter_buf_);
+            ImGui::TextWrapped("No topics or fields match \"%s\".", filter_text);
             ImGui::PopStyleColor();
         }
     }

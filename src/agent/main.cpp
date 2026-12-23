@@ -1621,6 +1621,10 @@ int main(int argc, char* argv[])
             for_each_undo(
                 [](spectra::UndoManager& mgr)
                 { mgr.remove_if([](const spectra::UndoAction& a) { return !a.by_ops; }); });
+            // So do the pointers of the overlays and the input into them.
+            for (const spectra::FigureId id : registry.all_ids())
+                if (spectra::Figure* fig = registry.get(id))
+                    forget_figure(fig);
             all_ids = rebuild_registry_from_cache(registry,
                                                   figure_cache,
                                                   document_cache,

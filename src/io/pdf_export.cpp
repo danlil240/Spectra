@@ -31,6 +31,7 @@
 #include "draw/draw_list.hpp"
 #include "io/pdf_export_internal.hpp"
 #include "core/text_metrics.hpp"
+#include "core/utf8_path.hpp"
 #include "io/vector_scene.hpp"
 #include "io/vector_writer.hpp"
 #include "io/zlib_compress.hpp"
@@ -1141,7 +1142,7 @@ bool pdf_export_write(const std::string&       path,
 {
     const std::string content = pdf_export_to_string(pages, host);
 
-    std::ofstream file(path, std::ios::binary);
+    std::ofstream file(path_from_utf8(path), std::ios::binary);
     if (!file.is_open())
         return false;
     file << content;

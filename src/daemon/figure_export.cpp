@@ -13,6 +13,8 @@
 #include <system_error>
 #include <utility>
 
+#include "../core/utf8_path.hpp"
+
 #ifdef _WIN32
     #include <io.h>
 #else
@@ -44,7 +46,7 @@ FigureExportResult fail(uint32_t code, std::string message)
 bool dir_is_writable(const fs::path& dir)
 {
 #ifdef _WIN32
-    return ::_access(dir.string().c_str(), 2) == 0;
+    return ::_waccess(dir.c_str(), 2) == 0;
 #else
     return ::access(dir.c_str(), W_OK) == 0;
 #endif
@@ -56,9 +58,9 @@ fs::path temp_path_for(const fs::path& dest, const std::string& format)
     static std::atomic<uint64_t> counter{0};
     const auto                   stamp =
         static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
-    std::string name = "." + dest.filename().string() + ".spectra-" + std::to_string(stamp) + "-"
-                       + std::to_string(counter.fetch_add(1)) + "." + format;
-    return dest.parent_path() / name;
+    std::string name = "." + path_to_utf8(dest.filename()) + ".spectra-" + std::to_string(stamp)
+                       + "-" + std::to_string(counter.fetch_add(1)) + "." + format;
+    return dest.parent_path() / path_from_utf8(name);
 }
 
 }   // namespace
@@ -70,7 +72,7 @@ std::string resolve_export_format(const std::string& format, const std::string& 
         const std::string f = lower(format);
         return (f == "png" || f == "svg" || f == "pdf") ? f : std::string{};
     }
-    const std::string ext = lower(fs::path(path).extension().string());
+    const std::string ext = lower(path_to_utf8(path_from_utf8(path).extension()));
     if (ext == ".svg")
         return "svg";
     if (ext == ".pdf")
@@ -82,7 +84,7 @@ FigureExportResult validate_export_request(const ipc::ReqExportFigurePayload& re
 {
     if (req.path.empty())
         return fail(400, "export: empty path");
-    const fs::path p(req.path);
+    const fs::path p = path_from_utf8(req.path);
     // The backend's working directory is not the client's: relative paths
     // would land somewhere unexpected, so the client resolves them first.
     if (!p.is_absolute())
@@ -98,9 +100,9 @@ FigureExportResult validate_export_request(const ipc::ReqExportFigurePayload& re
     const fs::path dir = p.parent_path();
     ec.clear();
     if (!fs::is_directory(dir, ec))
-        return fail(400, "export: directory '" + dir.string() + "' does not exist");
+        return fail(400, "export: directory '" + path_to_utf8(dir) + "' does not exist");
     if (!dir_is_writable(dir))
-        return fail(400, "export: directory '" + dir.string() + "' is not writable");
+        return fail(400, "export: directory '" + path_to_utf8(dir) + "' is not writable");
     return {};
 }
 
@@ -111,8 +113,8 @@ FigureExportResult export_figure(const ipc::FigureDocument&         document,
     if (!valid.ok())
         return valid;
     const std::string format = resolve_export_format(req.format, req.path);
-    const fs::path    dest(req.path);
-    const fs::path    tmp = temp_path_for(dest, format);
+    const fs::path    dest   = path_from_utf8(req.path);
+    const fs::path    tmp    = temp_path_for(dest, format);
 
     {
         // Headless: renders offscreen even when SPECTRA_SOCKET is set.  The
@@ -137,11 +139,11 @@ FigureExportResult export_figure(const ipc::FigureDocument&         document,
         opts.theme  = req.theme;
         bool queued = false;
         if (format == "svg")
-            queued = fig->save_svg(tmp.string(), opts);
+            queued = fig->save_svg(path_to_utf8(tmp), opts);
         else if (format == "pdf")
-            queued = fig->save_pdf(tmp.string(), opts);
+            queued = fig->save_pdf(path_to_utf8(tmp), opts);
         else
-            queued = fig->save_png(tmp.string(), opts);
+            queued = fig->save_png(path_to_utf8(tmp), opts);
         if (!queued)
             return fail(400, "export: cannot write to '" + req.path + "'");
         app.figure_registry().register_figure(std::move(fig));

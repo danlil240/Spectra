@@ -456,6 +456,22 @@ TEST(TransitionEngineUnified, LimitsAnimateConverges)
     EXPECT_FLOAT_EQ(ylim.max, 9.0f);
 }
 
+TEST(TransitionEngineUnified, EpochScaleLimitsMoveSmoothly)
+{
+    TransitionEngine te;
+    Axes             ax;
+    ax.xlim(1.7e9, 1.7e9 + 60.0);
+    ax.ylim(0.0, 1.0);
+
+    te.animate_limits(ax, {1.7e9 - 100.0, 1.7e9 + 160.0}, {0.0, 1.0}, 1.0f, ease::linear);
+    for (int i = 1; i < 10; ++i)
+    {
+        te.update(0.1f);
+        EXPECT_NEAR(ax.x_limits().min, 1.7e9 - 10.0 * i, 0.01);
+        EXPECT_NEAR(ax.x_limits().max, 1.7e9 + 60.0 + 10.0 * i, 0.01);
+    }
+}
+
 TEST(TransitionEngineUnified, LimitsAnimateReplacesExisting)
 {
     TransitionEngine te;

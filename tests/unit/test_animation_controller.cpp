@@ -70,6 +70,25 @@ TEST(AnimationController, AnimationInterpolatesMidway)
     EXPECT_NEAR(xlim.max, 15.0f, 0.01f);
 }
 
+// Epoch seconds: a float steps by 128 s there, so the view jumped or collapsed
+// to an empty range between the first and the last frame.
+TEST(AnimationController, EpochScaleLimitsMoveSmoothly)
+{
+    AnimationController ctrl;
+    Axes                ax;
+    ax.xlim(1.7e9, 1.7e9 + 60.0);
+    ax.ylim(0.0, 1.0);
+
+    ctrl.animate_axis_limits(ax, {1.7e9 - 100.0, 1.7e9 + 160.0}, {0.0, 1.0}, 1.0f, ease::linear);
+    for (int i = 1; i < 10; ++i)
+    {
+        ctrl.update(0.1f);
+        const auto x = ax.x_limits();
+        EXPECT_NEAR(x.min, 1.7e9 - 10.0 * i, 0.01);
+        EXPECT_NEAR(x.max, 1.7e9 + 60.0 + 10.0 * i, 0.01);
+    }
+}
+
 // ─── Cancellation ───────────────────────────────────────────────────────────
 
 TEST(AnimationController, CancelById)

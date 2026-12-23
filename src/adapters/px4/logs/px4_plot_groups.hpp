@@ -160,7 +160,7 @@ next_track_limits(SubplotGroup&              group,
 {
     if (!(w > 0.0f) || !(h > 0.0f))
         return std::nullopt;
-    const auto near = [](const spectra::AxisLimits& a, const spectra::AxisLimits& b)
+    const auto same = [](const spectra::AxisLimits& a, const spectra::AxisLimits& b)
     {
         const double tol = 1e-6 * std::abs(b.max - b.min);
         return std::abs(a.min - b.min) <= tol && std::abs(a.max - b.max) <= tol;
@@ -171,13 +171,13 @@ next_track_limits(SubplotGroup&              group,
         group.track_x     = x;
         group.track_y     = y;
     }
-    else if (!(near(x, group.scaled_x) && near(y, group.scaled_y))
-             && !(near(x, group.track_x) && near(y, group.track_y)))
+    else if (!(same(x, group.scaled_x) && same(y, group.scaled_y))
+             && !(same(x, group.track_x) && same(y, group.track_y)))
         return std::nullopt;
     const auto to  = equal_scale_limits(group.track_x, group.track_y, w, h);
     group.scaled_x = to.first;
     group.scaled_y = to.second;
-    if (near(x, to.first) && near(y, to.second))
+    if (same(x, to.first) && same(y, to.second))
         return std::nullopt;
     return to;
 }

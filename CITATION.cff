@@ -9,8 +9,8 @@ authors:
 repository-code: "https://github.com/danlil240/Spectra"
 url: "https://danlil240.github.io/Spectra/"
 license: MIT
-version: 0.7.0
-date-released: "2026-12-22"
+version: 0.8.0
+date-released: "2026-12-23"
 keywords:
   - plotting
   - visualization

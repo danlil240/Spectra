@@ -31,7 +31,7 @@ fn main() -> spectra_plot::Result<()> {
 The crate is not on crates.io yet; add it from the Git tag that matches your Spectra install:
 
 ```sh
-cargo add spectra-plot --git https://github.com/danlil240/Spectra --tag v0.7.0
+cargo add spectra-plot --git https://github.com/danlil240/Spectra --tag v0.8.0
 ```
 
 ## Getting the backend

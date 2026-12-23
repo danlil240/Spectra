@@ -860,10 +860,14 @@ std::optional<spectra::Rect> SpectraAppShell::submit_dock_space(const spectra::R
     if (ImGui::Begin("##SpectraDockHost", nullptr, host_flags))
     {
         main_dockspace_id_ = ImGui::GetID("##SpectraDockSpace");
+        // Panels paint their own background.  Dear ImGui would paint one behind
+        // all of them, over a scene that is drawn under the UI.
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
         ImGui::DockSpace(
             main_dockspace_id_,
             ImVec2(0.0f, 0.0f),
             ImGuiDockNodeFlags_PassthruCentralNode | ImGuiDockNodeFlags_NoDockingOverCentralNode);
+        ImGui::PopStyleColor();
         if (const ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode(main_dockspace_id_);
             central && central->Size.x > 0.0f && central->Size.y > 0.0f)
             central_rect =

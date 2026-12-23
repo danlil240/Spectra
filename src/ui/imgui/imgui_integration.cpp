@@ -1788,19 +1788,10 @@ void ImGuiIntegration::build_empty_ui()
 
     update_dock_space();
 
-    // Fill the rest with the background color
-    auto&       theme = theme_colors();
-    ImDrawList* bg    = ImGui::GetBackgroundDrawList();
-    ImGuiIO&    io    = ImGui::GetIO();
-    bg->AddRectFilled(ImVec2(0, 0),
-                      ImVec2(io.DisplaySize.x, io.DisplaySize.y),
-                      IM_COL32(static_cast<int>(theme.bg_primary.r * 255),
-                               static_cast<int>(theme.bg_primary.g * 255),
-                               static_cast<int>(theme.bg_primary.b * 255),
-                               255));
-
-    // Draw welcome screen with centered logo
-    spectra::Rect free_area{0.0f, 0.0f, io.DisplaySize.x, io.DisplaySize.y};
+    // Draw welcome screen with centered logo.  WindowRuntime clears the window
+    // to its background colour: a fill here would cover the scene of an add-on.
+    const ImGuiIO& io = ImGui::GetIO();
+    spectra::Rect  free_area{0.0f, 0.0f, io.DisplaySize.x, io.DisplaySize.y};
     if (dock_canvas_override_)
         free_area = layout_manager_->canvas_rect();
     draw_welcome_screen(free_area.x, free_area.w, io.DisplaySize.y, dt);

@@ -176,6 +176,13 @@ class DocumentSession
     HandedFigure hand_over_figure(FigureId id);
     void         hand_over_done();
     void         adopt_figure(FigureId id, HandedFigure figure);
+    // The figures that came to this new window are all of file @p path (opened
+    // into a window with another file first).  @p stamp: file_stamp() of it at
+    // that time.
+    void adopt_file(const std::string& path, std::string stamp);
+    // "size mtime" of @p document: tells whether it was written again.  Empty
+    // when it cannot be read.
+    static std::string file_stamp(const std::string& document);
 
     // ─── Closing ─────────────────────────────────────────────────────────
     UnsavedChangesPrompt& prompt() { return prompt_; }

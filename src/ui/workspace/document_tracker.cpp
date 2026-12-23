@@ -388,6 +388,20 @@ void DocumentTracker::mark_saved(const Snapshot& now)
     forced_      = false;
 }
 
+void DocumentTracker::set_filed(const Snapshot& now)
+{
+    detect(now);
+    saved_ids_.clear();
+    for (const auto& [id, fp] : now.figures)
+    {
+        saved_ids_.push_back(id);
+        figures_[id].added   = false;
+        figures_[id].unfiled = false;
+    }
+    structure_ = Entry{now.structure, now.structure, false};
+    forced_    = false;
+}
+
 bool DocumentTracker::is_modified() const
 {
     if (forced_ || structure_.modified)

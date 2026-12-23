@@ -3,6 +3,7 @@
 #include "command_context.hpp"
 #include "command_descriptor.hpp"
 #include "command_groups.hpp"
+#include "ui/app/session_runtime.hpp"
 
 #include <optional>
 #include <spectra/figure.hpp>
@@ -971,8 +972,8 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
     // tabs.  Into an empty window it also brings the window state back.
     // @p damaged counts the figures that could not be loaded (skipped).
     auto open_workspace_document = [&, restore_addon_settings, restore_axis_links](
-                                               const std::string& path,
-                                               size_t&            damaged) -> bool
+                                       const std::string& path,
+                                       size_t&            damaged) -> bool
     {
         damaged = 0;
         std::string               bytes;
@@ -1079,11 +1080,40 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         return true;
     };
 
+    // The figures of a file that was added to another one, in a window of
+    // their own that has the file.
+    SessionRuntime* session = ctx.session;
+    auto            move_file_to_new_window =
+        [&, session](const std::string& path, const std::string& stamp, std::vector<FigureId> figs)
+    {
+        const auto ids = fig_mgr.figure_ids();   // some may be closed by now
+        std::erase_if(figs, [&](FigureId id) { return std::ranges::find(ids, id) == ids.end(); });
+        if (figs.empty())
+            return;
+        const Figure* first = registry.get(figs.front());
+        PendingDetach move;
+        move.figure_id = figs.front();
+        move.width     = first && first->width() > 0 ? first->width() : 800;
+        move.height    = first && first->height() > 0 ? first->height() : 600;
+        move.title     = fig_mgr.get_title(figs.front());
+        move.screen_x  = 80;
+        move.screen_y  = 80;
+        move.more.assign(figs.begin() + 1, figs.end());
+        move.file       = path;
+        move.file_stamp = stamp;
+        session->queue_detach(std::move(move));
+    };
+
     // Every .spectra open (File > Open, Open Recent, drag and drop, --layout)
     // lands here and is routed by the file's contents.
     layout_session.set_open_handler(
-        [&, open_json_layout, open_workspace_document, open_figure_file, file_name_of](
-            const std::string& path) -> bool
+        [&,
+         open_json_layout,
+         open_workspace_document,
+         open_figure_file,
+         file_name_of,
+         session,
+         move_file_to_new_window](const std::string& path) -> bool
         {
             const std::string name = file_name_of(path);
             switch (WorkspaceDocument::sniff_file(path))
@@ -1122,8 +1152,23 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     // Its figures are part of the window's file from now on.
                     else if (!document.path().empty())
                     {
-                        toasts.success("Added " + name + " to " + file_name_of(document.path()),
-                                       "Save writes both into " + file_name_of(document.path()));
+                        const uint64_t toast = toasts.success(
+                            "Added " + name + " to " + file_name_of(document.path()),
+                            "Save writes both into " + file_name_of(document.path()));
+                        if (session)
+                        {
+                            const auto            ids = fig_mgr.figure_ids();
+                            std::vector<FigureId> added(
+                                ids.begin() + static_cast<std::ptrdiff_t>(open_before),
+                                ids.end());
+                            toasts.set_action(toast,
+                                              "Open in New Window",
+                                              [move_file_to_new_window,
+                                               path,
+                                               added,
+                                               stamp = DocumentSession::file_stamp(path)]()
+                                              { move_file_to_new_window(path, stamp, added); });
+                        }
                         return true;
                     }
                     toasts.success("Opened " + name, ui::ToastQueue::folder_detail(path));

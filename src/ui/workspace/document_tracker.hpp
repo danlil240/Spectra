@@ -73,6 +73,9 @@ class DocumentTracker
     // Tracks a figure that came from another window; @p now is this window
     // with the figure in it.
     void put_figure(FigureId id, const Entry& entry, const Snapshot& now);
+    // The figures in @p now are those of a file of their own: as first seen, or
+    // changed since then.
+    void set_filed(const Snapshot& now);
     // The file came along with figure @p id and holds no other figure here.
     void   set_saved_figure(FigureId id) { saved_ids_.assign(1, id); }
     size_t saved_figure_count() const { return saved_ids_.size(); }

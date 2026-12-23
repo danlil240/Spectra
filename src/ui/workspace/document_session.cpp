@@ -61,9 +61,9 @@ std::string random_token()
 
 constexpr const char* SPECTRA_EXT = ".spectra";
 
-// "size mtime" of @p document: tells whether it was written again.  Empty when
-// it cannot be read.
-std::string document_stamp(const std::string& document)
+}   // namespace
+
+std::string DocumentSession::file_stamp(const std::string& document)
 {
     std::error_code ec;
     const auto      size = fs::file_size(document, ec);
@@ -75,8 +75,6 @@ std::string document_stamp(const std::string& document)
     return std::to_string(size) + " "
            + std::to_string(static_cast<long long>(mtime.time_since_epoch().count()));
 }
-
-}   // namespace
 
 // ─── UnsavedChangesPrompt ────────────────────────────────────────────────────
 
@@ -233,7 +231,7 @@ bool DocumentSession::save(std::function<void(bool)> done)
     if (path_.empty())
         return save_as(std::move(done));
     // Another window, program or PC wrote the file: its changes would be lost.
-    const std::string on_disk = document_stamp(path_);
+    const std::string on_disk = file_stamp(path_);
     if (!disk_stamp_.empty() && !on_disk.empty() && on_disk != disk_stamp_)
     {
         overwrite_pending_ = true;
@@ -321,7 +319,7 @@ bool DocumentSession::save_to(const std::string& path)
         return false;
     }
     path_       = path;
-    disk_stamp_ = document_stamp(path_);
+    disk_stamp_ = file_stamp(path_);
     tracker_.mark_saved(snapshot());
     discard_autosave();
     // The file holds the current view: an older stored one is obsolete.
@@ -342,7 +340,7 @@ bool DocumentSession::save_to(const std::string& path)
 void DocumentSession::adopt_opened(const std::string& path)
 {
     path_       = path;
-    disk_stamp_ = document_stamp(path_);
+    disk_stamp_ = file_stamp(path_);
     tracker_.mark_saved(snapshot());
     discard_autosave();
     view_state_saved();
@@ -474,6 +472,16 @@ void DocumentSession::adopt_figure(FigureId id, HandedFigure figure)
     }
     if (tracker_.is_modified())
         autosave_.mark_dirty();
+}
+
+void DocumentSession::adopt_file(const std::string& path, std::string stamp)
+{
+    path_       = path;
+    disk_stamp_ = std::move(stamp);
+    tracker_.set_filed(snapshot());
+    view_state_saved();
+    if (!tracker_.is_modified())
+        discard_autosave();
 }
 
 void DocumentSession::set_ask_untitled(bool ask)
@@ -661,7 +669,7 @@ std::string DocumentSession::load_view_state(const std::string& document) const
     if (!in)
         return {};
     std::string stamp;
-    if (!std::getline(in, stamp) || stamp.empty() || stamp != document_stamp(document))
+    if (!std::getline(in, stamp) || stamp.empty() || stamp != file_stamp(document))
         return {};
     std::ostringstream rest;
     rest << in.rdbuf();
@@ -699,7 +707,7 @@ void DocumentSession::flush_view_state()
     const uint64_t now_hash = view_hash_fn_();
     if (now_hash == view_saved_hash_)
         return;
-    const std::string stamp = document_stamp(path_);
+    const std::string stamp = file_stamp(path_);
     const std::string view  = view_capture_fn_();
     if (stamp.empty() || view.empty())
         return;
@@ -923,8 +931,7 @@ void remove_unfinished_autosaves(const std::string& dir)
         const std::string name = entry.path().filename().string();
         if (!name.ends_with(TMP))
             continue;
-        const int64_t pid =
-            DocumentSession::autosave_pid(name.substr(0, name.size() - TMP.size()));
+        const int64_t pid = DocumentSession::autosave_pid(name.substr(0, name.size() - TMP.size()));
         if (pid >= 0 && pid != current_pid() && !DocumentSession::process_alive(pid))
             stale.push_back(entry.path());
     }
@@ -992,7 +999,7 @@ size_t DocumentSession::restore_recovery()
     const bool into_empty = path_.empty() && (!snapshot_fn_ || snapshot_fn_().figures.empty());
     for (size_t i = 0; i < recovery_files_.size(); ++i)
     {
-        const std::string& file = recovery_files_[i];
+        const std::string& file    = recovery_files_[i];
         size_t             damaged = 0;
         if (open_fn_ && open_fn_(file, damaged))
         {

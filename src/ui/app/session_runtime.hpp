@@ -39,6 +39,11 @@ struct PendingDetach
     std::string title;
     int         screen_x = 0;
     int         screen_y = 0;
+    // More figures for the same new window, and the file all of them are from
+    // (with its DocumentSession::file_stamp()); both may be empty.
+    std::vector<FigureId> more       = {};
+    std::string           file       = {};
+    std::string           file_stamp = {};
 };
 
 // Deferred cross-window move request.

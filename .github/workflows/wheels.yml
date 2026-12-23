@@ -249,9 +249,11 @@ jobs:
             tests/test_windows_compat.py
           exit $LASTEXITCODE
 
-      - name: Save figures with the wheel (macOS)
-        if: runner.os == 'macOS'
-        continue-on-error: ${{ matrix.os == 'macos-15-intel' }}
+      # Not on the Intel runner: Metal aborts on its virtual GPU while MoltenVK
+      # starts (vkCreateInstance), so no Vulkan program can run there.  The test
+      # command above still loads that wheel's library and builds a figure.
+      - name: Save figures with the wheel (macOS, Apple Silicon)
+        if: runner.os == 'macOS' && runner.arch == 'ARM64'
         run: |
           python -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/python" -m pip install wheelhouse/*.whl

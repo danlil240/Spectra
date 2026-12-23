@@ -713,22 +713,25 @@ void emit_stroke_path(SceneContext&      c,
 constexpr size_t THIN_POINTS = 20000;
 
 // The opaque markers that can be seen: of those within about a pixel of each
-// other (a quarter of a larger marker) only the one on top.  A million points
-// gave a file that no viewer opens.
+// other (a quarter of a larger filled marker) only the one on top.  A million
+// points gave a file that no viewer opens.
 std::vector<uint32_t> visible_markers(std::span<const float> x,
                                       std::span<const float> y,
                                       const DataToSvg&       m,
                                       double                 x_offset,
                                       double                 y_offset,
+                                      MarkerStyle            style,
                                       float                  size,
                                       float                  margin)
 {
-    const double          cell = std::max(1.0, 0.25 * static_cast<double>(size));
-    const double          left = m.vp_x - margin;
-    const double          top  = m.vp_y - margin;
-    const auto            cols = static_cast<size_t>((m.vp_w + 2.0 * margin) / cell) + 1;
-    const auto            rows = static_cast<size_t>((m.vp_h + 2.0 * margin) / cell) + 1;
-    std::vector<bool>     taken(cols * rows, false);
+    // Outlines hide little of what is under them.
+    const bool        filled = style == MarkerStyle::Point || style >= MarkerStyle::FilledCircle;
+    const double      cell   = filled ? std::max(1.0, 0.25 * static_cast<double>(size)) : 1.0;
+    const double      left   = m.vp_x - margin;
+    const double      top    = m.vp_y - margin;
+    const auto        cols   = static_cast<size_t>((m.vp_w + 2.0 * margin) / cell) + 1;
+    const auto        rows   = static_cast<size_t>((m.vp_h + 2.0 * margin) / cell) + 1;
+    std::vector<bool> taken(cols * rows, false);
     std::vector<uint32_t> keep;
     for (size_t i = x.size(); i-- > 0;)   // the last one drawn is on top
     {
@@ -820,7 +823,7 @@ void emit_markers(SceneContext&             c,
     if (n > THIN_POINTS && opaque)
     {
         for (const uint32_t i :
-             visible_markers(x.first(n), y.first(n), m, x_offset, y_offset, size, margin))
+             visible_markers(x.first(n), y.first(n), m, x_offset, y_offset, ms, size, margin))
         {
             VectorStyle own;
             if (i < colors.size())

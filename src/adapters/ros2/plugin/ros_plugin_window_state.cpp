@@ -251,7 +251,16 @@ void RosPluginWindow::apply_session(const RosSavedState& state)
                 build_plots(plots,
                             fig,
                             [this](const RosPlotSpec& spec, Axes& ax)
-                            { return add_plot(spec, {}, ax); });
+                            {
+                                if (LineSeries* line = add_plot(spec, {}, ax))
+                                    return line;
+                                // Kept empty: the next start may be able to
+                                // plot it (with the type's workspace sourced).
+                                LineSeries& line = ax.line();
+                                line.label(plot_label(spec));
+                                line.set_data_binding(plot_binding(spec));
+                                return &line;
+                            });
                 if (plots.link_x)
                     link_time_axes(fig);
             });
@@ -263,10 +272,9 @@ void RosPluginWindow::link_time_axes(Figure& fig)
     std::vector<Axes*> linked;
     for (auto& ax : fig.axes_mut())
     {
-        const auto xy = [this](const auto& s)
+        const auto xy = [](const auto& s)
         {
-            const auto*        line = dynamic_cast<const LineSeries*>(s.get());
-            const RosPlotSpec* spec = line ? spec_of(*line) : nullptr;
+            const auto spec = parse_plot_binding(s->data_binding());
             return spec && spec->is_xy();
         };
         if (ax && std::ranges::none_of(ax->series(), xy))

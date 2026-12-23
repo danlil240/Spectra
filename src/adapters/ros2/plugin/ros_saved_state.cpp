@@ -190,8 +190,13 @@ bool capture_plots(const Figure& figure, const SpecOfFn& spec_of, RosSession& se
         const int slot = static_cast<int>(i) + 1;
         for (const auto& s : ax->series())
         {
-            const auto*        line = dynamic_cast<const LineSeries*>(s.get());
-            const RosPlotSpec* spec = line ? spec_of(*line) : nullptr;
+            const auto* line = dynamic_cast<const LineSeries*>(s.get());
+            if (!line)
+                continue;
+            const RosPlotSpec*         spec = spec_of(*line);
+            std::optional<RosPlotSpec> named;
+            if (!spec && (named = parse_plot_binding(line->data_binding())))
+                spec = &*named;
             if (!spec)
                 continue;
             any = true;

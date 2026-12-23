@@ -241,14 +241,15 @@ class RosPluginTest : public ::testing::Test
         }
         return out;
     }
-    // A session with one figure per topic, each with the topic's `data`.
-    std::string session_file(const std::vector<std::string>& topics)
+    // A session with one figure per topic, each with the topic's `field`.
+    std::string session_file(const std::vector<std::string>& topics,
+                             const std::string&              field = "data")
     {
-        const auto figure = [](const std::string& topic)
+        const auto figure = [&](const std::string& topic)
         {
             return R"("version": 3, "subplot_rows": 1, "subplot_cols": 1, "subscriptions": )"
                    R"([{"topic": ")"
-                   + topic + R"(", "field_path": "data", "subplot_slot": 1}])";
+                   + topic + R"(", "field_path": ")" + field + R"(", "subplot_slot": 1}])";
         };
         std::string text = "{" + figure(topics.at(0)) + R"(, "more_figures": [)";
         for (size_t i = 1; i < topics.size(); ++i)
@@ -777,6 +778,31 @@ TEST_F(RosPluginTest, LastSessionSurvivesTheSwitch)
     EXPECT_EQ(bindings(1), (Bindings{{"ros:///ros_switch/a#data"}, {"ros:///ros_switch/b#data"}}));
 }
 
+// A plot that cannot be read this time (its message package is not sourced, say)
+// is still part of the session.
+TEST_F(RosPluginTest, PlotsThatFailStayInTheLastSession)
+{
+    host_.args = std::vector<std::string>{"--topics", "/ros_fail/a:nope", "/ros_fail/a:data"};
+    load().attach_window(window(0));
+    pass(0);
+    const auto& series = ui_[0]->fig_mgr->active_figure()->axes()[0]->series();
+    ASSERT_EQ(series.size(), 2u);
+    // Waited for its topic and failed.
+    ASSERT_TRUE(receives(0, "/ros_fail/a", dynamic_cast<LineSeries&>(*series[1])));
+    // Fails at once: the topic is known by now.
+    EXPECT_TRUE(host_.files_.open(1, session_file({"/ros_fail/a"}, "nope")));
+    pass(0);
+    const Bindings all = {{"ros:///ros_fail/a#nope", "ros:///ros_fail/a#data"},
+                          {"ros:///ros_fail/a#nope"}};
+    EXPECT_EQ(bindings(0), all);
+    loader_->shutdown();
+
+    host_.args = std::vector<std::string>{};
+    load().attach_window(window(1));
+    pass(1);
+    EXPECT_EQ(bindings(1), all);
+}
+
 // A tab dragged to another window, and the add-on switched off and on: the
 // lines go on with the samples they have.
 TEST_F(RosPluginTest, LiveLinesGoOnInAnotherWindow)
@@ -1087,6 +1113,25 @@ TEST_F(RosPluginTest, StartBagIsOpenedAndItsTopicsPlotted)
     EXPECT_EQ(line->point_count(), 4u);
     EXPECT_EQ(line->label(), "/b/x/data");
     EXPECT_EQ(loader.status()[0].problem, "");
+}
+
+TEST_F(RosPluginTest, PlotsOfAClosedBagStayInTheLastSession)
+{
+    const auto bag = float64_test_bag::write("plugin_closed", "/b/closed", {1, 2, 3});
+    ASSERT_FALSE(bag.storage.empty());
+    host_.args = std::vector<std::string>{bag.folder, "--topics", "/b/closed"};
+    load().attach_window(window(0));
+    pass(0);
+    const Bindings all = {{"ros:///b/closed#data"}};
+    ASSERT_EQ(bindings(0), all);
+    ui_[0]->cmd_registry.execute("ros.close_bag");
+    pass(0);
+    loader_->shutdown();
+
+    host_.args = std::vector<std::string>{};
+    load().attach_window(window(1));
+    pass(1);
+    EXPECT_EQ(bindings(1), all);
 }
 
 // A plot waiting for a live topic is answered by a bag that has it.

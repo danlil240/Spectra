@@ -269,3 +269,98 @@ TEST(AppWindows, AWindowThatDoesNotReadGetsTheAppsNewestFigure)
     ASSERT_TRUE(ipc::apply_figure_samples(copy, samples));
     EXPECT_EQ(copied.y_data().back(), 200.f);
 }
+
+namespace
+{
+// An app with one figure of one line, as App::run() sends it.
+struct AppWithFigure : FakeApp
+{
+    AppWithFigure(FakeBackend& backend, const std::string& title) : FakeApp(backend)
+    {
+        axes = &figure.subplot(1, 1, 1);
+        axes->line(std::vector<float>{0.f, 1.f}, std::vector<float>{2.f, 3.f});
+        axes->title(title);
+        sends(ipc::document_messages(document(), 1, 0, 1));
+        sends_its_figure();
+    }
+
+    ipc::FigureDocument document() const { return *ipc::capture_figure_document(figure, FIGURE); }
+
+    // The id the backend gave its figure.
+    uint64_t id() const { return b.clients[slot].app_figures.at(0); }
+
+    Figure figure;
+    Axes*  axes = nullptr;
+};
+
+std::string title_of(FakeBackend& b, uint64_t figure_id)
+{
+    const Figure* f = b.model.live_figure(figure_id);
+    return f && !f->axes().empty() ? f->axes()[0]->title() : "(no axes)";
+}
+}   // namespace
+
+// Every app numbers its figures from 100.  An app that joined replaced all
+// figures the backend had, and every second one got an empty window.
+TEST(AppWindows, AppsAndOtherClientsKeepTheirFigures)
+{
+    FakeBackend    b;
+    const uint64_t python = b.model.create_figure("python");
+    b.model.add_axes(python);
+    AppWithFigure one(b, "one");
+    AppWithFigure two(b, "two");
+    AppWithFigure three(b, "three");
+
+    EXPECT_TRUE(b.model.has_figure(python));
+    ASSERT_EQ(b.model.figure_count(), 4u);
+    EXPECT_EQ(title_of(b, one.id()), "one");
+    EXPECT_EQ(title_of(b, two.id()), "two");
+    EXPECT_EQ(title_of(b, three.id()), "three");
+
+    // Its changes reach its own figure.
+    two.axes->title("changed");
+    two.sends({ipc::properties_message(two.document(), 1, 0, 1)});
+    EXPECT_EQ(title_of(b, two.id()), "changed");
+    EXPECT_EQ(title_of(b, one.id()), "one");
+}
+
+TEST(AppWindows, AnAppHearsOfItsOwnFigureByItsOwnId)
+{
+    FakeBackend   b;
+    AppWithFigure one(b, "one");
+    AppWithFigure two(b, "two");
+    FakeWindow    window(b, two.id());
+
+    ipc::StateDiffPayload diff;
+    ipc::DiffOp           op;
+    op.type         = ipc::DiffOp::Type::SET_ANIM_PLAYBACK;
+    op.figure_id    = two.id();
+    op.series_index = 1;
+    diff.ops.push_back(op);
+    ipc::Message m;
+    m.header.type = ipc::MessageType::STATE_DIFF;
+    m.payload     = ipc::encode_state_diff(diff);
+    daemon::handle_state_diff(b.ctx, b.clients[window.slot], m);
+
+    EXPECT_FALSE(has_message(*one.conn));
+    ASSERT_TRUE(has_message(*two.conn));
+    const auto told = ipc::decode_state_diff(two.conn->recv()->payload);
+    ASSERT_TRUE(told);
+    ASSERT_EQ(told->ops.size(), 1u);
+    EXPECT_EQ(told->ops[0].figure_id, FakeApp::FIGURE);
+}
+
+TEST(AppWindows, TheFigureOfAnEndedAppGoesWithItsWindow)
+{
+    FakeBackend   b;
+    AppWithFigure app(b, "app");
+    const auto    id = app.id();
+    FakeWindow    window(b, id);
+    b.clients[app.slot].conn->close();
+    daemon::release_client_slot(b.ctx, b.clients[app.slot], "source_disconnected");
+    daemon::drop_ended_figures(b.ctx);
+    EXPECT_TRUE(b.model.has_figure(id)) << "its window still shows it";
+    window.user_closes();
+    daemon::drop_ended_figures(b.ctx);
+    EXPECT_FALSE(b.model.has_figure(id));
+}

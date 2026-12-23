@@ -33,6 +33,9 @@ struct ClientSlot
     uint64_t   client_id        = 0;   // monotonic, set on accept
     // The figures an app sent, until it is told to end.
     std::vector<uint64_t> app_figures;
+    // Every figure an app sent, by the id the app gives it.  Each app numbers
+    // its figures from the same start, so the backend's id can differ.
+    std::unordered_map<uint64_t, uint64_t> app_ids;
     // Protocol 2 document messages from an app, and its full documents
     // waiting for the STATE_SNAPSHOT that names their figures.
     ipc::DocumentReceiver                             documents;
@@ -79,6 +82,8 @@ struct DaemonContext
     PublishPacer* pacer = nullptr;
     // False in a LocalClient: REQ_SHOW is refused, with a reason.
     bool has_windows = true;
+    // Figures of apps that are gone (drop_ended_figures()).
+    std::vector<uint64_t> ended_figures = {};
     // By figure id; flush_due() sends them.
     std::unordered_map<uint64_t, HeldAppChange> held_app_changes = {};
 };
@@ -198,6 +203,14 @@ void redistribute_orphaned_figures(DaemonContext& ctx, const std::vector<uint64_
 // Tell each app that sent figures to end when none of them is in a window any
 // more.  The figures of a window the user closes move to another open one.
 void end_apps_without_windows(DaemonContext& ctx);
+
+// Removes the figures of apps that are gone from the model once no window shows
+// them: nobody can show them again.
+void drop_ended_figures(DaemonContext& ctx);
+
+// Whether another client is connected, or a window shows a figure that the app
+// @p slot did not send.
+bool others_use_backend(const DaemonContext& ctx, const ClientSlot& slot);
 
 // Release everything a client slot owns before the slot is erased: removes its
 // agent from the session graph (notifying Python clients about orphaned

@@ -492,8 +492,39 @@ void end_apps_without_windows(DaemonContext& ctx)
     }
 }
 
+void drop_ended_figures(DaemonContext& ctx)
+{
+    std::erase_if(ctx.ended_figures,
+                  [&](uint64_t id)
+                  {
+                      if (ctx.graph.any_in_window({id}))
+                          return false;
+                      ctx.store.remove_figure(id);
+                      ctx.graph.remove_figure(id);
+                      return true;
+                  });
+}
+
+bool others_use_backend(const DaemonContext& ctx, const ClientSlot& slot)
+{
+    for (const auto& c : ctx.clients)
+        if (&c != &slot && c.handshake_done && c.client_type != ClientType::AGENT && c.conn
+            && c.conn->is_open())
+            return true;
+    for (const auto wid : ctx.graph.all_window_ids())
+        for (const uint64_t id : ctx.graph.figures_for_window(wid))
+            if (std::none_of(slot.app_ids.begin(),
+                             slot.app_ids.end(),
+                             [&](const auto& ids) { return ids.second == id; }))
+                return true;
+    return false;
+}
+
 void release_client_slot(DaemonContext& ctx, ClientSlot& slot, const std::string& reason)
 {
+    for (const auto& [app_id, id] : slot.app_ids)
+        ctx.ended_figures.push_back(id);
+    slot.app_ids.clear();
     if (slot.window_id != ipc::INVALID_WINDOW)
     {
         const auto wid = slot.window_id;

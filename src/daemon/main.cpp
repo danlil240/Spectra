@@ -364,7 +364,7 @@ int main(int argc, char* argv[])
                 // Connection closed or error
                 if (it->is_source_client)
                 {
-                    if (idle_exit)
+                    if (idle_exit && !others_use_backend(ctx, *it))
                     {
                         std::cerr << "[spectra-backend] Source app disconnected — shutting down\n";
                         proc_mgr.terminate_all();
@@ -498,6 +498,7 @@ int main(int argc, char* argv[])
         // --- Heartbeat monitor: stale agents + process reaping ---
         heartbeat.tick(ctx);
         end_apps_without_windows(ctx);
+        drop_ended_figures(ctx);
 
         // --- Shutdown rule for auto-spawned daemons: exit when no window is
         // left and no Python client or publisher is connected, after at least

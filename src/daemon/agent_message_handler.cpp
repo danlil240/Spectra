@@ -378,11 +378,13 @@ HandleResult handle_state_snapshot(DaemonContext& ctx, ClientSlot& slot, const i
     auto new_ids = ctx.store.load_snapshot(*incoming);
 
     // Figures the app sent as documents (protocol 2) come as stubs here.
-    for (uint64_t id : new_ids)
+    for (size_t i = 0; i < new_ids.size(); ++i)
     {
-        auto doc = slot.unclaimed_documents.find(id);
+        const uint64_t app_id = incoming->figures[i].figure_id;
+        slot.app_ids[app_id]  = new_ids[i];
+        auto doc              = slot.unclaimed_documents.find(app_id);
         if (doc != slot.unclaimed_documents.end())
-            ctx.store.attach_document(id, std::move(doc->second));
+            ctx.store.attach_document(new_ids[i], std::move(doc->second));
     }
     slot.unclaimed_documents.clear();
 
@@ -457,6 +459,10 @@ HandleResult handle_state_diff(DaemonContext& ctx, ClientSlot& slot, const ipc::
     auto incoming_diff = ipc::decode_state_diff(msg.payload);
     if (!incoming_diff || incoming_diff->ops.empty())
         return HandleResult::Continue;
+    if (slot.is_source_client)
+        for (auto& op : incoming_diff->ops)
+            if (const auto id = slot.app_ids.find(op.figure_id); id != slot.app_ids.end())
+                op.figure_id = id->second;
 
     auto base_rev = ctx.store.revision();
     for (const auto& op : incoming_diff->ops)
@@ -476,8 +482,28 @@ HandleResult handle_state_diff(DaemonContext& ctx, ClientSlot& slot, const ipc::
     }
     publish_to_windows(ctx, fwd_diff, slot.window_id);
     for (auto& c : ctx.clients)
-        if (c.conn && c.handshake_done && c.is_source_client)
-            send_state_diff(*c.conn, c.window_id, ctx.graph.session_id(), fwd_diff);
+    {
+        if (!c.conn || !c.handshake_done || !c.is_source_client)
+            continue;
+        // An app gets the knobs, and what concerns its own figures, by its ids.
+        ipc::StateDiffPayload own = fwd_diff;
+        std::erase_if(own.ops,
+                      [&](ipc::DiffOp& op)
+                      {
+                          if (op.type == ipc::DiffOp::Type::SET_KNOB_VALUE)
+                              return false;
+                          for (const auto& [app_id, id] : c.app_ids)
+                          {
+                              if (id != op.figure_id)
+                                  continue;
+                              op.figure_id = app_id;
+                              return false;
+                          }
+                          return true;
+                      });
+        if (!own.ops.empty())
+            send_state_diff(*c.conn, c.window_id, ctx.graph.session_id(), own);
+    }
     return HandleResult::Continue;
 }
 
@@ -489,9 +515,16 @@ HandleResult handle_document_message(DaemonContext& ctx, ClientSlot& slot, const
     if (!event)
         return HandleResult::Continue;
 
-    using Kind         = ipc::DocumentReceiver::Event::Kind;
-    const uint64_t id  = event->document.figure_id;
-    const auto     sid = ctx.graph.session_id();
+    using Kind          = ipc::DocumentReceiver::Event::Kind;
+    const auto     sid  = ctx.graph.session_id();
+    const uint64_t from = event->document.figure_id;   // the app's id
+    const auto     own  = slot.app_ids.find(from);
+    // Until the app's STATE_SNAPSHOT lists the figure.
+    const bool     unclaimed = own == slot.app_ids.end();
+    const uint64_t id        = unclaimed ? from : own->second;
+    event->document.figure_id = id;
+    if (unclaimed && event->kind != Kind::Full)
+        return HandleResult::Continue;
 
     // The windows that show figure id get what the model accepted.
     auto forward = [&](auto&& send_to)
@@ -526,9 +559,9 @@ HandleResult handle_document_message(DaemonContext& ctx, ClientSlot& slot, const
                 SPECTRA_LOG_WARN("daemon", "an app sent a kept-samples document; ignored");
                 break;
             }
-            if (!ctx.store.is_document_figure(id))
+            if (unclaimed)
             {
-                slot.unclaimed_documents[id] = std::move(event->document);
+                slot.unclaimed_documents[from] = std::move(event->document);
                 break;
             }
             // A structure change of a figure the windows have.

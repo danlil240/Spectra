@@ -1250,17 +1250,22 @@ bool FigureStore::set_knob_value(const std::string& name, float value)
 std::vector<uint64_t> FigureStore::load_snapshot(const ipc::StateSnapshotPayload& snap)
 {
     std::lock_guard lock(mu_);
-    for (const auto& [id, fd] : figures_)
-        note_reset(id);
-    figures_.clear();
-    figure_order_.clear();
-    knobs_ = snap.knobs;   // store knob definitions
+    for (const auto& knob : snap.knobs)
+    {
+        const auto known = std::find_if(knobs_.begin(),
+                                        knobs_.end(),
+                                        [&](const auto& k) { return k.name == knob.name; });
+        if (known != knobs_.end())
+            *known = knob;
+        else
+            knobs_.push_back(knob);
+    }
 
     std::vector<uint64_t> ids;
     for (const auto& fig : snap.figures)
     {
         uint64_t id = fig.figure_id;
-        if (id == 0)
+        if (id == 0 || figures_.contains(id))
             id = next_figure_id_++;
         else if (id >= next_figure_id_)
             next_figure_id_ = id + 1;

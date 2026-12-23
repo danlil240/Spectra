@@ -107,6 +107,7 @@ configure_file(
 
 # Embed font data into C arrays (eliminates runtime file dependency)
 include(cmake/EmbedAssets.cmake)
+include(cmake/SpectraWindowsUtf8.cmake)
 if(EXISTS ${CMAKE_CURRENT_BINARY_DIR}/generated/inter_font_embedded.hpp)
     message("Font file Inter-Regular.ttf already embedded, skipping font embedding")
 else()
@@ -1133,6 +1134,7 @@ if(SPECTRA_USE_PX4 AND TARGET spectra_px4)
             add_dependencies(spectra-px4 spectra-app spectra_px4_plugin)
         endif()
         target_compile_features(spectra-px4 PRIVATE cxx_std_20)
+        spectra_windows_utf8(spectra-px4)
         target_include_directories(spectra-px4 PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/src
             ${CMAKE_CURRENT_BINARY_DIR}/generated
@@ -1248,6 +1250,7 @@ if(SPECTRA_BUILD_APPS AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3)
         ${CMAKE_CURRENT_BINARY_DIR}/generated
     )
     set_target_properties(spectra-app PROPERTIES OUTPUT_NAME spectra)
+    spectra_windows_utf8(spectra-app)
     # Linux wheels export the plugin API from the private runtime instead.
     if(NOT TARGET spectra_wheel)
         spectra_export_host_symbols(spectra-app)
@@ -1288,6 +1291,7 @@ if(SPECTRA_BUILD_APPS AND SPECTRA_RUNTIME_MODE STREQUAL "multiproc")
         )
         target_link_libraries(spectra-backend PRIVATE ${_app_runtime})
         target_compile_features(spectra-backend PRIVATE cxx_std_20)
+        spectra_windows_utf8(spectra-backend)
         target_include_directories(spectra-backend PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/src
             ${CMAKE_CURRENT_BINARY_DIR}/generated
@@ -1315,6 +1319,7 @@ if(SPECTRA_BUILD_APPS AND SPECTRA_RUNTIME_MODE STREQUAL "multiproc")
             target_link_libraries(spectra-window PRIVATE ${_spectra_glfw_link})
         endif()
         target_compile_features(spectra-window PRIVATE cxx_std_20)
+        spectra_windows_utf8(spectra-window)
         target_include_directories(spectra-window PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/src
             ${CMAKE_CURRENT_BINARY_DIR}/generated

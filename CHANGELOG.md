@@ -95,6 +95,8 @@ summarise the main changes rather than listing every commit.
 - Opening a ROS 2 `.db3` bag in Spectra with the ROS 2 plugin loaded said "Cannot open" while the
   bag was open in the player, and did not list the bag in the Log Browser.
 - A split bag recording ended without a word when its next file could not be made. It now says so.
+- **Windows:** a file, folder or preset whose name has letters outside the system's code page, for
+  example Hebrew, did not open or save (Windows 10 version 1903 and later).
 - The folder of a ROS 2 bag recorded as MCAP did not open, only the `.mcap` file in it did.
 - The example launch files in `examples/ros2_launch` passed `--window`, which `spectra-ros` does not
   have, and several topics as one argument it could not read. They now plot what they say; their

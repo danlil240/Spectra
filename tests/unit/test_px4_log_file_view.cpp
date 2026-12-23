@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "adapters/px4/logs/px4_log_helpers.hpp"
+#include "adapters/px4/logs/px4_presets.hpp"
 #include "adapters/px4/ui/px4_log_file_view.hpp"
 #include "ui/logs/log_browser_panel.hpp"
 #include "ui/theme/theme.hpp"
@@ -576,6 +577,19 @@ TEST_F(Px4LogFileViewTest, AFigureIsSavedAsAPresetAndDrawnAgain)
     EXPECT_FALSE(view_->delete_preset("Power"));   // built in
     EXPECT_TRUE(view_->delete_preset("energy"));
     EXPECT_FALSE(view_->apply_preset("energy"));
+}
+
+TEST_F(Px4LogFileViewTest, APresetWithAHebrewNameIsSavedListedAndDeleted)
+{
+    const std::string name = "\xd7\x98\xd7\x99\xd7\xa1\xd7\x94";   // UTF-8, as typed
+    Figure            figure{spectra::FigureConfig{}};
+    ASSERT_NE(view_->plot_field("battery_status", "voltage_v", 0, &figure.subplot(1, 1, 1)),
+              nullptr);
+    ASSERT_TRUE(view_->save_preset(name, figure));
+    EXPECT_EQ(spectra::px4::list_preset_files(presets_dir_), std::vector<std::string>{name});
+    EXPECT_TRUE(std::filesystem::exists(std::filesystem::path(presets_dir_)
+                                        / u8"\u05d8\u05d9\u05e1\u05d4.json"));
+    EXPECT_TRUE(view_->delete_preset(name));
 }
 
 TEST_F(Px4LogFileViewTest, ARenameNeverReplacesAnotherPreset)

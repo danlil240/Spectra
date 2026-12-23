@@ -81,6 +81,7 @@ function(add_spectra_test subdir name)
     string(REPLACE "/" "_" target_name "${subdir}_${name}")
     add_executable(${target_name} ${subdir}/${name}.cpp)
     target_link_libraries(${target_name} PRIVATE spectra GTest::gtest_main)
+    spectra_windows_utf8(${target_name})   # as the programs
     target_compile_features(${target_name} PRIVATE cxx_std_20)
     # Tests need access to internal src/ headers (e.g. core/transform.hpp)
     # and shared test utilities (tests/util/)

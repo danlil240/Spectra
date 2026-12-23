@@ -11,6 +11,7 @@
 #include <spectra/series_stats.hpp>
 
 #include <cmath>
+#include <cstring>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -134,6 +135,87 @@ TEST_F(Px4LogPlotsTest, PlotFieldReadsTheLoggedValues)
     EXPECT_EQ(plot_px4_field(ax, log, "battery_status", "no_such_field", 0, error), nullptr);
     EXPECT_FALSE(error.empty());
     EXPECT_EQ(ax.series().size(), 1u);
+}
+
+// Rows of (double latitude, int64 clock): 1e-10 of a degree and one microsecond
+// apart, which a float cannot tell apart.
+TEST_F(Px4LogPlotsTest, DoublesAndLargeIntegersReachThePlotWithEveryDigit)
+{
+    ULogBuilder builder;
+    builder.add_format("fix:uint64_t timestamp;double lat;int64_t utc_us");
+    builder.add_subscription(0, 1, "fix");
+    const double  lat[2] = {12.3456789012, 12.3456789013};
+    const int64_t utc[2] = {1700000000123456, 1700000000123457};
+    for (int i = 0; i < 2; ++i)
+    {
+        uint8_t row[16];
+        std::memcpy(row, &lat[i], 8);
+        std::memcpy(row + 8, &utc[i], 8);
+        builder.add_data(1, 1000000 + static_cast<uint64_t>(i) * 100000, row, sizeof(row));
+    }
+    const std::string path = builder.write_to_file(
+        (std::filesystem::temp_directory_path() / "spectra_px4_log_plots_digits_fix.ulg").string());
+    logs::ULogLogReader reader;
+    ASSERT_TRUE(reader.open(path));
+    const Px4LogFields log(reader);
+    Figure             fig;
+    Axes&              ax = fig.subplot(1, 1, 1);
+    std::string        error;
+    const LineSeries*  a  = plot_px4_field(ax, log, "fix", "lat", 0, error);
+    const LineSeries*  b  = plot_px4_field(ax, log, "fix", "utc_us", 0, error);
+    const LineSeries*  c  = plot_px4_field(ax, log, "formula", "fix.lat * 2", 0, error);
+    const LineSeries*  e7 = plot_px4_field(ax, log, "fix", "lat", 0, error, "", 1e7);
+    ASSERT_TRUE(a && b && c && e7) << error;
+    for (size_t i = 0; i < 2; ++i)
+    {
+        EXPECT_DOUBLE_EQ(a->y_offset() + a->y_at(i), lat[i]);
+        EXPECT_DOUBLE_EQ(b->y_offset() + b->y_at(i), static_cast<double>(utc[i]));
+        EXPECT_DOUBLE_EQ(c->y_offset() + c->y_at(i), 2.0 * lat[i]);
+        EXPECT_DOUBLE_EQ(e7->y_offset() + e7->y_at(i), 1e7 * lat[i]);
+    }
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
+// A dropout of 0.8 s between two stretches at 50 Hz: the line breaks there, and a
+// band marks it.
+TEST_F(Px4LogPlotsTest, ADropoutBreaksTheLineAndIsMarked)
+{
+    ULogBuilder builder;
+    builder.add_format("imu:uint64_t timestamp;float a");
+    builder.add_subscription(0, 1, "imu");
+    const float a   = 2.0f;
+    const auto  row = [&](uint64_t us)
+    { builder.add_data(1, us, reinterpret_cast<const uint8_t*>(&a), sizeof(a)); };
+    for (uint64_t i = 0; i < 50; ++i)
+        row(1000000 + i * 20000);
+    builder.add_dropout(800);
+    for (uint64_t i = 0; i < 50; ++i)
+        row(2780000 + i * 20000);
+    const std::string path = builder.write_to_file(
+        (std::filesystem::temp_directory_path() / "spectra_px4_log_plots_dropout.ulg").string());
+    logs::ULogLogReader reader;
+    ASSERT_TRUE(reader.open(path));
+    const Px4LogFields log(reader);
+    Figure             fig;
+    Axes&              ax = fig.subplot(1, 1, 1);
+    std::string        error;
+    const LineSeries*  line = plot_px4_field(ax, log, "imu", "a", 0, error);
+    ASSERT_NE(line, nullptr) << error;
+    ASSERT_EQ(line->point_count(), 101u);
+    EXPECT_TRUE(std::isnan(line->y_at(50)));
+
+    const Px4Timeline timeline = build_px4_timeline(reader.ulog());
+    ASSERT_EQ(timeline.dropouts.size(), 1u);
+    EXPECT_NEAR(timeline.dropouts[0].t0, 1.98, 1e-6);
+    EXPECT_NEAR(timeline.dropouts[0].t1, 2.78, 1e-6);
+    const std::vector<Series*> decor = add_timeline(ax, timeline, true, true);
+    ASSERT_EQ(decor.size(), 1u);
+    EXPECT_EQ(decor[0]->label(), "Dropout 800 ms");
+    EXPECT_TRUE(decor[0]->excluded_from_autoscale());
+    EXPECT_EQ(add_timeline(ax, timeline, true, false).size(), 0u);
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
 }
 
 TEST_F(Px4LogPlotsTest, TimelineAddsBandsAndEventLinesOutsideAutoscaleAndLegend)

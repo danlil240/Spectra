@@ -9,7 +9,11 @@
     #include <imgui.h>
     #include <imgui_internal.h>
 
+    #include <spectra/figure.hpp>
+
     #include "ui/overlay/canvas_overlay_layer.hpp"
+    #include "ui/overlay/legend_interaction.hpp"
+    #include "ui/theme/theme.hpp"
 
 namespace
 {
@@ -187,6 +191,44 @@ TEST_F(CanvasOverlayLayerTest, RaisedPlotPopupDrawsAboveTheOverlaysBelowPanels)
         EXPECT_GT(popup, draw_list_index(layer)) << "frame " << frame;
         EXPECT_LT(popup, draw_list_index("Floating panel")) << "frame " << frame;
     }
+}
+
+// A page of plots that scrolls: the legend of a plot below the pane is not drawn,
+// and one that is partly in view does not reach over the panel under the pane.
+TEST_F(CanvasOverlayLayerTest, LegendsStayInsideThePaneOfTheirFigure)
+{
+    spectra::Figure    figure({.width = 1000, .height = 700});
+    auto&              ax = figure.subplot(1, 1, 1);
+    std::vector<float> x{0.0f, 1.0f, 2.0f};
+    std::vector<float> y{0.0f, 1.0f, 0.0f};
+    ax.line(x, y).label("roll");
+    spectra::LegendConfig config = figure.legend();
+    config.position              = spectra::LegendPosition::TopRight;
+    spectra::ui::ThemeManager themes;
+    themes.ensure_initialized();
+    spectra::LegendInteraction legends;
+    legends.set_theme_manager(&themes);
+    const auto id = reinterpret_cast<uintptr_t>(&figure);
+
+    const auto draw = [&](const spectra::Rect& pane, const spectra::Rect& plot)
+    {
+        ImGui::NewFrame();
+        spectra::ui::set_figure_area(&figure, pane);
+        legends.draw(ax, plot, 0, config, id);
+        ImGui::Render();
+        const std::string name = legends.window_name(id, 0);
+        return name.empty() ? -1 : draw_list_index(name.c_str());
+    };
+    const spectra::Rect pane{0.0f, 40.0f, 1000.0f, 360.0f};
+    ASSERT_GE(draw(pane, {100.0f, 100.0f, 600.0f, 200.0f}), 0);
+
+    // The top edge of the legend is in view, the rest under the pane's bottom edge.
+    const int partly = draw(pane, {100.0f, 380.0f, 600.0f, 200.0f});
+    ASSERT_GE(partly, 0);
+    for (const ImDrawCmd& cmd : ImGui::GetDrawData()->CmdLists[partly]->CmdBuffer)
+        EXPECT_LE(cmd.ClipRect.w, 400.0f);
+
+    EXPECT_EQ(draw(pane, {100.0f, 410.0f, 600.0f, 200.0f}), -1);
 }
 
 #else

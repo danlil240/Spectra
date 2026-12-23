@@ -72,6 +72,10 @@ void TabDragController::on_mouse_down(uint32_t source_pane_id,
 {
     if (state_ != State::Idle)
         return;
+    // Press and release came in one frame (a click while the window was busy): the
+    // release is over already, and waiting for it would leave the tab on the mouse.
+    if (window_manager_ && !check_mouse_held())
+        return;
 
     state_           = State::DragStartCandidate;
     source_pane_id_  = source_pane_id;

@@ -8,7 +8,8 @@
 //   topic "vehicle_attitude", path "q[0]"
 //   topic "/imu",             path "angular_velocity.x"
 // read() returns the field's samples as timestamps in seconds (double, so
-// epoch and boot times keep full precision) and values as float.
+// epoch and boot times keep full precision) and values as double (GPS degrees,
+// counters and 32-bit integers do not fit a float).
 //
 // Readers report failures through return values and last_error(); they never
 // throw.  Not thread-safe: use one reader from one thread at a time.
@@ -40,7 +41,7 @@ struct LogField
 struct LogSeries
 {
     std::vector<double> time;     // seconds; non-decreasing per field
-    std::vector<float>  values;   // same length as time
+    std::vector<double> values;   // same length as time
 };
 
 // For an open() that runs on a worker thread; either pointer may be null, and

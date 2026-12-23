@@ -238,6 +238,86 @@ TEST(MavlinkLive, LinkStateFollowsTheBridge)
     EXPECT_EQ(MavlinkLive::link_state(c), MavlinkLive::LinkState::Stopped);
 }
 
+// A window at rest draws ten times a second.  Data for a plotted field wakes it,
+// once per frame; other messages do not.
+TEST(MavlinkLive, DataForAPlottedFieldAsksForAFrame)
+{
+    MavlinkLive live;
+    std::string error;
+    double      now   = 0.0;
+    int         wakes = 0;
+    live.set_wake([&wakes] { ++wakes; });
+    const uint32_t id     = live.add("udp://:14550", error);
+    auto&          bridge = *live.find(id)->bridge;
+    bridge.set_clock([&now]() { return now; });
+    bridge.begin_listening();
+    uint32_t   boot_ms = 1000;
+    const auto send    = [&](int count)
+    {
+        for (int i = 0; i < count; ++i)
+        {
+            now += 0.02;
+            boot_ms += 20;
+            const auto f = attitude_frame(boot_ms, 0.0f, static_cast<uint8_t>(boot_ms / 20));
+            bridge.process_datagram(f.data(), f.size());
+        }
+    };
+    send(5);
+    EXPECT_EQ(wakes, 0);   // nothing is plotted
+
+    Figure        fig;
+    Axes&         ax      = fig.subplot(1, 1, 1);
+    Figure* const shown[] = {&fig};
+    ASSERT_NE(live.plot(id, "ATTITUDE", "roll", ax, error), nullptr) << error;
+    live.tick(shown);
+    send(3);
+    EXPECT_EQ(wakes, 1);
+    live.tick(shown);
+    send(3);
+    EXPECT_EQ(wakes, 2);
+
+    // The line is gone: the frame that finds out is the last one asked for.
+    ax.clear_series();
+    live.tick(shown);
+    send(3);
+    live.tick(shown);
+    send(3);
+    EXPECT_EQ(wakes, 2);
+}
+
+// Some links send nothing until they hear a ground station, which looks like a
+// dead link: after a few seconds the panel says what to try.
+TEST(MavlinkLive, ASilentLinkSaysWhatToTry)
+{
+    MavlinkLive live;
+    std::string error;
+    double      now = 0.0;
+    const auto  add = [&](const char* link) -> const MavlinkLive::Connection&
+    {
+        const auto& c = *live.find(live.add(link, error));
+        c.bridge->set_clock([&now]() { return now; });
+        c.bridge->begin_listening();
+        return c;
+    };
+    const auto& serial = add("serial:///dev/ttyACM0:57600");
+    const auto& listen = add("udp://:14550");
+    now                = 4.0;
+    EXPECT_EQ(MavlinkLive::silence_hint(serial), "");
+    now                    = 5.5;
+    const std::string hint = MavlinkLive::silence_hint(serial);
+    EXPECT_NE(hint.find("Send GCS heartbeat"), std::string::npos) << hint;
+    EXPECT_NE(hint.find("failsafe"), std::string::npos) << hint;
+    // A listening port has nobody to send a heartbeat to yet.
+    EXPECT_NE(MavlinkLive::silence_hint(listen).find("port 14550"), std::string::npos);
+    EXPECT_EQ(MavlinkLive::silence_hint(listen).find("heartbeat"), std::string::npos);
+    serial.bridge->set_send_heartbeat(true);
+    EXPECT_EQ(MavlinkLive::silence_hint(serial).find("heartbeat"), std::string::npos);
+
+    const auto frame = attitude_frame(1000, 0.0f, 0);
+    serial.bridge->process_datagram(frame.data(), frame.size());
+    EXPECT_EQ(MavlinkLive::silence_hint(serial), "");
+}
+
 TEST(MavlinkLive, ChannelsAndFieldsComeFromTheLatestMessage)
 {
     Rig rig;
@@ -354,6 +434,49 @@ TEST(MavlinkLive, HistoryIsTrimmed)
     EXPECT_GE(p.front().first, p.back().first - 1.0 - 1e-6);
     EXPECT_LE(p.size(), 52u);
     EXPECT_DOUBLE_EQ(p.back().second, 250.0);
+}
+
+// What was on the plot when Pause was pressed is still there long after the
+// usual history is over; the series is cut back when the plots go on.
+TEST(MavlinkLive, PauseKeepsWhatItHolds)
+{
+    Rig rig;
+    rig.live.set_history_seconds(1.0);
+    rig.live.set_paused_history_seconds(8.0);
+    rig.bridge->begin_listening();
+    rig.run(50);
+    Figure        fig;
+    Axes&         ax = fig.subplot(1, 1, 1);
+    std::string   error;
+    Figure* const shown[] = {&fig};
+    LineSeries*   s       = rig.live.plot(rig.id, "ATTITUDE", "roll", ax, error);
+    ASSERT_NE(s, nullptr) << error;
+    rig.live.tick(shown);
+    rig.live.set_paused(true);
+    rig.live.tick(shown);
+    const double start = points(*s).front().first;
+    const auto   run   = [&](int ticks)
+    {
+        for (int i = 0; i < ticks; ++i)
+        {
+            rig.run(25);
+            rig.live.tick(shown);
+        }
+    };
+
+    run(10);   // 5 s, five times the history
+    EXPECT_DOUBLE_EQ(points(*s).front().first, start);
+    EXPECT_EQ(s->point_count(), 300u);
+    EXPECT_TRUE(rig.live.status().empty()) << rig.live.status();
+
+    run(10);   // more than a pause keeps: the limit holds, and the panel says so
+    EXPECT_NEAR(points(*s).back().first - points(*s).front().first, 8.0, 0.021);
+    EXPECT_FALSE(rig.live.status().empty());
+
+    rig.live.set_paused(false);
+    run(1);
+    EXPECT_LE(points(*s).back().first - points(*s).front().first, 1.0 + 1e-6);
+    EXPECT_TRUE(rig.live.status().empty()) << rig.live.status();
 }
 
 TEST(MavlinkLive, PlotRefusesUnknownConnectionsAndFields)

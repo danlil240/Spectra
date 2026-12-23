@@ -8,6 +8,7 @@
 #include "adapters/px4/logs/px4_ulog.hpp"
 
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -43,13 +44,46 @@ struct Px4Event
     int          level{-1};   // syslog level of a Message (0 EMERG .. 7 DEBUG); -1 otherwise
 };
 
+// A stretch the logger could not write (the storage was too slow).
+struct Px4Dropout
+{
+    double t0{0.0};
+    double t1{0.0};
+};
+
 struct Px4Timeline
 {
-    std::vector<Px4ModeSpan> spans;    // ordered, non-overlapping, merged
-    std::vector<Px4Event>    events;   // ordered by t
+    std::vector<Px4ModeSpan> spans;      // ordered, non-overlapping, merged
+    std::vector<Px4Event>    events;     // ordered by t
+    std::vector<Px4Dropout>  dropouts;   // the ones drawn, ordered by t0
 
-    bool empty() const { return spans.empty() && events.empty(); }
+    bool empty() const { return spans.empty() && events.empty() && dropouts.empty(); }
 };
+
+// Every dropout `reader` recorded, ordered by time.
+std::vector<Px4Dropout> px4_dropouts(const ULogReader& reader);
+
+// The dropouts worth drawing from `all` (ordered): ones less than 0.1 s apart
+// are one, then the `max_count` longest are kept, in order.  A log can hold
+// thousands, and each is one band on every plot.
+std::vector<Px4Dropout> px4_select_dropouts(const std::vector<Px4Dropout>& all,
+                                            size_t                         max_count = 50);
+
+// The indices i where a line through samples at `t` (seconds) must break before
+// sample i, because data is missing there:
+//  - a topic logged at a steady rate was silent for more than 0.5 s and 5 usual
+//    intervals (the rule of live plots);
+//  - or dropouts fill at least half of the time since the sample before, and
+//    that is more than 2 usual intervals.
+// A topic logged on change is silent for long without a gap, so for it only
+// dropouts count.
+std::vector<size_t> px4_line_breaks(std::span<const double>        t,
+                                    const std::vector<Px4Dropout>& dropouts);
+
+// Puts a NaN sample in the middle of each of these gaps.
+void px4_break_at_gaps(std::vector<double>&           t,
+                       std::vector<double>&           v,
+                       const std::vector<Px4Dropout>& dropouts);
 
 // Parameter changes are capped (earliest kept) so a noisy log cannot put
 // thousands of lines on every plot.
@@ -168,7 +202,7 @@ std::string px4_message_event_text(std::string_view level, std::string_view mess
 
 // Modes from vehicle_status.nav_state (the last span ends at the log end),
 // arming and failsafe changes from vehicle_status, parameter changes and a
-// few logged warnings (no per-dropout events: a log can hold thousands).  A log without
+// few logged warnings, and the longest dropouts.  A log without
 // vehicle_status has no spans and no arming / failsafe events.  Never fails: a missing piece is
 // just absent.
 Px4Timeline build_px4_timeline(const ULogReader& reader);

@@ -42,37 +42,37 @@ const char* ulog_type_name(ULogFieldType t)
     return "";
 }
 
-float value_at(const ULogDataRow& row, size_t offset, ULogFieldType type)
+double value_at(const ULogDataRow& row, size_t offset, ULogFieldType type)
 {
     switch (type)
     {
         case ULogFieldType::Int8:
-            return static_cast<float>(row.field_at<int8_t>(offset));
+            return static_cast<double>(row.field_at<int8_t>(offset));
         case ULogFieldType::UInt8:
-            return static_cast<float>(row.field_at<uint8_t>(offset));
+            return static_cast<double>(row.field_at<uint8_t>(offset));
         case ULogFieldType::Int16:
-            return static_cast<float>(row.field_at<int16_t>(offset));
+            return static_cast<double>(row.field_at<int16_t>(offset));
         case ULogFieldType::UInt16:
-            return static_cast<float>(row.field_at<uint16_t>(offset));
+            return static_cast<double>(row.field_at<uint16_t>(offset));
         case ULogFieldType::Int32:
-            return static_cast<float>(row.field_at<int32_t>(offset));
+            return static_cast<double>(row.field_at<int32_t>(offset));
         case ULogFieldType::UInt32:
-            return static_cast<float>(row.field_at<uint32_t>(offset));
+            return static_cast<double>(row.field_at<uint32_t>(offset));
         case ULogFieldType::Int64:
-            return static_cast<float>(row.field_at<int64_t>(offset));
+            return static_cast<double>(row.field_at<int64_t>(offset));
         case ULogFieldType::UInt64:
-            return static_cast<float>(row.field_at<uint64_t>(offset));
+            return static_cast<double>(row.field_at<uint64_t>(offset));
         case ULogFieldType::Float:
-            return row.field_at<float>(offset);
+            return static_cast<double>(row.field_at<float>(offset));
         case ULogFieldType::Double:
-            return static_cast<float>(row.field_at<double>(offset));
+            return row.field_at<double>(offset);
         case ULogFieldType::Bool:
-            return row.field_at<uint8_t>(offset) ? 1.0f : 0.0f;
+            return row.field_at<uint8_t>(offset) ? 1.0 : 0.0;
         case ULogFieldType::Char:
         case ULogFieldType::Nested:
             break;
     }
-    return 0.0f;
+    return 0.0;
 }
 
 }   // namespace

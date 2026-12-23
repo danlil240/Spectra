@@ -2,6 +2,8 @@
 
 #ifdef SPECTRA_USE_IMGUI
 
+    #include <spectra/series.hpp>
+
 struct ImDrawList;
 
 namespace spectra::ui
@@ -32,6 +34,19 @@ void raise_current_window_to_canvas_overlay();
 // raw position (pane tabs, splitters): no modal is open and no menu, popup or
 // floating panel is under the pointer.
 bool canvas_has_pointer();
+
+// The part of the window in which `figure` is shown: its pane without the tab
+// strip.  A page of plots that scrolls has plots partly or wholly outside it.  Set
+// every frame for the figures on screen; the whole window when it was never set.
+void set_figure_area(const void* figure, const Rect& area);
+Rect figure_area(const void* figure);
+
+// The common part of two rectangles; no width or height when there is none.
+Rect intersect(const Rect& a, const Rect& b);
+
+// Cuts what the current window has drawn so far to `area`.  Call it just before
+// ImGui::End(): it includes the background and border drawn by ImGui::Begin().
+void clip_current_window(const Rect& area);
 
 }   // namespace spectra::ui
 

@@ -167,7 +167,7 @@ void LayoutSession::pick_csv_for_selected()
                         [this, source](const std::string& path)
                         {
                             const size_t n = use_csv_file(source, path);
-                            status_ = n > 0       ? "Bound " + std::to_string(n) + " series to " + path
+                            status_ = n > 0 ? "Bound " + std::to_string(n) + " series to " + path
                                       : loading() ? "Loading " + path
                                                   : "Could not bind " + source + " to " + path;
                         });

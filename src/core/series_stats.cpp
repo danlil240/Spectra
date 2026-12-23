@@ -557,8 +557,8 @@ void ViolinSeries::compute_density(const ViolinData& violin, int resolution, Den
 
     for (int i = 0; i < resolution; ++i)
     {
-        double t    = static_cast<double>(i) / static_cast<double>(resolution - 1);
-        auto   y    = static_cast<float>(data_min + t * range);
+        double t     = static_cast<double>(i) / static_cast<double>(resolution - 1);
+        auto   y     = static_cast<float>(data_min + t * range);
         out.y[i]     = y;
         out.width[i] = gaussian_kde(y, sorted, bandwidth);
         max_kde      = std::max(max_kde, out.width[i]);

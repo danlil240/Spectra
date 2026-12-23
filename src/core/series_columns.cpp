@@ -21,10 +21,10 @@ SeriesColumns& SeriesColumns::operator=(const SeriesColumns& other)
 {
     if (this == &other)
         return *this;
-    x_.column = other.x_.column;
-    y_.column = other.y_.column;
-    x_.picked = other.x_.picked;
-    y_.picked = other.y_.picked;
+    x_.column       = other.x_.column;
+    y_.column       = other.y_.column;
+    x_.picked       = other.x_.picked;
+    y_.picked       = other.y_.picked;
     x_ascends_from_ = other.x_ascends_from_;
     changed(x_);
     changed(y_);

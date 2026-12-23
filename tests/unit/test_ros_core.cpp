@@ -330,9 +330,10 @@ struct RecordingActions final : RosPanelActions
     {
         log.push_back("plot_field " + topic + ":" + field);
     }
-    void request_plot_drop(const FieldDragPayload& payload, PlotTarget) override
+    void request_plot_drop(const FieldDragPayload& payload, PlotTarget target) override
     {
-        log.push_back("drop " + payload.topic_name);
+        log.push_back("drop " + payload.topic_name
+                      + (target == PlotTarget::NewSubplot ? " new subplot" : ""));
     }
     void request_show_panel(const char* id) override { log.push_back(std::string("show ") + id); }
     void request_show_log_time(int64_t) override { log.push_back("log_time"); }
@@ -460,6 +461,31 @@ TEST(RosPanels, ReleaseGpuFreesTheSceneImages)
     EXPECT_EQ(panels.scene_images().texture_count(), 0u);
     panels.release_gpu(backend);   // twice is harmless
     EXPECT_EQ(backend.destroyed_textures.size(), 1u);
+}
+
+// "Plot in current axes" / "Plot in new subplot" of the topic and field menus
+// only note the request; nothing took it, so both items did nothing.
+TEST(RosPanels, PlotChosenInAContextMenuReachesTheWindow)
+{
+    RunningCore rc("ros_panels_menu_plot");
+    ASSERT_TRUE(rc.ok);
+    RecordingActions actions;
+    RosPanels        panels(rc.core, actions);
+
+    const auto choose = [&](const char* topic, PlotTarget target)
+    {
+        // What draw_context_menu_items() does when an item is clicked.
+        FieldDragDrop& menu              = panels.drag_drop();
+        menu.pending_payload_.topic_name = topic;
+        menu.pending_target_             = target;
+        menu.pending_                    = true;
+    };
+    choose("/imu", PlotTarget::CurrentAxes);
+    panels.poll(1.0, 0.02f);
+    choose("/odom", PlotTarget::NewSubplot);
+    panels.poll(1.02, 0.02f);
+    panels.poll(1.04, 0.02f);   // once only
+    EXPECT_EQ(actions.log, (std::vector<std::string>{"drop /imu", "drop /odom new subplot"}));
 }
 
 TEST(RosPanels, TopicMonitorSubscribesOnlyTheRowsOnScreen)

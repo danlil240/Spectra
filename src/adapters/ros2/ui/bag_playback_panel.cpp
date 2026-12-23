@@ -13,7 +13,6 @@
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
-    #include <ui/animation/timeline_editor.hpp>
 #endif
 
 namespace spectra::adapters::ros2
@@ -95,12 +94,7 @@ void BagPlaybackPanel::draw_inline()
         return;
     }
 
-    const bool has_timeline = player_->timeline_editor() != nullptr;
-    if (has_timeline)
-        draw_timeline();
-    else
-        draw_progress_bar();
-
+    draw_progress_bar();
     draw_status_line();
 }
 
@@ -298,7 +292,7 @@ void BagPlaybackPanel::draw_toolbar()
 }
 
 // ---------------------------------------------------------------------------
-// draw_progress_bar — compact horizontal scrub bar (no TimelineEditor).
+// draw_progress_bar — horizontal scrub bar.
 // ---------------------------------------------------------------------------
 
 void BagPlaybackPanel::draw_progress_bar()
@@ -379,26 +373,6 @@ void BagPlaybackPanel::draw_progress_bar()
                   1.5f);
 
     ImGui::PopID();
-}
-
-// ---------------------------------------------------------------------------
-// draw_timeline — full TimelineEditor scrub view.
-// ---------------------------------------------------------------------------
-
-void BagPlaybackPanel::draw_timeline()
-{
-    if (!player_ || !player_->is_open())
-        return;
-
-    spectra::TimelineEditor* te = player_->timeline_editor();
-    if (!te)
-    {
-        draw_progress_bar();
-        return;
-    }
-
-    const float w = ImGui::GetContentRegionAvail().x;
-    te->draw(w, timeline_height_);
 }
 
 // ---------------------------------------------------------------------------

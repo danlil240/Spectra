@@ -87,7 +87,6 @@ namespace spectra
 {
 
 struct AxesMenuItem;
-class AnimationCurveEditor;
 class DocumentSession;
 class LayoutSession;
 class AxisLinkManager;
@@ -100,7 +99,6 @@ class DockSystem;
 class ExportFormatRegistry;
 class ExportOptionsDialog;
 class CsvExportDialog;
-class KeyframeInterpolator;
 class ModeTransition;
 class OverlayRegistry;
 class PluginManager;
@@ -455,14 +453,6 @@ class ImGuiIntegration
     void            set_timeline_editor(TimelineEditor* te) { timeline_editor_ = te; }
     TimelineEditor* timeline_editor() const { return timeline_editor_; }
 
-    // Keyframe interpolator (owned externally by App)
-    void set_keyframe_interpolator(KeyframeInterpolator* ki) { keyframe_interpolator_ = ki; }
-    KeyframeInterpolator* keyframe_interpolator() const { return keyframe_interpolator_; }
-
-    // Animation curve editor (owned externally by App)
-    void                  set_curve_editor(AnimationCurveEditor* ce) { curve_editor_ = ce; }
-    AnimationCurveEditor* curve_editor() const { return curve_editor_; }
-
     // Series clipboard (owned externally by App)
     void set_series_clipboard(SeriesClipboard* sc)
     {
@@ -774,8 +764,6 @@ class ImGuiIntegration
     // Panel visibility toggles
     bool is_timeline_visible() const { return show_timeline_; }
     void set_timeline_visible(bool v) { show_timeline_ = v; }
-    bool is_curve_editor_visible() const { return show_curve_editor_; }
-    void set_curve_editor_visible(bool v) { show_curve_editor_ = v; }
     bool is_nav_rail_visible() const { return show_nav_rail_; }
     // Settings -> Startup Panels.  init() replaces the LayoutManager, so the
     // choice is kept here and applied to each new one.
@@ -995,7 +983,6 @@ class ImGuiIntegration
     void draw_series_rename_popup(Figure& figure);
     void draw_axis_link_indicators(Figure& figure);
     void draw_timeline_panel();
-    void draw_curve_editor_panel();
     void draw_plugins_panel();
     void draw_knobs_panel();
     void draw_csv_dialog();
@@ -1199,14 +1186,10 @@ class ImGuiIntegration
     InputHandler* input_handler_ = nullptr;
 
     // Timeline & animation (not owned)
-    TimelineEditor*       timeline_editor_        = nullptr;
-    KeyframeInterpolator* keyframe_interpolator_  = nullptr;
-    AnimationCurveEditor* curve_editor_           = nullptr;
-    bool                  show_timeline_          = false;
-    bool                  show_curve_editor_      = false;
-    bool                  curve_editor_needs_fit_ = true;
-    float                 timeline_height_        = 175.0f;
-    bool                  timeline_resizing_      = false;
+    TimelineEditor* timeline_editor_   = nullptr;
+    bool            show_timeline_     = false;
+    float           timeline_height_   = 175.0f;
+    bool            timeline_resizing_ = false;
 
     // Series clipboard (not owned)
     SeriesClipboard* series_clipboard_ = nullptr;

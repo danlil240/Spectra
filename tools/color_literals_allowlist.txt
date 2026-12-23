@@ -11,11 +11,6 @@
 # --- Theme definitions and glass effect recipes (the theme itself) ---
 src/ui/theme/glass_draw.hpp
 
-# --- Animation curve editor: self-contained dark editing canvas whose text, grid and
-#     handles are all drawn on its own fixed dark background, so it stays readable in
-#     every theme. Theming the canvas is a separate design task.
-src/ui/animation/animation_curve_editor.cpp
-
 # --- 3D scene preview: entity / XYZ-axis / grid colours are drawn on the scene's own
 #     configurable background (SceneViewport::background_rgba_), not on UI chrome.
 src/adapters/ros2/ui/scene_viewport.cpp: IM_COL32(170, 170, 170, 255),

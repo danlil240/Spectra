@@ -219,7 +219,7 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
     commit_thread_safe_series();
     SPECTRA_PROFILE_END(profiler_, "series_commit");
 
-    // Evaluate keyframe animations
+    // Evaluate the Animator (spectra/animator.hpp)
     SPECTRA_PROFILE_BEGIN(profiler_, "animator");
     animator.evaluate(scheduler.elapsed_seconds());
     SPECTRA_PROFILE_END(profiler_, "animator");

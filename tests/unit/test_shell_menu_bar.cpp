@@ -372,7 +372,6 @@ TEST(ShellMenuBar, SpectraPanelCommandIds)
 {
     EXPECT_EQ(SpectraAppShell::panel_command_id("core.inspector"), "panel.toggle_inspector");
     EXPECT_EQ(SpectraAppShell::panel_command_id("core.timeline"), "panel.toggle_timeline");
-    EXPECT_EQ(SpectraAppShell::panel_command_id("core.curve_editor"), "panel.toggle_curve_editor");
     EXPECT_EQ(SpectraAppShell::panel_command_id("core.topics"), "panel.toggle_topics");
     EXPECT_EQ(SpectraAppShell::panel_command_id("core.plugins"), "panel.toggle_plugins");
     EXPECT_EQ(SpectraAppShell::panel_command_id("core.settings"), "panel.open_settings");
@@ -394,8 +393,7 @@ TEST(ShellMenuBar, MenuShortcutTextPrefersLiveBinding)
     // A live binding wins, and reflects rebinding.
     spectra::ShortcutManager shortcuts;
     shortcuts.register_defaults();
-    EXPECT_EQ(spectra::menu_shortcut_text(&shortcuts, &registry, "panel.toggle_curve_editor"),
-              "Shift+T");
+    EXPECT_EQ(spectra::menu_shortcut_text(&shortcuts, &registry, "panel.toggle_timeline"), "T");
     EXPECT_EQ(spectra::menu_shortcut_text(&shortcuts, &registry, "panel.toggle_topics"),
               shown("Ctrl+Shift+T"));
     EXPECT_EQ(spectra::menu_shortcut_text(&shortcuts, &registry, "app.command_palette"),

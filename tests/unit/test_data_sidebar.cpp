@@ -356,6 +356,7 @@ TEST(DataSidebarModel, PlotInNewSubplotOrFigureGoesThroughThePlacer)
     ASSERT_GE(alt, 0);
 
     EXPECT_FALSE(model.has_placer());
+    EXPECT_FALSE(model.plot_in(DataSidebarModel::PlotPlace::NewSubplot, {}).ok);
     EXPECT_TRUE(
         model.plot_row_in(static_cast<size_t>(alt), DataSidebarModel::PlotPlace::NewSubplot).ok);
     EXPECT_EQ(logs->last_target.axes, &current);
@@ -391,6 +392,18 @@ TEST(DataSidebarModel, PlotInNewSubplotOrFigureGoesThroughThePlacer)
     // Not a field: the placer is not asked.
     EXPECT_FALSE(model.plot_row_in(0, DataSidebarModel::PlotPlace::NewFigure).ok);
     EXPECT_EQ(asked.size(), 2u);
+
+    // Something that is not a row (a ROS topic's menu) uses the same places.
+    Axes* got = nullptr;
+    EXPECT_TRUE(model
+                    .plot_in(DataSidebarModel::PlotPlace::NewSubplot,
+                             [&](const PlotTarget& t)
+                             {
+                                 got = t.axes;
+                                 return PlotResult{true, "plotted"};
+                             })
+                    .ok);
+    EXPECT_EQ(got, &other);
 }
 
 TEST(DataSidebarModel, DragPayloadsNativeOrGeneric)

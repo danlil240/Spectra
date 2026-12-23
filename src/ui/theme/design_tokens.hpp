@@ -110,9 +110,7 @@ constexpr float MODAL_PADDING     = 20.0f;       // floating dialog content padd
 constexpr float MODAL_HEADER_H    = 48.0f;       // floating dialog header strip
 
 // ─── Timeline Editing Surface ────────────────────────────────────────────────
-constexpr float TIMELINE_RULER_HEIGHT = 26.0f;    // time ruler strip
-constexpr float TIMELINE_TRACK_HEIGHT = 30.0f;    // single lane / track row
-constexpr float TIMELINE_LABEL_WIDTH  = 150.0f;   // track-name gutter width
+constexpr float TIMELINE_RULER_HEIGHT = 26.0f;   // time ruler strip
 
 // Focus Ring
 constexpr float FOCUS_RING_WIDTH  = 2.0f;

@@ -12,7 +12,6 @@
 #include "ui/data/axis_link.hpp"
 #include "ui/data/data_transform.hpp"
 #include "ui/docking/dock_system.hpp"
-#include "ui/animation/keyframe_interpolator.hpp"
 #include "ui/animation/recording_export.hpp"
 #include "ui/commands/shortcut_config.hpp"
 #include "ui/docking/split_view.hpp"
@@ -379,164 +378,6 @@ static void BM_DataTransform_RegistryLookup(benchmark::State& state)
 }
 BENCHMARK(BM_DataTransform_RegistryLookup)->Unit(benchmark::kNanosecond);
 
-// ─── KeyframeInterpolator benchmarks ────────────────────────────────────────
-
-static void BM_KeyframeInterp_EvaluateLinear(benchmark::State& state)
-{
-    AnimationChannel ch("bench", 0.0f);
-    int              num_kf = static_cast<int>(state.range(0));
-    for (int i = 0; i < num_kf; ++i)
-    {
-        ch.add_keyframe(
-            TypedKeyframe(static_cast<float>(i), static_cast<float>(i) * 0.5f, InterpMode::Linear));
-    }
-
-    float t = static_cast<float>(num_kf) * 0.5f;
-
-    for (auto _ : state)
-    {
-        float val = ch.evaluate(t);
-        benchmark::DoNotOptimize(val);
-    }
-}
-BENCHMARK(BM_KeyframeInterp_EvaluateLinear)
-    ->Arg(10)
-    ->Arg(50)
-    ->Arg(200)
-    ->Arg(1000)
-    ->Unit(benchmark::kNanosecond);
-
-static void BM_KeyframeInterp_EvaluateCubicBezier(benchmark::State& state)
-{
-    AnimationChannel ch("bench", 0.0f);
-    for (int i = 0; i < 20; ++i)
-    {
-        TypedKeyframe kf(static_cast<float>(i),
-                         static_cast<float>(i) * 0.5f,
-                         InterpMode::CubicBezier);
-        kf.tangent_mode = TangentMode::Auto;
-        ch.add_keyframe(kf);
-    }
-    ch.compute_auto_tangents();
-
-    for (auto _ : state)
-    {
-        float val = ch.evaluate(10.5f);
-        benchmark::DoNotOptimize(val);
-    }
-}
-BENCHMARK(BM_KeyframeInterp_EvaluateCubicBezier)->Unit(benchmark::kNanosecond);
-
-static void BM_KeyframeInterp_EvaluateSpring(benchmark::State& state)
-{
-    AnimationChannel ch("bench", 0.0f);
-    ch.add_keyframe(TypedKeyframe(0.0f, 0.0f, InterpMode::Spring));
-    ch.add_keyframe(TypedKeyframe(2.0f, 10.0f, InterpMode::Spring));
-
-    for (auto _ : state)
-    {
-        float val = ch.evaluate(1.0f);
-        benchmark::DoNotOptimize(val);
-    }
-}
-BENCHMARK(BM_KeyframeInterp_EvaluateSpring)->Unit(benchmark::kNanosecond);
-
-static void BM_KeyframeInterp_SampleChannel(benchmark::State& state)
-{
-    AnimationChannel ch("bench", 0.0f);
-    for (int i = 0; i < 10; ++i)
-    {
-        ch.add_keyframe(TypedKeyframe(static_cast<float>(i),
-                                      std::sin(static_cast<float>(i)),
-                                      InterpMode::Linear));
-    }
-
-    for (auto _ : state)
-    {
-        auto samples = ch.sample(0.0f, 9.0f, static_cast<uint32_t>(state.range(0)));
-        benchmark::DoNotOptimize(samples.data());
-    }
-}
-BENCHMARK(BM_KeyframeInterp_SampleChannel)
-    ->Arg(100)
-    ->Arg(500)
-    ->Arg(2000)
-    ->Unit(benchmark::kMicrosecond);
-
-static void BM_KeyframeInterp_EvaluateAll(benchmark::State& state)
-{
-    KeyframeInterpolator interp;
-    std::vector<float>   targets(static_cast<size_t>(state.range(0)), 0.0f);
-
-    for (size_t i = 0; i < targets.size(); ++i)
-    {
-        auto ch_id = interp.add_channel("ch_" + std::to_string(i));
-        interp.bind(ch_id, "target_" + std::to_string(i), &targets[i]);
-        interp.add_keyframe(ch_id, TypedKeyframe(0.0f, 0.0f, InterpMode::Linear));
-        interp.add_keyframe(ch_id, TypedKeyframe(5.0f, 10.0f, InterpMode::Linear));
-    }
-
-    for (auto _ : state)
-    {
-        interp.evaluate(2.5f);
-    }
-    benchmark::DoNotOptimize(targets.data());
-}
-BENCHMARK(BM_KeyframeInterp_EvaluateAll)
-    ->Arg(1)
-    ->Arg(5)
-    ->Arg(20)
-    ->Arg(50)
-    ->Unit(benchmark::kMicrosecond);
-
-static void BM_KeyframeInterp_Serialization(benchmark::State& state)
-{
-    KeyframeInterpolator interp;
-    for (int i = 0; i < 5; ++i)
-    {
-        auto ch_id = interp.add_channel("ch_" + std::to_string(i));
-        for (int j = 0; j < 20; ++j)
-        {
-            interp.add_keyframe(ch_id,
-                                TypedKeyframe(static_cast<float>(j),
-                                              std::sin(static_cast<float>(j)),
-                                              InterpMode::Linear));
-        }
-    }
-
-    for (auto _ : state)
-    {
-        std::string json = interp.serialize();
-        benchmark::DoNotOptimize(json);
-    }
-}
-BENCHMARK(BM_KeyframeInterp_Serialization)->Unit(benchmark::kMicrosecond);
-
-static void BM_KeyframeInterp_Deserialization(benchmark::State& state)
-{
-    KeyframeInterpolator interp;
-    for (int i = 0; i < 5; ++i)
-    {
-        auto ch_id = interp.add_channel("ch_" + std::to_string(i));
-        for (int j = 0; j < 20; ++j)
-        {
-            interp.add_keyframe(ch_id,
-                                TypedKeyframe(static_cast<float>(j),
-                                              std::sin(static_cast<float>(j)),
-                                              InterpMode::Linear));
-        }
-    }
-    std::string json = interp.serialize();
-
-    for (auto _ : state)
-    {
-        KeyframeInterpolator loaded;
-        loaded.deserialize(json);
-        benchmark::DoNotOptimize(loaded.channel_count());
-    }
-}
-BENCHMARK(BM_KeyframeInterp_Deserialization)->Unit(benchmark::kMicrosecond);
-
 // ─── TimelineEditor benchmarks ──────────────────────────────────────────────
 
 static void BM_Timeline_Advance(benchmark::State& state)
@@ -545,11 +386,6 @@ static void BM_Timeline_Advance(benchmark::State& state)
     timeline.set_duration(10.0f);
     timeline.set_fps(60.0f);
 
-    KeyframeInterpolator interp;
-    auto                 ch = interp.add_channel("val");
-    interp.add_keyframe(ch, TypedKeyframe(0.0f, 0.0f, InterpMode::Linear));
-    interp.add_keyframe(ch, TypedKeyframe(10.0f, 100.0f, InterpMode::Linear));
-    timeline.set_interpolator(&interp);
     timeline.play();
 
     for (auto _ : state)
@@ -559,51 +395,6 @@ static void BM_Timeline_Advance(benchmark::State& state)
     benchmark::DoNotOptimize(timeline.playhead());
 }
 BENCHMARK(BM_Timeline_Advance)->Unit(benchmark::kMicrosecond);
-
-static void BM_Timeline_AddRemoveKeyframes(benchmark::State& state)
-{
-    TimelineEditor timeline;
-    timeline.set_duration(100.0f);
-    auto track = timeline.add_track("bench");
-
-    for (auto _ : state)
-    {
-        for (int i = 0; i < 50; ++i)
-        {
-            timeline.add_keyframe(track, static_cast<float>(i) * 0.1f);
-        }
-        for (int i = 0; i < 50; ++i)
-        {
-            timeline.remove_keyframe(track, static_cast<float>(i) * 0.1f);
-        }
-    }
-    benchmark::DoNotOptimize(timeline.total_keyframe_count());
-}
-BENCHMARK(BM_Timeline_AddRemoveKeyframes)->Unit(benchmark::kMicrosecond);
-
-static void BM_Timeline_Serialization(benchmark::State& state)
-{
-    TimelineEditor timeline;
-    timeline.set_duration(10.0f);
-    KeyframeInterpolator interp;
-    timeline.set_interpolator(&interp);
-
-    for (int t = 0; t < 5; ++t)
-    {
-        auto id = timeline.add_animated_track("track_" + std::to_string(t), 0.0f);
-        for (int k = 0; k < 10; ++k)
-        {
-            timeline.add_animated_keyframe(id, static_cast<float>(k), static_cast<float>(k) * 0.5f);
-        }
-    }
-
-    for (auto _ : state)
-    {
-        std::string json = timeline.serialize();
-        benchmark::DoNotOptimize(json);
-    }
-}
-BENCHMARK(BM_Timeline_Serialization)->Unit(benchmark::kMicrosecond);
 
 // ─── ShortcutConfig benchmarks ──────────────────────────────────────────────
 

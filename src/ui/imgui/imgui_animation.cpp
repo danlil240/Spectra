@@ -109,8 +109,9 @@ void ImGuiIntegration::draw_timeline_panel()
             if (ImGui::IsMouseDown(ImGuiMouseButton_Left))
             {
                 const float max_h = std::max(180.0f, io.DisplaySize.y * 0.55f);
+                // At least the controls and the ruler below them.
                 const float new_h =
-                    std::clamp(io.DisplaySize.y - status_bar_h - mouse.y, 120.0f, max_h);
+                    std::clamp(io.DisplaySize.y - status_bar_h - mouse.y, 150.0f, max_h);
                 timeline_height_ = new_h;
                 panel_height     = new_h;
                 panel_y          = io.DisplaySize.y - status_bar_h - panel_height;
@@ -251,7 +252,7 @@ void ImGuiIntegration::draw_timeline_panel()
                 ImGui::SetTooltip("Step Frame Forward (])");
         }
 
-        // Loop / Snap / Speed / FPS / Duration / Curve Editor controls
+        // Loop / Snap / Speed / FPS / Duration controls
         ImGui::SameLine(0, 14.0f);
         {
             const LoopMode lm = timeline_editor_->loop_mode();
@@ -282,7 +283,7 @@ void ImGuiIntegration::draw_timeline_panel()
                 timeline_editor_->set_snap_mode(next);
             }
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Scrub & keyframe snap mode (hold Alt to temporarily bypass)");
+                ImGui::SetTooltip("Scrub snap mode (hold Alt to temporarily bypass)");
 
             ImGui::SameLine(0, 6.0f);
             const float       cur_speed = timeline_editor_->playback_speed();
@@ -323,15 +324,6 @@ void ImGuiIntegration::draw_timeline_panel()
                 timeline_editor_->set_duration(std::max(0.5f, dur));
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Timeline duration (seconds)");
-
-            if (curve_editor_)
-            {
-                ImGui::SameLine(0, 8.0f);
-                if (ImGui::SmallButton(show_curve_editor_ ? "Curves*" : "Curves"))
-                    show_curve_editor_ = !show_curve_editor_;
-                if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("Toggle Curve Editor window");
-            }
         }
 
         // Time + frame readout — right-aligned
@@ -388,229 +380,6 @@ void ImGuiIntegration::draw_timeline_panel()
     ImGui::End();
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(2);
-}
-
-// ─── Curve Editor Panel ──────────────────────────────────────────────────────
-
-void ImGuiIntegration::draw_curve_editor_panel()
-{
-    if (!curve_editor_)
-        return;
-
-    const auto& colors = ui::theme();
-    ImGuiIO&    io     = ImGui::GetIO();
-
-    float win_w    = 560.0f;
-    float win_h    = 380.0f;
-    float center_x = io.DisplaySize.x * 0.5f - win_w * 0.5f;
-    float center_y = io.DisplaySize.y * 0.4f - win_h * 0.5f;
-
-    ImGui::SetNextWindowPos(ImVec2(center_x, center_y), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(win_w, win_h), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSizeConstraints(ImVec2(400, 280),
-                                        ImVec2(io.DisplaySize.x * 0.8f, io.DisplaySize.y * 0.8f));
-
-    ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse;
-
-    ImGui::PushStyleColor(
-        ImGuiCol_WindowBg,
-        ImVec4(colors.bg_secondary.r, colors.bg_secondary.g, colors.bg_secondary.b, 1.0f));
-    ImGui::PushStyleColor(
-        ImGuiCol_TitleBg,
-        ImVec4(colors.bg_tertiary.r, colors.bg_tertiary.g, colors.bg_tertiary.b, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_TitleBgActive,
-                          ImVec4(colors.accent.r * 0.15f + colors.bg_tertiary.r * 0.85f,
-                                 colors.accent.g * 0.15f + colors.bg_tertiary.g * 0.85f,
-                                 colors.accent.b * 0.15f + colors.bg_tertiary.b * 0.85f,
-                                 1.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, ui::tokens::RADIUS_LG);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-                        ImVec2(ui::tokens::SPACE_3, ui::tokens::SPACE_2));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
-
-    bool still_open = show_curve_editor_;
-    if (ImGui::Begin("Curve Editor", &still_open, flags))
-    {
-        if (curve_editor_needs_fit_ && curve_editor_->interpolator()
-            && curve_editor_->interpolator()->channel_count() > 0)
-        {
-            curve_editor_->fit_view();
-            curve_editor_needs_fit_ = false;
-        }
-
-        float btn_sz  = 24.0f;
-        float btn_gap = 4.0f;
-
-        // Toolbar row with icon buttons
-        if (font_icon_)
-        {
-            if (transport_button(ui::icon_str(ui::Icon::Fullscreen),
-                                 false,
-                                 false,
-                                 font_icon_,
-                                 btn_sz,
-                                 colors))
-            {
-                curve_editor_->fit_view();
-            }
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Fit View");
-            ImGui::SameLine(0, btn_gap);
-
-            if (transport_button(ui::icon_str(ui::Icon::Home),
-                                 false,
-                                 false,
-                                 font_icon_,
-                                 btn_sz,
-                                 colors))
-            {
-                curve_editor_->reset_view();
-            }
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Reset View");
-            ImGui::SameLine(0, 16.0f);
-        }
-
-        // Toggle buttons with modern pill style
-        bool show_grid     = curve_editor_->show_grid();
-        bool show_tangents = curve_editor_->show_tangents();
-
-        auto toggle_pill = [&](const char* label, bool* value)
-        {
-            ImVec4 bg   = *value ? ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 0.15f)
-                                 : ImVec4(0, 0, 0, 0);
-            ImVec4 text = *value ? ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 1.0f)
-                                 : ImVec4(colors.text_secondary.r,
-                                          colors.text_secondary.g,
-                                          colors.text_secondary.b,
-                                          0.7f);
-
-            ImGui::PushStyleColor(ImGuiCol_Button, bg);
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
-                                  ImVec4(colors.accent_subtle.r,
-                                         colors.accent_subtle.g,
-                                         colors.accent_subtle.b,
-                                         0.3f));
-            ImGui::PushStyleColor(
-                ImGuiCol_ButtonActive,
-                ImVec4(colors.accent_muted.r, colors.accent_muted.g, colors.accent_muted.b, 0.4f));
-            ImGui::PushStyleColor(ImGuiCol_Text, text);
-            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 12.0f);
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
-                                ImVec2(ui::tokens::SPACE_3, ui::tokens::SPACE_1));
-            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, *value ? 0.0f : 1.0f);
-            bool pushed_border = !*value;
-            if (pushed_border)
-            {
-                ImGui::PushStyleColor(ImGuiCol_Border,
-                                      ImVec4(colors.border_subtle.r,
-                                             colors.border_subtle.g,
-                                             colors.border_subtle.b,
-                                             0.3f));
-            }
-
-            if (ImGui::Button(label))
-            {
-                *value = !*value;
-            }
-
-            if (pushed_border)
-                ImGui::PopStyleColor();
-            ImGui::PopStyleVar(3);
-            ImGui::PopStyleColor(4);
-        };
-
-        toggle_pill("Grid", &show_grid);
-        ImGui::SameLine(0, btn_gap);
-        toggle_pill("Tangents", &show_tangents);
-
-        curve_editor_->set_show_grid(show_grid);
-        curve_editor_->set_show_tangents(show_tangents);
-
-        // Easing / Interpolation & Tangent Mode controls for selected keyframes
-        const bool has_sel = curve_editor_->selected_count() > 0;
-        ImGui::SameLine(0, 12.0f);
-        ImGui::BeginDisabled(!has_sel);
-        {
-            static const char* kInterpNames[] =
-                {"Step", "Linear", "Bezier", "Spring", "EaseIn", "EaseOut", "EaseInOut"};
-            ImGui::SetNextItemWidth(88.0f);
-            if (ImGui::BeginCombo("##curve_interp", "Easing", ImGuiComboFlags_NoArrowButton))
-            {
-                for (int mi = 0; mi < 7; ++mi)
-                {
-                    if (ImGui::Selectable(kInterpNames[mi]))
-                        curve_editor_->set_selected_interp(static_cast<InterpMode>(mi));
-                }
-                ImGui::EndCombo();
-            }
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                ImGui::SetTooltip("Set interpolation / easing mode for selected keyframes");
-
-            ImGui::SameLine(0, 4.0f);
-            if (ImGui::SmallButton("Auto"))
-                curve_editor_->set_selected_tangent_mode(TangentMode::Auto);
-            ImGui::SameLine(0, 2.0f);
-            if (ImGui::SmallButton("Flat"))
-                curve_editor_->set_selected_tangent_mode(TangentMode::Flat);
-            ImGui::SameLine(0, 2.0f);
-            if (ImGui::SmallButton("Aligned"))
-                curve_editor_->set_selected_tangent_mode(TangentMode::Aligned);
-            ImGui::SameLine(0, 2.0f);
-            if (ImGui::SmallButton("Free"))
-                curve_editor_->set_selected_tangent_mode(TangentMode::Free);
-        }
-        ImGui::EndDisabled();
-
-        // Channel visibility filter chips when channels exist
-        if (auto* interp = curve_editor_->interpolator(); interp && !interp->channels().empty())
-        {
-            ImGui::Spacing();
-            bool first_chip = true;
-            for (const auto& [cid, ch] : interp->channels())
-            {
-                if (!first_chip)
-                    ImGui::SameLine(0, 4.0f);
-                first_chip = false;
-                bool vis   = curve_editor_->is_channel_visible(cid);
-                ImGui::PushID(static_cast<int>(cid));
-                toggle_pill(ch.name().empty() ? "Channel" : ch.name().c_str(), &vis);
-                curve_editor_->set_channel_visible(cid, vis);
-                ImGui::PopID();
-            }
-        }
-
-        // Subtle separator
-        ImGui::Spacing();
-        {
-            ImVec2 p  = ImGui::GetCursorScreenPos();
-            float  py = std::floor(p.y);
-            float  w  = ImGui::GetContentRegionAvail().x;
-            ImGui::GetWindowDrawList()->AddLine(
-                ImVec2(p.x, py),
-                ImVec2(p.x + w, py),
-                IM_COL32(static_cast<int>(colors.border_subtle.r * 255),
-                         static_cast<int>(colors.border_subtle.g * 255),
-                         static_cast<int>(colors.border_subtle.b * 255),
-                         40));
-            ImGui::Dummy(ImVec2(0, 1));
-        }
-
-        // Sync playhead from timeline
-        if (timeline_editor_)
-        {
-            curve_editor_->set_playhead_time(timeline_editor_->playhead());
-        }
-
-        // Draw the curve editor
-        ImVec2 avail = ImGui::GetContentRegionAvail();
-        curve_editor_->draw(avail.x, avail.y);
-    }
-    ImGui::End();
-    ImGui::PopStyleVar(3);
-    ImGui::PopStyleColor(3);
-
-    show_curve_editor_ = still_open;
 }
 
 void ImGuiIntegration::draw_knobs_panel()

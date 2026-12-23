@@ -15,7 +15,6 @@
 //   - Array fields: shown as "[N items]" with expandable sub-tree
 //   - Keeps a ring buffer of the last 100 received messages
 //   - Pause / Resume / Clear controls
-//   - Display rate capped at 30 Hz (ImGui throttling, not subscription)
 //   - Message index and ROS2 timestamp shown per-message header
 //
 // Thread-safety:
@@ -85,7 +84,7 @@ struct EchoMessage
 {
     uint64_t                    seq{0};               // monotonic receive counter
     int64_t                     timestamp_ns{0};      // ROS2 header stamp or wall clock
-    double                      wall_time_s{0.0};     // wall clock at receive (for display rate)
+    double                      wall_time_s{0.0};     // wall clock at receive
     double                      bag_time_sec{-1.0};   // >= 0 when captured from bag playback
     std::vector<EchoFieldValue> fields;               // flat pre-expanded field list
 };
@@ -228,14 +227,6 @@ class TopicEchoPanel
     void   set_max_messages(size_t n);
     size_t max_messages() const { return max_messages_; }
 
-    // Maximum display rate in Hz (default 30).  Messages are still received
-    // at full rate; the panel only redraws at this rate.
-    void   set_display_hz(double hz) { display_interval_s_ = (hz > 0.0) ? 1.0 / hz : 0.0; }
-    double display_hz() const
-    {
-        return (display_interval_s_ > 0.0) ? 1.0 / display_interval_s_ : 0.0;
-    }
-
     // ---------- testing helpers (no ImGui dependency) -------------------
 
     // Number of messages currently in the ring buffer.
@@ -287,6 +278,8 @@ class TopicEchoPanel
     static std::string field_value_text(const EchoFieldValue& fv);
 
    private:
+    using Messages = std::vector<std::shared_ptr<const EchoMessage>>;
+
     // Subscribe to topic_name_, or let go of it, as wanted_ says.
     void update_subscription();
 
@@ -320,7 +313,7 @@ class TopicEchoPanel
 
     void draw_controls();
     void draw_view_mode_bar();
-    void draw_message_list(const std::vector<EchoMessage>& snap, int display_idx);
+    void draw_message_list(const Messages& snap, int display_idx);
     void draw_message_content(const EchoMessage& msg);
     void draw_message_tree(EchoMessage& msg);
     void draw_field_node(EchoFieldValue&                    fv,
@@ -344,10 +337,12 @@ class TopicEchoPanel
     bool                  large_allowed_{false};   // for the current topic
     bool                  attach_failed_{false};   // the current topic cannot be subscribed
 
-    // Ring buffer of captured messages (protected by ring_mutex_).
-    mutable std::mutex       ring_mutex_;
-    std::vector<EchoMessage> ring_;   // circular, newest at back
-    size_t                   max_messages_{100};
+    // Ring buffer of captured messages (protected by ring_mutex_).  The
+    // messages are shared: draw() takes the list each frame without copying
+    // what is in them.
+    mutable std::mutex ring_mutex_;
+    Messages           ring_;   // circular, newest at back
+    size_t             max_messages_{100};
 
     // Counters.
     std::atomic<uint64_t> total_received_{0};
@@ -355,10 +350,6 @@ class TopicEchoPanel
 
     // Pause state.
     std::atomic<bool> paused_{false};
-
-    // Display rate throttle (render thread only).
-    double display_interval_s_{1.0 / 30.0};
-    double last_draw_time_s_{0.0};
 
     // Selected message index for detail view (-1 = latest).
     int selected_msg_idx_{-1};
@@ -385,7 +376,7 @@ class TopicEchoPanel
     bool   bag_playhead_follow_{true};
     int    bag_manual_msg_idx_{-1};
 
-    int find_nearest_bag_message_index(const std::vector<EchoMessage>& snap) const;
+    int find_nearest_bag_message_index(const Messages& snap) const;
 };
 
 }   // namespace spectra::adapters::ros2

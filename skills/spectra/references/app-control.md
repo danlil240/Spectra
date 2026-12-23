@@ -162,7 +162,7 @@ A topic published by any process shows up in the running app:
 | Look | `theme.night`, `theme.dark`, `theme.light`, `theme.high_contrast`, `theme.toggle`, `style.default`, `style.paper`, `style.talk`, `style.minimal`, `style.dark-paper` |
 | Palettes | `palette.default`, `palette.colorblind`, `palette.ibm`, `palette.wong`, `palette.tol_bright`, `palette.tol_muted`, `palette.viridis`, `palette.monochrome` |
 | Accessibility | `accessibility.copy_summary`, `accessibility.sonify_series` (WAV), `view.cvd.none`, `view.cvd.protanopia`, `view.cvd.deuteranopia`, `view.cvd.tritanopia`, `view.cvd.achromatopsia`, `view.ui_scale_increase`, `view.ui_scale_decrease`, `view.ui_scale_reset` |
-| Panels | `panel.toggle_data`, `panel.toggle_data_editor`, `panel.toggle_inspector`, `panel.toggle_topics`, `panel.toggle_logs`, `panel.toggle_timeline`, `panel.toggle_curve_editor`, `panel.toggle_plugins`, `panel.toggle_nav_rail`, `panel.open_settings`, `panel.open_appearance` |
+| Panels | `panel.toggle_data`, `panel.toggle_data_editor`, `panel.toggle_inspector`, `panel.toggle_topics`, `panel.toggle_logs`, `panel.toggle_timeline`, `panel.toggle_plugins`, `panel.toggle_nav_rail`, `panel.open_settings`, `panel.open_appearance` |
 | Animation | `anim.toggle_play`, `anim.stop`, `anim.step_back`, `anim.step_forward`, `anim.go_to_start`, `anim.go_to_end` |
 | Edit and help | `edit.undo`, `edit.redo`, `help.shortcuts`, `help.show`, `help.about` |
 

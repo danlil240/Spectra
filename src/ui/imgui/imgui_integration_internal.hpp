@@ -32,7 +32,6 @@
 
     #include "render/vulkan/vk_backend.hpp"
 
-    #include "ui/animation/animation_curve_editor.hpp"
     #include "ui/data/axis_link.hpp"
     #include "ui/input/box_zoom_overlay.hpp"
     #include "ui/overlay/canvas_overlay_layer.hpp"
@@ -44,7 +43,6 @@
     #include "ui/theme/design_tokens.hpp"
     #include "ui/docking/dock_system.hpp"
     #include "ui/theme/icons.hpp"
-    #include "ui/animation/keyframe_interpolator.hpp"
     #include "ui/overlay/knob_manager.hpp"
     #include "ui/overlay/overlay_registry.hpp"
     #include "math/data_transform.hpp"

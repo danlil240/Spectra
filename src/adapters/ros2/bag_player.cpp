@@ -19,9 +19,6 @@
     #include <imgui.h>
 #endif
 
-// TimelineEditor lives in the core spectra library.
-#include <ui/animation/timeline_editor.hpp>
-
 namespace spectra::adapters::ros2
 {
 
@@ -46,9 +43,6 @@ BagPlayer::~BagPlayer()
 
 bool BagPlayer::open(const std::string& bag_path, const std::vector<std::string>& topics)
 {
-    // A scan of the previous bag must be gone before its state is reused.
-    stop_activity_scan();
-
     std::lock_guard<std::mutex> lk(mutex_);
 
     // Close any existing bag first.
@@ -63,8 +57,6 @@ bool BagPlayer::open(const std::string& bag_path, const std::vector<std::string>
         bag_time_ns_           = 0;
         total_injected_        = 0;
         total_decode_failures_ = 0;
-        activity_bands_.clear();
-        band_index_.clear();
         topic_fields_.clear();
     }
 
@@ -82,27 +74,16 @@ bool BagPlayer::open(const std::string& bag_path, const std::vector<std::string>
     playhead_sec_          = 0.0;
     total_injected_        = 0;
     total_decode_failures_ = 0;
-    topic_filter_          = topics;
 
     // Apply topic filter to reader.
     if (!topics.empty())
         reader_.set_topic_filter(topics);
-
-    // Activity bands are built by a worker thread; they appear when it is done.
-    if (config_.activity_buckets > 0)
-        start_activity_scan();
-
-    // Wire TimelineEditor if already attached.
-    if (timeline_editor_)
-        register_timeline_tracks();
 
     return true;
 }
 
 void BagPlayer::close()
 {
-    stop_activity_scan();
-
     std::lock_guard<std::mutex> lk(mutex_);
 
     if (!open_)
@@ -116,8 +97,6 @@ void BagPlayer::close()
     bag_time_ns_           = 0;
     total_injected_        = 0;
     total_decode_failures_ = 0;
-    activity_bands_.clear();
-    band_index_.clear();
     topic_fields_.clear();
 }
 
@@ -208,7 +187,6 @@ void BagPlayer::stop()
             reader_.seek_begin();
             total_injected_ = 0;
         }
-        sync_timeline_playhead();
     }
     dispatch_events(lk);
 }
@@ -273,8 +251,6 @@ bool BagPlayer::seek(double offset_sec)
     const bool ok   = reader_.seek(bag_time_ns_);
     if (!ok)
         last_error_ = reader_.last_error();
-
-    sync_timeline_playhead();
 
     if (on_playhead_)
         pending_events_.push_back([cb = on_playhead_, ph = playhead_sec_] { cb(ph); });
@@ -361,47 +337,6 @@ double BagPlayer::progress() const noexcept
 }
 
 // ---------------------------------------------------------------------------
-// Topic activity bands
-// ---------------------------------------------------------------------------
-
-std::vector<TopicActivityBand> BagPlayer::topic_activity_bands() const
-{
-    std::lock_guard<std::mutex> lk(mutex_);
-    return activity_bands_;
-}
-
-const TopicActivityBand* BagPlayer::activity_band(const std::string& topic) const
-{
-    std::lock_guard<std::mutex> lk(mutex_);
-    auto                        it = band_index_.find(topic);
-    if (it == band_index_.end())
-        return nullptr;
-    return &activity_bands_[it->second];
-}
-
-// ---------------------------------------------------------------------------
-// TimelineEditor integration
-// ---------------------------------------------------------------------------
-
-void BagPlayer::set_timeline_editor(spectra::TimelineEditor* editor)
-{
-    std::lock_guard<std::mutex> lk(mutex_);
-    timeline_editor_ = editor;
-
-    if (editor && open_)
-    {
-        register_timeline_tracks();
-        sync_timeline_playhead();
-    }
-}
-
-spectra::TimelineEditor* BagPlayer::timeline_editor() const
-{
-    std::lock_guard<std::mutex> lk(mutex_);
-    return timeline_editor_;
-}
-
-// ---------------------------------------------------------------------------
 // advance() — render thread hot path
 // ---------------------------------------------------------------------------
 
@@ -450,8 +385,6 @@ bool BagPlayer::advance(double dt)
         playhead_sec_ = new_ph;
         bag_time_ns_  = end_ns;
     }
-
-    sync_timeline_playhead();
 
     if (on_playhead_)
         pending_events_.push_back([cb = on_playhead_, ph = playhead_sec_] { cb(ph); });
@@ -644,243 +577,16 @@ void BagPlayer::note_decode_failure(TopicFields&       tf,
     }
 }
 
-// ---------------------------------------------------------------------------
-// Private: activity scan worker
-// ---------------------------------------------------------------------------
-
-void BagPlayer::start_activity_scan()
-{
-    // Called with mutex_ held and no worker running.
-    if (!open_ || metadata_.duration_ns <= 0)
-        return;
-
-    scan_cancel_.store(false);
-    scan_running_ = true;
-    try
-    {
-        scan_thread_ = std::thread(
-            [this, path = bag_path_, filter = topic_filter_, meta = metadata_]() mutable
-            { run_activity_scan(std::move(path), std::move(filter), std::move(meta)); });
-    }
-    catch (...)
-    {
-        scan_running_ = false;
-    }
-}
-
-void BagPlayer::stop_activity_scan()
-{
-    std::thread worker;
-    {
-        std::lock_guard<std::mutex> lk(mutex_);
-        scan_cancel_.store(true);
-        worker = std::move(scan_thread_);
-    }
-    // The worker takes mutex_ to publish, so it is joined without it.
-    if (worker.joinable())
-        worker.join();
-}
-
-void BagPlayer::run_activity_scan(std::string              bag_path,
-                                  std::vector<std::string> topic_filter,
-                                  BagMetadata              metadata)
-{
-    std::vector<TopicActivityBand> bands;
-
-    try
-    {
-        const double   dur_sec    = metadata.duration_sec();
-        const uint32_t n_buckets  = config_.activity_buckets;
-        const double   bucket_sec = dur_sec / static_cast<double>(n_buckets);
-
-        // Per-topic "has a message in this time bucket" flags. rosbag2 metadata
-        // has per-topic counts but no per-message times, so the bands need one
-        // pass over the bag (topic and timestamp only, no decoding).
-        std::unordered_map<std::string, std::vector<bool>> buckets;
-        for (const auto& ti : metadata.topics)
-            buckets[ti.name].assign(n_buckets, false);
-
-        BagReader scan_reader;
-        scan_open_count_.fetch_add(1);
-        if (scan_reader.open(bag_path))
-        {
-            if (!topic_filter.empty())
-                scan_reader.set_topic_filter(topic_filter);
-
-            BagMessage scan_msg;
-            while (!scan_cancel_.load() && scan_reader.has_next())
-            {
-                if (!scan_reader.read_next(scan_msg))
-                    break;
-                scan_messages_read_.fetch_add(1);
-
-                const double offset_sec =
-                    static_cast<double>(scan_msg.timestamp_ns - metadata.start_time_ns) * 1e-9;
-                const double raw_idx = std::max(0.0, offset_sec / bucket_sec);
-
-                const uint32_t bucket_idx =
-                    static_cast<uint32_t>(std::min(static_cast<double>(n_buckets - 1), raw_idx));
-
-                auto bit = buckets.find(scan_msg.topic);
-                if (bit != buckets.end())
-                    bit->second[bucket_idx] = true;
-            }
-            scan_reader.close();
-        }
-
-        // Convert bucket flags to interval lists (run-length encoding).
-        for (auto& [topic, bvec] : buckets)
-        {
-            TopicActivityBand band;
-            band.topic = topic;
-
-            bool   in_run    = false;
-            double run_start = 0.0;
-
-            for (uint32_t i = 0; i < n_buckets; ++i)
-            {
-                const double t = static_cast<double>(i) * bucket_sec;
-                if (bvec[i] && !in_run)
-                {
-                    in_run    = true;
-                    run_start = t;
-                }
-                else if (!bvec[i] && in_run)
-                {
-                    in_run = false;
-                    band.intervals.push_back({run_start, t});
-                }
-            }
-            if (in_run)
-                band.intervals.push_back({run_start, dur_sec});
-
-            bands.push_back(std::move(band));
-        }
-    }
-    catch (...)
-    {
-        bands.clear();
-    }
-
-    std::lock_guard<std::mutex> lk(mutex_);
-    if (!scan_cancel_.load())
-    {
-        activity_bands_ = std::move(bands);
-        band_index_.clear();
-        for (size_t i = 0; i < activity_bands_.size(); ++i)
-            band_index_[activity_bands_[i].topic] = i;
-        if (timeline_editor_)
-            register_timeline_tracks();
-    }
-    scan_running_ = false;
-    scan_cv_.notify_all();
-}
-
-bool BagPlayer::activity_scan_running() const
-{
-    std::lock_guard<std::mutex> lk(mutex_);
-    return scan_running_;
-}
-
-void BagPlayer::wait_for_activity_scan()
-{
-    std::unique_lock<std::mutex> lk(mutex_);
-    scan_cv_.wait(lk, [this] { return !scan_running_; });
-}
-
 uint64_t BagPlayer::bag_open_count() const
 {
     std::lock_guard<std::mutex> lk(mutex_);
-    return reader_.open_count() + scan_open_count_.load();
+    return reader_.open_count();
 }
 
 uint64_t BagPlayer::reader_messages_read() const
 {
     std::lock_guard<std::mutex> lk(mutex_);
     return reader_.messages_read();
-}
-
-// ---------------------------------------------------------------------------
-// Private: register_timeline_tracks
-// ---------------------------------------------------------------------------
-
-void BagPlayer::register_timeline_tracks()
-{
-    // Called with mutex_ held.
-    if (!timeline_editor_)
-        return;
-
-    const double dur = duration_sec();
-    if (dur <= 0.0)
-        return;
-
-    // Set the timeline duration to match the bag.
-    timeline_editor_->set_duration(static_cast<float>(dur));
-
-    // Register one track per topic.  Colour cycles: use a simple palette.
-    static const spectra::Color kPalette[] = {
-        {0.27f, 0.52f, 1.00f, 1.0f},   // blue
-        {0.18f, 0.80f, 0.44f, 1.0f},   // green
-        {1.00f, 0.42f, 0.21f, 1.0f},   // orange
-        {0.84f, 0.29f, 0.96f, 1.0f},   // purple
-        {0.97f, 0.87f, 0.20f, 1.0f},   // yellow
-        {0.20f, 0.90f, 0.95f, 1.0f},   // cyan
-        {1.00f, 0.30f, 0.47f, 1.0f},   // red
-        {0.55f, 0.90f, 0.20f, 1.0f},   // lime
-    };
-    static constexpr size_t kPaletteSize = sizeof(kPalette) / sizeof(kPalette[0]);
-
-    size_t color_idx = 0;
-    for (auto& band : activity_bands_)
-    {
-        if (band.timeline_track_id != 0)
-            continue;   // already registered
-
-        const spectra::Color c = kPalette[color_idx % kPaletteSize];
-        ++color_idx;
-
-        const uint32_t tid     = timeline_editor_->add_track(band.topic, c);
-        band.timeline_track_id = tid;
-
-        // Add a keyframe marker at the start of each activity interval.
-        for (const auto& interval : band.intervals)
-        {
-            timeline_editor_->add_keyframe(tid, static_cast<float>(interval.start_sec));
-            timeline_editor_->add_keyframe(tid, static_cast<float>(interval.end_sec));
-        }
-    }
-
-    // Wire scrub callback so seeking in the editor seeks the player.
-    timeline_editor_->set_on_scrub(
-        [this](float t)
-        {
-            // NOTE: This callback is called from the render thread while the mutex
-            // is NOT held (TimelineEditor holds its own mutex during scrub).
-            // We set the scrub flag and handle it in the next advance() call.
-            // However, for responsiveness we update playhead_sec_ directly.
-            // The mutex is re-acquired here safely because TimelineEditor's scrub
-            // fires outside its lock scope.
-            std::lock_guard<std::mutex> lk2(mutex_);
-            if (!open_)
-                return;
-            const double clamped = clamp_offset(static_cast<double>(t));
-            playhead_sec_        = clamped;
-            bag_time_ns_         = offset_to_ns(clamped);
-            lookahead_msg_.reset();
-            reader_.seek(bag_time_ns_);
-        });
-}
-
-// ---------------------------------------------------------------------------
-// Private: sync_timeline_playhead
-// ---------------------------------------------------------------------------
-
-void BagPlayer::sync_timeline_playhead()
-{
-    // Called with mutex_ held.
-    if (!timeline_editor_)
-        return;
-    timeline_editor_->set_playhead(static_cast<float>(playhead_sec_));
 }
 
 // ---------------------------------------------------------------------------

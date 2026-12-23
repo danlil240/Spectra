@@ -117,6 +117,8 @@ class DataSidebarModel
     using PlaceFn = std::function<PlotResult(PlotPlace, const PlotFn& plot)>;
     void set_placer(PlaceFn fn) { place_fn_ = std::move(fn); }
     bool has_placer() const { return static_cast<bool>(place_fn_); }
+    // Runs `plot` with the new subplot or figure (needs a placer).
+    PlotResult plot_in(PlotPlace place, const PlotFn& plot);
     // Plot field row `row` into a new subplot or figure.
     PlotResult plot_row_in(size_t row, PlotPlace place);
 

@@ -67,9 +67,6 @@ class SeriesViewModel;
 // Do NOT forward-declare it as a struct here.
 class TimelineEditor;
 class RecordingSession;
-class KeyframeInterpolator;
-class AnimationChannel;
-class AnimationCurveEditor;
 class SplitPane;
 class SplitViewManager;
 class DockSystem;
@@ -81,7 +78,6 @@ class TransformRegistry;
 class ShortcutConfig;
 class PluginManager;
 struct PluginEntry;
-class CameraAnimator;
 class ModeTransition;
 class KnobManager;
 struct Knob;

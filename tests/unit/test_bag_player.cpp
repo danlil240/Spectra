@@ -1,13 +1,12 @@
 // test_bag_player.cpp — Unit tests for BagPlayer and BagPlaybackPanel.
 //
 // Pure-logic tests run without SPECTRA_ROS2_BAG (stub BagReader).
-// Full playback tests (injection, activity scan, seek) require SPECTRA_ROS2_BAG=ON.
+// Full playback tests (injection, seek) require SPECTRA_ROS2_BAG=ON.
 //
 // Strategy:
 //   - State machine, rate, loop, step, seek-clamp, callbacks, format helpers
 //     are all tested against the stub BagReader (SPECTRA_ROS2_BAG=OFF path).
-//   - Activity band scan, inject_until, TimelineEditor integration tests are
-//     in the SPECTRA_ROS2_BAG=ON section.
+//   - inject_until tests are in the SPECTRA_ROS2_BAG=ON section.
 
 #include <algorithm>
 #include <chrono>
@@ -180,7 +179,6 @@ TEST_F(BagPlayerLogicTest, ConstructionDefaults)
     EXPECT_DOUBLE_EQ(player_->playhead_sec(), 0.0);
     EXPECT_DOUBLE_EQ(player_->progress(), 0.0);
     EXPECT_EQ(player_->total_injected(), 0u);
-    EXPECT_EQ(player_->timeline_editor(), nullptr);
 }
 
 TEST_F(BagPlayerLogicTest, ConstructionWithConfig)
@@ -424,35 +422,6 @@ TEST_F(BagPlayerLogicTest, MessageCallbackRegistration)
 }
 
 // ===========================================================================
-// Suite 9: Activity bands (empty without open bag)
-// ===========================================================================
-
-TEST_F(BagPlayerLogicTest, ActivityBandsEmptyWithoutBag)
-{
-    EXPECT_TRUE(player_->topic_activity_bands().empty());
-}
-
-TEST_F(BagPlayerLogicTest, ActivityBandForUnknownTopicIsNull)
-{
-    EXPECT_EQ(player_->activity_band("/unknown"), nullptr);
-}
-
-// ===========================================================================
-// Suite 10: TimelineEditor wiring (no crash without editor)
-// ===========================================================================
-
-TEST_F(BagPlayerLogicTest, TimelineEditorNullByDefault)
-{
-    EXPECT_EQ(player_->timeline_editor(), nullptr);
-}
-
-TEST_F(BagPlayerLogicTest, SetTimelineEditorNullIsNoOp)
-{
-    player_->set_timeline_editor(nullptr);
-    EXPECT_EQ(player_->timeline_editor(), nullptr);
-}
-
-// ===========================================================================
 // Suite 11: advance() without open bag
 // ===========================================================================
 
@@ -571,13 +540,6 @@ TEST(BagPlaybackPanelTest, SetProgressBarHeight)
     EXPECT_FLOAT_EQ(panel.progress_bar_height(), 20.0f);
 }
 
-TEST(BagPlaybackPanelTest, SetTimelineHeight)
-{
-    BagPlaybackPanel panel;
-    panel.set_timeline_height(200.0f);
-    EXPECT_FLOAT_EQ(panel.timeline_height(), 200.0f);
-}
-
 // ===========================================================================
 // Suite 14: MaxInjectPerFrame
 // ===========================================================================
@@ -602,29 +564,6 @@ TEST(PlayerStateTest, EnumValues)
     EXPECT_NE(PlayerState::Stopped, PlayerState::Playing);
     EXPECT_NE(PlayerState::Playing, PlayerState::Paused);
     EXPECT_NE(PlayerState::Stopped, PlayerState::Paused);
-}
-
-// ===========================================================================
-// Suite 16: TopicActivityBand struct
-// ===========================================================================
-
-TEST(TopicActivityBandTest, DefaultConstruction)
-{
-    TopicActivityBand band;
-    EXPECT_TRUE(band.topic.empty());
-    EXPECT_TRUE(band.intervals.empty());
-    EXPECT_EQ(band.timeline_track_id, 0u);
-}
-
-TEST(TopicActivityBandTest, AddInterval)
-{
-    TopicActivityBand band;
-    band.topic = "/test";
-    band.intervals.push_back({0.0, 5.0});
-    band.intervals.push_back({10.0, 15.0});
-    EXPECT_EQ(band.intervals.size(), 2u);
-    EXPECT_DOUBLE_EQ(band.intervals[0].start_sec, 0.0);
-    EXPECT_DOUBLE_EQ(band.intervals[1].end_sec, 15.0);
 }
 
 // ===========================================================================
@@ -941,61 +880,6 @@ TEST_F(BagPlayerBagTest, AdvanceLoopsWhenEnabled)
     EXPECT_TRUE(player_->is_playing());
     // Playhead should be near the beginning (looped back).
     EXPECT_LT(player_->playhead_sec(), player_->duration_sec() * 0.5);
-}
-
-// ---------------------------------------------------------------------------
-// Activity bands
-// ---------------------------------------------------------------------------
-
-TEST_F(BagPlayerBagTest, ActivityBandsPopulatedAfterOpen)
-{
-    bag_dir_ = write_float64_bag("activity", 50, 1000.0, 0.02);
-    ASSERT_TRUE(player_->open(bag_dir_));
-    player_->wait_for_activity_scan();
-    const auto bands = player_->topic_activity_bands();
-    EXPECT_FALSE(bands.empty());
-}
-
-TEST_F(BagPlayerBagTest, ActivityBandTopicName)
-{
-    bag_dir_ = write_float64_bag("activity_topic", 20, 1000.0, 0.05);
-    ASSERT_TRUE(player_->open(bag_dir_));
-    player_->wait_for_activity_scan();
-    const TopicActivityBand* band = player_->activity_band("/float_topic");
-    ASSERT_NE(band, nullptr);
-    EXPECT_EQ(band->topic, "/float_topic");
-}
-
-TEST_F(BagPlayerBagTest, ActivityBandHasIntervals)
-{
-    bag_dir_ = write_float64_bag("activity_intervals", 30, 1000.0, 0.03);
-    ASSERT_TRUE(player_->open(bag_dir_));
-    player_->wait_for_activity_scan();
-    const TopicActivityBand* band = player_->activity_band("/float_topic");
-    ASSERT_NE(band, nullptr);
-    EXPECT_FALSE(band->intervals.empty());
-    // All intervals must be sorted.
-    for (size_t i = 1; i < band->intervals.size(); ++i)
-        EXPECT_GE(band->intervals[i].start_sec, band->intervals[i - 1].end_sec);
-}
-
-TEST_F(BagPlayerBagTest, ActivityBandUnknownTopicNull)
-{
-    bag_dir_ = write_float64_bag("activity_unknown", 10, 1000.0, 0.1);
-    ASSERT_TRUE(player_->open(bag_dir_));
-    player_->wait_for_activity_scan();
-    EXPECT_EQ(player_->activity_band("/no_such_topic"), nullptr);
-}
-
-TEST_F(BagPlayerBagTest, ActivityBandThreadSafeSnapshot)
-{
-    bag_dir_ = write_float64_bag("activity_snapshot", 20, 1000.0, 0.05);
-    ASSERT_TRUE(player_->open(bag_dir_));
-    player_->wait_for_activity_scan();
-    // Call from multiple contexts — just check it doesn't crash.
-    auto bands1 = player_->topic_activity_bands();
-    auto bands2 = player_->topic_activity_bands();
-    EXPECT_EQ(bands1.size(), bands2.size());
 }
 
 // ---------------------------------------------------------------------------

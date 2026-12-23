@@ -347,8 +347,8 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
 
 #ifdef SPECTRA_USE_IMGUI
     // ── Timeline clock ──────────────────────────────────────────────────
-    // One clock: the timeline playhead.  It is advanced here (loop mode,
-    // loop region and keyframe tracks included) and the active animated
+    // One clock: the timeline playhead.  It is advanced here (loop mode
+    // and loop region included) and the active animated
     // figure renders at the playhead in drive_figure_anim().
     {
         const bool figure_animated =
@@ -369,7 +369,7 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
         }
 
         // An animated figure advances only on animation ticks (vsync gate);
-        // keyframe-only timelines advance with wall time.
+        // any other timeline advances with wall time.
         const float tl_dt =
             figure_animated ? (allow_animation_tick ? animation_dt : 0.0f) : scheduler.dt();
 
@@ -385,14 +385,7 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
             timeline_editor.set_duration(timeline_editor.duration() + 30.0f);
         }
 
-        // advance() evaluates keyframe tracks while playing; a scrub, step or
-        // Stop while not playing still has to apply them at the new playhead.
-        if (!timeline_editor.advance(tl_dt)
-            && timeline_editor.playhead() != ui_ctx.timeline_evaluated_playhead)
-        {
-            timeline_editor.evaluate_at_playhead();
-        }
-        ui_ctx.timeline_evaluated_playhead = timeline_editor.playhead();
+        timeline_editor.advance(tl_dt);
     }
 #endif
 

@@ -228,6 +228,11 @@ void RosPanels::poll(double now_s, float dt)
 {
     if (stopped_)
         return;
+    // A plot chosen in a topic's or field's context menu.
+    FieldDragPayload payload;
+    PlotTarget       target = PlotTarget::CurrentAxes;
+    if (drag_drop_->consume_pending_request(payload, target) && payload.valid())
+        actions_.request_plot_drop(payload, target);
     update_topic_monitors(now_s);
     update_echo_subscription(now_s);
     node_graph_->tick(dt);

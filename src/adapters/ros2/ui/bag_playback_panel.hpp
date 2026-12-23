@@ -3,25 +3,12 @@
 // BagPlaybackPanel — ImGui scrub-bar panel for rosbag2 playback.
 //
 // Renders a transport-control toolbar + time scrub bar backed by a BagPlayer.
-// When a TimelineEditor is attached to the BagPlayer, the panel draws a
-// full timeline view showing per-topic activity bands.  Without a
-// TimelineEditor, a compact horizontal progress bar with transport buttons
-// is shown instead.
 //
-// Layout (compact mode — no TimelineEditor):
+// Layout:
 //
 //   ┌──────────────────────────────────────────────────────────────┐
 //   │ [◀◀] [▶/‖] [■] [◀] [▶]  0.0 / 120.3 s  [speed: 1.0×]      │
 //   │ ████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
-//   └──────────────────────────────────────────────────────────────┘
-//
-// Layout (timeline mode — TimelineEditor attached):
-//
-//   ┌──────────────────────────────────────────────────────────────┐
-//   │ [◀◀] [▶/‖] [■] [◀] [▶]  0.0 / 120.3 s  [speed: 1.0×] [⟳]  │
-//   │ ┌────────────────────────────────────────────────────────┐   │
-//   │ │ TimelineEditor::draw() — full scrub + activity bands   │   │
-//   │ └────────────────────────────────────────────────────────┘   │
 //   └──────────────────────────────────────────────────────────────┘
 //
 // Thread-safety:
@@ -41,11 +28,6 @@
 namespace spectra::adapters::ros2
 {
 class BagPlayer;
-}
-
-namespace spectra
-{
-class TimelineEditor;
 }
 
 namespace spectra::adapters::ros2
@@ -81,13 +63,9 @@ class BagPlaybackPanel
     void               set_title(const std::string& t) { title_ = t; }
     const std::string& title() const { return title_; }
 
-    // Height of the compact progress bar in pixels (used when no TimelineEditor).
+    // Height of the progress bar in pixels.
     void  set_progress_bar_height(float h) { progress_bar_height_ = h; }
     float progress_bar_height() const { return progress_bar_height_; }
-
-    // Height of the TimelineEditor area in pixels (used when TimelineEditor present).
-    void  set_timeline_height(float h) { timeline_height_ = h; }
-    float timeline_height() const { return timeline_height_; }
 
     // Show the loop toggle button.
     void set_show_loop_button(bool v) { show_loop_button_ = v; }
@@ -147,7 +125,6 @@ class BagPlaybackPanel
 #ifdef SPECTRA_USE_IMGUI
     void draw_toolbar();
     void draw_progress_bar();
-    void draw_timeline();
     void draw_status_line();
 #endif
 
@@ -155,7 +132,6 @@ class BagPlaybackPanel
     std::string title_{"Bag Playback"};
 
     float progress_bar_height_{12.0f};
-    float timeline_height_{160.0f};
 
     bool show_loop_button_{true};
     bool show_rate_slider_{true};

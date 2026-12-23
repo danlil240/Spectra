@@ -323,11 +323,7 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
         ui->imgui_ui->set_input_handler(&ui->input_handler);
         if (options.shared_tool_mode)
             ui->imgui_ui->set_shared_tool_mode(options.shared_tool_mode);
-        ui->timeline_editor.set_interpolator(&ui->keyframe_interpolator);
-        ui->timeline_editor.set_camera_animator(&ui->camera_animator);
         ui->imgui_ui->set_timeline_editor(&ui->timeline_editor);
-        ui->imgui_ui->set_keyframe_interpolator(&ui->keyframe_interpolator);
-        ui->imgui_ui->set_curve_editor(&ui->curve_editor);
         ui->imgui_ui->set_mode_transition(&ui->mode_transition);
         ui->imgui_ui->set_knob_manager(&ui->knob_manager);
         ui->imgui_ui->set_overlay_registry(ui->overlay_registry);
@@ -778,9 +774,6 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             fig_mgr_ptr->queue_switch(figure_index);
             *guard_ptr = false;
         });
-
-    ui->timeline_editor.set_interpolator(&ui->keyframe_interpolator);
-    ui->curve_editor.set_interpolator(&ui->keyframe_interpolator);
 
     ui->shortcut_mgr.set_command_registry(&ui->cmd_registry);
     ui->cmd_palette.set_command_registry(&ui->cmd_registry);

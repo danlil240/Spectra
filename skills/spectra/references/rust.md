@@ -17,6 +17,9 @@ options struct, such as `hist_with` and `HistOptions`.
   `set_marker`, `set_colormap`, `set_opacity`, `set_visible`, `remove`.
 - Figure: `subplot`, `subplot3d`, `subplots`, `suptitle`, `apply_style(PlotStyle::Paper)`,
   `show_as_tab_of`, `to_png`, `to_svg`, `add_knob`, `animate`.
+- Any other property, several in one message: `set()` on a figure, axes, series or annotation takes the
+  enums of `spectra_plot::props`, which list every property with its default. A value the backend
+  cannot take, or a property of another series type, is an error and nothing is sent.
 - Session: `figure`, `figure_sized`, `list_topics`, `knob`, `poll_events`, `show`.
 
 ```rust
@@ -37,6 +40,21 @@ fn main() -> spectra_plot::Result<()> {
     right.surface(&g, &g, &z)?.set_colormap("viridis")?;
     fig.savefig("overview.png")?;
     Ok(())
+}
+```
+
+```rust
+use spectra_plot::{props::*, Session};
+
+fn main() -> spectra_plot::Result<()> {
+    let session = Session::new()?;
+    let fig = session.figure("Properties")?;
+    let ax = fig.subplot(1, 1, 1)?;
+    let line = ax.line(&[0.0, 1.0, 2.0], &[0.0, 1.0, 4.0])?;
+    fig.set([FigureProp::LegendPosition(LegendPosition::TopLeft), FigureProp::MarginLeft(90.0)])?;
+    ax.set([AxesProp::MinorGrid(false), AxesProp::TickLength(8.0)])?;
+    line.set([LineProp::Width(3.0)])?.set([SeriesProp::ShowInLegend(false)])?;
+    session.show()
 }
 ```
 

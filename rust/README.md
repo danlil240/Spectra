@@ -60,6 +60,9 @@ The API mirrors the Python client.
 - Text and arrow annotations with boxes, halos and rotation.
 - Axis limits, log scales, datetime axes, labels, grid and legend, with autoscaling done on the
   client like the Python package.
+- Every other property a saved figure has, with `set()` on figures, axes, series and annotations:
+  `ax.set([AxesProp::MinorGrid(false), AxesProp::TickLength(8.0)])?`. The properties, with their
+  defaults, are the enums of `spectra_plot::props`.
 - Live data: `Series::append`, `FramePacer` for your own loop, and `Figure::animate` for a
   timed callback.
 - Topics: `Publisher` streams samples by name, `Axes::subscribe_topic` plots them live, with
@@ -91,8 +94,10 @@ cmake --build build --target spectra-backend spectra-window
 SPECTRA_BACKEND_PATH=$PWD/build/spectra-backend xvfb-run -a cargo test --manifest-path rust/Cargo.toml
 ```
 
-`src/generated/` is FlatBuffers code generated from `src/ipc/schemas/spectra_ipc.fbs`. After
-changing the schema, run `rust/generate_flatbuffers.sh`; CI fails when it is stale.
+`src/generated/` is generated code; CI fails when it is stale. `*_generated.rs` is FlatBuffers code
+of `src/ipc/schemas/spectra_ipc.fbs` and `src/doc/schema/doc_state.fbs`: after changing one, run
+`rust/generate_flatbuffers.sh`. `props.rs` (the property enums) and `props_test.rs` (a sample of each)
+come from `tools/generate_doc_state.py`, with the C++ and Python code of the same schema.
 
 ## License
 

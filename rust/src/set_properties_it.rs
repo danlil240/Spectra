@@ -9,7 +9,7 @@ use crate::session::SessionOptions;
 use crate::Session;
 
 /// A backend of its own for test `tag` (tests run in parallel).
-fn session(tag: &str) -> Option<Session> {
+pub(crate) fn session(tag: &str) -> Option<Session> {
     std::env::var_os("SPECTRA_BACKEND_PATH")?;
     let sock = std::env::temp_dir().join(format!(
         "spectra-rust-unit-{}-{tag}.sock",
@@ -26,7 +26,7 @@ fn session(tag: &str) -> Option<Session> {
 }
 
 /// The reply to a `REQ_GET_DOCUMENT` with samples for figure `id`.
-fn get_document(s: &Session, id: u64) -> Vec<u8> {
+pub(crate) fn get_document(s: &Session, id: u64) -> Vec<u8> {
     let mut fbb = flatbuffers::FlatBufferBuilder::with_capacity(32);
     let root = fb::ReqGetDocumentPayload::create(
         &mut fbb,

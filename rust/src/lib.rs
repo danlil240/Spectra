@@ -22,6 +22,10 @@
 //! # Ok::<(), spectra_plot::Error>(())
 //! ```
 //!
+//! Most settings have a method with a name; `set()` on a [`Figure`], [`Axes`],
+//! [`Series`] or [`TextAnnotation`] takes any property, several in one
+//! message: see [`props`].
+//!
 //! The backend is found through `$SPECTRA_SOCKET`, a running Spectra app, or
 //! by launching `spectra-backend` from `$SPECTRA_BACKEND_PATH` or `PATH`.
 
@@ -38,12 +42,15 @@ mod error;
 mod figure;
 mod generated;
 mod launcher;
+pub mod props;
 mod protocol;
 mod samples;
 mod series;
 mod session;
 #[cfg(test)]
 mod set_properties_it;
+#[cfg(test)]
+mod set_props_it;
 mod style;
 mod topic;
 mod transport;

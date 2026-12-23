@@ -22,6 +22,11 @@ standard library.  It writes:
         and its set() / properties()
   docs/python_properties.md
         every property the Python client can set: type, default, range, note
+  rust/src/generated/props.rs
+        the Rust client's property enums, one per node table, and the enums of
+        their values that rust/src/style.rs does not have
+  rust/src/generated/props_test.rs
+        a sample of every Rust property and how to read it back, for the tests
 
 The state types are flatc's object API (fb::AxesStateT), compiled at build
 time by cmake/CompileFlatBuffers.cmake; this script does not write them.
@@ -72,6 +77,68 @@ PY_SERIES_TABLES = {
 PY_NO_CLIENT = {
     "BoxPlotState", "ViolinState", "MeshState", "ChunkedLineState", "ShapesState",
     "Shapes3DState", "CustomState",
+}
+# The Rust client's series types (SeriesKind) and their tables; the types it has
+# no method for, as above.
+RUST_SERIES_TABLES = {
+    "Line": "LineState", "Scatter": "ScatterState", "Bar": "BarState",
+    "Histogram": "HistogramState", "Band": "BandState", "Stem": "StemState",
+    "Box": "BoxPlotState", "Violin": "ViolinState", "Image": "ImageState",
+    "Contour": "ContourState", "Line3d": "Line3DState", "Scatter3d": "Scatter3DState",
+    "Surface": "SurfaceState",
+}
+RUST_NO_CLIENT = {
+    "MeshState", "ChunkedLineState", "ShapesState", "Shapes3DState", "CustomState",
+}
+# Schema enums that are an enum of rust/src/style.rs: its name and its variants in
+# the schema's order.
+RUST_ENUMS = {
+    "ScaleType": ("Scale", "Linear Log Log2 Sqrt"),
+    "BarMode": ("BarMode", "Grouped Stacked Overlay"),
+    "ShareAxes": ("Share", "None All Row Col"),
+    "LightMode": ("LightMode", "Fixed Headlight"),
+    "HAlign": ("HAlign", "Left Center Right"),
+    "VAlign": ("VAlign", "Top Middle Bottom"),
+    "LineStyle": ("LineStyle", "None Solid Dashed Dotted DashDot DashDotDot"),
+    "MarkerStyle": ("Marker", "None Point Circle Plus Cross Star Square Diamond TriangleUp "
+                    "TriangleDown TriangleLeft TriangleRight Pentagon Hexagon FilledCircle "
+                    "FilledSquare FilledDiamond FilledTriangle"),
+    "DrawStyle": ("DrawStyle", "Default StepsPre StepsMid StepsPost"),
+    "DenseLineMode": ("DenseMode", "Auto Exact Density"),
+}
+# The others are generated: what each is (and the values Rust leaves out).
+RUST_NEW_ENUMS = {
+    "AutoscaleMode": "How an axes finds the limits that are not set.",
+    "TickDirection": "The side of the axes border the ticks are on.",
+    "LegendPosition": "Where the legend is.",
+    "BoxStyle": "The box drawn around a 3D axes.",
+    "Projection": "The projection of a 3D axes' camera.",
+    "UpAxis": "The axis that points up in a 3D axes.",
+    "BlendMode": "How a 3D series is blended over what is behind it.",
+    "ColormapType": "A built-in colormap.",
+    "Interpolation": "How an image is drawn between its cells' centres.",
+    "ImageOrigin": "Where row 0 of an image is.",
+    "BarOrientation": "Which way bars grow.",
+}
+RUST_ENUM_SKIP = {("ColormapType", "Custom")}   # a list of colours: Colormap::Colors
+# Structs and tables: the Rust type (None is absent), and the fields the Rust side
+# knows.  Tables are borrowed by the encoder, structs copied.
+RUST_OBJECTS = {
+    "Color": ("Color", "r g b a"),
+    "Limits": ("(f64, f64)", "lower upper"),
+    "Range": ("(f32, f32)", "lower upper"),
+    "Coordinate": ("f64", "value"),
+    "Vec2": ("(f32, f32)", "x y"),
+    "Vec3": ("[f64; 3]", "x y z"),
+    "Extent": ("[f64; 4]", "x0 x1 y0 y1"),
+    "Ticks": ("Ticks", "positions labels"),
+    "TextBox": ("TextBox", "pad fill edge edge_width"),
+    "SpectrumState": ("Spectrum",
+                      "view window nperseg overlap linear unit source live taken"),
+}
+RUST_SCALARS = {
+    "Bool": "bool", "UByte": "u8", "Int": "i32", "UInt": "u32",
+    "Float": "f32", "Double": "f64",
 }
 INTS = {"Byte", "UByte", "Short", "UShort", "Int", "UInt", "Long", "ULong"}
 REALS = {"Float", "Double"}
@@ -792,12 +859,359 @@ def gen_python_page(nodes: list[Node], schema: dict) -> str:
     return "\n".join(o)
 
 
+# ─── The Rust client's properties ───────────────────────────────────────────
+
+
+def rust_prop(table: str) -> str:
+    """Axes3DState -> Axes3dProp."""
+    return table.removesuffix("State").replace("3D", "3d") + "Prop"
+
+
+def rust_enum(enum: dict) -> tuple[str, list[tuple[str, int]]]:
+    """(Rust enum, [(variant, value)]) of schema enum @p enum."""
+    name = short(enum["name"])
+    values = [(v["name"], v.get("value", 0)) for v in enum["values"]]
+    if name in RUST_ENUMS:
+        rust, variants = RUST_ENUMS[name][0], RUST_ENUMS[name][1].split()
+        if len(variants) != len(values):
+            raise SchemaError(f"RUST_ENUMS: {rust} has {len(variants)} variants, "
+                              f"{name} has {len(values)} values")
+        return rust, [(r, value) for r, (_name, value) in zip(variants, values)]
+    if name not in RUST_NEW_ENUMS:
+        raise SchemaError(f"enum {name} is neither in RUST_ENUMS nor in RUST_NEW_ENUMS")
+    return name, [v for v in values if (name, v[0]) not in RUST_ENUM_SKIP]
+
+
+def rust_object(obj: dict) -> str:
+    """The Rust type of schema struct or table @p obj."""
+    name = short(obj["name"])
+    fields = " ".join(f["name"] for f in in_slot_order(obj["fields"]))
+    if RUST_OBJECTS.get(name, ("", ""))[1] != fields:
+        raise SchemaError(f"RUST_OBJECTS does not have {name} ({fields}): "
+                          "its Rust type, encoder and check are written by hand")
+    return RUST_OBJECTS[name][0]
+
+
+def rust_type(field: dict, schema: dict) -> tuple[str, str]:
+    """(Rust type, encoder value from a reference `v`) of a node field."""
+    t = field["type"]
+    base = t["base_type"]
+    if base == "String":
+        return "String", "Str(v)"
+    if base == "Vector" and t["element"] in ("String", "Float"):
+        return {"String": ("Vec<String>", "Strs(v)"), "Float": ("Vec<f32>", "Floats(v)")}[t["element"]]
+    if base == "Union":
+        name = short(schema["enums"][t["index"]]["name"])
+        return {"ColorSource": ("ColorSpec", "ColorSource(*v)"),
+                "ColormapSource": ("Colormap", "Colormap(v)")}[name]
+    if base == "Obj":
+        obj = schema["objects"][t["index"]]
+        value = "*v" if obj.get("is_struct") else "v.as_ref()"
+        return f"Option<{rust_object(obj)}>", f"{short(obj['name'])}({value})"
+    if base in INTS and t.get("index", -1) >= 0:
+        return rust_enum(schema["enums"][t["index"]])[0], "UByte(v.wire())"
+    if base in RUST_SCALARS:
+        return RUST_SCALARS[base], f"{base}(*v)"
+    raise SchemaError(f"{field['name']}: no Rust type for {base}")
+
+
+def rust_number(v: float, base: str) -> str:
+    if base in INTS:
+        return str(int(v))
+    text = f"{v:.7g}" if base == "Float" else repr(float(v))
+    return text if any(c in text for c in ".e") else text + ".0"
+
+
+def rust_doc(field: dict, schema: dict) -> str:
+    """The doc comment of a property: its name, default, range and note."""
+    _type, default, bounds, note = py_property(field, schema)
+    t = field["type"]
+    if t["base_type"] == "Obj":
+        shown = "`None`"
+    elif t["base_type"] == "Union":
+        shown = None
+    elif t["base_type"] in INTS and t.get("index", -1) >= 0:
+        _rust, variants = rust_enum(schema["enums"][t["index"]])
+        shown = f"`{next(n for n, v in variants if v == field.get('default_integer', 0))}`"
+    elif default in ("", []):
+        shown = "empty"
+    else:
+        shown = f"`{str(default).lower() if isinstance(default, bool) else format(default, '.8g')}`"
+    text = f"`{field['name']}`" + (f", default {shown}" if shown else "")
+    if bounds:
+        text += f", {bounds[0]:.8g} to {bounds[1]:.8g}"
+    return f"{text}. {note.replace('Absent', '`None`')}".strip()
+
+
+def check_rust_tables(nodes: list[Node]) -> None:
+    known = set(RUST_SERIES_TABLES.values()) | RUST_NO_CLIENT
+    known |= {"FigureState", "AxesState", "Axes3DState", "AnnotationState", "SeriesState"}
+    names = {n.name for n in nodes}
+    if names != known:
+        raise SchemaError("RUST_SERIES_TABLES / RUST_NO_CLIENT do not match the node tables: "
+                          + ", ".join(sorted(names ^ known)))
+
+
+RUST_NODES = {   # node table -> (its node in REQ_SET_PROPERTIES, what has it)
+    "FigureState": ("FIGURE", "a figure", "Figure::set"),
+    "AxesState": ("AXES", "a 2D axes", "Axes::set"),
+    "Axes3DState": ("AXES", "a 3D axes", "Axes::set"),
+    "AnnotationState": ("ANNOTATION", "a text annotation", "TextAnnotation::set"),
+    "SeriesState": ("SERIES", "every series", "Series::set"),
+}
+
+
+def rust_tables(nodes: list[Node]) -> list[Node]:
+    """The nodes the Rust client sets, in the schema's order."""
+    return [n for n in nodes if n.name not in RUST_NO_CLIENT]
+
+
+def gen_rust(nodes: list[Node], schema: dict) -> str:
+    kinds = {table: kind for kind, table in RUST_SERIES_TABLES.items()}
+    tables = rust_tables(nodes)
+    enums = {}   # the new ones, in the order their properties come
+    for n in tables:
+        for f in n.fields:
+            t = f["type"]
+            if t["base_type"] in INTS and t.get("index", -1) >= 0:
+                enum = schema["enums"][t["index"]]
+                if short(enum["name"]) not in RUST_ENUMS:
+                    enums[short(enum["name"])] = enum
+    colormaps = next(e for e in schema["enums"] if short(e["name"]) == "ColormapType")
+    enums["ColormapType"] = colormaps   # inside the union ColormapSource
+    if set(enums) != set(RUST_NEW_ENUMS):
+        raise SchemaError("RUST_NEW_ENUMS does not match the enums used: "
+                          + ", ".join(sorted(set(enums) ^ set(RUST_NEW_ENUMS))))
+    styles = sorted({rust for rust, _variants in RUST_ENUMS.values()})
+    o = [
+        HEADER.rstrip("\n"),
+        "",
+        "use crate::annotation::TextBox;",
+        "use crate::color::{Color, ColorSpec};",
+        "use crate::generated::{doc, fb};",
+        "use crate::props::{Colormap, Field, Prop, Spectrum, Ticks, Value};",
+        "use crate::series::SeriesKind;",
+        f"use crate::style::{{{', '.join(styles)}}};",
+        "",
+    ]
+    for n in tables:
+        node, what, taker = RUST_NODES.get(
+            n.name, ("SERIES_KIND", f"a [`SeriesKind::{kinds.get(n.name)}`] series", "Series::set"))
+        name = rust_prop(n.name)
+        o += [
+            f"/// A property of {what}, for [`{taker}`](crate::{taker}).",
+            "#[derive(Debug, Clone, PartialEq)]",
+            "#[non_exhaustive]",
+            f"pub enum {name} {{",
+        ]
+        fields = []
+        for f in n.fields:
+            rust, value = rust_type(f, schema)
+            variant = pascal(f["name"])
+            o += [f"    /// {rust_doc(f, schema)}", f"    {variant}({rust}),"]
+            vt = f"doc::{n.name}::VT_{f['name'].upper()}"
+            if f["name"] in ("box", "type"):
+                vt += "_"   # flatc escapes Rust's keywords
+            limits = "None"
+            if "range" in attrs(f):
+                lo, hi = value_range(f)
+                limits = f"Some(({rust_number(lo, 'Double')}, {rust_number(hi, 'Double')}))"
+            fields.append(f'            Self::{variant}(v) => Field::new("{f["name"]}", {vt}, '
+                          f"Value::{value}, {limits}),")
+        o += [
+            "}",
+            "",
+            f"impl Prop for {name} {{",
+            f"    const NODE: fb::PropertyNode = fb::PropertyNode::{node};",
+            "    fn field(&self) -> Field<'_> {",
+            "        match self {",
+            *fields,
+            "        }",
+            "    }",
+            "}",
+            "",
+        ]
+    axes = [("Axes2d", "AxesProp", "a 2D axes"), ("Axes3d", "Axes3dProp", "a 3D axes")]
+    series = [("Series", "SeriesProp", "every series")]
+    series += [(kind, rust_prop(t), f"a [`SeriesKind::{kind}`] series")
+               for kind, t in RUST_SERIES_TABLES.items()]
+    for any_name, taker, members in (("AnyAxesProp", "Axes::set", axes),
+                                     ("AnySeriesProp", "Series::set", series)):
+        o += [
+            f"/// What [`{taker}`](crate::{taker}) takes: each property enum converts to it.",
+            "#[derive(Debug, Clone, PartialEq)]",
+            "#[non_exhaustive]",
+            f"pub enum {any_name} {{",
+        ]
+        for variant, prop, what in members:
+            o += [f"    /// Of {what}.", f"    {variant}({prop}),"]
+        o += ["}", ""]
+        for variant, prop, _what in members:
+            o += [f"impl From<{prop}> for {any_name} {{",
+                  f"    fn from(p: {prop}) -> Self {{",
+                  f"        Self::{variant}(p)",
+                  "    }",
+                  "}",
+                  ""]
+        o += [f"impl {any_name} {{",
+              "    pub(crate) fn field(&self) -> Field<'_> {",
+              "        match self {",
+              *(f"            Self::{variant}(p) => p.field()," for variant, _p, _w in members),
+              "        }",
+              "    }"]
+        if any_name == "AnySeriesProp":
+            o += ["",
+                  "    /// The only series type that has it; `None`: they all do.",
+                  "    pub(crate) fn kind(&self) -> Option<SeriesKind> {",
+                  "        match self {",
+                  "            Self::Series(_) => None,",
+                  *(f"            Self::{kind}(_) => Some(SeriesKind::{kind}),"
+                    for kind in RUST_SERIES_TABLES),
+                  "        }",
+                  "    }"]
+        o += ["}", ""]
+    for name, enum in enums.items():
+        o += [
+            f"/// {RUST_NEW_ENUMS[name]}",
+            "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]",
+            "#[non_exhaustive]",
+            "#[repr(u8)]",
+            f"pub enum {name} {{",
+        ]
+        for variant, value in rust_enum(enum)[1]:
+            words = upper_snake(variant).replace("_", " ").capitalize()
+            doc = f"The `{variant.lower()}` colormap" if name == "ColormapType" else words
+            if (name, variant) == ("ColormapType", "None"):
+                doc = "No colormap"
+            o += [f"    /// {doc}.", f"    {variant} = {value},"]
+        o += ["}", "", f"impl {name} {{",
+              "    pub(crate) fn wire(self) -> u8 {", "        self as u8", "    }", "}", ""]
+    return "\n".join(o)
+
+
+def rust_sample(field: dict, schema: dict) -> str:
+    """A value of a property that differs from its default."""
+    t = field["type"]
+    base = t["base_type"]
+    name = field["name"]
+    if base == "Bool":
+        return "false" if field.get("default_integer", 0) else "true"
+    if base == "String":
+        text = {"style_name": "paper"}.get(name, name)   # one of PlotStyle's
+        return f'"{text}".into()'
+    if base == "Vector":
+        return f'vec!["{name}0".into(), "{name}1".into()]' if t["element"] == "String" \
+            else "vec![1.5, 2.5]"
+    if base == "Union":
+        return {"ColorSource": "ColorSpec::Letter('r')",
+                "ColormapSource": "Colormap::Builtin(ColormapType::Plasma)",
+                }[short(schema["enums"][t["index"]]["name"])]
+    if base == "Obj":
+        return f"Some({RUST_SAMPLES[short(schema['objects'][t['index']]['name'])]})"
+    if base in INTS and t.get("index", -1) >= 0:
+        rust, variants = rust_enum(schema["enums"][t["index"]])
+        other = next(n for n, v in variants if v != field.get("default_integer", 0))
+        return f"{rust}::{other}"
+    lo, hi = value_range(field)
+    default = field.get("default_integer", 0) if base in INTS else field.get("default_real", 0.0)
+    value = default + (1 if base in INTS else 1.5)
+    if not lo <= value <= hi:
+        value = int(lo) if base in INTS else (lo + hi) / 2
+    if value == default:
+        raise SchemaError(f"{name}: no sample other than its default")
+    return rust_number(value, base)
+
+
+RUST_SAMPLES = {
+    "Color": "Color::rgba(0.25, 0.5, 0.75, 1.0)",
+    "Limits": "(0.25, 0.5)",
+    "Range": "(0.25, 0.5)",
+    "Coordinate": "0.25",
+    "Vec2": "(0.25, 0.5)",
+    "Vec3": "[0.25, 0.5, 0.75]",
+    "Extent": "[0.25, 0.5, 0.75, 1.0]",
+    "Ticks": 'Ticks { positions: vec![1.5, 2.5], labels: vec!["a".into(), "b".into()] }',
+    "TextBox": "TextBox { pad: 5.5, face: Some(Color::rgb(0.25, 0.5, 0.75)), "
+               "edge: Some(Color::rgb(0.5, 0.25, 0.0)), edge_width: 2.5 }",
+    "SpectrumState": 'Spectrum { view: 1, window: 2, nperseg: 256, overlap: 0.25, linear: true, '
+                     'unit: 3, source: "source".into(), live: true, taken: "taken".into() }',
+}
+
+
+def gen_rust_test(nodes: list[Node], schema: dict) -> str:
+    kinds = {table: kind for kind, table in RUST_SERIES_TABLES.items()}
+    reads = {   # the node's table in a FigureDoc
+        "FigureState": "d.figure()",
+        "AxesState": "d.axes()?.get(0).axes_as_axes_state()",
+        "Axes3DState": "d.axes()?.get(0).axes_as_axes_3_dstate()",
+        "AnnotationState": "Some(d.axes()?.get(0).annotations()?.get(0))",
+        "SeriesState": "d.series()?.iter().next_back()?.series()",
+    }
+    o = [HEADER.rstrip("\n"), "",
+         "use crate::props::*;",
+         "use crate::set_props_it::{Same, Sampled};",
+         "use crate::{BarMode, Color, ColorSpec, DenseMode, DrawStyle, HAlign, LightMode, LineStyle,",
+         "    Marker, Scale, Share, TextBox, VAlign};",
+         "use crate::generated::doc;",
+         "",
+         "/// `$f!(SeriesKind variant, property enum)` for each series type's own table.",
+         "macro_rules! each_series_table {",
+         "    ($f:ident) => {"]
+    o += [f"        $f!({kind}, {rust_prop(t)});" for kind, t in RUST_SERIES_TABLES.items()]
+    o += ["    };", "}", "pub(crate) use each_series_table;", ""]
+    for n in rust_tables(nodes):
+        read = reads.get(n.name)
+        if read is None:
+            # flatc splits before a digit and after it: Line3DState -> line_3_dstate.
+            snake = upper_snake(n.name).lower().replace("3_d_state", "_3_dstate")
+            read = f"d.series()?.iter().next_back()?.kind_as_{snake}()"
+        o += [f"impl Sampled for {rust_prop(n.name)} {{",
+              f"    type State<'a> = doc::{n.name}<'a>;",
+              "    fn samples() -> Vec<(u16, Self)> {",
+              "        vec!["]
+        for f in n.fields:
+            o.append(f"            ({f.get('id', 0)}, Self::{pascal(f['name'])}"
+                     f"({rust_sample(f, schema)})),")
+        o += ["        ]", "    }",
+              "    fn is_in(&self, s: &Self::State<'_>) -> bool {",
+              "        match self {"]
+        for f in n.fields:
+            t, name = f["type"], f["name"]
+            got = f"s.{name}{'_' if name in ('box', 'type') else ''}()"
+            value = "v"
+            if t["base_type"] == "Union":
+                got = {"color": "s.color_as_letter_color().map(|c| c.letter())",
+                       "colormap": "s.colormap_as_builtin_colormap().map(|c| c.type_().0)"}[name]
+            elif t["base_type"] in INTS and t.get("index", -1) >= 0:
+                value, got = "v.wire()", got + ".0"
+            o.append(f"            Self::{pascal(name)}(v) => {value}.same({got}),")
+        o += ["        }", "    }",
+              "    fn root(state: &[u8]) -> Self::State<'_> {",
+              f"        flatbuffers::root::<doc::{n.name}>(state).unwrap()",
+              "    }",
+              "    fn read<'a>(d: &doc::FigureDoc<'a>) -> Option<Self::State<'a>> {",
+              f"        {read}",
+              "    }",
+              "}", ""]
+    o += ["/// (variant, its value here, its value in the schema) of rust/src/style.rs's enums.",
+          "pub(crate) fn style_values() -> Vec<(&'static str, u8, u8)> {", "    vec!["]
+    for enum in schema["enums"]:
+        name = short(enum["name"])
+        if name in RUST_ENUMS:
+            for (variant, _value), v in zip(rust_enum(enum)[1], enum["values"]):
+                path = f"{RUST_ENUMS[name][0]}::{variant}"
+                o.append(f'        ("{path}", {path}.wire(), doc::{name}::{v["name"]}.0),')
+    o += ["    ]", "}", ""]
+    return "\n".join(o)
+
+
 def generate(schema: dict) -> dict[str, str]:
     check_value_tables(schema)
     nodes = [Node(obj, schema) for obj in schema["objects"] if "node" in attrs(obj)]
     if not nodes:
         raise SchemaError("no table has the node attribute")
     check_python_tables(nodes)
+    check_rust_tables(nodes)
     return {
         "src/doc/generated/doc_state_props.hpp": gen_props(nodes, schema),
         "src/doc/generated/doc_state_tests.inc": gen_tests(nodes, schema),
@@ -805,6 +1219,8 @@ def generate(schema: dict) -> dict[str, str]:
         "src/doc/generated/doc_state_mapping.cpp": gen_mapping_source(nodes),
         "python/spectra/_doc_schema.py": gen_python(nodes, schema),
         "docs/python_properties.md": gen_python_page(nodes, schema),
+        "rust/src/generated/props.rs": gen_rust(nodes, schema),
+        "rust/src/generated/props_test.rs": gen_rust_test(nodes, schema),
     }
 
 

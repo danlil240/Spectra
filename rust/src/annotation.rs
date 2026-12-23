@@ -3,12 +3,10 @@
 use std::sync::{Arc, Mutex};
 
 use crate::axes::Axes;
-use crate::codec;
 use crate::color::{Color, IntoColor};
-use crate::doc_state::{self, NodeChange};
+use crate::doc_state;
 use crate::error::{Error, Result};
-use crate::generated::{doc, fb};
-use crate::protocol as p;
+use crate::props::{check, AnnotationProp, Prop};
 use crate::session::lock;
 use crate::style::{HAlign, VAlign};
 
@@ -95,6 +93,33 @@ impl TextOptions {
     }
 }
 
+impl TextOptions {
+    /// The options as properties; a colour only when set.
+    pub(crate) fn props(&self) -> Vec<AnnotationProp> {
+        let mut props = vec![
+            AnnotationProp::FontSize(self.font_size.max(0.0)),
+            AnnotationProp::Halign(self.halign),
+            AnnotationProp::Valign(self.valign),
+            AnnotationProp::Box(self.bbox),
+            AnnotationProp::Rotation(self.rotation),
+        ];
+        props.extend(self.color.map(|c| AnnotationProp::Color(Some(c))));
+        props.extend(halo_props(self.halo));
+        props
+    }
+}
+
+/// A halo as properties: without a colour the one set before stays.
+fn halo_props(halo: Option<Halo>) -> Vec<AnnotationProp> {
+    let Halo { color, width } = halo.unwrap_or_default();
+    let mut props = vec![
+        AnnotationProp::Halo(halo.is_some()),
+        AnnotationProp::HaloWidth(width),
+    ];
+    props.extend(color.map(|c| AnnotationProp::HaloColor(Some(c))));
+    props
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct AnnotationState {
     /// Position within the axes' annotation list; -1 once cleared.
@@ -102,99 +127,9 @@ pub(crate) struct AnnotationState {
     pub x: f64,
     pub y: f64,
     pub text: String,
-    pub opts: TextOptions,
-    pub arrow: Option<(f64, f64)>,
-    pub visible: bool,
 }
 
-/// `v` when finite and within [lo, hi], else `fallback`: the clamp applied
-/// to every style number sent to the backend.
-fn num(v: f32, fallback: f32, lo: f32, hi: f32) -> f32 {
-    if v.is_finite() && v >= lo && v <= hi {
-        v
-    } else {
-        fallback
-    }
-}
-
-/// A box or halo colour, channels clamped to the wire range.
-fn style_color(c: Color) -> doc::Color {
-    let k = |v, fallback| num(v, fallback, 0.0, 1.0);
-    doc::Color::new(k(c.r, 0.0), k(c.g, 0.0), k(c.b, 0.0), k(c.a, 1.0))
-}
-
-impl AnnotationState {
-    /// The annotation as a `NodeChange`: every property, but the colour and
-    /// halo colour only when set (an unset one kept the one set before).
-    pub fn doc_change(&self) -> NodeChange {
-        type S<'a> = doc::AnnotationState<'a>;
-        let o = &self.opts;
-        let mut fbb = flatbuffers::FlatBufferBuilder::with_capacity(160 + self.text.len());
-        let text = Some(fbb.create_string(&self.text));
-        let box_ = o.bbox.map(|b| {
-            let fill = b.face.map(style_color);
-            let edge = b.edge.map(style_color);
-            doc::TextBox::create(
-                &mut fbb,
-                &doc::TextBoxArgs {
-                    pad: num(b.pad, 4.0, 0.0, 1000.0),
-                    fill: fill.as_ref(),
-                    edge: edge.as_ref(),
-                    edge_width: num(b.edge_width, 1.0, 0.0, 1000.0),
-                },
-            )
-        });
-        let color = o.color.map(|c| doc::Color::new(c.r, c.g, c.b, c.a));
-        let halo = o.halo.unwrap_or_default();
-        let halo_color = halo.color.map(style_color);
-        let arrow = self.arrow.map(|(x, y)| doc::Vec2::new(x as f32, y as f32));
-        let root = S::create(
-            &mut fbb,
-            &doc::AnnotationStateArgs {
-                x: self.x as f32,
-                y: self.y as f32,
-                text,
-                color: color.as_ref(),
-                font_size: if o.font_size > 0.0 { o.font_size } else { 0.0 },
-                halign: doc::HAlign(o.halign.wire()),
-                valign: doc::VAlign(o.valign.wire()),
-                arrow_to: arrow.as_ref(),
-                visible: self.visible,
-                box_,
-                halo: o.halo.is_some(),
-                halo_color: halo_color.as_ref(),
-                halo_width: num(halo.width, 2.0, 0.0, 1000.0),
-                rotation: num(o.rotation, 0.0, -1.0e6, 1.0e6),
-            },
-        );
-        let mut vts = vec![
-            S::VT_X,
-            S::VT_Y,
-            S::VT_TEXT,
-            S::VT_FONT_SIZE,
-            S::VT_HALIGN,
-            S::VT_VALIGN,
-            S::VT_ARROW_TO,
-            S::VT_VISIBLE,
-            S::VT_BOX_,
-            S::VT_HALO,
-            S::VT_HALO_WIDTH,
-            S::VT_ROTATION,
-        ];
-        if color.is_some() {
-            vts.push(S::VT_COLOR);
-        }
-        if halo_color.is_some() {
-            vts.push(S::VT_HALO_COLOR);
-        }
-        let props = vts.into_iter().map(doc_state::prop).collect();
-        let mut change = doc_state::change(fb::PropertyNode::ANNOTATION, props, fbb, root);
-        change.annotation = self.index.max(0) as u32;
-        change
-    }
-}
-
-/// A text annotation on a 2D axes. Setters resend the whole annotation.
+/// A text annotation on a 2D axes.
 #[derive(Clone)]
 pub struct TextAnnotation {
     pub(crate) axes: Axes,
@@ -214,28 +149,36 @@ impl std::fmt::Debug for TextAnnotation {
 }
 
 impl TextAnnotation {
-    pub(crate) fn send(&self, append: bool) -> Result<()> {
-        let s = lock(&self.state).clone();
-        if s.index < 0 {
-            return Err(Error::invalid(
-                "annotation was removed by clear_annotations()",
-            ));
+    /// Set any of the annotation's properties, several in one message: see
+    /// [`props`](crate::props).
+    ///
+    /// ```no_run
+    /// # use spectra_plot::{props::*, *};
+    /// # fn f(note: &TextAnnotation) -> Result<()> {
+    /// note.set([AnnotationProp::Rotation(30.0), AnnotationProp::Halo(true)])?;
+    /// # Ok(()) }
+    /// ```
+    pub fn set(&self, props: impl IntoIterator<Item = AnnotationProp>) -> Result<&Self> {
+        let props: Vec<AnnotationProp> = props.into_iter().collect();
+        check(props.iter().map(Prop::field))?;
+        let mut change = doc_state::change(&props);
+        change.annotation = u32::try_from(self.index())
+            .map_err(|_| Error::invalid("annotation was removed by clear_annotations()"))?;
+        if !props.is_empty() {
+            let (figure_id, axes) = (self.axes.figure_id(), self.axes.index());
+            let session = self.axes.session();
+            session.set_properties(figure_id, axes, &change)?;
         }
-        let session = self.axes.session();
-        let (figure_id, axes_index) = (self.axes.figure_id(), self.axes.index());
-        let change = s.doc_change();
-        if append {
-            let payload = codec::encode_add_annotation(figure_id, axes_index, &change);
-            session.request(p::REQ_ADD_ANNOTATION, &payload)?;
-        } else {
-            session.set_properties(figure_id, axes_index, &change)?;
+        let mut s = lock(&self.state);
+        for p in props {
+            match p {
+                AnnotationProp::X(x) => s.x = x.into(),
+                AnnotationProp::Y(y) => s.y = y.into(),
+                AnnotationProp::Text(text) => s.text = text,
+                _ => {}
+            }
         }
-        Ok(())
-    }
-
-    fn modify(&self, f: impl FnOnce(&mut AnnotationState)) -> Result<&Self> {
-        f(&mut lock(&self.state));
-        self.send(false)?;
+        drop(s);
         Ok(self)
     }
 
@@ -257,58 +200,63 @@ impl TextAnnotation {
 
     /// Replace the text.
     pub fn set_text(&self, text: &str) -> Result<&Self> {
-        self.modify(|s| s.text = text.to_string())
+        self.set([AnnotationProp::Text(text.into())])
     }
 
     /// Move the anchor.
     pub fn set_position(&self, x: f64, y: f64) -> Result<&Self> {
-        self.modify(|s| {
-            s.x = x;
-            s.y = y;
-        })
+        self.set([AnnotationProp::X(x as f32), AnnotationProp::Y(y as f32)])?;
+        let mut s = lock(&self.state);
+        (s.x, s.y) = (x, y); // as given, not as the backend's floats
+        drop(s);
+        Ok(self)
     }
 
     /// Text colour.
     pub fn set_color(&self, color: impl IntoColor) -> Result<&Self> {
         let c = color.into_color_spec()?.to_color();
-        self.modify(|s| s.opts.color = Some(c))
+        self.set([AnnotationProp::Color(Some(c))])
     }
 
     /// Font size in pixels (0 = axis label size).
     pub fn set_font_size(&self, px: f32) -> Result<&Self> {
-        self.modify(|s| s.opts.font_size = px.max(0.0))
+        self.set([AnnotationProp::FontSize(px.max(0.0))])
     }
 
     /// Alignment relative to the anchor.
     pub fn set_alignment(&self, halign: HAlign, valign: VAlign) -> Result<&Self> {
-        self.modify(|s| {
-            s.opts.halign = halign;
-            s.opts.valign = valign;
-        })
+        self.set([
+            AnnotationProp::Halign(halign),
+            AnnotationProp::Valign(valign),
+        ])
     }
 
     /// Point an arrow from the text to `(x, y)`; `None` removes it.
     pub fn set_arrow(&self, target: Option<(f64, f64)>) -> Result<&Self> {
-        self.modify(|s| s.arrow = target)
+        self.set([arrow_to(target)])
     }
 
     /// Show or hide the annotation.
     pub fn set_visible(&self, visible: bool) -> Result<&Self> {
-        self.modify(|s| s.visible = visible)
+        self.set([AnnotationProp::Visible(visible)])
     }
 
     /// Background box (`None` removes it).
     pub fn set_bbox(&self, bbox: Option<TextBox>) -> Result<&Self> {
-        self.modify(|s| s.opts.bbox = bbox)
+        self.set([AnnotationProp::Box(bbox)])
     }
 
     /// Glyph outline (`None` removes it).
     pub fn set_halo(&self, halo: Option<Halo>) -> Result<&Self> {
-        self.modify(|s| s.opts.halo = halo)
+        self.set(halo_props(halo))
     }
 
     /// Rotation in degrees, counter-clockwise about the anchor.
     pub fn set_rotation(&self, degrees: f32) -> Result<&Self> {
-        self.modify(|s| s.opts.rotation = degrees)
+        self.set([AnnotationProp::Rotation(degrees)])
     }
+}
+
+pub(crate) fn arrow_to(target: Option<(f64, f64)>) -> AnnotationProp {
+    AnnotationProp::ArrowTo(target.map(|(x, y)| (x as f32, y as f32)))
 }

@@ -7,8 +7,13 @@ use crate::axes::Axes;
 use crate::codec;
 use crate::color::{Color, ColorSpec, IntoColor};
 use crate::data::{self, Values};
-use crate::doc_state::{self, CmapSource, CmapTable, NodeChange};
+use crate::doc_state::change_fields;
 use crate::error::{Error, Result};
+use crate::generated::fb::PropertyNode;
+use crate::props::{
+    builtin_colormap, check, AnySeriesProp, Colormap, ContourProp, ImageProp, Line3dProp, LineProp,
+    Scatter3dProp, ScatterProp, SeriesProp, SurfaceProp,
+};
 use crate::protocol as p;
 use crate::samples;
 use crate::session::lock;
@@ -45,34 +50,19 @@ pub enum SeriesKind {
     Contour,
 }
 
-/// A built-in colormap's `ColormapType` value and whether it runs reversed,
-/// as `Colormap::from_name` reads the name: case is ignored, an `"_r"`
-/// suffix reverses.
-fn builtin_colormap(name: &str) -> Option<(u8, bool)> {
-    use crate::generated::doc::ColormapType as T;
-    let lower = name.to_ascii_lowercase();
-    let (base, reversed) = match lower.strip_suffix("_r") {
-        Some(b) if !b.is_empty() => (b, true),
-        _ => (lower.as_str(), false),
+/// `props` of the table of `$s`'s type, when that is one with a colormap (the
+/// other types have none: no properties).
+macro_rules! colormap_props {
+    ($s:expr, $($name:ident($value:expr)),+) => {
+        match $s.kind() {
+            SeriesKind::Scatter => vec![$(ScatterProp::$name($value).into()),+],
+            SeriesKind::Scatter3d => vec![$(Scatter3dProp::$name($value).into()),+],
+            SeriesKind::Surface => vec![$(SurfaceProp::$name($value).into()),+],
+            SeriesKind::Image => vec![$(ImageProp::$name($value).into()),+],
+            SeriesKind::Contour => vec![$(ContourProp::$name($value).into()),+],
+            _ => Vec::<AnySeriesProp>::new(),
+        }
     };
-    let t = match base {
-        "none" => T::None,
-        "viridis" => T::Viridis,
-        "plasma" => T::Plasma,
-        "inferno" => T::Inferno,
-        "magma" => T::Magma,
-        "cividis" => T::Cividis,
-        "gray" | "grey" | "grayscale" | "greyscale" => T::Grayscale,
-        "coolwarm" => T::Coolwarm,
-        "rdbu" => T::RdBu,
-        "puor" => T::PuOr,
-        "twilight" => T::Twilight,
-        "turbo" => T::Turbo,
-        "jet" => T::Jet,
-        "hot" => T::Hot,
-        _ => return None,
-    };
-    Some((t.0, reversed))
 }
 
 impl SeriesKind {
@@ -185,7 +175,6 @@ pub(crate) struct SeriesState {
     /// `set_data` whose point count matches (cleared with empty values).
     pub colors: Mutex<Option<Vec<f32>>>,
     pub has_data: AtomicBool,
-    pub draw: Mutex<(DrawStyle, DenseMode)>,
     pub removed: AtomicBool,
     pub topic: Mutex<Option<String>>,
 }
@@ -199,7 +188,6 @@ impl SeriesState {
             origin: Mutex::new((0.0, 0.0)),
             colors: Mutex::new(None),
             has_data: AtomicBool::new(false),
-            draw: Mutex::new((DrawStyle::Default, DenseMode::Auto)),
             removed: AtomicBool::new(false),
             topic: Mutex::new(None),
         }
@@ -271,37 +259,52 @@ impl Series {
         }
     }
 
-    /// Send `change` by property ID.
-    fn set_change(&self, change: NodeChange) -> Result<&Self> {
-        self.check_alive()?;
-        self.axes
-            .session()
-            .set_properties(self.axes.figure_id(), self.index(), &change)?;
-        Ok(self)
+    /// Set any of the series' properties, several in one message: those every
+    /// series has ([`SeriesProp`]) or those of its type ([`LineProp`], ...);
+    /// see [`props`](crate::props).
+    ///
+    /// ```no_run
+    /// # use spectra_plot::{props::*, *};
+    /// # fn f(line: &Series) -> Result<()> {
+    /// line.set([LineProp::Width(3.0)])?.set([SeriesProp::ShowInLegend(false)])?;
+    /// # Ok(()) }
+    /// ```
+    pub fn set<P: Into<AnySeriesProp>>(&self, props: impl IntoIterator<Item = P>) -> Result<&Self> {
+        self.set_props(props.into_iter().map(Into::into).collect())
     }
 
-    /// [`Series::set_change`] for a property of the series type's own table:
-    /// `None` when this type has no such property, and then nothing is sent.
-    pub(crate) fn set_kind_change(&self, change: Option<NodeChange>) -> Result<&Self> {
-        match change {
-            Some(change) => self.set_change(change),
-            None => {
-                self.check_alive()?;
-                Ok(self)
+    pub(crate) fn set_props(&self, props: Vec<AnySeriesProp>) -> Result<&Self> {
+        self.check_alive()?;
+        for p in &props {
+            if let Some(kind) = p.kind().filter(|k| *k != self.kind()) {
+                return Err(Error::invalid(format!(
+                    "{}: a property of {} series, and this is a {}",
+                    p.field().name,
+                    kind.wire_name(),
+                    self.kind().wire_name()
+                )));
             }
         }
-    }
-
-    /// This series type's table, when it has a colormap.
-    fn cmap_table(&self) -> Option<CmapTable> {
-        Some(match self.kind() {
-            SeriesKind::Scatter => CmapTable::Scatter,
-            SeriesKind::Scatter3d => CmapTable::Scatter3d,
-            SeriesKind::Surface => CmapTable::Surface,
-            SeriesKind::Image => CmapTable::Image,
-            SeriesKind::Contour => CmapTable::Contour,
-            _ => return None,
-        })
+        check(props.iter().map(AnySeriesProp::field))?;
+        // What every series has is one table, what its type adds another.
+        let (own, common): (Vec<_>, Vec<_>) = props.iter().partition(|p| p.kind().is_some());
+        let changes: Vec<_> = [
+            (PropertyNode::SERIES, common),
+            (PropertyNode::SERIES_KIND, own),
+        ]
+        .into_iter()
+        .filter(|(_, props)| !props.is_empty())
+        .map(|(node, props)| change_fields(node, props.into_iter().map(AnySeriesProp::field)))
+        .collect();
+        let (figure_id, index) = (self.axes.figure_id(), self.index());
+        let changes: Vec<_> = changes.iter().map(|c| (figure_id, index, c)).collect();
+        self.axes.session().set_properties_batch(&changes)?;
+        for p in props {
+            if let AnySeriesProp::Series(SeriesProp::Label(label)) = p {
+                *lock(&self.state.label) = label;
+            }
+        }
+        Ok(self)
     }
 
     // ─── Data ───────────────────────────────────────────────────────────
@@ -491,9 +494,7 @@ impl Series {
 
     /// Set the legend label.
     pub fn set_label(&self, label: &str) -> Result<&Self> {
-        self.set_change(doc_state::series_label(label))?;
-        *lock(&self.state.label) = label.to_string();
-        Ok(self)
+        self.set([SeriesProp::Label(label.into())])
     }
 
     /// Colour the series: a name (`"r"`, `"steelblue"`, `"#ff8800"`, `"C2"`,
@@ -501,8 +502,7 @@ impl Series {
     ///
     /// Letters and `"C<n>"` palette slots follow the window's theme.
     pub fn set_color(&self, color: impl IntoColor) -> Result<&Self> {
-        let spec = color.into_color_spec()?;
-        self.set_change(doc_state::series_color(&spec))
+        self.set([SeriesProp::Color(color.into_color_spec()?)])
     }
 
     /// Colour from RGBA components in `0.0..=1.0`.
@@ -515,17 +515,11 @@ impl Series {
         if !(width >= 0.0 && width.is_finite()) {
             return Err(Error::invalid("line width must be >= 0"));
         }
-        match self.kind() {
-            SeriesKind::Line | SeriesKind::Line3d => {
-                let change = doc_state::line_width(self.kind() == SeriesKind::Line3d, width);
-                self.set_change(change)
-            }
-            // Other types have no width: nothing is sent.
-            _ => {
-                self.check_alive()?;
-                Ok(self)
-            }
-        }
+        self.set_props(match self.kind() {
+            SeriesKind::Line => vec![LineProp::Width(width).into()],
+            SeriesKind::Line3d => vec![Line3dProp::Width(width).into()],
+            _ => vec![], // no width: nothing is sent
+        })
     }
 
     /// Marker size in pixels.
@@ -534,23 +528,21 @@ impl Series {
             return Err(Error::invalid("marker size must be >= 0"));
         }
         // A scatter's point size is its own table's; other types have a marker size.
-        match self.kind() {
-            SeriesKind::Scatter | SeriesKind::Scatter3d => {
-                let is_3d = self.kind() == SeriesKind::Scatter3d;
-                self.set_change(doc_state::scatter_size(is_3d, size))
-            }
-            _ => self.set_change(doc_state::series_marker_size(size)),
-        }
+        self.set_props(vec![match self.kind() {
+            SeriesKind::Scatter => ScatterProp::Size(size).into(),
+            SeriesKind::Scatter3d => Scatter3dProp::Size(size).into(),
+            _ => SeriesProp::MarkerSize(size).into(),
+        }])
     }
 
     /// Line dash style.
     pub fn set_line_style(&self, style: LineStyle) -> Result<&Self> {
-        self.set_change(doc_state::series_line_style(style.doc_id()))
+        self.set([SeriesProp::LineStyle(style)])
     }
 
     /// Marker shape.
     pub fn set_marker(&self, marker: Marker) -> Result<&Self> {
-        self.set_change(doc_state::series_marker_style(marker.doc_id()))
+        self.set([SeriesProp::MarkerStyle(marker)])
     }
 
     /// Apply a MATLAB / matplotlib format string such as `"r--o"` or `"g^"`.
@@ -560,47 +552,27 @@ impl Series {
     }
 
     pub(crate) fn apply_format(&self, f: &Format) -> Result<&Self> {
-        let mut changes = Vec::new();
-        if let Some(c) = f.color {
-            changes.push(doc_state::series_color(&ColorSpec::Letter(c)));
-        }
-        if let Some(l) = f.line {
-            changes.push(doc_state::series_line_style(l.doc_id()));
-        }
-        if let Some(m) = f.marker {
-            changes.push(doc_state::series_marker_style(m.doc_id()));
-        }
-        self.check_alive()?;
-        let (figure_id, index) = (self.axes.figure_id(), self.index());
-        let changes: Vec<_> = changes.iter().map(|c| (figure_id, index, c)).collect();
-        self.axes.session().set_properties_batch(&changes)?;
-        Ok(self)
+        let given = [
+            f.color.map(|c| SeriesProp::Color(ColorSpec::Letter(c))),
+            f.line.map(SeriesProp::LineStyle),
+            f.marker.map(SeriesProp::MarkerStyle),
+        ];
+        self.set(given.into_iter().flatten())
     }
 
     /// How a line connects its points (steps), line series only.
     pub fn set_draw_style(&self, style: DrawStyle) -> Result<&Self> {
-        lock(&self.state.draw).0 = style;
-        self.send_draw()
+        self.set([LineProp::DrawStyle(style)])
     }
 
     /// How a line with far more points than pixels is drawn, line series only.
     pub fn set_dense_mode(&self, mode: DenseMode) -> Result<&Self> {
-        lock(&self.state.draw).1 = mode;
-        self.send_draw()
-    }
-
-    fn send_draw(&self) -> Result<&Self> {
-        if self.kind() != SeriesKind::Line {
-            return Err(Error::invalid("draw style applies to line series only"));
-        }
-        let (d, m) = *lock(&self.state.draw);
-        // DrawStyle and DenseMode are in the document enums' order.
-        self.set_change(doc_state::line_draw(d.wire(), m.wire()))
+        self.set([LineProp::DenseMode(mode)])
     }
 
     /// Show or hide the series.
     pub fn set_visible(&self, visible: bool) -> Result<&Self> {
-        self.set_change(doc_state::series_visible(visible))
+        self.set([SeriesProp::Visible(visible)])
     }
 
     /// Overall opacity, `0.0..=1.0`.
@@ -608,37 +580,32 @@ impl Series {
         if !(0.0..=1.0).contains(&opacity) {
             return Err(Error::invalid("opacity must be in [0, 1]"));
         }
-        self.set_change(doc_state::series_opacity(opacity))
+        self.set([SeriesProp::Opacity(opacity)])
     }
 
     /// 3D scatter / line: fade parts farther from the camera (on by default for 3D scatter).
     pub fn set_depth_shade(&self, enabled: bool) -> Result<&Self> {
-        let change = match self.kind() {
-            SeriesKind::Line3d => Some(doc_state::depth_shade(false, enabled)),
-            SeriesKind::Scatter3d => Some(doc_state::depth_shade(true, enabled)),
-            _ => None,
-        };
-        self.set_kind_change(change)
+        self.set_props(match self.kind() {
+            SeriesKind::Line3d => vec![Line3dProp::DepthShade(enabled).into()],
+            SeriesKind::Scatter3d => vec![Scatter3dProp::DepthShade(enabled).into()],
+            _ => vec![],
+        })
     }
 
     /// Surface: draw the grid edge lines over the faces, optionally in `color`.
     pub fn set_show_edges(&self, enabled: bool, color: Option<Color>) -> Result<&Self> {
-        let mut rgba = None;
+        let mut props = vec![SurfaceProp::ShowEdges(enabled)];
         if let Some(c) = color {
-            let c = match c.into_color_spec()? {
-                ColorSpec::Rgba(c) => c,
-                other => other.to_color(),
-            };
-            let a = c.to_array();
-            if a.iter().any(|v| !v.is_finite()) {
-                return Err(Error::invalid("edge colour components must be finite"));
-            }
-            // As the backend clamped it.
-            rgba = Some(a.map(|v| v.clamp(0.0, 1.0)));
+            let c = c.into_color_spec()?.to_color();
+            props.push(SurfaceProp::EdgeColor(Some(c)));
         }
-        let change =
-            (self.kind() == SeriesKind::Surface).then(|| doc_state::surface_edges(enabled, rgba));
-        self.set_kind_change(change)
+        self.set_surface(props)
+    }
+
+    /// Set `props` on a surface; other types have none of them.
+    fn set_surface(&self, props: Vec<SurfaceProp>) -> Result<&Self> {
+        let is_surface = self.kind() == SeriesKind::Surface;
+        self.set(props.into_iter().filter(|_| is_surface))
     }
 
     /// Surface: project `levels` contour lines onto the floor of the 3D box (MATLAB `surfc`).
@@ -646,11 +613,11 @@ impl Series {
         if enabled && levels < 1 {
             return Err(Error::invalid("levels must be at least 1"));
         }
-        // The backend keeps at most MAX_CONTOUR_LEVELS (1000).
-        let count = enabled.then(|| levels.min(1000) as i32);
-        let change = (self.kind() == SeriesKind::Surface)
-            .then(|| doc_state::surface_contours(enabled, count));
-        self.set_kind_change(change)
+        let mut props = vec![SurfaceProp::ContourProjection(enabled)];
+        if enabled {
+            props.push(SurfaceProp::ContourLevels(levels.min(1000) as i32));
+        }
+        self.set_surface(props)
     }
 
     /// Surface, image, contour or colormapped scatter: colour by value through a named
@@ -662,10 +629,15 @@ impl Series {
         }
         let (kind, reversed) = builtin_colormap(name)
             .ok_or_else(|| Error::invalid(format!("unknown colormap {name:?}")))?;
-        let change = self
-            .cmap_table()
-            .map(|t| doc_state::colormap(t, CmapSource::Builtin(kind), reversed));
-        self.set_kind_change(change)
+        self.set_colormap_source(Colormap::Builtin(kind), reversed)
+    }
+
+    fn set_colormap_source(&self, colors: Colormap, reversed: bool) -> Result<&Self> {
+        self.set_props(colormap_props!(
+            self,
+            Colormap(colors),
+            ColormapReversed(reversed)
+        ))
     }
 
     /// Colormap from 1 to 256 colours spread evenly over the value range.
@@ -675,14 +647,11 @@ impl Series {
                 "a colour list colormap needs 1 to 256 colours",
             ));
         }
-        let mut rgba = Vec::with_capacity(colors.len());
+        let mut list = Vec::with_capacity(colors.len());
         for c in colors {
-            rgba.push(c.clone().into_color_spec()?.to_color().to_array());
+            list.push(c.clone().into_color_spec()?.to_color());
         }
-        let change = self
-            .cmap_table()
-            .map(|t| doc_state::colormap(t, CmapSource::Custom(&rgba), false));
-        self.set_kind_change(change)
+        self.set_colormap_source(Colormap::Colors(list), false)
     }
 
     /// Scatter (2D / 3D): one value per point, coloured through the series
@@ -706,12 +675,8 @@ impl Series {
                 return Err(Error::invalid("colormap range needs finite vmin < vmax"));
             }
         }
-        // Absent: the data range.
         let range = range.map(|(lo, hi)| (lo as f32, hi as f32));
-        let change = self
-            .cmap_table()
-            .map(|t| doc_state::colormap_range(t, range));
-        self.set_kind_change(change)
+        self.set_props(colormap_props!(self, ColormapRange(range)))
     }
 
     /// Remove the series from its axes.

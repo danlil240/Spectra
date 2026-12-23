@@ -19,6 +19,9 @@ summarise the main changes rather than listing every commit.
 - The same for plots embedded in a program: `set()` on `EmbedFigure`, `EmbedAxes` and `EmbedSeries`, and
   `EmbedAxes.set_annotation()`. From C: `spectra_set_float(spectra_axes_node(ax), "tick_length", 8)`, with
   `_bool`, `_int`, `_string`, `_color` and `_default` beside it.
+- Rust: `set()` on figures, axes, series and text annotations sets any property, several in one message:
+  `ax.set([AxesProp::MinorGrid(false), AxesProp::TickLength(8.0)])`. The enums of `spectra_plot::props`
+  list the properties with their defaults.
 - A `spectra-ros` package for ROS 2 Jazzy on Ubuntu 24.04 with every release (`.deb` asset and APT
   repository): the ROS menu in Spectra, `spectra-ros` with a menu entry, and `spectra-ros-analyze`.
   It installs the ROS packages it needs.
@@ -88,6 +91,9 @@ summarise the main changes rather than listing every commit.
   `bin`, and no longer installs the static library `libspectra_ros2_adapter.a`.
 - Python: replacing the data of a large line or scatter plot takes about a third of the time (1M
   points: 26 ms before, 8 ms now, without a backend). `float32` arrays are sent without conversions.
+- Rust: a text annotation's setters send only what they set, so they no longer undo a change made in the
+  window. A colour out of range, or a size that is not finite, is an error instead of a default. In
+  `Axes::batch()` on a `twinx()` axes the title, x label and x limits go to its host, as with the setters.
 
 ### Removed
 

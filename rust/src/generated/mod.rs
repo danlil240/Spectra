@@ -4,7 +4,8 @@
 //!
 //! Do not edit the `*_generated.rs` files by hand. Regenerate them with
 //! `rust/generate_flatbuffers.sh` after a schema changes; CI fails
-//! when a committed file is out of date.
+//! when a committed file is out of date.  `props.rs` and `props_test.rs` are
+//! written by `tools/generate_doc_state.py`.
 
 #[rustfmt::skip]
 #[allow(
@@ -35,3 +36,10 @@ pub(crate) use spectra_ipc_generated::spectra::ipc::fb;
 mod doc_state_generated;
 
 pub(crate) use doc_state_generated::spectra::doc::fb as doc;
+
+// By tools/generate_doc_state.py from the same document schema.
+#[rustfmt::skip]
+pub mod props;
+#[cfg(test)]
+#[rustfmt::skip]
+pub(crate) mod props_test;

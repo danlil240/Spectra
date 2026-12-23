@@ -876,8 +876,9 @@ mod tests {
 
     #[test]
     fn set_properties_roundtrip() {
-        let change = crate::doc_state::axes_limits(false, 1, -1.0, 4.0);
-        let other = crate::doc_state::axes_limits(true, 0, 2.0, 5.0);
+        use crate::props::{Axes3dProp, AxesProp};
+        let change = crate::doc_state::change(&[AxesProp::YLimits(Some((-1.0, 4.0)))]);
+        let other = crate::doc_state::change(&[Axes3dProp::XLimits(Some((2.0, 5.0)))]);
         let bytes = encode_set_properties_batch(&[(42, 3, &change), (7, 1, &other)]);
         assert_eq!(bytes[0], p::PAYLOAD_FORMAT_FLATBUFFERS);
         let r = root::<fb::ReqSetPropertiesPayload>(&bytes).unwrap();

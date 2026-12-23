@@ -45,3 +45,4 @@ packaging/apt/* text eol=lf
 
 # Written by tools/generate_doc_state.py; collapsed in diffs.
 src/doc/generated/** linguist-generated=true
+rust/src/generated/** linguist-generated=true

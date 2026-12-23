@@ -304,11 +304,14 @@ HandleResult handle_req_set_samples(DaemonContext& ctx, ClientSlot& slot, const 
     }
     if (assembled.status == SamplesChunkAssembler::Status::Pending)
     {
+        if (ctx.pacer)
+            ctx.pacer->samples_coming(figure_id, ctx.pacer->now());
         // Chunk buffered; the model changes on the last one.
         send_resp_ok(*slot.conn, ctx.graph.session_id(), msg.header.request_id);
         return HandleResult::Continue;
     }
 
+    begin_change(ctx, figure_id, part_id(msg.header.type, {series_index}));
     const uint64_t base_rev = ctx.store.revision();
     std::string    why;
     int            code = 400;
@@ -455,6 +458,7 @@ HandleResult handle_req_append_data(DaemonContext& ctx, ClientSlot& slot, const 
         return HandleResult::Continue;
     }
 
+    begin_change(ctx, req->figure_id, part_id(msg.header.type, {req->series_index}));
     auto op = ctx.store.append_series_data(req->figure_id, req->series_index, req->data);
 
     ipc::StateDiffPayload diff;
@@ -481,6 +485,7 @@ HandleResult handle_req_remove_series(DaemonContext& ctx, ClientSlot& slot, cons
         return HandleResult::Continue;
     }
 
+    begin_change(ctx, req->figure_id, part_id(msg.header.type, {req->series_index}));
     bool removed = false;
     auto op      = ctx.store.remove_series(req->figure_id, req->series_index, &removed);
     if (!removed)
@@ -601,6 +606,12 @@ HandleResult handle_req_set_properties(DaemonContext&      ctx,
         if ((c.node == ipc::PropertyNode::Series || c.node == ipc::PropertyNode::SeriesKind)
             && series_gone(ctx, slot, msg, c.figure_id, c.index))
             return HandleResult::Continue;
+
+    for (const auto& c : req->changes)
+        begin_change(ctx,
+                     c.figure_id,
+                     part_id(msg.header.type,
+                             {static_cast<uint64_t>(c.node), c.index, c.annotation, c.props[0]}));
 
     // Otherwise the changes apply in order up to the first one refused.
     const uint64_t        base_rev = ctx.store.revision();

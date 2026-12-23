@@ -336,11 +336,57 @@ bool defers_publish(ipc::MessageType t)
     }
 }
 
+namespace
+{
+PublishPacer::Change change_of(ipc::MessageType t)
+{
+    using T      = ipc::MessageType;
+    using Change = PublishPacer::Change;
+    switch (t)
+    {
+        case T::REQ_ADD_SERIES:
+        case T::REQ_REMOVE_SERIES:
+            return Change::Structure;
+        case T::REQ_SET_SAMPLES:
+        case T::REQ_APPEND_DATA:
+            return Change::Samples;
+        case T::REQ_PUBLISH_TOPIC_SAMPLES:
+            return Change::Single;
+        default:
+            return Change::Part;
+    }
+}
+}   // namespace
+
+uint64_t part_id(ipc::MessageType type, std::initializer_list<uint64_t> numbers)
+{
+    // FNV-1a: two parts with one number only end a frame early.
+    uint64_t hash = 14695981039346656037ull;
+    auto     add  = [&](uint64_t n) { hash = (hash ^ n) * 1099511628211ull; };
+    add(static_cast<uint64_t>(type));
+    for (uint64_t n : numbers)
+        add(n);
+    return hash;
+}
+
+void begin_change(DaemonContext& ctx, uint64_t id, uint64_t what)
+{
+    if (!ctx.pacer || !ctx.pacer->deferring)
+        return;
+    const auto t = ctx.pacer->now();
+    if (!ctx.pacer->same_again(id, what, t) || !ctx.pacer->may_go(id, t) || !windows_ready(ctx, id))
+        return;
+    const uint64_t ids[] = {id};
+    send_to_windows(ctx, {}, ids, ipc::INVALID_WINDOW);
+    ctx.pacer->same_again(id, what, t);
+}
+
 PublishScope::PublishScope(DaemonContext& ctx, ipc::MessageType t) : ctx_(ctx)
 {
     if (!ctx_.pacer)
         return;
     ctx_.pacer->deferring = defers_publish(t);
+    ctx_.pacer->change    = change_of(t);
     if (t == ipc::MessageType::REQ_APPLY_OPS)
         flush_waiting(ctx_);
 }

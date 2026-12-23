@@ -1,6 +1,7 @@
 #include "adapters/px4/logs/px4_log_fields.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <charconv>
 
 #include "adapters/px4/logs/px4_derived.hpp"
@@ -135,6 +136,25 @@ std::vector<std::string> Px4LogFields::topic_fields(const std::string& topic,
     return result;
 }
 
+std::optional<double> px4_no_value(std::string_view topic, std::string_view path)
+{
+    if (topic == "battery_status")
+    {
+        for (const std::string_view f : {"current_a",
+                                         "current_filtered_a",
+                                         "current_average_a",
+                                         "discharged_mah",
+                                         "remaining",
+                                         "scale"})
+            if (path == f)
+                return -1.0;
+    }
+    // While disarmed or not driven at all: far above any real output.
+    if (topic.starts_with("actuator_outputs") && path.starts_with("output["))
+        return 65535.0;
+    return std::nullopt;
+}
+
 bool Px4LogFields::read(const std::string&   topic,
                         const std::string&   field,
                         int                  array_idx,
@@ -177,6 +197,11 @@ bool Px4LogFields::read(const std::string&   topic,
         return false;
     times = std::move(series.time);
     values.assign(series.values.begin(), series.values.end());
+    if (const auto none = px4_no_value(topic, field_path(field, array_idx)))
+        std::replace(values.begin(),
+                     values.end(),
+                     *none,
+                     std::numeric_limits<double>::quiet_NaN());
     return true;
 }
 

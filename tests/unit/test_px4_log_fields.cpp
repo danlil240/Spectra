@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -288,6 +289,39 @@ TEST(Px4LogFieldsTest, BestInstanceOfAnEstimatorIsTheOnePx4Used)
     const Px4LogFields log(reader);
     EXPECT_EQ(log.best_instance("estimator_attitude"), 1);
     EXPECT_EQ(log.best_instance("sensor_x"), 0);
+    std::remove(path.c_str());
+}
+
+// PX4 logs a number for "not known" or "no output"; drawn as a value it hides the real ones.
+TEST(Px4LogFieldsTest, ValuesThatMeanNoneAreNotNumbers)
+{
+    ULogBuilder builder;
+    builder.add_format("battery_status:uint64_t timestamp;float voltage_v;float current_a");
+    builder.add_format("actuator_outputs:uint64_t timestamp;float[2] output");
+    builder.add_subscription(0, 1, "battery_status");
+    builder.add_subscription(0, 2, "actuator_outputs");
+    const float battery[2][2] = {{-1.0f, -1.0f}, {16.0f, 12.5f}};
+    const float outputs[2][2] = {{65535.0f, 65535.0f}, {1500.0f, 65535.0f}};
+    for (uint64_t i = 0; i < 2; ++i)
+    {
+        const uint64_t t = (i + 1) * 1000000;
+        builder.add_data(1, t, reinterpret_cast<const uint8_t*>(battery[i]), sizeof(battery[i]));
+        builder.add_data(2, t, reinterpret_cast<const uint8_t*>(outputs[i]), sizeof(outputs[i]));
+    }
+    const std::string            path = builder.write_to_file(temp_path("no_value"));
+    spectra::logs::ULogLogReader reader;
+    ASSERT_TRUE(reader.open(path));
+    const Px4LogFields log(reader);
+
+    const Samples current = samples(log, "battery_status", "current_a");
+    ASSERT_EQ(current.values.size(), 2u);
+    EXPECT_TRUE(std::isnan(current.values[0]));
+    EXPECT_DOUBLE_EQ(current.values[1], 12.5);
+    EXPECT_DOUBLE_EQ(samples(log, "battery_status", "voltage_v").values[0], -1.0);
+    const Samples output = samples(log, "actuator_outputs", "output", 0);
+    ASSERT_EQ(output.values.size(), 2u);
+    EXPECT_TRUE(std::isnan(output.values[0]));
+    EXPECT_DOUBLE_EQ(output.values[1], 1500.0);
     std::remove(path.c_str());
 }
 

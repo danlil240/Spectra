@@ -14,6 +14,7 @@ backend binary is found.
 Run: python -m pytest python/tests/test_ipc_roundtrip.py -v
 """
 
+import io
 import json
 import math
 import os
@@ -1126,7 +1127,7 @@ def test_the_easy_api_draws_in_a_local_session(monkeypatch, tmp_path):
     if _embed_library() is None:
         pytest.skip("libspectra_embed not built")
     import spectra as sp
-    from spectra import _easy
+    from spectra import _easy, _inline
 
     monkeypatch.setenv("SPECTRA_TRANSPORT", "local")
     monkeypatch.delenv("SPECTRA_DISPLAY", raising=False)
@@ -1137,8 +1138,21 @@ def test_the_easy_api_draws_in_a_local_session(monkeypatch, tmp_path):
             sp.plot([0.0, 1.0, 2.0], [1.0, 3.0, 2.0])
         sp.savefig(str(tmp_path / "easy.png"))
         assert (tmp_path / "easy.png").read_bytes().startswith(b"\x89PNG")
-        with pytest.raises(RuntimeError, match="savefig"):
-            sp.show()
+        import spectra.pyplot as plt
+
+        called = []
+        for opens_a_window in (sp.show, plt.show, plt.draw, lambda: plt.pause(0.01),
+                               lambda: sp.live(called.append)):
+            with pytest.raises(RuntimeError, match="savefig"):
+                opens_a_window()
+        assert called == []
+        # A file object and a notebook image go through a temporary file, which
+        # Windows lets the library write only while Python has it closed.
+        for fmt, start in (("png", b"\x89PNG"), ("pdf", b"%PDF")):
+            out = io.BytesIO()
+            sp.savefig(out, format=fmt)
+            assert out.getvalue().startswith(start)
+        assert _inline.render_png(_easy._state._current_fig).startswith(b"\x89PNG")
     finally:
         _easy._state.shutdown()
 

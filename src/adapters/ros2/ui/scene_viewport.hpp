@@ -37,6 +37,17 @@ constexpr SceneCanvasPaint scene_canvas_paint(bool gpu_scene_rendering)
     return {};
 }
 
+// A press in the 3D view that moves less than this selects or measures; one that moves
+// more turns the view.
+inline constexpr float kSceneClickMaxMovePx = 4.0f;
+constexpr bool         is_scene_click(float max_moved_sqr_px)
+{
+    return max_moved_sqr_px < kSceneClickMaxMovePx * kSceneClickMaxMovePx;
+}
+
+// What an empty 3D view tells the user to do.
+std::string empty_scene_hint(size_t display_count, const std::string& fixed_frame);
+
 class SceneViewport
 {
    public:

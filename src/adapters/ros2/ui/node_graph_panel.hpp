@@ -114,6 +114,17 @@ struct GraphSnapshot
 // NodeGraphPanel
 // ---------------------------------------------------------------------------
 
+// Half the size a node is drawn with, before zoom, for a label of this width.
+struct GraphNodeBox
+{
+    float half_w{0.0f};
+    float half_h{0.0f};
+};
+GraphNodeBox graph_node_box(GraphNodeKind kind, float label_width);
+// Whether a click this far from the node's centre is on it.  Graph units; the few pixels of
+// tolerance do not grow with the zoom.
+bool graph_node_hit(const GraphNodeBox& box, float dx, float dy, float view_scale);
+
 class NodeGraphPanel
 {
    public:
@@ -192,6 +203,9 @@ class NodeGraphPanel
     bool is_animating() const;
 
     // ---------- ImGui rendering ------------------------------------------
+
+    // Whether draw() showed the graph since the last call.  A hidden graph needs no tick().
+    bool take_shown() { return shown_.exchange(false, std::memory_order_relaxed); }
 
     // Draw the panel as a dockable ImGui window.
     // p_open: if non-null, a close button is shown.
@@ -288,6 +302,8 @@ class NodeGraphPanel
     std::chrono::milliseconds             refresh_interval_{3000};
     std::chrono::steady_clock::time_point last_refresh_time_{};
     bool                                  first_refresh_{true};
+    uint64_t                              built_generation_{0};   // of discovery_
+    std::atomic<bool>                     shown_{false};
 
     // View state (pan + zoom, render thread only — no lock needed)
     float             view_ox_{0.0f};

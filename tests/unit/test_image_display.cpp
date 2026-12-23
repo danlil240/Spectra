@@ -639,3 +639,16 @@ TEST(ImageDisplay, PictureIsANewGenerationPerMessageOnly)
     EXPECT_EQ(scene.entities()[0].image->id.key, first.id.key);
     EXPECT_GT(scene.entities()[0].image->id.generation, first.id.generation);
 }
+
+TEST(ImageDisplay, SettingsSurviveAnEmptyTopic)
+{
+    ImageDisplay display;
+    display.deserialize_config_blob("topic=/camera;mode=1;encoding_override=2;panel_visible=0;"
+                                    "preview_max_dim=64;use_message_stamp=0");
+    display.set_topic("");
+
+    ImageDisplay restored;
+    restored.deserialize_config_blob(display.serialize_config_blob());
+    EXPECT_EQ(restored.topic(), "");
+    EXPECT_EQ(restored.serialize_config_blob(), display.serialize_config_blob());
+}

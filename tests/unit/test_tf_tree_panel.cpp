@@ -215,6 +215,20 @@ TEST(TfTreePanel_Clear, ClearResetsFrameCount)
     EXPECT_EQ(panel.frame_count(), 0u);
 }
 
+// They are published once: nothing would bring them back.
+TEST(TfTreePanel_Clear, KeepsTheStaticFramesOfAStoppedListener)
+{
+    TfTreePanel panel;
+    panel.inject_transform(make_ts("map", "base_link"));
+    panel.inject_transform(make_ts("base_link", "laser", 1.0, 0, 0, 0, 0, 0, 1, true));
+    panel.clear();
+    EXPECT_FALSE(panel.has_frame("map"));
+    EXPECT_TRUE(panel.can_transform("base_link", "laser"));
+    const auto snap = panel.snapshot();
+    EXPECT_EQ(snap.static_frames, 1u);
+    EXPECT_EQ(snap.dynamic_frames, 0u);
+}
+
 TEST(TfTreePanel_Clear, HasFrameAfterClear)
 {
     TfTreePanel panel;

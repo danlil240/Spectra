@@ -192,20 +192,29 @@ inline const sensor_msgs::msg::PointField* find_field(
 
 }   // namespace detail
 
+// A cloud without a single valid point gives an empty frame: what was seen before is gone.
+// Nullopt means that the message cannot be read.
 inline std::optional<PointCloudFrame> adapt_pointcloud_message(
     const sensor_msgs::msg::PointCloud2& message,
     const std::string&                   topic,
     size_t                               max_points = 500'000)
 {
-    const auto* field_x = detail::find_field(message.fields, "x");
-    const auto* field_y = detail::find_field(message.fields, "y");
-    const auto* field_z = detail::find_field(message.fields, "z");
-    if (!field_x || !field_y || !field_z || message.point_step == 0)
-        return std::nullopt;
+    PointCloudFrame frame;
+    frame.topic    = topic;
+    frame.frame_id = message.header.frame_id;
+    frame.stamp_ns = static_cast<uint64_t>(message.header.stamp.sec) * 1'000'000'000ULL
+                     + static_cast<uint64_t>(message.header.stamp.nanosec);
 
     const size_t total_points =
         static_cast<size_t>(message.width) * static_cast<size_t>(message.height);
     if (total_points == 0)
+        return frame;
+
+    const auto* field_x = detail::find_field(message.fields, "x");
+    const auto* field_y = detail::find_field(message.fields, "y");
+    const auto* field_z = detail::find_field(message.fields, "z");
+    if (!field_x || !field_y || !field_z || message.point_step == 0
+        || message.data.size() < message.point_step)
         return std::nullopt;
 
     const bool  swap_endianness = message.is_bigendian != detail::host_is_big_endian();
@@ -213,11 +222,6 @@ inline std::optional<PointCloudFrame> adapt_pointcloud_message(
     const auto* field_rgba      = detail::find_field(message.fields, "rgba");
     const auto* field_intensity = detail::find_field(message.fields, "intensity");
 
-    PointCloudFrame frame;
-    frame.topic    = topic;
-    frame.frame_id = message.header.frame_id;
-    frame.stamp_ns = static_cast<uint64_t>(message.header.stamp.sec) * 1'000'000'000ULL
-                     + static_cast<uint64_t>(message.header.stamp.nanosec);
     frame.original_point_count = total_points;
 
     spectra::vec3 min_bounds{
@@ -332,7 +336,7 @@ inline std::optional<PointCloudFrame> adapt_pointcloud_message(
     }
 
     if (frame.point_count == 0)
-        return std::nullopt;
+        return frame;
 
     frame.min_bounds    = min_bounds;
     frame.max_bounds    = max_bounds;

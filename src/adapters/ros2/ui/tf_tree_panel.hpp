@@ -131,7 +131,7 @@ class TfTreePanel
     // Inject a transform directly (used by unit tests without a ROS2 node).
     void inject_transform(const TransformStamp& ts);
 
-    // Clear all stored transforms.
+    // Forget all frames; those still published come back (TfListener::clear()).
     void clear();
 
     // ---------- ImGui rendering (render-thread only) --------------------

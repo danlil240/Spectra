@@ -3,6 +3,7 @@
 #include "ui/tf_tree_panel.hpp"
 
 #include "ui/floating_window_placement.hpp"
+#include "ui/toolbar_wrap.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -155,7 +156,7 @@ void TfTreePanel::inject_transform(const TransformStamp& ts)
 
 void TfTreePanel::clear()
 {
-    buffer().clear();
+    listener_->clear();
 }
 
 void TfTreePanel::set_select_callback(FrameSelectCallback cb)
@@ -204,13 +205,20 @@ void draw_tree_node(const std::string&                      frame_id,
             callback(frame_id);
     }
 
-    ImGui::SameLine();
+    // A root has no transform of its own, so no rate.
     if (stats->is_static)
+    {
+        ImGui::SameLine();
         ImGui::TextColored(spectra::ui::to_imvec4(spectra::ui::theme().success), "[S]");
-    else if (stats->hz > 0.0)
-        ImGui::Text("%.1f Hz", stats->hz);
-    else
-        ImGui::TextDisabled("0 Hz");
+    }
+    else if (stats->ever_received)
+    {
+        ImGui::SameLine();
+        if (stats->hz > 0.0)
+            ImGui::Text("%.1f Hz", stats->hz);
+        else
+            ImGui::TextDisabled("0 Hz");
+    }
 
     if (stats->stale)
     {
@@ -237,19 +245,21 @@ void TfTreePanel::draw_inline()
     ImGui::PushItemWidth(180.0f);
     ImGui::InputTextWithHint("##tf_filter", "Filter frames...", filter_buf_, sizeof(filter_buf_));
     ImGui::PopItemWidth();
-    ImGui::SameLine();
+    same_line_if_fits(checkbox_width("Static"));
     ImGui::Checkbox("Static", &show_static_);
-    ImGui::SameLine();
+    same_line_if_fits(checkbox_width("Dynamic"));
     ImGui::Checkbox("Dynamic", &show_dynamic_);
-    ImGui::SameLine();
+    same_line_if_fits(button_width("Clear"));
     if (ImGui::Button("Clear##tf_tree"))
         clear();
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Forget all frames; those still published come back");
 
-    ImGui::Text("%u frames | %u static | %u dynamic | %u stale",
-                snapshot.total_frames,
-                snapshot.static_frames,
-                snapshot.dynamic_frames,
-                snapshot.stale_frames);
+    ImGui::TextWrapped("%u frames | %u static | %u dynamic | %u stale",
+                       snapshot.total_frames,
+                       snapshot.static_frames,
+                       snapshot.dynamic_frames,
+                       snapshot.stale_frames);
     ImGui::Separator();
 
     FrameSelectCallback callback;
@@ -289,7 +299,8 @@ void TfTreePanel::draw_inline()
             ImGui::Text("Selected: %s", frame.frame_id.c_str());
             ImGui::Text("Parent: %s",
                         frame.parent_frame_id.empty() ? "(root)" : frame.parent_frame_id.c_str());
-            ImGui::Text("Type: %s", frame.is_static ? "static" : "dynamic");
+            if (frame.ever_received)
+                ImGui::Text("Type: %s", frame.is_static ? "static" : "dynamic");
             if (frame.ever_received)
             {
                 ImGui::Text("Age: %llu ms", static_cast<unsigned long long>(frame.age_ms));

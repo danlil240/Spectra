@@ -1,38 +1,38 @@
-#include <algorithm>
 #include "transport.hpp"
 
+#include <algorithm>
+#include <cerrno>
+#include <chrono>
+#include <climits>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 
 #include <spectra/logger.hpp>
 
 #include "codec.hpp"
+#include "core/utf8_path.hpp"
 
 #ifdef _WIN32
-    #include <io.h>
+    #ifndef NOMINMAX
+        #define NOMINMAX
+    #endif
+    #ifndef WIN32_LEAN_AND_MEAN
+        #define WIN32_LEAN_AND_MEAN
+    #endif
+// clang-format off
+    #include <winsock2.h>   // before windows.h
+    #include <afunix.h>
+    #include <windows.h>
+// clang-format on
     #include <process.h>
     #define getpid _getpid
-namespace
-{   // POSIX fd compat wrappers for Windows
-inline auto fd_read(int fd, void* buf, unsigned len)
-{
-    return ::_read(fd, buf, len);
-}
-inline auto fd_write(int fd, const void* buf, unsigned len)
-{
-    return ::_write(fd, buf, len);
-}
-inline void fd_close(int fd)
-{
-    ::_close(fd);
-}
-}   // namespace
 #else
-    #include <cerrno>
     #include <csignal>
     #include <fcntl.h>
     #include <poll.h>
@@ -40,38 +40,278 @@ inline void fd_close(int fd)
     #include <sys/stat.h>
     #include <sys/un.h>
     #include <unistd.h>
+#endif
+
+// What differs between POSIX and Windows sockets.  Everything below this
+// namespace is the same code on both.
 namespace
 {
-inline auto fd_read(int fd, void* buf, size_t len)
+
+// What is at a path, without following links.
+struct FileId
+{
+    bool     exists    = false;
+    bool     is_socket = false;
+    uint64_t dev       = 0;
+    uint64_t ino       = 0;
+};
+
+#ifdef _WIN32
+
+// Only the lower 32 bits of a Windows handle are used, so a SOCKET fits in an int.
+SOCKET native(int fd)
+{
+    return static_cast<SOCKET>(fd);
+}
+
+// Sockets are inherited by child processes unless told otherwise; one in a
+// window process would keep a connection open that the backend closed.
+int own_socket(SOCKET s)
+{
+    if (s == INVALID_SOCKET)
+        return -1;
+    if (s > static_cast<SOCKET>(INT_MAX))
+    {
+        ::closesocket(s);
+        return -1;
+    }
+    ::SetHandleInformation(reinterpret_cast<HANDLE>(s), HANDLE_FLAG_INHERIT, 0);
+    return static_cast<int>(s);
+}
+
+int new_socket()
+{
+    // Never WSACleanup(): in a DLL it would run while the loader lock is held.
+    static const bool started = []
+    {
+        WSADATA data;
+        return ::WSAStartup(MAKEWORD(2, 2), &data) == 0;
+    }();
+    return started ? own_socket(::socket(AF_UNIX, SOCK_STREAM, 0)) : -1;
+}
+
+int accept_socket(int listen_fd)
+{
+    return own_socket(::accept(native(listen_fd), nullptr, nullptr));
+}
+
+int fd_read(int fd, void* buf, size_t len)
+{
+    return ::recv(native(fd),
+                  static_cast<char*>(buf),
+                  static_cast<int>(std::min<size_t>(len, INT_MAX)),
+                  0);
+}
+
+int fd_write(int fd, const void* buf, size_t len)
+{
+    return ::send(native(fd),
+                  static_cast<const char*>(buf),
+                  static_cast<int>(std::min<size_t>(len, INT_MAX)),
+                  0);
+}
+
+void fd_close(int fd)
+{
+    ::closesocket(native(fd));
+}
+
+int fd_poll(struct pollfd* fds, size_t count, int timeout_ms)
+{
+    return ::WSAPoll(fds, static_cast<ULONG>(count), timeout_ms);
+}
+
+// Whether the last call failed only because a signal arrived.
+bool interrupted()
+{
+    return false;
+}
+
+void set_nonblocking(int fd, bool on)
+{
+    u_long mode = on ? 1 : 0;
+    ::ioctlsocket(native(fd), FIONBIO, &mode);
+}
+
+// std::nullopt: could not tell.
+std::optional<FileId> file_at(const std::string& path)
+{
+    HANDLE h = ::CreateFileW(spectra::path_from_utf8(path).c_str(),
+                             FILE_READ_ATTRIBUTES,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                             nullptr,
+                             OPEN_EXISTING,
+                             FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+                             nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+    {
+        const DWORD error = ::GetLastError();
+        if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
+            return FileId{};
+        return std::nullopt;
+    }
+    BY_HANDLE_FILE_INFORMATION info{};
+    FILE_ATTRIBUTE_TAG_INFO    tag{};
+    const bool                 known =
+        ::GetFileInformationByHandle(h, &info)
+        && ::GetFileInformationByHandleEx(h, FileAttributeTagInfo, &tag, sizeof(tag));
+    ::CloseHandle(h);
+    if (!known)
+        return std::nullopt;
+
+    constexpr DWORD UNIX_SOCKET_TAG = 0x80000023;   // IO_REPARSE_TAG_AF_UNIX
+    FileId          id;
+    id.exists    = true;
+    id.is_socket = (tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+                   && tag.ReparseTag == UNIX_SOCKET_TAG;
+    id.dev = info.dwVolumeSerialNumber;
+    id.ino = (static_cast<uint64_t>(info.nFileIndexHigh) << 32) | info.nFileIndexLow;
+    return id;
+}
+
+bool remove_file(const std::string& path)
+{
+    return ::DeleteFileW(spectra::path_from_utf8(path).c_str()) != 0;
+}
+
+// TODO(port): the socket file gets the access list of its directory, and that of
+// the temp directory can let other accounts in.  Set an owner-only list here,
+// before listen(): until then nobody can connect.
+bool bind_private(int fd, const sockaddr_un& addr)
+{
+    return ::bind(native(fd), reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) == 0;
+}
+
+#else
+
+int native(int fd)
+{
+    return fd;
+}
+
+int own_socket(int fd)
+{
+    #if !defined(MSG_NOSIGNAL) && defined(SO_NOSIGPIPE)
+    // No MSG_NOSIGNAL here: suppress SIGPIPE on the socket.
+    if (fd >= 0)
+    {
+        int one = 1;
+        ::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+    }
+    #endif
+    return fd;
+}
+
+int new_socket()
+{
+    return own_socket(::socket(AF_UNIX, SOCK_STREAM, 0));
+}
+
+int accept_socket(int listen_fd)
+{
+    return own_socket(::accept(listen_fd, nullptr, nullptr));
+}
+
+ssize_t fd_read(int fd, void* buf, size_t len)
 {
     return ::read(fd, buf, len);
 }
-inline auto fd_write(int fd, const void* buf, size_t len)
+
+ssize_t fd_write(int fd, const void* buf, size_t len)
 {
     #ifdef MSG_NOSIGNAL
     return ::send(fd, buf, len, MSG_NOSIGNAL);
     #else
-    // macOS / BSD: no MSG_NOSIGNAL; SO_NOSIGPIPE is set on each socket instead.
     return ::send(fd, buf, len, 0);
     #endif
 }
 
-// Suppress SIGPIPE per-socket on platforms without MSG_NOSIGNAL.
-inline void disable_sigpipe(int fd)
-{
-    #if !defined(MSG_NOSIGNAL) && defined(SO_NOSIGPIPE)
-    int one = 1;
-    ::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
-    #else
-    (void)fd;
-    #endif
-}
-inline void fd_close(int fd)
+void fd_close(int fd)
 {
     ::close(fd);
 }
-}   // namespace
+
+int fd_poll(struct pollfd* fds, size_t count, int timeout_ms)
+{
+    return ::poll(fds, static_cast<nfds_t>(count), timeout_ms);
+}
+
+// Whether the last call failed only because a signal arrived.
+bool interrupted()
+{
+    return errno == EINTR;
+}
+
+void set_nonblocking(int fd, bool on)
+{
+    const int flags = ::fcntl(fd, F_GETFL, 0);
+    if (flags >= 0)
+        ::fcntl(fd, F_SETFL, on ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK));
+}
+
+// std::nullopt: could not tell.
+std::optional<FileId> file_at(const std::string& path)
+{
+    struct stat st = {};
+    if (::lstat(path.c_str(), &st) != 0)
+    {
+        if (errno == ENOENT)
+            return FileId{};
+        return std::nullopt;
+    }
+    FileId id;
+    id.exists    = true;
+    id.is_socket = S_ISSOCK(st.st_mode);
+    id.dev       = static_cast<uint64_t>(st.st_dev);
+    id.ino       = static_cast<uint64_t>(st.st_ino);
+    return id;
+}
+
+bool remove_file(const std::string& path)
+{
+    return ::unlink(path.c_str()) == 0;
+}
+
+// Creates the socket file owner-only from the start (no window between bind()
+// and a later chmod() where other users could connect).
+bool bind_private(int fd, const sockaddr_un& addr)
+{
+    const mode_t old_umask = ::umask(077);
+    const int    rc = ::bind(fd, reinterpret_cast<const struct sockaddr*>(&addr), sizeof(addr));
+    ::umask(old_umask);
+    return rc == 0;
+}
+
 #endif
+
+struct pollfd poll_entry(int fd, int events)
+{
+    struct pollfd p = {};
+    p.fd            = native(fd);
+    p.events        = static_cast<short>(events);
+    return p;
+}
+
+// The address of @p path; std::nullopt (and a log line) when it is too long.
+std::optional<sockaddr_un> address_of(const std::string& path)
+{
+    sockaddr_un addr = {};
+    addr.sun_family  = AF_UNIX;
+    if (path.size() >= sizeof(addr.sun_path))
+    {
+        SPECTRA_LOG_ERROR("ipc",
+                          "Socket path is too long ({} bytes, max {}): {} — set "
+                          "XDG_RUNTIME_DIR/TMPDIR or pass a shorter --socket path",
+                          path.size(),
+                          sizeof(addr.sun_path) - 1,
+                          path);
+        return std::nullopt;
+    }
+    std::memcpy(addr.sun_path, path.c_str(), path.size());
+    return addr;
+}
+
+}   // namespace
 
 namespace spectra::ipc
 {
@@ -116,36 +356,27 @@ bool Connection::read_exact(uint8_t* buf, size_t len, int first_timeout_ms) cons
     size_t total = 0;
     while (total < len)
     {
-#ifndef _WIN32
         // Bound the wait for data: before the first byte by first_timeout_ms,
         // afterwards by the mid-frame stall timeout.
         const int timeout_ms = (total == 0) ? first_timeout_ms : stall_timeout_ms_;
         if (timeout_ms >= 0)
         {
-            struct pollfd pfd
-            {
-                fd_, POLLIN, 0
-            };
-            int rc = ::poll(&pfd, 1, timeout_ms);
+            struct pollfd pfd = poll_entry(fd_, POLLIN);
+            const int     rc  = fd_poll(&pfd, 1, timeout_ms);
             if (rc < 0)
             {
-                if (errno == EINTR)
+                if (interrupted())
                     continue;
                 return false;
             }
             if (rc == 0)
                 return false;   // timed out
         }
-#else
-        (void)first_timeout_ms;
-#endif
         auto n = fd_read(fd_, buf + total, len - total);
         if (n < 0)
         {
-#ifndef _WIN32
-            if (errno == EINTR)
-                continue;   // interrupted by a signal handler without SA_RESTART
-#endif
+            if (interrupted())
+                continue;   // by a signal handler without SA_RESTART
             return false;
         }
         if (n == 0)
@@ -163,10 +394,8 @@ bool Connection::write_exact(const uint8_t* buf, size_t len) const
         auto n = fd_write(fd_, buf + total, len - total);
         if (n < 0)
         {
-#ifndef _WIN32
-            if (errno == EINTR)
-                continue;   // interrupted by a signal handler without SA_RESTART
-#endif
+            if (interrupted())
+                continue;   // by a signal handler without SA_RESTART
             return false;
         }
         if (n == 0)
@@ -264,213 +493,166 @@ Server::~Server()
 
 bool Server::listen(const std::string& path)
 {
-#ifndef _WIN32
     // Remove only a stale socket.  Refuse to overwrite regular files, directories,
     // symlinks, or other filesystem objects that happen to use the requested path,
     // and refuse to steal a socket another server is still accepting on.
-    struct stat existing = {};
-    if (::lstat(path.c_str(), &existing) == 0)
+    const auto existing = file_at(path);
+    if (!existing)
+        return false;
+    if (existing->exists)
     {
-        if (!S_ISSOCK(existing.st_mode))
+        if (!existing->is_socket)
             return false;
         if (Client::connect(path))
         {
             errno = EADDRINUSE;
             return false;   // live server — not stale
         }
-        if (::unlink(path.c_str()) != 0)
+        if (!remove_file(path))
             return false;
     }
-    else if (errno != ENOENT)
-    {
-        return false;
-    }
 
-    int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    const auto addr = address_of(path);
+    if (!addr)
+        return false;
+    const int fd = new_socket();
     if (fd < 0)
         return false;
-
-    struct sockaddr_un addr
+    if (!bind_private(fd, *addr))
     {
-    };
-    addr.sun_family = AF_UNIX;
-    if (path.size() >= sizeof(addr.sun_path))
-    {
-        SPECTRA_LOG_ERROR("ipc",
-                          "Socket path is too long ({} bytes, max {}): {} — set "
-                          "XDG_RUNTIME_DIR/TMPDIR or pass a shorter --socket path",
-                          path.size(),
-                          sizeof(addr.sun_path) - 1,
-                          path);
-        ::close(fd);
-        return false;
-    }
-    std::strncpy(addr.sun_path, path.c_str(), sizeof(addr.sun_path) - 1);
-
-    // Create the socket file owner-only from the start (no window between
-    // bind() and a later chmod() where other users could connect).
-    const mode_t old_umask = ::umask(077);
-    const int    bind_rc   = ::bind(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr));
-    ::umask(old_umask);
-    if (bind_rc < 0)
-    {
-        ::close(fd);
+        fd_close(fd);
         return false;
     }
 
-    if (::listen(fd, 8) < 0)
+    const bool listening = ::listen(native(fd), 8) == 0;
+    const auto bound     = file_at(path);
+    if (!listening || !bound || !bound->exists)
     {
-        ::close(fd);
-        ::unlink(path.c_str());
-        return false;
-    }
-
-    struct stat bound = {};
-    if (::lstat(path.c_str(), &bound) != 0)
-    {
-        ::close(fd);
-        ::unlink(path.c_str());
+        fd_close(fd);
+        remove_file(path);
         return false;
     }
 
     listen_fd_ = fd;
     path_      = path;
-    bound_dev_ = static_cast<uint64_t>(bound.st_dev);
-    bound_ino_ = static_cast<uint64_t>(bound.st_ino);
+    bound_dev_ = bound->dev;
+    bound_ino_ = bound->ino;
     return true;
-#else
-    (void)path;
-    return false;   // UDS not implemented on this platform
-#endif
 }
 
 std::unique_ptr<Connection> Server::accept() const
 {
-#ifndef _WIN32
     if (listen_fd_ < 0)
         return nullptr;
 
-    struct sockaddr_un client_addr
-    {
-    };
-    socklen_t client_len = sizeof(client_addr);
-    int       client_fd =
-        ::accept(listen_fd_, reinterpret_cast<struct sockaddr*>(&client_addr), &client_len);
+    const int client_fd = accept_socket(listen_fd_);
     if (client_fd < 0)
         return nullptr;
 
-    disable_sigpipe(client_fd);
     auto conn = std::make_unique<Connection>(client_fd);
     conn->set_stall_timeout_ms(SERVER_STALL_TIMEOUT_MS);
     return conn;
-#else
-    return nullptr;
-#endif
 }
 
 std::unique_ptr<Connection> Server::try_accept() const
 {
-#ifndef _WIN32
     if (listen_fd_ < 0)
         return nullptr;
 
-    // Set listen socket to non-blocking for this accept attempt
-    int listen_flags = ::fcntl(listen_fd_, F_GETFL, 0);
-    if (listen_flags >= 0)
-        ::fcntl(listen_fd_, F_SETFL, listen_flags | O_NONBLOCK);
-
-    struct sockaddr_un client_addr
-    {
-    };
-    socklen_t client_len = sizeof(client_addr);
-    int       client_fd =
-        ::accept(listen_fd_, reinterpret_cast<struct sockaddr*>(&client_addr), &client_len);
-
-    // Restore listen socket to blocking
-    if (listen_flags >= 0)
-        ::fcntl(listen_fd_, F_SETFL, listen_flags);
-
+    // Non-blocking for this attempt only.
+    set_nonblocking(listen_fd_, true);
+    const int client_fd = accept_socket(listen_fd_);
+    set_nonblocking(listen_fd_, false);
     if (client_fd < 0)
-        return nullptr;   // EAGAIN or error — no pending connection
+        return nullptr;   // no pending connection, or an error
 
-    // Ensure accepted fd is blocking so recv() stays blocking
-    int flags = ::fcntl(client_fd, F_GETFL, 0);
-    if (flags >= 0)
-        ::fcntl(client_fd, F_SETFL, flags & ~O_NONBLOCK);
+    // Windows and BSD give the accepted socket the mode of the listening one;
+    // recv() must stay blocking.
+    set_nonblocking(client_fd, false);
 
-    // A peer that stalls mid-frame must not pin the caller's poll() loop.
-    disable_sigpipe(client_fd);
+    // A peer that stalls mid-frame must not pin the caller's poll loop.
     auto conn = std::make_unique<Connection>(client_fd);
     conn->set_stall_timeout_ms(SERVER_STALL_TIMEOUT_MS);
     return conn;
-#else
-    return nullptr;
-#endif
 }
 
 void Server::close()
 {
-#ifndef _WIN32
     if (listen_fd_ >= 0)
     {
-        ::close(listen_fd_);
+        fd_close(listen_fd_);
         listen_fd_ = -1;
     }
     if (!path_.empty())
     {
         // Only remove the path if it still refers to the socket we bound; another
         // server may have replaced it (after our socket went stale) since.
-        struct stat st = {};
-        if (::lstat(path_.c_str(), &st) == 0 && S_ISSOCK(st.st_mode)
-            && static_cast<uint64_t>(st.st_dev) == bound_dev_
-            && static_cast<uint64_t>(st.st_ino) == bound_ino_)
-        {
-            ::unlink(path_.c_str());
-        }
+        const auto file = file_at(path_);
+        if (file && file->is_socket && file->dev == bound_dev_ && file->ino == bound_ino_)
+            remove_file(path_);
         path_.clear();
         bound_dev_ = 0;
         bound_ino_ = 0;
     }
-#endif
 }
 
 // ─── Client ──────────────────────────────────────────────────────────────────
 
 std::unique_ptr<Connection> Client::connect(const std::string& path)
 {
-#ifndef _WIN32
-    int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    const auto addr = address_of(path);
+    if (!addr)
+        return nullptr;
+    const int fd = new_socket();
     if (fd < 0)
         return nullptr;
 
-    struct sockaddr_un addr
+    if (::connect(native(fd), reinterpret_cast<const struct sockaddr*>(&*addr), sizeof(*addr)) != 0)
     {
-    };
-    addr.sun_family = AF_UNIX;
-    if (path.size() >= sizeof(addr.sun_path))
-    {
-        SPECTRA_LOG_ERROR("ipc",
-                          "Socket path is too long ({} bytes, max {}): {}",
-                          path.size(),
-                          sizeof(addr.sun_path) - 1,
-                          path);
-        ::close(fd);
-        return nullptr;
-    }
-    disable_sigpipe(fd);
-    std::strncpy(addr.sun_path, path.c_str(), sizeof(addr.sun_path) - 1);
-
-    if (::connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) < 0)
-    {
-        ::close(fd);
+        fd_close(fd);
         return nullptr;
     }
 
     return std::make_unique<Connection>(fd);
-#else
-    (void)path;
-    return nullptr;
-#endif
+}
+
+// ─── Waiting ─────────────────────────────────────────────────────────────────
+
+int poll_sockets(std::span<PollSocket> sockets, int timeout_ms)
+{
+    std::vector<struct pollfd> entries;
+    entries.reserve(sockets.size());
+    bool any = false;
+    for (auto& s : sockets)
+    {
+        s.readable = s.writable = s.closed = false;
+        entries.push_back(poll_entry(s.fd, s.want_write ? POLLIN | POLLOUT : POLLIN));
+        any = any || s.fd >= 0;
+    }
+    if (!any)   // poll() waits then, WSAPoll() fails
+    {
+        if (timeout_ms > 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(timeout_ms));
+        return timeout_ms < 0 ? -1 : 0;
+    }
+
+    if (fd_poll(entries.data(), entries.size(), timeout_ms) < 0)
+        return interrupted() ? 0 : -1;
+
+    int ready = 0;
+    for (size_t i = 0; i < sockets.size(); ++i)
+    {
+        PollSocket& s       = sockets[i];
+        const int   revents = entries[i].revents;
+        if (s.fd < 0 || revents == 0)   // WSAPoll() marks a skipped one POLLNVAL
+            continue;
+        s.closed = (revents & (POLLHUP | POLLERR | POLLNVAL)) != 0;
+        // Windows reports a closed peer as POLLHUP alone.
+        s.readable = s.closed || (revents & POLLIN) != 0;
+        s.writable = (revents & POLLOUT) != 0;
+        ++ready;
+    }
+    return ready;
 }
 
 // ─── Utility ─────────────────────────────────────────────────────────────────
@@ -492,7 +674,7 @@ std::string runtime_dir()
 
     std::error_code ec;
     auto            tmp = std::filesystem::temp_directory_path(ec);
-    std::string     dir = ec ? std::string() : tmp.string();
+    std::string     dir = ec ? std::string() : path_to_utf8(tmp);
     // Strip a trailing separator (macOS $TMPDIR ends with '/').
     while (dir.size() > 1 && (dir.back() == '/' || dir.back() == '\\'))
         dir.pop_back();
@@ -558,11 +740,7 @@ size_t remove_stale_sockets(const std::string& dir)
 
 size_t max_socket_path_length()
 {
-#ifndef _WIN32
     return sizeof(sockaddr_un::sun_path) - 1;
-#else
-    return 0;
-#endif
 }
 
 }   // namespace spectra::ipc

@@ -1,4 +1,7 @@
+#include <chrono>
 #include <gtest/gtest.h>
+#include <thread>
+#include <vector>
 
 #include "daemon/process_manager.hpp"
 
@@ -67,23 +70,40 @@ TEST(ProcessManager, ReapFinishedEmpty)
     EXPECT_TRUE(reaped.empty());
 }
 
-#ifdef __linux__
+#if defined(__linux__) || defined(_WIN32)
+
+    #ifdef _WIN32
+// Ends at once: it does not know the arguments.
+static const char* const QUICK_PROGRAM = "C:/Windows/System32/whoami.exe";
+    #else
+static const char* const QUICK_PROGRAM = "/bin/true";
+    #endif
+
+// Reaps until @p count processes ended, for at most five seconds.
+static std::vector<pid_t> reap(ProcessManager& pm, size_t count)
+{
+    std::vector<pid_t> all;
+    const auto         deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (all.size() < count && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        const auto some = pm.reap_finished();
+        all.insert(all.end(), some.begin(), some.end());
+    }
+    return all;
+}
 
 TEST(ProcessManager, SpawnRealProcess)
 {
-    // Spawn /bin/true — it exits immediately with code 0
     ProcessManager pm;
-    pm.set_agent_path("/bin/true");
+    pm.set_agent_path(QUICK_PROGRAM);
     pm.set_socket_path("/tmp/test-dummy.sock");
 
     pid_t pid = pm.spawn_agent();
     EXPECT_GT(pid, 0);
     EXPECT_EQ(pm.process_count(), 1u);
 
-    // Wait for it to finish
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-
-    auto reaped = pm.reap_finished();
+    auto reaped = reap(pm, 1);
     EXPECT_EQ(reaped.size(), 1u);
     if (!reaped.empty())
     {
@@ -95,22 +115,20 @@ TEST(ProcessManager, SpawnRealProcess)
 TEST(ProcessManager, SpawnForWindow)
 {
     ProcessManager pm;
-    pm.set_agent_path("/bin/true");
+    pm.set_agent_path(QUICK_PROGRAM);
     pm.set_socket_path("/tmp/test-dummy.sock");
 
     pid_t pid = pm.spawn_agent_for_window(42);
     EXPECT_GT(pid, 0);
     EXPECT_EQ(pm.pid_for_window(42), pid);
 
-    // Wait and reap
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    pm.reap_finished();
+    EXPECT_EQ(reap(pm, 1).size(), 1u);
 }
 
 TEST(ProcessManager, AllProcesses)
 {
     ProcessManager pm;
-    pm.set_agent_path("/bin/true");
+    pm.set_agent_path(QUICK_PROGRAM);
     pm.set_socket_path("/tmp/test-dummy.sock");
 
     pm.spawn_agent();
@@ -120,9 +138,7 @@ TEST(ProcessManager, AllProcesses)
     auto procs = pm.all_processes();
     EXPECT_EQ(procs.size(), 2u);
 
-    // Wait and reap
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    pm.reap_finished();
+    EXPECT_EQ(reap(pm, 2).size(), 2u);
 }
 
-#endif   // __linux__
+#endif   // __linux__ || _WIN32

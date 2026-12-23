@@ -43,7 +43,6 @@ using pid_t = int;
     #define getpid _getpid
 #else
     #include <csignal>
-    #include <poll.h>
     #include <sys/types.h>
     #include <sys/wait.h>
     #include <unistd.h>
@@ -390,16 +389,9 @@ void App::run_multiproc()
         auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
         while (std::chrono::steady_clock::now() < deadline)
         {
-#ifndef _WIN32
-            struct pollfd pfd
-            {
-            };
-            pfd.fd      = conn->fd();
-            pfd.events  = POLLIN;
-            pfd.revents = 0;
-            if (::poll(&pfd, 1, 50) <= 0 || !(pfd.revents & POLLIN))
+            ipc::PollSocket backend{.fd = conn->fd()};
+            if (ipc::poll_sockets({&backend, 1}, 50) <= 0)
                 break;
-#endif
             auto msg_opt = conn->recv();
             if (!msg_opt)
                 break;
@@ -612,72 +604,38 @@ void App::run_multiproc()
         if (scheduler)
             scheduler->begin_frame();
 
-#ifndef _WIN32
-        struct pollfd pfd
-        {
-        };
-        pfd.fd     = conn->fd();
-        pfd.events = POLLIN;
-
         int  timeout_ms     = scheduler ? 0 : 1000;
         bool exit_requested = false;
 
         while (true)
         {
-            pfd.revents = 0;
-            int pr      = ::poll(&pfd, 1, timeout_ms);
-            if (pr < 0)
-            {
-                exit_requested = true;
-                break;
-            }
+            ipc::PollSocket backend{.fd = conn->fd()};
+            const int       pr = ipc::poll_sockets({&backend, 1}, timeout_ms);
             if (pr == 0)
                 break;   // timeout
-
-            if (pfd.revents & (POLLHUP | POLLERR))
+            if (pr < 0 || backend.closed)
             {
                 exit_requested = true;
                 break;
             }
-            if (pfd.revents & POLLIN)
+
+            auto msg = conn->recv();
+            if (!msg || msg->header.type == ipc::MessageType::CMD_CLOSE_WINDOW)
             {
-                auto msg = conn->recv();
-                if (!msg)
-                {
-                    exit_requested = true;
-                    break;
-                }
-                if (msg->header.type == ipc::MessageType::CMD_CLOSE_WINDOW)
-                {
-                    exit_requested = true;
-                    break;
-                }
-                // Knob values and timeline transport from the agent UI
-                if (msg->header.type == ipc::MessageType::STATE_DIFF)
-                {
-                    auto diff = ipc::decode_state_diff(msg->payload);
-                    if (diff)
-                        apply_app_diff(*diff);
-                }
-            }
-            else
-            {
+                exit_requested = true;
                 break;
+            }
+            // Knob values and timeline transport from the agent UI
+            if (msg->header.type == ipc::MessageType::STATE_DIFF)
+            {
+                auto diff = ipc::decode_state_diff(msg->payload);
+                if (diff)
+                    apply_app_diff(*diff);
             }
             timeout_ms = 0;   // only block on the first iteration
         }
         if (exit_requested)
             break;
-#else
-        if (!scheduler)
-        {
-            auto msg = conn->recv();
-            if (!msg)
-                break;
-            if (msg->header.type == ipc::MessageType::CMD_CLOSE_WINDOW)
-                break;
-        }
-#endif
 
         auto now = std::chrono::steady_clock::now();
         if (now - last_heartbeat >= HEARTBEAT_INTERVAL)

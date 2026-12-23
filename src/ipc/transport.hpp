@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -128,6 +129,24 @@ class Client
     static std::unique_ptr<Connection> connect(const std::string& path);
 };
 
+// ─── Waiting ─────────────────────────────────────────────────────────────────
+
+// One socket for poll_sockets(): what to wait for, and what happened.
+struct PollSocket
+{
+    int  fd         = -1;   // negative: skipped
+    bool want_write = false;
+
+    bool readable = false;   // recv() or accept() does not wait: data, or the end of the stream
+    bool writable = false;   // only with want_write
+    bool closed   = false;   // the peer closed the connection, or it failed
+};
+
+// Waits until something happened on one of @p sockets, at most @p timeout_ms
+// (0: does not wait, negative: no limit).  Returns how many have a result; 0
+// after the timeout or a signal, -1 on error.
+int poll_sockets(std::span<PollSocket> sockets, int timeout_ms);
+
 // ─── Utility ─────────────────────────────────────────────────────────────────
 
 // Directory used for Spectra's Unix sockets: $XDG_RUNTIME_DIR when set and
@@ -146,7 +165,7 @@ std::string default_socket_path();
 size_t remove_stale_sockets(const std::string& dir);
 
 // Maximum length (in bytes, excluding the terminator) of a Unix socket path
-// on this platform (sizeof(sockaddr_un::sun_path) - 1); 0 where unsupported.
+// on this platform (sizeof(sockaddr_un::sun_path) - 1).
 size_t max_socket_path_length();
 
 }   // namespace spectra::ipc

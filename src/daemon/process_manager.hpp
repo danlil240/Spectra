@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -28,6 +29,11 @@ struct ProcessEntry
     ipc::WindowId window_id = ipc::INVALID_WINDOW;
     std::string   socket_path;
     bool          alive = true;
+#ifdef _WIN32
+    // Its process handle, closed with the last copy of the entry.  Windows does
+    // not give the pid to another process while it is open.
+    std::shared_ptr<void> process;
+#endif
 };
 
 // Manages spawning and tracking of window-agent processes.
@@ -63,6 +69,10 @@ class ProcessManager
 
     // Get all tracked process entries.
     std::vector<ProcessEntry> all_processes() const;
+
+    // Ask every agent to end.  On Windows there is nothing to send: an agent
+    // ends by itself when the backend closes its connection.
+    void terminate_all() const;
 
     // Remove a process entry by PID.
     void remove_process(pid_t pid);

@@ -151,11 +151,6 @@ struct AgentPlugins
 }   // namespace
 #endif
 
-#ifndef _WIN32
-    #include <poll.h>
-    #include <unistd.h>
-#endif
-
 namespace
 {
 
@@ -441,16 +436,9 @@ int main(int argc, char* argv[])
         bool got_snapshot = false;
         while (!got_snapshot && std::chrono::steady_clock::now() < deadline)
         {
-#ifndef _WIN32
-            struct pollfd pfd
-            {
-            };
-            pfd.fd      = conn->fd();
-            pfd.events  = POLLIN;
-            pfd.revents = 0;
-            if (::poll(&pfd, 1, 100) <= 0 || !(pfd.revents & POLLIN))
+            spectra::ipc::PollSocket backend{.fd = conn->fd()};
+            if (spectra::ipc::poll_sockets({&backend, 1}, 100) <= 0)
                 continue;
-#endif
             auto msg_opt = conn->recv();
             if (!msg_opt)
                 break;
@@ -1309,25 +1297,18 @@ int main(int argc, char* argv[])
         for (const uint64_t id : window_undo->take_rebuild())
             rebuild_ids.push_back(id);
 
-            // ── Drain all pending IPC messages (non-blocking) ────────────────
-#ifndef _WIN32
+        // ── Drain all pending IPC messages (non-blocking) ────────────────
         for (;;)
         {
-            struct pollfd pfd
-            {
-            };
-            pfd.fd       = conn->fd();
-            pfd.events   = POLLIN;
-            pfd.revents  = 0;
-            int poll_ret = ::poll(&pfd, 1, 0);   // non-blocking
-            if (poll_ret > 0 && (pfd.revents & (POLLHUP | POLLERR)))
+            spectra::ipc::PollSocket backend{.fd = conn->fd()};
+            if (spectra::ipc::poll_sockets({&backend, 1}, 0) <= 0)
+                break;
+            if (backend.closed)
             {
                 SPECTRA_LOG_WARN("window", "Backend connection lost");
                 session.request_exit();
                 break;
             }
-            if (poll_ret <= 0 || !(pfd.revents & POLLIN))
-                break;
 
             auto msg_opt = conn->recv();
             if (!msg_opt)
@@ -1492,7 +1473,7 @@ int main(int argc, char* argv[])
                     break;
                 }
 
-    #ifdef SPECTRA_USE_IMGUI
+#ifdef SPECTRA_USE_IMGUI
                 case spectra::ipc::MessageType::RESP_TOPIC_LIST:
                 {
                     auto resp = spectra::ipc::decode_resp_topic_list(msg.payload);
@@ -1505,14 +1486,13 @@ int main(int argc, char* argv[])
                     pending_topic_list_request.store(true, std::memory_order_relaxed);
                     break;
                 }
-    #endif
+#endif
 
                 default:
                     // Includes RESP_SUBSCRIBE_TOPIC (series arrives via STATE_DIFF).
                     break;
             }
         }
-#endif
 
 #ifdef SPECTRA_USE_IMGUI
         // ── Drain pending Topics-panel IPC requests ──────────────────────

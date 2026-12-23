@@ -3,11 +3,12 @@
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <optional>
 #include <string>
-#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #if __has_include(<spectra/version.hpp>)
@@ -26,12 +27,16 @@
 #include "topic_registry.hpp"
 
 #ifdef _WIN32
-    #include <process.h>
-    #define getpid _getpid
+    #ifndef NOMINMAX
+        #define NOMINMAX
+    #endif
+    #ifndef WIN32_LEAN_AND_MEAN
+        #define WIN32_LEAN_AND_MEAN
+    #endif
+    #include <windows.h>
+
+    #include "../core/utf8_path.hpp"
 #else
-    #include <cerrno>
-    #include <poll.h>
-    #include <sys/wait.h>
     #include <unistd.h>
     #ifdef __APPLE__
         #include <mach-o/dyld.h>
@@ -48,7 +53,16 @@ void signal_handler(int /*sig*/)
     g_running.store(false, std::memory_order_relaxed);
 }
 
-#ifndef _WIN32
+#ifdef _WIN32
+// The spectra-window.exe next to this program.  No search along PATH: Windows
+// would look in the current directory first.
+std::string resolve_agent_path(const char* /*argv0*/)
+{
+    std::wstring self(32768, L'\0');
+    self.resize(::GetModuleFileNameW(nullptr, self.data(), static_cast<DWORD>(self.size())));
+    return spectra::path_to_utf8(std::filesystem::path(self).parent_path() / "spectra-window.exe");
+}
+#else
 std::string self_executable_path()
 {
     #if defined(__linux__)
@@ -134,10 +148,6 @@ int main(int argc, char* argv[])
         }
     }
 
-#ifdef _WIN32
-    std::cerr << "[spectra-backend] Unix domain socket daemon not supported on Windows\n";
-    return 1;
-#else
     // Parse optional --socket <path> argument
     std::string socket_path;
     bool        idle_exit = false;
@@ -196,7 +206,9 @@ int main(int argc, char* argv[])
 
     std::signal(SIGINT, signal_handler);
     std::signal(SIGTERM, signal_handler);
+#ifndef _WIN32
     std::signal(SIGPIPE, SIG_IGN);
+#endif
 
     std::cerr << "[spectra-backend] Starting daemon, socket: " << socket_path << "\n";
     std::cerr << "[spectra-backend] Agent binary: " << agent_path << "\n";
@@ -275,16 +287,16 @@ int main(int argc, char* argv[])
     std::cerr << "[spectra-backend] Listening for connections...\n";
 
     // --- Poll-based multiplexed event loop ---
-    // poll() watches the listen fd + all client fds simultaneously so we never
+    // It watches the listen fd + all client fds simultaneously so we never
     // block waiting for a new connection while existing clients have data.
     while (g_running.load(std::memory_order_relaxed))
     {
-        // Build pollfd array: [0] = listen socket, [1..N] = client sockets
-        std::vector<struct pollfd> pfds;
-        pfds.reserve(1 + clients.size());
-        pfds.push_back({server.listen_fd(), POLLIN, 0});
+        // [0] = listen socket, [1..N] = client sockets
+        std::vector<spectra::ipc::PollSocket> sockets;
+        sockets.reserve(1 + clients.size());
+        sockets.push_back({.fd = server.listen_fd()});
         for (auto& c : clients)
-            pfds.push_back({c.conn ? c.conn->fd() : -1, POLLIN, 0});
+            sockets.push_back({.fd = c.conn ? c.conn->fd() : -1});
 
         // Wake immediately on socket activity; avoid spinning at 1,000 Hz when idle.
         // Wake in time for a client change that waits for the windows.
@@ -292,18 +304,14 @@ int main(int argc, char* argv[])
         const int waiting_ms      = publish_timeout_ms(ctx);
         if (waiting_ms >= 0)
             poll_timeout_ms = std::min(poll_timeout_ms, waiting_ms);
-        int poll_ret = ::poll(pfds.data(), static_cast<nfds_t>(pfds.size()), poll_timeout_ms);
-
-        if (poll_ret < 0)
+        if (spectra::ipc::poll_sockets(sockets, poll_timeout_ms) < 0)
         {
-            if (errno == EINTR)
-                continue;
             std::cerr << "[spectra-backend] poll() error\n";
             break;
         }
 
         // Accept new connections
-        if (pfds[0].revents & POLLIN)
+        if (sockets[0].readable)
         {
             auto new_conn = server.try_accept();
             if (new_conn)
@@ -316,16 +324,15 @@ int main(int argc, char* argv[])
             }
         }
 
-        // poll() results keyed by fd. Erasing a slot below shifts every later
-        // client in `clients`, so a positional lookup into pfds would test a
-        // client against its neighbour's revents and could block in recv().
-        // Clients accepted after poll() have no entry and are polled next time.
-        std::unordered_map<int, short> revents_by_fd;
-        revents_by_fd.reserve(pfds.size());
-        for (size_t i = 1; i < pfds.size(); ++i)
+        // Results keyed by fd. Erasing a slot below shifts every later client in
+        // `clients`, so a positional lookup into sockets would test a client
+        // against its neighbour's result and could block in recv(). Clients
+        // accepted after the wait have no entry and are polled next time.
+        std::unordered_set<int> readable_fds;
+        for (size_t i = 1; i < sockets.size(); ++i)
         {
-            if (pfds[i].fd >= 0)
-                revents_by_fd[pfds[i].fd] = pfds[i].revents;
+            if (sockets[i].readable)
+                readable_fds.insert(sockets[i].fd);
         }
 
         // Process messages from all connected clients
@@ -344,10 +351,8 @@ int main(int argc, char* argv[])
                 continue;
             }
 
-            // Only recv() when poll() says data is ready for this client's fd
-            auto rev_it   = revents_by_fd.find(it->conn->fd());
-            bool has_data = rev_it != revents_by_fd.end() && (rev_it->second & POLLIN) != 0;
-            if (!has_data)
+            // Only recv() when data is ready for this client's fd
+            if (!readable_fds.contains(it->conn->fd()))
             {
                 ++it;
                 continue;
@@ -362,8 +367,7 @@ int main(int argc, char* argv[])
                     if (idle_exit)
                     {
                         std::cerr << "[spectra-backend] Source app disconnected — shutting down\n";
-                        for (auto& entry : proc_mgr.all_processes())
-                            ::kill(entry.pid, SIGTERM);
+                        proc_mgr.terminate_all();
                         g_running.store(false, std::memory_order_relaxed);
                         it = clients.erase(it);
                         break;
@@ -542,5 +546,4 @@ int main(int argc, char* argv[])
 
     std::cerr << "[spectra-backend] Daemon stopped\n";
     return 0;
-#endif   // !_WIN32
 }

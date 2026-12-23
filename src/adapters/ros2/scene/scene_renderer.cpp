@@ -133,10 +133,7 @@ bool SceneRenderer::ensure_pipelines(Backend& backend)
            BufferUsage::Vertex,
            vertices.data(),
            vertices.size() * sizeof(spectra::SceneMeshVertex));
-    create(builtin_ibo_,
-           BufferUsage::Index,
-           indices.data(),
-           indices.size() * sizeof(uint32_t));
+    create(builtin_ibo_, BufferUsage::Index, indices.data(), indices.size() * sizeof(uint32_t));
     return have_buffers();
 }
 

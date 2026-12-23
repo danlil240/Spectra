@@ -68,7 +68,7 @@ class SceneViewport
     void          invalidate_canvas_rect();
 
     // Set by the host when a GPU scene renderer draws this viewport's canvas
-    // rect (spectra-ros installs one).  The software preview is the fallback.
+    // rect (RosPanels has one).  The software preview is the fallback.
     void             set_gpu_scene_rendering(bool enabled) { gpu_scene_rendering_ = enabled; }
     bool             gpu_scene_rendering() const { return gpu_scene_rendering_; }
     SceneCanvasPaint canvas_paint() const { return scene_canvas_paint(gpu_scene_rendering_); }

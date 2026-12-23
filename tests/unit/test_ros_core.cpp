@@ -463,6 +463,20 @@ TEST(RosPanels, ReleaseGpuFreesTheSceneImages)
     EXPECT_EQ(backend.destroyed_textures.size(), 1u);
 }
 
+// The canvas painted its rough preview over the scene that render_scene() draws.
+TEST(RosPanels, TheCanvasLeavesTheSceneToTheRenderer)
+{
+    RunningCore rc("ros_panels_scene_canvas");
+    ASSERT_TRUE(rc.ok);
+    RecordingActions actions;
+    RosPanels        panels(rc.core, actions);
+
+    const SceneCanvasPaint paint = panels.scene_viewport().canvas_paint();
+    EXPECT_FALSE(paint.opaque_window_bg);
+    EXPECT_FALSE(paint.fill_canvas_background);
+    EXPECT_FALSE(paint.draw_preview_geometry);
+}
+
 // "Plot in current axes" / "Plot in new subplot" of the topic and field menus
 // only note the request; nothing took it, so both items did nothing.
 TEST(RosPanels, PlotChosenInAContextMenuReachesTheWindow)

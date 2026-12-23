@@ -1164,7 +1164,18 @@ bool WindowRuntime::render(WindowUIContext& ui_ctx, FrameState& fs, FrameProfile
         // Release resources retired a few frames ago.
         renderer_.flush_pending_deletions();
 
-        renderer_.begin_render_pass();
+        bool pass_begun = false;
+#ifdef SPECTRA_USE_IMGUI
+        // The start page (no figure) has the colour of the app, not of a plot.
+        if (!active_figure && ui_ctx.imgui_ui && ui_ctx.imgui_ui->theme_mgr())
+        {
+            const auto& page = ui_ctx.imgui_ui->theme_mgr()->colors().bg_primary;
+            renderer_.begin_render_pass(Color(page.r, page.g, page.b, 1.0f));
+            pass_begun = true;
+        }
+#endif
+        if (!pass_begun)
+            renderer_.begin_render_pass();
 
         // The ImGui overlay (when present) draws the interactive legend on top
         // of this frame; otherwise the renderer draws it (headless export).

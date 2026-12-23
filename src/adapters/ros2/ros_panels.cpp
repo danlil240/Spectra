@@ -56,6 +56,8 @@ RosPanels::RosPanels(RosCore& core, RosPanelActions& actions)
 
     scene_viewport_ = std::make_unique<SceneViewport>();
     scene_viewport_->set_title("Scene Viewport");
+    // render_scene() draws the scene under the canvas, which must not paint over it.
+    scene_viewport_->set_gpu_scene_rendering(true);
     inspector_ = std::make_unique<InspectorPanel>();
     inspector_->set_title("Inspector");
 

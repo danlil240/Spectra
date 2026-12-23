@@ -11,6 +11,13 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-23
+
+The PX4 and ROS 2 parts are now add-ons to one app, and Python, C++ and Rust programs open live plot
+windows on Windows. **On Linux, `sudo apt install spectra-px4` keeps the PX4 parts:** they are no longer
+in the `spectra` package. ROS 2 Jazzy users on Ubuntu 24.04 get a `spectra-ros` package. The IPC
+protocol is still 2.0, and the versions of saved files are those of 0.7.0.
+
 ### Added
 
 - Python: `set()` on figures, axes, series and text annotations sets any property in one message, also
@@ -172,6 +179,8 @@ summarise the main changes rather than listing every commit.
 - A value edited in the data editor, or its undo and redo, could change another sample when a live
   stream dropped old samples at the same moment. It now changes the sample that was meant, or nothing
   when that one is gone.
+- Closing the last window of a program no longer writes into freed memory (since 0.4.0, mostly without a
+  visible effect).
 - CMake stops with an explanation when `SPECTRA_USE_IMGUI` or every window backend is off. Such a build
   never compiled.
 
@@ -1013,7 +1022,8 @@ First tagged release.
 - Packaging: `.deb`, `.rpm`, AppImage, macOS and Windows installers, man page and shell
   completions.
 
-[Unreleased]: https://github.com/danlil240/Spectra/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/danlil240/Spectra/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/danlil240/Spectra/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/danlil240/Spectra/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/danlil240/Spectra/compare/v0.5.3...v0.6.0
 [0.5.3]: https://github.com/danlil240/Spectra/compare/v0.5.2...v0.5.3

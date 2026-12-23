@@ -54,8 +54,9 @@ class DataInteraction
     void set_theme_manager(ui::ThemeManager* tm);
 
     // Main update: run nearest-point query and update internal state.
-    // Call once per frame after input handling.
-    void update(const CursorReadout& cursor, Figure& figure);
+    // Call once per frame after input handling.  @p pointed is the figure
+    // under the pointer when it is another pane's than the active @p figure.
+    void update(const CursorReadout& cursor, Figure& figure, Figure* pointed = nullptr);
 
     // Draw all overlays (tooltip, crosshair, markers).
     // Pass current_figure when available so overlay rendering does not depend
@@ -66,6 +67,11 @@ class DataInteraction
                        float       window_height,
                        Figure*     current_figure = nullptr,
                        ImDrawList* dl             = nullptr);
+
+    // The overlays of @p figure that stay without the pointer: hints for data
+    // out of view, data tips with their deltas, and annotations.
+    // draw_overlays() draws the active figure's; split panes draw theirs here.
+    void draw_pinned_overlays(Figure& figure, ImDrawList* dl);
 
     // Draw legend overlay for a specific figure (for split-mode panes).
     // Respects figure.legend().visible.
@@ -186,15 +192,15 @@ class DataInteraction
     // selection; clicking the only selected tip removes it), on a sample pins
     // a new, selected tip, on empty canvas clears the selection.
     bool on_mouse_click_datatip_only(int button, double screen_x, double screen_y, int mods = 0);
+    // That click was the first of a double-click: undo the data tip it pinned
+    // or removed.  False when it did neither.
+    bool take_back_click_tip();
 
     // Data tip drag along its series (Pan tool).  begin returns false when
     // no 2D tip is under the pointer.  end with moved == false is a click.
     bool begin_marker_drag(double screen_x, double screen_y);
     void update_marker_drag(double screen_x, double screen_y);
     void end_marker_drag(double screen_x, double screen_y, bool moved, int mods);
-    // That click was the first of a double-click: undo the data tip it pinned
-    // or removed.  False when it did neither.
-    bool take_back_click_tip();
     void cancel_marker_drag();   // put the tip back where the drag started
     bool is_marker_dragging() const { return drag_marker_ >= 0; }
 
@@ -431,16 +437,16 @@ class DataInteraction
     offview::OffViewTracker offview_;
     int                     offview_hints_drawn_ = 0;
 
+    // The last plain click pinned or removed a tip, as this undo revision.
+    bool          click_changed_tip_ = false;
+    std::uint64_t click_revision_    = 0;
+
     // Tip being dragged (-1: none) and the sample it started on.
     int    drag_marker_      = -1;
     size_t drag_start_point_ = 0;
 
     // Screen <-> data mapping of the hovered 2D axes (through its axis scales).
     AxisMapping active_mapping() const
-    // The last plain click pinned or removed a tip, as this undo revision.
-    bool          click_changed_tip_ = false;
-    std::uint64_t click_revision_    = 0;
-
     {
         if (active_axes_)
             return AxisMapping(*active_axes_);
@@ -478,10 +484,13 @@ class DataInteraction
     RectSeriesSelectedCallback on_rect_series_selected_;
 
     // Cached state for drawing
-    CursorReadout         last_cursor_;
-    Figure*               last_figure_   = nullptr;
-    LivePtr<Axes>         active_axes_   = nullptr;
-    LivePtr<const Axes3D> active_axes3d_ = nullptr;
+    CursorReadout last_cursor_;
+    Figure*       last_figure_ = nullptr;
+    // The figure active_axes_ and nearest_ belong to; differs from
+    // last_figure_ while the pointer is over an inactive split pane.
+    Figure*               pointer_figure_ = nullptr;
+    LivePtr<Axes>         active_axes_    = nullptr;
+    LivePtr<const Axes3D> active_axes3d_  = nullptr;
     Rect                  active_viewport_;
     // Double precision for x: limits can sit at epoch scale (~1.7e9).
     double xlim_min_ = 0.0, xlim_max_ = 1.0;

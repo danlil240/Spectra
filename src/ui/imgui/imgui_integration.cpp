@@ -1200,10 +1200,11 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         const float cube_scale = theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f;
         draw_view_cubes(figure, overlay_dl, font_heading_, cube_scale);
 
-        // In split mode, draw_overlays only draws legends for the active figure.
-        // Draw the legend of every other pane's *visible* figure as well — not
-        // of figures behind another tab in a pane, whose stale axes viewports
-        // would put ghost legends over the visible plots.
+        // In split mode, draw_overlays only draws the active figure's legend,
+        // data tips and annotations.  Draw those of every other pane's
+        // *visible* figure as well — not of figures behind another tab in a
+        // pane, whose stale axes viewports would put ghosts over the visible
+        // plots.
         if (dock_system_ && dock_system_->is_split() && get_figure_ptr_)
         {
             auto panes = dock_system_->split_view().all_panes();
@@ -1215,6 +1216,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
                 if (fig && fig != &figure)
                 {
                     data_interaction_->draw_legend_for_figure(*fig);
+                    data_interaction_->draw_pinned_overlays(*fig, overlay_dl);
                     draw_view_cubes(*fig,
                                     overlay_dl,
                                     font_heading_,

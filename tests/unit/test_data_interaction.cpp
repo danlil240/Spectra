@@ -1754,6 +1754,41 @@ TEST(DataInteractionHover, DoubleClickOnACurveFitsAndLeavesNoTip)
     ImGui::DestroyContext();
 }
 
+// With two panes side by side, the inactive one shows its tips and notes, and
+// hovering or clicking it works before it becomes the active one.
+TEST(DataInteractionHover, InactivePaneShowsItsOverlaysAndTakesThePointer)
+{
+    TwoFigures t;
+    t.ax_a.set_viewport(Rect{0.0f, 0.0f, 440.0f, 600.0f});
+    t.ax_b.set_viewport(Rect{460.0f, 0.0f, 440.0f, 600.0f});
+    t.di.set_theme_manager(&t.theme);
+    const Series* in_b = t.ax_b.series()[0].get();
+    // The second sample of b: x = 1 of 0..3, y = 1 of 0..10.
+    t.cur.screen_x = 460.0 + 440.0 / 3.0;
+    t.cur.screen_y = 540.0;
+    t.di.update(t.cur, t.a, &t.b);
+    ASSERT_TRUE(t.di.nearest_point().found);
+    EXPECT_EQ(t.di.nearest_point().series, in_b);
+
+    t.di.on_mouse_click(0, t.cur.screen_x, t.cur.screen_y);
+    ASSERT_EQ(t.di.markers().size(), 1u);
+    EXPECT_EQ(t.di.markers()[0].series.get(), in_b);
+
+    ImDrawList dl(ImGui::GetDrawListSharedData());
+    dl._ResetForNewFrame();
+    dl.PushClipRectFullScreen();
+    dl.PushTexture(ImGui::GetIO().Fonts->TexRef);
+    t.di.draw_pinned_overlays(t.a, &dl);
+    EXPECT_EQ(dl.VtxBuffer.Size, 0);
+    t.di.draw_pinned_overlays(t.b, &dl);
+    EXPECT_GT(dl.VtxBuffer.Size, 0);
+
+    t.di.clear_figure_cache(&t.b);
+    EXPECT_FALSE(t.di.nearest_point().found);
+}
+
+}
+
 // A tip or note panned out of the plot is not drawn, so the plot's edge does
 // not catch clicks for it.
 TEST(DataInteractionHover, TipsAndNotesOutOfViewDoNotCatchClicks)

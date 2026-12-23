@@ -650,7 +650,15 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
         // Update data interaction layer (nearest-point query, tooltip state)
         if (active_figure && data_interaction)
         {
-            data_interaction->update(readout, *active_figure);
+            // Hover works in every visible pane; a drag stays with its own.
+            Figure* pointed = active_figure;
+            if (!input_handler.is_any_drag_active())
+                pointed = imgui_ui
+                              ->canvas_spot_at(*active_figure,
+                                               static_cast<float>(readout.screen_x),
+                                               static_cast<float>(readout.screen_y))
+                              .figure;
+            data_interaction->update(readout, *active_figure, pointed);
             // Over a 3D axes the status bar shows the picked point's X/Y/Z.
             if (readout.over_3d)
             {

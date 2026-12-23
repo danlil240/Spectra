@@ -166,7 +166,7 @@ void DataInteraction::drop_dead_targets()
         active_axes3d_ = nullptr;
 }
 
-void DataInteraction::update(const CursorReadout& pointer, Figure& figure)
+void DataInteraction::update(const CursorReadout& pointer, Figure& figure, Figure* pointed)
 {
     drop_dead_targets();
     CursorReadout cursor = pointer;
@@ -175,8 +175,10 @@ void DataInteraction::update(const CursorReadout& pointer, Figure& figure)
         cursor.valid   = false;
         cursor.over_3d = false;
     }
-    last_cursor_ = cursor;
-    last_figure_ = &figure;
+    last_cursor_    = cursor;
+    last_figure_    = &figure;
+    pointer_figure_ = pointed ? pointed : &figure;
+    Figure& hovered = *pointer_figure_;
 
     // Keep live marker coordinates, labels, colors, and derivatives synced with data edits.
     markers_.refresh_from_series();
@@ -218,14 +220,14 @@ void DataInteraction::update(const CursorReadout& pointer, Figure& figure)
         return true;
     };
 
-    for (auto& axes_ptr : figure.axes())
+    for (auto& axes_ptr : hovered.axes())
     {
         if (try_axes_hit(axes_ptr.get()))
             break;
     }
     if (!active_axes_ && !active_axes3d_)
     {
-        for (auto& axes_ptr : figure.all_axes())
+        for (auto& axes_ptr : hovered.all_axes())
         {
             if (try_axes_hit(axes_ptr.get()))
                 break;
@@ -253,11 +255,14 @@ void DataInteraction::update(const CursorReadout& pointer, Figure& figure)
     if (!cursor.valid)
         nearest_ = {};
     else
-        nearest_ = find_nearest(cursor, figure);
+        nearest_ = find_nearest(cursor, hovered);
 }
 
 bool DataInteraction::refresh_pointer_state(double screen_x, double screen_y)
 {
+    // A click acts on the pane it is in, also before that one is active.
+    if (pointer_figure_)
+        last_figure_ = pointer_figure_;
     if (!last_figure_)
         return false;
 
@@ -354,6 +359,32 @@ void DataInteraction::draw_legend_for_figure(Figure& figure)
     }
 }
 
+void DataInteraction::draw_pinned_overlays(Figure& figure, ImDrawList* dl)
+{
+    offview_hints_drawn_ += draw_offview_hints(figure, dl);
+
+    // Draw markers (data tips) — always visible, even when cursor is outside the figure.
+    // Each marker is drawn using its owning axes' viewport and limits so that
+    // markers stay in their correct subplot regardless of cursor position.
+    if (!markers_.markers().empty())
+    {
+        for (Axes* axes_ptr : axes_with_twins(figure))
+            markers_.draw(AxisMapping(*axes_ptr), 1.0f, axes_ptr, dl);
+        for (auto& axes_ptr : figure.all_axes())
+        {
+            if (auto* axes3d = dynamic_cast<Axes3D*>(axes_ptr.get()))
+                markers_.draw_3d(*axes3d, 1.0f, dl);
+        }
+        draw_marker_deltas(figure, dl);
+    }
+
+    for (auto& axes_ptr : figure.axes())
+    {
+        if (axes_ptr)
+            annotations_.draw(AxisMapping(*axes_ptr), 1.0f, axes_ptr.get(), dl);
+    }
+}
+
 void DataInteraction::draw_overlays(float       window_width,
                                     float       window_height,
                                     Figure*     current_figure,
@@ -366,28 +397,14 @@ void DataInteraction::draw_overlays(float       window_width,
     if (current_figure)
         last_figure_ = current_figure;
 
+    Figure* const hovered = pointer_figure_ ? pointer_figure_ : overlay_figure;
+
     // Draw legend interaction for each axes (gated on figure legend visibility)
+    offview_hints_drawn_ = 0;
     if (overlay_figure)
     {
         draw_legend_for_figure(*overlay_figure);
-        offview_hints_drawn_ = draw_offview_hints(*overlay_figure, dl);
-    }
-
-    // Draw markers (data tips) — always visible, even when cursor is outside the figure.
-    // Each marker is drawn using its owning axes' viewport and limits so that
-    // markers stay in their correct subplot regardless of cursor position.
-    if (overlay_figure && !markers_.markers().empty())
-    {
-        for (Axes* axes_ptr : axes_with_twins(*overlay_figure))
-            markers_.draw(AxisMapping(*axes_ptr), 1.0f, axes_ptr, dl);
-        for (auto& axes_ptr : overlay_figure->all_axes())
-        {
-            if (!axes_ptr)
-                continue;
-            if (auto* axes3d = dynamic_cast<Axes3D*>(axes_ptr.get()))
-                markers_.draw_3d(*axes3d, 1.0f, dl);
-        }
-        draw_marker_deltas(*overlay_figure, dl);
+        draw_pinned_overlays(*overlay_figure, dl);
     }
 
     // 3D spike lines under the tooltip and data tips' readouts.
@@ -403,9 +420,9 @@ void DataInteraction::draw_overlays(float       window_width,
 
     // Draw crosshair: use multi-axes mode if figure has multiple axes
     const CursorReadout cross = crosshair_cursor();
-    if (overlay_figure && overlay_figure->axes().size() > 1)
+    if (hovered && hovered->axes().size() > 1)
     {
-        crosshair_.draw_all_axes(cross, *overlay_figure, axis_link_mgr_, dl);
+        crosshair_.draw_all_axes(cross, *hovered, axis_link_mgr_, dl);
     }
     else if (active_axes_)
     {
@@ -419,26 +436,15 @@ void DataInteraction::draw_overlays(float       window_width,
                         active_axes_);
     }
 
-    // Draw annotations
-    if (overlay_figure)
-    {
-        for (auto& axes_ptr : overlay_figure->axes())
-        {
-            if (!axes_ptr)
-                continue;
-            annotations_.draw(AxisMapping(*axes_ptr), 1.0f, axes_ptr.get(), dl);
-        }
-    }
-
     // Compare-at-X readout with the crosshair: one tooltip listing every
     // series at the cursor X.  Hidden (like the tooltip) under an open popup.
     compare_drawn_ = false;
     if (crosshair_.enabled() && compare_.enabled() && !compare_suppressed_ && active_axes_
-        && last_cursor_.valid && overlay_figure
+        && last_cursor_.valid && hovered
         && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
     {
         compare_drawn_ = compare_.draw(last_cursor_,
-                                       *overlay_figure,
+                                       *hovered,
                                        *active_axes_,
                                        axis_link_mgr_,
                                        crosshair_.opacity(),
@@ -454,17 +460,17 @@ void DataInteraction::draw_overlays(float       window_width,
         // highest subplot is the limit, so it flips below the point instead
         // of covering the tab strip.
         float top = 0.0f;
-        if (overlay_figure)
+        if (hovered)
         {
             bool any = false;
-            for (const auto& a : overlay_figure->all_axes())
+            for (const auto& a : hovered->all_axes())
             {
                 if (!a || a->viewport().h <= 0.0f)
                     continue;
                 top = any ? std::min(top, a->viewport().y) : a->viewport().y;
                 any = true;
             }
-            for (const auto& a : overlay_figure->axes())
+            for (const auto& a : hovered->axes())
             {
                 if (!a || a->viewport().h <= 0.0f)
                     continue;
@@ -708,10 +714,11 @@ void DataInteraction::clear_figure_cache(Figure* fig)
 {
     if (!fig)
     {
-        last_figure_   = nullptr;
-        active_axes_   = nullptr;
-        active_axes3d_ = nullptr;
-        region_axes_   = nullptr;
+        last_figure_    = nullptr;
+        pointer_figure_ = nullptr;
+        active_axes_    = nullptr;
+        active_axes3d_  = nullptr;
+        region_axes_    = nullptr;
         region_.set_target_axes(nullptr);
         nearest_ = {};
         markers_.clear();
@@ -749,12 +756,13 @@ void DataInteraction::clear_figure_cache(Figure* fig)
     }
     drag_marker_ = -1;
 
-    if (last_figure_ == fig)
+    if (last_figure_ == fig || pointer_figure_ == fig)
     {
-        last_figure_   = nullptr;
-        active_axes_   = nullptr;
-        active_axes3d_ = nullptr;
-        region_axes_   = nullptr;
+        last_figure_    = last_figure_ == fig ? nullptr : last_figure_;
+        pointer_figure_ = nullptr;
+        active_axes_    = nullptr;
+        active_axes3d_  = nullptr;
+        region_axes_    = nullptr;
         region_.set_target_axes(nullptr);
         nearest_ = {};
     }
@@ -1035,6 +1043,7 @@ bool DataInteraction::on_mouse_click_datatip_only(int    button,
 {
     drop_dead_targets();
     refresh_pointer_state(screen_x, screen_y);
+    click_changed_tip_ = false;
 
     if ((!active_axes_ && !active_axes3d_) || !last_figure_)
         return false;
@@ -1043,7 +1052,6 @@ bool DataInteraction::on_mouse_click_datatip_only(int    button,
     {
         if (active_axes3d_)
         {
-    click_changed_tip_ = false;
             int marker_hit = markers_.hit_test_3d(static_cast<float>(screen_x),
                                                   static_cast<float>(screen_y),
                                                   *active_axes3d_,
@@ -1071,6 +1079,8 @@ bool DataInteraction::on_mouse_click_datatip_only(int    button,
         const size_t before = markers_.count();
         if (try_toggle_datatip_at_nearest())
         {
+            click_changed_tip_ = undo_mgr_ != nullptr;
+            click_revision_    = undo_mgr_ ? undo_mgr_->revision() : 0;
             // A new 2D tip is selected, so the arrow keys step it right away.
             if (markers_.count() > before && !markers_.markers().back().is_3d)
             {
@@ -1079,8 +1089,6 @@ bool DataInteraction::on_mouse_click_datatip_only(int    button,
                 else
                     markers_.select_only(markers_.count() - 1);
             }
-            click_changed_tip_ = undo_mgr_ != nullptr;
-            click_revision_    = undo_mgr_ ? undo_mgr_->revision() : 0;
             return true;
         }
         // Click on empty canvas: drop the tip selection (arrow keys pan again).
@@ -1227,14 +1235,6 @@ bool DataInteraction::on_mouse_click(int button, double screen_x, double screen_
     return false;
 }
 
-void DataInteraction::click_marker(size_t idx, int mods)
-{
-    const DataMarker* m = markers_.marker(idx);
-    if (!m)
-        return;
-    if (mods & SHIFT_MOD)
-    {
-        markers_.toggle_selected(idx);
 bool DataInteraction::take_back_click_tip()
 {
     // Only while that click's undo step is still the newest one.
@@ -1244,9 +1244,17 @@ bool DataInteraction::take_back_click_tip()
     return undo_mgr_->undo();
 }
 
+void DataInteraction::click_marker(size_t idx, int mods)
+{
+    click_changed_tip_  = false;
+    const DataMarker* m = markers_.marker(idx);
+    if (!m)
+        return;
+    if (mods & SHIFT_MOD)
+    {
+        markers_.toggle_selected(idx);
         return;
     }
-    click_changed_tip_  = false;
     // Clicking the only selected tip removes it (the old click-to-toggle).
     if (m->selected && markers_.selected_count() == 1)
     {
@@ -1884,6 +1892,8 @@ void DataInteraction::select_series_in_rect(const BoxZoomRect& rect, Figure& fig
 bool DataInteraction::on_mouse_click_annotate(int button, double screen_x, double screen_y)
 {
     drop_dead_targets();
+    if (pointer_figure_)
+        last_figure_ = pointer_figure_;
     if (!active_axes_ || !last_figure_)
         return false;
 

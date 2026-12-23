@@ -8,6 +8,10 @@
 #include <string>
 #include <vector>
 
+// Qt defines `emit` as a macro; a host may include its headers first.
+#pragma push_macro("emit")
+#undef emit
+
 namespace spectra
 {
 
@@ -485,3 +489,5 @@ class EventSystem
 };
 
 }   // namespace spectra
+
+#pragma pop_macro("emit")

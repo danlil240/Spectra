@@ -906,13 +906,15 @@ void SpectraAppShell::prepare_dock(const Panel& panel)
         const ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode(main_dockspace_id_);
         if (!central)
             return;
-        ImGuiID rest = 0;
-        node         = ImGui::DockBuilderSplitNode(
-            central->ID,
-            static_cast<ImGuiDir>(dir),
-            panel.dock_share() > 0.0f ? panel.dock_share() : dock_ratio_for(panel.default_slot()),
-            nullptr,
-            &rest);
+        const float share = panel.dock_share() > 0.0f      ? panel.dock_share()
+                            : panel.default_share() > 0.0f ? panel.default_share()
+                                                           : dock_ratio_for(panel.default_slot());
+        ImGuiID     rest  = 0;
+        node              = ImGui::DockBuilderSplitNode(central->ID,
+                                           static_cast<ImGuiDir>(dir),
+                                           share,
+                                           nullptr,
+                                           &rest);
         ImGui::DockBuilderFinish(main_dockspace_id_);
         slot_nodes_[slot] = node;
     }

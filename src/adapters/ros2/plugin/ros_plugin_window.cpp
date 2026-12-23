@@ -430,6 +430,7 @@ void RosPluginWindow::register_panels()
         info.icon     = spec.icon;
         // The scene is drawn under the UI: it stays docked, on the right.
         info.slot            = scene ? DockSlot::Right : spec.slot;
+        info.share           = scene ? 0.5f : 0.0f;
         info.default_visible = false;
         auto draw            = spec.draw;
         registry.add(std::make_unique<CallbackPanel>(

@@ -111,6 +111,7 @@ TEST(UiShellWelcomeGpu, PanelDockedInTheFirstFrameKeepsRunning)
         info.title           = "Ext panel";
         info.slot            = ui::shell::DockSlot::Left;
         info.default_visible = true;
+        info.share           = 0.5f;
         shell.panels().add(std::make_unique<ui::shell::CallbackPanel>(info,
                                                                       [](bool* open)
                                                                       {
@@ -132,6 +133,10 @@ TEST(UiShellWelcomeGpu, PanelDockedInTheFirstFrameKeepsRunning)
         const ImGuiWindow* w = ImGui::FindWindowByName("Ext panel");
         ASSERT_NE(w, nullptr);
         EXPECT_TRUE(w->DockIsActive);
+        // Half of the workspace, as the panel asks, not the 22% of the left slot.
+        ASSERT_NE(w->DockNode, nullptr);
+        const ImGuiDockNode* root = ImGui::DockNodeGetRootNode(w->DockNode);
+        EXPECT_NEAR(w->DockNode->Size.x / root->Size.x, 0.5f, 0.02f);
         ui.set_app_shell(nullptr);
     }
 

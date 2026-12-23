@@ -25,6 +25,9 @@ struct PanelInfo
     DockSlot    slot            = DockSlot::Floating;
     bool        closable        = true;
     bool        default_visible = false;
+    // Share of the workspace the panel's side gets when this panel is the first
+    // docked there; 0 is the usual share of the slot.
+    float share = 0.0f;
 };
 
 class Panel
@@ -42,6 +45,7 @@ class Panel
     const std::string& category() const { return info_.category; }
     DockSlot           default_slot() const { return info_.slot; }
     bool               closable() const { return info_.closable; }
+    float              default_share() const { return info_.share; }
 
     // Docks the panel's window at `slot` (Left, Right or Bottom) with `share`
     // of the workspace when it is next shown, whatever the panel is by default

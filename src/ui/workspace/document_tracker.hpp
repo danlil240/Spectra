@@ -22,8 +22,8 @@ namespace spectra
 // Hash of what a save would store and the user can edit: every property of the
 // figure, its axes, annotations and series, and per series its data revision
 // (Series::data_revision()), never the samples.  An undone change gives the
-// value before it again.  View state (axis limits, camera) and the figure's
-// size are not part of it.
+// value before it again.  View state (axis limits, camera; not
+// the length of a live view) and the figure's size are not part of it.
 uint64_t figure_fingerprint(const Figure& figure);
 
 // The properties of one series, without its data revision.

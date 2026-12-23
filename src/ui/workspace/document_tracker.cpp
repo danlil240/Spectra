@@ -218,11 +218,14 @@ void hash_axes(Hasher& h, const AxesBase& ax)
     h.values(st.tick_color, st.label_color, st.grid_color, st.tick_length, st.label_size);
     h.values(st.title_size, st.grid_width, st.tick_size);
     h.values(ax.default_line_width(), ax.default_marker_size());
-    // Left out: limits, autoscale mode, live window and camera.  Panning,
-    // zooming and orbiting change them (see view_state.hpp).
+    // Left out: limits, the live window's edge and the camera.  Panning,
+    // zooming, orbiting and new data change them (see view_state.hpp).
     if (const auto* a2 = dynamic_cast<const Axes*>(&ax))
     {
         h.values(a2->get_xlabel(), a2->get_ylabel(), a2->xscale(), a2->yscale());
+        // The length of a live view is saved nowhere else, so it counts also
+        // when the wheel changes it.
+        h.values(a2->autoscale_mode(), a2->presented_buffer_seconds());
         h.values(a2->xaxis_datetime(), a2->yaxis_datetime(), a2->xaxis_time_origin());
         h.values(a2->minor_grid_enabled(), a2->minor_ticks_enabled(), a2->border_enabled());
         h.values(a2->despined(), a2->tick_direction(), a2->bar_mode());

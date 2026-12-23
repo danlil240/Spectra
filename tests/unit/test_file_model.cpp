@@ -175,6 +175,17 @@ TEST(FigureFingerprint, AxisAndMaterialSettingsAreEdits)
     edits("grid width");
     ax.annotations()[0]->rotation(45.0f);
     edits("annotation");
+    ax.autoscale_mode(AutoscaleMode::Tight);
+    edits("autoscale mode");
+    ax.presented_buffer(30.0f);
+    edits("live window");
+    ax.presented_buffer(10.0f);
+    edits("live window length");
+    ax.set_presented_buffer_right_edge(4.0);
+    ax.xlim(0.0, 1.0);
+    ax.ylim(0.0, 1.0);
+    ax.resume_follow();
+    EXPECT_EQ(last, figure_fingerprint(fig)) << "panning a live view is not an edit";
     fig.legend().font_size = 20.0f;
     edits("legend font");
     a3.fog(0.5f);

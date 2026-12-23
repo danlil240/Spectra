@@ -56,7 +56,6 @@ void InputHandler::handle_mouse_button_annotate(int button, int action, double x
     {
         if (annotate_dragging_)
         {
-            data_interaction_->end_annotation_drag();
             annotate_dragging_ = false;
             mode_              = InteractionMode::Idle;
             // If the pointer barely moved, treat press+release on an existing
@@ -67,7 +66,12 @@ void InputHandler::handle_mouse_button_annotate(int button, int action, double x
             constexpr float CLICK_THRESHOLD_PX = 5.0f;
             if (move_dist < CLICK_THRESHOLD_PX)
             {
+                data_interaction_->annotations().cancel_drag();
                 data_interaction_->on_mouse_click_annotate(0, x, y);
+            }
+            else
+            {
+                data_interaction_->end_annotation_drag();
             }
             return;
         }

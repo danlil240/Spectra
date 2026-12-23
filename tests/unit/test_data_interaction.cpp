@@ -1469,6 +1469,8 @@ TEST(DataInteractionUndo, AnnotationAddUndoesAndRedoes)
 
     ASSERT_TRUE(di.on_mouse_click_annotate(0, 450.0, 300.0));
     ASSERT_EQ(di.annotations().count(), 1u);
+    EXPECT_FALSE(undo.can_undo());   // nothing to keep before it has a text
+    di.annotations().commit_edit("note");
     const Annotation a0 = di.annotations().annotations()[0];
     ASSERT_TRUE(undo.undo());
     EXPECT_EQ(di.annotations().count(), 0u);
@@ -1478,8 +1480,30 @@ TEST(DataInteractionUndo, AnnotationAddUndoesAndRedoes)
     EXPECT_DOUBLE_EQ(a1.data_x, a0.data_x);
     EXPECT_DOUBLE_EQ(a1.data_y, a0.data_y);
     EXPECT_EQ(a1.axes, a0.axes);
+    EXPECT_EQ(a1.text, "note");
+    EXPECT_FALSE(a1.editing);
     ASSERT_EQ(owners.size(), 1u);
     EXPECT_EQ(owners[0], static_cast<const void*>(&UI_STATE_OWNER));
+
+    // Another text, then a drag: a step each.
+    di.annotations().begin_edit(0);
+    di.annotations().commit_edit("other");
+    di.begin_annotation_drag(450.0, 300.0);
+    ASSERT_TRUE(di.is_annotation_dragging());
+    di.update_annotation_drag(500.0, 340.0);
+    di.end_annotation_drag();
+    const float moved = di.annotations().annotations()[0].offset_x;
+    EXPECT_FLOAT_EQ(moved, a0.offset_x + 50.0f);
+    ASSERT_TRUE(undo.undo());
+    EXPECT_FLOAT_EQ(di.annotations().annotations()[0].offset_x, a0.offset_x);
+    EXPECT_EQ(di.annotations().annotations()[0].text, "other");
+    ASSERT_TRUE(undo.undo());
+    ASSERT_EQ(di.annotations().count(), 1u);
+    EXPECT_EQ(di.annotations().annotations()[0].text, "note");
+    ASSERT_TRUE(undo.redo());
+    ASSERT_TRUE(undo.redo());
+    ASSERT_EQ(di.annotations().count(), 1u);
+    EXPECT_FLOAT_EQ(di.annotations().annotations()[0].offset_x, moved);
     ui::ThemeManager::set_current(nullptr);
     ImGui::EndFrame();
     ImGui::DestroyContext();
@@ -1520,6 +1544,7 @@ TEST(DataInteractionUndo, AnnotationRedoAfterItsAxesIsGoneDoesNothing)
 
     ASSERT_TRUE(di.on_mouse_click_annotate(0, 450.0, 300.0));
     ASSERT_EQ(di.annotations().count(), 1u);
+    di.annotations().commit_edit("note");
     ASSERT_TRUE(undo.undo());
     ASSERT_EQ(di.annotations().count(), 0u);
 
@@ -1642,6 +1667,7 @@ TEST(DataInteractionUndo, AnnotationUndoAfterATabSwitchReachesItsFigure)
     t.install_lookup();
     t.di.update(t.cur, t.a);
     ASSERT_TRUE(t.di.on_mouse_click_annotate(0, 450.0, 300.0));   // add
+    t.di.annotations().commit_edit("note");
     ASSERT_TRUE(t.di.on_mouse_click_annotate(1, 450.0, 300.0));   // remove
     ASSERT_EQ(t.di.annotations().count(), 0u);
 
@@ -1664,6 +1690,7 @@ TEST(DataInteractionUndo, AnnotationStepsWithoutALookupNeverTouchAnotherFigure)
     ASSERT_EQ(t.ax_a.node_id(), t.ax_b.node_id());
     t.di.update(t.cur, t.a);
     ASSERT_TRUE(t.di.on_mouse_click_annotate(0, 450.0, 300.0));   // add
+    t.di.annotations().commit_edit("note");
     ASSERT_TRUE(t.di.on_mouse_click_annotate(1, 450.0, 300.0));   // remove
     t.di.update(t.cur, t.b);
     ASSERT_TRUE(t.undo.undo());   // the remove: not put on b's axes
@@ -1673,6 +1700,23 @@ TEST(DataInteractionUndo, AnnotationStepsWithoutALookupNeverTouchAnotherFigure)
     EXPECT_EQ(t.di.annotations().count(), 0u);
     ASSERT_TRUE(t.undo.redo());   // the remove
     EXPECT_EQ(t.di.annotations().count(), 0u);
+}
+
+// A right-click on a tip removes it, and undo brings it back.
+TEST(DataInteractionUndo, RightClickRemovalOfATipUndoes)
+{
+    TwoFigures t;
+    t.di.update(t.cur, t.a);
+    ASSERT_TRUE(t.di.add_tip_near_x(t.ax_a, &t.s_a, 2.0));
+    ASSERT_EQ(t.di.markers().size(), 1u);
+    const AxisMapping m(t.ax_a);
+    const double      x = m.to_screen_x(t.di.markers()[0].data_x);
+    const double      y = m.to_screen_y(t.di.markers()[0].data_y);
+    ASSERT_TRUE(t.di.on_mouse_click_datatip_only(1, x, y));
+    EXPECT_TRUE(t.di.markers().empty());
+    ASSERT_TRUE(t.undo.undo());
+    ASSERT_EQ(t.di.markers().size(), 1u);
+    EXPECT_EQ(t.di.markers()[0].series.get(), &t.s_a);
 }
 
 // A tip pinned in one figure is unpinned by undo after a tab switch, and

@@ -5,6 +5,7 @@
     #include <cstdint>
     #include <functional>
     #include <memory>
+    #include <optional>
     #include <string>
     #include <vector>
     #include <spectra/figure.hpp>
@@ -273,7 +274,7 @@ class DataInteraction
     AxisLinkManager* axis_link_manager() const { return axis_link_mgr_; }
 
     // Set optional UndoManager so marker & annotation edits support Ctrl+Z / Ctrl+Y.
-    void set_undo_manager(class UndoManager* um) { undo_mgr_ = um; }
+    void set_undo_manager(class UndoManager* um);
 
     // Undo steps that reach this object hold alive() and do nothing once it expired.
     std::weak_ptr<const void> alive() const { return alive_.watch(); }
@@ -394,6 +395,7 @@ class DataInteraction
                   size_t            to_pt);
     // The step for pinning (pin) or removing a tip: one of the two above each way.
     UndoAction         tip_step(std::string label, bool pin, size_t idx, const DataMarker& snap);
+    void               remove_tip(size_t idx);   // with its undo step
     static const Axes* axes_by_node(const Figure& fig, std::uint64_t node);
     void               restore_annotation(const StepFigure& on,
                                           size_t            hint,
@@ -403,6 +405,19 @@ class DataInteraction
                                        size_t            hint,
                                        const Annotation& snap,
                                        std::uint64_t     axes_node);
+    // Where an annotation is, for its undo steps.
+    struct AnnotationPlace
+    {
+        StepFigure    figure;
+        std::uint64_t axes_node = 0;
+    };
+    AnnotationPlace annotation_place(const Annotation& a);
+    // One step from @p before to @p after (none: it was not there).
+    void push_annotation_step(std::string               label,
+                              const AnnotationPlace&    place,
+                              size_t                    idx,
+                              std::optional<Annotation> before,
+                              std::optional<Annotation> after);
 
     // Dispatch series/point callbacks from current nearest_ selection.
     // Returns true when dispatch succeeded.
@@ -464,6 +479,11 @@ class DataInteraction
     bool                 spikes3d_drawn_     = false;
     DataMarkerManager    markers_;
     AnnotationManager    annotations_;
+    AnnotationPlace      edited_place_;   // of the annotation whose text is open
+
+    std::optional<Annotation> dragged_before_;   // the annotation a drag started on
+    size_t                    dragged_index_ = 0;
+
     RegionSelect         region_;
     RegionActionCallback region_action_;
     LegendInteraction    legend_;

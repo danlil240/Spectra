@@ -882,6 +882,17 @@ UndoAction DataInteraction::tip_step(std::string       label,
     return UndoAction{std::move(label), restore, take, &UI_STATE_OWNER};
 }
 
+void DataInteraction::remove_tip(size_t idx)
+{
+    const DataMarker* m = markers_.marker(idx);
+    if (!m)
+        return;
+    const DataMarker snap = *m;
+    markers_.remove(idx);
+    if (undo_mgr_)
+        undo_mgr_->push(tip_step("Remove data tip", false, idx, snap));
+}
+
 const Axes* DataInteraction::axes_by_node(const Figure& fig, std::uint64_t node)
 {
     if (node == 0)
@@ -922,7 +933,7 @@ void DataInteraction::take_annotation(const StepFigure& on,
         if (!wanted)
             return;
     }
-    // The text is typed after the add, so it is not compared.
+    // Its text and offset may have changed since: only the anchor is compared.
     auto match = [wanted, &snap](const Annotation& a)
     {
         const bool same_axes = wanted ? a.axes.is(wanted) : a.axes.id() == 0;
@@ -939,6 +950,61 @@ void DataInteraction::take_annotation(const StepFigure& on,
             annotations_.remove(i);
             return;
         }
+}
+
+DataInteraction::AnnotationPlace DataInteraction::annotation_place(const Annotation& a)
+{
+    AnnotationPlace place{step_figure(last_figure_), 0};
+    // capture_document gives the axes their node ids.
+    if (const Axes* ax = a.axes.get(); ax && last_figure_ && undo_mgr_)
+    {
+        doc::capture_document(*last_figure_);
+        place.axes_node = ax->node_id();
+    }
+    return place;
+}
+
+void DataInteraction::push_annotation_step(std::string               label,
+                                           const AnnotationPlace&    place,
+                                           size_t                    idx,
+                                           std::optional<Annotation> before,
+                                           std::optional<Annotation> after)
+{
+    if (!undo_mgr_)
+        return;
+    const auto change =
+        [this, alive = alive_.watch(), place, idx](const std::optional<Annotation>& from,
+                                                   const std::optional<Annotation>& to)
+    {
+        if (alive.expired())
+            return;
+        if (from)
+            take_annotation(place.figure, idx, *from, place.axes_node);
+        if (to)
+            restore_annotation(place.figure, idx, *to, place.axes_node);
+    };
+    undo_mgr_->push(UndoAction{std::move(label),
+                               [change, before, after]() { change(after, before); },
+                               [change, before, after]() { change(before, after); },
+                               &UI_STATE_OWNER});
+}
+
+void DataInteraction::set_undo_manager(UndoManager* um)
+{
+    undo_mgr_ = um;
+    annotations_.set_on_edited(
+        [this](size_t                           idx,
+               const std::optional<Annotation>& before,
+               const std::optional<Annotation>& after)
+        {
+            push_annotation_step(!before  ? "Add annotation"
+                                 : !after ? "Remove annotation"
+                                          : "Edit annotation",
+                                 edited_place_,
+                                 idx,
+                                 before,
+                                 after);
+        });
 }
 
 bool DataInteraction::try_toggle_datatip_at_nearest()
@@ -1058,7 +1124,7 @@ bool DataInteraction::on_mouse_click_datatip_only(int    button,
                                                   10.0f);
             if (marker_hit >= 0)
             {
-                markers_.remove(static_cast<size_t>(marker_hit));
+                remove_tip(static_cast<size_t>(marker_hit));
                 return true;
             }
         }
@@ -1107,7 +1173,7 @@ bool DataInteraction::on_mouse_click_datatip_only(int    button,
                                            10.0f);
             if (idx >= 0)
             {
-                markers_.remove(static_cast<size_t>(idx));
+                remove_tip(static_cast<size_t>(idx));
                 return true;
             }
         }
@@ -1120,7 +1186,7 @@ bool DataInteraction::on_mouse_click_datatip_only(int    button,
                                         active_axes_);
             if (idx >= 0)
             {
-                markers_.remove(static_cast<size_t>(idx));
+                remove_tip(static_cast<size_t>(idx));
                 return true;
             }
         }
@@ -1171,7 +1237,7 @@ bool DataInteraction::on_mouse_click(int button, double screen_x, double screen_
                                                   10.0f);
             if (marker_hit >= 0)
             {
-                markers_.remove(static_cast<size_t>(marker_hit));
+                remove_tip(static_cast<size_t>(marker_hit));
                 return true;
             }
         }
@@ -1184,7 +1250,7 @@ bool DataInteraction::on_mouse_click(int button, double screen_x, double screen_
                                                active_axes_);
             if (marker_hit >= 0)
             {
-                markers_.remove(static_cast<size_t>(marker_hit));
+                remove_tip(static_cast<size_t>(marker_hit));
                 return true;
             }
         }
@@ -1213,7 +1279,7 @@ bool DataInteraction::on_mouse_click(int button, double screen_x, double screen_
                                            10.0f);
             if (idx >= 0)
             {
-                markers_.remove(static_cast<size_t>(idx));
+                remove_tip(static_cast<size_t>(idx));
                 return true;
             }
         }
@@ -1226,7 +1292,7 @@ bool DataInteraction::on_mouse_click(int button, double screen_x, double screen_
                                         active_axes_);
             if (idx >= 0)
             {
-                markers_.remove(static_cast<size_t>(idx));
+                remove_tip(static_cast<size_t>(idx));
                 return true;
             }
         }
@@ -1258,12 +1324,7 @@ void DataInteraction::click_marker(size_t idx, int mods)
     // Clicking the only selected tip removes it (the old click-to-toggle).
     if (m->selected && markers_.selected_count() == 1)
     {
-        DataMarker snap = *m;
-        markers_.remove(idx);
-        if (undo_mgr_)
-        {
-            undo_mgr_->push(tip_step("Remove data tip", false, idx, snap));
-        }
+        remove_tip(idx);
         return;
     }
     markers_.select_only(idx);
@@ -1908,34 +1969,10 @@ bool DataInteraction::on_mouse_click_annotate(int button, double screen_x, doubl
         if (idx >= 0)
         {
             const size_t uidx = static_cast<size_t>(idx);
-            Annotation   snap = annotations_.annotations()[uidx];
-            // capture_document gives the axes their node ids; snap.axes is live here.
-            std::uint64_t node = 0;
-            if (const Axes* ax = snap.axes.get(); ax && last_figure_)
-            {
-                doc::capture_document(*last_figure_);
-                node = ax->node_id();
-            }
+            const Annotation      snap  = annotations_.annotations()[uidx];
+            const AnnotationPlace place = annotation_place(snap);
             annotations_.remove(uidx);
-            if (undo_mgr_)
-            {
-                const auto       alive = alive_.watch();
-                const StepFigure on    = step_figure(last_figure_);
-                undo_mgr_->push(UndoAction{"Remove annotation",
-                                           [this, alive, on, uidx, snap, node]()
-                                           {
-                                               if (alive.expired())
-                                                   return;
-                                               restore_annotation(on, uidx, snap, node);
-                                           },
-                                           [this, alive, on, uidx, snap, node]()
-                                           {
-                                               if (alive.expired())
-                                                   return;
-                                               take_annotation(on, uidx, snap, node);
-                                           },
-                                           &UI_STATE_OWNER});
-            }
+            push_annotation_step("Remove annotation", place, uidx, snap, std::nullopt);
             return true;
         }
         return false;
@@ -1957,6 +1994,7 @@ bool DataInteraction::on_mouse_click_annotate(int button, double screen_x, doubl
         {
             // Re-enter editing mode on the clicked annotation with its current text
             annotations_.begin_edit(static_cast<size_t>(hit));
+            edited_place_ = annotation_place(annotations_.annotations()[static_cast<size_t>(hit)]);
             return true;
         }
 
@@ -1965,33 +2003,8 @@ bool DataInteraction::on_mouse_click_annotate(int button, double screen_x, doubl
         const AxisMapping map = active_mapping();
         const size_t      idx =
             annotations_.add(map.to_data_x(screen_x), map.to_data_y(screen_y), active_axes_);
-        if (undo_mgr_)
-        {
-            const Annotation snap = annotations_.annotations()[idx];
-            // capture_document gives the axes their node ids; snap.axes is live here.
-            std::uint64_t node = 0;
-            if (const Axes* ax = snap.axes.get(); ax && last_figure_)
-            {
-                doc::capture_document(*last_figure_);
-                node = ax->node_id();
-            }
-            const auto       alive = alive_.watch();
-            const StepFigure on    = step_figure(last_figure_);
-            undo_mgr_->push(UndoAction{"Add annotation",
-                                       [this, alive, on, idx, snap, node]()
-                                       {
-                                           if (alive.expired())
-                                               return;
-                                           take_annotation(on, idx, snap, node);
-                                       },
-                                       [this, alive, on, idx, snap, node]()
-                                       {
-                                           if (alive.expired())
-                                               return;
-                                           restore_annotation(on, idx, snap, node);
-                                       },
-                                       &UI_STATE_OWNER});
-        }
+        // The undo step comes with the text (AnnotationManager::commit_edit()).
+        edited_place_ = annotation_place(annotations_.annotations()[idx]);
         return true;
     }
 
@@ -2011,9 +2024,10 @@ void DataInteraction::begin_annotation_drag(double screen_x, double screen_y)
                                     active_axes_);
     if (hit >= 0)
     {
-        annotations_.begin_drag(static_cast<size_t>(hit),
-                                static_cast<float>(screen_x),
-                                static_cast<float>(screen_y));
+        const auto idx  = static_cast<size_t>(hit);
+        dragged_before_ = annotations_.annotations()[idx];
+        dragged_index_  = idx;
+        annotations_.begin_drag(idx, static_cast<float>(screen_x), static_cast<float>(screen_y));
     }
 }
 
@@ -2026,6 +2040,16 @@ void DataInteraction::update_annotation_drag(double screen_x, double screen_y)
 void DataInteraction::end_annotation_drag()
 {
     drop_dead_targets();
+    if (const Annotation* moved = annotations_.dragged();
+        moved && dragged_before_
+        && (moved->offset_x != dragged_before_->offset_x
+            || moved->offset_y != dragged_before_->offset_y))
+        push_annotation_step("Move annotation",
+                             annotation_place(*moved),
+                             dragged_index_,
+                             dragged_before_,
+                             *moved);
+    dragged_before_.reset();
     annotations_.end_drag();
 }
 

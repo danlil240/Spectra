@@ -517,6 +517,67 @@ TEST_F(RosTopicProviderTest, HeaderStampPlacesSamples)
     EXPECT_GE(line->x_offset() + line->x_at(0), 0.0);
 }
 
+// Stamps that begin again (a looping bag, a restarted simulation) start plain
+// and computed lines again; one late message does not.
+TEST_F(RosTopicProviderTest, LinesStartAgainWhenTheStampsDo)
+{
+    auto         pub = publisher<geometry_msgs::msg::PointStamped>("/tp/loop");
+    RosLivePlots plots(*core_, origin_ns_);
+    Figure       fig;
+    Figure*      shown[] = {&fig};
+    std::string  error;
+    LineSeries*  plain =
+        plots.plot({.topic = "/tp/loop", .field = "point.x", .time = TimeSource::HeaderStamp},
+                   fig.subplot(1, 2, 1),
+                   error);
+    ASSERT_NE(plain, nullptr) << error;
+    LineSeries* computed = plots.plot({.time       = TimeSource::HeaderStamp,
+                                       .expression = "$x * 2",
+                                       .inputs     = {{"$x", "/tp/loop", "point.x", ""}}},
+                                      fig.subplot(1, 2, 2),
+                                      error);
+    ASSERT_NE(computed, nullptr) << error;
+    ASSERT_TRUE(wait_for([&] { return pub->get_subscription_count() > 0; }));
+
+    const auto send = [&](double t)
+    {
+        geometry_msgs::msg::PointStamped msg;
+        msg.header.stamp.sec     = static_cast<int32_t>(t);
+        msg.header.stamp.nanosec = static_cast<uint32_t>((t - std::floor(t)) * 1e9);
+        msg.point.x              = t;
+        pub->publish(msg);
+    };
+    const auto last = [](const LineSeries& s)
+    { return s.point_count() ? s.y_offset() + s.y_at(s.point_count() - 1) : 0.0; };
+    const auto wait_last = [&](double x)
+    {
+        return wait_for(
+            [&]
+            {
+                plots.tick(shown);
+                return std::abs(last(*plain) - x) < 1e-6
+                       && std::abs(last(*computed) - 2 * x) < 1e-6;
+            });
+    };
+
+    for (int i = 0; i < 20; ++i)
+        send(100.0 + i);
+    ASSERT_TRUE(wait_last(119.0));
+    send(50.0);   // late
+    send(120.0);
+    ASSERT_TRUE(wait_last(120.0));
+    EXPECT_EQ(plain->point_count(), 21u);
+    EXPECT_EQ(computed->point_count(), 21u);
+
+    for (int i = 0; i < 10; ++i)
+        send(100.0 + i);
+    EXPECT_TRUE(wait_last(109.0));
+    EXPECT_LE(plain->point_count(), 10u);
+    EXPECT_GE(plain->point_count(), 8u);
+    EXPECT_LE(computed->point_count(), 10u);
+    EXPECT_GE(computed->point_count(), 8u);
+}
+
 TEST_F(RosTopicProviderTest, XyPairsTheFieldsOfOneMessage)
 {
     auto              pub = publisher<geometry_msgs::msg::PointStamped>("/tp/xy");

@@ -102,6 +102,13 @@ LaunchArgs parse_launch_args(int argc, const char* const* argv);
 // True when @p a and @p b name the same add-on (case does not matter: "px4").
 bool same_addon_name(std::string_view a, std::string_view b);
 
+// Why the add-on @p addon cannot start: the @p rejection of the one of that name in
+// @p installed, or that there is none.
+std::string addon_unavailable_text(
+    std::string_view                                               addon,
+    const std::vector<NativePluginManifest>&                       installed,
+    const std::function<std::string(const NativePluginManifest&)>& rejection);
+
 // Usage text printed by --help.
 std::string launch_usage();
 

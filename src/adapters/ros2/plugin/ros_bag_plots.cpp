@@ -6,6 +6,7 @@
 
 #include <algorithm>
 
+#include "figure_lines.hpp"
 #include "message_introspector.hpp"
 #include "ros_core.hpp"
 #include "ros_live_plots.hpp"
@@ -20,22 +21,14 @@ namespace
 // The line `instance` and its axes in `figures`, or nulls.
 std::pair<LineSeries*, Axes*> find_line(std::span<Figure* const> figures, uint64_t instance)
 {
-    for (Figure* fig : figures)
-    {
-        if (!fig)
-            continue;
-        for (const auto& ax : fig->axes())
-        {
-            if (!ax)
-                continue;
-            for (const auto& s : ax->series())
-            {
-                if (s && s->instance_id() == instance)
-                    return {dynamic_cast<LineSeries*>(s.get()), ax.get()};
-            }
-        }
-    }
-    return {nullptr, nullptr};
+    std::pair<LineSeries*, Axes*> found{nullptr, nullptr};
+    for_each_line(figures,
+                  [&](LineSeries& line, Axes& ax)
+                  {
+                      if (line.instance_id() == instance)
+                          found = {&line, &ax};
+                  });
+    return found;
 }
 
 }   // namespace
@@ -59,14 +52,16 @@ bool RosBagPlots::busy() const
 
 bool RosBagPlots::shows_bag(const Axes& ax) const
 {
-    return bag_.is_open() && bag_generation_ == bag_.generation()
-           && std::any_of(ax.series().begin(),
-                          ax.series().end(),
-                          [&](const auto& s)
-                          {
-                              const auto it = s ? lines_.find(s->instance_id()) : lines_.end();
-                              return it != lines_.end() && !it->second.is_xy();
-                          });
+    if (ax.twin() && shows_bag(*ax.twin()))
+        return true;
+    const std::map<uint64_t, RosPlotSpec>& lines = bag_.lines();
+    return std::any_of(ax.series().begin(),
+                       ax.series().end(),
+                       [&](const auto& s)
+                       {
+                           const auto it = s ? lines.find(s->instance_id()) : lines.end();
+                           return it != lines.end() && !it->second.is_xy();
+                       });
 }
 
 void RosBagPlots::forget_old_bag()
@@ -77,7 +72,6 @@ void RosBagPlots::forget_old_bag()
     if (loader_)
         loader_->cancel();
     pending_.clear();
-    lines_.clear();
 }
 
 bool RosBagPlots::check(const std::string& topic, std::string& field, std::string& error)
@@ -164,10 +158,8 @@ bool RosBagPlots::fill(LineSeries& line, Axes& ax, const RosPlotSpec& wanted, st
 
 const RosPlotSpec* RosBagPlots::spec_of(const LineSeries& line) const
 {
-    if (!bag_.is_open() || bag_generation_ != bag_.generation())
-        return nullptr;
-    const auto it = lines_.find(line.instance_id());
-    return it == lines_.end() ? nullptr : &it->second;
+    const auto it = bag_.lines().find(line.instance_id());
+    return it == bag_.lines().end() ? nullptr : &it->second;
 }
 
 void RosBagPlots::request(uint64_t instance, const RosPlotSpec& spec)
@@ -175,7 +167,7 @@ void RosBagPlots::request(uint64_t instance, const RosPlotSpec& spec)
     if (!loader_)
         loader_ = std::make_unique<BagSeriesLoader>(*core_.introspector());
     std::erase_if(pending_, [&](const Pending& p) { return p.instance == instance; });
-    lines_[instance] = spec;
+    bag_.lines()[instance] = spec;
     Pending p;
     p.instance = instance;
     p.spec     = spec;
@@ -187,13 +179,13 @@ void RosBagPlots::request(uint64_t instance, const RosPlotSpec& spec)
     pending_.push_back(std::move(p));
 }
 
-void RosBagPlots::set_time_source(TimeSource source)
+void RosBagPlots::set_time_source(TimeSource source, std::span<Figure* const> figures)
 {
     forget_old_bag();
-    const std::map<uint64_t, RosPlotSpec> lines = lines_;
+    const std::map<uint64_t, RosPlotSpec> lines = bag_.lines();
     for (const auto& [instance, spec] : lines)
     {
-        if (spec.time == source)
+        if (spec.time == source || !find_line(figures, instance).first)
             continue;
         RosPlotSpec moved = spec;
         moved.time        = source;
@@ -253,8 +245,14 @@ void RosBagPlots::show(LineSeries& line, Axes& ax, const Pending& read)
     line.set_x(std::span<const double>(x));
     line.set_y(std::span<const double>(y));
     // The whole recording, not a following window of live data.
-    ax.presented_buffer(0.0f);
-    ax.auto_fit();
+    for (Axes* a : {&ax, ax.twin_host()})
+    {
+        if (a)
+        {
+            a->presented_buffer(0.0f);
+            a->auto_fit();
+        }
+    }
 }
 
 bool RosBagPlots::tick(std::span<Figure* const> figures, std::string* error)

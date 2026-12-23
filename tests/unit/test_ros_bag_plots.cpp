@@ -165,6 +165,25 @@ TEST_F(RosBagPlotsTest, ExpressionAndXyReadTheirFieldsFromTheBag)
 
 // Bag Info's Plot sends the topic alone (its type is only in the bag): the
 // default field of the recording is plotted, every message of it at once.
+// A tab dragged to another window: its lines are still the open bag's there.
+TEST_F(RosBagPlotsTest, AnotherWindowKnowsTheLinesOfTheBag)
+{
+    open_bag(float64_test_bag::write("bag_plots_moved", "/bag_plots/m", {1, 2, 3}));
+    Figure      fig;
+    std::string error;
+    LineSeries* line =
+        bag_plots_->plot({.topic = "/bag_plots/m", .field = "data"}, fig.subplot(1, 1, 1), error);
+    ASSERT_NE(line, nullptr) << error;
+    ASSERT_TRUE(load({&fig}));
+
+    RosBagPlots other(*core_, *bag_);
+    ASSERT_NE(other.spec_of(*line), nullptr);
+    EXPECT_EQ(other.spec_of(*line)->topic, "/bag_plots/m");
+    EXPECT_TRUE(other.shows_bag(fig.subplot(1, 1, 1)));
+    bag_->close();
+    EXPECT_EQ(other.spec_of(*line), nullptr);
+}
+
 TEST_F(RosBagPlotsTest, BagTopicPlotsTheWholeRecording)
 {
     const auto bag = float64_test_bag::write("bag_plots_whole", "/bag_plots/a", {1, 2, 3, 4});

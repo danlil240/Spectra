@@ -246,6 +246,8 @@ RosStartArgs parse_ros_start_args(const std::vector<std::string>& args)
                               "a number from 1 to " + std::to_string(kMaxGridCells) + " is needed");
             }
         }
+        else if (arg == "--no-native-dialogs")
+            continue;   // spectra's own, read by its main()
         else if (!arg.empty() && arg[0] == '-')
             out.error = "unknown option " + arg;
         else if (looks_like_ros_bag(arg) && positional_bag.empty())
@@ -273,6 +275,7 @@ std::string ros_start_usage(std::string_view program)
     out += "  -w, --window-s SECONDS    time window of the live plots (default 30)\n"
            "  -n, --node-name NAME      name of the ROS node (default spectra_ros)\n"
            "      --rows N, --cols N    subplot grid; the topics fill it one by one\n"
+           "      --no-native-dialogs   ask for files in the window, not with system dialogs\n"
            "      --ros-args ...        arguments for ROS itself (remappings, parameters)\n"
            "  -h, --help                show this text\n";
     return out;

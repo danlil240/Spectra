@@ -75,10 +75,15 @@ summarise the main changes rather than listing every commit.
 - What only the old `spectra-ros` window had: a time window per plot, the plot templates (Compare
   Fields, Multi-Axis, Diagnostics View, Rate Monitor), saving `.spectra-ros-session` files, the
   `ros.export.*` commands with `SPECTRA_ROS_EXPORT_DIR`, the "behind by" note on slow plots, the
-  series controls in Topic Statistics (use the Inspector), and moving a live line to another plot.
-  Importing a session into the open one is now File > Open, which adds its plots. Closing a bag leaves
-  its lines in the plots; they do not turn back to live data. Ctrl+Shift+D copies the plotted data,
-  not Ctrl+C.
+  series controls in Topic Statistics (use the Inspector), a clock per plot (Live Plots sets it for the
+  window), moving a live line to another plot, the scale and offset of lines from a bag, the progress
+  of a loading bag, Clear All Plots, Pause All Scroll (End resumes the plots of a figure), and the menus
+  Recent Bags and Recent Sessions (the start page lists opened bag files). Importing a session into the open one is
+  now File > Open, which adds its plots. Ctrl+Shift+D copies the plotted data, not Ctrl+C.
+- Opening a bag in `spectra-ros` no longer turns the plots on screen into plots of the bag, or changes
+  the panel layout. Live lines stay live, plots still waiting for their topic are filled from the bag, and
+  Bag Playback opens; a bag on the command line still starts with the bag-review layout, unless the
+  last session comes back. Closing a bag leaves its lines in the plots; they do not turn back to live data.
 - The `ros2_demo` example.
 
 ### Fixed
@@ -89,6 +94,7 @@ summarise the main changes rather than listing every commit.
   time could fall further and further behind until the window hung.
 - Opening a ROS 2 `.db3` bag in Spectra with the ROS 2 plugin loaded said "Cannot open" while the
   bag was open in the player, and did not list the bag in the Log Browser.
+- A split bag recording ended without a word when its next file could not be made. It now says so.
 - The folder of a ROS 2 bag recorded as MCAP did not open, only the `.mcap` file in it did.
 - The example launch files in `examples/ros2_launch` passed `--window`, which `spectra-ros` does not
   have, and several topics as one argument it could not read. They now plot what they say; their

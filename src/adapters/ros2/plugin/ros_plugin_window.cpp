@@ -10,6 +10,7 @@
 #include <string_view>
 
 #include "bag_player.hpp"
+#include "figure_lines.hpp"
 #include "plugin_guard.hpp"
 #include "ros2_bridge.hpp"
 #include "ros_bag_plots.hpp"
@@ -218,6 +219,8 @@ void draw_guarded(PluginErrors& errors, const char* where, Fn&& fn)
 RosPluginWindow::RosPluginWindow(RosPlugin& plugin, WindowHost& host) : plugin_(plugin), host_(host)
 {
     plots_ = std::make_unique<RosLivePlots>(plugin_.core(), plugin_.origin_ns());
+    plots_->set_lost_handler([&plugin](uint64_t instance, const RosPlotSpec& spec)
+                             { plugin.add_lost_line(instance, spec); });
     if (RosPluginBag* bag = plugin_.bag())
         bag_plots_ = std::make_unique<RosBagPlots>(plugin_.core(), *bag);
     plots_panel_ = std::make_unique<RosPlotsPanel>(
@@ -369,14 +372,7 @@ RosPluginWindow::RosPluginWindow(RosPlugin& plugin, WindowHost& host) : plugin_(
 RosPluginWindow::~RosPluginWindow()
 {
     PluginErrors& errors = plugin_.errors();
-    // Not when the app closed the figures first: the last write has them.
-    guarded(errors,
-            "ROS last session",
-            [&]
-            {
-                if (!all_figures().empty())
-                    save_last_session();
-            });
+    guarded(errors, "ROS video recording", [&] { video_->stop(); });
     // Nothing of this window is drawn or ticked after this.
     guarded(errors, "ROS detach window", [&] { unregister_all(); });
     // The GPU is idle: the backend frees these once no frame uses them.
@@ -762,6 +758,7 @@ bool RosPluginWindow::background_tick()
     state_tick(now_s);
     update_frame_menu(now_s);
 
+    resume_lost_lines();
     const std::vector<Figure*> shown = host_.shown_figures();
     const std::vector<Figure*> all   = all_figures();
     bool                       fed   = plots_->tick(shown, all);
@@ -881,8 +878,7 @@ void RosPluginWindow::apply_start(const RosStartArgs& start)
     const bool session  = !cfg.session.empty() && open_session(cfg.session);
     const bool restored = !session && cfg.session.empty() && !cfg.no_restore && cfg.topics.empty()
                           && restore_last_session();
-    keeps_last_session_ = true;
-    last_autosave_s_    = steady_seconds();
+    plugin_.keep_last_session();
     if (!session && !cfg.layout.empty())
         show_layout(cfg.layout);
     else if (!session && !restored)
@@ -974,7 +970,7 @@ void RosPluginWindow::set_time_source(TimeSource source)
 {
     plots_->set_time_source(source, all_figures());
     if (bag_plots_)
-        bag_plots_->set_time_source(source);
+        bag_plots_->set_time_source(source, all_figures());
 }
 
 void RosPluginWindow::fill_waiting_from_bag()
@@ -985,25 +981,17 @@ void RosPluginWindow::fill_waiting_from_bag()
     {
         if (!bag_plots_->has(w.spec))
             continue;
-        for (Figure* fig : all_figures())
-        {
-            for (auto& ax : fig->axes_mut())
-            {
-                if (!ax)
-                    continue;
-                for (const auto& s : ax->series())
-                {
-                    auto* line = dynamic_cast<LineSeries*>(s.get());
-                    if (!line || line->instance_id() != w.instance)
-                        continue;
-                    std::string error;
-                    if (bag_plots_->fill(*line, *ax, w.spec, error))
-                        plots_->release(w.instance);
-                    else
-                        set_status(error, true);
-                }
-            }
-        }
+        for_each_line(all_figures(),
+                      [&](LineSeries& line, Axes& ax)
+                      {
+                          if (line.instance_id() != w.instance)
+                              return;
+                          std::string error;
+                          if (bag_plots_->fill(line, ax, w.spec, error))
+                              plots_->release(w.instance);
+                          else
+                              set_status(error, true);
+                      });
     }
 }
 
@@ -1094,25 +1082,20 @@ void RosPluginWindow::export_csv_dialog()
 void RosPluginWindow::export_csv(const std::string& path)
 {
     std::vector<RosCsvLine> lines;
-    const BagPlayer*        player = plugin_.core().bag_player();
-    if (const Figure* fig = host_.figures().active_figure())
-    {
-        for (const auto& ax : fig->axes())
+    const BagPlayer*        player   = plugin_.core().bag_player();
+    Figure*                 active[] = {host_.figures().active_figure()};
+    for_each_line(
+        active,
+        [&](const LineSeries& line, const Axes&)
         {
-            for (size_t i = 0; ax && i < ax->series().size(); ++i)
-            {
-                const auto*        line = dynamic_cast<const LineSeries*>(ax->series()[i].get());
-                const RosPlotSpec* spec = line ? spec_of(*line) : nullptr;
-                if (!spec || spec->is_xy())
-                    continue;
-                const bool from_bag = !plots_->spec_of(*line) && player;
-                lines.push_back(
-                    {line,
-                     line->label(),
-                     from_bag ? player->metadata().start_time_ns : plugin_.origin_ns()});
-            }
-        }
-    }
+            const RosPlotSpec* spec = spec_of(line);
+            if (!spec || spec->is_xy())
+                return;
+            const bool from_bag = !plots_->spec_of(line) && player;
+            lines.push_back({&line,
+                             line.label(),
+                             from_bag ? player->metadata().start_time_ns : plugin_.origin_ns()});
+        });
     const CsvExportResult csv = ros_lines_csv(lines);
     if (!csv.ok)
         host_.toasts().error("CSV export", csv.error);

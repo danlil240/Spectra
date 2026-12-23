@@ -41,16 +41,21 @@ struct RosSavedState
         size_t      axes   = 0;
         size_t      series = 0;
         std::string binding;
+        bool        right = false;   // on the right y axis of `axes`
     };
     std::vector<Line> lines{};
+
+    // The plots of `figures` after those there are.
+    void add_figures(std::vector<RosSession> figures);
 };
 
 std::string to_text(const RosSavedState& state);
 // False with `error` set for text that is not a session.
 bool from_text(const std::string& text, RosSavedState& state, std::string& error);
 
-// The grid and the lines of `figure` that `spec_of` knows, into `session`.
-// True when there was one.
+// The grid and the ROS lines of `figure`, into `session`: those `spec_of`
+// knows, and those that only name what they show (plot_binding()): their bag
+// was closed, or their topic could not be read.  True when there was one.
 using SpecOfFn = std::function<const RosPlotSpec*(const LineSeries&)>;
 bool capture_plots(const Figure& figure, const SpecOfFn& spec_of, RosSession& session);
 

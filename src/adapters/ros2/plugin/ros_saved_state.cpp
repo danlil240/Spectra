@@ -103,6 +103,23 @@ RosPlotSpec spec_of_entry(const ExpressionEntry& entry)
 }
 }   // namespace
 
+void RosSavedState::add_figures(std::vector<RosSession> figures)
+{
+    auto it = figures.begin();
+    if (it != figures.end() && session.subscriptions.empty() && session.expressions.empty())
+    {
+        session.subplot_rows  = it->subplot_rows;
+        session.subplot_cols  = it->subplot_cols;
+        session.link_x        = it->link_x;
+        session.subscriptions = std::move(it->subscriptions);
+        session.expressions   = std::move(it->expressions);
+        ++it;
+    }
+    more_figures.insert(more_figures.end(),
+                        std::make_move_iterator(it),
+                        std::make_move_iterator(figures.end()));
+}
+
 std::string to_text(const RosSavedState& state)
 {
     json out = json::parse(RosSessionManager::serialize(state.session));
@@ -113,10 +130,14 @@ std::string to_text(const RosSavedState& state)
     for (const RosSession& figure : state.more_figures)
         out["more_figures"].push_back(json::parse(RosSessionManager::serialize(figure)));
     for (const RosSavedState::Line& line : state.lines)
-        out["lines"].push_back({{"figure", line.figure},
-                                {"axes", line.axes},
-                                {"series", line.series},
-                                {"binding", line.binding}});
+    {
+        json& saved = out["lines"].emplace_back(json{{"figure", line.figure},
+                                                     {"axes", line.axes},
+                                                     {"series", line.series},
+                                                     {"binding", line.binding}});
+        if (line.right)
+            saved["right_axis"] = true;
+    }
     return out.dump(2);
 }
 
@@ -154,11 +175,68 @@ bool from_text(const std::string& text, RosSavedState& state, std::string& error
                 state.lines.push_back({line.value("figure", size_t{0}),
                                        line.value("axes", size_t{0}),
                                        line.value("series", size_t{0}),
-                                       line.value("binding", std::string{})});
+                                       line.value("binding", std::string{}),
+                                       line.value("right_axis", false)});
         }
     }
     return true;
 }
+
+namespace
+{
+// The ROS lines of `axes`, in cell `slot`.
+bool capture_axes(const Axes& axes, int slot, const SpecOfFn& spec_of, RosSession& session)
+{
+    bool any = false;
+    for (const auto& s : axes.series())
+    {
+        const auto* line = dynamic_cast<const LineSeries*>(s.get());
+        if (!line)
+            continue;
+        const RosPlotSpec*         spec = spec_of(*line);
+        std::optional<RosPlotSpec> named;
+        if (!spec && (named = parse_plot_binding(line->data_binding())))
+            spec = &*named;
+        if (!spec)
+            continue;
+        any = true;
+        if (spec->is_expression())
+        {
+            ExpressionEntry entry;
+            entry.expression   = spec->expression;
+            entry.subplot_slot = slot;
+            entry.right_axis   = axes.is_twin();
+            entry.time_source  = spec->time;
+            entry.style        = style_of(*line, *spec);
+            for (const ExpressionInput& in : spec->inputs)
+                entry.bindings.push_back({in.variable, in.topic, in.field_path, in.type_name});
+            session.expressions.push_back(std::move(entry));
+            continue;
+        }
+        SubscriptionEntry entry;
+        entry.topic        = spec->topic;
+        entry.field_path   = spec->field;
+        entry.subplot_slot = slot;
+        entry.right_axis   = axes.is_twin();
+        entry.time_source  = spec->time;
+        if (spec->is_xy())
+        {
+            entry.axis_mode    = AxisMode::CustomAxes;
+            entry.x_field_path = spec->x_field;
+            entry.y_field_path = spec->field;
+        }
+        entry.style = style_of(*line, *spec);
+        if (const auto y = axes.explicit_ylim())
+        {
+            entry.y_manual = true;
+            entry.y_min    = y->min;
+            entry.y_max    = y->max;
+        }
+        session.subscriptions.push_back(std::move(entry));
+    }
+    return any;
+}
+}   // namespace
 
 bool capture_plots(const Figure& figure, const SpecOfFn& spec_of, RosSession& session)
 {
@@ -167,49 +245,13 @@ bool capture_plots(const Figure& figure, const SpecOfFn& spec_of, RosSession& se
     session.subplot_cols = figure.grid_cols();
     for (size_t i = 0; i < figure.axes().size(); ++i)
     {
-        const Axes* ax = figure.axes()[i].get();
+        const Axes* ax   = figure.axes()[i].get();
+        const int   slot = static_cast<int>(i) + 1;
         if (!ax)
             continue;
-        const int slot = static_cast<int>(i) + 1;
-        for (const auto& s : ax->series())
-        {
-            const auto*        line = dynamic_cast<const LineSeries*>(s.get());
-            const RosPlotSpec* spec = line ? spec_of(*line) : nullptr;
-            if (!spec)
-                continue;
-            any = true;
-            if (spec->is_expression())
-            {
-                ExpressionEntry entry;
-                entry.expression   = spec->expression;
-                entry.subplot_slot = slot;
-                entry.time_source  = spec->time;
-                entry.style        = style_of(*line, *spec);
-                for (const ExpressionInput& in : spec->inputs)
-                    entry.bindings.push_back({in.variable, in.topic, in.field_path, in.type_name});
-                session.expressions.push_back(std::move(entry));
-                continue;
-            }
-            SubscriptionEntry entry;
-            entry.topic        = spec->topic;
-            entry.field_path   = spec->field;
-            entry.subplot_slot = slot;
-            entry.time_source  = spec->time;
-            if (spec->is_xy())
-            {
-                entry.axis_mode    = AxisMode::CustomAxes;
-                entry.x_field_path = spec->x_field;
-                entry.y_field_path = spec->field;
-            }
-            entry.style = style_of(*line, *spec);
-            if (const auto y = ax->explicit_ylim())
-            {
-                entry.y_manual = true;
-                entry.y_min    = y->min;
-                entry.y_max    = y->max;
-            }
-            session.subscriptions.push_back(std::move(entry));
-        }
+        any = capture_axes(*ax, slot, spec_of, session) || any;
+        if (ax->twin())
+            any = capture_axes(*ax->twin(), slot, spec_of, session) || any;
     }
     return any;
 }
@@ -228,7 +270,7 @@ void build_plots(const RosSession& session, Figure& figure, const AddPlotFn& add
     for (int i = 1; i <= rows * cols; ++i)
         figure.subplot(rows, cols, i);
 
-    const auto axes_for = [&](int slot) -> Axes&
+    const auto cell = [&](int slot) -> Axes&
     {
         if (slot >= 1)
             return figure.subplot(rows, cols, std::min(slot, rows * cols));
@@ -240,9 +282,11 @@ void build_plots(const RosSession& session, Figure& figure, const AddPlotFn& add
         }
         return figure.subplot(rows, cols, 1);
     };
+    const auto axes_for = [&](const auto& entry) -> Axes&
+    { return entry.right_axis ? cell(entry.subplot_slot).twinx() : cell(entry.subplot_slot); };
     for (const SubscriptionEntry& entry : session.subscriptions)
     {
-        Axes&             ax   = axes_for(entry.subplot_slot);
+        Axes&             ax   = axes_for(entry);
         const RosPlotSpec spec = spec_of_entry(entry);
         if (LineSeries* line = add(spec, ax))
         {
@@ -254,7 +298,7 @@ void build_plots(const RosSession& session, Figure& figure, const AddPlotFn& add
     for (const ExpressionEntry& entry : session.expressions)
     {
         const RosPlotSpec spec = spec_of_entry(entry);
-        LineSeries*       line = add(spec, axes_for(entry.subplot_slot));
+        LineSeries*       line = add(spec, axes_for(entry));
         if (!line)
             continue;
         if (!entry.label.empty() && entry.style.label.empty())

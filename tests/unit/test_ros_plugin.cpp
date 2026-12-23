@@ -227,13 +227,44 @@ class RosPluginTest : public ::testing::Test
             return nullptr;
         return dynamic_cast<LineSeries*>(fig->axes_mut()[0]->series_mut()[0].get());
     }
-    // Publishes on `topic` and passes window i until `line` has samples.
-    bool receives(int i, const std::string& topic, const LineSeries& line)
+    // What the lines of window i show, figure by figure.
+    using Bindings = std::vector<std::vector<std::string>>;
+    Bindings bindings(int i)
+    {
+        Bindings out;
+        for (const FigureId id : ui_[i]->fig_mgr->figure_ids())
+        {
+            out.emplace_back();
+            for (const auto& ax : ui_[i]->fig_mgr->get_figure(id)->axes())
+                for (const auto& s : ax->series())
+                    out.back().push_back(s->data_binding());
+        }
+        return out;
+    }
+    // A session with one figure per topic, each with the topic's `field`.
+    std::string session_file(const std::vector<std::string>& topics,
+                             const std::string&              field = "data")
+    {
+        const auto figure = [&](const std::string& topic)
+        {
+            return R"("version": 3, "subplot_rows": 1, "subplot_cols": 1, "subscriptions": )"
+                   R"([{"topic": ")"
+                   + topic + R"(", "field_path": ")" + field + R"(", "subplot_slot": 1}])";
+        };
+        std::string text = "{" + figure(topics.at(0)) + R"(, "more_figures": [)";
+        for (size_t i = 1; i < topics.size(); ++i)
+            text += (i > 1 ? ", {" : "{") + figure(topics[i]) + "}";
+        const std::string path = (config_ / "test.spectra-ros-session").string();
+        std::ofstream(path) << text << "]}";
+        return path;
+    }
+    // Publishes on `topic` and passes window i until `line` has `count` samples.
+    bool receives(int i, const std::string& topic, const LineSeries& line, size_t count = 3)
     {
         auto       node  = rclcpp::Node::make_shared("ros_plugin_receives_pub");
         auto       pub   = node->create_publisher<std_msgs::msg::Float64>(topic, 10);
         const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-        while (line.point_count() < 3 && std::chrono::steady_clock::now() < until)
+        while (line.point_count() < count && std::chrono::steady_clock::now() < until)
         {
             std_msgs::msg::Float64 msg;
             msg.data = 2.0;
@@ -241,7 +272,7 @@ class RosPluginTest : public ::testing::Test
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
             pass(i);
         }
-        return line.point_count() >= 3;
+        return line.point_count() >= count;
     }
 
     WindowHost& window(int i)
@@ -660,6 +691,148 @@ TEST_F(RosPluginTest, LastSessionComesBackUnlessTopicsAreNamed)
     EXPECT_TRUE(errors(0).empty());
 }
 
+// Every figure of a session is a tab of its own, also with --topics and when
+// it comes back as the last session.
+TEST_F(RosPluginTest, FiguresOfASessionStayApart)
+{
+    host_.args = std::vector<std::string>{"--session",
+                                          session_file({"/ros_two/a", "/ros_two/b"}),
+                                          "--topics",
+                                          "/ros_two/c:data"};
+    load().attach_window(window(0));
+    pass(0);
+    const Bindings all = {{"ros:///ros_two/a#data"},
+                          {"ros:///ros_two/b#data"},
+                          {"ros:///ros_two/c#data"}};
+    EXPECT_EQ(bindings(0), all);
+    loader_->detach_window(*hosts_[0]);
+    loader_->shutdown();
+
+    host_.args = std::vector<std::string>{};
+    load().attach_window(window(1));
+    pass(1);
+    EXPECT_EQ(bindings(1), all);
+    EXPECT_TRUE(errors(1).empty());
+}
+
+TEST_F(RosPluginTest, LastSessionHasThePlotsOfEveryWindow)
+{
+    host_.args                 = std::vector<std::string>{"--topics", "/ros_win/a:data"};
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    loader.attach_window(window(1));
+    pass(0);
+    pass(1);
+    EXPECT_TRUE(host_.files_.open(2, session_file({"/ros_win/b", "/ros_win/c"})));
+    pass(1);
+    ui_[0]->app_shell->panels().set_visible("ros.node_graph", true);
+    loader.shutdown();
+
+    host_.args = std::vector<std::string>{};
+    load().attach_window(window(0));
+    pass(0);
+    EXPECT_EQ(bindings(0),
+              (Bindings{{"ros:///ros_win/a#data"},
+                        {"ros:///ros_win/b#data"},
+                        {"ros:///ros_win/c#data"}}));
+    const auto shown = shown_panels(0);   // of the first window
+    EXPECT_EQ(std::count(shown.begin(), shown.end(), "ros.node_graph"), 1);
+
+    // The plots of a window that closes while the app goes on are gone.
+    loader_->attach_window(window(1));
+    pass(1);
+    EXPECT_TRUE(host_.files_.open(2, session_file({"/ros_win/d"})));
+    pass(1);
+    ASSERT_EQ(bindings(1).size(), 1u);
+    loader_->detach_window(*hosts_[1]);
+    pass(0);
+    loader_->shutdown();
+    load().attach_window(window(1));
+    pass(1);
+    EXPECT_EQ(bindings(1).size(), 3u);
+}
+
+// Off and on again in the Plugins panel: nothing is opened twice, and the last
+// session goes on being kept.
+TEST_F(RosPluginTest, LastSessionSurvivesTheSwitch)
+{
+    host_.args                 = std::vector<std::string>{"--topics", "/ros_switch/a:data"};
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    pass(0);
+    ui_[0]->app_shell->panels().set_visible("ros.node_graph", true);
+    const auto panels = shown_panels(0);
+    ASSERT_TRUE(loader.set_enabled("ROS 2", false));
+    pass(0);
+    ASSERT_TRUE(loader.set_enabled("ROS 2", true));
+    pass(0);
+    EXPECT_EQ(bindings(0), (Bindings{{"ros:///ros_switch/a#data"}}));
+    EXPECT_EQ(shown_panels(0), panels);
+    EXPECT_TRUE(host_.files_.open(1, session_file({"/ros_switch/b"})));
+    pass(0);
+    loader.shutdown();
+
+    host_.args = std::vector<std::string>{};
+    load().attach_window(window(1));
+    pass(1);
+    EXPECT_EQ(bindings(1), (Bindings{{"ros:///ros_switch/a#data"}, {"ros:///ros_switch/b#data"}}));
+}
+
+// A plot that cannot be read this time (its message package is not sourced, say)
+// is still part of the session.
+TEST_F(RosPluginTest, PlotsThatFailStayInTheLastSession)
+{
+    host_.args = std::vector<std::string>{"--topics", "/ros_fail/a:nope", "/ros_fail/a:data"};
+    load().attach_window(window(0));
+    pass(0);
+    const auto& series = ui_[0]->fig_mgr->active_figure()->axes()[0]->series();
+    ASSERT_EQ(series.size(), 2u);
+    // Waited for its topic and failed.
+    ASSERT_TRUE(receives(0, "/ros_fail/a", dynamic_cast<LineSeries&>(*series[1])));
+    // Fails at once: the topic is known by now.
+    EXPECT_TRUE(host_.files_.open(1, session_file({"/ros_fail/a"}, "nope")));
+    pass(0);
+    const Bindings all = {{"ros:///ros_fail/a#nope", "ros:///ros_fail/a#data"},
+                          {"ros:///ros_fail/a#nope"}};
+    EXPECT_EQ(bindings(0), all);
+    loader_->shutdown();
+
+    host_.args = std::vector<std::string>{};
+    load().attach_window(window(1));
+    pass(1);
+    EXPECT_EQ(bindings(1), all);
+}
+
+// A tab dragged to another window, and the add-on switched off and on: the
+// lines go on with the samples they have.
+TEST_F(RosPluginTest, LiveLinesGoOnInAnotherWindow)
+{
+    host_.args                 = std::vector<std::string>{"--topics", "/ros_move/a:data"};
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    loader.attach_window(window(1));
+    pass(0);
+    LineSeries* line = first_line(0);
+    ASSERT_NE(line, nullptr);
+    ASSERT_TRUE(receives(0, "/ros_move/a", *line));
+
+    const FigureId id = ui_[0]->fig_mgr->active_index();
+    ui_[1]->fig_mgr->add_figure(id, ui_[0]->fig_mgr->remove_figure(id));
+    pass(0);
+    pass(1);
+    const size_t moved = line->point_count();
+    ASSERT_GE(moved, 3u);
+    EXPECT_TRUE(receives(1, "/ros_move/a", *line, moved + 3));
+
+    ASSERT_TRUE(loader.set_enabled("ROS 2", false));
+    ASSERT_TRUE(loader.set_enabled("ROS 2", true));
+    pass(1);
+    const size_t back = line->point_count();
+    ASSERT_GE(back, moved);
+    EXPECT_TRUE(receives(1, "/ros_move/a", *line, back + 3));
+    EXPECT_EQ(loader.status()[0].problem, "");
+}
+
 // A plugin of the main app restores nothing and writes no session.
 TEST_F(RosPluginTest, MainAppKeepsNoLastSession)
 {
@@ -771,6 +944,36 @@ TEST_F(RosPluginTest, ShownSceneStartsWithAGrid)
     const auto saved = ui_[0]->addon_settings.capture(AddonSettings::Target::File);
     ASSERT_EQ(saved.count("ROS 2"), 1u);
     EXPECT_NE(saved.at("ROS 2").find("\"grid\""), std::string::npos);
+}
+
+// The displays are the process's: a change in one window is no edit of the
+// file that is open in another.
+TEST_F(RosPluginTest, DisplaysOfOneWindowDoNotModifyAnother)
+{
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    loader.attach_window(window(1));
+    const auto next_check = [&]
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+        pass(0);
+        pass(1);
+    };
+    pass(0);
+    pass(1);
+    next_check();
+    next_check();
+    ASSERT_FALSE(ui_[1]->document.is_modified());
+    const auto settings = [](const std::string& displays) -> AddonSettings::Map
+    { return {{"ROS 2", R"({"version": 3, "scene": {"displays": [)" + displays + "]}}"}}; };
+    ui_[0]->addon_settings.restore(settings(R"({"type_id": "grid"}, {"type_id": "grid"})"));
+    next_check();
+    EXPECT_FALSE(ui_[1]->document.is_modified());
+    EXPECT_FALSE(ui_[0]->document.is_modified());   // it was opened, not edited
+    // The window that shows them does watch them.
+    ui_[1]->addon_settings.restore(settings(""));
+    next_check();
+    EXPECT_TRUE(ui_[0]->document.is_modified());
 }
 
 TEST_F(RosPluginTest, FilesWithoutRosStoreNothingOfIt)
@@ -942,6 +1145,25 @@ TEST_F(RosPluginTest, StartBagIsOpenedAndItsTopicsPlotted)
     EXPECT_EQ(loader.status()[0].problem, "");
 }
 
+TEST_F(RosPluginTest, PlotsOfAClosedBagStayInTheLastSession)
+{
+    const auto bag = float64_test_bag::write("plugin_closed", "/b/closed", {1, 2, 3});
+    ASSERT_FALSE(bag.storage.empty());
+    host_.args = std::vector<std::string>{bag.folder, "--topics", "/b/closed"};
+    load().attach_window(window(0));
+    pass(0);
+    const Bindings all = {{"ros:///b/closed#data"}};
+    ASSERT_EQ(bindings(0), all);
+    ui_[0]->cmd_registry.execute("ros.close_bag");
+    pass(0);
+    loader_->shutdown();
+
+    host_.args = std::vector<std::string>{};
+    load().attach_window(window(1));
+    pass(1);
+    EXPECT_EQ(bindings(1), all);
+}
+
 // A plot waiting for a live topic is answered by a bag that has it.
 TEST_F(RosPluginTest, WaitingPlotIsFilledFromABagOpenedLater)
 {
@@ -951,10 +1173,14 @@ TEST_F(RosPluginTest, WaitingPlotIsFilledFromABagOpenedLater)
     NativePluginLoader& loader = load();
     loader.attach_window(window(0));
     pass(0);
-    const auto& ax = *ui_[0]->fig_mgr->active_figure()->axes()[0];
+    auto& ax = *ui_[0]->fig_mgr->active_figure()->axes_mut()[0];
     ASSERT_EQ(ax.series().size(), 1u);
     const auto* line = dynamic_cast<const LineSeries*>(ax.series()[0].get());
     ASSERT_NE(line, nullptr);
+    // One on the right y axis waits like the others.
+    LineSeries& right = ax.twinx().line();
+    right.set_data_binding("ros:///b/wait#data");
+    ui_[0]->cmd_registry.execute("ros.reconnect_plots");
     host_.files_.open(1, bag.storage);
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (line->point_count() < 3 && std::chrono::steady_clock::now() < until)
@@ -962,8 +1188,10 @@ TEST_F(RosPluginTest, WaitingPlotIsFilledFromABagOpenedLater)
         pass(0);
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
+    pass(0);
     EXPECT_EQ(line->point_count(), 3u);
     EXPECT_EQ(line->label(), "/b/wait/data");
+    EXPECT_EQ(right.point_count(), 3u);
 }
 
 // Space plays the bag while one is open, and does what it did before after.
@@ -1028,6 +1256,43 @@ TEST_F(RosPluginTest, RecordCommandStartsAndStops)
         bags += entry.path().filename().string().rfind("rosbag2_", 0) == 0;
     EXPECT_EQ(bags, 1);
     EXPECT_EQ(loader.status()[0].problem, "");
+    setenv("HOME", keep.c_str(), 1);
+    fs::remove_all(home);
+}
+
+// Switched off, nobody would see the recording or could stop it.
+TEST_F(RosPluginTest, SwitchingOffEndsTheRecording)
+{
+    namespace fs        = std::filesystem;
+    const fs::path home = fs::temp_directory_path() / "spectra_plugin_record_off_home";
+    fs::remove_all(home);
+    fs::create_directories(home);
+    const char*       old_home = std::getenv("HOME");
+    const std::string keep     = old_home ? old_home : "";
+    setenv("HOME", home.c_str(), 1);
+
+    auto                node = rclcpp::Node::make_shared("ros_plugin_record_off_pub");
+    auto                pub  = node->create_publisher<std_msgs::msg::Float64>("/ros_record/b", 10);
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    auto recording   = [&] { return ui_[0]->app_shell->status_bar().plugin_segment_count() == 1; };
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!recording() && std::chrono::steady_clock::now() < until)
+    {
+        ui_[0]->cmd_registry.execute("ros.toggle_recording");
+        pass(0);
+        if (!recording())
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    ASSERT_TRUE(recording());
+    ASSERT_TRUE(loader.set_enabled("ROS 2", false));
+    int closed = 0;   // a bag gets its metadata when it is closed
+    for (const auto& entry : fs::directory_iterator(home))
+        closed += fs::exists(entry.path() / "metadata.yaml");
+    EXPECT_EQ(closed, 1);
+    ASSERT_TRUE(loader.set_enabled("ROS 2", true));
+    pass(0);
+    EXPECT_FALSE(recording());
     setenv("HOME", keep.c_str(), 1);
     fs::remove_all(home);
 }

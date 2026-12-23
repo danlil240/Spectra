@@ -791,6 +791,31 @@ TEST_F(FigureManagerTest, QueueCreate)
     EXPECT_EQ(mgr.count(), 2u);
 }
 
+// A restored session queues all of its figures in one frame.
+TEST_F(FigureManagerTest, EachQueuedCallbackGetsAFigureOfItsOwn)
+{
+    FigureManager         mgr(registry_);
+    std::vector<FigureId> made;
+    for (int i = 0; i < 3; ++i)
+        mgr.queue_create([&](FigureId id) { made.push_back(id); });
+    EXPECT_TRUE(mgr.process_pending());
+    EXPECT_EQ(mgr.count(), 4u);
+    ASSERT_EQ(made.size(), 3u);
+    EXPECT_NE(made[0], made[1]);
+    EXPECT_NE(made[1], made[2]);
+    EXPECT_NE(made[0], made[2]);
+    EXPECT_EQ(mgr.active_index(), made[2]);
+    EXPECT_FALSE(mgr.process_pending());
+
+    // One queued from a callback comes with the next call.
+    mgr.queue_create([&](FigureId) { mgr.queue_create([&](FigureId id) { made.push_back(id); }); });
+    EXPECT_TRUE(mgr.process_pending());
+    EXPECT_EQ(made.size(), 3u);
+    EXPECT_TRUE(mgr.process_pending());
+    EXPECT_EQ(made.size(), 4u);
+    EXPECT_EQ(mgr.count(), 6u);
+}
+
 TEST_F(FigureManagerTest, QueueClose)
 {
     FigureManager mgr(registry_);

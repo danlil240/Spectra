@@ -70,8 +70,8 @@ class RosBagPlots
     // What a line of the open bag shows; null for any other line.
     const RosPlotSpec* spec_of(const LineSeries& line) const;
 
-    // The lines of the open bag are read again, placed by `source`.
-    void set_time_source(TimeSource source);
+    // The lines of the open bag in `figures` are read again, placed by `source`.
+    void set_time_source(TimeSource source, std::span<Figure* const> figures);
 
     // Once per main-loop pass: fills the lines whose field was read, in
     // `figures`.  True when a line was filled (it needs a redraw).  A field
@@ -106,7 +106,6 @@ class RosBagPlots
     RosPluginBag&                    bag_;
     std::unique_ptr<BagSeriesLoader> loader_;   // made on the first plot
     std::vector<Pending>             pending_;
-    std::map<uint64_t, RosPlotSpec>  lines_;   // Series::instance_id() of the open bag's
     uint64_t                         bag_generation_ = 0;
 };
 

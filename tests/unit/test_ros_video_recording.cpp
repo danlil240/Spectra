@@ -130,6 +130,36 @@ TEST_F(RosVideoRecordingTest, StopKeepsWhatWasRecorded)
     EXPECT_EQ(done_, 1);
 }
 
+// Its window closes, or the add-on is switched off.
+TEST_F(RosVideoRecordingTest, GoingAwayKeepsWhatWasRecorded)
+{
+    std::string error;
+    {
+        RosVideoRecording video(actions());
+        ASSERT_TRUE(
+            video.start({(dir_ / "b.gif").string(), RosVideoFormat::Gif, 10.0, 60.0}, error))
+            << error;
+        video.tick(0.3);
+    }
+    ASSERT_TRUE(fs::exists(dir_ / "b.gif"));
+    EXPECT_GT(fs::file_size(dir_ / "b.gif"), 0u);
+}
+
+// "~/..." is what the field suggests.
+TEST_F(RosVideoRecordingTest, TildeIsTheHomeFolder)
+{
+    const char*       env  = std::getenv("HOME");
+    const std::string home = env ? env : "";
+    ::setenv("HOME", dir_.c_str(), 1);
+    RosVideoRecording video(actions());
+    std::string       error;
+    EXPECT_TRUE(video.start({"~/c.gif", RosVideoFormat::Gif, 10.0, 60.0}, error)) << error;
+    video.tick(0.1);
+    video.stop();
+    ::setenv("HOME", home.c_str(), 1);
+    EXPECT_TRUE(fs::exists(dir_ / "c.gif"));
+}
+
 TEST_F(RosVideoRecordingTest, SaysWhyItCannotRecord)
 {
     RosVideoRecording video(actions());

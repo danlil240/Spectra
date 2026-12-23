@@ -105,6 +105,9 @@ struct SubscriptionEntry
     // >0 = 1-based slot of the grid
     int subplot_slot{0};
 
+    // On the right y axis of that plot (Axes::twinx()).
+    bool right_axis{false};
+
     // Per-plot scroll/time-window override (seconds).
     // 0 = inherit from global time_window_s.
     double time_window_s{0.0};
@@ -157,6 +160,9 @@ struct ExpressionEntry
 
     // 0 = a plot of its own; >0 = 1-based slot of the grid.
     int subplot_slot{0};
+
+    // On the right y axis of that plot.
+    bool right_axis{false};
 
     // Which clock places the input samples, and the look of the series.
     TimeSource       time_source{TimeSource::Receive};

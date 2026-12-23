@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <spectra/axes.hpp>
 #include <spectra/camera.hpp>
 #include <spectra/figure.hpp>
@@ -15,6 +16,7 @@
 #include <utility>
 
 #include "bag_player.hpp"
+#include "figure_lines.hpp"
 #include "plugin_guard.hpp"
 #include "ros_bag_plots.hpp"
 #include "ros_expressions.hpp"
@@ -39,7 +41,6 @@ namespace spectra::adapters::ros2
 namespace
 {
 constexpr double kSettingsCheckS = 1.0;
-constexpr double kAutosaveS      = 5.0;
 
 std::optional<std::string> read_text(const std::string& path)
 {
@@ -49,43 +50,6 @@ std::optional<std::string> read_text(const std::string& path)
     return std::string(std::istreambuf_iterator<char>(in), {});
 }
 
-// Never leaves a half-written file under `path`.
-bool write_text(const std::string& path, const std::string& text)
-{
-    std::error_code ec;
-    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
-    const std::string part = path + ".tmp";
-    {
-        std::ofstream out(part, std::ios::binary | std::ios::trunc);
-        out << text;
-        out.close();
-        if (!out)
-            return false;
-    }
-    std::filesystem::rename(part, path, ec);
-    return !ec;
-}
-
-template <class Fn>
-void for_each_line(const std::vector<Figure*>& figures, Fn&& fn)
-{
-    for (Figure* fig : figures)
-    {
-        for (auto& ax : fig->axes_mut())
-        {
-            for (Axes* a : {ax.get(), ax ? ax->twin() : nullptr})
-            {
-                if (!a)
-                    continue;
-                for (const auto& s : a->series())
-                {
-                    if (auto* line = dynamic_cast<LineSeries*>(s.get()))
-                        fn(*line, *a);
-                }
-            }
-        }
-    }
-}
 }   // namespace
 
 const RosPlotSpec* RosPluginWindow::spec_of(const LineSeries& line) const
@@ -133,7 +97,7 @@ RosSavedState RosPluginWindow::capture_settings() const
     return state;
 }
 
-RosSavedState RosPluginWindow::capture_session()
+RosSavedState RosPluginWindow::capture_session() const
 {
     RosSavedState state = capture_settings();
     RosSession&   s     = state.session;
@@ -149,9 +113,14 @@ RosSavedState RosPluginWindow::capture_session()
                           columns.show_subs,
                           columns.show_bw};
 
-    const SpecOfFn known = [this](const LineSeries& line) { return spec_of(line); };
-    s.link_x             = false;
-    bool first           = true;
+    s.link_x = false;
+    return state;
+}
+
+std::vector<RosSession> RosPluginWindow::capture_figures()
+{
+    const SpecOfFn          known = [this](const LineSeries& line) { return spec_of(line); };
+    std::vector<RosSession> out;
     for (const Figure* fig : all_figures())
     {
         RosSession plots;
@@ -160,18 +129,9 @@ RosSavedState RosPluginWindow::capture_session()
         plots.link_x = std::ranges::any_of(
             fig->axes(),
             [&](const auto& ax) { return ax && host_.axis_links().is_linked(ax.get()); });
-        if (!std::exchange(first, false))
-        {
-            state.more_figures.push_back(std::move(plots));
-            continue;
-        }
-        s.subplot_rows  = plots.subplot_rows;
-        s.subplot_cols  = plots.subplot_cols;
-        s.link_x        = plots.link_x;
-        s.subscriptions = std::move(plots.subscriptions);
-        s.expressions   = std::move(plots.expressions);
+        out.push_back(std::move(plots));
     }
-    return state;
+    return out;
 }
 
 void RosPluginWindow::apply_settings(const RosSavedState& state)
@@ -238,7 +198,7 @@ void RosPluginWindow::apply_settings(const RosSavedState& state)
     }
 }
 
-void RosPluginWindow::apply_session(const RosSavedState& state)
+void RosPluginWindow::apply_panels(const RosSavedState& state)
 {
     const RosSession& s = state.session;
 #ifdef SPECTRA_USE_IMGUI
@@ -254,7 +214,12 @@ void RosPluginWindow::apply_session(const RosSavedState& state)
                                                  .show_subs = s.topic_monitor.show_subs,
                                                  .show_bw   = s.topic_monitor.show_bw});
     apply_settings(state);
+}
 
+void RosPluginWindow::apply_session(const RosSavedState& state)
+{
+    apply_panels(state);
+    const RosSession&       s       = state.session;
     std::vector<RosSession> figures = state.more_figures;
     figures.insert(figures.begin(), s);
     for (const RosSession& plots : figures)
@@ -267,7 +232,16 @@ void RosPluginWindow::apply_session(const RosSavedState& state)
                 build_plots(plots,
                             fig,
                             [this](const RosPlotSpec& spec, Axes& ax)
-                            { return add_plot(spec, {}, ax); });
+                            {
+                                if (LineSeries* line = add_plot(spec, {}, ax))
+                                    return line;
+                                // Kept empty: the next start may be able to
+                                // plot it (with the type's workspace sourced).
+                                LineSeries& line = ax.line();
+                                line.label(plot_label(spec));
+                                line.set_data_binding(plot_binding(spec));
+                                return &line;
+                            });
                 if (plots.link_x)
                     link_time_axes(fig);
             });
@@ -279,10 +253,9 @@ void RosPluginWindow::link_time_axes(Figure& fig)
     std::vector<Axes*> linked;
     for (auto& ax : fig.axes_mut())
     {
-        const auto xy = [this](const auto& s)
+        const auto xy = [](const auto& s)
         {
-            const auto*        line = dynamic_cast<const LineSeries*>(s.get());
-            const RosPlotSpec* spec = line ? spec_of(*line) : nullptr;
+            const auto spec = parse_plot_binding(s->data_binding());
             return spec && spec->is_xy();
         };
         if (ax && std::ranges::none_of(ax->series(), xy))
@@ -327,19 +300,6 @@ bool RosPluginWindow::restore_last_session()
     return true;
 }
 
-void RosPluginWindow::save_last_session()
-{
-    if (!keeps_last_session_)
-        return;
-    std::string text = to_text(capture_session());
-    if (text == last_session_)
-        return;
-    const std::string path = RosSessionManager::default_autosave_path();
-    if (!write_text(path, text))
-        SPECTRA_LOG_WARN("ros", "Could not write {}", path);
-    last_session_ = std::move(text);   // also after a failure: one message
-}
-
 std::string RosPluginWindow::file_settings(AddonSettings::Target target)
 {
     // A file is not of this add-on unless something of it is in the window.
@@ -377,7 +337,9 @@ void RosPluginWindow::restore_file_settings(const std::string& text)
     {
         if (saved.figure >= figures.size() || saved.axes >= figures[saved.figure]->axes().size())
             continue;
-        auto& ax = figures[saved.figure]->axes_mut()[saved.axes];
+        Axes* ax = figures[saved.figure]->axes_mut()[saved.axes].get();
+        if (ax && saved.right)
+            ax = ax->twin();
         if (ax && saved.series < ax->series().size())
             ax->series_mut()[saved.series]->set_data_binding(saved.binding);
     }
@@ -400,11 +362,14 @@ std::vector<RosSavedState::Line> RosPluginWindow::saved_lines()
         const auto& axes = figures[f]->axes();
         for (size_t a = 0; a < axes.size(); ++a)
         {
-            for (size_t s = 0; axes[a] && s < axes[a]->series().size(); ++s)
+            for (const Axes* ax : {axes[a].get(), axes[a] ? axes[a]->twin() : nullptr})
             {
-                const std::string& uri = axes[a]->series()[s]->data_binding();
-                if (parse_plot_binding(uri))
-                    out.push_back({f, a, s, uri});
+                for (size_t s = 0; ax && s < ax->series().size(); ++s)
+                {
+                    const std::string& uri = ax->series()[s]->data_binding();
+                    if (parse_plot_binding(uri))
+                        out.push_back({f, a, s, uri, ax->is_twin()});
+                }
             }
         }
     }
@@ -432,6 +397,23 @@ void RosPluginWindow::reconnect_saved_plots()
                   });
     if (count == 0)
         host_.toasts().info("No saved ROS plots to reconnect", "");
+}
+
+void RosPluginWindow::resume_lost_lines()
+{
+    std::map<uint64_t, RosPlotSpec>& lost = plugin_.lost_lines();
+    if (lost.empty())
+        return;
+    for_each_line(all_figures(),
+                  [&](LineSeries& line, Axes& ax)
+                  {
+                      const auto entry = lost.extract(line.instance_id());
+                      if (entry.empty() || spec_of(line))
+                          return;
+                      std::string error;
+                      if (!plots_->resume(line, ax, entry.mapped(), error))
+                          set_status(error, true);
+                  });
 }
 
 BindingResult RosPluginWindow::bind_line(LineSeries& line, Axes& ax, const RosPlotSpec& spec)
@@ -462,7 +444,7 @@ BindingResult RosPluginWindow::resolve_binding(const std::string& uri,
     Figure*       fig = host_.figures().get_figure(figure);
     if (!fig)
         return result;
-    for_each_line({fig},
+    for_each_line({&fig, 1},
                   [&](LineSeries& line, Axes& ax)
                   {
                       if (&line == &series)
@@ -480,29 +462,25 @@ std::string RosPluginWindow::watched_settings() const
     s.camera_pose       = {};
     s.bag_path.clear();
     s.fixed_frame.clear();
-    if (s.displays.size() == 1 && s.displays[0].type_id == "grid")
+    if (!watches_displays_ || (s.displays.size() == 1 && s.displays[0].type_id == "grid"))
         s.displays.clear();
     return to_text(state);
 }
 
 void RosPluginWindow::state_tick(double now_s)
 {
-    if (now_s - last_settings_check_s_ >= kSettingsCheckS)
+    if (now_s - last_settings_check_s_ < kSettingsCheckS)
+        return;
+    last_settings_check_s_ = now_s;
+    const bool  displays   = plugin_.scene_owner() == this;
+    const bool  other      = std::exchange(watches_displays_, displays) != displays;
+    std::string now        = watched_settings();
+    if (watched_settings_.empty() || other)
+        watched_settings_ = std::move(now);
+    else if (now != watched_settings_)
     {
-        last_settings_check_s_ = now_s;
-        std::string now        = watched_settings();
-        if (watched_settings_.empty())
-            watched_settings_ = std::move(now);
-        else if (now != watched_settings_)
-        {
-            watched_settings_ = std::move(now);
-            host_.file_settings_changed();
-        }
-    }
-    if (now_s - last_autosave_s_ >= kAutosaveS)
-    {
-        last_autosave_s_ = now_s;
-        save_last_session();
+        watched_settings_ = std::move(now);
+        host_.file_settings_changed();
     }
 }
 

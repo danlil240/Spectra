@@ -236,6 +236,19 @@ bool same_addon_name(std::string_view a, std::string_view b)
                       { return std::tolower(x) == std::tolower(y); });
 }
 
+std::string addon_unavailable_text(
+    std::string_view                                               addon,
+    const std::vector<NativePluginManifest>&                       installed,
+    const std::function<std::string(const NativePluginManifest&)>& rejection)
+{
+    for (const NativePluginManifest& m : installed)
+    {
+        if (same_addon_name(m.name, addon))
+            return "the add-on " + m.name + " cannot start: " + rejection(m);
+    }
+    return "the add-on " + std::string(addon) + " is not installed";
+}
+
 std::string launch_usage()
 {
     return "Usage: spectra [OPTIONS] [FILE...]\n"

@@ -28,6 +28,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <span>
@@ -104,6 +105,14 @@ class RosLivePlots
     // Feeds the empty `line` of `ax` instead of adding one (the line of a
     // layout), waiting for its topics.  False when it cannot be plotted.
     bool bind(LineSeries& line, Axes& ax, const RosPlotSpec& spec, std::string& error);
+    // As bind(), for a line that was live and whose samples stay: they go on.
+    bool resume(LineSeries& line, Axes& ax, const RosPlotSpec& spec, std::string& error);
+    // Told of a live line that is no longer in the window's figures (its tab
+    // went to another window, say), and of every one when this goes.
+    void set_lost_handler(std::function<void(uint64_t instance, const RosPlotSpec& spec)> lost)
+    {
+        lost_ = std::move(lost);
+    }
     // Every topic it reads has a known type.
     bool topics_known(const RosPlotSpec& spec) const;
     // What a live line shows; null for any other line.
@@ -198,6 +207,7 @@ class RosLivePlots
         double             last_t   = 0.0;   // on the plots' time base
         int64_t            last_ns  = 0;     // node clock
         bool               has_last = false;
+        int                behind   = 0;   // samples in a row well before last_t
         // XY: samples whose other half has not come yet, and the time of each
         // point, for the history.
         std::deque<FieldSample> x_queue;
@@ -218,13 +228,16 @@ class RosLivePlots
     bool make_feed(const RosPlotSpec& spec, const Axes& ax, Feed& feed, std::string& error);
     void attach(LineSeries& line, Axes& ax, Feed feed);
     // Subscribes the feed's topics (their types are known), starts the fields.
-    bool    connect(Feed& feed, std::string& error);
-    void    connect_waiting(std::span<Figure* const> figures);
-    void    follow_live(Axes& ax);
-    size_t  pump(LineSeries& s, Axes& ax, Feed& feed);
-    size_t  pump_time(LineSeries& s, Feed& feed);
-    size_t  pump_xy(LineSeries& s, Feed& feed);
-    size_t  pump_expression(LineSeries& s, Feed& feed);
+    bool   connect(Feed& feed, std::string& error);
+    void   connect_waiting(std::span<Figure* const> figures);
+    void   follow_live(Axes& ax);
+    size_t pump(LineSeries& s, Axes& ax, Feed& feed);
+    size_t pump_time(LineSeries& s, Feed& feed);
+    size_t pump_xy(LineSeries& s, Feed& feed);
+    size_t pump_expression(LineSeries& s, Feed& feed);
+    // A sample at `x` can go after the last one.  Time going back clears the
+    // line first; a late sample is left out (false).
+    bool    in_order(LineSeries& s, Feed& feed, double x);
     void    append(LineSeries& s, Feed& feed, double x, double y);
     double  sample_time(const FieldSample& sample, TimeSource source) const;
     int64_t node_now_ns() const;
@@ -238,6 +251,8 @@ class RosLivePlots
     double                                  history_s_{kDefaultHistorySeconds};
     TimeSource                              time_{TimeSource::Receive};
     std::string                             error_;
+
+    std::function<void(uint64_t, const RosPlotSpec&)> lost_;
 };
 
 }   // namespace spectra::adapters::ros2

@@ -2,9 +2,6 @@
 
 #include <algorithm>
 #include <chrono>
-#ifndef _WIN32
-    #include <poll.h>
-#endif
 
 #include "python_message_handler.hpp"
 
@@ -161,11 +158,9 @@ bool windows_ready(const DaemonContext& ctx, uint64_t id)
     {
         if (!is_window(c) || !shown_by(ctx, c, id))
             continue;
-#ifndef _WIN32   // the backend's loop does not run on Windows
-        pollfd p{c.conn->fd(), POLLOUT, 0};
-        if (::poll(&p, 1, 0) != 1 || (p.revents & POLLOUT) == 0)
+        ipc::PollSocket window{.fd = c.conn->fd(), .want_write = true};
+        if (ipc::poll_sockets({&window, 1}, 0) < 1 || !window.writable)
             return false;
-#endif
     }
     return true;
 }
@@ -411,6 +406,19 @@ void redistribute_orphaned_figures(DaemonContext& ctx, const std::vector<uint64_
                                 figs.empty() ? 0 : figs[0]);
             break;
         }
+    }
+}
+
+void end_apps_without_windows(DaemonContext& ctx)
+{
+    for (auto& c : ctx.clients)
+    {
+        // A window that is still starting has its figures already.
+        if (c.app_figures.empty() || ctx.graph.any_in_window(c.app_figures))
+            continue;
+        c.app_figures.clear();
+        if (c.conn && c.conn->is_open())
+            send_close_window(*c.conn, c.window_id, ctx.graph.session_id(), "windows_closed");
     }
 }
 

@@ -33,15 +33,15 @@ Every route needs a working Vulkan 1.2 driver (Mesa, NVIDIA, AMD, Intel, or Molt
 A machine with no GPU can use Mesa's software driver (`mesa-vulkan-drivers` on Ubuntu,
 lavapipe/llvmpipe). It works but is slow, and Spectra logs a warning that says so.
 
-**Python (Linux x86_64, macOS):**
+**Python (Linux x86_64, macOS, Windows x64):**
 
 ```bash
 pip install spectra-plot      # Python API, the spectra app, spectra-backend
 spectra --version
 ```
 
-No compiler or Vulkan SDK is needed. Native Windows Python is not supported: use WSL2, where
-WSLg shows the windows.
+No compiler or Vulkan SDK is needed. The Windows package does not contain the app, so there is no
+`spectra` command; its installer is on the releases page.
 
 **C++ on Ubuntu 22.04 / 24.04 / 26.04:** add the APT repository and install the `spectra`
 package. It contains the app, the headers, the static libraries and the CMake package.
@@ -298,7 +298,7 @@ the command list, a client without MCP support, and how to get through file dial
 | No Vulkan device at all | Install a Vulkan driver (`mesa-vulkan-drivers` on Ubuntu). Check with `vulkaninfo --summary`. |
 | "cannot open a window: no display found" | Headless machine: use `SPECTRA_DISPLAY=inline` and `savefig`. |
 | `spectra-backend native binary not found` | Install the `spectra-plot` wheel or the apt package, or set `SPECTRA_BACKEND_PATH`. |
-| Python on native Windows fails | Not supported; use WSL2. |
+| "this PC has no Vulkan (vulkan-1.dll)" | Install or update the graphics driver. |
 | `find_package(spectra)` cannot find Vulkan | `sudo apt install libvulkan-dev`. |
 | A topic plot stays empty | The topic name must match exactly; list topics in the app's Topics panel. Python's `subscribe_topic` needs the publisher to have declared the topic first. |
 | `import spectra` works but `sp.plot` is missing | Broken install: Python found an empty `spectra` folder. Check `spectra.__file__` (it must not be `None`), then `pip install --force-reinstall spectra-plot`. |

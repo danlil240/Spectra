@@ -546,6 +546,18 @@ class _target_axes:
 atexit.register(_state.shutdown)
 
 
+def _no_windows() -> str:
+    """Why the easy API's session opens no windows ("" when it does)."""
+    from ._launcher import LOCAL_HAS_NO_WINDOWS, default_transport
+
+    session = _state._session
+    if session is None:
+        local = default_transport() == "local"
+    else:
+        local = getattr(session, "_local", False)
+    return LOCAL_HAS_NO_WINDOWS if local else ""
+
+
 def _display_problem() -> str:
     """Why no window can open on this machine ("" when one can).
 
@@ -555,6 +567,9 @@ def _display_problem() -> str:
     import os
     import sys
 
+    no_windows = _no_windows()
+    if no_windows:
+        return no_windows
     if sys.platform.startswith(("win", "cygwin", "darwin")):
         return ""
     if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
@@ -626,6 +641,8 @@ def tab(title: str = ""):
 
     if _inline.is_inline():
         _inline.track(fig)  # no windows (or tabs) inline: shown as its own image
+    elif _no_windows():
+        _state._pending_show.add(id(fig))   # a figure to save; sp.show() says why
     # If previous figure has a window_id, show new figure in that window (as tab)
     elif prev_fig is not None and prev_fig._window_id != 0:
         fig.show(window_id=prev_fig._window_id)
@@ -2776,6 +2793,13 @@ def live(
                 t += dt
                 pacer.pace(session)
         finally:
+            # Else the figure's window goes on redrawing at the frame rate, also
+            # one that shows it again later.
+            if not _state._shutting_down:
+                try:
+                    session._request(P.REQ_ANIM_STOP, codec.encode_req_anim_stop(fig_obj._id))
+                except Exception:
+                    pass   # the figure or the session is closed
             session._live_thread_count -= 1
             log.info("live thread stopped (count=%d)", session._live_thread_count)
 
@@ -2862,7 +2886,8 @@ def show(block: bool = True):
     it displays the pending figures as images under the cell and returns
     immediately; outside Jupyter it does nothing (headless mode).
 
-    Raises ``RuntimeError`` when no window can open (no X11/Wayland display).
+    Raises ``RuntimeError`` when no window can open: no X11/Wayland display, or
+    a session that draws in this process (``SPECTRA_TRANSPORT=local``).
     """
     from . import _inline
 

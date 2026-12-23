@@ -5,6 +5,8 @@
 #include <fstream>
 #include <vector>
 
+#include "core/utf8_path.hpp"
+
 // Suppress warnings in third-party STB headers
 #if defined(__clang__)
     #pragma clang diagnostic push
@@ -40,13 +42,13 @@ bool ImageExporter::write_png(const std::string& path,
     {
         return false;
     }
+    std::vector<uint8_t> png = write_png_to_memory(rgba_data, width, height);
+    if (png.size() < 33)
+        return false;
     if (dpi > 0.0f)
     {
-        // stb writes no pHYs chunk: encode to memory and insert one right
-        // after IHDR (8-byte signature + 25-byte IHDR chunk).
-        std::vector<uint8_t> png = write_png_to_memory(rgba_data, width, height);
-        if (png.size() < 33)
-            return false;
+        // stb writes no pHYs chunk: insert one right after IHDR (8-byte
+        // signature + 25-byte IHDR chunk).
         const auto ppm = static_cast<uint32_t>(std::lround(static_cast<double>(dpi) / 0.0254));
         std::array<uint8_t, 21> chunk{0, 0, 0, 9, 'p', 'H', 'Y', 's'};
         auto                    put_be32 = [](uint8_t* at, uint32_t v)
@@ -68,21 +70,10 @@ bool ImageExporter::write_png(const std::string& path,
         }
         put_be32(&chunk[17], ~crc);
         png.insert(png.begin() + 33, chunk.begin(), chunk.end());
-        std::ofstream out(path, std::ios::binary | std::ios::trunc);
-        out.write(reinterpret_cast<const char*>(png.data()),
-                  static_cast<std::streamsize>(png.size()));
-        return out.good();
     }
-
-    // stbi_write_png expects: path, w, h, channels, data, stride_in_bytes
-    // RGBA = 4 channels, stride = width * 4
-    int result = stbi_write_png(path.c_str(),
-                                static_cast<int>(width),
-                                static_cast<int>(height),
-                                4,
-                                rgba_data,
-                                static_cast<int>(width * 4));
-    return result != 0;
+    std::ofstream out(path_from_utf8(path), std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
+    return out.good();
 }
 
 std::vector<uint8_t> ImageExporter::write_png_to_memory(const uint8_t* rgba_data,
@@ -100,6 +91,7 @@ std::vector<uint8_t> ImageExporter::write_png_to_memory(const uint8_t* rgba_data
         vec->insert(vec->end(), bytes, bytes + size);
     };
 
+    // RGBA = 4 channels, stride = width * 4
     stbi_write_png_to_func(write_cb,
                            &result,
                            static_cast<int>(width),

@@ -183,6 +183,7 @@ def test_no_display_show_raises_and_easy_plot_warns_once(session, monkeypatch):
 def test_display_check_only_applies_to_x11_platforms(monkeypatch):
     monkeypatch.delenv("DISPLAY", raising=False)
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.setenv("SPECTRA_TRANSPORT", "socket")
     for platform in ("win32", "darwin"):
         monkeypatch.setattr(sys, "platform", platform)
         assert easy._display_problem() == ""
@@ -190,6 +191,25 @@ def test_display_check_only_applies_to_x11_platforms(monkeypatch):
     assert "no display" in easy._display_problem()
     monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
     assert easy._display_problem() == ""
+
+
+def test_a_session_without_windows_says_so_once_and_show_raises(session, monkeypatch):
+    session._local = True
+    monkeypatch.setattr(easy._state, "_warned_no_display", False)
+    with pytest.warns(RuntimeWarning, match="has no windows"):
+        sp.plot([1, 2, 3])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        sp.plot([3, 2, 1])
+        sp.tab("second")
+        sp.plot([1, 2])
+        sp.savefig("out.png")
+        plt.plot([1, 2])
+    assert session.figures[1].saved
+    assert [f.shown for f in session.figures] == [0] * len(session.figures)
+    for opens_a_window in (sp.show, plt.show, sp.use_window):
+        with pytest.raises(RuntimeError, match="savefig"):
+            opens_a_window()
 
 
 @pytest.mark.parametrize("value", ["inline", "headless", "agg"])
@@ -239,6 +259,24 @@ def test_live_sets_title_and_label_and_stops_on_error(session, capsys):
     err = capsys.readouterr().err
     assert err.count("the callback raised an exception") == 1 and "boom" in err
     easy.stop_live()
+
+
+@pytest.mark.parametrize("window_closes", [False, True])
+def test_a_live_plot_that_ends_lets_the_window_rest(session, window_closes):
+    from spectra import _protocol as P
+
+    sent = []
+    session._request = lambda kind, *a, **k: sent.append(kind) or {}
+
+    def update(t):
+        if window_closes:
+            session.figures[0]._visible = False
+
+    sp.live(update, fps=200, duration=10.0 if window_closes else 0.02)
+    easy._state._live_threads[-1].join(timeout=2.0)
+    # The window redraws at the frame rate until it is told to stop.
+    assert [k for k in sent if k in (P.REQ_ANIM_START, P.REQ_ANIM_STOP)] == [
+        P.REQ_ANIM_START, P.REQ_ANIM_STOP]
 
 
 def test_live_animates_the_current_3d_axes(session, capsys):

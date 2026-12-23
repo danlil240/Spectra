@@ -6,19 +6,29 @@ name: Python wheels
 #
 # One wheel per platform (py3-none, see wheel.py-api in pyproject.toml): the
 # wheel holds no Python extension module, only the Python package and the
-# desktop app, daemon, agent and Linux runtime. cibuildwheel builds it once with the
-# oldest Python, then installs and tests that same wheel on every listed version.
+# desktop app, daemon, agent and library (Windows: without the app). cibuildwheel
+# builds it once with the oldest Python, then installs and tests that same wheel on
+# every listed version.
 
 on:
   workflow_call:
+  workflow_dispatch:
   pull_request:
     paths:
       - pyproject.toml
       - CMakeLists.txt
       - cmake/spectra_app_exports.map
       - src/agent/main.cpp
+      - src/daemon/process_manager.cpp
+      - src/ipc/transport.cpp
+      - src/platform/win32_process.cpp
       - python/spectra/_cli.py
       - python/spectra/_embed.py
+      - python/spectra/_launcher.py
+      - python/spectra/_transport.py
+      - python/spectra/_windows.py
+      - src/daemon/figure_export.cpp
+      - .github/actions/install-lavapipe-windows/action.yml
       - .github/workflows/wheels.yml
       - .github/scripts/check_wheel.py
 
@@ -35,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15-intel, macos-15]
+        os: [ubuntu-24.04, macos-15-intel, macos-15, windows-2022]
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -100,6 +110,43 @@ jobs:
           sudo cp "$src/glslang/build/StandAlone/glslang" /usr/local/bin/glslangValidator
           glslangValidator --version | head -1
 
+      - name: Install Vulkan SDK (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ver = "1.4.304.1"
+          $url = "https://sdk.lunarg.com/sdk/download/$ver/windows/VulkanSDK-$ver-Installer.exe"
+          Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP\VulkanSDK.exe"
+          Start-Process -FilePath "$env:RUNNER_TEMP\VulkanSDK.exe" -Args "--accept-licenses --default-answer --confirm-command install" -Wait
+          $sdkPath = "C:\VulkanSDK\$ver"
+          echo "VULKAN_SDK=$sdkPath" >> $env:GITHUB_ENV
+          echo "$sdkPath\Bin" >> $env:GITHUB_PATH
+
+      # Ninja with cl needs the MSVC environment (as in ci.yml's build-windows).
+      - name: Load the MSVC x64 environment (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" `
+            -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
+          $old = @($env:PATH -split ';')
+          cmd /c "`"$vcvars`" >nul && set" | ForEach-Object {
+            if ($_ -notmatch '^([^=]+)=(.*)$') { return }
+            $name = $Matches[1]; $value = $Matches[2]
+            if ($name -ieq 'PATH') {
+              $value -split ';' | Where-Object { $_ -and ($old -notcontains $_) } |
+                Out-File -FilePath $env:GITHUB_PATH -Append
+            } elseif ([Environment]::GetEnvironmentVariable($name) -ne $value) {
+              "$name=$value" | Out-File -FilePath $env:GITHUB_ENV -Append
+            }
+          }
+
+      # The runner has no GPU.
+      - name: Install lavapipe (Windows)
+        if: runner.os == 'Windows'
+        uses: ./.github/actions/install-lavapipe-windows
+
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
@@ -114,8 +161,8 @@ jobs:
           CIBW_BUILD: "cp39-* cp310-* cp311-* cp312-* cp313-*"
           CIBW_SKIP: "*-musllinux_* *-manylinux_i686 *-win32 pp*"
           CIBW_BUILD_VERBOSITY: 1
-          # No GPU in the test environment: import + version check, and verify the
-          # multiproc binaries are bundled at spectra/_bin/.
+          # No GPU in the test environment: import + version check, and verify
+          # what the wheel bundles.
           CIBW_TEST_COMMAND: >-
             python -c "import spectra, sys; print(spectra.__version__)" &&
             python {project}/.github/scripts/check_wheel.py {project}/version.txt
@@ -161,9 +208,48 @@ jobs:
             CFLAGS="-mmacosx-version-min=15.0"
             CXXFLAGS="-mmacosx-version-min=15.0"
             CMAKE_ARGS="-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0"
+          CIBW_ENVIRONMENT_WINDOWS: >
+            CMAKE_GENERATOR=Ninja
+            CC=cl
+            CXX=cl
           # (CIBW_BUILD_MACOS / CIBW_REPAIR_MACOS / *_MACOS_ARM64 were removed: they are
           # not cibuildwheel options and were silently ignored, so macOS wheels have
           # always used the default delocate repair, which stays unchanged.)
+
+      # From the installed wheel, outside the checkout.  The Linux wheel gets its
+      # render test in the release workflow (wheel-smoke-linux).
+      - name: Use the wheel (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python -m venv "$env:RUNNER_TEMP\venv"
+          $python = "$env:RUNNER_TEMP\venv\Scripts\python.exe"
+          & $python -m pip install (Get-Item wheelhouse\*win_amd64.whl).FullName pytest numpy Pillow
+          if ($LASTEXITCODE) { exit 1 }
+          Set-Location $env:RUNNER_TEMP
+          & $python -I "$env:GITHUB_WORKSPACE\python\tests\wheel_smoke.py"
+          if ($LASTEXITCODE) { exit 1 }
+          # The tests import the checkout's Python code; the library is the wheel's.
+          $env:SPECTRA_EMBED_LIB = & $python -I -c "from spectra import _embed; print(_embed._find_library())"
+          $env:SPECTRA_BACKEND_PATH = & $python -I -c "from spectra import _launcher; print(_launcher._find_backend_binary())"
+          $env:SPECTRA_NO_NATIVE_DIALOGS = "1"
+          $env:SPECTRA_CONFIG_DIR = "$env:RUNNER_TEMP\spectra-config"
+          Set-Location "$env:GITHUB_WORKSPACE\python"
+          & $python -m pytest -q -rs tests/test_ipc_roundtrip.py tests/test_set_properties_backend.py `
+            tests/test_embed.py tests/test_embed_set_properties.py tests/test_easy_embed.py `
+            tests/test_windows_compat.py tests/test_launcher.py tests/test_windows_window.py
+          exit $LASTEXITCODE
+
+      # Not on the Intel runner: Metal aborts on its virtual GPU while MoltenVK
+      # starts (vkCreateInstance), so no Vulkan program can run there.  The test
+      # command above still loads that wheel's library and builds a figure.
+      - name: Save figures with the wheel (macOS, Apple Silicon)
+        if: runner.os == 'macOS' && runner.arch == 'ARM64'
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install wheelhouse/*.whl
+          cd "$RUNNER_TEMP"
+          venv/bin/python -I "$GITHUB_WORKSPACE/python/tests/wheel_smoke.py" --library
 
       - name: Upload wheels
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

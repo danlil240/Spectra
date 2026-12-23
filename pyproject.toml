@@ -2,7 +2,8 @@
 #
 # Built with scikit-build-core: a regular build (`pip wheel .`, `pip install .`,
 # cibuildwheel) compiles the C++ tree and bundles the app, daemon
-# and window agent into `spectra/_bin/` inside the wheel.
+# and window agent into `spectra/_bin/` inside the wheel (on Windows without the
+# app).
 #
 # Pure-Python development (no C++ build; the launcher then finds the backend in
 # ./build/ or via $SPECTRA_BACKEND_PATH):
@@ -40,6 +41,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Visualization",
     "Operating System :: POSIX :: Linux",
     "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
     "Framework :: Jupyter",
     "Typing :: Typed",
 ]
@@ -87,12 +89,12 @@ cmake.args = [
 wheel.packages = ["python/spectra"]
 # One wheel per platform for every Python 3 version (py3-none-<platform>): the
 # wheel holds no Python extension module, only Python code and the bundled
-# programs (plus the Linux runtime, also loaded with ctypes). Python >= 3.9
+# programs and library (loaded with ctypes). Python >= 3.9
 # still comes from requires-python.
 wheel.py-api = "py3"
 # Only install the CMake "python_wheel" component (programs in
-# spectra/_bin/, the private runtime in spectra/_lib/ on
-# Linux). Headers, static libs, CMake config, man pages, desktop files etc.
+# spectra/_bin/, the library in spectra/_lib/).
+# Headers, static libs, CMake config, man pages, desktop files etc.
 # belong to the system/dev install, not the wheel.
 install.components = ["python_wheel"]
 # Developer leftovers that must never end up in a wheel.
@@ -105,12 +107,21 @@ sdist.exclude = [
     "dist",
 ]
 
-# Linux wheels ship libspectra_wheel.so (spectra/_lib/) for the in-process
-# EmbedSurface API and the Jupyter widget. macOS wheels do not yet: the embed
-# library has never been built or tested on macOS in CI. Windows wheels are not
-# built at all (see .github/workflows/release.yml).
+# spectra/_lib/ holds the library behind EmbedSurface, the Jupyter widget and
+# Session(transport="local"): libspectra_wheel.so on Linux (the programs share
+# it), libspectra_embed.dylib on macOS, spectra_embed.dll on Windows.
 [[tool.scikit-build.overrides]]
 if.platform-system = "linux"
+inherit.cmake.args = "append"
+cmake.args = ["-DSPECTRA_BUILD_EMBED_SHARED=ON"]
+
+[[tool.scikit-build.overrides]]
+if.platform-system = "darwin"
+inherit.cmake.args = "append"
+cmake.args = ["-DSPECTRA_BUILD_EMBED_SHARED=ON"]
+
+[[tool.scikit-build.overrides]]
+if.platform-system = "win32"
 inherit.cmake.args = "append"
 cmake.args = ["-DSPECTRA_BUILD_EMBED_SHARED=ON"]
 

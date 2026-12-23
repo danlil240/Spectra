@@ -17,6 +17,7 @@ using pid_t = int;
 #endif
 
 #include "../ipc/message.hpp"
+#include "../platform/win32_process.hpp"
 
 namespace spectra::daemon
 {
@@ -28,6 +29,9 @@ struct ProcessEntry
     ipc::WindowId window_id = ipc::INVALID_WINDOW;
     std::string   socket_path;
     bool          alive = true;
+#ifdef _WIN32
+    platform::ChildProcess process;
+#endif
 };
 
 // Manages spawning and tracking of window-agent processes.
@@ -63,6 +67,10 @@ class ProcessManager
 
     // Get all tracked process entries.
     std::vector<ProcessEntry> all_processes() const;
+
+    // Ask every agent to end.  On Windows there is nothing to send: an agent
+    // ends by itself when the backend closes its connection.
+    void terminate_all() const;
 
     // Remove a process entry by PID.
     void remove_process(pid_t pid);

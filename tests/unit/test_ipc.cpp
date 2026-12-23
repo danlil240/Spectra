@@ -335,7 +335,28 @@ TEST(IpcMessage, MagicBytes)
 // Transport: UDS Server/Client + Handshake
 // ═══════════════════════════════════════════════════════════════════════════════
 
-#ifdef __linux__
+#if defined(__linux__) || defined(_WIN32)
+
+    #ifdef _WIN32
+        #ifndef NOMINMAX
+            #define NOMINMAX
+        #endif
+        #ifndef WIN32_LEAN_AND_MEAN
+            #define WIN32_LEAN_AND_MEAN
+        #endif
+        #include <windows.h>
+        #include <sddl.h>
+        #include <process.h>
+        #define getpid _getpid
+    #endif
+
+// A socket path of this process in the directory Spectra uses.
+static std::string socket_path(const std::string& name)
+{
+    const std::string dir = runtime_dir();
+    std::filesystem::create_directories(dir);
+    return dir + "/spectra-" + name + "-" + std::to_string(::getpid()) + ".sock";
+}
 
 TEST(IpcTransport, DefaultSocketPath)
 {
@@ -347,7 +368,7 @@ TEST(IpcTransport, DefaultSocketPath)
 
 TEST(IpcTransport, ServerListenAndClose)
 {
-    std::string sock_path = "/tmp/spectra-test-" + std::to_string(::getpid()) + ".sock";
+    std::string sock_path = socket_path("test");
     Server      server;
     ASSERT_TRUE(server.listen(sock_path));
     EXPECT_TRUE(server.is_listening());
@@ -361,7 +382,7 @@ TEST(IpcTransport, ServerListenAndClose)
 
 TEST(IpcTransport, ServerRefusesToReplaceRegularFile)
 {
-    std::string path = "/tmp/spectra-test-file-" + std::to_string(::getpid()) + ".sock";
+    std::string path = socket_path("test-file");
     {
         std::ofstream out(path);
         out << "keep me";
@@ -375,6 +396,7 @@ TEST(IpcTransport, ServerRefusesToReplaceRegularFile)
     std::string   contents;
     std::getline(in, contents);
     EXPECT_EQ(contents, "keep me");
+    in.close();   // Windows does not remove an open file
 
     server.close();
     std::filesystem::remove(path);
@@ -382,7 +404,7 @@ TEST(IpcTransport, ServerRefusesToReplaceRegularFile)
 
 TEST(IpcTransport, ServerDoubleClose)
 {
-    std::string sock_path = "/tmp/spectra-test-dbl-" + std::to_string(::getpid()) + ".sock";
+    std::string sock_path = socket_path("test-dbl");
     Server      server;
     ASSERT_TRUE(server.listen(sock_path));
     server.close();
@@ -393,13 +415,46 @@ TEST(IpcTransport, ServerDoubleClose)
 TEST(IpcTransport, ClientConnectRefused)
 {
     // No server listening — connect should fail
-    auto conn = Client::connect("/tmp/spectra-nonexistent-" + std::to_string(::getpid()) + ".sock");
+    auto conn = Client::connect(socket_path("nonexistent"));
     EXPECT_EQ(conn, nullptr);
 }
 
+    #ifdef _WIN32
+TEST(IpcTransport, ClientRefusesASocketWhoseOwnerIsHidden)
+{
+    const std::string path = socket_path("hidden");
+    Server            server;
+    ASSERT_TRUE(server.listen(path));
+    ASSERT_NE(Client::connect(path), nullptr);
+
+    // Everything is allowed but READ_CONTROL.  The entry for "owner rights" (OW)
+    // takes away that the owner may always read it.
+    PSECURITY_DESCRIPTOR access = nullptr;
+    ASSERT_TRUE(::ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;0x1d01ff;;;OW)",
+                                                                       SDDL_REVISION_1,
+                                                                       &access,
+                                                                       nullptr));
+    HANDLE file = ::CreateFileW(std::filesystem::path(path).c_str(),
+                                WRITE_DAC,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                nullptr,
+                                OPEN_EXISTING,
+                                FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+                                nullptr);
+    ASSERT_NE(file, INVALID_HANDLE_VALUE);
+    EXPECT_TRUE(::SetKernelObjectSecurity(file, DACL_SECURITY_INFORMATION, access));
+    ::CloseHandle(file);
+    ::LocalFree(access);
+
+    EXPECT_EQ(Client::connect(path), nullptr);
+    server.close();
+    ::DeleteFileW(std::filesystem::path(path).c_str());   // close() cannot tell that it is its own
+}
+    #endif
+
 TEST(IpcTransport, ConnectionSendRecv)
 {
-    std::string sock_path = "/tmp/spectra-test-sr-" + std::to_string(::getpid()) + ".sock";
+    std::string sock_path = socket_path("test-sr");
     Server      server;
     ASSERT_TRUE(server.listen(sock_path));
 
@@ -461,7 +516,7 @@ TEST(IpcTransport, ConnectionSendRecv)
 
 TEST(IpcTransport, FullHandshake)
 {
-    std::string sock_path = "/tmp/spectra-test-hs-" + std::to_string(::getpid()) + ".sock";
+    std::string sock_path = socket_path("test-hs");
     Server      server;
     ASSERT_TRUE(server.listen(sock_path));
 
@@ -522,7 +577,7 @@ TEST(IpcTransport, FullHandshake)
 
 TEST(IpcTransport, ConnectionClosedRecvReturnsNullopt)
 {
-    std::string sock_path = "/tmp/spectra-test-cls-" + std::to_string(::getpid()) + ".sock";
+    std::string sock_path = socket_path("test-cls");
     Server      server;
     ASSERT_TRUE(server.listen(sock_path));
 
@@ -569,7 +624,7 @@ TEST(IpcTransport, RecvOnClosedConnection)
 TEST(IpcTransport, FullMultiWindowFlow)
 {
     // Simulate: backend + 2 agents, close agent 1 → figures redistributed to agent 2
-    std::string sock_path = "/tmp/spectra-test-mw-" + std::to_string(::getpid()) + ".sock";
+    std::string sock_path = socket_path("test-mw");
     Server      server;
     ASSERT_TRUE(server.listen(sock_path));
 
@@ -639,7 +694,124 @@ TEST(IpcTransport, FullMultiWindowFlow)
     server.close();
 }
 
-#endif   // __linux__
+// ─── Waiting on sockets ──────────────────────────────────────────────────────
+
+TEST(IpcTransport, PollSeesConnectionsDataAndTheEnd)
+{
+    const std::string path = socket_path("test-poll");
+    Server            server;
+    ASSERT_TRUE(server.listen(path));
+
+    PollSocket listening{.fd = server.listen_fd()};
+    EXPECT_EQ(poll_sockets({&listening, 1}, 0), 0);
+    EXPECT_FALSE(listening.readable);
+
+    auto client = Client::connect(path);
+    ASSERT_NE(client, nullptr);
+    EXPECT_EQ(poll_sockets({&listening, 1}, 1000), 1);
+    EXPECT_TRUE(listening.readable);
+    auto accepted = server.try_accept();
+    ASSERT_NE(accepted, nullptr);
+
+    // Nothing sent: writable, not readable.  The entry without a socket is skipped.
+    PollSocket both[2] = {{.fd = accepted->fd(), .want_write = true}, {.fd = -1}};
+    EXPECT_EQ(poll_sockets(both, 0), 1);
+    EXPECT_TRUE(both[0].writable);
+    EXPECT_FALSE(both[0].readable);
+    EXPECT_FALSE(both[1].readable || both[1].writable || both[1].closed);
+
+    Message msg;
+    msg.header.type = MessageType::EVT_HEARTBEAT;
+    ASSERT_TRUE(client->send(msg));
+    PollSocket peer{.fd = accepted->fd()};
+    EXPECT_EQ(poll_sockets({&peer, 1}, 1000), 1);
+    EXPECT_TRUE(peer.readable);
+    EXPECT_FALSE(peer.closed);
+    EXPECT_TRUE(accepted->recv().has_value());
+    EXPECT_EQ(poll_sockets({&peer, 1}, 0), 0);
+
+    // A peer that is gone is readable too: recv() reports the end at once.
+    client->close();
+    EXPECT_EQ(poll_sockets({&peer, 1}, 1000), 1);
+    EXPECT_TRUE(peer.readable);
+    EXPECT_TRUE(peer.closed);
+    EXPECT_FALSE(accepted->recv().has_value());
+}
+
+TEST(IpcTransport, PollWithoutSocketsWaits)
+{
+    PollSocket none;
+    const auto start = std::chrono::steady_clock::now();
+    EXPECT_EQ(poll_sockets({&none, 1}, 30), 0);
+    EXPECT_GE(std::chrono::steady_clock::now() - start, std::chrono::milliseconds(25));
+}
+
+// Windows rounds a wait up to its next clock tick, 15.6 ms apart, unless it is
+// asked for a finer clock.
+TEST(IpcTransport, AShortPollIsShort)
+{
+    const std::string path = socket_path("test-short");
+    Server            server;
+    ASSERT_TRUE(server.listen(path));
+    std::vector<std::chrono::steady_clock::duration> waits;
+    for (int i = 0; i < 21; ++i)
+    {
+        PollSocket listening{.fd = server.listen_fd()};
+        const auto start = std::chrono::steady_clock::now();
+        EXPECT_EQ(poll_sockets({&listening, 1}, 5), 0);
+        waits.push_back(std::chrono::steady_clock::now() - start);
+    }
+    std::sort(waits.begin(), waits.end());
+    EXPECT_LT(waits[10], std::chrono::milliseconds(12));
+}
+
+TEST(IpcTransport, TryAcceptedConnectionWaitsForItsMessage)
+{
+    const std::string path = socket_path("test-late");
+    Server            server;
+    ASSERT_TRUE(server.listen(path));
+    EXPECT_EQ(server.try_accept(), nullptr);
+    auto client = Client::connect(path);
+    ASSERT_NE(client, nullptr);
+    auto accepted = server.try_accept();
+    ASSERT_NE(accepted, nullptr);
+
+    std::thread late(
+        [&]
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            Message msg;
+            msg.header.type = MessageType::EVT_HEARTBEAT;
+            client->send(msg);
+        });
+    EXPECT_TRUE(accepted->recv().has_value());
+    late.join();
+}
+
+TEST(IpcTransport, RecvTimesOut)
+{
+    const std::string path = socket_path("test-timeout");
+    Server            server;
+    ASSERT_TRUE(server.listen(path));
+    auto client = Client::connect(path);
+    ASSERT_NE(client, nullptr);
+    client->set_recv_timeout_ms(30);
+    EXPECT_FALSE(client->recv().has_value());
+    EXPECT_FALSE(client->is_open());
+}
+
+TEST(IpcTransport, ServerRefusesAPathInUse)
+{
+    const std::string path = socket_path("test-inuse");
+    Server            first;
+    ASSERT_TRUE(first.listen(path));
+    Server second;
+    EXPECT_FALSE(second.listen(path));
+    second.close();
+    EXPECT_NE(Client::connect(path), nullptr);   // the first one still answers
+}
+
+#endif   // __linux__ || _WIN32
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // Control Payload Encode/Decode

@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING, List, Optional
 
 from . import _protocol as P
 from . import _codec as codec
+from ._errors import BackendError
+from ._launcher import LOCAL_HAS_NO_WINDOWS
 
 if TYPE_CHECKING:
     from ._session import Session
@@ -121,6 +123,42 @@ class Figure:
             }
         )
 
+    def set(self, **properties) -> None:
+        """Set any properties of the figure in one message::
+
+            fig.set(legend_position="TopLeft", margin_left=90, background="white")
+
+        The names are those of :meth:`properties`; docs/python_properties.md
+        has their defaults and notes.  ValueError for a wrong name or value,
+        before anything is sent.
+        """
+        from . import _props
+        from . import style as _style
+
+        values = _props.resolve(("FigureState",), properties, "a figure").get("FigureState")
+        if not values:
+            return
+        if values.get("style_name"):
+            _style._check(values["style_name"])
+        self._set_or_update(values)
+        # What the other methods send again or read.
+        self._title = values.get("tab_title", self._title)
+        self._suptitle = values.get("suptitle", self._suptitle)
+        if "style_name" in values:
+            self._style = values["style_name"] or None
+        for i, name in enumerate(("constrained_layout", "share_x", "share_y")):
+            self._layout[i] = values.get(name, self._layout[i])
+        width, height = self._size or (None, None)
+        width, height = values.get("width", width), values.get("height", height)
+        if width is not None and height is not None:
+            self._size = (width, height)
+
+    def properties(self) -> dict:
+        """{name: type} of every property :meth:`set` takes."""
+        from . import _props
+
+        return _props.properties(("FigureState",))
+
     def _set_or_update(self, values: dict) -> None:
         """Send REQ_SET_PROPERTIES on FigureState with ``values``."""
         self._session._set_properties(self._id, P.NODE_FIGURE, 0, "FigureState", values)
@@ -187,7 +225,12 @@ class Figure:
             window_id: If non-zero, add this figure as a tab in the specified
                        window instead of spawning a new window. Use
                        ``other_fig.window_id`` to get a valid window ID.
+
+        Raises :class:`~spectra.BackendError` in a session without a backend
+        (``transport="local"``): it has no windows.
         """
+        if getattr(self._session, "_local", False):
+            raise BackendError(501, LOCAL_HAS_NO_WINDOWS)
         payload = codec.encode_req_show(self._id, window_id=window_id)
         resp = self._session._request(P.REQ_SHOW, payload)
         # Backend returns the window_id in the response header

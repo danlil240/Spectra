@@ -202,3 +202,21 @@ def test_line3d_and_scatter3d_send_their_tables_a_mesh_refuses_points():
     with pytest.raises(TypeError):
         Series(sess3, 7, 2, "mesh").set_data_xyz([0.0, 1.0], [2.0, 3.0], [4.0, 5.0])
     assert sess3.requests == []
+
+@pytest.mark.parametrize("values", [
+    [0.0, 1.5, -2.25, 3.0],
+    [1.7e9, 1.7e9 + 0.5, 1.7e9 + 1.0, 1.7e9 + 128.0],
+    [float("nan"), 1.0, float("inf"), 2.0],
+    [float("nan")] * 4,
+    [5.0] * 4,
+])
+@pytest.mark.parametrize("kind", ["line", "scatter"])
+def test_set_data_sends_float32_arrays_like_their_float64_values(values, kind):
+    """float32 arrays take a path without conversions; the message is the same."""
+    def sent(arr):
+        sess = _FakeSession()
+        Series(sess, 7, 2, kind).set_data(np.arange(4, dtype=arr.dtype), arr)
+        return sess.requests
+
+    narrow = np.array(values, dtype=np.float32)
+    assert sent(narrow) == sent(narrow.astype(np.float64))

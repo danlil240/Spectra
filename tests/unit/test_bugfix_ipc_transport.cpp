@@ -1,33 +1,34 @@
 // Regression tests for ipc transport / publisher discovery fixes.
-// POSIX-only: the transport uses Unix domain sockets.
+
+#include <gtest/gtest.h>
+
+#include <atomic>
+#include <chrono>
+#include <csignal>
+#include <cstdio>
+#include <cstring>
+#include <cstdlib>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <thread>
+
+#include <spectra/topic.hpp>
+
+#include "ipc/codec.hpp"
+#include "ipc/message.hpp"
+#include "ipc/transport.hpp"
+
+#include "platform/win32_process.hpp"
+#include "sockets.hpp"
 
 #ifndef _WIN32
-
-    #include <gtest/gtest.h>
-
-    #include <atomic>
-    #include <chrono>
-    #include <csignal>
-    #include <cstring>
-    #include <cstdlib>
-    #include <filesystem>
-    #include <optional>
-    #include <string>
-    #include <thread>
-
-    #include <spectra/topic.hpp>
-
-    #include "ipc/codec.hpp"
-    #include "ipc/message.hpp"
-    #include "ipc/transport.hpp"
-
     #include <pthread.h>
-    #include <sys/socket.h>
-    #include <sys/un.h>
     #include <sys/wait.h>
-    #include <unistd.h>
+#endif
 
 using namespace spectra::ipc;
+using namespace spectra::test;
 namespace fs = std::filesystem;
 
 namespace
@@ -36,52 +37,20 @@ namespace
 std::string unique_sock(const std::string& tag)
 {
     static std::atomic<int> counter{0};
-    return "/tmp/spectra-bugfix-" + tag + "-" + std::to_string(::getpid()) + "-"
-           + std::to_string(counter++) + ".sock";
+    const std::string       name = "spectra-bugfix-" + tag + "-" + std::to_string(own_pid()) + "-"
+                             + std::to_string(counter++) + ".sock";
+    return (fs::temp_directory_path() / name).string();
 }
 
-// Create a socket file at `path` with nothing listening on it (stale socket).
-bool make_stale_socket(const std::string& path)
-{
-    int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
-    if (fd < 0)
-        return false;
-    sockaddr_un addr{};
-    addr.sun_family = AF_UNIX;
-    std::strncpy(addr.sun_path, path.c_str(), sizeof(addr.sun_path) - 1);
-    bool ok = ::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0;
-    ::close(fd);
-    return ok;
-}
-
+#ifndef _WIN32
 void noop_handler(int) {}
-
-// Saves and restores an environment variable.
-class EnvGuard
-{
-   public:
-    explicit EnvGuard(const char* name) : name_(name)
-    {
-        if (const char* v = std::getenv(name))
-            old_ = v;
-    }
-    ~EnvGuard()
-    {
-        if (old_)
-            ::setenv(name_, old_->c_str(), 1);
-        else
-            ::unsetenv(name_);
-    }
-
-   private:
-    const char*                name_;
-    std::optional<std::string> old_;
-};
+#endif
 
 }   // namespace
 
 // ─── Bug #89: EINTR is retried, not treated as connection loss ──────────────
 
+#ifndef _WIN32   // no signals there
 TEST(BugfixIpcTransport, RecvRetriesOnEintr)
 {
     struct sigaction sa
@@ -133,6 +102,7 @@ TEST(BugfixIpcTransport, RecvRetriesOnEintr)
     ::sigaction(SIGUSR1, &old_sa, nullptr);
     server.close();
 }
+#endif
 
 // ─── Bug #42: a peer stalling mid-frame cannot block recv() forever ─────────
 
@@ -150,7 +120,7 @@ TEST(BugfixIpcTransport, StallMidHeaderTimesOut)
     Message m;
     m.header.type = MessageType::EVT_HEARTBEAT;
     auto wire     = encode_message(m);
-    ASSERT_EQ(::send(client->fd(), wire.data(), 10, MSG_NOSIGNAL), 10);
+    ASSERT_TRUE(send_raw(client->fd(), wire.data(), 10));
 
     auto t0  = std::chrono::steady_clock::now();
     auto got = server_conn->recv();
@@ -183,9 +153,8 @@ TEST(BugfixIpcTransport, StallMidPayloadWithHugeLengthTimesOut)
     std::vector<uint8_t> hdr_bytes;
     encode_header(hdr, hdr_bytes);
     ASSERT_EQ(hdr_bytes.size(), HEADER_SIZE);
-    ASSERT_EQ(::send(client->fd(), hdr_bytes.data(), hdr_bytes.size(), MSG_NOSIGNAL),
-              static_cast<ssize_t>(hdr_bytes.size()));
-    ASSERT_EQ(::send(client->fd(), wire.data() + HEADER_SIZE, 16, MSG_NOSIGNAL), 16);
+    ASSERT_TRUE(send_raw(client->fd(), hdr_bytes.data(), hdr_bytes.size()));
+    ASSERT_TRUE(send_raw(client->fd(), wire.data() + HEADER_SIZE, 16));
 
     auto t0  = std::chrono::steady_clock::now();
     auto got = server_conn->recv();
@@ -264,7 +233,7 @@ TEST(BugfixIpcTransport, ListenReplacesStaleSocket)
     Server server;
     EXPECT_TRUE(server.listen(path));
     server.close();
-    EXPECT_FALSE(fs::exists(path));
+    EXPECT_FALSE(file_exists(path));
 }
 
 TEST(BugfixIpcTransport, CloseDoesNotUnlinkReplacedSocket)
@@ -272,53 +241,59 @@ TEST(BugfixIpcTransport, CloseDoesNotUnlinkReplacedSocket)
     const std::string path = unique_sock("replaced");
     Server            first;
     ASSERT_TRUE(first.listen(path));
-    ::unlink(path.c_str());   // e.g. removed externally
+    ASSERT_EQ(std::remove(path.c_str()), 0);   // e.g. removed externally
 
     Server second;
     ASSERT_TRUE(second.listen(path));
 
     first.close();   // must not remove second's socket
-    EXPECT_TRUE(fs::exists(path));
+    EXPECT_TRUE(file_exists(path));
     auto c = Client::connect(path);
     EXPECT_NE(c, nullptr);
 
     second.close();
-    EXPECT_FALSE(fs::exists(path));
+    EXPECT_FALSE(file_exists(path));
 }
 
 // ─── QA H4: sockets of killed processes are swept ───────────────────────────
 
 TEST(BugfixIpcTransport, RemoveStaleSocketsOnlyTouchesDeadOwners)
 {
-    const fs::path dir =
-        fs::temp_directory_path() / ("spectra-sweep-" + std::to_string(::getpid()));
+    const fs::path dir = fs::temp_directory_path() / ("spectra-sweep-" + std::to_string(own_pid()));
     fs::remove_all(dir);
     fs::create_directories(dir);
 
     // A pid that certainly is not running: a child that already exited.
+#ifdef _WIN32
+    const auto ended = spectra::platform::start_program("C:/Windows/System32/whoami.exe", {});
+    ASSERT_TRUE(ended);
+    spectra::platform::wait_for_exit(ended);   // its handle stays open
+    const int child = ended.pid;
+#else
     const pid_t child = ::fork();
     if (child == 0)
         ::_exit(0);
     ASSERT_GT(child, 0);
     ::waitpid(child, nullptr, 0);
+#endif
 
     const std::string dead  = (dir / ("spectra-" + std::to_string(child) + ".sock")).string();
-    const std::string mine  = (dir / ("spectra-" + std::to_string(::getpid()) + ".sock")).string();
+    const std::string mine  = (dir / ("spectra-" + std::to_string(own_pid()) + ".sock")).string();
     const std::string other = (dir / "spectra-backend-x.sock").string();
     ASSERT_TRUE(make_stale_socket(dead));
     ASSERT_TRUE(make_stale_socket(mine));
     ASSERT_TRUE(make_stale_socket(other));
 
     EXPECT_EQ(remove_stale_sockets(dir.string()), 1u);
-    EXPECT_FALSE(fs::exists(dead));
-    EXPECT_TRUE(fs::exists(mine));    // our own pid: never touched
-    EXPECT_TRUE(fs::exists(other));   // not spectra-<pid>.sock
+    EXPECT_FALSE(file_exists(dead));
+    EXPECT_TRUE(file_exists(mine));    // our own pid: never touched
+    EXPECT_TRUE(file_exists(other));   // not spectra-<pid>.sock
 
     // A dead owner's socket that something still answers on is kept.
     Server server;
     ASSERT_TRUE(server.listen(dead));
     EXPECT_EQ(remove_stale_sockets(dir.string()), 0u);
-    EXPECT_TRUE(fs::exists(dead));
+    EXPECT_TRUE(file_exists(dead));
     server.close();
     fs::remove_all(dir);
 }
@@ -327,14 +302,10 @@ TEST(BugfixIpcTransport, RemoveStaleSocketsOnlyTouchesDeadOwners)
 
 TEST(BugfixIpcTransport, PublisherSkipsStaleAndAutomationSockets)
 {
-    EnvGuard xdg_guard("XDG_RUNTIME_DIR");
-    EnvGuard sock_guard("SPECTRA_SOCKET");
-
-    char tmpl[] = "/tmp/spectra-bugfix-dir-XXXXXX";
-    ASSERT_NE(::mkdtemp(tmpl), nullptr);
-    const std::string dir = tmpl;
-    ::setenv("XDG_RUNTIME_DIR", dir.c_str(), 1);
-    ::unsetenv("SPECTRA_SOCKET");
+    ScopedRuntimeDir runtime;
+    EnvGuard         sock_guard("SPECTRA_SOCKET");
+    sock_guard.unset();
+    const std::string dir = runtime_dir();
 
     const std::string broker_path = dir + "/spectra-100.sock";
     const std::string stale_path  = dir + "/spectra-200.sock";
@@ -347,10 +318,13 @@ TEST(BugfixIpcTransport, PublisherSkipsStaleAndAutomationSockets)
     ASSERT_TRUE(automation.listen(auto_path));
 
     // Broker oldest, stale socket newer, automation socket newest.
-    const auto now = fs::file_time_type::clock::now();
-    fs::last_write_time(broker_path, now - std::chrono::seconds(30));
-    fs::last_write_time(stale_path, now - std::chrono::seconds(10));
-    fs::last_write_time(auto_path, now);
+    ASSERT_TRUE(set_age(broker_path, 30));
+    ASSERT_TRUE(set_age(stale_path, 10));
+    ASSERT_TRUE(set_age(auto_path, 0));
+    const std::vector<std::string> found = broker_sockets();
+    ASSERT_EQ(found.size(), 2u);
+    EXPECT_TRUE(found[0].ends_with("spectra-200.sock"));
+    EXPECT_TRUE(found[1].ends_with("spectra-100.sock"));
 
     std::atomic<bool> declared{false};
     std::atomic<bool> stop{false};
@@ -402,9 +376,6 @@ TEST(BugfixIpcTransport, PublisherSkipsStaleAndAutomationSockets)
     pub.reset();
     broker.close();
     automation.close();
-    ::unlink(stale_path.c_str());
-    std::error_code ec;
-    fs::remove_all(dir, ec);
 }
 
 TEST(BugfixIpcTransport, PublisherDoesNotHangOnSilentPeer)
@@ -423,5 +394,3 @@ TEST(BugfixIpcTransport, PublisherDoesNotHangOnSilentPeer)
     EXPECT_LT(dt, std::chrono::seconds(10));
     silent.close();
 }
-
-#endif   // _WIN32

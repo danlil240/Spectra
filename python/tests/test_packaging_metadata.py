@@ -85,6 +85,17 @@ def test_linux_wheels_bundle_the_embed_runtime():
     assert _pyproject()["project"]["scripts"]["spectra"] == "spectra._cli:app_main"
 
 
+def test_macos_and_windows_wheels_bundle_the_embed_library():
+    skb = _pyproject()["tool"]["scikit-build"]
+    args = {
+        o["if"]["platform-system"]: o["cmake"]["args"]
+        for o in skb["overrides"]
+        if o["inherit"]["cmake"]["args"] == "append"
+    }
+    assert args["darwin"] == ["-DSPECTRA_BUILD_EMBED_SHARED=ON"]
+    assert args["win32"] == ["-DSPECTRA_BUILD_EMBED_SHARED=ON"]
+
+
 def test_wheel_installs_only_python_component():
     skb = _pyproject()["tool"]["scikit-build"]
     assert skb["install"]["components"] == ["python_wheel"]

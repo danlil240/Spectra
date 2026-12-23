@@ -216,3 +216,31 @@ def test_encode_req_set_samples_roundtrip():
     payload = _codec_fb.encode_fb_req_set_samples(1, 0, buf)
     root = ReqSetSamplesPayload.GetRootAs(bytearray(_codec_fb._strip(payload)), 0)
     assert (root.ChunkIndex(), root.ChunkCount(), root.TotalSize()) == (0, 1, 0)
+
+
+def test_builder_room_follows_the_dtype_and_stays_below_the_limit():
+    from spectra import _samples
+
+    class Huge:   # its size only, no memory
+        nbytes = 3 << 30
+
+        def __len__(self):
+            return 3 << 27
+
+    f32 = np.zeros(1000, np.float32)
+    assert len(_samples._builder(f32, f32).Bytes) == 256 + 8000
+    assert len(_samples._builder(f32.astype(np.float64), None).Bytes) == 256 + 8000
+    assert len(_samples._builder([1.0, 2.0], []).Bytes) == 256 + 16
+    seen = []
+    real, _samples.flatbuffers.Builder = _samples.flatbuffers.Builder, None
+    try:
+        class Fake:
+            MAX_BUFFER_SIZE = real.MAX_BUFFER_SIZE
+
+            def __init__(self, size):
+                seen.append(size)
+        _samples.flatbuffers.Builder = Fake
+        _samples._builder(Huge())
+    finally:
+        _samples.flatbuffers.Builder = real
+    assert seen == [1 << 30]

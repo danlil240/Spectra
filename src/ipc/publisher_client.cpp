@@ -6,7 +6,6 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
 #include <vector>
 
 #include <spectra/logger.hpp>
@@ -31,49 +30,6 @@ size_t stride_for(Publisher::Kind k)
     return (k == Publisher::Kind::Scalar3D) ? 3u : 2u;
 }
 
-std::string socket_dir()
-{
-    return ipc::runtime_dir();
-}
-
-// Scan the runtime dir for `spectra-<pid>.sock` entries (most recent first).
-// The broker writes its socket as spectra-<broker_pid>.sock so the publisher
-// must NOT use its own PID — we discover the broker socket instead.
-std::vector<std::string> discover_candidate_sockets()
-{
-    namespace fs = std::filesystem;
-    std::vector<std::pair<fs::file_time_type, std::string>> entries;
-    std::error_code                                         ec;
-    const std::string                                       dir = socket_dir();
-    for (auto it = fs::directory_iterator(dir, ec); !ec && it != fs::directory_iterator{};
-         it.increment(ec))
-    {
-        const auto&       p     = it->path();
-        const std::string fname = p.filename().string();
-        if (fname.rfind("spectra-", 0) != 0)
-            continue;
-        // The automation server (JSON lines, not this protocol) also lives in
-        // the runtime dir as spectra-auto-<pid>.sock when XDG_RUNTIME_DIR is unset.
-        if (fname.rfind("spectra-auto-", 0) == 0)
-            continue;
-        if (p.extension() != ".sock")
-            continue;
-        std::error_code stat_ec;
-        auto            mt = fs::last_write_time(p, stat_ec);
-        if (stat_ec)
-            continue;
-        entries.emplace_back(mt, p.string());
-    }
-    std::sort(entries.begin(),
-              entries.end(),
-              [](const auto& a, const auto& b) { return a.first > b.first; });
-    std::vector<std::string> out;
-    out.reserve(entries.size());
-    for (auto& e : entries)
-        out.push_back(std::move(e.second));
-    return out;
-}
-
 // Candidate socket paths, in the order they should be tried:
 //   1. explicit_path (user-supplied, or $SPECTRA_SOCKET) — the only candidate
 //   2. spectra-*.sock in the runtime dir, newest first (broker discovery);
@@ -85,7 +41,7 @@ std::vector<std::string> resolve_socket_candidates(const std::string& explicit_p
         return {explicit_path};
     if (const char* env = std::getenv("SPECTRA_SOCKET"); env && *env)
         return {std::string(env)};
-    auto candidates = discover_candidate_sockets();
+    auto candidates = ipc::broker_sockets();
     if (candidates.empty())
         candidates.push_back(ipc::default_socket_path());
     return candidates;

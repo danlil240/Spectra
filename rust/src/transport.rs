@@ -38,9 +38,17 @@ fn is_timeout(e: &io::Error) -> bool {
     )
 }
 
+/// Connect to the socket at `path`. On Windows only to one of this account:
+/// elsewhere the directory of the socket keeps others out.
+pub(crate) fn open_stream(path: &str) -> io::Result<Stream> {
+    #[cfg(windows)]
+    crate::windows::check_owner(path.as_ref())?;
+    Stream::connect(path)
+}
+
 impl Transport {
     pub fn connect(path: &str) -> Result<Self> {
-        let stream = Stream::connect(path)
+        let stream = open_stream(path)
             .map_err(|e| Error::connection(format!("cannot connect to {path}: {e}")))?;
         Ok(Transport { stream, seq: 0 })
     }
@@ -91,9 +99,14 @@ impl Transport {
     pub fn poll(&mut self, timeout: Duration) -> Result<Polled> {
         let timeout = timeout.max(Duration::from_millis(1));
         let mut header = [0u8; p::HEADER_SIZE];
+        #[cfg(unix)]
         self.stream
             .set_read_timeout(Some(timeout))
             .map_err(Error::Io)?;
+        #[cfg(windows)]
+        if !crate::windows::wait_readable(&self.stream, timeout).map_err(Error::Io)? {
+            return Ok(Polled::Nothing);
+        }
         let first = loop {
             match self.stream.read(&mut header[..1]) {
                 Ok(n) => break n,
@@ -156,12 +169,9 @@ impl Transport {
         )
     }
 
-    /// Whether the peer still looks connected (socket error/peer check on Windows).
+    /// Whether the peer still looks connected.
     #[cfg(windows)]
     pub fn is_alive(&mut self) -> bool {
-        if matches!(self.stream.take_error(), Ok(Some(_)) | Err(_)) {
-            return false;
-        }
-        self.stream.peer_addr().is_ok()
+        crate::windows::is_alive(&self.stream)
     }
 }

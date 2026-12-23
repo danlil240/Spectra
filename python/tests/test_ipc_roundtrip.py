@@ -1,4 +1,5 @@
-"""Python IPC round trip against a real spectra-backend.
+"""Python requests round trip: against a real spectra-backend, and answered in
+this process (Session(transport="local")).
 
 Data and properties sent from Python must arrive in the backend's figure model
 unchanged: the test sends them over the socket, asks the backend for each
@@ -6,13 +7,13 @@ figure's document (REQ_GET_DOCUMENT) and checks the decoded values, not just
 that a capture happened.
 
 Needs a built backend: set SPECTRA_BACKEND_PATH (CI does) or build it at
-build/spectra-backend.  No window is opened (no figure is shown), so no
-display or GPU is needed.  Skipped on Windows (UNIX socket path) and when no
-backend binary is found.
+build/spectra-backend; and libspectra_embed (SPECTRA_EMBED_LIB).  No window is opened (no figure is shown), so no
+display or GPU is needed.  Skipped when no backend binary is found.
 
 Run: python -m pytest python/tests/test_ipc_roundtrip.py -v
 """
 
+import io
 import json
 import math
 import os
@@ -36,18 +37,25 @@ def _backend_binary():
     env = os.environ.get("SPECTRA_BACKEND_PATH")
     if env and os.path.isfile(env):
         return env
-    local = os.path.join(_REPO, "build", "spectra-backend")
+    exe = ".exe" if sys.platform == "win32" else ""
+    local = os.path.join(_REPO, "build", "spectra-backend" + exe)
     return local if os.path.isfile(local) else None
 
 
-pytestmark = [
-    pytest.mark.skipif(sys.platform == "win32", reason="UNIX socket backend"),
-    pytest.mark.skipif(_backend_binary() is None, reason="spectra-backend not built"),
-]
+def _embed_library():
+    from spectra._embed import _find_library
+
+    try:
+        return _find_library()
+    except FileNotFoundError:
+        return None
 
 
 @pytest.fixture
-def session():
+def backend_session():
+    """A session with a spectra-backend process of its own."""
+    if _backend_binary() is None:
+        pytest.skip("spectra-backend not built")
     # Short private socket path (sun_path limit), own backend process.
     sock_dir = tempfile.mkdtemp(prefix="spx")
     sock = os.path.join(sock_dir, "b.sock")
@@ -55,7 +63,7 @@ def session():
     proc = subprocess.Popen([_backend_binary(), "--socket", sock], stdout=log, stderr=log)
     try:
         deadline = time.monotonic() + 10.0
-        while not os.path.exists(sock):
+        while not os.path.lexists(sock):   # exists() cannot follow it on Windows
             if proc.poll() is not None or time.monotonic() > deadline:
                 pytest.fail(f"backend did not start (exit={proc.poll()})")
             time.sleep(0.05)
@@ -71,6 +79,46 @@ def session():
         except subprocess.TimeoutExpired:
             proc.kill()
         log.close()
+
+
+def test_a_session_starts_a_backend_and_the_next_one_finds_it(monkeypatch):
+    """Session() without a socket: the runtime directory is all both sides know."""
+    if _backend_binary() is None:
+        pytest.skip("spectra-backend not built")
+    from spectra import _launcher
+
+    base = tempfile.mkdtemp(prefix="spx")
+    for name in ("TMP", "TEMP", "TMPDIR"):
+        monkeypatch.setenv(name, base)
+    for name in ("XDG_RUNTIME_DIR", "SPECTRA_SOCKET", "SPECTRA_TRANSPORT", "SPECTRA_DEBUG_LOG"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("SPECTRA_BACKEND_PATH", _backend_binary())
+    monkeypatch.setattr(tempfile, "tempdir", base)
+    with Session() as first:
+        fig = first.figure("found")
+        assert os.path.dirname(first._socket_path) == _launcher._runtime_socket_dir()
+        with Session() as second:
+            assert second._socket_path == first._socket_path
+        assert first.list_figures() == [fig.id]
+    # Nobody uses the backend any more: it ends, and takes its files along.
+    deadline = time.monotonic() + 15.0
+    left = None
+    while left != [] and time.monotonic() < deadline:
+        left = [name for _, _, names in os.walk(base) for name in names]
+        time.sleep(0.1)
+    assert left == []
+
+
+@pytest.fixture(params=["backend", "local"])
+def session(request):
+    """The same requests, answered by a backend process and by this process."""
+    if request.param == "backend":
+        yield request.getfixturevalue("backend_session")
+        return
+    if _embed_library() is None:
+        pytest.skip("libspectra_embed not built")
+    with Session(transport="local") as s:
+        yield s
 
 
 def _doc(session, figure_id):
@@ -239,6 +287,15 @@ def test_axes_and_series_properties_round_trip(session):
     assert s["series"]["visible"] is False
 
 
+def _rounded(value):
+    """@p value with its numbers to 12 digits: the last ones differ between maths libraries."""
+    if isinstance(value, dict):
+        return {k: _rounded(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_rounded(v) for v in value]
+    return float(f"{value:.12g}") if isinstance(value, float) else value
+
+
 def _check_golden(name, value):
     """@p value (as JSON) equals tests/data/@p name.  The goldens hold what the
     old REQ_UPDATE_PROPERTY / REQ_UPDATE_BATCH requests left in the backend,
@@ -252,7 +309,7 @@ def _check_golden(name, value):
             f.write("\n")
         return
     with open(path, encoding="utf-8") as f:
-        assert value == json.load(f), "differs from tests/data/" + name
+        assert _rounded(value) == _rounded(json.load(f)), "differs from tests/data/" + name
 
 
 def test_set_properties_gives_the_recorded_figure(session):
@@ -767,23 +824,33 @@ def test_anim_stop_turns_live_redraw_off(session):
     assert _doc(session, fig.id)["live_fps"] == 0.0
 
 
-def test_topic_subscription_follows_data(session):
+def test_a_frame_pacer_keeps_its_rate(session):
+    """Windows rounds a wait up to its next clock tick, 15.6 ms apart, unless it is
+    asked for a finer clock: 30 fps ran at 21."""
+    from spectra import FramePacer
+
+    pacer = FramePacer(fps=100)
+    frames = sorted(pacer.pace(session) for _ in range(31))
+    assert frames[15] < 0.0135
+
+
+def test_topic_subscription_follows_data(backend_session):
     from spectra import _codec as codec
     from spectra.topic import Publisher
 
-    pub = Publisher("it/follow", socket=session._socket_path, auto_launch=False)
+    pub = Publisher("it/follow", socket=backend_session._socket_path, auto_launch=False)
     try:
-        fig = session.figure()
+        fig = backend_session.figure()
         ax = fig.subplot(1, 1, 1)
         payload = codec.encode_req_subscribe_topic("it/follow", fig.id, 0)
-        session._request(P.REQ_SUBSCRIBE_TOPIC, payload)
+        backend_session._request(P.REQ_SUBSCRIBE_TOPIC, payload)
         for i in range(50):
             pub.publish(i * 0.1, 10.0 + i)
         # Only the backend sees topic data, so it must fit the axes. The view
         # used to stay at the 0..1 default.
         deadline = time.monotonic() + 5.0
         while True:
-            a = _doc(session, fig.id)["axes"][0]["axes"][1]
+            a = _doc(backend_session, fig.id)["axes"][0]["axes"][1]
             xl = a.get("x_limits", {"lower": 0.0, "upper": 1.0})
             yl = a.get("y_limits", {"lower": 0.0, "upper": 1.0})
             if xl["upper"] > 4.0 or time.monotonic() > deadline:
@@ -796,7 +863,7 @@ def test_topic_subscription_follows_data(session):
         ax.set_ylim(-1.0, 1.0)
         pub.publish(5.0, 500.0)
         time.sleep(0.3)
-        yl = _doc(session, fig.id)["axes"][0]["axes"][1]["y_limits"]
+        yl = _doc(backend_session, fig.id)["axes"][0]["axes"][1]["y_limits"]
         assert (yl["lower"], yl["upper"]) == (-1.0, 1.0)
     finally:
         pub.close()
@@ -1006,7 +1073,7 @@ def test_sliders_update_their_series(easy, session, monkeypatch):
     assert sent == [curve]
 
 
-def test_ipc_sleep_does_not_wait_for_a_message_another_thread_read(session, monkeypatch):
+def test_ipc_sleep_does_not_wait_for_a_message_another_thread_read(backend_session, monkeypatch):
     """select() may see the reply of another thread's request; by the time the
     lock is free it is gone, and recv() would hold the lock until it timed out."""
     import select
@@ -1021,10 +1088,10 @@ def test_ipc_sleep_does_not_wait_for_a_message_another_thread_read(session, monk
 
     monkeypatch.setattr(select, "select", stale_first)
     t0 = time.monotonic()
-    ipc_sleep(session, 0.1)
+    ipc_sleep(backend_session, 0.1)
     assert time.monotonic() - t0 < 2.0
-    assert session._lock.acquire(blocking=False)
-    session._lock.release()
+    assert backend_session._lock.acquire(blocking=False)
+    backend_session._lock.release()
 
 
 def test_line_axes_without_limits_fit_the_data(session):
@@ -1046,11 +1113,200 @@ def test_line_axes_without_limits_fit_the_data(session):
 
 
 def test_reconnect_returns_the_sessions_figures(session):
-    """reconnect() names the figures the backend holds, also over a new
-    connection after the old one is gone."""
     ids = [session.figure(title=name).id for name in ("one", "two")]
     assert sorted(session.reconnect()["figure_ids"]) == sorted(ids)
 
-    session._transport.close()
-    assert sorted(session.reconnect()["figure_ids"]) == sorted(ids)
-    assert sorted(session.list_figures()) == sorted(ids)
+
+def test_reconnect_after_a_lost_connection(backend_session):
+    """The backend still holds the figures when the connection is gone."""
+    s = backend_session
+    ids = [s.figure(title=name).id for name in ("one", "two")]
+    s._transport.close()
+    assert sorted(s.reconnect()["figure_ids"]) == sorted(ids)
+    assert sorted(s.list_figures()) == sorted(ids)
+
+
+# ─── What only the session in this process does ──────────────────────────────
+
+
+@pytest.fixture
+def local():
+    if _embed_library() is None:
+        pytest.skip("libspectra_embed not built")
+    with Session(transport="local") as s:
+        yield s
+
+
+def test_a_local_session_says_what_it_cannot_do(local):
+    from spectra._errors import BackendError
+
+    fig = local.figure()
+    with pytest.raises(BackendError, match="no windows|on Windows yet"):
+        fig.show()
+    with pytest.raises(BackendError, match="Spectra backend"):
+        local._request(P.REQ_LIST_TOPICS)
+    assert fig.id in local.list_figures()   # and goes on
+
+
+@pytest.mark.parametrize("ext, start", [("png", b"\x89PNG"), ("svg", b"<"), ("pdf", b"%PDF")])
+def test_a_local_session_saves_under_any_name(local, tmp_path, ext, start):
+    """python.exe's code page has no Hebrew letters; file names are UTF-8 all the same."""
+    fig = local.figure(width=320, height=200)
+    fig.subplot(1, 1, 1).line([0.0, 1.0], [0.0, 1.0])
+    folder = tmp_path / "\u05ea\u05d9\u05e7\u05d9\u05d9\u05d4"
+    folder.mkdir()
+    path = folder / f"\u05d2\u05e8\u05e3 \u00e9.{ext}"
+    for _ in range(2):   # the second one replaces the first
+        fig.savefig(str(path))
+        assert path.read_bytes().startswith(start)
+    assert [p.name for p in folder.iterdir()] == [path.name]
+
+
+def test_an_export_leaves_ctrl_c_to_python(local, tmp_path):
+    import signal
+
+    fig = local.figure(width=320, height=200)
+    fig.subplot(1, 1, 1).line([0.0, 1.0], [0.0, 1.0])
+    fig.savefig(str(tmp_path / "a.png"))
+    with pytest.raises(KeyboardInterrupt):
+        signal.raise_signal(signal.SIGINT)
+        time.sleep(1.0)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no SIGTERM to handle")
+def test_sigterm_ends_a_process_that_is_saving_a_figure(local, tmp_path):
+    import signal
+    import subprocess
+
+    code = """
+import sys, spectra as sp
+s = sp.Session(transport="local")
+fig = s.figure(width=320, height=200)
+fig.subplot(1, 1, 1).line([0.0, 1.0], [0.0, 1.0])
+for k in range(5):
+    fig.savefig(sys.argv[1], width=4000, height=3000)   # most of the time in the export itself
+    print(k, flush=True)
+"""
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
+    child = subprocess.Popen(
+        [sys.executable, "-c", code, str(tmp_path / "a.png")], stdout=subprocess.PIPE, env=env
+    )
+    with child:
+        assert child.stdout.readline().strip() == b"0"
+        time.sleep(0.4)
+        child.terminate()
+        child.stdout.read()
+        assert child.wait(30) == -signal.SIGTERM
+
+
+def test_the_easy_api_draws_in_a_local_session(monkeypatch, tmp_path):
+    if _embed_library() is None:
+        pytest.skip("libspectra_embed not built")
+    import spectra as sp
+    from spectra import _easy, _inline
+
+    monkeypatch.setenv("SPECTRA_TRANSPORT", "local")
+    monkeypatch.delenv("SPECTRA_DISPLAY", raising=False)
+    _easy._state.shutdown()
+    monkeypatch.setattr(_easy._state, "_warned_no_display", False)
+    try:
+        with pytest.warns(RuntimeWarning, match="has no windows"):
+            sp.plot([0.0, 1.0, 2.0], [1.0, 3.0, 2.0])
+        sp.savefig(str(tmp_path / "easy.png"))
+        assert (tmp_path / "easy.png").read_bytes().startswith(b"\x89PNG")
+        import spectra.pyplot as plt
+
+        called = []
+        for opens_a_window in (sp.show, plt.show, plt.draw, lambda: plt.pause(0.01),
+                               lambda: sp.live(called.append)):
+            with pytest.raises(RuntimeError, match="savefig"):
+                opens_a_window()
+        assert called == []
+        # A file object and a notebook image go through a temporary file, which
+        # Windows lets the library write only while Python has it closed.
+        for fmt, start in (("png", b"\x89PNG"), ("pdf", b"%PDF")):
+            out = io.BytesIO()
+            sp.savefig(out, format=fmt)
+            assert out.getvalue().startswith(start)
+        assert _inline.render_png(_easy._state._current_fig).startswith(b"\x89PNG")
+    finally:
+        _easy._state.shutdown()
+
+
+def test_local_sessions_have_their_own_figures(local):
+    with Session(transport="local") as other:
+        a, b = local.figure(), other.figure()
+        assert local.list_figures() == [a.id]
+        assert other.list_figures() == [b.id]
+
+
+def test_a_closed_local_session_refuses_requests(local):
+    from spectra._errors import ConnectionError as SpectraConnectionError
+
+    fig = local.figure()
+    local.close()
+    with pytest.raises(SpectraConnectionError):
+        fig.subplot(1, 1, 1)
+
+
+def test_a_local_session_is_closed_while_it_is_used(local):
+    """Another thread's request must not run on a client that is gone."""
+    import threading
+
+    from spectra._errors import SpectraError
+
+    ax = local.figure().subplot(1, 1, 1)
+    failed = []
+
+    def draw():
+        try:
+            while True:
+                ax.line([0.0, 1.0], [0.0, 1.0])
+        except SpectraError as e:
+            failed.append(e)
+
+    threads = [threading.Thread(target=draw) for _ in range(4)]
+    for t in threads:
+        t.start()
+    time.sleep(0.05)
+    local.close()
+    for t in threads:
+        t.join(10)
+    assert len(failed) == len(threads)
+
+
+def test_ipc_sleep_in_a_local_session_sleeps(local):
+    from spectra import ipc_sleep
+
+    t0 = time.monotonic()
+    ipc_sleep(local, 0.2)
+    assert 0.15 < time.monotonic() - t0 < 2.0
+
+
+def test_the_transport_can_be_chosen_by_the_environment(monkeypatch):
+    if _embed_library() is None:
+        pytest.skip("libspectra_embed not built")
+    monkeypatch.setenv("SPECTRA_TRANSPORT", "local")
+    with Session() as s:
+        assert s._backend_mode == "local"
+
+
+def test_transport_arguments_are_checked():
+    with pytest.raises(ValueError, match="transport must be"):
+        Session(transport="pipe")
+    with pytest.raises(ValueError, match="no socket"):
+        Session(socket="/tmp/x.sock", transport="local")
+
+
+def test_both_transports_draw_the_same_picture(backend_session, local, tmp_path):
+    files = []
+    for name, s in (("backend", backend_session), ("local", local)):
+        fig = s.figure(width=640, height=400)
+        ax = fig.subplot(1, 1, 1)
+        ax.line([0.0, 1.0, 2.0], [1.0, 3.0, 2.0], label="a")
+        ax.scatter([0.5, 1.5], [2.0, 1.0], label="b")
+        ax.set_title("the same")
+        path = tmp_path / f"{name}.png"
+        fig.savefig(str(path), theme="light")
+        files.append(path.read_bytes())
+    assert files[0] == files[1]

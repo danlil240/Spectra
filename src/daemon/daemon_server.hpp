@@ -31,6 +31,8 @@ struct ClientSlot
     bool       is_source_client = false;   // true = app pushing figures (not a render agent)
     ClientType client_type      = ClientType::UNKNOWN;
     uint64_t   client_id        = 0;   // monotonic, set on accept
+    // The figures an app sent, until it is told to end.
+    std::vector<uint64_t> app_figures;
     // Protocol 2 document messages from an app, and its full documents
     // waiting for the STATE_SNAPSHOT that names their figures.
     ipc::DocumentReceiver                             documents;
@@ -66,6 +68,8 @@ struct DaemonContext
     // Owned by the daemon main loop; paces client changes to the windows.
     // Null: every change goes at once.
     PublishPacer* pacer = nullptr;
+    // False in a LocalClient: REQ_SHOW is refused, with a reason.
+    bool has_windows = true;
 };
 
 // ─── Helper functions (shared across handlers) ─────────────────────────────
@@ -173,6 +177,10 @@ void notify_python_window_closed(DaemonContext&     ctx,
 
 // Redistribute orphaned figures to the first remaining agent.
 void redistribute_orphaned_figures(DaemonContext& ctx, const std::vector<uint64_t>& orphaned);
+
+// Tell each app that sent figures to end when none of them is in a window any
+// more.  The figures of a window the user closes move to another open one.
+void end_apps_without_windows(DaemonContext& ctx);
 
 // Release everything a client slot owns before the slot is erased: removes its
 // agent from the session graph (notifying Python clients about orphaned

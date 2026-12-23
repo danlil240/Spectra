@@ -1,6 +1,12 @@
+#include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <gtest/gtest.h>
+#include <thread>
+#include <vector>
 
 #include "daemon/process_manager.hpp"
+#include "platform/win32_process.hpp"
 
 using namespace spectra::daemon;
 using namespace spectra::ipc;
@@ -67,23 +73,40 @@ TEST(ProcessManager, ReapFinishedEmpty)
     EXPECT_TRUE(reaped.empty());
 }
 
-#ifdef __linux__
+#if defined(__linux__) || defined(_WIN32)
+
+    #ifdef _WIN32
+// Ends at once: it does not know the arguments.
+static const char* const QUICK_PROGRAM = "C:/Windows/System32/whoami.exe";
+    #else
+static const char* const QUICK_PROGRAM = "/bin/true";
+    #endif
+
+// Reaps until @p count processes ended, for at most five seconds.
+static std::vector<pid_t> reap(ProcessManager& pm, size_t count)
+{
+    std::vector<pid_t> all;
+    const auto         deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (all.size() < count && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        const auto some = pm.reap_finished();
+        all.insert(all.end(), some.begin(), some.end());
+    }
+    return all;
+}
 
 TEST(ProcessManager, SpawnRealProcess)
 {
-    // Spawn /bin/true — it exits immediately with code 0
     ProcessManager pm;
-    pm.set_agent_path("/bin/true");
+    pm.set_agent_path(QUICK_PROGRAM);
     pm.set_socket_path("/tmp/test-dummy.sock");
 
     pid_t pid = pm.spawn_agent();
     EXPECT_GT(pid, 0);
     EXPECT_EQ(pm.process_count(), 1u);
 
-    // Wait for it to finish
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-
-    auto reaped = pm.reap_finished();
+    auto reaped = reap(pm, 1);
     EXPECT_EQ(reaped.size(), 1u);
     if (!reaped.empty())
     {
@@ -95,22 +118,20 @@ TEST(ProcessManager, SpawnRealProcess)
 TEST(ProcessManager, SpawnForWindow)
 {
     ProcessManager pm;
-    pm.set_agent_path("/bin/true");
+    pm.set_agent_path(QUICK_PROGRAM);
     pm.set_socket_path("/tmp/test-dummy.sock");
 
     pid_t pid = pm.spawn_agent_for_window(42);
     EXPECT_GT(pid, 0);
     EXPECT_EQ(pm.pid_for_window(42), pid);
 
-    // Wait and reap
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    pm.reap_finished();
+    EXPECT_EQ(reap(pm, 1).size(), 1u);
 }
 
 TEST(ProcessManager, AllProcesses)
 {
     ProcessManager pm;
-    pm.set_agent_path("/bin/true");
+    pm.set_agent_path(QUICK_PROGRAM);
     pm.set_socket_path("/tmp/test-dummy.sock");
 
     pm.spawn_agent();
@@ -120,9 +141,38 @@ TEST(ProcessManager, AllProcesses)
     auto procs = pm.all_processes();
     EXPECT_EQ(procs.size(), 2u);
 
-    // Wait and reap
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    pm.reap_finished();
+    EXPECT_EQ(reap(pm, 2).size(), 2u);
 }
 
-#endif   // __linux__
+#endif   // __linux__ || _WIN32
+
+#ifdef _WIN32
+TEST(Win32Process, QuotesArgumentsForTheCRuntime)
+{
+    // (No raw strings: MSVC fails on their quotes in a macro's arguments.)
+    using spectra::platform::quoted_argument;
+    EXPECT_EQ(quoted_argument(L"plain"), L"\"plain\"");
+    EXPECT_EQ(quoted_argument(L"C:\\with space\\a.sock"), L"\"C:\\with space\\a.sock\"");
+    EXPECT_EQ(quoted_argument(L"ends with \\"), L"\"ends with \\\\\"");
+    EXPECT_EQ(quoted_argument(L"say \"hi\""), L"\"say \\\"hi\\\"\"");
+    EXPECT_EQ(quoted_argument(L"a\\\"b"), L"\"a\\\\\\\"b\"");
+}
+
+TEST(Win32Process, AChildKeepsNoFileOfTheParentOpen)
+{
+    const auto path = std::filesystem::temp_directory_path()
+                      / ("spectra-inherit-" + std::to_string(::_getpid()) + ".txt");
+    std::ofstream     file(path);
+    const std::string args[] = {"-n", "30", "127.0.0.1"};
+    const auto child = spectra::platform::start_program("C:/Windows/System32/ping.exe", args);
+    ASSERT_TRUE(child);
+    EXPECT_FALSE(spectra::platform::has_ended(child));
+    file.close();
+    std::error_code ec;
+    EXPECT_TRUE(std::filesystem::remove(path, ec)) << ec.message();
+
+    spectra::platform::end_program(child);
+    EXPECT_EQ(spectra::platform::wait_for_exit(child), 1);
+    EXPECT_TRUE(spectra::platform::has_ended(child));
+}
+#endif

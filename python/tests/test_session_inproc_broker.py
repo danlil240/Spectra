@@ -30,6 +30,7 @@ def _install_fakes(monkeypatch, modes, launched):
     monkeypatch.setattr(_session.Session, "_connect", fake_connect)
     monkeypatch.setattr(_session.Session, "_disconnect_quietly", lambda self: None)
     monkeypatch.delenv("SPECTRA_SOCKET", raising=False)
+    monkeypatch.setenv("SPECTRA_TRANSPORT", "socket")   # also when these run on Windows
 
 
 def test_skips_inproc_broker_and_launches_backend(monkeypatch):

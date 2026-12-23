@@ -192,6 +192,30 @@ histogram(values, *, bins=30, width=800, height=600, save=None,
           title=None) -> Image
 ```
 
+#### Any property
+
+For a plot built with `EmbedSurface`, `set()` on the figure, axes and series takes every property
+Spectra saves ([list with defaults](python_properties.md)):
+
+```python
+from spectra import EmbedSurface
+
+surface = EmbedSurface(800, 600)
+ax = surface.figure().subplot()
+line = ax.line([0, 1, 2], [0, 1, 0])
+line.set(width=3, line_style="--", color="C1")
+ax.set(minor_grid=False, tick_length=8)
+surface.render_png("plot.png")
+```
+
+From C, by name and type (each returns 0 and sets `spectra_last_error()` when it does not fit):
+
+```c
+spectra_set_float(spectra_axes_node(ax), "tick_length", 8);
+spectra_set_string(spectra_figure_node(fig), "legend_position", "TopLeft");
+spectra_set_default(spectra_axes_node(ax), "x_limits");   /* automatic again */
+```
+
 ## Format Strings
 
 MATLAB-style format strings control line style, color, and markers:
@@ -245,9 +269,8 @@ How it behaves:
   text does not scale with the DPI yet, so labels look small on 2x screens.
 - Saved outputs also carry a PNG, so the plot still shows on GitHub and in nbconvert
   exports. Without anywidget, surfaces fall back to that PNG.
-- On Linux, the embedding API uses the wheel's bundled `spectra/_lib/libspectra_wheel.so`.
-  On macOS, build the separate embed library with `-DSPECTRA_BUILD_EMBED_SHARED=ON`
-  and set `SPECTRA_EMBED_LIB` to its path.
+- The embedding API uses the library in the wheel (`spectra/_lib/`). `SPECTRA_EMBED_LIB` names
+  another one, for example from a build with `-DSPECTRA_BUILD_EMBED_SHARED=ON`.
 
 See [`python/examples/notebook_widget.ipynb`](../python/examples/notebook_widget.ipynb).
 

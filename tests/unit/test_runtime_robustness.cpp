@@ -13,7 +13,16 @@
 #include <filesystem>
 #include <string>
 
-#ifndef _WIN32
+#ifdef _WIN32
+    #ifndef NOMINMAX
+        #define NOMINMAX
+    #endif
+// clang-format off
+    #include <windows.h>
+    #include <aclapi.h>
+    #include <sddl.h>
+// clang-format on
+#else
     #include <sys/stat.h>
     #include <unistd.h>
 #endif
@@ -167,6 +176,7 @@ TEST(FigureExport, SaveAcceptsWritableDirectory)
 
 // ── IPC runtime directory / socket paths ────────────────────────────────────
 
+#ifndef _WIN32
 TEST(IpcPaths, RuntimeDirPrefersXdgRuntimeDir)
 {
     EnvGuard xdg("XDG_RUNTIME_DIR");
@@ -175,7 +185,6 @@ TEST(IpcPaths, RuntimeDirPrefersXdgRuntimeDir)
     EXPECT_EQ(spectra::ipc::default_socket_path().rfind("/run/user/12345/spectra-", 0), 0u);
 }
 
-#ifndef _WIN32
 TEST(IpcPaths, OverlongXdgRuntimeDirFallsBackToTempDirectory)
 {
     EnvGuard          xdg("XDG_RUNTIME_DIR");
@@ -193,10 +202,12 @@ TEST(IpcPaths, RuntimeDirFallsBackToTempDirectory)
     std::string expected = fs::temp_directory_path().string();
     while (expected.size() > 1 && (expected.back() == '/' || expected.back() == '\\'))
         expected.pop_back();
+#ifdef _WIN32
+    expected += "/spectra";
+#endif
     EXPECT_EQ(spectra::ipc::runtime_dir(), expected);
 }
 
-#ifndef _WIN32
 TEST(IpcPaths, ServerRejectsOverlongSocketPath)
 {
     const size_t max_len = spectra::ipc::max_socket_path_length();
@@ -207,6 +218,84 @@ TEST(IpcPaths, ServerRejectsOverlongSocketPath)
     EXPECT_EQ(spectra::ipc::Client::connect(path), nullptr);
 }
 
+#ifdef _WIN32
+// The access list of a file and who made it, without the account's own SID.
+std::string access_of(const fs::path& path)
+{
+    HANDLE h = ::CreateFileW(path.c_str(),
+                             READ_CONTROL,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                             nullptr,
+                             OPEN_EXISTING,
+                             FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+                             nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+        return "cannot open";
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    ::GetSecurityInfo(h,
+                      SE_FILE_OBJECT,
+                      DACL_SECURITY_INFORMATION,
+                      nullptr,
+                      nullptr,
+                      nullptr,
+                      nullptr,
+                      &sd);
+    ::CloseHandle(h);
+    LPSTR text = nullptr;
+    ::ConvertSecurityDescriptorToStringSecurityDescriptorA(sd,
+                                                           SDDL_REVISION_1,
+                                                           DACL_SECURITY_INFORMATION,
+                                                           &text,
+                                                           nullptr);
+    std::string out = text ? text : "";
+    ::LocalFree(text);
+    ::LocalFree(sd);
+
+    HANDLE token = nullptr;
+    ::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &token);
+    alignas(TOKEN_USER) BYTE user[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+    DWORD                    size = 0;
+    ::GetTokenInformation(token, TokenUser, user, sizeof(user), &size);
+    ::CloseHandle(token);
+    LPSTR sid = nullptr;
+    ::ConvertSidToStringSidA(reinterpret_cast<TOKEN_USER*>(user)->User.Sid, &sid);
+    const std::string own = sid ? sid : "?";
+    ::LocalFree(sid);
+    // The built-in administrator is written "LA".
+    for (const std::string& name : {own, std::string("LA")})
+        if (const size_t at = out.find(";;;" + name + ")"); at != std::string::npos)
+            out.replace(at + 3, name.size(), "me");
+    return out;
+}
+
+TEST(IpcPaths, SocketIsOwnerOnly)
+{
+    auto                 dir  = make_temp_dir("sock");
+    const std::string    path = (dir / "s.sock").string();
+    spectra::ipc::Server server;
+    ASSERT_TRUE(server.listen(path));
+    // One entry, for this account, and none taken over from the directory.
+    EXPECT_EQ(access_of(path), "D:PAI(A;;FA;;;me)");
+    EXPECT_NE(spectra::ipc::Client::connect(path), nullptr);
+    server.close();
+    fs::remove_all(dir);
+}
+
+TEST(IpcPaths, ServerMakesTheRuntimeDirectory)
+{
+    const fs::path base = make_temp_dir("dir");
+    EnvGuard       tmp("TMP");
+    tmp.set(base.string());
+    ASSERT_EQ(spectra::ipc::runtime_dir(), base.string() + "/spectra");
+    EXPECT_FALSE(fs::exists(base / "spectra"));
+
+    spectra::ipc::Server server;
+    ASSERT_TRUE(server.listen(spectra::ipc::default_socket_path()));
+    EXPECT_NE(spectra::ipc::Client::connect(spectra::ipc::default_socket_path()), nullptr);
+    server.close();
+    fs::remove_all(base);
+}
+#else
 TEST(IpcPaths, SocketIsOwnerOnly)
 {
     auto dir = make_temp_dir("sock");

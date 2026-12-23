@@ -13,6 +13,15 @@ summarise the main changes rather than listing every commit.
 
 ### Added
 
+- Python: `set()` on figures, axes, series and text annotations sets any property in one message, also
+  those without a method: `ax.set(minor_grid=False, tick_length=8)`. `properties()` lists them, and
+  `docs/python_properties.md` has their defaults. A wrong name or value raises `ValueError`.
+- The same for plots embedded in a program: `set()` on `EmbedFigure`, `EmbedAxes` and `EmbedSeries`, and
+  `EmbedAxes.set_annotation()`. From C: `spectra_set_float(spectra_axes_node(ax), "tick_length", 8)`, with
+  `_bool`, `_int`, `_string`, `_color` and `_default` beside it.
+- Rust: `set()` on figures, axes, series and text annotations sets any property, several in one message:
+  `ax.set([AxesProp::MinorGrid(false), AxesProp::TickLength(8.0)])`. The enums of `spectra_plot::props`
+  list the properties with their defaults.
 - A `spectra-ros` package for ROS 2 Jazzy on Ubuntu 24.04 with every release (`.deb` asset and APT
   repository): the ROS menu in Spectra, `spectra-ros` with a menu entry, and `spectra-ros-analyze`.
   It installs the ROS packages it needs.
@@ -26,6 +35,17 @@ summarise the main changes rather than listing every commit.
   the plots while it keeps recording, sets the history window, and asks the vehicle for message rates.
 - Large ULog and MCAP files are read in the background, with a progress bar and a Cancel button.
 - An add-on can keep its settings in the window's `.spectra` file.
+- **Python on Windows:** `pip install spectra-plot` works there, with plot windows, live data, `savefig`
+  and notebooks (Windows 10 1803 or newer). The wheel does not contain the app.
+- **C++ and Rust on Windows:** C++ apps can show their figures through `spectra-backend`
+  (`SPECTRA_SOCKET` or `AppConfig::socket_path`), `spectra` attaches to a backend that already runs,
+  topics can be published and plotted between programs, and the Rust client connects.
+- The macOS wheels contain the library for `EmbedSurface`, the notebook canvas and
+  `Session(transport="local")`.
+- **Python without a backend process:** `Session(transport="local")`, or `SPECTRA_TRANSPORT=local` for
+  the whole program, draws in the Python process. Saving figures and inline notebook images work as
+  before; windows and topics need the backend. It uses `libspectra_embed`, which the wheels
+  contain. C programs get the same with `spectra_client_create()` and `spectra_client_request()`.
 - Spectra also loads add-ons from `~/.config/spectra/addons`, so an AppImage or an unpacked archive can
   use them (the plugin library and its `.plugin.json` from a package of the same version).
 - `spectra --addon "ROS 2" OPTIONS...` starts Spectra for ROS 2 with the options of `spectra-ros`:
@@ -69,6 +89,13 @@ summarise the main changes rather than listing every commit.
   changes a normal build. Pass `-DSPECTRA_USE_ROS2=ON` for `spectra-ros` and the ROS 2 plugin.
 - `cmake --install` of a ROS 2 build puts the ROS programs in `lib/spectra/ros`, with launchers in
   `bin`, and no longer installs the static library `libspectra_ros2_adapter.a`.
+- Python: replacing the data of a large line or scatter plot takes about a third of the time (1M
+  points: 26 ms before, 8 ms now, without a backend). `float32` arrays are sent without conversions.
+- Rust: a text annotation's setters send only what they set, so they no longer undo a change made in the
+  window. In `Axes::batch()` on a `twinx()` axes the title, x label and x limits go to its host, as with
+  the setters.
+- Rust: a value the backend cannot take is an error instead of being replaced: colours outside 0 to 1, and
+  sizes and angles that are not finite. One bad value in an `Axes::batch()` sends none of the batch.
 
 ### Removed
 
@@ -93,6 +120,15 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- A C++ app that shows its figures through `spectra-backend` ends when no window shows them any more. Since
+  0.5.1 it kept running after its windows were closed, and its backend with it.
+- A heatmap shows the value of every cell or of none. When the cells were about as wide as the numbers,
+  only the narrower numbers were printed.
+- Windows: a program that uses Spectra as a library can save figures under any file name; letters
+  outside the system code page (Hebrew on an English Windows, for example) failed.
+- A window rests again when a live plot (`sp.live`) or another animation of a program ends. It went on
+  drawing at the frame rate: for up to a minute after an animation, and until it was closed after
+  `sp.live`.
 - Linked X or Y axes of 2D plots stay linked when a workspace or layout is opened again. The links
   were never saved. Linking and unlinking now also marks the file as modified.
 - A figure that a Python or Rust program destroys (`Figure.close()` in Python) leaves the screen: its

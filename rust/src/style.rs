@@ -36,7 +36,7 @@ impl LineStyle {
     }
 
     /// The document's `LineStyle` value.
-    pub(crate) fn doc_id(self) -> u8 {
+    pub(crate) fn wire(self) -> u8 {
         use crate::generated::doc::LineStyle as D;
         match self {
             LineStyle::Solid => D::Solid,
@@ -144,7 +144,7 @@ impl Marker {
     }
 
     /// The document's `MarkerStyle` value.
-    pub(crate) fn doc_id(self) -> u8 {
+    pub(crate) fn wire(self) -> u8 {
         use crate::generated::doc::MarkerStyle as D;
         match self {
             Marker::Point => D::Point,
@@ -408,14 +408,15 @@ wire_enum!(
     }
 );
 
-/// 3D light placement.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum LightMode {
-    /// A direction tied to the data axes.
-    Fixed,
-    /// From the camera; follows it while orbiting.
-    Headlight,
-}
+wire_enum!(
+    /// 3D light placement.
+    LightMode {
+        /// A direction tied to the data axes.
+        Fixed = 0 => ["fixed"],
+        /// From the camera; follows it while orbiting.
+        Headlight = 1 => ["headlight"],
+    }
+);
 
 /// Built-in plot styles (`spectra::StyleSheet`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

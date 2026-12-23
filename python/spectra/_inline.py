@@ -121,7 +121,15 @@ def use_window() -> None:
 
     Figures created while inline mode was on open in a window on their next
     plot call or on :func:`spectra.show`.
+
+    Raises ``RuntimeError`` where there are no windows: in sessions that draw in
+    this process (``SPECTRA_TRANSPORT=local``).
     """
+    from . import _easy
+
+    problem = _easy._no_windows()
+    if problem:
+        raise RuntimeError(problem)
     _settings.mode = "window"
     _settings.pending.clear()
     _settings.cell_touched = False

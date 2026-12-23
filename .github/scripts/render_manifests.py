@@ -5,9 +5,7 @@ AUR build from the GitHub source tarball of the tag, so both get that tarball's
 sha256. The rendered files are attached to the GitHub release; the templates in
 the repository are left untouched.
 
-Scoop is intentionally not rendered: packaging/scoop/spectra.json only installs
-spectra-backend.exe / spectra-window.exe (the multiproc Python backend), which
-does not work on Windows ("Unix domain socket daemon not supported").
+Scoop is not rendered: nobody has tried packaging/scoop/spectra.json yet.
 
 usage: render_manifests.py --version X.Y.Z --tag vX.Y.Z --source-sha256 HEX
                            --repo owner/name --out DIR

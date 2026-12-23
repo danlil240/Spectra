@@ -11,24 +11,21 @@
 #include <string>
 #include <vector>
 
+#include <spectra/axes.hpp>
+#include <spectra/figure.hpp>
+#include <spectra/figure_registry.hpp>
+#include <spectra/series.hpp>
+
 #include "adapters/adapter_interface.hpp"
 #include "adapters/data_source_registry.hpp"
 #include "adapters/data_source_topics.hpp"
+#include "app/inproc_topic_server.hpp"
 #include "daemon/bridges/topic_ingest.hpp"
 #include "ui/topics/topics_panel.hpp"
-
-#ifndef _WIN32
-    #include <cstdlib>
-    #include <spectra/axes.hpp>
-    #include <spectra/figure.hpp>
-    #include <spectra/figure_registry.hpp>
-    #include <spectra/series.hpp>
-    #include <unistd.h>
-
-    #include "app/inproc_topic_server.hpp"
-#endif
+#include "sockets.hpp"
 
 using namespace spectra;
+using spectra::test::ScopedRuntimeDir;
 
 namespace
 {
@@ -180,44 +177,6 @@ TEST(DataSourceTopics, PanelTogglesDataSources)
     EXPECT_FALSE(st.running);
 }
 
-#ifndef _WIN32
-
-namespace
-{
-
-class ScopedRuntimeDir
-{
-   public:
-    ScopedRuntimeDir()
-    {
-        if (const char* old = std::getenv("XDG_RUNTIME_DIR"))
-        {
-            had_old_ = true;
-            old_     = old;
-        }
-        char tmpl[] = "/tmp/spx-dstopic-XXXXXX";
-        if (char* d = ::mkdtemp(tmpl))
-            dir_ = d;
-        ::setenv("XDG_RUNTIME_DIR", dir_.c_str(), 1);
-    }
-    ~ScopedRuntimeDir()
-    {
-        if (had_old_)
-            ::setenv("XDG_RUNTIME_DIR", old_.c_str(), 1);
-        else
-            ::unsetenv("XDG_RUNTIME_DIR");
-        if (!dir_.empty())
-            ::rmdir(dir_.c_str());
-    }
-
-   private:
-    bool        had_old_ = false;
-    std::string old_;
-    std::string dir_;
-};
-
-}   // namespace
-
 TEST(DataSourceTopics, PolledPointsReachSubscribedSeries)
 {
     ScopedRuntimeDir  runtime_dir;
@@ -260,5 +219,3 @@ TEST(DataSourceTopics, PolledPointsReachSubscribedSeries)
 
     server.stop();
 }
-
-#endif   // !_WIN32

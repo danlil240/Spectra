@@ -677,6 +677,36 @@ jobs:
           cd build
           ctest --output-on-failure -LE gpu -C ${{ env.BUILD_TYPE }} -j $env:NUMBER_OF_PROCESSORS
 
+      - name: Install lavapipe
+        uses: ./.github/actions/install-lavapipe-windows
+
+      # Python and C++ programs with the backend and its windows.
+      - name: Clients of the backend (Python, C++)
+        shell: pwsh
+        working-directory: python
+        run: |
+          $env:SPECTRA_BACKEND_PATH = (Resolve-Path ..\build\spectra-backend.exe).Path
+          $env:SPECTRA_CONFIG_DIR = "$env:RUNNER_TEMP\spectra-config"
+          $env:SPECTRA_NO_NATIVE_DIALOGS = "1"
+          & $env:PYTHON_VENV -m pip install -q numpy pytest flatbuffers
+          & $env:PYTHON_VENV -m pytest -q -rs tests/test_ipc_roundtrip.py tests/test_set_properties_backend.py `
+            tests/test_windows_compat.py tests/test_launcher.py tests/test_windows_window.py `
+            tests/test_window_rest.py
+          exit $LASTEXITCODE
+
+      - name: Clients of the backend (Rust)
+        shell: pwsh
+        working-directory: rust
+        run: |
+          $env:SPECTRA_BACKEND_PATH = (Resolve-Path ..\build\spectra-backend.exe).Path
+          $env:SPECTRA_CONFIG_DIR = "$env:RUNNER_TEMP\spectra-config"
+          rustup toolchain install stable --profile minimal --component clippy --no-self-update
+          rustup default stable
+          cargo clippy --all-targets --all-features -- -D warnings
+          if ($LASTEXITCODE) { exit 1 }
+          cargo test --all-features
+          exit $LASTEXITCODE
+
       # The release ships these installers (Spectra, and the PX4 add-on); build
       # them and install each silently so a broken Start menu entry or .ulg
       # association shows up before a release.

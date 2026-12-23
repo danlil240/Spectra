@@ -1,22 +1,24 @@
 // inproc_topic_server.cpp — InprocTopicServer implementation.
 
-#ifndef _WIN32
+#include "inproc_topic_server.hpp"
 
-    #include "inproc_topic_server.hpp"
-
-    #include <cstdio>
-    #include <cstring>
-    #include <poll.h>
-    #include <spectra/logger.hpp>
+#include <cstdio>
+#include <cstring>
+#include <spectra/logger.hpp>
+#ifdef _WIN32
+    #include <process.h>
+    #define getpid _getpid
+#else
     #include <unistd.h>
+#endif
 
-    #include "../ipc/codec.hpp"
-    #include "../ipc/transport.hpp"
-    #include "../ui/workspace/data_binding.hpp"
-    #include "spectra/axes.hpp"
-    #include "spectra/figure.hpp"
-    #include "spectra/figure_registry.hpp"
-    #include "spectra/series.hpp"
+#include "../ipc/codec.hpp"
+#include "../ipc/transport.hpp"
+#include "../ui/workspace/data_binding.hpp"
+#include "spectra/axes.hpp"
+#include "spectra/figure.hpp"
+#include "spectra/figure_registry.hpp"
+#include "spectra/series.hpp"
 
 namespace spectra
 {
@@ -28,13 +30,6 @@ namespace
 // stops calling drain_pending() (e.g. a stalled main loop): newer batches are
 // dropped until the queue is drained.
 constexpr size_t MAX_PENDING_POINTS = size_t{1} << 22;
-
-// $XDG_RUNTIME_DIR, or the system temp directory (shared with the daemon and
-// publishers so they can discover this socket).
-static std::string runtime_dir()
-{
-    return ipc::runtime_dir();
-}
 
 }   // namespace
 
@@ -53,10 +48,10 @@ std::string InprocTopicServer::start(FigureRegistry* fig_registry)
 
     // Sockets left by Spectra processes that were killed would otherwise pile
     // up and be probed by every client's discovery.
-    if (const size_t n = ipc::remove_stale_sockets(runtime_dir()); n > 0)
+    if (const size_t n = ipc::remove_stale_sockets(ipc::runtime_dir()); n > 0)
         SPECTRA_LOG_DEBUG("topics", "Removed {} stale socket(s)", n);
 
-    socket_path_ = runtime_dir() + "/spectra-" + std::to_string(::getpid()) + ".sock";
+    socket_path_ = ipc::default_socket_path();
     if (!server_.listen(socket_path_))
     {
         SPECTRA_LOG_ERROR("topics", "Failed to listen on {}", socket_path_);
@@ -84,12 +79,8 @@ void InprocTopicServer::stop()
     // listen fd (poll set, try_accept), so closing it first would race.
     if (thread_.joinable())
         thread_.join();
-    server_.close();
-    if (!socket_path_.empty())
-    {
-        ::unlink(socket_path_.c_str());
-        socket_path_.clear();
-    }
+    server_.close();   // removes the socket file
+    socket_path_.clear();
 
     // Main thread: safe to drop figure-side state now that the worker is gone.
     fig_registry_ = nullptr;
@@ -138,23 +129,23 @@ void InprocTopicServer::run_loop()
         uint64_t                         client_id = 0;
     };
 
-    std::vector<ClientState>   clients;
-    std::vector<struct pollfd> fds;
+    std::vector<ClientState>     clients;
+    std::vector<ipc::PollSocket> fds;
 
     auto rebuild_fds = [&]()
     {
         fds.clear();
         // [0] = listening socket
-        fds.push_back({server_.listen_fd(), POLLIN, 0});
+        fds.push_back({.fd = server_.listen_fd()});
         for (auto& c : clients)
-            fds.push_back({c.conn->fd(), POLLIN, 0});
+            fds.push_back({.fd = c.conn->fd()});
     };
 
     rebuild_fds();
 
     while (running_.load())
     {
-        int rc = ::poll(fds.data(), static_cast<nfds_t>(fds.size()), 100 /*ms*/);
+        const int rc = ipc::poll_sockets(fds, 100 /*ms*/);
         if (rc < 0)
             break;
         if (rc == 0)
@@ -163,7 +154,7 @@ void InprocTopicServer::run_loop()
         bool dirty = false;
 
         // New connection?
-        if (fds[0].revents & POLLIN)
+        if (fds[0].readable)
         {
             auto conn = server_.try_accept();
             if (conn)
@@ -184,7 +175,7 @@ void InprocTopicServer::run_loop()
                 break;
 
             bool dead = false;
-            if (fds[cfd_idx].revents & (POLLIN | POLLERR | POLLHUP))
+            if (fds[cfd_idx].readable)
             {
                 auto msg = clients[i].conn->recv();
                 if (!msg)
@@ -730,5 +721,3 @@ void InprocTopicServer::drain_pending()
 }
 
 }   // namespace spectra
-
-#endif   // !_WIN32

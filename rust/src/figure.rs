@@ -10,6 +10,7 @@ use crate::axes::{Axes, AxesState};
 use crate::codec;
 use crate::doc_state;
 use crate::error::{Error, Result};
+use crate::props::{check, FigureProp, Prop};
 use crate::protocol as p;
 use crate::session::{lock, AnimEntry, AnimFrame, Session};
 use crate::style::{PlotStyle, Share};
@@ -24,8 +25,6 @@ pub(crate) struct FigureState {
     pub window_id: AtomicU64,
     pub axes: Mutex<Vec<Arc<AxesState>>>,
     pub suptitle: Mutex<String>,
-    /// (constrained layout, share x, share y)
-    pub layout: Mutex<(bool, Share, Share)>,
     pub style: Mutex<Option<PlotStyle>>,
 }
 
@@ -41,7 +40,6 @@ impl FigureState {
             window_id: AtomicU64::new(0),
             axes: Mutex::new(Vec::new()),
             suptitle: Mutex::new(String::new()),
-            layout: Mutex::new((true, Share::None, Share::None)),
             style: Mutex::new(None),
         }
     }
@@ -120,25 +118,49 @@ impl Figure {
         self.state.size
     }
 
-    /// Send `change` to the backend by property ID.
-    fn set_change(&self, change: doc_state::NodeChange) -> Result<()> {
-        self.session.set_properties(self.state.id, 0, &change)?;
-        Ok(())
+    /// Set any of the figure's properties, several in one message: see
+    /// [`props`](crate::props).
+    ///
+    /// ```no_run
+    /// # use spectra_plot::{props::*, *};
+    /// # fn f(fig: &Figure) -> Result<()> {
+    /// fig.set([FigureProp::LegendVisible(false), FigureProp::MarginLeft(90.0)])?;
+    /// # Ok(()) }
+    /// ```
+    pub fn set(&self, props: impl IntoIterator<Item = FigureProp>) -> Result<&Self> {
+        let props: Vec<FigureProp> = props.into_iter().collect();
+        check(props.iter().map(Prop::field))?;
+        for p in &props {
+            // The backend would take a name it does not know as no style.
+            match p {
+                FigureProp::StyleName(s) if !s.is_empty() => s.parse::<PlotStyle>().map(|_| ())?,
+                _ => {}
+            }
+        }
+        if !props.is_empty() {
+            let change = doc_state::change(&props);
+            self.session.set_properties(self.state.id, 0, &change)?;
+        }
+        for p in props {
+            match p {
+                FigureProp::TabTitle(t) => *lock(&self.state.title) = t,
+                FigureProp::Suptitle(t) => *lock(&self.state.suptitle) = t,
+                FigureProp::StyleName(s) => *lock(&self.state.style) = s.parse().ok(),
+                _ => {}
+            }
+        }
+        Ok(self)
     }
 
     /// Change the window title.
     pub fn set_title(&self, title: &str) -> Result<&Self> {
         // The window tab's title.
-        self.set_change(doc_state::figure_text(false, title))?;
-        *lock(&self.state.title) = title.to_string();
-        Ok(self)
+        self.set([FigureProp::TabTitle(title.into())])
     }
 
     /// Title drawn centred above the subplot grid (`""` removes it).
     pub fn suptitle(&self, text: &str) -> Result<&Self> {
-        self.set_change(doc_state::figure_text(true, text))?;
-        *lock(&self.state.suptitle) = text.to_string();
-        Ok(self)
+        self.set([FigureProp::Suptitle(text.into())])
     }
 
     /// The current figure title above the subplots.
@@ -168,22 +190,12 @@ impl Figure {
         sharex: Option<Share>,
         sharey: Option<Share>,
     ) -> Result<&Self> {
-        let (c, sx, sy) = {
-            let mut l = lock(&self.state.layout);
-            if let Some(c) = constrained {
-                l.0 = c;
-            }
-            if let Some(s) = sharex {
-                l.1 = s;
-            }
-            if let Some(s) = sharey {
-                l.2 = s;
-            }
-            *l
-        };
-        // Share is in ShareAxes' order.
-        self.set_change(doc_state::figure_layout(c, sx.wire(), sy.wire()))?;
-        Ok(self)
+        let given = [
+            constrained.map(FigureProp::ConstrainedLayout),
+            sharex.map(FigureProp::ShareX),
+            sharey.map(FigureProp::ShareY),
+        ];
+        self.set(given.into_iter().flatten())
     }
 
     /// Turn on constrained layout (label sizes go into the subplot spacing).

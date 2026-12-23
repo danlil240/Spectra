@@ -74,6 +74,9 @@ pip install spectra-plot
 
 Python wheels do not require a compiler, CMake, or Vulkan SDK on the target machine. They still require the target machine to have working Vulkan runtime support. The wheel also installs the `spectra` command, which starts the desktop app.
 
+The Windows wheel does not contain the app, so there is no `spectra` command. Plot windows, live data
+and `savefig` work as on Linux and macOS.
+
 ## Quick Start
 
 ### Windowed Line Plot
@@ -277,7 +280,8 @@ notebooks, or any Python application.
 ### Installation
 
 ```bash
-# Platform wheel from PyPI (bundles the desktop app, spectra-backend and spectra-window)
+# Platform wheel from PyPI (bundles the desktop app, spectra-backend and spectra-window;
+# on Windows without the desktop app)
 pip install spectra-plot
 spectra   # launch the desktop app
 
@@ -459,6 +463,28 @@ with ax.batch() as b:
     b.set_ylabel("Amplitude")
     b.grid(True)
 ```
+
+### Any Property
+
+`set()` on a figure, axes, series or text annotation takes every property Spectra saves, also the
+ones without a method of their own, in one message:
+
+```python
+import spectra as sp
+
+session = sp.Session()
+fig = session.figure("Styled")
+ax = fig.subplot(1, 1, 1)
+line = ax.line([0, 5, 10], [0, 4, 1], label="signal")
+
+fig.set(legend_position="TopLeft", margin_left=90)
+ax.set(minor_grid=False, tick_length=8, x_limits=(0, 10), tick_color="gray")
+line.set(width=3, line_style="--", color="C1", show_in_legend=False)
+print(ax.properties())     # {name: type}
+session.close()
+```
+
+[All properties, with their defaults](python_properties.md).
 
 ### Session Persistence
 

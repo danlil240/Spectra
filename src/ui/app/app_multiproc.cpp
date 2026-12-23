@@ -26,6 +26,7 @@
 #include "ipc/figure_document.hpp"
 #include "ipc/message.hpp"
 #include "ipc/transport.hpp"
+#include "platform/win32_process.hpp"
 #include "render/renderer.hpp"
 #include "render/vulkan/vk_backend.hpp"
 #include "ui/app/remote_playback_clock.hpp"
@@ -43,7 +44,6 @@ using pid_t = int;
     #define getpid _getpid
 #else
     #include <csignal>
-    #include <poll.h>
     #include <sys/types.h>
     #include <sys/wait.h>
     #include <unistd.h>
@@ -54,10 +54,11 @@ using pid_t = int;
 
 namespace spectra
 {
+#ifndef _WIN32
 // ─── Find own binary directory ───────────────────────────────────────────────
 static std::string self_dir()
 {
-#if defined(__linux__)
+    #if defined(__linux__)
     char    buf[4096] = {};
     ssize_t n         = ::readlink("/proc/self/exe", buf, sizeof(buf) - 1);
     if (n > 0)
@@ -67,7 +68,7 @@ static std::string self_dir()
         if (slash != std::string::npos)
             return path.substr(0, slash + 1);
     }
-#elif defined(__APPLE__)
+    #elif defined(__APPLE__)
     char     buf[4096] = {};
     uint32_t size      = sizeof(buf);
     if (::_NSGetExecutablePath(buf, &size) == 0)
@@ -77,52 +78,117 @@ static std::string self_dir()
         if (slash != std::string::npos)
             return path.substr(0, slash + 1);
     }
-#endif
+    #endif
     return "";
 }
-
-// ─── Spawn spectra-backend and return its PID ────────────────────────────────
-static pid_t spawn_backend(const std::string& sock_path)
-{
-#ifndef _WIN32
-    std::string dir         = self_dir();
-    std::string backend_bin = dir + "spectra-backend";
-    if (::access(backend_bin.c_str(), X_OK) != 0)
-    {
-        // Try one directory up (e.g. binary is in build/examples/, backend in build/)
-        if (dir.size() > 1)
-        {
-            auto parent_slash = dir.rfind('/', dir.size() - 2);
-            if (parent_slash != std::string::npos)
-            {
-                std::string parent    = dir.substr(0, parent_slash + 1);
-                std::string candidate = parent + "spectra-backend";
-                if (::access(candidate.c_str(), X_OK) == 0)
-                    backend_bin = candidate;
-            }
-        }
-        if (::access(backend_bin.c_str(), X_OK) != 0)
-            backend_bin = "spectra-backend";   // fall back to PATH
-    }
-
-    pid_t pid = ::fork();
-    if (pid == 0)
-    {
-        // Child: exec the backend
-        ::execlp(backend_bin.c_str(),
-                 backend_bin.c_str(),
-                 "--socket",
-                 sock_path.c_str(),
-                 "--idle-exit",
-                 nullptr);
-        ::_exit(127);
-    }
-    return pid;
-#else
-    (void)sock_path;
-    return -1;
 #endif
-}
+
+// ─── The spectra-backend this app started, if any ────────────────────────────
+struct SpawnedBackend
+{
+#ifdef _WIN32
+    platform::ChildProcess process;
+
+    // Looks next to this program, one directory up (the program is in
+    // build/examples/, the backend in build/), then along PATH.
+    bool start(const std::string& sock_path)
+    {
+        const std::filesystem::path dir     = platform::program_directory();
+        std::filesystem::path       program = dir / "spectra-backend.exe";
+        std::error_code             ec;
+        if (!std::filesystem::exists(program, ec))
+            program = dir.parent_path() / "spectra-backend.exe";
+        if (!std::filesystem::exists(program, ec))
+            program = platform::find_on_path(L"spectra-backend.exe");
+        if (program.empty())
+            return false;
+        const std::string args[] = {"--socket", sock_path, "--idle-exit"};
+        process                  = platform::start_program(program, args);
+        return static_cast<bool>(process);
+    }
+
+    bool started() const { return static_cast<bool>(process); }
+    bool running() const { return process && !platform::has_ended(process); }
+
+    void end()
+    {
+        if (process)
+            platform::end_program(process);
+        process = {};
+    }
+#else
+    pid_t pid = -1;   // -1 also once it ended
+
+    SpawnedBackend()                                 = default;
+    SpawnedBackend(const SpawnedBackend&)            = delete;
+    SpawnedBackend& operator=(const SpawnedBackend&) = delete;
+
+    // Reaps it, so it does not stay a zombie.
+    ~SpawnedBackend()
+    {
+        // Wait briefly for clean shutdown.
+        for (int i = 0; i < 20 && running(); ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+
+    bool start(const std::string& sock_path)
+    {
+        std::string dir         = self_dir();
+        std::string backend_bin = dir + "spectra-backend";
+        if (::access(backend_bin.c_str(), X_OK) != 0)
+        {
+            // Try one directory up (e.g. binary is in build/examples/, backend in build/)
+            if (dir.size() > 1)
+            {
+                auto parent_slash = dir.rfind('/', dir.size() - 2);
+                if (parent_slash != std::string::npos)
+                {
+                    std::string parent    = dir.substr(0, parent_slash + 1);
+                    std::string candidate = parent + "spectra-backend";
+                    if (::access(candidate.c_str(), X_OK) == 0)
+                        backend_bin = candidate;
+                }
+            }
+            if (::access(backend_bin.c_str(), X_OK) != 0)
+                backend_bin = "spectra-backend";   // fall back to PATH
+        }
+
+        pid = ::fork();
+        if (pid == 0)
+        {
+            // Child: exec the backend
+            ::execlp(backend_bin.c_str(),
+                     backend_bin.c_str(),
+                     "--socket",
+                     sock_path.c_str(),
+                     "--idle-exit",
+                     nullptr);
+            ::_exit(127);
+        }
+        return pid > 0;
+    }
+
+    bool started() const { return pid > 0; }
+
+    bool running()
+    {
+        int status = 0;
+        if (pid > 0 && ::waitpid(pid, &status, WNOHANG) != 0)
+            pid = -1;
+        return pid > 0;
+    }
+
+    void end()
+    {
+        if (pid <= 0)
+            return;
+        int status = 0;
+        ::kill(pid, SIGTERM);
+        ::waitpid(pid, &status, 0);
+        pid = -1;
+    }
+#endif
+};
 
 // ─── Send an IPC message helper ─────────────────────────────────────────────
 static bool send_msg(ipc::Connection&     conn,
@@ -301,7 +367,7 @@ void App::run_multiproc()
     }
 
     std::unique_ptr<ipc::Connection> conn;
-    pid_t                            spawned_backend_pid = -1;
+    SpawnedBackend                   backend;
 
     // First try connecting to an already-running daemon at `sock` (e.g. a shared
     // broker started via SPECTRA_SOCKET). Only spawn a private backend if none is
@@ -309,56 +375,32 @@ void App::run_multiproc()
     conn = ipc::Client::connect(sock);
     if (!conn || !conn->is_open())
     {
-        spawned_backend_pid = spawn_backend(sock);
-        if (spawned_backend_pid <= 0)
+        if (!backend.start(sock))
         {
             SPECTRA_LOG_ERROR("app", "Failed to spawn spectra-backend");
             return;
         }
 
-        // Retry connection with backoff (backend needs a moment to start)
-        for (int attempt = 0; attempt < 20; ++attempt)
+        // The backend needs a moment to start: longer the first time, when a
+        // virus scanner reads it.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        do
         {
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
             conn = ipc::Client::connect(sock);
-            if (conn && conn->is_open())
-                break;
-        }
+        } while ((!conn || !conn->is_open()) && backend.running()
+                 && std::chrono::steady_clock::now() < deadline);
 
         if (!conn || !conn->is_open())
         {
-            SPECTRA_LOG_ERROR("app", "Timed out waiting for spectra-backend to start");
-#ifndef _WIN32
-            ::kill(spawned_backend_pid, SIGTERM);
-            int status = 0;
-            ::waitpid(spawned_backend_pid, &status, 0);
-#endif
+            SPECTRA_LOG_ERROR(
+                "app",
+                "spectra-backend {}",
+                backend.running() ? "did not answer in time" : "ended while starting");
+            backend.end();
             return;
         }
     }
-
-    // RAII guard so any child backend we spawned is always reaped on exit.
-    struct BackendReaper
-    {
-        pid_t pid{-1};
-        ~BackendReaper()
-        {
-#ifndef _WIN32
-            if (pid > 0)
-            {
-                int status = 0;
-                // Wait briefly for clean shutdown before non-blocking reap.
-                for (int i = 0; i < 20; ++i)
-                {
-                    if (::waitpid(pid, &status, WNOHANG) != 0)
-                        return;
-                    std::this_thread::sleep_for(std::chrono::milliseconds(25));
-                }
-                ::waitpid(pid, &status, WNOHANG);
-            }
-#endif
-        }
-    } backend_reaper{spawned_backend_pid};
 
     // Send HELLO
     ipc::HelloPayload hello;
@@ -390,16 +432,9 @@ void App::run_multiproc()
         auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
         while (std::chrono::steady_clock::now() < deadline)
         {
-#ifndef _WIN32
-            struct pollfd pfd
-            {
-            };
-            pfd.fd      = conn->fd();
-            pfd.events  = POLLIN;
-            pfd.revents = 0;
-            if (::poll(&pfd, 1, 50) <= 0 || !(pfd.revents & POLLIN))
+            ipc::PollSocket socket{.fd = conn->fd()};
+            if (ipc::poll_sockets({&socket, 1}, 50) <= 0)
                 break;
-#endif
             auto msg_opt = conn->recv();
             if (!msg_opt)
                 break;
@@ -612,72 +647,38 @@ void App::run_multiproc()
         if (scheduler)
             scheduler->begin_frame();
 
-#ifndef _WIN32
-        struct pollfd pfd
-        {
-        };
-        pfd.fd     = conn->fd();
-        pfd.events = POLLIN;
-
         int  timeout_ms     = scheduler ? 0 : 1000;
         bool exit_requested = false;
 
         while (true)
         {
-            pfd.revents = 0;
-            int pr      = ::poll(&pfd, 1, timeout_ms);
-            if (pr < 0)
-            {
-                exit_requested = true;
-                break;
-            }
+            ipc::PollSocket backend{.fd = conn->fd()};
+            const int       pr = ipc::poll_sockets({&backend, 1}, timeout_ms);
             if (pr == 0)
                 break;   // timeout
-
-            if (pfd.revents & (POLLHUP | POLLERR))
+            if (pr < 0 || backend.closed)
             {
                 exit_requested = true;
                 break;
             }
-            if (pfd.revents & POLLIN)
+
+            auto msg = conn->recv();
+            if (!msg || msg->header.type == ipc::MessageType::CMD_CLOSE_WINDOW)
             {
-                auto msg = conn->recv();
-                if (!msg)
-                {
-                    exit_requested = true;
-                    break;
-                }
-                if (msg->header.type == ipc::MessageType::CMD_CLOSE_WINDOW)
-                {
-                    exit_requested = true;
-                    break;
-                }
-                // Knob values and timeline transport from the agent UI
-                if (msg->header.type == ipc::MessageType::STATE_DIFF)
-                {
-                    auto diff = ipc::decode_state_diff(msg->payload);
-                    if (diff)
-                        apply_app_diff(*diff);
-                }
-            }
-            else
-            {
+                exit_requested = true;
                 break;
+            }
+            // Knob values and timeline transport from the agent UI
+            if (msg->header.type == ipc::MessageType::STATE_DIFF)
+            {
+                auto diff = ipc::decode_state_diff(msg->payload);
+                if (diff)
+                    apply_app_diff(*diff);
             }
             timeout_ms = 0;   // only block on the first iteration
         }
         if (exit_requested)
             break;
-#else
-        if (!scheduler)
-        {
-            auto msg = conn->recv();
-            if (!msg)
-                break;
-            if (msg->header.type == ipc::MessageType::CMD_CLOSE_WINDOW)
-                break;
-        }
-#endif
 
         auto now = std::chrono::steady_clock::now();
         if (now - last_heartbeat >= HEARTBEAT_INTERVAL)
@@ -726,7 +727,7 @@ void App::run_multiproc()
 
     // Only request shutdown when we spawned a private backend for this app;
     // when attached to an externally managed daemon, just disconnect cleanly.
-    if (spawned_backend_pid > 0)
+    if (backend.started())
     {
         ipc::ReqCloseWindowPayload close_req;
         close_req.window_id = window_id;

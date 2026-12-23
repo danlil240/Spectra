@@ -55,8 +55,8 @@ background. It never owns a `Figure` and never blocks the UI thread.
 
 1. `Options::socket_path` if provided.
 2. The `SPECTRA_SOCKET` environment variable.
-3. Discovery: scans `$XDG_RUNTIME_DIR` (or `/tmp`) for `spectra-*.sock`
-   files and tries each, newest first.
+3. Discovery: scans `$XDG_RUNTIME_DIR` (or `/tmp`; on Windows
+   `%TEMP%\spectra`) for `spectra-*.sock` files and tries each, newest first.
 4. The default socket path for the current process as a last resort.
 
 If `Options::socket_path` or `SPECTRA_SOCKET` is set, the publisher is pinned

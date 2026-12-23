@@ -14,8 +14,7 @@ The package talks to the `spectra-backend` process over IPC and launches it auto
 is not already running. A Vulkan driver and a display are needed for windowed examples;
 `easy_embed_demo.py` renders offscreen and works headless.
 
-Wheels are published for Linux and macOS (Python 3.9–3.13). On Windows, install the package
-inside WSL2; WSLg shows the windows.
+Wheels are published for Linux, macOS and Windows (Python 3.9–3.13).
 
 ## Coming from matplotlib
 

@@ -224,14 +224,9 @@ endif()
 option(SPECTRA_INSTALL        "Generate install rules and the spectra CMake package" ${_spectra_install_default})
 option(SPECTRA_PYTHON_WHEEL  "Install the Python wheel runtime and programs" OFF)
 
-# The Python package drives the spectra-backend daemon, which is Linux/macOS
-# only.  Fail `pip install spectra-plot` on Windows with a clear reason instead
-# of producing a package that can never open a window.
 if(SPECTRA_PYTHON_WHEEL AND WIN32)
-    message(FATAL_ERROR
-        "spectra-plot (the Python package) does not support native Windows yet: "
-        "its spectra-backend daemon is Linux/macOS only. Install it inside WSL2 "
-        "instead, or use the C++ library / spectra app, which run natively on Windows.")
+    # python.exe does not ship msvcp140.dll, and a PC may not have it.
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
 # SPECTRA_USE_SYSTEM_<DEP> switches (system package vs. pinned FetchContent copy)
@@ -343,6 +338,11 @@ file(GLOB SPECTRA_DAEMON_SOURCES
     src/daemon/figure_store.cpp
     src/daemon/window_feed.cpp
     src/daemon/topic_registry.cpp
+    src/daemon/daemon_server.cpp
+    src/daemon/python_message_handler.cpp
+    src/daemon/topic_message_handler.cpp
+    src/daemon/figure_export.cpp
+    src/daemon/local_client.cpp
     src/agent/window_ops.cpp
     src/agent/window_replica.cpp
     src/agent/window_undo.cpp
@@ -618,6 +618,9 @@ endif()
 target_link_libraries(spectra PUBLIC spectra-core Vulkan::Vulkan)
 # dlopen: fontconfig is loaded at run time for fallback-font lookup (font_fallback.cpp).
 target_link_libraries(spectra PRIVATE ${CMAKE_DL_LIBS})
+if(WIN32)
+    target_link_libraries(spectra PRIVATE ws2_32 winmm)   # sockets and their waits (src/ipc)
+endif()
 
 target_compile_definitions(spectra PUBLIC
     SPECTRA_RUNTIME_MODE_${SPECTRA_RUNTIME_MODE}
@@ -1192,6 +1195,13 @@ elseif(SPECTRA_BUILD_EMBED_SHARED)
     # spectra_embed_c.h carries no __declspec(dllexport); without this the
     # Windows DLL exports nothing and ctypes cannot find spectra_embed_create.
     set_target_properties(spectra_embed PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+    if(SPECTRA_PYTHON_WHEEL AND MSVC)
+        # The C++ runtime is linked in, but the C runtime stays the one Windows
+        # ships and Python uses: they share the environment and the signal
+        # handlers (Ctrl+C).
+        target_link_options(spectra_embed PRIVATE
+            "$<$<NOT:$<CONFIG:Debug>>:/NODEFAULTLIB:libucrt.lib;/DEFAULTLIB:ucrt.lib>")
+    endif()
     # Consumers of the C FFI only need include/spectra/spectra_embed_c.h.
     target_include_directories(spectra_embed INTERFACE
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -1200,7 +1210,11 @@ elseif(SPECTRA_BUILD_EMBED_SHARED)
     target_include_directories(spectra_embed PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src
         ${CMAKE_CURRENT_BINARY_DIR}/generated
+        ${CMAKE_CURRENT_BINARY_DIR}/generated/flatbuffers   # document state (src/doc)
     )
+    # The C API sets properties through the document state (src/doc).
+    target_include_directories(spectra_embed SYSTEM PRIVATE ${SPECTRA_FLATBUFFERS_INCLUDE_DIRS})
+    add_dependencies(spectra_embed spectra_flatbuffers_gen)
     # When ImGui is enabled, the embed surface uses it for full UI rendering.
     # Forward ImGui include paths so embed_surface.cpp can find imgui headers.
     if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3) AND DEFINED imgui_SOURCE_DIR)
@@ -1238,7 +1252,9 @@ set_source_files_properties(src/ui/workspace/native_plugin_manifest.cpp
     PROPERTIES INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 
 # spectra — main application executable (welcome screen, no initial figure)
+# Not in the Windows wheel, where nothing is shared and each program adds its full size.
 if(SPECTRA_BUILD_APPS AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3)
+   AND NOT (SPECTRA_PYTHON_WHEEL AND WIN32)
    AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/app/main.cpp)
     add_executable(spectra-app src/app/main.cpp)
     target_link_libraries(spectra-app PRIVATE ${_app_runtime})
@@ -1280,17 +1296,8 @@ if(SPECTRA_BUILD_APPS AND SPECTRA_RUNTIME_MODE STREQUAL "multiproc")
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/daemon/main.cpp)
         add_executable(spectra-backend
             src/daemon/main.cpp
-            src/daemon/daemon_server.cpp
             src/daemon/agent_message_handler.cpp
-            src/daemon/python_message_handler.cpp
-            src/daemon/topic_message_handler.cpp
-            src/daemon/topic_registry.cpp
             src/daemon/heartbeat_monitor.cpp
-            src/daemon/session_graph.cpp
-            src/daemon/process_manager.cpp
-            src/daemon/figure_store.cpp
-            src/daemon/window_feed.cpp
-            src/daemon/figure_export.cpp
         )
         target_link_libraries(spectra-backend PRIVATE ${_app_runtime})
         target_compile_features(spectra-backend PRIVATE cxx_std_20)
@@ -1473,7 +1480,7 @@ endif()
 
 endif() # SPECTRA_INSTALL
 
-# Keep the three programs adjacent for daemon and window discovery.
+# Keep the programs adjacent for daemon and window discovery.
 # Only the python_wheel component is included by scikit-build-core.
 if(SPECTRA_PYTHON_WHEEL)
     foreach(_spectra_wheel_bin spectra-app spectra-backend spectra-window)

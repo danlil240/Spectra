@@ -27,6 +27,7 @@
 #include "draw/axes3d_labels.hpp"
 #include "draw/axes_frame.hpp"
 #include "draw/axes_labels.hpp"
+#include "draw/image_labels.hpp"
 #include "text_fit.hpp"
 #include "core/annotation_layout.hpp"
 #include "draw/plot_colors.hpp"
@@ -334,22 +335,21 @@ void Renderer::render_plot_text(Figure& figure)
         // ── Heatmap cell values (ImageSeries::show_values), clipped to the plot area ──
         if (vp.w > 0.0f && vp.h > 0.0f)
         {
-            bool clipped = false;
+            bool              clipped = false;
+            const TextMeasure font{[&](const std::string& t)
+                                   { return text_renderer_.measure_text(t, FontSize::Tick).width; },
+                                   text_renderer_.measure_text("0", FontSize::Tick).height};
             for (const auto& sp : axes.series())
             {
                 const auto* img = dynamic_cast<const ImageSeries*>(sp.get());
-                if (!img || !img->visible() || !img->show_values() || !img->has_colormap())
-                    continue;
-                constexpr size_t MAX_LABELLED_CELLS = 40000;
-                if (img->cols() * img->rows() > MAX_LABELLED_CELLS)
+                if (!img || !img->visible())
                     continue;
                 const float cell_w = std::abs(data_to_px_x(img->x1()) - data_to_px_x(img->x0()))
                                      / static_cast<float>(img->cols());
                 const float cell_h = std::abs(data_to_px_y(img->y1()) - data_to_px_y(img->y0()))
                                      / static_cast<float>(img->rows());
-                const float row_h = text_renderer_.measure_text("0", FontSize::Tick).height;
-                if (!(cell_w >= 12.0f) || !(cell_h >= row_h + 2.0f))
-                    continue;   // cells too small to hold a label
+                if (!image_cell_labels_fit(*img, cell_w, cell_h, font))
+                    continue;
                 if (!clipped)
                 {
                     text_renderer_.set_clip_rect(vp.x, vp.y, vp.x + vp.w, vp.y + vp.h);
@@ -372,8 +372,6 @@ void Renderer::render_plot_text(Figure& figure)
                         if (!(px >= vp.x && px <= vp.x + vp.w && py >= vp.y && py <= vp.y + vp.h))
                             continue;
                         const std::string text = std::format("{:.{}f}", v, img->value_decimals());
-                        if (text_renderer_.measure_text(text, FontSize::Tick).width > cell_w - 2.0f)
-                            continue;
                         // Dark text on light cells, light text on dark cells.
                         const float t = image_colormap::normalized(v, img->vmin(), img->vmax());
                         const Color cc =

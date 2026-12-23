@@ -12,9 +12,6 @@
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <string>
-#include <sys/socket.h>
-#include <sys/time.h>
-#include <unistd.h>
 #include <vector>
 
 #include "daemon/daemon_server.hpp"
@@ -30,29 +27,13 @@
 #include "ipc/figure_document.hpp"
 #include "ipc/transport.hpp"
 #include "support/series_samples.hpp"
+#include "sockets.hpp"
 
 using namespace spectra;
+using spectra::test::roomy_socketpair;
 
 namespace
 {
-
-// A socket pair for a backend end (fds[0]) and a peer this one thread reads
-// later: buffers large enough for the documents a test sends before it reads
-// (macOS starts at 8 KB), and a send timeout, so a send that would block
-// fails the test instead of hanging it.
-bool roomy_socketpair(int fds[2])
-{
-    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0)
-        return false;
-    const int big = 1 << 20;
-    for (int i = 0; i < 2; ++i)
-    {
-        ::setsockopt(fds[i], SOL_SOCKET, SO_SNDBUF, &big, sizeof(big));
-        ::setsockopt(fds[i], SOL_SOCKET, SO_RCVBUF, &big, sizeof(big));
-    }
-    timeval limit{10, 0};
-    return ::setsockopt(fds[0], SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof(limit)) == 0;
-}
 
 struct FakeBackend
 {

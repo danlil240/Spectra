@@ -11,6 +11,7 @@
 #include "axes3d.hpp"
 #include "core/figure_layout.hpp"
 #include "layout.hpp"
+#include "utf8_path.hpp"
 
 #ifdef _WIN32
     #include <io.h>
@@ -36,7 +37,7 @@ bool export_path_is_writable(const std::string& path, const char* what)
     }
 
     std::error_code ec;
-    const fs::path  p(path);
+    const fs::path  p = path_from_utf8(path);
     if (fs::is_directory(p, ec))
     {
         SPECTRA_LOG_ERROR("export", "{} export: '{}' is a directory", what, path);
@@ -49,12 +50,15 @@ bool export_path_is_writable(const std::string& path, const char* what)
         dir = fs::current_path(ec);
     if (ec || !fs::is_directory(dir, ec))
     {
-        SPECTRA_LOG_ERROR("export", "{} export: directory '{}' does not exist", what, dir.string());
+        SPECTRA_LOG_ERROR("export",
+                          "{} export: directory '{}' does not exist",
+                          what,
+                          path_to_utf8(dir));
         return false;
     }
 
 #ifdef _WIN32
-    const bool writable = ::_access(dir.string().c_str(), 2) == 0;
+    const bool writable = ::_waccess(dir.c_str(), 2) == 0;
 #else
     const bool writable = ::access(dir.c_str(), W_OK) == 0;
 #endif
@@ -63,7 +67,7 @@ bool export_path_is_writable(const std::string& path, const char* what)
         SPECTRA_LOG_ERROR("export",
                           "{} export: directory '{}' is not writable",
                           what,
-                          dir.string());
+                          path_to_utf8(dir));
         return false;
     }
     return true;
@@ -275,7 +279,7 @@ namespace
 // no extension or an unknown one are left alone.
 bool export_extension_matches(const std::string& path, const char* want, const char* func)
 {
-    std::string ext = std::filesystem::path(path).extension().string();
+    std::string ext = path_to_utf8(path_from_utf8(path).extension());
     if (!ext.empty())
         ext.erase(0, 1);
     std::transform(ext.begin(),

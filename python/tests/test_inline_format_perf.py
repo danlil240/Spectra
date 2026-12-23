@@ -345,6 +345,7 @@ def test_inline_detection(jupyter, monkeypatch):
 
 def test_env_var_and_switches(jupyter, monkeypatch):
     shell, _ = jupyter
+    monkeypatch.setenv("SPECTRA_TRANSPORT", "socket")   # on Windows there are no windows
     monkeypatch.setenv("SPECTRA_DISPLAY", "window")
     assert sp.display_mode() == "window"
     monkeypatch.delenv("SPECTRA_DISPLAY")

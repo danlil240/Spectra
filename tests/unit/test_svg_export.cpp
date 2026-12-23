@@ -24,6 +24,7 @@
 #include "io/svg_export_internal.hpp"
 #include "io/svg_label_metrics.hpp"
 #include "core/text_metrics.hpp"
+#include "core/utf8_path.hpp"
 #include "render/text_fit.hpp"
 #include "core/legend_layout.hpp"
 
@@ -97,6 +98,37 @@ Figure make_scatter_figure()
 
     fig.compute_layout();
     return fig;
+}
+
+TEST(Utf8Path, NamesGoBothWays)
+{
+    const std::string name = "\xd7\x92\xd7\xa8\xd7\xa3 \xc3\xa9.png";   // Hebrew, then é
+    const auto        path = path_from_utf8(name);
+    EXPECT_EQ(path.u8string(), std::u8string(name.begin(), name.end()));
+    EXPECT_EQ(path_to_utf8(path), name);
+    EXPECT_EQ(path_to_utf8(path.extension()), ".png");
+}
+
+TEST(Utf8Path, EveryFormatIsWrittenUnderANonAsciiName)
+{
+    Figure fig({.width = 64, .height = 48});
+    fig.subplot(1, 1, 1);
+    const std::vector<uint8_t> pixels(4 * 4 * 4, 255);
+    const auto                 dir  = std::filesystem::temp_directory_path();
+    const std::string          stem = "spectra_\xd7\x92\xd7\xa8\xd7\xa3";
+
+    const auto check = [&](const char* ext, auto write)
+    {
+        const auto file = dir / path_from_utf8(stem + ext);
+        EXPECT_TRUE(write(path_to_utf8(file))) << ext;
+        std::error_code ec;
+        EXPECT_GT(std::filesystem::file_size(file, ec), 0u) << ext;
+        EXPECT_TRUE(std::filesystem::remove(file, ec)) << ext;
+    };
+    check(".png",
+          [&](const std::string& p) { return ImageExporter::write_png(p, pixels.data(), 4, 4); });
+    check(".svg", [&](const std::string& p) { return SvgExporter::write_svg(p, fig); });
+    check(".pdf", [&](const std::string& p) { return PdfExporter::write_pdf(p, fig); });
 }
 
 TEST(SvgExport, ToStringProducesValidSvg)

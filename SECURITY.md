@@ -90,6 +90,15 @@ curl -s -X POST http://127.0.0.1:8765/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
 ```
 
+## Backend and topic socket
+
+`spectra-backend`, and an app that takes topics, listen on a Unix domain socket
+(`spectra-<pid>.sock`). Whoever can connect can change figures, read their data and write
+image files, so only your own account may: the socket file is created owner-only. On Windows
+it gets an access list for your account alone before anybody can connect, and the C++, Python
+and Rust clients refuse a socket file that belongs to another account (other than the system
+or the administrators). Nothing listens on the network.
+
 ## UDP topic bridge
 
 `spectra-backend --udp-bridge [HOST:]PORT` (or `SPECTRA_UDP_BRIDGE`, which in-process apps

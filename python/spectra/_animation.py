@@ -12,6 +12,11 @@ Two animation modes:
 import time
 from typing import TYPE_CHECKING, Callable, Optional
 
+from ._transport import sleep
+
+# Frames are timed with perf_counter(): on Windows monotonic() advances only
+# every 15.6 ms before Python 3.13.
+
 if TYPE_CHECKING:
     from ._session import Session
 
@@ -26,23 +31,21 @@ def ipc_sleep(session: "Session", duration: float) -> None:
     Falls back to plain sleep if the lock is held by another thread
     (e.g. the main thread doing a _request() or show() recv).
     """
-    import select
-
     if session._transport is None or not session._transport.is_open:
-        time.sleep(duration)
+        sleep(duration)
         return
 
-    deadline = time.monotonic() + duration
+    deadline = time.perf_counter() + duration
     while True:
         if session._animators:
             session._tick_animators()
-        remaining = deadline - time.monotonic()
+        remaining = deadline - time.perf_counter()
         if remaining <= 0:
             break
 
         timeout = min(remaining, 0.05, session._animator_wait(0.05))  # poll at 20 Hz
         try:
-            ready, _, _ = select.select([session._transport.fileno()], [], [], timeout)
+            ready = session._transport.wait_readable(timeout)
         except (ValueError, OSError):
             break
 
@@ -51,13 +54,13 @@ def ipc_sleep(session: "Session", duration: float) -> None:
             # is doing a _request() send+recv, just skip this read.
             acquired = session._lock.acquire(blocking=False)
             if not acquired:
-                time.sleep(min(remaining, 0.01))
+                sleep(min(remaining, 0.01))
                 continue
             try:
                 # Another thread's request may have read what select() saw:
                 # look again, or recv() would wait for the next message with
                 # the lock held.
-                if not select.select([session._transport.fileno()], [], [], 0)[0]:
+                if not session._transport.wait_readable(0):
                     continue
                 msg = session._transport.recv()
             except ValueError:   # closed meanwhile
@@ -85,7 +88,7 @@ class FramePacer:
 
     def __init__(self, fps: float = 30.0) -> None:
         self._interval = 1.0 / max(fps, 1.0)
-        self._last_time = time.monotonic()
+        self._last_time = time.perf_counter()
 
     @property
     def fps(self) -> float:
@@ -108,15 +111,15 @@ class FramePacer:
             session = _easy._state._session
         if session is not None and session._animators:
             session._tick_animators()
-        now = time.monotonic()
+        now = time.perf_counter()
         elapsed = now - self._last_time
         remaining = self._interval - elapsed
         if remaining > 0:
             if session is None:
-                time.sleep(remaining)
+                sleep(remaining)
             else:
                 ipc_sleep(session, remaining)
-        now = time.monotonic()
+        now = time.perf_counter()
         dt = now - self._last_time
         self._last_time = now
         return dt
@@ -199,7 +202,7 @@ class BackendAnimator:
         )
         self._session._request(P.REQ_ANIM_START, payload)
         self._running = True
-        self._start = self._last = time.monotonic()
+        self._start = self._last = time.perf_counter()
         self._frame = 0
         # Register this animator with the session for tick dispatch
         self._session._register_animator(self)

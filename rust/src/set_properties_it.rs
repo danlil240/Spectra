@@ -9,7 +9,7 @@ use crate::session::SessionOptions;
 use crate::Session;
 
 /// A backend of its own for test `tag` (tests run in parallel).
-fn session(tag: &str) -> Option<Session> {
+pub(crate) fn session(tag: &str) -> Option<Session> {
     std::env::var_os("SPECTRA_BACKEND_PATH")?;
     let sock = std::env::temp_dir().join(format!(
         "spectra-rust-unit-{}-{tag}.sock",
@@ -26,7 +26,7 @@ fn session(tag: &str) -> Option<Session> {
 }
 
 /// The reply to a `REQ_GET_DOCUMENT` with samples for figure `id`.
-fn get_document(s: &Session, id: u64) -> Vec<u8> {
+pub(crate) fn get_document(s: &Session, id: u64) -> Vec<u8> {
     let mut fbb = flatbuffers::FlatBufferBuilder::with_capacity(32);
     let root = fb::ReqGetDocumentPayload::create(
         &mut fbb,
@@ -269,6 +269,18 @@ fn make_more(s: &Session) -> (Vec<u16>, String) {
     (kinds, docs)
 }
 
+/// `line` with its number, if it ends in one, to 12 digits: the last ones of
+/// a sine depend on the platform's maths library.
+fn rounded(line: &str) -> String {
+    let Some((key, value)) = line.rsplit_once(": ") else {
+        return line.to_owned();
+    };
+    match value.trim_end_matches(',').parse::<f64>() {
+        Ok(v) if value.contains('.') => format!("{key}: {v:.11e}"),
+        _ => line.to_owned(),
+    }
+}
+
 /// `text` equals `rust/tests/data/<name>`, line by line.  The goldens hold
 /// what the old `REQ_UPDATE_PROPERTY` / `REQ_UPDATE_BATCH` requests left in
 /// the backend, recorded at protocol 1.2 when both kinds were sent and
@@ -286,7 +298,7 @@ fn check_golden(name: &str, text: &str) {
     let got: Vec<&str> = text.lines().collect();
     assert_eq!(got.len(), want.len(), "lines of tests/data/{name}");
     for (g, w) in got.iter().zip(&want) {
-        assert_eq!(g, w, "differs from tests/data/{name}");
+        assert_eq!(rounded(g), rounded(w), "differs from tests/data/{name}");
     }
 }
 

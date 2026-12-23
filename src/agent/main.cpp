@@ -151,11 +151,6 @@ struct AgentPlugins
 }   // namespace
 #endif
 
-#ifndef _WIN32
-    #include <poll.h>
-    #include <unistd.h>
-#endif
-
 namespace
 {
 
@@ -441,16 +436,9 @@ int main(int argc, char* argv[])
         bool got_snapshot = false;
         while (!got_snapshot && std::chrono::steady_clock::now() < deadline)
         {
-#ifndef _WIN32
-            struct pollfd pfd
-            {
-            };
-            pfd.fd      = conn->fd();
-            pfd.events  = POLLIN;
-            pfd.revents = 0;
-            if (::poll(&pfd, 1, 100) <= 0 || !(pfd.revents & POLLIN))
+            spectra::ipc::PollSocket backend{.fd = conn->fd()};
+            if (spectra::ipc::poll_sockets({&backend, 1}, 100) <= 0)
                 continue;
-#endif
             auto msg_opt = conn->recv();
             if (!msg_opt)
                 break;
@@ -918,8 +906,12 @@ int main(int argc, char* argv[])
 
     // Timeline transport sent to the app (SET_ANIM_PLAYBACK) and the IPC
     // figures whose timeline was auto-started once.
-    spectra::PlaybackSendFilter  playback_send_filter;
-    std::unordered_set<uint64_t> timeline_autoplayed;
+    spectra::PlaybackSendFilter playback_send_filter;
+#ifdef SPECTRA_USE_IMGUI
+    // Only an animated figure can have started it so far (wire_timeline_from_figure).
+    spectra::TimelineAutoplay timeline_autoplay(ui_ctx_ptr
+                                                && ui_ctx_ptr->timeline_editor.is_playing());
+#endif
 
     // File > Export PNG / SVG and Copy to Clipboard queue requests on the
     // figure; this window process writes them (same path as App::step()).
@@ -1309,25 +1301,18 @@ int main(int argc, char* argv[])
         for (const uint64_t id : window_undo->take_rebuild())
             rebuild_ids.push_back(id);
 
-            // ── Drain all pending IPC messages (non-blocking) ────────────────
-#ifndef _WIN32
+        // ── Drain all pending IPC messages (non-blocking) ────────────────
         for (;;)
         {
-            struct pollfd pfd
-            {
-            };
-            pfd.fd       = conn->fd();
-            pfd.events   = POLLIN;
-            pfd.revents  = 0;
-            int poll_ret = ::poll(&pfd, 1, 0);   // non-blocking
-            if (poll_ret > 0 && (pfd.revents & (POLLHUP | POLLERR)))
+            spectra::ipc::PollSocket backend{.fd = conn->fd()};
+            if (spectra::ipc::poll_sockets({&backend, 1}, 0) <= 0)
+                break;
+            if (backend.closed)
             {
                 SPECTRA_LOG_WARN("window", "Backend connection lost");
                 session.request_exit();
                 break;
             }
-            if (poll_ret <= 0 || !(pfd.revents & POLLIN))
-                break;
 
             auto msg_opt = conn->recv();
             if (!msg_opt)
@@ -1492,7 +1477,7 @@ int main(int argc, char* argv[])
                     break;
                 }
 
-    #ifdef SPECTRA_USE_IMGUI
+#ifdef SPECTRA_USE_IMGUI
                 case spectra::ipc::MessageType::RESP_TOPIC_LIST:
                 {
                     auto resp = spectra::ipc::decode_resp_topic_list(msg.payload);
@@ -1505,14 +1490,13 @@ int main(int argc, char* argv[])
                     pending_topic_list_request.store(true, std::memory_order_relaxed);
                     break;
                 }
-    #endif
+#endif
 
                 default:
                     // Includes RESP_SUBSCRIBE_TOPIC (series arrives via STATE_DIFF).
                     break;
             }
         }
-#endif
 
 #ifdef SPECTRA_USE_IMGUI
         // ── Drain pending Topics-panel IPC requests ──────────────────────
@@ -1750,7 +1734,7 @@ int main(int argc, char* argv[])
         // ── Flush timeline transport to the app (animation clock) ────────
         // The animated figure's on_frame runs in the app process; the
         // timeline here is its clock (see ui/app/remote_playback_clock.hpp).
-        if (ui_ctx_ptr && frame_state.active_figure && frame_state.active_figure->has_animation())
+        if (ui_ctx_ptr)
         {
             uint64_t ipc_fig = 0;
             for (size_t i = 0; i < all_ids.size() && i < assigned_figures.size(); ++i)
@@ -1761,31 +1745,44 @@ int main(int argc, char* argv[])
                     break;
                 }
             }
-            auto& tl = ui_ctx_ptr->timeline_editor;
+            auto&      tl        = ui_ctx_ptr->timeline_editor;
+            const auto transport = [&tl]
+            {
+                switch (tl.playback_state())
+                {
+                    case spectra::PlaybackState::Playing:
+                    case spectra::PlaybackState::Recording:
+                        return spectra::RemotePlaybackState::Playing;
+                    case spectra::PlaybackState::Paused:
+                        return spectra::RemotePlaybackState::Paused;
+                    default:
+                        return spectra::RemotePlaybackState::Stopped;
+                }
+            };
+            const auto animated = [&built_figure](uint64_t id)
+            {
+                const spectra::Figure* f = built_figure(id);
+                return f && f->has_animation();
+            };
             // An animated figure starts playing, as in-process (the timeline
             // was wired before the snapshot named the figure animated).
-            if (ipc_fig != 0 && timeline_autoplayed.insert(ipc_fig).second
-                && tl.playback_state() == spectra::PlaybackState::Stopped)
+            switch (timeline_autoplay.update(ipc_fig, transport(), animated))
             {
-                tl.play();
-            }
-            spectra::RemotePlaybackState st = spectra::RemotePlaybackState::Stopped;
-            switch (tl.playback_state())
-            {
-                case spectra::PlaybackState::Playing:
-                case spectra::PlaybackState::Recording:
-                    st = spectra::RemotePlaybackState::Playing;
+                case spectra::TimelineAutoplay::Action::Play:
+                    tl.play();
                     break;
-                case spectra::PlaybackState::Paused:
-                    st = spectra::RemotePlaybackState::Paused;
+                case spectra::TimelineAutoplay::Action::Stop:
+                    tl.stop();
                     break;
-                default:
+                case spectra::TimelineAutoplay::Action::None:
                     break;
             }
-            const double now_s =
+            const spectra::RemotePlaybackState st = transport();
+            const double                       now_s =
                 std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch())
                     .count();
-            if (ipc_fig != 0 && playback_send_filter.should_send(ipc_fig, st, tl.playhead(), now_s))
+            if (animated(ipc_fig)
+                && playback_send_filter.should_send(ipc_fig, st, tl.playhead(), now_s))
             {
                 spectra::ipc::StateDiffPayload diff;
                 spectra::ipc::DiffOp           op;

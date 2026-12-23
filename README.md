@@ -199,7 +199,7 @@ build it). Add it with
 |---|---|---|
 | Linux x86_64 — Ubuntu 22.04 / 24.04 / 26.04 | **Supported** | X11 and Wayland. GCC 13+ or Clang 17+ to build from source. |
 | macOS (Apple Silicon, via MoltenVK) | Experimental | Builds and runs in CI; expect rough edges. |
-| Windows x64 | Experimental | Installer or .zip with the app and the C++ library, in-process only (no backend daemon, so no Python package; use WSL2). |
+| Windows x64 | Experimental | Windows 10 1803 or newer. Installer or .zip with the app and the C++ library; the Python package opens plot windows but does not contain the app. |
 | Add-ons (PX4, ROS2), Qt embed | Preview | Separate packages or build options; see [Add-ons and integrations](#add-ons-and-integrations-preview). |
 | WebGPU / WebAssembly | Preview | 2D only. |
 
@@ -217,8 +217,10 @@ spectra
 The wheel includes the Python API and the desktop app. Run `spectra` from the
 same Python environment to launch the app, or `spectra --help` for launch options.
 
-No compiler or Vulkan SDK needed — only a Vulkan-capable driver. Linux and macOS only: on
-Windows, install it inside WSL2 (its windows open through WSLg).
+No compiler or Vulkan SDK needed — only a Vulkan-capable driver.
+
+On Windows the package does not contain the app, so there is no `spectra` command: use the
+installer from the [releases](https://github.com/danlil240/Spectra/releases) for that.
 
 ### APT repository (Ubuntu 22.04 / 24.04 / 26.04)
 
@@ -365,7 +367,9 @@ A Spectra program can run in two ways, and both are always compiled in:
   renderer live in one process.
 - **Multi-process** — a `spectra-backend` daemon owns the session and `spectra-window`
   processes draw the windows, connected over a versioned IPC protocol. The Python package and
-  topic publishers use this mode, and start the backend automatically when needed.
+  topic publishers use this mode, and start the backend automatically when needed. In Python,
+  `Session(transport="local")` or `SPECTRA_TRANSPORT=local` draws in the calling process instead:
+  no backend and no windows, for scripts that only save figures or show them in a notebook.
 
 At runtime an app uses multi-process mode only when it is given a backend socket (the
 `SPECTRA_SOCKET` environment variable or `AppConfig::socket_path`); otherwise it runs

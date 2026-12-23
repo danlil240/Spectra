@@ -89,8 +89,8 @@ def _strip(data: bytes) -> bytes:
 
 def _finalize(builder: flatbuffers.Builder) -> bytes:
     """Return prefix + finished FlatBuffer bytes."""
-    buf = builder.Output()
-    return FB_PREFIX + bytes(buf)
+    # One copy: Output() would make a second one.
+    return b"".join((FB_PREFIX, memoryview(builder.Bytes)[builder.Head():]))
 
 
 def _float32_le_bytes(data) -> bytes:

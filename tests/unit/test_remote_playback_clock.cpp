@@ -3,6 +3,7 @@
 // clock (ui/app/remote_playback_clock.hpp).
 
 #include <gtest/gtest.h>
+#include <set>
 
 #include "ipc/codec.hpp"
 #include "ipc/message.hpp"
@@ -121,6 +122,99 @@ TEST(PlaybackSendFilter, FigureSwitchIsSent)
     PlaybackSendFilter f;
     f.should_send(100, RemotePlaybackState::Playing, 1.0, 0.0);
     EXPECT_TRUE(f.should_send(101, RemotePlaybackState::Playing, 1.016, 0.016));
+}
+
+// ─── TimelineAutoplay (agent side) ──────────────────────────────────────────
+
+TEST(TimelineAutoplay, PlaysWithAnAnimationAndStopsWithIt)
+{
+    using Action = TimelineAutoplay::Action;
+    using State  = RemotePlaybackState;
+    TimelineAutoplay   autoplay;
+    std::set<uint64_t> live;
+    const auto         animated = [&](uint64_t id) { return live.count(id) > 0; };
+
+    EXPECT_EQ(autoplay.update(1, State::Stopped, animated), Action::None);
+    live = {1};
+    EXPECT_EQ(autoplay.update(1, State::Stopped, animated), Action::Play);
+    EXPECT_EQ(autoplay.update(1, State::Playing, animated), Action::None);
+    // A playing timeline used to keep the window drawing after the animation.
+    live = {};
+    EXPECT_EQ(autoplay.update(1, State::Playing, animated), Action::Stop);
+    EXPECT_EQ(autoplay.update(1, State::Stopped, animated), Action::None);
+    live = {1};
+    EXPECT_EQ(autoplay.update(1, State::Stopped, animated), Action::Play);
+}
+
+TEST(TimelineAutoplay, StopsWithTheLastAnimatedFigureOnly)
+{
+    using Action = TimelineAutoplay::Action;
+    using State  = RemotePlaybackState;
+    TimelineAutoplay   autoplay;
+    std::set<uint64_t> live{1, 2};
+    const auto         animated = [&](uint64_t id) { return live.count(id) > 0; };
+
+    EXPECT_EQ(autoplay.update(1, State::Stopped, animated), Action::Play);
+    EXPECT_EQ(autoplay.update(2, State::Playing, animated), Action::None);
+    live = {2};
+    EXPECT_EQ(autoplay.update(1, State::Playing, animated), Action::None);
+    live = {};   // also when another figure, or none, is in front
+    EXPECT_EQ(autoplay.update(0, State::Playing, animated), Action::Stop);
+}
+
+TEST(TimelineAutoplay, StopsWhatTheWindowWasMadeWith)
+{
+    using Action = TimelineAutoplay::Action;
+    using State  = RemotePlaybackState;
+    std::set<uint64_t> live{1};
+    const auto         animated = [&](uint64_t id) { return live.count(id) > 0; };
+
+    TimelineAutoplay autoplay(true);
+    EXPECT_EQ(autoplay.update(1, State::Playing, animated), Action::None);
+    live = {};
+    EXPECT_EQ(autoplay.update(1, State::Playing, animated), Action::Stop);
+
+    // The animation can end before the first frame.
+    TimelineAutoplay late(true);
+    EXPECT_EQ(late.update(1, State::Playing, animated), Action::Stop);
+
+    // From here on it is the user's.
+    live = {1};
+    TimelineAutoplay taken_over(true);
+    EXPECT_EQ(taken_over.update(1, State::Playing, animated), Action::None);
+    EXPECT_EQ(taken_over.update(1, State::Stopped, animated), Action::None);
+    EXPECT_EQ(taken_over.update(1, State::Playing, animated), Action::None);
+    live = {};
+    EXPECT_EQ(taken_over.update(1, State::Playing, animated), Action::None);
+}
+
+TEST(TimelineAutoplay, LeavesTheUsersTimelineAlone)
+{
+    using Action = TimelineAutoplay::Action;
+    using State  = RemotePlaybackState;
+    std::set<uint64_t> live;
+    const auto         animated = [&](uint64_t id) { return live.count(id) > 0; };
+
+    // It plays already when the figure becomes animated, and goes on after it.
+    TimelineAutoplay already;
+    EXPECT_EQ(already.update(1, State::Playing, animated), Action::None);
+    live = {1};
+    EXPECT_EQ(already.update(1, State::Playing, animated), Action::None);
+    live = {};
+    EXPECT_EQ(already.update(1, State::Playing, animated), Action::None);
+    // The next animation finds it stopped, and plays it again.
+    live = {1};
+    EXPECT_EQ(already.update(1, State::Stopped, animated), Action::Play);
+
+    // The user stops the one that an animation started, which does not play it
+    // again, and then plays it.
+    TimelineAutoplay taken_over;
+    EXPECT_EQ(taken_over.update(1, State::Stopped, animated), Action::Play);
+    EXPECT_EQ(taken_over.update(1, State::Playing, animated), Action::None);
+    EXPECT_EQ(taken_over.update(1, State::Stopped, animated), Action::None);
+    EXPECT_EQ(taken_over.update(1, State::Playing, animated), Action::None);
+    live = {};
+    EXPECT_EQ(taken_over.update(1, State::Playing, animated), Action::None);
 }
 
 // ─── Wire format ────────────────────────────────────────────────────────────

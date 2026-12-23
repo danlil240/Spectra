@@ -21,6 +21,7 @@ from __future__ import annotations
 import ctypes
 import ctypes.util
 import os
+import sys
 from pathlib import Path
 from typing import Optional, Tuple
 
@@ -78,8 +79,11 @@ def _in_jupyter_kernel() -> bool:
     return ip is not None and getattr(ip, "kernel", None) is not None
 
 
+_LIBRARY_NAMES = ("libspectra_embed.so", "spectra_embed.dll", "libspectra_embed.dylib")
+
+
 def _find_library() -> str:
-    """Locate libspectra_embed.so, searching common paths."""
+    """Locate the embed library, searching common paths."""
     # 1. Explicit env var
     env_path = os.environ.get("SPECTRA_EMBED_LIB")
     if env_path and os.path.isfile(env_path):
@@ -91,7 +95,7 @@ def _find_library() -> str:
     if runtime.is_file():
         return str(runtime)
     for directory in (pkg_dir / "_lib", pkg_dir):
-        for name in ("libspectra_embed.so", "spectra_embed.dll", "libspectra_embed.dylib"):
+        for name in _LIBRARY_NAMES:
             candidate = directory / name
             if candidate.is_file():
                 return str(candidate)
@@ -100,9 +104,10 @@ def _find_library() -> str:
     # Walk up from python/spectra/ to project root, then check build/
     project_root = pkg_dir.parent.parent
     for build_dir in ["build", "cmake-build-debug", "cmake-build-release"]:
-        candidate = project_root / build_dir / "libspectra_embed.so"
-        if candidate.is_file():
-            return str(candidate)
+        for name in _LIBRARY_NAMES:
+            candidate = project_root / build_dir / name
+            if candidate.is_file():
+                return str(candidate)
 
     # 4. System search (only accept resolvable absolute paths)
     found = ctypes.util.find_library("spectra_embed")
@@ -110,10 +115,10 @@ def _find_library() -> str:
         return found
 
     raise FileNotFoundError(
-        "Cannot find libspectra_embed.so. Build with:\n"
-        "  cmake -DSPECTRA_BUILD_EMBED_SHARED=ON ..\n"
-        "  make spectra_embed\n"
-        "Or set SPECTRA_EMBED_LIB=/path/to/libspectra_embed.so"
+        "Cannot find libspectra_embed (the spectra-plot wheels contain it). Build with:\n"
+        "  cmake -B build -DSPECTRA_BUILD_EMBED_SHARED=ON\n"
+        "  cmake --build build --target spectra_embed\n"
+        "Or set SPECTRA_EMBED_LIB to the library's path"
     )
 
 
@@ -143,7 +148,15 @@ def _load_lib() -> ctypes.CDLL:
         return _lib
 
     path = _find_library()
-    _lib = ctypes.CDLL(path)
+    try:
+        _lib = ctypes.CDLL(path)
+    except OSError as e:
+        if sys.platform == "win32" and not ctypes.util.find_library("vulkan-1"):
+            raise OSError(
+                f"Cannot load {path}: this PC has no Vulkan (vulkan-1.dll). It comes with "
+                "the graphics driver; install or update that."
+            ) from e
+        raise
 
     # ── Declare function signatures ──────────────────────────────────────
 
@@ -692,6 +705,8 @@ def _load_lib() -> ctypes.CDLL:
     ]
     _lib.spectra_embed_set_on_view_changed.restype = None
 
+    _declare_nodes(_lib)
+
     return _lib
 
 
@@ -869,6 +884,62 @@ def _resolve(value, mapping, kind: str) -> int:
 # ─── High-level Python wrappers ─────────────────────────────────────────────
 
 
+class _SpectraNode(ctypes.Structure):
+    """Mirrors ``SpectraNode``: what a property belongs to."""
+
+    _fields_ = [("handle", ctypes.c_void_p), ("type", ctypes.c_int), ("index", ctypes.c_int)]
+
+
+def _declare_nodes(lib) -> None:
+    """argtypes of the "any property" functions."""
+    ptr, node, text = ctypes.c_void_p, _SpectraNode, ctypes.c_char_p
+    for name, res, args in (
+        ("spectra_figure_node", node, [ptr]),
+        ("spectra_axes_node", node, [ptr]),
+        ("spectra_annotation_node", node, [ptr, ctypes.c_int]),
+        ("spectra_series_node", node, [ptr]),
+        ("spectra_node_table", text, [node, ctypes.c_int]),
+        ("spectra_set_state", ctypes.c_int,
+         [node, ctypes.c_int, ctypes.POINTER(ctypes.c_uint16), ctypes.c_size_t,
+          text, ctypes.c_size_t]),
+        ("spectra_figure_document", ptr, [ptr, ctypes.POINTER(ctypes.c_size_t)]),
+        ("spectra_client_free_reply", None, [ptr]),
+        ("spectra_last_error", text, []),
+    ):
+        fn = getattr(lib, name)
+        fn.argtypes, fn.restype = args, res
+
+
+def _node_tables(lib, node) -> tuple:
+    """The state tables of @p node: a series has its type's own one too."""
+    tables = [lib.spectra_node_table(node, 0)]
+    if not tables[0]:
+        raise ValueError((lib.spectra_last_error() or b"").decode("utf-8", "replace"))
+    if tables[0] == b"SeriesState":
+        tables.append(lib.spectra_node_table(node, 1))
+    return tuple(t.decode("ascii") for t in tables)
+
+
+def _node_properties(lib, node) -> dict:
+    from . import _props
+
+    return _props.properties(_node_tables(lib, node))
+
+
+def _set_node(lib, node, what: str, properties: dict) -> None:
+    from . import _props
+    from ._doc_encode import state_and_ids
+
+    tables = _node_tables(lib, node)
+    changes = _props.resolve(tables, properties, what)
+    for table, values in changes.items():
+        ids, state = state_and_ids(table, values)
+        own = 1 if table != tables[0] else 0
+        if not lib.spectra_set_state(node, own, (ctypes.c_uint16 * len(ids))(*ids), len(ids),
+                                     state, len(state)):
+            raise RuntimeError((lib.spectra_last_error() or b"").decode("utf-8", "replace"))
+
+
 class EmbedSeries:
     """Proxy for a series in an embedded plot."""
 
@@ -897,6 +968,25 @@ class EmbedSeries:
         yp, yn = _to_float_ptr(y)
         assert xn == yn, f"x and y must have same length ({xn} vs {yn})"
         self._lib.spectra_series_set_data(self._handle, xp, yp, xn)
+
+    def _node(self) -> "_SpectraNode":
+        return self._lib.spectra_series_node(self._handle)
+
+    def set(self, **properties) -> "EmbedSeries":
+        """Set any properties of the series, as :meth:`spectra.Series.set` does::
+
+            line.set(width=3, line_style="--", color="C1", show_in_legend=False)
+
+        The names are those of :meth:`properties`; docs/python_properties.md
+        has their defaults and notes.  ValueError for a wrong name or value,
+        before anything changes.
+        """
+        _set_node(self._lib, self._node(), "this series", properties)
+        return self
+
+    def properties(self) -> dict:
+        """{name: type} of every property :meth:`set` takes."""
+        return _node_properties(self._lib, self._node())
 
     # ── Styling ──────────────────────────────────────────────────────────
 
@@ -1092,6 +1182,34 @@ class EmbedAxes:
         # Owning surface, told about every change so live notebook canvases
         # can re-render (see EmbedSurface.add_change_listener).
         self._surface = surface
+
+    def _node(self) -> "_SpectraNode":
+        return self._lib.spectra_axes_node(self._handle)
+
+    def set(self, **properties) -> "EmbedAxes":
+        """Set any properties of the axes, as :meth:`spectra.Axes.set` does::
+
+            ax.set(minor_grid=False, tick_length=8, x_limits=(0, 10))
+
+        The names are those of :meth:`properties`; docs/python_properties.md
+        has their defaults and notes.  ValueError for a wrong name or value,
+        before anything changes.
+        """
+        _set_node(self._lib, self._node(), "this axes", properties)
+        return self
+
+    def properties(self) -> dict:
+        """{name: type} of every property :meth:`set` takes."""
+        return _node_properties(self._lib, self._node())
+
+    def set_annotation(self, index: int, **properties) -> None:
+        """Set any properties of the text annotation with @p index (what
+        :meth:`text` and :meth:`annotate` return)::
+
+            ax.set_annotation(i, rotation=30, box={"fill": "white"}, halo=True)
+        """
+        node = self._lib.spectra_annotation_node(self._handle, index)
+        _set_node(self._lib, node, "a text annotation", properties)
 
     def line(self, x, y, label: Optional[str] = None) -> EmbedSeries:
         xp, n = _to_float_ptr(x)
@@ -1384,6 +1502,36 @@ class EmbedFigure:
             raise RuntimeError("Failed to create 3D subplot")
         return EmbedAxes(h, self.surface)
 
+    def _node(self) -> "_SpectraNode":
+        return self._lib.spectra_figure_node(self._handle)
+
+    def set(self, **properties) -> "EmbedFigure":
+        """Set any properties of the figure, as :meth:`spectra.Figure.set` does::
+
+            fig.set(legend_position="TopLeft", margin_left=90)
+
+        The names are those of :meth:`properties`; docs/python_properties.md
+        has their defaults and notes.  ValueError for a wrong name or value,
+        before anything changes.  The size is the surface's (its ``resize``).
+        """
+        _set_node(self._lib, self._node(), "a figure", properties)
+        return self
+
+    def properties(self) -> dict:
+        """{name: type} of every property :meth:`set` takes."""
+        return _node_properties(self._lib, self._node())
+
+    def _document(self) -> bytes:
+        """The figure's properties as a FigureDoc buffer (for the tests)."""
+        size = ctypes.c_size_t(0)
+        buf = self._lib.spectra_figure_document(self._handle, ctypes.byref(size))
+        if not buf:
+            raise RuntimeError((self._lib.spectra_last_error() or b"").decode("utf-8", "replace"))
+        try:
+            return ctypes.string_at(buf, size.value)
+        finally:
+            self._lib.spectra_client_free_reply(buf)
+
     def set_title(self, title: str) -> None:
         """Set the figure title (sets first axes title)."""
         self._lib.spectra_figure_set_title(self._handle, title.encode("utf-8"))
@@ -1415,9 +1563,9 @@ def _notify_surface_after_calls(cls, skip=()) -> None:
         setattr(cls, name, make(fn))
 
 
-_notify_surface_after_calls(EmbedSeries)
-_notify_surface_after_calls(EmbedAxes, skip=("annotation_count",))
-_notify_surface_after_calls(EmbedFigure)
+_notify_surface_after_calls(EmbedSeries, skip=("properties",))
+_notify_surface_after_calls(EmbedAxes, skip=("annotation_count", "properties"))
+_notify_surface_after_calls(EmbedFigure, skip=("properties",))
 
 
 class EmbedSurface:

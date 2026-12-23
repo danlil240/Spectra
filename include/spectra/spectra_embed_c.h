@@ -39,6 +39,7 @@ extern "C"
     typedef struct SpectraFigure SpectraFigure;
     typedef struct SpectraAxes   SpectraAxes;
     typedef struct SpectraSeries SpectraSeries;
+    typedef struct SpectraClient SpectraClient;
 
     /* ── Enumerations (mirror the C++ core) ──────────────────────────────── */
 
@@ -551,6 +552,59 @@ extern "C"
     /* Set figure title. */
     void spectra_figure_set_title(SpectraFigure* fig, const char* title);
 
+    /* ── Any property ─────────────────────────────────────────────────────── */
+
+    /* Every property Spectra saves, by name, also those without a function
+     * above.  docs/python_properties.md lists the names, types and defaults.
+     *
+     *   spectra_set_float(spectra_axes_node(ax), "tick_length", 8);
+     *   spectra_set_string(spectra_figure_node(fig), "legend_position", "TopLeft");
+     *
+     * All return 1, or 0 with nothing changed when the node or its handle is
+     * NULL, has no such property, or the value does not fit the property's type
+     * or range (spectra_last_error() says which). */
+
+    /* What a property belongs to.  Make one with the functions below; it is a
+     * plain value, valid as long as its handle. */
+    typedef struct SpectraNode
+    {
+        void* handle;
+        int   type;
+        int   index;
+    } SpectraNode;
+
+    SpectraNode spectra_figure_node(SpectraFigure* fig);
+    SpectraNode spectra_axes_node(SpectraAxes* ax);
+    SpectraNode spectra_annotation_node(SpectraAxes* ax, int index);
+    /* The properties of every series and those of its type. */
+    SpectraNode spectra_series_node(SpectraSeries* s);
+
+    int spectra_set_bool(SpectraNode node, const char* name, int value);
+    int spectra_set_int(SpectraNode node, const char* name, int64_t value);
+    int spectra_set_float(SpectraNode node, const char* name, double value);
+    /* A string, or the name of an enum's value. */
+    int spectra_set_string(SpectraNode node, const char* name, const char* value);
+    int spectra_set_color(SpectraNode node, const char* name, float r, float g, float b, float a);
+    /* Back to the default; for limits, ticks and the like, to automatic. */
+    int spectra_set_default(SpectraNode node, const char* name);
+
+    /* Several properties at once, or one of another type: the property IDs and a
+     * FlatBuffers buffer of the node's table in src/doc/schema/doc_state.fbs that
+     * holds them.  own_table: 1 for the series type's own table, else 0. */
+    int spectra_set_state(SpectraNode     node,
+                          int             own_table,
+                          const uint16_t* props,
+                          size_t          count,
+                          const uint8_t*  state,
+                          size_t          size);
+
+    /* The name of that table ("AxesState"); NULL for a bad node. */
+    const char* spectra_node_table(SpectraNode node, int own_table);
+
+    /* The figure with all its properties and without samples, as a FigureDoc
+     * buffer of the same schema.  Release it with spectra_client_free_reply(). */
+    uint8_t* spectra_figure_document(SpectraFigure* fig, size_t* size);
+
     /* ── Easy Render API ───────────────────────────────────────────────────── */
     /* One-call offscreen rendering. No surface/figure/axes management needed. */
     /* Caller must free returned buffer with spectra_free_pixels().            */
@@ -593,6 +647,27 @@ extern "C"
 
     /* Free a pixel buffer returned by spectra_render_*() functions. */
     void spectra_free_pixels(uint8_t* pixels);
+
+    /* ── In-process client ─────────────────────────────────────────────────── */
+
+    /* What spectra-backend does for one Python or Rust client, inside the calling
+     * process: the same messages, on figures of its own.  No window can be shown
+     * and there are no topics; such requests are answered with error 501. */
+
+    /* Returns NULL on failure (see spectra_last_error()). */
+    SpectraClient* spectra_client_create(void);
+    void           spectra_client_destroy(SpectraClient* client);
+
+    /* Handles one message (header and payload as on the socket) and returns the
+     * answers, one after the other in the same form, in a buffer to release with
+     * spectra_client_free_reply().  *reply_size is its size, 0 when there is no
+     * answer.  Returns NULL when `message` is not one whole message.
+     * May be called from any thread; one request runs at a time. */
+    uint8_t* spectra_client_request(SpectraClient* client,
+                                    const uint8_t* message,
+                                    size_t         size,
+                                    size_t*        reply_size);
+    void     spectra_client_free_reply(uint8_t* reply);
 
     /* ── Constants ─────────────────────────────────────────────────────────── */
 

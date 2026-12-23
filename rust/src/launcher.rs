@@ -14,18 +14,14 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::error::{Error, Result};
-use crate::transport::Stream;
+use crate::transport::open_stream;
 
 const EXE: &str = if cfg!(windows) { ".exe" } else { "" };
 
 /// Directory the C++ side puts broker sockets in (`ipc::runtime_dir()`).
 pub(crate) fn runtime_socket_dir() -> PathBuf {
     if cfg!(windows) {
-        let temp = env::var_os("TEMP")
-            .or_else(|| env::var_os("TMP"))
-            .map(PathBuf::from)
-            .unwrap_or_else(env::temp_dir);
-        return temp.join("spectra");
+        return env::temp_dir().join("spectra");
     }
     if let Some(xdg) = env::var_os("XDG_RUNTIME_DIR") {
         let xdg = PathBuf::from(xdg);
@@ -50,7 +46,7 @@ fn posix_temp_dir() -> PathBuf {
 }
 
 fn sun_path_max() -> usize {
-    if cfg!(target_os = "linux") {
+    if cfg!(any(target_os = "linux", windows)) {
         108
     } else {
         104
@@ -58,12 +54,12 @@ fn sun_path_max() -> usize {
 }
 
 fn socket_path_fits(path: &Path) -> bool {
-    cfg!(windows) || path.as_os_str().len() < sun_path_max()
+    path.as_os_str().len() < sun_path_max()
 }
 
 /// Connect, then check the server did not accept-and-close (a dying backend).
 pub(crate) fn can_connect(path: &str) -> bool {
-    let Ok(mut s) = Stream::connect(path) else {
+    let Ok(mut s) = open_stream(path) else {
         return false;
     };
     let _ = s.set_read_timeout(Some(Duration::from_millis(50)));
@@ -126,19 +122,17 @@ pub(crate) fn resolve_socket_path(explicit: Option<&str>) -> String {
 }
 
 fn is_executable(p: &Path) -> bool {
-    if !p.is_file() {
-        return false;
-    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::metadata(p)
-            .map(|m| m.permissions().mode() & 0o111 != 0)
-            .unwrap_or(false)
+        let Ok(meta) = fs::metadata(p) else {
+            return false;
+        };
+        meta.is_file() && meta.permissions().mode() & 0o111 != 0
     }
     #[cfg(not(unix))]
     {
-        true
+        p.is_file()
     }
 }
 
@@ -212,15 +206,9 @@ pub(crate) fn find_backend_binary() -> Option<PathBuf> {
 }
 
 fn install_hint() -> &'static str {
-    if cfg!(windows) {
-        "The spectra-backend Unix-socket daemon is currently supported on Linux and macOS \
-         (including WSL2 on Windows). On native Windows, run inside WSL2 or set \
-         SPECTRA_BACKEND_PATH when a compatible backend is available."
-    } else {
-        "Install Spectra (a release package, Homebrew, or `pip install spectra-plot`, which \
-         bundles the backend), put spectra-backend on PATH, or set SPECTRA_BACKEND_PATH to the \
-         executable."
-    }
+    "Install Spectra (a release package, Homebrew, or `pip install spectra-plot`, which \
+     bundles the backend), put spectra-backend on PATH, or set SPECTRA_BACKEND_PATH to the \
+     executable."
 }
 
 fn read_tail(path: &Path, max: u64) -> String {
@@ -306,13 +294,13 @@ pub(crate) fn ensure_backend_excluding(
         // Refuse to unlink a regular file, symlink, or directory at SPECTRA_SOCKET.
         if let Ok(meta) = fs::symlink_metadata(&socket_path) {
             #[cfg(unix)]
-            {
-                use std::os::unix::fs::FileTypeExt;
-                if !meta.file_type().is_socket() {
-                    return Err(Error::invalid(format!(
-                        "refusing to overwrite non-socket path '{socket_path}'; check SPECTRA_SOCKET"
-                    )));
-                }
+            let is_socket = std::os::unix::fs::FileTypeExt::is_socket(&meta.file_type());
+            #[cfg(windows)]
+            let is_socket = !meta.is_dir() && crate::windows::is_socket(socket_path.as_ref());
+            if !is_socket {
+                return Err(Error::invalid(format!(
+                    "refusing to overwrite non-socket path '{socket_path}'; check SPECTRA_SOCKET"
+                )));
             }
             let _ = fs::remove_file(&socket_path);
         }
@@ -365,7 +353,7 @@ pub(crate) fn ensure_backend_excluding(
         .map_err(|e| Error::BackendNotFound(format!("cannot start {}: {e}", binary.display())))?;
 
     let started = |path: String| -> Result<String> {
-        if owns_log && cfg!(unix) {
+        if owns_log {
             let _ = fs::remove_file(&log_path);
         }
         Ok(path)
@@ -429,7 +417,6 @@ mod tests {
         assert!(!can_connect("/nonexistent/spectra-1.sock"));
     }
 
-    #[cfg(unix)]
     #[test]
     fn refuses_to_overwrite_regular_file_at_socket_path() {
         let path = env::temp_dir().join(format!("spectra-rust-dx10-{}.txt", std::process::id()));

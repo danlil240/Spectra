@@ -75,6 +75,9 @@ class SessionGraph
     // Remove a figure from the session.
     void remove_figure(uint64_t figure_id);
 
+    // Whether one of these figures is assigned to a window.
+    bool any_in_window(const std::vector<uint64_t>& figure_ids) const;
+
     // Get all figure IDs assigned to a window.
     std::vector<uint64_t> figures_for_window(ipc::WindowId wid) const;
 

@@ -4,7 +4,9 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
+#include <vector>
 
 #include "message.hpp"
 
@@ -13,6 +15,7 @@ namespace spectra::ipc
 
 // ─── Connection ──────────────────────────────────────────────────────────────
 // Wraps a connected socket fd. Provides send/recv of framed Messages.
+// to_queue() makes one without a socket: what is sent goes into a vector.
 // Not thread-safe — caller must synchronize.
 
 class Connection
@@ -26,8 +29,12 @@ class Connection
     Connection(Connection&& other) noexcept;
     Connection& operator=(Connection&& other) noexcept;
 
-    // Returns true if the underlying fd is valid.
-    bool is_open() const { return fd_ >= 0; }
+    // A connection inside the process: send() appends to @p queue, which must
+    // outlive it, until close().  There is nothing to recv().
+    static std::unique_ptr<Connection> to_queue(std::vector<Message>& queue);
+
+    // Whether send() can work: a valid fd, or a queue.
+    bool is_open() const { return fd_ >= 0 || queue_ != nullptr; }
 
     // Send a complete message. Returns true on success.
     bool send(const Message& msg);
@@ -51,9 +58,10 @@ class Connection
     int fd() const { return fd_; }
 
    private:
-    int fd_               = -1;
-    int recv_timeout_ms_  = -1;
-    int stall_timeout_ms_ = -1;
+    int                   fd_               = -1;
+    std::vector<Message>* queue_            = nullptr;
+    int                   recv_timeout_ms_  = -1;
+    int                   stall_timeout_ms_ = -1;
 
     // Internal: read exactly `len` bytes into `buf`. Returns false on error/EOF
     // or when no data arrives within `first_timeout_ms` (for the first byte) /
@@ -121,11 +129,30 @@ class Client
     static std::unique_ptr<Connection> connect(const std::string& path);
 };
 
+// ─── Waiting ─────────────────────────────────────────────────────────────────
+
+// One socket for poll_sockets(): what to wait for, and what happened.
+struct PollSocket
+{
+    int  fd         = -1;   // negative: skipped
+    bool want_write = false;
+
+    bool readable = false;   // recv() or accept() does not wait: data, or the end of the stream
+    bool writable = false;   // only with want_write
+    bool closed   = false;   // the peer closed the connection, or it failed
+};
+
+// Waits until something happened on one of @p sockets, at most @p timeout_ms
+// (0: does not wait, negative: no limit).  Returns how many have a result; 0
+// after the timeout or a signal, -1 on error.
+int poll_sockets(std::span<PollSocket> sockets, int timeout_ms);
+
 // ─── Utility ─────────────────────────────────────────────────────────────────
 
 // Directory used for Spectra's Unix sockets: $XDG_RUNTIME_DIR when set and
 // short enough for a `spectra-<pid>.sock` path to fit in sun_path, otherwise
-// std::filesystem::temp_directory_path() ($TMPDIR or /tmp).
+// std::filesystem::temp_directory_path() ($TMPDIR or /tmp).  On Windows always
+// %TEMP%\spectra, which Server::listen() makes when needed.
 // All components (app, daemon, publishers) must agree on it for discovery.
 std::string runtime_dir();
 
@@ -133,13 +160,17 @@ std::string runtime_dir();
 //   <runtime_dir()>/spectra-<pid>.sock
 std::string default_socket_path();
 
+// The "spectra-*.sock" files in runtime_dir(), newest first, whether or not
+// anybody still answers on them.  Without the ones of the automation server
+// ("spectra-auto-<pid>.sock"), which speaks another protocol.
+std::vector<std::string> broker_sockets();
+
 // Deletes "spectra-<pid>.sock" files in @p dir whose process is gone and that
 // nobody answers on (left by a crash or SIGKILL).  Returns how many it removed.
-// No-op on Windows.
 size_t remove_stale_sockets(const std::string& dir);
 
 // Maximum length (in bytes, excluding the terminator) of a Unix socket path
-// on this platform (sizeof(sockaddr_un::sun_path) - 1); 0 where unsupported.
+// on this platform (sizeof(sockaddr_un::sun_path) - 1).
 size_t max_socket_path_length();
 
 }   // namespace spectra::ipc

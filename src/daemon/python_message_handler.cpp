@@ -339,6 +339,17 @@ HandleResult handle_req_show(DaemonContext& ctx, ClientSlot& slot, const ipc::Me
         return HandleResult::Continue;
     }
 
+    if (!ctx.has_windows)
+    {
+        send_resp_err(*slot.conn,
+                      ctx.graph.session_id(),
+                      msg.header.request_id,
+                      501,
+                      "This session draws in its own process and has no windows: save the figure "
+                      "to a file, or use a session with the Spectra backend");
+        return HandleResult::Continue;
+    }
+
     // If window_id is specified and valid, add figure as tab to existing window
     if (req->window_id != ipc::INVALID_WINDOW && ctx.graph.agent(req->window_id) != nullptr)
     {
@@ -1041,6 +1052,64 @@ HandleResult handle_req_export_figure(DaemonContext& ctx, ClientSlot& slot, cons
     }
     send_resp_ok(*slot.conn, ctx.graph.session_id(), msg.header.request_id);
     return HandleResult::Continue;
+}
+
+std::optional<HandleResult> handle_client_request(DaemonContext&      ctx,
+                                                  ClientSlot&         slot,
+                                                  const ipc::Message& msg)
+{
+    using ipc::MessageType;
+    switch (msg.header.type)
+    {
+        case MessageType::REQ_CREATE_FIGURE:
+            return handle_req_create_figure(ctx, slot, msg);
+        case MessageType::REQ_CREATE_AXES:
+            return handle_req_create_axes(ctx, slot, msg);
+        case MessageType::REQ_ADD_SERIES:
+            return handle_req_add_series(ctx, slot, msg);
+        case MessageType::REQ_SET_SAMPLES:
+            return handle_req_set_samples(ctx, slot, msg);
+        case MessageType::REQ_SHOW:
+            return handle_req_show(ctx, slot, msg);
+        case MessageType::REQ_APPEND_DATA:
+            return handle_req_append_data(ctx, slot, msg);
+        case MessageType::REQ_REMOVE_SERIES:
+            return handle_req_remove_series(ctx, slot, msg);
+        case MessageType::REQ_CLOSE_FIGURE:
+            return handle_req_close_figure(ctx, slot, msg);
+        case MessageType::REQ_SET_PROPERTIES:
+            return handle_req_set_properties(ctx, slot, msg);
+        case MessageType::REQ_SET_COLOR_VALUES:
+            return handle_req_set_color_values(ctx, slot, msg);
+        case MessageType::REQ_APPLY_STYLE:
+            return handle_req_apply_style(ctx, slot, msg);
+        case MessageType::REQ_ADD_ANNOTATION:
+            return handle_req_add_annotation(ctx, slot, msg);
+        case MessageType::REQ_CLEAR_ANNOTATIONS:
+            return handle_req_clear_annotations(ctx, slot, msg);
+        case MessageType::REQ_ADD_KNOB:
+            return handle_req_add_knob(ctx, slot, msg);
+        case MessageType::REQ_DESTROY_FIGURE:
+            return handle_req_destroy_figure(ctx, slot, msg);
+        case MessageType::REQ_LIST_FIGURES:
+            return handle_req_list_figures(ctx, slot, msg);
+        case MessageType::REQ_RECONNECT:
+            return handle_req_reconnect(ctx, slot, msg);
+        case MessageType::REQ_DISCONNECT:
+            return handle_req_disconnect(ctx, slot, msg);
+        case MessageType::REQ_GET_SNAPSHOT:
+            return handle_req_get_snapshot(ctx, slot, msg);
+        case MessageType::REQ_GET_DOCUMENT:
+            return handle_req_get_document(ctx, slot, msg);
+        case MessageType::REQ_ANIM_START:
+            return handle_req_anim_start(ctx, slot, msg);
+        case MessageType::REQ_ANIM_STOP:
+            return handle_req_anim_stop(ctx, slot, msg);
+        case MessageType::REQ_EXPORT_FIGURE:
+            return handle_req_export_figure(ctx, slot, msg);
+        default:
+            return std::nullopt;
+    }
 }
 
 }   // namespace spectra::daemon

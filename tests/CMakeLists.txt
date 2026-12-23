@@ -126,6 +126,7 @@ set(SPECTRA_UNIT_TESTS
     test_set_properties
     test_set_samples
     test_daemon_refusals
+    test_local_client
     test_get_document
     test_figure_ops
     test_figure_lookup
@@ -136,6 +137,7 @@ set(SPECTRA_UNIT_TESTS
     test_ui_bridge
     test_dual_mode
     test_publish_pacer
+    test_app_windows
     test_bugfix_data
     test_bugfix_embed
     test_bugfix_io_misc
@@ -417,6 +419,7 @@ set(SPECTRA_UNIT_TESTS
     test_window_placement
     test_tab_title_fit
     test_embed_annotations_c
+    test_embed_properties_c
 )
 
 # Mock transform plugin — shared library loaded by test_plugin_transforms
@@ -641,6 +644,7 @@ set(SPECTRA_GPU_TESTS
     test_3d_lighting
     test_cvd_preview_gpu
     test_embed_annotations_c
+    test_embed_properties_c
     test_ui_shell_welcome_gpu
     test_context_menu_input_gpu
     test_imgui_descriptor_pool_gpu
@@ -657,8 +661,8 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
     if(_test STREQUAL "test_eigen_support" AND NOT SPECTRA_USE_EIGEN)
         continue()
     endif()
-    # The backend's message handlers on socket pairs (POSIX), built with spectra-backend.
-    if(_test MATCHES "^test_(daemon_refusals|publish_pacer|get_document)$" AND (WIN32 OR NOT TARGET spectra-backend))
+    # The backend's message handlers on socket pairs, built with spectra-backend.
+    if(_test MATCHES "^test_(daemon_refusals|publish_pacer|get_document|app_windows)$" AND NOT TARGET spectra-backend)
         continue()
     endif()
     # test_multi_window provides its own main() to avoid multi-VkInstance teardown
@@ -700,20 +704,12 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
         if(_test STREQUAL "test_offscreen_export_gpu")
             target_include_directories(unit_${_test} SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb)
         endif()
-        # The backend's REQ_EXPORT_FIGURE renderer lives with spectra-backend, not the library.
-        if(_test MATCHES "^test_(python_mpl_api|figure_export_gpu)$")
-            target_sources(unit_${_test} PRIVATE ${CMAKE_SOURCE_DIR}/src/daemon/figure_export.cpp)
-        endif()
         # The backend's message handlers (spectra-backend without its main()).
-        if(_test MATCHES "^test_(daemon_refusals|publish_pacer|get_document)$")
+        if(_test MATCHES "^test_(daemon_refusals|publish_pacer|get_document|app_windows)$")
             # Single-threaded socket tests: a send that blocks fails, never hangs CI.
             set_tests_properties(unit_${_test} PROPERTIES TIMEOUT 120)
             target_sources(unit_${_test} PRIVATE
-                ${CMAKE_SOURCE_DIR}/src/daemon/daemon_server.cpp
-                ${CMAKE_SOURCE_DIR}/src/daemon/agent_message_handler.cpp
-                ${CMAKE_SOURCE_DIR}/src/daemon/python_message_handler.cpp
-                ${CMAKE_SOURCE_DIR}/src/daemon/topic_message_handler.cpp
-                ${CMAKE_SOURCE_DIR}/src/daemon/figure_export.cpp)
+                ${CMAKE_SOURCE_DIR}/src/daemon/agent_message_handler.cpp)
             target_include_directories(unit_${_test} PRIVATE
                 ${CMAKE_BINARY_DIR}/generated ${CMAKE_BINARY_DIR}/generated/flatbuffers)
             target_include_directories(unit_${_test} SYSTEM PRIVATE ${SPECTRA_FLATBUFFERS_INCLUDE_DIRS})

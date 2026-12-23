@@ -35,12 +35,31 @@ void LayoutSession::set_binding_provider(const std::string& scheme, BindingFn fn
 
 void LayoutSession::poll()
 {
-    if (!open_fn_ || pending_opens_.empty())
+    if (open_fn_ && !pending_opens_.empty())
+    {
+        std::vector<std::string> paths;
+        paths.swap(pending_opens_);
+        for (const auto& p : paths)
+            open_fn_(p);
+    }
+
+    if (!csv_.poll() || !registry_)
         return;
-    std::vector<std::string> paths;
-    paths.swap(pending_opens_);
-    for (const auto& p : paths)
-        open_fn_(p);
+    for (auto& slot : slots_)
+    {
+        const auto b = parse_data_binding(slot.uri);
+        if (slot.result.status == BindingStatus::Waiting && b && b->scheme == BindingScheme::Csv)
+            rebind_slot(slot, slot.uri, *registry_, resolver());
+    }
+    release_files();
+    if (unresolved_count() > 0)
+        visible_ = true;
+}
+
+void LayoutSession::release_files()
+{
+    if (!csv_.loading())
+        csv_.clear_cache();
 }
 
 void LayoutSession::adopt(LayoutOpenResult result)
@@ -48,6 +67,7 @@ void LayoutSession::adopt(LayoutOpenResult result)
     prune();
     for (auto& slot : result.slots)
         slots_.push_back(std::move(slot));
+    release_files();
     if (unresolved_count() > 0)
         visible_ = true;
 }
@@ -64,7 +84,9 @@ bool LayoutSession::rebind(size_t index, const std::string& uri)
 {
     if (index >= slots_.size() || !registry_)
         return false;
-    return rebind_slot(slots_[index], uri, *registry_, resolver());
+    const bool found = rebind_slot(slots_[index], uri, *registry_, resolver());
+    release_files();
+    return found;
 }
 
 size_t LayoutSession::use_csv_file(const std::string& file_name, const std::string& path)
@@ -82,6 +104,7 @@ size_t LayoutSession::use_csv_file(const std::string& file_name, const std::stri
             && slot.result.status == BindingStatus::Bound)
             ++bound;
     }
+    release_files();
     return bound;
 }
 
@@ -144,8 +167,9 @@ void LayoutSession::pick_csv_for_selected()
                         [this, source](const std::string& path)
                         {
                             const size_t n = use_csv_file(source, path);
-                            status_ = n > 0 ? "Bound " + std::to_string(n) + " series to " + path
-                                            : "Could not bind " + source + " to " + path;
+                            status_ = n > 0       ? "Bound " + std::to_string(n) + " series to " + path
+                                      : loading() ? "Loading " + path
+                                                  : "Could not bind " + source + " to " + path;
                         });
 }
 

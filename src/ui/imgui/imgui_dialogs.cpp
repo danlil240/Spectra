@@ -28,6 +28,7 @@
     #include "ui/data/axis_link.hpp"
     #include "ui/input/tool_hints.hpp"
     #include "ui/logs/log_browser_panel.hpp"
+    #include "ui/workspace/layout_session.hpp"
     #include "ui/commands/shortcut_manager.hpp"
     #include "ui/commands/command_registry.hpp"
 
@@ -78,13 +79,24 @@ bool draw_loading_box(const std::string& name, float fraction, bool can_cancel)
 
 void ImGuiIntegration::draw_csv_loading()
 {
-    if (!csv_load_)
+    std::string path;
+    float       fraction = 0.0f;
+    if (csv_load_)
+    {
+        path     = csv_load_->path;
+        fraction = csv_load_->progress.load(std::memory_order_relaxed);
+    }
+    else if (const auto file = layout_session_ ? layout_session_->loading() : std::nullopt)
+    {
+        path     = file->path;
+        fraction = file->fraction;
+    }
+    if (path.empty())
         return;
-    const size_t slash = csv_load_->path.find_last_of("/\\");
-    draw_loading_box(
-        slash == std::string::npos ? csv_load_->path : csv_load_->path.substr(slash + 1),
-        csv_load_->progress.load(std::memory_order_relaxed),
-        /*can_cancel=*/false);
+    const size_t slash = path.find_last_of("/\\");
+    draw_loading_box(slash == std::string::npos ? path : path.substr(slash + 1),
+                     fraction,
+                     /*can_cancel=*/false);
 }
 
 void ImGuiIntegration::draw_log_loading()

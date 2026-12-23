@@ -508,7 +508,9 @@ bool ImGuiIntegration::has_active_chrome_animations() const
     // result is picked up on a frame.
     if (csv_load_)
         return true;
-    // The same for a large log.
+    // The same for a large file of a layout, and for a large log.
+    if (layout_session_ && layout_session_->loading())
+        return true;
     if (log_browser_panel_ && log_browser_panel_->loading())
         return true;
     // Export dialog: the preview debounce and the background render are only
@@ -2170,11 +2172,8 @@ void ImGuiIntegration::process_pending_opens()
             csv_load_.reset();
             finish_csv_load(path, std::move(data));
         }
-        else
-        {
-            draw_csv_loading();
-        }
     }
+    draw_csv_loading();
     // The same for a large log.
     if (log_browser_panel_)
     {

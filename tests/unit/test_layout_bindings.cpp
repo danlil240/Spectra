@@ -2,6 +2,7 @@
 // compatibility with existing workspaces, and binding resolution with fake
 // topic / CSV providers.
 
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -13,6 +14,7 @@
 #include <spectra/series.hpp>
 #include <sstream>
 #include <string>
+#include <thread>
 #ifdef _WIN32
     #include <process.h>
     #define getpid _getpid
@@ -744,6 +746,15 @@ TEST(LayoutResolve, CsvValuesKeepTheirDigitsAlsoThroughATransform)
     EXPECT_EQ(slope.y_offset(), 0.0);
     for (float v : slope.y_data())
         EXPECT_NEAR(v, 0.1f, 1e-3f);
+
+    // The spectrum starts at 0 Hz, not at the time of the log.
+    const LayoutTransformStep fft{static_cast<int>(TransformType::FFT), 0.0f, true};
+    LineSeries                spectrum;
+    ASSERT_EQ(resolver.resolve("csv://log.csv?x=t#p", spectrum, 1, 0, std::span(&fft, 1)).status,
+              BindingStatus::Bound);
+    ASSERT_GT(spectrum.point_count(), 1u);
+    EXPECT_EQ(spectrum.x_offset() + spectrum.x_at(0), 0.0);
+    EXPECT_NEAR(spectrum.x_offset() + spectrum.x_at(spectrum.point_count() - 1), 50.0, 0.1);
 }
 
 TEST(LayoutResolve, TransformStepsMatchDataTransforms)
@@ -954,4 +965,67 @@ TEST(LayoutDataDirs, SavedAbsoluteAndRelativeAndSearchedInOrder)
     ws.data_dirs = {"/x"};
     EXPECT_EQ(Workspace::serialize_json(ws).find("data_dirs"), std::string::npos);
     fs::remove_all(root);
+}
+
+// The window stays usable while a large file is read, and the parsed copy goes
+// away once the series have their data.
+TEST(LayoutSession, ALargeCsvIsReadInTheBackground)
+{
+    const fs::path dir = fs::temp_directory_path() / "spectra_layout_large_csv";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const std::string path = (dir / "large.csv").string();
+    std::size_t       rows = 0;
+    {
+        std::string text = "t,a,b\n";
+        while (text.size() < FileCsvBindingProvider::BACKGROUND_BYTES)
+        {
+            const std::string n = std::to_string(rows++);
+            text += n + "," + n + ".5,-" + n + "\n";
+        }
+        std::ofstream(path, std::ios::binary) << text;
+    }
+
+    FigureRegistry registry;
+    const FigureId id     = registry.register_figure(std::make_unique<Figure>());
+    Axes&          ax     = registry.get(id)->subplot(1, 1, 1);
+    LayoutSession  session;
+    session.set_figure_registry(&registry);
+    session.csv_provider().add_search_dir(dir.string());
+    LayoutOpenResult opened;
+    for (const char* column : {"a", "b", "none"})
+    {
+        LayoutBindingSlot slot;
+        slot.figure_id = id;
+        slot.series    = &ax.line(std::span<const float>{}, std::span<const float>{});
+        slot.label     = column;
+        slot.uri       = std::string("csv://large.csv?x=t#") + column;
+        slot.result    = session.resolver().resolve(slot.uri, *ax.series_mut().back(), id, 0);
+        EXPECT_EQ(slot.result.status, BindingStatus::Waiting) << slot.result.message;
+        opened.slots.push_back(slot);
+    }
+    session.adopt(std::move(opened));
+    ASSERT_TRUE(session.loading().has_value());
+    EXPECT_EQ(fs::path(session.loading()->path), fs::path(path));
+    EXPECT_FALSE(session.is_visible());
+
+    for (int i = 0; i < 2000 && session.loading(); ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        session.poll();
+    }
+    ASSERT_FALSE(session.loading().has_value());
+    EXPECT_EQ(session.slots()[0].result.status, BindingStatus::Bound);
+    EXPECT_EQ(session.slots()[1].result.status, BindingStatus::Bound);
+    EXPECT_EQ(session.slots()[2].result.status, BindingStatus::Unresolved);
+    EXPECT_TRUE(session.is_visible()) << "the missing column is shown";
+    const auto& b = dynamic_cast<const LineSeries&>(*ax.series()[1]);
+    ASSERT_EQ(b.point_count(), rows);
+    EXPECT_EQ(b.y_at(rows - 1) + b.y_offset(), -static_cast<double>(rows - 1));
+
+    // Not in the cache any more: another binding reads the file again.
+    EXPECT_FALSE(session.csv_provider().ready(path));
+    while (!session.csv_provider().poll())
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    fs::remove_all(dir);
 }

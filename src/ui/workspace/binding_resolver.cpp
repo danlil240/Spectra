@@ -1,6 +1,7 @@
 #include "binding_resolver.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <spectra/series.hpp>
@@ -61,6 +62,50 @@ const CsvData& FileCsvBindingProvider::load(const std::string& path)
     if (it == cache_.end())
         it = cache_.emplace(path, parse_csv(path)).first;
     return it->second;
+}
+
+bool FileCsvBindingProvider::ready(const std::string& path)
+{
+    if (cache_.count(path) != 0)
+        return true;
+    if (jobs_.count(path) == 0)
+    {
+        std::error_code ec;
+        const auto      size = fs::file_size(path, ec);
+        if (ec || size < BACKGROUND_BYTES)
+            return true;
+        auto job    = std::make_unique<Job>();
+        job->result = std::async(std::launch::async,
+                                 [path, progress = &job->progress]
+                                 { return parse_csv(path, progress); });
+        jobs_.emplace(path, std::move(job));
+    }
+    return false;
+}
+
+bool FileCsvBindingProvider::poll()
+{
+    bool finished = false;
+    for (auto it = jobs_.begin(); it != jobs_.end();)
+    {
+        if (it->second->result.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+        {
+            ++it;
+            continue;
+        }
+        cache_.insert_or_assign(it->first, it->second->result.get());
+        it       = jobs_.erase(it);
+        finished = true;
+    }
+    return finished;
+}
+
+std::optional<FileCsvBindingProvider::Loading> FileCsvBindingProvider::loading() const
+{
+    if (jobs_.empty())
+        return std::nullopt;
+    const auto& [path, job] = *jobs_.begin();
+    return Loading{path, job->progress.load(std::memory_order_relaxed)};
 }
 
 // ─── Transforms ─────────────────────────────────────────────────────────────
@@ -183,6 +228,8 @@ BindingResult BindingResolver::resolve(const std::string&                   uri,
             const std::string path = csv_->locate(binding->source);
             if (path.empty())
                 return unresolved("file " + binding->source + " not found");
+            if (!csv_->ready(path))
+                return {BindingStatus::Waiting, "loading " + binding->source};
             const CsvData& data = csv_->load(path);
             if (!data.error.empty())
                 return unresolved(binding->source + ": " + data.error);

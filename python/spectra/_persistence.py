@@ -44,6 +44,14 @@ def save_session(session, path: str) -> None:
                 "index": ax.index,
                 "series": [],
             }
+            cell = getattr(ax, "_cell", None)
+            if cell is not None:
+                ax_data["subplot"] = list(cell)
+            if getattr(ax, "_is_3d", False):
+                ax_data["is_3d"] = True
+            host = getattr(ax, "_twin_host", None)
+            if host is not None:
+                ax_data["twin_of"] = host.index
             for s in ax.series:
                 s_data = {
                     "index": s.index,
@@ -88,9 +96,19 @@ def restore_session(session, path: str) -> List[int]:
         fig = session.figure(title=fig_data.get("title", ""))
         new_figure_ids.append(fig.id)
 
-        for ax_data in fig_data.get("axes", []):
-            # Create axes (use 1,1,1 as default subplot)
-            ax = fig.subplot(1, 1, 1)
+        axes_data = fig_data.get("axes", [])
+        by_index: Dict[int, Any] = {}
+        for i, ax_data in enumerate(axes_data):
+            host = by_index.get(ax_data.get("twin_of", -1))
+            # Files of older versions do not have the position: one below the other.
+            cell = ax_data.get("subplot") or (len(axes_data), 1, i + 1)
+            if host is not None:
+                ax = host.twinx()
+            elif ax_data.get("is_3d"):
+                ax = fig.subplot3d(*cell)
+            else:
+                ax = fig.subplot(*cell)
+            by_index[ax_data.get("index", i)] = ax
 
             for s_data in ax_data.get("series", []):
                 series_type = s_data.get("type", "line")

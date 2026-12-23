@@ -431,8 +431,8 @@ TickResult generate_linear_ticks(double lo, double hi, const LinearTickOptions& 
     const double range = hi - lo;
     if (range == 0.0)
     {
-        const double half = lo != 0.0 ? std::abs(lo) * 0.1 : 0.5;
-        return generate_linear_ticks(lo - half, lo + half, opt);
+        const AxisLimits around = widened(lo, hi);
+        return generate_linear_ticks(around.min, around.max, opt);
     }
 
     // Below double precision of the values themselves ticks would coincide:

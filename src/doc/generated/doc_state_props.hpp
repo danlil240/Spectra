@@ -5,9 +5,11 @@
 
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 #include "doc_state_generated.h"
@@ -42,18 +44,33 @@ struct StateTraits;
 namespace detail
 {
 template <class T>
+std::string packed(const T& value)
+{
+    flatbuffers::FlatBufferBuilder fbb;
+    fbb.Finish(T::TableType::Pack(fbb, &value));
+    return {reinterpret_cast<const char*>(fbb.GetBufferPointer()), fbb.GetSize()};
+}
+// A value that is not a number is the same as itself: two sides that compare
+// their documents would else find a change for ever.
+template <class T>
 bool same_value(const T& a, const T& b)
 {
-    return a == b;
+    if (a == b)
+        return true;
+    if constexpr (std::is_trivially_copyable_v<T>)
+        return std::memcmp(&a, &b, sizeof(T)) == 0;
+    else if constexpr (requires { typename T::TableType; })
+        return packed(a) == packed(b);
+    else
+        return false;
 }
 template <class T>
 bool same_value(const std::unique_ptr<T>& a, const std::unique_ptr<T>& b)
 {
-    return a && b ? *a == *b : a == b;
+    return a && b ? same_value(*a, *b) : a == b;
 }
 template <class T>
-bool same_value(const std::vector<std::unique_ptr<T>>& a,
-                const std::vector<std::unique_ptr<T>>& b)
+bool same_value(const std::vector<T>& a, const std::vector<T>& b)
 {
     if (a.size() != b.size())
         return false;

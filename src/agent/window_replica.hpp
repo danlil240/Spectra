@@ -33,6 +33,8 @@
 #include <span>
 #include <vector>
 
+#include <spectra/fwd.hpp>
+
 #include "ipc/figure_document.hpp"
 #include "ipc/message.hpp"
 
@@ -40,6 +42,7 @@ namespace spectra
 {
 class Axes;
 class Figure;
+class FigureRegistry;
 class Series;
 struct UndoAction;
 }   // namespace spectra
@@ -137,5 +140,25 @@ DocumentTaken take_document(ipc::FigureDocument&           cache,
 std::unique_ptr<Figure> build_again(uint64_t                   figure_id,
                                     const ipc::FigureDocument& cache,
                                     WindowOps&                 ops);
+
+struct ListChange
+{
+    std::vector<FigureId> added;   // built now, in list order
+    std::vector<FigureId> gone;    // no longer in the list: the caller unregisters them
+};
+
+// Brings the window's figures to the backend's @p list.  @p ids and @p built
+// are the window's figures, at the same positions: the registry's ID and the
+// IPC id (0: registered empty, without a usable document).  A listed figure
+// that is built stays the object it is; one of @p again, and one that is new,
+// comes from @p build (nullptr: registered empty).  Figures of the registry
+// that are not in @p ids (made in the window) are left alone.
+ListChange follow_list(
+    FigureRegistry&                                                                     registry,
+    std::span<const ipc::SnapshotFigureState>                                           list,
+    std::span<const uint64_t>                                                           again,
+    const std::function<std::unique_ptr<Figure>(const ipc::SnapshotFigureState& snap)>& build,
+    std::vector<FigureId>&                                                              ids,
+    std::vector<uint64_t>&                                                              built);
 
 }   // namespace spectra::agent

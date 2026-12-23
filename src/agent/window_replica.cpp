@@ -16,6 +16,7 @@
 #include "doc/doc_state.hpp"
 #include "ipc/figure_ops.hpp"
 #include "ui/commands/undo_manager.hpp"
+#include "ui/figures/figure_registry.hpp"
 
 namespace spectra::agent
 {
@@ -305,6 +306,49 @@ std::unique_ptr<Figure> build_again(uint64_t                   figure_id,
     if (shadow != cache.doc && !ipc::update_figure(*fig, cache.doc, shadow))
         SPECTRA_LOG_WARN("window", "figure {}: this window's edits do not apply again", figure_id);
     return fig;
+}
+
+ListChange follow_list(
+    FigureRegistry&                                                                     registry,
+    std::span<const ipc::SnapshotFigureState>                                           list,
+    std::span<const uint64_t>                                                           again,
+    const std::function<std::unique_ptr<Figure>(const ipc::SnapshotFigureState& snap)>& build,
+    std::vector<FigureId>&                                                              ids,
+    std::vector<uint64_t>&                                                              built)
+{
+    ListChange                  change;
+    const std::vector<FigureId> old_ids   = std::move(ids);
+    const std::vector<uint64_t> old_built = std::move(built);
+    ids.clear();
+    built.clear();
+    const auto standing = [&](uint64_t id)
+    {
+        if (id != 0 && std::find(again.begin(), again.end(), id) == again.end())
+            for (size_t i = 0; i < old_ids.size() && i < old_built.size(); ++i)
+                if (old_built[i] == id && registry.get(old_ids[i]))
+                    return old_ids[i];
+        return INVALID_FIGURE_ID;
+    };
+    for (const auto& snap : list)
+    {
+        FigureId id = standing(snap.figure_id);
+        bool     ok = id != INVALID_FIGURE_ID;
+        if (!ok)
+        {
+            auto fig = build(snap);
+            ok       = fig != nullptr;
+            if (!fig)
+                fig = std::make_unique<Figure>(FigureConfig{});
+            id = registry.register_figure(std::move(fig));
+            change.added.push_back(id);
+        }
+        ids.push_back(id);
+        built.push_back(ok ? snap.figure_id : 0);
+    }
+    for (const FigureId id : old_ids)
+        if (std::find(ids.begin(), ids.end(), id) == ids.end())
+            change.gone.push_back(id);
+    return change;
 }
 
 }   // namespace spectra::agent

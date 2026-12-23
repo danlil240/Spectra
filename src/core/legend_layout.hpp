@@ -700,6 +700,46 @@ inline LegendPosition hold_best_corner(LegendPosition previous,
     return candidate;
 }
 
+// Whether a plot's data keeps changing, as it does when a program streams into
+// it or animates it.  Its legend then stays in its corner, whoever moves the
+// view.  One change, or a few of a program that builds its plot, do not count.
+struct StreamingData
+{
+    static constexpr double MAX_GAP_S   = 2.0;
+    static constexpr int    MIN_CHANGES = 5;
+
+    std::uint64_t data       = 0;
+    double        changed_at = 0.0;
+    int           changes    = 0;
+
+    bool update(std::uint64_t now_data, double now_s)
+    {
+        if (now_s - changed_at > MAX_GAP_S)
+            changes = 0;
+        if (now_data != data)
+        {
+            data       = now_data;
+            changed_at = now_s;
+            ++changes;
+        }
+        return changes >= MIN_CHANGES;
+    }
+};
+
+// A number that changes with the data of @p axes and its twin.
+inline std::uint64_t data_generation(const AxesBase& axes)
+{
+    std::uint64_t sum = 0;
+    for (const auto& s : axes.series())
+        if (s)
+            sum += s->change_generation();
+    if (const auto* a2 = dynamic_cast<const Axes*>(&axes); a2 && a2->twin())
+        for (const auto& s : a2->twin()->series())
+            if (s)
+                sum += s->change_generation();
+    return sum;
+}
+
 // Fingerprint of what the Best corner is computed from: the plot rect, the
 // legend size, the view limits and each series' data / visibility (also of
 // a twinx() twin).  Selection, hover and other UI state are not part of it.

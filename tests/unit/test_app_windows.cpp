@@ -21,6 +21,7 @@
 #include "daemon/figure_store.hpp"
 #include "daemon/heartbeat_monitor.hpp"
 #include "daemon/process_manager.hpp"
+#include "daemon/python_message_handler.hpp"
 #include "daemon/session_graph.hpp"
 #include "daemon/topic_registry.hpp"
 #include "daemon/window_feed.hpp"
@@ -412,6 +413,32 @@ TEST(AppWindows, AppsAndOtherClientsKeepTheirFigures)
     two.sends({ipc::properties_message(two.document(), 1, 0, 1)});
     EXPECT_EQ(title_of(b, two.id()), "changed");
     EXPECT_EQ(title_of(b, one.id()), "one");
+}
+
+// A tab, or one window of a process with several, closed by the user.
+TEST(AppWindows, AFigureClosedInAWindowThatStaysIsReported)
+{
+    FakeBackend   b;
+    AppWithFigure app(b, "app");
+    FakeWindow    window(b, app.id());
+    const auto    wid    = b.clients[window.slot].window_id;
+    const auto    python = b.connect(daemon::ClientType::PYTHON);
+    const auto    tab    = b.model.create_figure("tab");
+    b.graph.register_figure(tab, "tab");
+    b.graph.assign_figure(tab, wid);
+
+    ipc::Message m;
+    m.header.type = ipc::MessageType::REQ_CLOSE_FIGURE;
+    m.payload     = ipc::encode_req_close_figure({tab});
+    daemon::handle_client_request(b.ctx, b.clients[window.slot], m);
+
+    ASSERT_TRUE(has_message(*python));
+    const auto told = python->recv();
+    ASSERT_EQ(told->header.type, ipc::MessageType::EVT_WINDOW_CLOSED);
+    EXPECT_EQ(ipc::decode_evt_window_closed(told->payload)->figure_id, tab);
+    EXPECT_FALSE(has_message(*window.conn)) << "the window is told to close";
+    EXPECT_EQ(b.graph.figures_for_window(wid), std::vector<uint64_t>{app.id()});
+    EXPECT_TRUE(b.model.has_figure(tab));
 }
 
 TEST(AppWindows, AnAppHearsOfItsOwnFigureByItsOwnId)

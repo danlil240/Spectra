@@ -2,6 +2,10 @@
 
 #include <gtest/gtest.h>
 
+#ifndef _WIN32
+    #include <fcntl.h>
+#endif
+
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -463,3 +467,104 @@ TEST(BufferedSend, ClosesAPeerOnlyWhenItIsStuckAndTooMuchWaits)
     EXPECT_FALSE(backend.send(numbered(41, 10)));
     EXPECT_FALSE(backend.is_open());
 }
+
+// A daemon that was busy for longer than the publisher waits got the samples
+// twice, over a second connection.
+TEST(PublisherLateAnswer, SamplesAreSentOnce)
+{
+    const std::string path = unique_sock("late");
+    Server            broker;
+    ASSERT_TRUE(broker.listen(path));
+    std::atomic<int>  batches{0};
+    std::atomic<bool> answer{false};
+    std::atomic<bool> stop{false};
+    std::thread       daemon(
+        [&]
+        {
+            std::vector<std::unique_ptr<Connection>>      conns;
+            std::vector<std::pair<Connection*, uint64_t>> late;
+            const auto                                    ok = [](Connection& c, uint64_t id)
+            {
+                Message m;
+                m.header.type       = MessageType::RESP_OK;
+                m.header.request_id = id;
+                m.payload           = encode_resp_ok({id});
+                c.send(m);
+            };
+            while (!stop)
+            {
+                if (auto c = broker.try_accept())
+                    conns.push_back(std::move(c));
+                for (auto& c : conns)
+                {
+                    PollSocket socket{.fd = c->fd()};
+                    if (!c->is_open() || poll_sockets({&socket, 1}, 5) <= 0)
+                        continue;
+                    const auto m = c->recv();
+                    if (!m)
+                        continue;
+                    if (m->header.type == MessageType::HELLO)
+                    {
+                        Message welcome;
+                        welcome.header.type = MessageType::WELCOME;
+                        welcome.payload = encode_welcome({42, INVALID_WINDOW, 1, 5000, ""});
+                        c->send(welcome);
+                    }
+                    else if (m->header.type == MessageType::REQ_DECLARE_TOPIC)
+                        ok(*c, m->header.request_id);
+                    else if (m->header.type == MessageType::REQ_PUBLISH_TOPIC_SAMPLES)
+                    {
+                        ++batches;
+                        if (answer)
+                            ok(*c, m->header.request_id);
+                        else
+                            late.emplace_back(c.get(), m->header.request_id);
+                    }
+                }
+                if (answer)
+                    for (; !late.empty(); late.pop_back())
+                        ok(*late.back().first, late.back().second);
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+        });
+
+    spectra::Publisher::Options opts;
+    opts.socket_path = path;
+    auto pub         = spectra::Publisher::create("late", opts);
+    ASSERT_TRUE(pub && pub->is_connected());
+    EXPECT_TRUE(pub->publish(1.0, 2.0));   // waits as long as it does
+    EXPECT_EQ(batches, 1);
+    EXPECT_EQ(pub->dropped(), 0u);
+
+    // The loop goes on while the daemon is busy...
+    const auto t0 = std::chrono::steady_clock::now();
+    EXPECT_TRUE(pub->publish(2.0, 2.0));
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(1));
+    EXPECT_EQ(pub->dropped(), 1u);
+    // ...and publishes again once it answers.
+    answer = true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    EXPECT_TRUE(pub->publish(3.0, 2.0));
+    EXPECT_EQ(batches, 2);
+    EXPECT_EQ(pub->dropped(), 1u);
+
+    stop = true;
+    daemon.join();
+    broker.close();
+}
+
+#ifndef _WIN32
+// The windows that a backend starts held its sockets too: after a crash of the
+// backend, clients connected to nobody, and nobody saw a connection end.
+TEST(BugfixIpcTransport, SocketsAreNotPassedToStartedPrograms)
+{
+    const std::string path = unique_sock("cloexec");
+    Server            server;
+    ASSERT_TRUE(server.listen(path));
+    const auto client   = Client::connect(path);
+    const auto accepted = server.accept();
+    ASSERT_TRUE(client && accepted);
+    for (const int fd : {server.listen_fd(), client->fd(), accepted->fd()})
+        EXPECT_TRUE(::fcntl(fd, F_GETFD) & FD_CLOEXEC);
+}
+#endif

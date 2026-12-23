@@ -66,8 +66,22 @@ class ReqExportFigurePayload(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # ReqExportFigurePayload
+    def Transparent(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # ReqExportFigurePayload
+    def VectorsOnly(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def ReqExportFigurePayloadStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(8)
 
 def Start(builder):
     ReqExportFigurePayloadStart(builder)
@@ -107,6 +121,18 @@ def ReqExportFigurePayloadAddTheme(builder, theme):
 
 def AddTheme(builder, theme):
     ReqExportFigurePayloadAddTheme(builder, theme)
+
+def ReqExportFigurePayloadAddTransparent(builder, transparent):
+    builder.PrependBoolSlot(6, transparent, 0)
+
+def AddTransparent(builder, transparent):
+    ReqExportFigurePayloadAddTransparent(builder, transparent)
+
+def ReqExportFigurePayloadAddVectorsOnly(builder, vectorsOnly):
+    builder.PrependBoolSlot(7, vectorsOnly, 0)
+
+def AddVectorsOnly(builder, vectorsOnly):
+    ReqExportFigurePayloadAddVectorsOnly(builder, vectorsOnly)
 
 def ReqExportFigurePayloadEnd(builder):
     return builder.EndObject()

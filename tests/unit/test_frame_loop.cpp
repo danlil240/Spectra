@@ -9,6 +9,7 @@
 #include <spectra/series.hpp>
 
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <iterator>
@@ -21,6 +22,7 @@
 #include "ui/app/window_ui_context.hpp"
 #include "ui/commands/command_registry.hpp"
 #include "ui/figures/figure_manager.hpp"
+#include "ui/imgui/imgui_integration.hpp"
 #include "ui/window/window_manager.hpp"
 #include "ui/workspace/document_session.hpp"
 
@@ -125,6 +127,38 @@ TEST_F(FrameLoop, AFrameDuringAWindowDragShowsNewData)
     ASSERT_EQ(line_->x_data().size(), 3u);
     app_->window_manager()->request_interactive_frame();
     EXPECT_EQ(line_->x_data().size(), 4u);
+}
+
+// The pointer leaves the bar and the wheel turns before the next frame.
+TEST_F(FrameLoop, AWheelStepRightAfterLeavingAPanelZoomsThePlot)
+{
+    auto* glfw = static_cast<GLFWwindow*>(window().glfw_window);
+    glfwFocusWindow(glfw);
+    settle();
+    Axes&       ax     = *app_->figure_registry().get(window().active_figure_id)->axes_mut()[0];
+    const Rect  vp     = ax.viewport();
+    const auto  before = ax.x_limits();
+    const float cx     = vp.x + vp.w * 0.5f;
+    const float cy     = vp.y + vp.h * 0.5f;
+    glfwSetCursorPos(glfw, cx, cy);
+    settle();
+    double x = 0.0;
+    double y = 0.0;
+    glfwGetCursorPos(glfw, &x, &y);
+    if (std::abs(x - cx) > 2.0 || std::abs(y - cy) > 2.0)
+        GTEST_SKIP() << "the display does not let the pointer be moved";
+
+    const auto moved = glfwSetCursorPosCallback(glfw, nullptr);
+    glfwSetCursorPosCallback(glfw, moved);
+    const auto wheel = glfwSetScrollCallback(glfw, nullptr);
+    glfwSetScrollCallback(glfw, wheel);
+    moved(glfw, 60.0, 8.0);   // on the bar at the top
+    app_->step();
+    ASSERT_TRUE(window().ui_ctx->imgui_ui->wants_capture_mouse());
+    wheel(glfw, 0.0, 1.0);
+    settle();
+    const auto after = ax.x_limits();
+    EXPECT_LT(after.max - after.min, before.max - before.min);
 }
 
 // Images the closed window still renders are finished in the background: the

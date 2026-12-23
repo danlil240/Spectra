@@ -403,16 +403,18 @@ void WindowManager::glfw_scroll_callback(GLFWwindow* window, double x_offset, do
             ImGui::SetCurrentContext(prev_ctx);
         return;
     }
-    if (imgui_ui && imgui_ui->wants_capture_mouse())
+    // Hit-tested where the pointer is now: it may have left a panel since the
+    // last frame.
+    double cx = 0.0;
+    double cy = 0.0;
+    glfwGetCursorPos(window, &cx, &cy);
+    if (imgui_ui
+        && imgui_ui->wants_capture_mouse_at(static_cast<float>(cx), static_cast<float>(cy)))
     {
         if (prev_ctx)
             ImGui::SetCurrentContext(prev_ctx);
         return;
     }
-
-    double cx = 0.0;
-    double cy = 0.0;
-    glfwGetCursorPos(window, &cx, &cy);
 
     if (dock_system.is_split())
     {

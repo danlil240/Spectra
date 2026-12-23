@@ -359,16 +359,17 @@ void WindowManager::process_sdl3_events()
                                 request_redraw("sdl_scroll");
                                 break;
                             }
-                            if (imgui_ui && imgui_ui->wants_capture_mouse())
+                            // Hit-tested where the pointer is now: it may have
+                            // left a panel since the last frame.
+                            float cx = 0.0f, cy = 0.0f;
+                            SDL_GetMouseState(&cx, &cy);
+                            if (imgui_ui && imgui_ui->wants_capture_mouse_at(cx, cy))
                             {
                                 if (prev_ctx)
                                     ImGui::SetCurrentContext(prev_ctx);
                                 request_redraw("sdl_scroll");
                                 break;
                             }
-
-                            float cx = 0.0f, cy = 0.0f;
-                            SDL_GetMouseState(&cx, &cy);
 
                             auto& dock_system = ui.dock_system;
                             if (dock_system.is_split())
@@ -444,6 +445,16 @@ void WindowManager::process_sdl3_events()
                             auto& shortcut_mgr  = ui.shortcut_mgr;
 
                             if (ui.settings_panel.is_capturing_shortcut())
+                            {
+                                if (prev_ctx)
+                                    ImGui::SetCurrentContext(prev_ctx);
+                                request_redraw("sdl_key");
+                                break;
+                            }
+
+                            // A modal dialog owns the keyboard: no shortcut may
+                            // act on the plot behind it.
+                            if (imgui_ui && imgui_ui->modal_open())
                             {
                                 if (prev_ctx)
                                     ImGui::SetCurrentContext(prev_ctx);

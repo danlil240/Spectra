@@ -233,3 +233,24 @@ TEST_F(ServiceWindowExports, WindowScreenshotRequestWaitsForItsWindow)
     EXPECT_FALSE(registry.get(id)->export_req_.png_path.empty());
     EXPECT_FALSE(fs::exists(dir_ / "fig.png"));
 }
+
+TEST_F(ServiceWindowExports, FilesThatCannotBeWrittenAreReported)
+{
+    spectra::FigureRegistry registry;
+    const auto              a = add_figure(registry, "a");
+    const std::string       svg = (dir_ / "gone" / "a.svg").string();
+    const std::string       pdf = (dir_ / "gone" / "a.pdf").string();
+    fs::create_directories(dir_ / "gone");
+    ASSERT_TRUE(registry.get(a)->save_svg(svg));
+    ASSERT_TRUE(registry.get(a)->save_pdf(pdf));
+    fs::remove_all(dir_ / "gone");
+
+    spectra::WindowPngExport png;
+    std::vector<std::string> failed;
+    for (int frame = 0; frame < 3; ++frame)   // requests take turns
+    {
+        spectra::service_window_exports(png, registry, a, nullptr, nullptr, nullptr);
+        failed.insert(failed.end(), png.failed_saves().begin(), png.failed_saves().end());
+    }
+    EXPECT_EQ(failed, (std::vector<std::string>{svg, pdf}));
+}

@@ -40,8 +40,8 @@ inline void set_line_isolated(SeriesPushConstants& pc)
 }
 
 // Fill `out` with (x, y, phase) triples for the vec2 points in `xy`.  phase is
-// the screen-space arc length from the start of each run of finite points
-// (a NaN point starts a new run at 0), reduced modulo `period` (in px) and
+// `start` plus the screen-space arc length from the start of each run of finite
+// points (a NaN point starts a new run), reduced modulo `period` (in px) and
 // accumulated in double so long lines keep an exact dash phase.  The scale
 // factors are logical px per axis-space unit; screen length is invariant
 // under pan, so the result only changes with data, zoom or the pattern.
@@ -49,6 +49,26 @@ void build_line_dash_phase(std::span<const float> xy,
                            double                 px_per_unit_x,
                            double                 px_per_unit_y,
                            double                 period,
-                           std::vector<float>&    out);
+                           std::vector<float>&    out,
+                           double                 start = 0.0);
+
+// Screen px per axis-space unit.
+struct LineScale
+{
+    double x = 0.0;
+    double y = 0.0;
+
+    bool operator==(const LineScale&) const = default;
+};
+
+// What to add to the start of the dash phase when the zoom goes from one scale
+// to another, so that the dashes keep their place where the line is nearest to
+// `centre` (in the coordinates of `xy`).  They spread from there; counted from
+// the first point they would run along the line, faster the further away it is.
+double dash_phase_shift(std::span<const float> xy,
+                        LineScale              from,
+                        LineScale              to,
+                        double                 centre_x,
+                        double                 centre_y);
 
 }   // namespace spectra

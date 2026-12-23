@@ -503,7 +503,7 @@ void Renderer::draw_polyline(SeriesPushConstants pc,
     if (seg_count == 0 || !gpu.ssbo)
         return;
     const BufferHandle phase =
-        pc.dash_count > 0 ? prepare_dash_phase_buffer(gpu, pc.dash_total) : BufferHandle{};
+        pc.dash_count > 0 ? prepare_dash_phase_buffer(gpu, pc) : BufferHandle{};
     set_line_polyline(pc, first_seg, first_seg + seg_count, static_cast<bool>(phase));
     cmd().bind_pipeline(line_pipeline_);
     cmd().push_constants(pc);

@@ -13,6 +13,7 @@
 #include "draw/series3d_module.hpp"
 #include "draw/series_module.hpp"
 #include "gpu_command_list.hpp"
+#include "line_geometry.hpp"
 #include "series_type_registry.hpp"
 #include "text_fit.hpp"
 #include "text_renderer.hpp"
@@ -703,8 +704,12 @@ class Renderer
             double   px_x                                  = 0.0;
             double   px_y                                  = 0.0;
             double   period                                = 0.0;
+            double   start                                 = 0.0;
             bool     operator==(const DashPhaseKey&) const = default;
         };
+        // Dash phase at the first point, for the scale it was last drawn with.
+        double       dash_start = 0.0;
+        LineScale    dash_scale;
         BufferHandle dash_phase_buffer[FRAME_BUFFER_SLOTS];
         size_t       dash_phase_capacity[FRAME_BUFFER_SLOTS] = {};
         DashPhaseKey dash_phase_key[FRAME_BUFFER_SLOTS];
@@ -837,7 +842,7 @@ class Renderer
     void upload_sorted_indices(SeriesGpuData& gpu);
     // (x, y, dash phase) buffer for a dashed 2D line drawn this frame, or a
     // null handle when the series has no CPU point copy (see line_points).
-    BufferHandle prepare_dash_phase_buffer(SeriesGpuData& gpu, float dash_total);
+    BufferHandle prepare_dash_phase_buffer(SeriesGpuData& gpu, const SeriesPushConstants& pc);
     // Draw segments [first_seg, first_seg + seg_count) of the series' point
     // buffer with the line pipeline as one joined polyline (a dashed one with
     // a continuous dash phase).

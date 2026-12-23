@@ -216,23 +216,45 @@ void Renderer::store_line_points(SeriesGpuData& gpu,
     ++gpu.line_points_serial;
 }
 
-BufferHandle Renderer::prepare_dash_phase_buffer(SeriesGpuData& gpu, float dash_total)
+BufferHandle Renderer::prepare_dash_phase_buffer(SeriesGpuData& gpu, const SeriesPushConstants& pc)
 {
+    const double period = pc.dash_total;
     // Stepped lines hold their line vertices first, then marker points.
     const size_t n = gpu.line_transformed ? gpu.line_vertex_count : gpu.uploaded_count;
-    if (n < 2 || gpu.line_points.size() != n * 2 || !(dash_total > 0.0f))
+    if (n < 2 || gpu.line_points.size() != n * 2 || !(period > 0.0))
         return {};
 
+    const LineScale scale{line_px_per_unit_x_, line_px_per_unit_y_};
+    if (gpu.dash_scale != scale && scale.x > 0.0 && scale.y > 0.0)
+    {
+        // The view centre is the origin of what the shader draws.
+        if (gpu.dash_scale.x > 0.0)
+            gpu.dash_start = std::fmod(gpu.dash_start
+                                           + dash_phase_shift(gpu.line_points,
+                                                              gpu.dash_scale,
+                                                              scale,
+                                                              -pc.data_offset_x,
+                                                              -pc.data_offset_y),
+                                       period);
+        gpu.dash_scale = scale;
+    }
+
     const SeriesGpuData::DashPhaseKey key{gpu.line_points_serial,
-                                          line_px_per_unit_x_,
-                                          line_px_per_unit_y_,
-                                          static_cast<double>(dash_total)};
+                                          scale.x,
+                                          scale.y,
+                                          period,
+                                          gpu.dash_start};
     const uint32_t                    slot = backend_.current_flight_frame() % FRAME_BUFFER_SLOTS;
     auto&                             buf  = gpu.dash_phase_buffer[slot];
     if (buf && gpu.dash_phase_key[slot] == key)
         return buf;
 
-    build_line_dash_phase(gpu.line_points, key.px_x, key.px_y, key.period, dash_phase_scratch_);
+    build_line_dash_phase(gpu.line_points,
+                          key.px_x,
+                          key.px_y,
+                          key.period,
+                          dash_phase_scratch_,
+                          key.start);
     const size_t bytes = dash_phase_scratch_.size() * sizeof(float);
     if (!buf || gpu.dash_phase_capacity[slot] < bytes)
     {

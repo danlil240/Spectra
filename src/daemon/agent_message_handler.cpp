@@ -487,8 +487,8 @@ HandleResult handle_document_message(DaemonContext& ctx, ClientSlot& slot, const
     const uint64_t from = event->document.figure_id;   // the app's id
     const auto     own  = slot.app_ids.find(from);
     // Until the app's STATE_SNAPSHOT lists the figure.
-    const bool     unclaimed = own == slot.app_ids.end();
-    const uint64_t id        = unclaimed ? from : own->second;
+    const bool     unclaimed  = own == slot.app_ids.end();
+    const uint64_t id         = unclaimed ? from : own->second;
     event->document.figure_id = id;
     if (unclaimed && event->kind != Kind::Full)
         return HandleResult::Continue;
@@ -573,9 +573,8 @@ HandleResult handle_document_message(DaemonContext& ctx, ClientSlot& slot, const
                 held->series.insert(event->samples.series_index);
                 break;
             }
-            forward(
-                [&](ClientSlot& c)
-                { c.conn->send(ipc::samples_message(id, event->samples, sid, c.window_id)); });
+            forward([&](ClientSlot& c)
+                    { c.conn->send(ipc::samples_message(id, event->samples, sid, c.window_id)); });
             break;
     }
     return HandleResult::Continue;

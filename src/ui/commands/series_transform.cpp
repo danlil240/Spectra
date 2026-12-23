@@ -11,6 +11,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 
+#include "core/data_origin.hpp"
 #include "core/stored_samples.hpp"
 #include "math/data_transform.hpp"
 #include "series_clipboard.hpp"
@@ -29,24 +30,6 @@ bool is_xy_series(const Series* s)
 {
     return dynamic_cast<const LineSeries*>(s) != nullptr
            || dynamic_cast<const ScatterSeries*>(s) != nullptr;
-}
-
-std::span<const float> series_x(const Series& s)
-{
-    if (const auto* ls = dynamic_cast<const LineSeries*>(&s))
-        return ls->x_data();
-    if (const auto* sc = dynamic_cast<const ScatterSeries*>(&s))
-        return sc->x_data();
-    return {};
-}
-
-std::span<const float> series_y(const Series& s)
-{
-    if (const auto* ls = dynamic_cast<const LineSeries*>(&s))
-        return ls->y_data();
-    if (const auto* sc = dynamic_cast<const ScatterSeries*>(&s))
-        return sc->y_data();
-    return {};
 }
 
 using detail::SampleCopy;
@@ -133,12 +116,12 @@ void style_as_new_series(SeriesSnapshot& snap, const Axes& from)
         snap.style.line_style = LineStyle::Solid;
 }
 
-void set_samples(SeriesSnapshot& snap, SampleCopy x, std::vector<float> y)
+void set_samples(SeriesSnapshot& snap, SampleCopy x, SampleCopy y)
 {
     snap.x_data    = std::move(x.floats);
     snap.x_doubles = std::move(x.doubles);
-    snap.y_data    = std::move(y);
-    snap.y_doubles.clear();
+    snap.y_data    = std::move(y.floats);
+    snap.y_doubles = std::move(y.doubles);
 }
 
 Series* create_copy(Axes&                 ax,
@@ -549,11 +532,10 @@ bool make_registry_transform_spec(const std::string& name, SeriesTransformSpec& 
     if (!TransformRegistry::instance().get_transform(name, xform))
         return false;
 
-    out.fn            = [xform](std::span<const float> x,
-                     std::span<const float> y,
-                     std::vector<float>&    rx,
-                     std::vector<float>&    ry) { xform.apply_y(x, y, rx, ry); };
-    out.result_origin = [xform](double y_origin) { return xform.result_origin(y_origin); };
+    out.fn            = [xform](std::span<const double> x,
+                     std::span<const double> y,
+                     std::vector<double>&    rx,
+                     std::vector<double>&    ry) { xform.apply_y(x, y, rx, ry); };
     out.suffix        = transform_suffix(name);
     out.description   = "Transform: " + name;
     const auto t      = xform.type();
@@ -628,8 +610,14 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         SeriesTransformTarget target;
         size_t                index = 0;
         SampleCopy            x;
-        std::vector<float>    y;
+        SampleCopy            y;
         double                y_off = 0.0;   // value = y_off + y
+    };
+    const auto reads_doubles = [](const SeriesTransformTarget& t)
+    {
+        return t.series
+               && (detail::stored_x(*t.series).has_doubles()
+                   || detail::stored_y(*t.series).has_doubles());
     };
     std::vector<Pending> pending;
     pending.reserve(targets.size());
@@ -649,65 +637,59 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         Pending p;
         p.target = t;
         p.index  = *idx;
-        size_t n = 0;
+        std::vector<double> x;
+        std::vector<double> y;
+        const data::Column  shifted = y_off != 0.0 ? detail::column_of(ys, y_off) : data::Column();
+        const data::SampleView logical_y = y_off != 0.0 ? data::SampleView(shifted) : ys;
         if (spec.fn_at)
         {
-            const data::Column shifted =
-                y_off != 0.0 ? detail::column_of(ys, y_off) : data::Column();
-            std::vector<double> x;
-            spec.fn_at(t.series->x_offset(), xs, y_off != 0.0 ? shifted : ys, x, p.y);
-            n = std::min(x.size(), p.y.size());
-            x.resize(n);
-            p.x = SampleCopy(std::move(x));
+            spec.fn_at(t.series->x_offset(), xs, logical_y, x, y);
         }
         else
         {
-            const auto             x_in = series_x(*t.series);
-            std::span<const float> y_in = series_y(*t.series);
-            std::vector<float>     y_logical;
-            const auto             origin =
-                y_off != 0.0 && spec.result_origin ? spec.result_origin(y_off) : std::nullopt;
-            if (origin)
+            const auto values = [](const data::SampleView& v)
             {
-                p.y_off = *origin;
-            }
-            else if (y_off != 0.0)
-            {
-                y_logical.resize(ys.size());
-                for (size_t i = 0; i < ys.size(); ++i)
-                    y_logical[i] = static_cast<float>(y_off + ys[i]);
-                y_in = y_logical;
-            }
-            std::vector<float> x;
-            spec.fn(x_in, y_in, x, p.y);
-            n = std::min(x.size(), p.y.size());
-            x.resize(n);
-            // The function left x as it is: the result has the source's own x,
-            // which floats may round.
-            const bool same_x = !spec.x_absolute && n <= x_in.size()
-                                && std::equal(x.begin(),
-                                              x.end(),
-                                              x_in.begin(),
-                                              [](float a, float b) {
-                                                  return a == b || (std::isnan(a) && std::isnan(b));
-                                              });
-            p.x = same_x ? SampleCopy(xs.first(n)) : SampleCopy(std::move(x));
+                std::vector<double> out;
+                out.reserve(v.size());
+                v.for_each_run(0,
+                               v.size(),
+                               [&out](auto run, std::size_t)
+                               { out.insert(out.end(), run.begin(), run.end()); });
+                return out;
+            };
+            spec.fn(values(xs), values(logical_y), x, y);
         }
-        p.y.resize(n);
+        const size_t n = std::min(x.size(), y.size());
+        x.resize(n);
+        y.resize(n);
         // Sample by sample: values that had a value and lost it.  One named
         // result has samples of its own: all that have no value.
         if (named)
         {
             result.samples = n;
             result.gaps    = static_cast<size_t>(
-                std::count_if(p.y.begin(), p.y.end(), [](float v) { return !std::isfinite(v); }));
+                std::count_if(y.begin(), y.end(), [](double v) { return !std::isfinite(v); }));
         }
         else if (n == ys.size())
         {
             result.samples += n;
             for (size_t i = 0; i < n; ++i)
-                if (std::isfinite(ys[i]) && !std::isfinite(p.y[i]))
+                if (std::isfinite(ys[i]) && !std::isfinite(y[i]))
                     ++result.gaps;
+        }
+        // y relative to an origin near it, as every series keeps it.  Exact
+        // samples stay exact; the result of floats needs no more than floats.
+        p.x     = SampleCopy(std::move(x));
+        p.y_off = detail::choose_data_origin(y);
+        if (std::any_of(targets.begin(), targets.end(), reads_doubles))
+        {
+            for (double& v : y)
+                v -= p.y_off;
+            p.y = SampleCopy(std::move(y));
+        }
+        else
+        {
+            p.y = SampleCopy(detail::to_float_offsets(y, p.y_off));
         }
         pending.push_back(std::move(p));
         if (named)
@@ -830,7 +812,7 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                 o.old_y_off = src.y_offset();
                 o.old_label = src.label();
                 o.new_x     = std::move(p.x);
-                o.new_y     = SampleCopy(std::move(p.y));
+                o.new_y     = std::move(p.y);
                 o.new_x_off = x_off;
                 o.new_y_off = p.y_off;
                 o.new_label = name;

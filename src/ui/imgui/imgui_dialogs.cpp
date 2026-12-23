@@ -818,15 +818,14 @@ void ImGuiIntegration::draw_transform_params_dialog()
         if (!targets.targets.empty())
         {
             SeriesTransformSpec spec;
-            spec.fn = [xform](std::span<const float> x_in,
-                              std::span<const float> y_in,
-                              std::vector<float>&    x_out,
-                              std::vector<float>&    y_out)
+            spec.fn = [xform](std::span<const double> x_in,
+                              std::span<const double> y_in,
+                              std::vector<double>&    x_out,
+                              std::vector<double>&    y_out)
             { xform.apply_y(x_in, y_in, x_out, y_out); };
-            spec.result_origin = [xform](double y_origin) { return xform.result_origin(y_origin); };
-            spec.suffix        = xform.description();
-            spec.description   = "Transform: " + xform.description();
-            auto mode          = transform_output_;
+            spec.suffix      = xform.description();
+            spec.description = "Transform: " + xform.description();
+            auto mode        = transform_output_;
             if (type == TransformType::FFT)
             {
                 // Frequencies never go on the time axes (S5-21).

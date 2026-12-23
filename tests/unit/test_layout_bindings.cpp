@@ -743,9 +743,9 @@ TEST(LayoutResolve, CsvValuesKeepTheirDigitsAlsoThroughATransform)
     LineSeries                slope;
     ASSERT_EQ(resolver.resolve("csv://log.csv?x=t#p", slope, 1, 0, std::span(&step, 1)).status,
               BindingStatus::Bound);
-    EXPECT_EQ(slope.y_offset(), 0.0);
-    for (float v : slope.y_data())
-        EXPECT_NEAR(v, 0.1f, 1e-3f);
+    ASSERT_EQ(slope.point_count(), t.size() - 1);
+    for (size_t i = 0; i < slope.point_count(); ++i)
+        EXPECT_NEAR(slope.y_offset() + slope.y_at(i), 0.1, 1e-3);
 
     // The spectrum starts at 0 Hz, not at the time of the log.
     const LayoutTransformStep fft{static_cast<int>(TransformType::FFT), 0.0f, true};
@@ -759,8 +759,8 @@ TEST(LayoutResolve, CsvValuesKeepTheirDigitsAlsoThroughATransform)
 
 TEST(LayoutResolve, TransformStepsMatchDataTransforms)
 {
-    std::vector<float>               x = {0, 1, 2};
-    std::vector<float>               y = {-3, 1, 5};
+    std::vector<double>              x = {0, 1, 2};
+    std::vector<double>              y = {-3, 1, 5};
     std::vector<LayoutTransformStep> steps;
     steps.push_back({static_cast<int>(TransformType::Abs), 0.0f, true});
     steps.push_back({static_cast<int>(TransformType::Clamp), 4.0f, true});
@@ -987,8 +987,8 @@ TEST(LayoutSession, ALargeCsvIsReadInTheBackground)
     }
 
     FigureRegistry registry;
-    const FigureId id     = registry.register_figure(std::make_unique<Figure>());
-    Axes&          ax     = registry.get(id)->subplot(1, 1, 1);
+    const FigureId id = registry.register_figure(std::make_unique<Figure>());
+    Axes&          ax = registry.get(id)->subplot(1, 1, 1);
     LayoutSession  session;
     session.set_figure_registry(&registry);
     session.csv_provider().add_search_dir(dir.string());

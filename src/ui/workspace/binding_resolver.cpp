@@ -74,10 +74,10 @@ bool FileCsvBindingProvider::ready(const std::string& path)
         const auto      size = fs::file_size(path, ec);
         if (ec || size < BACKGROUND_BYTES)
             return true;
-        auto job    = std::make_unique<Job>();
-        job->result = std::async(std::launch::async,
-                                 [path, progress = &job->progress]
-                                 { return parse_csv(path, progress); });
+        auto job = std::make_unique<Job>();
+        job->result =
+            std::async(std::launch::async,
+                       [path, progress = &job->progress] { return parse_csv(path, progress); });
         jobs_.emplace(path, std::move(job));
     }
     return false;
@@ -111,9 +111,8 @@ std::optional<FileCsvBindingProvider::Loading> FileCsvBindingProvider::loading()
 // ─── Transforms ─────────────────────────────────────────────────────────────
 
 void apply_transform_steps(std::span<const LayoutTransformStep> steps,
-                           std::vector<float>&                  x,
-                           std::vector<float>&                  y,
-                           double*                              y_origin)
+                           std::vector<double>&                 x,
+                           std::vector<double>&                 y)
 {
     for (const auto& step : steps)
     {
@@ -140,18 +139,8 @@ void apply_transform_steps(std::span<const LayoutTransformStep> steps,
                 break;
         }
         const DataTransform transform(type, params);
-        if (y_origin && *y_origin != 0.0)
-        {
-            const auto origin = transform.result_origin(*y_origin);
-            if (!origin)   // it needs the values themselves
-            {
-                for (float& v : y)
-                    v = static_cast<float>(*y_origin + static_cast<double>(v));
-            }
-            *y_origin = origin.value_or(0.0);
-        }
-        std::vector<float> x_out;
-        std::vector<float> y_out;
+        std::vector<double> x_out;
+        std::vector<double> y_out;
         transform.apply_y(x, y, x_out, y_out);
         x = std::move(x_out);
         y = std::move(y_out);
@@ -265,38 +254,15 @@ BindingResult BindingResolver::resolve(const std::string&                   uri,
                     x[i] = static_cast<double>(i);
             }
 
-            const auto set = [&](auto xs, auto ys)
-            {
-                if (line)
-                    line->set_x(xs).set_y(ys);
-                else
-                    scatter->set_x(xs).set_y(ys);
-            };
-            if (steps.empty())
-            {
-                set(std::span<const double>(x), std::span<const double>(y));
-            }
+            const std::size_t rows = y.size();
+            apply_transform_steps(steps, x, y);
+            const std::span<const double> xs(x);
+            const std::span<const double> ys(y);
+            if (line)
+                line->set_x(xs).set_y(ys);
             else
-            {
-                // Transforms work on floats, relative to origins that keep the
-                // digits.  The frequencies of an FFT have no origin.
-                double             x_origin = detail::choose_data_origin(x);
-                double             y_origin = detail::choose_data_origin(y);
-                std::vector<float> xs       = detail::to_float_offsets(x, x_origin);
-                std::vector<float> ys       = detail::to_float_offsets(y, y_origin);
-                apply_transform_steps(steps, xs, ys, &y_origin);
-                if (std::any_of(steps.begin(),
-                                steps.end(),
-                                [](const LayoutTransformStep& s) {
-                                    return s.enabled
-                                           && s.type == static_cast<int>(TransformType::FFT);
-                                }))
-                    x_origin = 0.0;
-                set(std::span<const float>(xs), std::span<const float>(ys));
-                series.x_offset(x_origin);
-                series.y_offset(y_origin);
-            }
-            return {BindingStatus::Bound, std::to_string(y.size()) + " points from " + path};
+                scatter->set_x(xs).set_y(ys);
+            return {BindingStatus::Bound, std::to_string(rows) + " points from " + path};
         }
 
         case BindingScheme::Ulog:

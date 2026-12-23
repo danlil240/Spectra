@@ -6,7 +6,6 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
-#include <optional>
 #include <mutex>
 #include <shared_mutex>
 #include <span>
@@ -84,11 +83,12 @@ class DataTransform
                  std::vector<float>&    x_out,
                  std::vector<float>&    y_out) const;
 
-    // The result for y given relative to `y_origin` (value = y_origin + y):
-    // it is relative to the returned origin.  Floats hold small changes of a
-    // large value (101325.12 Pa, a UTM northing) only that way.  nullopt: the
-    // transform needs the values themselves.
-    std::optional<double> result_origin(double y_origin) const;
+    // The same on exact values.  A custom transform still gets floats, which is
+    // what its callback takes.
+    void apply_y(std::span<const double> x_in,
+                 std::span<const double> y_in,
+                 std::vector<double>&    x_out,
+                 std::vector<double>&    y_out) const;
 
     // Apply to a single value (for per-element transforms only).
     // Returns NaN for transforms that require the full array.
@@ -159,62 +159,62 @@ class DataTransform
     }
 
     // Built-in transform implementations
-    void apply_identity(std::span<const float> x_in,
-                        std::span<const float> y_in,
-                        std::vector<float>&    x_out,
-                        std::vector<float>&    y_out) const;
-    void apply_log10(std::span<const float> x_in,
-                     std::span<const float> y_in,
-                     std::vector<float>&    x_out,
-                     std::vector<float>&    y_out) const;
-    void apply_ln(std::span<const float> x_in,
-                  std::span<const float> y_in,
-                  std::vector<float>&    x_out,
-                  std::vector<float>&    y_out) const;
-    void apply_abs(std::span<const float> x_in,
-                   std::span<const float> y_in,
-                   std::vector<float>&    x_out,
-                   std::vector<float>&    y_out) const;
-    void apply_negate(std::span<const float> x_in,
-                      std::span<const float> y_in,
-                      std::vector<float>&    x_out,
-                      std::vector<float>&    y_out) const;
-    void apply_normalize(std::span<const float> x_in,
-                         std::span<const float> y_in,
-                         std::vector<float>&    x_out,
-                         std::vector<float>&    y_out) const;
-    void apply_standardize(std::span<const float> x_in,
-                           std::span<const float> y_in,
-                           std::vector<float>&    x_out,
-                           std::vector<float>&    y_out) const;
-    void apply_derivative(std::span<const float> x_in,
-                          std::span<const float> y_in,
-                          std::vector<float>&    x_out,
-                          std::vector<float>&    y_out) const;
-    void apply_cumulative_sum(std::span<const float> x_in,
-                              std::span<const float> y_in,
-                              std::vector<float>&    x_out,
-                              std::vector<float>&    y_out) const;
-    void apply_diff(std::span<const float> x_in,
-                    std::span<const float> y_in,
-                    std::vector<float>&    x_out,
-                    std::vector<float>&    y_out) const;
-    void apply_scale(std::span<const float> x_in,
-                     std::span<const float> y_in,
-                     std::vector<float>&    x_out,
-                     std::vector<float>&    y_out) const;
-    void apply_offset(std::span<const float> x_in,
-                      std::span<const float> y_in,
-                      std::vector<float>&    x_out,
-                      std::vector<float>&    y_out) const;
-    void apply_clamp(std::span<const float> x_in,
-                     std::span<const float> y_in,
-                     std::vector<float>&    x_out,
-                     std::vector<float>&    y_out) const;
-    void apply_fft(std::span<const float> x_in,
-                   std::span<const float> y_in,
-                   std::vector<float>&    x_out,
-                   std::vector<float>&    y_out) const;
+    void apply_identity(std::span<const double> x_in,
+                        std::span<const double> y_in,
+                        std::vector<double>&    x_out,
+                        std::vector<double>&    y_out) const;
+    void apply_log10(std::span<const double> x_in,
+                     std::span<const double> y_in,
+                     std::vector<double>&    x_out,
+                     std::vector<double>&    y_out) const;
+    void apply_ln(std::span<const double> x_in,
+                  std::span<const double> y_in,
+                  std::vector<double>&    x_out,
+                  std::vector<double>&    y_out) const;
+    void apply_abs(std::span<const double> x_in,
+                   std::span<const double> y_in,
+                   std::vector<double>&    x_out,
+                   std::vector<double>&    y_out) const;
+    void apply_negate(std::span<const double> x_in,
+                      std::span<const double> y_in,
+                      std::vector<double>&    x_out,
+                      std::vector<double>&    y_out) const;
+    void apply_normalize(std::span<const double> x_in,
+                         std::span<const double> y_in,
+                         std::vector<double>&    x_out,
+                         std::vector<double>&    y_out) const;
+    void apply_standardize(std::span<const double> x_in,
+                           std::span<const double> y_in,
+                           std::vector<double>&    x_out,
+                           std::vector<double>&    y_out) const;
+    void apply_derivative(std::span<const double> x_in,
+                          std::span<const double> y_in,
+                          std::vector<double>&    x_out,
+                          std::vector<double>&    y_out) const;
+    void apply_cumulative_sum(std::span<const double> x_in,
+                              std::span<const double> y_in,
+                              std::vector<double>&    x_out,
+                              std::vector<double>&    y_out) const;
+    void apply_diff(std::span<const double> x_in,
+                    std::span<const double> y_in,
+                    std::vector<double>&    x_out,
+                    std::vector<double>&    y_out) const;
+    void apply_scale(std::span<const double> x_in,
+                     std::span<const double> y_in,
+                     std::vector<double>&    x_out,
+                     std::vector<double>&    y_out) const;
+    void apply_offset(std::span<const double> x_in,
+                      std::span<const double> y_in,
+                      std::vector<double>&    x_out,
+                      std::vector<double>&    y_out) const;
+    void apply_clamp(std::span<const double> x_in,
+                     std::span<const double> y_in,
+                     std::vector<double>&    x_out,
+                     std::vector<double>&    y_out) const;
+    void apply_fft(std::span<const double> x_in,
+                   std::span<const double> y_in,
+                   std::vector<double>&    x_out,
+                   std::vector<double>&    y_out) const;
 };
 
 // ─── Transform pipeline ─────────────────────────────────────────────────────

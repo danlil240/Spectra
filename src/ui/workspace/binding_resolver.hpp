@@ -189,11 +189,9 @@ class BindingResolver
 // Applies saved transform steps (DataTransform types; disabled steps and
 // unknown / custom types are skipped) to (x, y).  The step parameter is the
 // Scale factor, Offset value, Clamp bound (clamps to [-|param|, |param|]) or
-// FFT sample rate.  With `y_origin`, y is relative to it (value = *y_origin +
-// y), before and after.
+// FFT sample rate.
 void apply_transform_steps(std::span<const LayoutTransformStep> steps,
-                           std::vector<float>&                  x,
-                           std::vector<float>&                  y,
-                           double*                              y_origin = nullptr);
+                           std::vector<double>&                 x,
+                           std::vector<double>&                 y);
 
 }   // namespace spectra

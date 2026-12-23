@@ -420,6 +420,7 @@ set(SPECTRA_UNIT_TESTS
     test_tab_title_fit
     test_embed_annotations_c
     test_embed_properties_c
+    test_3d_overlap_gpu
 )
 
 # Mock transform plugin — shared library loaded by test_plugin_transforms
@@ -654,6 +655,7 @@ set(SPECTRA_GPU_TESTS
     test_figure_export_gpu
     test_offscreen_export_gpu
     test_window_png_export_gpu
+    test_3d_overlap_gpu
 )
 
 foreach(_test ${SPECTRA_UNIT_TESTS})

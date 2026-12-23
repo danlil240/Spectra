@@ -2365,6 +2365,25 @@ if(SPECTRA_USE_ROS2)
         set_tests_properties(unit_test_param_editor_panel PROPERTIES LABELS "ros2")
     endif()
 
+    # ParamEditorPanel against nodes with real parameter services.
+    add_executable(unit_test_param_editor_services
+        ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_param_editor_services.cpp
+    )
+    target_link_libraries(unit_test_param_editor_services PRIVATE
+        spectra_ros2_adapter
+        GTest::gtest
+    )
+    target_compile_features(unit_test_param_editor_services PRIVATE cxx_std_20)
+    target_include_directories(unit_test_param_editor_services PRIVATE
+        ${CMAKE_SOURCE_DIR}/src
+        ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+    )
+    if(SPECTRA_USE_IMGUI AND DEFINED imgui_SOURCE_DIR)
+        target_include_directories(unit_test_param_editor_services SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+    endif()
+    add_test(NAME unit_test_param_editor_services COMMAND unit_test_param_editor_services)
+    set_tests_properties(unit_test_param_editor_services PROPERTIES LABELS "ros2")
+
     # H1: Discovery + Introspection unit tests — requires ROS2 runtime for
     # graph queries; uses custom main() with shared RclcppEnvironment.
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_discovery_introspection.cpp)
@@ -2543,6 +2562,7 @@ if(SPECTRA_USE_ROS2)
         unit_test_ros_core
         unit_test_ros_topic_provider
         unit_test_ros_bag_plots
+        unit_test_param_editor_services
     )
     foreach(_ros2_runtime_test IN LISTS SPECTRA_ROS2_DDS_RUNTIME_TESTS)
         if(TEST ${_ros2_runtime_test})

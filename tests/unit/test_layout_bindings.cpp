@@ -116,10 +116,10 @@ class FakeCsv : public CsvBindingProvider
              std::vector<std::vector<double>> cols)
     {
         CsvData d;
-        d.headers  = std::move(headers);
-        d.columns  = std::move(cols);
-        d.num_cols = d.columns.size();
-        d.num_rows = d.columns.empty() ? 0 : d.columns[0].size();
+        d.headers   = std::move(headers);
+        d.columns   = std::move(cols);
+        d.num_cols  = d.columns.size();
+        d.num_rows  = d.columns.empty() ? 0 : d.columns[0].size();
         files[name] = std::move(d);
     }
 };

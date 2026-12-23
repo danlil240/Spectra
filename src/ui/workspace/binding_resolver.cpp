@@ -203,11 +203,11 @@ BindingResult BindingResolver::resolve(const std::string&                   uri,
             if (x_col >= 0)
             {
                 // Dates that read both ways: as they were read when it was saved.
-                const auto   xc    = static_cast<size_t>(x_col);
-                const auto   order = binding->x_dates == "dmy"   ? CsvDateOrder::DayFirst
-                                     : binding->x_dates == "mdy" ? CsvDateOrder::MonthFirst
-                                                                 : CsvDateOrder::None;
-                const bool   other = data.ambiguous_date(xc) && order != CsvDateOrder::None
+                const auto xc    = static_cast<size_t>(x_col);
+                const auto order = binding->x_dates == "dmy"   ? CsvDateOrder::DayFirst
+                                   : binding->x_dates == "mdy" ? CsvDateOrder::MonthFirst
+                                                               : CsvDateOrder::None;
+                const bool other = data.ambiguous_date(xc) && order != CsvDateOrder::None
                                    && order != data.date_order(xc);
                 x = other ? csv_with_date_order(data, xc, order).columns[xc] : data.columns[xc];
             }

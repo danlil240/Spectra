@@ -611,10 +611,10 @@ std::string write_mcap_fixture(const std::string& name,
     {
         const uint64_t t = T0_NS + static_cast<uint64_t>(i) * 100'000'000ull;   // 10 Hz
 
-        const std::string json = "{\"speed\": " + std::to_string(i * 1.5)
-                                 + ", \"armed\": " + (i > 2 ? "true" : "false")
-                                 + ", \"pos\": {\"x\": " + std::to_string(i)
-                                 + "}, \"cells\": [3.7, 3.8], \"lat\": 47.3977419, \"mode\": \"auto\"}";
+        const std::string json =
+            "{\"speed\": " + std::to_string(i * 1.5) + ", \"armed\": " + (i > 2 ? "true" : "false")
+            + ", \"pos\": {\"x\": " + std::to_string(i)
+            + "}, \"cells\": [3.7, 3.8], \"lat\": 47.3977419, \"mode\": \"auto\"}";
         mcap::Message m;
         m.channelId   = json_ch.id;
         m.sequence    = static_cast<uint32_t>(i);

@@ -545,7 +545,9 @@ TEST(ColorbarLayout, TicksAreNiceAndInRange)
               (Labels{"100000", "101000", "102000", "103000", "104000"}));
     EXPECT_EQ(shared, "");
     EXPECT_EQ(numbers(1e6, 1.04e6, shared), (Labels{"1.00", "1.01", "1.02", "1.03", "1.04"}));
-    EXPECT_EQ(shared, "\xC3\x97" "10\xE2\x81\xB6");   // x10^6
+    EXPECT_EQ(shared,
+              "\xC3\x97"
+              "10\xE2\x81\xB6");   // x10^6
     EXPECT_EQ(numbers(0.0, 2e-4, shared).size(), 5u);
     EXPECT_FALSE(shared.empty());
     const auto small = numbers(0.0, 2e-4, shared);

@@ -39,8 +39,8 @@ class CsvPickerModel
     bool         x_date_ambiguous() const;
     CsvDateOrder x_date_order() const;
     void         set_x_date_order(CsvDateOrder order);
-    int  z_col() const { return z_col_; }   // -1: 2D
-    void set_z_col(int column);
+    int          z_col() const { return z_col_; }   // -1: 2D
+    void         set_z_col(int column);
 
     // Y selection, in the order the user picked the columns.
     const std::vector<int>& selected() const { return selected_; }

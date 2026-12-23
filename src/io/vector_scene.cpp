@@ -763,7 +763,7 @@ std::vector<uint32_t> distinct_vertices(std::span<const float> x,
     bool                  have = false;
     double                px   = 0.0;
     double                py   = 0.0;
-    const auto            gap  = [&](size_t i) { return !std::isfinite(x[i]) || !std::isfinite(y[i]); };
+    const auto gap = [&](size_t i) { return !std::isfinite(x[i]) || !std::isfinite(y[i]); };
     for (size_t i = 0; i < n; ++i)
     {
         if (gap(i))
@@ -814,10 +814,9 @@ void emit_markers(SceneContext&             c,
     c.w.begin_group(g);
     VectorStyle plain;
     // Translucent markers add up: every one of them counts.
-    const bool opaque = alpha >= 1.0f
-                        && std::all_of(colors.begin(),
-                                       colors.end(),
-                                       [](const Color& p) { return p.a >= 1.0f; });
+    const bool opaque =
+        alpha >= 1.0f
+        && std::all_of(colors.begin(), colors.end(), [](const Color& p) { return p.a >= 1.0f; });
     if (n > THIN_POINTS && opaque)
     {
         for (const uint32_t i :

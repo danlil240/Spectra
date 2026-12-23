@@ -515,10 +515,9 @@ TEST(CsvDates, DottedDatesAreDayFirst)
     EXPECT_TRUE(d.is_datetime(0));
     EXPECT_FALSE(d.column_is_text[0]);
     EXPECT_FALSE(d.ambiguous_date(0));
-    EXPECT_EQ(d.columns[0],
-              (std::vector<double>{at_2024(2, 1, 9, 30),
-                                   at_2024(2, 2, 9, 30, 15.25),
-                                   at_2024(2, 3)}));
+    EXPECT_EQ(
+        d.columns[0],
+        (std::vector<double>{at_2024(2, 1, 9, 30), at_2024(2, 2, 9, 30, 15.25), at_2024(2, 3)}));
 }
 
 TEST(CsvDates, OneDateSettlesTheWholeColumn)

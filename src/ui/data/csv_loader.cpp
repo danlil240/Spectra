@@ -484,7 +484,7 @@ bool short_date_value(const ShortDate& d, CsvDateOrder order, double& out)
 // Text that is one date, time or both in any of the forms a cell may have.
 bool is_date_or_time(std::string_view s)
 {
-    s = trim_view(s);
+    s               = trim_view(s);
     double    value = 0.0;
     ShortDate date;
     return try_parse_datetime(s, value) || parse_clock(s, 0, 999, value)
@@ -545,15 +545,17 @@ struct DateColumn
         return form == f;
     }
 
-    Form   form            = Form::None;
-    char   separator       = '.';
-    size_t day_first_only  = 0;   // dates that cannot start with the month
+    Form   form             = Form::None;
+    char   separator        = '.';
+    size_t day_first_only   = 0;   // dates that cannot start with the month
     size_t month_first_only = 0;
 };
 
 // The order of a column's short dates.  `values` were read day first, those
 // that cannot be so month first, and are brought into the order found.
-CsvDateOrder settle_date_order(const DateColumn& dates, std::vector<double>& values, bool& ambiguous)
+CsvDateOrder settle_date_order(const DateColumn&    dates,
+                               std::vector<double>& values,
+                               bool&                ambiguous)
 {
     using enum CsvDateOrder;
     ambiguous = false;
@@ -1063,9 +1065,8 @@ CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
             continue;
         if (dates[c].form == DateColumn::Form::Short)
         {
-            bool ambiguous = false;
-            result.column_date_order[c] =
-                settle_date_order(dates[c], result.columns[c], ambiguous);
+            bool ambiguous              = false;
+            result.column_date_order[c] = settle_date_order(dates[c], result.columns[c], ambiguous);
             result.column_date_ambiguous[c] = ambiguous ? 1 : 0;
         }
         else if (dates[c].form == DateColumn::Form::Clock)

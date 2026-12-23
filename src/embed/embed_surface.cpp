@@ -807,7 +807,7 @@ void EmbedSurface::inject_mouse_move(float x, float y)
     impl_->pointer_x     = static_cast<double>(x);
     impl_->pointer_y     = static_cast<double>(y);
     impl_->pointer_known = true;
-    const bool draws = impl_->pointer_draws();
+    const bool draws     = impl_->pointer_draws();
     impl_->input.on_mouse_move(static_cast<double>(x), static_cast<double>(y));
     impl_->dispatch_cursor();
     if (draws || impl_->pointer_draws())

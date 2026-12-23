@@ -678,7 +678,7 @@ TEST(CsvPicker, TheUserSeesAndChangesAnAmbiguousDateOrder)
     EXPECT_EQ(m.x_date_order(), CsvDateOrder::MonthFirst);
     const double before = m.data()->columns[0][0];
     m.set_x_date_order(CsvDateOrder::DayFirst);
-    EXPECT_TRUE(m.x_date_ambiguous());   // still shown, still a choice
+    EXPECT_TRUE(m.x_date_ambiguous());                           // still shown, still a choice
     EXPECT_EQ(m.data()->columns[0][0] - before, 30 * 86400.0);   // 1 February, not 2 January
     EXPECT_EQ(m.make_request("a.csv", false).data, m.shared_data());
 

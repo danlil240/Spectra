@@ -452,8 +452,9 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
         const double x0    = !empty  ? origin_in_label(ax.xlabel())
                              : has_x ? plot3d_origin(data, {request.x_col})
                                      : 0.0;
-        const double y0 = empty ? plot3d_origin(data, y_cols) : origin_in_label(ax.ylabel());
-        const double z0 = empty ? plot3d_origin(data, {request.z_col}) : origin_in_label(ax.zlabel());
+        const double y0    = empty ? plot3d_origin(data, y_cols) : origin_in_label(ax.ylabel());
+        const double z0 =
+            empty ? plot3d_origin(data, {request.z_col}) : origin_in_label(ax.zlabel());
         const std::vector<float> x = detail::to_float_offsets(
             has_x ? data.columns[static_cast<size_t>(request.x_col)] : row_index(data.num_rows),
             x0);

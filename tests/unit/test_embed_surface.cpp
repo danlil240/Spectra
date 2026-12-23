@@ -623,10 +623,10 @@ TEST(EmbedSurface, BackgroundAlphaReachesThePixels)
 
     render(0.0f);
     EXPECT_EQ(pixels[3], 0);
-    const auto   vp  = ax.viewport();
-    const size_t mid = (static_cast<size_t>(vp.y + vp.h * 0.5f) * 320
-                        + static_cast<size_t>(vp.x + vp.w * 0.45f))
-                       * 4;
+    const auto   vp = ax.viewport();
+    const size_t mid =
+        (static_cast<size_t>(vp.y + vp.h * 0.5f) * 320 + static_cast<size_t>(vp.x + vp.w * 0.45f))
+        * 4;
     EXPECT_GT(pixels[mid + 3], 250);
     EXPECT_GT(pixels[mid], 250);
     EXPECT_LT(pixels[mid + 1], 5);

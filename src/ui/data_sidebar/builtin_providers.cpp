@@ -363,8 +363,8 @@ void CsvProvider::list_sources(std::vector<DataSource>& out)
             if (d.ambiguous_date(c))
             {
                 f.detail += f.detail.empty() ? "" : ", ";
-                f.detail += d.date_order(c) == CsvDateOrder::DayFirst ? "day first?"
-                                                                      : "month first?";
+                f.detail +=
+                    d.date_order(c) == CsvDateOrder::DayFirst ? "day first?" : "month first?";
             }
             f.key = c;
             src.fields.push_back(std::move(f));

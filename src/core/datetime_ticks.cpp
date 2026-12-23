@@ -346,8 +346,10 @@ TickResult label_datetime_ticks(std::vector<double> positions)
         {
             const double scale = std::pow(10.0, d);
             if (fits(
-                    [&](const CivilTime& t)
-                    { return std::abs(t.second * scale - std::round(t.second * scale)) < 5e-7 * scale; }))
+                    [&](const CivilTime& t) {
+                        return std::abs(t.second * scale - std::round(t.second * scale))
+                               < 5e-7 * scale;
+                    }))
             {
                 c.count = 1.0 / scale;
                 break;
@@ -355,16 +357,15 @@ TickResult label_datetime_ticks(std::vector<double> positions)
         }
     }
     TickResult r = label_ticks(std::move(positions), c);
-    if (r.positions.empty() || c.unit == Unit::Year || c.unit == Unit::Month
-        || c.unit == Unit::Day)
+    if (r.positions.empty() || c.unit == Unit::Year || c.unit == Unit::Month || c.unit == Unit::Day)
         return r;
 
     // The corner names the first tick only: a tick of another day (or minute,
     // where the label holds just the seconds) says which one it is.
-    const CivilTime first = civil_from_epoch(r.positions.front());
-    const CivilTime last  = civil_from_epoch(r.positions.back());
-    const bool one_day    = date_iso(first) == date_iso(last);
-    const bool one_minute = one_day && first.hour == last.hour && first.minute == last.minute;
+    const CivilTime first      = civil_from_epoch(r.positions.front());
+    const CivilTime last       = civil_from_epoch(r.positions.back());
+    const bool      one_day    = date_iso(first) == date_iso(last);
+    const bool      one_minute = one_day && first.hour == last.hour && first.minute == last.minute;
     for (size_t i = 0; i < r.positions.size(); ++i)
     {
         const CivilTime t        = civil_from_epoch(r.positions[i]);

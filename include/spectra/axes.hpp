@@ -626,7 +626,8 @@ class Axes : public AxesBase
     }
     float presented_buffer_seconds() const { return presented_buffer_seconds_.value_or(0.0f); }
     /// Right edge the live window follows: the pinned right edge when one is
-    /// set, else the latest x sample of the axes that share x.  nullopt without a presented buffer or data.
+    /// set, else the latest x sample of the axes that share x.  nullopt without a presented buffer
+    /// or data.
     std::optional<double> presented_buffer_head() const;
     /// The pinned right edge (set_presented_buffer_right_edge()), if any.
     std::optional<double> presented_buffer_right_edge() const

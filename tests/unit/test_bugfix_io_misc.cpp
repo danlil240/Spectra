@@ -181,8 +181,7 @@ class VideoExportWithFakeFfmpeg : public ::testing::Test
 TEST_F(VideoExportWithFakeFfmpeg, AFailingFfmpegEndsTheRecordingNotTheProgram)
 {
     ffmpeg_does("exit 1");
-    VideoExporter video(
-        {.output_path = (dir_ / "out.mp4").string(), .width = 640, .height = 480});
+    VideoExporter video({.output_path = (dir_ / "out.mp4").string(), .width = 640, .height = 480});
     ASSERT_TRUE(video.is_open());
     const std::vector<uint8_t> frame(640 * 480 * 4, 128);
     int                        taken = 0;
@@ -196,8 +195,9 @@ TEST_F(VideoExportWithFakeFfmpeg, AFailingFfmpegEndsTheRecordingNotTheProgram)
 TEST_F(VideoExportWithFakeFfmpeg, FinishTellsWhetherTheFileIsGood)
 {
     const std::vector<uint8_t>  frame(64 * 48 * 4, 128);
-    const VideoExporter::Config cfg{
-        .output_path = (dir_ / "out.mp4").string(), .width = 64, .height = 48};
+    const VideoExporter::Config cfg{.output_path = (dir_ / "out.mp4").string(),
+                                    .width       = 64,
+                                    .height      = 48};
     ffmpeg_does("cat > /dev/null");
     {
         VideoExporter video(cfg);

@@ -14,8 +14,8 @@ class SigpipeGuard
 {
    public:
 #ifdef _WIN32
-    SigpipeGuard()  = default;
-    ~SigpipeGuard() = default;
+    SigpipeGuard() {}
+    ~SigpipeGuard() {}
 #else
     SigpipeGuard() : previous_(std::signal(SIGPIPE, SIG_IGN)) {}
     ~SigpipeGuard() { std::signal(SIGPIPE, previous_); }

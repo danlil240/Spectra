@@ -266,12 +266,11 @@ inline std::vector<Tick> compute_ticks(double vmin, double vmax, std::string* sh
             break;
         ticks.push_back({v, format_tick(v, best)});
     }
-    const bool plain = std::none_of(ticks.begin(),
-                                    ticks.end(),
-                                    [&](const Tick& t) {
-                                        return std::abs(t.value) >= best * 1e-6
-                                               && needs_shared_exponent(t.value);
-                                    });
+    const bool plain = std::none_of(
+        ticks.begin(),
+        ticks.end(),
+        [&](const Tick& t)
+        { return std::abs(t.value) >= best * 1e-6 && needs_shared_exponent(t.value); });
     if (plain || !shared)
         return ticks;
 

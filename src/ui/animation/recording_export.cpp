@@ -1260,7 +1260,7 @@ bool RecordingSession::finalize_mp4()
     {
         const platform::SigpipeGuard guard;
         int                          result = pclose(ffmpeg_pipe_);
-        ffmpeg_pipe_ = nullptr;
+        ffmpeg_pipe_                        = nullptr;
         if (result != 0)
         {
             set_error("ffmpeg exited with non-zero status");

@@ -426,7 +426,19 @@ class ViolinSeries : public Series
     void rebuild_geometry();
 
    private:
+    // The normalised outline of a violin.  Its samples never change, so only
+    // another resolution needs a new one.
+    struct Density
+    {
+        int                resolution = 0;
+        std::vector<float> sorted;   // samples
+        std::vector<float> y;
+        std::vector<float> width;   // 0..1
+    };
+    static void compute_density(const ViolinData& violin, int resolution, Density& out);
+
     std::vector<ViolinData> violins_;
+    std::vector<Density>    densities_;   // of violins_
     float                   violin_width_ = 0.8f;
     int                     resolution_   = 50;
     bool                    show_box_     = true;

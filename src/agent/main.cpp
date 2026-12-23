@@ -613,6 +613,8 @@ int main(int argc, char* argv[])
 
     frame_state.has_animation = active_figure ? active_figure->has_animation() : false;
 
+    // The UI of the first open window (or the headless one).  Refreshed after
+    // every tick: the window it came from may have closed.
     spectra::WindowUIContext* ui_ctx_ptr          = nullptr;
     spectra::WindowContext*   initial_wctx        = nullptr;
     bool                      ui_built_by_builder = false;
@@ -723,6 +725,32 @@ int main(int argc, char* argv[])
     }
 #endif
 
+    // Knobs from the IPC cache into a window's KnobManager.
+    const auto fill_knobs = [&knob_cache](spectra::KnobManager& km)
+    {
+        for (const auto& ks : knob_cache)
+        {
+            switch (ks.type)
+            {
+                case 0:   // Float
+                    km.add_float(ks.name, ks.value, ks.min_val, ks.max_val, ks.step);
+                    break;
+                case 1:   // Int
+                    km.add_int(ks.name,
+                               static_cast<int>(ks.value),
+                               static_cast<int>(ks.min_val),
+                               static_cast<int>(ks.max_val));
+                    break;
+                case 2:   // Bool
+                    km.add_bool(ks.name, ks.value >= 0.5f);
+                    break;
+                case 3:   // Choice
+                    km.add_choice(ks.name, ks.choices, static_cast<int>(ks.value));
+                    break;
+            }
+        }
+    };
+
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
     if (initial_wctx && initial_wctx->ui_ctx)
     {
@@ -744,32 +772,7 @@ int main(int argc, char* argv[])
         // Sync WindowContext active figure
         initial_wctx->active_figure_id = frame_state.active_figure_id;
 
-        // Reconstruct knobs from IPC cache into the window's KnobManager
-        if (!knob_cache.empty())
-        {
-            auto& km = ui_ctx_ptr->knob_manager;
-            for (const auto& ks : knob_cache)
-            {
-                switch (ks.type)
-                {
-                    case 0:   // Float
-                        km.add_float(ks.name, ks.value, ks.min_val, ks.max_val, ks.step);
-                        break;
-                    case 1:   // Int
-                        km.add_int(ks.name,
-                                   static_cast<int>(ks.value),
-                                   static_cast<int>(ks.min_val),
-                                   static_cast<int>(ks.max_val));
-                        break;
-                    case 2:   // Bool
-                        km.add_bool(ks.name, ks.value >= 0.5f);
-                        break;
-                    case 3:   // Choice
-                        km.add_choice(ks.name, ks.choices, static_cast<int>(ks.value));
-                        break;
-                }
-            }
-        }
+        fill_knobs(ui_ctx_ptr->knob_manager);
 
         // Pre-create a hidden preview window so tab tearoff is instant.
         window_mgr->warmup_preview_window();
@@ -881,9 +884,9 @@ int main(int argc, char* argv[])
     std::atomic<bool>                                  pending_topic_list_request{true};
     uint32_t                                           next_topic_req_id = 1;
 
-    if (ui_ctx_ptr)
+    const auto wire_topics_panel = [&](spectra::WindowUIContext& ui)
     {
-        auto& panel = ui_ctx_ptr->topics_panel;
+        auto& panel = ui.topics_panel;
         panel.set_list_request_callback(
             [&pending_topic_list_request]()
             { pending_topic_list_request.store(true, std::memory_order_relaxed); });
@@ -894,7 +897,9 @@ int main(int argc, char* argv[])
                 std::lock_guard<std::mutex> g(pending_topic_subs_mu);
                 pending_topic_subs.push_back(req);
             });
-    }
+    };
+    if (ui_ctx_ptr)
+        wire_topics_panel(*ui_ctx_ptr);
 #endif
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -1716,6 +1721,9 @@ int main(int argc, char* argv[])
                 spectra::ipc::StateDiffPayload diff;
                 for (auto& [name, val] : changes)
                 {
+                    for (auto& ks : knob_cache)
+                        if (ks.name == name)
+                            ks.value = val;
                     spectra::ipc::DiffOp op;
                     op.type    = spectra::ipc::DiffOp::Type::SET_KNOB_VALUE;
                     op.str_val = name;
@@ -1849,6 +1857,23 @@ int main(int argc, char* argv[])
 #endif
                      frame_state);
         active_figure = frame_state.active_figure;
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+        // The tick may have closed the window ui_ctx_ptr belonged to: another
+        // one takes over its knobs and Topics panel.
+        if (window_mgr)
+        {
+            spectra::WindowUIContext* first = window_mgr->first_ui_context();
+            if (first && first != ui_ctx_ptr)
+            {
+                fill_knobs(first->knob_manager);
+    #ifdef SPECTRA_USE_IMGUI
+                wire_topics_panel(*first);
+                pending_topic_list_request.store(true, std::memory_order_relaxed);
+    #endif
+            }
+            ui_ctx_ptr = first;
+        }
+#endif
         if (capture_theme)
         {
             capture_theme.reset();

@@ -1271,7 +1271,7 @@ void App::init_runtime()
         {
             auto* wm = rt.window_mgr.get();
             rt.window_mgr->set_file_drop_handler(
-                [imgui_ui_ptr, wm](uint32_t window_id, const std::string& path)
+                [wm](uint32_t window_id, const std::string& path)
                 {
                     WindowContext* target = wm->find_window(window_id);
                     float          drop_x = 0.0f;
@@ -1284,9 +1284,13 @@ void App::init_runtime()
                             target->ui_ctx->imgui_ui->set_csv_drop_point(path, drop_x, drop_y);
                         return;
                     }
-                    imgui_ui_ptr->open_path(path);
+                    WindowUIContext* ui =
+                        target && target->ui_ctx ? target->ui_ctx.get() : wm->first_ui_context();
+                    if (!ui || !ui->imgui_ui)
+                        return;
+                    ui->imgui_ui->open_path(path);
                     if (at)
-                        imgui_ui_ptr->set_csv_drop_point(path, drop_x, drop_y);
+                        ui->imgui_ui->set_csv_drop_point(path, drop_x, drop_y);
                 });
         }
 

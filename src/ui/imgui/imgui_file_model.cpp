@@ -14,6 +14,7 @@
     #include "render/vulkan/vk_backend.hpp"
     #include "ui/dialogs/file_dialog.hpp"
     #include "ui/overlay/toast_queue.hpp"
+    #include "ui/settings/settings_store.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/icons.hpp"
     #include "ui/theme/theme.hpp"
@@ -147,6 +148,11 @@ void ImGuiIntegration::draw_file_model_overlays()
     {
         for (const auto& [title, detail] : FileDialogService::instance().take_reports())
             toasts_->warning(title, detail);
+        if (settings_store_)
+        {
+            if (const std::string why = settings_store_->take_save_error(); !why.empty())
+                toasts_->error("Settings could not be saved", why);
+        }
     }
     draw_toasts();
 }

@@ -323,8 +323,36 @@ static const ImGuiKey k_capturable_keys[] = {
 
 // ─── SettingsPanel::draw ─────────────────────────────────────────────────────
 
+void SettingsPanel::set_settings_store(SettingsStore* store)
+{
+    store_              = store;
+    shortcuts_revision_ = store ? store->shortcuts_revision() : 0;
+}
+
+void SettingsPanel::edit_shortcuts(const std::function<void(ShortcutConfig&)>& change)
+{
+    const std::string path = ShortcutConfig::default_path();
+    const bool        ok   = shortcut_cfg_->edit_file(path, change);
+    if (!store_)
+        return;
+    if (!ok)
+        store_->report_save_error("cannot write " + path);
+    store_->shortcuts_saved();
+    shortcuts_revision_ = store_->shortcuts_revision();
+}
+
+void SettingsPanel::sync_shortcuts()
+{
+    if (!store_ || !shortcut_cfg_ || shortcuts_revision_ == store_->shortcuts_revision())
+        return;
+    shortcuts_revision_ = store_->shortcuts_revision();
+    if (shortcut_cfg_->load(ShortcutConfig::default_path()))
+        shortcut_cfg_->apply_overrides();
+}
+
 void SettingsPanel::draw()
 {
+    sync_shortcuts();
     // Settings is a modal: ImGui dims everything behind it with a scrim
     // (ImGuiCol_ModalWindowDimBg) and keeps input away from the plot underneath.
     // visible_ stays the source of truth; the popup follows it.
@@ -1241,6 +1269,7 @@ void SettingsPanel::draw_glass_section()
 
     ui::ThemeGlassSettings glass         = theme_mgr_->glass();
     bool                   glass_changed = false;
+    bool                   glass_settled = false;
 
     auto glass_slider = [&](const char* label, float* value)
     {
@@ -1249,6 +1278,7 @@ void SettingsPanel::draw_glass_section()
         ImGui::SetNextItemWidth(-1.0f);
         if (ImGui::SliderFloat("##v", value, 0.0f, 1.0f, "%.2f"))
             glass_changed = true;
+        glass_settled |= ImGui::IsItemDeactivatedAfterEdit();
         ImGui::PopID();
     };
 
@@ -1258,12 +1288,12 @@ void SettingsPanel::draw_glass_section()
     glass_slider("Toolbar Transparency", &glass.toolbar_alpha);
     glass_slider("Glow Strength", &glass.glow_strength);
 
-    // Saved to settings.json for the active theme (restored at startup).
     if (glass_changed)
-    {
         theme_mgr_->set_glass_settings(glass, true);
+    // Saved to settings.json for the active theme (restored at startup) when
+    // the slider is released: a drag must not write the file at every step.
+    if (glass_settled)
         remember_glass(*theme_mgr_, *store_);
-    }
 
     if (ImGui::Button("Reset glass"))
     {
@@ -1423,10 +1453,12 @@ void SettingsPanel::draw_shortcuts_tab()
         ImGui::PopStyleColor();
         if (ImGui::SmallButton("Replace##sc_conflict"))
         {
-            shortcut_cfg_->set_override(pending_conflict_existing_cmd_, "");
-            shortcut_cfg_->set_override(pending_conflict_cmd_, pending_conflict_sc_);
-            shortcut_cfg_->apply_overrides();
-            shortcut_cfg_->save(ShortcutConfig::default_path());
+            edit_shortcuts(
+                [this](ShortcutConfig& c)
+                {
+                    c.set_override(pending_conflict_existing_cmd_, "");
+                    c.set_override(pending_conflict_cmd_, pending_conflict_sc_);
+                });
             pending_conflict_cmd_.clear();
             pending_conflict_sc_.clear();
             pending_conflict_existing_cmd_.clear();
@@ -1540,9 +1572,8 @@ void SettingsPanel::draw_shortcuts_tab()
                         }
                         else
                         {
-                            shortcut_cfg_->set_override(row.command_id, new_sc);
-                            shortcut_cfg_->apply_overrides();
-                            shortcut_cfg_->save(ShortcutConfig::default_path());
+                            edit_shortcuts([&](ShortcutConfig& c)
+                                           { c.set_override(row.command_id, new_sc); });
                         }
                     }
                     capturing_shortcut_ = false;
@@ -1590,9 +1621,8 @@ void SettingsPanel::draw_shortcuts_tab()
                     ImGui::SameLine();
                     if (ImGui::SmallButton("Clear"))
                     {
-                        shortcut_cfg_->set_override(row.command_id, "");
-                        shortcut_cfg_->apply_overrides();
-                        shortcut_cfg_->save(ShortcutConfig::default_path());
+                        edit_shortcuts([&](ShortcutConfig& c)
+                                       { c.set_override(row.command_id, ""); });
                     }
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("Unbind shortcut");
@@ -1602,9 +1632,8 @@ void SettingsPanel::draw_shortcuts_tab()
                     ImGui::SameLine();
                     if (ImGui::SmallButton("X"))
                     {
-                        shortcut_cfg_->remove_override(row.command_id);
-                        shortcut_cfg_->apply_overrides();
-                        shortcut_cfg_->save(ShortcutConfig::default_path());
+                        edit_shortcuts([&](ShortcutConfig& c)
+                                       { c.remove_override(row.command_id); });
                     }
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("Revert to default shortcut");
@@ -1634,9 +1663,7 @@ void SettingsPanel::draw_shortcuts_footer()
         if (ImGui::Button("Confirm Reset Shortcuts"))
         {
             confirm_reset_shortcuts = false;
-            shortcut_cfg_->reset_all();
-            shortcut_cfg_->apply_overrides();
-            shortcut_cfg_->save(ShortcutConfig::default_path());
+            edit_shortcuts([](ShortcutConfig& c) { c.reset_all(); });
         }
         ImGui::SameLine();
         if (ImGui::Button("Cancel##reset_shortcuts"))

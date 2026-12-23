@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+#include <functional>
 #include <string>
 
 #include "settings_layout.hpp"
@@ -24,7 +26,7 @@ class SettingsStore;
 class SettingsPanel
 {
    public:
-    void set_settings_store(SettingsStore* store) { store_ = store; }
+    void set_settings_store(SettingsStore* store);
     void set_theme_manager(ui::ThemeManager* tm) { theme_mgr_ = tm; }
     void set_shortcut_config(ShortcutConfig* sc) { shortcut_cfg_ = sc; }
     // SemiBold fonts for section headings (nullptr: the current font).
@@ -55,6 +57,11 @@ class SettingsPanel
     int active_tab() const { return active_tab_; }
 
     void draw();
+
+    // Every change of a key binding goes through here: applied, saved, and
+    // picked up by the other windows (sync_shortcuts(), called by draw()).
+    void edit_shortcuts(const std::function<void(ShortcutConfig&)>& change);
+    void sync_shortcuts();
 
     // Text of the search box above the tabs (empty: tabs are shown).
     const std::string& search_query() const { return search_; }
@@ -114,6 +121,7 @@ class SettingsPanel
     bool        files_status_error_ = false;
     std::string last_export_dir_;   // folder of the last theme / palette export
 
+    uint64_t    shortcuts_revision_ = 0;   // of the bindings in shortcut_cfg_
     bool        capturing_shortcut_ = false;
     std::string capturing_command_id_;
     std::string pending_conflict_cmd_;

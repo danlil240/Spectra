@@ -14,6 +14,7 @@
 #include "core/axis_ticks.hpp"
 #include "ui/commands/series_transform.hpp"
 #include "ui/theme/theme.hpp"
+#include "ui/workspace/workspace_document.hpp"
 
 namespace spectra::ui::settings
 {
@@ -287,6 +288,55 @@ std::string serialize(const SettingsData& d)
     return os.str();
 }
 
+// @p now with every setting that did not change since @p before taken from
+// @p file, which another process may have written.
+SettingsData merge_with_file(const SettingsData& file,
+                             const SettingsData& before,
+                             const SettingsData& now)
+{
+    SettingsData out  = now;
+    auto         take = [&](auto member)
+    {
+        if (now.*member == before.*member)
+            out.*member = file.*member;
+    };
+    take(&SettingsData::plot);
+    take(&SettingsData::default_theme);
+    take(&SettingsData::default_data_palette);
+    take(&SettingsData::last_dark_theme);
+    take(&SettingsData::last_light_theme);
+    take(&SettingsData::inspector_visible);
+    take(&SettingsData::nav_rail_visible);
+    take(&SettingsData::timeline_visible);
+    take(&SettingsData::ui_scale);
+    take(&SettingsData::transform_output);
+    take(&SettingsData::last_export_dir);
+    take(&SettingsData::export_dialog);
+    take(&SettingsData::disabled_native_plugins);
+    take(&SettingsData::plugin_scan_dirs);
+    take(&SettingsData::formula_presets);
+    if (now.glass == before.glass && now.glass_theme == before.glass_theme)
+    {
+        out.glass       = file.glass;
+        out.glass_theme = file.glass_theme;
+    }
+    if (now.recent_files == before.recent_files)
+    {
+        out.recent_files = file.recent_files;
+        return out;
+    }
+    // Both changed: this list first, then what the other process added.
+    auto has = [](const std::vector<std::string>& list, const std::string& f)
+    { return std::find(list.begin(), list.end(), f) != list.end(); };
+    for (const std::string& f : file.recent_files)
+    {
+        if (out.recent_files.size() < MAX_RECENT_FILES && !has(out.recent_files, f)
+            && !has(before.recent_files, f))
+            out.recent_files.push_back(f);
+    }
+    return out;
+}
+
 }   // namespace
 
 StartupTheme resolve_startup_theme(const SettingsData* user,
@@ -467,16 +517,31 @@ bool SettingsStore::load(const std::string& path)
     }
 
     loaded_path_ = path;
+    saved_       = data_;
     return true;
 }
 
-bool SettingsStore::save() const
+bool SettingsStore::save()
 {
-    const std::string& path = loaded_path_.empty() ? default_path() : loaded_path_;
-    return save(path);
+    const std::string path = loaded_path_.empty() ? default_path() : loaded_path_;
+    // Another running Spectra may have saved since: write only what changed
+    // here and keep the rest of the file.
+    SettingsStore file;
+    file.data_ = data_;
+    file.load(path);
+    file.data_ = merge_with_file(file.data_, saved_, data_);
+    if (!file.save(path, &save_error_))
+    {
+        if (save_error_.empty())
+            save_error_ = "cannot write " + path;
+        return false;
+    }
+    saved_ = data_;
+    save_error_.clear();
+    return true;
 }
 
-bool SettingsStore::save(const std::string& path) const
+bool SettingsStore::save(const std::string& path, std::string* error) const
 {
     std::filesystem::path p(path);
     if (p.has_parent_path())
@@ -484,11 +549,7 @@ bool SettingsStore::save(const std::string& path) const
         std::error_code ec;
         std::filesystem::create_directories(p.parent_path(), ec);
     }
-    std::ofstream f(path);
-    if (!f.is_open())
-        return false;
-    f << serialize(data_);
-    return f.good();
+    return WorkspaceDocument::write_file(path, serialize(data_), error);
 }
 
 void SettingsStore::apply_to(ui::ThemeManager& tm) const

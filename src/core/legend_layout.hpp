@@ -16,6 +16,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <spectra/axes.hpp>
 #include <spectra/chunked_series.hpp>
 #include <spectra/figure.hpp>
@@ -1019,6 +1020,20 @@ inline bool on_right_axis(const AxesBase& axes, const Series* s)
 inline std::string entry_label(const AxesBase& axes, const Series& s)
 {
     return on_right_axis(axes, &s) ? s.label() + RIGHT_AXIS_SUFFIX : s.label();
+}
+
+// Two of the names start with the same LABEL_SHARED_START bytes
+// ("/fmu/out/vehicle_status.x" and ".y"): a name too long for the legend is
+// then cut in its middle, because the ends tell the series apart.
+inline constexpr size_t LABEL_SHARED_START = 8;
+inline bool             labels_start_alike(std::span<const std::string> labels)
+{
+    std::vector<std::string_view> starts;
+    for (const std::string& label : labels)
+        if (label.size() > LABEL_SHARED_START)
+            starts.push_back(std::string_view(label).substr(0, LABEL_SHARED_START));
+    std::sort(starts.begin(), starts.end());
+    return std::adjacent_find(starts.begin(), starts.end()) != starts.end();
 }
 
 // Series coloured by a colormap show its middle in the legend, not their own

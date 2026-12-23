@@ -527,6 +527,12 @@ bool LegendInteraction::draw(AxesBase&           axes,
         return w;
     };
     float max_label_w = widest_label();
+    {
+        std::vector<std::string> names;
+        for (const Series* s : entries)
+            names.push_back(legend_layout::entry_label(axes, *s));
+        elide_middle_ = legend_layout::labels_start_alike(names);
+    }
 
     // The strip of an outside legend is reserved by the figure layout at the
     // unscaled Label size (layout_font_px, 14 px), smaller than the body font

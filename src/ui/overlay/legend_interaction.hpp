@@ -145,12 +145,6 @@ class LegendInteraction
         return {};
     }
 
-    // Draw long labels cut in the middle ("battery_st...voltage_v") so both the
-    // start and the end of a name stay readable, instead of cutting the end.
-    // Off by default (labels are cut at the end).
-    void set_elide_middle(bool on) { elide_middle_ = on; }
-    bool elide_middle() const { return elide_middle_; }
-
     // ─── Configuration ──────────────────────────────────────────────────
 
     // Enable/disable legend dragging
@@ -298,7 +292,7 @@ class LegendInteraction
     LegendSolo                 solo_;
     ContextRequest             context_request_;
     VisibilityEdit             visibility_edit_;
-    bool                       elide_middle_ = false;
+    bool                       elide_middle_ = false;   // its names start alike
     std::vector<const Series*> selected_series_;
 
     // Drag state

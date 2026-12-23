@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <functional>
+#include <optional>
 #include <string>
 
 namespace spectra
@@ -64,7 +65,8 @@ class WorkspaceAutosave
     ///   - dirty_ is set
     ///   - At least debounce_ has passed since last mark_dirty(), or
     ///     interval_ since the first one after a save
-    ///   - At least interval_ has passed since last save
+    ///   - At least interval_ has passed since last save, or since a try that
+    ///     failed
     void tick();
 
     /// Force an immediate save regardless of timers.
@@ -80,6 +82,9 @@ class WorkspaceAutosave
 
     /// Time since the last successful autosave (or very large if never saved).
     [[nodiscard]] Duration time_since_last_save() const;
+
+    /// Why the last try failed; empty after a successful one.
+    [[nodiscard]] const std::string& last_error() const { return last_error_; }
 
     /// Path to the autosave file (empty if never saved or path not set).
     [[nodiscard]] std::string last_saved_path() const;
@@ -102,6 +107,9 @@ class WorkspaceAutosave
     TimePoint first_dirty_time_{};   // since the last save
     bool      dirty_      = false;
     bool      ever_saved_ = false;
+
+    std::optional<TimePoint> last_failure_;   // since the last save
+    std::string              last_error_;
 
     std::string                  autosave_path_;
     std::function<std::string()> serialize_fn_;

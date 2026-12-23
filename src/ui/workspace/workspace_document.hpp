@@ -40,11 +40,15 @@ class WorkspaceDocument
    public:
     static constexpr uint32_t VERSION = 1;
 
+    // The format stores 32-bit lengths: false when a part is 4 GiB or more.
+    static bool        fits(uint64_t part_bytes) { return part_bytes <= UINT32_MAX; }
     static std::string encode(const WorkspaceDocumentContents& contents);
     // False for anything that is not a complete, supported document.
     static bool decode(std::string_view bytes, WorkspaceDocumentContents& out);
 
-    // Atomic write (temp file + rename).  On failure @p error says why.
+    // Atomic write (temp file + rename), used for the small per-user files too:
+    // a write that fails leaves the old file as it was.  On failure @p error
+    // says why.
     static bool write_file(const std::string& path,
                            std::string_view   bytes,
                            std::string*       error = nullptr);

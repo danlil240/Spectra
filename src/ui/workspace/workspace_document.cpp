@@ -109,11 +109,18 @@ bool WorkspaceDocument::write_file(const std::string& path,
         return fail("no file name");
 
     std::error_code ec;
-    const fs::path  target(path);
+    fs::path        target(path);
+    // A link stays a link: the file it points to is replaced.
+    if (fs::is_symlink(target, ec))
+    {
+        const fs::path real = fs::weakly_canonical(target, ec);
+        if (!ec && !real.empty())
+            target = real;
+    }
     if (target.has_parent_path() && !fs::exists(target.parent_path(), ec))
         return fail("folder " + target.parent_path().string() + " does not exist");
 
-    const std::string tmp = path + ".tmp";
+    const std::string tmp = target.string() + ".tmp";
     {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
         if (!f.is_open())

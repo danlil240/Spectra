@@ -21,6 +21,7 @@
 #include "ipc/annotation_state.hpp"
 #include "ipc/axes_format_state.hpp"
 #include "series_color_source.hpp"
+#include "workspace_document.hpp"
 
 namespace spectra
 {
@@ -1143,12 +1144,7 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
 
 bool Workspace::save(const std::string& path, const WorkspaceData& data)
 {
-    std::string   json = serialize_json(data);
-    std::ofstream file(path);
-    if (!file.is_open())
-        return false;
-    file << json;
-    return file.good();
+    return WorkspaceDocument::write_file(path, serialize_json(data));
 }
 
 bool Workspace::load(const std::string& path, WorkspaceData& data)

@@ -653,7 +653,13 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
             // A figure that cannot be saved fails the whole save.
             if (!saved)
                 return std::nullopt;
-            contents.figure_blobs.push_back(out.str());
+            std::string blob = out.str();
+            if (!WorkspaceDocument::fits(blob.size()))
+            {
+                SPECTRA_LOG_ERROR("document", "A figure of 4 GiB or more cannot be saved");
+                return std::nullopt;
+            }
+            contents.figure_blobs.push_back(std::move(blob));
         }
         return WorkspaceDocument::encode(contents);
     };

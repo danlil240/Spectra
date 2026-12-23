@@ -2,10 +2,10 @@
 
 #include <algorithm>
 #include <filesystem>
-#include <fstream>
 
 #include "core/config_paths.hpp"
 #include "spectra/logger.hpp"
+#include "ui/workspace/workspace_document.hpp"
 
 namespace spectra
 {
@@ -73,11 +73,15 @@ void WorkspaceAutosave::tick()
         && now - first_dirty_time_ < std::max(debounce_, interval_))
         return;
 
-    // Check interval: enough time since last save?
+    // Check interval: enough time since the last save, or the last try that
+    // failed?  A full disk must not cost an encode on every frame.
     if (ever_saved_ && now - last_save_time_ < interval_)
         return;
+    if (last_failure_ && now - *last_failure_ < interval_)
+        return;
 
-    save_now();
+    if (!save_now())
+        last_failure_ = Clock::now();
 }
 
 bool WorkspaceAutosave::save_now()
@@ -85,11 +89,14 @@ bool WorkspaceAutosave::save_now()
     if (!serialize_fn_)
         return false;
 
-    if (autosave_path_.empty())
+    auto fail = [this](std::string why)
     {
-        SPECTRA_LOG_WARN("workspace", "Autosave path not set, skipping autosave");
+        SPECTRA_LOG_WARN("workspace", "Autosave failed: {}", why);
+        last_error_ = std::move(why);
         return false;
-    }
+    };
+    if (autosave_path_.empty())
+        return fail("no autosave path");
 
     // Ensure directory exists
     std::filesystem::path p(autosave_path_);
@@ -98,12 +105,7 @@ bool WorkspaceAutosave::save_now()
         std::error_code ec;
         std::filesystem::create_directories(p.parent_path(), ec);
         if (ec)
-        {
-            SPECTRA_LOG_WARN("workspace",
-                             "Could not create autosave directory: {}",
-                             p.parent_path().string());
-            return false;
-        }
+            return fail("cannot create the folder " + p.parent_path().string());
     }
 
     std::string json;
@@ -113,31 +115,17 @@ bool WorkspaceAutosave::save_now()
     }
     catch (const std::exception& e)
     {
-        SPECTRA_LOG_ERROR("workspace", "Autosave serialize failed: {}", e.what());
-        return false;
+        return fail(e.what());
     }
 
-    // Write to a temp file first, then rename for atomicity
-    std::string tmp_path = autosave_path_ + ".tmp";
-    {
-        std::ofstream f(tmp_path, std::ios::binary | std::ios::trunc);
-        if (!f.is_open())
-        {
-            SPECTRA_LOG_WARN("workspace", "Could not open autosave temp file: {}", tmp_path);
-            return false;
-        }
-        f << json;
-    }
-
-    std::error_code ec;
-    std::filesystem::rename(tmp_path, autosave_path_, ec);
-    if (ec)
-    {
-        SPECTRA_LOG_WARN("workspace", "Could not rename autosave temp file: {}", ec.message());
-        return false;
-    }
+    // Replaces the last good copy only once the new one is complete.
+    std::string why;
+    if (!WorkspaceDocument::write_file(autosave_path_, json, &why))
+        return fail(why);
 
     dirty_          = false;
+    last_failure_.reset();
+    last_error_.clear();
     ever_saved_     = true;
     last_save_time_ = Clock::now();
     SPECTRA_LOG_DEBUG("workspace", "Autosaved workspace to {}", autosave_path_);

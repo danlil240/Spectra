@@ -117,15 +117,18 @@ class TimelineAutoplay
         Stop,
     };
 
+    // @p playing: the window was made with a figure that is animated already, and
+    // its timeline plays for that.
+    explicit TimelineAutoplay(bool playing = false) : started_(playing) {}
+
     // @p shown is the figure in front (0: none), @p state the timeline's, and
     // animated(id) tells whether a figure still has an animation.
     template <class IsAnimated>
     Action update(uint64_t shown, RemotePlaybackState state, IsAnimated&& animated)
     {
         const bool stopped = state == RemotePlaybackState::Stopped;
-        const bool ended   = std::erase_if(played_, [&](uint64_t id) { return !animated(id); }) > 0;
-        // Once it has stopped, only the user plays it again.
-        started_ = started_ && !stopped;
+        started_           = started_ && !stopped;
+        std::erase_if(played_, [&](uint64_t id) { return !animated(id); });
         if (shown != 0 && animated(shown))
         {
             if (!played_.insert(shown).second || !stopped)
@@ -133,12 +136,12 @@ class TimelineAutoplay
             started_ = true;
             return Action::Play;
         }
-        return ended && played_.empty() && started_ ? Action::Stop : Action::None;
+        return played_.empty() && started_ ? Action::Stop : Action::None;
     }
 
    private:
     std::unordered_set<uint64_t> played_;
-    bool                         started_ = false;   // by Action::Play, and not stopped since
+    bool                         started_;   // plays for an animation, and was not stopped since
 };
 
 }   // namespace spectra

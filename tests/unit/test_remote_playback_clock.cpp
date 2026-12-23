@@ -162,6 +162,31 @@ TEST(TimelineAutoplay, StopsWithTheLastAnimatedFigureOnly)
     EXPECT_EQ(autoplay.update(0, State::Playing, animated), Action::Stop);
 }
 
+TEST(TimelineAutoplay, StopsWhatTheWindowWasMadeWith)
+{
+    using Action = TimelineAutoplay::Action;
+    using State  = RemotePlaybackState;
+    std::set<uint64_t> live{1};
+    const auto         animated = [&](uint64_t id) { return live.count(id) > 0; };
+
+    TimelineAutoplay autoplay(true);
+    EXPECT_EQ(autoplay.update(1, State::Playing, animated), Action::None);
+    live = {};
+    EXPECT_EQ(autoplay.update(1, State::Playing, animated), Action::Stop);
+
+    // The animation can end before the first frame.
+    TimelineAutoplay late(true);
+    EXPECT_EQ(late.update(1, State::Playing, animated), Action::Stop);
+
+    // From here on it is the user's.
+    live = {1};
+    TimelineAutoplay taken_over(true);
+    EXPECT_EQ(taken_over.update(1, State::Stopped, animated), Action::None);
+    EXPECT_EQ(taken_over.update(1, State::Playing, animated), Action::None);
+    live = {};
+    EXPECT_EQ(taken_over.update(1, State::Playing, animated), Action::None);
+}
+
 TEST(TimelineAutoplay, LeavesTheUsersTimelineAlone)
 {
     using Action = TimelineAutoplay::Action;

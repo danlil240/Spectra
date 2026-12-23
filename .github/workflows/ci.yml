@@ -690,7 +690,8 @@ jobs:
           $env:SPECTRA_NO_NATIVE_DIALOGS = "1"
           & $env:PYTHON_VENV -m pip install -q numpy pytest flatbuffers
           & $env:PYTHON_VENV -m pytest -q -rs tests/test_ipc_roundtrip.py tests/test_set_properties_backend.py `
-            tests/test_windows_compat.py tests/test_launcher.py tests/test_windows_window.py
+            tests/test_windows_compat.py tests/test_launcher.py tests/test_windows_window.py `
+            tests/test_window_rest.py
           exit $LASTEXITCODE
 
       - name: Clients of the backend (Rust)

@@ -907,7 +907,11 @@ int main(int argc, char* argv[])
     // Timeline transport sent to the app (SET_ANIM_PLAYBACK) and the IPC
     // figures whose timeline was auto-started once.
     spectra::PlaybackSendFilter playback_send_filter;
-    spectra::TimelineAutoplay   timeline_autoplay;
+#ifdef SPECTRA_USE_IMGUI
+    // Only an animated figure can have started it so far (wire_timeline_from_figure).
+    spectra::TimelineAutoplay timeline_autoplay(ui_ctx_ptr
+                                                && ui_ctx_ptr->timeline_editor.is_playing());
+#endif
 
     // File > Export PNG / SVG and Copy to Clipboard queue requests on the
     // figure; this window process writes them (same path as App::step()).

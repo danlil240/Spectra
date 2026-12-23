@@ -1068,6 +1068,35 @@ TEST(ExportSeries, OneMessageIsOneRowWithDifferentOffsets)
     }
 }
 
+// Stamps keep every nanosecond, hours into a session: two fields of one
+// message are one row, whatever offset their lines store X with, and messages
+// 1 us apart are two.
+TEST(RosFigureCsv, EveryNanosecondOfTheStampIsKept)
+{
+    constexpr int64_t   kOrigin   = 1'700'000'000'000'000'000;
+    constexpr int64_t   kStamps[] = {36'000'123'456'789, 36'000'123'457'789};
+    spectra::LineSeries a;
+    spectra::LineSeries b;
+    b.x_offset(36'000.0);   // a's becomes its first stamp
+    for (const int64_t ns : kStamps)
+    {
+        a.append(static_cast<double>(ns) / 1e9, 1.0);
+        b.append(static_cast<double>(ns) / 1e9, 2.0);
+    }
+    const RosCsvLine lines[] = {{&a, "/m/a", kOrigin}, {&b, "/m/b", kOrigin}};
+    const auto       csv     = ros_lines_csv(lines);
+    ASSERT_TRUE(csv.ok) << csv.error;
+    ASSERT_EQ(csv.row_count, 2u);
+    EXPECT_EQ(csv.row_data[0][1], "123456789");
+    EXPECT_EQ(csv.row_data[1][1], "123457789");
+    for (const auto& row : csv.row_data)
+    {
+        EXPECT_EQ(row[0], "1700036000");
+        EXPECT_EQ(row[3], "1.000000000");
+        EXPECT_EQ(row[4], "2.000000000");
+    }
+}
+
 // The add-on's export: X starts at zero, the file has the ROS time.
 TEST(RosFigureCsv, RosTimesOfTwoLinesWithoutTheirBreaks)
 {

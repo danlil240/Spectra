@@ -223,7 +223,7 @@ TEST_F(BagSeriesLoaderTest, HeaderStampTimeSourcePlacesSamplesByTheirStamp)
     ASSERT_EQ(results[1].x.size(), kCount);
     for (size_t i = 0; i < kCount; ++i)
     {
-        EXPECT_NEAR(results[1].x[i], results[0].x[i] + kStampShiftSec, 1e-6);
+        EXPECT_NEAR(results[1].x[i], results[0].x[i] + kStampShiftSec, 1e-9);
         // Float64 has no header: the receive time stands in.
         EXPECT_NEAR(results[2].x[i], 0.1 * static_cast<double>(i), 1e-9);
     }

@@ -12,11 +12,9 @@
     #include <cmath>
     #include <filesystem>
     #include <format>
-    #include <fstream>
-    #include <iterator>
     #include <system_error>
+    #include <utility>
 
-    #include "platform/clipboard_image.hpp"
     #include "ui/dialogs/file_dialog.hpp"
     #include "ui/imgui/widgets.hpp"
     #include "ui/settings/settings_store.hpp"
@@ -61,9 +59,14 @@ int index_of_theme(const std::string& theme)
 
 ExportOptionsDialog::~ExportOptionsDialog()
 {
-    // The worker owns its own App; wait so it never outlives the dialog.
+    // The workers own their own App; wait so they never outlive the dialog.
     if (preview_job_.valid())
         preview_job_.wait();
+    // An image copied just before the window closed still reaches the
+    // clipboard; there is nobody left to tell.
+    exports_.finish();
+    for (OffscreenPngQueue::Image& image : exports_.take_finished())
+        deliver_offscreen_image(image);
     std::error_code ec;
     if (!preview_figure_file_.empty())
         std::filesystem::remove(preview_figure_file_, ec);
@@ -93,6 +96,7 @@ void ExportOptionsDialog::close()
     if (open_)
         remember_settings();
     open_ = false;
+    exporting_path_.clear();   // still written, and reported by on_exported
     release_preview_texture();
 }
 
@@ -134,82 +138,85 @@ OffscreenExportJob ExportOptionsDialog::make_job(const Figure&               fig
     return job;
 }
 
-bool ExportOptionsDialog::export_to(const Figure&      figure,
-                                    const std::string& path,
-                                    std::string*       error)
+void ExportOptionsDialog::start_export(const Figure&               figure,
+                                       const ExportDialogSettings& s,
+                                       const std::string&          path)
 {
-    return export_with(figure, settings_, path, error);
+    start_job(figure, make_job(figure, s), path);
 }
 
-bool ExportOptionsDialog::export_with(const Figure&               figure,
-                                      const ExportDialogSettings& s,
-                                      const std::string&          path,
-                                      std::string*                error)
-{
-    OffscreenExportJob job = make_job(figure, s);
-    job.out_path           = path;
-    job.figure_file        = offscreen_temp_path("spectra");
-    std::string local_error;
-    if (!error)
-        error = &local_error;
-    bool ok = snapshot_figure(figure, job.figure_file);
-    if (!ok)
-        *error = "Export: could not copy the figure";
-    if (ok)
-        ok = run_offscreen_export(job, error);
-    std::error_code ec;
-    std::filesystem::remove(job.figure_file, ec);
-    if (ok)
-    {
-        SPECTRA_LOG_INFO("export", "Exported {}", path);
-        if (on_exported_)
-            on_exported_(path);
-    }
-    else if (on_error_)
-    {
-        on_error_("Could not export " + std::filesystem::path(path).filename().string(),
-                  error->empty() ? std::string("Export failed") : *error);
-    }
-    return ok;
-}
-
-bool ExportOptionsDialog::copy_image(const Figure&               figure,
-                                     const ExportDialogSettings& s,
-                                     uint32_t*                   width,
-                                     uint32_t*                   height,
-                                     std::string*                error)
+void ExportOptionsDialog::start_copy(const Figure& figure, const ExportDialogSettings& s)
 {
     ExportDialogSettings png = s;
     png.format               = ExportFormat::Png;
-    OffscreenExportJob job   = make_job(figure, png);
-    job.out_path             = offscreen_temp_path("png");
-    job.figure_file          = offscreen_temp_path("spectra");
-    std::string local_error;
-    if (!error)
-        error = &local_error;
-    bool ok = snapshot_figure(figure, job.figure_file);
-    if (!ok)
-        *error = "could not copy the figure";
-    if (ok)
-        ok = run_offscreen_export(job, error);
+    start_job(figure, make_job(figure, png), {});
+}
+
+void ExportOptionsDialog::start_job(const Figure&      figure,
+                                    OffscreenExportJob job,
+                                    const std::string& path)
+{
+    OffscreenPngQueue::Image image;
+    image.figure_id                 = figure_id_fn_ ? figure_id_fn_(figure) : 0;
+    image.request.png_path          = path;
+    image.request.copy_to_clipboard = path.empty();
+    image.request.png_width         = job.size.pixel_width;
+    image.request.png_height        = job.size.pixel_height;
+    ++running_;
+    if (!snapshot_offscreen_job(figure, job))
+    {
+        image.error = "could not copy the figure";
+        finish_job(image);
+        return;
+    }
+    // No wake function: wants_frames() keeps frames coming until it is ready.
+    exports_.push(std::move(image),
+                  [job](OffscreenPngQueue::Image& img) { render_offscreen_image(job, img); },
+                  {});
+}
+
+void ExportOptionsDialog::poll_exports()
+{
+    for (OffscreenPngQueue::Image& image : exports_.take_finished())
+        finish_job(image);
+}
+
+void ExportOptionsDialog::finish_job(OffscreenPngQueue::Image& image)
+{
+    --running_;
+    const std::string& path = image.request.png_path;
+    const bool         ok   = deliver_offscreen_image(image);
+    if (ok && path.empty())
+    {
+        if (on_copied_)
+            on_copied_(image.request.png_width, image.request.png_height);
+    }
+    else if (ok)
+    {
+        if (on_exported_)
+            on_exported_(path, image.figure_id);
+    }
+    else if (on_error_)
+    {
+        on_error_(path.empty()
+                      ? std::string("Could not copy the figure")
+                      : "Could not export " + std::filesystem::path(path).filename().string(),
+                  image.error.empty() ? std::string("Export failed") : image.error);
+    }
+
+    if (path.empty() || path != exporting_path_)
+        return;
+    exporting_path_.clear();
+    status_error_ = !ok;
     if (ok)
     {
-        std::ifstream              in(job.out_path, std::ios::binary);
-        const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)),
-                                         std::istreambuf_iterator<char>());
-        std::string                why;
-        ok = !bytes.empty() && platform::copy_image_to_clipboard(bytes.data(), bytes.size(), &why);
-        if (!ok)
-            *error = why.empty() ? "the clipboard did not accept the image" : why;
+        status_ = "Saved " + path;
+        close();
     }
-    std::error_code ec;
-    std::filesystem::remove(job.figure_file, ec);
-    std::filesystem::remove(job.out_path, ec);
-    if (width)
-        *width = job.size.pixel_width;
-    if (height)
-        *height = job.size.pixel_height;
-    return ok;
+    else
+    {
+        status_ = image.error.empty() ? "Export failed" : image.error;
+    }
 }
 
 std::string ExportOptionsDialog::default_file_name(ExportFormat format) const
@@ -302,23 +309,6 @@ void ExportOptionsDialog::do_export(Figure& figure)
                         });
 }
 
-void ExportOptionsDialog::finish_export(Figure& figure, const std::string& path)
-{
-    remember_settings();
-    std::string error;
-    if (export_to(figure, path, &error))
-    {
-        status_       = "Saved " + path;
-        status_error_ = false;
-        close();
-    }
-    else
-    {
-        status_       = error.empty() ? "Export failed" : error;
-        status_error_ = true;
-    }
-}
-
 void ExportOptionsDialog::draw(Figure* figure)
 {
     // Free released preview textures once no frame in flight can use them.
@@ -351,11 +341,11 @@ void ExportOptionsDialog::draw(Figure* figure)
     }
     if (!pending_export_path_.empty())
     {
-        const std::string path = std::move(pending_export_path_);
-        pending_export_path_.clear();
-        finish_export(*figure, path);
-        if (!open_)
-            return;
+        remember_settings();
+        exporting_path_ = std::exchange(pending_export_path_, {});
+        status_         = "Exporting...";
+        status_error_   = false;
+        start_export(*figure, settings_, exporting_path_);
     }
 
     const auto&  c       = ui::theme();
@@ -436,7 +426,9 @@ void ExportOptionsDialog::draw(Figure* figure)
         ImGui::PushStyleColor(ImGuiCol_Button, ui::to_imvec4(c.accent));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ui::to_imvec4(c.accent_hover));
         ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_inverse));
+        ImGui::BeginDisabled(!exporting_path_.empty());
         const bool do_it = ImGui::Button("Export...", ImVec2(button_w, 0.0f));
+        ImGui::EndDisabled();
         ImGui::PopStyleColor(3);
         if (ImGui::IsKeyPressed(ImGuiKey_Escape)
             && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows))

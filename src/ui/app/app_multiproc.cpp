@@ -549,16 +549,18 @@ void App::run_multiproc()
     }
 
     // Per-figure animation clocks driven by the window's timeline
-    // (SET_ANIM_PLAYBACK); figures without one keep the scheduler clock.
+    // (SET_ANIM_PLAYBACK).
     std::unordered_map<uint64_t, FigureId> ipc_to_reg;
     for (const auto& [reg_id, ipc_id] : reg_to_ipc)
         ipc_to_reg[ipc_id] = reg_id;
-    std::unordered_map<FigureId, RemotePlaybackClock> playback_clocks;
-    auto                                              mono_seconds = []()
+    auto mono_seconds = []()
     {
         return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch())
             .count();
     };
+    PlaybackClocks playback_clocks(mono_seconds());
+    for (auto id : registry_.all_ids())
+        playback_clocks.add(id, group_of[id]);
     auto apply_app_diff = [&](const ipc::StateDiffPayload& diff)
     {
         for (const auto& op : diff.ops)
@@ -572,10 +574,10 @@ void App::run_multiproc()
                 auto it = ipc_to_reg.find(op.figure_id);
                 if (it != ipc_to_reg.end() && op.series_index <= 2)
                 {
-                    playback_clocks[it->second].apply(
-                        static_cast<RemotePlaybackState>(op.series_index),
-                        op.f1,
-                        mono_seconds());
+                    playback_clocks.apply(it->second,
+                                          static_cast<RemotePlaybackState>(op.series_index),
+                                          op.f1,
+                                          mono_seconds());
                     SPECTRA_LOG_DEBUG("app",
                                       "Timeline sync: figure " + std::to_string(op.figure_id)
                                           + " state " + std::to_string(op.series_index)
@@ -647,7 +649,8 @@ void App::run_multiproc()
         if (scheduler)
             scheduler->begin_frame();
 
-        int  timeout_ms     = scheduler ? 0 : 1000;
+        // Without an animation: how soon data from another thread shows.
+        int  timeout_ms     = scheduler ? 0 : 33;
         bool exit_requested = false;
 
         while (true)
@@ -688,6 +691,14 @@ void App::run_multiproc()
             last_heartbeat = now;
         }
 
+        for (auto id : registry_.all_ids())
+        {
+            Figure* fig  = registry_.get(id);
+            auto    sent = sent_docs.find(id);
+            if (fig && ipc::take_new_data(*fig) && !scheduler && sent != sent_docs.end())
+                sync_document(*fig, sent->second);
+        }
+
         if (scheduler)
         {
             Frame frame = scheduler->current_frame();
@@ -697,20 +708,16 @@ void App::run_multiproc()
                 Figure* fig = registry_.get(id);
                 if (fig && fig->has_animation())
                 {
-                    if (fig->anim_.on_frame)
+                    const auto time = playback_clocks.at(id, mono_seconds());
+                    if (fig->anim_.on_frame && time)
                     {
-                        // Render at the window timeline's time once it has
-                        // reported one (Play/Pause/Stop/scrub/loop).
-                        Frame fig_frame = frame;
-                        auto  clock     = playback_clocks.find(id);
-                        if (clock != playback_clocks.end() && clock->second.synced())
-                        {
-                            fig_frame.elapsed_sec =
-                                static_cast<float>(clock->second.time(mono_seconds()));
-                            fig_frame.paused = !clock->second.playing();
-                            if (fig_frame.paused)
-                                fig_frame.dt = 0.0f;
-                        }
+                        // Render at the window timeline's time
+                        // (Play/Pause/Stop/scrub/loop).
+                        Frame fig_frame       = frame;
+                        fig_frame.elapsed_sec = static_cast<float>(time->seconds);
+                        fig_frame.paused      = !time->playing;
+                        if (fig_frame.paused)
+                            fig_frame.dt = 0.0f;
                         fig->anim_.time = fig_frame.elapsed_sec;
                         fig->anim_.on_frame(fig_frame);
                     }

@@ -151,18 +151,13 @@ bool shown_by(const DaemonContext& ctx, const ClientSlot& c, uint64_t id)
     return std::find(shown.begin(), shown.end(), id) != shown.end();
 }
 
-// Whether every window that shows figure @p id can take data without blocking.
-bool windows_ready(const DaemonContext& ctx, uint64_t id)
+// Whether window @p c took all it was sent.
+bool is_ready(const ClientSlot& c)
 {
-    for (const auto& c : ctx.clients)
-    {
-        if (!is_window(c) || !shown_by(ctx, c, id))
-            continue;
-        ipc::PollSocket window{.fd = c.conn->fd(), .want_write = true};
-        if (ipc::poll_sockets({&window, 1}, 0) < 1 || !window.writable)
-            return false;
-    }
-    return true;
+    if (c.conn->unsent() > 0)
+        return false;
+    ipc::PollSocket window{.fd = c.conn->fd(), .want_write = true};
+    return ipc::poll_sockets({&window, 1}, 0) == 1 && window.writable;
 }
 
 // Sends @p rest (ops outside documents) and the updates of @p figure_ids.
@@ -179,11 +174,18 @@ void send_to_windows(DaemonContext&               ctx,
                            [&](const ClientSlot& c)
                            { return is_window(c) && shown_by(ctx, c, id); });
     };
+    // An update that also holds another client's waiting change goes to every
+    // window whole.
+    std::vector<uint64_t> mixed;
     if (ctx.pacer)
     {
         const auto t = ctx.pacer->now();
         for (uint64_t id : figure_ids)
+        {
+            if (ctx.pacer->is_waiting(id))
+                mixed.push_back(id);
             ctx.pacer->sent(id, t);
+        }
     }
     auto updates = ctx.feed.window_updates(figure_ids, sid, shown);
     for (auto& c : ctx.clients)
@@ -199,7 +201,9 @@ void send_to_windows(DaemonContext&               ctx,
             // The window a change came from has its properties (and may be
             // panning past them); samples and structure it takes like the
             // others, so that every window holds what the model sent.
-            const size_t first = c.window_id == skip_window && u.properties_first ? 1 : 0;
+            const bool skip = c.window_id == skip_window && u.properties_first
+                              && std::find(mixed.begin(), mixed.end(), u.figure_id) == mixed.end();
+            const size_t first = skip ? 1 : 0;
             for (size_t i = first; i < u.messages.size(); ++i)
             {
                 auto& m            = u.messages[i];
@@ -209,7 +213,56 @@ void send_to_windows(DaemonContext&               ctx,
         }
     }
 }
+
+// Sends the windows that show app figure @p id what @p held names of it.
+void send_app_change(DaemonContext& ctx, uint64_t id, const HeldAppChange& held)
+{
+    const auto document = ctx.store.document(id, held.whole);
+    if (!document)
+        return;
+    const auto sid      = ctx.graph.session_id();
+    const auto revision = ctx.store.revision();
+    // The messages for any window: send_to() fills in which.
+    std::vector<ipc::Message> messages;
+    if (held.whole)
+        messages = ipc::document_messages(*document, sid, 0, revision);
+    else
+    {
+        if (held.properties)
+            messages.push_back(ipc::properties_message(*document, sid, 0, revision));
+        ctx.store.read(
+            [&](const FigureStore::Reader& figures)
+            {
+                const auto f = figures.find(id);
+                if (!f)
+                    return;
+                const auto all = ipc::figure_series(*f->figure);
+                for (uint32_t index : held.series)
+                    if (index < all.size())
+                        for (const auto& block : ipc::series_samples(*all[index], index))
+                            messages.push_back(ipc::samples_message(id, block, sid, 0));
+            });
+    }
+    for (auto& c : ctx.clients)
+    {
+        if (!is_window(c) || !shown_by(ctx, c, id))
+            continue;
+        for (auto& m : messages)
+        {
+            m.header.window_id = c.window_id;
+            c.conn->send(m);
+        }
+    }
+}
 }   // namespace
+
+bool windows_ready(const DaemonContext& ctx, uint64_t id)
+{
+    return std::all_of(ctx.clients.begin(),
+                       ctx.clients.end(),
+                       [&](const ClientSlot& c)
+                       { return !is_window(c) || !shown_by(ctx, c, id) || is_ready(c); });
+}
 
 void publish_to_windows(DaemonContext&               ctx,
                         const ipc::StateDiffPayload& diff,
@@ -222,18 +275,17 @@ void publish_to_windows(DaemonContext&               ctx,
     auto ids           = ctx.feed.changed_figures(diff, rest, changed);
 
     PublishPacer* pacer = ctx.pacer;
-    if (pacer && pacer->deferring && rest.ops.empty() && skip_window == ipc::INVALID_WINDOW)
+    if (pacer && pacer->deferring && skip_window == ipc::INVALID_WINDOW)
     {
-        // A client's change: its figures go now, or wait for their interval.
-        const auto t = pacer->now();
-        std::erase_if(ids, [&](uint64_t id) { return !pacer->admit(id, t); });
-        if (!ids.empty())
-            send_to_windows(ctx, rest, ids, skip_window);
+        // A client's change: its figures go now, or wait.
+        if (!rest.ops.empty())
+            send_to_windows(ctx, rest, {}, skip_window);
+        for (uint64_t id : ids)
+            pacer->changed(id, pacer->now());
+        flush_due(ctx);
         return;
     }
-    // Anything else goes at once, after what waits (so it keeps its order).
-    if (pacer)
-        flush_waiting(ctx);
+    // Anything else goes at once.
     send_to_windows(ctx, rest, ids, skip_window);
 }
 
@@ -256,8 +308,6 @@ void send_state_ops(DaemonContext& ctx, const ipc::StateOpsPayload& p)
     // the old ones.
     if (ctx.feed.samples_waiting(p.figure_id))
     {
-        if (ctx.pacer)
-            flush_waiting(ctx);
         const uint64_t ids[] = {p.figure_id};
         send_to_windows(ctx, ipc::StateDiffPayload{}, ids, ipc::INVALID_WINDOW);
     }
@@ -286,12 +336,58 @@ bool defers_publish(ipc::MessageType t)
     }
 }
 
+namespace
+{
+PublishPacer::Change change_of(ipc::MessageType t)
+{
+    using T      = ipc::MessageType;
+    using Change = PublishPacer::Change;
+    switch (t)
+    {
+        case T::REQ_ADD_SERIES:
+        case T::REQ_REMOVE_SERIES:
+            return Change::Structure;
+        case T::REQ_SET_SAMPLES:
+        case T::REQ_APPEND_DATA:
+            return Change::Samples;
+        case T::REQ_PUBLISH_TOPIC_SAMPLES:
+            return Change::Single;
+        default:
+            return Change::Part;
+    }
+}
+}   // namespace
+
+uint64_t part_id(ipc::MessageType type, std::initializer_list<uint64_t> numbers)
+{
+    // FNV-1a: two parts with one number only end a frame early.
+    uint64_t hash = 14695981039346656037ull;
+    auto     add  = [&](uint64_t n) { hash = (hash ^ n) * 1099511628211ull; };
+    add(static_cast<uint64_t>(type));
+    for (uint64_t n : numbers)
+        add(n);
+    return hash;
+}
+
+void begin_change(DaemonContext& ctx, uint64_t id, uint64_t what)
+{
+    if (!ctx.pacer || !ctx.pacer->deferring)
+        return;
+    const auto t = ctx.pacer->now();
+    if (!ctx.pacer->same_again(id, what, t) || !ctx.pacer->may_go(id, t) || !windows_ready(ctx, id))
+        return;
+    const uint64_t ids[] = {id};
+    send_to_windows(ctx, {}, ids, ipc::INVALID_WINDOW);
+    ctx.pacer->same_again(id, what, t);
+}
+
 PublishScope::PublishScope(DaemonContext& ctx, ipc::MessageType t) : ctx_(ctx)
 {
     if (!ctx_.pacer)
         return;
     ctx_.pacer->deferring = defers_publish(t);
-    if (!ctx_.pacer->deferring)
+    ctx_.pacer->change    = change_of(t);
+    if (t == ipc::MessageType::REQ_APPLY_OPS)
         flush_waiting(ctx_);
 }
 
@@ -312,12 +408,20 @@ void flush_waiting(DaemonContext& ctx)
 
 void flush_due(DaemonContext& ctx)
 {
+    for (auto it = ctx.held_app_changes.begin(); it != ctx.held_app_changes.end();)
+    {
+        if (!windows_ready(ctx, it->first))
+        {
+            ++it;
+            continue;
+        }
+        send_app_change(ctx, it->first, it->second);
+        it = ctx.held_app_changes.erase(it);
+    }
     if (!ctx.pacer)
         return;
-    std::vector<uint64_t> ids;
-    for (const auto& d : ctx.pacer->due(ctx.pacer->now()))
-        if (d.forced || windows_ready(ctx, d.id))
-            ids.push_back(d.id);
+    std::vector<uint64_t> ids = ctx.pacer->due(ctx.pacer->now());
+    std::erase_if(ids, [&](uint64_t id) { return !windows_ready(ctx, id); });
     if (!ids.empty())
         send_to_windows(ctx, {}, ids, ipc::INVALID_WINDOW);
 }
@@ -326,21 +430,48 @@ int publish_timeout_ms(const DaemonContext& ctx)
 {
     if (!ctx.pacer)
         return -1;
-    const auto next = ctx.pacer->next_due();
+    const auto t = ctx.pacer->now();
+    for (uint64_t id : ctx.pacer->due(t))
+        if (windows_ready(ctx, id))
+            return 0;
+    const auto next = ctx.pacer->next_due(t);
     if (!next)
         return -1;
-    const auto t = ctx.pacer->now();
-    if (*next <= t)
-    {
-        for (const auto& d : ctx.pacer->due(t))
-            if (d.forced || windows_ready(ctx, d.id))
-                return 0;
-        // Due, but its windows are busy: look again shortly, and at the cap.
-        const auto cap = ctx.pacer->next_cap();
-        const auto ms  = cap ? std::chrono::ceil<std::chrono::milliseconds>(*cap - t).count() : 2;
-        return static_cast<int>(std::clamp<long long>(ms, 0, 2));
-    }
     return static_cast<int>(std::chrono::ceil<std::chrono::milliseconds>(*next - t).count());
+}
+
+bool waits_to_send(const DaemonContext& ctx, const ClientSlot& c)
+{
+    if (!c.conn || !c.conn->is_open())
+        return false;
+    if (c.conn->unsent() > 0)
+        return true;
+    if (!is_window(c))
+        return false;
+    // A figure that is due waits for this window: not when it is ready (the
+    // figure then waits for another one, and polling this one would spin).
+    bool wanted = false;
+    for (const auto& [id, held] : ctx.held_app_changes)
+        wanted = wanted || shown_by(ctx, c, id);
+    if (ctx.pacer && !wanted)
+        for (uint64_t id : ctx.pacer->due(ctx.pacer->now()))
+            wanted = wanted || shown_by(ctx, c, id);
+    return wanted && !is_ready(c);
+}
+
+void set_live_fps(DaemonContext& ctx, uint64_t figure_id, bool live, float fps)
+{
+    ctx.store.set_live_fps(figure_id, live ? fps : 0.0f);
+    ipc::DiffOp op;
+    op.type      = ipc::DiffOp::Type::SET_LIVE_FPS;
+    op.figure_id = figure_id;
+    op.f1        = live ? fps : 0.0;
+    op.bool_val  = live;
+    ipc::StateDiffPayload diff;
+    diff.base_revision = ctx.store.revision();
+    diff.new_revision  = ctx.store.revision();
+    diff.ops.push_back(std::move(op));
+    broadcast_diff_to_agents(ctx, diff);
 }
 
 void broadcast_diff_to_agents(DaemonContext& ctx, const ipc::StateDiffPayload& diff)
@@ -381,34 +512,6 @@ void notify_python_window_closed(DaemonContext&     ctx,
     }
 }
 
-void redistribute_orphaned_figures(DaemonContext& ctx, const std::vector<uint64_t>& orphaned)
-{
-    if (orphaned.empty())
-        return;
-
-    auto remaining = ctx.graph.all_window_ids();
-    if (remaining.empty())
-        return;
-
-    auto target = remaining[0];
-    for (auto fid : orphaned)
-        ctx.graph.assign_figure(fid, target);
-
-    auto figs = ctx.graph.figures_for_window(target);
-    for (auto& c : ctx.clients)
-    {
-        if (c.window_id == target && c.conn)
-        {
-            send_assign_figures(*c.conn,
-                                target,
-                                ctx.graph.session_id(),
-                                figs,
-                                figs.empty() ? 0 : figs[0]);
-            break;
-        }
-    }
-}
-
 void end_apps_without_windows(DaemonContext& ctx)
 {
     for (auto& c : ctx.clients)
@@ -422,15 +525,66 @@ void end_apps_without_windows(DaemonContext& ctx)
     }
 }
 
+void drop_ended_figures(DaemonContext& ctx)
+{
+    std::erase_if(ctx.ended_figures,
+                  [&](uint64_t id)
+                  {
+                      if (ctx.graph.any_in_window({id}))
+                          return false;
+                      ctx.store.remove_figure(id);
+                      ctx.graph.remove_figure(id);
+                      return true;
+                  });
+}
+
+bool others_use_backend(const DaemonContext& ctx, const ClientSlot& slot)
+{
+    for (const auto& c : ctx.clients)
+        if (&c != &slot && c.handshake_done && c.client_type != ClientType::AGENT && c.conn
+            && c.conn->is_open())
+            return true;
+    for (const auto wid : ctx.graph.all_window_ids())
+        for (const uint64_t id : ctx.graph.figures_for_window(wid))
+            if (std::none_of(slot.app_ids.begin(),
+                             slot.app_ids.end(),
+                             [&](const auto& ids) { return ids.second == id; }))
+                return true;
+    return false;
+}
+
+std::string failed_to_start(const std::string& how)
+{
+    return "failed to start: " + how;
+}
+
 void release_client_slot(DaemonContext& ctx, ClientSlot& slot, const std::string& reason)
 {
+    // Nothing streams into its figures any more: a window that stays open is at rest.
+    std::unordered_set<uint64_t> live = std::move(slot.live_figures);
+    slot.live_figures.clear();
+    for (const auto& [app_id, id] : slot.app_ids)
+    {
+        ctx.ended_figures.push_back(id);
+        live.insert(id);
+    }
+    slot.app_ids.clear();
+    for (const uint64_t id : live)
+        if (ctx.store.has_figure(id)
+            && std::none_of(ctx.clients.begin(),
+                            ctx.clients.end(),
+                            [&](const ClientSlot& c) { return c.live_figures.contains(id); }))
+            set_live_fps(ctx, id, false, 0.0f);
     if (slot.window_id != ipc::INVALID_WINDOW)
     {
         const auto wid = slot.window_id;
         slot.window_id = ipc::INVALID_WINDOW;
         auto orphaned  = ctx.graph.remove_agent(wid);
+        // A window that closes says so first (EVT_WINDOW): this one has no figures then.
+        const std::string why =
+            slot.opened || slot.closing ? reason : failed_to_start("its process ended");
         for (auto fid : orphaned)
-            notify_python_window_closed(ctx, fid, wid, reason);
+            notify_python_window_closed(ctx, fid, wid, why);
     }
     if (slot.client_id != 0)
     {

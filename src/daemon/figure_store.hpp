@@ -256,10 +256,11 @@ class FigureStore
     ipc::StateSnapshotPayload snapshot() const;
     ipc::StateSnapshotPayload snapshot(const std::vector<uint64_t>& figure_ids) const;
 
-    // Replace all figures from an incoming StateSnapshotPayload (app → backend
-    // push): empty figures with the snapshot's ids and titles, which
-    // attach_document() builds from the app's documents, and its knobs.
-    // Returns the figure IDs.
+    // Adds the figures of an incoming StateSnapshotPayload (app → backend
+    // push): empty figures with the snapshot's titles, which attach_document()
+    // builds from the app's documents, and its knobs.  The figures of other
+    // clients stay: one that has an id of the snapshot keeps it.
+    // Returns the IDs here, in the snapshot's order.
     std::vector<uint64_t> load_snapshot(const ipc::StateSnapshotPayload& snap);
 
     // Apply a DiffOp to the store (used when receiving EVT_INPUT mutations).

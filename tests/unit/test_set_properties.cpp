@@ -704,20 +704,17 @@ TEST(SetProperties, BadRequestsAreRefusedWithAReason)
     refused(r, "does not verify");
 }
 
-// Values a verifying buffer can still carry: inverted and NaN limits, an enum
+// Values a verifying buffer can still carry: inverted limits, an enum
 // value the enum lacks, a level count outside the schema's range, NaN and
 // negative sizes.  The model takes them as the C++ API does, and the backend,
 // the window and a rebuild from the window's cache still agree.
 TEST(SetProperties, OddValuesKeepTheBackendAndTheWindowsTogether)
 {
-    Harness      h;
-    const double nan = std::numeric_limits<double>::quiet_NaN();
+    Harness h;
 
     fb::AxesStateT ax;
     ax.x_limits = std::make_unique<fb::Limits>(5.0, 1.0);
     set(h, ax, {AxesProp::XLimits}, "inverted x limits");
-    ax.x_limits = std::make_unique<fb::Limits>(nan, nan);
-    set(h, ax, {AxesProp::XLimits}, "NaN x limits");
 
     fb::SeriesStateT se;
     se.line_style  = static_cast<fb::LineStyle>(200);
@@ -733,6 +730,23 @@ TEST(SetProperties, OddValuesKeepTheBackendAndTheWindowsTogether)
     set(h, ct, {ContourProp::LevelCount}, "no contour levels");
     ct.level_count = 1'000'000;
     set(h, ct, {ContourProp::LevelCount}, "a million contour levels");
+}
+
+// Limits that are not numbers draw nothing: the client gets an error.
+TEST(SetProperties, LimitsThatAreNotNumbersAreRefused)
+{
+    Harness        h;
+    fb::AxesStateT ax;
+    ax.x_limits = std::make_unique<fb::Limits>(0.0, 1.0);
+    ax.y_limits = std::make_unique<fb::Limits>(0.0, std::numeric_limits<double>::quiet_NaN());
+    const uint16_t props[] = {static_cast<uint16_t>(AxesProp::XLimits),
+                              static_cast<uint16_t>(AxesProp::YLimits)};
+    const auto     before  = state_of(*h.ref);
+    std::string    why;
+    EXPECT_FALSE(
+        h.model.set_properties(h.id, ipc::PropertyNode::Axes, 0, 0, props, encode(ax), &why));
+    EXPECT_NE(why.find("finite"), std::string::npos) << why;
+    EXPECT_TRUE(state_of(*h.model.live_figure(h.id)) == before);
 }
 
 namespace

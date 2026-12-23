@@ -11,6 +11,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <system_error>
+#include <utility>
 
 #include "core/config_paths.hpp"
 #include "spectra/logger.hpp"
@@ -338,6 +339,98 @@ void DocumentSession::mark_modified()
 {
     tracker_.mark_modified();
     autosave_.mark_dirty();
+}
+
+// ─── Moving a figure to another window ───────────────────────────────────────
+
+DocumentSession::HandedFigure DocumentSession::hand_over_figure(FigureId id)
+{
+    // Edits made since the last check go along too.
+    const auto now = snapshot();
+    if (tracker_.detect(now))
+        autosave_.mark_dirty();
+
+    HandedFigure out;
+    out.forced = tracker_.is_forced();
+    out.state  = tracker_.take_figure(id);
+    const bool file_left_here =
+        std::any_of(now.figures.begin(),
+                    now.figures.end(),
+                    [&](const auto& f) { return f.first != id && tracker_.was_saved(f.first); });
+    if (!path_.empty() && tracker_.was_saved(id) && !file_left_here)
+    {
+        flush_view_state();
+        out.path           = std::exchange(path_, {});
+        out.others_in_file = tracker_.saved_figure_count() > 1;
+    }
+    else
+    {
+        out.left_file = !path_.empty();
+    }
+    // Work restored after a crash keeps its copy until an autosave has it.
+    if (now.figures.size() <= 1)
+    {
+        out.restored_files = std::exchange(restored_files_, {});
+        out.restored_at    = restored_at_;
+    }
+    return out;
+}
+
+void DocumentSession::hand_over_done()
+{
+    const auto now = snapshot();
+    if (now.figures.empty())
+    {
+        // Everything went to another window: nothing is lost when this closes.
+        path_.clear();
+        tracker_.mark_saved(now);
+        discard_autosave();
+        return;
+    }
+    // Without a file, a tab that went elsewhere is not a change to save.
+    if (path_.empty() && !tracker_.is_modified())
+        tracker_.absorb(now);
+    else
+        tracker_.detect(now);
+    if (tracker_.is_modified())
+        autosave_.mark_dirty();
+    else
+        discard_autosave();
+}
+
+void DocumentSession::adopt_figure(FigureId id, HandedFigure figure)
+{
+    const auto now   = snapshot();
+    const bool alone = now.figures.size() <= 1;
+    const bool took  = path_.empty() && !figure.path.empty();
+    if (took)
+    {
+        path_ = figure.path;
+        tracker_.set_saved_figure(id);
+        view_state_saved();
+    }
+    DocumentTracker::Entry state = figure.state;
+    // Unsaved here unless the file of this window has the figure.
+    if (!path_.empty() && tracker_.was_saved(id))
+        state.unfiled = figure.forced || (took && (figure.others_in_file || !alone));
+    else
+        state.unfiled =
+            state.added || state.unfiled || figure.forced || figure.left_file || !path_.empty();
+    state.added = false;
+    tracker_.put_figure(id, state, now);
+    if (path_.empty() && !tracker_.is_modified())
+        tracker_.absorb(now);
+    else
+        tracker_.detect(now);
+    if (!figure.restored_files.empty())
+    {
+        restored_files_.insert(restored_files_.end(),
+                               figure.restored_files.begin(),
+                               figure.restored_files.end());
+        restored_at_ = std::max(restored_at_, figure.restored_at);
+    }
+    if (tracker_.is_modified())
+        autosave_.mark_dirty();
 }
 
 void DocumentSession::set_ask_untitled(bool ask)

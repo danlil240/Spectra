@@ -420,6 +420,10 @@ set(SPECTRA_UNIT_TESTS
     test_tab_title_fit
     test_embed_annotations_c
     test_embed_properties_c
+    test_figure_handover
+    test_socket_watcher
+    test_figure_clock
+    test_offscreen_png_queue
     test_3d_overlap_gpu
     test_redraw_shown
     test_tab_drag_start

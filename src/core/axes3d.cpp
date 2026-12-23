@@ -46,16 +46,22 @@ Axes3D::~Axes3D() = default;
 
 void Axes3D::xlim(double min, double max)
 {
+    if (!std::isfinite(min) || !std::isfinite(max))
+        return;
     xlim_ = AxisLimits{min, max};
 }
 
 void Axes3D::ylim(double min, double max)
 {
+    if (!std::isfinite(min) || !std::isfinite(max))
+        return;
     ylim_ = AxisLimits{min, max};
 }
 
 void Axes3D::zlim(double min, double max)
 {
+    if (!std::isfinite(min) || !std::isfinite(max))
+        return;
     zlim_ = AxisLimits{min, max};
 }
 

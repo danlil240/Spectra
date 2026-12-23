@@ -18,6 +18,7 @@
 #include "../anim/frame_scheduler.hpp"
 #include "../ipc/codec.hpp"
 #include "../ipc/figure_document.hpp"
+#include "agent/socket_watcher.hpp"
 #include "agent/window_ops.hpp"
 #include "agent/window_replica.hpp"
 #include "agent/window_undo.hpp"
@@ -301,15 +302,17 @@ int main(int argc, char* argv[])
                       << "Options:\n"
                       << "  --socket <path>  Unix socket path to connect to\n"
                       << "  --cascade-index <n>  Offset the window n cascade steps\n"
+                      << "  --window <id>    The backend's window this process is for\n"
                       << "  --version, -v    Print version and exit\n"
                       << "  --help, -h       Show this help\n";
             return 0;
         }
     }
 
-    // Parse --socket <path> and --cascade-index <n> arguments
-    std::string socket_path;
-    int         cascade_index = 0;
+    // Parse --socket <path>, --cascade-index <n> and --window <id> arguments
+    std::string            socket_path;
+    int                    cascade_index = 0;
+    spectra::ipc::WindowId spawned_for   = spectra::ipc::INVALID_WINDOW;
     for (int i = 1; i < argc; ++i)
     {
         const std::string arg = argv[i];
@@ -321,6 +324,17 @@ int main(int argc, char* argv[])
                 return 2;
             }
             socket_path = argv[++i];
+        }
+        else if (arg == "--window")
+        {
+            char* end = nullptr;
+            if (i + 1 < argc)
+                spawned_for = std::strtoull(argv[++i], &end, 10);
+            if (!end || *end != '\0' || end == argv[i])
+            {
+                std::cerr << "[spectra-window] --window requires an integer argument\n";
+                return 2;
+            }
         }
         else if (arg == "--cascade-index")
         {
@@ -387,6 +401,7 @@ int main(int argc, char* argv[])
     {
         spectra::ipc::Message hello_msg;
         hello_msg.header.type        = spectra::ipc::MessageType::HELLO;
+        hello_msg.header.window_id   = spawned_for;
         hello_msg.payload            = spectra::ipc::encode_hello(hello);
         hello_msg.header.payload_len = static_cast<uint32_t>(hello_msg.payload.size());
         if (!conn->send(hello_msg))
@@ -613,6 +628,8 @@ int main(int argc, char* argv[])
 
     frame_state.has_animation = active_figure ? active_figure->has_animation() : false;
 
+    // The UI of the first open window (or the headless one).  Refreshed after
+    // every tick: the window it came from may have closed.
     spectra::WindowUIContext* ui_ctx_ptr          = nullptr;
     spectra::WindowContext*   initial_wctx        = nullptr;
     bool                      ui_built_by_builder = false;
@@ -723,6 +740,32 @@ int main(int argc, char* argv[])
     }
 #endif
 
+    // Knobs from the IPC cache into a window's KnobManager.
+    const auto fill_knobs = [&knob_cache](spectra::KnobManager& km)
+    {
+        for (const auto& ks : knob_cache)
+        {
+            switch (ks.type)
+            {
+                case 0:   // Float
+                    km.add_float(ks.name, ks.value, ks.min_val, ks.max_val, ks.step);
+                    break;
+                case 1:   // Int
+                    km.add_int(ks.name,
+                               static_cast<int>(ks.value),
+                               static_cast<int>(ks.min_val),
+                               static_cast<int>(ks.max_val));
+                    break;
+                case 2:   // Bool
+                    km.add_bool(ks.name, ks.value >= 0.5f);
+                    break;
+                case 3:   // Choice
+                    km.add_choice(ks.name, ks.choices, static_cast<int>(ks.value));
+                    break;
+            }
+        }
+    };
+
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
     if (initial_wctx && initial_wctx->ui_ctx)
     {
@@ -744,35 +787,10 @@ int main(int argc, char* argv[])
         // Sync WindowContext active figure
         initial_wctx->active_figure_id = frame_state.active_figure_id;
 
-        // Reconstruct knobs from IPC cache into the window's KnobManager
-        if (!knob_cache.empty())
-        {
-            auto& km = ui_ctx_ptr->knob_manager;
-            for (const auto& ks : knob_cache)
-            {
-                switch (ks.type)
-                {
-                    case 0:   // Float
-                        km.add_float(ks.name, ks.value, ks.min_val, ks.max_val, ks.step);
-                        break;
-                    case 1:   // Int
-                        km.add_int(ks.name,
-                                   static_cast<int>(ks.value),
-                                   static_cast<int>(ks.min_val),
-                                   static_cast<int>(ks.max_val));
-                        break;
-                    case 2:   // Bool
-                        km.add_bool(ks.name, ks.value >= 0.5f);
-                        break;
-                    case 3:   // Choice
-                        km.add_choice(ks.name, ks.choices, static_cast<int>(ks.value));
-                        break;
-                }
-            }
-        }
+        fill_knobs(ui_ctx_ptr->knob_manager);
 
         // Pre-create a hidden preview window so tab tearoff is instant.
-        window_mgr->warmup_preview_window();
+        window_mgr->request_preview_warmup();
     }
 
 #endif
@@ -881,9 +899,9 @@ int main(int argc, char* argv[])
     std::atomic<bool>                                  pending_topic_list_request{true};
     uint32_t                                           next_topic_req_id = 1;
 
-    if (ui_ctx_ptr)
+    const auto wire_topics_panel = [&](spectra::WindowUIContext& ui)
     {
-        auto& panel = ui_ctx_ptr->topics_panel;
+        auto& panel = ui.topics_panel;
         panel.set_list_request_callback(
             [&pending_topic_list_request]()
             { pending_topic_list_request.store(true, std::memory_order_relaxed); });
@@ -894,15 +912,18 @@ int main(int argc, char* argv[])
                 std::lock_guard<std::mutex> g(pending_topic_subs_mu);
                 pending_topic_subs.push_back(req);
             });
-    }
+    };
+    if (ui_ctx_ptr)
+        wire_topics_panel(*ui_ctx_ptr);
 #endif
 
     // ═══════════════════════════════════════════════════════════════════════
     // Phase 5: Main loop — SessionRuntime + IPC polling
     // ═══════════════════════════════════════════════════════════════════════
 
-    auto last_heartbeat     = std::chrono::steady_clock::now();
     auto heartbeat_interval = std::chrono::milliseconds(heartbeat_ms);
+    // The first one goes at once: it tells the backend that the window opened.
+    auto last_heartbeat = std::chrono::steady_clock::now() - heartbeat_interval;
 
     // Timeline transport sent to the app (SET_ANIM_PLAYBACK) and the IPC
     // figures whose timeline was auto-started once.
@@ -1261,6 +1282,13 @@ int main(int argc, char* argv[])
     }
 #endif
 
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+    // Ends the rest of an idle loop as soon as the backend sends something.
+    std::optional<spectra::agent::SocketWatcher> backend_watcher;
+    if (window_mgr)
+        backend_watcher.emplace(conn->fd(), window_mgr->waker());
+#endif
+
     while (!session.should_exit() && g_running.load(std::memory_order_relaxed))
     {
         // An undo or redo of the last frame that changes a figure's structure
@@ -1498,6 +1526,11 @@ int main(int argc, char* argv[])
             }
         }
 
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+        if (backend_watcher)
+            backend_watcher->arm();
+#endif
+
 #ifdef SPECTRA_USE_IMGUI
         // ── Drain pending Topics-panel IPC requests ──────────────────────
         if (ui_ctx_ptr)
@@ -1588,6 +1621,10 @@ int main(int argc, char* argv[])
             for_each_undo(
                 [](spectra::UndoManager& mgr)
                 { mgr.remove_if([](const spectra::UndoAction& a) { return !a.by_ops; }); });
+            // So do the pointers of the overlays and the input into them.
+            for (const spectra::FigureId id : registry.all_ids())
+                if (spectra::Figure* fig = registry.get(id))
+                    forget_figure(fig);
             all_ids = rebuild_registry_from_cache(registry,
                                                   figure_cache,
                                                   document_cache,
@@ -1716,6 +1753,9 @@ int main(int argc, char* argv[])
                 spectra::ipc::StateDiffPayload diff;
                 for (auto& [name, val] : changes)
                 {
+                    for (auto& ks : knob_cache)
+                        if (ks.name == name)
+                            ks.value = val;
                     spectra::ipc::DiffOp op;
                     op.type    = spectra::ipc::DiffOp::Type::SET_KNOB_VALUE;
                     op.str_val = name;
@@ -1849,6 +1889,23 @@ int main(int argc, char* argv[])
 #endif
                      frame_state);
         active_figure = frame_state.active_figure;
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+        // The tick may have closed the window ui_ctx_ptr belonged to: another
+        // one takes over its knobs and Topics panel.
+        if (window_mgr)
+        {
+            spectra::WindowUIContext* first = window_mgr->first_ui_context();
+            if (first && first != ui_ctx_ptr)
+            {
+                fill_knobs(first->knob_manager);
+    #ifdef SPECTRA_USE_IMGUI
+                wire_topics_panel(*first);
+                pending_topic_list_request.store(true, std::memory_order_relaxed);
+    #endif
+            }
+            ui_ctx_ptr = first;
+        }
+#endif
         if (capture_theme)
         {
             capture_theme.reset();
@@ -1889,6 +1946,11 @@ int main(int argc, char* argv[])
     // ═══════════════════════════════════════════════════════════════════════
 
     SPECTRA_LOG_INFO("window", "Shutting down");
+
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+    backend_watcher.reset();
+#endif
+    png_export.finish_offscreen(registry);
 
     // Notify backend
     send_ipc(*conn, spectra::ipc::MessageType::EVT_WINDOW, session_id, ipc_window_id);

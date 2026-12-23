@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <type_traits>
@@ -54,16 +55,12 @@ class PendingSeriesData
 
     void replace_x(std::span<const float> x)
     {
-        SpinLockGuard guard(lock_);
-        pending_x_.emplace(std::vector<float>(x.begin(), x.end()));
-        set_pending();
+        mutate([&]() { pending_x_.emplace(std::vector<float>(x.begin(), x.end())); });
     }
 
     void replace_y(std::span<const float> y)
     {
-        SpinLockGuard guard(lock_);
-        pending_y_.emplace(std::vector<float>(y.begin(), y.end()));
-        set_pending();
+        mutate([&]() { pending_y_.emplace(std::vector<float>(y.begin(), y.end())); });
     }
 
     // Full replace from the double-precision setters: the data are relative to
@@ -71,29 +68,35 @@ class PendingSeriesData
     // never pairs new data with an old offset.
     void replace_x(std::vector<double>&& x, double offset)
     {
-        SpinLockGuard guard(lock_);
-        pending_x_        = std::move(x);
-        pending_x_offset_ = offset;
-        set_pending();
+        mutate(
+            [&]()
+            {
+                pending_x_        = std::move(x);
+                pending_x_offset_ = offset;
+            });
     }
 
     void replace_y(std::vector<double>&& y, double offset)
     {
-        SpinLockGuard guard(lock_);
-        pending_y_        = std::move(y);
-        pending_y_offset_ = offset;
-        set_pending();
+        mutate(
+            [&]()
+            {
+                pending_y_        = std::move(y);
+                pending_y_offset_ = offset;
+            });
     }
 
     // Full replace with values as the series stores them; its offsets stay.
     void replace_stored(std::vector<double>&& x, std::vector<double>&& y)
     {
-        SpinLockGuard guard(lock_);
-        pending_x_ = std::move(x);
-        pending_y_ = std::move(y);
-        pending_x_offset_.reset();
-        pending_y_offset_.reset();
-        set_pending();
+        mutate(
+            [&]()
+            {
+                pending_x_ = std::move(x);
+                pending_y_ = std::move(y);
+                pending_x_offset_.reset();
+                pending_y_offset_.reset();
+            });
     }
 
     void append(float x, float y) { append_stored(x, y); }
@@ -101,18 +104,14 @@ class PendingSeriesData
     // Append of values relative to the offsets.
     void append_stored(double x, double y)
     {
-        SpinLockGuard guard(lock_);
-        appends_.push_back({x, y, false});
-        set_pending();
+        mutate([&]() { appends_.push_back({x, y, false}); });
     }
 
     // Append of absolute double values (Series::append(double, double)).
     // Made relative to the offsets at commit, where the live ones are known.
     void append_f64(double x, double y)
     {
-        SpinLockGuard guard(lock_);
-        appends_.push_back({x, y, true});
-        set_pending();
+        mutate([&]() { appends_.push_back({x, y, true}); });
     }
 
     // A float threshold is a stored value, a double one a logical x value
@@ -124,9 +123,7 @@ class PendingSeriesData
 
     void trim_to_max_points(size_t max_points)
     {
-        SpinLockGuard guard(lock_);
-        trim_max_points_ = max_points;
-        set_pending();
+        mutate([&]() { trim_max_points_ = max_points; });
     }
 
     // ── Consumer methods (main thread only) ──────────────────────────────
@@ -209,9 +206,20 @@ class PendingSeriesData
 
     // ── Wake callback ────────────────────────────────────────────────────
 
-    // Set a callback invoked (once) when has_pending transitions false→true.
-    // Useful for waking an idle render loop via glfwPostEmptyEvent().
-    void set_wake_fn(std::function<void()> fn) { wake_fn_ = std::move(fn); }
+    // Set a callback invoked (once) when has_pending transitions false→true,
+    // on the producer's thread and without the lock held.  Useful for waking
+    // an idle render loop via glfwPostEmptyEvent().
+    void set_wake_fn(std::function<void()> fn)
+    {
+        auto shared = fn ? std::make_shared<const std::function<void()>>(std::move(fn)) : nullptr;
+        SpinLockGuard guard(lock_);
+        wake_fn_.swap(shared);
+    }
+    bool has_wake_fn() const
+    {
+        SpinLockGuard guard(lock_);
+        return wake_fn_ != nullptr;
+    }
 
    private:
     using Samples   = std::variant<std::vector<float>, std::vector<double>>;
@@ -219,22 +227,28 @@ class PendingSeriesData
 
     void queue_erase(std::optional<Threshold>& erase, Threshold threshold)
     {
-        SpinLockGuard guard(lock_);
-        erase = threshold;
-        set_pending();
+        mutate([&]() { erase = threshold; });
     }
 
-    void set_pending()
+    // Queues an operation under the lock.  The wake callback runs after it is
+    // released: it may take a while (a system call), and commit() and the other
+    // producers would spin for as long.
+    template <typename Op>
+    void mutate(Op&& op)
     {
-        // Transition false→true: invoke wake callback.
-        if (!has_pending_.exchange(true, std::memory_order_release))
+        std::shared_ptr<const std::function<void()>> wake;
         {
-            if (wake_fn_)
-                wake_fn_();
+            SpinLockGuard guard(lock_);
+            op();
+            // Transition false→true: invoke wake callback.
+            if (!has_pending_.exchange(true, std::memory_order_release))
+                wake = wake_fn_;
         }
+        if (wake)
+            (*wake)();
     }
 
-    SpinLock          lock_;
+    mutable SpinLock  lock_;
     std::atomic<bool> has_pending_{false};
 
     // Full-replace buffers.
@@ -257,8 +271,8 @@ class PendingSeriesData
     std::optional<Threshold> erase_after_;
     std::optional<size_t>    trim_max_points_;
 
-    // Wake callback (called outside lock via set_pending).
-    std::function<void()> wake_fn_;
+    // Wake callback, or null.
+    std::shared_ptr<const std::function<void()>> wake_fn_;
 };
 
 }   // namespace spectra

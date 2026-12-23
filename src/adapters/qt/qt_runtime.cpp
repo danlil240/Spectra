@@ -183,7 +183,7 @@ bool QtRuntime::init()
         SPECTRA_LOG_ERROR("qt_runtime", "Failed to initialize Vulkan backend");
         return false;
     }
-    backend_->set_msaa_samples(msaa_setting());
+    backend_->set_msaa_samples(msaa_setting(0, backend_->draws_on_cpu()));
 
     // Adopt the VkInstance into a QVulkanInstance so Qt can use it
     if (!vulkan_instance_)

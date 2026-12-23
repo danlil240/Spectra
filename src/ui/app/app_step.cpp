@@ -152,7 +152,8 @@ App::App(const AppConfig& config) : config_(config)
 #endif
         return;
     }
-    backend_->set_msaa_samples(msaa_setting(config_.msaa));
+    backend_->set_msaa_samples(
+        msaa_setting(config_.msaa, !config_.headless && backend_->draws_on_cpu()));
 
     // Create the App-owned ThemeManager and register it as the active instance
     // so ThemeManager::instance() returns this object instead of the fallback

@@ -577,7 +577,7 @@ int main(int argc, char* argv[])
         SPECTRA_LOG_ERROR("window", "Failed to initialize Vulkan backend");
         return 1;
     }
-    backend->set_msaa_samples(spectra::msaa_setting());
+    backend->set_msaa_samples(spectra::msaa_setting(0, backend->draws_on_cpu()));
 
     // Agent-owned ThemeManager (no App in multiproc mode).
     // Register it as the active instance so ThemeManager::instance() returns

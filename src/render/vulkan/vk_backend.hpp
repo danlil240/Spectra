@@ -221,6 +221,10 @@ class VulkanBackend : public Backend
 
     // Returns true if the Vulkan device has been lost (unrecoverable)
     bool is_device_lost() const override { return device_lost_; }
+    bool draws_on_cpu() const override
+    {
+        return ctx_.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
+    }
 
     struct GpuMemoryStats
     {

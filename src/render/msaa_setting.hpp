@@ -13,14 +13,17 @@ namespace spectra
 inline constexpr uint32_t DEFAULT_MSAA_SAMPLES = 4;
 
 // `configured`, or what SPECTRA_MSAA (1, 2, 4 or 8) says instead, e.g. 1 for a
-// slow GPU.
-inline uint32_t msaa_setting(uint32_t configured = DEFAULT_MSAA_SAMPLES)
+// slow GPU.  Without either (0): the default, but 1 for windows that are drawn
+// without a GPU (`slow_windows`), whose frames would take up to 2.6 times as long.
+inline uint32_t msaa_setting(uint32_t configured = 0, bool slow_windows = false)
 {
     const char* const      env = std::getenv("SPECTRA_MSAA");
     const std::string_view v   = env ? env : "";
     if (v == "1" || v == "2" || v == "4" || v == "8")
         return static_cast<uint32_t>(v[0] - '0');
-    return configured > 0 ? configured : 1;
+    if (configured > 0)
+        return configured;
+    return slow_windows ? 1 : DEFAULT_MSAA_SAMPLES;
 }
 
 }   // namespace spectra

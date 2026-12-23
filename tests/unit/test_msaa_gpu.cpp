@@ -136,10 +136,14 @@ TEST(MsaaSetting, TheEnvironmentOverridesTheConfig)
     set("");
     EXPECT_EQ(msaa_setting(), 4u);
     EXPECT_EQ(msaa_setting(2), 2u);
-    EXPECT_EQ(msaa_setting(0), 1u);
+    // Windows without a GPU are drawn with 1 sample, unless more are asked for.
+    EXPECT_EQ(msaa_setting(0, true), 1u);
+    EXPECT_EQ(msaa_setting(4, true), 4u);
     set("1");
     EXPECT_EQ(msaa_setting(8), 1u);
     set("many");
     EXPECT_EQ(msaa_setting(8), 8u);
+    set("4");
+    EXPECT_EQ(msaa_setting(0, true), 4u);
     set("");
 }

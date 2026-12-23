@@ -74,8 +74,9 @@ struct AppConfig
     std::vector<std::string> addon_args{};
     /// Samples per pixel that smooth the outlines of 3D surfaces, meshes and
     /// filled shapes, on screen and in exports: 1 (off), 2, 4 or 8.  Lowered to
-    /// what the GPU can do.  The SPECTRA_MSAA environment variable overrides it.
-    uint32_t msaa = 4;
+    /// what the GPU can do.  0: 4, but 1 for windows on a computer without a GPU.
+    /// The SPECTRA_MSAA environment variable overrides it.
+    uint32_t msaa = 0;
 };
 
 class SessionRuntime;

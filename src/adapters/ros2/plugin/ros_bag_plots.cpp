@@ -6,8 +6,10 @@
 
 #include <algorithm>
 
+#include "figure_lines.hpp"
 #include "message_introspector.hpp"
 #include "ros_core.hpp"
+#include "ros_live_plots.hpp"
 #include "ros_plugin_bag.hpp"
 
 namespace spectra::adapters::ros2
@@ -19,22 +21,14 @@ namespace
 // The line `instance` and its axes in `figures`, or nulls.
 std::pair<LineSeries*, Axes*> find_line(std::span<Figure* const> figures, uint64_t instance)
 {
-    for (Figure* fig : figures)
-    {
-        if (!fig)
-            continue;
-        for (const auto& ax : fig->axes())
-        {
-            if (!ax)
-                continue;
-            for (const auto& s : ax->series())
-            {
-                if (s && s->instance_id() == instance)
-                    return {dynamic_cast<LineSeries*>(s.get()), ax.get()};
-            }
-        }
-    }
-    return {nullptr, nullptr};
+    std::pair<LineSeries*, Axes*> found{nullptr, nullptr};
+    for_each_line(figures,
+                  [&](LineSeries& line, Axes& ax)
+                  {
+                      if (line.instance_id() == instance)
+                          found = {&line, &ax};
+                  });
+    return found;
 }
 
 }   // namespace
@@ -56,6 +50,20 @@ bool RosBagPlots::busy() const
     return loader_ && loader_->busy();
 }
 
+bool RosBagPlots::shows_bag(const Axes& ax) const
+{
+    if (ax.twin() && shows_bag(*ax.twin()))
+        return true;
+    const std::map<uint64_t, RosPlotSpec>& lines = bag_.lines();
+    return std::any_of(ax.series().begin(),
+                       ax.series().end(),
+                       [&](const auto& s)
+                       {
+                           const auto it = s ? lines.find(s->instance_id()) : lines.end();
+                           return it != lines.end() && !it->second.is_xy();
+                       });
+}
+
 void RosBagPlots::forget_old_bag()
 {
     if (bag_.generation() == bag_generation_)
@@ -66,43 +74,185 @@ void RosBagPlots::forget_old_bag()
     pending_.clear();
 }
 
-LineSeries* RosBagPlots::plot(const std::string& topic,
-                              const std::string& field,
-                              Axes&              ax,
-                              std::string&       error)
+bool RosBagPlots::check(const std::string& topic, std::string& field, std::string& error)
 {
     forget_old_bag();
     const std::string type = topic_type(topic);
     if (type.empty())
     {
         error = topic + " is not in the open bag";
-        return nullptr;
+        return false;
     }
     MessageIntrospector* intr   = core_.introspector();
     const auto           schema = intr ? intr->introspect(type) : nullptr;
     if (!schema)
     {
         error = "The type " + type + " is not available on this machine";
-        return nullptr;
+        return false;
     }
+    if (field.empty())
+        field = default_plot_field(core_, type);
     const std::vector<std::string> numeric = schema->numeric_paths();
     if (std::find(numeric.begin(), numeric.end(), field) == numeric.end())
     {
         error = "No numeric field " + field + " in " + topic;
-        return nullptr;
+        return false;
     }
-    if (!loader_)
-        loader_ = std::make_unique<BagSeriesLoader>(*intr);
+    return true;
+}
 
+bool RosBagPlots::has(const RosPlotSpec& spec) const
+{
+    const std::vector<std::string> topics = spec.topics();
+    return !topics.empty()
+           && std::none_of(topics.begin(),
+                           topics.end(),
+                           [&](const std::string& t) { return topic_type(t).empty(); });
+}
+
+LineSeries* RosBagPlots::plot(const RosPlotSpec& spec, Axes& ax, std::string& error)
+{
     LineSeries& line = ax.line();
-    line.label(topic + "/" + field);
-    if (ax.xlabel().empty())
-        ax.xlabel("Time (s)");
+    if (fill(line, ax, spec, error))
+        return &line;
+    ax.remove_series(ax.series().size() - 1);
+    return nullptr;
+}
 
-    const BagSeriesRequest request{topic, field, TimeSource::Receive};
-    pending_.push_back({line.instance_id(), request});
-    loader_->request(bag_.path(), {request});
-    return &line;
+bool RosBagPlots::fill(LineSeries& line, Axes& ax, const RosPlotSpec& wanted, std::string& error)
+{
+    RosPlotSpec spec = wanted;
+    if (spec.is_expression())
+    {
+        ExpressionSeries    expression;
+        const CompileResult compiled = expression.compile(spec.expression);
+        if (!compiled.ok || spec.inputs.empty()
+            || expression.variables().size() != spec.inputs.size())
+        {
+            error = !compiled.ok ? compiled.error
+                                 : "The expression needs a topic and field for each $variable";
+            return false;
+        }
+        for (ExpressionInput& in : spec.inputs)
+        {
+            if (!check(in.topic, in.field_path, error))
+                return false;
+        }
+    }
+    else if (!check(spec.topic, spec.field, error)
+             || (spec.is_xy() && !check(spec.topic, spec.x_field, error)))
+    {
+        return false;
+    }
+
+    if (line.label().empty() || line.label() == plot_label(wanted))
+        line.label(plot_label(spec));
+    if (ax.xlabel().empty())
+        ax.xlabel(spec.is_xy() ? spec.x_field : "Time (s)");
+    if (spec.is_xy() && ax.ylabel().empty())
+        ax.ylabel(spec.field);
+    line.set_data_binding(plot_binding(spec));
+    request(line.instance_id(), spec);
+    return true;
+}
+
+const RosPlotSpec* RosBagPlots::spec_of(const LineSeries& line) const
+{
+    const auto it = bag_.lines().find(line.instance_id());
+    return it == bag_.lines().end() ? nullptr : &it->second;
+}
+
+void RosBagPlots::request(uint64_t instance, const RosPlotSpec& spec)
+{
+    if (!loader_)
+        loader_ = std::make_unique<BagSeriesLoader>(*core_.introspector());
+    std::erase_if(pending_, [&](const Pending& p) { return p.instance == instance; });
+    bag_.lines()[instance] = spec;
+    Pending p;
+    p.instance = instance;
+    p.spec     = spec;
+    for (const auto& [topic, field] : spec.fields())
+        p.requests.push_back({topic, field, spec.time});
+    p.results.resize(p.requests.size());
+    p.done.resize(p.requests.size(), false);
+    loader_->request(bag_.path(), p.requests);
+    pending_.push_back(std::move(p));
+}
+
+void RosBagPlots::set_time_source(TimeSource source, std::span<Figure* const> figures)
+{
+    forget_old_bag();
+    const std::map<uint64_t, RosPlotSpec> lines = bag_.lines();
+    for (const auto& [instance, spec] : lines)
+    {
+        if (spec.time == source || !find_line(figures, instance).first)
+            continue;
+        RosPlotSpec moved = spec;
+        moved.time        = source;
+        request(instance, moved);
+    }
+}
+
+void RosBagPlots::show(LineSeries& line, Axes& ax, const Pending& read)
+{
+    const RosPlotSpec&  spec = read.spec;
+    std::vector<double> x;
+    std::vector<double> y;
+    if (spec.is_expression())
+    {
+        ExpressionSeries expression;
+        expression.compile(spec.expression);
+        std::vector<ExpressionSeries::InputSeries> inputs;
+        for (const BagSeriesResult& r : read.results)
+            inputs.push_back({r.x, r.y});
+        std::vector<ExpressionPoint> points;
+        expression.evaluate_series(inputs, points);
+        x.reserve(points.size());
+        y.reserve(points.size());
+        for (const ExpressionPoint& p : points)
+        {
+            x.push_back(p.t);
+            y.push_back(p.value);
+        }
+    }
+    else if (spec.is_xy())
+    {
+        // Two fields of one message have one time; a message without one of
+        // them gives no point.
+        const BagSeriesResult& xs = read.results[0];
+        const BagSeriesResult& ys = read.results[1];
+        for (size_t i = 0, j = 0; i < xs.x.size() && j < ys.x.size();)
+        {
+            if (xs.x[i] == ys.x[j])
+            {
+                x.push_back(xs.y[i++]);
+                y.push_back(ys.y[j++]);
+            }
+            else if (xs.x[i] < ys.x[j])
+                ++i;
+            else
+                ++j;
+        }
+    }
+    else
+    {
+        x = read.results[0].x;
+        y = read.results[0].y;
+    }
+    for (double& v : y)
+        v = v * spec.scale + spec.offset;
+    line.set_data_binding(plot_binding(spec));
+    line.set_x(std::span<const double>(x));
+    line.set_y(std::span<const double>(y));
+    // The whole recording, not a following window of live data.
+    for (Axes* a : {&ax, ax.twin_host()})
+    {
+        if (a)
+        {
+            a->presented_buffer(0.0f);
+            a->auto_fit();
+        }
+    }
 }
 
 bool RosBagPlots::tick(std::span<Figure* const> figures, std::string* error)
@@ -112,32 +262,40 @@ bool RosBagPlots::tick(std::span<Figure* const> figures, std::string* error)
         return false;
 
     bool filled = false;
-    for (BagSeriesResult& result : loader_->take_results())
+    for (const BagSeriesResult& result : loader_->take_results())
     {
         // Every line waiting for this field gets it (two plots of one field
         // may share one read).
-        auto waiting =
-            std::stable_partition(pending_.begin(),
-                                  pending_.end(),
-                                  [&](const Pending& p) { return !(p.request == result.request); });
-        for (auto it = waiting; it != pending_.end(); ++it)
+        bool wanted = false;
+        for (auto p = pending_.begin(); p != pending_.end();)
         {
-            if (!result.ok())
+            for (size_t i = 0; i < p->requests.size(); ++i)
+            {
+                if (p->done[i] || !(p->requests[i] == result.request))
+                    continue;
+                wanted        = true;
+                p->done[i]    = true;
+                p->results[i] = result;
+            }
+            const bool failed = std::any_of(p->results.begin(),
+                                            p->results.end(),
+                                            [](const auto& r) { return !r.ok(); });
+            if (!failed && std::find(p->done.begin(), p->done.end(), false) != p->done.end())
+            {
+                ++p;
                 continue;
-            auto [line, ax] = find_line(figures, it->instance);
-            if (!line || !ax)
-                continue;   // closed before its data arrived
-            line->set_x(std::span<const double>(result.x));
-            line->set_y(std::span<const double>(result.y));
-            // The whole recording, not a following window of live data.
-            ax->presented_buffer(0.0f);
-            ax->auto_fit();
-            filled = true;
+            }
+            auto [line, ax] = find_line(figures, p->instance);
+            if (!failed && line && ax)   // else closed before its data arrived
+            {
+                show(*line, *ax, *p);
+                filled = true;
+            }
+            p = pending_.erase(p);
         }
-        if (waiting != pending_.end() && !result.ok() && error)
+        if (wanted && !result.ok() && error)
             *error = "Could not read " + result.request.topic + "/" + result.request.field_path
                      + " from the bag: " + result.error;
-        pending_.erase(waiting, pending_.end());
     }
     return filled;
 }

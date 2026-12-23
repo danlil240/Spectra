@@ -261,8 +261,3 @@ std::string parameter_change_text(const ParamRow& row, double time_offset_s);
 std::string format_qgc_params(std::span<const ULogParameter> params, std::string_view source = {});
 
 }   // namespace spectra::px4
-
-namespace spectra::adapters::px4
-{
-using namespace spectra::px4;
-}

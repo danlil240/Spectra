@@ -21,10 +21,13 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "data/live_gap.hpp"
@@ -49,6 +52,15 @@ class MavlinkLive
         uint32_t                        id = 0;
         std::string                     link;   // the connection string
         std::unique_ptr<px4::Px4Bridge> bridge;
+
+        // The panel's "Message rate" form.
+        struct RateForm
+        {
+            uint16_t target             = 0;    // system << 8 | component
+            uint32_t message            = 30;   // ATTITUDE
+            float    hz                 = 10.0f;
+            double   stop_confirm_until = 0.0;
+        } rate_form;
     };
 
     // What a connection is doing, for the sidebar and the panel.
@@ -107,6 +119,24 @@ class MavlinkLive
                      Axes&              ax,
                      std::string&       error);
 
+    // The same for a field that may not be there yet (a saved layout): the line
+    // stays empty until a connection receives `channel`.  `label` empty: the
+    // default; the samples are multiplied by `scale`.
+    LineSeries& plot_when_received(const std::string& channel,
+                                   const std::string& field,
+                                   Axes&              ax,
+                                   const std::string& label = {},
+                                   float              scale = 1.0f);
+
+    struct LiveField
+    {
+        std::string channel;
+        std::string field;
+        float       scale{1.0f};
+    };
+    // What a series shows; nullopt when it is not a live one.
+    std::optional<LiveField> live_field(const Series& s) const;
+
     // Once per frame for the figure on screen: appends new samples to its live
     // series and drops those older than history_seconds().  Returns the number
     // of samples appended.
@@ -130,8 +160,19 @@ class MavlinkLive
     // much a live series keeps (default 600 s).
     double view_seconds() const { return view_s_; }
     void   set_view_seconds(double s) { view_s_ = s; }
+    // Holds the X window of every live axes where it is; the samples keep
+    // coming.  Off again: they follow the newest data.  Taken over by tick().
+    bool   paused() const { return paused_; }
+    void   set_paused(bool on) { paused_ = on; }
     double history_seconds() const { return history_s_; }
     void   set_history_seconds(double s) { history_s_ = s; }
+
+    // What connections made from now on may send (see Px4Bridge): a ground
+    // station heartbeat (default no) and message rate requests (default yes).
+    void set_default_send_heartbeat(bool on) { send_heartbeat_ = on; }
+    void set_default_rate_requests(bool on) { rate_requests_ = on; }
+    bool default_send_heartbeat() const { return send_heartbeat_; }
+    bool default_rate_requests() const { return rate_requests_; }
 
     // ─── UI ──────────────────────────────────────────────────────────────
 
@@ -147,12 +188,28 @@ class MavlinkLive
     // SPECTRA_USE_IMGUI.
     void draw();
 
+    // Plots a field the user double-clicked in the panel (an empty field: the
+    // whole channel).  Without it the panel only shows the values.
+    using PlotFn = std::function<
+        void(uint32_t connection, const std::string& channel, const std::string& field)>;
+    void set_plot_request(PlotFn fn) { plot_request_ = std::move(fn); }
+
    private:
+    void draw_connection(Connection& c, uint32_t& to_remove);
+    void draw_rate_form(Connection& c, const std::vector<px4::TelemetryChannelInfo>& channels);
+    void draw_channels(Connection& c, const std::vector<px4::TelemetryChannelInfo>& channels);
+    void draw_channel(Connection& c, const px4::TelemetryChannelInfo& channel);
+    // What the panel says about a link that could not be opened.
+    static std::string link_error(const std::string& link, const std::string& error);
+    // Moves the live axes to paused() and view_seconds() when those changed.
+    bool apply_view(std::span<Figure* const> figures);
+
     struct Feed
     {
-        uint32_t        connection = 0;
+        uint32_t        connection = 0;   // 0: the first that receives the channel
         std::string     channel;
         std::string     field;
+        float           scale  = 1.0f;
         uint64_t        cursor = 0;
         LiveGapDetector gap;
         double          last_t   = 0.0;
@@ -169,8 +226,16 @@ class MavlinkLive
     std::vector<px4::TelemetryMessage>       scratch_;
     std::vector<LinkState>                   last_states_;   // seen by tick()
     std::chrono::steady_clock::time_point    last_refresh_{};
-    double                                   view_s_    = 30.0;
-    double                                   history_s_ = 600.0;
+    double                                   view_s_         = 30.0;
+    double                                   history_s_      = 600.0;
+    bool                                     paused_         = false;
+    bool                                     applied_paused_ = false;
+    double                                   applied_view_s_ = 30.0;
+    PlotFn                                   plot_request_;
+    char                                     channel_filter_[64] = {};
+    char                                     message_filter_[64] = {};
+    bool                                     send_heartbeat_     = false;
+    bool                                     rate_requests_      = true;
 
     bool        visible_ = false;
     char        link_buf_[256];

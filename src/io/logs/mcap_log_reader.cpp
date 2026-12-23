@@ -1,6 +1,8 @@
 #include "mcap_log_reader.hpp"
 
 #include <algorithm>
+#include <system_error>
+#include <filesystem>
 #include <numeric>
 #include <unordered_map>
 
@@ -212,8 +214,10 @@ bool McapLogReader::open(const std::string& path)
             problems.push_back(explain_problem(st.message));
     };
 
-    // The summary is optional: without one, readMessages() scans the file.
-    (void)reader.readSummary(mcap::ReadSummaryMethod::AllowFallbackScan, on_problem);
+    // The summary is optional: without one, readMessages() scans the file, so
+    // that is no problem to report.  A scan for the summary first could not be
+    // cancelled.
+    (void)reader.readSummary(mcap::ReadSummaryMethod::NoFallbackScan, [](const mcap::Status&) {});
 
     std::unordered_map<mcap::ChannelId, ChannelState> channels;
     ros2msg::DecodeOptions                            decode_opts;
@@ -254,10 +258,30 @@ bool McapLogReader::open(const std::string& path)
         return s;
     };
 
+    // How far it is: messages read of those the summary counts, or else the
+    // place in the file (messages come in file order).
+    std::error_code ec;
+    const auto      file_size = static_cast<double>(std::filesystem::file_size(path, ec));
+    const uint64_t  total     = reader.statistics() ? reader.statistics()->messageCount : 0;
+    uint64_t        count     = 0;
+
     std::string path_buf;
     auto        messages = reader.readMessages(on_problem);
     for (const auto& mv : messages)
     {
+        if (hooks_.cancel && hooks_.cancel->load(std::memory_order_relaxed))
+        {
+            reader.close();
+            return fail("cancelled");
+        }
+        if (++count; hooks_.bytes_read && !ec)
+        {
+            const uint64_t at =
+                total > 0 ? static_cast<uint64_t>(file_size * static_cast<double>(count)
+                                                  / static_cast<double>(total))
+                          : mv.messageOffset.chunkOffset.value_or(mv.messageOffset.offset);
+            hooks_.bytes_read->store(at, std::memory_order_relaxed);
+        }
         if (!mv.channel)
             continue;
         ChannelState& s = state_for(mv);

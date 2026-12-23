@@ -5,24 +5,40 @@
 #ifdef SPECTRA_USE_IMGUI
 
     #include <algorithm>
+    #include <chrono>
+    #include <cstdio>
     #include <cstring>
     #include <exception>
+    #include <filesystem>
     #include <memory>
+    #include <optional>
     #include <string>
+    #include <unordered_set>
     #include <vector>
 
     #include "adapters/px4/logs/px4_log_helpers.hpp"
+    #include "adapters/px4/logs/px4_presets.hpp"
+    #include "adapters/px4/logs/px4_session.hpp"
+    #include "adapters/px4/logs/px4_timeline.hpp"
+    #include "adapters/px4/px4_launch.hpp"
     #include "adapters/px4/ui/mavlink_live.hpp"
     #include "adapters/px4/ui/mavlink_provider.hpp"
     #include "adapters/px4/ui/px4_log_file_view.hpp"
+    #include "adapters/px4/ui/px4_ulog_binding.hpp"
+    #include <spectra/figure.hpp>
+
     #include "spectra/logger.hpp"
     #include "ui/commands/command_registry.hpp"
     #include "ui/data_sidebar/data_sidebar_model.hpp"
     #include "ui/figures/figure_manager.hpp"
     #include "ui/logs/log_browser_panel.hpp"
+    #include "ui/overlay/toast_queue.hpp"
     #include "ui/shell/panel.hpp"
     #include "ui/shell/panel_registry.hpp"
+    #include "ui/workspace/binding_resolver.hpp"
     #include "ui/workspace/builtin_native_plugins.hpp"
+
+    #include <imgui.h>
 
 namespace spectra::px4
 {
@@ -70,11 +86,29 @@ struct Problem
     }
 };
 
+// What `spectra --addon PX4 ...` (the program spectra-px4) asked for.  Every
+// window of that process looks and behaves like a PX4 viewer; the first one
+// opens the log and the link of the command line.
+struct AppStart
+{
+    Px4AppConfig config;
+    std::string  error;   // a command line that could not be read
+    // What the last run had open; written again as the user changes it.
+    std::string session_path;
+    std::string saved_session;   // as last written
+    bool        done = false;
+    // The window that keeps the session.  When it closes, another one with a
+    // log takes over.
+    const void* keeper = nullptr;
+};
+
 // One window: its live MAVLink connections and everything registered with it.
 class Px4Window
 {
    public:
-    Px4Window(WindowHost& host, Problem& problem) : host_(host), problem_(problem)
+    // `start` is null when Spectra was not started for this add-on.
+    Px4Window(WindowHost& host, Problem& problem, AppStart* start)
+        : host_(host), problem_(problem), start_(start)
     {
         try
         {
@@ -102,7 +136,8 @@ class Px4Window
 
         // ULog files in the Log Browser.
         if (ui::logs::LogBrowserPanel* logs = host_.log_browser())
-            view_factory_ = logs->add_file_view(make_ulog_file_view_factory());
+            view_factory_ = logs->add_file_view(make_ulog_file_view_factory({}, live_fields()));
+        host_.set_ulog_provider(&ulog_binding_);
         drop_target_ = host_.add_canvas_drop_target(
             PX4_FIELD_DRAG_TYPE,
             [this](const void* data, size_t size, Axes* axes)
@@ -116,18 +151,25 @@ class Px4Window
         provider_ = host_.data_sidebar().add_provider(
             std::make_unique<ui::data_sidebar::MavlinkProvider>(&live_));
 
+        live_.set_plot_request(
+            [this](uint32_t connection, const std::string& channel, const std::string& field) {
+                problem_.guard("live plot",
+                               [&] { plot_live(connection, channel, field, nullptr); });
+            });
+
         PanelInfo info;
         info.id       = kMavlinkPanelId;
         info.title    = "MAVLink";
         info.category = kMavlinkPanelSection;
         info.icon     = ui::Icon::Link;
-        info.slot     = ui::shell::DockSlot::Floating;
+        info.slot     = start_ ? ui::shell::DockSlot::Left : ui::shell::DockSlot::Floating;
         panel_        = host_.panels().add_before(
             std::make_unique<CallbackPanel>(std::move(info),
                                             [this](bool* p_open)
                                             {
                                                 live_.set_visible(true);
-                                                live_.draw();
+                                                problem_.guard("MAVLink panel",
+                                                               [&] { live_.draw(); });
                                                 if (p_open && !live_.is_visible())
                                                     *p_open = false;
                                             }),
@@ -145,7 +187,10 @@ class Px4Window
         // New samples of live series on the figure on screen, every frame.
         frame_update_ = host_.add_frame_update(
             [this](Figure& figure)
-            { problem_.guard("live update", [&] { live_.update(figure); }); });
+            {
+                problem_.guard("live update", [&] { live_.update(figure); });
+                problem_.guard("flight mode names", [&] { draw_mode_names(); });
+            });
         // Every pass of the main loop, also while the window is idle: every
         // figure is fed (one in a hidden tab keeps its history), only shown
         // ones ask for a draw.
@@ -154,12 +199,36 @@ class Px4Window
             {
                 bool redraw = false;
                 problem_.guard("live tick", [&] { redraw = background_tick(); });
+                if (start_)
+                    problem_.guard("PX4 viewer", [&] { redraw |= app_tick(); });
                 return redraw;
             });
+
+        if (start_)
+        {
+            host_.set_app_identity("Spectra PX4", [this] { return document_name(); });
+            // Switched on again: the plots of these logs were drawn before.
+            if (ui::logs::LogBrowserPanel* logs = host_.log_browser(); logs && start_->done)
+                for (const auto& f : logs->files())
+                    seen_logs_.insert(f.id);
+            status_segment_ = host_.add_status_segment(
+                [this] { problem_.guard("status", [&] { draw_status(); }); });
+        }
     }
 
     void detach()
     {
+        if (start_)
+        {
+            if (start_->keeper == this)
+            {
+                problem_.guard("session", [&] { save_session_at_close(); });
+                start_->keeper = nullptr;
+            }
+            host_.set_app_identity({}, nullptr);
+            if (status_segment_)
+                host_.remove_status_segment(status_segment_);
+        }
         if (tick_)
             host_.remove_background_tick(tick_);
         if (frame_update_)
@@ -174,13 +243,15 @@ class Px4Window
             host_.remove_welcome_drop_target(welcome_drop_target_);
         if (drop_target_)
             host_.remove_canvas_drop_target(drop_target_);
+        host_.set_ulog_provider(nullptr);
         if (view_factory_)
             if (ui::logs::LogBrowserPanel* logs = host_.log_browser())
                 logs->remove_file_view(view_factory_);
-        tick_ = frame_update_ = welcome_drop_target_ = drop_target_ = view_factory_ = 0;
-        command_registered_                                                         = false;
-        panel_                                                                      = nullptr;
-        provider_                                                                   = nullptr;
+        status_segment_ = tick_ = frame_update_ = welcome_drop_target_ = drop_target_ =
+            view_factory_                                              = 0;
+        command_registered_                                            = false;
+        panel_                                                         = nullptr;
+        provider_                                                      = nullptr;
     }
 
     // A field (or a whole topic) dragged from a ULog panel of the Log Browser,
@@ -195,8 +266,13 @@ class Px4Window
         std::memcpy(&payload, data, sizeof(payload));
         payload.topic[sizeof(payload.topic) - 1] = '\0';
         payload.field[sizeof(payload.field) - 1] = '\0';
-        if (payload.live || payload.topic[0] == '\0')
+        if (payload.topic[0] == '\0')
             return;
+        if (payload.live)
+        {
+            plot_live(payload.source_id, payload.topic, payload.field, axes);
+            return;
+        }
         Px4LogFileView* view = find_px4_file_view(*logs, payload.source_id);
         if (!view)
         {
@@ -204,6 +280,435 @@ class Px4Window
             return;
         }
         view->plot_payload(payload, axes);
+    }
+
+    // A field of a MAVLink channel, or all of them when @p field is empty.
+    void plot_live(uint32_t           connection,
+                   const std::string& channel,
+                   const std::string& field,
+                   Axes*              axes)
+    {
+        ui::logs::LogBrowserPanel* logs = host_.log_browser();
+        const auto*                c    = live_.find(connection);
+        if (!logs || !c)
+            return;
+        const std::vector<std::string> fields =
+            field.empty() ? ui::live::MavlinkLive::channel_fields(*c, channel)
+                          : std::vector<std::string>{field};
+        // One axes for all of them; without one a figure is made.
+        Axes* ax = fields.empty() ? nullptr : logs->axes_for(axes);
+        if (!ax)
+            return;
+        for (const std::string& f : fields)
+        {
+            std::string error;
+            if (!live_.plot(connection, channel, f, *ax, error))
+                host_.toasts().error("Could not plot " + channel, error);
+        }
+    }
+
+    // ─── Started for PX4 (spectra --addon PX4) ───────────────────────────
+
+    const ui::logs::LogBrowserPanel::OpenFile* current_log()
+    {
+        const ui::logs::LogBrowserPanel* logs = host_.log_browser();
+        return logs ? logs->find_file(main_px4_file(*logs)) : nullptr;
+    }
+
+    Px4LogFileView* current_view()
+    {
+        const auto* log = current_log();
+        return log ? find_px4_file_view(*host_.log_browser(), log->id) : nullptr;
+    }
+
+    // How layouts name and draw the live fields of this window.
+    Px4LogFileView::Live live_fields()
+    {
+        Px4LogFileView::Live out;
+        out.describe = [this](const Series& s, AutoPlotField& f)
+        {
+            const auto live = live_.live_field(s);
+            if (!live)
+                return false;
+            f.live  = true;
+            f.topic = live->channel;
+            f.field = live->field;
+            f.scale = live->scale;
+            return true;
+        };
+        out.plot = [this](Axes& ax, const AutoPlotField& f) {
+            live_.plot_when_received(f.topic,
+                                     f.field,
+                                     f.right_axis ? ax.twinx() : ax,
+                                     f.label,
+                                     f.scale);
+        };
+        return out;
+    }
+
+    std::string document_name()
+    {
+        const auto* log = current_log();
+        return log ? log->name : std::string();
+    }
+
+    // Applies the command line once, then draws the usual plots of every ULog
+    // the user opens in this window.
+    bool app_tick()
+    {
+        bool redraw = false;
+        if (!start_->done)
+        {
+            start_->done = true;
+            redraw       = true;
+            apply_start();
+        }
+        ui::logs::LogBrowserPanel* logs = host_.log_browser();
+        if (!logs)
+            return redraw;
+        if (!compare_path_.empty())
+        {
+            if (logs->is_loading(compare_path_))
+                return redraw;
+            take_compare_log(*logs);
+        }
+        std::vector<uint32_t> fresh;
+        for (const auto& f : logs->files())
+            if (seen_logs_.insert(f.id).second)
+                fresh.push_back(f.id);
+        for (const uint32_t id : fresh)
+            if (Px4LogFileView* view = find_px4_file_view(*logs, id))
+            {
+                open_log(*view);
+                redraw = true;
+            }
+        if (!start_->keeper && current_log())
+            start_->keeper = this;
+        if (start_->keeper == this && !start_->session_path.empty())
+            save_session();
+        return redraw;
+    }
+
+    // The plots of a log the user opened: those of the last run for the first
+    // one (another log when the last one is gone), else the usual ones.
+    void open_log(Px4LogFileView& view)
+    {
+        if (compare_with_ != 0)
+            view.set_comparison(std::exchange(compare_with_, 0), nullptr);
+        if (restore_)
+        {
+            const Px4Session last = *std::exchange(restore_, std::nullopt);
+            view.log().set_show_modes(last.show_flight_modes);
+            view.log().set_show_events(last.show_events);
+            if (view.has_time_origin(last.time_origin))
+                view.set_time_origin(last.time_origin);
+            if (Px4LogFileView* other = view.comparison())
+            {
+                if (other->has_time_origin(last.comparison_time_origin))
+                    other->set_time_origin(last.comparison_time_origin);
+                other->set_manual_offset(last.comparison_manual_offset_s);
+            }
+            if (!last.groups.empty() && view.draw_layout("Last session", last.groups))
+                return;
+        }
+        // Drawn for the user, not asked for: a log without these fields opens
+        // with its usual line, not with an error.
+        ui::logs::LogBrowserPanel& logs   = *host_.log_browser();
+        const std::string          status = logs.status();
+        if (!view.apply_preset(default_preset_name()))
+            logs.set_status(status, false);
+    }
+
+    // ─── The last session ────────────────────────────────────────────────
+
+    // Applies what the last run left, unless the command line says otherwise.
+    void load_session(Px4AppConfig& cfg)
+    {
+        std::error_code ec;
+        if (!std::filesystem::exists(start_->session_path, ec))
+            return;   // first start
+        Px4Session  last;
+        std::string error;
+        if (!last.load(start_->session_path, error))
+        {
+            SPECTRA_LOG_WARN("px4", "session ignored: {}", error);
+            host_.toasts().warning("Session not restored", error);
+            return;
+        }
+        if (!cfg.window_from_cli)
+            cfg.time_window_s = last.history_window_s;
+        // The last link is offered again, not opened.
+        std::string link_error;
+        if (const auto link = parse_mavlink_endpoint(last.link, link_error);
+            link && !cfg.link && !cfg.port_from_cli)
+            cfg.link = *link;
+        if (!cfg.send_heartbeat_from_cli)
+            cfg.send_heartbeat = last.send_heartbeat;
+        if (!cfg.rate_requests_from_cli)
+            cfg.rate_requests = last.rate_requests;
+        // A log on the command line takes the place of the last one, and its plots
+        // when some are of a log.  Another comparison starts unaligned.
+        const auto same_file = [](const std::string& a, const std::string& b)
+        {
+            std::error_code differs;
+            return std::filesystem::equivalent(a, b, differs) && !differs;
+        };
+        if (!cfg.compare_file.empty()
+            && !(same_file(cfg.compare_file, last.comparison_file)
+                 && (cfg.ulog_file.empty() || same_file(cfg.ulog_file, last.last_file))))
+        {
+            last.time_origin                = TimeOrigin::Boot;
+            last.comparison_time_origin     = TimeOrigin::Boot;
+            last.comparison_manual_offset_s = 0.0;
+        }
+        if (!cfg.ulog_file.empty())
+        {
+            if (only_live(last.groups))
+                last.groups.clear();
+        }
+        else
+        {
+            if (std::filesystem::exists(last.last_file, ec))
+            {
+                cfg.ulog_file = last.last_file;
+                if (cfg.compare_file.empty() && std::filesystem::exists(last.comparison_file, ec))
+                    cfg.compare_file = last.comparison_file;
+            }
+        }
+        restore_ = std::move(last);
+    }
+
+    static bool only_live(const std::vector<SubplotGroup>& groups)
+    {
+        for (const auto& g : groups)
+            for (const auto& f : g.fields)
+                if (!f.live)
+                    return false;
+        return true;
+    }
+
+    // Plots of live fields alone need no log.
+    void restore_live_plots()
+    {
+        ui::logs::LogBrowserPanel* logs = host_.log_browser();
+        if (!restore_ || !logs || restore_->groups.empty() || !only_live(restore_->groups))
+            return;
+        if (Figure* figure = logs->new_figure("Live"))
+        {
+            plot_px4_layout(*figure, restore_->groups, {nullptr, nullptr, live_fields().plot});
+            restore_.reset();
+        }
+    }
+
+    Px4Session capture_session()
+    {
+        Px4Session s;
+        s.panels_placed = true;
+        // The next start may be in another folder.
+        const auto whole_path = [](const std::string& path)
+        {
+            std::error_code ec;
+            const auto      whole = std::filesystem::absolute(path, ec);
+            return ec ? path : whole.string();
+        };
+        if (const auto* log = current_log())
+            s.last_file = whole_path(log->path);
+        Px4LogFileView* view = current_view();
+        if (view)
+        {
+            s.show_flight_modes = view->log().show_modes();
+            s.show_events       = view->log().show_events();
+            s.time_origin       = view->time_origin();
+            if (const Px4LogFileView* other = view->comparison())
+            {
+                if (const auto* f = host_.log_browser()->find_file(other->file_id()))
+                    s.comparison_file = whole_path(f->path);
+                s.comparison_time_origin     = other->time_origin();
+                s.comparison_manual_offset_s = other->manual_offset();
+            }
+        }
+        s.history_window_s = live_.view_seconds();
+        s.link             = live_.link_text();
+        s.send_heartbeat   = live_.default_send_heartbeat();
+        s.rate_requests    = live_.default_rate_requests();
+        if (!live_.connections().empty())
+        {
+            const auto& c    = *live_.connections().front();
+            s.link           = c.link;
+            s.send_heartbeat = c.bridge->send_heartbeat();
+            s.rate_requests  = c.bridge->rate_requests_allowed();
+        }
+        const auto shown = host_.shown_figures();
+        if (!shown.empty() && shown.front())
+            s.groups =
+                view ? view->layout_of(*shown.front())
+                     : capture_px4_layout(*shown.front(), nullptr, nullptr, live_fields().describe);
+        // The last log did not open (moved, on another drive, cancelled): it and
+        // its plots stay remembered until something else is plotted.
+        if (restore_ && s.groups.empty())
+        {
+            Px4Session kept       = *restore_;
+            kept.panels_placed    = true;
+            kept.history_window_s = s.history_window_s;
+            kept.link             = s.link;
+            kept.send_heartbeat   = s.send_heartbeat;
+            kept.rate_requests    = s.rate_requests;
+            return kept;
+        }
+        return s;
+    }
+
+    // What changed since save_session() last looked.  Not when the plots or the
+    // logs are not there: the window is empty, or was closed while it read them.
+    void save_session_at_close()
+    {
+        const auto* logs = host_.log_browser();
+        if (start_->session_path.empty() || !start_->done || !logs || logs->loading()
+            || host_.shown_figures().empty())
+            return;
+        next_save_ = {};
+        save_session();
+    }
+
+    // Writes the session when it changed, looking once a second.
+    void save_session()
+    {
+        const auto now = std::chrono::steady_clock::now();
+        if (now < next_save_)
+            return;
+        next_save_ = now + std::chrono::seconds(1);
+        // While the last log is read there is nothing to say about it.
+        if (const auto* logs = host_.log_browser(); restore_ && logs && logs->loading())
+            return;
+        const Px4Session s    = capture_session();
+        std::string      text = s.to_json_text();
+        if (text == start_->saved_session)
+            return;
+        std::string error;
+        if (!s.save(start_->session_path, error))
+            SPECTRA_LOG_WARN("px4", "session not saved: {}", error);
+        start_->saved_session = std::move(text);   // also after a failure: not once a second
+    }
+
+    // ─── Overlays ────────────────────────────────────────────────────────
+
+    void draw_mode_names()
+    {
+        const auto* logs = host_.log_browser();
+        if (!logs || logs->files().empty())
+            return;
+        for (const Figure* figure : host_.shown_figures())
+            for (const auto& f : logs->files())
+                if (const Px4LogFileView* view = find_px4_file_view(*logs, f.id); view && figure)
+                    view->draw_mode_names(*figure);
+    }
+
+    void draw_status()
+    {
+        std::vector<StatusItem> items;
+        if (Px4LogFileView* view = current_view())
+        {
+            const auto*           log   = current_log();
+            const Px4LogFileView* other = view->comparison();
+            const auto* b = other ? host_.log_browser()->find_file(other->file_id()) : nullptr;
+            items.push_back({(b ? "A: " : "ULog: ") + log->name, 0});
+            if (b)
+                items.push_back({"B: " + b->name, 0});
+            if (const auto span = px4_log_time_span(view->log().fields().reader()))
+            {
+                char buf[48];
+                std::snprintf(buf, sizeof(buf), "Duration: %.1f s", span->duration_s());
+                items.push_back({buf, 1});
+            }
+        }
+        for (const auto& c : live_.connections())
+            items.push_back({c->link + ": " + ui::live::MavlinkLive::status_text(*c), 0});
+        if (items.empty())
+            return;
+        // Room is left for the frame rate, which follows.
+        const std::string line =
+            fit_status_line(items,
+                            ImGui::GetContentRegionAvail().x - ImGui::GetFontSize() * 5.0f,
+                            [](const std::string& t) { return ImGui::CalcTextSize(t.c_str()).x; });
+        if (!line.empty())
+            ImGui::TextUnformatted(line.c_str());
+    }
+
+    void apply_start()
+    {
+        Px4AppConfig& cfg = start_->config;
+        start_->keeper    = this;
+        if (!start_->session_path.empty())
+            load_session(cfg);
+        // Logs and the link beside the plots, as tabs of one column.  Once: then
+        // they stay where the user puts them.
+        if (!restore_ || !restore_->panels_placed)
+        {
+            if (ui::shell::Panel* logs = host_.panels().find("core.logs"))
+                logs->dock_at(ui::shell::DockSlot::Left, 0.32f);
+            if (panel_)
+                panel_->dock_at(ui::shell::DockSlot::Left, 0.32f);
+        }
+        // The plots drawn now are on screen by then.
+        next_save_ = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+
+        if (!start_->error.empty())
+            host_.toasts().error("The PX4 options were not read", start_->error);
+        for (const std::string& option : cfg.unused_options)
+            SPECTRA_LOG_WARN("px4", "{} has no effect any more", option);
+
+        live_.set_history_seconds(std::max(cfg.time_window_s, live_.history_seconds()));
+        live_.set_view_seconds(cfg.time_window_s);
+
+        const std::string link =
+            cfg.link ? cfg.link->to_string() : "udp://:" + std::to_string(cfg.port);
+        live_.set_link_text(link);
+        live_.set_default_send_heartbeat(cfg.send_heartbeat);
+        live_.set_default_rate_requests(cfg.rate_requests);
+        if (cfg.auto_connect)
+        {
+            std::string error;
+            if (live_.connect(link, error) == 0)
+                host_.toasts().error("Could not connect to " + link, error);
+            live_.set_visible(true);
+            if (panel_)
+                panel_->set_visible(true);
+        }
+
+        ui::logs::LogBrowserPanel* logs = host_.log_browser();
+        if (logs)
+            logs->set_visible(true);
+        // Before the first log: they are read in this order.
+        if (logs && !cfg.compare_file.empty())
+        {
+            compare_path_ = cfg.compare_file;
+            if (logs->open(cfg.compare_file) == ui::logs::LogBrowserPanel::OpenState::Failed)
+            {
+                host_.toasts().error("Could not open " + compare_path_, logs->status());
+                compare_path_.clear();
+            }
+        }
+        if (cfg.ulog_file.empty())
+            restore_live_plots();
+        else if (!host_.open_path(cfg.ulog_file))
+            SPECTRA_LOG_WARN("px4", "could not open {}", cfg.ulog_file);
+    }
+
+    // The log to compare with has been read, or cannot be: it is drawn with the
+    // first log instead of by itself.
+    void take_compare_log(const ui::logs::LogBrowserPanel& logs)
+    {
+        const auto file = std::find_if(logs.files().begin(),
+                                       logs.files().end(),
+                                       [&](const auto& f) { return f.path == compare_path_; });
+        if (file != logs.files().end())
+        {
+            compare_with_ = file->id;
+            seen_logs_.insert(compare_with_);
+        }
+        else
+            host_.toasts().error("Could not open " + compare_path_, logs.status());
+        compare_path_.clear();
     }
 
     bool background_tick()
@@ -236,6 +741,19 @@ class Px4Window
 
     WindowHost& host_;
     Problem&    problem_;
+    AppStart*   start_;
+    // Logs whose plots were drawn, by their id in the Log Browser.
+    std::unordered_set<uint32_t>          seen_logs_;
+    std::string                           compare_path_;       // log B while it is read
+    uint32_t                              compare_with_ = 0;   // log B of the next log opened
+    std::optional<Px4Session>             restore_;            // for the first log opened
+    std::chrono::steady_clock::time_point next_save_{};
+    // Layouts with ulog:// bindings read the current log.
+    Px4UlogBindingProvider ulog_binding_{[this]() -> Px4LogFields
+                                         {
+                                             const Px4LogFileView* view = current_view();
+                                             return view ? view->log().fields() : Px4LogFields{};
+                                         }};
     // Outlives the registrations above: detach() runs before it is destroyed.
     ui::live::MavlinkLive           live_;
     ui::data_sidebar::DataProvider* provider_            = nullptr;
@@ -247,15 +765,30 @@ class Px4Window
     uint64_t                        welcome_drop_target_ = 0;
     uint64_t                        frame_update_        = 0;
     uint64_t                        tick_                = 0;
+    uint64_t                        status_segment_      = 0;
 };
 
 class Px4Plugin final : public NativePlugin
 {
    public:
+    Px4Plugin(const std::optional<std::vector<std::string>>& launch_args,
+              const std::string&                             config_dir)
+    {
+        if (!launch_args)
+            return;
+        start_         = std::make_unique<AppStart>();
+        start_->config = parse_px4_args(*launch_args, start_->error);
+        if (!config_dir.empty())
+            start_->session_path =
+                (std::filesystem::path(config_dir) / "px4_session.json").string();
+    }
+
     void attach_window(WindowHost& window) override
     {
-        problem_.guard("window setup",
-                       [&] { windows_.push_back(std::make_unique<Px4Window>(window, problem_)); });
+        problem_.guard(
+            "window setup",
+            [&]
+            { windows_.push_back(std::make_unique<Px4Window>(window, problem_, start_.get())); });
     }
 
     void detach_window(WindowHost& window) override
@@ -278,14 +811,15 @@ class Px4Plugin final : public NativePlugin
 
    private:
     Problem                                 problem_;   // outlives the windows
+    std::unique_ptr<AppStart>               start_;     // so does this
     std::vector<std::unique_ptr<Px4Window>> windows_;
 };
 
 }   // namespace
 
-NativePluginCreateResult create_px4_plugin(NativePluginHost& /*host*/)
+NativePluginCreateResult create_px4_plugin(NativePluginHost& host)
 {
-    return {std::make_unique<Px4Plugin>(), {}};
+    return {std::make_unique<Px4Plugin>(host.launch_args(kPx4PluginName), host.config_dir()), {}};
 }
 
 void register_px4_builtin_plugin()

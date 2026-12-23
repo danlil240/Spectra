@@ -152,12 +152,10 @@ class DocumentSession
     // returns true.  The answer counts for that close / quit attempt only:
     // after a cancelled multi-window quit, a later close asks again.
     bool confirm_close_window(std::function<void()> close_again, uint64_t attempt = 0);
-    // An application whose window is not a .spectra document (it keeps its
-    // own session file and has no File > Save) turns the document off:
-    // confirm_close_window() then always lets the window close, no
-    // crash-recovery copy is written and none is offered.
-    void set_document_enabled(bool enabled);
-    bool document_enabled() const { return document_enabled_; }
+    // False: a window that never had a file closes without asking (a viewer of
+    // logs or live data) and keeps no crash-recovery copy.  With a file, unsaved
+    // changes are asked about.
+    void set_ask_untitled(bool ask);
     // Resolves the open prompt (Save runs save()).
     bool resolve_prompt(UnsavedChangesPrompt::Choice choice);
 
@@ -203,8 +201,8 @@ class DocumentSession
     // Parses the pid out of "autosave-<pid>-<token>.spectra" (-1 if not one).
     static int64_t autosave_pid(const std::string& file_name);
     static bool    process_alive(int64_t pid);
-    // <config dir>/autosave/<program>: each program (spectra, spectra-px4, an
-    // example, ...) recovers only its own work, never another program's.
+    // <config dir>/autosave/<program>: each program (spectra, an example,
+    // ...) recovers only its own work, never another program's.
     static std::string default_autosave_dir();
     static std::string autosave_dir_for(std::string_view program);
     // Executable base name without extension, reduced to [A-Za-z0-9._-]
@@ -244,6 +242,8 @@ class DocumentSession
    private:
     DocumentTracker::Snapshot snapshot() const;
     void                      toast_error(const std::string& title, const std::string& detail);
+    // A viewer's window without a file: nothing of the user's to lose.
+    bool viewer_document() const { return !ask_untitled_ && path_.empty(); }
 
     DocumentTracker           tracker_;
     UnsavedChangesPrompt      prompt_;
@@ -253,7 +253,7 @@ class DocumentSession
     bool                      autosave_enabled_        = false;
     bool                      close_confirmed_         = false;
     uint64_t                  close_confirmed_attempt_ = 0;   // the attempt it was given for
-    bool                      document_enabled_        = true;
+    bool                      ask_untitled_            = true;
     bool                      recovery_checked_        = false;
     std::vector<std::string>  recovery_files_;
     std::vector<RecoveryInfo> recovery_infos_;

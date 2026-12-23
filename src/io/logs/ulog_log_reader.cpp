@@ -99,6 +99,7 @@ bool ULogLogReader::open(const std::string& path)
     path_ = path;
 
     source_ = &reader_;
+    reader_.set_load_hooks(hooks_.bytes_read, hooks_.cancel);
     if (!reader_.open(path))
         return fail(reader_.last_error());
 

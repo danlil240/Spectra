@@ -439,11 +439,16 @@ std::string BagReader::detect_storage_id(const std::string& path)
     if (ext == ".mcap")
         return "mcap";
 
-    // If it's a directory, look for metadata.yaml to detect format.
-    if (fs::is_directory(p))
+    // A bag folder: what its files are.  rosbag2 opens the storage it is told,
+    // whatever metadata.yaml says.
+    std::error_code ec;
+    if (fs::is_directory(p, ec))
     {
-        // Default to sqlite3 for bag directories (most common Humble default).
-        // rosbag2_cpp will detect the actual format from metadata.yaml.
+        for (const auto& entry : fs::directory_iterator(p, ec))
+        {
+            if (entry.path().extension() == ".mcap")
+                return "mcap";
+        }
         return "sqlite3";
     }
 

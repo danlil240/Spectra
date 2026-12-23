@@ -373,7 +373,7 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
              SPECTRA_LOG_INFO("help", std::string("Opening documentation: ") + url);
          }});
 
-    // ─── Help > About Spectra (spectra-px4 and spectra-ros name themselves) ─
+    // ─── Help > About Spectra ─────────────────────────────────────────────
     cmds.push_back({"help.about",
                     "About Spectra",
                     "",

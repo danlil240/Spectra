@@ -69,6 +69,9 @@ struct AppConfig
     /// window (`spectra data.csv flight.ulg`): CSV/TSV open the column picker,
     /// ULog/MCAP the log browser, .spectra layouts like open_layout.
     std::vector<std::string> open_files{};
+    /// Add-on to start for and its arguments (`spectra --addon NAME ARGS...`):
+    /// the first element is the add-on's name.  Empty = none.
+    std::vector<std::string> addon_args{};
 };
 
 class SessionRuntime;

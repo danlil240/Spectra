@@ -3,7 +3,7 @@
 // "Show Spectrum" / "Show Spectrogram" of a plotted series in the main app:
 // the series' x is its time in a SpectrumTimeUnit (seconds unless told
 // otherwise), and the result opens in a new figure.  The data step is
-// math/spectrum_view.hpp, shared with spectra-px4.
+// math/spectrum_view.hpp.
 
 #include <spectra/fwd.hpp>
 #include <spectra/figure.hpp>

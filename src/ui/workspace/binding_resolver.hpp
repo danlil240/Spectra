@@ -13,6 +13,8 @@
 //             window without one reports the binding as unresolved.
 // The providers are interfaces so tests can use fakes.
 
+#include <functional>
+#include <map>
 #include <span>
 #include <spectra/fwd.hpp>
 #include <string>
@@ -117,14 +119,22 @@ class UlogBindingProvider
                                     Series&            series) = 0;
 };
 
+// Fills the empty @p series on axes @p axes_index of @p figure_id from an
+// add-on's own kind of source, or arranges that it is filled later.
+using BindingFn = std::function<
+    BindingResult(const std::string& uri, Series& series, FigureId figure_id, uint32_t axes_index)>;
+// Add-ons' URI schemes without "://" ("ros").
+using BindingFns = std::map<std::string, BindingFn, std::less<>>;
+
 class BindingResolver
 {
    public:
     // Any provider may be null: bindings of that kind are then unresolved.
     BindingResolver(TopicBindingProvider* topics,
                     CsvBindingProvider*   csv,
-                    UlogBindingProvider*  ulog = nullptr)
-        : topics_(topics), csv_(csv), ulog_(ulog)
+                    UlogBindingProvider*  ulog   = nullptr,
+                    const BindingFns*     addons = nullptr)
+        : topics_(topics), csv_(csv), ulog_(ulog), addons_(addons)
     {
     }
 
@@ -141,6 +151,7 @@ class BindingResolver
     TopicBindingProvider* topics_ = nullptr;
     CsvBindingProvider*   csv_    = nullptr;
     UlogBindingProvider*  ulog_   = nullptr;
+    const BindingFns*     addons_ = nullptr;
 };
 
 // Applies saved transform steps (DataTransform types; disabled steps and

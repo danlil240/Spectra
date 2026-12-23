@@ -1,0 +1,59 @@
+#pragma once
+
+// The ROS segment of the status bar, as text.
+
+#include <cstddef>
+#include <cstdio>
+#include <string>
+
+namespace spectra::adapters::ros2
+{
+
+struct RosStatus
+{
+    bool        running{false};   // the node's executor spins
+    std::string node;             // "/spectra_ros"
+    bool        sim_time{false};
+    std::string bag;   // name of the open bag, empty when none
+    bool        bag_playing{false};
+    double      playhead_s{0.0};
+    double      duration_s{0.0};
+    bool        recording{false};
+    double      recorded_s{0.0};
+    size_t      recorded_messages{0};
+    size_t      waiting{0};   // plots whose topic nobody publishes yet
+};
+
+inline std::string ros_status_text(const RosStatus& s)
+{
+    std::string out = s.running ? "ROS " + s.node : std::string("ROS stopped");
+    if (s.sim_time)
+        out += "  |  sim time";
+    if (!s.bag.empty())
+    {
+        char buf[64];
+        std::snprintf(buf,
+                      sizeof(buf),
+                      " %.1f / %.1f s%s",
+                      s.playhead_s,
+                      s.duration_s,
+                      s.bag_playing ? "" : " (paused)");
+        out += "  |  " + s.bag + buf;
+    }
+    if (s.recording)
+    {
+        char buf[64];
+        std::snprintf(buf,
+                      sizeof(buf),
+                      "  |  REC %.0f s, %zu messages",
+                      s.recorded_s,
+                      s.recorded_messages);
+        out += buf;
+    }
+    if (s.waiting > 0)
+        out += "  |  waiting for " + std::to_string(s.waiting)
+               + (s.waiting == 1 ? " topic" : " topics");
+    return out;
+}
+
+}   // namespace spectra::adapters::ros2

@@ -1,7 +1,7 @@
 #pragma once
 
 // Derived signals of spectra-px4: plotted "fields" that are computed from
-// logged fields.  No ImGui, no plot manager: the math takes spans and returns
+// logged fields.  No ImGui: the math takes spans and returns
 // vectors, so it is tested directly.
 //
 // Naming.  A derived signal is a pseudo-field of the topic it describes, so it
@@ -220,8 +220,3 @@ bool evaluate_formula(const ParsedFormula&                              formula,
                       std::string&                                      error);
 
 }   // namespace spectra::px4
-
-namespace spectra::adapters::px4
-{
-using namespace spectra::px4;
-}

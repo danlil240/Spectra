@@ -11,8 +11,8 @@
 //
 // Threading
 //   request(), cancel(), take_results() and the other public calls are made
-//   from one thread (the UI thread).  The worker never touches ImGui, Series
-//   or SubplotManager; it only fills BagSeriesResult objects and publishes them
+//   from one thread (the UI thread).  The worker never touches ImGui or
+//   Series; it only fills BagSeriesResult objects and publishes them
 //   under a mutex.  The UI thread collects them with take_results() once per
 //   frame.  The worker is joined by cancel() and the destructor.
 //

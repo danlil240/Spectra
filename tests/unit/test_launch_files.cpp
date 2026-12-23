@@ -9,7 +9,9 @@
 #include <string>
 #include <vector>
 
+#include "env_guard.hpp"
 #include "ui/app/launch_files.hpp"
+#include "ui/app/run_mode.hpp"
 #include "ui/workspace/native_plugin_manifest.hpp"
 #include "ui/figures/empty_axes_hint.hpp"
 
@@ -102,6 +104,22 @@ TEST(LaunchArgs, HelpNamesTheMenuItemsThatExist)
 TEST(LaunchArgs, KnownDialogFlagIsAccepted)
 {
     EXPECT_TRUE(parse({"--no-native-dialogs"}).warnings.empty());
+}
+
+TEST(LaunchArgs, AddonTakesTheRestOfTheLine)
+{
+    const LaunchArgs a = parse({"--addon", "PX4", "--connect", "udp:14550", "--help", "a.ulg"});
+    EXPECT_TRUE(a.error.empty()) << a.error;
+    EXPECT_EQ(a.addon, "PX4");
+    EXPECT_EQ(a.addon_args,
+              (std::vector<std::string>{"--connect", "udp:14550", "--help", "a.ulg"}));
+    EXPECT_FALSE(a.show_help);
+    EXPECT_TRUE(a.files.empty());
+
+    EXPECT_FALSE(parse({"--addon"}).error.empty());
+    EXPECT_FALSE(parse({"--addon", "--connect"}).error.empty());
+    EXPECT_TRUE(same_addon_name("PX4", "px4"));
+    EXPECT_FALSE(same_addon_name("PX4", "PX"));
 }
 
 TEST(LaunchArgs, DoubleDashMakesEverythingAFile)
@@ -314,6 +332,16 @@ TEST(LaunchFiles, Ros2SqliteBagsGetAHint)
     EXPECT_EQ(r.warnings[1].find("spectra-ros"), std::string::npos) << r.warnings[1];
 }
 
+TEST(LaunchAddon, SaysWhyItCannotStart)
+{
+    NativePluginManifest ros;
+    ros.name             = "ROS 2";
+    const auto rejection = [](const NativePluginManifest&) { return std::string("needs jazzy"); };
+    EXPECT_EQ(addon_unavailable_text("ros 2", {ros}, rejection),
+              "the add-on ROS 2 cannot start: needs jazzy");
+    EXPECT_EQ(addon_unavailable_text("PX4", {ros}, rejection), "the add-on PX4 is not installed");
+}
+
 TEST(EmptyAxesHint, ShownOnlyForLargeAxesWithoutSeries)
 {
     Figure fig(FigureConfig{800, 600});
@@ -329,4 +357,18 @@ TEST(EmptyAxesHint, ShownOnlyForLargeAxesWithoutSeries)
     const std::vector<float> y = {1.0f, 2.0f};
     ax.line(x, y);
     EXPECT_FALSE(axes_shows_empty_hint(ax));
+}
+
+TEST(RunMode, AnAddOnsCommandLineIgnoresTheSocketVariable)
+{
+    spectra::test::set_env("SPECTRA_SOCKET", "/tmp/spectra-somewhere.sock");
+    EXPECT_TRUE(runs_through_backend({}));
+    AppConfig addon;
+    addon.addon_args = {"px4", "flight.ulg"};
+    EXPECT_FALSE(runs_through_backend(addon));
+    addon.socket_path = "/tmp/spectra-asked-for.sock";
+    EXPECT_TRUE(runs_through_backend(addon));
+
+    spectra::test::unset_env("SPECTRA_SOCKET");
+    EXPECT_FALSE(runs_through_backend({}));
 }

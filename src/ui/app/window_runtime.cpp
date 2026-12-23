@@ -1222,14 +1222,8 @@ bool WindowRuntime::render(WindowUIContext& ui_ctx, FrameState& fs, FrameProfile
         if (profiler)
             profiler->begin_stage("cmd_record");
 #ifdef SPECTRA_USE_IMGUI
-        // Decide whether Vulkan figure content (axes, gridlines, series) should
-        // be rendered.  Adapter shells may suppress the ImGui canvas overlay
-        // (set_canvas_visible(false)) while still enabling Vulkan rendering
-        // via set_render_figure_enabled(true).
-        const bool render_canvas = !ui_ctx.imgui_ui || ui_ctx.imgui_ui->is_canvas_visible()
-                                   || ui_ctx.imgui_ui->is_render_figure_enabled();
         auto& dock_system = ui_ctx.dock_system;
-        if (render_canvas && active_figure && dock_system.is_split())
+        if (active_figure && dock_system.is_split())
         {
             uint32_t sw_u       = backend_.swapchain_width();
             uint32_t sh_u       = backend_.swapchain_height();
@@ -1264,7 +1258,7 @@ bool WindowRuntime::render(WindowUIContext& ui_ctx, FrameState& fs, FrameProfile
                 }
             }
         }
-        else if (render_canvas && active_figure)
+        else if (active_figure)
         {
             active_figure->config_.width  = backend_.swapchain_width();
             active_figure->config_.height = backend_.swapchain_height();
@@ -1287,9 +1281,9 @@ bool WindowRuntime::render(WindowUIContext& ui_ctx, FrameState& fs, FrameProfile
         if (profiler)
             profiler->end_stage("cmd_record");
 
-            // Invoke scene render callback — allows adapter shells (spectra-ros)
-            // to issue GPU draw calls for 3D scene content during the active
-            // Vulkan render pass, before ImGui overlays.
+            // Scene render callbacks — let an add-on (the ROS 2 one) issue GPU
+            // draw calls for 3D scene content during the active Vulkan render
+            // pass, before ImGui overlays.
 #ifdef SPECTRA_USE_IMGUI
         if (ui_ctx.imgui_ui)
         {
@@ -1303,7 +1297,7 @@ bool WindowRuntime::render(WindowUIContext& ui_ctx, FrameState& fs, FrameProfile
         // The ImGui canvas ##window uses NoBackground so it won't overwrite text.
         // Split view already flushes text per pane above; a second flush is redundant.
 #ifdef SPECTRA_USE_IMGUI
-        if (render_canvas && !(dock_system.is_split() && active_figure))
+        if (!(dock_system.is_split() && active_figure))
 #endif
         {
             auto sw = static_cast<float>(backend_.swapchain_width());

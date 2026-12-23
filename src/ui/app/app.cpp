@@ -10,6 +10,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/logger.hpp>
 
+#include "ui/app/run_mode.hpp"
 #include "ui/app/window_png_export.hpp"
 #include "ui/app/window_ui_context.hpp"
 #include "ui/figures/figure_manager.hpp"
@@ -191,14 +192,7 @@ void App::run()
         }
     } restore_signals{restore_sigint, restore_sigterm};
 
-    bool multiproc = !config_.socket_path.empty();
-    if (!multiproc)
-    {
-        const char* env = std::getenv("SPECTRA_SOCKET");
-        multiproc       = ((env != nullptr) && env[0] != '\0');
-    }
-
-    if (multiproc)
+    if (runs_through_backend(config_))
         run_multiproc();
     else
         run_inproc();

@@ -14,6 +14,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string>
 #include <utility>
@@ -27,6 +28,7 @@ namespace spectra
 {
 class Axes;
 class Figure;
+class ImageSeries;
 class LineSeries;
 class Series;
 }   // namespace spectra
@@ -95,20 +97,52 @@ std::pair<int, int> px4_auto_plot_grid(int n);
 struct Px4PresetPlot
 {
     // One per field series drawn on a time axis (Time subplots), for the
-    // decorations and for CSV export.
+    // decorations, for CSV export and for saving the layout.
     struct Field
     {
         Series*     series{nullptr};
         std::string topic;
         std::string path;
         uint8_t     multi_id{0};
+        uint8_t     log_id{0};   // 1: read from the comparison log
+        float       scale{1.0f};
+    };
+    // A Spectrogram's image; its X extent is log time.
+    struct Spectrogram
+    {
+        ImageSeries* image{nullptr};
+        double       t0{0.0}, t1{0.0}, f0{0.0}, f1{0.0};
+        uint8_t      log_id{0};
+    };
+    // A subplot that shows something else than its fields over time.
+    struct Derived
+    {
+        Axes*        axes{nullptr};
+        SubplotGroup group;   // keys only
     };
     std::vector<Field>       fields;
+    std::vector<Spectrogram> spectrograms;
+    std::vector<Derived>     derived;
     std::vector<Axes*>       time_axes;    // the subplots on the log's time axis
     size_t                   groups{0};    // subplots drawn
     size_t                   missing{0};   // preset fields this log does not hold
     std::vector<std::string> warnings;     // e.g. a field too short for a spectrum
 };
+
+// Where the fields of a layout come from.  Any may be missing.
+struct Px4PlotSources
+{
+    const Px4LogFields* log{nullptr};
+    // A second log drawn against the first: fields with log_id 1 read it, and a
+    // layout that names none gets each of its time fields once more from it.
+    const Px4LogFields* comparison{nullptr};
+    // Takes the live fields, each with the axes it goes on; without it they are
+    // left out.
+    std::function<void(Axes&, const AutoPlotField&)> live;
+};
+
+// Legend prefix of the fields of the comparison log.
+inline constexpr const char* kComparisonPrefix = "B: ";
 
 // Draws `groups` (a preset, see px4_presets.hpp) into the empty `figure`: the
 // fields are resolved against `log` (missing ones are dropped and counted, an
@@ -119,6 +153,18 @@ struct Px4PresetPlot
 Px4PresetPlot plot_px4_preset(Figure&                   figure,
                               std::vector<SubplotGroup> groups,
                               const Px4LogFields&       log);
+Px4PresetPlot plot_px4_layout(Figure&                   figure,
+                              std::vector<SubplotGroup> groups,
+                              const Px4PlotSources&     sources);
+// One group into `ax`, an empty subplot.  `out.groups` is 0 when it has no data.
+Px4PresetPlot plot_px4_group(Axes& ax, SubplotGroup group, const Px4PlotSources& sources);
+
+// The keys and the look of a field or a group, without samples.
+AutoPlotField px4_field_key(const AutoPlotField& f);
+SubplotGroup  px4_group_keys(const SubplotGroup& g);
+
+// North over East of the local position, with its setpoint when it is logged.
+SubplotGroup px4_trajectory_group(const Px4LogFields& log);
 
 // ─── Navigation ──────────────────────────────────────────────────────────
 
@@ -126,8 +172,3 @@ Px4PresetPlot plot_px4_preset(Figure&                   figure,
 void center_axes_on(std::span<Axes* const> axes, double t);
 
 }   // namespace spectra::px4
-
-namespace spectra::adapters::px4
-{
-using namespace spectra::px4;
-}

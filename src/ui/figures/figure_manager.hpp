@@ -120,7 +120,8 @@ class FigureManager
 
     // Queue operations (safe to call from callbacks)
     // `on_created` (optional) is called once with the new figure's id when
-    // the queued figure has been created.
+    // the queued figure has been created.  Each call with one makes a figure of
+    // its own; the calls without one of a frame make one figure.
     void queue_create(std::function<void(FigureId)> on_created = {});
     void queue_close(FigureId index);
     // Like queue_close(), but closing the last figure leaves the window empty

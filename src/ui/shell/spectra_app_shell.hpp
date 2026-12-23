@@ -6,6 +6,7 @@
     #include <memory>
     #include <optional>
     #include <string>
+    #include <unordered_set>
     #include <string_view>
     #include <vector>
 
@@ -47,12 +48,17 @@ class SpectraAppShell : public AppShell
     // start page, where ImGuiIntegration draws the core panels itself.
     void        draw_extension_panels();
     static bool is_core_panel_id(std::string_view id);
+    static bool may_dock(const Panel& panel);
 
     // ── Dock space for plugin panels ───────────────────────────────────
-    // True while a visible non-core panel docks (slot Left/Right/Bottom).
+    // True while a visible panel docks: a non-core one with slot
+    // Left/Right/Bottom, or any after Panel::dock_at().
     // Only then does the window get a dock space; otherwise its layout is
     // exactly the classic one.
     bool wants_dock_space() const;
+    // Docks the core panel @p id if Panel::dock_at() asked for it.  For the
+    // start page, which draws those panels itself; call right before drawing.
+    void prepare_core_dock(std::string_view id);
     // Turns docking on and submits the dock space over @p workspace.  The
     // canvas keeps the central node; returns its rect (nullopt without
     // docking support).  Call before any panel is drawn in the frame.
@@ -140,6 +146,8 @@ class SpectraAppShell : public AppShell
     uint64_t                    bound_panels_revision_ = 0;
     unsigned int                main_dockspace_id_     = 0;
     std::array<unsigned int, 3> slot_nodes_{};   // Left, Right, Bottom
+    // Panels with a dock_share() that were put in their place.
+    std::unordered_set<std::string> placed_panels_;
 };
 
 /// Nav rail with core tool-mode buttons + registry panel toggles (Vision icon+label style).

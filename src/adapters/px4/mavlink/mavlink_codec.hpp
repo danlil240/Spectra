@@ -99,8 +99,3 @@ std::vector<uint8_t> encode_set_message_interval(uint8_t  seq,
                                                  int32_t  interval_us);
 
 }   // namespace spectra::px4
-
-namespace spectra::adapters::px4
-{
-using namespace spectra::px4;
-}

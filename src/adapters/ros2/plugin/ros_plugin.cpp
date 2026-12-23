@@ -3,12 +3,15 @@
 #include <algorithm>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <rclcpp/rclcpp.hpp>
 #include <stdexcept>
 #include <system_error>
+#include <utility>
 
 #include "ros_bag_log_reader.hpp"
 #include "ros_plugin_window.hpp"
+#include "ros_session.hpp"
 #include "ui/app/file_open_handlers.hpp"
 #include "spectra/build_id.hpp"
 #include "ui/workspace/plugin_api.hpp"
@@ -20,6 +23,30 @@ namespace
 {
 // The process's ROS work runs at most this often, however many windows tick.
 constexpr std::chrono::milliseconds kProcessTickPeriod{4};
+
+constexpr const char* kSessionExtension = "spectra-ros-session";
+
+constexpr std::chrono::seconds kAutosavePeriod{5};
+
+// Most lost lines were closed for good: the oldest are forgotten.
+constexpr size_t kMaxLostLines = 1000;
+
+// Never leaves a half-written file under `path`.
+bool write_text(const std::string& path, const std::string& text)
+{
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+    const std::string part = path + ".tmp";
+    {
+        std::ofstream out(part, std::ios::binary | std::ios::trunc);
+        out << text;
+        out.close();
+        if (!out)
+            return false;
+    }
+    std::filesystem::rename(part, path, ec);
+    return !ec;
+}
 }   // namespace
 
 NativePluginCreateResult RosPlugin::create(NativePluginHost& host)
@@ -62,15 +89,29 @@ bool RosPlugin::start()
         "ROS 2",
         [&]
         {
+            RosCoreConfig cfg;
+            cfg.node_name = "spectra";
+            std::vector<const char*> argv{"spectra"};
+            if (const auto args = host_.launch_args(kName))
+            {
+                start_           = parse_ros_start_args(*args);
+                cfg.node_name    = start_->config.node_name;
+                cfg.use_sim_time = start_->config.sim_time;
+                for (const std::string& arg : start_->config.ros_args)
+                    argv.push_back(arg.c_str());
+            }
+            const std::vector<std::string> favorites = RosSessionManager().load_favorites();
+            favorites_.insert(favorites.begin(), favorites.end());
             // Without signal handlers: Ctrl+C stays the app's.
             if (!rclcpp::ok())
             {
-                rclcpp::init(0, nullptr, rclcpp::InitOptions(), rclcpp::SignalHandlerOptions::None);
+                rclcpp::init(static_cast<int>(argv.size()),
+                             argv.data(),
+                             rclcpp::InitOptions(),
+                             rclcpp::SignalHandlerOptions::None);
                 started_rclcpp_ = true;
             }
-            RosCoreConfig cfg;
-            cfg.node_name = "spectra";
-            core_         = std::make_unique<RosCore>(cfg);
+            core_ = std::make_unique<RosCore>(cfg);
             core_->set_error_handler(
                 [this](std::string_view where, std::string_view what)
                 {
@@ -78,19 +119,20 @@ bool RosPlugin::start()
                     host_.request_redraw("ROS error");
                 });
             if (!core_->init(0, nullptr))
-                throw std::runtime_error("the node /spectra did not start");
+                throw std::runtime_error("the node /" + cfg.node_name + " did not start");
             if (!core_->start())
                 throw std::runtime_error("the ROS executor did not start");
             last_tick_ = std::chrono::steady_clock::now();
             origin_ns_ = core_->bridge()->node()->now().nanoseconds();
             bag_       = std::make_unique<RosPluginBag>(*core_);
+            recording_ = std::make_unique<RosRecording>(*core_);
 #ifdef SPECTRA_ROS2_BAG
             // Bags: the Log Browser reads .db3 files, and the app's open path
             // offers bags to the player first.
             register_ros_bag_log_reader(host_.log_readers());
             log_reader_registered_ = true;
             file_handler_          = host_.file_open_handlers().add(
-                {"db3", "mcap"},
+                {"db3", "mcap", kSessionExtension},
                 true,
                 [this](uint32_t window_id, const std::string& path)
                 {
@@ -114,6 +156,11 @@ bool RosPlugin::open_from_app(uint32_t window_id, const std::string& path)
     RosPluginWindow* window = it == windows_.end() ? nullptr : it->second.get();
     if (!window)
         return false;
+    if (path.ends_with(std::string(".") + kSessionExtension))
+    {
+        window->open_session(path);
+        return true;
+    }
     std::error_code   ec;
     const bool        folder  = std::filesystem::is_directory(path, ec);
     const std::string storage = folder ? bag_storage_file(path) : path;
@@ -137,6 +184,35 @@ bool RosPlugin::open_from_app(uint32_t window_id, const std::string& path)
     return true;
 }
 
+void RosPlugin::add_lost_line(uint64_t instance, const RosPlotSpec& spec)
+{
+    lost_lines_[instance] = spec;
+    if (lost_lines_.size() > kMaxLostLines)
+        lost_lines_.erase(lost_lines_.begin());
+}
+
+void RosPlugin::add_default_display()
+{
+    if (!std::exchange(default_display_done_, true) && core_->displays().empty())
+        core_->add_display(core_->display_registry().create("grid"));
+}
+
+void RosPlugin::toggle_favorite(const std::string& topic)
+{
+    if (!favorites_.erase(topic))
+        favorites_.insert(topic);
+    if (!RosSessionManager().save_favorites({favorites_.begin(), favorites_.end()}))
+        SPECTRA_LOG_WARN("ros", "Could not save the favourite topics");
+}
+
+std::optional<RosStartArgs> RosPlugin::take_start()
+{
+    if (start_taken_)
+        return std::nullopt;
+    start_taken_ = true;
+    return start_;
+}
+
 void RosPlugin::attach_window(WindowHost& window)
 {
     if (!core_ || shut_down_)
@@ -146,7 +222,12 @@ void RosPlugin::attach_window(WindowHost& window)
         return;
     guarded(errors_,
             "ROS attach window",
-            [&] { windows_[id] = std::make_unique<RosPluginWindow>(*this, window); });
+            [&]
+            {
+                auto& added = windows_[id] = std::make_unique<RosPluginWindow>(*this, window);
+                if (switched_off_)
+                    added->apply_panels(*std::exchange(switched_off_, std::nullopt));
+            });
 }
 
 void RosPlugin::detach_window(WindowHost& window)
@@ -154,11 +235,72 @@ void RosPlugin::detach_window(WindowHost& window)
     auto it = windows_.find(window.window_id());
     if (it == windows_.end())
         return;
+    if (keeps_last_session_)
+        guarded(errors_,
+                "ROS last session",
+                [&]
+                {
+                    RosPluginWindow& w       = *it->second;
+                    left_windows_[it->first] = {w.capture_session(),
+                                                w.capture_figures(),
+                                                w.has_figures()};
+                });
     std::unique_ptr<RosPluginWindow> gone = std::move(it->second);
     windows_.erase(it);
     if (scene_owner_ == gone.get())
         scene_owner_ = nullptr;
     gone.reset();   // the destructor guards itself
+    if (!windows_.empty())
+        return;
+    // Nobody would see it, or could stop it.
+    if (recording_)
+        guarded(errors_, "ROS bag recording", [&] { recording_->stop(); });
+    if (left_windows_.empty())
+        return;
+
+    const auto left = std::exchange(left_windows_, {});
+    switched_off_   = left.begin()->second.session;
+    // Not when the app closed the figures first: the last write has them.
+    if (std::ranges::none_of(left, [](const auto& w) { return w.second.has_figures; }))
+        return;
+    std::vector<RosSession> figures;
+    for (const auto& [id, w] : left)
+        figures.insert(figures.end(), w.figures.begin(), w.figures.end());
+    guarded(errors_,
+            "ROS last session",
+            [&] { save_last_session(*switched_off_, std::move(figures)); });
+}
+
+void RosPlugin::keep_last_session()
+{
+    keeps_last_session_ = true;
+    last_autosave_      = std::chrono::steady_clock::now();
+}
+
+void RosPlugin::save_last_session(RosSavedState session, std::vector<RosSession> figures)
+{
+    session.add_figures(std::move(figures));
+    std::string text = to_text(session);
+    if (text == last_session_)
+        return;
+    const std::string path = RosSessionManager::default_autosave_path();
+    if (!write_text(path, text))
+        SPECTRA_LOG_WARN("ros", "Could not write {}", path);
+    last_session_ = std::move(text);   // also after a failure: one message
+}
+
+void RosPlugin::autosave(std::chrono::steady_clock::time_point now)
+{
+    if (!keeps_last_session_ || windows_.empty() || now - last_autosave_ < kAutosavePeriod)
+        return;
+    last_autosave_ = now;
+    std::vector<RosSession> figures;
+    for (auto& [id, window] : windows_)
+    {
+        for (RosSession& figure : window->capture_figures())
+            figures.push_back(std::move(figure));
+    }
+    save_last_session(windows_.begin()->second->capture_session(), std::move(figures));
 }
 
 void RosPlugin::shutdown()
@@ -175,6 +317,8 @@ void RosPlugin::shutdown()
     if (log_reader_registered_)
         unregister_ros_bag_log_reader(host_.log_readers());
     log_reader_registered_ = false;
+    if (recording_)
+        guarded(errors_, "ROS shutdown", [&] { recording_.reset(); });
     if (bag_)
         guarded(errors_, "ROS shutdown", [&] { bag_.reset(); });
     if (core_)
@@ -210,6 +354,7 @@ void RosPlugin::process_tick()
 {
     if (!core_ || shut_down_)
         return;
+    left_windows_.clear();   // they closed: so did their plots
     const auto now = std::chrono::steady_clock::now();
     if (now - last_tick_ < kProcessTickPeriod)
         return;
@@ -217,6 +362,7 @@ void RosPlugin::process_tick()
         std::clamp(std::chrono::duration<double>(now - last_tick_).count(), 1.0 / 300.0, 0.25));
     last_tick_ = now;
 
+    guarded(errors_, "ROS last session", [&] { autosave(now); });
     guarded(errors_, "ROS topic events", [&] { core_->poll(); });
     if (bag_)
         guarded(errors_, "ROS bag playback", [&] { bag_->advance(dt); });

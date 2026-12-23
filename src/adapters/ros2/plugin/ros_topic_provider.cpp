@@ -2,7 +2,6 @@
 
 #include <algorithm>
 
-#include "default_plot_field.hpp"
 #include "message_introspector.hpp"
 #include "ros_bag_plots.hpp"
 #include "ros_core.hpp"
@@ -152,19 +151,7 @@ PlotResult RosTopicProvider::plot_topic(const std::string& topic,
             type = bag_plots_->topic_type(topic);
         if (type.empty())
             type = core_.topic_type(topic);
-        std::vector<PlotFieldCandidate> candidates;
-        MessageIntrospector*            intr = core_.introspector();
-        if (const auto schema = (intr && !type.empty()) ? intr->introspect(type) : nullptr)
-        {
-            for (const std::string& path : schema->numeric_paths())
-            {
-                const FieldDescriptor* fd = schema->find_field(path);
-                const bool             floating =
-                    fd && (fd->type == FieldType::Float32 || fd->type == FieldType::Float64);
-                candidates.push_back({path, floating});
-            }
-        }
-        field = pick_default_plot_field(candidates);
+        field = default_plot_field(core_, type);
         if (field.empty())
             return {false, "No numeric field to plot in " + topic};
     }
@@ -181,7 +168,8 @@ PlotResult RosTopicProvider::plot_topic_field(const std::string& topic,
     if (bag_plots_ && !bag_plots_->topic_type(topic).empty())
     {
         // The open bag has the topic: its recording, not live data.
-        if (!bag_plots_->plot(topic, field, *target.axes, error))
+        const RosPlotSpec spec{.topic = topic, .field = field, .time = plots_.time_source()};
+        if (!bag_plots_->plot(spec, *target.axes, error))
             return {false, error};
         return {true, "Plotting " + topic + "/" + field + " from the bag"};
     }

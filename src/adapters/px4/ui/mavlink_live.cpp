@@ -11,12 +11,6 @@
 
 #include "core/live_objects.hpp"
 
-#ifdef SPECTRA_USE_IMGUI
-    #include <imgui.h>
-
-    #include "ui/theme/theme_imgui.hpp"
-#endif
-
 namespace spectra::ui::live
 {
 
@@ -32,16 +26,16 @@ std::string format_rate(double hz)
     return buf;
 }
 
+}   // namespace
+
 // "udp//14561: \"udp//14561\" is not ..." said the link twice: prefix the
 // link only when the error does not name it already.
-std::string link_error(const std::string& link, const std::string& error)
+std::string MavlinkLive::link_error(const std::string& link, const std::string& error)
 {
     if (!link.empty() && error.find(link) != std::string::npos)
         return error;
     return link + ": " + error;
 }
-
-}   // namespace
 
 MavlinkLive::MavlinkLive()
 {
@@ -84,6 +78,8 @@ uint32_t MavlinkLive::add(const std::string& link, std::string& error)
         error = "cannot use " + link;
         return 0;
     }
+    c->bridge->set_send_heartbeat(send_heartbeat_);
+    c->bridge->set_rate_requests_allowed(rate_requests_);
     connections_.push_back(std::move(c));
     return connections_.back()->id;
 }
@@ -275,11 +271,57 @@ LineSeries* MavlinkLive::plot(uint32_t           id,
         ax.presented_buffer(static_cast<float>(view_s_));
     }
     ax.auto_fit();
+    if (first && paused_)
+    {
+        const auto held = ax.x_limits();
+        ax.xlim(held.min, held.max);
+    }
     return &line;
+}
+
+LineSeries& MavlinkLive::plot_when_received(const std::string& channel,
+                                            const std::string& field,
+                                            Axes&              ax,
+                                            const std::string& label,
+                                            float              scale)
+{
+    const bool first = ax.series().empty();
+    auto&      line  = ax.line();
+    line.label(label.empty() ? channel + "." + field : label);
+    Feed feed;
+    feed.channel               = channel;
+    feed.field                 = field;
+    feed.scale                 = scale;
+    feeds_[line.instance_id()] = std::move(feed);
+    if (first)
+    {
+        if (ax.xlabel().empty())
+            ax.xlabel("Time (s)");
+        ax.presented_buffer(static_cast<float>(view_s_));
+    }
+    return line;
+}
+
+std::optional<MavlinkLive::LiveField> MavlinkLive::live_field(const Series& s) const
+{
+    const auto it = feeds_.find(s.instance_id());
+    if (it == feeds_.end())
+        return std::nullopt;
+    return LiveField{it->second.channel, it->second.field, it->second.scale};
 }
 
 size_t MavlinkLive::pump(Series& s, Feed& feed)
 {
+    if (feed.connection == 0)
+        for (const auto& candidate : connections_)
+        {
+            const auto fields = channel_fields(*candidate, feed.channel);
+            if (std::find(fields.begin(), fields.end(), feed.field) != fields.end())
+            {
+                feed.connection = candidate->id;
+                break;
+            }
+        }
     const Connection* c = find(feed.connection);
     if (!c)
         return 0;
@@ -302,7 +344,7 @@ size_t MavlinkLive::pump(Series& s, Feed& feed)
             continue;   // out of order: the series keeps its X sorted
         if (feed.gap.gap_before(t) && feed.has_last)
             s.append(0.5 * (feed.last_t + t), nan);   // a break in the line
-        s.append(t, it->value);
+        s.append(t, it->value * feed.scale);
         feed.last_t   = t;
         feed.has_last = true;
         ++added;
@@ -338,10 +380,48 @@ size_t MavlinkLive::update(Figure& figure)
     return added;
 }
 
+bool MavlinkLive::apply_view(std::span<Figure* const> figures)
+{
+    const bool pause_changed = paused_ != applied_paused_;
+    const bool width_changed = view_s_ != applied_view_s_;
+    if (!pause_changed && !width_changed)
+        return false;
+    applied_paused_ = paused_;
+    applied_view_s_ = view_s_;
+
+    auto is_live = [&](const Axes& ax)
+    {
+        return std::any_of(ax.series().begin(),
+                           ax.series().end(),
+                           [&](const auto& s) { return feeds_.contains(s->instance_id()); });
+    };
+    for (Figure* fig : figures)
+    {
+        if (!fig)
+            continue;
+        for (auto& ax : fig->axes_mut())
+        {
+            if (!ax || !ax->has_presented_buffer()
+                || !(is_live(*ax) || (ax->twin() && is_live(*ax->twin()))))
+                continue;
+            const bool following = ax->is_presented_buffer_following();
+            const auto held      = ax->x_limits();
+            if (width_changed)
+                ax->presented_buffer(static_cast<float>(view_s_));
+            if (pause_changed && !paused_)
+                ax->resume_follow();
+            else if (paused_ || !following)
+                ax->xlim(held.min, held.max);
+        }
+    }
+    return true;
+}
+
 bool MavlinkLive::tick(std::span<Figure* const> figures, std::span<Figure* const> shown)
 {
+    const bool view_changed = apply_view(figures);
     if (connections_.empty() && last_states_.empty())
-        return false;
+        return view_changed;
     size_t added = 0;   // to shown figures
     for (Figure* fig : figures)
     {
@@ -374,128 +454,7 @@ bool MavlinkLive::tick(std::span<Figure* const> figures, std::span<Figure* const
             refresh       = true;
         }
     }
-    return added > 0 || changed || refresh;
+    return added > 0 || changed || refresh || view_changed;
 }
-
-// ─── UI ──────────────────────────────────────────────────────────────────────
-
-#ifndef SPECTRA_USE_IMGUI
-
-void MavlinkLive::draw() {}
-
-#else
-
-void MavlinkLive::draw()
-{
-    if (!visible_)
-        return;
-    ImGui::SetNextWindowSize(ImVec2(420.0f, 360.0f), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("MAVLink", &visible_))
-    {
-        ImGui::End();
-        return;
-    }
-
-    const auto& th = ui::theme();
-    ImGui::SetNextItemWidth(-ImGui::CalcTextSize("Connect").x
-                            - ImGui::GetStyle().FramePadding.x * 2.0f
-                            - ImGui::GetStyle().ItemSpacing.x);
-    const bool enter = ImGui::InputText("##mavlink_link",
-                                        link_buf_,
-                                        sizeof(link_buf_),
-                                        ImGuiInputTextFlags_EnterReturnsTrue);
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-        ImGui::SetTooltip("udp://:14540            listen (PX4 SITL)\n"
-                          "udpout://HOST:14550     send to and hear from HOST\n"
-                          "tcp://HOST:5760         TCP client\n"
-                          "serial:///dev/ttyACM0:57600, serial://COM3:57600");
-    ImGui::SameLine();
-    if (ImGui::Button("Connect") || enter)
-    {
-        std::string error;
-        connect(link_buf_, error);
-    }
-
-    if (!status_.empty())
-    {
-        ImGui::PushStyleColor(ImGuiCol_Text,
-                              ui::to_imvec4(status_error_ ? th.error : th.text_secondary));
-        ImGui::TextWrapped("%s", status_.c_str());
-        ImGui::PopStyleColor();
-    }
-    ImGui::Separator();
-
-    if (connections_.empty())
-    {
-        ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(th.text_secondary));
-        ImGui::TextWrapped(
-            "Connect to a vehicle or a simulator. Its messages appear under MAVLink in the "
-            "Data sidebar: drag a field onto a plot, or double-click it.");
-        ImGui::PopStyleColor();
-    }
-
-    uint32_t to_remove = 0;
-    for (auto& cp : connections_)
-    {
-        Connection& c = *cp;
-        ImGui::PushID(static_cast<int>(c.id));
-        const LinkState st  = link_state(c);
-        const ui::Color col = st == LinkState::Receiving  ? th.success
-                              : st == LinkState::LinkLost ? th.error
-                              : st == LinkState::Stopped  ? th.text_secondary
-                                                          : th.warning;
-        ImGui::TextColored(ui::to_imvec4(col), "%s", c.link.c_str());
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", status_text(c).c_str());
-
-        if (st == LinkState::Stopped)
-        {
-            if (ImGui::SmallButton("Start"))
-            {
-                std::string error;
-                if (!start(c.id, error))
-                    set_status(link_error(c.link, error), true);
-            }
-        }
-        else if (ImGui::SmallButton("Stop"))
-            stop(c.id);
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Remove"))
-            to_remove = c.id;
-        ImGui::SameLine();
-        bool hb = c.bridge->send_heartbeat();
-        if (ImGui::Checkbox("Send GCS heartbeat", &hb))
-            c.bridge->set_send_heartbeat(hb);
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-            ImGui::SetTooltip("Some links send telemetry only to a ground station they hear.\n"
-                              "A vehicle takes the heartbeat as a working data link, so its\n"
-                              "data-link-loss failsafe will not trigger while this is on.");
-
-        const auto        infos  = c.bridge->channel_infos();
-        const std::string header = std::to_string(infos.size()) + " channels###channels";
-        if (ImGui::TreeNode(header.c_str()))
-        {
-            float name_w = 0.0f;
-            for (const auto& info : infos)
-                name_w = std::max(name_w, ImGui::CalcTextSize(info.name.c_str()).x);
-            const float rate_x = ImGui::GetCursorPosX() + name_w + ImGui::GetFontSize();
-            for (const auto& info : infos)
-            {
-                ImGui::TextUnformatted(info.name.c_str());
-                ImGui::SameLine(rate_x);
-                ImGui::TextDisabled("%s Hz", format_rate(info.rate_hz).c_str());
-            }
-            ImGui::TreePop();
-        }
-        ImGui::Separator();
-        ImGui::PopID();
-    }
-    if (to_remove != 0)
-        remove(to_remove);
-
-    ImGui::End();
-}
-
-#endif   // SPECTRA_USE_IMGUI
 
 }   // namespace spectra::ui::live

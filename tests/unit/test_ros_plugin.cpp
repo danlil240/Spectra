@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <dlfcn.h>
+#include <unistd.h>
 #include <spectra/figure_registry.hpp>
 
 #include <algorithm>
@@ -13,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <rclcpp/rclcpp.hpp>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
@@ -38,10 +40,14 @@
 #include "ui/imgui/imgui_integration.hpp"
 #include "ui/shell/menu_bar.hpp"
 #include "ui/shell/panel_registry.hpp"
+#include "ui/overlay/toast_queue.hpp"
 #include "ui/shell/spectra_app_shell.hpp"
+#include "ui/shell/status_bar.hpp"
 #include "ui/theme/theme.hpp"
 #include "ui/workspace/native_plugin_loader.hpp"
 #include "ui/workspace/native_plugin_manifest.hpp"
+#include "ui/workspace/layout.hpp"
+#include "ui/workspace/workspace.hpp"
 #include "ui/native_dialog_policy.hpp"
 
 #ifdef SPECTRA_ROS2_BAG
@@ -102,17 +108,23 @@ class NullBackend : public Backend
 class TestHost final : public NativePluginHost
 {
    public:
-    logs::LogReaderRegistry& log_readers() override { return log_readers_; }
-    DataSourceRegistry&      data_sources() override { return data_sources_; }
-    FileOpenHandlers&        file_open_handlers() override { return files_; }
-    std::string              config_dir() const override { return "/tmp"; }
-    std::string_view         build_id() const override { return SPECTRA_BUILD_ID; }
-    void                     request_redraw(const char*) override { ++redraws; }
+    logs::LogReaderRegistry&                log_readers() override { return log_readers_; }
+    DataSourceRegistry&                     data_sources() override { return data_sources_; }
+    FileOpenHandlers&                       file_open_handlers() override { return files_; }
+    std::string                             config_dir() const override { return "/tmp"; }
+    std::optional<std::vector<std::string>> launch_args(std::string_view name) const override
+    {
+        return name == "ROS 2" ? args : std::nullopt;
+    }
+    std::string_view build_id() const override { return SPECTRA_BUILD_ID; }
+    void             request_redraw(const char*) override { ++redraws; }
 
-    std::atomic<int>        redraws{0};
-    logs::LogReaderRegistry log_readers_;
-    DataSourceRegistry      data_sources_;
-    FileOpenHandlers        files_;
+    // The rest of `spectra --addon "ROS 2" ...`.
+    std::optional<std::vector<std::string>> args;
+    std::atomic<int>                        redraws{0};
+    logs::LogReaderRegistry                 log_readers_;
+    DataSourceRegistry                      data_sources_;
+    FileOpenHandlers                        files_;
 };
 
 const std::string kPluginDir  = SPECTRA_TEST_ROS_PLUGIN_DIR;
@@ -131,7 +143,11 @@ const char* const kPanelIds[] = {"ros.topic_list",
                                  "ros.inspector",
                                  "ros.tf_tree",
                                  "ros.param_editor",
-                                 "ros.service_caller"};
+                                 "ros.service_caller",
+                                 "ros.live_plots",
+                                 "ros.expression_editor",
+                                 "ros.bag_record",
+                                 "ros.record_video"};
 
 EnvLookup env_with_distro(std::string distro)
 {
@@ -177,6 +193,12 @@ class RosPluginTest : public ::testing::Test
    protected:
     void SetUp() override
     {
+        // What the plugin keeps for the user (last session, favourites) goes here.
+        const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
+        config_          = std::filesystem::temp_directory_path()
+                  / ("spectra_ros_plugin_" + std::to_string(::getpid())) / info->name();
+        std::filesystem::create_directories(config_);
+        ::setenv("SPECTRA_CONFIG_DIR", config_.c_str(), 1);
         ui::ThemeManager::set_current(&theme_mgr_);
         theme_mgr_.ensure_initialized();
         renderer_ = std::make_unique<Renderer>(backend_, theme_mgr_);
@@ -194,6 +216,63 @@ class RosPluginTest : public ::testing::Test
         session_.reset();
         renderer_.reset();
         ui::ThemeManager::set_current(nullptr);
+        std::error_code ec;
+        std::filesystem::remove_all(config_, ec);
+    }
+    // The first line of window i's active figure.
+    LineSeries* first_line(int i)
+    {
+        Figure* fig = ui_[i]->fig_mgr->active_figure();
+        if (!fig || fig->axes().empty() || fig->axes()[0]->series().empty())
+            return nullptr;
+        return dynamic_cast<LineSeries*>(fig->axes_mut()[0]->series_mut()[0].get());
+    }
+    // What the lines of window i show, figure by figure.
+    using Bindings = std::vector<std::vector<std::string>>;
+    Bindings bindings(int i)
+    {
+        Bindings out;
+        for (const FigureId id : ui_[i]->fig_mgr->figure_ids())
+        {
+            out.emplace_back();
+            for (const auto& ax : ui_[i]->fig_mgr->get_figure(id)->axes())
+                for (const auto& s : ax->series())
+                    out.back().push_back(s->data_binding());
+        }
+        return out;
+    }
+    // A session with one figure per topic, each with the topic's `field`.
+    std::string session_file(const std::vector<std::string>& topics,
+                             const std::string&              field = "data")
+    {
+        const auto figure = [&](const std::string& topic)
+        {
+            return R"("version": 3, "subplot_rows": 1, "subplot_cols": 1, "subscriptions": )"
+                   R"([{"topic": ")"
+                   + topic + R"(", "field_path": ")" + field + R"(", "subplot_slot": 1}])";
+        };
+        std::string text = "{" + figure(topics.at(0)) + R"(, "more_figures": [)";
+        for (size_t i = 1; i < topics.size(); ++i)
+            text += (i > 1 ? ", {" : "{") + figure(topics[i]) + "}";
+        const std::string path = (config_ / "test.spectra-ros-session").string();
+        std::ofstream(path) << text << "]}";
+        return path;
+    }
+    // Publishes on `topic` and passes window i until `line` has `count` samples.
+    bool receives(int i, const std::string& topic, const LineSeries& line, size_t count = 3)
+    {
+        auto       node  = rclcpp::Node::make_shared("ros_plugin_receives_pub");
+        auto       pub   = node->create_publisher<std_msgs::msg::Float64>(topic, 10);
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (line.point_count() < count && std::chrono::steady_clock::now() < until)
+        {
+            std_msgs::msg::Float64 msg;
+            msg.data = 2.0;
+            pub->publish(msg);
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            pass(i);
+        }
+        return line.point_count() >= count;
     }
 
     WindowHost& window(int i)
@@ -218,6 +297,33 @@ class RosPluginTest : public ::testing::Test
         if (man)
             loader_->load({*man}, env_with_distro(distro));
         return *loader_;
+    }
+
+    // One pass of the app's main loop for window i.
+    void pass(int i)
+    {
+        ui_[i]->run_background_ticks();
+        ui_[i]->fig_mgr->process_pending();
+    }
+    // The ROS panels window i shows, in kPanelIds order.
+    std::vector<std::string> shown_panels(int i)
+    {
+        std::vector<std::string> out;
+        for (const char* id : kPanelIds)
+        {
+            const auto* p = ui_[i]->app_shell->panels().find(id);
+            if (p && p->visible())
+                out.emplace_back(id);
+        }
+        return out;
+    }
+    std::vector<ui::Toast> errors(int i)
+    {
+        std::vector<ui::Toast> out;
+        for (const ui::Toast& t : ui_[i]->toasts.toasts())
+            if (t.kind == ui::ToastKind::Error)
+                out.push_back(t);
+        return out;
     }
 
     // What the plugin adds to one window, by kind.
@@ -256,6 +362,7 @@ class RosPluginTest : public ::testing::Test
         return out;
     }
 
+    std::filesystem::path               config_;
     NullBackend                         backend_;
     ui::ThemeManager                    theme_mgr_;
     FigureRegistry                      registry_;
@@ -301,10 +408,10 @@ TEST_F(RosPluginTest, EveryWindowGetsPanelsMenuAndCommands)
     for (int i = 0; i < 2; ++i)
     {
         const Items it = items(i);
-        EXPECT_EQ(it.panels, 14) << "window " << i;
+        EXPECT_EQ(it.panels, 18) << "window " << i;
         EXPECT_EQ(it.visible, 0) << "window " << i;
         EXPECT_TRUE(it.menu) << "window " << i;
-        EXPECT_EQ(it.menu_cmd, 17) << "window " << i;
+        EXPECT_EQ(it.menu_cmd, 30) << "window " << i;
         EXPECT_EQ(it.commands, 4) << "window " << i;
         EXPECT_EQ(it.scene, 1) << "window " << i;
         EXPECT_EQ(it.drops, 1) << "window " << i;
@@ -329,7 +436,7 @@ TEST_F(RosPluginTest, DetachRemovesOnlyThatWindow)
     EXPECT_EQ(gone.scene, 0);
     EXPECT_EQ(gone.drops, 0);
     EXPECT_FALSE(gone.provider);
-    EXPECT_EQ(items(1).panels, 14);
+    EXPECT_EQ(items(1).panels, 18);
 
     // The process's node keeps running for the other window.
     auto       probe    = rclcpp::Node::make_shared("ros_plugin_detach_probe");
@@ -423,6 +530,475 @@ TEST_F(RosPluginTest, PlottedFieldReceivesSamples)
     }
     EXPECT_GE(line.point_count(), 3u);
     EXPECT_EQ(loader.status()[0].problem, "");
+}
+
+// ─── spectra --addon "ROS 2" ARGS... ─────────────────────────────────────────
+
+TEST_F(RosPluginTest, PluginOfTheMainAppShowsNoAppIdentity)
+{
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    pass(0);
+    EXPECT_EQ(ui_[0]->title_app_name, "Spectra");
+    EXPECT_EQ(ui_[0]->app_shell->status_bar().plugin_segment_count(), 0u);
+    EXPECT_TRUE(shown_panels(0).empty());
+}
+
+TEST_F(RosPluginTest, StartedAsAnAppNamesItsWindowsAndShowsTheLayoutOnce)
+{
+    host_.args = std::vector<std::string>{"--layout", "monitor", "--node-name", "start_probe"};
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    loader.attach_window(window(1));
+    pass(0);
+    pass(1);
+    for (int i = 0; i < 2; ++i)
+    {
+        EXPECT_EQ(ui_[i]->title_app_name, "Spectra ROS");
+        EXPECT_EQ(ui_[i]->app_shell->status_bar().plugin_segment_count(), 1u);
+    }
+    EXPECT_EQ(shown_panels(0),
+              (std::vector<std::string>{"ros.topic_list", "ros.topic_stats", "ros.diagnostics"}));
+    EXPECT_TRUE(shown_panels(1).empty());   // the options are for the first window
+
+    // A layout from the menu replaces the panels on screen.
+    EXPECT_TRUE(ui_[0]->cmd_registry.execute("ros.layout.plot-only"));
+    EXPECT_TRUE(shown_panels(0).empty());
+
+    auto       probe    = rclcpp::Node::make_shared("ros_plugin_name_probe");
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    bool       found    = false;
+    while (!found && std::chrono::steady_clock::now() < deadline)
+    {
+        const auto names = probe->get_node_names();
+        found            = std::find(names.begin(), names.end(), "/start_probe") != names.end();
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    EXPECT_TRUE(found);
+
+    loader.detach_window(*hosts_[0]);
+    EXPECT_EQ(ui_[0]->title_app_name, "Spectra");
+    EXPECT_EQ(ui_[0]->app_shell->status_bar().plugin_segment_count(), 0u);
+    EXPECT_EQ(loader.status()[0].problem, "");
+}
+
+TEST_F(RosPluginTest, WrongStartOptionIsReported)
+{
+    host_.args = std::vector<std::string>{"--window", "1600x900"};
+    load().attach_window(window(0));
+    pass(0);
+    ASSERT_EQ(errors(0).size(), 1u);
+    EXPECT_EQ(errors(0)[0].detail, "unknown option --window");
+    EXPECT_EQ(shown_panels(0).size(), 3u);   // and it starts as usual
+}
+
+TEST_F(RosPluginTest, StartTopicsFillTheGridAndWaitForTheirPublisher)
+{
+    host_.args                 = std::vector<std::string>{"--topics",
+                                                          "/ros_start/a:data",
+                                                          "/ros_start/b",
+                                                          "/ros_start/c",
+                                                          "--cols",
+                                                          "2",
+                                                          "--window-s",
+                                                          "7"};
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    pass(0);
+    ASSERT_EQ(ui_[0]->fig_mgr->count(), 1u);
+    Figure* fig = ui_[0]->fig_mgr->active_figure();
+    ASSERT_NE(fig, nullptr);
+    ASSERT_EQ(fig->axes().size(), 2u);
+    ASSERT_EQ(fig->axes()[0]->series().size(), 2u);   // a, c
+    ASSERT_EQ(fig->axes()[1]->series().size(), 1u);   // b
+    EXPECT_EQ(fig->axes()[0]->series()[0]->label(), "/ros_start/a/data");
+    EXPECT_FLOAT_EQ(fig->axes()[0]->presented_buffer_seconds(), 7.0f);
+    const auto* line = dynamic_cast<const LineSeries*>(fig->axes()[1]->series()[0].get());
+    ASSERT_NE(line, nullptr);
+    EXPECT_EQ(line->point_count(), 0u);
+
+    auto       node  = rclcpp::Node::make_shared("ros_plugin_start_pub");
+    auto       pub   = node->create_publisher<std_msgs::msg::Float64>("/ros_start/b", 10);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (line->point_count() < 3 && std::chrono::steady_clock::now() < until)
+    {
+        std_msgs::msg::Float64 msg;
+        msg.data = 1.0;
+        pub->publish(msg);
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        pass(0);
+    }
+    EXPECT_GE(line->point_count(), 3u);
+    EXPECT_EQ(line->label(), "/ros_start/b/data");
+    EXPECT_TRUE(errors(0).empty());
+    EXPECT_EQ(loader.status()[0].problem, "");
+}
+
+TEST_F(RosPluginTest, StartSessionBringsItsPanelsAndPlots)
+{
+    host_.args =
+        std::vector<std::string>{"--session",
+                                 SPECTRA_TEST_ROS_PRESET_DIR "/tuning.spectra-ros-session"};
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    pass(0);
+    EXPECT_EQ(shown_panels(0),
+              (std::vector<std::string>{"ros.topic_list",
+                                        "ros.topic_echo",
+                                        "ros.topic_stats",
+                                        "ros.log_viewer",
+                                        "ros.node_graph"}));
+    ASSERT_EQ(ui_[0]->fig_mgr->count(), 1u);
+    Figure* fig = ui_[0]->fig_mgr->active_figure();
+    ASSERT_EQ(fig->axes().size(), 4u);
+    size_t series = 0;
+    for (const auto& ax : fig->axes())
+        series += ax->series().size();
+    EXPECT_GE(series, 4u);
+    EXPECT_EQ(ui_[0]->title_document(), "tuning.spectra-ros-session");
+    EXPECT_TRUE(errors(0).empty());
+}
+
+TEST_F(RosPluginTest, LastSessionComesBackUnlessTopicsAreNamed)
+{
+    host_.args = std::vector<std::string>{"--topics", "/ros_last/a:data", "--window-s", "12"};
+    load().attach_window(window(0));
+    pass(0);
+    ASSERT_NE(first_line(0), nullptr);
+    first_line(0)->label("kept name");
+    ui_[0]->app_shell->panels().set_visible("ros.topic_stats", false);
+    loader_->detach_window(*hosts_[0]);
+    loader_->shutdown();
+    EXPECT_TRUE(std::filesystem::exists(config_ / "ros_autosave.session.json"));
+
+    host_.args = std::vector<std::string>{};
+    load().attach_window(window(1));
+    pass(1);
+    EXPECT_EQ(shown_panels(1), (std::vector<std::string>{"ros.topic_list", "ros.topic_echo"}));
+    LineSeries* line = first_line(1);
+    ASSERT_NE(line, nullptr);
+    EXPECT_EQ(line->label(), "kept name");
+    EXPECT_FLOAT_EQ(ui_[1]->fig_mgr->active_figure()->axes()[0]->presented_buffer_seconds(), 12.0f);
+    EXPECT_TRUE(receives(1, "/ros_last/a", *line));
+    loader_->detach_window(*hosts_[1]);
+    loader_->shutdown();
+
+    host_.args = std::vector<std::string>{"--no-restore"};
+    load().attach_window(window(0));
+    pass(0);
+    EXPECT_EQ(ui_[0]->fig_mgr->count(), 0u);
+    EXPECT_EQ(shown_panels(0).size(), 3u);
+    EXPECT_TRUE(errors(0).empty());
+}
+
+// Every figure of a session is a tab of its own, also with --topics and when
+// it comes back as the last session.
+TEST_F(RosPluginTest, FiguresOfASessionStayApart)
+{
+    host_.args = std::vector<std::string>{"--session",
+                                          session_file({"/ros_two/a", "/ros_two/b"}),
+                                          "--topics",
+                                          "/ros_two/c:data"};
+    load().attach_window(window(0));
+    pass(0);
+    const Bindings all = {{"ros:///ros_two/a#data"},
+                          {"ros:///ros_two/b#data"},
+                          {"ros:///ros_two/c#data"}};
+    EXPECT_EQ(bindings(0), all);
+    loader_->detach_window(*hosts_[0]);
+    loader_->shutdown();
+
+    host_.args = std::vector<std::string>{};
+    load().attach_window(window(1));
+    pass(1);
+    EXPECT_EQ(bindings(1), all);
+    EXPECT_TRUE(errors(1).empty());
+}
+
+TEST_F(RosPluginTest, LastSessionHasThePlotsOfEveryWindow)
+{
+    host_.args                 = std::vector<std::string>{"--topics", "/ros_win/a:data"};
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    loader.attach_window(window(1));
+    pass(0);
+    pass(1);
+    EXPECT_TRUE(host_.files_.open(2, session_file({"/ros_win/b", "/ros_win/c"})));
+    pass(1);
+    ui_[0]->app_shell->panels().set_visible("ros.node_graph", true);
+    loader.shutdown();
+
+    host_.args = std::vector<std::string>{};
+    load().attach_window(window(0));
+    pass(0);
+    EXPECT_EQ(bindings(0),
+              (Bindings{{"ros:///ros_win/a#data"},
+                        {"ros:///ros_win/b#data"},
+                        {"ros:///ros_win/c#data"}}));
+    const auto shown = shown_panels(0);   // of the first window
+    EXPECT_EQ(std::count(shown.begin(), shown.end(), "ros.node_graph"), 1);
+
+    // The plots of a window that closes while the app goes on are gone.
+    loader_->attach_window(window(1));
+    pass(1);
+    EXPECT_TRUE(host_.files_.open(2, session_file({"/ros_win/d"})));
+    pass(1);
+    ASSERT_EQ(bindings(1).size(), 1u);
+    loader_->detach_window(*hosts_[1]);
+    pass(0);
+    loader_->shutdown();
+    load().attach_window(window(1));
+    pass(1);
+    EXPECT_EQ(bindings(1).size(), 3u);
+}
+
+// Off and on again in the Plugins panel: nothing is opened twice, and the last
+// session goes on being kept.
+TEST_F(RosPluginTest, LastSessionSurvivesTheSwitch)
+{
+    host_.args                 = std::vector<std::string>{"--topics", "/ros_switch/a:data"};
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    pass(0);
+    ui_[0]->app_shell->panels().set_visible("ros.node_graph", true);
+    const auto panels = shown_panels(0);
+    ASSERT_TRUE(loader.set_enabled("ROS 2", false));
+    pass(0);
+    ASSERT_TRUE(loader.set_enabled("ROS 2", true));
+    pass(0);
+    EXPECT_EQ(bindings(0), (Bindings{{"ros:///ros_switch/a#data"}}));
+    EXPECT_EQ(shown_panels(0), panels);
+    EXPECT_TRUE(host_.files_.open(1, session_file({"/ros_switch/b"})));
+    pass(0);
+    loader.shutdown();
+
+    host_.args = std::vector<std::string>{};
+    load().attach_window(window(1));
+    pass(1);
+    EXPECT_EQ(bindings(1), (Bindings{{"ros:///ros_switch/a#data"}, {"ros:///ros_switch/b#data"}}));
+}
+
+// A plot that cannot be read this time (its message package is not sourced, say)
+// is still part of the session.
+TEST_F(RosPluginTest, PlotsThatFailStayInTheLastSession)
+{
+    host_.args = std::vector<std::string>{"--topics", "/ros_fail/a:nope", "/ros_fail/a:data"};
+    load().attach_window(window(0));
+    pass(0);
+    const auto& series = ui_[0]->fig_mgr->active_figure()->axes()[0]->series();
+    ASSERT_EQ(series.size(), 2u);
+    // Waited for its topic and failed.
+    ASSERT_TRUE(receives(0, "/ros_fail/a", dynamic_cast<LineSeries&>(*series[1])));
+    // Fails at once: the topic is known by now.
+    EXPECT_TRUE(host_.files_.open(1, session_file({"/ros_fail/a"}, "nope")));
+    pass(0);
+    const Bindings all = {{"ros:///ros_fail/a#nope", "ros:///ros_fail/a#data"},
+                          {"ros:///ros_fail/a#nope"}};
+    EXPECT_EQ(bindings(0), all);
+    loader_->shutdown();
+
+    host_.args = std::vector<std::string>{};
+    load().attach_window(window(1));
+    pass(1);
+    EXPECT_EQ(bindings(1), all);
+}
+
+// A tab dragged to another window, and the add-on switched off and on: the
+// lines go on with the samples they have.
+TEST_F(RosPluginTest, LiveLinesGoOnInAnotherWindow)
+{
+    host_.args                 = std::vector<std::string>{"--topics", "/ros_move/a:data"};
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    loader.attach_window(window(1));
+    pass(0);
+    LineSeries* line = first_line(0);
+    ASSERT_NE(line, nullptr);
+    ASSERT_TRUE(receives(0, "/ros_move/a", *line));
+
+    const FigureId id = ui_[0]->fig_mgr->active_index();
+    ui_[1]->fig_mgr->add_figure(id, ui_[0]->fig_mgr->remove_figure(id));
+    pass(0);
+    pass(1);
+    const size_t moved = line->point_count();
+    ASSERT_GE(moved, 3u);
+    EXPECT_TRUE(receives(1, "/ros_move/a", *line, moved + 3));
+
+    ASSERT_TRUE(loader.set_enabled("ROS 2", false));
+    ASSERT_TRUE(loader.set_enabled("ROS 2", true));
+    pass(1);
+    const size_t back = line->point_count();
+    ASSERT_GE(back, moved);
+    EXPECT_TRUE(receives(1, "/ros_move/a", *line, back + 3));
+    EXPECT_EQ(loader.status()[0].problem, "");
+}
+
+// A plugin of the main app restores nothing and writes no session.
+TEST_F(RosPluginTest, MainAppKeepsNoLastSession)
+{
+    load().attach_window(window(0));
+    pass(0);
+    loader_->detach_window(*hosts_[0]);
+    EXPECT_FALSE(std::filesystem::exists(config_ / "ros_autosave.session.json"));
+}
+
+TEST_F(RosPluginTest, LayoutBringsLivePlotsAndRosSettingsBack)
+{
+    host_.args = std::vector<std::string>{"--topics", "/ros_layout/a:data", "--window-s", "9"};
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    pass(0);
+    Figure* fig = ui_[0]->fig_mgr->active_figure();
+    ASSERT_NE(first_line(0), nullptr);
+    EXPECT_EQ(first_line(0)->data_binding(), "ros:///ros_layout/a#data");
+    WorkspaceData data = Workspace::capture({fig}, 0, "", false, 0.0f, false);
+    Workspace::make_layout(data);
+    data.addon_settings = ui_[0]->addon_settings.capture(AddonSettings::Target::Layout);
+    ASSERT_EQ(data.addon_settings.count("ROS 2"), 1u);
+    EXPECT_EQ(data.addon_settings["ROS 2"].find("spectra_ros"), std::string::npos);   // the node
+
+    // Into another window, as File > Open Layout does it.
+    loader.attach_window(window(1));
+    pass(1);
+    ui_[1]->addon_settings.restore(data.addon_settings);
+    const auto opened = instantiate_layout(data, registry_, ui_[1]->layout_session.resolver());
+    ASSERT_EQ(opened.slots.size(), 1u);
+    EXPECT_EQ(opened.slots[0].result.status, BindingStatus::Waiting);
+    const FigureId id = opened.figure_ids[0];
+    ui_[1]->fig_mgr->add_figure(id, FigureState(id, registry_.get(id)));
+    const Axes& ax = *registry_.get(id)->axes()[0];
+    ASSERT_EQ(ax.series().size(), 1u);   // bound, not added a second time
+    EXPECT_FLOAT_EQ(ax.presented_buffer_seconds(), 9.0f);
+    const auto* line = dynamic_cast<const LineSeries*>(ax.series()[0].get());
+    ASSERT_NE(line, nullptr);
+    EXPECT_TRUE(receives(1, "/ros_layout/a", *line));
+    EXPECT_EQ(loader.status()[0].problem, "");
+}
+
+// File > Save keeps the samples; the plots go on when asked to.
+TEST_F(RosPluginTest, SavedPlotsReconnectOnCommand)
+{
+    host_.args                 = std::vector<std::string>{"--topics", "/ros_doc/a:data"};
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    pass(0);
+    ASSERT_NE(first_line(0), nullptr);
+    ASSERT_TRUE(receives(0, "/ros_doc/a", *first_line(0)));
+    const auto settings = ui_[0]->addon_settings.capture(AddonSettings::Target::File);
+
+    // Another window with the figure as a document brings it: only samples.
+    loader.attach_window(window(1));
+    pass(1);
+    auto                      fig = std::make_unique<Figure>();
+    const std::vector<double> x(50, 1.0);
+    LineSeries&               line = fig->subplot(1, 1, 1).line();
+    line.set_x(std::span<const double>(x));
+    line.set_y(std::span<const double>(x));
+    const FigureId id = registry_.register_figure(std::move(fig));
+    ui_[1]->fig_mgr->add_figure(id, FigureState(id, registry_.get(id)));
+    ui_[1]->addon_settings.restore(settings);
+    pass(1);
+    EXPECT_EQ(line.point_count(), 50u);
+    EXPECT_EQ(line.data_binding(), "ros:///ros_doc/a#data");
+
+    EXPECT_TRUE(ui_[1]->cmd_registry.execute("ros.reconnect_plots"));
+    EXPECT_EQ(line.point_count(), 0u);
+    EXPECT_TRUE(receives(1, "/ros_doc/a", line));
+    EXPECT_EQ(loader.status()[0].problem, "");
+}
+
+TEST_F(RosPluginTest, FixedFrameMenuChoosesTheSceneFrame)
+{
+    host_.args = std::vector<std::string>{"--session", (config_ / "s.json").string()};
+    std::ofstream(config_ / "s.json") << R"({"version": 3, "scene": {"fixed_frame": "odom"}})";
+    load().attach_window(window(0));
+    pass(0);
+    const auto frames = [&]() -> const std::vector<ui::shell::MenuAction>&
+    {
+        for (const auto& item : ui_[0]->app_shell->menu_bar().menu("ROS").items())
+            if (item.label == "Fixed Frame")
+                return item.submenu;
+        throw std::runtime_error("no Fixed Frame menu");
+    };
+    ASSERT_EQ(frames().size(), 2u);
+    EXPECT_EQ(frames()[0].label, "Automatic");
+    EXPECT_FALSE(frames()[0].checked());
+    EXPECT_EQ(frames()[1].label, "odom");
+    EXPECT_TRUE(frames()[1].checked());
+    frames()[0].on_click();
+    EXPECT_TRUE(frames()[0].checked());
+}
+
+// An empty 3D view starts with a grid, which is no reason to mark a file.
+TEST_F(RosPluginTest, ShownSceneStartsWithAGrid)
+{
+    load().attach_window(window(0));
+    pass(0);
+    ui_[0]->app_shell->panels().set_visible("ros.scene_viewport", true);
+    pass(0);
+    EXPECT_TRUE(ui_[0]->addon_settings.capture(AddonSettings::Target::File).empty());
+    // With something else of ROS in the window, the grid is saved too.
+    ui_[0]->fig_mgr->queue_create([](FigureId) {});
+    ui_[0]->fig_mgr->process_pending();
+    ui_[0]->fig_mgr->active_figure()->subplot(1, 1, 1).line().set_data_binding("ros:///g#x");
+    const auto saved = ui_[0]->addon_settings.capture(AddonSettings::Target::File);
+    ASSERT_EQ(saved.count("ROS 2"), 1u);
+    EXPECT_NE(saved.at("ROS 2").find("\"grid\""), std::string::npos);
+}
+
+// The displays are the process's: a change in one window is no edit of the
+// file that is open in another.
+TEST_F(RosPluginTest, DisplaysOfOneWindowDoNotModifyAnother)
+{
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    loader.attach_window(window(1));
+    const auto next_check = [&]
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+        pass(0);
+        pass(1);
+    };
+    pass(0);
+    pass(1);
+    next_check();
+    next_check();
+    ASSERT_FALSE(ui_[1]->document.is_modified());
+    const auto settings = [](const std::string& displays) -> AddonSettings::Map
+    { return {{"ROS 2", R"({"version": 3, "scene": {"displays": [)" + displays + "]}}"}}; };
+    ui_[0]->addon_settings.restore(settings(R"({"type_id": "grid"}, {"type_id": "grid"})"));
+    next_check();
+    EXPECT_FALSE(ui_[1]->document.is_modified());
+    EXPECT_FALSE(ui_[0]->document.is_modified());   // it was opened, not edited
+    // The window that shows them does watch them.
+    ui_[1]->addon_settings.restore(settings(""));
+    next_check();
+    EXPECT_TRUE(ui_[0]->document.is_modified());
+}
+
+TEST_F(RosPluginTest, FilesWithoutRosStoreNothingOfIt)
+{
+    load().attach_window(window(0));
+    pass(0);
+    EXPECT_TRUE(ui_[0]->addon_settings.capture(AddonSettings::Target::File).empty());
+}
+
+TEST_F(RosPluginTest, FileOpenTakesSessionsOfSpectraRos)
+{
+    load().attach_window(window(0));
+    EXPECT_TRUE(host_.files_.open(1, SPECTRA_TEST_ROS_PRESET_DIR "/tuning.spectra-ros-session"));
+    pass(0);
+    EXPECT_EQ(ui_[0]->fig_mgr->count(), 1u);
+    EXPECT_TRUE(errors(0).empty());
+}
+
+TEST_F(RosPluginTest, MissingStartSessionIsReported)
+{
+    host_.args = std::vector<std::string>{"--session", "/nowhere/x.spectra-ros-session"};
+    load().attach_window(window(0));
+    pass(0);
+    EXPECT_EQ(errors(0).size(), 1u);
+    EXPECT_EQ(shown_panels(0).size(), 3u);   // the default layout instead
 }
 
 TEST_F(RosPluginTest, OpenBagWithoutDialogsSaysSo)
@@ -536,6 +1112,198 @@ TEST_F(RosPluginTest, SwitchedOffPluginOpensNoBag)
         find_menu_item(ui_[0]->app_shell->menu_bar().menu("ROS").items(), "ros.close_bag");
     ASSERT_NE(close, nullptr);
     EXPECT_FALSE(close->enabled());
+}
+
+// spectra --addon "ROS 2" BAG --topics T: the plot shows the recording, the
+// Log Browser is left alone.
+TEST_F(RosPluginTest, StartBagIsOpenedAndItsTopicsPlotted)
+{
+    const auto bag = float64_test_bag::write("plugin_start", "/b/x", {1, 2, 3, 4});
+    ASSERT_FALSE(bag.storage.empty());
+    host_.args = std::vector<std::string>{bag.folder, "--rate", "2", "--topics", "/b/x"};
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    bool offered         = false;
+    ui_[0]->open_file_fn = [&](const std::string&) { return offered = true; };
+    pass(0);
+    EXPECT_FALSE(offered);
+    EXPECT_EQ(shown_panels(0), (std::vector<std::string>{"ros.bag_info", "ros.bag_playback"}));
+    EXPECT_EQ(ui_[0]->title_document(), std::filesystem::path(bag.folder).filename().string());
+    ASSERT_EQ(ui_[0]->fig_mgr->count(), 1u);
+    const auto& ax = *ui_[0]->fig_mgr->active_figure()->axes()[0];
+    ASSERT_EQ(ax.series().size(), 1u);
+    const auto* line = dynamic_cast<const LineSeries*>(ax.series()[0].get());
+    ASSERT_NE(line, nullptr);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (line->point_count() < 4 && std::chrono::steady_clock::now() < until)
+    {
+        pass(0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    EXPECT_EQ(line->point_count(), 4u);
+    EXPECT_EQ(line->label(), "/b/x/data");
+    EXPECT_EQ(loader.status()[0].problem, "");
+}
+
+TEST_F(RosPluginTest, PlotsOfAClosedBagStayInTheLastSession)
+{
+    const auto bag = float64_test_bag::write("plugin_closed", "/b/closed", {1, 2, 3});
+    ASSERT_FALSE(bag.storage.empty());
+    host_.args = std::vector<std::string>{bag.folder, "--topics", "/b/closed"};
+    load().attach_window(window(0));
+    pass(0);
+    const Bindings all = {{"ros:///b/closed#data"}};
+    ASSERT_EQ(bindings(0), all);
+    ui_[0]->cmd_registry.execute("ros.close_bag");
+    pass(0);
+    loader_->shutdown();
+
+    host_.args = std::vector<std::string>{};
+    load().attach_window(window(1));
+    pass(1);
+    EXPECT_EQ(bindings(1), all);
+}
+
+// A plot waiting for a live topic is answered by a bag that has it.
+TEST_F(RosPluginTest, WaitingPlotIsFilledFromABagOpenedLater)
+{
+    const auto bag = float64_test_bag::write("plugin_wait", "/b/wait", {1, 2, 3});
+    ASSERT_FALSE(bag.storage.empty());
+    host_.args                 = std::vector<std::string>{"--topics", "/b/wait"};
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    pass(0);
+    auto& ax = *ui_[0]->fig_mgr->active_figure()->axes_mut()[0];
+    ASSERT_EQ(ax.series().size(), 1u);
+    const auto* line = dynamic_cast<const LineSeries*>(ax.series()[0].get());
+    ASSERT_NE(line, nullptr);
+    // One on the right y axis waits like the others.
+    LineSeries& right = ax.twinx().line();
+    right.set_data_binding("ros:///b/wait#data");
+    ui_[0]->cmd_registry.execute("ros.reconnect_plots");
+    host_.files_.open(1, bag.storage);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (line->point_count() < 3 && std::chrono::steady_clock::now() < until)
+    {
+        pass(0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    pass(0);
+    EXPECT_EQ(line->point_count(), 3u);
+    EXPECT_EQ(line->label(), "/b/wait/data");
+    EXPECT_EQ(right.point_count(), 3u);
+}
+
+// Space plays the bag while one is open, and does what it did before after.
+TEST_F(RosPluginTest, KeysDriveTheOpenBagOnly)
+{
+    const auto bag = float64_test_bag::write("plugin_keys", "/b/x", {1, 2, 3});
+    ASSERT_FALSE(bag.storage.empty());
+    load().attach_window(window(0));
+    ShortcutManager& shortcuts = ui_[0]->shortcut_mgr;
+    shortcuts.set_command_registry(&ui_[0]->cmd_registry);
+    int played = 0;
+    ui_[0]->cmd_registry.register_command("anim.toggle_play", "Play", [&] { ++played; });
+    const Shortcut space = Shortcut::from_string("Space");
+    ASSERT_TRUE(space.valid());
+    shortcuts.bind(space, "anim.toggle_play");
+    auto press = [&] { return shortcuts.on_key(space.key, 1, 0); };
+
+    pass(0);
+    EXPECT_TRUE(press());
+    EXPECT_EQ(played, 1);
+    host_.files_.open(1, bag.storage);
+    pass(0);
+    EXPECT_TRUE(press());
+    EXPECT_EQ(played, 1);
+    EXPECT_EQ(shortcuts.command_for_shortcut(space), "anim.toggle_play");
+    EXPECT_TRUE(ui_[0]->cmd_registry.execute("ros.close_bag"));
+    pass(0);
+    EXPECT_TRUE(press());
+    EXPECT_EQ(played, 2);
+}
+
+TEST_F(RosPluginTest, RecordCommandStartsAndStops)
+{
+    namespace fs        = std::filesystem;
+    const fs::path home = fs::temp_directory_path() / "spectra_plugin_record_home";
+    fs::remove_all(home);
+    fs::create_directories(home);
+    const char*       old_home = std::getenv("HOME");
+    const std::string keep     = old_home ? old_home : "";
+    setenv("HOME", home.c_str(), 1);
+
+    auto                node = rclcpp::Node::make_shared("ros_plugin_record_pub");
+    auto                pub  = node->create_publisher<std_msgs::msg::Float64>("/ros_record/a", 10);
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    auto recording = [&] { return ui_[0]->app_shell->status_bar().plugin_segment_count() == 1; };
+    // Discovery needs a moment before there is a topic to record.
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!recording() && std::chrono::steady_clock::now() < until)
+    {
+        ui_[0]->cmd_registry.execute("ros.toggle_recording");
+        pass(0);
+        if (!recording())
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    ASSERT_TRUE(recording());
+    EXPECT_TRUE(ui_[0]->cmd_registry.execute("ros.toggle_recording"));
+    pass(0);
+    EXPECT_FALSE(recording());
+    int bags = 0;
+    for (const auto& entry : fs::directory_iterator(home))
+        bags += entry.path().filename().string().rfind("rosbag2_", 0) == 0;
+    EXPECT_EQ(bags, 1);
+    EXPECT_EQ(loader.status()[0].problem, "");
+    setenv("HOME", keep.c_str(), 1);
+    fs::remove_all(home);
+}
+
+// Switched off, nobody would see the recording or could stop it.
+TEST_F(RosPluginTest, SwitchingOffEndsTheRecording)
+{
+    namespace fs        = std::filesystem;
+    const fs::path home = fs::temp_directory_path() / "spectra_plugin_record_off_home";
+    fs::remove_all(home);
+    fs::create_directories(home);
+    const char*       old_home = std::getenv("HOME");
+    const std::string keep     = old_home ? old_home : "";
+    setenv("HOME", home.c_str(), 1);
+
+    auto                node = rclcpp::Node::make_shared("ros_plugin_record_off_pub");
+    auto                pub  = node->create_publisher<std_msgs::msg::Float64>("/ros_record/b", 10);
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    auto recording   = [&] { return ui_[0]->app_shell->status_bar().plugin_segment_count() == 1; };
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!recording() && std::chrono::steady_clock::now() < until)
+    {
+        ui_[0]->cmd_registry.execute("ros.toggle_recording");
+        pass(0);
+        if (!recording())
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    ASSERT_TRUE(recording());
+    ASSERT_TRUE(loader.set_enabled("ROS 2", false));
+    int closed = 0;   // a bag gets its metadata when it is closed
+    for (const auto& entry : fs::directory_iterator(home))
+        closed += fs::exists(entry.path() / "metadata.yaml");
+    EXPECT_EQ(closed, 1);
+    ASSERT_TRUE(loader.set_enabled("ROS 2", true));
+    pass(0);
+    EXPECT_FALSE(recording());
+    setenv("HOME", keep.c_str(), 1);
+    fs::remove_all(home);
+}
+
+TEST_F(RosPluginTest, MissingStartBagIsReported)
+{
+    host_.args = std::vector<std::string>{"/nowhere/run.db3"};
+    load().attach_window(window(0));
+    pass(0);
+    ASSERT_EQ(errors(0).size(), 1u);
+    EXPECT_EQ(errors(0)[0].title, "Could not open the bag");
 }
 
 TEST_F(RosPluginTest, CloseBagCommandClosesIt)

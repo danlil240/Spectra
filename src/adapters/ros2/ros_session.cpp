@@ -129,7 +129,7 @@ json to_json(const SeriesStyleEntry& style)
 
 json to_json(const SubscriptionEntry& entry)
 {
-    return json{
+    json out{
         {"topic", entry.topic},
         {"field_path", entry.field_path},
         {"type_name", entry.type_name},
@@ -145,6 +145,9 @@ json to_json(const SubscriptionEntry& entry)
         {"y_min", entry.y_min},
         {"y_max", entry.y_max},
     };
+    if (entry.right_axis)
+        out["right_axis"] = true;
+    return out;
 }
 
 json to_json(const ExpressionEntry::VarBinding& binding)
@@ -163,7 +166,7 @@ json to_json(const ExpressionEntry& entry)
     for (const auto& binding : entry.bindings)
         bindings.push_back(to_json(binding));
 
-    return json{
+    json out{
         {"expression", entry.expression},
         {"label", entry.label},
         {"subplot_slot", entry.subplot_slot},
@@ -171,6 +174,9 @@ json to_json(const ExpressionEntry& entry)
         {"style", to_json(entry.style)},
         {"bindings", std::move(bindings)},
     };
+    if (entry.right_axis)
+        out["right_axis"] = true;
+    return out;
 }
 
 json to_json(const ExpressionPresetEntry& entry)
@@ -428,6 +434,7 @@ bool deserialize_session_v2_json(const json& root, RosSession& out, std::string&
             entry.field_path    = item.value("field_path", std::string{});
             entry.type_name     = item.value("type_name", std::string{});
             entry.subplot_slot  = item.value("subplot_slot", 0);
+            entry.right_axis    = item.value("right_axis", false);
             entry.time_window_s = item.value("time_window_s", 0.0);
             entry.scroll_paused = item.value("scroll_paused", false);
             entry.time_source =
@@ -456,6 +463,7 @@ bool deserialize_session_v2_json(const json& root, RosSession& out, std::string&
             entry.expression   = item.value("expression", std::string{});
             entry.label        = item.value("label", std::string{});
             entry.subplot_slot = item.value("subplot_slot", 0);
+            entry.right_axis   = item.value("right_axis", false);
             entry.time_source =
                 time_source_from_name(item.value("time_source", std::string{"receive"}));
             if (const auto style_it = item.find("style"); style_it != item.end())
@@ -650,22 +658,6 @@ LoadResult RosSessionManager::load(const std::string& path)
     last_path_ = path;
     push_recent(path, result.session.node_name, result.session.saved_at);
     return result;
-}
-
-// ---------------------------------------------------------------------------
-// choose_startup_session
-// ---------------------------------------------------------------------------
-
-std::optional<std::string> choose_startup_session(const std::string& session_file,
-                                                  bool               no_restore,
-                                                  const std::string& autosave_path,
-                                                  bool               autosave_exists)
-{
-    if (!session_file.empty())
-        return session_file;
-    if (no_restore || !autosave_exists || autosave_path.empty())
-        return std::nullopt;
-    return autosave_path;
 }
 
 // ---------------------------------------------------------------------------
@@ -1874,83 +1866,6 @@ bool RosSessionManager::read_file(const std::string& path, std::string& content_
         return false;
     content_out = ss.str();
     return true;
-}
-
-namespace
-{
-
-bool same_subscription(const SubscriptionEntry& a, const SubscriptionEntry& b)
-{
-    return a.topic == b.topic && a.field_path == b.field_path && a.subplot_slot == b.subplot_slot;
-}
-
-bool same_expression(const ExpressionEntry& a, const ExpressionEntry& b)
-{
-    return a.expression == b.expression && a.subplot_slot == b.subplot_slot;
-}
-
-}   // namespace
-
-RosSession merge_sessions(const RosSession&   base,
-                          const RosSession&   incoming,
-                          SessionMergeOptions options)
-{
-    RosSession out = base;
-
-    if (options.subscriptions)
-    {
-        for (const auto& entry : incoming.subscriptions)
-        {
-            const bool exists = std::any_of(out.subscriptions.begin(),
-                                            out.subscriptions.end(),
-                                            [&](const SubscriptionEntry& existing)
-                                            { return same_subscription(existing, entry); });
-            if (!exists)
-                out.subscriptions.push_back(entry);
-        }
-    }
-
-    if (options.expressions)
-    {
-        for (const auto& entry : incoming.expressions)
-        {
-            const bool exists = std::any_of(out.expressions.begin(),
-                                            out.expressions.end(),
-                                            [&](const ExpressionEntry& existing)
-                                            { return same_expression(existing, entry); });
-            if (!exists)
-                out.expressions.push_back(entry);
-        }
-    }
-
-    if (options.expression_presets)
-    {
-        for (const auto& preset : incoming.expression_presets)
-        {
-            const bool exists = std::any_of(out.expression_presets.begin(),
-                                            out.expression_presets.end(),
-                                            [&](const ExpressionPresetEntry& existing)
-                                            { return existing.name == preset.name; });
-            if (!exists)
-                out.expression_presets.push_back(preset);
-        }
-    }
-
-    if (options.displays)
-    {
-        for (const auto& display : incoming.displays)
-        {
-            const bool exists = std::any_of(
-                out.displays.begin(),
-                out.displays.end(),
-                [&](const DisplaySessionEntry& existing)
-                { return existing.type_id == display.type_id && existing.topic == display.topic; });
-            if (!exists)
-                out.displays.push_back(display);
-        }
-    }
-
-    return out;
 }
 
 }   // namespace spectra::adapters::ros2

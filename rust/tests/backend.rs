@@ -34,13 +34,19 @@ fn session() -> Option<(Session, std::sync::MutexGuard<'static, ()>)> {
         return None;
     };
     let guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-    let s = Session::with_options(SessionOptions {
-        socket: Some(sock.to_string()),
+    // Never dropped: the broker stays up between the tests and ends with them.
+    static KEEP: OnceLock<Session> = OnceLock::new();
+    KEEP.get_or_init(|| connect(sock));
+    Some((connect(sock), guard))
+}
+
+fn connect(socket: &str) -> Session {
+    Session::with_options(SessionOptions {
+        socket: Some(socket.to_string()),
         auto_launch: true,
         client_name: "rust-it".into(),
     })
-    .expect("connect to spectra-backend");
-    Some((s, guard))
+    .expect("connect to spectra-backend")
 }
 
 fn out_dir() -> PathBuf {
@@ -58,6 +64,28 @@ fn assert_png(path: &std::path::Path) {
         bytes.len()
     );
     assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+}
+
+/// A program that shows no window leaves no backend behind.
+#[cfg(unix)]
+#[test]
+fn the_backend_ends_with_its_last_client() {
+    if socket().is_none() {
+        return;
+    }
+    let sock = std::env::temp_dir().join(format!("spectra-rust-end-{}.sock", std::process::id()));
+    let s = connect(&sock.display().to_string());
+    s.figure("a").unwrap();
+    assert!(std::os::unix::net::UnixStream::connect(&sock).is_ok());
+    drop(s);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while std::os::unix::net::UnixStream::connect(&sock).is_ok() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the backend still runs"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 #[test]

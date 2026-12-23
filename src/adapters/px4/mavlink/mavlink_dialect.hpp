@@ -91,8 +91,3 @@ std::span<const std::string_view> mav_value_names(const MavMessageDef& msg);
 std::string_view mav_value_unit(const MavMessageDef& msg, std::string_view value_name);
 
 }   // namespace spectra::px4
-
-namespace spectra::adapters::px4
-{
-using namespace spectra::px4;
-}

@@ -14,6 +14,9 @@
 #include <vector>
 
 #include <gtest/gtest.h>
+#include <spectra/axes.hpp>
+#include <spectra/figure.hpp>
+#include <spectra/series.hpp>
 #include <diagnostic_msgs/msg/diagnostic_array.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/float64.hpp>
@@ -29,7 +32,8 @@
 #include "ros_error.hpp"
 #include "ros2_bridge.hpp"
 #include "ros_panels.hpp"
-#include "subplot_manager.hpp"
+#include "plugin/ros_live_plots.hpp"
+#include "topic_discovery.hpp"
 #include "topic_subscription_hub.hpp"
 #undef private
 
@@ -464,7 +468,7 @@ TEST(RosPanels, TopicMonitorSubscribesOnlyTheRowsOnScreen)
     ASSERT_TRUE(rc.ok);
     RecordingActions actions;
     RosPanels        panels(rc.core, actions);
-    SubplotManager   subplots(*rc.core.bridge(), *rc.core.introspector(), 1, 1);
+    RosLivePlots     plots(rc.core, 0);
 
     auto talker = rclcpp::Node::make_shared("ros_panels_monitors_talker");
     auto temp   = talker->create_publisher<std_msgs::msg::Float64>("/mon/temp", 10);
@@ -494,7 +498,16 @@ TEST(RosPanels, TopicMonitorSubscribesOnlyTheRowsOnScreen)
     EXPECT_EQ(panels.topic_rate_state("/mon/image", rows[1].type), TopicRateState::LargeType);
 
     // Plotting the topic uses the same subscription, and a message counts once.
-    ASSERT_TRUE(subplots.add_plot(1, "/mon/temp", "data", rows[0].type).valid());
+    ASSERT_TRUE(wait_for(
+        [&]
+        {
+            rc.core.discovery()->refresh();
+            return !rc.core.topic_type("/mon/temp").empty();
+        }));
+    spectra::Figure      fig;
+    std::string          error;
+    spectra::LineSeries* line = plots.plot("/mon/temp", "data", fig.subplot(1, 1, 1), error);
+    ASSERT_NE(line, nullptr) << error;
     EXPECT_EQ(hub_subscriptions(rc.core), 1u);
     temp->publish(std_msgs::msg::Float64{});
     ASSERT_TRUE(wait_for([&] { return rc.core.total_messages() == 1; }));
@@ -512,7 +525,7 @@ TEST(RosPanels, TopicMonitorSubscribesOnlyTheRowsOnScreen)
     EXPECT_TRUE(subscribers(image, 0));
     EXPECT_TRUE(panels.topic_monitors_.empty());
     EXPECT_EQ(hub_subscriptions(rc.core), 1u);
-    subplots.remove_plot(1);
+    plots.release(line->instance_id());
     EXPECT_TRUE(subscribers(temp, 0));
 }
 

@@ -1,7 +1,7 @@
 #include "adapters/px4/logs/px4_session.hpp"
 
 #include "adapters/px4/logs/px4_instances.hpp"
-#include "adapters/px4/logs/px4_recent_files.hpp"
+#include "core/config_paths.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -137,14 +137,12 @@ bool field_from_json(const json& j, AutoPlotField& out)
 
 std::string Px4Session::default_path()
 {
-    const std::filesystem::path recent(Px4RecentFiles::default_path());
-    return (recent.parent_path() / "px4_session.json").string();
+    return (user_config_dir() / "px4_session.json").string();
 }
 
 std::string Px4Session::default_presets_dir()
 {
-    const std::filesystem::path recent(Px4RecentFiles::default_path());
-    return (recent.parent_path() / "presets").string();
+    return (user_config_dir() / "presets").string();
 }
 
 std::string Px4Session::to_json_text() const
@@ -169,6 +167,8 @@ std::string Px4Session::to_json_text() const
         root["comparison_time_origin"]     = time_origin_key(comparison_time_origin);
         root["comparison_manual_offset_s"] = comparison_manual_offset_s;
     }
+    if (panels_placed)
+        root["panels_placed"] = true;
 
     json groups_json = json::array();
     for (const auto& g : groups)
@@ -235,6 +235,7 @@ bool Px4Session::from_json_text(const std::string& text, std::string& error)
     s.send_heartbeat             = get_bool(root, "send_heartbeat", false);
     s.rate_requests              = get_bool(root, "rate_requests", true);
     s.comparison_file            = get_string(root, "comparison_file");
+    s.panels_placed              = get_bool(root, "panels_placed", false);
     s.comparison_time_origin     = time_origin_from_key(get_string(root, "comparison_time_origin"));
     s.comparison_manual_offset_s = get_number(root, "comparison_manual_offset_s", 0.0);
 

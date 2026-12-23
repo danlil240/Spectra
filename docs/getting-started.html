@@ -79,7 +79,7 @@
               <h3>Linux (Ubuntu / Debian)</h3>
               <pre><code>sudo apt install build-essential cmake git \
     libvulkan-dev libglfw3-dev glslang-tools</code></pre>
-              <p>For headless builds, you can omit <code>libglfw3-dev</code> and configure with <code>-DSPECTRA_USE_GLFW=OFF -DSPECTRA_USE_IMGUI=OFF</code>.</p>
+              <p>To draw without a display, build as usual and set <code>AppConfig::headless</code>: figures are then drawn offscreen and saved, and no window opens.</p>
             </article>
             <article class="card">
               <h3>macOS</h3>

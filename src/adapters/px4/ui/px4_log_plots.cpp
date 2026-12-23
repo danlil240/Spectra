@@ -192,9 +192,10 @@ void draw_time_group(Axes&                   ax,
         line.set_x(std::span<const double>(d.times));
         line.set_y(std::span<const float>(d.values));
         line.label(f.label);
-        out.fields.push_back({&line, f.topic, f.key().path(), f.multi_id});
+        out.fields.push_back({&line, f.topic, f.key().path(), f.multi_id, f.log_id, f.scale});
     }
-    ax.xlabel("Time (s)");
+    if (!data.empty())
+        ax.xlabel("Time (s)");
     if (!group.ylabel.empty())
         ax.ylabel(group.ylabel);
     if (Axes* twin = ax.twin())
@@ -203,13 +204,32 @@ void draw_time_group(Axes&                   ax,
             twin->ylabel(group.ylabel_right);
         twin->auto_fit();
     }
-    out.time_axes.push_back(&ax);
+    if (!data.empty())
+        out.time_axes.push_back(&ax);
 }
 
-void draw_spectrum_group(Axes& ax, std::vector<FieldData>& data, Px4PresetPlot& out)
+// The samples of a Spectrum group's range (the whole log when it has none).
+void cut_to_range(const SubplotGroup& group, FieldData& d)
+{
+    if (!group.has_range())
+        return;
+    const auto   lo   = std::lower_bound(d.times.begin(), d.times.end(), group.range_from);
+    const auto   hi   = std::upper_bound(lo, d.times.end(), group.range_to);
+    const size_t from = static_cast<size_t>(lo - d.times.begin());
+    const size_t to   = static_cast<size_t>(hi - d.times.begin());
+    d.times           = std::vector<double>(lo, hi);
+    d.values          = std::vector<float>(d.values.begin() + static_cast<std::ptrdiff_t>(from),
+                                  d.values.begin() + static_cast<std::ptrdiff_t>(to));
+}
+
+void draw_spectrum_group(Axes&                   ax,
+                         const SubplotGroup&     group,
+                         std::vector<FieldData>& data,
+                         Px4PresetPlot&          out)
 {
     for (FieldData& d : data)
     {
+        cut_to_range(group, d);
         SpectrumSeries sp = spectrum_series(d.times, d.values);
         if (!sp.ok())
         {
@@ -242,6 +262,7 @@ void draw_spectrogram_group(Axes& ax, std::vector<FieldData>& data, Px4PresetPlo
     image.colormap_range(img.db_min, img.db_max);
     image.label(d.field->label + " [dB]");
     image.set_show_in_legend(false);
+    out.spectrograms.push_back({&image, img.t0, img.t1, img.f0, img.f1, d.field->log_id});
     ax.show_colorbar(true);
     ax.xlabel("Time (s)");
     ax.ylabel("Frequency [Hz]");
@@ -266,79 +287,239 @@ void draw_trajectory_group(Axes& ax, const SubplotGroup& group, std::vector<Fiel
         ax.ylabel(group.ylabel);
 }
 
+// Fields of `groups` the sources hold, settled to the topic and instance to read.
+void resolve_groups(std::vector<SubplotGroup>& groups, const Px4PlotSources& src)
+{
+    const auto holds = [](const Px4LogFields* log) -> HasFieldFn
+    {
+        return [log](const std::string& topic, uint8_t multi_id, const std::string& path)
+        { return log && log->has_field(topic, multi_id, path); };
+    };
+    const auto best = [](const Px4LogFields* log) -> BestInstanceFn
+    {
+        return [log](const std::string& topic) -> uint8_t
+        { return log ? log->best_instance(topic) : uint8_t{0}; };
+    };
+    resolve_preset_fields(groups,
+                          holds(src.log),
+                          /*drop_missing=*/true,
+                          holds(src.comparison),
+                          best(src.log),
+                          best(src.comparison));
+}
+
+// Each time field once more, from the comparison log.  Returns how many.
+size_t add_comparison_fields(std::vector<SubplotGroup>& groups, const Px4LogFields& comparison)
+{
+    for (const auto& g : groups)
+        for (const auto& f : g.fields)
+            if (!f.live && f.log_id == 1)
+                return 0;   // the layout says where the comparison log goes
+    size_t added = 0;
+    for (auto& g : groups)
+    {
+        if (g.kind != SubplotKind::Time)
+            continue;
+        std::vector<AutoPlotField> copies;
+        for (const auto& f : g.fields)
+        {
+            if (f.live)
+                continue;
+            AutoPlotField b = f;
+            b.log_id        = 1;
+            b.multi_id      = comparison.best_instance(f.topic);
+            if (!comparison.has_field(b.topic, b.multi_id, b.key().path()))
+                continue;
+            b.label = kComparisonPrefix + f.label;
+            copies.push_back(std::move(b));
+        }
+        added += copies.size();
+        g.fields.insert(g.fields.end(),
+                        std::make_move_iterator(copies.begin()),
+                        std::make_move_iterator(copies.end()));
+    }
+    return added;
+}
+
+std::vector<FieldData> read_group(const SubplotGroup& group, const Px4PlotSources& src)
+{
+    std::vector<FieldData> data;
+    for (const AutoPlotField& f : group.fields)
+    {
+        const Px4LogFields* log = f.live ? nullptr : (f.log_id != 0 ? src.comparison : src.log);
+        if (!log)
+            continue;
+        FieldData d;
+        d.field = &f;
+        if (!log->read(f.topic, f.field, f.array_idx, f.multi_id, d.times, d.values)
+            || d.times.empty())
+            continue;
+        if (f.scale != 1.0f)
+            for (float& v : d.values)
+                v *= f.scale;
+        data.push_back(std::move(d));
+    }
+    return data;
+}
+
+bool has_live(const SubplotGroup& group, const Px4PlotSources& src)
+{
+    return src.live
+           && std::any_of(group.fields.begin(),
+                          group.fields.end(),
+                          [](const AutoPlotField& f) { return f.live; });
+}
+
+void draw_group(Axes&                   ax,
+                const SubplotGroup&     group,
+                std::vector<FieldData>& data,
+                const Px4PlotSources&   src,
+                Px4PresetPlot&          out)
+{
+    ax.title(group.title);
+    ax.grid(true);
+    switch (group.kind)
+    {
+        case SubplotKind::Time:
+            draw_time_group(ax, group, data, out);
+            break;
+        case SubplotKind::Spectrum:
+            draw_spectrum_group(ax, group, data, out);
+            break;
+        case SubplotKind::Spectrogram:
+            draw_spectrogram_group(ax, data, out);
+            break;
+        case SubplotKind::Trajectory:
+            draw_trajectory_group(ax, group, data);
+            break;
+    }
+    if (group.kind != SubplotKind::Time)
+        out.derived.push_back({&ax, px4_group_keys(group)});
+    ax.auto_fit();
+    if (src.live)
+        for (const AutoPlotField& f : group.fields)
+            if (f.live)
+                src.live(ax, f);
+    ++out.groups;
+}
+
 }   // namespace
+
+AutoPlotField px4_field_key(const AutoPlotField& f)
+{
+    AutoPlotField out;
+    out.topic      = f.topic;
+    out.field      = f.field;
+    out.array_idx  = f.array_idx;
+    out.multi_id   = f.multi_id;
+    out.log_id     = f.log_id;
+    out.label      = f.label;
+    out.scale      = f.scale;
+    out.live       = f.live;
+    out.right_axis = f.right_axis;
+    return out;
+}
+
+SubplotGroup px4_group_keys(const SubplotGroup& g)
+{
+    SubplotGroup out;
+    out.title        = g.title;
+    out.ylabel       = g.ylabel;
+    out.ylabel_right = g.ylabel_right;
+    out.kind         = g.kind;
+    out.xlabel       = g.xlabel;
+    out.range_from   = g.range_from;
+    out.range_to     = g.range_to;
+    for (const auto& f : g.fields)
+        out.fields.push_back(px4_field_key(f));
+    return out;
+}
+
+SubplotGroup px4_trajectory_group(const Px4LogFields& log)
+{
+    SubplotGroup group;
+    group.kind     = SubplotKind::Trajectory;
+    group.title    = "Trajectory (North / East)";
+    group.xlabel   = "East [m]";
+    group.ylabel   = "North [m]";
+    const auto add = [&](const char* topic, const char* field, const char* label)
+    {
+        AutoPlotField f;
+        f.topic    = topic;
+        f.field    = field;
+        f.label    = label;
+        f.multi_id = log.best_instance(topic);
+        group.fields.push_back(std::move(f));
+    };
+    add("vehicle_local_position", "y", "east");
+    add("vehicle_local_position", "x", "position");
+    add("vehicle_local_position_setpoint", "y", "east setpoint");
+    add("vehicle_local_position_setpoint", "x", "setpoint");
+    return group;
+}
+
+Px4PresetPlot plot_px4_group(Axes& ax, SubplotGroup group, const Px4PlotSources& sources)
+{
+    Px4PresetPlot             out;
+    std::vector<SubplotGroup> one;
+    const size_t              wanted = group.fields.size();
+    one.push_back(std::move(group));
+    resolve_groups(one, sources);
+    if (one.empty())
+    {
+        out.missing = wanted;
+        return out;
+    }
+    std::vector<FieldData> data = read_group(one.front(), sources);
+    out.missing                 = wanted > data.size() ? wanted - data.size() : 0;
+    if (!data.empty() || has_live(one.front(), sources))
+        draw_group(ax, one.front(), data, sources, out);
+    return out;
+}
 
 Px4PresetPlot plot_px4_preset(Figure&                   figure,
                               std::vector<SubplotGroup> groups,
                               const Px4LogFields&       log)
 {
+    return plot_px4_layout(figure, std::move(groups), Px4PlotSources{&log, nullptr, {}});
+}
+
+Px4PresetPlot plot_px4_layout(Figure&                   figure,
+                              std::vector<SubplotGroup> groups,
+                              const Px4PlotSources&     sources)
+{
     Px4PresetPlot out;
 
     size_t wanted = 0;
     for (const auto& g : groups)
-        wanted += g.fields.size();
-    resolve_preset_fields(
-        groups,
-        [&log](const std::string& topic, uint8_t multi_id, const std::string& path)
-        { return log.has_field(topic, multi_id, path); },
-        /*drop_missing=*/true,
-        {},
-        [&log](const std::string& topic) { return log.best_instance(topic); });
+        for (const auto& f : g.fields)
+            if (!f.live || !sources.live)
+                ++wanted;
+    resolve_groups(groups, sources);
+    if (sources.comparison)
+        wanted += add_comparison_fields(groups, *sources.comparison);
 
     // Read every field first: a group whose fields all fail to read is not drawn.
     std::vector<std::pair<const SubplotGroup*, std::vector<FieldData>>> drawn;
     size_t                                                              kept = 0;
     for (const SubplotGroup& g : groups)
     {
-        std::vector<FieldData> data;
-        for (const AutoPlotField& f : g.fields)
-        {
-            if (f.live || f.log_id != 0)   // no live feed and no comparison log here
-                continue;
-            FieldData d;
-            d.field = &f;
-            if (!log.read(f.topic, f.field, f.array_idx, f.multi_id, d.times, d.values)
-                || d.times.empty())
-                continue;
-            if (f.scale != 1.0f)
-                for (float& v : d.values)
-                    v *= f.scale;
-            data.push_back(std::move(d));
-        }
+        std::vector<FieldData> data = read_group(g, sources);
         kept += data.size();
-        if (!data.empty())
+        if (!data.empty() || has_live(g, sources))
             drawn.emplace_back(&g, std::move(data));
     }
     out.missing = wanted > kept ? wanted - kept : 0;
-    out.groups  = drawn.size();
     if (drawn.empty())
         return out;
 
     const auto [rows, cols] = px4_auto_plot_grid(static_cast<int>(drawn.size()));
     for (size_t i = 0; i < drawn.size(); ++i)
-    {
-        const SubplotGroup&     group = *drawn[i].first;
-        std::vector<FieldData>& data  = drawn[i].second;
-        Axes&                   ax    = figure.subplot(rows, cols, static_cast<int>(i) + 1);
-        ax.title(group.title);
-        ax.grid(true);
-        switch (group.kind)
-        {
-            case SubplotKind::Time:
-                draw_time_group(ax, group, data, out);
-                break;
-            case SubplotKind::Spectrum:
-                draw_spectrum_group(ax, data, out);
-                break;
-            case SubplotKind::Spectrogram:
-                draw_spectrogram_group(ax, data, out);
-                break;
-            case SubplotKind::Trajectory:
-                draw_trajectory_group(ax, group, data);
-                break;
-        }
-        ax.auto_fit();
-    }
+        draw_group(figure.subplot(rows, cols, static_cast<int>(i) + 1),
+                   *drawn[i].first,
+                   drawn[i].second,
+                   sources,
+                   out);
     // The time subplots pan and zoom together; the others keep their own X axis.
     for (size_t i = 1; i < out.time_axes.size(); ++i)
         out.time_axes[i]->sharex(*out.time_axes.front());

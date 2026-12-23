@@ -27,6 +27,9 @@ struct LogFormatInfo
 {
     std::string              name;         // e.g. "ULog"
     std::vector<std::string> extensions;   // lowercase, without dot, e.g. {"ulg"}
+    // open() may run on a worker thread, while the reader is used nowhere else.
+    // Not for a plugin's reader: the plugin may be switched off meanwhile.
+    bool background = false;
 };
 
 class LogReaderRegistry
@@ -68,6 +71,14 @@ class LogReaderRegistry
 
     // A new, unopened reader for the named format (nullptr if unknown).
     std::unique_ptr<LogReader> create(std::string_view format_name) const;
+
+    // The reader for the file, not opened yet.  Returns nullptr and sets *error
+    // (when given) if it is not a file or no format matches.
+    std::unique_ptr<LogReader> create_for(const std::string& path,
+                                          std::string*       error = nullptr) const;
+
+    // Whether the format of the file allows open() on a worker thread.
+    bool opens_in_background(const std::string& path) const;
 
     // Detect the format and open the file.  Returns nullptr and sets *error
     // (when given) if no format matches or the reader fails to open it.

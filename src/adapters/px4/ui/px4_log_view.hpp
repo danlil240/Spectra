@@ -1,7 +1,6 @@
 #pragma once
 
-// Px4LogView — what the main app's log browser adds for an open PX4 ULog, so
-// that it shows what spectra-px4 shows for a log file:
+// Px4LogView — what the main app's log browser adds for an open PX4 ULog:
 //
 //   * the ULog panel (topics with rates and a filter, metadata, info,
 //     parameters, logged messages);
@@ -18,6 +17,7 @@
 // own.
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -62,17 +62,40 @@ class Px4LogView
 
     // ─── Plotting ─────────────────────────────────────────────────────────
 
+    struct FieldStyle
+    {
+        std::string label;   // default "topic.path"
+        float       scale{1.0f};
+        // False: another log's flight modes are on the axes already.
+        bool decorate{true};
+    };
     // Adds one field (or derived signal) to `ax`, decorates `ax`, and fits it.
     // Null with `error` set when the field cannot be read.
     LineSeries* plot_field(Axes&              ax,
                            const std::string& topic,
                            const std::string& path,
                            uint8_t            multi_id,
-                           std::string&       error);
+                           std::string&       error,
+                           const FieldStyle&  style);
+    LineSeries* plot_field(Axes&              ax,
+                           const std::string& topic,
+                           const std::string& path,
+                           uint8_t            multi_id,
+                           std::string&       error)
+    {
+        return plot_field(ax, topic, path, multi_id, error, FieldStyle{});
+    }
 
-    // Draws a preset into the empty `figure` (see plot_px4_preset()) and
-    // decorates its time subplots.
-    Px4PresetPlot plot_preset(Figure& figure, std::vector<SubplotGroup> groups);
+    using LiveSink = std::function<void(Axes&, const AutoPlotField&)>;
+    // Draws a preset into the empty `figure` (see plot_px4_layout()) and
+    // decorates its time subplots.  With `comparison` its fields are drawn
+    // next to this log's.
+    Px4PresetPlot plot_preset(Figure&                   figure,
+                              std::vector<SubplotGroup> groups,
+                              Px4LogView*               comparison = nullptr,
+                              const LiveSink&           live       = {});
+    // One group of a preset into `ax`, an empty subplot.
+    Px4PresetPlot plot_group(Axes& ax, SubplotGroup group);
 
     // A series of this log plotted elsewhere (the data sidebar reads fields
     // through the generic reader): decorates `ax` and counts `s` as a field.
@@ -84,8 +107,21 @@ class Px4LogView
         std::string topic;
         std::string path;
         uint8_t     multi_id{0};
+        float       scale{1.0f};
+        double      offset{0.0};   // the time offset it is drawn with
     };
     const PlottedField* plotted_field(const Series* s) const;
+    // The Spectrum, Spectrogram or Trajectory group `ax` shows, or null.
+    const SubplotGroup* derived_group(const Axes& ax) const;
+
+    // ─── Time origin ─────────────────────────────────────────────────────
+
+    // Plotted X = log time - `offset`, on every plot of this log; `label` is
+    // the X label that says so.  Applied to each figure by update(), which
+    // keeps the part of the flight in view.
+    void               set_time_offset(double offset, std::string label);
+    double             time_offset() const { return offset_; }
+    const std::string& time_label() const { return time_label_; }
 
     // ─── Flight modes and events ─────────────────────────────────────────
 
@@ -105,6 +141,19 @@ class Px4LogView
     // decorated axes and fits the bands to their Y ranges.  Forgets axes whose
     // decorations are all gone (the user cleared the plot).
     void update(Figure& figure);
+
+    // The flight modes on the first time axes of a figure, for their names.
+    struct ModeBand
+    {
+        const Px4ModeSpan* span{nullptr};
+        const Series*      band{nullptr};
+    };
+    struct ModeStrip
+    {
+        const Axes*           axes{nullptr};   // null: none shown
+        std::vector<ModeBand> bands;
+    };
+    ModeStrip mode_strip(const Figure& figure) const;
 
     // The axes of `figure` this log decorates (its time axes).
     std::vector<Axes*> time_axes(Figure& figure) const;
@@ -138,18 +187,46 @@ class Px4LogView
         std::vector<std::uint64_t> series;   // Series::instance_id()
         bool                       modes{false};
         bool                       events{false};
+        double                     offset{0.0};
+    };
+    struct Spectrogram
+    {
+        double t0{0.0}, t1{0.0}, f0{0.0}, f1{0.0};
+        double offset{0.0};
     };
 
     void redecorate(Axes& ax, AxesDecor& d);
+    // Records what a preset drew from the log `log_id` as plots of this view.
+    void take(const Px4PresetPlot& out, uint8_t log_id);
+    // Moves the series of this log on `ax` to the time offset.
+    bool shift_series(Axes& ax);
+    void apply_time_offset(Figure& figure);
+    // The time offset the spectrogram on `ax` is drawn with.
+    double image_offset(const Axes& ax) const;
 
     const logs::ULogLogReader&                      index_;
     Px4LogFields                                    fields_;
     Px4Timeline                                     timeline_;
     std::unordered_map<std::uint64_t, AxesDecor>    decor_;     // Axes::instance_id()
     std::unordered_map<std::uint64_t, PlottedField> plotted_;   // Series::instance_id()
+    std::unordered_map<std::uint64_t, Spectrogram>  images_;    // Series::instance_id()
+    std::unordered_map<std::uint64_t, SubplotGroup> derived_;   // Axes::instance_id()
+    double                                          offset_{0.0};
+    std::string                                     time_label_{"Time (s)"};
     bool                                            show_modes_{true};
     bool                                            show_events_{true};
     std::unique_ptr<ULogFilePanel>                  panel_;
 };
+
+// Fills `out` for a series fed from the vehicle; false for any other series.
+using DescribeLiveFn = std::function<bool(const Series& s, AutoPlotField& out)>;
+
+// The groups `figure` shows, one per subplot that holds fields of `log`, of
+// `comparison` or live ones: what a preset or a session stores.  Any source may
+// be null.
+std::vector<SubplotGroup> capture_px4_layout(const Figure&         figure,
+                                             const Px4LogView*     log,
+                                             const Px4LogView*     comparison,
+                                             const DescribeLiveFn& live = {});
 
 }   // namespace spectra::px4

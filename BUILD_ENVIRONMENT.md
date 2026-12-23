@@ -111,11 +111,10 @@ cmake --build build -j$(nproc)
 |------|-------------|
 | `build/libspectra.a` | Full GPU library (Vulkan + UI + IPC + PX4) |
 | `build/libspectra-core.a` | Headless core (no GPU, no ImGui) |
-| `build/libspectra_px4_adapter.a` | PX4/ULog adapter |
 | `build/spectra` | Main application executable |
 | `build/spectra-backend` | Multi-process daemon |
 | `build/spectra-window` | Multi-process window agent |
-| `build/spectra-px4` | Standalone PX4 flight-log viewer |
+| `build/spectra-px4` | Starts `spectra` with the PX4 add-on |
 | `build/examples/*` | ~47 runnable demo programs |
 | `build/tests/*` | 110+ unit test binaries + golden image tests |
 
@@ -405,7 +404,7 @@ binaries.
 | `SPECTRA_USE_ROS2` | OFF | Sourced ROS2 workspace | ROS2 adapter (a warning, and no adapter, if ROS 2 is not found) |
 | `SPECTRA_ROS2_BAG` | ON* | `rosbag2_cpp`, `rosbag2_storage` | rosbag2 playback/recording |
 | `SPECTRA_BUILD_ROS_PLUGIN` | follows `SPECTRA_USE_ROS2`* | `SPECTRA_USE_ROS2`, Linux | The main app's ROS 2 plugin (`plugins/libspectra_ros.so`), see §4 |
-| `SPECTRA_USE_PX4` | ON | None (POSIX only) | PX4 ULog adapter + MAVLink (the ULog parser itself is always built, for the main app's log browser) |
+| `SPECTRA_USE_PX4` | ON | None (POSIX only) | `spectra-px4`, which starts `spectra` with the PX4 add-on (the ULog parser itself is always built, for the main app's log browser) |
 | `SPECTRA_PX4_PLUGIN` | ON | — | PX4 add-on of `spectra` and `spectra-window`: flight-log view and live MAVLink |
 | `SPECTRA_PX4_PLUGIN_LOADABLE` | ON on Linux* | `SPECTRA_PX4_PLUGIN`, Linux | Build it as `plugins/libspectra_px4.so` instead of linking it in (*OFF in Python wheels) |
 | `SPECTRA_USE_MCAP` | ON | foxglove/mcap (fetched); optional `libzstd-dev`, `liblz4-dev` | MCAP files in the log browser. zstd/lz4 chunks are read when the libraries are found at configure time; without them such a file is reported with a hint to convert it |
@@ -613,13 +612,12 @@ After a successful build, verify the following outputs exist:
 # Core libraries
 ls build/libspectra.a          # Full GPU library
 ls build/libspectra-core.a     # Headless core library
-ls build/libspectra_px4_adapter.a  # PX4 adapter
 
 # Executables
 ls build/spectra               # Main app (when GLFW/SDL3 enabled)
 ls build/spectra-backend       # Multi-process daemon
 ls build/spectra-window        # Multi-process window agent
-ls build/spectra-px4           # PX4 standalone app
+ls build/spectra-px4           # Starts spectra with the PX4 add-on
 
 # Verify unit tests run (no GPU needed)
 ctest --test-dir build -LE gpu --output-on-failure -j$(nproc)

@@ -964,6 +964,5 @@ jobs:
             --benchmark_filter='BM_PointCloud(Display|Adapter).*500000' \
             --benchmark_min_time=0.05s
 
-      # GUI spectra_ros_qa_agent scenarios (nav_spatiotemporal, design_review) are
-      # validated locally with Xvfb — lavapipe CI runners cannot complete them in
-      # reasonable time.  See tests/qa/ros_qa_agent.cpp.
+      # The end-to-end QA of spectra-ros (tests/qa/ros_qa.py) runs locally with
+      # Xvfb: lavapipe CI runners cannot complete it in reasonable time.

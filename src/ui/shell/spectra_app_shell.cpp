@@ -2,6 +2,7 @@
     #include "ui/shell/spectra_app_shell.hpp"
 
     #include <algorithm>
+    #include <cmath>
     #include <spectra/axes3d.hpp>
     #include <spectra/figure.hpp>
 
@@ -235,7 +236,6 @@ void SpectraNavRail::build_items(std::vector<NavItem>& out) const
         }
     }
 
-    // Same Help button as the px4 and ROS rails (app_menu_skeleton.hpp).
     NavItem help    = help_rail_item([imgui = imgui_]() { return imgui->command_registry(); });
     help.tooltip    = with_key(help.tooltip, "help.shortcuts");
     help.pin_bottom = true;
@@ -805,7 +805,7 @@ void SpectraAppShell::draw_registered_panels()
     {
         if (!panel->visible())
             continue;
-        if (!is_core_panel_id(panel->id()))
+        if (may_dock(*panel))
             prepare_dock(*panel);
         panel->draw();
     }
@@ -825,12 +825,16 @@ void SpectraAppShell::draw_extension_panels()
     }
 }
 
+bool SpectraAppShell::may_dock(const Panel& panel)
+{
+    return panel.dock_share() > 0.0f || !is_core_panel_id(panel.id());
+}
+
 bool SpectraAppShell::wants_dock_space() const
 {
     for (const Panel* panel : panels_.all())
     {
-        if (panel->visible() && !is_core_panel_id(panel->id())
-            && dock_dir_for(panel->default_slot()) >= 0)
+        if (panel->visible() && may_dock(*panel) && dock_dir_for(panel->default_slot()) >= 0)
             return true;
     }
     return false;
@@ -876,6 +880,12 @@ std::optional<spectra::Rect> SpectraAppShell::submit_dock_space(const spectra::R
     #endif
 }
 
+void SpectraAppShell::prepare_core_dock(std::string_view id)
+{
+    if (const Panel* panel = panels_.find(id); panel && panel->visible() && may_dock(*panel))
+        prepare_dock(*panel);
+}
+
 void SpectraAppShell::prepare_dock(const Panel& panel)
 {
     #ifdef IMGUI_HAS_DOCK
@@ -885,8 +895,10 @@ void SpectraAppShell::prepare_dock(const Panel& panel)
         return;
     // A window ImGui already knows (this run or the saved settings) keeps
     // where the user put it.
-    const char* title = panel.title().c_str();
-    if (ImGui::FindWindowByName(title) || ImGui::FindWindowSettingsByID(ImHashStr(title)))
+    const char* title  = panel.title().c_str();
+    const bool  forced = panel.dock_share() > 0.0f && !placed_panels_.contains(panel.id());
+    if (!forced
+        && (ImGui::FindWindowByName(title) || ImGui::FindWindowSettingsByID(ImHashStr(title))))
         return;
     const size_t slot = dir == ImGuiDir_Left ? 0 : dir == ImGuiDir_Right ? 1 : 2;
     ImGuiID      node = slot_nodes_[slot];
@@ -895,18 +907,41 @@ void SpectraAppShell::prepare_dock(const Panel& panel)
         const ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode(main_dockspace_id_);
         if (!central)
             return;
-        ImGuiID rest = 0;
-        node         = ImGui::DockBuilderSplitNode(central->ID,
+        const float share = panel.dock_share() > 0.0f      ? panel.dock_share()
+                            : panel.default_share() > 0.0f ? panel.default_share()
+                                                           : dock_ratio_for(panel.default_slot());
+        ImGuiID     rest  = 0;
+        node              = ImGui::DockBuilderSplitNode(central->ID,
                                            static_cast<ImGuiDir>(dir),
-                                           dock_ratio_for(panel.default_slot()),
+                                           share,
                                            nullptr,
                                            &rest);
         ImGui::DockBuilderFinish(main_dockspace_id_);
         slot_nodes_[slot] = node;
     }
+    else if (panel.default_share() > 0.0f)
+    {
+        // The side is there already, for a panel that asked for less.
+        ImGuiDockNode*       side   = ImGui::DockBuilderGetNode(node);
+        const ImGuiDockNode* parent = side->ParentNode;
+        if (parent && parent->SplitAxis != ImGuiAxis_None)
+        {
+            const ImGuiAxis axis  = static_cast<ImGuiAxis>(parent->SplitAxis);
+            ImGuiDockNode*  other = parent->ChildNodes[parent->ChildNodes[0] == side ? 1 : 0];
+            const float     total = side->SizeRef[axis] + other->SizeRef[axis];
+            const float     want  = std::floor(total * panel.default_share());
+            if (side->SizeRef[axis] < want)
+            {
+                side->SizeRef[axis]  = want;
+                other->SizeRef[axis] = total - want;
+            }
+        }
+    }
     // Only the first time the window appears: afterwards the user's own
     // docking (saved with the other UI settings) wins.
-    ImGui::SetNextWindowDockID(node, ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowDockID(node, forced ? ImGuiCond_Always : ImGuiCond_FirstUseEver);
+    if (forced)
+        placed_panels_.insert(panel.id());
     #else
     (void)panel;
     #endif
@@ -1197,8 +1232,7 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
                                       command_id);
         });
 
-    // The menu bar all three apps share (File, Edit, View, Plot, then this
-    // app's Axes and Transforms, then Tools, Help), see app_menu_skeleton.hpp.
+    // File, Edit, View, Plot, Axes, Transforms, Tools, Help.
     add_menu_skeleton(bar, {"Axes", "Transforms"});
     const RegistrySource registry = [imgui]() { return imgui->command_registry_; };
 

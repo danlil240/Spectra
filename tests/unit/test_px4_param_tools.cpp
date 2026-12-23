@@ -4,10 +4,10 @@
 
 #include <gtest/gtest.h>
 
-#include "px4_plot_manager.hpp"
+#include "adapters/px4/logs/px4_log_fields.hpp"
 #include "adapters/px4/logs/px4_log_helpers.hpp"
 #include "adapters/px4/ui/ulog_file_panel.hpp"
-#include "ulog_reader.hpp"
+#include "io/logs/ulog_log_reader.hpp"
 
 #include <cstdint>
 #include <cstring>
@@ -17,7 +17,7 @@
 #include <string>
 #include <vector>
 
-using namespace spectra::adapters::px4;
+using namespace spectra::px4;
 
 namespace
 {
@@ -374,12 +374,11 @@ TEST(Px4ParamTools, ReaderRecordsDefaultsAndChanges)
 
 TEST(Px4ParamTools, PanelWritesTheShownParametersAsParamsFile)
 {
-    const std::string path = write_param_log("panel.ulg");
-    ULogReader        reader;
+    const std::string            path = write_param_log("panel.ulg");
+    spectra::logs::ULogLogReader reader;
     ASSERT_TRUE(reader.open(path)) << reader.last_error();
-    Px4PlotManager mgr;
-    mgr.load_ulog(reader);
-    ULogFilePanel panel(reader, mgr);
+    const Px4LogFields log(reader);
+    ULogFilePanel      panel(reader.ulog(), log);
 
     const std::string out =
         (std::filesystem::temp_directory_path() / "spectra_px4_params_out.params").string();

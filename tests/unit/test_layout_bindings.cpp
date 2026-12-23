@@ -278,6 +278,35 @@ TEST(DataBindingUri, MalformedUrisAreRejected)
     EXPECT_TRUE(parse_data_binding("TOPIC://a"));
 }
 
+TEST(BindingResolver, AnAddonResolvesItsOwnScheme)
+{
+    LineSeries    line;
+    LayoutSession session;
+    EXPECT_EQ(session.resolver().resolve("ros:///imu#x", line, 7, 2).status,
+              BindingStatus::Unresolved);
+
+    session.set_binding_provider(
+        "ros",
+        [&](const std::string& uri, Series& series, FigureId figure, uint32_t axes)
+        {
+            EXPECT_EQ(uri, "ros:///imu#x");
+            EXPECT_EQ(&series, &line);
+            EXPECT_EQ(figure, 7u);
+            EXPECT_EQ(axes, 2u);
+            return BindingResult{BindingStatus::Waiting, "waiting for /imu"};
+        });
+    const BindingResult result = session.resolver().resolve("ros:///imu#x", line, 7, 2);
+    EXPECT_EQ(result.status, BindingStatus::Waiting);
+    EXPECT_EQ(result.message, "waiting for /imu");
+    // The other kinds are not its business.
+    EXPECT_EQ(session.resolver().resolve("topic://a", line, 7, 2).status,
+              BindingStatus::Unresolved);
+
+    session.set_binding_provider("ros", {});
+    EXPECT_EQ(session.resolver().resolve("ros:///imu#x", line, 7, 2).status,
+              BindingStatus::Unresolved);
+}
+
 TEST(DataBindingUri, SeriesCopiesKeepBinding)
 {
     LineSeries a;

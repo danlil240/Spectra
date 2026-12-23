@@ -1,20 +1,19 @@
 // Unit tests for the spectra-px4 derived signals and user formulas: the pure
 // math (quaternion to Euler, resampling, norms, tracking error), the built-in
 // derived-signal table, the formula parser and evaluator, and their use through
-// Px4PlotManager, the built-in Attitude Tracking preset, the session file and
-// Px4AppShell::add_formula.
+// Px4LogFields, the built-in Attitude Tracking preset and the session file.
 //
 // No GPU, no ImGui context, no network.
 
 #include <gtest/gtest.h>
 
-#include "px4_app_shell.hpp"
 #include "adapters/px4/logs/px4_derived.hpp"
-#include "px4_plot_manager.hpp"
+#include "adapters/px4/logs/px4_log_fields.hpp"
 #include "adapters/px4/logs/px4_presets.hpp"
 #include "adapters/px4/logs/px4_session.hpp"
+#include "adapters/px4/ui/px4_log_plots.hpp"
 #include "ulog_builder.hpp"
-#include "ulog_reader.hpp"
+#include "io/logs/ulog_log_reader.hpp"
 
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
@@ -22,17 +21,15 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <map>
 #include <string>
 #include <system_error>
-#include <thread>
 #include <vector>
 
-using namespace spectra::adapters::px4;
+using namespace spectra::px4;
 namespace fs = std::filesystem;
 
 namespace
@@ -88,27 +85,6 @@ class TempDir
    private:
     fs::path dir_;
 };
-
-Px4AppConfig make_config(const TempDir& dir)
-{
-    Px4AppConfig cfg;
-    cfg.recent_files_path = dir.path("px4_recent.json");
-    cfg.session_path      = dir.path("px4_session.json");
-    cfg.presets_dir       = dir.path("presets");
-    return cfg;
-}
-
-bool pump_until_loaded(Px4AppShell& shell)
-{
-    for (int i = 0; i < 5000; ++i)
-    {
-        shell.poll();
-        if (!shell.loading())
-            return true;
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    return false;
-}
 
 template <size_t N>
 void add_row(ULogBuilder& b, uint16_t msg_id, double t_s, const std::array<float, N>& v)
@@ -166,6 +142,15 @@ const spectra::LineSeries* find_line(const spectra::Figure& fig, const std::stri
                     l && l->label() == label)
                     return l;
     return nullptr;
+}
+
+// Draws a built-in preset; returns how many subplots it made.
+size_t draw_builtin(spectra::Figure& fig, const char* name, const Px4LogFields& log)
+{
+    Px4Session  s;
+    std::string err;
+    EXPECT_TRUE(s.from_json_text(find_builtin_preset(name)->json, err)) << err;
+    return plot_px4_preset(fig, s.groups, log).groups;
 }
 
 float y_at(const spectra::LineSeries& l, size_t i)
@@ -753,32 +738,31 @@ TEST(Px4DerivedFormula, UnqualifiedOperandsReadTheBestInstance)
 }
 
 // ---------------------------------------------------------------------------
-// Through the plot manager (a real log layout: quaternions only)
+// As fields of a log (a real log layout: quaternions only)
 // ---------------------------------------------------------------------------
 
-TEST(Px4DerivedManager, DerivedSignalsAreListedAndExtracted)
+TEST(Px4DerivedFields, DerivedSignalsAreListedAndExtracted)
 {
-    TempDir    dir("manager");
-    ULogReader reader;
+    TempDir                      dir("manager");
+    spectra::logs::ULogLogReader reader;
     ASSERT_TRUE(reader.open(write_flight_log(dir.path("flight.ulg"))));
-    Px4PlotManager mgr;
-    mgr.load_ulog(reader);
+    const Px4LogFields log(reader);
 
-    const auto att = mgr.topic_fields("vehicle_attitude");
+    const auto att = log.topic_fields("vehicle_attitude");
     EXPECT_TRUE(contains(att, "q[0]"));
     EXPECT_TRUE(contains(att, "roll_deg"));
     EXPECT_TRUE(contains(att, "pitch_deg"));
     EXPECT_TRUE(contains(att, "yaw_deg"));
     EXPECT_TRUE(contains(att, "roll_error_deg"));
-    EXPECT_TRUE(contains(mgr.topic_fields("vehicle_attitude_setpoint"), "roll_deg"));
-    EXPECT_TRUE(contains(mgr.topic_fields("vehicle_local_position"), "speed_3d"));
-    EXPECT_TRUE(contains(mgr.topic_fields("vehicle_thrust_setpoint"), "thrust_norm"));
-    EXPECT_TRUE(mgr.has_ulog_field("vehicle_attitude", 0, "roll_deg"));
-    EXPECT_FALSE(mgr.has_ulog_field("vehicle_attitude", 0, "speed_h"));
+    EXPECT_TRUE(contains(log.topic_fields("vehicle_attitude_setpoint"), "roll_deg"));
+    EXPECT_TRUE(contains(log.topic_fields("vehicle_local_position"), "speed_3d"));
+    EXPECT_TRUE(contains(log.topic_fields("vehicle_thrust_setpoint"), "thrust_norm"));
+    EXPECT_TRUE(log.has_field("vehicle_attitude", 0, "roll_deg"));
+    EXPECT_FALSE(log.has_field("vehicle_attitude", 0, "speed_h"));
 
     std::vector<double> t;
     std::vector<float>  v;
-    ASSERT_TRUE(mgr.extract_ulog_field("vehicle_attitude", "roll_deg", -1, 0, t, v));
+    ASSERT_TRUE(log.read("vehicle_attitude", "roll_deg", -1, 0, t, v));
     ASSERT_EQ(v.size(), 3u);
     EXPECT_NEAR(v[0], 10.0f, 1e-3f);
     EXPECT_NEAR(v[2], 30.0f, 1e-3f);
@@ -786,83 +770,76 @@ TEST(Px4DerivedManager, DerivedSignalsAreListedAndExtracted)
     // The time axis is exactly the log's, in double.
     std::vector<double> qt;
     std::vector<float>  qv;
-    ASSERT_TRUE(mgr.extract_ulog_field("vehicle_attitude", "q", 0, 0, qt, qv));
+    ASSERT_TRUE(log.read("vehicle_attitude", "q", 0, 0, qt, qv));
     EXPECT_EQ(t, qt);
 
-    ASSERT_TRUE(mgr.extract_ulog_field("vehicle_attitude", "pitch_deg", -1, 0, t, v));
+    ASSERT_TRUE(log.read("vehicle_attitude", "pitch_deg", -1, 0, t, v));
     EXPECT_NEAR(v[1], 5.0f, 1e-3f);
-    ASSERT_TRUE(mgr.extract_ulog_field("vehicle_attitude", "yaw_deg", -1, 0, t, v));
+    ASSERT_TRUE(log.read("vehicle_attitude", "yaw_deg", -1, 0, t, v));
     EXPECT_NEAR(v[1], 50.0f, 1e-3f);
-    ASSERT_TRUE(mgr.extract_ulog_field("vehicle_attitude_setpoint", "roll_deg", -1, 0, t, v));
+    ASSERT_TRUE(log.read("vehicle_attitude_setpoint", "roll_deg", -1, 0, t, v));
     EXPECT_EQ(t, (std::vector<double>{0.5, 1.5, 2.5}));
     EXPECT_NEAR(v[1], 15.0f, 1e-3f);
 
     // setpoint - estimate on the estimate's timestamps: roll 5-10, 15-20, 25-30.
-    ASSERT_TRUE(mgr.extract_ulog_field("vehicle_attitude", "roll_error_deg", -1, 0, t, v));
+    ASSERT_TRUE(log.read("vehicle_attitude", "roll_error_deg", -1, 0, t, v));
     EXPECT_EQ(t, (std::vector<double>{1.0, 2.0, 3.0}));
     for (float e : v)
         EXPECT_NEAR(e, -5.0f, 1e-3f);
-    ASSERT_TRUE(mgr.extract_ulog_field("vehicle_attitude", "pitch_error_deg", -1, 0, t, v));
+    ASSERT_TRUE(log.read("vehicle_attitude", "pitch_error_deg", -1, 0, t, v));
     EXPECT_NEAR(v[0], -5.0f, 1e-3f);
 
-    ASSERT_TRUE(mgr.extract_ulog_field("vehicle_local_position", "speed_h", -1, 0, t, v));
+    ASSERT_TRUE(log.read("vehicle_local_position", "speed_h", -1, 0, t, v));
     EXPECT_FLOAT_EQ(v[0], 5.0f);
-    ASSERT_TRUE(mgr.extract_ulog_field("vehicle_local_position", "speed_3d", -1, 0, t, v));
+    ASSERT_TRUE(log.read("vehicle_local_position", "speed_3d", -1, 0, t, v));
     EXPECT_FLOAT_EQ(v[0], 13.0f);
-    ASSERT_TRUE(mgr.extract_ulog_field("vehicle_local_position", "x_error", -1, 0, t, v));
+    ASSERT_TRUE(log.read("vehicle_local_position", "x_error", -1, 0, t, v));
     EXPECT_FLOAT_EQ(v[0], 1.0f);   // x setpoint 2 held from 0.5 s, x = 1
-    ASSERT_TRUE(mgr.extract_ulog_field("vehicle_thrust_setpoint", "thrust_norm", -1, 0, t, v));
+    ASSERT_TRUE(log.read("vehicle_thrust_setpoint", "thrust_norm", -1, 0, t, v));
     EXPECT_NEAR(v[0], 0.5f, 1e-6f);
-
-    // add_field plots a derived signal like any logged one.
-    const size_t idx = mgr.add_field("vehicle_attitude", "roll_deg");
-    EXPECT_EQ(mgr.fields()[idx].values.size(), 3u);
 }
 
-TEST(Px4DerivedManager, SignalsWithoutTheirInputsAreAbsent)
+TEST(Px4DerivedFields, SignalsWithoutTheirInputsAreAbsent)
 {
-    TempDir    dir("manager_missing");
-    ULogReader reader;
+    TempDir                      dir("manager_missing");
+    spectra::logs::ULogLogReader reader;
     ASSERT_TRUE(reader.open(write_flight_log(dir.path("flight.ulg"), true, false)));
-    Px4PlotManager mgr;
-    mgr.load_ulog(reader);
+    const Px4LogFields log(reader);
 
-    const auto att = mgr.topic_fields("vehicle_attitude");
+    const auto att = log.topic_fields("vehicle_attitude");
     EXPECT_TRUE(contains(att, "roll_deg"));
     EXPECT_FALSE(contains(att, "roll_error_deg"));   // no setpoint in this log
     std::vector<double> t;
     std::vector<float>  v;
-    EXPECT_FALSE(mgr.extract_ulog_field("vehicle_attitude", "roll_error_deg", -1, 0, t, v));
-    EXPECT_FALSE(mgr.extract_ulog_field("vehicle_attitude_setpoint", "roll_deg", -1, 0, t, v));
+    EXPECT_FALSE(log.read("vehicle_attitude", "roll_error_deg", -1, 0, t, v));
+    EXPECT_FALSE(log.read("vehicle_attitude_setpoint", "roll_deg", -1, 0, t, v));
 }
 
-TEST(Px4DerivedManager, ARealFieldOfTheSameNameWins)
+TEST(Px4DerivedFields, ARealFieldOfTheSameNameWins)
 {
     ULogBuilder b;
     b.add_format("vehicle_attitude:uint64_t timestamp;float roll_deg");
     b.add_subscription(0, 1, "vehicle_attitude");
     add_row(b, 1, 1.0, std::array<float, 1>{7.0f});
     add_row(b, 1, 2.0, std::array<float, 1>{8.0f});
-    TempDir    dir("manager_real");
-    ULogReader reader;
+    TempDir                      dir("manager_real");
+    spectra::logs::ULogLogReader reader;
     ASSERT_TRUE(reader.open(b.write_to_file(dir.path("real.ulg"))));
-    Px4PlotManager mgr;
-    mgr.load_ulog(reader);
+    const Px4LogFields log(reader);
 
-    EXPECT_EQ(mgr.topic_fields("vehicle_attitude"), (std::vector<std::string>{"roll_deg"}));
+    EXPECT_EQ(log.topic_fields("vehicle_attitude"), (std::vector<std::string>{"roll_deg"}));
     std::vector<double> t;
     std::vector<float>  v;
-    ASSERT_TRUE(mgr.extract_ulog_field("vehicle_attitude", "roll_deg", -1, 0, t, v));
+    ASSERT_TRUE(log.read("vehicle_attitude", "roll_deg", -1, 0, t, v));
     EXPECT_FLOAT_EQ(v[0], 7.0f);
 }
 
-TEST(Px4DerivedManager, FormulaThroughTheManager)
+TEST(Px4DerivedFields, FormulaOverALog)
 {
-    TempDir    dir("manager_formula");
-    ULogReader reader;
+    TempDir                      dir("manager_formula");
+    spectra::logs::ULogLogReader reader;
     ASSERT_TRUE(reader.open(write_flight_log(dir.path("flight.ulg"))));
-    Px4PlotManager mgr;
-    mgr.load_ulog(reader);
+    const Px4LogFields log(reader);
 
     std::vector<double> t;
     std::vector<float>  v;
@@ -871,24 +848,24 @@ TEST(Px4DerivedManager, FormulaThroughTheManager)
     // linearly interpolated onto x's times (1, 2, 3 s); t = 3 s is past the last
     // setpoint sample, so it is dropped rather than extrapolated.
     const std::string expr = "vehicle_local_position.x - vehicle_local_position_setpoint.x";
-    ASSERT_TRUE(mgr.evaluate_formula_text(expr, t, v, err)) << err;
+    ASSERT_TRUE(log.evaluate_formula_text(expr, t, v, err)) << err;
     EXPECT_EQ(t, (std::vector<double>{1.0, 2.0}));
     for (float e : v)
         EXPECT_NEAR(e, -1.5f, 1e-5f);
 
-    EXPECT_TRUE(mgr.has_ulog_field(kFormulaTopic, 0, expr));
-    EXPECT_FALSE(mgr.has_ulog_field(kFormulaTopic, 0, "vehicle_local_position.nope * 2"));
-    EXPECT_FALSE(mgr.has_ulog_field(kFormulaTopic, 0, "((("));
-    ASSERT_TRUE(mgr.extract_ulog_field(kFormulaTopic, expr, -1, 0, t, v));
+    EXPECT_TRUE(log.has_field(kFormulaTopic, 0, expr));
+    EXPECT_FALSE(log.has_field(kFormulaTopic, 0, "vehicle_local_position.nope * 2"));
+    EXPECT_FALSE(log.has_field(kFormulaTopic, 0, "((("));
+    ASSERT_TRUE(log.read(kFormulaTopic, expr, -1, 0, t, v));
     EXPECT_EQ(v.size(), 2u);
 
     // A formula may use a derived signal.
-    ASSERT_TRUE(mgr.evaluate_formula_text("vehicle_attitude.roll_deg / 10", t, v, err)) << err;
+    ASSERT_TRUE(log.evaluate_formula_text("vehicle_attitude.roll_deg / 10", t, v, err)) << err;
     EXPECT_NEAR(v[1], 2.0f, 1e-4f);
 
-    EXPECT_FALSE(mgr.evaluate_formula_text("vehicle_local_position.nope * 2", t, v, err));
+    EXPECT_FALSE(log.evaluate_formula_text("vehicle_local_position.nope * 2", t, v, err));
     EXPECT_NE(err.find("nope"), std::string::npos);
-    EXPECT_FALSE(mgr.evaluate_formula_text("1 +", t, v, err));
+    EXPECT_FALSE(log.evaluate_formula_text("1 +", t, v, err));
     EXPECT_FALSE(err.empty());
 }
 
@@ -925,15 +902,11 @@ TEST(Px4DerivedPreset, AttitudeTrackingUsesTheDerivedEulerSignals)
 
 TEST(Px4DerivedPreset, AttitudeTrackingPlotsOnALogWithOnlyQuaternions)
 {
-    TempDir         dir("preset");
-    const auto      log = write_flight_log(dir.path("flight.ulg"));
-    Px4AppShell     shell(make_config(dir));
+    TempDir                      dir("preset");
+    spectra::logs::ULogLogReader reader;
+    ASSERT_TRUE(reader.open(write_flight_log(dir.path("flight.ulg"))));
     spectra::Figure fig({.width = 800, .height = 1200});
-    shell.set_canvas_figure(&fig);
-    ASSERT_TRUE(shell.init());
-    ASSERT_TRUE(shell.open_ulog_blocking(log));
-    shell.close_all_plots();
-    ASSERT_TRUE(shell.apply_builtin_preset("Attitude Tracking"));
+    EXPECT_GT(draw_builtin(fig, "Attitude Tracking", Px4LogFields(reader)), 0u);
 
     const auto* roll    = find_line(fig, "roll");
     const auto* roll_sp = find_line(fig, "roll sp");
@@ -953,16 +926,11 @@ TEST(Px4DerivedPreset, AttitudeTrackingPlotsOnALogWithOnlyQuaternions)
 
 TEST(Px4DerivedPreset, AttitudeTrackingWithoutTheQuaternionTopicPlotsNothing)
 {
-    TempDir         dir("preset_missing");
-    const auto      log = write_flight_log(dir.path("flight.ulg"), false, false);
-    Px4AppShell     shell(make_config(dir));
+    TempDir                      dir("preset_missing");
+    spectra::logs::ULogLogReader reader;
+    ASSERT_TRUE(reader.open(write_flight_log(dir.path("flight.ulg"), false, false)));
     spectra::Figure fig({.width = 800, .height = 1200});
-    shell.set_canvas_figure(&fig);
-    ASSERT_TRUE(shell.init());
-    ASSERT_TRUE(shell.open_ulog_blocking(log));
-    shell.close_all_plots();
-
-    EXPECT_FALSE(shell.apply_builtin_preset("Attitude Tracking"));   // a notice, no crash
+    EXPECT_EQ(draw_builtin(fig, "Attitude Tracking", Px4LogFields(reader)), 0u);
     EXPECT_EQ(find_line(fig, "roll"), nullptr);
     EXPECT_EQ(find_line(fig, "roll error"), nullptr);
 }
@@ -993,89 +961,4 @@ TEST(Px4DerivedSession, FormulaFieldsRoundTrip)
     EXPECT_EQ(again.groups[0].fields[0].key().path(), f.field);
     EXPECT_EQ(again.groups[0].fields[0].label, "my signal");
     EXPECT_EQ(again.groups[0].fields[1].key().path(), "roll_deg");
-}
-
-// ---------------------------------------------------------------------------
-// Px4AppShell::add_formula
-// ---------------------------------------------------------------------------
-
-TEST(Px4DerivedShell, AddFormulaPlotsANewSubplot)
-{
-    TempDir         dir("shell_formula");
-    const auto      log = write_flight_log(dir.path("flight.ulg"));
-    Px4AppShell     shell(make_config(dir));
-    spectra::Figure fig({.width = 800, .height = 1200});
-    shell.set_canvas_figure(&fig);
-    ASSERT_TRUE(shell.init());
-
-    std::string err;
-    EXPECT_FALSE(shell.add_formula("early", "vehicle_local_position.vx", err));   // no log yet
-    EXPECT_FALSE(err.empty());
-
-    ASSERT_TRUE(shell.open_ulog_blocking(log));
-    shell.close_all_plots();
-    ASSERT_TRUE(shell.add_formula("twice vx + vy",
-                                  "  vehicle_local_position.vx * 2 + vehicle_local_position.vy ",
-                                  err))
-        << err;
-    const auto* line = find_line(fig, "twice vx + vy");
-    ASSERT_NE(line, nullptr);
-    ASSERT_EQ(line->y_data().size(), 3u);
-    EXPECT_FLOAT_EQ(y_at(*line, 0), 10.0f);
-
-    // The same formula twice is refused; an empty label falls back to the text.
-    EXPECT_FALSE(shell.add_formula("again",
-                                   "vehicle_local_position.vx * 2 + vehicle_local_position.vy",
-                                   err));
-    EXPECT_NE(err.find("already"), std::string::npos);
-    ASSERT_TRUE(shell.add_formula("", "vehicle_local_position.vz / 4", err)) << err;
-    // Without a label it is named by its fields (QA S7-12).
-    EXPECT_NE(find_line(fig, "vz / 4"), nullptr);
-
-    // Errors add nothing.
-    const size_t groups = shell.capture_session().groups.size();
-    EXPECT_FALSE(shell.add_formula("bad", "vehicle_local_position.vx +", err));
-    EXPECT_FALSE(err.empty());
-    EXPECT_FALSE(shell.add_formula("bad", "vehicle_local_position.nope * 2", err));
-    EXPECT_NE(err.find("nope"), std::string::npos);
-    EXPECT_FALSE(shell.add_formula("bad", "2 + 3", err));
-    EXPECT_EQ(shell.capture_session().groups.size(), groups);
-}
-
-TEST(Px4DerivedShell, FormulaSeriesSurviveTheSessionFile)
-{
-    TempDir           dir("shell_formula_session");
-    const auto        log  = write_flight_log(dir.path("flight.ulg"));
-    const auto        cfg  = make_config(dir);
-    const std::string expr = "vehicle_local_position.vx * 2 + vehicle_local_position.vy";
-    {
-        Px4AppShell     shell(cfg);
-        spectra::Figure fig({.width = 800, .height = 600});
-        shell.set_canvas_figure(&fig);
-        ASSERT_TRUE(shell.init());
-        ASSERT_TRUE(shell.open_ulog_blocking(log));
-        shell.close_all_plots();
-        std::string err;
-        ASSERT_TRUE(shell.add_formula("mix", expr, err)) << err;
-        ASSERT_TRUE(shell.save_session());
-    }
-
-    Px4AppShell     shell(cfg);
-    spectra::Figure fig({.width = 800, .height = 1200});
-    shell.set_canvas_figure(&fig);
-    ASSERT_TRUE(shell.init());
-    ASSERT_TRUE(pump_until_loaded(shell));
-    ASSERT_TRUE(shell.reader().is_open());
-
-    bool found = false;
-    for (const auto& g : shell.capture_session().groups)
-        for (const auto& f : g.fields)
-            if (f.topic == kFormulaTopic && f.key().path() == expr && f.label == "mix")
-                found = true;
-    EXPECT_TRUE(found);
-    const auto* line = find_line(fig, "mix");
-    ASSERT_NE(line, nullptr);
-    ASSERT_EQ(line->y_data().size(), 3u);
-    EXPECT_FLOAT_EQ(y_at(*line, 2), 10.0f);
-    EXPECT_EQ(shell.last_layout_result().missing, 0u);
 }

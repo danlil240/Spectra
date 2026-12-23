@@ -14,7 +14,6 @@
 
 #include "cdr_field_decoder.hpp"
 #include "message_introspector.hpp"
-#include "ros_plot_manager.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
@@ -33,13 +32,6 @@ namespace spectra::adapters::ros2
 BagPlayer::BagPlayer(MessageIntrospector& intr, BagPlayerConfig config)
     : intr_(intr), config_(config), rate_(std::clamp(config.rate, MIN_RATE, MAX_RATE)),
       loop_(config.loop)
-{
-}
-
-BagPlayer::BagPlayer(RosPlotManager& /*plot_mgr*/,
-                     MessageIntrospector& intr,
-                     BagPlayerConfig      config)
-    : BagPlayer(intr, config)
 {
 }
 

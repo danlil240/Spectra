@@ -341,6 +341,9 @@ pub(crate) fn ensure_backend_excluding(
     };
 
     let mut cmd = Command::new(&binary);
+    // The daemon we start ends itself once the last window is closed and no
+    // client is connected. One started by hand stays up as a broker.
+    cmd.arg("--idle-exit");
     if !socket_path.is_empty() {
         cmd.arg("--socket").arg(&socket_path);
     }

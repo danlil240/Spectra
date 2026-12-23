@@ -182,8 +182,7 @@ bool ImGuiIntegration::init(VulkanBackend& backend, GLFWwindow* window, bool ins
     // Disable ImGui's automatic imgui.ini persistence for this window.  Spectra
     // handles layout/workspace persistence via WorkspaceData (JSON) rather than
     // imgui.ini, so letting ImGui write/read its own .ini file only causes
-    // conflicts (especially in spectra-ros where docking state is managed by
-    // RosSessionManager).
+    // conflicts.
     ImGui::GetIO().IniFilename = nullptr;
 
     // Initialize theme system
@@ -504,6 +503,9 @@ bool ImGuiIntegration::has_active_chrome_animations() const
     // result is picked up on a frame.
     if (csv_load_)
         return true;
+    // The same for a large log.
+    if (log_browser_panel_ && log_browser_panel_->loading())
+        return true;
     // Export dialog: the preview debounce and the background render are only
     // picked up on a frame, so keep frames coming until the preview lands.
     if (export_dialog_ && export_dialog_->wants_frames())
@@ -564,6 +566,7 @@ void ImGuiIntegration::new_frame()
     ImGui_ImplSDL3_NewFrame();
     #endif
     restyle_if_theme_changed();
+    enable_docking_for_panels();
     ImGui::NewFrame();
 
     // Update layout with current window size and delta time
@@ -587,7 +590,7 @@ void ImGuiIntegration::draw_plot_label_edit(Figure& figure)
     };
     PlotLabelEdit& edit = plot_label_edit_;
 
-    if (!edit.axes && canvas_visible_ && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)
+    if (!edit.axes && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)
         && !ImGui::IsAnyItemActive() && !ImGui::IsAnyItemHovered()
         && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow)
         && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
@@ -698,6 +701,14 @@ void ImGuiIntegration::restyle_if_theme_changed()
     applied_theme_version_ = version;
 }
 
+// Dear ImGui wants docking on before the frame that docks: a window whose first
+// frame already shows a docked panel aborted on its second one.
+void ImGuiIntegration::enable_docking_for_panels()
+{
+    if (app_shell_ && app_shell_->wants_dock_space())
+        enable_docking();
+}
+
 void ImGuiIntegration::new_frame_headless(const HeadlessFrameInput& input)
 {
     if (!initialized_)
@@ -722,6 +733,7 @@ void ImGuiIntegration::new_frame_headless(const HeadlessFrameInput& input)
 
     ImGui_ImplVulkan_NewFrame();
     restyle_if_theme_changed();
+    enable_docking_for_panels();
     ImGui::NewFrame();
 
     // Update layout with current display size and delta time
@@ -1005,8 +1017,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     draw_chrome_backdrops();
 
     // Draw all zones using layout manager.
-    // Each draw call is gated so adapter shells (e.g. spectra-ros) can suppress
-    // Spectra's own chrome and replace it with their own menu/status/canvas.
+    // An embedding host can turn the command bar, rail and status bar off.
     if (command_bar_visible_)
         draw_command_bar();
     draw_nav_rail();
@@ -1022,40 +1033,21 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
             if (fn)
                 fn(figure);
     }
-    if (canvas_visible_)
-    {
-        draw_canvas(figure);
-        draw_plot_overlays(figure);
-        draw_axis_link_indicators(figure);
-    }
-    if (is_axes_context_menu_enabled())
-    {
-        draw_axes_context_menu(figure);
-        draw_series_rename_popup(figure);
-    }
-    if (canvas_visible_)
-    {
-        draw_topic_drop_target(figure);
-        draw_log_field_drop_target(figure);
-        draw_data_field_drop_target(figure);
-        draw_series_drop_target();
-        draw_plugin_drop_targets(figure);
-    }
-    if (canvas_visible_)
-    {
-        if (app_shell_)
-        {
-            app_shell_->draw_registered_panels();
-        }
-        else if (layout_manager_->inspector_animated_width() >= 1.0f)
-        {
-            draw_inspector(figure);
-        }
-    }
-    if (canvas_visible_)
-    {
-        draw_inspector_toggle();
-    }
+    draw_canvas(figure);
+    draw_plot_overlays(figure);
+    draw_axis_link_indicators(figure);
+    draw_axes_context_menu(figure);
+    draw_series_rename_popup(figure);
+    draw_topic_drop_target(figure);
+    draw_log_field_drop_target(figure);
+    draw_data_field_drop_target(figure);
+    draw_series_drop_target();
+    draw_plugin_drop_targets(figure);
+    if (app_shell_)
+        app_shell_->draw_registered_panels();
+    else if (layout_manager_->inspector_animated_width() >= 1.0f)
+        draw_inspector(figure);
+    draw_inspector_toggle();
     // An edit made in the inspector is recorded when the inspector draws
     // after its widget was released; hidden (or showing the data editor) it
     // does not draw, so record it here.
@@ -1066,11 +1058,8 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         export_dialog_->draw(&figure);
     if (csv_export_dialog_)
         csv_export_dialog_->draw(&figure);
-    if (is_pane_chrome_visible())
-    {
-        draw_pane_tab_headers();   // Must run before splitters so pane_tab_hovered_ is set
-        draw_split_view_splitters();
-    }
+    draw_pane_tab_headers();   // Must run before splitters so pane_tab_hovered_ is set
+    draw_split_view_splitters();
 
     // Draw timeline / curve editor via shell panel registry when available.
     if (!app_shell_)
@@ -1085,8 +1074,8 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     draw_plot_label_edit(figure);
 
     // Full text of an ellipsized plot title / axis label under the cursor.
-    if (!deferred_tooltip_ && canvas_visible_ && !ImGui::IsAnyItemActive()
-        && !ImGui::IsAnyItemHovered() && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow))
+    if (!deferred_tooltip_ && !ImGui::IsAnyItemActive() && !ImGui::IsAnyItemHovered()
+        && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow))
     {
         const ImVec2 mouse = ImGui::GetIO().MousePos;
         for (const auto& region : truncated_text_regions_)
@@ -1433,7 +1422,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         }
     }
 
-    // Extra draw callback (used by spectra-ros to inject ROS2 panels)
+    // Extra draw callback: panels of the host
     if (extra_draw_cb_)
         extra_draw_cb_();
 
@@ -1619,7 +1608,7 @@ std::string ImGuiIntegration::tool_tooltip(const char* label, ToolMode mode) con
 void ImGuiIntegration::update_plot_cursor()
 {
     plot_cursor_ = PlotCursor::Default;
-    if (!input_handler_ || !canvas_visible_)
+    if (!input_handler_)
         return;
 
     const bool   panning = plot_is_panning(*input_handler_);
@@ -1719,8 +1708,6 @@ bool ImGuiIntegration::remove_scene_render_callback(uint64_t id)
 void ImGuiIntegration::for_each_scene_render_callback(
     const std::function<void(const SceneRenderCallback&)>& fn) const
 {
-    if (scene_render_cb_)
-        fn(scene_render_cb_);
     for (const auto& [id, cb] : scene_render_cbs_)
     {
         if (cb)
@@ -1801,7 +1788,7 @@ void ImGuiIntegration::build_empty_ui()
         theme_mgr_->update(dt);
 
     // Draw command bar (menu) so user can create figures / load CSV.
-    // Suppressed when an adapter shell provides its own menu (e.g. spectra-ros).
+    // Off when an embedding host provides its own menu.
     if (command_bar_visible_)
         draw_command_bar();
 
@@ -1819,7 +1806,10 @@ void ImGuiIntegration::build_empty_ui()
                                255));
 
     // Draw welcome screen with centered logo
-    draw_welcome_screen(io.DisplaySize.x, io.DisplaySize.y, dt);
+    spectra::Rect free_area{0.0f, 0.0f, io.DisplaySize.x, io.DisplaySize.y};
+    if (dock_canvas_override_)
+        free_area = layout_manager_->canvas_rect();
+    draw_welcome_screen(free_area.x, free_area.w, io.DisplaySize.y, dt);
 
     // CSV files dropped or passed on the command line before any figure exists.
     process_pending_opens();
@@ -1856,7 +1846,11 @@ void ImGuiIntegration::build_empty_ui()
 
     // So can the log browser (open a log, then drop a field to create a figure).
     if (log_browser_panel_)
+    {
+        if (app_shell_)
+            app_shell_->prepare_core_dock("core.logs");
         log_browser_panel_->draw();
+    }
 
     // Settings panel can be opened while no figure exists.
     if (settings_panel_)
@@ -2043,27 +2037,41 @@ bool ImGuiIntegration::open_log_file(const std::string& path)
 {
     if (!log_browser_panel_)
         return false;
-    // One browser: with the docked Data sidebar the file's fields are listed
-    // there ("Log Files"); the floating Log Browser window is only raised
-    // when there is no sidebar (it stays available from the View menu).
+    // One browser: the Log Browser window when it is on screen, else the
+    // docked Data sidebar, which lists the file's fields too ("Log Files").
+    // Without a sidebar the window is raised.
+    const bool in_sidebar = data_sidebar_ && !log_browser_panel_->is_visible();
     if (app_shell_)
-        app_shell_->set_panel_visible(data_sidebar_ ? "core.data" : "core.logs", true);
-    const bool floating_was_visible = log_browser_panel_->is_visible();
-    const bool opened               = log_browser_panel_->open_file(path);
-    if (data_sidebar_)
+        app_shell_->set_panel_visible(in_sidebar ? "core.data" : "core.logs", true);
+    using OpenState       = ui::logs::LogBrowserPanel::OpenState;
+    const OpenState state = log_browser_panel_->open(
+        path,
+        [this, path, in_sidebar](OpenState loaded)
+        {
+            if (loaded == OpenState::Opened)
+                finish_log_open(path, in_sidebar);
+            else if (loaded == OpenState::Failed && toasts_)
+                toasts_->error("Could not open " + std::filesystem::path(path).filename().string(),
+                               log_browser_panel_->status());
+        });
+    if (in_sidebar)
     {
-        // open_file() raises the floating window; keep it as the user had it.
-        log_browser_panel_->set_visible(floating_was_visible);
+        // open() raises the window; keep it closed.
+        log_browser_panel_->set_visible(false);
         if (app_shell_)
-            app_shell_->set_panel_visible("core.logs", floating_was_visible);
+            app_shell_->set_panel_visible("core.logs", false);
     }
-    if (!opened)
-        return false;
-    pending_log_reveal_          = data_sidebar_ != nullptr;
+    if (state == OpenState::Opened)
+        finish_log_open(path, in_sidebar);
+    return state != OpenState::Failed;
+}
+
+void ImGuiIntegration::finish_log_open(const std::string& path, bool in_sidebar)
+{
+    pending_log_reveal_          = in_sidebar;
     log_reveal_figure_requested_ = false;
     if (settings_store_)
         settings_store_->add_recent_file(path);
-    return true;
 }
 
 void ImGuiIntegration::open_file_with_dialog()
@@ -2158,6 +2166,13 @@ void ImGuiIntegration::process_pending_opens()
         {
             draw_csv_loading();
         }
+    }
+    // The same for a large log.
+    if (log_browser_panel_)
+    {
+        log_browser_panel_->poll_loading();
+        if (!csv_load_)
+            draw_log_loading();
     }
     if (!csv_dialog_open_ && !csv_load_ && !pending_csv_loads_.empty())
     {
@@ -2282,7 +2297,7 @@ bool ImGuiIntegration::csv_target_has_other_data() const
         slash == std::string::npos ? csv_file_path_ : csv_file_path_.substr(slash + 1));
 }
 
-void ImGuiIntegration::draw_welcome_screen(float display_w, float display_h, float dt)
+void ImGuiIntegration::draw_welcome_screen(float left, float display_w, float display_h, float dt)
 {
     (void)dt;
     namespace tokens   = ui::tokens;
@@ -2292,7 +2307,7 @@ void ImGuiIntegration::draw_welcome_screen(float display_w, float display_h, flo
     // Menu bar height offset
     const float menu_h    = ImGui::GetFrameHeight() + 2.0f;
     const float content_h = std::max(0.0f, display_h - menu_h);
-    const float cx        = std::floor(display_w * 0.5f);
+    const float cx        = std::floor(left + display_w * 0.5f);
 
     ImFont*     body_font    = ImGui::GetFont();
     const float body_size    = ImGui::GetFontSize();

@@ -129,6 +129,7 @@ bool RecordingSession::begin(const RecordingConfig& config, FrameRenderCallback 
 
     // Allocate frame buffer
     frame_buffer_.resize(static_cast<size_t>(config_.width) * config_.height * 4, 0);
+    last_png_.clear();
 
     state_ = RecordingState::Preparing;
 
@@ -275,6 +276,7 @@ bool RecordingSession::begin_multi_pane(const RecordingConfig& config, PaneRende
         png_frame_digits_ = 4;
 
     frame_buffer_.resize(static_cast<size_t>(config_.width) * config_.height * 4, 0);
+    last_png_.clear();
 
     state_ = RecordingState::Preparing;
 
@@ -833,6 +835,17 @@ bool RecordingSession::write_png_frame()
     filename << config_.output_path << "/frame_" << std::setfill('0')
              << std::setw(static_cast<int>(png_frame_digits_)) << current_frame_ << ".png";
 
+    if (!last_png_.empty() && frame_buffer_ == last_frame_)
+    {
+        std::error_code ec;
+        std::filesystem::copy_file(last_png_,
+                                   filename.str(),
+                                   std::filesystem::copy_options::overwrite_existing,
+                                   ec);
+        if (!ec)
+            return true;
+    }
+
     int result = stbi_write_png(filename.str().c_str(),
                                 static_cast<int>(config_.width),
                                 static_cast<int>(config_.height),
@@ -845,6 +858,8 @@ bool RecordingSession::write_png_frame()
         set_error("Failed to write PNG frame: " + filename.str());
         return false;
     }
+    last_png_   = filename.str();
+    last_frame_ = frame_buffer_;
     return true;
 }
 
@@ -855,6 +870,16 @@ bool RecordingSession::accumulate_gif_frame()
         return false;
 
     const size_t pixel_count = static_cast<size_t>(config_.width) * config_.height;
+
+    // The same picture again is shown longer (a GIF delay has 16 bits of 10 ms).
+    constexpr float kMaxDelayS = 600.0f;
+    if (!gif_state_->frames.empty()
+        && static_cast<float>(gif_state_->repeats.back()) < kMaxDelayS * config_.fps
+        && frame_buffer_ == last_frame_)
+    {
+        ++gif_state_->repeats.back();
+        return true;
+    }
 
     // Compute global palette once from frame 0 and map EVERY frame against it
     // (otherwise frames 1..N index into the wrong global color table!).
@@ -922,6 +947,12 @@ bool RecordingSession::accumulate_gif_frame()
     {
         for (size_t i = 0; i < pixel_count; ++i)
         {
+            // Pictures of a window have long runs of one colour.
+            if (i > 0 && std::memcmp(&frame_buffer_[i * 4], &frame_buffer_[i * 4 - 4], 3) == 0)
+            {
+                indexed[i] = indexed[i - 1];
+                continue;
+            }
             indexed[i] = nearest_palette_index(palette_colors,
                                                frame_buffer_[i * 4 + 0],
                                                frame_buffer_[i * 4 + 1],
@@ -930,6 +961,8 @@ bool RecordingSession::accumulate_gif_frame()
     }
 
     gif_state_->frames.push_back(std::move(indexed));
+    gif_state_->repeats.push_back(1);
+    last_frame_ = frame_buffer_;
     return true;
 }
 
@@ -1012,17 +1045,17 @@ bool RecordingSession::write_gif()
         std::fwrite(ext, 1, sizeof(ext), fp);
     }
 
-    // Frame delay in centiseconds
-    auto delay_cs = static_cast<uint16_t>(std::round(100.0f / config_.fps));
-    if (delay_cs < 2)
-        delay_cs = 2;   // Minimum GIF delay
-
     int min_code_size = color_table_bits;
     if (min_code_size < 2)
         min_code_size = 2;
 
-    for (const auto& indexed : gif_state_->frames)
+    for (size_t frame = 0; frame < gif_state_->frames.size(); ++frame)
     {
+        const auto& indexed = gif_state_->frames[frame];
+        // Frame delay in centiseconds; 2 is the shortest one viewers respect.
+        const float seconds  = static_cast<float>(gif_state_->repeats[frame]) / config_.fps;
+        const auto  delay_cs = static_cast<uint16_t>(std::max(2.0f, std::round(100.0f * seconds)));
+
         // Graphic Control Extension
         uint8_t gce[] = {
             0x21,

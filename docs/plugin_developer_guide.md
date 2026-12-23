@@ -664,6 +664,16 @@ spectra_native_plugin_entry();   // {SPECTRA_BUILD_ID, create}
   paths, hosts and devices out of what goes into a layout
   (`AddonSettings::Target::Layout`), and call `file_settings_changed()` when the
   user changes one of these settings. Per-user settings belong in `config_dir()`.
+- `spectra --addon NAME ARGS...` starts Spectra for one add-on. The plugin reads
+  its arguments with `NativePluginHost::launch_args(name)` and can give its
+  window an application's face: `set_app_identity()` (window title, no question
+  about saving a window that never had a file), `add_status_segment()`,
+  `toasts()`, `undo()`, `axis_links()`, and `set_ulog_provider()` for layouts
+  with `ulog://` bindings.
+- `WindowHost::set_binding_provider("ros", fn)` makes the plugin's series come
+  back with a layout: give each one a URI of the plugin's own scheme
+  (`Series::set_data_binding("ros://...")`), and `fn` fills the empty series, or
+  arranges that it is filled later, when a layout with such a URI is opened.
 - `shutdown()` runs after every window is detached. The library stays loaded
   until the process exits.
 - Everything runs on the main thread, except `request_redraw()`, which any

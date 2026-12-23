@@ -3,7 +3,7 @@
 // ExpressionEngine — the one expression parser and evaluator of Spectra.
 //
 // Used by the main app's plot formulas (custom transforms, function overlays),
-// the derived fields of spectra-px4 and the computed topics of spectra-ros.
+// the derived fields of the PX4 add-on and the computed lines of the ROS 2 one.
 // Works in double precision.
 //
 // Supported syntax:

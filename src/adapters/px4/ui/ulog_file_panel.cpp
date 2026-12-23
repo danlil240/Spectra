@@ -379,8 +379,8 @@ bool ULogFilePanel::draw_log_topics(const ULogReader&     reader,
             for (const size_t field_index : match.fields)
             {
                 const std::string& field = row.fields[field_index];
-                // `field` is the full path ("q[2]", "pos.x"): the plot manager
-                // resolves paths directly, so no array index is split off.
+                // `field` is the full path ("q[2]", "pos.x"): fields are read
+                // by path, so no array index is split off.
                 const bool clicked =
                     ImGui::Selectable(field.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick);
                 // Enter on the focused row (arrow keys or Tab reach it) adds it like a

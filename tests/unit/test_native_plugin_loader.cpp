@@ -16,6 +16,7 @@
 #include "render/backend.hpp"
 #include "render/renderer.hpp"
 #include "spectra/build_id.hpp"
+#include "ui/app/app_native_plugin_host.hpp"
 #include "ui/app/file_open_handlers.hpp"
 #include "ui/app/session_runtime.hpp"
 #include "ui/app/window_host.hpp"
@@ -31,6 +32,7 @@
 #include "ui/theme/theme.hpp"
 #include "ui/workspace/native_plugin_loader.hpp"
 #include "io/logs/log_reader_registry.hpp"
+#include "ui/window/window_manager.hpp"
 #include "ui/workspace/plugin_api.hpp"
 #include "adapters/data_source_registry.hpp"
 
@@ -496,4 +498,41 @@ TEST_F(NativeLoaderTest, CanvasDropTargetsAreRemovedOnDetach)
     EXPECT_EQ(ui_[0]->imgui_ui->canvas_drop_target_count(), 1u);
     loader.detach_window(*hosts_[0]);
     EXPECT_EQ(ui_[0]->imgui_ui->canvas_drop_target_count(), 0u);
+}
+
+// What an add-on started as an application (`spectra --addon NAME`) uses.
+TEST_F(NativeLoaderTest, AWindowTakesTheIdentityOfItsAddon)
+{
+    WindowHost& w = window(0);
+    EXPECT_EQ(WindowManager::os_title(*ui_[0]).find("Spectra PX4"), std::string::npos);
+    std::string log = "flight.ulg";
+    w.set_app_identity("Spectra PX4", [&log] { return log; });
+    EXPECT_EQ(WindowManager::os_title(*ui_[0]), "flight.ulg \xE2\x80\x94 Spectra PX4");
+    log.clear();
+    EXPECT_EQ(WindowManager::os_title(*ui_[0]), "Spectra PX4");
+    w.set_app_identity("", {});
+    EXPECT_EQ(WindowManager::os_title(*ui_[0]).find("Spectra PX4"), std::string::npos);
+
+    ui::shell::StatusBar& bar = ui_[0]->app_shell->status_bar();
+    const uint64_t        id  = w.add_status_segment([] {});
+    bar.clear();   // what every frame does with the core segments
+    EXPECT_EQ(bar.plugin_segment_count(), 1u);
+    w.remove_status_segment(id);
+    EXPECT_EQ(bar.plugin_segment_count(), 0u);
+
+    EXPECT_EQ(&w.toasts(), &ui_[0]->toasts);
+    EXPECT_EQ(&w.undo(), &ui_[0]->undo_mgr);
+    EXPECT_EQ(&w.axis_links(), &ui_[0]->axis_link_mgr);
+}
+
+TEST(AppNativePluginHost, LaunchArgsReachOnlyTheirAddon)
+{
+    logs::LogReaderRegistry logs;
+    DataSourceRegistry      sources;
+    FileOpenHandlers        files;
+    AppNativePluginHost     host(logs, sources, files, {});
+    EXPECT_FALSE(host.launch_args("PX4").has_value());
+    host.set_launch_args({"px4", "--connect", "udp:14550"});
+    EXPECT_EQ(host.launch_args("PX4"), (std::vector<std::string>{"--connect", "udp:14550"}));
+    EXPECT_FALSE(host.launch_args("ROS 2").has_value());
 }

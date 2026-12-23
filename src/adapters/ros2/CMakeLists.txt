@@ -256,8 +256,8 @@ if(SPECTRA_ROS2_BAG)
         bag_recorder.cpp
     )
 endif()
-# The main app's live plots, Data sidebar provider, bag and Log Browser
-# reader: core objects, so the tests reach them through the static adapter.
+# The main app's start options, live plots, Data sidebar provider, bag and Log
+# Browser reader: core objects, so the tests reach them through the static adapter.
 # Without SPECTRA_ROS2_BAG the bag classes compile against the stub reader.
 list(APPEND SPECTRA_ROS_CORE_SOURCES
     plugin/ros_live_plots.cpp
@@ -265,27 +265,20 @@ list(APPEND SPECTRA_ROS_CORE_SOURCES
     plugin/ros_plugin_bag.cpp
     plugin/ros_bag_log_reader.cpp
     plugin/ros_bag_plots.cpp
-)
-set(SPECTRA_ROS_SHELL_SOURCES
-    ros_plot_manager.cpp
-    ui/plot_toolbar.cpp
-    subplot_manager.cpp
+    plugin/ros_bag_transport.cpp
+    plugin/ros_plot_spec.cpp
+    plugin/ros_plots_panel.cpp
+    plugin/ros_expressions.cpp
+    plugin/ros_saved_state.cpp
+    plugin/ros_figure_csv.cpp
+    ros_csv_export.cpp
     expression_series.cpp
     ui/expression_editor.cpp
-    ros_csv_export.cpp
-    ros_screenshot_export.cpp
-    ros_clipboard_export.cpp
-    ros_export_controller.cpp
-    ros_app_shell.cpp
-    ros_app_shell_panel_wiring.cpp
-    ros_app_shell_menus.cpp
-    ros_app_shell_drop_targets.cpp
-    ros_app_shell_bag_clock.cpp
-    tools/ros_bag_analyze.cpp
+    plugin/ros_recording.cpp
+    plugin/ros_video_recording.cpp
+    plugin/ros_start_config.cpp
     ros_session.cpp
-    ui/topic_stats_series_controls.cpp
 )
-
 # What ROS adapter code needs besides Spectra: ROS libraries, definitions and
 # this directory's headers.  Used by the core objects, the static adapter and
 # the plugin (which links no Spectra library).
@@ -344,9 +337,10 @@ target_link_libraries(spectra_ros_core_objects PUBLIC spectra spectra_ros_deps)
 target_compile_features(spectra_ros_core_objects PRIVATE cxx_std_20)
 target_include_directories(spectra_ros_core_objects PRIVATE ${SPECTRA_ROS_PRIVATE_INCLUDES})
 
-# Adapter library: the core objects and the spectra-ros shell.
+# Adapter library for the tests and spectra-ros-analyze: the core objects and
+# the bag analysis.
 add_library(spectra_ros2_adapter
-    ${SPECTRA_ROS_SHELL_SOURCES}
+    tools/ros_bag_analyze.cpp
     $<TARGET_OBJECTS:spectra_ros_core_objects>
 )
 target_link_libraries(spectra_ros2_adapter PUBLIC spectra spectra_ros_deps)
@@ -365,15 +359,14 @@ endif()
 
 # spectra-ros standalone executable
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/main.cpp)
+    # Only starts spectra: no ROS or Spectra library.
     add_executable(spectra-ros
         main.cpp
+        plugin/ros_start_config.cpp
     )
-    target_link_libraries(spectra-ros PRIVATE spectra_ros2_adapter)
     target_compile_features(spectra-ros PRIVATE cxx_std_20)
     target_include_directories(spectra-ros PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
-        ${spectra_SOURCE_DIR}/src
-        ${spectra_BINARY_DIR}/generated
     )
     if(_spectra_ros_ld_library_path AND _spectra_ros_ament_prefix_path)
         set_target_properties(spectra-ros PROPERTIES
@@ -384,6 +377,7 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/main.cpp)
 # the real binary, so it starts without a sourced ROS 2 shell.
 export LD_LIBRARY_PATH=\"${_spectra_ros_ld_library_path}\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}\"
 export AMENT_PREFIX_PATH=\"${_spectra_ros_ament_prefix_path}\${AMENT_PREFIX_PATH:+:\$AMENT_PREFIX_PATH}\"
+export ROS_DISTRO=\"\${ROS_DISTRO:-$ENV{ROS_DISTRO}}\"
 exec \"\$(dirname \"\$0\")/.spectra-ros-real/spectra-ros\" \"\$@\"
 ")
         file(CHMOD "${spectra_BINARY_DIR}/spectra-ros" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)

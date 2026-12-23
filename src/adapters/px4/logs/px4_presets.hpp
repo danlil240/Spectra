@@ -47,6 +47,10 @@ const char* default_preset_name();
 // <name>.json file each, sorted.  Empty when the folder does not exist.
 std::vector<std::string> list_preset_files(const std::string& dir);
 
+// `name` as a file name: letters, digits, blanks and "-_." are kept, the rest
+// becomes "_"; at most 64 bytes.  Empty when nothing is left.
+std::string sanitize_preset_name(const std::string& name);
+
 // Does the log hold this field?  `path` is a field path ("roll", "q[2]").
 using HasFieldFn =
     std::function<bool(const std::string& topic, uint8_t multi_id, const std::string& path)>;
@@ -74,8 +78,3 @@ size_t resolve_preset_fields(std::vector<SubplotGroup>& groups,
                              const BestInstanceFn&      best_instance_comparison = {});
 
 }   // namespace spectra::px4
-
-namespace spectra::adapters::px4
-{
-using namespace spectra::px4;
-}

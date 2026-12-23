@@ -355,7 +355,7 @@ void WindowManager::sync_window_title(WindowContext& wctx)
 std::string WindowManager::os_title(const WindowUIContext& ui)
 {
 #ifdef SPECTRA_USE_IMGUI
-    if (ui.title_document)
+    if (ui.title_document && ui.document.path().empty())
         return window_title_for_document("", ui.title_document(), false, ui.title_app_name);
     const DocumentSession& doc = ui.document;
     std::string            fig_title;

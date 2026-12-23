@@ -582,27 +582,63 @@ TEST(DocumentSession, CloseAnswerCountsOnlyForItsAttempt)
     EXPECT_TRUE(doc.prompt().is_open());
 }
 
-TEST(DocumentSession, CloseWindowNeverAsksWhenTheDocumentIsOff)
+TEST(DocumentSession, AViewerAsksOnlyAboutItsFile)
 {
+    const fs::path  dir = fresh_dir("viewer_close");
     auto            fig = figure_with_line();
     DocumentSession doc;
     doc.set_snapshot_fn([&]() { return snapshot_of({{1, fig.get()}}); });
+    doc.set_encode_fn([]() { return WorkspaceDocument::encode({"{}", {}}); });
+    doc.set_ask_untitled(false);
     doc.detect_changes();
-    doc.set_document_enabled(false);
-
-    fig->axes()[0]->title("edited");
+    fig->axes()[0]->title("looked at");
     doc.detect_changes();
     ASSERT_TRUE(doc.is_modified());
-
-    int closes = 0;
-    EXPECT_TRUE(doc.confirm_close_window([&]() { ++closes; }));
+    EXPECT_TRUE(doc.confirm_close_window({}));
     EXPECT_FALSE(doc.prompt().is_open());
-    EXPECT_EQ(closes, 0);
 
-    // Turning it back on restores the prompt.
-    doc.set_document_enabled(true);
-    EXPECT_FALSE(doc.confirm_close_window([&]() { ++closes; }));
+    ASSERT_TRUE(doc.save_to((dir / "flight.spectra").string()));
+    fig->axes()[0]->title("changed after saving");
+    doc.detect_changes();
+    EXPECT_FALSE(doc.confirm_close_window([] {}));
     EXPECT_TRUE(doc.prompt().is_open());
+    fs::remove_all(dir);
+}
+
+// What a viewer shows comes back from its own session: a plain exit must not
+// leave a file that the next start offers to recover.
+TEST(DocumentSession, AViewerLeavesNoRecoveryFile)
+{
+    const fs::path dir    = fresh_dir("viewer_autosave");
+    const auto     copies = [&]
+    { return std::distance(fs::directory_iterator(dir), fs::directory_iterator()); };
+    for (const bool viewer : {false, true})
+    {
+        auto fig = figure_with_line();
+        {
+            DocumentSession doc;
+            doc.set_snapshot_fn([&]() { return snapshot_of({{1, fig.get()}}); });
+            doc.set_encode_fn([]() { return WorkspaceDocument::encode({"{}", {}}); });
+            doc.enable_autosave(dir.string());
+            doc.autosave().set_interval(std::chrono::milliseconds(0));
+            doc.autosave().set_debounce(std::chrono::milliseconds(0));
+            doc.detect_changes();
+            fig->axes()[0]->title("looked at");
+            doc.detect_changes();
+            doc.tick_autosave();
+            EXPECT_GT(copies(), 0);
+            doc.set_ask_untitled(!viewer);
+            EXPECT_EQ(copies() == 0, viewer);
+            fig->axes()[0]->title("and again");
+            doc.detect_changes();
+            doc.tick_autosave();
+            EXPECT_EQ(copies() == 0, viewer);
+        }
+        EXPECT_EQ(copies() == 0, viewer);
+        fs::remove_all(dir);
+        fs::create_directories(dir);
+    }
+    fs::remove_all(dir);
 }
 
 TEST(DocumentSession, AutosaveFolderIsPerProgram)
@@ -621,32 +657,6 @@ TEST(DocumentSession, AutosaveFolderIsPerProgram)
     EXPECT_EQ(fs::path(DocumentSession::default_autosave_dir()).filename(),
               DocumentSession::current_program_name());
     EXPECT_EQ(DocumentSession::current_program_name(), "unit_test_file_model");
-}
-
-TEST(DocumentSession, NoAutosaveAndNoRecoveryWhenTheDocumentIsOff)
-{
-    const fs::path dir = fresh_dir("autosave_off");
-    // A copy left by a process that no longer exists would normally be offered.
-    {
-        std::ofstream orphan(dir / "autosave-999999-aaaa.spectra");
-        orphan << "x";
-    }
-    auto            fig = figure_with_line();
-    DocumentSession doc;
-    doc.set_snapshot_fn([&]() { return snapshot_of({{1, fig.get()}}); });
-    doc.set_encode_fn([]() { return WorkspaceDocument::encode({"{}", {}}); });
-    doc.enable_autosave(dir.string());
-    doc.autosave().set_debounce(std::chrono::seconds(0));
-    doc.autosave().set_interval(std::chrono::seconds(0));
-    doc.set_document_enabled(false);
-    doc.detect_changes();
-
-    fig->axes()[0]->title("edited");
-    doc.detect_changes();
-    doc.tick_autosave();
-    EXPECT_FALSE(fs::exists(doc.autosave().autosave_path()));
-    EXPECT_FALSE(doc.check_recovery());
-    EXPECT_TRUE(fs::exists(dir / "autosave-999999-aaaa.spectra"));
 }
 
 TEST(DocumentSession, AutosaveWritesWhileModifiedAndCleansUp)

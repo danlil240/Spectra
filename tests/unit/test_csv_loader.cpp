@@ -503,3 +503,16 @@ TEST(CsvLoader, DuplicateHeadersAreNumbered)
     EXPECT_EQ(d.headers[4], "value (4)");
     EXPECT_FLOAT_EQ(d.columns[2][1], 6.0f);
 }
+
+// Paths are UTF-8 strings, on Windows too, whatever the system's code page is.
+TEST(CsvLoader, AFileWithAHebrewNameOpens)
+{
+    const auto file =
+        std::filesystem::temp_directory_path() / u8"spectra_\u05d8\u05d9\u05e1\u05d4.csv";
+    std::ofstream(file) << "t,v\n0,1\n1,2\n";
+    const std::u8string    utf8 = file.u8string();
+    const spectra::CsvData d    = spectra::parse_csv(std::string(utf8.begin(), utf8.end()));
+    std::filesystem::remove(file);
+    ASSERT_EQ(d.headers.size(), 2u) << d.error;
+    EXPECT_EQ(d.headers[1], "v");
+}

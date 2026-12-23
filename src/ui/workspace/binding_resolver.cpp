@@ -127,6 +127,13 @@ BindingResult BindingResolver::resolve(const std::string&                   uri,
                                        uint32_t                             axes_index,
                                        std::span<const LayoutTransformStep> steps) const
 {
+    if (addons_)
+    {
+        const std::string_view scheme = std::string_view(uri).substr(0, uri.find("://"));
+        const auto             it     = addons_->find(scheme);
+        if (it != addons_->end() && it->second)
+            return it->second(uri, series, figure_id, axes_index);
+    }
     std::string error;
     const auto  binding = parse_data_binding(uri, &error);
     if (!binding)

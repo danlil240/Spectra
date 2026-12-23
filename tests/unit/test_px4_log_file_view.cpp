@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "adapters/px4/logs/px4_log_helpers.hpp"
+#include "adapters/px4/logs/px4_presets.hpp"
 #include "adapters/px4/ui/px4_log_file_view.hpp"
 #include "ui/logs/log_browser_panel.hpp"
 #include "ui/theme/theme.hpp"
@@ -63,7 +64,8 @@ namespace
 
 // battery_status at 1..4 s; vehicle_status with three modes (Manual, Position,
 // Hold), armed at 3 s and disarmed at 4 s.
-std::string write_flight_ulog(const std::string& name)
+// `delay_s` moves the whole flight later.
+std::string write_flight_ulog(const std::string& name, uint64_t delay_s = 0)
 {
     ULogBuilder builder;
     builder.add_format("battery_status:uint64_t timestamp;float voltage_v;float current_a");
@@ -75,10 +77,11 @@ std::string write_flight_ulog(const std::string& name)
     const uint8_t arm[4] = {1, 1, 2, 1};
     for (uint64_t i = 1; i <= 4; ++i)
     {
-        const float   bat[2] = {12.0f - 0.1f * static_cast<float>(i), 5.0f};
-        const uint8_t st[3]  = {nav[i - 1], arm[i - 1], 0};
-        builder.add_data(1, i * 1000000, reinterpret_cast<const uint8_t*>(bat), sizeof(bat));
-        builder.add_data(2, i * 1000000, st, sizeof(st));
+        const float    bat[2] = {12.0f - 0.1f * static_cast<float>(i), 5.0f};
+        const uint8_t  st[3]  = {nav[i - 1], arm[i - 1], 0};
+        const uint64_t t      = (i + delay_s) * 1000000;
+        builder.add_data(1, t, reinterpret_cast<const uint8_t*>(bat), sizeof(bat));
+        builder.add_data(2, t, st, sizeof(st));
     }
     return builder.write_to_file(temp_path(name + ".ulg"));
 }
@@ -99,6 +102,21 @@ size_t event_line_count(const Axes& ax)
         if (s->is_reference_line() && !dynamic_cast<const spectra::BandSeries*>(s.get()))
             ++n;
     return n;
+}
+
+// The fields on `ax`, in drawing order.
+std::vector<LineSeries*> fields_of(Axes& ax)
+{
+    std::vector<LineSeries*> out;
+    for (const auto& s : ax.series())
+        if (auto* line = dynamic_cast<LineSeries*>(s.get()); line && !s->is_reference_line())
+            out.push_back(line);
+    return out;
+}
+
+double first_x(const LineSeries& s)
+{
+    return s.x_offset() + s.x_data()[0];
 }
 
 class Px4LogFileViewTest : public ::testing::Test
@@ -321,6 +339,13 @@ TEST_F(Px4LogFileViewTest, SeekCentresThePlotsOfTheLog)
     Figure none;
     none.subplot(1, 1, 1);
     EXPECT_FALSE(view_->center_on(none, 10.0));
+
+    // Times of the log, also when the plots count from the arming at 3 s.
+    ASSERT_TRUE(view_->set_time_origin(spectra::px4::TimeOrigin::Arming));
+    panel_.update_figure(fig);
+    ASSERT_TRUE(view_->center_on(fig, 3.0));
+    EXPECT_NEAR(ax.x_limits().min, -1.0, 1e-9);
+    EXPECT_NEAR(ax.x_limits().max, 1.0, 1e-9);
 }
 
 TEST_F(Px4LogFileViewTest, DrawsTheULogViewWithImGui)
@@ -390,4 +415,243 @@ TEST_F(Px4LogFileViewTest, OnlyULogsGetTheViewAndRemovingTheFactoryDropsIt)
     EXPECT_EQ(find_px4_file_view(panel_, id_), view_);   // the first factory keeps its view
     panel_.remove_file_view(second);
     EXPECT_EQ(find_px4_file_view(panel_, id_), view_);
+}
+
+// ─── Time origin ─────────────────────────────────────────────────────────
+
+TEST_F(Px4LogFileViewTest, TheTimeOriginMovesThePlotsAndKeepsThePartInView)
+{
+    Figure figure{spectra::FigureConfig{}};
+    Axes&  a = figure.subplot(2, 1, 1);
+    Axes&  b = figure.subplot(2, 1, 2);
+    ASSERT_NE(view_->plot_field("battery_status", "voltage_v", 0, &a), nullptr);
+    ASSERT_NE(view_->plot_field("battery_status", "current_a", 0, &b), nullptr);
+    b.sharex(a);
+    a.xlim(2.0, 4.0);
+
+    ASSERT_TRUE(view_->set_time_origin(spectra::px4::TimeOrigin::Arming));   // armed at 3 s
+    panel_.update_figure(figure);
+    for (Axes* ax : {&a, &b})
+    {
+        EXPECT_NEAR(first_x(*fields_of(*ax).front()), -2.0, 1e-6);
+        EXPECT_NEAR(ax->x_limits().min, -1.0, 1e-9);
+        EXPECT_NEAR(ax->x_limits().max, 1.0, 1e-9);
+        EXPECT_EQ(ax->xlabel(), "Time since arming [s]");
+        EXPECT_GT(band_count(*ax), 0u);
+    }
+    // Another frame moves nothing further.
+    panel_.update_figure(figure);
+    EXPECT_NEAR(first_x(*fields_of(a).front()), -2.0, 1e-6);
+    EXPECT_NEAR(a.x_limits().min, -1.0, 1e-9);
+
+    // A field plotted now lands on the same axis.
+    ASSERT_NE(view_->plot_field("battery_status", "current_a", 0, &a), nullptr);
+    EXPECT_NEAR(first_x(*fields_of(a).back()), -2.0, 1e-6);
+
+    view_->set_manual_offset(0.5);
+    panel_.update_figure(figure);
+    EXPECT_NEAR(first_x(*fields_of(a).front()), -2.5, 1e-6);
+
+    view_->set_manual_offset(0.0);
+    ASSERT_TRUE(view_->set_time_origin(spectra::px4::TimeOrigin::Boot));
+    panel_.update_figure(figure);
+    EXPECT_NEAR(first_x(*fields_of(a).front()), 1.0, 1e-6);
+}
+
+TEST_F(Px4LogFileViewTest, ATimeOriginTheLogLacksIsRefused)
+{
+    EXPECT_FALSE(view_->has_time_origin(spectra::px4::TimeOrigin::Utc));
+    EXPECT_FALSE(view_->set_time_origin(spectra::px4::TimeOrigin::Utc));
+    EXPECT_NE(panel_.status().find("GPS"), std::string::npos) << panel_.status();
+    EXPECT_EQ(view_->time_origin(), spectra::px4::TimeOrigin::Boot);
+}
+
+// ─── Comparison ──────────────────────────────────────────────────────────
+
+TEST_F(Px4LogFileViewTest, ASecondLogIsDrawnAgainstTheFirst)
+{
+    const std::string other_path = write_flight_ulog("second_flight", 10);
+    ASSERT_TRUE(panel_.open_file(other_path)) << panel_.status();
+    const uint32_t other_id = panel_.files().back().id;
+    // The list of open files may have moved the views.
+    view_                 = find_px4_file_view(panel_, id_);
+    Px4LogFileView* other = find_px4_file_view(panel_, other_id);
+    ASSERT_NE(view_, nullptr);
+    ASSERT_NE(other, nullptr);
+
+    Figure figure{spectra::FigureConfig{}};
+    Axes&  ax = figure.subplot(1, 1, 1);
+    ASSERT_NE(view_->plot_field("battery_status", "voltage_v", 0, &ax), nullptr);
+    const size_t bands = band_count(ax);
+
+    EXPECT_FALSE(view_->set_comparison(id_, &figure));   // with itself
+    ASSERT_TRUE(view_->set_comparison(other_id, &figure));
+    EXPECT_EQ(view_->comparison(), other);
+    // The window is about the first log, though the other was opened last.
+    EXPECT_EQ(spectra::px4::main_px4_file(panel_), id_);
+    auto lines = fields_of(ax);
+    ASSERT_EQ(lines.size(), 2u);
+    EXPECT_EQ(lines[1]->label(), "B: battery_status.voltage_v");
+    EXPECT_NEAR(first_x(*lines[1]), 11.0, 1e-6);
+    EXPECT_EQ(band_count(ax), bands);   // the flight modes stay those of the first log
+
+    // Each log counts from its own arming.
+    ASSERT_TRUE(view_->align_at_arming()) << panel_.status();
+    panel_.update_figure(figure);
+    EXPECT_NEAR(first_x(*lines[0]), -2.0, 1e-6);
+    EXPECT_NEAR(first_x(*lines[1]), -2.0, 1e-6);
+
+    // Presets draw both.
+    ASSERT_TRUE(view_->apply_preset("Power")) << panel_.status();
+    size_t compared = 0;
+    for (const auto& a : figures_.back()->axes())
+        for (LineSeries* s : fields_of(*a))
+            if (s->label().rfind("B: ", 0) == 0)
+                ++compared;
+    EXPECT_GT(compared, 0u);
+
+    ASSERT_TRUE(view_->set_comparison(0, &figure));
+    EXPECT_EQ(view_->comparison(), nullptr);
+    EXPECT_EQ(spectra::px4::main_px4_file(panel_), other_id);
+    EXPECT_EQ(fields_of(ax).size(), 1u);
+    std::error_code ec;
+    std::filesystem::remove(other_path, ec);
+}
+
+TEST_F(Px4LogFileViewTest, ALogWithoutArmingCannotBeAligned)
+{
+    ULogBuilder builder;
+    builder.add_format("battery_status:uint64_t timestamp;float voltage_v");
+    builder.add_subscription(0, 1, "battery_status");
+    const float volts = 12.0f;
+    builder.add_data(1, 1000000, reinterpret_cast<const uint8_t*>(&volts), sizeof(volts));
+    const std::string other_path = builder.write_to_file(temp_path("never_armed.ulg"));
+    ASSERT_TRUE(panel_.open_file(other_path)) << panel_.status();
+    view_ = find_px4_file_view(panel_, id_);
+    ASSERT_NE(view_, nullptr);
+
+    EXPECT_FALSE(view_->align_at_arming());   // nothing to align with yet
+    ASSERT_TRUE(view_->set_comparison(panel_.files().back().id, nullptr));
+    EXPECT_FALSE(view_->align_at_arming());
+    EXPECT_TRUE(panel_.status_is_error());
+    EXPECT_EQ(view_->time_origin(), spectra::px4::TimeOrigin::Boot);
+
+    // Closing the other log ends the comparison.
+    panel_.close_file(panel_.files().back().id);
+    view_ = find_px4_file_view(panel_, id_);
+    ASSERT_NE(view_, nullptr);
+    EXPECT_EQ(view_->comparison(), nullptr);
+    std::error_code ec;
+    std::filesystem::remove(other_path, ec);
+}
+
+// ─── Layouts and derived plots ───────────────────────────────────────────
+
+TEST_F(Px4LogFileViewTest, AFigureIsSavedAsAPresetAndDrawnAgain)
+{
+    Figure figure{spectra::FigureConfig{}};
+    ASSERT_NE(view_->plot_field("battery_status", "voltage_v", 0, &figure.subplot(2, 1, 1)),
+              nullptr);
+    std::string error;
+    ASSERT_TRUE(view_->add_formula("Watts",
+                                   "battery_status.voltage_v * battery_status.current_a",
+                                   &figure,
+                                   error))
+        << error;
+    ASSERT_FALSE(view_->save_preset("  ", figure));
+    ASSERT_TRUE(view_->save_preset("my power", figure)) << panel_.status();
+
+    ASSERT_TRUE(view_->apply_preset("my power")) << panel_.status();
+    Figure& drawn = *figures_.back();
+    ASSERT_EQ(drawn.axes().size(), 2u);
+    EXPECT_EQ(fields_of(*drawn.axes()[0]).front()->label(), "battery_status.voltage_v");
+    const auto watts = fields_of(*drawn.axes()[1]);
+    ASSERT_EQ(watts.size(), 1u);
+    EXPECT_EQ(watts.front()->label(), "Watts");
+    EXPECT_NEAR(watts.front()->y_data()[0], 11.9f * 5.0f, 1e-3);
+
+    EXPECT_FALSE(view_->rename_preset("my power", ""));
+    ASSERT_TRUE(view_->rename_preset("my power", "energy")) << panel_.status();
+    EXPECT_FALSE(view_->apply_preset("my power"));
+    EXPECT_TRUE(view_->apply_preset("energy"));
+    EXPECT_FALSE(view_->delete_preset("Power"));   // built in
+    EXPECT_TRUE(view_->delete_preset("energy"));
+    EXPECT_FALSE(view_->apply_preset("energy"));
+}
+
+TEST_F(Px4LogFileViewTest, APresetWithAHebrewNameIsSavedListedAndDeleted)
+{
+    const std::string name = "\xd7\x98\xd7\x99\xd7\xa1\xd7\x94";   // UTF-8, as typed
+    Figure            figure{spectra::FigureConfig{}};
+    ASSERT_NE(view_->plot_field("battery_status", "voltage_v", 0, &figure.subplot(1, 1, 1)),
+              nullptr);
+    ASSERT_TRUE(view_->save_preset(name, figure));
+    EXPECT_EQ(spectra::px4::list_preset_files(presets_dir_), std::vector<std::string>{name});
+    EXPECT_TRUE(std::filesystem::exists(std::filesystem::path(presets_dir_)
+                                        / u8"\u05d8\u05d9\u05e1\u05d4.json"));
+    EXPECT_TRUE(view_->delete_preset(name));
+}
+
+TEST_F(Px4LogFileViewTest, ARenameNeverReplacesAnotherPreset)
+{
+    Figure figure{spectra::FigureConfig{}};
+    ASSERT_NE(view_->plot_field("battery_status", "voltage_v", 0, &figure.subplot(1, 1, 1)),
+              nullptr);
+    ASSERT_TRUE(view_->save_preset("one", figure));
+    ASSERT_TRUE(view_->save_preset("two", figure));
+    EXPECT_FALSE(view_->rename_preset("one", "two"));
+    EXPECT_TRUE(std::filesystem::exists(presets_dir_ + "/one.json"));
+    EXPECT_TRUE(std::filesystem::exists(presets_dir_ + "/two.json"));
+}
+
+TEST_F(Px4LogFileViewTest, AFormulaThatCannotBeReadSaysWhy)
+{
+    Figure      figure{spectra::FigureConfig{}};
+    std::string error;
+    EXPECT_FALSE(view_->add_formula("", "   ", &figure, error));
+    EXPECT_FALSE(error.empty());
+    error.clear();
+    EXPECT_FALSE(view_->add_formula("", "no_topic.x * 2", &figure, error));
+    EXPECT_FALSE(error.empty());
+    EXPECT_TRUE(figure.axes().empty());   // nothing was added for it
+}
+
+TEST(Px4LogFileView, TheTrajectoryIsPlottedOncePerFigure)
+{
+    ULogBuilder builder;
+    builder.add_format("vehicle_local_position:uint64_t timestamp;float x;float y");
+    builder.add_subscription(0, 1, "vehicle_local_position");
+    for (uint64_t i = 1; i <= 5; ++i)
+    {
+        const float p[2] = {static_cast<float>(i), 10.0f * static_cast<float>(i)};
+        builder.add_data(1, i * 1000000, reinterpret_cast<const uint8_t*>(p), sizeof(p));
+    }
+    const std::string path = builder.write_to_file(temp_path("trajectory.ulg"));
+    LogBrowserPanel   panel;
+    panel.add_file_view(spectra::px4::make_ulog_file_view_factory());
+    ASSERT_TRUE(panel.open_file(path)) << panel.status();
+    Px4LogFileView* view = find_px4_file_view(panel, panel.files().front().id);
+    ASSERT_NE(view, nullptr);
+
+    Figure figure{spectra::FigureConfig{}};
+    ASSERT_TRUE(view->add_trajectory(&figure)) << panel.status();
+    ASSERT_EQ(figure.axes().size(), 1u);
+    Axes& ax = *figure.axes_mut().front();
+    EXPECT_EQ(ax.xlabel(), "East [m]");
+    ASSERT_FALSE(fields_of(ax).empty());
+    EXPECT_NEAR(first_x(*fields_of(ax).front()), 10.0, 1e-6);   // east
+    ASSERT_TRUE(view->add_trajectory(&figure));
+    EXPECT_EQ(figure.axes().size(), 1u);
+
+    // A time origin is nothing to a map.
+    ASSERT_TRUE(view->set_time_origin(spectra::px4::TimeOrigin::LogStart));
+    panel.update_figure(figure);
+    EXPECT_NEAR(first_x(*fields_of(ax).front()), 10.0, 1e-6);
+    EXPECT_EQ(ax.xlabel(), "East [m]");
+
+    const auto layout = view->layout_of(figure);
+    ASSERT_EQ(layout.size(), 1u);
+    EXPECT_EQ(layout.front().kind, spectra::px4::SubplotKind::Trajectory);
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
 }

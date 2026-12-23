@@ -18,7 +18,7 @@
 //        • "Plot in new subplot"
 //
 // The target actions are routed through a PlotRequestCallback so that the caller
-// (e.g. the spectra-ros application shell) owns the actual RosPlotManager interaction.
+// owns the plots.
 //
 // Thread-safety:
 //   All methods must be called from the ImGui render thread only.
@@ -56,7 +56,7 @@ struct FieldDragPayload
     std::string field_path;
 
     // ROS2 message type, e.g. "sensor_msgs/msg/Imu"
-    // May be empty — callers should tolerate this (RosPlotManager auto-detects).
+    // May be empty — callers should tolerate this.
     std::string type_name;
 
     // Human-readable label for the drag tooltip, e.g. "/imu/data/linear_acceleration.x"

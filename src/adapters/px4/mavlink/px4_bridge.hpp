@@ -462,8 +462,3 @@ class Px4Bridge
 };
 
 }   // namespace spectra::px4
-
-namespace spectra::adapters::px4
-{
-using namespace spectra::px4;
-}

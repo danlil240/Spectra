@@ -352,7 +352,6 @@ class ImGuiIntegration
     }
     void set_zoom_level(float zoom) { zoom_level_ = zoom; }
     void set_zoom_level_y(float zoom) { zoom_level_y_ = zoom; }
-    void set_gpu_time(float ms) { gpu_time_ms_ = ms; }
 
     // Injected ThemeManager (not owned). Must be set before init().
     void              set_theme_manager(ui::ThemeManager* tm) { theme_mgr_ = tm; }
@@ -631,7 +630,9 @@ class ImGuiIntegration
     // open_path() on the next frame (menu items whose click would edit the
     // recent list the menu is built from).
     void request_open_path(std::string path) { pending_open_paths_.push_back(std::move(path)); }
-    // Opens @p path in the log browser and records it as a recent file.
+    // Opens @p path in the log browser and records it as a recent file.  A large
+    // log is read on a worker thread: true then means that it has started, and
+    // a failure is reported as a toast.
     bool                         open_log_file(const std::string& path);
     ui::settings::SettingsStore* settings_store() const { return settings_store_; }
 
@@ -737,18 +738,14 @@ class ImGuiIntegration
     bool plot_csv_selection();
 
     // Extra draw callback — called at the end of build_ui() within the active
-    // ImGui frame.  Used by spectra-ros to inject ROS2 panels.
+    // ImGui frame.  For a host that draws panels of its own.
     using ExtraDrawCallback = std::function<void()>;
     void set_extra_draw_callback(ExtraDrawCallback cb) { extra_draw_cb_ = std::move(cb); }
 
-    // Scene render callback — called by the render loop DURING the active
-    // Vulkan render pass, right after figure content and before ImGui overlay.
-    // Used by spectra-ros to issue GPU draw calls for the 3D scene viewport.
+    // Scene render callbacks — called by the render loop DURING the active
+    // Vulkan render pass, right after figure content and before ImGui overlay
+    // (the 3D view of the ROS 2 add-on draws here).  Ids are never reused.
     using SceneRenderCallback = std::function<void(Renderer&)>;
-    void set_scene_render_callback(SceneRenderCallback cb) { scene_render_cb_ = std::move(cb); }
-    const SceneRenderCallback& scene_render_callback() const { return scene_render_cb_; }
-    // More scene renderers (plugins) next to the one above, which runs first.
-    // Ids are never reused.
     uint64_t add_scene_render_callback(SceneRenderCallback cb);
     bool     remove_scene_render_callback(uint64_t id);
     void     for_each_scene_render_callback(
@@ -785,14 +782,11 @@ class ImGuiIntegration
     void set_startup_inspector_visible(bool v);
     void set_nav_rail_visible(bool v);
 
-    // Chrome visibility — set to false by adapters that provide their own UI
-    // (e.g. spectra-ros supplies its own menu bar, status bar, and canvas).
+    // Chrome visibility — an embedding host turns off what it draws itself.
     bool is_command_bar_visible() const { return command_bar_visible_; }
     void set_command_bar_visible(bool v) { command_bar_visible_ = v; }
     bool is_status_bar_visible() const { return status_bar_visible_; }
     void set_status_bar_visible(bool v) { status_bar_visible_ = v; }
-    bool is_canvas_visible() const { return canvas_visible_; }
-    void set_canvas_visible(bool v) { canvas_visible_ = v; }
     // Unit of a series' x for Show Spectrum / Spectrogram (axes menu "Spectrum
     // Time Unit"); Auto reads it from the x axis label.
     SpectrumTimeUnit spectrum_time_unit() const { return spectrum_time_unit_; }
@@ -819,41 +813,10 @@ class ImGuiIntegration
         spectrum_is_active_       = std::move(active_is_spectrum);
         spectrum_active_settings_ = std::move(active_settings);
     }
-    // Figure tab headers (with the "+" new-figure button) and split-view
-    // splitters.  They follow the canvas unless an adapter that hides the
-    // canvas (e.g. spectra-px4) turns them back on to keep figures and splits.
-    bool is_pane_chrome_visible() const { return canvas_visible_ || pane_chrome_visible_; }
-    void set_pane_chrome_visible(bool v) { pane_chrome_visible_ = v; }
-    // Right-click menu of a plot (remove series, link axes, export...).  It
-    // follows the canvas unless an adapter that hides the canvas (e.g.
-    // spectra-px4) turns it on.  Independent of the pane chrome flag.
-    bool is_axes_context_menu_enabled() const
-    {
-        return canvas_visible_ || axes_context_menu_enabled_;
-    }
-    void set_axes_context_menu_enabled(bool v) { axes_context_menu_enabled_ = v; }
     // Right-click on a line, or on its legend entry, adds Hide/Show, Rename and Remove for that
-    // series to the top of the axes menu, whatever the tool mode.  `accepts` says which series
-    // the menu may act on (null: every series); the others get the plain axes menu.  Off by
-    // default: the menu then offers series actions only for a selected series.
-    void set_series_context_menu(std::function<bool(const Series*)> accepts = {})
-    {
-        series_context_menu_enabled_ = true;
-        series_context_accepts_      = std::move(accepts);
-    }
-
-    // One more entry of that series menu.  `run` is called at the start of a later frame, with
-    // a series that may be gone by then: check it before use.
-    void add_series_context_action(std::string label, std::function<void(const Series*)> run)
-    {
-        series_context_actions_.push_back({std::move(label), std::move(run)});
-    }
-
-    // When true, Vulkan figure rendering (axes, series, gridlines) proceeds
-    // even if the ImGui canvas overlay is hidden.  This lets adapter shells
-    // suppress Spectra's canvas chrome while still rendering plot content.
-    bool is_render_figure_enabled() const { return render_figure_; }
-    void set_render_figure_enabled(bool v) { render_figure_ = v; }
+    // series to the top of the axes menu, whatever the tool mode.  Off by default: the menu then
+    // offers series actions only for a selected series.
+    void set_series_context_menu() { series_context_menu_enabled_ = true; }
 
     // Enable ImGui docking support.  Must be called BEFORE the first
     // NewFrame() to avoid an ImGui assertion.
@@ -1130,22 +1093,19 @@ class ImGuiIntegration
     // ThemeManager::theme_version() last applied to this window's ImGui style.
     uint32_t applied_theme_version_ = ~0u;
     void     restyle_if_theme_changed();
+    void     enable_docking_for_panels();
     void     apply_startup_panels();
 
-    // Adapter chrome suppression flags (all default true — safe for normal builds)
-    bool command_bar_visible_  = true;    // Spectra command bar / menu
-    bool command_bar_began_    = false;   // ImGui::Begin succeeded for begin_command_bar()
-    bool status_bar_visible_   = true;    // Spectra status bar
-    bool canvas_visible_       = true;    // Plot canvas, overlays, splitters, tab headers
-    bool dock_canvas_override_ = false;   // canvas override set by update_dock_space()
-    bool render_figure_        = true;    // Vulkan figure rendering (independent of canvas UI)
-    bool pane_chrome_visible_  = false;   // Tab headers + splitters even with the canvas hidden
-    bool axes_context_menu_enabled_ = false;   // Axes right-click menu even with the canvas hidden
-    SpectrumTimeUnit    spectrum_time_unit_ = SpectrumTimeUnit::Auto;
-    SpectrumSettings    spectrum_settings_;
-    SpectrumSettings    spectrum_options_edit_;   // what the open dialog shows
-    bool                spectrum_options_open_ = false;
-    std::string         spectrum_options_status_;
+    // Chrome an embedding host can turn off (on by default)
+    bool             command_bar_visible_ = true;   // Spectra command bar / menu
+    bool             command_bar_began_ = false;   // ImGui::Begin succeeded for begin_command_bar()
+    bool             status_bar_visible_   = true;    // Spectra status bar
+    bool             dock_canvas_override_ = false;   // canvas override set by update_dock_space()
+    SpectrumTimeUnit spectrum_time_unit_   = SpectrumTimeUnit::Auto;
+    SpectrumSettings spectrum_settings_;
+    SpectrumSettings spectrum_options_edit_;   // what the open dialog shows
+    bool             spectrum_options_open_ = false;
+    std::string      spectrum_options_status_;
     ui::StatisticsPanel statistics_panel_;
 
     std::function<bool(const SpectrumSettings&)>     spectrum_redraw_;
@@ -1206,7 +1166,6 @@ class ImGuiIntegration
     bool   cursor_data_3d_    = false;
     float  zoom_level_        = 1.0f;
     float  zoom_level_y_      = 1.0f;
-    float  gpu_time_ms_       = 0.0f;
 
     // Status-bar FPS badge: "Idle" when rendering on demand, live FPS otherwise.
     ui::FpsBadgeState fps_badge_;
@@ -1357,20 +1316,11 @@ class ImGuiIntegration
     // Series under the right-click (see set_series_context_menu) and its rename popup.
     // The series may be removed while the menu is open: the refs resolve to
     // nullptr once it is gone, so the menu never acts on a dead series.
-    bool                               series_context_menu_enabled_ = false;
-    std::function<bool(const Series*)> series_context_accepts_;
-    LivePtr<Series>                    context_menu_series_ = nullptr;
-    struct SeriesContextAction
-    {
-        std::string                        label;
-        std::function<void(const Series*)> run;
-    };
-    std::vector<SeriesContextAction> series_context_actions_;
-    int                              pending_series_action_        = -1;
-    LivePtr<const Series>            pending_series_action_target_ = nullptr;
-    LivePtr<Series>                  rename_series_                = nullptr;
-    bool                             rename_requested_             = false;
-    char                             rename_buf_[256]              = {};
+    bool            series_context_menu_enabled_ = false;
+    LivePtr<Series> context_menu_series_         = nullptr;
+    LivePtr<Series> rename_series_               = nullptr;
+    bool            rename_requested_            = false;
+    char            rename_buf_[256]             = {};
 
     // Per-pane tab drag state
     struct PaneTabDragState
@@ -1539,13 +1489,12 @@ class ImGuiIntegration
     CsvPlotCallback                                csv_plot_cb_;
     std::map<std::string, std::pair<float, float>> csv_drop_points_;
 
-    // Extra draw callback (set by spectra-ros or other adapters)
+    // Extra draw callback (see set_extra_draw_callback)
     ExtraDrawCallback                   extra_draw_cb_;
     ui::shell::SpectraAppShell*         app_shell_ = nullptr;
     std::unique_ptr<ui::shell::MenuBar> fallback_menu_bar_;
 
-    // Scene render callback (set by spectra-ros for GPU 3D viewport)
-    SceneRenderCallback                                   scene_render_cb_;
+    // Scene render callbacks (see add_scene_render_callback)
     std::vector<std::pair<uint64_t, SceneRenderCallback>> scene_render_cbs_;
     uint64_t                                              next_scene_render_cb_id_ = 1;
 
@@ -1637,7 +1586,9 @@ class ImGuiIntegration
 
     void load_logo_textures(VulkanBackend& backend);
     void destroy_logo_textures();
-    void draw_welcome_screen(float display_w, float display_h, float dt);
+    // Over the width @p display_w from @p left: the part of the window that no
+    // docked panel covers.
+    void draw_welcome_screen(float left, float display_w, float display_h, float dt);
     // Runs a welcome-screen action (registry command or WELCOME_*_ID pseudo id).
     void run_welcome_action(const std::string& id);
     // Shows the Topics panel (start page "Topics / connect...").
@@ -1657,6 +1608,8 @@ class ImGuiIntegration
     void load_csv_into_dialog(const std::string& path);
     void finish_csv_load(const std::string& path, std::shared_ptr<const CsvData> data);
     void draw_csv_loading();
+    void finish_log_open(const std::string& path, bool in_sidebar);
+    void draw_log_loading();
     bool csv_target_has_other_data() const;
 };
 

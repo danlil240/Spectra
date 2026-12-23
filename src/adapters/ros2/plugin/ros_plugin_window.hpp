@@ -7,13 +7,21 @@
 // and the drop target for ROS fields.  The destructor removes all of it.
 
 #include <cstdint>
+#include <functional>
 #include <memory>
-#include <set>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "ros_live_plots.hpp"
+#include "ros_bag_transport.hpp"
 #include "ros_panels.hpp"
+#include "ros_recording.hpp"
+#include "ros_saved_state.hpp"
+#include "ros_start_config.hpp"
+#include "ros_status_text.hpp"
+#include "ui/workspace/addon_settings.hpp"
+#include "ui/workspace/binding_resolver.hpp"
 
 namespace spectra
 {
@@ -27,7 +35,10 @@ namespace spectra::adapters::ros2
 
 class RosBagPlots;
 class RosPlugin;
+class RosExpressions;
+class RosPlotsPanel;
 class RosTopicProvider;
+class RosVideoRecording;
 
 class RosPluginWindow final : public RosPanelActions
 {
@@ -48,9 +59,24 @@ class RosPluginWindow final : public RosPanelActions
     // A bag opened from this window: Bag Playback shows, the status says so.
     void bag_opened(const std::string& path);
 
+    // The panels and plots of a session file, in figures of their own.  False
+    // when it cannot be read (a notification says why).
+    bool open_session(const std::string& path);
+
+    // Shows the panels of a ros_layout_names() layout and hides the others.
+    void show_layout(const std::string& name);
+
     // What this window showed in its last frame (for the process tick).
     bool scene_on_screen() const { return scene_on_screen_; }
     bool tf_tree_visible() const { return tf_tree_visible_; }
+
+    // What the last session keeps of this window (ros_plugin_window_state.cpp):
+    // panels and settings without plots, and the figures with ROS plots.
+    RosSavedState           capture_session() const;
+    std::vector<RosSession> capture_figures();
+    bool                    has_figures() { return !all_figures().empty(); }
+    // The panels and settings of a session, not its plots.
+    void apply_panels(const RosSavedState& state);
 
     // RosPanelActions
     void request_select_topic(const std::string& topic, const std::string& type_hint) override;
@@ -90,22 +116,113 @@ class RosPluginWindow final : public RosPanelActions
                     const std::string& field,
                     const std::string& type_hint,
                     Axes*              axes);
-    // The window's figures: on screen, and all of them.
+    // All figures of the window.
     std::vector<Figure*> all_figures();
+    // Runs `fn` with a new figure once the window made it (after this frame);
+    // not at all when the window is gone by then.
+    void with_new_figure(std::function<void(Figure&)> fn);
 
-    RosPlugin&                    plugin_;
-    WindowHost&                   host_;
-    std::unique_ptr<RosLivePlots> plots_;
-    std::unique_ptr<RosBagPlots>  bag_plots_;   // null without bag support
-    std::unique_ptr<RosPanels>    panels_;
-    RosTopicProvider*             provider_{nullptr};   // owned by the Data sidebar
-    std::vector<std::string>      panel_ids_;
-    std::vector<std::string>      command_ids_;
-    std::set<std::string>         favorites_;
+    // What the command line asked for (the first window of the process).
+    void apply_start(const RosStartArgs& start);
 
+    // What a file stores of ROS (ros_plugin_window_state.cpp).  Settings:
+    // clocks, history, displays, the 3D view, the bag.  A session has the
+    // panels and plots too, as spectra-ros files do.
+    RosSavedState capture_settings() const;
+    void          apply_settings(const RosSavedState& state);
+    void          apply_session(const RosSavedState& state);
+    // The last session of the ROS application, in the user's config folder.
+    bool restore_last_session();
+    // For Spectra files; "" when nothing of ROS is in this window.
+    std::string file_settings(AddonSettings::Target target);
+    void        restore_file_settings(const std::string& text);
+    // The lines of this window with a ROS binding.
+    std::vector<RosSavedState::Line> saved_lines();
+    // Lines that show the samples a file was saved with go on, live or from
+    // the open bag.
+    void reconnect_saved_plots();
+    // Live lines that came with a figure of another window go on.
+    void resume_lost_lines();
+    // The settings whose change is an edit of the file.  The displays are one
+    // list for the process: only the window that shows them watches them.
+    std::string watched_settings() const;
+    void        state_tick(double now_s);
+    // A layout's line gets its ROS data (again).
+    BindingResult      resolve_binding(const std::string& uri, Series& series, FigureId figure);
+    BindingResult      bind_line(LineSeries& line, Axes& ax, const RosPlotSpec& spec);
+    const RosPlotSpec* spec_of(const LineSeries& line) const;
+    // The plots over time of `fig` pan and zoom together.
+    void link_time_axes(Figure& fig);
+
+    // Plots `field` of `topic` into `ax` from the open bag when it has the
+    // topic, else live, waiting for a topic nobody publishes yet.
+    void plot_or_wait(const std::string& topic, const std::string& field, Axes& ax);
+    // The same for any line, named `label` when not empty.  Null when it
+    // cannot be plotted: `error` says why, or a notification without it.
+    LineSeries* add_plot(const RosPlotSpec& spec,
+                         const std::string& label,
+                         Axes&              ax,
+                         std::string*       error = nullptr);
+    // From the Expression Editor; returns an error, empty when it worked.
+    std::string plot_expression(const RosPlotSpec& spec, const std::string& label, int target);
+    void        set_time_source(TimeSource source);
+    // Lines that waited for a topic the bag just opened has.
+    void fill_waiting_from_bag();
+
+    // Recording into `options.path`, and its end, with a notification.
+    void start_recording(const RosRecordingOptions& options);
+    void stop_recording();
+    // While a bag is open, the keys that play and pan drive it.
+    void update_bag_keys();
+    void run_bag_action(RosBagTransport::Action action);
+
+    // ROS > Fixed Frame lists the frames known by now.
+    void update_frame_menu(double now_s);
+    void set_fixed_frame(const std::string& frame);
+
+    // The ROS lines over time of the active figure, with ROS timestamps.
+    void export_csv_dialog();
+    void export_csv(const std::string& path);
+
+    // The status bar's ROS segment: always in a window of the ROS application,
+    // otherwise while a bag is open.
+    void        update_status_segment();
+    RosStatus   status() const;
+    std::string document_name() const;
+
+    RosPlugin&                         plugin_;
+    WindowHost&                        host_;
+    std::unique_ptr<RosLivePlots>      plots_;
+    std::unique_ptr<RosBagPlots>       bag_plots_;   // null without bag support
+    std::unique_ptr<RosExpressions>    expressions_;
+    std::unique_ptr<RosPlotsPanel>     plots_panel_;
+    std::unique_ptr<RosVideoRecording> video_;
+    std::unique_ptr<RosRecordPanel>    record_panel_;
+    std::unique_ptr<RosBagTransport>   transport_;
+    std::unique_ptr<RosPanels>         panels_;
+    RosTopicProvider*                  provider_{nullptr};   // owned by the Data sidebar
+    std::vector<std::string>           panel_ids_;
+    std::vector<std::string>           command_ids_;
+
+    int      raise_scene_frames_{0};   // until the 3D scene comes to the front of its side
     uint64_t scene_callback_{0};
     uint64_t tick_{0};
     uint64_t drop_target_{0};
+    uint64_t welcome_drop_target_{0};
+    uint64_t status_segment_{0};
+    uint64_t frame_update_{0};
+    bool     bag_keys_{false};
+
+    std::optional<RosStartArgs> start_;   // applied by the first tick
+    std::string                 session_path_;
+    std::string                 watched_settings_;
+    bool                        watches_displays_{false};
+    double                      last_settings_check_s_{0.0};
+    std::vector<std::string>    menu_frames_;   // in the Fixed Frame menu
+    double                      last_frame_menu_s_{0.0};
+    uint64_t                    bag_generation_{0};
+    // Expires with the window: callbacks the app runs later check it.
+    std::shared_ptr<int> alive_{std::make_shared<int>(0)};
 
     bool   scene_on_screen_{false};
     bool   tf_tree_visible_{false};

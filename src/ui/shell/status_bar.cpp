@@ -28,6 +28,18 @@ void StatusBar::clear()
     segments_.clear();
 }
 
+uint64_t StatusBar::add_plugin_segment(std::function<void()> draw_fn)
+{
+    const uint64_t id = next_plugin_segment_++;
+    plugin_segments_.emplace_back(id, std::move(draw_fn));
+    return id;
+}
+
+void StatusBar::remove_plugin_segment(uint64_t id)
+{
+    std::erase_if(plugin_segments_, [id](const auto& s) { return s.first == id; });
+}
+
 void StatusBar::draw()
 {
     if (!layout_manager_)
@@ -87,6 +99,21 @@ void StatusBar::draw()
                               // from the pills when a column overflows.
                               ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoBackground);
             bool first = true;
+            if (align == StatusAlign::Right)
+            {
+                for (const auto& [id, draw_fn] : plugin_segments_)
+                {
+                    if (!draw_fn)
+                        continue;
+                    if (!first)
+                        ImGui::SameLine(0.0f, ui::tokens::STATUS_BAR_GROUP_GAP);
+                    ImGui::SetCursorPosY((col_h - ImGui::GetTextLineHeight()) * 0.5f);
+                    ImGui::PushID(static_cast<int>(id));
+                    draw_fn();
+                    ImGui::PopID();
+                    first = false;
+                }
+            }
             for (const StatusSegment& segment : segments_)
             {
                 if (segment.align != align || !segment.draw_fn)

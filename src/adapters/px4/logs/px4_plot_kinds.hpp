@@ -165,8 +165,3 @@ void keep_complete_pairs(std::vector<T>& items, std::vector<size_t>& orig)
 }
 
 }   // namespace spectra::px4
-
-namespace spectra::adapters::px4
-{
-using namespace spectra::px4;
-}

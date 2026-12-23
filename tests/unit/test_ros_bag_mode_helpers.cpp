@@ -1,6 +1,5 @@
-// Pure helpers behind the bag-mode behaviour of spectra-ros: the default field
-// a topic plots, the value shown at the playhead, the bag size on disk, the
-// status-bar text and the playhead grab area.  No window, no ROS runtime.
+// Pure helpers behind ROS bags: the default field a topic plots, the bag size on
+// disk and the playhead grab area.  No window, no ROS runtime.
 
 #include <gtest/gtest.h>
 
@@ -12,9 +11,7 @@
 
 #include "adapters/ros2/bag_disk_size.hpp"
 #include "adapters/ros2/bag_playhead.hpp"
-#include "adapters/ros2/bag_status_text.hpp"
 #include "adapters/ros2/default_plot_field.hpp"
-#include "adapters/ros2/series_value_at.hpp"
 
 using namespace spectra::adapters::ros2;
 
@@ -117,45 +114,6 @@ TEST(DefaultPlotField, IsDeterministic)
 }
 
 // ---------------------------------------------------------------------------
-// Value at the playhead
-// ---------------------------------------------------------------------------
-
-TEST(SeriesValueAt, HoldsTheLastSampleAtOrBeforeTheTime)
-{
-    const std::vector<float> x{0.0f, 1.0f, 2.0f, 3.0f};
-    const std::vector<float> y{10.0f, 11.0f, 12.0f, 13.0f};
-    EXPECT_FLOAT_EQ(*series_value_at(x, y, 1.0), 11.0f);
-    EXPECT_FLOAT_EQ(*series_value_at(x, y, 1.9), 11.0f);
-    EXPECT_FLOAT_EQ(*series_value_at(x, y, 2.0), 12.0f);
-}
-
-TEST(SeriesValueAt, ClampsToTheEnds)
-{
-    const std::vector<float> x{1.0f, 2.0f};
-    const std::vector<float> y{5.0f, 6.0f};
-    EXPECT_FLOAT_EQ(*series_value_at(x, y, -3.0), 5.0f);
-    EXPECT_FLOAT_EQ(*series_value_at(x, y, 99.0), 6.0f);
-}
-
-TEST(SeriesValueAt, PlayheadReadoutNeedsABagAndATimeAxis)
-{
-    EXPECT_TRUE(playhead_readout_applies(true, true, true));
-    // A custom X field is not time: the playhead cannot be looked up in it.
-    EXPECT_FALSE(playhead_readout_applies(true, true, false));
-    EXPECT_FALSE(playhead_readout_applies(false, true, true));
-    EXPECT_FALSE(playhead_readout_applies(true, false, true));
-}
-
-TEST(SeriesValueAt, EmptyOrMismatchedDataHasNoValue)
-{
-    const std::vector<float> none;
-    const std::vector<float> one{1.0f};
-    const std::vector<float> two{1.0f, 2.0f};
-    EXPECT_FALSE(series_value_at(none, none, 0.0).has_value());
-    EXPECT_FALSE(series_value_at(one, two, 0.0).has_value());
-}
-
-// ---------------------------------------------------------------------------
 // Bag size on disk
 // ---------------------------------------------------------------------------
 
@@ -185,30 +143,6 @@ TEST(BagDiskSize, BagFolderSumsStorageFilesOnly)
 }
 
 // ---------------------------------------------------------------------------
-// Status bar text
-// ---------------------------------------------------------------------------
-
-TEST(BagStatusText, NamesTheBagFileOrFolder)
-{
-    TempDir dir("names");
-    write_bytes(dir.path / "run60_0.db3", 10);
-    EXPECT_EQ(bag_display_name((dir.path / "run60_0.db3").string()), "run60_0.db3");
-
-    TempDir folder("named_bag");
-    write_bytes(folder.path / "metadata.yaml", 10);
-    write_bytes(folder.path / "named_bag_0.db3", 10);
-    EXPECT_EQ(bag_display_name(folder.path.string()), folder.path.filename().string());
-    EXPECT_EQ(bag_display_name((folder.path / "named_bag_0.db3").string()),
-              folder.path.filename().string());
-    EXPECT_EQ(bag_display_name(""), "");
-}
-
-TEST(BagStatusText, PositionShowsPlayheadAndLength)
-{
-    EXPECT_EQ(bag_position_text(29.94, 60.0), "t=29.94 / 60.00 s");
-}
-
-// ---------------------------------------------------------------------------
 // Playhead grab area
 // ---------------------------------------------------------------------------
 
@@ -226,12 +160,4 @@ TEST(PlayheadGrab, PressNearTheLineGrabsItAndFarDoesNot)
     EXPECT_TRUE(playhead_hit(axis, 30.0, x - 7.0));
     EXPECT_FALSE(playhead_hit(axis, 30.0, x + 20.0));
     EXPECT_FALSE(playhead_hit(axis, 90.0, x));   // off the visible range
-}
-
-// QA S7-35: the status bar said "1 plots" and counted only live messages.
-TEST(BagStatusText, PlotAndMessageCountsUseTheRightPlural)
-{
-    EXPECT_EQ(plot_message_count_text(1, 1), "1 plot \xC2\xB7 1 msg");
-    EXPECT_EQ(plot_message_count_text(2, 126), "2 plots \xC2\xB7 126 msgs");
-    EXPECT_EQ(plot_message_count_text(0, 0), "0 plots \xC2\xB7 0 msgs");
 }

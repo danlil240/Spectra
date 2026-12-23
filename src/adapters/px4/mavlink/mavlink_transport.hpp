@@ -86,8 +86,3 @@ class MavlinkTransport
 std::unique_ptr<MavlinkTransport> make_mavlink_transport(const MavlinkEndpoint& endpoint);
 
 }   // namespace spectra::px4
-
-namespace spectra::adapters::px4
-{
-using namespace spectra::px4;
-}

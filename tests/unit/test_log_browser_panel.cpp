@@ -12,14 +12,19 @@
 #include <spectra/series_stats.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "io/logs/log_reader_registry.hpp"
+#include "io/logs/mcap_log_reader.hpp"
+#include "io/logs/ulog_log_reader.hpp"
 #include "ui/logs/log_browser_panel.hpp"
 #include "ui/theme/theme.hpp"
 #include "ulog_builder.hpp"
@@ -170,6 +175,189 @@ TEST(LogBrowserPanel, OpenFailureIsReported)
     std::filesystem::remove(bad);
 }
 
+// ─── Reading on a worker thread ──────────────────────────────────────────────
+
+namespace
+{
+
+// A log whose open() goes on until it is let go or cancelled.
+struct SlowLog
+{
+    std::atomic<int>  started{0};
+    std::atomic<bool> finish{false};
+};
+
+class SlowReader final : public spectra::logs::LogReader
+{
+   public:
+    explicit SlowReader(SlowLog& log) : log_(log) {}
+    std::string_view format_name() const override { return "Slow"; }
+    bool             open(const std::string& path) override
+    {
+        path_ = path;
+        if (hooks_.bytes_read)
+            *hooks_.bytes_read = 5;
+        ++log_.started;
+        while (!log_.finish)
+        {
+            if (hooks_.cancel && *hooks_.cancel)
+                return fail("cancelled");
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return true;
+    }
+    const std::vector<spectra::logs::LogField>& fields() const override { return fields_; }
+    bool read(size_t, spectra::logs::LogSeries&) const override { return false; }
+
+   private:
+    SlowLog&                             log_;
+    std::vector<spectra::logs::LogField> fields_;
+};
+
+class LogBrowserLoading : public ::testing::Test
+{
+   protected:
+    using State = LogBrowserPanel::OpenState;
+
+    void SetUp() override
+    {
+        spectra::logs::register_builtin_log_readers(registry_);
+        registry_.register_format({"Slow", {"slow"}, /*background=*/true},
+                                  [this] { return std::make_unique<SlowReader>(slow_); });
+        registry_.register_format({"Plugin", {"plug"}},
+                                  [this] { return std::make_unique<SlowReader>(slow_); });
+        panel_.set_registry(&registry_);
+        panel_.set_background_bytes(0);
+    }
+    void TearDown() override
+    {
+        for (const auto& p : files_)
+            std::filesystem::remove(p);
+    }
+
+    // A file of 10 bytes.
+    std::string file(const std::string& name)
+    {
+        files_.push_back(temp_path(name));
+        std::ofstream(files_.back(), std::ios::binary) << "0123456789";
+        return files_.back();
+    }
+    State open(const std::string& path)
+    {
+        return panel_.open(path, [this](State s) { done_.push_back(s); });
+    }
+    // Frames until `n` files are done.
+    bool wait_done(size_t n)
+    {
+        for (int i = 0; i < 10000 && done_.size() < n; ++i)
+        {
+            panel_.poll_loading();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return done_.size() == n;
+    }
+
+    SlowLog                          slow_;
+    spectra::logs::LogReaderRegistry registry_;
+    std::vector<std::string>         files_;
+    std::vector<State>               done_;
+    LogBrowserPanel                  panel_;
+};
+
+}   // namespace
+
+TEST_F(LogBrowserLoading, ALargeLogIsAddedWhenItHasBeenRead)
+{
+    ASSERT_EQ(open(fixture_ulog()), State::Loading);
+    EXPECT_TRUE(panel_.is_loading(fixture_ulog()));
+    ASSERT_TRUE(panel_.loading());
+    EXPECT_EQ(panel_.loading()->name, "px4_fixture.ulg");
+    EXPECT_TRUE(panel_.files().empty());
+
+    ASSERT_TRUE(wait_done(1));
+    EXPECT_EQ(done_[0], State::Opened);
+    EXPECT_FALSE(panel_.loading());
+    ASSERT_EQ(panel_.files().size(), 1u);
+    LogBrowserPanel at_once;
+    ASSERT_TRUE(at_once.open_file(fixture_ulog()));
+    EXPECT_EQ(panel_.files()[0].reader->fields().size(),
+              at_once.files()[0].reader->fields().size());
+    EXPECT_EQ(panel_.status(), at_once.status());
+}
+
+TEST_F(LogBrowserLoading, SmallFilesAndPluginFormatsAreReadAtOnce)
+{
+    slow_.finish = true;
+    EXPECT_EQ(open(file("a.plug")), State::Opened);
+    panel_.set_background_bytes(11);
+    EXPECT_EQ(open(file("a.slow")), State::Opened);
+    EXPECT_EQ(panel_.files().size(), 2u);
+    EXPECT_FALSE(panel_.loading());
+    EXPECT_TRUE(done_.empty());   // only for files that were Loading
+}
+
+TEST_F(LogBrowserLoading, FilesAreReadInTurnAndOneCanBeCancelled)
+{
+    const std::string a = file("a.slow"), b = file("b.slow");
+    ASSERT_EQ(open(a), State::Loading);
+    ASSERT_EQ(open(b), State::Loading);
+    EXPECT_EQ(open(b), State::Loading);   // not a second time
+    while (slow_.started < 1)
+        std::this_thread::yield();
+    EXPECT_FLOAT_EQ(panel_.loading()->fraction, 0.5f);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    EXPECT_EQ(slow_.started, 1);
+
+    panel_.cancel_loading();
+    ASSERT_TRUE(wait_done(1));
+    EXPECT_EQ(done_[0], State::Cancelled);
+    EXPECT_FALSE(panel_.status_is_error());
+    EXPECT_TRUE(panel_.files().empty());
+    EXPECT_FALSE(panel_.is_loading(a));
+    EXPECT_EQ(panel_.loading()->name, std::filesystem::path(b).filename().string());
+
+    slow_.finish = true;
+    ASSERT_TRUE(wait_done(2));
+    EXPECT_EQ(done_[1], State::Opened);
+    ASSERT_EQ(panel_.files().size(), 1u);
+    EXPECT_EQ(panel_.files()[0].path, b);
+}
+
+TEST_F(LogBrowserLoading, AFileThatCannotBeReadSaysWhy)
+{
+    const std::string bad = temp_path("bad_header.ulg");
+    files_.push_back(bad);
+    std::ofstream(bad, std::ios::binary) << "definitely not a ulog";
+    ASSERT_EQ(open(bad), State::Loading);
+    ASSERT_TRUE(wait_done(1));
+    EXPECT_EQ(done_[0], State::Failed);
+    EXPECT_TRUE(panel_.status_is_error());
+    EXPECT_EQ(panel_.status().rfind("ULog: ", 0), 0u) << panel_.status();
+
+    EXPECT_EQ(open("/no/such.ulg"), State::Failed);
+}
+
+TEST_F(LogBrowserLoading, ClosingTheWindowStopsReading)
+{
+    auto panel = std::make_unique<LogBrowserPanel>();
+    panel->set_registry(&registry_);
+    panel->set_background_bytes(0);
+    bool called = false;
+    ASSERT_EQ(panel->open(file("a.slow"), [&](State) { called = true; }), State::Loading);
+    ASSERT_EQ(panel->open(file("b.slow")), State::Loading);
+    panel.reset();   // returns although the log would never end
+    EXPECT_FALSE(called);
+}
+
+TEST_F(LogBrowserLoading, TheULogReaderStopsWhenCancelled)
+{
+    const std::atomic<bool>      cancel{true};
+    spectra::logs::ULogLogReader reader;
+    reader.set_load_hooks({nullptr, &cancel});
+    EXPECT_FALSE(reader.open(fixture_ulog()));
+    EXPECT_NE(reader.last_error().find("cancelled"), std::string::npos);
+}
+
 #ifdef SPECTRA_HAS_MCAP
 TEST(LogBrowserPanel, McapEpochTimestampsKeepPrecision)
 {
@@ -196,6 +384,19 @@ TEST(LogBrowserPanel, McapEpochTimestampsKeepPrecision)
             ASSERT_TRUE(writer.write(m).ok());
         }
         writer.close();
+    }
+
+    // The hooks of a read on a worker thread.
+    {
+        std::atomic<uint64_t>        bytes{0};
+        std::atomic<bool>            cancel{false};
+        spectra::logs::McapLogReader reader;
+        reader.set_load_hooks({&bytes, &cancel});
+        EXPECT_TRUE(reader.open(path));
+        EXPECT_EQ(bytes, std::filesystem::file_size(path));
+        cancel = true;
+        EXPECT_FALSE(reader.open(path));
+        EXPECT_EQ(reader.last_error(), "cancelled");
     }
 
     LogBrowserPanel panel;
@@ -349,4 +550,46 @@ TEST(LogBrowserPanel, PluginFileViewsReplaceTheFieldTree)
     panel.remove_file_view(id);
     EXPECT_EQ(deleted, 2);
     EXPECT_EQ(panel.file_view(panel.files()[0].id), nullptr);
+}
+
+// A window the shell docks stays docked (its default position would undock it).
+TEST(LogBrowserPanel, DocksWhereTheShellPutsIt)
+{
+    spectra::ui::ThemeManager theme;
+    spectra::ui::ThemeManager::set_current(&theme);
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+    io.IniFilename = nullptr;
+    io.DisplaySize = ImVec2(1280.0f, 800.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            tw = 0, th = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+
+    spectra::ui::logs::LogBrowserPanel panel;
+    panel.set_visible(true);
+    for (int frame = 0; frame < 3; ++frame)
+    {
+        ImGui::NewFrame();
+        const ImGuiID space = ImGui::DockSpaceOverViewport();
+        if (frame == 0)
+        {
+            // A node split off in the same frame, as the shell does: it has no
+            // host window yet, so the panel's position flags are still unused
+            // in the next frame.
+            ImGuiID       rest = 0;
+            const ImGuiID left =
+                ImGui::DockBuilderSplitNode(space, ImGuiDir_Left, 0.3f, nullptr, &rest);
+            ImGui::DockBuilderFinish(space);
+            ImGui::SetNextWindowDockID(left, ImGuiCond_Always);
+        }
+        panel.draw(nullptr);
+        ImGui::Render();
+    }
+    const ImGuiWindow* window = ImGui::FindWindowByName("Log Browser");
+    EXPECT_TRUE(window != nullptr && window->DockId != 0);
+    ImGui::DestroyContext();
+    spectra::ui::ThemeManager::set_current(nullptr);
 }

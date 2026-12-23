@@ -1,8 +1,8 @@
 #pragma once
 
 // Spectrum and spectrogram of one plotted series, ready to draw: the data step
-// behind "Show Spectrum" / "Show Spectrogram" in the main app and in
-// spectra-px4.  No ImGui, no Figure.  The Welch PSD and the STFT themselves
+// behind "Show Spectrum" / "Show Spectrogram" in the app.
+// No ImGui, no Figure.  The Welch PSD and the STFT themselves
 // are in math/data_transform.hpp.
 //
 //   SpectrumSeries   X = frequency [Hz], Y = PSD [dB]

@@ -361,6 +361,26 @@ TEST_F(UiShellFixture, ShowingOnePanelLeavesTheInspectorAsItWas)
     EXPECT_FALSE(lm.is_inspector_visible());
 }
 
+// A log's fields are listed in one place: the Data sidebar, or the Log Browser
+// when that is on screen.
+TEST_F(UiShellFixture, OpeningALogShowsOneBrowser)
+{
+    auto& ui = build(true);
+    ui.app_shell->ensure_initialized();
+    LayoutManager&    lm   = ui.imgui_ui->get_layout_manager();
+    const std::string path = std::string(SPECTRA_SOURCE_DIR) + "/tests/data/ulog/px4_fixture.ulg";
+
+    ASSERT_TRUE(ui.app_shell->set_panel_visible("core.logs", true));
+    ASSERT_TRUE(ui.imgui_ui->open_log_file(path));
+    EXPECT_TRUE(ui.log_browser_panel.is_visible());
+    EXPECT_FALSE(lm.is_left_panel_visible());
+
+    ASSERT_TRUE(ui.app_shell->set_panel_visible("core.logs", false));
+    ASSERT_TRUE(ui.imgui_ui->open_log_file(path));
+    EXPECT_FALSE(ui.log_browser_panel.is_visible());
+    EXPECT_TRUE(lm.is_left_panel_visible());
+}
+
 // QA S1-33 / S1-32: on the start page (no figure) Ctrl+K suggested Fit Axes,
 // Toggle Grid and the like, which do nothing there, and recent files could
 // not be reached from the palette.
@@ -881,7 +901,6 @@ TEST(UiShellStatusBar, PerfColorsReadOnEveryTheme)
                              + std::to_string(glow));
                 const auto p = ui::status_perf_colors(c, live, glow);
                 EXPECT_GE(p.fps_text.contrast_ratio(p.fps_fill), 4.5f);
-                EXPECT_GE(p.gpu_text.contrast_ratio(c.bg_primary), 4.5f);
                 if (ui::is_light_chrome(c))
                 {
                     // No dark-green badge on light chrome.
@@ -1030,15 +1049,13 @@ TEST(UiShellPanels, ExtensionPanelsDrawWithoutFigure)
     EXPECT_EQ(core_draws, 0);
 }
 
-// Several scene renderers can share a window (adapter shell, plugins); the
-// legacy single slot still works and runs first.
+// Several add-ons can draw into the scene of one window.
 TEST_F(UiShellFixture, SceneCallbacksRunInOrderAndRemove)
 {
     ImGuiIntegration imgui;
     std::vector<int> calls;
     const auto       a = imgui.add_scene_render_callback([&](Renderer&) { calls.push_back(1); });
     const auto       b = imgui.add_scene_render_callback([&](Renderer&) { calls.push_back(2); });
-    imgui.set_scene_render_callback([&](Renderer&) { calls.push_back(0); });
     EXPECT_NE(a, b);
 
     auto run = [&]
@@ -1048,14 +1065,10 @@ TEST_F(UiShellFixture, SceneCallbacksRunInOrderAndRemove)
                                              { cb(*renderer_); });
     };
     run();
-    EXPECT_EQ(calls, (std::vector<int>{0, 1, 2}));
+    EXPECT_EQ(calls, (std::vector<int>{1, 2}));
 
     EXPECT_TRUE(imgui.remove_scene_render_callback(a));
     EXPECT_FALSE(imgui.remove_scene_render_callback(a));
-    run();
-    EXPECT_EQ(calls, (std::vector<int>{0, 2}));
-
-    imgui.set_scene_render_callback({});
     run();
     EXPECT_EQ(calls, (std::vector<int>{2}));
 

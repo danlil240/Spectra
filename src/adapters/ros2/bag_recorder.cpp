@@ -666,6 +666,10 @@ void BagRecorder::do_split()
         state_ = RecordingState::Idle;
         accepting_.store(false);
         subscriptions_.clear();
+        if (error_cb_)
+        {
+            error_cb_("Recording ended: " + last_error_);
+        }
         return;
     }
 

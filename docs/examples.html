@@ -243,7 +243,6 @@ cargo run --example gallery -- out</code></pre>
           <table>
             <thead><tr><th>Example</th><th>Description</th></tr></thead>
             <tbody>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/ros2_demo.cpp"><code>ros2_demo.cpp</code></a></td><td>Minimal ROS2 subscriber + plot — see <a href="ros2-adapter.html">ROS2 Adapter</a></td></tr>
               <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/ros2_ui_preview.cpp"><code>ros2_ui_preview.cpp</code></a></td><td>ROS2 panel UI preview without a live graph</td></tr>
             </tbody>
           </table>
@@ -254,7 +253,7 @@ cargo run --example gallery -- out</code></pre>
       <section class="section">
         <div class="container">
           <h2>PX4 / ULog</h2>
-          <p>The PX4 adapter ships as a standalone <code>spectra-px4</code> binary rather than an example program. See the <a href="px4-adapter.html">PX4 Adapter guide</a> for ULog and MAVLink workflows.</p>
+          <p>PX4 support is an add-on of the Spectra app, started with <code>spectra-px4</code>, rather than an example program. See the <a href="px4-adapter.html">PX4 Adapter guide</a> for ULog and MAVLink workflows.</p>
           <pre><code>./build/spectra-px4 flight.ulg
 ./build/spectra-px4 --connect --port 14540</code></pre>
         </div>

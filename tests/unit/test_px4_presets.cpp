@@ -6,10 +6,12 @@
 
 #include <gtest/gtest.h>
 
-#include "px4_app_shell.hpp"
+#include "adapters/px4/logs/px4_log_fields.hpp"
 #include "adapters/px4/logs/px4_presets.hpp"
 #include "adapters/px4/logs/px4_session.hpp"
-#include "px4_ulog_binding.hpp"
+#include "adapters/px4/ui/px4_log_plots.hpp"
+#include "adapters/px4/ui/px4_ulog_binding.hpp"
+#include "io/logs/ulog_log_reader.hpp"
 
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
@@ -28,7 +30,7 @@
 #include <string>
 #include <vector>
 
-using namespace spectra::adapters::px4;
+using namespace spectra::px4;
 namespace fs = std::filesystem;
 
 namespace
@@ -153,21 +155,17 @@ class TempDir
     fs::path dir_;
 };
 
-size_t toast_count(Px4AppShell& shell, const std::string& title)
-{
-    size_t n = 0;
-    for (const auto& t : shell.toasts().toasts())
-        if (t.title == title)
-            ++n;
-    return n;
-}
-
 Px4Session parse_preset(const BuiltinPreset& preset)
 {
     Px4Session  s;
     std::string err;
     EXPECT_TRUE(s.from_json_text(preset.json, err)) << preset.name << ": " << err;
     return s;
+}
+
+Px4PresetPlot draw(spectra::Figure& fig, const char* name, const Px4LogFields& log)
+{
+    return plot_px4_preset(fig, parse_preset(*find_builtin_preset(name)).groups, log);
 }
 
 }   // namespace
@@ -247,18 +245,16 @@ TEST(Px4PresetsTest, FlightOverviewShowsAttitudeAndSetpointOfACurrentLog)
         b.data(1, t * 1000000, q, 4);
         b.data(2, t * 1000000, q, 4);
     }
-    const auto      log = b.write_to(dir.path("flight.ulg"));
-    Px4AppShell     shell(Px4AppConfig{});
+    spectra::logs::ULogLogReader reader;
+    ASSERT_TRUE(reader.open(b.write_to(dir.path("flight.ulg"))));
     spectra::Figure fig({.width = 800, .height = 800});
-    shell.set_canvas_figure(&fig);
-    ASSERT_TRUE(shell.open_ulog_blocking(log));   // Flight Overview auto-plot
+    draw(fig, "Flight Overview", Px4LogFields(reader));
 
-    const auto groups = shell.capture_session().groups;
-    ASSERT_FALSE(groups.empty());
-    EXPECT_EQ(groups[0].title, "Attitude (deg)");
+    ASSERT_FALSE(fig.axes().empty());
+    EXPECT_EQ(fig.axes()[0]->title(), "Attitude (deg)");
     std::set<std::string> labels;
-    for (const auto& f : groups[0].fields)
-        labels.insert(f.label);
+    for (const auto& line : fig.axes()[0]->series())
+        labels.insert(line->label());
     for (const char* wanted : {"roll", "pitch", "yaw", "roll sp", "pitch sp", "yaw sp"})
         EXPECT_TRUE(labels.count(wanted)) << wanted;
 
@@ -405,311 +401,89 @@ TEST(Px4PresetsTest, AnyOfPicksTheSecondAlternativeWhenTheFirstTopicIsAbsent)
 // Applying presets to a log
 // ---------------------------------------------------------------------------
 
+// Older logs: roll_body in rad, NED z, and one battery topic with volts and amperes.
+TEST(Px4PresetsTest, FlightOverviewConvertsUnitsAndSplitsVoltageFromCurrent)
+{
+    TempDir    dir("units");
+    LogBuilder b;
+    b.format("vehicle_attitude_setpoint:uint64_t timestamp;float roll_body;float pitch_body;"
+             "float yaw_body");
+    b.format("vehicle_local_position:uint64_t timestamp;float z");
+    b.format("battery_status:uint64_t timestamp;float voltage_v;float current_a");
+    b.subscribe(0, 1, "vehicle_attitude_setpoint");
+    b.subscribe(0, 2, "vehicle_local_position");
+    b.subscribe(0, 3, "battery_status");
+    for (uint64_t t = 1; t <= 3; ++t)
+    {
+        const float att[3] = {0.5f, 0.0f, 0.0f};
+        const float z      = -9.0f - static_cast<float>(t);
+        const float bat[2] = {12.0f, 5.0f};
+        b.data(1, t * 1000000, att, 3);
+        b.data(2, t * 1000000, &z, 1);
+        b.data(3, t * 1000000, bat, 2);
+    }
+    spectra::logs::ULogLogReader reader;
+    ASSERT_TRUE(reader.open(b.write_to(dir.path("flight.ulg"))));
+    spectra::Figure fig({.width = 800, .height = 1200});
+    draw(fig, "Flight Overview", Px4LogFields(reader));
+
+    const auto find = [&fig](const std::string& label)
+    {
+        std::pair<const spectra::Axes*, const spectra::LineSeries*> found{nullptr, nullptr};
+        for (const auto& ax : fig.axes())
+            for (const auto& s : ax->series())
+                if (s->label() == label)
+                    found = {ax.get(), dynamic_cast<const spectra::LineSeries*>(s.get())};
+        return found;
+    };
+    const auto y = [](const spectra::LineSeries& s, size_t i)
+    { return s.y_offset() + static_cast<double>(s.y_data()[i]); };
+    const auto [att_axes, roll] = find("roll sp");
+    ASSERT_NE(roll, nullptr);
+    EXPECT_NEAR(y(*roll, 0), 28.65, 0.01);
+    const auto [alt_axes, alt] = find("altitude (\xE2\x88\x92z)");
+    ASSERT_NE(alt, nullptr);
+    EXPECT_NEAR(y(*alt, 0), 10.0, 1e-4);
+    EXPECT_NEAR(y(*alt, 2), 12.0, 1e-4);
+    const auto [volt_axes, volts] = find("voltage (V)");
+    const auto [amp_axes, amps]   = find("current (A)");
+    ASSERT_NE(volts, nullptr);
+    ASSERT_NE(amps, nullptr);
+    EXPECT_NE(volt_axes, amp_axes);
+}
+
 TEST(Px4PresetsTest, PowerPresetPutsCurrentOnATwinAxisAndDropsWhatTheLogLacks)
 {
-    TempDir         dir("power");
-    const auto      log = write_basic_log(dir.path("flight.ulg"));
-    Px4AppShell     shell(Px4AppConfig{});
+    TempDir                      dir("power");
+    spectra::logs::ULogLogReader reader;
+    ASSERT_TRUE(reader.open(write_basic_log(dir.path("flight.ulg"))));
     spectra::Figure fig({.width = 800, .height = 800});
-    shell.set_canvas_figure(&fig);
-    ASSERT_TRUE(shell.open_ulog_blocking(log));
-
-    ASSERT_TRUE(shell.apply_builtin_preset("Power"));
-    shell.poll();
-
     // Only the voltage / current group resolves (no discharged_mah in this log).
-    const auto groups = shell.capture_session().groups;
-    ASSERT_EQ(groups.size(), 1u);
-    EXPECT_EQ(groups[0].title, "Battery voltage and current");
-    EXPECT_EQ(groups[0].ylabel_right, "A");
-    ASSERT_EQ(groups[0].fields.size(), 2u);
-    EXPECT_FALSE(groups[0].fields[0].right_axis);
-    EXPECT_TRUE(groups[0].fields[1].right_axis);
-    EXPECT_EQ(shell.last_layout_result().missing, 0u);
+    EXPECT_EQ(draw(fig, "Power", Px4LogFields(reader)).groups, 1u);
 
     ASSERT_EQ(fig.axes().size(), 1u);
     const spectra::Axes* ax = fig.axes()[0].get();
+    EXPECT_EQ(ax->title(), "Battery voltage and current");
     ASSERT_EQ(ax->series().size(), 1u);   // voltage on the left
     ASSERT_NE(ax->twin(), nullptr);       // current on the right
     EXPECT_EQ(ax->twin()->series().size(), 1u);
     EXPECT_EQ(ax->twin()->get_ylabel(), "A");
-
-    // The right-axis flag is part of the session, and a sync frame keeps the twin.
-    EXPECT_NE(shell.capture_session().to_json_text().find("\"right_axis\": true"),
-              std::string::npos);
-    shell.poll();
-    ASSERT_NE(fig.axes()[0]->twin(), nullptr);
-    EXPECT_EQ(fig.axes()[0]->twin()->series().size(), 1u);
-}
-
-// QA S7-03: the twin made for Power's current stayed on the subplot as an empty 0..1
-// right Y axis when a later layout put a group without a right-axis field there, and on
-// the empty figure after Close All Plots.
-TEST(Px4PresetsTest, ALayoutWithoutARightAxisFieldDropsTheEmptyTwin)
-{
-    TempDir         dir("twin_drop");
-    const auto      log = write_basic_log(dir.path("flight.ulg"));
-    Px4AppShell     shell(Px4AppConfig{});
-    spectra::Figure fig({.width = 800, .height = 800});
-    shell.set_canvas_figure(&fig);
-    ASSERT_TRUE(shell.open_ulog_blocking(log));
-
-    ASSERT_TRUE(shell.apply_builtin_preset("Power"));
-    shell.poll();
-    ASSERT_EQ(fig.axes().size(), 1u);
-    ASSERT_NE(fig.axes()[0]->twin(), nullptr);
-
-    SubplotGroup g;
-    g.title  = "Position";
-    g.ylabel = "m";
-    AutoPlotField f;
-    f.topic = "vehicle_local_position";
-    f.field = "z";
-    g.fields.push_back(f);
-    shell.apply_groups({g});
-    shell.poll();
-    ASSERT_EQ(fig.axes().size(), 1u);
-    EXPECT_EQ(fig.axes()[0]->series().size(), 1u);
-    EXPECT_EQ(fig.axes()[0]->twin(), nullptr);
-
-    ASSERT_TRUE(shell.apply_builtin_preset("Power"));
-    shell.poll();
-    ASSERT_NE(fig.axes()[0]->twin(), nullptr);
-    shell.close_all_plots();
-    shell.poll();
-    ASSERT_FALSE(fig.axes().empty());
-    EXPECT_EQ(fig.axes()[0]->twin(), nullptr);
 }
 
 TEST(Px4PresetsTest, AVibrationPresetFallsBackToTheTopicTheLogHas)
 {
-    TempDir         dir("vibration");
-    const auto      log = write_acceleration_log(dir.path("flight.ulg"));
-    Px4AppShell     shell(Px4AppConfig{});
+    TempDir                      dir("vibration");
+    spectra::logs::ULogLogReader reader;
+    ASSERT_TRUE(reader.open(write_acceleration_log(dir.path("flight.ulg"), 512)));
     spectra::Figure fig({.width = 800, .height = 800});
-    shell.set_canvas_figure(&fig);
-    ASSERT_TRUE(shell.open_ulog_blocking(log));
-
-    ASSERT_TRUE(shell.apply_builtin_preset("Vibration"));
-    const auto groups = shell.capture_session().groups;
     // The gyro and IMU groups (and the gyro spectrum) have no source here; the acceleration
     // group and its spectrum do.
-    ASSERT_EQ(groups.size(), 2u);
-    EXPECT_EQ(groups[1].title, "Accel spectrum");
-    EXPECT_EQ(groups[1].kind, SubplotKind::Spectrum);
-    EXPECT_EQ(groups[0].title, "Acceleration (m/s\xC2\xB2)");
-    ASSERT_EQ(groups[0].fields.size(), 3u);
-    EXPECT_EQ(groups[0].fields[0].topic, "vehicle_acceleration");
-    EXPECT_EQ(groups[0].fields[1].key().path(), "xyz[1]");
-    EXPECT_EQ(groups[0].fields[1].label, "ay");
-    EXPECT_EQ(fig.axes().size(), 2u);
-}
-
-// The spectrum lines used to stay on the axes and were drawn in the next layout.
-TEST(Px4PresetsTest, APresetAppliedOverASpectrumRemovesItsLines)
-{
-    TempDir    dir("over_spectrum");
-    const auto log  = write_acceleration_log(dir.path("flight.ulg"), 512);
-    auto       cfg  = Px4AppConfig{};
-    cfg.presets_dir = dir.path("presets");
-    fs::create_directories(cfg.presets_dir);
-    {
-        std::ofstream f(fs::path(cfg.presets_dir) / "spec.json");
-        f << R"({"version":1,"groups":[{"title":"Spectrum","kind":"spectrum","fields":[
-            {"topic":"vehicle_acceleration","field":"xyz[0]","label":"ax"},
-            {"topic":"vehicle_acceleration","field":"xyz[1]","label":"ay"}]}]})";
-        std::ofstream g(fs::path(cfg.presets_dir) / "time.json");
-        g << R"({"version":1,"groups":[{"title":"Accel","fields":[
-            {"topic":"vehicle_acceleration","field":"xyz[2]","label":"az"}]}]})";
-    }
-    Px4AppShell     shell(cfg);
-    spectra::Figure fig({.width = 800, .height = 800});
-    shell.set_canvas_figure(&fig);
-    ASSERT_TRUE(shell.open_ulog_blocking(log));
-
-    ASSERT_TRUE(shell.apply_preset("spec"));
-    shell.poll();
-    ASSERT_EQ(fig.axes().size(), 1u);
-    ASSERT_EQ(fig.axes()[0]->series().size(), 2u);
-
-    ASSERT_TRUE(shell.apply_preset("time"));
-    shell.poll();
-    ASSERT_EQ(fig.axes().size(), 1u);
-    ASSERT_EQ(fig.axes()[0]->series().size(), 1u);
-    EXPECT_EQ(fig.axes()[0]->series()[0]->label(), "az");
-
-    // And back again: the spectrum is drawn once.
-    ASSERT_TRUE(shell.apply_preset("spec"));
-    shell.poll();
-    EXPECT_EQ(fig.axes()[0]->series().size(), 2u);
-}
-
-TEST(Px4PresetsTest, ASpectrogramIsDrawnOnTheTimeAxisAndComesBackFromASession)
-{
-    TempDir    dir("spectrogram");
-    const auto log  = write_acceleration_log(dir.path("flight.ulg"), 512);
-    auto       cfg  = Px4AppConfig{};
-    cfg.presets_dir = dir.path("presets");
-    fs::create_directories(cfg.presets_dir);
-    {
-        std::ofstream f(fs::path(cfg.presets_dir) / "time.json");
-        f << R"({"version":1,"groups":[{"title":"Accel","fields":[
-            {"topic":"vehicle_acceleration","field":"xyz[0]","label":"ax"}]}]})";
-    }
-    Px4AppShell     shell(cfg);
-    spectra::Figure fig({.width = 800, .height = 800});
-    shell.set_canvas_figure(&fig);
-    ASSERT_TRUE(shell.open_ulog_blocking(log));
-    ASSERT_TRUE(shell.apply_preset("time"));
-    shell.poll();
-    ASSERT_EQ(fig.axes().size(), 1u);
-    const spectra::Series* line = nullptr;
-    for (const auto& s : fig.axes()[0]->series())
-        if (shell.is_field_series(s.get()))
-            line = s.get();
-    ASSERT_NE(line, nullptr);
-
-    EXPECT_FALSE(shell.show_spectrogram_for_series(nullptr));
-    ASSERT_TRUE(shell.show_spectrogram_for_series(line));
-    shell.poll();
+    draw(fig, "Vibration", Px4LogFields(reader));
     ASSERT_EQ(fig.axes().size(), 2u);
-    spectra::Axes& ax = *fig.axes_mut()[1];
-    ASSERT_EQ(ax.series().size(), 1u);
-    const auto* img = dynamic_cast<const spectra::ImageSeries*>(ax.series()[0].get());
-    ASSERT_NE(img, nullptr);
-    EXPECT_FALSE(shell.is_field_series(img));
-    EXPECT_EQ(ax.title(), "ax spectrogram");
-    EXPECT_EQ(ax.get_ylabel(), "Frequency [Hz]");
-    EXPECT_TRUE(ax.colorbar_visible());
-    EXPECT_FALSE(fig.axes()[0]->colorbar_visible());
-    EXPECT_NEAR(img->x0(), 1.0, 20.0);   // samples at 1 s to 512 s
-    EXPECT_NEAR(img->x1(), 512.0, 20.0);
-    EXPECT_NEAR(img->y1(), 0.5, 0.05);   // half of the 1 Hz sample rate
-    // Linked with the time plot: the same X range.
-    EXPECT_DOUBLE_EQ(ax.x_limits().min, fig.axes()[0]->x_limits().min);
-    EXPECT_DOUBLE_EQ(ax.x_limits().max, fig.axes()[0]->x_limits().max);
-
-    // Another time origin moves the image with the lines.
-    const double x0 = img->x0();
-    ASSERT_TRUE(shell.set_time_origin(TimeOrigin::LogStart));
-    shell.poll();
-    ASSERT_EQ(ax.series().size(), 1u);
-    img = dynamic_cast<const spectra::ImageSeries*>(ax.series()[0].get());
-    ASSERT_NE(img, nullptr);
-    EXPECT_NEAR(img->x0(), x0 - 1.0, 1e-9);
-    EXPECT_NEAR(ax.x_limits().min, fig.axes()[0]->x_limits().min, 1e-9);
-
-    // Saved with the session.
-    const Px4Session saved = shell.capture_session();
-    Px4Session       back;
-    std::string      err;
-    ASSERT_TRUE(back.from_json_text(saved.to_json_text(), err)) << err;
-    ASSERT_EQ(back.groups.size(), 2u);
-    EXPECT_EQ(back.groups[1].kind, SubplotKind::Spectrogram);
-
-    // A layout without it takes the image and the colorbar away.
-    ASSERT_TRUE(shell.apply_preset("time"));
-    shell.poll();
-    ASSERT_EQ(fig.axes().size(), 1u);
-    EXPECT_FALSE(fig.axes()[0]->colorbar_visible());
-    for (const auto& s : fig.axes()[0]->series())
-        EXPECT_EQ(dynamic_cast<const spectra::ImageSeries*>(s.get()), nullptr);
-}
-
-// A field that moves to a later subplot used to shift the colours of the one it left.
-TEST(Px4PresetsTest, ColoursStartAtTheFirstPaletteSlotAfterALayoutChange)
-{
-    TempDir    dir("colours");
-    const auto log  = write_acceleration_log(dir.path("flight.ulg"));
-    auto       cfg  = Px4AppConfig{};
-    cfg.presets_dir = dir.path("presets");
-    fs::create_directories(cfg.presets_dir);
-    {
-        std::ofstream f(fs::path(cfg.presets_dir) / "a.json");
-        f << R"({"version":1,"groups":[
-            {"title":"One","fields":[{"topic":"vehicle_acceleration","field":"xyz[0]"}]},
-            {"title":"Two","fields":[{"topic":"vehicle_acceleration","field":"xyz[1]"}]}]})";
-        std::ofstream g(fs::path(cfg.presets_dir) / "b.json");
-        g << R"({"version":1,"groups":[
-            {"title":"One","fields":[{"topic":"vehicle_acceleration","field":"xyz[2]"}]},
-            {"title":"Two","fields":[{"topic":"vehicle_acceleration","field":"xyz[0]"}]}]})";
-    }
-    Px4AppShell     shell(cfg);
-    spectra::Figure fig({.width = 800, .height = 800});
-    shell.set_canvas_figure(&fig);
-    ASSERT_TRUE(shell.open_ulog_blocking(log));
-    ASSERT_TRUE(shell.apply_preset("a"));
-    shell.poll();
-    ASSERT_TRUE(shell.apply_preset("b"));
-    shell.poll();
-
-    ASSERT_EQ(fig.axes().size(), 2u);
-    for (const auto& ax : fig.axes())
-    {
-        ASSERT_EQ(ax->series().size(), 1u);
-        EXPECT_EQ(ax->series()[0]->auto_color_index(), 0);
-    }
-}
-
-TEST(Px4PresetsTest, APresetWithNoneOfItsFieldsChangesNothingAndReportsOnce)
-{
-    TempDir         dir("none");
-    const auto      log = write_basic_log(dir.path("flight.ulg"));
-    Px4AppShell     shell(Px4AppConfig{});
-    spectra::Figure fig({.width = 800, .height = 800});
-    shell.set_canvas_figure(&fig);
-    ASSERT_TRUE(shell.open_ulog_blocking(log));   // Flight Overview auto-plot
-
-    const auto before      = shell.capture_session().to_json_text();
-    const auto axes_before = fig.axes().size();
-    ASSERT_GE(axes_before, 1u);
-
-    EXPECT_FALSE(shell.apply_builtin_preset("GPS / EKF Health"));
-    EXPECT_EQ(toast_count(shell, "Preset GPS / EKF Health: no signals in this log"), 1u);
-    EXPECT_EQ(shell.capture_session().to_json_text(), before);
-    EXPECT_EQ(fig.axes().size(), axes_before);
-
-    EXPECT_FALSE(shell.apply_builtin_preset("Nope"));
-}
-
-TEST(Px4PresetsTest, ABuiltinPresetNeedsAnOpenLog)
-{
-    Px4AppShell shell(Px4AppConfig{});
-    EXPECT_FALSE(shell.apply_builtin_preset("Power"));
-    EXPECT_EQ(toast_count(shell, "Open a ULog first"), 1u);
-}
-
-TEST(Px4PresetsTest, AUserPresetFileMayUseAnyOfAndAnEmptyMatchChangesNothing)
-{
-    TempDir    dir("user");
-    const auto log  = write_acceleration_log(dir.path("flight.ulg"));
-    auto       cfg  = Px4AppConfig{};
-    cfg.presets_dir = dir.path("presets");
-    fs::create_directories(cfg.presets_dir);
-    {
-        std::ofstream f(fs::path(cfg.presets_dir) / "accel.json");
-        f << R"({"version":1,"groups":[{"title":"Accel","ylabel":"m/s2","fields":[
-            {"any_of":[{"topic":"sensor_combined","field":"accelerometer_m_s2[0]"},
-                       {"topic":"vehicle_acceleration","field":"xyz[0]"}],"label":"ax"}]}]})";
-        std::ofstream g(fs::path(cfg.presets_dir) / "empty.json");
-        g << R"({"version":1,"groups":[{"title":"Gone","fields":[
-            {"topic":"nothing_here","field":"x"}]}]})";
-    }
-    Px4AppShell     shell(cfg);
-    spectra::Figure fig({.width = 800, .height = 800});
-    shell.set_canvas_figure(&fig);
-    ASSERT_TRUE(shell.open_ulog_blocking(log));
-
-    ASSERT_TRUE(shell.apply_preset("accel"));
-    auto groups = shell.capture_session().groups;
-    ASSERT_EQ(groups.size(), 1u);
-    EXPECT_EQ(groups[0].fields[0].topic, "vehicle_acceleration");
-    EXPECT_EQ(groups[0].fields[0].label, "ax");
-
-    const auto before = shell.capture_session().to_json_text();
-    EXPECT_FALSE(shell.apply_preset("empty"));
-    EXPECT_EQ(toast_count(shell, "Preset empty: no signals in this log"), 1u);
-    EXPECT_EQ(shell.capture_session().to_json_text(), before);
+    EXPECT_EQ(fig.axes()[0]->title(), "Acceleration (m/s\xC2\xB2)");
+    ASSERT_EQ(fig.axes()[0]->series().size(), 3u);
+    EXPECT_EQ(fig.axes()[0]->series()[1]->label(), "ay");
+    EXPECT_EQ(fig.axes()[1]->title(), "Accel spectrum");
 }
 
 // ---------------------------------------------------------------------------
@@ -735,14 +509,14 @@ TEST(Px4UlogBindingTest, SplitTopicTakesAnOptionalInstance)
 
 TEST(Px4UlogBindingTest, AUriReturnsTheSamplesOfTheDirectFieldAccessor)
 {
-    TempDir         dir("bind");
-    const auto      log = write_basic_log(dir.path("flight.ulg"), /*with_second_instance=*/true);
-    Px4AppShell     shell(Px4AppConfig{});
-    spectra::Figure fig({.width = 800, .height = 800});
-    shell.set_canvas_figure(&fig);
-    ASSERT_TRUE(shell.open_ulog_blocking(log));
-
-    spectra::BindingResolver resolver(nullptr, nullptr, &shell.ulog_binding_provider());
+    TempDir                      dir("bind");
+    spectra::logs::ULogLogReader reader;
+    ASSERT_TRUE(
+        reader.open(write_basic_log(dir.path("flight.ulg"), /*with_second_instance=*/true)));
+    const Px4LogFields       log(reader);
+    spectra::Figure          fig({.width = 800, .height = 800});
+    Px4UlogBindingProvider   provider([&log] { return log; });
+    spectra::BindingResolver resolver(nullptr, nullptr, &provider);
     auto&                    ax = fig.subplot(1, 1, 1);
 
     // Instance 0.
@@ -751,8 +525,7 @@ TEST(Px4UlogBindingTest, AUriReturnsTheSamplesOfTheDirectFieldAccessor)
     ASSERT_EQ(res.status, spectra::BindingStatus::Bound) << res.message;
     std::vector<double> times;
     std::vector<float>  values;
-    ASSERT_TRUE(shell.plot_manager()
-                    .extract_ulog_field("vehicle_local_position", "vz", -1, 0, times, values));
+    ASSERT_TRUE(log.read("vehicle_local_position", "vz", -1, 0, times, values));
     ASSERT_EQ(line.point_count(), values.size());
     ASSERT_EQ(values.size(), 4u);
     for (size_t i = 0; i < values.size(); ++i)
@@ -776,22 +549,23 @@ TEST(Px4UlogBindingTest, AUriReturnsTheSamplesOfTheDirectFieldAccessor)
 
 TEST(Px4UlogBindingTest, BadUrisFailCleanlyAndLeaveTheSeriesEmpty)
 {
-    TempDir         dir("badbind");
-    const auto      log = write_basic_log(dir.path("flight.ulg"));
-    Px4AppShell     shell(Px4AppConfig{});
-    spectra::Figure fig({.width = 800, .height = 800});
-    shell.set_canvas_figure(&fig);
+    TempDir                      dir("badbind");
+    spectra::logs::ULogLogReader reader;
+    Px4LogFields                 log;   // none open yet
+    spectra::Figure              fig({.width = 800, .height = 800});
+    Px4UlogBindingProvider       provider([&log] { return log; });
 
     auto&                    ax   = fig.subplot(1, 1, 1);
     auto&                    line = ax.line();
-    spectra::BindingResolver resolver(nullptr, nullptr, &shell.ulog_binding_provider());
+    spectra::BindingResolver resolver(nullptr, nullptr, &provider);
 
     // No log open yet.
     auto res = resolver.resolve("ulog://vehicle_local_position.vz", line, 0, 0);
     EXPECT_EQ(res.status, spectra::BindingStatus::Unresolved);
     EXPECT_NE(res.message.find("no ULog"), std::string::npos);
 
-    ASSERT_TRUE(shell.open_ulog_blocking(log));
+    ASSERT_TRUE(reader.open(write_basic_log(dir.path("flight.ulg"))));
+    log                                                        = Px4LogFields(reader);
     const std::vector<std::pair<std::string, std::string>> bad = {
         {"ulog://no_such_topic.x", "no topic"},
         {"ulog://vehicle_local_position.nope", "no field"},
@@ -824,69 +598,28 @@ TEST(Px4UlogBindingTest, BadUrisFailCleanlyAndLeaveTheSeriesEmpty)
 
 TEST(Px4PresetsTest, APresetOfComparisonLogFieldsResolvesAgainstTheComparisonLog)
 {
-    TempDir    dir("cmp");
-    const auto primary    = write_acceleration_log(dir.path("a.ulg"));   // no battery_status
-    const auto comparison = write_basic_log(dir.path("b.ulg"));
-    auto       cfg        = Px4AppConfig{};
-    cfg.presets_dir       = dir.path("presets");
-    fs::create_directories(cfg.presets_dir);
-    {
-        std::ofstream f(fs::path(cfg.presets_dir) / "cmp.json");
-        f << R"({"version":1,"groups":[{"title":"B battery","fields":[
-            {"topic":"battery_status","field":"voltage_v","log":1,"label":"B: v"}]}]})";
-    }
-    Px4AppShell     shell(cfg);
-    spectra::Figure fig({.width = 800, .height = 800});
-    shell.set_canvas_figure(&fig);
-    ASSERT_TRUE(shell.open_ulog_blocking(primary));
+    TempDir                      dir("cmp");
+    spectra::logs::ULogLogReader primary, comparison;
+    ASSERT_TRUE(primary.open(write_acceleration_log(dir.path("a.ulg"))));   // no battery_status
+    ASSERT_TRUE(comparison.open(write_basic_log(dir.path("b.ulg"))));
+    const Px4LogFields a(primary), b(comparison);
 
+    Px4Session  s;
+    std::string err;
+    ASSERT_TRUE(s.from_json_text(R"({"version":1,"groups":[{"title":"B battery","fields":[
+            {"topic":"battery_status","field":"voltage_v","log":1,"label":"B: v"}]}]})",
+                                 err))
+        << err;
     // Without the comparison log the preset has nothing to plot.
-    EXPECT_FALSE(shell.apply_preset("cmp"));
+    spectra::Figure alone({.width = 800, .height = 800});
+    EXPECT_EQ(plot_px4_layout(alone, s.groups, {&a, nullptr, {}}).groups, 0u);
 
-    ASSERT_TRUE(shell.open_comparison_ulog_blocking(comparison));
-    ASSERT_TRUE(shell.apply_preset("cmp"));
-    const auto groups = shell.capture_session().groups;
-    ASSERT_EQ(groups.size(), 1u);
-    ASSERT_EQ(groups[0].fields.size(), 1u);
-    EXPECT_EQ(groups[0].fields[0].log_id, 1);
-    EXPECT_EQ(shell.last_layout_result().missing, 0u);
-}
-
-TEST(Px4PresetsTest, AReusedSeriesMovesToTheYAxisTheNextPresetAsksFor)
-{
-    TempDir    dir("moveaxis");
-    const auto log  = write_basic_log(dir.path("flight.ulg"));
-    auto       cfg  = Px4AppConfig{};
-    cfg.presets_dir = dir.path("presets");
-    fs::create_directories(cfg.presets_dir);
-    {
-        std::ofstream f(fs::path(cfg.presets_dir) / "both_left.json");
-        f << R"json({"version":1,"groups":[{"title":"Battery voltage and current","fields":[
-            {"topic":"battery_status","field":"voltage_v","label":"voltage (V)"},
-            {"topic":"battery_status","field":"current_a","label":"current (A)"}]}]})json";
-    }
-    Px4AppShell     shell(cfg);
-    spectra::Figure fig({.width = 800, .height = 800});
-    shell.set_canvas_figure(&fig);
-    ASSERT_TRUE(shell.open_ulog_blocking(log));
-
-    ASSERT_TRUE(shell.apply_builtin_preset("Power"));
-    shell.poll();
-    ASSERT_EQ(fig.axes().size(), 1u);
-    ASSERT_NE(fig.axes()[0]->twin(), nullptr);
-    ASSERT_EQ(fig.axes()[0]->twin()->series().size(), 1u);
-
-    ASSERT_TRUE(shell.apply_preset("both_left"));
-    shell.poll();
-    shell.poll();
-    ASSERT_EQ(fig.axes().size(), 1u);
-    const spectra::Axes* ax = fig.axes()[0].get();
-    EXPECT_EQ(ax->series().size(), 2u);
-    EXPECT_TRUE(ax->twin() == nullptr || ax->twin()->series().empty());
-    std::set<std::string> labels;
-    for (const auto& s : ax->series())
-        labels.insert(s->label());
-    EXPECT_TRUE(labels.count("voltage (V)") && labels.count("current (A)"));
+    spectra::Figure     fig({.width = 800, .height = 800});
+    const Px4PresetPlot drawn = plot_px4_layout(fig, s.groups, {&a, &b, {}});
+    EXPECT_EQ(drawn.missing, 0u);
+    ASSERT_EQ(drawn.fields.size(), 1u);
+    EXPECT_EQ(drawn.fields[0].log_id, 1);
+    EXPECT_EQ(drawn.fields[0].series->label(), "B: v");
 }
 
 // ---------------------------------------------------------------------------
@@ -1074,4 +807,15 @@ TEST(Px4PresetsTest, ATrajectoryTrackLosesBothFieldsWhenOneIsMissing)
     ASSERT_EQ(groups[0].fields.size(), 2u);   // the setpoint pair is gone as a whole
     EXPECT_EQ(groups[0].fields[0].topic, "pos");
     EXPECT_EQ(groups[0].fields[1].topic, "pos");
+}
+
+// 40 Hebrew letters are 80 bytes; the name ends after a whole one.
+TEST(Px4PresetsTest, ALongNameIsCutBetweenCharacters)
+{
+    std::string name = "x";
+    for (int i = 0; i < 40; ++i)
+        name += "\xd7\x90";
+    const std::string cut = sanitize_preset_name(name);
+    EXPECT_EQ(cut.size(), 63u);
+    EXPECT_EQ(cut, name.substr(0, 63));
 }

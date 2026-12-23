@@ -35,7 +35,7 @@ class ULogFilePanel
     // `topics` lists the topic tree (the log's fields, with its derived signals).
     ULogFilePanel(const ULogReader& reader, const Px4TopicLister& topics);
 
-    // Retarget the topic listing (spectra-px4 keeps one plot manager per figure).
+    // Retarget the topic listing (another log).
     void set_topic_lister(const Px4TopicLister& topics) { topics_ = &topics; }
     ~ULogFilePanel();
 
@@ -256,8 +256,3 @@ class ULogFilePanel
 };
 
 }   // namespace spectra::px4
-
-namespace spectra::adapters::px4
-{
-using namespace spectra::px4;
-}

@@ -7,6 +7,7 @@
 #include <format>
 
 #include "bag_disk_size.hpp"
+#include "plugin/ros_start_config.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include "imgui.h"
@@ -120,33 +121,7 @@ bool BagInfoPanel::try_open_file(const std::string& path)
 
 bool BagInfoPanel::is_bag_path(const std::string& path)
 {
-    if (path.empty())
-        return false;
-
-    if (path.size() >= 4)
-    {
-        std::string ext = path.substr(path.size() - 4);
-        for (auto& c : ext)
-            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        if (ext == ".db3")
-            return true;
-    }
-    if (path.size() >= 5)
-    {
-        std::string ext = path.substr(path.size() - 5);
-        for (auto& c : ext)
-            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        if (ext == ".mcap")
-            return true;
-    }
-
-    // ROS 2 bag folders (metadata.yaml + storage files).
-    namespace fs = std::filesystem;
-    const fs::path bag_dir(path);
-    if (fs::is_directory(bag_dir) && fs::exists(bag_dir / "metadata.yaml"))
-        return true;
-
-    return false;
+    return looks_like_ros_bag(path);
 }
 
 // ---------------------------------------------------------------------------

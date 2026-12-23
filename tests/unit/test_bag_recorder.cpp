@@ -433,6 +433,42 @@ TEST_F(BagRecorderTest, AutoSplit_BySize_SplitCallbackFires)
     EXPECT_FALSE(last_new_path.empty());
 }
 
+// The next file cannot be made: the recording ends, and says so.
+TEST_F(BagRecorderTest, AutoSplit_FailureIsReported)
+{
+    auto pub = node_->create_publisher<std_msgs::msg::Float64>("/rec_split_fail", 10);
+    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+
+    const std::string dir  = make_tmp_dir("split_fail");
+    const std::string path = dir + "/out.db3";
+    std::filesystem::create_directories(dir + "/out_split001.db3");   // in the way
+
+    std::atomic<int> errors{0};
+    std::string      what;
+
+    BagRecorder rec(node_);
+    rec.set_max_size_bytes(1u);
+    rec.set_error_callback(
+        [&](const std::string& text)
+        {
+            what = text;
+            ++errors;
+        });
+    ASSERT_TRUE(rec.start(path, {"/rec_split_fail"})) << rec.last_error();
+    for (int i = 0; i < 300 && rec.is_recording(); ++i)
+    {
+        std_msgs::msg::Float64 msg;
+        msg.data = static_cast<double>(i);
+        pub->publish(msg);
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    }
+    EXPECT_FALSE(rec.is_recording());
+    rec.stop();   // `what` is written on the recording thread
+
+    EXPECT_EQ(errors.load(), 1);
+    EXPECT_NE(what.find("out_split001"), std::string::npos) << what;
+}
+
 TEST_F(BagRecorderTest, AutoSplit_BySize_SplitIndexIncreases)
 {
     auto pub = node_->create_publisher<std_msgs::msg::Float64>("/rec_split_idx", 10);

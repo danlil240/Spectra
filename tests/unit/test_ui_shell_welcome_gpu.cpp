@@ -31,6 +31,8 @@
     #include "ui/workspace/document_session.hpp"
     #include "ui/workspace/workspace_document.hpp"
     #include "ui/shell/menu_bar.hpp"
+    #include "ui/shell/panel.hpp"
+    #include "ui/shell/spectra_app_shell.hpp"
     #include "ui/theme/theme.hpp"
 
 using namespace spectra;
@@ -83,6 +85,136 @@ TEST(UiShellWelcomeGpu, CommandPaletteDrawsWithoutAFigure)
 
     ui::ThemeManager::set_current(nullptr);
     backend.shutdown();
+}
+
+// An add-on's panel that is shown before the window's first frame (a start
+// layout): Dear ImGui aborted on the second frame, because docking was switched
+// on during the first.
+TEST(UiShellWelcomeGpu, PanelDockedInTheFirstFrameKeepsRunning)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+
+    {
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ui::shell::SpectraAppShell shell(&ui);
+        ui.set_app_shell(&shell);
+        ui::shell::PanelInfo info;
+        info.id              = "ext.panel";
+        info.title           = "Ext panel";
+        info.slot            = ui::shell::DockSlot::Left;
+        info.default_visible = true;
+        info.share           = 0.5f;
+        shell.panels().add(std::make_unique<ui::shell::CallbackPanel>(info,
+                                                                      [](bool* open)
+                                                                      {
+                                                                          ImGui::Begin("Ext panel",
+                                                                                       open);
+                                                                          ImGui::End();
+                                                                      }));
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+
+        for (int frame = 0; frame < 3; ++frame)
+        {
+            ImGuiIntegration::HeadlessFrameInput fi{};
+            fi.display_w = 800.0f;
+            fi.display_h = 600.0f;
+            ui.new_frame_headless(fi);
+            ui.build_empty_ui();
+            ImGui::EndFrame();
+        }
+        const ImGuiWindow* w = ImGui::FindWindowByName("Ext panel");
+        ASSERT_NE(w, nullptr);
+        EXPECT_TRUE(w->DockIsActive);
+        // Half of the workspace, as the panel asks, not the 22% of the left slot.
+        ASSERT_NE(w->DockNode, nullptr);
+        const ImGuiDockNode* root = ImGui::DockNodeGetRootNode(w->DockNode);
+        EXPECT_NEAR(w->DockNode->Size.x / root->Size.x, 0.5f, 0.02f);
+        ui.set_app_shell(nullptr);
+    }
+
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
+// A panel that asks for half of the window (the ROS 2 scene) gets it too when
+// another panel is on that side already: one registered before it and shown in
+// the same frame, or one of an earlier layout.
+TEST(UiShellWelcomeGpu, ASideGrowsForAPanelThatAsksForMore)
+{
+    for (const bool same_frame : {true, false})
+    {
+        SCOPED_TRACE(same_frame ? "same frame" : "later");
+        VulkanBackend backend;
+        if (!backend.init(true))
+            GTEST_SKIP() << "No Vulkan device";
+        ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+        ui::ThemeManager tm;
+        ui::ThemeManager::set_current(&tm);
+        tm.ensure_initialized();
+        {
+            ImGuiIntegration ui;
+            ui.set_theme_manager(&tm);
+            ui::shell::SpectraAppShell shell(&ui);
+            ui.set_app_shell(&shell);
+            const auto add = [&](const char* title, bool visible, float share)
+            {
+                ui::shell::PanelInfo info;
+                info.id              = title;
+                info.title           = title;
+                info.slot            = ui::shell::DockSlot::Right;
+                info.default_visible = visible;
+                info.share           = share;
+                shell.panels().add(
+                    std::make_unique<ui::shell::CallbackPanel>(info,
+                                                               [title](bool* open)
+                                                               {
+                                                                   ImGui::Begin(title, open);
+                                                                   ImGui::End();
+                                                               }));
+            };
+            add("Small", true, 0.0f);
+            add("Large", same_frame, 0.5f);
+            ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+            const auto frames = [&](int count)
+            {
+                for (int i = 0; i < count; ++i)
+                {
+                    ImGuiIntegration::HeadlessFrameInput fi{};
+                    fi.display_w = 800.0f;
+                    fi.display_h = 600.0f;
+                    ui.new_frame_headless(fi);
+                    ui.build_empty_ui();
+                    ImGui::EndFrame();
+                }
+            };
+            const auto share = [](const char* title)
+            {
+                const ImGuiWindow* w = ImGui::FindWindowByName(title);
+                if (!w || !w->DockNode)
+                    return 0.0f;
+                return w->DockNode->Size.x / ImGui::DockNodeGetRootNode(w->DockNode)->Size.x;
+            };
+            frames(3);
+            if (!same_frame)
+            {
+                EXPECT_LT(share("Small"), 0.4f);
+                shell.panels().find("Large")->set_visible(true);
+                frames(3);
+            }
+            EXPECT_NEAR(share("Large"), 0.5f, 0.02f);
+            ui.set_app_shell(nullptr);
+        }
+        ui::ThemeManager::set_current(nullptr);
+        backend.shutdown();
+    }
 }
 
 // The "Restore unsaved work?" prompt after a crash: Esc did nothing (only a

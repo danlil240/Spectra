@@ -42,6 +42,8 @@ struct Px4Session
     std::string comparison_file;
     TimeOrigin  comparison_time_origin{TimeOrigin::Boot};
     double      comparison_manual_offset_s{0.0};
+    // The panels were put beside the plots once; the user's docking counts since.
+    bool panels_placed{false};
 
     // Writes the session to `path` (parent directories are created).  Returns
     // false and fills `error` on failure.
@@ -55,15 +57,10 @@ struct Px4Session
     std::string to_json_text() const;
     bool        from_json_text(const std::string& text, std::string& error);
 
-    // <config dir>/px4_session.json, beside px4_recent.json.
+    // <config dir>/px4_session.json.
     static std::string default_path();
     // <config dir>/presets, the folder of layout presets.
     static std::string default_presets_dir();
 };
 
 }   // namespace spectra::px4
-
-namespace spectra::adapters::px4
-{
-using namespace spectra::px4;
-}

@@ -36,7 +36,6 @@
 #include "display/robot_model_display.hpp"
 #include "message_introspector.hpp"
 #include "ros2_bridge.hpp"
-#include "ros_plot_manager.hpp"
 #include "tf/tf_buffer.hpp"
 
 using namespace spectra::adapters::ros2;
@@ -368,10 +367,8 @@ TEST_F(BagDisplaySyncTest, ReopenReadsStaticAgain)
 
 TEST_F(BagDisplaySyncTest, PlayerOpenReadsNoMessagesOnCallingThread)
 {
-    Ros2Bridge bridge;
-    auto       intr   = std::make_unique<MessageIntrospector>();
-    auto       mgr    = std::make_unique<RosPlotManager>(bridge, *intr);
-    auto       player = std::make_unique<BagPlayer>(*mgr, *intr);
+    auto intr   = std::make_unique<MessageIntrospector>();
+    auto player = std::make_unique<BagPlayer>(*intr);
 
     ASSERT_TRUE(player->open(bag_dir_));
     EXPECT_EQ(player->reader_messages_read(), 0u);
@@ -388,10 +385,8 @@ TEST_F(BagDisplaySyncTest, PlayerOpenReadsNoMessagesOnCallingThread)
 
 TEST_F(BagDisplaySyncTest, PlayerCloseCancelsScan)
 {
-    Ros2Bridge bridge;
-    auto       intr   = std::make_unique<MessageIntrospector>();
-    auto       mgr    = std::make_unique<RosPlotManager>(bridge, *intr);
-    auto       player = std::make_unique<BagPlayer>(*mgr, *intr);
+    auto intr   = std::make_unique<MessageIntrospector>();
+    auto player = std::make_unique<BagPlayer>(*intr);
 
     ASSERT_TRUE(player->open(bag_dir_));
     player->close();

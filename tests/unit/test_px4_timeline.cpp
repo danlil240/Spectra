@@ -3,7 +3,7 @@
 #include <gtest/gtest.h>
 
 #include "adapters/px4/logs/px4_timeline.hpp"
-#include "ulog_reader.hpp"
+#include "io/logs/ulog_reader.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -14,7 +14,7 @@
 #include <string_view>
 #include <vector>
 
-using namespace spectra::adapters::px4;
+using namespace spectra::px4;
 
 namespace
 {

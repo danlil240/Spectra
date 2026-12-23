@@ -14,30 +14,93 @@ summarise the main changes rather than listing every commit.
 ### Added
 
 - A `spectra-ros` package for ROS 2 Jazzy on Ubuntu 24.04 with every release (`.deb` asset and APT
-  repository): the `spectra-ros` app with a menu entry, `spectra-ros-analyze`, and the ROS menu in
-  Spectra. It installs the ROS packages it needs.
+  repository): the ROS menu in Spectra, `spectra-ros` with a menu entry, and `spectra-ros-analyze`.
+  It installs the ROS packages it needs.
 - The installed `spectra-ros` and `spectra-ros-analyze` start in a shell without ROS 2 sourced, and
   name the distro they need when another one is sourced.
+- `spectra --addon PX4` starts Spectra for one add-on, with the arguments that follow for it.
+- **PX4 add-on, in Spectra itself:** compare two open flight logs and align them at arming, choose what
+  time 0 is (boot, start of the log, arming or UTC), plot formulas and trajectories, and save, rename and delete
+  your own presets.
+- The MAVLink panel shows every channel with its live value to drag or double-click onto a plot, pauses
+  the plots while it keeps recording, sets the history window, and asks the vehicle for message rates.
+- Large ULog and MCAP files are read in the background, with a progress bar and a Cancel button.
+- An add-on can keep its settings in the window's `.spectra` file.
 - Spectra also loads add-ons from `~/.config/spectra/addons`, so an AppImage or an unpacked archive can
   use them (the plugin library and its `.plugin.json` from a package of the same version).
+- `spectra --addon "ROS 2" OPTIONS...` starts Spectra for ROS 2 with the options of `spectra-ros`:
+  topics to plot (a topic nobody publishes yet is waited for), a bag, a session file, a panel
+  layout. The status bar shows the ROS node, the bag and simulated time.
+- ROS menu > Panel Layout shows a set of ROS panels at once.
+- ROS menu > Live Plots sets the time window and the history of live ROS plots, and the scale and
+  offset of each line.
+- ROS menu > Record Bag records all or chosen topics into an MCAP or SQLite bag, and Record Video
+  the window as MP4, GIF or pictures.
+- Layouts and workspaces keep the ROS plots, their clock, the fixed frame and the displays of the 3D
+  view. A layout's ROS plots receive data again; for a saved workspace, use ROS menu > Reconnect Saved
+  Plots. File > Open also opens the `.spectra-ros-session` files of `spectra-ros`.
+- ROS menu > Fixed Frame chooses the frame of the 3D view, which starts with a grid. ROS menu > Export CSV
+  with ROS Time writes the ROS plots of a figure with their absolute timestamps.
+- `spectra --addon "ROS 2"` brings the last session back; favourite topics are remembered.
+- ROS menu > Expression Editor plots a formula over fields of ROS topics, live or from the open bag.
+  Live Plots makes XY plots of two fields of a topic, and can place samples by their header stamp.
+- Plots of a ROS bag show the playhead: drag it to scrub, click the plot to jump there. While a bag is
+  open, Space plays and pauses it, Left and Right step, Home and End go to its ends.
+- The time of a message in the ROS Log Viewer shows on the plots, and moves the open bag there.
 
 ### Changed
 
+- `spectra-ros` is no longer an application of its own: it checks its options and starts Spectra with the
+  ROS 2 add-on. The options are the same; `--window-s` and wrong values are now checked, and an unknown
+  option is an error. Its session files and its last session still open. Menus and keys are Spectra's,
+  so sessions are saved as layouts or workspaces.
 - **Linux packages:** the PX4 parts of Spectra (flight modes, events, parameters and presets for ULog
   files, live MAVLink) moved from the `spectra` package to `spectra-px4`. Install it to keep them:
   `sudo apt install spectra-px4`. Without it Spectra still opens and plots ULog files. The AppImage,
   the Windows and macOS packages and the Python wheels contain the PX4 parts as before.
 - `spectra-px4` needs the `spectra` package of the same version, and can be switched off in the
   Plugins panel.
+- **`spectra-px4` is now the Spectra app with the PX4 add-on** instead of a program of its own: the same
+  menus, keys, start page and saved files, with the flight logs and the MAVLink link docked beside the
+  plots. Saved sessions and presets of earlier versions still open. What works differently:
+  - A preset, and a second log, opens a new figure instead of replacing the plots.
+  - `--chunked` and `--budget` are accepted and do nothing.
 - **Building from source:** `SPECTRA_USE_ROS2` is now off by default, so a sourced ROS 2 no longer
   changes a normal build. Pass `-DSPECTRA_USE_ROS2=ON` for `spectra-ros` and the ROS 2 plugin.
 - `cmake --install` of a ROS 2 build puts the ROS programs in `lib/spectra/ros`, with launchers in
   `bin`, and no longer installs the static library `libspectra_ros2_adapter.a`.
 
+### Removed
+
+- What only the old `spectra-ros` window had: a time window per plot, the plot templates (Compare
+  Fields, Multi-Axis, Diagnostics View, Rate Monitor), saving `.spectra-ros-session` files, the
+  `ros.export.*` commands with `SPECTRA_ROS_EXPORT_DIR`, the "behind by" note on slow plots, the
+  series controls in Topic Statistics (use the Inspector), a clock per plot (Live Plots sets it for the
+  window), moving a live line to another plot, the scale and offset of lines from a bag, the progress
+  of a loading bag, Clear All Plots, Pause All Scroll (End resumes the plots of a figure), and the menus
+  Recent Bags and Recent Sessions (the start page lists opened bag files). Importing a session into the open one is
+  now File > Open, which adds its plots. Ctrl+Shift+D copies the plotted data, not Ctrl+C.
+- Opening a bag in `spectra-ros` no longer turns the plots on screen into plots of the bag, or changes
+  the panel layout. Live lines stay live, plots still waiting for their topic are filled from the bag, and
+  Bag Playback opens; a bag on the command line still starts with the bag-review layout, unless the
+  last session comes back. Closing a bag leaves its lines in the plots; they do not turn back to live data.
+- The `ros2_demo` example.
+
 ### Fixed
 
+- A backend that a Rust program started ended only when it was stopped by hand. Now it ends with the
+  last window and client, as with Python.
+- GIF and PNG recording no longer encodes a picture again that did not change. Recording a window in real
+  time could fall further and further behind until the window hung.
 - Opening a ROS 2 `.db3` bag in Spectra with the ROS 2 plugin loaded said "Cannot open" while the
   bag was open in the player, and did not list the bag in the Log Browser.
+- A split bag recording ended without a word when its next file could not be made. It now says so.
+- **Windows:** a file, folder or preset whose name has letters outside the system's code page, for
+  example Hebrew, did not open or save (Windows 10 version 1903 and later).
+- The folder of a ROS 2 bag recorded as MCAP did not open, only the `.mcap` file in it did.
+- The example launch files in `examples/ros2_launch` passed `--window`, which `spectra-ros` does not
+  have, and several topics as one argument it could not read. They now plot what they say; their
+  `window` argument is gone.
 
 ## [0.7.0] - 2026-12-22
 

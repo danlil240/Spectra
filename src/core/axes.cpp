@@ -498,6 +498,19 @@ Axes::~Axes()
 namespace
 {
 
+// Calls f for every axes that shares x with `self`, itself included.
+template <typename F>
+void for_group(Axes& self, const std::shared_ptr<AxesShareGroup>& group, F&& f)
+{
+    if (!group)
+    {
+        f(self);
+        return;
+    }
+    for (Axes* m : group->members)
+        f(*m);
+}
+
 // Put `self` in `other`'s group (creating it), leaving its own group first.
 // Explicit limits of the members are merged into their union.
 void join_share_group(Axes*                            self,
@@ -579,6 +592,7 @@ bool Axes::restore_twin(std::unique_ptr<Axes>& twin)
     twin_ = std::move(twin);
     // Rejoin the x axis without carrying the twin's old x view over.
     twin_->xlim_.reset();
+    twin_->presented_buffer(0.0f);
     twin_->sharex(*this);
     twin_->viewport_ = viewport_;
     twin_seen_ylim_.reset();
@@ -616,6 +630,16 @@ void Axes::sharex(Axes& other)
         return;
     unshare_x();
     join_share_group(this, &other, share_x_, other.share_x_);
+    // One live window for all: the group's, else the one the new member brings.
+    const Axes& live = other.presented_buffer_seconds_ ? other : *this;
+    for (Axes* m : share_x_->members)
+    {
+        m->presented_buffer_seconds_    = live.presented_buffer_seconds_;
+        m->presented_buffer_following_  = live.presented_buffer_following_;
+        m->presented_buffer_right_edge_ = live.presented_buffer_right_edge_;
+        if (m->is_presented_buffer_following())
+            m->xlim_.reset();
+    }
     std::optional<AxisLimits> u;
     for (Axes* m : share_x_->members)
     {
@@ -746,7 +770,16 @@ void Axes::autoscale_mode(AutoscaleMode mode)
             auto lim = y_limits();
             ylim_    = lim;
         }
-        // Manual mode should not keep a moving streaming window.
+        // Manual mode should not keep a moving streaming window.  The axes
+        // that share x stop with it, at the same limits.
+        if (is_presented_buffer_following())
+            for_group(*this,
+                      share_x_,
+                      [&](Axes& m)
+                      {
+                          m.presented_buffer_following_ = false;
+                          m.xlim_                       = xlim_;
+                      });
         presented_buffer_following_ = false;
     }
     else if (mode != AutoscaleMode::Manual)
@@ -763,31 +796,42 @@ void Axes::autoscale_mode(AutoscaleMode mode)
 
 void Axes::presented_buffer(float seconds)
 {
-    if (seconds > 0.0f)
-    {
-        presented_buffer_seconds_   = seconds;
-        presented_buffer_following_ = true;
-        // Presented buffer drives the X window from data, so clear any manual
-        // X override but preserve manual Y if the user explicitly set one.
-        xlim_.reset();
-        if (autoscale_mode_ == AutoscaleMode::Manual)
-            autoscale_mode_ = AutoscaleMode::Padded;
-    }
-    else
-    {
-        presented_buffer_seconds_.reset();
-        presented_buffer_following_ = false;
-        presented_buffer_right_edge_.reset();
-    }
+    // Axes that share x show the same window: it is set on all of them.
+    for_group(*this,
+              share_x_,
+              [&](Axes& m)
+              {
+                  if (seconds > 0.0f)
+                  {
+                      m.presented_buffer_seconds_   = seconds;
+                      m.presented_buffer_following_ = true;
+                      // Presented buffer drives the X window from data, so clear any
+                      // manual X override but preserve manual Y if the user explicitly
+                      // set one.
+                      m.xlim_.reset();
+                      if (m.autoscale_mode_ == AutoscaleMode::Manual)
+                          m.autoscale_mode_ = AutoscaleMode::Padded;
+                  }
+                  else
+                  {
+                      m.presented_buffer_seconds_.reset();
+                      m.presented_buffer_following_ = false;
+                      m.presented_buffer_right_edge_.reset();
+                  }
+              });
 }
 
 void Axes::resume_follow()
 {
-    if (presented_buffer_seconds_.has_value())
-    {
-        presented_buffer_following_ = true;
-        xlim_.reset();
-    }
+    if (!presented_buffer_seconds_.has_value())
+        return;
+    for_group(*this,
+              share_x_,
+              [](Axes& m)
+              {
+                  m.presented_buffer_following_ = true;
+                  m.xlim_.reset();
+              });
 }
 
 std::optional<double> Axes::presented_buffer_head() const
@@ -796,13 +840,19 @@ std::optional<double> Axes::presented_buffer_head() const
         return std::nullopt;
     if (presented_buffer_right_edge_.has_value())
         return presented_buffer_right_edge_;
-    return latest_data_x();
+    if (!share_x_)
+        return latest_data_x();
+    std::optional<double> latest;
+    for (const Axes* m : share_x_->members)
+        if (const auto x = m->latest_data_x(); x && (!latest || *x > *latest))
+            latest = x;
+    return latest;
 }
 
 void Axes::set_presented_buffer_right_edge(double x)
 {
     if (std::isfinite(x))
-        presented_buffer_right_edge_ = x;
+        for_group(*this, share_x_, [x](Axes& m) { m.presented_buffer_right_edge_ = x; });
 }
 
 // --- Limits ---
@@ -1696,17 +1746,8 @@ AxisLimits Axes::x_limits_unclamped() const
     if (presented_buffer_following_ && presented_buffer_seconds_.has_value()
         && presented_buffer_seconds_.value() > 0.0f)
     {
-        if (presented_buffer_right_edge_.has_value())
-        {
-            const double right = presented_buffer_right_edge_.value();
-            const double left  = right - static_cast<double>(presented_buffer_seconds_.value());
-            return {left, right};
-        }
-
-        if (const auto latest_x = latest_data_x())
-        {
-            return {*latest_x - static_cast<double>(presented_buffer_seconds_.value()), *latest_x};
-        }
+        if (const auto head = presented_buffer_head())
+            return {*head - static_cast<double>(presented_buffer_seconds_.value()), *head};
     }
 
     if (xlim_.has_value() || autoscale_mode_ == AutoscaleMode::Manual)
@@ -1730,20 +1771,11 @@ AxisLimits Axes::y_limits_unclamped() const
 
         if (presented_buffer_following_)
         {
-            if (presented_buffer_right_edge_.has_value())
+            if (const auto head = presented_buffer_head())
             {
-                window_max  = presented_buffer_right_edge_.value();
+                window_max  = *head;
                 window_min  = window_max - static_cast<double>(presented_buffer_seconds_.value());
                 have_window = true;
-            }
-            else
-            {
-                if (const auto latest_x = latest_data_x())
-                {
-                    window_min = *latest_x - static_cast<double>(presented_buffer_seconds_.value());
-                    window_max = *latest_x;
-                    have_window = true;
-                }
             }
         }
         else if (xlim_.has_value())
